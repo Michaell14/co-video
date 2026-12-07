@@ -56,6 +56,37 @@ export type TransferResult = 'done' | 'retry' | 'failed';
 
 class TransferRefused extends Error {}
 
+/** Where an upload stands on the server. */
+interface UploadState {
+  /** How many bytes of the file the server holds, counted from the first. */
+  offset: number;
+  /** The server has made the asset of them. Until then nobody can fetch it, however many it holds. */
+  complete: boolean;
+}
+
+/**
+ * What an answer of the server says about the upload of a file of `size` bytes. An upload goes on
+ * and ends by this alone, so that nothing is sent from a place other than the one the server named
+ * and nothing counts as uploaded that it did not call complete. Only when its question got no
+ * answer does an upload start from the beginning, and the server then says where to go on.
+ *
+ * Only a yes can say "complete", and it is taken as it is, whatever it says of the bytes: nothing
+ * an upload could send changes an asset that is complete, and everyone else is sent to it on the
+ * same word. Every other answer has to name the bytes stored, as a whole number that fits the
+ * file. More bytes than the file has are not a part of this file. The editor never puts two files
+ * under one id, so there is no telling what they are: they are left alone, the upload is tried
+ * again later, and the server, unless it was set to keep them, clears away a part that nobody adds
+ * to after some days.
+ */
+function uploadState(res: Response, size: number): UploadState {
+  if (res.ok && res.headers.get('Upload-Complete') === '1') return { offset: size, complete: true };
+  const named = res.headers.get('Upload-Offset') ?? '';
+  if (!/^\d{1,15}$/.test(named)) throw new Error('Upload failed (answer not understood)');
+  const offset = Number(named);
+  if (offset > size) throw new Error('Upload failed (the server holds a longer file)');
+  return { offset, complete: false };
+}
+
 /** How writing an imported file to the device ended. */
 export type SaveResult = 'saved' | 'no-space' | 'failed';
 
@@ -471,7 +502,11 @@ export class MediaStore {
     return err instanceof TransferRefused ? 'failed' : 'retry';
   }
 
-  /** Upload an asset to the server, resuming from wherever a previous attempt stopped. */
+  /**
+   * Upload an asset to the server, resuming from wherever a previous attempt stopped. `done` is
+   * returned, and the asset reported as uploaded, when the server has said that it is complete and
+   * for nothing less: from then on everyone else goes to the server for the file.
+   */
   async upload(assetId: string, mime: string): Promise<TransferResult> {
     const remote = this.remote;
     if (!remote || !remote.canWrite || this.uploads.has(assetId) || this.destroyed) return 'retry';
@@ -483,20 +518,22 @@ export class MediaStore {
     const auth = { Authorization: `Bearer ${remote.token}` };
     try {
       this.patch(assetId, { uploading: 0, transferError: null });
-      let offset = 0;
+      // The upload stands where the server last said it does, and that is what the bar shows.
+      const heard = (res: Response): UploadState => {
+        const state = uploadState(res, file.size);
+        const share = state.complete ? 1 : file.size ? state.offset / file.size : 0;
+        this.patch(assetId, { uploading: share });
+        return state;
+      };
       const head = await fetch(`${url}?probe`, { method: 'HEAD', headers: auth, signal: ctrl.signal });
-      if (head.ok) {
-        if (head.headers.get('Upload-Complete') === '1') {
-          this.patch(assetId, { uploading: null });
-          this.onUploaded(assetId);
-          return 'done';
-        }
-        offset = Number(head.headers.get('Upload-Offset') ?? 0) || 0;
-      }
-      if (offset > file.size) offset = 0;
-      let attempts = 0;
-      while (offset < file.size || file.size === 0) {
-        const end = Math.min(file.size, offset + CHUNK);
+      // A question that was not answered leaves the beginning to start from. If the server holds
+      // something after all, it refuses the first request and names the place to go on from.
+      let state: UploadState = head.ok ? heard(head) : { offset: 0, complete: false };
+      let conflicts = 0;
+      // Having sent the last byte is not the end: everyone else gets the asset only once the
+      // server has completed it, so the upload goes on until the server says that it has.
+      while (!state.complete) {
+        const { offset } = state;
         const res = await fetch(url, {
           method: 'PUT',
           headers: {
@@ -505,22 +542,27 @@ export class MediaStore {
             'Upload-Length': String(file.size),
             'Content-Type': mime || 'application/octet-stream',
           },
-          body: file.slice(offset, end),
+          // Nothing is left to send when the server already holds every byte, and a request is
+          // made all the same. A server that could not complete the asset when the last byte
+          // came in (its disk was full, it was stopped) does so on a request that adds nothing.
+          // An empty file is stored the same way.
+          body: file.slice(offset, Math.min(file.size, offset + CHUNK)),
           signal: ctrl.signal,
         });
         if (res.status === 409) {
           // The server has a different idea of where we are: follow it.
-          offset = Number(res.headers.get('Upload-Offset') ?? 0) || 0;
-          if (++attempts > 5) throw new Error('Upload kept desynchronising');
+          if (++conflicts > 5) throw new Error('Upload kept desynchronising');
+          state = heard(res);
           continue;
         }
         if (!res.ok) {
           const message = `Upload failed (${res.status})`;
           throw isRefusal(res.status) ? new TransferRefused(message) : new Error(message);
         }
-        offset = Number(res.headers.get('Upload-Offset') ?? end) || end;
-        this.patch(assetId, { uploading: file.size ? offset / file.size : 1 });
-        if (res.headers.get('Upload-Complete') === '1' || file.size === 0) break;
+        state = heard(res);
+        // A request that was taken leaves the server with more than it had, or with the asset.
+        // An answer that says neither would be asked for again without end.
+        if (!state.complete && state.offset <= offset) throw new Error('Upload made no progress');
       }
       this.patch(assetId, { uploading: null });
       this.onUploaded(assetId);
