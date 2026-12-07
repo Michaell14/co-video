@@ -776,12 +776,13 @@ describe('tandem server', () => {
       const whole = Buffer.concat([big, Buffer.alloc(10, 9)]);
       const total = whole.length;
 
-      // Where the server says the upload stands. It only adds to what it has stored, so it never
-      // names less than it has named before.
+      // Where the server says the upload stands. Until the asset is deleted at the end, nothing in
+      // this test makes the server give up bytes it has stored, so it never names less than it has
+      // named before.
       let named = 0;
       const standsAt = async (): Promise<number> => {
         const head = await api.fetch(path, { method: 'HEAD', token: project.token });
-        // 404 is the answer as long as nothing is stored.
+        // 404 means that nothing is stored yet.
         expect([200, 404]).toContain(head.status);
         const offset = head.status === 200 ? Number(head.headers.get('upload-offset')) : 0;
         expect(offset).toBeGreaterThanOrEqual(named);
@@ -789,7 +790,8 @@ describe('tandem server', () => {
         return offset;
       };
 
-      // Whole chunk written in one go, socket destroyed without waiting for the response.
+      // What is left of the chunk is written in one go and the socket destroyed without waiting for
+      // the response. Every one of these requests names an offset below the end of the chunk.
       let hangUps = 0;
       for (let attempt = 0; attempt < 3; attempt++) {
         const offset = await standsAt();
@@ -810,55 +812,89 @@ describe('tandem server', () => {
         });
       }
 
-      // Whatever arrived is a clean prefix, and the asset can still be finished and deleted. It is
-      // finished the way an uploader does it: ask where the upload stands, send the rest from
-      // there, and ask again if that did not go through. HEAD tells what is on disk at that moment,
-      // and however often it gives the same answer, the requests that were hung up on may not be
-      // done: one can still be waiting for its turn at the asset behind another that is syncing to
-      // disk. Each of them can get in the way once, in each of two ways. It adds the bytes it
-      // received after we asked, and our offset is refused with a 409 that names the new one. Or
-      // it gets to the asset after our request and takes it over, as any newer request does: ours
-      // is cut off without an answer, and what it had delivered by then is stored. (If that is
-      // still being written when we ask again, the next offset is refused as well. The request that
-      // took over then finds its own offset out of date and adds nothing, so there is still no
-      // more than one refusal for each hang-up.)
+      // Whatever arrived is a clean prefix, and the asset can still be finished and deleted. The
+      // test finishes it in two requests: first what is left of the chunk, which can be nothing,
+      // then the last ten bytes. Before each it asks where the upload stands and sends from there,
+      // and it asks again when a request did not go through. HEAD tells what is on disk at that
+      // moment, and however often it gives the same answer, the requests that were hung up on may
+      // not be done: one can still be waiting for its turn at the asset behind another that is
+      // syncing to disk. Each of them can get in the way once, in each of two ways. It adds the
+      // bytes it received after we asked, and our offset is refused with a 409 that names the new
+      // one. Or it gets to the asset after our request and takes it over, as a newer PUT for an
+      // asset does: ours is cut off without an answer unless the server has read it to the end, and
+      // of what it carried the server keeps at most what it had read by then, which is nothing if
+      // its turn at the asset had not come. (If that is still being written when we ask again, the
+      // next offset is refused as well. The request that took over then finds its own offset out of
+      // date and adds nothing, so there is still no more than one refusal for each hang-up.)
       //
-      // The loop ends: a round that does not end it counts a refusal or a cut-off, and one more of
-      // either than there were hang-ups fails the test. A request that is never answered runs into
-      // the time limit of the test.
+      // An answer to a request of ours, 409 or 204, names what is stored at the end of that
+      // request's turn at the asset, and every request that got to the asset before it is done by
+      // then. One that was hung up on and gets there later adds nothing as long as the asset is not
+      // deleted, because the asset has grown past the offset it named. So the asset is at rest from
+      // an answer until we send again, and a HEAD in between has to name exactly what the answer
+      // named. That is what the first request is for: its 204 says that the asset holds the chunk
+      // and nothing else. Every request that was hung up on named an offset below the end of the
+      // chunk, so none of them can add to an asset that holds the chunk, and HEAD, asked twice
+      // before the last ten bytes go out, has to say so.
+      //
+      // The loop ends: a round that does not end it counts a refusal or a cut-off, or it is the one
+      // round in which the first request is answered 204. One more refusal or cut-off than there
+      // were hang-ups fails the test, and a request that is never answered runs into the time limit
+      // of the test.
       let refused = 0;
       let cutOff = 0;
-      // What the server can have at the most. The hang-ups sent the chunk and nothing after it;
-      // the last ten bytes come with our own request, and where that is cut off, any part of what
-      // it carried may have been stored.
+      // What the server can have at the most: the chunk, which is all that the hang-ups and our
+      // first request carry, until a request with the last ten bytes is cut off. Of what that one
+      // carried, any part may have been stored.
       let sent = big.length;
+      // What the last answer named, as long as the asset is at rest there: -1 before the first
+      // answer and after a cut-off.
+      let restsAt = -1;
+      // Whether the first request has had its 204.
+      let chunkIn = false;
       let res: Response;
       for (;;) {
         const offset = await standsAt();
         expect(offset).toBeLessThanOrEqual(sent);
-        const rest = whole.subarray(offset);
+        if (restsAt >= 0) expect(offset).toBe(restsAt);
+        const end = chunkIn ? total : big.length;
+        const rest = whole.subarray(offset, end);
         // fetch rejects when the connection is cut before an answer came.
         const answer = await put(path, project.token, rest, offset, total).catch(() => null);
         if (answer === null) {
           expect(++cutOff).toBeLessThanOrEqual(hangUps);
-          sent = total;
+          sent = end;
+          restsAt = -1;
           continue;
         }
         res = answer;
-        if (res.status !== 409) break;
-        expect(++refused).toBeLessThanOrEqual(hangUps);
-        const stored = Number(res.headers.get('upload-offset'));
-        expect(stored).toBeGreaterThan(offset);
-        expect(stored).toBeLessThanOrEqual(sent);
-        named = stored;
-        // Reading the body leaves nothing of the answer on its connection.
-        expect(await res.json()).toEqual({ error: expect.any(String) });
+        if (res.status === 409) {
+          expect(++refused).toBeLessThanOrEqual(hangUps);
+          restsAt = Number(res.headers.get('upload-offset'));
+          expect(restsAt).toBeGreaterThan(offset);
+          expect(restsAt).toBeLessThanOrEqual(sent);
+          // Reading the body leaves nothing of the answer on its connection.
+          expect(await res.json()).toEqual({ error: expect.any(String) });
+          continue;
+        }
+        if (chunkIn) break;
+        expect(res.status).toBe(204);
+        expect(res.headers.get('upload-complete')).toBe('0');
+        expect(res.headers.get('upload-offset')).toBe(String(big.length));
+        restsAt = big.length;
+        expect(await standsAt()).toBe(restsAt);
+        chunkIn = true;
       }
       expect(res.status).toBe(204);
       expect(res.headers.get('upload-complete')).toBe('1');
+      expect(res.headers.get('upload-offset')).toBe(String(total));
       const body = Buffer.from(await (await api.fetch(path, { token: project.token })).arrayBuffer());
       expect(body.equals(whole)).toBe(true);
       expect((await api.fetch(path, { method: 'DELETE', token: project.token })).status).toBe(204);
+      // The finished asset is gone, and GET is the one to ask: it answers 404 as long as there is
+      // no complete upload. HEAD may find a new part, because a request that was hung up on and
+      // named offset 0 can get to the asset as late as this, and it rightly begins the upload anew.
+      expect((await api.fetch(path, { token: project.token })).status).toBe(404);
     });
 
     it('stores empty assets and falls back to a safe content type', async () => {
