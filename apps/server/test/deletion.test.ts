@@ -271,8 +271,10 @@ describe('deleting a project', () => {
     const size = 24 * 1024 * 1024;
     expect((await upload(api, project, 'asset_large', Buffer.alloc(size, 9))).status).toBe(204);
 
-    // Someone is downloading the file, slowly: the answer has begun and most of it is still to come.
+    // Someone is downloading the file and has stopped reading: the answer has begun and most of it
+    // is still to come.
     const url = new URL(api.base);
+    let readOn = (): void => {};
     const received = await new Promise<{ declared: number; got: Promise<number> }>((resolve, reject) => {
       const request = httpRequest(
         {
@@ -289,9 +291,8 @@ describe('deleting a project', () => {
             res.on('error', () => done(bytes));
             res.on('close', () => done(bytes));
           });
+          readOn = () => res.resume();
           resolve({ declared: Number(res.headers['content-length']), got });
-          // Read on only once the project is gone.
-          setTimeout(() => res.resume(), 500);
         },
       );
       request.on('error', reject);
@@ -299,11 +300,13 @@ describe('deleting a project', () => {
     });
     expect(received.declared).toBe(size);
 
-    const started = Date.now();
+    // The deletion does not wait for the download to end. Nobody reads the download before the
+    // deletion is answered, so it cannot end: a deletion that waited for it would have no answer,
+    // and the test would run out of time.
     expect((await remove(api, `/api/projects/${project.id}`, project.token)).status).toBe(204);
-    // The deletion does not wait for the download to end, and the download does not get to.
-    expect(Date.now() - started).toBeLessThan(400);
     expect(existsSync(join(dataDir, 'projects', project.id))).toBe(false);
+    // Read on only now that the project is gone: the download does not get to its end.
+    readOn();
     expect(await received.got).toBeLessThan(size);
     expect(logged).toEqual([]);
   });

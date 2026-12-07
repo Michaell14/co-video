@@ -113,3 +113,23 @@ export function atRate([fpsNum, fpsDen]: readonly [number, number]): Fixture {
   const f = fixture();
   return { ...f, p: applyEdits(f.p, [{ op: 'settings', patch: { fpsNum, fpsDen } }]) };
 }
+
+/**
+ * `p` with a count kept of how often its clips are looked at: every read of a property of one of
+ * them is a look. An operation that goes over the timeline once looks at each clip a fixed number
+ * of times, however many clips there are. One that goes over it again for every clip looks at them
+ * that many times more, and the count shows it on any machine, busy or not.
+ */
+export function counting(p: Project): { project: Project; looks: () => number } {
+  let looks = 0;
+  const clips: Record<string, Clip> = {};
+  for (const [id, clip] of Object.entries(p.clips)) {
+    clips[id] = new Proxy(clip, {
+      get(target, key, receiver) {
+        looks++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+  }
+  return { project: { ...p, clips }, looks: () => looks };
+}

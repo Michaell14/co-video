@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Stretcher, grainMeasures, stretchSpan } from '../src/audio/stretch';
+import { ROUNDS, costOf } from './cost';
 
 const RATE = 48000;
 
@@ -1078,38 +1079,43 @@ describe('Stretcher', () => {
     }
   });
 
-  it('stretches a second of stereo in well under a twentieth of a second, the first block included', () => {
+  it('stretches a second of stereo for under two seconds of the reference filter, a first block for under four', () => {
     const { speech, music } = signals();
-    const repeated = (signal: Float32Array, n: number) =>
-      Float32Array.from({ length: n }, (_, i) => signal[i % signal.length]);
+    const repeated = (signal: Float32Array, n: number): Float32Array => {
+      const out = new Float32Array(n);
+      for (let at = 0; at < n; at += signal.length) out.set(signal.subarray(0, n - at), at);
+      return out;
+    };
     for (const speed of [0.25, 0.5, 0.8, 1.25, 2, 4, 10]) {
       const seconds = 8;
       const n = Math.round((seconds * speed + 3) * RATE);
       const source = [repeated(speech, n), repeated(music, n)];
-      let best = Infinity;
-      for (let rep = 0; rep < 3; rep++) {
-        const t0 = performance.now();
-        stretch(source, steady(speed), 0, seconds * RATE);
-        best = Math.min(best, (performance.now() - t0) / seconds);
-      }
-      expect(best, `${speed}x`).toBeLessThan(40);
+      // The cost is processor time, in seconds of stereo that the reference of cost.ts gets through
+      // in the same time. The stream is made in blocks of two seconds, and the eight seconds are
+      // stretched a block at a time: a short piece of work lies close to the runs of the reference
+      // it is set against.
+      const block = 2 * RATE;
+      const each = costOf((round) => {
+        const n0 = (round % (seconds / 2)) * block;
+        stretch(source, steady(speed), n0, n0 + block);
+      });
+      const cost = each / 2;
+      expect(cost, `${speed}x`).toBeLessThan(2);
 
       // After a seek: the block the playhead is in, from nothing, once its stretch of the file is there.
       const media = steady(speed);
       const n0 = 4 * RATE + 1234;
       const [lo, hi] = stretchSpan(RATE, media, n0, n0 + 4096);
-      let first = Infinity;
-      for (let rep = 0; rep < 3; rep++) {
-        const stretcher = new Stretcher(2, RATE, media, n0, n0 + 4096);
-        const t0 = performance.now();
+      const fresh = Array.from({ length: ROUNDS }, () => new Stretcher(2, RATE, media, n0, n0 + 4096));
+      const first = costOf(() => {
+        const stretcher = fresh.pop()!;
         stretcher.push(
           lo,
           source.map((x) => x.subarray(lo, hi)),
         );
         expect(stretcher.take()!.data[0].length).toBe(4096);
-        first = Math.min(first, performance.now() - t0);
-      }
-      expect(first, `first block at ${speed}x`).toBeLessThan(60);
+      });
+      expect(first, `first block at ${speed}x`).toBeLessThan(4);
     }
   });
 });

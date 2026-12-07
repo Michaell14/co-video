@@ -722,13 +722,14 @@ that takes 8 ms to die away never is: it keeps an eighth of its height or more, 
 The work runs on the main thread, ahead of the playhead, where the mixer's conversion runs. The
 file is decoded forwards and the stretcher makes one block at a time; a preview gets a turn between
 decoded buffers (`AudioGraph.turn`, which also ends the read of a voice that has been stopped), and
-an export passes none. Guards on wall time in the unit tests hold a second of stereo to 40 ms of
-stretching, to 80 ms of reading at ten times the speed, and a first block to 60 ms; in the browser
-one stereo voice at 200 % measured 8 to 13 ms for each second of sound. A stretched voice is first
-heard when the block it starts in has been decoded and chained, which needs the file decoded to
-that block's far anchor: up to two seconds of the stream on, twenty seconds of the file at ten
-times the speed. A clip that plays backwards is read to its end before any of it is scheduled, as
-all reversed sound is.
+an export passes none. Guards in the unit tests hold the processor time of a second of stereo to
+that of two seconds of a reference filter for stretching and of six for reading at ten times the
+speed, and a first block to that of four (`packages/engine/test/cost.ts` has the reference, and why
+the clock is not what is read); in the browser one stereo voice at 200 % measured 8 to 13 ms for
+each second of sound. A stretched voice is first heard when the block it starts in has been decoded
+and chained, which needs the file decoded to that block's far anchor: up to two seconds of the
+stream on, twenty seconds of the file at ten times the speed. A clip that plays backwards is read
+to its end before any of it is scheduled, as all reversed sound is.
 
 **A change of format on the way.** A file's decoded sound can change sample rate or channel count.
 The stream is then two series of buffers, each on the grid of its own rate and silent where it has

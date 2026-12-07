@@ -40,7 +40,16 @@ import {
   trimRange,
 } from '../src';
 import type { Clip, Edit, ID, Keyframe, Project, RampPoint, RampShape } from '../src';
-import { FRAME_RATES, atRate, fixture, overlaps, random, randomRamp, type Fixture } from './helpers';
+import {
+  FRAME_RATES,
+  atRate,
+  counting,
+  fixture,
+  overlaps,
+  random,
+  randomRamp,
+  type Fixture,
+} from './helpers';
 
 const SHAPES = Object.keys(RAMP_SHAPES) as RampShape[];
 
@@ -1692,13 +1701,11 @@ describe('a ramp on linked clips', () => {
     const p = applyEdits(f.p, adds);
     const ramps: Record<ID, RampPoint[] | null> = {};
     for (const id of pictures) Object.assign(ramps, shaped(p, p.clips[id], 'rampUp').ramps);
-    let t0 = performance.now();
-    const on = setRamp(p, pictures, { ramps });
-    const onTook = performance.now() - t0;
+    const before = counting(p);
+    const on = setRamp(before.project, pictures, { ramps });
     const q = applyEdits(p, on);
-    t0 = performance.now();
-    const off = setSpeed(q, pictures, 0.5);
-    const offTook = performance.now() - t0;
+    const after = counting(q);
+    const off = setSpeed(after.project, pictures, 0.5);
     const r = applyEdits(q, off);
 
     expect(on).toHaveLength(count * 2);
@@ -1719,9 +1726,11 @@ describe('a ramp on linked clips', () => {
       }
     }
     expect(r.clips[pictures[count - 1]].duration).toBeGreaterThan(10);
-    // A timeline put in order again for every clip took most of a minute at this size.
-    expect(onTook).toBeLessThan(2000);
-    expect(offTook).toBeLessThan(2000);
+    // One pass looks at each clip a hundred to two hundred times, however many there are. A timeline
+    // put in order again for every clip looks at every clip for every clip: some fourteen thousand
+    // looks for each at this size, which took most of a minute.
+    expect(before.looks()).toBeLessThan(400 * 2 * count);
+    expect(after.looks()).toBeLessThan(550 * 2 * count);
   });
 });
 

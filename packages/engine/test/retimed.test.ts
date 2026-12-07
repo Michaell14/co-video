@@ -3,6 +3,7 @@ import type { WrappedAudioBuffer } from 'mediabunny';
 import { Resampler, reachNear } from '../src/audio/resample';
 import { Reader, Retimed, readSpan, type Sounding, type TimeMap } from '../src/audio/retimed';
 import type { SoundTrouble } from '../src/audio/sound';
+import { costOf } from './cost';
 
 const RATE = 48000;
 const BLOCK = 4096;
@@ -296,15 +297,20 @@ describe('Reader', () => {
     for (let n = place(3000) + 40; n < 6000; n++) expect(out[n]).toBe(0);
   });
 
-  it('reads a second of stereo at ten times the speed in well under a tenth of a second', () => {
+  it('reads a second of stereo at ten times the speed for under six seconds of the reference filter', () => {
     const source = [tone(440, 22 * RATE), tone(997, 22 * RATE)];
-    let best = Infinity;
-    for (let rep = 0; rep < 3; rep++) {
-      const t0 = performance.now();
-      along(source, steady(10, 0.5), 0, 2 * RATE);
-      best = Math.min(best, (performance.now() - t0) / 2);
-    }
-    expect(best).toBeLessThan(80);
+    // The cost is processor time, in seconds of stereo that the reference of cost.ts gets through
+    // in the same time. Two seconds of the stream are read, half a second at a time: a short piece
+    // of work lies close to the runs of the reference it is set against.
+    const half = RATE / 2;
+    const read = (round: number): void => {
+      const n0 = (round % 4) * half;
+      along(source, steady(10, 0.5), n0, n0 + half);
+    };
+    // The first reads are the slowest: the code is new to the engine that runs it. They are not counted.
+    for (let round = 0; round < 4; round++) read(round);
+    const cost = costOf(read) * 2;
+    expect(cost).toBeLessThan(6);
   });
 });
 

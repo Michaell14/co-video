@@ -30,7 +30,15 @@ export async function removeTempDirs(): Promise<void> {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 }
 
-export async function waitFor(condition: () => boolean, what = 'condition', timeoutMs = 5000): Promise<void> {
+/**
+ * Wait until `condition` holds. The limit only ends a wait for something that never comes: the
+ * wait is over as soon as the condition holds, so a long limit costs a passing test nothing.
+ */
+export async function waitFor(
+  condition: () => boolean,
+  what = 'condition',
+  timeoutMs = 15_000,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!condition()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
