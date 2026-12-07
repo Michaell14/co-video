@@ -767,14 +767,34 @@ describe('tandem server', () => {
       const project = await api.createProject();
       const path = `/api/projects/${project.id}/media/asset_hangup`;
       const url = new URL(api.base);
-      const big = Buffer.alloc(4 * 1024 * 1024, 7);
-      const total = big.length + 10;
+      // Every four bytes of the chunk are their own number, so bytes that were stored twice or in
+      // the wrong place show in what is served at the end. Bytes that are all alike would only
+      // show a wrong length.
+      const words = new Uint32Array(1024 * 1024);
+      for (let i = 0; i < words.length; i++) words[i] = i;
+      const big = Buffer.from(words.buffer);
+      const whole = Buffer.concat([big, Buffer.alloc(10, 9)]);
+      const total = whole.length;
+
+      // Where the server says the upload stands. It only adds to what it has stored, so it never
+      // names less than it has named before.
+      let named = 0;
+      const standsAt = async (): Promise<number> => {
+        const head = await api.fetch(path, { method: 'HEAD', token: project.token });
+        // 404 is the answer as long as nothing is stored.
+        expect([200, 404]).toContain(head.status);
+        const offset = head.status === 200 ? Number(head.headers.get('upload-offset')) : 0;
+        expect(offset).toBeGreaterThanOrEqual(named);
+        named = offset;
+        return offset;
+      };
 
       // Whole chunk written in one go, socket destroyed without waiting for the response.
+      let hangUps = 0;
       for (let attempt = 0; attempt < 3; attempt++) {
-        const head = await api.fetch(path, { method: 'HEAD', token: project.token });
-        const offset = head.status === 200 ? Number(head.headers.get('upload-offset')) : 0;
+        const offset = await standsAt();
         if (offset >= big.length) break;
+        hangUps++;
         await new Promise<void>((resolve) => {
           const socket = netConnect(Number(url.port), url.hostname, () => {
             socket.write(
@@ -790,23 +810,54 @@ describe('tandem server', () => {
         });
       }
 
-      // Whatever arrived is a clean prefix, and the asset can still be finished and deleted.
-      let offset = -1;
-      for (let i = 0; i < 100; i++) {
-        const head = await api.fetch(path, { method: 'HEAD', token: project.token });
-        const now = head.status === 200 ? Number(head.headers.get('upload-offset')) : 0;
-        if (now === offset) break;
-        offset = now;
-        await sleep(30);
+      // Whatever arrived is a clean prefix, and the asset can still be finished and deleted. It is
+      // finished the way an uploader does it: ask where the upload stands, send the rest from
+      // there, and ask again if that did not go through. HEAD tells what is on disk at that moment,
+      // and however often it gives the same answer, the requests that were hung up on may not be
+      // done: one can still be waiting for its turn at the asset behind another that is syncing to
+      // disk. Each of them can get in the way once, in each of two ways. It adds the bytes it
+      // received after we asked, and our offset is refused with a 409 that names the new one. Or
+      // it gets to the asset after our request and takes it over, as any newer request does: ours
+      // is cut off without an answer, and what it had delivered by then is stored. (If that is
+      // still being written when we ask again, the next offset is refused as well. The request that
+      // took over then finds its own offset out of date and adds nothing, so there is still no
+      // more than one refusal for each hang-up.)
+      //
+      // The loop ends: a round that does not end it counts a refusal or a cut-off, and one more of
+      // either than there were hang-ups fails the test. A request that is never answered runs into
+      // the time limit of the test.
+      let refused = 0;
+      let cutOff = 0;
+      // What the server can have at the most. The hang-ups sent the chunk and nothing after it;
+      // the last ten bytes come with our own request, and where that is cut off, any part of what
+      // it carried may have been stored.
+      let sent = big.length;
+      let res: Response;
+      for (;;) {
+        const offset = await standsAt();
+        expect(offset).toBeLessThanOrEqual(sent);
+        const rest = whole.subarray(offset);
+        // fetch rejects when the connection is cut before an answer came.
+        const answer = await put(path, project.token, rest, offset, total).catch(() => null);
+        if (answer === null) {
+          expect(++cutOff).toBeLessThanOrEqual(hangUps);
+          sent = total;
+          continue;
+        }
+        res = answer;
+        if (res.status !== 409) break;
+        expect(++refused).toBeLessThanOrEqual(hangUps);
+        const stored = Number(res.headers.get('upload-offset'));
+        expect(stored).toBeGreaterThan(offset);
+        expect(stored).toBeLessThanOrEqual(sent);
+        named = stored;
+        // Reading the body leaves nothing of the answer on its connection.
+        expect(await res.json()).toEqual({ error: expect.any(String) });
       }
-      expect(offset).toBeGreaterThanOrEqual(0);
-      expect(offset).toBeLessThanOrEqual(big.length);
-      const rest = Buffer.concat([big.subarray(offset), Buffer.alloc(10, 9)]);
-      const res = await put(path, project.token, rest, offset, total);
       expect(res.status).toBe(204);
       expect(res.headers.get('upload-complete')).toBe('1');
       const body = Buffer.from(await (await api.fetch(path, { token: project.token })).arrayBuffer());
-      expect(body.equals(Buffer.concat([big, Buffer.alloc(10, 9)]))).toBe(true);
+      expect(body.equals(whole)).toBe(true);
       expect((await api.fetch(path, { method: 'DELETE', token: project.token })).status).toBe(204);
     });
 
