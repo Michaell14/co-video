@@ -29,16 +29,19 @@ jobs:
       - run: pnpm build
 
   e2e:
-    # One worker on software WebGL takes about eight seconds a test, which for the whole suite is
-    # more than half an hour. Three shards (whole spec files each) keep a job near twelve minutes;
-    # the limit leaves room for the retries of a bad run.
-    name: End-to-end ${{ matrix.shard }}/3 (Chromium, software WebGL)
+    # One worker on software WebGL takes eight to twenty seconds a test on these runners (the specs
+    # that open several pages are the slow ones), more than an hour for the whole suite.
+    # A shard is a run of whole spec files, so shards come out uneven: of three, one ran past the
+    # limit. Of eight the longest should take about seventeen minutes (worked out from that run of
+    # three, not yet measured), which leaves the limit room for the retries of a bad run. When a
+    # shard comes near twenty minutes, add shards: the number stands in three places below.
+    name: End-to-end ${{ matrix.shard }}/8 (Chromium, software WebGL)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -49,7 +52,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:e2e --shard=${{ matrix.shard }}/3
+      - run: pnpm test:e2e --shard=${{ matrix.shard }}/8
       # A failed attempt leaves its trace, a screenshot and the page's accessibility tree.
       - uses: actions/upload-artifact@v4
         if: failure()
