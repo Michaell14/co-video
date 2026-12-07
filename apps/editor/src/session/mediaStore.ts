@@ -58,7 +58,7 @@ class TransferRefused extends Error {}
 
 /** Where an upload stands on the server. */
 interface UploadState {
-  /** How many bytes of the file the server holds, counted from the first. */
+  /** How many bytes of the file the server holds, counted from the first: all, once it is complete. */
   offset: number;
   /** The server has made the asset of them. Until then nobody can fetch it, however many it holds. */
   complete: boolean;

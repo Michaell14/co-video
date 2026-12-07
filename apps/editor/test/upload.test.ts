@@ -585,8 +585,8 @@ describe('uploading to the server', () => {
     expect(up.status()).toMatchObject({ uploading: null, transferError: null });
     await expectNotServed(project, 'asset_stopped', 0);
 
-    // Transfers are stopped when the server has gone and asked for again when it is back: the
-    // upload then runs as a new one. A store that was destroyed does nothing more.
+    // An upload that was stopped is not in the way of the next: asked for again, it runs as a new
+    // one. A store that was destroyed does nothing more.
     up.log.length = 0;
     if (stop === 'destroy') {
       expect(await up.upload()).toBe('retry');
@@ -805,8 +805,10 @@ describe.each(SIZES)('uploading a file of %i bytes, and what the answers say', (
     },
   );
 
-  // The word that the asset is complete ends an upload by itself, with fewer bytes named than the
-  // file has or with none: nothing the uploader could send changes an asset that is complete.
+  // The word that the asset is complete ends an upload by itself, whatever it says of the bytes:
+  // fewer than the file has, more, none or no number. Nothing the uploader could send changes an
+  // asset that is complete, and nothing but a deletion takes it away, so calling it an error would
+  // leave an error that every later attempt meets again.
   const done: Answers[] = [
     {
       name: 'its question is answered "complete" without a word about the bytes',
@@ -817,6 +819,26 @@ describe.each(SIZES)('uploading a file of %i bytes, and what the answers say', (
       name: 'a request is answered "complete" without a word about the bytes',
       taken: () => answer(204, undefined, '1'),
       log: [ASKED, `${request(0)} -> 204 complete 1`, 'uploaded'],
+    },
+    {
+      name: 'its question is answered "complete" with more bytes than the file has',
+      held: () => answer(200, SIZE + 1, '1'),
+      log: [`HEAD -> 200 offset ${SIZE + 1} complete 1`, 'uploaded'],
+    },
+    {
+      name: 'a request is answered "complete" with more bytes than the file has',
+      taken: () => answer(204, SIZE + 1, '1'),
+      log: [ASKED, `${request(0)} -> 204 offset ${SIZE + 1} complete 1`, 'uploaded'],
+    },
+    {
+      name: 'its question is answered "complete" with bytes that are no number',
+      held: () => answer(200, 'lots', '1'),
+      log: ['HEAD -> 200 offset lots complete 1', 'uploaded'],
+    },
+    {
+      name: 'a request is answered "complete" with bytes that are no number',
+      taken: () => answer(204, 'lots', '1'),
+      log: [ASKED, `${request(0)} -> 204 offset lots complete 1`, 'uploaded'],
     },
   ];
   const doneInside: Answers[] = [
