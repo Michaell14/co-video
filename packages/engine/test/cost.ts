@@ -14,6 +14,12 @@
  * after the other, so what is counted is the measured code and what V8 does for it. With
  * `--pool=threads` the files share one process and the figure takes in the other files' work:
  * these measures are not for that pool.
+ *
+ * The count of processor time moves in ticks. On Linux a tick is a microsecond or a few, and a
+ * reading is one run. A system may count in ticks as long as a run of the reference or longer, and
+ * one run then reads as nothing or as a whole tick. So what is read is first run until the count
+ * has moved on four ticks, and every reading is then of that many runs on end, divided by their
+ * number.
  */
 
 const TAPS = 256;
@@ -79,37 +85,88 @@ function reference(): number {
   return sum;
 }
 
-/** Processor time this process uses while `work` runs, in microseconds. */
-function processorTime(work: () => void): number {
-  const before = process.cpuUsage();
-  work();
-  const used = process.cpuUsage(before);
-  return used.user + used.system;
+/** Processor time this process has used so far, in microseconds. */
+function used(): number {
+  const { user, system } = process.cpuUsage();
+  return user + system;
 }
 
-/** How often `costOf` runs the work it measures. */
-export const ROUNDS = 7;
+/** Ticks the count of processor time has to move on for the runs of a reading to be enough. */
+const TICKS = 4;
+/** That in microseconds. Found before the first reading. */
+let least = 0;
+/** Runs of the reference in one reading. Found before the first reading. */
+let referenceRuns = 1;
+
+/** A tick of the count of processor time, in microseconds: the smallest of five moves it makes. */
+function tick(): number {
+  let smallest = Infinity;
+  let last = used();
+  for (let moves = 0; moves < 5;) {
+    const now = used();
+    if (now === last) continue;
+    smallest = Math.min(smallest, now - last);
+    last = now;
+    moves++;
+  }
+  return smallest;
+}
+
+/**
+ * Processor time this process uses for one run of `work`, in microseconds, read over `runs` runs
+ * on end. `ready` is called first, for what those runs need, and is not counted.
+ */
+function processorTime(work: () => void, runs: number, ready?: (runs: number) => void): number {
+  ready?.(runs);
+  const before = used();
+  for (let i = 0; i < runs; i++) work();
+  return (used() - before) / runs;
+}
+
+/**
+ * How many runs of `work` it takes for their readings to come to `least`. Where the count is fine
+ * that is one.
+ */
+function runsFor(work: () => void, ready?: (runs: number) => void): number {
+  let took = 0;
+  let runs = 0;
+  do {
+    took += processorTime(work, 1, ready);
+    runs++;
+  } while (took < least);
+  return runs;
+}
+
+/** The rounds of `costOf`. */
+const ROUNDS = 7;
 
 /**
  * The cost of `work`, in seconds of stereo at 48 kHz that the reference gets through in the same
- * processor time. `work` is run seven times and is told which round it is. Each run lies between
- * two runs of the reference and is set against the mean of the two. The cost is the third lowest
- * of the seven: what gets in the way of a run makes it slower (memory that is not in the cache
- * yet, a collection of garbage), so the lower rounds are the truer ones, and the lowest may be one
- * whose runs of the reference were held up themselves.
+ * processor time. `work` is read in seven rounds and is told which round it is. Each reading lies
+ * between two readings of the reference and is set against the mean of the two. The cost is the
+ * third lowest of the seven: what gets in the way of a run makes it slower (memory that is not in
+ * the cache yet, a collection of garbage), so the lower rounds are the truer ones, and the lowest
+ * may be one whose runs of the reference were held up themselves.
+ *
+ * How many runs a reading of `work` takes is found first, by running it: once where the count of
+ * processor time is fine, so that `work` is run eight times in all. `ready`, if given, is called
+ * before every reading with the number of runs to get ready for, and is not counted.
  */
-export function costOf(work: (round: number) => void): number {
+export function costOf(work: (round: number) => void, ready?: (runs: number) => void): number {
   const run = (): void => void (sums += reference());
   // The reference takes a few runs to reach the speed it then keeps.
   if (!settled) {
     for (let i = 0; i < SETTLING; i++) run();
+    least = TICKS * tick();
+    referenceRuns = runsFor(run);
     settled = true;
   }
-  let before = processorTime(run);
+  const runs = runsFor(() => work(0), ready);
+  let before = processorTime(run, referenceRuns);
   const ratios: number[] = [];
   for (let round = 0; round < ROUNDS; round++) {
-    const took = processorTime(() => work(round));
-    const after = processorTime(run);
+    const took = processorTime(() => work(round), runs, ready);
+    const after = processorTime(run, referenceRuns);
     ratios.push((2 * took) / (before + after));
     before = after;
   }

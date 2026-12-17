@@ -892,9 +892,11 @@ describe('media that nothing refers to', () => {
     const tsx = createRequire(import.meta.url).resolve('tsx/cli');
     const entry = join(dirname(fileURLToPath(import.meta.url)), '../src/index.ts');
     const dataDir = await tempDir();
+    // tsx leaves a folder in the temp folder it finds. It is given one that is removed after the tests.
+    const env = { ...process.env, DATA_DIR: dataDir, TMPDIR: dataDir, PORT: '0' };
     for (const value of ['-1', '1.5', 'a day', '1e400']) {
       const run = spawnSync(process.execPath, [tsx, entry], {
-        env: { ...process.env, DATA_DIR: dataDir, PORT: '0', UNUSED_MEDIA_EXPIRY_HOURS: value },
+        env: { ...env, UNUSED_MEDIA_EXPIRY_HOURS: value },
         encoding: 'utf8',
         timeout: 15_000,
       });

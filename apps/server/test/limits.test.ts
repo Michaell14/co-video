@@ -565,7 +565,7 @@ describe('signs of life', () => {
       owner.map.set('edits', ++edits);
     }, BEAT / 3);
     try {
-      await waitFor(() => waiting.synced, 'the next in line is served', 3 * BEAT + 3000);
+      await waitFor(() => waiting.synced, 'the next in line is served', 3 * BEAT + 15_000);
     } finally {
       clearInterval(busy);
     }

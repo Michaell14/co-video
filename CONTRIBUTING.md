@@ -22,13 +22,16 @@ pnpm test:e2e     # Playwright: real editor + real server + real render engine
 pnpm test:smoke   # builds everything, then opens the production build in a browser
 ```
 
-Three unit tests hold the engine's sound work to a budget: stretching a second of stereo and the
-first block after a seek (`packages/engine/test/stretch.test.ts`), and reading such a second at ten
-times the speed along a speed ramp (`packages/engine/test/retimed.test.ts`). They do not read the
-clock, which fails a test on a machine that is busy with something else. The work is run between
-runs of a reference filter in the same process, and its cost is what the reference gets through in
-the same processor time (`packages/engine/test/cost.ts`). One test in the browser is still a guard
-on wall time: that stretching one voice of a preview costs under 60 ms for a second of sound
+Two unit tests hold the engine's sound work to three budgets: stretching a second of stereo and the
+first block after a seek (`packages/engine/test/stretch.test.ts`), and the reader of a speed ramp
+reading such a second at ten times the speed (`packages/engine/test/retimed.test.ts`). They do not
+read the clock, which fails a test on a machine that is busy with something else. The work is run
+between runs of a reference filter in the same process, and its cost is what the reference gets
+through in the same processor time (`packages/engine/test/cost.ts`). Three unit tests still read
+the clock. Two of them allow many times what they measure (`packages/core/test/query.test.ts`,
+`packages/core/test/ripple.test.ts`). The third gives a server four seconds to close, two of which
+are the server's own grace (`apps/server/test/server.test.ts`). One test in the browser is still a
+guard on wall time: that stretching one voice of a preview costs under 60 ms for a second of sound
 (`e2e/engine-ramp.spec.ts`). It can fail on a busy machine; run it again by itself before looking
 for a cause in your change.
 

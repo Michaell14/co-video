@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Stretcher, grainMeasures, stretchSpan } from '../src/audio/stretch';
-import { ROUNDS, costOf } from './cost';
+import { costOf } from './cost';
 
 const RATE = 48000;
 
@@ -1106,15 +1106,21 @@ describe('Stretcher', () => {
       const media = steady(speed);
       const n0 = 4 * RATE + 1234;
       const [lo, hi] = stretchSpan(RATE, media, n0, n0 + 4096);
-      const fresh = Array.from({ length: ROUNDS }, () => new Stretcher(2, RATE, media, n0, n0 + 4096));
-      const first = costOf(() => {
-        const stretcher = fresh.pop()!;
-        stretcher.push(
-          lo,
-          source.map((x) => x.subarray(lo, hi)),
-        );
-        expect(stretcher.take()!.data[0].length).toBe(4096);
-      });
+      const fresh: Stretcher[] = [];
+      const first = costOf(
+        () => {
+          const stretcher = fresh.pop()!;
+          stretcher.push(
+            lo,
+            source.map((x) => x.subarray(lo, hi)),
+          );
+          expect(stretcher.take()!.data[0].length).toBe(4096);
+        },
+        // A new stretcher for every run, made where it is not counted.
+        (runs) => {
+          for (let i = 0; i < runs; i++) fresh.push(new Stretcher(2, RATE, media, n0, n0 + 4096));
+        },
+      );
       expect(first, `first block at ${speed}x`).toBeLessThan(4);
     }
   });
