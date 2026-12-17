@@ -564,11 +564,22 @@ describe('signs of life', () => {
       greedy.requestSync();
       owner.map.set('edits', ++edits);
     }, BEAT / 3);
+    // The server pings every connection it finds alive once a heartbeat, the owner's among them: the
+    // pings that reach the owner from here on are the heartbeats the next in line is kept waiting.
+    const before = owner.pings;
     try {
+      // The limit is against a hang and nothing else: an ending that comes ten heartbeats late is
+      // well within it. The count below is the line that tells a late ending from one in time.
       await waitFor(() => waiting.synced, 'the next in line is served', 3 * BEAT + 15_000);
     } finally {
       clearInterval(busy);
     }
+    // The connection is ended at the second heartbeat after it stopped reading, and the next in line
+    // has its copy about when the third is due: 2 pings as a rule, at times 1 or 3. Ended at the
+    // eleventh heartbeat it would be 11. Heartbeats are counted and not milliseconds because the
+    // server's timer shares the one thread with these clients: while that thread is held up, or
+    // busy with the copy, no heartbeat passes either.
+    expect(owner.pings - before, 'heartbeats until the next in line was served').toBeLessThan(10);
     expect((waiting.map.get('blob') as string).length).toBe(24 * MIB);
     greedy.resume();
     await waitFor(() => greedy.closed, 'the client notices that the connection is gone', 15_000);

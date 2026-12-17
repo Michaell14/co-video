@@ -297,20 +297,16 @@ describe('Reader', () => {
     for (let n = place(3000) + 40; n < 6000; n++) expect(out[n]).toBe(0);
   });
 
-  it('reads a second of stereo at ten times the speed for under six seconds of the reference filter', () => {
+  it('reads a second of stereo at ten times the speed for under five seconds of the reference filter', () => {
     const source = [tone(440, 22 * RATE), tone(997, 22 * RATE)];
     // The cost is processor time, in seconds of stereo that the reference of cost.ts gets through
-    // in the same time. Two seconds of the stream are read, half a second at a time: a short piece
-    // of work lies close to the runs of the reference it is set against.
-    const half = RATE / 2;
-    const read = (round: number): void => {
-      const n0 = (round % 4) * half;
-      along(source, steady(10, 0.5), n0, n0 + half);
-    };
+    // in the same time. What is measured is one read of two seconds of the stream, with one reader,
+    // and it is the same read every time: a part of it that became slow would be slow in every one.
+    const read = (): void => void along(source, steady(10, 0.5), 0, 2 * RATE);
     // The first reads are the slowest: the code is new to the engine that runs it. They are not counted.
-    for (let round = 0; round < 4; round++) read(round);
-    const cost = costOf(read) * 2;
-    expect(cost).toBeLessThan(6);
+    for (let i = 0; i < 2; i++) read();
+    const cost = costOf(read) / 2;
+    expect(cost).toBeLessThan(5);
   });
 });
 

@@ -1091,15 +1091,10 @@ describe('Stretcher', () => {
       const n = Math.round((seconds * speed + 3) * RATE);
       const source = [repeated(speech, n), repeated(music, n)];
       // The cost is processor time, in seconds of stereo that the reference of cost.ts gets through
-      // in the same time. The stream is made in blocks of two seconds, and the eight seconds are
-      // stretched a block at a time: a short piece of work lies close to the runs of the reference
-      // it is set against.
-      const block = 2 * RATE;
-      const each = costOf((round) => {
-        const n0 = (round % (seconds / 2)) * block;
-        stretch(source, steady(speed), n0, n0 + block);
-      });
-      const cost = each / 2;
+      // in the same time. What is measured is one stretch of the eight seconds, with one stretcher,
+      // and it is the same stretch every time: a part of it that became slow would be slow in
+      // every one.
+      const cost = costOf(() => void stretch(source, steady(speed), 0, seconds * RATE)) / seconds;
       expect(cost, `${speed}x`).toBeLessThan(2);
 
       // After a seek: the block the playhead is in, from nothing, once its stretch of the file is there.

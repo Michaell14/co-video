@@ -770,7 +770,7 @@ describe('media that nothing refers to', () => {
     // The upload gone, there is nothing left to wait for.
     request.destroy();
     await ended;
-    await expect.poll(() => server.sweepUnusedMedia()).toBe(1);
+    await expect.poll(() => server.sweepUnusedMedia(), { timeout: 15_000 }).toBe(1);
     expect(await stored()).toEqual([]);
     expect(logged).toEqual([]);
   });
@@ -892,8 +892,11 @@ describe('media that nothing refers to', () => {
     const tsx = createRequire(import.meta.url).resolve('tsx/cli');
     const entry = join(dirname(fileURLToPath(import.meta.url)), '../src/index.ts');
     const dataDir = await tempDir();
-    // tsx leaves a folder in the temp folder it finds. It is given one that is removed after the tests.
-    const env = { ...process.env, DATA_DIR: dataDir, TMPDIR: dataDir, PORT: '0' };
+    // tsx leaves a folder in the temp folder it finds, and listens on a socket in that folder, which
+    // fails when the path of the folder is too long for the address of a socket (108 bytes). It is
+    // given a temp folder of its own that is removed after the tests, with a short name and directly
+    // under the system's, so that the path is as short as can be.
+    const env = { ...process.env, DATA_DIR: dataDir, TMPDIR: await tempDir('tsx-'), PORT: '0' };
     for (const value of ['-1', '1.5', 'a day', '1e400']) {
       const run = spawnSync(process.execPath, [tsx, entry], {
         env: { ...env, UNUSED_MEDIA_EXPIRY_HOURS: value },

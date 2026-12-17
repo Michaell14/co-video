@@ -13,7 +13,8 @@
  * each test file in a process of its own (its default pool, `forks`) and the tests of a file one
  * after the other, so what is counted is the measured code and what V8 does for it. With
  * `--pool=threads` the files share one process and the figure takes in the other files' work:
- * these measures are not for that pool.
+ * these measures are not for that pool. Time in which the work waits and the processor does
+ * nothing for it is not counted either: a wait put into the work does not show in its cost.
  *
  * The count of processor time moves in ticks. On Linux a tick is a microsecond or a few, and a
  * reading is one run. A system may count in ticks as long as a run of the reference or longer, and
@@ -142,17 +143,22 @@ const ROUNDS = 7;
 
 /**
  * The cost of `work`, in seconds of stereo at 48 kHz that the reference gets through in the same
- * processor time. `work` is read in seven rounds and is told which round it is. Each reading lies
- * between two readings of the reference and is set against the mean of the two. The cost is the
- * third lowest of the seven: what gets in the way of a run makes it slower (memory that is not in
- * the cache yet, a collection of garbage), so the lower rounds are the truer ones, and the lowest
- * may be one whose runs of the reference were held up themselves.
+ * processor time. `work` is read in seven rounds, and every round does the same work. Each reading
+ * lies between two readings of the reference and is set against the mean of the two. The cost is
+ * the third lowest of the seven: what gets in the way of a run makes it slower (memory that is not
+ * in the cache yet, a collection of garbage), so the lower rounds are the truer ones, and the
+ * lowest may be one whose runs of the reference were held up themselves.
+ *
+ * `work` is not told which round it is, because the rounds must not differ. If they did different
+ * pieces of the work, a slowdown in some of the pieces would make only their rounds slow, and as
+ * long as three rounds did other pieces the third lowest would not show it. So all that is held to
+ * a budget is done in every round.
  *
  * How many runs a reading of `work` takes is found first, by running it: once where the count of
  * processor time is fine, so that `work` is run eight times in all. `ready`, if given, is called
  * before every reading with the number of runs to get ready for, and is not counted.
  */
-export function costOf(work: (round: number) => void, ready?: (runs: number) => void): number {
+export function costOf(work: () => void, ready?: (runs: number) => void): number {
   const run = (): void => void (sums += reference());
   // The reference takes a few runs to reach the speed it then keeps.
   if (!settled) {
@@ -161,11 +167,11 @@ export function costOf(work: (round: number) => void, ready?: (runs: number) => 
     referenceRuns = runsFor(run);
     settled = true;
   }
-  const runs = runsFor(() => work(0), ready);
+  const runs = runsFor(work, ready);
   let before = processorTime(run, referenceRuns);
   const ratios: number[] = [];
   for (let round = 0; round < ROUNDS; round++) {
-    const took = processorTime(() => work(round), runs, ready);
+    const took = processorTime(work, runs, ready);
     const after = processorTime(run, referenceRuns);
     ratios.push((2 * took) / (before + after));
     before = after;

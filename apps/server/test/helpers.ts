@@ -184,6 +184,8 @@ export class TestClient {
   presenceMessages = 0;
   presenceBeforeSync = 0;
   closed = false;
+  /** How many pings of the server have arrived: it sends one a heartbeat to a connection it finds alive. */
+  pings = 0;
   /** The code the connection was closed with, once it is. */
   closeCode: number | null = null;
   private readonly ws: WebSocket;
@@ -209,6 +211,7 @@ export class TestClient {
       this.closeCode = code;
     });
     this.ws.on('message', (data: Buffer) => this.onMessage(new Uint8Array(data)));
+    this.ws.on('ping', () => this.pings++);
 
     this.doc.on('update', (update: Uint8Array, origin: unknown) => {
       if (origin === this) return; // came from the server

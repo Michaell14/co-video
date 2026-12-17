@@ -723,7 +723,7 @@ The work runs on the main thread, ahead of the playhead, where the mixer's conve
 file is decoded forwards and the stretcher makes one block at a time; a preview gets a turn between
 decoded buffers (`AudioGraph.turn`, which also ends the read of a voice that has been stopped), and
 an export passes none. Guards in the unit tests hold the processor time of a second of stereo to
-that of two seconds of a reference filter for stretching and of six for reading at ten times the
+that of two seconds of a reference filter for stretching and of five for reading at ten times the
 speed, and a first block to that of four (`packages/engine/test/cost.ts` has the reference, and why
 the clock is not what is read); in the browser one stereo voice at 200 % measured 8 to 13 ms for
 each second of sound. A stretched voice is first heard when the block it starts in has been decoded
