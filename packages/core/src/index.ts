@@ -16,6 +16,7 @@ export * from './overlaps';
 export * from './ops';
 export * from './compound';
 export * from './frame';
+export * from './mixdown';
 export * from './color';
 export * from './presence';
 export * from './review';

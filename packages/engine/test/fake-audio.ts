@@ -1,0 +1,245 @@
+/**
+ * A stand-in for a Web Audio context that makes no sound and remembers everything: which nodes
+ * were made, what each is connected to, what was written to each parameter, and which samples of
+ * which buffer each source was told to play when. The mixer builds its graph on it as it does on a
+ * browser's context, and a test reads off what was built.
+ */
+import type { WrappedAudioBuffer } from 'mediabunny';
+import type { MediaLibrary } from '../src/media/library';
+import type { SoundTrouble } from '../src/audio/sound';
+
+/** What was written to a parameter, in order: the call, then its numbers. */
+export type ParamEvent = ['set' | 'ramp' | 'target' | 'cancel', ...number[]];
+
+export class FakeParam {
+  events: ParamEvent[] = [];
+  constructor(public value: number) {}
+  setValueAtTime(value: number, time: number): this {
+    this.events.push(['set', value, time]);
+    return this;
+  }
+  linearRampToValueAtTime(value: number, time: number): this {
+    this.events.push(['ramp', value, time]);
+    return this;
+  }
+  setTargetAtTime(value: number, time: number, constant: number): this {
+    this.events.push(['target', value, time, constant]);
+    return this;
+  }
+  cancelScheduledValues(time: number): this {
+    this.events.push(['cancel', time]);
+    return this;
+  }
+  /** How many times everything written from some time on was taken back: once for each envelope written. */
+  get written(): number {
+    return this.events.filter((e) => e[0] === 'cancel').length;
+  }
+}
+
+export type NodeKind =
+  'gain' | 'biquad' | 'compressor' | 'panner' | 'analyser' | 'splitter' | 'source' | 'destination';
+
+export class FakeNode {
+  /** The nodes this one plays into. */
+  readonly outs = new Set<FakeNode>();
+  /** How many times it was disconnected. */
+  unplugged = 0;
+  channelCount = 2;
+  channelCountMode = 'max';
+  channelInterpretation = 'speakers';
+  // A gain's.
+  gain = new FakeParam(1);
+  // A panner's.
+  pan = new FakeParam(0);
+  // A filter's.
+  type = '';
+  frequency = new FakeParam(350);
+  Q = new FakeParam(1);
+  // A compressor's.
+  threshold = new FakeParam(-24);
+  ratio = new FakeParam(12);
+  attack = new FakeParam(0.003);
+  release = new FakeParam(0.25);
+  knee = new FakeParam(30);
+  // An analyser's.
+  fftSize = 2048;
+  // A source's.
+  buffer: FakeBuffer | null = null;
+  playbackRate = new FakeParam(1);
+  onended: (() => void) | null = null;
+  /** `start(when, offset, duration)` as it was called; null until it is. */
+  started: { when: number; offset: number; duration: number | undefined } | null = null;
+  stopped = false;
+
+  constructor(
+    readonly kind: NodeKind,
+    readonly context: FakeContext,
+  ) {}
+
+  connect(to: FakeNode): FakeNode {
+    this.outs.add(to);
+    return to;
+  }
+  disconnect(): void {
+    this.unplugged++;
+    this.outs.clear();
+  }
+  start(when = 0, offset = 0, duration?: number): void {
+    this.started = { when, offset, duration };
+  }
+  stop(): void {
+    this.stopped = true;
+  }
+  getFloatTimeDomainData(into: Float32Array): void {
+    into.fill(0);
+  }
+}
+
+export class FakeBuffer {
+  readonly duration: number;
+  readonly data: Float32Array[];
+  constructor(
+    readonly numberOfChannels: number,
+    readonly length: number,
+    readonly sampleRate: number,
+  ) {
+    this.duration = length / sampleRate;
+    this.data = Array.from({ length: numberOfChannels }, () => new Float32Array(length));
+  }
+  getChannelData(c: number): Float32Array {
+    return this.data[c];
+  }
+  copyToChannel(from: Float32Array, c: number): void {
+    this.data[c].set(from);
+  }
+  copyFromChannel(into: Float32Array, c: number): void {
+    into.set(this.data[c].subarray(0, into.length));
+  }
+}
+
+export class FakeContext {
+  currentTime = 0;
+  readonly made: FakeNode[] = [];
+  readonly destination = new FakeNode('destination', this);
+  constructor(readonly sampleRate = 48000) {}
+
+  private make(kind: NodeKind): FakeNode {
+    const node = new FakeNode(kind, this);
+    this.made.push(node);
+    return node;
+  }
+  createGain = (): FakeNode => this.make('gain');
+  createBiquadFilter = (): FakeNode => this.make('biquad');
+  createDynamicsCompressor = (): FakeNode => this.make('compressor');
+  createStereoPanner = (): FakeNode => this.make('panner');
+  createAnalyser = (): FakeNode => this.make('analyser');
+  createChannelSplitter = (): FakeNode => this.make('splitter');
+  createBufferSource = (): FakeNode => this.make('source');
+  createBuffer = (channels: number, length: number, rate: number): FakeBuffer =>
+    new FakeBuffer(channels, length, rate);
+
+  /** As a browser's context, for whoever builds on it. */
+  get real(): BaseAudioContext {
+    return this as unknown as BaseAudioContext;
+  }
+
+  /** How many nodes of each kind have been made. */
+  count(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const n of this.made) out[n.kind] = (out[n.kind] ?? 0) + 1;
+    return out;
+  }
+
+  /** The sources that were told to play and not stopped since. */
+  playing(): FakeNode[] {
+    return this.made.filter((n) => n.kind === 'source' && n.started && !n.stopped);
+  }
+}
+
+/**
+ * The nodes sound passes on its way from `node` to the speakers, `node` first. Where a node plays
+ * into two (a track into the master and into its meter) the way that goes on to the speakers is
+ * followed. Ends early at a node that plays into nothing.
+ */
+export function wayOut(node: FakeNode): FakeNode[] {
+  const reaches = (n: FakeNode, seen = new Set<FakeNode>()): boolean =>
+    n.kind === 'destination' || (!seen.has(n) && [...n.outs].some((o) => reaches(o, seen.add(n))));
+  const way = [node];
+  for (let at = node; at.kind !== 'destination';) {
+    const next = [...at.outs].find((o) => reaches(o));
+    if (!next) break;
+    way.push((at = next));
+  }
+  return way;
+}
+
+/** The kinds of the nodes on the way out, for comparing two ways. */
+export const kinds = (way: FakeNode[]): string => way.map((n) => n.kind).join(' > ');
+
+/** Samples of a file that stand for their own place in it: sample `i` is `i + 1`, exact up to 2²⁴. */
+export const BLOCK = 1024;
+
+/**
+ * A file's sound as its decoder gives it, for `Sound.prototype.buffers` to be replaced by: buffers
+ * of `BLOCK` samples at `rate` in which every sample is its index in the file plus one, the buffer
+ * that holds `from` first and then every one that starts before `to`. `asked` gets each read.
+ */
+export function countingSound(rate: number, seconds: number, asked: [number, number][] = []) {
+  const blocks = Math.ceil((seconds * rate) / BLOCK);
+  return async function* (
+    from: number | undefined,
+    to: number | undefined,
+    _report: (trouble: SoundTrouble) => void,
+  ): AsyncGenerator<WrappedAudioBuffer, void, unknown> {
+    asked.push([from ?? 0, to ?? seconds]);
+    const first = Math.max(0, Math.min(blocks - 1, Math.floor(((from ?? 0) * rate) / BLOCK + 1e-9)));
+    for (let b = first; b < blocks && (b * BLOCK) / rate < (to ?? seconds); b++) {
+      const buffer = new FakeBuffer(1, BLOCK, rate);
+      for (let i = 0; i < BLOCK; i++) buffer.data[0][i] = b * BLOCK + i + 1;
+      yield {
+        buffer: buffer as unknown as AudioBuffer,
+        timestamp: (b * BLOCK) / rate,
+        duration: BLOCK / rate,
+      };
+    }
+  };
+}
+
+/**
+ * What the sources that play into `into` (or all that play, without it) put on the output, sample
+ * by sample: for each output sample that one of them plays, the value it plays there. Only for
+ * sources that play their buffer as it is, one sample of it to one of the output. A sample that
+ * two of them play, or one that is placed between two samples, throws.
+ */
+export function heardOn(ctx: FakeContext, into?: FakeNode): Map<number, number> {
+  const out = new Map<number, number>();
+  const rate = ctx.sampleRate;
+  for (const node of ctx.playing()) {
+    if (into && !node.outs.has(into)) continue;
+    const { when, offset, duration } = node.started!;
+    const buffer = node.buffer!;
+    if (buffer.sampleRate !== rate || node.playbackRate.value !== 1) throw new Error('not played as it is');
+    const at = when * rate;
+    const first = offset * rate;
+    if (Math.abs(at - Math.round(at)) > 1e-6 || Math.abs(first - Math.round(first)) > 1e-6)
+      throw new Error(`between samples: ${at}, ${first}`);
+    const count =
+      duration === undefined ? buffer.length - Math.round(first) : Math.ceil(duration * rate - 1e-6);
+    for (let i = 0; i < count; i++) {
+      const n = Math.round(at) + i;
+      if (out.has(n)) throw new Error(`sample ${n} is played twice`);
+      out.set(n, buffer.data[0][Math.round(first) + i]);
+    }
+  }
+  return out;
+}
+
+/** A library in which every file in `have` opens as sound at `rate`, and every other is missing. */
+export function fakeLibrary(have: readonly string[], rate = 48000): MediaLibrary {
+  return {
+    open: async (assetId: string) =>
+      have.includes(assetId)
+        ? { assetId, audio: { getSampleRate: async () => rate }, audioDecodable: true, audioStart: 0 }
+        : 'missing',
+  } as unknown as MediaLibrary;
+}
