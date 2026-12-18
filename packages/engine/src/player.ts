@@ -4,21 +4,22 @@
  * Owns the compositor, the decode sources and the audio graph, and runs the master clock. While
  * playing, the AudioContext is the clock (so picture follows sound, never the other way round); the
  * render loop simply draws whichever frame the clock says is current.
+ *
+ * It plays the timeline the project it is given shows: the main one, or that of a compound clip
+ * that has been opened (`Project.seq`). Frames, the end of the timeline and the range are that
+ * timeline's own.
  */
 import {
-  clipEnd,
-  clipsOnTrack,
-  findIndexAtOrBefore,
+  everyClip,
+  everySequence,
   getEffectDef,
   getTransitionDef,
   resolveFrame,
   secondsToFrames,
   sequenceEnd,
-  sourceTimeAt,
   tracksOf,
   framesToSeconds,
-  type Clip,
-  type ClipLayer,
+  upcomingVideo,
   type EffectDef,
   type Project,
   type TransitionDef,
@@ -113,7 +114,8 @@ export class Player {
   private refresh = 0;
   private adaptSince = 0;
   private warmTimer: ReturnType<typeof setTimeout> | null = null;
-  private warmedFor: Project['clips'] | null = null;
+  /** The clips the shaders were last compiled for: those of every sequence, one record each. */
+  private warmedFor: readonly Project['clips'][] | null = null;
   /** Tick rate before the step being evaluated; 0 = no step pending. */
   private adaptTrial = 0;
   /** After a step that did not help, do not probe again until this time. */
@@ -255,19 +257,39 @@ export class Player {
   }
 
   /**
+   * The clips of every sequence of `project`, one record for each. A record is a new object when
+   * a clip in its sequence has changed and the same one for as long as none has, so two such
+   * lists with the same records hold the same clips.
+   */
+  private static clipRecords(project: Project): Project['clips'][] {
+    const records: Project['clips'][] = [];
+    const all = everySequence(project);
+    for (const id in all) records.push(all[id].clips);
+    return records;
+  }
+
+  /** Whether the shaders have been compiled for the clips the project has now. */
+  private isWarm(): boolean {
+    const was = this.warmedFor;
+    if (!was) return false;
+    const now = Player.clipRecords(this.project);
+    return now.length === was.length && now.every((record, i) => record === was[i]);
+  }
+
+  /**
    * Compile the shaders this project uses ahead of time, one per idle slice, so that the first frame
-   * with a given effect or transition does not stall playback while its program links.
+   * with a given effect or transition does not stall playback while its program links. The clips
+   * inside compound clips count like those on the timeline being shown: they are drawn with it.
    */
   private scheduleWarm(): void {
-    if (this.warmTimer || this.disposed || this.warmedFor === this.project.clips) return;
+    if (this.warmTimer || this.disposed || this.isWarm()) return;
     this.warmTimer = setTimeout(() => {
       this.warmTimer = null;
       if (this.disposed) return;
-      const clips = this.project.clips;
+      const project = this.project;
       const effects = new Set<EffectDef>();
       const transitions = new Set<TransitionDef>();
-      for (const id in clips) {
-        const clip = clips[id];
+      for (const clip of everyClip(project)) {
         for (const inst of clip.effects) {
           const def = getEffectDef(inst.type);
           if (def) effects.add(def);
@@ -278,7 +300,7 @@ export class Player {
         }
       }
       if (warmNext(this.compositor.glx, effects, transitions)) this.scheduleWarm();
-      else this.warmedFor = clips;
+      else this.warmedFor = Player.clipRecords(project);
     }, 40);
   }
 
@@ -698,50 +720,19 @@ export class Player {
   }
 
   /**
-   * Whether `clip` starts with the frame that follows the last one of `prev`, the clip before it on
-   * its track: two pieces of one take, cut and left where they were. The decoder that plays `prev`
-   * then has that frame ready, and `clip` takes it over at the cut (see `SourceManager.prepare`).
+   * Start decoders for the clips that come into the picture within the next second, so that cuts
+   * play without a hitch: those of the timeline being played and those inside its compound clips,
+   * each as the layer that will first draw it (see `upcomingVideo`).
    */
-  private continues(prev: Clip | undefined, clip: Clip): boolean {
-    if (!prev || !prev.enabled || prev.type !== 'video' || prev.assetId !== clip.assetId) return false;
-    if (prev.reverse !== clip.reverse || clipEnd(prev) !== clip.start || clip.transIn) return false;
-    const next = sourceTimeAt(prev, clip.start - prev.start, this.project);
-    return Math.abs(sourceTimeAt(clip, 0, this.project) - next) < 0.5 / this.fps();
-  }
-
-  /** Start decoders for clips that begin within the next second so cuts play without a hitch. */
   private prewarm(frame: number): void {
     const upcoming: UpcomingClip[] = [];
-    const horizon = frame + Math.ceil(this.fps() * Math.max(1, this.state.rate));
     // Backwards, clips are entered at their ends, where a decoder would have to be started
     // differently; a shuttle in reverse is not warmed up for.
-    for (const track of this.state.rate < 0 ? [] : tracksOf(this.project).video) {
-      if (track.hidden) continue;
-      const clips = clipsOnTrack(this.project, track.id);
-      for (let i = findIndexAtOrBefore(clips, frame) + 1; i < clips.length; i++) {
-        const clip = clips[i];
-        if (clip.start > horizon) break;
-        if (clip.type !== 'video' || !clip.assetId || !clip.enabled) continue;
-        if (this.continues(clips[i - 1], clip)) continue;
-        const lead = clip.transIn ? Math.floor(clip.transIn.duration / 2) : 0;
-        const first = clip.start - lead;
-        if (first <= frame) continue;
-        const desc = resolveFrame(this.project, Math.max(first, 0));
-        let found: ClipLayer | null = null;
-        for (const l of desc.layers) {
-          if (l.kind === 'clip' && l.layer.clip.id === clip.id) found = l.layer;
-          else if (l.kind === 'transition') {
-            if (l.b?.clip.id === clip.id) found = l.b;
-            else if (l.a?.clip.id === clip.id) found = l.a;
-          }
-        }
-        if (found)
-          upcoming.push({
-            clipId: clip.id,
-            assetId: clip.assetId,
-            reverse: clip.reverse,
-            sourceTime: found.sourceTime,
-          });
+    if (this.state.rate >= 0) {
+      const horizon = frame + Math.ceil(this.fps() * Math.max(1, this.state.rate));
+      for (const l of upcomingVideo(this.project, frame, horizon)) {
+        const assetId = l.clip.assetId;
+        if (assetId) upcoming.push({ key: l.key, assetId, backwards: l.backwards, sourceTime: l.sourceTime });
       }
     }
     this.sources.prewarm(upcoming);

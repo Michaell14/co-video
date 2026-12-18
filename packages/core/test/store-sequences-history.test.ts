@@ -472,7 +472,9 @@ describe('a change of frame rate in a project with compound clips', () => {
       undoable: false,
     });
     s.look('E');
-    const edits = changeFrameRate(s.get(), 60, 1);
+    // A rate change names every clip of every sequence itself. What the store re-times on its own
+    // is what a list leaves out: here the list is cut down to the setting alone.
+    const edits = changeFrameRate(s.get(), 60, 1).filter((e) => e.op === 'settings');
     expect(edits).toHaveLength(1);
     s.commit(edits);
     expect(places(s)).toEqual(atRate(was, 2));

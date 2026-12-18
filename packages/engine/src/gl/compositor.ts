@@ -6,11 +6,16 @@
  *                    ─► [frame-space effects] ─► blend onto the accumulator
  *   accumulator ─► output transform ─► canvas (or packed YUV for HDR encode)
  *
+ * The picture of a compound clip has no source texture: its layer carries the frame of the sequence
+ * it shows, and that frame is drawn by these same steps onto an accumulator of its own, which then
+ * is the layer's source.
+ *
  * It is synchronous and never waits on media: whatever the SourceProvider has ready is what gets
  * drawn. Exporters call `provider.prepare()` first so that "ready" means "exact".
  */
 import {
   animated,
+  findClip,
   fxPath,
   gamutMatrix,
   getEffectDef,
@@ -21,6 +26,7 @@ import {
   isHdrSpace,
   isLogSpace,
   lumaWeights,
+  MAIN,
   resolveInputSpace,
   resolveParams,
   seedOf,
@@ -41,7 +47,7 @@ import {
 import { runEffect, transitionProgram, type FxContext } from './effectRunner';
 import { waitForFence } from './fence';
 import { Glx, PRESENT_VS, type Program, type RenderTarget } from './glx';
-import { layerMatrix, layoutLayer, withClipAtRest } from './layout';
+import { layerMatrix, layoutLayer, withClipAtRest, type LayerBox } from './layout';
 import { bakeCurves, gradeUniforms, hasHueCurves, hasRgbCurves, isNeutralGrade } from './grade';
 import {
   BLEND_FS,
@@ -127,6 +133,20 @@ interface Step {
 type Img = { tex: WebGLTexture; width: number; height: number };
 
 const DEG = Math.PI / 180;
+
+/**
+ * Whether a picture of `width` × `height` texels laid out as `box` puts every texel on one pixel
+ * of the frame: at its own size, upright, and moved by whole pixels only. A thousandth of a pixel
+ * either way is the arithmetic of the layout, and still the same texel under every pixel.
+ */
+function texelForTexel(box: LayerBox, width: number, height: number): boolean {
+  const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-3;
+  if (box.rotation !== 0 || box.sx !== 1 || box.sy !== 1) return false;
+  if (!near(box.boxW, width) || !near(box.boxH, height)) return false;
+  const left = box.px - box.boxW * box.anchorX;
+  const top = box.py - box.boxH * box.anchorY;
+  return near(left, Math.round(left)) && near(top, Math.round(top));
+}
 
 /**
  * A source that shrinks by more than this factor is filtered on the way down (mipmaps, or stepwise
@@ -310,13 +330,21 @@ export class Compositor {
     }
 
     gl.disable(gl.BLEND);
-    let acc = glx.acquire(this.width, this.height);
     const bg = hexToRgb(project.settings.background);
-    glx.clear(acc, bg[0], bg[1], bg[2], 1);
-
-    for (const layer of desc.layers) {
-      this.stats.layers++;
-      acc = this.compositeLayer(this.atRest === null ? layer : withClipAtRest(layer, this.atRest), acc);
+    let acc: RenderTarget;
+    if (project.seq === MAIN) acc = this.compose(desc.layers, bg, true);
+    else {
+      // The timeline of a compound clip, opened: drawn the way a clip that shows it draws it, on
+      // nothing, and only then put over the background. What is seen while working inside is
+      // then what every such clip shows: a blend mode or an adjustment layer in it works on the
+      // layers below it in the compound clip, and has no background to work on. It goes over the
+      // background by the draw that puts such a clip, left as it is, on a timeline, so that the
+      // two pictures are the same to the last bit.
+      const own = this.compose(desc.layers, null, true);
+      acc = glx.acquire(this.width, this.height);
+      glx.clear(acc, bg[0], bg[1], bg[2], 1);
+      this.drawQuad(acc, own, this.identityMatrix(), [this.width, this.height], null, 1, true, true);
+      glx.release(own);
     }
 
     glx.release(this.last);
@@ -365,12 +393,43 @@ export class Compositor {
 
   // ─────────────────────────────────────────────────────────────── layers ──
 
+  /**
+   * Draw `layers`, bottom first, onto an accumulator of the render size and hand it over; the
+   * caller releases it. It starts as the opaque colour `background`, or as nothing at all for
+   * the frame a compound clip shows. `top` says that these are the layers of the timeline being
+   * drawn, not layers inside a compound clip on it: only there does `atRest` apply.
+   *
+   * It is entered again from within itself, once for every compound clip in `layers` (see
+   * `prepare`). Nothing it does is kept outside the targets it takes: each pass binds its own
+   * target and sets its own state, so the accumulator of the frame around it is left as it was.
+   */
+  private compose(
+    layers: readonly Layer[],
+    background: readonly number[] | null,
+    top: boolean,
+  ): RenderTarget {
+    const { glx } = this;
+    let acc = glx.acquire(this.width, this.height);
+    if (background) glx.clear(acc, background[0], background[1], background[2], 1);
+    else glx.clear(acc);
+    for (const layer of layers) {
+      this.stats.layers++;
+      acc = this.compositeLayer(
+        top && this.atRest !== null ? withClipAtRest(layer, this.atRest) : layer,
+        acc,
+      );
+    }
+    return acc;
+  }
+
   private compositeLayer(layer: Layer, acc: RenderTarget): RenderTarget {
     if (layer.kind === 'transition') return this.compositeTransition(layer, acc);
     const L = layer.layer;
     if (L.clip.type === 'adjustment') return this.compositeAdjustment(L, acc);
     const opacity = L.v.opacity * L.anim.opacity;
     if (opacity <= 0) return acc;
+    // A compound clip that shows nothing has no picture, which is not a picture gone missing.
+    if (L.inner === null) return acc;
     const prepared = this.prepare(L);
     if (!prepared) {
       this.stats.missing++;
@@ -404,7 +463,7 @@ export class Compositor {
     glx.clear(rt);
     if (!L) return rt;
     const opacity = L.v.opacity * L.anim.opacity;
-    if (opacity <= 0) return rt;
+    if (opacity <= 0 || L.inner === null) return rt;
     if (L.clip.type === 'adjustment') {
       const adjusted = this.adjust(L, below);
       if (!adjusted) return rt;
@@ -579,11 +638,22 @@ export class Compositor {
     owned: RenderTarget | null;
     matrix: Float32Array;
     boxPx: [number, number];
+    /** The picture is drawn texel for texel (see `drawQuad`). */
+    exact: boolean;
     frameSteps: Step[];
     L: ClipLayer;
   } | null {
     const project = this.project!;
-    const src = this.provider!.getTexture(L, project, this.width, this.height);
+    const W = this.width;
+    const H = this.height;
+    // The picture of a compound clip is the frame of its sequence, drawn here and now onto a
+    // target of its own. It is as large as the frame being drawn and stands for the whole of it,
+    // so its size in the project's pixels is the size of that frame in them.
+    const nested = L.inner ? this.compose(L.inner.layers, null, false) : null;
+    const unit = project.settings.height / H;
+    const src: TextureSource | null = nested
+      ? { tex: nested.tex, width: W * unit, height: H * unit }
+      : this.provider!.getTexture(L, project, W, H);
     if (!src) return null;
     const clip = L.clip;
     const rot = src.rotation ?? 0;
@@ -592,35 +662,61 @@ export class Compositor {
     const media = clip.type === 'video' || clip.type === 'image';
 
     // Layout box in device pixels.
-    const W = this.width;
-    const H = this.height;
     const box = layoutLayer(L, srcW, srcH, W, H, H / project.settings.height);
     const { boxW, boxH, sx, sy } = box;
     const drawnW = Math.max(1, boxW * Math.abs(sx));
     const drawnH = Math.max(1, boxH * Math.abs(sy));
+    // The size the source counts as having where its pixels are weighed against those it is drawn
+    // on. A file counts by the size of the original; a compound clip has the pixels of its target.
+    const fullW = nested ? nested.width : srcW;
+    const fullH = nested ? nested.height : srcH;
 
     // A source drawn at less than about two thirds of its size needs mipmaps, or fine detail
     // aliases (a 4K clip in a small picture-in-picture, or any large still in a 1080p frame).
-    const mip = !this.fast && Math.min(srcW / drawnW, srcH / drawnH) > MIP_SHRINK;
-    // Packed planes cannot be mipmapped (see `unpackReduced`). Of the rest, only a video decoder
-    // uploads into a texture it has already handed out, so only video is assumed to have changed.
-    if (!src.yuv) this.setMipmapped(src.tex, mip, src.version ?? (clip.type === 'video' ? undefined : 0));
+    const mip = !this.fast && Math.min(fullW / drawnW, fullH / drawnH) > MIP_SHRINK;
+    // Packed planes cannot be mipmapped (see `unpackReduced`), and neither can a pooled target,
+    // which has one level for good (see `reduced`). Of the rest, only a video decoder uploads into
+    // a texture it has already handed out, so only video is assumed to have changed.
+    if (!nested && !src.yuv)
+      this.setMipmapped(src.tex, mip, src.version ?? (clip.type === 'video' ? undefined : 0));
 
     // Layer-space processing (media only).
     let img: Img = src;
-    let owned: RenderTarget | null = null;
+    // The target of a compound clip's frame is the layer's to give back, whatever becomes of it.
+    let owned: RenderTarget | null = nested;
     const hdrProject = isHdrMode(project.settings.colorMode);
-    // Generators are authored in sRGB, so on an HDR timeline they need a gamut conversion too.
-    const needsInput = media ? this.needsInputTransform(clip.assetId) || rot !== 0 || !!src.yuv : hdrProject;
+    // Generators are authored in sRGB, so on an HDR timeline they need a gamut conversion too. The
+    // frame of a compound clip was drawn in the working encoding, premultiplied and upright: it
+    // needs none, on any timeline.
+    const needsInput = nested
+      ? false
+      : media
+        ? this.needsInputTransform(clip.assetId) || rot !== 0 || !!src.yuv
+        : hdrProject;
     const layerSteps = media ? this.stepsFor(L, false) : [];
-    if (needsInput || layerSteps.length) {
-      const [pw, ph] = this.layerBufferSize(L, srcW, srcH, drawnW, drawnH);
+    if (needsInput || layerSteps.length || (nested && mip)) {
+      const [pw, ph] = this.layerBufferSize(L, fullW, fullH, drawnW, drawnH);
       let cur: RenderTarget;
       let rest = layerSteps;
-      if (src.yuv && mip) cur = this.unpackReduced(src, L, rot, srcW, srcH, pw, ph);
+      const hasGrade = layerSteps[0]?.kind === 'grade';
+      if (nested) {
+        cur = mip ? this.reduced(nested, pw, ph) : nested;
+        // Like a file's picture, it is graded and processed at the size it is drawn at.
+        if (hasGrade || cur.width !== pw || cur.height !== ph) {
+          const sized = this.glx.acquire(pw, ph);
+          if (hasGrade) {
+            this.gradePass(cur, sized, L, false);
+            rest = layerSteps.slice(1);
+          } else {
+            this.glx.pass(this.copyProgram, sized, { u_tex: cur.tex, u_opacity: 1 });
+            this.stats.passes++;
+          }
+          this.glx.release(cur);
+          cur = sized;
+        }
+      } else if (src.yuv && mip) cur = this.unpackReduced(src, L, rot, srcW, srcH, pw, ph);
       else {
         // The input transform and the grade share a shader, so here they share a pass as well.
-        const hasGrade = layerSteps[0]?.kind === 'grade';
         cur = this.glx.acquire(pw, ph);
         this.gradePass(src, cur, L, true, hasGrade, rot);
         if (hasGrade) rest = layerSteps.slice(1);
@@ -637,6 +733,10 @@ export class Compositor {
       owned,
       matrix: layerMatrix(box, W, H),
       boxPx: [drawnW, drawnH],
+      // By the texels of the target that is drawn: the size a compound clip's frame counts as
+      // having for its layout is in the project's pixels, which are other pixels at any render
+      // size but the project's own.
+      exact: !!nested && !!owned && texelForTexel(box, owned.width, owned.height),
       frameSteps: this.stepsFor(L, true),
       L,
     };
@@ -685,9 +785,19 @@ export class Compositor {
     width: number,
     height: number,
   ): RenderTarget {
-    const { glx } = this;
-    let cur = glx.acquire(srcW, srcH);
+    const cur = this.glx.acquire(srcW, srcH);
     this.gradePass(src, cur, L, true, false, rot);
+    return this.reduced(cur, width, height);
+  }
+
+  /**
+   * The picture in `cur`, taken down to `width` × `height` in steps of at most 2×, each of which
+   * averages all that lies under a pixel. `cur` is released, unless it is small enough already and
+   * is what comes back. This is how a pooled target shrinks: it has a single level, so it cannot be
+   * given mipmaps, and sampled once from far above the size it is drawn at it would alias.
+   */
+  private reduced(cur: RenderTarget, width: number, height: number): RenderTarget {
+    const { glx } = this;
     while (cur.width > width || cur.height > height) {
       const next = glx.acquire(Math.max(width, cur.width >> 1), Math.max(height, cur.height >> 1));
       // Half of what an output pixel is larger than a source texel by, in texture coordinates.
@@ -744,42 +854,56 @@ export class Compositor {
   }
 
   private drawLayer(
-    p: { img: Img; matrix: Float32Array; boxPx: [number, number]; L: ClipLayer },
+    p: { img: Img; matrix: Float32Array; boxPx: [number, number]; exact: boolean; L: ClipLayer },
     target: RenderTarget,
     opacity: number,
     blend: boolean,
   ): void {
-    this.drawQuad(target, p.img, p.matrix, p.boxPx, p.L, opacity, blend);
+    this.drawQuad(target, p.img, p.matrix, p.boxPx, p.L, opacity, blend, p.exact);
   }
 
+  /**
+   * Draw `img` as the quad `matrix` makes of the frame, cropped, flipped, masked and wiped as the
+   * layer `L` says, or as it is when there is no layer to say so.
+   *
+   * `exact` says that every pixel drawn lies on one texel of `img`, which is then read as it is.
+   * A bilinear tap there is that texel too, but only as nearly as the texture coordinate comes
+   * out, and a trace of the texel next to it comes along; the frame of a compound clip, which has
+   * been drawn once already, would gather a second trace that the clips in it do not have when
+   * they lie on the timeline itself.
+   */
   private drawQuad(
     target: RenderTarget,
     img: Img,
     matrix: Float32Array,
     boxPx: [number, number],
-    L: ClipLayer,
+    L: ClipLayer | null,
     opacity: number,
     blend: boolean,
+    exact = false,
   ): void {
     const { gl, glx } = this;
-    const clip = L.clip;
-    const v = L.v;
-    const mask = clip.mask;
+    const clip = L?.clip;
+    const v = L?.v;
+    const mask = clip?.mask;
+    if (exact) this.setFilter(img.tex, gl.NEAREST);
     glx.bind(target);
     this.layerProgram.use();
     this.layerProgram.setAll({
       u_tex: img.tex,
       u_matrix: matrix,
       u_boxPx: boxPx,
-      u_crop: [clampCrop(v.cropL), clampCrop(v.cropT), clampCrop(v.cropR), clampCrop(v.cropB)],
-      u_flip: [clip.flipH ? 1 : 0, clip.flipV ? 1 : 0],
+      u_crop: v
+        ? [clampCrop(v.cropL), clampCrop(v.cropT), clampCrop(v.cropR), clampCrop(v.cropB)]
+        : [0, 0, 0, 0],
+      u_flip: [clip?.flipH ? 1 : 0, clip?.flipV ? 1 : 0],
       u_opacity: opacity,
       u_maskType: mask ? (mask.type === 'rect' ? 1 : 2) : 0,
       u_maskRect: mask ? [mask.x, mask.y, mask.w, mask.h] : [0.5, 0.5, 1, 1],
       u_maskParams: mask
         ? [mask.rotation * DEG, mask.feather, mask.radius, mask.invert ? 1 : 0]
         : [0, 0, 0, 0],
-      u_wipe: L.anim.wipe,
+      u_wipe: L ? L.anim.wipe : 1,
     });
     if (blend) {
       gl.enable(gl.BLEND);
@@ -788,7 +912,19 @@ export class Compositor {
     gl.bindVertexArray(this.quadVao);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.disable(gl.BLEND);
+    // Pooled targets are bilinear, and go back to the pool as they came.
+    if (exact) this.setFilter(img.tex, gl.LINEAR);
     this.stats.passes++;
+  }
+
+  /** How `tex`, a texture with a single level, is read between its texels. */
+  private setFilter(tex: WebGLTexture, filter: number): void {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.bindTexture(gl.TEXTURE_2D, null);
   }
 
   // ──────────────────────────────────────────────────────── grade / input ──
@@ -808,8 +944,9 @@ export class Compositor {
     }
     if (!entry) {
       if (this.curveCache.size > 400) {
+        // Clips inside compound clips have curves too, and are not clips of the timeline drawn.
         for (const [id, e] of this.curveCache) {
-          if (!this.project?.clips[id]) {
+          if (!this.project || !findClip(this.project, id)) {
             gl.deleteTexture(e.tex);
             this.curveCache.delete(id);
           }

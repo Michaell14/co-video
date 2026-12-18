@@ -7,7 +7,9 @@
  *    reversed clip, J-shuttle, stepping back while paused) is served from short runs decoded behind
  *    the playhead. Where a clip carries on in its file from the point at which another one left it
  *    (a take cut into pieces), it takes that clip's cursor over instead of starting its own, and
- *    of the cursors no clip in the picture uses only the few used last are kept.
+ *    of the cursors no clip in the picture uses only the few used last are kept. A clip inside a
+ *    compound clip is in the picture once for every clip that shows the compound, each time at a
+ *    place in its file of its own, and has a cursor for each of those showings (`ClipLayer.key`).
  *  - Images: decoded at the resolution the frame being drawn can show and uploaded; the least
  *    recently drawn are released when together they outgrow a memory budget.
  *  - Generators: rasterised with Canvas 2D at render resolution, cached by content.
@@ -71,7 +73,14 @@ export type SourceFault = MediaFault | 'undecodable' | 'timeout' | 'decode-error
 
 /** A layer that `SourceManager.prepare` could not get exactly right. */
 export interface SourceProblem {
+  /**
+   * The clip of the timeline being drawn that the problem shows in: the layer's own clip, or for a
+   * layer inside a compound clip the clip on that timeline through which it is drawn. It can always
+   * be found, and pointed at, on the timeline the frame was resolved for.
+   */
   clipId: string;
+  /** Which showing of which clip the layer is (`ClipLayer.key`): `clipId` again unless it is inside a compound clip. */
+  key: string;
   assetId: string;
   /** What the clip needed from the asset. */
   part: 'video' | 'image' | 'lut';
@@ -927,19 +936,43 @@ export interface SourceStats {
 
 /** A video clip that playback is about to reach, and the first frame it will show. */
 export interface UpcomingClip {
-  clipId: string;
+  /** Which showing of the clip it is, as the layer that will draw it says (`ClipLayer.key`). */
+  key: string;
   assetId: string;
-  reverse: boolean;
+  /** Whether its file runs backwards while the timeline plays forwards (`ClipLayer.backwards`). */
+  backwards: boolean;
   /** Seconds into the clip's file. */
   sourceTime: number;
+}
+
+/**
+ * Call `visit` for every clip layer of `desc` and of the frames that the compound clips in it
+ * show, down to the last. `top` is the clip of `desc` itself that a layer is drawn through: its own
+ * clip, for a layer of `desc`.
+ */
+function eachLayer(desc: FrameDesc, visit: (l: ClipLayer, top: Clip) => void, through?: Clip): void {
+  for (const layer of desc.layers) {
+    if (layer.kind === 'clip') layerAndInside(layer.layer, visit, through);
+    else {
+      if (layer.a) layerAndInside(layer.a, visit, through);
+      if (layer.b) layerAndInside(layer.b, visit, through);
+    }
+  }
+}
+
+function layerAndInside(l: ClipLayer, visit: (l: ClipLayer, top: Clip) => void, through?: Clip): void {
+  const top = through ?? l.clip;
+  visit(l, top);
+  if (l.inner) eachLayer(l.inner, visit, top);
 }
 
 export class SourceManager implements SourceProvider {
   /** Called whenever new pixels become available, so a paused viewer can redraw. */
   onInvalidate: () => void = () => {};
 
+  /** The decoder of every showing of a video clip, by the key of its layer (`ClipLayer.key`). */
   private readonly cursors = new Map<string, VideoCursor>();
-  /** Clips whose decoders were started ahead of them (see `prewarm`). */
+  /** The showings whose decoders were started ahead of them (see `prewarm`), by the same keys. */
   private readonly ahead = new Set<string>();
   /** Stills and LUTs that were said not to decode (see `reportUndecodable`). */
   private readonly reported = new Set<string>();
@@ -1000,7 +1033,7 @@ export class SourceManager implements SourceProvider {
     switch (clip.type) {
       case 'video': {
         if (!clip.assetId) return null;
-        const cur = this.cursor(clip.id, clip.assetId, clip.reverse);
+        const cur = this.cursor(layer.key, clip.assetId, layer.backwards);
         cur.pass = this.pass;
         cur.setRaw(wantsRaw(project, clip.assetId));
         if (!cur.upload(layer.sourceTime)) return null;
@@ -1046,6 +1079,10 @@ export class SourceManager implements SourceProvider {
    * the project (an export at a higher resolution): stills are then decoded with the detail that
    * size can show before the promise resolves, not after the first frame has been drawn.
    *
+   * What is inside the compound clips of `desc` is got ready with it, in the same go: each of them
+   * carries the frame it shows, and that frame's layers need their pictures as much as its own do.
+   * A problem with one of those is told under the clip of `desc` it shows in (see `SourceProblem`).
+   *
    * This is also where decoders change hands and are let go. A clip new to the picture takes over
    * the decoder of a clip that has left it when that one is at the wanted place in the same file,
    * and of the decoders `desc` leaves without a clip only the few used last are kept.
@@ -1060,18 +1097,18 @@ export class SourceManager implements SourceProvider {
     this.pass++;
     // A viewer at rest has no clips coming up.
     if (!this.sequential) this.ahead.clear();
+    // Every showing of a clip in the frame, inside compound clips too: none of their decoders is
+    // free for another to take.
     const shown = new Set<string>();
-    for (const layer of desc.layers) {
-      if (layer.kind === 'clip') shown.add(layer.layer.clip.id);
-      else for (const l of [layer.a, layer.b]) if (l) shown.add(l.clip.id);
-    }
+    eachLayer(desc, (l) => shown.add(l.key));
     const waits: Promise<SourceProblem | null>[] = [];
-    const visit = (l: ClipLayer | null) => {
-      if (!l) return;
+    eachLayer(desc, (l, top) => {
       const clip = l.clip;
-      const { id: clipId, assetId } = clip;
+      const { key } = l;
+      const { assetId } = clip;
+      const clipId = top.id;
       if (clip.type === 'video' && assetId) {
-        const cur = this.cursor(clipId, assetId, clip.reverse, { at: l.sourceTime, shown });
+        const cur = this.cursor(key, assetId, l.backwards, { at: l.sourceTime, shown });
         cur.pass = this.pass;
         cur.setRaw(wantsRaw(project, assetId));
         if (!exact) cur.request(l.sourceTime);
@@ -1080,7 +1117,7 @@ export class SourceManager implements SourceProvider {
             cur.ready(l.sourceTime).then((reason) => {
               if (!reason) return null;
               const said = reason === 'decode-error' ? cur.cause : null;
-              return { clipId, assetId, part: 'video', reason, ...(said ? { cause: said } : {}) };
+              return { clipId, key, assetId, part: 'video', reason, ...(said ? { cause: said } : {}) };
             }),
           );
       } else if (clip.type === 'image' && assetId) {
@@ -1088,7 +1125,7 @@ export class SourceManager implements SourceProvider {
         if (exact)
           waits.push(
             img.promise.then(() =>
-              img.fault ? { clipId, assetId, part: 'image', reason: img.fault } : null,
+              img.fault ? { clipId, key, assetId, part: 'image', reason: img.fault } : null,
             ),
           );
       } else if (clip.type === 'text' && clip.text) {
@@ -1101,18 +1138,11 @@ export class SourceManager implements SourceProvider {
         if (exact)
           waits.push(
             lut.promise.then(() =>
-              lut.fault ? { clipId, assetId: lutId, part: 'lut', reason: lut.fault } : null,
+              lut.fault ? { clipId, key, assetId: lutId, part: 'lut', reason: lut.fault } : null,
             ),
           );
       }
-    };
-    for (const layer of desc.layers) {
-      if (layer.kind === 'clip') visit(layer.layer);
-      else {
-        visit(layer.a);
-        visit(layer.b);
-      }
-    }
+    });
     this.keepRecent();
     if (!waits.length) return [];
     return (await Promise.all(waits)).filter((p) => p !== null);
@@ -1125,17 +1155,17 @@ export class SourceManager implements SourceProvider {
    */
   prewarm(upcoming: readonly UpcomingClip[]): void {
     this.ahead.clear();
-    for (const { clipId, assetId, reverse, sourceTime } of upcoming) {
-      this.ahead.add(clipId);
-      const existing = this.cursors.get(clipId);
+    for (const { key, assetId, backwards, sourceTime } of upcoming) {
+      this.ahead.add(key);
+      const existing = this.cursors.get(key);
       if (existing?.assetId === assetId && existing.hasPicture) continue;
-      this.cursor(clipId, assetId, reverse).request(sourceTime);
+      this.cursor(key, assetId, backwards).request(sourceTime);
     }
   }
 
-  /** Whether the frame prepared last, or a clip about to start, uses the cursor of clip `id`. */
-  private needed(id: string, cur: VideoCursor): boolean {
-    return cur.pass === this.pass || this.ahead.has(id);
+  /** Whether the frame prepared last, or a clip about to start, uses the cursor kept under `key`. */
+  private needed(key: string, cur: VideoCursor): boolean {
+    return cur.pass === this.pass || this.ahead.has(key);
   }
 
   /**
@@ -1261,40 +1291,44 @@ export class SourceManager implements SourceProvider {
   // ── internals ─────────────────────────────────────────────────────────
 
   /**
-   * The cursor of a clip. With `entering`, a clip that has none yet first looks for one to take
-   * over: `at` is the time in its file it wants, `shown` the clips of the frame being prepared.
+   * The cursor of one showing of a clip: `key` says which (`ClipLayer.key`), `reverse` whether its
+   * file runs backwards while the timeline plays forwards (`ClipLayer.backwards`). With `entering`,
+   * a showing that has none yet first looks for one to take over: `at` is the time in its file it
+   * wants, `shown` the keys of every showing in the frame being prepared.
    */
   private cursor(
-    clipId: string,
+    key: string,
     assetId: string,
     reverse: boolean,
     entering?: { at: number; shown: ReadonlySet<string> },
   ): VideoCursor {
     const backwards = reverse !== this.direction < 0;
-    let cur = this.cursors.get(clipId);
+    let cur = this.cursors.get(key);
     if (cur && cur.assetId !== assetId) {
       cur.dispose();
-      this.cursors.delete(clipId);
+      this.cursors.delete(key);
       cur = undefined;
     }
-    if (!cur && entering) cur = this.takeOver(clipId, assetId, backwards, entering.at, entering.shown);
+    if (!cur && entering) cur = this.takeOver(key, assetId, backwards, entering.at, entering.shown);
     if (!cur) {
       cur = new VideoCursor(this.glx, this.library, assetId, this.spare, this.invalidate);
-      this.cursors.set(clipId, cur);
+      this.cursors.set(key, cur);
     }
     cur.setMode(backwards, this.sequential, this.cursors.size);
     return cur;
   }
 
   /**
-   * Give clip `clipId` the cursor of a clip that is not in the picture any more, if one is at `at`
-   * in the same file already or decoding its way there. A take cut into pieces that still follow
-   * one another is the common case: without this every piece starts a decoder of its own, which
-   * decodes from the keyframe before the cut up to the frame the last piece's decoder has ready.
-   * Stepping back over such a cut hands the cursor back the same way, with the frames it kept.
+   * Give the showing `key` the cursor of one that is not in the picture any more, if that cursor
+   * is at `at` in the same file already or decoding its way there. A take cut into pieces that
+   * still follow one another is the common case: without this every piece starts a decoder of its
+   * own, which decodes from the keyframe before the cut up to the frame the last piece's decoder
+   * has ready. Stepping back over such a cut hands the cursor back the same way, with the frames
+   * it kept. A compound clip cut into pieces is the same case one level up: what is inside the
+   * second piece carries on where the same clips, shown through the first piece, left off.
    */
   private takeOver(
-    clipId: string,
+    key: string,
     assetId: string,
     backwards: boolean,
     at: number,
@@ -1310,7 +1344,7 @@ export class SourceManager implements SourceProvider {
     if (from === undefined) return undefined;
     const cur = this.cursors.get(from)!;
     this.cursors.delete(from);
-    this.cursors.set(clipId, cur);
+    this.cursors.set(key, cur);
     return cur;
   }
 
