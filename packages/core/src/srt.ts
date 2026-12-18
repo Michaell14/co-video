@@ -1,4 +1,7 @@
 /** SubRip (.srt) and WebVTT subtitle parsing / serialisation. */
+import { MAIN } from './defaults';
+import { everySequence, reaches } from './sequences';
+import type { Project } from './types';
 
 export interface Cue {
   /** Seconds. */
@@ -85,4 +88,27 @@ export function toVtt(cues: Cue[]): string {
   return (
     'WEBVTT\n\n' + cues.map((c) => `${fmt(c.start, '.')} --> ${fmt(c.end, '.')}\n${c.text}\n`).join('\n')
   );
+}
+
+/**
+ * How many titles lie inside the compound clips of a project: enabled text clips in the sequences
+ * that its main timeline leads to. Subtitles are written from the main timeline alone, at its own
+ * times, so these are not among them.
+ */
+export function titlesInCompounds(p: Project): number {
+  let n = 0;
+  for (const s of Object.values(everySequence(p))) {
+    if (s.id === MAIN || !reaches(p, MAIN, s.id)) continue;
+    for (const c of Object.values(s.clips)) if (c.type === 'text' && c.text && c.enabled) n++;
+  }
+  return n;
+}
+
+/** What to tell the person who exports subtitles about the titles inside compound clips, if there are any. */
+export function srtNotice(p: Project): string | null {
+  const n = titlesInCompounds(p);
+  if (n === 0) return null;
+  return n === 1
+    ? '1 title inside a compound clip is left out of the subtitles.'
+    : `${n} titles inside compound clips are left out of the subtitles.`;
 }

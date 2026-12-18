@@ -5,7 +5,14 @@
  * that perform the operation. Callers either commit them to the ProjectStore (one undo step, synced to
  * collaborators) or run them through `applyEdits` to render a live preview while dragging.
  */
-import { CLIP_TYPE_COLORS, DEFAULT_SHAPE, DEFAULT_TEXT, hasSourceTime, makeClip } from './defaults';
+import {
+  CLIP_TYPE_COLORS,
+  COMPOUND_COLOR,
+  DEFAULT_SHAPE,
+  DEFAULT_TEXT,
+  hasSourceTime,
+  makeClip,
+} from './defaults';
 import { newId } from './ids';
 import {
   conformEasing,
@@ -32,9 +39,18 @@ import {
   tracksOf,
 } from './query';
 import { mediaToStream, rampTable, shiftRamp, streamToMedia, tidyRamp } from './ramp';
-import { mediaExtent, trackFor } from './sequences';
+import {
+  below,
+  everySequence,
+  innerFrameAt,
+  mediaExtent,
+  nestRefusal,
+  rootOf,
+  sequenceOf,
+  trackFor,
+} from './sequences';
 import { applyEdits } from './store';
-import { clipAtRate, fpsOf, sameRate, secondsToFrame } from './time';
+import { type Fps, clipAtRate, fpsOf, framesToSeconds, sameRate, secondsToFrame } from './time';
 import type {
   Asset,
   Clip,
@@ -107,7 +123,7 @@ function mergeSpans(spans: Span[]): Span[] {
  * What a piece of a clip gives up at an edge that a cut has just made. Nothing fades, dissolves or
  * animates across a cut: the other side of it carries straight on.
  */
-function cutEdges(clip: Clip, head: boolean, tail: boolean): Partial<Clip> {
+export function cutEdges(clip: Clip, head: boolean, tail: boolean): Partial<Clip> {
   const patch: Partial<Clip> = {};
   if (head) {
     patch.transIn = null;
@@ -333,9 +349,30 @@ export function findFreeTrack(p: Project, kind: TrackKind, start: number, end: n
   return null;
 }
 
-function nextOrder(p: Project, kind: TrackKind): number {
+/** The order of a new track of `kind` that comes after all there are: on top of the picture, below the sound. */
+export function nextOrder(p: Project, kind: TrackKind): number {
   const list = kind === 'video' ? tracksOf(p).video : tracksOf(p).audio;
   return list.length ? list[list.length - 1].order + 1 : 0;
+}
+
+/**
+ * The track a new clip of `kind` over [start, end) goes on: the one asked for, when it is a track
+ * of that kind and not locked, else the first with room there, else a new one, which is then
+ * `made` and has still to be added.
+ */
+export function landingTrack(
+  p: Project,
+  kind: TrackKind,
+  explicit: ID | null | undefined,
+  start: number,
+  end: number,
+): { id: ID; made: Track | null } {
+  const given = explicit ? p.tracks[explicit] : null;
+  if (given && given.kind === kind && !given.locked) return { id: given.id, made: null };
+  const free = findFreeTrack(p, kind, start, end);
+  if (free) return { id: free.id, made: null };
+  const track = trackFor(p, kind, nextOrder(p, kind));
+  return { id: track.id, made: track };
 }
 
 export interface AddAssetOptions {
@@ -371,14 +408,12 @@ export function addAssetToTimeline(p: Project, asset: Asset, opts: AddAssetOptio
   let working = p;
 
   const resolveTrack = (kind: TrackKind, explicit: ID | null | undefined): ID => {
-    const given = explicit ? working.tracks[explicit] : null;
-    if (given && given.kind === kind && !given.locked) return given.id;
-    const free = findFreeTrack(working, kind, start, end);
-    if (free) return free.id;
-    const track = trackFor(working, kind, nextOrder(working, kind));
-    edits.push({ op: 'addTrack', track });
-    working = { ...working, tracks: { ...working.tracks, [track.id]: track } };
-    return track.id;
+    const { id, made } = landingTrack(working, kind, explicit, start, end);
+    if (made) {
+      edits.push({ op: 'addTrack', track: made });
+      working = { ...working, tracks: { ...working.tracks, [made.id]: made } };
+    }
+    return id;
   };
 
   if (wantVideo) {
@@ -553,6 +588,15 @@ export function rollEdit(p: Project, leftId: ID, rightId: ID, delta: number): Ed
 /** Slip: change which part of the source a clip shows without moving it. `delta` in frames. */
 export function slipClips(p: Project, ids: ID[], delta: number): Edit[] {
   const edits: Edit[] = [];
+  // A compound clip begins on a whole frame of its sequence: where a slip takes it is read as the
+  // nearest one, and a slip that leaves it on the frame it began on changes nothing.
+  const landed = (c: Clip, sourceIn: number): number =>
+    c.seqId != null ? framesToSeconds(secondsToFrame(sourceIn, p.settings), p.settings) : sourceIn;
+  const moved = (c: Clip, sourceIn: number): boolean =>
+    Number.isFinite(sourceIn) &&
+    (c.seqId != null
+      ? secondsToFrame(sourceIn, p.settings) !== secondsToFrame(c.sourceIn, p.settings)
+      : sourceIn !== c.sourceIn);
   for (const id of ids) {
     const c = p.clips[id];
     if (!c || !hasSourceTime(c.type)) continue;
@@ -574,15 +618,14 @@ export function slipClips(p: Project, ids: ID[], delta: number): Edit[] {
         minIn,
         maxIn,
       );
-      if (sourceIn !== c.sourceIn && Number.isFinite(sourceIn))
-        edits.push({ op: 'updateClip', id, patch: { sourceIn } });
+      if (moved(c, sourceIn)) edits.push({ op: 'updateClip', id, patch: { sourceIn: landed(c, sourceIn) } });
       continue;
     }
     const per = sourcePerFrame(c, p);
     const used = c.duration * per;
     const maxIn = extent ? Math.max(minIn, extent.end - used) : Infinity;
     const sourceIn = clamp(c.sourceIn + (c.reverse ? -delta : delta) * per, minIn, maxIn);
-    if (sourceIn !== c.sourceIn) edits.push({ op: 'updateClip', id, patch: { sourceIn } });
+    if (moved(c, sourceIn)) edits.push({ op: 'updateClip', id, patch: { sourceIn: landed(c, sourceIn) } });
   }
   return edits;
 }
@@ -1085,8 +1128,12 @@ export function rippleTrimTo(p: Project, ids: ID[], edge: Edge, frame: number): 
  * rules of `setRamp`: they play the stretches of media they played and stay in step.
  *
  * Sound whose speed changes keeps its pitch from then on, unless that has been decided for it.
+ *
+ * Nothing is changed when the change would reach the sound of a compound clip and take it off
+ * normal speed (see `speedRefusal`).
  */
 export function setSpeed(p: Project, ids: ID[], speed: number, reverse?: boolean): Edit[] {
+  if (speedRefusal(p, ids, { speed, reverse })) return [];
   const sp = clamp(speed, 0.05, 100);
   const named = new Set(ids);
   const off = offRamp(p, named, sp, reverse);
@@ -1111,10 +1158,67 @@ export function setSpeed(p: Project, ids: ID[], speed: number, reverse?: boolean
     if (Object.keys(c.keyframes).length) patch.keyframes = scaleKeyframes(c.keyframes, c.speed / sp);
     if (c.fadeIn > duration) patch.fadeIn = duration;
     if (c.fadeOut > duration) patch.fadeOut = duration;
-    if (c.type === 'audio' && c.keepPitch === null && sp !== c.speed) patch.keepPitch = true;
+    if (keepsPitch(c) && c.keepPitch === null && sp !== c.speed) patch.keepPitch = true;
     edits.push({ op: 'updateClip', id, patch });
   }
   return edits;
+}
+
+/** Whether a clip is sound that can keep its pitch at another speed: the sound of a compound clip has no other speed. */
+const keepsPitch = (c: Clip): boolean => c.type === 'audio' && c.seqId == null;
+
+/** Whether a clip is the sound of a compound clip. */
+const isSoundHalf = (c: Clip | undefined): boolean => !!c && c.type === 'audio' && c.seqId != null;
+
+/** Why the sound of a compound clip is not given another speed, a ramp or the other direction. */
+export const SOUND_AT_NORMAL_SPEED =
+  "A compound clip's sound plays at normal speed only. Unlink or delete its sound clip to change the speed of the picture.";
+
+/** A change of speed as it is asked for: one speed and perhaps a direction, a direction alone, or ramps. */
+export interface SpeedAsk {
+  speed?: number;
+  reverse?: boolean;
+  /** As `RampChange.ramps`. With this the change is one of ramps, and the two above are not looked at. */
+  ramps?: RampChange['ramps'];
+}
+
+/**
+ * Why a change of speed to the clips `ids` is not made, or null when it can be. The sound of a
+ * compound clip plays at normal speed, forwards, or not at all, so a change that would give it
+ * another speed, a ramp or the other direction is refused as a whole: for the clips named and for
+ * those the change reaches through their links, which is every clip linked to one that goes on a
+ * ramp or comes off one. A change back to normal speed is always made. The picture of a compound
+ * clip takes any speed once its sound is not among the clips reached.
+ */
+export function speedRefusal(p: Project, ids: Iterable<ID>, ask: SpeedAsk): string | null {
+  const named = new Set(ids);
+  if (ask.ramps) {
+    const ramps = ask.ramps;
+    const asked = (c: Clip): RampPoint[] | null =>
+      ramps[c.id] ? tidyRamp(ramps[c.id] as RampPoint[]) : null;
+    for (const members of speedGroups(p, named, () => true)) {
+      const lead = rampLead(members, ramps);
+      if (!lead) continue;
+      for (const c of members) {
+        if (!isSoundHalf(c)) continue;
+        // A clip in step with the lead goes where the lead goes, whatever is asked for the clip
+        // itself; any other gets the ramp that is asked for it, or else the lead's.
+        const own = c === lead || (Object.hasOwn(ramps, c.id) && inStep(p, lead, c) === null);
+        if (asked(own ? c : lead) !== null) return SOUND_AT_NORMAL_SPEED;
+      }
+    }
+    return null;
+  }
+  const off = (ask.speed !== undefined && clamp(ask.speed, 0.05, 100) !== 1) || ask.reverse === true;
+  if (!off) return null;
+  for (const id of named) {
+    const c = p.clips[id];
+    if (!speedable(c)) continue;
+    if (isSoundHalf(c)) return SOUND_AT_NORMAL_SPEED;
+    // A clip on a ramp goes to one speed with every clip linked to it.
+    if (ask.speed !== undefined && c.ramp && speedGroup(p, c).some(isSoundHalf)) return SOUND_AT_NORMAL_SPEED;
+  }
+  return null;
 }
 
 // ───────────────────────────────────────────────────────────────── ramps ──
@@ -1327,7 +1431,7 @@ function retimeGroup(
     }
     if (moved && c.fadeIn > place.duration) patch.fadeIn = place.duration;
     if (moved && c.fadeOut > place.duration) patch.fadeOut = place.duration;
-    if (c.type === 'audio' && c.keepPitch === null && retimed) patch.keepPitch = true;
+    if (keepsPitch(c) && c.keepPitch === null && retimed) patch.keepPitch = true;
     return patch;
   };
 
@@ -1479,6 +1583,15 @@ export interface RampChange {
 }
 
 /**
+ * The clip whose ramp a link group takes: the first of its clips that `ramps` names and that is
+ * not sound, else the first it names. None when it names none of them.
+ */
+function rampLead(members: Clip[], ramps: RampChange['ramps']): Clip | undefined {
+  const named = members.filter((c) => Object.hasOwn(ramps, c.id));
+  return named.find((c) => c.type !== 'audio') ?? named[0];
+}
+
+/**
  * Put clips on a speed ramp, or take them off one (`null`: back to the speed they have stored).
  * The same stretch of media plays, faster here and slower there, so the length changes as it does
  * with the speed: no start moves, and a clip that grows stops at the one after it on its track
@@ -1495,8 +1608,11 @@ export interface RampChange {
  * clip placed by another, `start` as well, changed or not. The store writes those that differ from
  * what the clip has, as for any edit. Setting the ramp a clip has changes nothing. Sound whose ramp
  * changes keeps its pitch from then on, unless that has been decided.
+ *
+ * Nothing is changed when a ramp would reach the sound of a compound clip (see `speedRefusal`).
  */
 export function setRamp(p: Project, ids: ID[], change: RampChange, free = false): Edit[] {
+  if (speedRefusal(p, ids, { ramps: change.ramps })) return [];
   const edits: Edit[] = [];
   const lanes = lanesOf(p);
   const asked = (c: Clip): RampPoint[] | null => {
@@ -1506,7 +1622,7 @@ export function setRamp(p: Project, ids: ID[], change: RampChange, free = false)
   const aimAt = (c: Clip, ramp: RampPoint[] | null): Aim => ({ ramp, speed: c.speed });
   for (const members of speedGroups(p, new Set(ids), () => true)) {
     const named = members.filter((c) => Object.hasOwn(change.ramps, c.id));
-    const lead = named.find((c) => c.type !== 'audio') ?? named[0];
+    const lead = rampLead(members, change.ramps);
     if (!lead) continue;
     const ramp = asked(lead);
     const group = retimeGroup(
@@ -1528,14 +1644,19 @@ export function setRamp(p: Project, ids: ID[], change: RampChange, free = false)
 /**
  * Freeze frame: hold the picture under `frame` for `hold` frames. Everything from `frame` onwards
  * ripples right on every unlocked track (so sync is kept), and a still copy of the clip — same
- * look, no motion, no sound — fills the gap.
+ * look, no motion, no sound — fills the gap. The clip is a video clip with media, or the picture
+ * of a compound clip.
  */
 export function freezeFrame(p: Project, clipId: ID, frame: number, hold: number): OpResult {
   const c = p.clips[clipId];
   const length = Math.max(1, Math.round(hold));
-  if (!c || c.type !== 'video' || !c.assetId || frame < c.start || frame >= clipEnd(c))
+  if (!c || c.type !== 'video' || (!c.assetId && c.seqId == null) || frame < c.start || frame >= clipEnd(c))
     return { edits: [], created: [] };
-  const sourceIn = sourceTimeAt(c, frame - c.start, p);
+  // A compound clip shows whole frames of its sequence: the still holds the one that was showing.
+  const sourceIn =
+    c.seqId != null
+      ? framesToSeconds(innerFrameAt(c, frame - c.start, p), p.settings)
+      : sourceTimeAt(c, frame - c.start, p);
   const unlocked = Object.values(p.tracks)
     .filter((t) => !t.locked)
     .map((t) => t.id);
@@ -1583,14 +1704,37 @@ function frozenValues(clip: Clip, localFrame: number): Partial<Clip> {
   return out as Partial<Clip>;
 }
 
+/** Why a compound clip that was copied in another project is not pasted: what it shows is not here. */
+export const PASTE_FROM_ELSEWHERE = 'Compound clips cannot be pasted into another project.';
+
+export interface PasteResult extends OpResult {
+  /** How many of the clips were left out: compound clips that cannot be where they were pasted. */
+  leftOut: number;
+  /** Why, in sentences for the person pasting, each once. Empty when nothing was left out. */
+  notes: string[];
+}
+
 /**
  * Paste clips at `frame`, keeping their spacing. Clips go back onto the track they were copied
  * from, overwriting what is there. When that track is gone, locked or of the wrong kind, everything
  * copied from it moves together to one free track (a new one if need be), so layers that were
  * stacked stay on separate tracks and nothing else is overwritten.
+ *
+ * A pasted compound clip shows the sequence the copied one shows. It is left out, and `notes` says
+ * why, when the project has no such sequence, or when it would come to lie inside itself or too
+ * deep (`nestRefusal`) in the timeline it is pasted into.
  */
-export function pasteClips(p: Project, items: Clip[], frame: number): OpResult {
-  if (!items.length) return { edits: [], created: [] };
+export function pasteClips(p: Project, clips: Clip[], frame: number): PasteResult {
+  const notes: string[] = [];
+  const items = clips.filter((src) => {
+    if (src.seqId == null) return true;
+    const why = sequenceOf(p, src.seqId) ? nestRefusal(p, src.seqId) : PASTE_FROM_ELSEWHERE;
+    if (why === null) return true;
+    if (!notes.includes(why)) notes.push(why);
+    return false;
+  });
+  const leftOut = clips.length - items.length;
+  if (!items.length) return { edits: [], created: [], leftOut, notes };
   const minStart = Math.min(...items.map((c) => c.start));
   const startOf = (src: Clip): number => Math.max(0, frame + (src.start - minStart));
 
@@ -1651,7 +1795,7 @@ export function pasteClips(p: Project, items: Clip[], frame: number): OpResult {
   }
 
   const linkMap = new Map<ID, ID>();
-  const clips: Clip[] = [];
+  const pasted: Clip[] = [];
   for (const src of items) {
     let linkId: ID | null = null;
     if (src.linkId) {
@@ -1659,14 +1803,14 @@ export function pasteClips(p: Project, items: Clip[], frame: number): OpResult {
       linkMap.set(src.linkId, linkId);
     }
     const trackId = targets.get(laneKey(src)) ?? src.trackId;
-    clips.push({ ...src, id: newId(), trackId, start: startOf(src), linkId });
+    pasted.push({ ...src, id: newId(), trackId, start: startOf(src), linkId });
   }
   // A link group of one is not a link.
   const counts = new Map<ID, number>();
-  for (const c of clips) if (c.linkId) counts.set(c.linkId, (counts.get(c.linkId) ?? 0) + 1);
-  for (const c of clips) if (c.linkId && counts.get(c.linkId) === 1) c.linkId = null;
-  const ins = insertClips(working, clips);
-  return { edits: [...edits, ...ins.edits], created: ins.created };
+  for (const c of pasted) if (c.linkId) counts.set(c.linkId, (counts.get(c.linkId) ?? 0) + 1);
+  for (const c of pasted) if (c.linkId && counts.get(c.linkId) === 1) c.linkId = null;
+  const ins = insertClips(working, pasted);
+  return { edits: [...edits, ...ins.edits], created: ins.created, leftOut, notes };
 }
 
 // ──────────────────────────────────────────────────────────────── tracks ──
@@ -1844,19 +1988,93 @@ export function removeEffect(clip: Clip, effectId: ID): Partial<Clip> {
 // ───────────────────────────────────────────────────────────── conforming ──
 
 /**
- * Re-time the entire sequence for a new frame rate, preserving real-time positions. Clips that are
- * in the document without a track (`ProjectStore.hiddenClips`) are not in the snapshot; the store
- * re-times those itself when it commits the new rate.
+ * Everything a clip counts in frames, at the frame rate `to` when it is now at `from` (see
+ * `clipAtRate`), and for a compound clip also where in its sequence it begins.
+ *
+ * That place is kept in seconds, and read as the nearest frame. The clips of the sequence are kept
+ * in frames, and each change of rate rounds them anew from where the last one left them. After
+ * two changes the two no longer agree: a clip that began on frame 2 at 30 frames a second begins
+ * on frame 2 at 24 and on frame 3 back at 30, while the second it began at still reads as frame 2.
+ * So the frame a compound clip begins on is rounded the way the starts of the clips inside are,
+ * and where that is no longer the frame its seconds read as, the seconds are set to it.
+ *
+ * This is all that can be said of one clip by itself. `changeFrameRate`, which has the sequence
+ * the clip shows as well, goes on from here to keep the clip on its contents.
+ */
+export function clipAtFps(c: Clip, from: Fps, to: Fps): Partial<Clip> {
+  const k = fpsOf(to) / fpsOf(from);
+  const patch = clipAtRate(c, k);
+  if (c.seqId != null) {
+    const begins = Math.round(secondsToFrame(c.sourceIn, from) * k);
+    if (secondsToFrame(c.sourceIn, to) !== begins) patch.sourceIn = framesToSeconds(begins, to);
+  }
+  return patch;
+}
+
+type Frames = { start: number; end: number };
+
+/**
+ * Re-time the whole project for a new frame rate, preserving real-time positions: every clip of
+ * every sequence, whichever of them `p` shows, and the markers of the main timeline. Clips that
+ * are in the document without a track (`ProjectStore.hiddenClips`) are not in the snapshot; the
+ * store re-times those itself when it commits the new rate.
+ *
+ * A compound clip that showed nothing but its contents still does afterwards. Its two ends and the
+ * ends of the clips inside are rounded each on their own, so its length and the length of what it
+ * shows can come to differ by a frame or two. One frame past the end is let be: that frame shows
+ * the last one (`innerFrameAt`). Beyond that the clip begins a frame earlier in its sequence where
+ * there is one, and failing that ends a frame earlier on its timeline.
  */
 export function changeFrameRate(p: Project, fpsNum: number, fpsDen: number): Edit[] {
-  const k = fpsNum / fpsDen / fpsOf(p.settings);
+  const to: Fps = { fpsNum, fpsDen };
   const edits: Edit[] = [{ op: 'settings', patch: { fpsNum, fpsDen } }];
+  const k = fpsOf(to) / fpsOf(p.settings);
   if (sameRate(k)) return edits;
-  for (const c of Object.values(p.clips)) edits.push({ op: 'updateClip', id: c.id, patch: clipAtRate(c, k) });
-  for (const m of Object.values(p.markers))
+  const all = everySequence(p);
+  /** The frames a sequence covers, now and at the new rate. */
+  const spans = new Map<ID, { from: Frames; to: Frames }>();
+  // A sequence that shows no other first, then those that show only such ones, and so on: what a
+  // compound clip shows is settled before the clip is.
+  const order = Object.values(all).sort((a, b) => below(p, a.id) - below(p, b.id));
+  for (const s of order) {
+    const from: Frames = { start: Infinity, end: -Infinity };
+    const at: Frames = { start: Infinity, end: -Infinity };
+    for (const c of Object.values(s.clips)) {
+      const patch = clipAtFps(c, p.settings, to);
+      const start = patch.start ?? c.start;
+      let duration = patch.duration ?? c.duration;
+      const shown = c.seqId != null ? spans.get(c.seqId) : undefined;
+      const n0 = secondsToFrame(c.sourceIn, p.settings);
+      // Only a clip that plays its sequence as it is, and showed none of what lies outside it,
+      // is held to it. One frame past the end is what an earlier change of rate can have left.
+      if (
+        shown &&
+        c.speed === 1 &&
+        !c.ramp &&
+        !c.reverse &&
+        !c.freeze &&
+        n0 >= shown.from.start &&
+        n0 + c.duration <= shown.from.end + 1
+      ) {
+        const begins = Math.max(shown.to.start, Math.min(Math.round(n0 * k), shown.to.end + 1 - duration));
+        duration = Math.max(1, Math.min(duration, shown.to.end + 1 - begins));
+        patch.duration = duration;
+        if (secondsToFrame(c.sourceIn, to) !== begins) patch.sourceIn = framesToSeconds(begins, to);
+        else delete patch.sourceIn;
+      }
+      edits.push({ op: 'updateClip', id: c.id, patch });
+      from.start = Math.min(from.start, c.start);
+      from.end = Math.max(from.end, c.start + c.duration);
+      at.start = Math.min(at.start, start);
+      at.end = Math.max(at.end, start + duration);
+    }
+    if (from.start < from.end) spans.set(s.id, { from, to: at });
+  }
+  for (const m of Object.values(rootOf(p).markers))
     edits.push({ op: 'setMarker', marker: { ...m, frame: Math.round(m.frame * k) } });
   return edits;
 }
 
-/** Default chip colour for a clip. */
-export const clipColor = (c: Clip): string => c.label ?? CLIP_TYPE_COLORS[c.type];
+/** Default chip colour for a clip: its label colour, else that of a compound clip or of its type. */
+export const clipColor = (c: Clip): string =>
+  c.label ?? (c.seqId != null ? COMPOUND_COLOR : CLIP_TYPE_COLORS[c.type]);

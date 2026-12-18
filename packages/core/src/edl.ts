@@ -6,6 +6,7 @@
  * a list of events (source in / out, record in / out). Effects, titles and grades do not survive;
  * transitions are noted in comments and exported as cuts. An event has one speed, so a clip on a
  * speed ramp is listed at its average speed, with a comment that says what the ramp runs between.
+ * A compound clip has no file to point at and is left out; `edlNotice` says how many were.
  */
 import { clipEnd, clipsOnTrack, meanSpeed, sourcePerFrame, sourceSpan, speedRange, tracksOf } from './query';
 import { formatTimecode, isDropFrame, secondsToFrame } from './time';
@@ -25,6 +26,26 @@ function reelName(name: string): string {
     .toUpperCase()
     .replace(/[^A-Z0-9_]/g, '');
   return (clean || 'AX').slice(0, 8);
+}
+
+/**
+ * How many compound clips of the timeline `p` shows an EDL leaves out: those that are enabled, a
+ * picture and the sound linked to it counting as one.
+ */
+export function edlLeftOut(p: Project): number {
+  const seen = new Set<string>();
+  for (const c of Object.values(p.clips)) {
+    if (c.seqId == null || !c.enabled) continue;
+    seen.add(c.linkId ? `link:${c.linkId}:${c.seqId}` : `clip:${c.id}`);
+  }
+  return seen.size;
+}
+
+/** What to tell the person who exports an EDL of `p` about the compound clips it leaves out, if any. */
+export function edlNotice(p: Project): string | null {
+  const n = edlLeftOut(p);
+  if (n === 0) return null;
+  return n === 1 ? '1 compound clip is left out of the EDL.' : `${n} compound clips are left out of the EDL.`;
 }
 
 export function toEdl(p: Project, opts: EdlOptions = {}): string {

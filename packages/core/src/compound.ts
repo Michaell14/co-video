@@ -1,0 +1,718 @@
+/**
+ * Compound clips: making one out of the clips of a timeline, taking one apart again, placing one
+ * from the library, and what the library does with the sequences they show.
+ *
+ * Like every operation these are pure: each reads a project and returns the one list of edits
+ * that carries it out, in an order `applyEdits` takes (a sequence before its tracks, a track
+ * before the clips on it). `p` is always the timeline being edited, which can be the inside of a
+ * compound clip: the clips it names are clips of `p`, and what it adds goes into `p`.
+ *
+ * An operation that cannot be carried out returns no edits and the sentence that says why
+ * (`Refused`). The sentences are for the person editing and are shown as they are.
+ */
+import { DEFAULT_GRADE, MAIN, MAX_NEST, isVisual, makeClip } from './defaults';
+import { derivedId, newId } from './ids';
+import { type OpResult, cutEdges, insertClips, landingTrack, nextOrder, retime } from './ops';
+import { clipEnd, clipsOnTrack, isRegionFree, linkedIds, trackLabel, tracksOf, withLinked } from './query';
+import {
+  NEST_DEEP,
+  above,
+  below,
+  everySequence,
+  instancesOf,
+  nestRefusal,
+  reaches,
+  sequenceOf,
+  sequenceSpan,
+  trackFor,
+  viewOf,
+} from './sequences';
+import { framesToSeconds, secondsToFrame } from './time';
+import type { Clip, Edit, ID, Project, Sequence, Track, Transition } from './types';
+import { deepEqual } from './util';
+
+/** An operation that was not carried out: no edits, and why, for the person who asked for it. */
+export interface Refused {
+  edits: Edit[];
+  refused: string;
+}
+
+/** Whether the result of an operation is a refusal. */
+export const isRefused = (r: object): r is Refused =>
+  'refused' in r && typeof (r as Refused).refused === 'string';
+
+const refuse = (refused: string): Refused => ({ edits: [], refused });
+
+// ─────────────────────────────────────────────────────────────── sentences ──
+
+export const MAKE_NOTHING_SELECTED = 'Select the clips to make a compound clip from.';
+export const NOTE_OWN_CONTENTS =
+  'Adjustment layers and blend modes inside a compound clip act only on its own contents.';
+export const NOTE_EDGE_TRANSITION = 'The transition at the edge of the compound clip holds its edge frame.';
+export const COMPOUND_MISSING = 'The compound clip this shows no longer exists.';
+export const COMPOUND_TOO_LARGE = 'This compound clip is too large to duplicate.';
+/** What an operation on one compound clip says when the clip it was given is not one. */
+export const NOT_A_COMPOUND = 'Select a compound clip first.';
+
+/** The most clips a sequence can hold and still be copied whole. */
+export const DUPLICATE_LIMIT = 5000;
+
+const trackName = (p: Project, t: Track): string => t.name || trackLabel(p, t);
+
+/**
+ * What a clip is called where a sentence names it: its own name, else for a compound clip the
+ * name of the sequence it shows, else the kind of clip it is.
+ */
+export function clipLabel(p: Project, c: Clip): string {
+  return c.name || (c.seqId != null ? sequenceOf(p, c.seqId)?.name : '') || c.type;
+}
+
+/** Whether a clip plays what it shows as it is: at normal speed, forwards, on no ramp, not held. */
+const onIdentityClock = (c: Clip): boolean => c.speed === 1 && !c.ramp && !c.reverse && !c.freeze;
+
+/** The order of a new track directly above `under` in `lanes` (bottom to top): midway to the next one up. */
+function orderAbove(lanes: readonly Track[], under: Track): number {
+  const next = lanes[lanes.indexOf(under) + 1];
+  return next ? (under.order + next.order) / 2 : under.order + 1;
+}
+
+/** The order of a new track directly below `over` in `lanes`: midway to the next one down. */
+function orderBelow(lanes: readonly Track[], over: Track): number {
+  const next = lanes[lanes.indexOf(over) - 1];
+  return next ? (over.order + next.order) / 2 : over.order - 1;
+}
+
+/** `lanes` with `track` put in where its order places it. */
+function seat(lanes: Track[], track: Track): void {
+  let i = lanes.length;
+  while (i > 0 && lanes[i - 1].order > track.order) i--;
+  lanes.splice(i, 0, track);
+}
+
+/**
+ * The cuts of a track that a transition runs across from both sides: the clip it comes out of and
+ * the clip it goes into, whose `transIn` it is. These are the pairs that drawing a frame makes: of
+ * the enabled clips of the track, each with the one before it, where the two touch.
+ */
+function transitionPairs(p: Project, trackId: ID): [Clip, Clip][] {
+  const pairs: [Clip, Clip][] = [];
+  let prev: Clip | null = null;
+  for (const c of clipsOnTrack(p, trackId)) {
+    if (!c.enabled) continue;
+    if (prev && c.transIn && clipEnd(prev) === c.start) pairs.push([prev, c]);
+    prev = c;
+  }
+  return pairs;
+}
+
+// ──────────────────────────────────────────────────────────────────── make ──
+
+export interface MakeCompoundOptions {
+  /** The time the compound clip is made at, in milliseconds, for its entry in the library. */
+  now: number;
+  /** What to call it. Left out, it is the next "Compound N". */
+  name?: string;
+}
+
+export interface MadeCompound {
+  edits: Edit[];
+  /** The new sequence: what the compound clip shows. */
+  seq: ID;
+  /** The picture and the sound of the compound clip, as far as it has them, for selecting them. */
+  created: ID[];
+  /** What the person should know about the result, in sentences, for one notice. */
+  notes: string[];
+}
+
+/** The next free name of the kind "Compound 3": one more than the highest in use. */
+function nextName(p: Project): string {
+  let highest = 0;
+  for (const s of Object.values(everySequence(p))) {
+    const m = /^Compound (\d+)$/.exec(s.name);
+    if (m) highest = Math.max(highest, Number(m[1]));
+  }
+  return `Compound ${highest + 1}`;
+}
+
+/**
+ * Make one compound clip of the clips `ids` and everything linked to them.
+ *
+ * The clips move into a new sequence by a change of track alone: each stays at the frame it is at,
+ * so a frame inside the compound clip is the frame of `p` it was made at, and nothing else about
+ * a clip is written. The sequence gets one track for each track the clips were on, in the same
+ * order. In their place comes the compound clip over the frames they spanned: its picture, when
+ * one of them draws, and its sound, when one of them sounds, linked to each other.
+ *
+ * The picture goes on the lowest track the clips were on that is showing and holds nothing else
+ * over those frames, else on a new track directly above the highest one they were on. The sound
+ * goes back on the track the clips' sound was on, when that was one track with nothing else there
+ * over those frames; the sequence's sound track is then a plain one, and the outer track goes on
+ * shaping the sound. Otherwise the sequence's sound tracks take the level, pan, EQ, compressor and
+ * mute of the tracks the sound was on, and the compound clip's sound goes on a new plain track.
+ * Clips that were not chosen stay where they are.
+ *
+ * A transition across a cut between a chosen clip and one that was not is kept when the picture of
+ * the compound clip comes to stand on that track with its edge on that cut. It is then the
+ * compound clip's transition. Where that is not so the whole operation is refused: a transition is
+ * never left with one of its two clips.
+ */
+export function makeCompound(p: Project, ids: ID[], o: MakeCompoundOptions): MadeCompound | Refused {
+  const chosen = withLinked(p, ids)
+    .map((id) => p.clips[id])
+    .filter((c) => !!p.tracks[c.trackId]);
+  if (!chosen.length) return refuse(MAKE_NOTHING_SELECTED);
+  const selected = new Set(chosen.map((c) => c.id));
+  const { video, audio } = tracksOf(p);
+  const used = new Set(chosen.map((c) => c.trackId));
+  const locked = [...video.slice().reverse(), ...audio].find((t) => used.has(t.id) && t.locked);
+  if (locked)
+    return refuse(
+      `Unlock ${trackName(p, locked)} first: a clip that has to go into the compound clip is on it.`,
+    );
+
+  // How deep the new sequence goes: one below the deepest compound clip that moves into it.
+  let inside = 0;
+  for (const c of chosen) if (c.seqId != null) inside = Math.max(inside, below(p, c.seqId) + 1);
+  if (above(p, p.seq) + 1 + inside > MAX_NEST) return refuse(NEST_DEEP);
+
+  let S = Infinity;
+  let E = -Infinity;
+  for (const c of chosen) {
+    S = Math.min(S, c.start);
+    E = Math.max(E, clipEnd(c));
+  }
+  const usedVideo = video.filter((t) => used.has(t.id));
+  const usedAudio = audio.filter((t) => used.has(t.id));
+  const wantPicture = chosen.some((c) => isVisual(c.type));
+  const wantSound = chosen.some((c) => c.type === 'audio');
+  const pairs = new Map(video.map((t) => [t.id, transitionPairs(p, t.id)]));
+
+  // The picture's track. A track is no place for it either when a clip that follows on it fades in
+  // from nothing: with the compound clip before it, that would turn into a transition out of the
+  // compound clip, and the picture would change.
+  const turnsFade = (t: Track): boolean =>
+    clipsOnTrack(p, t.id).some(
+      (c) =>
+        c.enabled &&
+        !selected.has(c.id) &&
+        c.start === E &&
+        c.transIn !== null &&
+        !pairs.get(t.id)?.some(([, into]) => into === c),
+    );
+  const outer: Track[] = [];
+  let pictureTrack: Track | null = null;
+  if (wantPicture) {
+    pictureTrack =
+      usedVideo.find((t) => !t.hidden && isRegionFree(p, t.id, S, E, selected) && !turnsFade(t)) ?? null;
+    if (!pictureTrack) {
+      const top = usedVideo[usedVideo.length - 1];
+      pictureTrack = trackFor(p, 'video', top ? orderAbove(video, top) : nextOrder(p, 'video'));
+      outer.push(pictureTrack);
+    }
+  }
+
+  // Transitions that the edge of the compound clip would part from one of their two clips.
+  let transIn: Transition | null = null;
+  let kept = false;
+  const handedOver = new Set<ID>();
+  for (const t of video) {
+    for (const [from, into] of pairs.get(t.id) ?? []) {
+      if (selected.has(from.id) === selected.has(into.id)) continue;
+      const here = pictureTrack?.id === t.id;
+      if (here && selected.has(into.id) && into.start === S) {
+        // The compound clip comes in through it, in place of the clip that did.
+        transIn = into.transIn;
+        handedOver.add(into.id);
+        kept = true;
+      } else if (here && selected.has(from.id) && clipEnd(from) === E) {
+        // The clip after the compound clip keeps it, and now comes in from the compound clip.
+        kept = true;
+      } else {
+        return refuse(
+          `Cannot make a compound clip: the transition between “${clipLabel(p, from)}” and “${clipLabel(p, into)}” would be cut in two. Select both clips or remove the transition.`,
+        );
+      }
+    }
+  }
+
+  const seq = newId();
+  const within = viewOf(p, seq);
+  // One track of sound with nothing else on it over these frames can go on carrying the sound.
+  const soundStays = usedAudio.length === 1 && isRegionFree(p, usedAudio[0].id, S, E, selected);
+  const inner = new Map<ID, Track>();
+  for (const t of [...usedVideo, ...usedAudio]) {
+    const made: Track = { ...trackFor(within, t.kind, t.order, t.name), height: t.height };
+    if (t.kind === 'video') made.hidden = t.hidden;
+    else if (!soundStays) {
+      made.volume = t.volume;
+      made.pan = t.pan;
+      made.eq = t.eq;
+      made.compressor = t.compressor;
+      made.muted = t.muted;
+    }
+    inner.set(t.id, made);
+  }
+  let soundTrack: Track | null = null;
+  if (wantSound) {
+    soundTrack = soundStays ? usedAudio[0] : trackFor(p, 'audio', nextOrder(p, 'audio'));
+    if (!soundStays) outer.push(soundTrack);
+  }
+
+  const linkId = pictureTrack && soundTrack ? newId() : null;
+  const half: Partial<Clip> = {
+    seqId: seq,
+    assetId: null,
+    start: S,
+    duration: E - S,
+    sourceIn: framesToSeconds(S, p.settings),
+    name: '',
+    linkId,
+  };
+  const halves: Clip[] = [];
+  if (pictureTrack) halves.push(makeClip('video', pictureTrack.id, { ...half, transIn }));
+  if (soundTrack) halves.push(makeClip('audio', soundTrack.id, half));
+
+  const edits: Edit[] = [
+    { op: 'addSequence', sequence: { id: seq, name: o.name ?? nextName(p), createdAt: o.now } },
+  ];
+  for (const track of inner.values()) edits.push({ op: 'addTrack', track });
+  for (const track of outer) edits.push({ op: 'addTrack', track });
+  for (const c of chosen) {
+    const patch: Partial<Clip> = { trackId: (inner.get(c.trackId) as Track).id };
+    if (handedOver.has(c.id)) patch.transIn = null;
+    edits.push({ op: 'updateClip', id: c.id, patch });
+  }
+  for (const clip of halves) edits.push({ op: 'addClip', clip });
+
+  const notes: string[] = [];
+  if (chosen.some((c) => c.type === 'adjustment' || c.blend !== 'normal')) notes.push(NOTE_OWN_CONTENTS);
+  if (pictureTrack) {
+    const between = cameBetween(p, video, usedVideo, pictureTrack, selected, S, E);
+    if (between)
+      notes.push(`“${clipLabel(p, between)}” was between the selected clips; check the stacking order.`);
+  }
+  if (kept) notes.push(NOTE_EDGE_TRANSITION);
+  return { edits, seq, created: halves.map((c) => c.id), notes };
+}
+
+/**
+ * The first clip that was not chosen, drawn over the frames [S, E), which the compound clip changes
+ * places with: it lay under some of the chosen clips and now lies over all of them, or the other
+ * way round. That is a clip on a track between the tracks the chosen clips were on. Null when the
+ * stacking is as it was.
+ */
+function cameBetween(
+  p: Project,
+  video: readonly Track[],
+  usedVideo: readonly Track[],
+  pictureTrack: Track,
+  selected: ReadonlySet<ID>,
+  S: number,
+  E: number,
+): Clip | null {
+  // Places in the stack, bottom to top. A new track for the picture stands directly above the
+  // highest track the clips were on.
+  const place = (t: Track): number => video.indexOf(t);
+  const top = usedVideo[usedVideo.length - 1];
+  const picture = video.includes(pictureTrack) ? place(pictureTrack) : top ? place(top) + 0.5 : Infinity;
+  const places = usedVideo.map(place);
+  for (const t of video) {
+    if (t.hidden) continue;
+    const at = place(t);
+    const swapped = at > picture ? places.some((u) => u > at) : places.some((u) => u < at);
+    if (!swapped) continue;
+    for (const c of clipsOnTrack(p, t.id)) {
+      if (c.start >= E) break;
+      if (!selected.has(c.id) && c.enabled && isVisual(c.type) && clipEnd(c) > S) return c;
+    }
+  }
+  return null;
+}
+
+// ────────────────────────────────────────────────────────────── take apart ──
+
+export interface TakenApart {
+  edits: Edit[];
+  /** The clips that came out of the compound clip, for selecting them. */
+  created: ID[];
+  /**
+   * What the compound clip had of its own that the clips inside come out without, in words for a
+   * question to the person: "effects", "grade". Empty when it had nothing of its own.
+   */
+  dropped: string[];
+}
+
+/** What a compound clip can have of its own, by the word for it, each with the test for having it. */
+const OWN: [string, (c: Clip) => boolean][] = [
+  [
+    'transform',
+    (c) =>
+      c.x !== 0 ||
+      c.y !== 0 ||
+      c.scaleX !== 1 ||
+      c.scaleY !== 1 ||
+      c.rotation !== 0 ||
+      c.anchorX !== 0.5 ||
+      c.anchorY !== 0.5 ||
+      c.flipH ||
+      c.flipV,
+  ],
+  ['opacity', (c) => c.opacity !== 1],
+  ['blend mode', (c) => c.blend !== 'normal'],
+  ['crop', (c) => c.cropL !== 0 || c.cropT !== 0 || c.cropR !== 0 || c.cropB !== 0],
+  ['mask', (c) => c.mask !== null],
+  ['effects', (c) => c.effects.length > 0],
+  ['grade', (c) => c.grade !== null && !deepEqual(c.grade, DEFAULT_GRADE)],
+  ['keyframes', (c) => Object.values(c.keyframes).some((list) => list.length > 0)],
+  ['transitions', (c) => c.transIn !== null || c.transOut !== null],
+  ['volume', (c) => c.volume !== 0],
+  ['mute', (c) => c.audioMuted],
+  ['pan', (c) => c.pan !== 0],
+  ['fades', (c) => c.fadeIn !== 0 || c.fadeOut !== 0],
+];
+
+/** Whether a track of sound leaves the sound as it is: the settings a new track has. */
+const plainSound = (t: Track): boolean =>
+  t.volume === 0 && t.pan === 0 && !t.muted && !t.eq?.enabled && !t.compressor?.enabled;
+
+/**
+ * Put the contents of a compound clip in its place. `clipId` is its picture or its sound; the
+ * other one is taken apart with it when the two are linked.
+ *
+ * Each clip of the sequence that lies in the frames the compound clip shows comes out as a copy,
+ * at the frame it was showing at and cut to those frames as an overwrite would cut it. The picture
+ * brings out the clips that draw, the sound those that sound. A compound clip inside comes out as
+ * a compound clip. A compound clip that is switched off showed and sounded nothing, and its clips
+ * come out switched off. Then the compound clip itself is removed; its sequence, and every other
+ * clip that shows it, stay as they are.
+ *
+ * The lowest track of the sequence that is showing goes onto the track of the picture. Each track
+ * above it goes onto the next track above the last one used that is not locked or hidden and has
+ * room over those frames (and no clip that would start to dissolve into or out of what lands
+ * there), else onto a new track directly above the last one used. A hidden track
+ * of the sequence always gets a new hidden track of its own, and so does every track above the
+ * lowest when the compound clip is itself on a hidden track. The first track of sound with plain
+ * settings goes onto the track of the sound; every other gets a new track with its level, pan, EQ,
+ * compressor and mute, muted as well when the track of the sound is.
+ *
+ * The copies, their links and the tracks made for them have ids worked out from the ids of the
+ * compound clip and of what is copied. Two people who take the same compound clip apart at the
+ * same moment so make the same clips, once.
+ *
+ * What the compound clip had of its own (`dropped`) is not handed on to the copies.
+ */
+export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
+  const named = p.clips[clipId];
+  if (!named || named.seqId == null) return refuse(NOT_A_COMPOUND);
+  const seqId = named.seqId;
+  if (!sequenceOf(p, seqId)) return refuse(COMPOUND_MISSING);
+  const halves = linkedIds(p, clipId)
+    .map((id) => p.clips[id])
+    .filter((c) => c.seqId === seqId)
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
+  for (const h of halves) {
+    const t = p.tracks[h.trackId];
+    if (t?.locked) return refuse(`Unlock ${trackName(p, t)} first.`);
+  }
+  const off = halves.find((h) => !onIdentityClock(h));
+  if (off) return refuse(`Set “${clipLabel(p, off)}” to normal speed before taking it apart.`);
+
+  const contents = viewOf(p, seqId);
+  const gone = new Set(halves.map((h) => h.id));
+  // The links of the copies are worked out from one of the halves, the same whoever asks.
+  const root = halves[0].id;
+  const tracks: Track[] = [];
+  const copies: Clip[] = [];
+  /** The copies placed so far, by track. */
+  const placed = new Map<ID, Clip[]>();
+  // A transition runs across a cut from both sides when its clip touches the enabled clip before it.
+  const joins = (a: Clip, b: Clip): boolean =>
+    a.enabled && b.enabled && b.transIn !== null && clipEnd(a) === b.start;
+  // Room for clips on a track: nothing lies where they go, and nothing touches them in a way that
+  // would turn a fade from nothing, theirs or a neighbour's, into a transition between the two.
+  const free = (t: Track, clips: Clip[]): boolean => {
+    const there = [...clipsOnTrack(p, t.id).filter((c) => !gone.has(c.id)), ...(placed.get(t.id) ?? [])];
+    return clips.every((c) =>
+      there.every((x) => (x.start >= clipEnd(c) || clipEnd(x) <= c.start) && !joins(c, x) && !joins(x, c)),
+    );
+  };
+  const land = (t: Track, clips: Clip[]): void => {
+    const there = placed.get(t.id) ?? [];
+    for (const c of clips) {
+      const copy = { ...c, trackId: t.id };
+      copies.push(copy);
+      there.push(copy);
+    }
+    placed.set(t.id, there);
+  };
+  const lanes = { video: tracksOf(p).video.slice(), audio: tracksOf(p).audio.slice() };
+
+  for (const h of halves) {
+    const n0 = secondsToFrame(h.sourceIn, p.settings);
+    const until = n0 + h.duration;
+    const picture = h.type !== 'audio';
+    /** The clips of a track of the sequence that the compound clip shows, as they come out. */
+    const cut = (t: Track): Clip[] => {
+      const out: Clip[] = [];
+      for (const c of clipsOnTrack(contents, t.id)) {
+        if (c.start >= until) break;
+        if (clipEnd(c) <= n0 || isVisual(c.type) !== picture) continue;
+        const s = Math.max(c.start, n0);
+        const e = Math.min(clipEnd(c), until);
+        out.push({
+          ...c,
+          ...retime(c, s, e, p),
+          ...cutEdges(c, s !== c.start, e !== clipEnd(c)),
+          id: derivedId(h.id, c.id),
+          start: h.start + (s - n0),
+          enabled: c.enabled && h.enabled,
+          linkId: c.linkId ? derivedId(root, c.linkId) : null,
+        });
+      }
+      return out;
+    };
+    const own = p.tracks[h.trackId] as Track | undefined;
+    const from = (picture ? tracksOf(contents).video : tracksOf(contents).audio)
+      .map((t) => ({ t, clips: cut(t) }))
+      .filter(({ clips }) => clips.length > 0);
+    /** A new track for what comes off the track `t` of the sequence. */
+    const make = (t: Track, order: number): Track => {
+      const made: Track = {
+        ...trackFor(p, t.kind, order, t.name),
+        id: derivedId(h.id, t.id),
+        height: t.height,
+      };
+      tracks.push(made);
+      seat(picture ? lanes.video : lanes.audio, made);
+      return made;
+    };
+
+    if (!picture) {
+      const home = own?.kind === 'audio' ? from.find(({ t }) => plainSound(t)) : undefined;
+      for (const entry of from) {
+        if (entry === home) {
+          land(own as Track, entry.clips);
+          continue;
+        }
+        const last = lanes.audio[lanes.audio.length - 1];
+        const made = make(entry.t, last ? last.order + 1 : 0);
+        made.volume = entry.t.volume;
+        made.pan = entry.t.pan;
+        made.eq = entry.t.eq;
+        made.compressor = entry.t.compressor;
+        // What was silent stays silent: on a muted track the compound clip made no sound at all.
+        made.muted = entry.t.muted || (own?.kind === 'audio' && own.muted);
+        land(made, entry.clips);
+      }
+      continue;
+    }
+
+    const home = own?.kind === 'video' ? from.find(({ t }) => !t.hidden) : undefined;
+    // A compound clip on a hidden track was showing nothing, and nothing of it shows afterwards.
+    const dark = own?.kind === 'video' && own.hidden;
+    // The last track used. Until the picture's own track has been, hidden tracks go under it.
+    let last: Track | null = !home && own?.kind === 'video' ? own : null;
+    const top = (): number => {
+      const highest = lanes.video[lanes.video.length - 1];
+      return highest ? highest.order + 1 : 0;
+    };
+    for (const entry of from) {
+      if (entry === home) {
+        land(own as Track, entry.clips);
+        last = own as Track;
+      } else if (entry.t.hidden || dark) {
+        const under = home && last === null ? (own as Track) : null;
+        const order = under ? orderBelow(lanes.video, under) : last ? orderAbove(lanes.video, last) : top();
+        const made = make(entry.t, order);
+        made.hidden = true;
+        land(made, entry.clips);
+        if (!under) last = made;
+      } else {
+        const above = last ? lanes.video.slice(lanes.video.indexOf(last) + 1) : [];
+        const target =
+          above.find((t) => !t.locked && !t.hidden && free(t, entry.clips)) ??
+          make(entry.t, last ? orderAbove(lanes.video, last) : top());
+        land(target, entry.clips);
+        last = target;
+      }
+    }
+  }
+
+  // A link group of one is not a link: the other clip lay outside the frames that were shown.
+  const counts = new Map<ID, number>();
+  for (const c of copies) if (c.linkId) counts.set(c.linkId, (counts.get(c.linkId) ?? 0) + 1);
+  for (const c of copies) if (c.linkId && counts.get(c.linkId) === 1) c.linkId = null;
+
+  const edits: Edit[] = halves.map((h) => ({ op: 'removeClip', id: h.id }));
+  for (const track of tracks) edits.push({ op: 'addTrack', track });
+  for (const clip of copies) edits.push({ op: 'addClip', clip });
+  const dropped = OWN.filter(([, has]) => halves.some(has)).map(([word]) => word);
+  return { edits, created: copies.map((c) => c.id), dropped };
+}
+
+// ───────────────────────────────────────────────────────────── the library ──
+
+export interface AddCompoundOptions {
+  frame: number;
+  /** Explicit targets overwrite; omitted targets pick a free track (creating one if needed). */
+  videoTrackId?: ID | null;
+  audioTrackId?: ID | null;
+}
+
+/**
+ * Place a compound clip that shows the sequence `seq` on the timeline `p`, starting at `frame`:
+ * another instance of what the library lists. It shows the whole sequence as it is now, with a
+ * picture when the sequence holds a clip that draws and a sound when it holds one that sounds,
+ * and goes on the tracks a media file would go on (see `addAssetToTimeline`).
+ */
+export function addCompoundToTimeline(p: Project, seq: ID, o: AddCompoundOptions): OpResult | Refused {
+  const nested = nestRefusal(p, seq);
+  if (nested) return refuse(nested);
+  const s = sequenceOf(p, seq);
+  if (!s) return refuse(COMPOUND_MISSING);
+  const span = sequenceSpan(p, seq);
+  if (!span) return refuse(`“${s.name}” is empty. Open it and add clips first.`);
+
+  const clips = Object.values(s.clips);
+  const wantPicture = clips.some((c) => isVisual(c.type));
+  const wantSound = clips.some((c) => c.type === 'audio');
+  const start = Math.max(0, Math.round(o.frame));
+  const duration = span.end - span.start;
+  const half: Partial<Clip> = {
+    seqId: seq,
+    assetId: null,
+    start,
+    duration,
+    sourceIn: framesToSeconds(span.start, p.settings),
+    name: '',
+    linkId: wantPicture && wantSound ? newId() : null,
+  };
+  const edits: Edit[] = [];
+  let working = p;
+  const trackOf = (kind: 'video' | 'audio', explicit: ID | null | undefined): ID => {
+    const { id, made } = landingTrack(working, kind, explicit, start, start + duration);
+    if (made) {
+      edits.push({ op: 'addTrack', track: made });
+      working = { ...working, tracks: { ...working.tracks, [made.id]: made } };
+    }
+    return id;
+  };
+  const halves: Clip[] = [];
+  if (wantPicture) halves.push(makeClip('video', trackOf('video', o.videoTrackId), half));
+  if (wantSound) halves.push(makeClip('audio', trackOf('audio', o.audioTrackId), half));
+  const placed = insertClips(working, halves);
+  return { edits: [...edits, ...placed.edits], created: placed.created };
+}
+
+export interface MadeSequence {
+  edits: Edit[];
+  /** The new sequence. */
+  seq: ID;
+}
+
+/**
+ * A copy of the sequence `seq` in the library, called "‹name› copy": its tracks and its clips
+ * under new ids, linked as they were. A compound clip inside the copy shows the same sequence as
+ * the one it was copied from. No clip shows the copy yet.
+ */
+export function duplicateSequence(p: Project, seq: ID, now: number): MadeSequence | Refused {
+  const s = seq === MAIN ? null : sequenceOf(p, seq);
+  if (!s) return refuse(COMPOUND_MISSING);
+  const clips = Object.values(s.clips);
+  if (clips.length > DUPLICATE_LIMIT) return refuse(COMPOUND_TOO_LARGE);
+  const copy = newId();
+  // Names are kept to 200 characters where they are read.
+  const name = `${s.name.slice(0, 195)} copy`;
+  const edits: Edit[] = [{ op: 'addSequence', sequence: { id: copy, name, createdAt: now } }];
+  const trackIds = new Map<ID, ID>();
+  for (const t of Object.values(s.tracks)) {
+    const id = newId();
+    trackIds.set(t.id, id);
+    edits.push({ op: 'addTrack', track: { ...t, id, seq: copy } });
+  }
+  const linkIds = new Map<ID, ID>();
+  for (const c of clips) {
+    const trackId = trackIds.get(c.trackId);
+    if (!trackId) continue;
+    let linkId: ID | null = null;
+    if (c.linkId) {
+      linkId = linkIds.get(c.linkId) ?? newId();
+      linkIds.set(c.linkId, linkId);
+    }
+    edits.push({ op: 'addClip', clip: { ...c, id: newId(), trackId, linkId } });
+  }
+  return { edits, seq: copy };
+}
+
+/**
+ * Give one compound clip contents of its own: a copy of the sequence it shows (`duplicateSequence`),
+ * shown from now on by this clip and by the clips linked to it that showed the same sequence. Every
+ * other clip that shows the sequence goes on showing it.
+ */
+export function makeIndependent(p: Project, clipId: ID, now: number): MadeSequence | Refused {
+  const named = p.clips[clipId];
+  if (!named || named.seqId == null) return refuse(NOT_A_COMPOUND);
+  const halves = linkedIds(p, clipId)
+    .map((id) => p.clips[id])
+    .filter((c) => c.seqId === named.seqId);
+  for (const h of halves) {
+    const t = p.tracks[h.trackId];
+    if (t?.locked) return refuse(`Unlock ${trackName(p, t)} first.`);
+  }
+  const copy = duplicateSequence(p, named.seqId, now);
+  if (isRefused(copy)) return copy;
+  const edits = [...copy.edits];
+  for (const h of halves) edits.push({ op: 'updateClip', id: h.id, patch: { seqId: copy.seq } });
+  return { edits, seq: copy.seq };
+}
+
+/**
+ * Call the sequence `seq` something else. The name is trimmed and kept to 200 characters; nothing
+ * is changed when nothing is left of it, when it is the name the sequence has, or when there is no
+ * such sequence. The main timeline has no name to change.
+ */
+export function renameSequence(p: Project, seq: ID, name: string): Edit[] {
+  const s = seq === MAIN ? null : sequenceOf(p, seq);
+  const to = name.trim().slice(0, 200).trim();
+  if (!s || !to || to === s.name) return [];
+  return [{ op: 'updateSequence', id: seq, patch: { name: to } }];
+}
+
+/** The edits that remove the sequences `gone` with all they hold and every clip that shows one of them. */
+function removeSequences(p: Project, gone: readonly Sequence[]): Edit[] {
+  const clips = new Set<ID>();
+  const edits: Edit[] = [];
+  for (const s of gone) {
+    for (const { clip } of instancesOf(p, s.id)) clips.add(clip.id);
+    for (const id of Object.keys(s.clips)) clips.add(id);
+  }
+  for (const id of clips) edits.push({ op: 'removeClip', id });
+  for (const s of gone) for (const id of Object.keys(s.tracks)) edits.push({ op: 'removeTrack', id });
+  for (const s of gone) edits.push({ op: 'removeSequence', id: s.id });
+  return edits;
+}
+
+/**
+ * Delete the sequence `seq` from the library: every clip that shows it, in every sequence, the
+ * clips and the tracks it holds, and its entry. No edits for the main timeline or for a sequence
+ * that does not exist.
+ */
+export function deleteSequence(p: Project, seq: ID): Edit[] {
+  const s = seq === MAIN ? null : sequenceOf(p, seq);
+  return s ? removeSequences(p, [s]) : [];
+}
+
+/**
+ * Delete every sequence that nothing shows: one that the main timeline does not lead to, through
+ * its own clips or through the compound clips inside them. Sequences that only show each other
+ * are unused too. The sequences `keep` names (the ones that are open) stay, and so does whatever
+ * they lead to. `count` is how many are deleted.
+ */
+export function deleteUnusedSequences(p: Project, keep: readonly ID[]): { edits: Edit[]; count: number } {
+  const all = everySequence(p);
+  const roots = [MAIN, ...keep];
+  const unused = Object.values(all).filter(
+    (s) => !roots.includes(s.id) && !roots.some((root) => reaches(p, root, s.id)),
+  );
+  return { edits: removeSequences(p, unused), count: unused.length };
+}

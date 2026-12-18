@@ -30,8 +30,12 @@
  * An edit writes the frames of all the comments it moves as one change, which everyone in the
  * project is sent. A gesture that commits at every move of the pointer writes them when it rests
  * (see `FollowOptions.gesture`).
+ *
+ * Comments stand on the main timeline. An edit made inside a compound clip takes no time out of
+ * the main timeline and puts none in, so it moves no comment, whatever `follow` says.
  */
 import type * as Y from 'yjs';
+import { MAIN } from './defaults';
 import type { ReviewStore } from './review';
 import type { CommitOptions, ProjectStore } from './store';
 import { fpsOf, sameRate } from './time';
@@ -152,10 +156,17 @@ export class CommentMover {
    * documents are written one after the other: the project first, then the review.
    */
   commit(edits: Edit[], { follow, gesture, ...opts }: FollowOptions): void {
+    // The timeline the edit is made on: `follow` was worked out for its frames.
+    const inside = this.store.get().seq !== MAIN;
     this.recorded = null;
     this.store.commit(edits, opts);
     const step = this.taken();
     if (!step) return;
+    if (inside) {
+      // What a gesture on the main timeline still has to write is written, as before any other edit.
+      this.settle();
+      return;
+    }
     // Only the next step of the same gesture, in the same undo step, goes on from what is waiting.
     // Anything else counts from where the comments are, so the gesture before it has to have put
     // them there.

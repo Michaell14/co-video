@@ -741,3 +741,28 @@ describe('two people who ripple at the same moment', () => {
     expect(frames(b.review)).toEqual({ 'on the third': 150 });
   });
 });
+
+describe('comments under an edit made inside a compound clip', () => {
+  it('stay where they are: the edit takes no time out of the main timeline', () => {
+    const { a } = pair();
+    const clips = cut(a.store);
+    note(a.review, 250, 'on the third');
+    // What decides is which timeline is being looked at when the edit is made. Here the answer is
+    // given by hand: the inside of a compound clip.
+    const get = a.store.get.bind(a.store);
+    const looking = vi.spyOn(a.store, 'get').mockImplementation(() => ({ ...get(), seq: 'inside' }));
+    const first = get().clips[clips[0].id];
+    a.mover.commit(rippleDelete(get(), [first.id]).edits, { follow: out(first.start, first.duration) });
+    looking.mockRestore();
+    // The edit was made, and the comment was not taken along.
+    expect(starts(a.store, clips)).toEqual([null, 0, 100, 200, 300]);
+    expect(frames(a.review)).toEqual({ 'on the third': 250 });
+    // The undo of it has no comment to bring back either.
+    expect(a.store.undo()).toEqual({ changed: true, dropped: 0 });
+    expect(starts(a.store, clips)).toEqual([0, 100, 200, 300, 400]);
+    expect(frames(a.review)).toEqual({ 'on the third': 250 });
+    // The same edit on the main timeline moves it.
+    rippleOut(a, clips[0]);
+    expect(frames(a.review)).toEqual({ 'on the third': 150 });
+  });
+});
