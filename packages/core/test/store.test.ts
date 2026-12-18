@@ -2197,9 +2197,22 @@ describe('the project a store shows', () => {
     byHand.transact(() => (byHand.getMap('clips').get('clip1') as Y.Map<unknown>).set('start', 9));
 
     expect(Array.from(Y.encodeStateAsUpdate(byStore))).toEqual(Array.from(Y.encodeStateAsUpdate(byHand)));
+    // The store listens to the two maps that compound clips are kept in, and has written to neither.
     expect(Array.from(byStore.share.keys()).sort()).toEqual(
-      ['assets', 'clips', 'folders', 'markers', 'meta', 'settings', 'tracks'].sort(),
+      [
+        'assets',
+        'clips',
+        'folders',
+        'markers',
+        'meta',
+        'seqTracks',
+        'sequences',
+        'settings',
+        'tracks',
+      ].sort(),
     );
+    expect(byStore.getMap('sequences').size).toBe(0);
+    expect(byStore.getMap('seqTracks').size).toBe(0);
   });
 
   it('writes on a clip that shows no sequence nothing that says so', () => {
@@ -2240,7 +2253,7 @@ describe('the project a store shows', () => {
     expect(tracksOf(s.get())).toEqual(tracksOf(before));
   });
 
-  it('writes its main timeline to the document, whichever sequence the project it is given shows', () => {
+  it('writes the whole project to the document, whichever sequence the project it is given shows', () => {
     const s = new ProjectStore();
     s.initIfEmpty();
     const track = makeTrack('video', 0);
@@ -2251,15 +2264,24 @@ describe('the project a store shows', () => {
       { op: 'addClip', clip },
       { op: 'addSequence', sequence: { id: 'inside', name: 'Compound 1', createdAt: 0 } },
     ]);
+    /** A view of the main timeline of a project that has the compound clip as well. */
+    const mainOfBoth = (p: Project): void => {
+      expect(p.seq).toBe(MAIN);
+      expect(Object.keys(p.sequences).sort()).toEqual(['inside', MAIN].sort());
+      expect(p.sequences[MAIN].tracks).toBe(p.tracks);
+      expect(p.sequences[MAIN].clips).toBe(p.clips);
+      expect(p.sequences[MAIN].markers).toBe(p.markers);
+      expect(p.sequences.inside).toMatchObject({ id: 'inside', name: 'Compound 1', tracks: {}, clips: {} });
+    };
     s.replaceAll(viewOf(given, 'inside'));
     expect(s.get().tracks).toEqual({ [track.id]: track });
     expect(s.get().clips).toEqual({ [clip.id]: clip });
-    mainView(s.get());
+    mainOfBoth(s.get());
     // A copy with records changed by hand is written as the copy has them.
     const moved = { ...clip, start: 50 };
     s.replaceAll({ ...given, clips: { [clip.id]: moved } });
     expect(s.get().clips).toEqual({ [clip.id]: moved });
-    mainView(s.get());
+    mainOfBoth(s.get());
   });
 
   it('writes a project file in the layout it always had', () => {
@@ -2287,11 +2309,18 @@ describe('the project a store shows', () => {
       expect(Object.keys(t as object).sort()).toEqual([...TRACK_KEYS, 'id'].sort());
     }
     for (const key of ['"seq"', '"seqId"', '"sequences"']) expect(text).not.toContain(key);
-    // The same file from a view of another sequence of the project, and from the file read back.
+    // A project with a compound clip is the same file from whichever of its sequences it shows:
+    // this one, and the compound clip after it.
     const withInner = applyEdits(s.get(), [
       { op: 'addSequence', sequence: { id: 'inside', name: 'Compound 1', createdAt: 0 } },
     ]);
-    expect(JSON.parse(serializeProject(viewOf(withInner, 'inside')))).toEqual(file);
+    const both = JSON.parse(serializeProject(viewOf(withInner, 'inside')));
+    expect(serializeProject(viewOf(withInner, 'inside'))).toBe(serializeProject(withInner));
+    expect(both.schema).toBe(2);
+    expect(Object.keys(both.project)).toEqual([...Object.keys(file.project), 'sequences']);
+    const { sequences, ...mainOnly } = both.project;
+    expect(mainOnly).toEqual(file.project);
+    expect(sequences).toEqual({ inside: { name: 'Compound 1', createdAt: 0, tracks: {}, clips: {} } });
     const read = parseProjectFile(text)!;
     mainView(read);
     expect(read).toEqual(s.get());
