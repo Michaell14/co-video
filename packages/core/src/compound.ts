@@ -340,6 +340,8 @@ export interface TakenApart {
    * question to the person: "effects", "grade". Empty when it had nothing of its own.
    */
   dropped: string[];
+  /** What changes for the ear or the eye by taking it apart, as sentences to show afterwards. */
+  notes: string[];
 }
 
 /** What a compound clip can have of its own, by the word for it, each with the test for having it. */
@@ -547,7 +549,7 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
   for (const track of tracks) edits.push({ op: 'addTrack', track });
   for (const clip of copies) edits.push({ op: 'addClip', clip });
   const dropped = OWN.filter(([, has]) => halves.some(has)).map(([word]) => word);
-  return { edits, created: copies.map((c) => c.id), dropped };
+  return { edits, created: copies.map((c) => c.id), dropped, notes: [] };
 }
 
 // ───────────────────────────────────────────────────────────── the library ──
