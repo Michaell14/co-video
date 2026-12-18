@@ -41,6 +41,7 @@ import {
 import { mediaToStream, rampTable, shiftRamp, streamToMedia, tidyRamp } from './ramp';
 import {
   below,
+  clipAtFps,
   everySequence,
   innerFrameAt,
   mediaExtent,
@@ -50,7 +51,7 @@ import {
   trackFor,
 } from './sequences';
 import { applyEdits } from './store';
-import { type Fps, clipAtRate, fpsOf, framesToSeconds, sameRate, secondsToFrame } from './time';
+import { type Fps, fpsOf, framesToSeconds, sameRate, secondsToFrame } from './time';
 import type {
   Asset,
   Clip,
@@ -1986,30 +1987,6 @@ export function removeEffect(clip: Clip, effectId: ID): Partial<Clip> {
 }
 
 // ───────────────────────────────────────────────────────────── conforming ──
-
-/**
- * Everything a clip counts in frames, at the frame rate `to` when it is now at `from` (see
- * `clipAtRate`), and for a compound clip also where in its sequence it begins.
- *
- * That place is kept in seconds, and read as the nearest frame. The clips of the sequence are kept
- * in frames, and each change of rate rounds them anew from where the last one left them. After
- * two changes the two no longer agree: a clip that began on frame 2 at 30 frames a second begins
- * on frame 2 at 24 and on frame 3 back at 30, while the second it began at still reads as frame 2.
- * So the frame a compound clip begins on is rounded the way the starts of the clips inside are,
- * and where that is no longer the frame its seconds read as, the seconds are set to it.
- *
- * This is all that can be said of one clip by itself. `changeFrameRate`, which has the sequence
- * the clip shows as well, goes on from here to keep the clip on its contents.
- */
-export function clipAtFps(c: Clip, from: Fps, to: Fps): Partial<Clip> {
-  const k = fpsOf(to) / fpsOf(from);
-  const patch = clipAtRate(c, k);
-  if (c.seqId != null) {
-    const begins = Math.round(secondsToFrame(c.sourceIn, from) * k);
-    if (secondsToFrame(c.sourceIn, to) !== begins) patch.sourceIn = framesToSeconds(begins, to);
-  }
-  return patch;
-}
 
 type Frames = { start: number; end: number };
 

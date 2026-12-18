@@ -50,8 +50,8 @@ import { conformEasing } from './keyframes';
 import { overlappingPairs, roundedTogether, separateClips } from './overlaps';
 import { inStep } from './query';
 import { conformRamp } from './ramp';
-import { everySequence, projectOf, rootOf, sequenceOf, viewOf } from './sequences';
-import { clipAtRate, fpsOf, sameRate } from './time';
+import { clipAtFps, everySequence, findClip, projectOf, rootOf, sequenceOf, viewOf } from './sequences';
+import { type Fps, clipAtRate, fpsOf, sameRate } from './time';
 import { getTransitionDef } from './transitions';
 import type {
   Asset,
@@ -677,8 +677,13 @@ function clipsWithTrack(clips: Record<ID, Clip>, tracks: Readonly<Record<ID, Tra
   return out ?? clips;
 }
 
-/** Where an undo step keeps the frame rate it was recorded at. */
+/** Where an undo step keeps the frame rate it was recorded at, as the two numbers the settings have. */
 const STEP_RATE = 'tandem.fps';
+
+/** The frame rate of a project by itself. */
+const rateOf = ({ fpsNum, fpsDen }: Fps): Fps => ({ fpsNum, fpsDen });
+/** The frame rate an undo step was recorded at. */
+const stepRate = (step: UndoStep): Fps => step.meta.get(STEP_RATE) as Fps;
 /**
  * Where an undo step keeps the last value it wrote under each key of each map. The document does
  * not keep a value once someone else has replaced it.
@@ -782,9 +787,18 @@ const noWrites = (): StepWrites => ({ clips: new Map(), markers: new Set() });
  * rest of the clip is at that rate already. A length is worked out from both ends of a clip, which
  * only holds while the start is at the same rate as the length; a length that is stale on its own
  * is taken across by itself.
+ *
+ * `at` is `clipAtRate(c, k)`, or what `clipAtFps` gives for the same change of rate: that also says
+ * where a compound clip begins in its sequence, when the frame its seconds read as is no longer
+ * the one the clips inside were rounded to.
  */
-function retimed(c: Clip, k: number, stale: (key: string) => boolean): Record<string, unknown> {
-  const patch = Object.fromEntries(Object.entries(clipAtRate(c, k)).filter(([key]) => stale(key)));
+function retimed(
+  c: Clip,
+  k: number,
+  at: Partial<Clip>,
+  stale: (key: string) => boolean,
+): Record<string, unknown> {
+  const patch = Object.fromEntries(Object.entries(at).filter(([key]) => stale(key)));
   if ('duration' in patch && !('start' in patch)) patch.duration = Math.max(1, Math.round(c.duration * k));
   return patch;
 }
@@ -868,7 +882,7 @@ export class ProjectStore {
    * The frame rate as of the last transaction that ended. While one is being wound up this is
    * still the rate it began at, and that is the rate its undo step is stamped with.
    */
-  private rate: number;
+  private rate: Fps;
   /** What the undo or redo in progress has written, noted as it happens for `settle`. */
   private written = noWrites();
   /** The step the undo or redo in progress has been filed as, once it has changed something. */
@@ -883,6 +897,12 @@ export class ProjectStore {
   private readonly lent: Y.Item[] = [];
   /** Values of the step being taken back that it leaves standing (see `leavePitch`). */
   private readonly spared = new Set<Y.Item>();
+  /**
+   * The values from before the step being taken back that `prepare` has counted among the step's
+   * own, so that they are not put back: what the step had replaced in an entry that has been
+   * deleted since.
+   */
+  private retired: UndoStep['insertions'] = Y.createDeleteSet();
   private readonly ySettings: Y.Map<unknown>;
   private readonly yAssets: Y.Map<Y.Map<unknown>>;
   private readonly yTracks: Y.Map<Y.Map<unknown>>;
@@ -906,7 +926,7 @@ export class ProjectStore {
     this.ySeqTracks = doc.getMap('seqTracks');
 
     this.project = this.readAll();
-    this.rate = fpsOf(this.project.settings);
+    this.rate = rateOf(this.project.settings);
     this.isNewer = this.readNewer();
 
     this.ySettings.observe(() => {
@@ -1085,13 +1105,14 @@ export class ProjectStore {
     // A step is recorded at one frame rate (see `retime`). A gesture that is still going when
     // the rate changes under it goes on in a step of its own.
     const step = this.undoManager.undoStack.at(-1);
-    const merge = opts.merge && step && sameRate(this.rate / step.meta.get(STEP_RATE));
+    const merge = opts.merge && step && sameRate(fpsOf(this.rate) / fpsOf(stepRate(step)));
     if (undoable && !merge) this.undoManager.stopCapturing();
     this.doc.transact(
       () => {
-        const k = this.rateChange(edits);
-        for (const e of edits) this.apply(e, !sameRate(k));
-        if (!sameRate(k)) this.retimeTheRest(k, edits);
+        const to = this.rateAfter(edits);
+        const retiming = !sameRate(fpsOf(to) / fpsOf(this.project.settings));
+        for (const e of edits) this.apply(e, retiming);
+        if (retiming) this.retimeTheRest(to, edits);
       },
       undoable ? this.origin : this.systemOrigin,
     );
@@ -1234,7 +1255,7 @@ export class ProjectStore {
   };
 
   private noteRate = (): void => {
-    this.rate = fpsOf(this.project.settings);
+    this.rate = rateOf(this.project.settings);
   };
 
   private noteBefore = (tr: Y.Transaction): void => {
@@ -1622,7 +1643,7 @@ export class ProjectStore {
   private prepare(step: UndoStep, type: 'undo' | 'redo'): void {
     const values = step.meta.get(STEP_VALUES) as StepValues | undefined;
     const setsRate = this.setsRate(step);
-    const k = fpsOf(this.project.settings) / step.meta.get(STEP_RATE);
+    const k = fpsOf(this.project.settings) / fpsOf(stepRate(step));
     /**
      * The keys under which nothing is to be put back: the step's value is gone and nothing has
      * come in its place, or it is one the step leaves standing (`leavePitch`).
@@ -1669,6 +1690,7 @@ export class ProjectStore {
       });
     });
     if (retired.clients.size) step.insertions = Y.mergeDeleteSets([step.insertions, retired]);
+    this.retired = retired;
   }
 
   /** Whether the step wrote the frame rate. */
@@ -1740,15 +1762,15 @@ export class ProjectStore {
     return mover;
   }
 
-  /** The factor by which `edits` change the frame rate, all their settings taken together. */
-  private rateChange(edits: Edit[]): number {
+  /** The frame rate the project has once `edits` are made, all their settings taken together. */
+  private rateAfter(edits: Edit[]): Fps {
     let next: Json | null = null;
     for (const e of edits) {
       if (e.op !== 'settings') continue;
       next ??= this.ySettings.toJSON();
       for (const [k, v] of Object.entries(e.patch)) if (v !== undefined) next[k] = v;
     }
-    return next ? fpsOf(readSettings(next)) / fpsOf(this.project.settings) : 1;
+    return rateOf(next ? readSettings(next) : this.project.settings);
   }
 
   /**
@@ -1768,8 +1790,13 @@ export class ProjectStore {
    * whichever that was, so they cover nothing: everything there is gets re-timed here, also what
    * is on the sequence that is being looked at. Only a project that has no compound clip is left
    * as it always was then, its main timeline taken for covered.
+   *
+   * Each clip is re-timed by itself (`clipAtFps`): a compound clip among them begins on the frame
+   * of its sequence that the clips inside are rounded to. `to` is the rate the edits set.
    */
-  private retimeTheRest(k: number, edits: Edit[]): void {
+  private retimeTheRest(to: Fps, edits: Edit[]): void {
+    const from = this.project.settings;
+    const k = fpsOf(to) / fpsOf(from);
     const placed = new Set<ID>();
     const marked = new Set<ID>();
     for (const e of edits) {
@@ -1788,7 +1815,7 @@ export class ProjectStore {
     for (const c of this.allClips.values()) {
       const seq = this.clipSeq.get(c.id);
       if (seq !== undefined && (covered.has(seq) || placed.has(c.id))) continue;
-      this.patchEntity(this.yClips, c.id, clipAtRate(c, k), CLIP_DEFAULTS, PLACEMENT);
+      this.patchEntity(this.yClips, c.id, clipAtFps(c, from, to), CLIP_DEFAULTS, PLACEMENT);
     }
     if (covered.has(MAIN)) return;
     for (const m of Object.values(this.project.sequences[MAIN].markers)) {
@@ -1798,10 +1825,12 @@ export class ProjectStore {
 
   /**
    * The undo manager has taken a step back, or made one again, and filed that as a step of its
-   * own. It works value by value and knows nothing of what the values mean, which leaves four
+   * own. It works value by value and knows nothing of what the values mean, which leaves five
    * things to do:
    *
    * - `mend`: put back what it took away without putting anything in its place;
+   * - `bringHome`: put a clip back on its old track that would otherwise be left in a sequence
+   *   the step has just taken away;
    * - `retime`: bring what the step wrote to the frame rate the document has by now;
    * - `keepInStep`: take a clip along that a ramp has placed by the one the step moved;
    * - `makeRoom`: move a clip that came back onto frames someone else's clip has taken since.
@@ -1823,12 +1852,13 @@ export class ProjectStore {
     const found = this.before;
     const stack = type === 'undo' ? this.undoManager.redoStack : this.undoManager.undoStack;
     this.mend(step, filed);
+    this.bringHome(step, found, written);
     // To the present rate, which may be one of the values just mended: from the rate of what the
     // step put back, and from that of all the rest.
     const now = fpsOf(this.project.settings);
-    const back = now / step.meta.get(STEP_RATE);
-    const rest = now / filed.meta.get(STEP_RATE);
-    if (!sameRate(back) || !sameRate(rest)) this.retime(step, back, rest, written);
+    const back = now / fpsOf(stepRate(step));
+    const rest = now / fpsOf(stepRate(filed));
+    if (!sameRate(back) || !sameRate(rest)) this.retime(step, stepRate(step), stepRate(filed), written);
     else this.keepInStep(step, found, written);
     this.makeRoom(step, filed, written, !sameRate(back), !sameRate(rest));
     for (const extra of stack.splice(stack.indexOf(filed) + 1)) {
@@ -1924,6 +1954,76 @@ export class ProjectStore {
   }
 
   /**
+   * A step that makes a compound clip moves clips into a sequence it adds, and taking the step
+   * back takes that sequence away. A clip that has been put on another track inside since (by
+   * someone who works in there, or because it had to give way to a clip that came to its frames)
+   * has a track that is not the step's value any more. The undo manager leaves such a clip where it
+   * is, as it leaves anything that somebody else has set since: on a track of a sequence that is
+   * gone, where nothing shows it. But the clip was on a timeline before the step, and taking the
+   * step back is to give that timeline back what it had.
+   *
+   * So the clip goes back to the track the step took it from, at the frames it has now, as part of
+   * the same step: making the step again puts it on the track inside it was last on. `found` is the
+   * project as the undo or redo found it.
+   *
+   * The same holds for a clip that somebody else deleted inside and then brought back by undo. It
+   * is the same clip under the same id, but in the document it is a new entry, and this document
+   * does not know the new entry for the old one: the undo manager finds the entry the step wrote in
+   * deleted and does nothing. The track goes to the entry that stands under the clip's id now.
+   *
+   * Only a clip that was shown until now, in a sequence that this step has taken away, and only
+   * while the track it came from is still shown. A clip that others have added inside has no track
+   * to go back to, and waits unseen until the sequence is made again. A project without compound
+   * clips never loses a sequence, and nothing is done in one.
+   */
+  private bringHome(step: UndoStep, found: Project, written: StepWrites): void {
+    const home: { map: ValueMap; id: ID; trackId: ID; was: Y.ID; known: boolean }[] = [];
+    this.doc.transact((tr) => {
+      eachValue(tr, step.deletions, (was) => {
+        if (was.parentSub !== 'trackId' || was.redone !== null) return;
+        if (!(was.content instanceof Y.ContentAny)) return;
+        const holder = (was.parent as ValueMap)._item;
+        if (!holder || holder.parent !== this.yClips) return;
+        // Not a track the step put the clip on itself and took it off again. Where the entry has
+        // been deleted, `prepare` has counted the track from before the step among those as well,
+        // and that one is the track meant here.
+        const retired = holder.deleted && Y.isDeleted(this.retired, was.id);
+        if (Y.isDeleted(step.insertions, was.id) && !retired) return;
+        const id = holder.parentSub as ID;
+        // The clip's entry as it stands now: the one the step wrote in, or the one the clip came
+        // back as. `known` is whether this document can tell that the two are one clip, which it
+        // can unless somebody else brought the clip back.
+        const map = holder.deleted ? this.yClips.get(id) : (was.parent as ValueMap);
+        if (!(map instanceof Y.Map)) return;
+        const known = this.mapNow(tr, was) === map;
+        if (this.clipSeq.has(id) || !this.allClips.has(id)) return;
+        const shown = findClip(found, id);
+        if (!shown || Object.hasOwn(this.project.sequences, shown.seq)) return;
+        const trackId: unknown = was.content.getContent()[0];
+        if (typeof trackId !== 'string' || !this.trackSeq.has(trackId)) return;
+        home.push({ map: map as ValueMap, id, trackId, was: was.id, known });
+      });
+    });
+    if (!home.length) return;
+    this.doc.transact((tr) => {
+      for (const { map, id, trackId, was, known } of home) {
+        map.set('trackId', trackId);
+        // As the undo manager notes its own restorations, so that an earlier step finds this one.
+        // Not for an entry this document cannot follow the clip into: an earlier step of this
+        // person's would take the track away there and find nothing it could put in its place.
+        if (known) {
+          const replaced = Y.getItemCleanStart(tr, was);
+          if (replaced.length > 1) Y.getItemCleanStart(tr, Y.createID(was.client, was.clock + 1));
+          standsFor(map._map.get('trackId') as Y.Item, replaced);
+        }
+        // Noted like what the undo manager wrote, for `makeRoom`.
+        const back = written.clips.get(id);
+        if (back !== true) written.clips.set(id, new Set(back).add('trackId'));
+      }
+    }, this.origin);
+  }
+
+  /**
    * Undo and redo put values back as they were written, and a frame number is only right at the
    * frame rate it was written at. A step can leave two things at another rate than the document's:
    *
@@ -1932,12 +2032,23 @@ export class ProjectStore {
    * - what it left alone, when the step is itself a change of rate: the clip someone else has
    *   added or moved since, which was never part of it.
    *
-   * Both are re-timed here: the first by `back`, the second by `rest`. Where a clip is has two
+   * Both are re-timed here: the first from the rate `was`, which the step was recorded at, the
+   * second from the rate `left`, which the document had until just now. Where a clip is has two
    * halves, and a step that put back only one of them takes the clip across by both wherever the
    * other is known at the step's rate (`atStepRate`).
+   *
+   * What the step put back of a compound clip can be where the clip begins in its sequence. That
+   * is kept in seconds, written at the step's rate, and goes across like the rest (`clipAtFps`).
+   * In a clip the step left alone it stays as it is: whoever set it since set it to a frame of
+   * the rate that is being left, which reads at any other rate as the frame the clips inside are
+   * rounded to; and one that nobody has set is exactly what a change of rate that is taken back
+   * has to leave.
    */
-  private retime(step: UndoStep, back: number, rest: number, written: StepWrites): void {
+  private retime(step: UndoStep, was: Fps, left: Fps, written: StepWrites): void {
     const { markers } = this.project.sequences[MAIN];
+    const now = rateOf(this.project.settings);
+    const back = fpsOf(now) / fpsOf(was);
+    const rest = fpsOf(now) / fpsOf(left);
     // A step that changed the rate left its clips at the rate it set, not at the one it began at.
     const places = this.setsRate(step) ? undefined : (step.meta.get(STEP_PLACES) as StepPlaces | undefined);
     this.doc.transact(() => {
@@ -1948,7 +2059,8 @@ export class ProjectStore {
           const placed = fields === true ? null : atStepRate(c, fields, places?.get(id), back);
           const stale = (key: string): boolean =>
             fields === true || fields.has(key) || (!!placed && PLACEMENT.has(key));
-          this.patchEntity(this.yClips, id, retimed(placed ?? c, back, stale), CLIP_DEFAULTS);
+          const at = clipAtFps(placed ?? c, was, now);
+          this.patchEntity(this.yClips, id, retimed(placed ?? c, back, at, stale), CLIP_DEFAULTS);
         }
         for (const id of written.markers) {
           if (!Object.hasOwn(markers, id)) continue;
@@ -1971,6 +2083,7 @@ export class ProjectStore {
           const patch = retimed(
             c,
             rest,
+            clipAtRate(c, rest),
             (key) =>
               !fields?.has(key) &&
               (PLACEMENT.has(key) || !deepEqual(unmoved[key as keyof Clip], c[key as keyof Clip])),

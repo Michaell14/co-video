@@ -13,7 +13,7 @@
  */
 import { DEFAULT_SETTINGS, MAIN, MAX_NEST, mainSequence, makeTrack } from './defaults';
 import { type MediaExtent, sourceTimeAt } from './query';
-import { framesToSeconds, secondsToFrame, secondsToFrames } from './time';
+import { type Fps, clipAtRate, fpsOf, framesToSeconds, secondsToFrame, secondsToFrames } from './time';
 import type { Clip, ID, Marker, Project, Sequence, Track, TrackKind } from './types';
 import { clamp, memoByRef } from './util';
 
@@ -364,6 +364,31 @@ export function innerFrameAt(clip: Clip, localFrame: number, p: Project): number
   const span = clip.seqId ? sequenceSpan(p, clip.seqId) : null;
   if (span && f === clip.duration - 1 && n === span.end && span.end > span.start) n = span.end - 1;
   return n;
+}
+
+/**
+ * Everything a clip counts in frames, at the frame rate `to` when it is now at `from` (see
+ * `clipAtRate`), and for a compound clip also where in its sequence it begins.
+ *
+ * That place is kept in seconds, and read as the nearest frame. The clips of the sequence are kept
+ * in frames, and each change of rate rounds them anew from where the last one left them. After
+ * two changes the two no longer agree: a clip that began on frame 2 at 30 frames a second begins
+ * on frame 2 at 24 and on frame 3 back at 30, while the second it began at still reads as frame 2.
+ * So the frame a compound clip begins on is rounded the way the starts of the clips inside are,
+ * and where that is no longer the frame its seconds read as, the seconds are set to it.
+ *
+ * This is all that can be said of one clip by itself, and what the shared document goes by where
+ * it has to re-time a clip on its own. `changeFrameRate`, which has the sequence the clip shows as
+ * well, goes on from here to keep the clip on its contents.
+ */
+export function clipAtFps(c: Clip, from: Fps, to: Fps): Partial<Clip> {
+  const k = fpsOf(to) / fpsOf(from);
+  const patch = clipAtRate(c, k);
+  if (c.seqId != null) {
+    const begins = Math.round(secondsToFrame(c.sourceIn, from) * k);
+    if (secondsToFrame(c.sourceIn, to) !== begins) patch.sourceIn = framesToSeconds(begins, to);
+  }
+  return patch;
 }
 
 /**

@@ -49,6 +49,11 @@ export const MAKE_NOTHING_SELECTED = 'Select the clips to make a compound clip f
 export const NOTE_OWN_CONTENTS =
   'Adjustment layers and blend modes inside a compound clip act only on its own contents.';
 export const NOTE_EDGE_TRANSITION = 'The transition at the edge of the compound clip holds its edge frame.';
+/**
+ * Solo is a way of listening and is not carried into a compound clip. While a track is soloed, what
+ * is heard of the clips that went inside can differ from what was heard of them before.
+ */
+export const NOTE_SOLO = 'A track is soloed, so this may sound different until solo is off.';
 export const COMPOUND_MISSING = 'The compound clip this shows no longer exists.';
 export const COMPOUND_TOO_LARGE = 'This compound clip is too large to duplicate.';
 /** What an operation on one compound clip says when the clip it was given is not one. */
@@ -292,6 +297,7 @@ export function makeCompound(p: Project, ids: ID[], o: MakeCompoundOptions): Mad
       notes.push(`“${clipLabel(p, between)}” was between the selected clips; check the stacking order.`);
   }
   if (kept) notes.push(NOTE_EDGE_TRANSITION);
+  if (wantSound && audio.some((t) => t.solo)) notes.push(NOTE_SOLO);
   return { edits, seq, created: halves.map((c) => c.id), notes };
 }
 
@@ -340,7 +346,10 @@ export interface TakenApart {
    * question to the person: "effects", "grade". Empty when it had nothing of its own.
    */
   dropped: string[];
-  /** What changes for the ear or the eye by taking it apart, as sentences to show afterwards. */
+  /**
+   * What changes for the ear by taking it apart, as sentences to show afterwards: the track its
+   * sound was on shaped all of that sound, and no longer shapes what went onto tracks of its own.
+   */
   notes: string[];
 }
 
@@ -373,9 +382,12 @@ const OWN: [string, (c: Clip) => boolean][] = [
   ['fades', (c) => c.fadeIn !== 0 || c.fadeOut !== 0],
 ];
 
+/** Whether a track of sound changes what goes through it: by its level, its pan, its EQ or its compressor. */
+const shapesSound = (t: Track): boolean =>
+  t.volume !== 0 || t.pan !== 0 || !!t.eq?.enabled || !!t.compressor?.enabled;
+
 /** Whether a track of sound leaves the sound as it is: the settings a new track has. */
-const plainSound = (t: Track): boolean =>
-  t.volume === 0 && t.pan === 0 && !t.muted && !t.eq?.enabled && !t.compressor?.enabled;
+const plainSound = (t: Track): boolean => !shapesSound(t) && !t.muted;
 
 /**
  * Put the contents of a compound clip in its place. `clipId` is its picture or its sound; the
@@ -395,7 +407,9 @@ const plainSound = (t: Track): boolean =>
  * of the sequence always gets a new hidden track of its own, and so does every track above the
  * lowest when the compound clip is itself on a hidden track. The first track of sound with plain
  * settings goes onto the track of the sound; every other gets a new track with its level, pan, EQ,
- * compressor and mute, muted as well when the track of the sound is.
+ * compressor and mute, muted as well when the track of the sound is. The track of the sound shaped
+ * all of it while it was one clip, and does not shape what is now on tracks of their own: where it
+ * has a level, a pan, an EQ or a compressor to shape sound with, `notes` says so.
  *
  * The copies, their links and the tracks made for them have ids worked out from the ids of the
  * compound clip and of what is copied. Two people who take the same compound clip apart at the
@@ -425,6 +439,7 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
   const root = halves[0].id;
   const tracks: Track[] = [];
   const copies: Clip[] = [];
+  const notes: string[] = [];
   /** The copies placed so far, by track. */
   const placed = new Map<ID, Clip[]>();
   // A transition runs across a cut from both sides when its clip touches the enabled clip before it.
@@ -505,6 +520,10 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
         // What was silent stays silent: on a muted track the compound clip made no sound at all.
         made.muted = entry.t.muted || (own?.kind === 'audio' && own.muted);
         land(made, entry.clips);
+        if (own?.kind === 'audio' && shapesSound(own)) {
+          const note = `The settings of track ${trackName(p, own)} no longer shape the sound that moved to new tracks.`;
+          if (!notes.includes(note)) notes.push(note);
+        }
       }
       continue;
     }
@@ -549,7 +568,7 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
   for (const track of tracks) edits.push({ op: 'addTrack', track });
   for (const clip of copies) edits.push({ op: 'addClip', clip });
   const dropped = OWN.filter(([, has]) => halves.some(has)).map(([word]) => word);
-  return { edits, created: copies.map((c) => c.id), dropped, notes: [] };
+  return { edits, created: copies.map((c) => c.id), dropped, notes };
 }
 
 // ───────────────────────────────────────────────────────────── the library ──

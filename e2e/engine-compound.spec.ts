@@ -1537,3 +1537,371 @@ test.describe('compound clips: everything a timeline can hold, inside one', () =
     expect(r.glError).toBe(0);
   });
 });
+
+test.describe('compound clips made, cut and taken apart by the operations: the same picture', () => {
+  /**
+   * Give the page `window.ops`: the editing operations themselves, applied to the snapshots the kit
+   * makes. Nothing here writes a compound clip by hand.
+   */
+  async function openOps(page: Page): Promise<void> {
+    await openKit(page);
+    await page.evaluate(() => {
+      const { kit, lab } = window as any;
+      const { core } = lab;
+      const apply = (p: any, edits: unknown[]) => core.applyEdits(p, edits);
+
+      /** `p` with the clips `ids` made into a compound clip: the project, the sequence, its picture. */
+      const make = (p: any, ids: string[]) => {
+        const r = core.makeCompound(p, ids, { now: 0 });
+        if (core.isRefused(r)) throw new Error(r.refused);
+        if (r.created.length !== 1) throw new Error('a picture and nothing else was expected');
+        return { q: apply(p, r.edits), seq: r.seq as string, clip: r.created[0] as string, notes: r.notes };
+      };
+
+      /** `q` with the compound clip `clip` taken apart. */
+      const apart = (q: any, clip: string) => {
+        const r = core.takeApart(q, clip);
+        if (core.isRefused(r)) throw new Error(r.refused);
+        return { p: apply(q, r.edits), dropped: r.dropped, notes: r.notes };
+      };
+
+      /** `p` with only the clips `ids` left on it. */
+      const only = (p: any, ids: string[]) =>
+        apply(
+          p,
+          core.deleteClips(
+            p,
+            Object.keys(p.clips).filter((id) => !ids.includes(id)),
+          ),
+        );
+
+      /** The clips `ids` of `p` cut down to the frames `from` to `to`, each with the trim operation. */
+      const window_ = (p: any, ids: string[], from: number, to: number) => {
+        let out = p;
+        for (const id of ids) {
+          const head = Math.max(0, from - out.clips[id].start);
+          if (head) out = apply(out, core.trimClips(out, [id], 'start', head));
+          const end = out.clips[id].start + out.clips[id].duration;
+          if (end > to) out = apply(out, core.trimClips(out, [id], 'end', to - end));
+        }
+        return out;
+      };
+
+      /** The clips `ids` of `p`, each `by` frames later on its own track. */
+      const later = (p: any, ids: string[], by: number) =>
+        apply(
+          p,
+          core.placeClips(
+            p,
+            ids.map((id) => ({ id, start: p.clips[id].start + by, trackId: p.clips[id].trackId })),
+          ),
+        );
+
+      /** The clips of the main timeline of `p` that show a sequence, as [start, end, first frame inside]. */
+      const showing = (p: any) =>
+        Object.values(p.clips as Record<string, any>)
+          .filter((c) => c.seqId != null)
+          .map((c) => [c.start, c.start + c.duration, core.secondsToFrame(c.sourceIn, p.settings)])
+          .sort((a, b) => a[0] - b[0]);
+
+      /**
+       * Frame `frame` of the flat project against the same frame of the one with the compound clip.
+       * `inner` is the frame of the sequence the compound clip shows there, or null where it shows
+       * none: with it, the pixels the sequence covers only partly are told from the rest.
+       */
+      const compare = async (flat: any, grouped: any, seq: string, frame: number, inner: number | null) => {
+        const a = (await kit.render(flat, frame)).pixels;
+        const b = (await kit.render(grouped, frame)).pixels;
+        const cover = inner === null ? null : await kit.cover(grouped, seq, inner);
+        return {
+          frame,
+          all: kit.diff(a, b),
+          unblended: kit.diff(a, b, (i: number) => !cover || cover[i] !== 'part'),
+          part: cover ? cover.filter((c: string) => c === 'part').length : 0,
+          picture: kit.unlike(a, kit.at(a, 2, 2)),
+        };
+      };
+
+      (window as any).ops = { apply, make, apart, only, window: window_, later, showing, compare };
+    });
+  }
+
+  interface Row {
+    name: string;
+    frame: number;
+    all: Diff;
+    unblended: Diff;
+    part: number;
+    picture: number;
+  }
+
+  test('clips made into a compound clip with all that lies under them: no pixel changes, made, opened or taken apart', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await openOps(page);
+    const r = await page.evaluate(async () => {
+      const { kit, ops, lab } = window as any;
+      const out: {
+        name: string;
+        frame: number;
+        made: Diff;
+        opened: Diff;
+        apart: Diff;
+        picture: number;
+      }[] = [];
+      const shapes: {
+        name: string;
+        before: number;
+        after: number;
+        left: number;
+        notes: string[];
+        dropped: string[];
+      }[] = [];
+      const scenes = {
+        black: await kit.scene(),
+        'black, nothing under': await kit.scene({}, false),
+        coloured: await kit.scene({ background: '#406080' }),
+      };
+      for (const [which, s] of Object.entries(scenes) as [string, any][]) {
+        const ids = Object.keys(s.p.clips);
+        const groups: Record<string, string[]> = { everything: ids };
+        if (ids.includes('floor')) groups['the lower two'] = ['floor', 'pic'];
+        for (const [group, chosen] of Object.entries(groups)) {
+          const name = `${which}: ${group}`;
+          const made = ops.make(s.p, chosen);
+          const inside = lab.core.viewOf(made.q, made.seq);
+          const alone = ops.only(s.p, chosen);
+          const back = ops.apart(made.q, made.clip);
+          shapes.push({
+            name,
+            before: ids.length,
+            after: Object.keys(back.p.clips).length,
+            left: ops.showing(back.p).length,
+            notes: [...made.notes, ...back.notes],
+            dropped: back.dropped,
+          });
+          for (const frame of [0, 5, 17, 34, 39]) {
+            const flat = (await kit.render(s.p, frame)).pixels;
+            out.push({
+              name,
+              frame,
+              made: kit.diff(flat, (await kit.render(made.q, frame)).pixels),
+              opened: kit.diff(
+                (await kit.render(alone, frame)).pixels,
+                (await kit.render(inside, frame)).pixels,
+              ),
+              apart: kit.diff(flat, (await kit.render(back.p, frame)).pixels),
+              picture: kit.unlike(flat, kit.at(flat, 2, 2)),
+            });
+          }
+        }
+      }
+      return { out, shapes, glError: lab.compositor.gl.getError() };
+    });
+    expect(r.out).toHaveLength(25);
+    for (const row of r.out) {
+      const what = `${row.name}, frame ${row.frame}`;
+      // The compound clip on the timeline against the clips it was made of.
+      expect(row.made, what).toEqual(NOTHING);
+      // What is seen with the compound clip open against those clips on a timeline of their own.
+      expect(row.opened, what).toEqual(NOTHING);
+      // And the clips that come out of it against the clips that went in.
+      expect(row.apart, what).toEqual(NOTHING);
+      expect(row.picture, what).toBeGreaterThan(3000);
+    }
+    for (const s of r.shapes) {
+      expect([s.name, s.after, s.left]).toEqual([s.name, s.before, 0]);
+      expect([s.notes, s.dropped]).toEqual([[], []]);
+    }
+    expect(r.glError).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('see-through clips made into a compound clip over other clips: a step apart at most where they are see-through, and none once taken apart', async ({
+    page,
+  }) => {
+    // The same reordering of the rounding as when the compound clip is written by hand (see the
+    // test of that above): it is there while the compound clip is, and gone with it. Opened, the
+    // compound clip is drawn the way a clip that shows it draws it, so what is seen there is the
+    // picture of that clip to the pixel, and the clips inside on a timeline of their own to within
+    // the same step.
+    await openOps(page);
+    const r = await page.evaluate(async () => {
+      const { kit, ops, lab } = window as any;
+      const made: Row[] = [];
+      const opened: Row[] = [];
+      const exact: { name: string; frame: number; opened: Diff; apart: Diff }[] = [];
+      const scenes = {
+        'over a solid': await kit.scene({ background: '#406080' }),
+        'over a coloured background': await kit.scene({ background: '#406080' }, false),
+      };
+      for (const [which, s] of Object.entries(scenes) as [string, any][]) {
+        for (const chosen of [
+          ['pic', 'shape', 'title'],
+          ['pic', 'shape'],
+          ['shape', 'title'],
+        ]) {
+          const name = `${chosen.join(' + ')} ${which}`;
+          const m = ops.make(s.p, chosen);
+          const inside = lab.core.viewOf(m.q, m.seq);
+          const back = ops.apart(m.q, m.clip);
+          for (const frame of [5, 17, 34]) {
+            made.push({ name, ...(await ops.compare(s.p, m.q, m.seq, frame, frame)) });
+            opened.push({ name, ...(await ops.compare(ops.only(s.p, chosen), inside, m.seq, frame, frame)) });
+            const flat = (await kit.render(s.p, frame)).pixels;
+            exact.push({
+              name,
+              frame,
+              opened: kit.diff(
+                (await kit.render(ops.only(m.q, [m.clip]), frame)).pixels,
+                (await kit.render(inside, frame)).pixels,
+              ),
+              apart: kit.diff(flat, (await kit.render(back.p, frame)).pixels),
+            });
+          }
+        }
+      }
+      return { made, opened, exact };
+    });
+    expect(r.made).toHaveLength(18);
+    expect(r.opened).toHaveLength(18);
+    for (const row of [...r.made, ...r.opened]) {
+      const what = `${row.name}, frame ${row.frame}`;
+      expect(row.all.max, what).toBeLessThanOrEqual(1);
+      expect(row.unblended, what).toEqual(NOTHING);
+      expect(row.all.pixels, what).toBeLessThan(row.part / 8);
+    }
+    expect(Math.max(...r.made.map((row) => row.all.pixels))).toBeGreaterThan(100);
+    for (const row of r.exact) {
+      const what = `${row.name}, frame ${row.frame}`;
+      // Open, against the compound clip alone on the timeline.
+      expect(row.opened, what).toEqual(NOTHING);
+      // Taken apart, the clips are clips of the timeline again, on tracks in the order they were in.
+      expect(row.apart, what).toEqual(NOTHING);
+    }
+  });
+
+  test('a compound clip that is split, trimmed or moved shows what the clips inside show when they are cut or moved the same way', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await openOps(page);
+    const r = await page.evaluate(async () => {
+      const { kit, ops, lab } = window as any;
+      const { core } = lab;
+      const rows: (Row & { exact: boolean })[] = [];
+      const shown: Record<string, number[][]> = {};
+      const s = await kit.scene({ background: '#406080' });
+      const cases: [string, string[], boolean][] = [
+        // With all that lies under them: the same arithmetic, so the same pixels.
+        ['everything', Object.keys(s.p.clips), true],
+        ['the lower two', ['floor', 'pic'], true],
+        // See-through clips over a solid: the reordered rounding, where they are see-through.
+        ['pic + shape over the solid', ['pic', 'shape'], false],
+      ];
+      for (const [group, chosen, exact] of cases) {
+        const m = ops.make(s.p, chosen);
+        const add = async (name: string, flat: any, grouped: any, frames: [number, number | null][]) => {
+          shown[`${group}: ${name}`] = ops.showing(grouped);
+          for (const [frame, inner] of frames) {
+            rows.push({
+              name: `${group}: ${name}`,
+              exact,
+              ...(await ops.compare(flat, grouped, m.seq, frame, inner)),
+            });
+          }
+        };
+
+        // Split at frame 17: both pieces show what the two pieces of each clip show.
+        await add(
+          'split',
+          ops.apply(s.p, core.splitClips(s.p, chosen, 17).edits),
+          ops.apply(m.q, core.splitClips(m.q, [m.clip], 17).edits),
+          [0, 16, 17, 18, 34, 39].map((f) => [f, f]),
+        );
+
+        // Trimmed by six frames at the head and seven at the tail: frames 6 to 33.
+        let trimmed = ops.apply(m.q, core.trimClips(m.q, [m.clip], 'start', 6));
+        trimmed = ops.apply(trimmed, core.trimClips(trimmed, [m.clip], 'end', -7));
+        await add('trim', ops.window(s.p, chosen, 6, 33), trimmed, [
+          [3, null],
+          [6, 6],
+          [17, 17],
+          [32, 32],
+          [33, null],
+          [36, null],
+        ]);
+
+        // Moved nine frames later: frame 9 of the timeline shows the first frame inside.
+        const at = m.q.clips[m.clip];
+        await add(
+          'move',
+          ops.later(s.p, chosen, 9),
+          ops.apply(m.q, core.placeClips(m.q, [{ id: m.clip, start: at.start + 9, trackId: at.trackId }])),
+          [
+            [3, null],
+            [9, 0],
+            [14, 5],
+            [26, 17],
+            [43, 34],
+            [48, 39],
+          ],
+        );
+
+        // Split, and the second piece moved thirty frames later, away from the first.
+        const first = ops.apply(m.q, core.splitClips(m.q, [m.clip], 17).edits);
+        const second = Object.values(first.clips as Record<string, any>).find(
+          (c) => c.seqId === m.seq && c.start === 17,
+        );
+        const flatSplit = ops.apply(s.p, core.splitClips(s.p, chosen, 17).edits);
+        const rights = Object.values(flatSplit.clips as Record<string, any>)
+          .filter((c) => c.start >= 17 && !Object.hasOwn(s.p.clips, c.id))
+          .map((c) => c.id);
+        await add(
+          'split, and the second piece moved',
+          ops.later(flatSplit, rights, 30),
+          ops.apply(first, core.placeClips(first, [{ id: second.id, start: 47, trackId: second.trackId }])),
+          [
+            [16, 16],
+            [17, null],
+            [47, 17],
+            [60, 30],
+            [69, 39],
+          ],
+        );
+      }
+      return { rows, shown, glError: lab.compositor.gl.getError() };
+    });
+
+    // The operations did to the compound clip what the test says they did.
+    for (const group of ['everything', 'the lower two', 'pic + shape over the solid']) {
+      expect(r.shown[`${group}: split`]).toEqual([
+        [0, 17, 0],
+        [17, 40, 17],
+      ]);
+      expect(r.shown[`${group}: trim`]).toEqual([[6, 33, 6]]);
+      expect(r.shown[`${group}: move`]).toEqual([[9, 49, 0]]);
+      expect(r.shown[`${group}: split, and the second piece moved`]).toEqual([
+        [0, 17, 0],
+        [47, 70, 17],
+      ]);
+    }
+    expect(r.rows).toHaveLength(3 * 23);
+    for (const row of r.rows) {
+      const what = `${row.name}, frame ${row.frame}`;
+      if (row.exact) expect(row.all, what).toEqual(NOTHING);
+      else {
+        expect(row.all.max, what).toBeLessThanOrEqual(1);
+        expect(row.unblended, what).toEqual(NOTHING);
+        // And only a few of the pixels the sequence covers partly: none where it shows nothing.
+        expect(row.all.pixels, what).toBeLessThanOrEqual(row.part / 8);
+      }
+    }
+    // The frames compared have pictures in them, and the see-through case does differ somewhere.
+    expect(Math.min(...r.rows.map((row) => row.picture))).toBeGreaterThan(3000);
+    expect(Math.max(...r.rows.filter((row) => !row.exact).map((row) => row.all.pixels))).toBeGreaterThan(0);
+    expect(r.glError).toBe(0);
+    expect(errors).toEqual([]);
+  });
+});
