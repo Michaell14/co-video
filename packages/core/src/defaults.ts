@@ -4,9 +4,12 @@ import type {
   Clip,
   ClipType,
   Grade,
+  ID,
+  Marker,
   Mask,
   Project,
   ProjectSettings,
+  Sequence,
   ShapeProps,
   TextProps,
   Track,
@@ -15,7 +18,25 @@ import type {
   TrackKind,
 } from './types';
 
-export const SCHEMA_VERSION = 1;
+/** The newest layout of the shared document that this code reads. */
+export const SCHEMA_VERSION = 2;
+/**
+ * The layout a new project is written in, and a file. Nothing that such a project holds needs
+ * more, so code that only knows this layout reads it whole.
+ */
+export const BASE_SCHEMA = 1;
+
+/** The id of the main timeline among the sequences of a project. No other sequence can have it. */
+export const MAIN = 'main';
+/** What the main timeline is called where sequences are listed by name. */
+export const MAIN_NAME = 'Main timeline';
+/**
+ * How many compound clips deep a timeline goes at most: a compound clip on the main timeline
+ * that holds one that holds one that holds one.
+ */
+export const MAX_NEST = 4;
+/** The colour of a compound clip on the timeline, unless it has a label colour. */
+export const COMPOUND_COLOR = '#84cc16';
 
 export const DEFAULT_SETTINGS: ProjectSettings = {
   name: 'Untitled project',
@@ -53,7 +74,11 @@ export const DEFAULT_COMPRESSOR: TrackCompressor = {
   makeup: 0,
 };
 
-export function makeTrack(kind: TrackKind, order: number, name?: string): Track {
+/**
+ * A new track of the sequence `seq`. An edit that adds a track to the timeline someone is working
+ * on makes it with `trackFor`, which knows which sequence that is.
+ */
+export function makeTrack(kind: TrackKind, order: number, name?: string, seq: ID = MAIN): Track {
   return {
     id: newId(),
     kind,
@@ -68,6 +93,7 @@ export function makeTrack(kind: TrackKind, order: number, name?: string): Track 
     pan: 0,
     eq: null,
     compressor: null,
+    seq,
   };
 }
 
@@ -181,6 +207,7 @@ export const CLIP_DEFAULTS: Omit<Clip, 'id' | 'trackId' | 'type'> = {
   label: null,
   enabled: true,
   linkId: null,
+  seqId: null,
   x: 0,
   y: 0,
   scaleX: 1,
@@ -240,14 +267,25 @@ export const ASSET_DEFAULTS: Omit<Asset, 'id' | 'name' | 'kind'> = {
   uploaded: false,
 };
 
+/** The main timeline as the entry it has among the sequences of a project. */
+export const mainSequence = (
+  tracks: Sequence['tracks'],
+  clips: Sequence['clips'],
+  markers: Readonly<Record<ID, Marker>>,
+): Sequence => ({ id: MAIN, name: MAIN_NAME, createdAt: 0, tracks, clips, markers });
+
+/** A project with nothing in it, showing its main timeline. */
 export function emptyProject(settings: Partial<ProjectSettings> = {}): Project {
+  const main = mainSequence({}, {}, {});
   return {
     settings: { ...DEFAULT_SETTINGS, ...settings },
     assets: {},
     folders: {},
-    tracks: {},
-    clips: {},
-    markers: {},
+    tracks: main.tracks,
+    clips: main.clips,
+    markers: main.markers,
+    sequences: { [MAIN]: main },
+    seq: MAIN,
   };
 }
 

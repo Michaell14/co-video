@@ -1,6 +1,14 @@
 import * as Y from 'yjs';
-import { ASSET_DEFAULTS, emptyProject, makeClip, makeTrack, applyEdits } from '../src';
-import type { Asset, Clip, Project, RampPoint, Track } from '../src';
+import {
+  ASSET_DEFAULTS,
+  emptyProject,
+  makeClip,
+  makeTrack,
+  applyEdits,
+  mediaExtent,
+  projectOf,
+} from '../src';
+import type { Asset, Clip, MediaExtent, Project, RampPoint, Track } from '../src';
 
 /** Wire two docs together like a (perfect) network would. */
 export function connect(a: Y.Doc, b: Y.Doc): void {
@@ -58,6 +66,15 @@ export function addClip(
 ): { p: Project; clip: Clip } {
   const clip = makeClip('video', trackId, { assetId: 'asset1', start, duration, ...init });
   return { p: applyEdits(p, [{ op: 'addClip', clip }]), clip };
+}
+
+/**
+ * The stretch of media that a clip of the file `asset` can show, as `mediaExtent` reads it off a
+ * project that has the file: what the handles of such a clip are counted from.
+ */
+export function fileExtent(asset: Asset | undefined): MediaExtent | undefined {
+  const clip = makeClip('video', 'none', { assetId: asset ? asset.id : null });
+  return mediaExtent(projectOf({ assets: asset ? { [asset.id]: asset } : {} }), clip);
 }
 
 /** Assert no two clips on any track overlap. */

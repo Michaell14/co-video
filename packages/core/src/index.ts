@@ -11,6 +11,7 @@ export * from './transitions';
 export * from './textAnim';
 export * from './store';
 export * from './query';
+export * from './sequences';
 export * from './overlaps';
 export * from './ops';
 export * from './frame';

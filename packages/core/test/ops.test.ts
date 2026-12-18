@@ -37,7 +37,7 @@ import {
   tracksOf,
 } from '../src';
 import type { Clip, Project } from '../src';
-import { addClip, fixture, overlaps } from './helpers';
+import { addClip, fileExtent, fixture, overlaps } from './helpers';
 
 describe('adding media', () => {
   it('creates a linked video + audio pair on free tracks', () => {
@@ -543,7 +543,7 @@ describe('freeze frame', () => {
     // The hold never advances through the source, and can be trimmed without limit.
     expect(sourceTimeAt(still, 0, out)).toBeCloseTo(10);
     expect(sourceTimeAt(still, 89, out)).toBeCloseTo(10);
-    expect(handles(still, asset, out)).toEqual({ head: Infinity, tail: Infinity });
+    expect(handles(still, fileExtent(asset), out)).toEqual({ head: Infinity, tail: Infinity });
 
     expect(out.clips[video.id].duration).toBe(300);
     expect(out.clips[audio.id].duration).toBe(300);

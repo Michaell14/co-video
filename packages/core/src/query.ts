@@ -1,7 +1,7 @@
 /** Read-only selectors over a Project snapshot. Heavy ones are memoised on object identity. */
 import { hasSourceTime } from './defaults';
 import { mediaToStream, rampTable, streamSpeed, streamToMedia } from './ramp';
-import type { Asset, Clip, ID, Project, Track } from './types';
+import type { Clip, ID, Project, Track } from './types';
 import { clamp, memoByRef } from './util';
 
 export const clipEnd = (c: Clip): number => c.start + c.duration;
@@ -259,9 +259,23 @@ export function inStep(p: Project, lead: Clip, c: Clip): number | null {
   return Math.abs(apart(to) - offset) <= 1e-6 ? offset : null;
 }
 
-/** How many extra frames a clip could be extended by at its head and tail given its source media. */
-export function handles(clip: Clip, asset: Asset | undefined, p: Project): { head: number; tail: number } {
-  if (!hasSourceTime(clip.type) || clip.freeze || !asset || asset.duration <= 0)
+/** A stretch of a clip's media, in seconds on the axis of `sourceIn`. */
+export interface MediaExtent {
+  start: number;
+  end: number;
+}
+
+/**
+ * How many extra frames a clip could be extended by at its head and tail, given the stretch of
+ * media it can show (`mediaExtent`): the file from 0 to its length, or what a compound clip's
+ * sequence covers. Without an extent, or with one that has no length, nothing limits the clip.
+ */
+export function handles(
+  clip: Clip,
+  extent: MediaExtent | undefined,
+  p: Project,
+): { head: number; tail: number } {
+  if (!hasSourceTime(clip.type) || clip.freeze || !extent || !(extent.end > extent.start))
     return { head: Infinity, tail: Infinity };
   if (clip.ramp) {
     // Counted on the ramp's own clock, as `retime` moves an edge, so that a trim the handles allow
@@ -272,17 +286,16 @@ export function handles(clip: Clip, asset: Asset | undefined, p: Project): { hea
     const tauIn = streamIn(clip);
     const tauOut = tauIn + (clip.duration * fpsDen) / fpsNum;
     const before =
-      clip.sourceIn > 0 ? Math.floor(((tauIn - mediaToStream(t, 0)) * fpsNum) / fpsDen + eps) : 0;
-    const after = Math.max(
-      0,
-      Math.floor(((mediaToStream(t, asset.duration) - tauOut) * fpsNum) / fpsDen + eps),
-    );
+      clip.sourceIn > extent.start
+        ? Math.floor(((tauIn - mediaToStream(t, extent.start)) * fpsNum) / fpsDen + eps)
+        : 0;
+    const after = Math.max(0, Math.floor(((mediaToStream(t, extent.end) - tauOut) * fpsNum) / fpsDen + eps));
     return clip.reverse ? { head: after, tail: before } : { head: before, tail: after };
   }
   const per = sourcePerFrame(clip, p);
   const used = clip.duration * per;
-  const before = Math.max(0, clip.sourceIn);
-  const after = Math.max(0, asset.duration - (clip.sourceIn + used));
+  const before = Math.max(0, clip.sourceIn - extent.start);
+  const after = Math.max(0, extent.end - (clip.sourceIn + used));
   const eps = 1e-6;
   const headSrc = clip.reverse ? after : before;
   const tailSrc = clip.reverse ? before : after;

@@ -138,6 +138,11 @@ export interface Track {
   pan: number;
   eq: TrackEQ | null;
   compressor: TrackCompressor | null;
+  /**
+   * The sequence the track belongs to: `MAIN` for a track of the main timeline. It is settled when
+   * the track is made and never changes. The document does not hold it for a main track.
+   */
+  seq: ID;
 }
 
 // ──────────────────────────────────────────────────────────────────── clips ──
@@ -333,6 +338,11 @@ export interface Clip {
   enabled: boolean;
   /** Clips sharing a linkId move / trim / select together (e.g. a video and its audio). */
   linkId: ID | null;
+  /**
+   * The sequence this clip shows in place of media, which makes it a compound clip: its picture
+   * when the type is `video`, its sound when the type is `audio`. Null for every other clip.
+   */
+  seqId: ID | null;
 
   // Visual ──────────────────────────────────────────────────────────────────
   /** Position offset from frame centre, fractions of frame width / height. */
@@ -411,8 +421,35 @@ export interface Comment {
   replies: CommentReply[];
 }
 
+// ──────────────────────────────────────────────────────────────── sequences ──
+
+/** What a sequence is called and when it was made. */
+export interface SequenceInfo {
+  id: ID;
+  name: string;
+  createdAt: number;
+}
+
+/**
+ * A timeline: its tracks, the clips on them and its markers. The main timeline is the sequence
+ * `MAIN`; every other sequence is the contents of a compound clip.
+ */
+export interface Sequence extends SequenceInfo {
+  tracks: Readonly<Record<ID, Track>>;
+  clips: Readonly<Record<ID, Clip>>;
+  markers: Readonly<Record<ID, Marker>>;
+}
+
 // ────────────────────────────────────────────────────────────────── project ──
 
+/**
+ * A project as seen from one of its sequences: `tracks`, `clips` and `markers` are those of the
+ * sequence `seq`, and `sequences` holds every sequence there is, that one included.
+ *
+ * Code that builds a changed copy by hand (`{ ...p, clips }`) leaves `sequences[seq]` as it was.
+ * So for the sequence a project shows, the records at the top are the ones that count; see
+ * `sequences.ts`, whose functions all read a project that way.
+ */
 export interface Project {
   settings: ProjectSettings;
   assets: Readonly<Record<ID, Asset>>;
@@ -420,6 +457,10 @@ export interface Project {
   tracks: Readonly<Record<ID, Track>>;
   clips: Readonly<Record<ID, Clip>>;
   markers: Readonly<Record<ID, Marker>>;
+  /** Every sequence of the project, the main timeline among them. */
+  sequences: Readonly<Record<ID, Sequence>>;
+  /** The sequence this project shows. */
+  seq: ID;
 }
 
 /** Atomic edits. Every mutation of a project is expressed as a list of these. */
@@ -438,4 +479,7 @@ export type Edit =
   | { op: 'updateClip'; id: ID; patch: Partial<Clip> }
   | { op: 'removeClip'; id: ID }
   | { op: 'setMarker'; marker: Marker }
-  | { op: 'removeMarker'; id: ID };
+  | { op: 'removeMarker'; id: ID }
+  | { op: 'addSequence'; sequence: SequenceInfo }
+  | { op: 'updateSequence'; id: ID; patch: { name?: string } }
+  | { op: 'removeSequence'; id: ID };

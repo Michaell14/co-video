@@ -17,6 +17,7 @@ import {
   handles,
   isRegionFree,
   linkedIds,
+  mediaExtent,
   mediaToStream,
   neighbors,
   newId,
@@ -631,7 +632,7 @@ export function edgeCuts(p: Project, ids: ID[], edge: Edge): { cuts: Cut[]; free
 export function edgeRange(p: Project, edge: Edge, cuts: Cut[], free: ID[]): { min: number; max: number } {
   let min = -Infinity;
   let max = Infinity;
-  const media = (c: Clip) => handles(c, c.assetId ? p.assets[c.assetId] : undefined, p);
+  const media = (c: Clip) => handles(c, mediaExtent(p, c), p);
   for (const [left, right] of cuts) {
     const a = p.clips[left];
     const b = p.clips[right];

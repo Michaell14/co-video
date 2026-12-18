@@ -8,6 +8,7 @@ import {
   makeClip,
   meanSpeed,
   mediaAt,
+  mediaExtent,
   mediaToStream,
   newId,
   rampTable,
@@ -26,7 +27,7 @@ import {
   withLinked,
 } from '../src';
 import type { Asset, Clip, Edit, Project } from '../src';
-import { FRAME_RATES, addClip, atRate, fixture, random, randomRamp } from './helpers';
+import { FRAME_RATES, addClip, atRate, fileExtent, fixture, random, randomRamp } from './helpers';
 
 describe('linked clips', () => {
   it('finds the partners of a clip', () => {
@@ -144,7 +145,7 @@ describe('a clip without a ramp', () => {
       expect(Object.is(sourceSpan(clip, p).in, clip.sourceIn)).toBe(true);
       expect(Object.is(sourceSpan(clip, p).out, clip.sourceIn + duration * per)).toBe(true);
       for (const asset of [f.asset, { ...f.asset, duration: 7.3 }, { ...f.asset, duration: 0 }, undefined]) {
-        const now = handles(clip, asset, p);
+        const now = handles(clip, fileExtent(asset), p);
         const then = before.handles(clip, asset, p);
         expect(Object.is(now.head, then.head) && Object.is(now.tail, then.tail)).toBe(true);
       }
@@ -198,6 +199,72 @@ function ramped(rnd: () => number, r: number) {
   return { f, p: f.p, clip, dt: f.p.settings.fpsDen / f.p.settings.fpsNum };
 }
 
+describe('the handles of a clip whose media does not begin at zero', () => {
+  // A file begins at zero. What a compound clip shows begins where its first clip does.
+  const media = { start: 2, end: 8 };
+
+  it('counts the head from where the media begins and the tail to where it ends', () => {
+    const { p, v1 } = fixture();
+    // Two seconds long at 30 frames a second, from second 3 to second 5.
+    const clip = makeClip('video', v1.id, { start: 500, duration: 60, sourceIn: 3 });
+    expect(handles(clip, media, p)).toEqual({ head: 30, tail: 90 });
+    expect(handles(clip, { start: 0, end: 8 }, p)).toEqual({ head: 90, tail: 90 });
+    expect(handles(clip, { start: 2.5, end: 5.5 }, p)).toEqual({ head: 15, tail: 15 });
+    // Played backwards the clip begins at the top of its stretch.
+    expect(handles({ ...clip, reverse: true }, media, p)).toEqual({ head: 90, tail: 30 });
+    // Twice as fast it covers seconds 3 to 7 and uses up two frames of media for each of its own.
+    expect(handles({ ...clip, speed: 2 }, media, p)).toEqual({ head: 15, tail: 15 });
+    expect(handles({ ...clip, speed: 0.5 }, media, p)).toEqual({ head: 60, tail: 240 });
+    // Sound is counted the same.
+    expect(handles({ ...clip, type: 'audio' }, media, p)).toEqual({ head: 30, tail: 90 });
+  });
+
+  it('has no head from an in point at or before the start, and no tail past the end', () => {
+    const { p, v1 } = fixture();
+    const clip = makeClip('video', v1.id, { duration: 60, sourceIn: 3 });
+    expect(handles({ ...clip, sourceIn: 2 }, media, p)).toEqual({ head: 0, tail: 120 });
+    expect(handles({ ...clip, sourceIn: 1 }, media, p)).toEqual({ head: 0, tail: 150 });
+    expect(handles({ ...clip, sourceIn: 6 }, media, p)).toEqual({ head: 120, tail: 0 });
+    expect(handles({ ...clip, sourceIn: 7.5 }, media, p)).toEqual({ head: 165, tail: 0 });
+    expect(handles({ ...clip, sourceIn: 2, reverse: true }, media, p)).toEqual({ head: 120, tail: 0 });
+  });
+
+  it('is exact to the frame at every frame rate, however far in the media begins', () => {
+    const rnd = random(12);
+    for (let r = 0; r < 2000; r++) {
+      const { p, v1 } = atRate(FRAME_RATES[r % FRAME_RATES.length]);
+      const dt = p.settings.fpsDen / p.settings.fpsNum;
+      // The media runs from one whole frame to another, as a sequence does, and the clip shows
+      // some of it from a whole frame on.
+      const from = Math.floor(rnd() * 1e6);
+      const length = 2 + Math.floor(rnd() * 5000);
+      const skipped = Math.floor(rnd() * (length - 1));
+      const duration = 1 + Math.floor(rnd() * (length - skipped));
+      const clip = makeClip(r % 2 ? 'video' : 'audio', v1.id, { duration, sourceIn: (from + skipped) * dt });
+      const extent = { start: from * dt, end: (from + length) * dt };
+      expect(handles(clip, extent, p)).toEqual({ head: skipped, tail: length - skipped - duration });
+      expect(handles({ ...clip, reverse: true }, extent, p)).toEqual({
+        head: length - skipped - duration,
+        tail: skipped,
+      });
+    }
+  });
+
+  it('is without limit where there is no stretch of media to go by', () => {
+    const { p, v1 } = fixture();
+    const clip = makeClip('video', v1.id, { duration: 60, sourceIn: 3 });
+    const free = { head: Infinity, tail: Infinity };
+    expect(handles(clip, undefined, p)).toEqual(free);
+    expect(handles(clip, { start: 5, end: 5 }, p)).toEqual(free);
+    expect(handles(clip, { start: 5, end: 4 }, p)).toEqual(free);
+    expect(handles(clip, { start: 0, end: 0 }, p)).toEqual(free);
+    expect(handles(clip, { start: 0, end: NaN }, p)).toEqual(free);
+    // A freeze frame and a clip without media of its own are held by nothing.
+    expect(handles({ ...clip, freeze: true }, media, p)).toEqual(free);
+    expect(handles({ ...clip, type: 'text' }, media, p)).toEqual(free);
+  });
+});
+
 describe('a clip on a ramp', () => {
   it('is a window on the stream of its ramp', () => {
     const rnd = random(2);
@@ -245,7 +312,8 @@ describe('a clip on a ramp', () => {
     for (const u of [-10, 0, 17, 400]) {
       expect(sourceTimeAt({ ...clip, speed: 7 }, u, p)).toBe(sourceTimeAt(clip, u, p));
     }
-    expect(handles({ ...clip, speed: 7 }, p.assets.asset1, p)).toEqual(handles(clip, p.assets.asset1, p));
+    const file = fileExtent(p.assets.asset1);
+    expect(handles({ ...clip, speed: 7 }, file, p)).toEqual(handles(clip, file, p));
   });
 
   it('holds its frame when it is a freeze, whatever ramp is left in the data', () => {
@@ -258,7 +326,7 @@ describe('a clip on a ramp', () => {
     }
     expect(sourcePerFrame(still, p)).toBe(0);
     expect(sourceSpan(still, p)).toEqual({ in: clip.sourceIn, out: clip.sourceIn });
-    expect(handles(still, p.assets.asset1, p)).toEqual({ head: Infinity, tail: Infinity });
+    expect(handles(still, fileExtent(p.assets.asset1), p)).toEqual({ head: Infinity, tail: Infinity });
     expect(timeMap(still).speed(0)).toBe(1);
     // Its stream is that of its one speed, as its clock is.
     expect(streamIn({ ...still, speed: 2 })).toBe(clip.sourceIn / 2);
@@ -270,7 +338,7 @@ describe('a clip on a ramp', () => {
     let reversed = 0;
     for (let r = 0; r < 2000; r++) {
       const { f, p, clip, dt } = ramped(rnd, r);
-      const { head, tail } = handles({ ...clip, reverse: false }, f.asset, p);
+      const { head, tail } = handles({ ...clip, reverse: false }, fileExtent(f.asset), p);
       // One frame further out than the handle and the media is not there. A millionth of a frame
       // of tolerance is the handles' own.
       const slack = 10 * dt * 1e-6;
@@ -281,7 +349,7 @@ describe('a clip on a ramp', () => {
         expect(mediaAt(clip, clip.duration + tail + 1, p)).toBeGreaterThan(f.asset.duration);
       } else expect(tail).toBe(0);
       // Played backwards the clip begins at the top of its stretch: the two change places.
-      expect(handles({ ...clip, reverse: true }, f.asset, p)).toEqual({ head: tail, tail: head });
+      expect(handles({ ...clip, reverse: true }, fileExtent(f.asset), p)).toEqual({ head: tail, tail: head });
       if (clip.reverse) reversed++;
     }
     expect(reversed).toBeGreaterThan(600);
@@ -289,9 +357,35 @@ describe('a clip on a ramp', () => {
 
   it('has no handle before the start of its file, also from an in point before it', () => {
     const { f, p, clip } = ramped(random(6), 0);
-    expect(handles({ ...clip, sourceIn: 0 }, f.asset, p).head).toBe(0);
-    expect(handles({ ...clip, sourceIn: -3 }, f.asset, p).head).toBe(0);
-    expect(handles({ ...clip, sourceIn: 59.99, duration: 300 }, f.asset, p).tail).toBe(0);
+    expect(handles({ ...clip, sourceIn: 0 }, fileExtent(f.asset), p).head).toBe(0);
+    expect(handles({ ...clip, sourceIn: -3 }, fileExtent(f.asset), p).head).toBe(0);
+    expect(handles({ ...clip, sourceIn: 59.99, duration: 300 }, fileExtent(f.asset), p).tail).toBe(0);
+  });
+
+  it('has as many frames of handle as its ramp reaches the ends of its media in, where that does not begin at zero', () => {
+    // What a compound clip shows begins where its first clip does.
+    const rnd = random(8);
+    const media = { start: 7.25, end: 41.5 };
+    let both = 0;
+    for (let r = 0; r < 2000; r++) {
+      const { p, clip, dt } = ramped(rnd, r);
+      const forwards = { ...clip, reverse: false };
+      const { head, tail } = handles(forwards, media, p);
+      const slack = 10 * dt * 1e-6;
+      if (clip.sourceIn > media.start) {
+        expect(mediaAt(clip, -head, p)).toBeGreaterThanOrEqual(media.start - slack);
+        expect(mediaAt(clip, -head - 1, p)).toBeLessThan(media.start);
+        // Less than the file would give from its start, by the frames the ramp takes to get here.
+        expect(head).toBeLessThanOrEqual(handles(forwards, { start: 0, end: media.end }, p).head);
+      } else expect(head).toBe(0);
+      if (sourceSpan(clip, p).out <= media.end) {
+        expect(mediaAt(clip, clip.duration + tail, p)).toBeLessThanOrEqual(media.end + slack);
+        expect(mediaAt(clip, clip.duration + tail + 1, p)).toBeGreaterThan(media.end);
+      } else expect(tail).toBe(0);
+      if (head > 0 && tail > 0) both++;
+      expect(handles({ ...clip, reverse: true }, media, p)).toEqual({ head: tail, tail: head });
+    }
+    expect(both).toBeGreaterThan(500);
   });
 
   it('has every handle, and slips without a limit, while nothing is known of its file', () => {
@@ -307,7 +401,7 @@ describe('a clip on a ramp', () => {
       ...unknown.map((c, i): Edit => ({ op: 'addClip', clip: { ...c, id: `u${i}`, start: i * 1000 } })),
     ]);
     for (const c of Object.values(p.clips)) {
-      expect(handles(c, c.assetId ? p.assets[c.assetId] : undefined, p)).toEqual({
+      expect(handles(c, mediaExtent(p, c), p)).toEqual({
         head: Infinity,
         tail: Infinity,
       });

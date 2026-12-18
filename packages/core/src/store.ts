@@ -13,10 +13,14 @@
  *
  * Clips are stored flat and keyed by id with a `trackId` field, so two people can move, trim and
  * grade the same clip concurrently and every field converges independently.
+ *
+ * `tracks` and `markers` are those of the main timeline, and the snapshot is the project seen from
+ * there (see `sequences.ts`). A track's map does not say which sequence the track is in.
  */
 import * as Y from 'yjs';
 import {
   ASSET_DEFAULTS,
+  BASE_SCHEMA,
   CLIP_DEFAULTS,
   CLIP_TYPE_COLORS,
   DEFAULT_COMPRESSOR,
@@ -27,10 +31,11 @@ import {
   DEFAULT_SHAPE,
   DEFAULT_TEXT,
   DEFAULT_TRACK_HEIGHT,
+  MAIN,
   MARKER_COLORS,
   RAMP_MEDIA,
-  SCHEMA_VERSION,
   hasSourceTime,
+  mainSequence,
   starterTracks,
 } from './defaults';
 import { getEffectDef, type ParamDef } from './effects';
@@ -38,6 +43,7 @@ import { conformEasing } from './keyframes';
 import { overlappingPairs, roundedTogether, separateClips } from './overlaps';
 import { inStep } from './query';
 import { conformRamp } from './ramp';
+import { everySequence, projectOf, rootOf } from './sequences';
 import { clipAtRate, fpsOf, sameRate } from './time';
 import { getTransitionDef } from './transitions';
 import type {
@@ -59,6 +65,7 @@ import type {
   ParamValue,
   Project,
   ProjectSettings,
+  Sequence,
   ShapeKind,
   ToneMapOp,
   Track,
@@ -441,7 +448,10 @@ function readClip(id: ID, json: unknown): Clip | null {
 const hertz = within(20, 20000);
 const eqGain = within(-24, 24);
 
-const TRACK_READERS: Readers<Omit<Track, 'id' | 'kind'>> = {
+/** The fields a track's map holds. Which sequence the track is in is not one of them. */
+type TrackFields = Omit<Track, 'id' | 'kind' | 'seq'>;
+
+const TRACK_READERS: Readers<TrackFields> = {
   name: nameText,
   volume: decibels,
   pan: balance,
@@ -471,7 +481,7 @@ const TRACK_READERS: Readers<Omit<Track, 'id' | 'kind'>> = {
 function readTrack(id: ID, json: unknown): Track | null {
   if (!isSafeId(id) || !isObj(json)) return null;
   if (json.kind !== 'video' && json.kind !== 'audio') return null;
-  const base: Omit<Track, 'id' | 'kind'> = {
+  const base: TrackFields = {
     name: '',
     order: 0,
     muted: false,
@@ -484,7 +494,8 @@ function readTrack(id: ID, json: unknown): Track | null {
     eq: null,
     compressor: null,
   };
-  return { ...conform(base, json, TRACK_READERS), id, kind: json.kind };
+  // A track read from the document is one of the main timeline, whatever its map may say.
+  return { ...conform(base, json, TRACK_READERS), id, kind: json.kind, seq: MAIN };
 }
 
 const NO_COLOR_INFO: AssetColorInfo = { primaries: null, transfer: null, matrix: null, fullRange: null };
@@ -883,11 +894,10 @@ export class ProjectStore {
   initIfEmpty(settings: Partial<ProjectSettings> = {}): void {
     if (!this.isEmpty()) return;
     this.doc.transact(() => {
-      this.yMeta.set('schema', SCHEMA_VERSION);
+      this.yMeta.set('schema', BASE_SCHEMA);
       const s = { ...DEFAULT_SETTINGS, ...settings };
       for (const [k, v] of Object.entries(s)) this.ySettings.set(k, v);
-      for (const t of starterTracks())
-        this.writeEntity(this.yTracks, t as unknown as Record<string, unknown>);
+      for (const t of starterTracks()) this.writeTrack(t);
     }, this.systemOrigin);
   }
 
@@ -973,7 +983,9 @@ export class ProjectStore {
   }
 
   /** Replace the entire project (file import, version restore). Undoable. */
-  replaceAll(next: Project): void {
+  replaceAll(project: Project): void {
+    // The document holds the main timeline, whichever sequence the project handed over shows.
+    const next = rootOf(project);
     this.undoManager.stopCapturing();
     this.doc.transact(() => {
       for (const m of [
@@ -989,8 +1001,7 @@ export class ProjectStore {
       for (const [k, v] of Object.entries(next.settings)) this.ySettings.set(k, v);
       for (const a of Object.values(next.assets))
         this.writeEntity(this.yAssets, a as unknown as Record<string, unknown>);
-      for (const t of Object.values(next.tracks))
-        this.writeEntity(this.yTracks, t as unknown as Record<string, unknown>);
+      for (const t of Object.values(next.tracks)) this.writeTrack(t);
       for (const c of Object.values(next.clips))
         this.writeEntity(this.yClips, c as unknown as Record<string, unknown>, CLIP_DEFAULTS);
       for (const f of Object.values(next.folders)) this.yFolders.set(f.id, f);
@@ -1048,14 +1059,31 @@ export class ProjectStore {
     const tracks = read(this.yTracks, readTrack);
     const clips = read(this.yClips, readClip);
     for (const c of Object.values(clips)) this.allClips.set(c.id, c);
+    const main = mainSequence(
+      tracks,
+      clipsWithTrack(clips, tracks),
+      readRecord(this.yMarkers.toJSON(), readMarker),
+    );
     return {
       settings: readSettings(this.ySettings.toJSON()),
       assets: read(this.yAssets, readAsset),
-      tracks,
-      clips: clipsWithTrack(clips, tracks),
+      tracks: main.tracks,
+      clips: main.clips,
       folders: readRecord(this.yFolders.toJSON(), readFolder),
-      markers: readRecord(this.yMarkers.toJSON(), readMarker),
+      markers: main.markers,
+      sequences: { [MAIN]: main },
+      seq: MAIN,
     };
+  }
+
+  /**
+   * Make `next` the snapshot. Where it has other tracks, clips or markers than the main sequence
+   * it carries, that sequence is made anew of them, so that the two are always the same objects;
+   * while they are the ones it has, the sequence stays the object it is.
+   */
+  private show(next: Project): void {
+    const sequences = everySequence(next);
+    this.project = sequences === next.sequences ? next : { ...next, sequences };
   }
 
   /** Re-read the entities a transaction touched and hand them to `apply` (null = gone or malformed). */
@@ -1095,7 +1123,7 @@ export class ProjectStore {
       const changes = new Map<ID, T | null>();
       for (const id of event.keysChanged) changes.set(id, reader(id, map.get(id)));
       const current = this.project[key] as Readonly<Record<ID, T>>;
-      this.project = { ...this.project, [key]: patched(current, changes) };
+      this.show({ ...this.project, [key]: patched(current, changes) });
       this.dirty = true;
     });
   }
@@ -1103,21 +1131,19 @@ export class ProjectStore {
   private applyTrackChanges = (changes: Map<ID, Track | null>): void => {
     const before = this.project.tracks;
     const tracks = patched(before, changes);
-    this.project = { ...this.project, tracks };
     let cameOrWent = false;
     for (const [id, track] of changes) if (!!track !== Object.hasOwn(before, id)) cameOrWent = true;
-    if (!cameOrWent) return;
     // A track that appears brings back the clips waiting for it; one that goes takes its clips
     // out of the snapshot. Everything else keeps its identity.
     let clips: Record<ID, Clip> | null = null;
-    for (const c of this.allClips.values()) {
+    for (const c of cameOrWent ? this.allClips.values() : []) {
       const show = Object.hasOwn(tracks, c.trackId);
       if (show === (this.project.clips[c.id] === c)) continue;
       clips ??= { ...this.project.clips };
       if (show) clips[c.id] = c;
       else delete clips[c.id];
     }
-    if (clips) this.project = { ...this.project, clips };
+    this.show({ ...this.project, tracks, clips: clips ?? this.project.clips });
   };
 
   private applyClipChanges = (changes: Map<ID, Clip | null>): void => {
@@ -1131,7 +1157,7 @@ export class ProjectStore {
       if (shown) clips[id] = shown;
       else delete clips[id];
     }
-    if (clips) this.project = { ...this.project, clips };
+    if (clips) this.show({ ...this.project, clips });
   };
 
   /** Take steps off the undo or the redo stack until one of them leaves something changed. */
@@ -1727,6 +1753,14 @@ export class ProjectStore {
     map.set(entity.id as string, m);
   }
 
+  /**
+   * Write a track of the main timeline. Its map holds no word of which sequence it is in: the
+   * tracks in this map are the main timeline's, and each is stored as it always was.
+   */
+  private writeTrack(track: Track): void {
+    this.writeEntity(this.yTracks, withoutSeq(track));
+  }
+
   /** Write the fields of `patch` that differ from what the entity holds, and those in `always`. */
   private patchEntity(
     map: Y.Map<Y.Map<unknown>>,
@@ -1791,10 +1825,13 @@ export class ProjectStore {
         this.yFolders.delete(e.id);
         break;
       case 'addTrack':
-        this.writeEntity(this.yTracks, e.track as unknown as Record<string, unknown>);
+        // The document has a place for the tracks of the main timeline only. A track made for
+        // another sequence is not written: here it would turn up on the main timeline.
+        if ((e.track.seq ?? MAIN) === MAIN) this.writeTrack(e.track);
         break;
       case 'updateTrack':
-        this.patchEntity(this.yTracks, e.id, e.patch);
+        // A track stays in the sequence it was made in.
+        this.patchEntity(this.yTracks, e.id, withoutSeq(e.patch));
         break;
       case 'removeTrack':
         this.yTracks.delete(e.id);
@@ -1814,16 +1851,74 @@ export class ProjectStore {
       case 'removeMarker':
         this.yMarkers.delete(e.id);
         break;
+      case 'addSequence':
+      case 'updateSequence':
+      case 'removeSequence':
+        // The document holds one timeline, the main one, and has nowhere to keep another.
+        break;
     }
   }
 }
 
-/** Apply edits to a plain snapshot. Used for drag previews and in tests; mirrors `ProjectStore.apply`. */
+/** The fields of a track, or of a patch to one, without the sequence the track is in. */
+function withoutSeq(fields: Partial<Track>): Record<string, unknown> {
+  const { seq: _, ...rest } = fields;
+  return rest;
+}
+
+const NO_MARKERS: Readonly<Record<ID, Marker>> = Object.freeze({});
+
+/**
+ * Apply edits to a plain snapshot. Used for drag previews and in tests; mirrors `ProjectStore.apply`.
+ *
+ * Ids are the document's, so an edit finds its clip or its track in whichever sequence has it,
+ * looking first in the one the project shows. A new track goes to the sequence it names, a clip to
+ * the sequence of its track, and a clip that is given a track of another sequence moves there; so
+ * does one whose track is added after it, whichever of the two an edit list names first.
+ * Markers are the main timeline's. A track that names a sequence the project does not have is not
+ * shown anywhere, and a clip whose track is not found stays with the sequence it is in (a new one:
+ * with the sequence the project shows).
+ *
+ * The result shows the sequence the project showed, or the main timeline when the edits removed
+ * that one. Its records are those of that sequence in `sequences`, the same objects, and a
+ * sequence that no edit touched is the object it was.
+ */
 export function applyEdits(project: Project, edits: Edit[]): Project {
   if (!edits.length) return project;
-  let { settings, assets, folders, tracks, clips, markers } = project;
+  let { settings, assets, folders } = project;
   const own = <T>(src: Readonly<Record<ID, T>>, original: Readonly<Record<ID, T>>): Record<ID, T> =>
     src === original ? { ...src } : (src as Record<ID, T>);
+
+  type Records = Pick<Sequence, 'tracks' | 'clips' | 'markers'>;
+  const before = everySequence(project);
+  let all = before as Record<ID, Sequence>;
+  /** The objects made here, which can be written to. Any other is copied before it is changed. */
+  const mine = new Set<object>();
+  const sequences = (): Record<ID, Sequence> => {
+    if (!mine.has(all)) mine.add((all = { ...all }));
+    return all;
+  };
+  const has = (seq: ID): boolean => Object.hasOwn(all, seq);
+  /** A record of the sequence `seq`, which the project has, to write to. */
+  const record = <K extends keyof Records>(seq: ID, key: K): Record<ID, Records[K][ID]> => {
+    let s = sequences()[seq];
+    if (!mine.has(s)) mine.add((s = all[seq] = { ...s }));
+    let entries = s[key] as Record<ID, Records[K][ID]>;
+    if (!mine.has(entries)) {
+      mine.add((entries = { ...entries }));
+      (s as Records)[key] = entries as Records[K];
+    }
+    return entries;
+  };
+  /** The sequence that has the track or the clip `id`: the one the project shows, if that has it. */
+  const holder = (key: 'tracks' | 'clips', id: ID): ID | null => {
+    if (has(project.seq) && Object.hasOwn(all[project.seq][key], id)) return project.seq;
+    for (const seq of Object.keys(all)) {
+      if (seq !== project.seq && Object.hasOwn(all[seq][key], id)) return seq;
+    }
+    return null;
+  };
+
   for (const e of edits) {
     switch (e.op) {
       case 'settings':
@@ -1857,50 +1952,140 @@ export function applyEdits(project: Project, edits: Edit[]): Project {
         folders = own(folders, project.folders);
         delete (folders as Record<ID, Folder>)[e.id];
         break;
-      case 'addTrack':
-        tracks = own(tracks, project.tracks);
-        (tracks as Record<ID, Track>)[e.track.id] = e.track;
-        break;
-      case 'updateTrack':
-        if (tracks[e.id]) {
-          tracks = own(tracks, project.tracks);
-          (tracks as Record<ID, Track>)[e.id] = { ...tracks[e.id], ...e.patch };
+      case 'addTrack': {
+        // A track that names no sequence is one of the main timeline, as in the document.
+        const seq = e.track.seq ?? MAIN;
+        // An id is one track. Where another sequence has it already, the main timeline keeps it
+        // and any other gives it up.
+        const was = holder('tracks', e.track.id);
+        if (was === MAIN && seq !== MAIN) break;
+        if (was !== null && was !== seq) delete record(was, 'tracks')[e.track.id];
+        if (!has(seq)) break;
+        record(seq, 'tracks')[e.track.id] = e.track.seq === seq ? e.track : { ...e.track, seq };
+        // A clip is in the sequence of its track. The clips that were put on this track before it
+        // was there, and those it brings along from another sequence, are in this one from now on.
+        for (const other of Object.keys(all)) {
+          if (other === seq) continue;
+          for (const c of Object.values(all[other].clips)) {
+            if (c.trackId !== e.track.id) continue;
+            delete record(other, 'clips')[c.id];
+            record(seq, 'clips')[c.id] = c;
+          }
         }
         break;
-      case 'removeTrack':
-        tracks = own(tracks, project.tracks);
-        delete (tracks as Record<ID, Track>)[e.id];
+      }
+      case 'updateTrack': {
+        const seq = holder('tracks', e.id);
+        if (seq === null) break;
+        const tracks = record(seq, 'tracks');
+        // A track stays in the sequence it was made in.
+        tracks[e.id] = { ...tracks[e.id], ...e.patch, seq: tracks[e.id].seq };
         break;
-      case 'addClip':
-        clips = own(clips, project.clips);
-        (clips as Record<ID, Clip>)[e.clip.id] = e.clip;
+      }
+      case 'removeTrack': {
+        const seq = holder('tracks', e.id);
+        if (seq !== null) delete record(seq, 'tracks')[e.id];
         break;
-      case 'updateClip':
-        if (clips[e.id]) {
-          clips = own(clips, project.clips);
-          (clips as Record<ID, Clip>)[e.id] = { ...clips[e.id], ...e.patch };
-        }
+      }
+      case 'addClip': {
+        const was = holder('clips', e.clip.id);
+        const seq = holder('tracks', e.clip.trackId) ?? was ?? (has(project.seq) ? project.seq : null);
+        if (was !== null && was !== seq) delete record(was, 'clips')[e.clip.id];
+        if (seq !== null) record(seq, 'clips')[e.clip.id] = e.clip;
         break;
-      case 'removeClip':
-        clips = own(clips, project.clips);
-        delete (clips as Record<ID, Clip>)[e.id];
+      }
+      case 'updateClip': {
+        const seq = holder('clips', e.id);
+        if (seq === null) break;
+        const was = all[seq].clips[e.id];
+        const clip = { ...was, ...e.patch };
+        const to = clip.trackId === was.trackId ? seq : (holder('tracks', clip.trackId) ?? seq);
+        if (to !== seq) delete record(seq, 'clips')[e.id];
+        record(to, 'clips')[e.id] = clip;
         break;
+      }
+      case 'removeClip': {
+        const seq = holder('clips', e.id);
+        if (seq !== null) delete record(seq, 'clips')[e.id];
+        break;
+      }
       case 'setMarker':
-        markers = own(markers, project.markers);
-        (markers as Record<ID, Marker>)[e.marker.id] = e.marker;
+        record(MAIN, 'markers')[e.marker.id] = e.marker;
         break;
       case 'removeMarker':
-        markers = own(markers, project.markers);
-        delete (markers as Record<ID, Marker>)[e.id];
+        if (Object.hasOwn(all[MAIN].markers, e.id)) delete record(MAIN, 'markers')[e.id];
+        break;
+      case 'addSequence': {
+        // The main timeline is not a sequence anyone adds. One that is added again keeps what it has.
+        const { id, name, createdAt } = e.sequence;
+        if (id === MAIN) break;
+        const was = has(id) ? all[id] : null;
+        const made: Sequence = {
+          id,
+          name,
+          createdAt,
+          tracks: was?.tracks ?? {},
+          clips: was?.clips ?? {},
+          markers: was?.markers ?? NO_MARKERS,
+        };
+        sequences()[id] = made;
+        mine.add(made);
+        break;
+      }
+      case 'updateSequence':
+        if (e.id !== MAIN && has(e.id) && e.patch.name !== undefined) {
+          sequences()[e.id] = { ...all[e.id], name: e.patch.name };
+          mine.add(all[e.id]);
+        }
+        break;
+      case 'removeSequence':
+        // Its tracks and clips go with it. The clips elsewhere that show it stay, and show nothing.
+        if (e.id !== MAIN && has(e.id)) delete sequences()[e.id];
         break;
     }
   }
-  return { settings, assets, folders, tracks, clips, markers };
+
+  let seq = project.seq;
+  if (!has(seq) && Object.hasOwn(before, seq)) seq = MAIN;
+  // A project that shows a sequence it does not have keeps the records it came with.
+  const shown: Records = has(seq) ? all[seq] : project;
+  return {
+    settings,
+    assets,
+    folders,
+    tracks: shown.tracks,
+    clips: shown.clips,
+    markers: shown.markers,
+    sequences: all,
+    seq,
+  };
 }
 
-/** Serialise a project to a portable JSON file. */
+/**
+ * Serialise a project to a portable JSON file: its main timeline, in the layout every version of
+ * the file has had. Which sequence a track is in is not written, nor that a clip shows none.
+ */
 export function serializeProject(project: Project): string {
-  return JSON.stringify({ format: 'tandem-project', schema: SCHEMA_VERSION, project }, null, 0);
+  const { sequences: _, seq: __, ...main } = rootOf(project);
+  const file = {
+    ...main,
+    tracks: mapRecord(main.tracks, withoutSeq),
+    clips: mapRecord(main.clips, withoutNoSequence),
+  };
+  return JSON.stringify({ format: 'tandem-project', schema: BASE_SCHEMA, project: file }, null, 0);
+}
+
+/** A clip as a file holds it: an ordinary clip without the field that says it shows no sequence. */
+function withoutNoSequence(clip: Clip): object {
+  if (clip.seqId !== null) return clip;
+  const { seqId: _, ...rest } = clip;
+  return rest;
+}
+
+function mapRecord<T>(record: Readonly<Record<ID, T>>, f: (entity: T) => object): Record<ID, object> {
+  const out: Record<ID, object> = {};
+  for (const [id, entity] of Object.entries(record)) out[id] = f(entity);
+  return out;
 }
 
 export function parseProjectFile(text: string): Project | null {
@@ -1909,7 +2094,7 @@ export function parseProjectFile(text: string): Project | null {
     if (data?.format !== 'tandem-project' || !isObj(data.project)) return null;
     const p = data.project;
     const tracks = readRecord(p.tracks, readTrack);
-    return {
+    return projectOf({
       settings: readSettings(p.settings),
       assets: readRecord(p.assets, readAsset),
       tracks,
@@ -1917,7 +2102,7 @@ export function parseProjectFile(text: string): Project | null {
       clips: clipsWithTrack(readRecord(p.clips, readClip), tracks),
       folders: readRecord(p.folders, readFolder),
       markers: readRecord(p.markers, readMarker),
-    };
+    });
   } catch {
     return null;
   }

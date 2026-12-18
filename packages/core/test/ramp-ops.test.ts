@@ -44,6 +44,7 @@ import {
   FRAME_RATES,
   atRate,
   counting,
+  fileExtent,
   fixture,
   overlaps,
   random,
@@ -276,7 +277,7 @@ describe('window edits on a clip on a ramp', () => {
       const { f, clip, p } = rampedClip(rnd, r, { start: 5000, sourceIn: 0.3 + rnd() * 3 });
       // The edge that leads back to the start of the file: the head, or played backwards the tail.
       const edge = clip.reverse ? 'end' : 'start';
-      const h = handles(clip, f.asset, p);
+      const h = handles(clip, fileExtent(f.asset), p);
       const by = clip.reverse ? h.tail : -h.head;
       expect(Math.abs(by)).toBeGreaterThan(0);
       const range = trimRange(p, [clip.id], edge, false);
@@ -289,7 +290,7 @@ describe('window edits on a clip on a ramp', () => {
       for (let frame = clip.start; frame < clipEnd(clip); frame += 5) {
         expect(Math.abs(shows(p, out, frame) - shows(p, clip, frame))).toBeLessThan(1e-9);
       }
-      expect(handles(out, f.asset, p)[clip.reverse ? 'tail' : 'head']).toBe(0);
+      expect(handles(out, fileExtent(f.asset), p)[clip.reverse ? 'tail' : 'head']).toBe(0);
       // One frame more is not there to be had.
       expect(trimClips(p, [clip.id], edge, by + Math.sign(by))).toEqual(trimClips(p, [clip.id], edge, by));
     }
@@ -460,10 +461,10 @@ describe('window edits on a clip on a ramp', () => {
         if (atTop) {
           // Its last frame of media ends where the file does.
           expect(Math.abs(sourceSpan(stopped, q).out - f.asset.duration)).toBeLessThan(1e-9);
-          expect(handles(stopped, f.asset, q)[clip.reverse ? 'head' : 'tail']).toBe(0);
+          expect(handles(stopped, fileExtent(f.asset), q)[clip.reverse ? 'head' : 'tail']).toBe(0);
         } else {
           expect(stopped.sourceIn).toBe(0);
-          expect(handles(stopped, f.asset, q)[clip.reverse ? 'tail' : 'head']).toBe(0);
+          expect(handles(stopped, fileExtent(f.asset), q)[clip.reverse ? 'tail' : 'head']).toBe(0);
         }
         expect(stopped.duration).toBe(clip.duration);
         expect(slipClips(q, [clip.id], far)).toEqual([]);

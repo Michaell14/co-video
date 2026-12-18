@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import {
   ASSET_DEFAULTS,
@@ -7,8 +8,10 @@ import {
   DEFAULT_EQ,
   DEFAULT_GRADE,
   DEFAULT_MASK,
+  DEFAULT_SETTINGS,
   DEFAULT_SHAPE,
   DEFAULT_TEXT,
+  MAIN,
   MAX_NAME_LENGTH,
   MAX_THUMB_LENGTH,
   ProjectStore,
@@ -17,12 +20,15 @@ import {
   RAMP_MIN,
   RAMP_POINTS,
   ReviewStore,
+  addAssetToTimeline,
+  addGenerator,
   addTrack,
   applyEdits,
   baseValue,
   changeFrameRate,
   clipEnd,
   clipGainAt,
+  clipsOnTrack,
   clipsUnderFrame,
   dbToGain,
   displayTracks,
@@ -35,6 +41,7 @@ import {
   makeTrack,
   makeTransition,
   parseProjectFile,
+  pasteClips,
   rampTable,
   removeTrack,
   resolveFrame,
@@ -52,7 +59,10 @@ import {
   timeMap,
   toEdl,
   tracksOf,
+  trimClips,
   trimRange,
+  viewOf,
+  withLinked,
 } from '../src';
 import type { Asset, Clip, Edit, Project, ProjectSettings, RampPoint, Track } from '../src';
 import { connect } from './helpers';
@@ -495,10 +505,12 @@ describe('ProjectStore', () => {
       Object.entries(defaults)
         .filter(([key, d]) => JSON.stringify((entity as Record<string, unknown>)[key]) === JSON.stringify(d))
         .map(([key]) => key);
-    expect(unset(clip, CLIP_DEFAULTS)).toEqual(['ramp']);
-    expect(unset(ramped, CLIP_DEFAULTS)).toEqual(['freeze']);
+    // `seqId` is not among them: the document has no clip that shows a sequence yet. Nor is the
+    // sequence of a track, which a track of the main timeline does not store.
+    expect(unset(clip, CLIP_DEFAULTS)).toEqual(['ramp', 'seqId']);
+    expect(unset(ramped, CLIP_DEFAULTS)).toEqual(['freeze', 'seqId']);
     expect(unset(asset, ASSET_DEFAULTS)).toEqual([]);
-    expect(unset(track, makeTrack('video', 0))).toEqual([]);
+    expect(unset(track, makeTrack('video', 0))).toEqual(['seq']);
 
     const marker = { id: 'm1', frame: 48, name: 'Beat', color: '#ef4444', note: 'On the snare' };
     const folder = { id: 'folder1', name: 'Day 1', parentId: 'root' };
@@ -1985,5 +1997,472 @@ describe('ReviewStore', () => {
     expect(c.resolved).toBe(true);
     a.remove(id);
     expect(b.get()).toHaveLength(1);
+  });
+});
+
+describe('the project a store shows', () => {
+  /** A view of the main timeline: its records and those of its one sequence are the same objects. */
+  const mainView = (p: Project): void => {
+    expect(p.seq).toBe(MAIN);
+    expect(Object.keys(p.sequences)).toEqual([MAIN]);
+    expect(p.sequences[MAIN].id).toBe(MAIN);
+    expect(p.sequences[MAIN].tracks).toBe(p.tracks);
+    expect(p.sequences[MAIN].clips).toBe(p.clips);
+    expect(p.sequences[MAIN].markers).toBe(p.markers);
+    for (const t of Object.values(p.tracks)) expect(t.seq).toBe(MAIN);
+    for (const c of Object.values(p.clips)) expect(c.seqId).toBeNull();
+  };
+  /** The keys of a track's map, in the order they are written in: what they have always been. */
+  const TRACK_KEYS = [
+    'kind',
+    'name',
+    'order',
+    'muted',
+    'solo',
+    'locked',
+    'hidden',
+    'height',
+    'volume',
+    'pan',
+    'eq',
+    'compressor',
+  ];
+  const trackMaps = (s: ProjectStore): Y.Map<unknown>[] =>
+    Array.from((s.doc.getMap('tracks') as Y.Map<Y.Map<unknown>>).values());
+
+  it('is a view of the main timeline through everything that changes it', () => {
+    const a = new ProjectStore();
+    mainView(a.get());
+    expect(a.get().tracks).toEqual({});
+    a.initIfEmpty();
+    const b = new ProjectStore();
+    connect(a.doc, b.doc);
+    const [v1, v2] = tracksOf(a.get()).video;
+    const clip = makeClip('video', v1.id, { start: 0, duration: 30 });
+    const steps: (() => void)[] = [
+      () => a.commit([{ op: 'addClip', clip }]),
+      () => a.commit([{ op: 'updateClip', id: clip.id, patch: { start: 10 } }]),
+      () => b.commit([{ op: 'updateTrack', id: v1.id, patch: { name: 'Picture' } }]),
+      () =>
+        a.commit([{ op: 'setMarker', marker: { id: 'm', frame: 3, name: '', color: '#ef4444', note: '' } }]),
+      () => a.commit([{ op: 'addFolder', folder: { id: 'f', name: 'Day 1', parentId: null } }]),
+      () => b.commit([{ op: 'settings', patch: { name: 'Renamed', fpsNum: 24 } }]),
+      () =>
+        a.commit([
+          { op: 'addAsset', asset: { ...ASSET_DEFAULTS, id: 'file', name: 'a.mp4', kind: 'video' } },
+        ]),
+      () => a.commit(addTrack(a.get(), 'audio').edits),
+      // The track goes with a clip still on it: the clip is hidden, and comes back with the track.
+      () => b.commit([{ op: 'updateClip', id: clip.id, patch: { trackId: v2.id } }]),
+      () => b.commit([{ op: 'removeTrack', id: v2.id }]),
+      () => b.undo(),
+      () => a.undo(),
+      () => a.redo(),
+      () => a.commit([{ op: 'removeMarker', id: 'm' }]),
+      () => a.replaceAll(b.get()),
+      () => a.undo(),
+    ];
+    for (const step of steps) {
+      step();
+      mainView(a.get());
+      mainView(b.get());
+      expect(b.get()).toEqual(a.get());
+    }
+    // A store that opens the document later reads the same view.
+    const late = new ProjectStore(a.doc);
+    mainView(late.get());
+    expect(late.get()).toEqual(a.get());
+  });
+
+  it('makes its main sequence anew only when the tracks, clips or markers change', () => {
+    const s = new ProjectStore();
+    s.initIfEmpty();
+    const [v1] = tracksOf(s.get()).video;
+    const clip = makeClip('video', v1.id, { start: 0, duration: 30 });
+    s.commit([{ op: 'addClip', clip }]);
+
+    let before = s.get();
+    s.commit([{ op: 'settings', patch: { name: 'Renamed' } }]);
+    s.commit([{ op: 'addAsset', asset: { ...ASSET_DEFAULTS, id: 'file', name: 'a.mp4', kind: 'video' } }]);
+    s.commit([{ op: 'addFolder', folder: { id: 'f', name: 'Day 1', parentId: null } }]);
+    expect(s.get()).not.toBe(before);
+    expect(s.get().sequences).toBe(before.sequences);
+    expect(s.get().clips).toBe(before.clips);
+
+    s.commit([{ op: 'updateClip', id: clip.id, patch: { start: 5 } }]);
+    expect(s.get().sequences[MAIN]).not.toBe(before.sequences[MAIN]);
+    expect(s.get().clips).not.toBe(before.clips);
+    expect(s.get().tracks).toBe(before.tracks);
+    expect(s.get().markers).toBe(before.markers);
+    mainView(s.get());
+
+    before = s.get();
+    s.commit([{ op: 'setMarker', marker: { id: 'm', frame: 3, name: '', color: '#ef4444', note: '' } }]);
+    expect(s.get().markers).not.toBe(before.markers);
+    expect(s.get().clips).toBe(before.clips);
+    expect(s.get().tracks).toBe(before.tracks);
+    mainView(s.get());
+
+    before = s.get();
+    s.commit([{ op: 'updateTrack', id: v1.id, patch: { muted: true } }]);
+    expect(s.get().tracks).not.toBe(before.tracks);
+    expect(s.get().clips).toBe(before.clips);
+    expect(s.get().markers).toBe(before.markers);
+    mainView(s.get());
+
+    // The same object until something changes it, and the view from the main timeline is itself.
+    expect(s.get()).toBe(s.get());
+    expect(viewOf(s.get(), MAIN)).toBe(s.get());
+  });
+
+  it("holds no word of a sequence in a fresh project's track maps", () => {
+    const s = new ProjectStore();
+    s.initIfEmpty();
+    expect(trackMaps(s)).toHaveLength(4);
+    for (const map of trackMaps(s)) {
+      expect(map.has('seq')).toBe(false);
+      expect(Array.from(map.keys())).toEqual(TRACK_KEYS);
+    }
+    for (const t of Object.values(s.get().tracks)) expect(t.seq).toBe(MAIN);
+    expect(s.doc.getMap('meta').get('schema')).toBe(1);
+  });
+
+  it('writes a track of the main timeline as it always was, however the track comes to be written', () => {
+    const s = new ProjectStore();
+    s.initIfEmpty();
+    const [v1] = tracksOf(s.get()).video;
+    // Added by an operation, added as an edit, patched with its sequence named, and written
+    // again when the whole project is replaced.
+    s.commit(addTrack(s.get(), 'video').edits);
+    const track = makeTrack('audio', 5, 'Music');
+    s.commit([{ op: 'addTrack', track }]);
+    s.commit([{ op: 'updateTrack', id: v1.id, patch: { name: 'Picture', seq: 'elsewhere' } }]);
+    s.commit([{ op: 'updateTrack', id: track.id, patch: { seq: MAIN, volume: -3 } }]);
+    const check = () => {
+      expect(trackMaps(s)).toHaveLength(6);
+      for (const map of trackMaps(s)) expect(Array.from(map.keys()).sort()).toEqual([...TRACK_KEYS].sort());
+      expect(s.get().tracks[v1.id]).toEqual({ ...v1, name: 'Picture' });
+      expect(s.get().tracks[track.id]).toEqual({ ...track, volume: -3 });
+    };
+    check();
+    s.replaceAll(s.get());
+    check();
+    s.replaceAll(parseProjectFile(serializeProject(s.get()))!);
+    check();
+    s.undo();
+    check();
+  });
+
+  it('writes, byte for byte, the document that was written before there were sequences', () => {
+    // The same project written twice under one client id: by the store, and by hand the way
+    // the store wrote it then, every key of a track's map in the order of the track's fields.
+    const byStore = new Y.Doc();
+    byStore.clientID = 7;
+    const s = new ProjectStore(byStore);
+    s.initIfEmpty({ name: 'Bytes' });
+    const added = makeTrack('audio', 2, 'Music');
+    const clip = makeClip('video', tracksOf(s.get()).video[0].id, { id: 'clip1', start: 4, duration: 20 });
+    s.commit([{ op: 'addTrack', track: added }], { undoable: false });
+    s.commit([{ op: 'addClip', clip }], { undoable: false });
+    s.commit([{ op: 'updateClip', id: clip.id, patch: { ...clip, start: 9 } }], { undoable: false });
+
+    const byHand = new Y.Doc();
+    byHand.clientID = 7;
+    const write = (track: Track) => {
+      const map = new Y.Map<unknown>();
+      for (const key of TRACK_KEYS) map.set(key, (track as unknown as Record<string, unknown>)[key]);
+      byHand.getMap('tracks').set(track.id, map);
+    };
+    byHand.transact(() => {
+      byHand.getMap('meta').set('schema', 1);
+      for (const [k, v] of Object.entries({ ...DEFAULT_SETTINGS, name: 'Bytes' })) {
+        byHand.getMap('settings').set(k, v);
+      }
+      const starters = Object.values(s.get().tracks).filter((t) => t.id !== added.id);
+      expect(starters).toHaveLength(4);
+      // In the order the store wrote them: pictures first, each kind from the bottom up.
+      for (const track of [...tracksOf(s.get()).video, ...tracksOf(s.get()).audio]) {
+        if (track.id !== added.id) write(track);
+      }
+    });
+    byHand.transact(() => write(added));
+    byHand.transact(() => {
+      const map = new Y.Map<unknown>();
+      map.set('start', 4);
+      map.set('duration', 20);
+      map.set('trackId', clip.trackId);
+      map.set('type', 'video');
+      byHand.getMap('clips').set('clip1', map);
+    });
+    byHand.transact(() => (byHand.getMap('clips').get('clip1') as Y.Map<unknown>).set('start', 9));
+
+    expect(Array.from(Y.encodeStateAsUpdate(byStore))).toEqual(Array.from(Y.encodeStateAsUpdate(byHand)));
+    expect(Array.from(byStore.share.keys()).sort()).toEqual(
+      ['assets', 'clips', 'folders', 'markers', 'meta', 'settings', 'tracks'].sort(),
+    );
+  });
+
+  it('writes on a clip that shows no sequence nothing that says so', () => {
+    const s = new ProjectStore();
+    s.initIfEmpty();
+    const clip = makeClip('video', tracksOf(s.get()).video[0].id, { start: 0, duration: 30 });
+    expect(clip.seqId).toBeNull();
+    s.commit([{ op: 'addClip', clip }]);
+    s.commit([{ op: 'updateClip', id: clip.id, patch: { ...clip, start: 5, seqId: null } }]);
+    const map = s.doc.getMap('clips').get(clip.id) as Y.Map<unknown>;
+    expect(map.has('seqId')).toBe(false);
+    expect(Array.from(map.keys()).sort()).toEqual(['duration', 'start', 'trackId', 'type']);
+    expect(s.get().clips[clip.id]).toEqual({ ...clip, start: 5 });
+    s.replaceAll(s.get());
+    expect((s.doc.getMap('clips').get(clip.id) as Y.Map<unknown>).has('seqId')).toBe(false);
+  });
+
+  it('reads a track of the main timeline as one, whatever its map says of a sequence', () => {
+    const s = new ProjectStore();
+    s.initIfEmpty();
+    const [v1] = tracksOf(s.get()).video;
+    s.doc.transact(() => {
+      (s.doc.getMap('tracks').get(v1.id) as Y.Map<unknown>).set('seq', 'elsewhere');
+    }, 'peer');
+    expect(s.get().tracks[v1.id]).toEqual(v1);
+    expect(new ProjectStore(s.doc).get().tracks[v1.id].seq).toBe(MAIN);
+    mainView(s.get());
+  });
+
+  it('keeps a track made for another sequence off the main timeline', () => {
+    const s = new ProjectStore();
+    s.initIfEmpty();
+    const before = s.get();
+    const inner = makeTrack('video', 0, undefined, 'inside');
+    s.commit([{ op: 'addTrack', track: inner }]);
+    expect(s.doc.getMap('tracks').has(inner.id)).toBe(false);
+    expect(Object.hasOwn(s.get().tracks, inner.id)).toBe(false);
+    expect(tracksOf(s.get())).toEqual(tracksOf(before));
+  });
+
+  it('writes its main timeline to the document, whichever sequence the project it is given shows', () => {
+    const s = new ProjectStore();
+    s.initIfEmpty();
+    const track = makeTrack('video', 0);
+    const clip = makeClip('video', track.id, { start: 0, duration: 30 });
+    const given = applyEdits(s.get(), [
+      ...Object.keys(s.get().tracks).map((id): Edit => ({ op: 'removeTrack', id })),
+      { op: 'addTrack', track },
+      { op: 'addClip', clip },
+      { op: 'addSequence', sequence: { id: 'inside', name: 'Compound 1', createdAt: 0 } },
+    ]);
+    s.replaceAll(viewOf(given, 'inside'));
+    expect(s.get().tracks).toEqual({ [track.id]: track });
+    expect(s.get().clips).toEqual({ [clip.id]: clip });
+    mainView(s.get());
+    // A copy with records changed by hand is written as the copy has them.
+    const moved = { ...clip, start: 50 };
+    s.replaceAll({ ...given, clips: { [clip.id]: moved } });
+    expect(s.get().clips).toEqual({ [clip.id]: moved });
+    mainView(s.get());
+  });
+
+  it('writes a project file in the layout it always had', () => {
+    const s = new ProjectStore();
+    s.initIfEmpty();
+    const [v1] = tracksOf(s.get()).video;
+    const clip = makeClip('video', v1.id, { start: 0, duration: 30 });
+    s.commit([
+      { op: 'addClip', clip },
+      { op: 'setMarker', marker: { id: 'm', frame: 3, name: '', color: '#ef4444', note: '' } },
+    ]);
+    const text = serializeProject(s.get());
+    const file = JSON.parse(text);
+    expect(file.format).toBe('tandem-project');
+    expect(file.schema).toBe(1);
+    expect(Object.keys(file.project)).toEqual([
+      'settings',
+      'assets',
+      'tracks',
+      'clips',
+      'folders',
+      'markers',
+    ]);
+    for (const t of Object.values(file.project.tracks)) {
+      expect(Object.keys(t as object).sort()).toEqual([...TRACK_KEYS, 'id'].sort());
+    }
+    for (const key of ['"seq"', '"seqId"', '"sequences"']) expect(text).not.toContain(key);
+    // The same file from a view of another sequence of the project, and from the file read back.
+    const withInner = applyEdits(s.get(), [
+      { op: 'addSequence', sequence: { id: 'inside', name: 'Compound 1', createdAt: 0 } },
+    ]);
+    expect(JSON.parse(serializeProject(viewOf(withInner, 'inside')))).toEqual(file);
+    const read = parseProjectFile(text)!;
+    mainView(read);
+    expect(read).toEqual(s.get());
+    expect(serializeProject(read)).toBe(text);
+  });
+
+  it('reads a file from before there were sequences as a view of its main timeline', () => {
+    const track = { id: 'v', kind: 'video', name: 'V', order: 0 };
+    const text = JSON.stringify({
+      format: 'tandem-project',
+      schema: 1,
+      project: {
+        settings: { name: 'Old' },
+        assets: {},
+        tracks: { v: track },
+        clips: {
+          c: { id: 'c', trackId: 'v', type: 'video', start: 0, duration: 10 },
+          lost: { id: 'lost', trackId: 'gone', type: 'video', start: 0, duration: 10 },
+        },
+        folders: {},
+        markers: {},
+      },
+    });
+    const p = parseProjectFile(text)!;
+    mainView(p);
+    expect(p.settings.name).toBe('Old');
+    expect(p.tracks.v).toMatchObject({ ...track, seq: MAIN });
+    expect(Object.keys(p.clips)).toEqual(['c']);
+    expect(p.clips.c.seqId).toBeNull();
+  });
+});
+
+describe('a project from before there were sequences', () => {
+  // What the code wrote before it knew of sequences, for the piece of work below under the same
+  // ids: the document as one update, and the project file.
+  const BEFORE = JSON.parse(
+    readFileSync(new URL('./fixtures/before-sequences.json', import.meta.url), 'utf8'),
+  ) as { update: string; file: string };
+  const base64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64');
+  /** The same text, said without printing two long texts when it is not. */
+  const sameText = (now: string, then: string, what: string): void =>
+    expect(now === then, `${what}: ${now.length} characters now, ${then.length} then`).toBe(true);
+
+  /** Ids that are the same on every run, for as long as the function it returns has not been called. */
+  function fixedIds(): () => void {
+    let seed = 20240607;
+    const spy = vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation((bytes) => {
+      const out = bytes as unknown as Uint8Array;
+      for (let i = 0; i < out.length; i++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        out[i] = seed >>> 24;
+      }
+      return bytes;
+    });
+    return () => spy.mockRestore();
+  }
+
+  /**
+   * A short piece of work on a new project, by one person: media on the starter tracks and on tracks
+   * that operations add, a title, a split, a trim, a slip, a track and a clip patched with all of
+   * their fields, a marker, a paste, a change of frame rate taken back, a track removed and brought
+   * back, and the whole project replaced by its own file.
+   */
+  function sessionBefore(): ProjectStore {
+    const doc = new Y.Doc();
+    doc.clientID = 1001;
+    const s = new ProjectStore(doc);
+    s.initIfEmpty({ name: 'Before sequences', fpsNum: 30000, fpsDen: 1001 });
+    const take: Asset = {
+      ...ASSET_DEFAULTS,
+      id: 'take',
+      name: 'take.mp4',
+      kind: 'video',
+      duration: 12.5,
+      width: 1920,
+      height: 1080,
+      fps: 29.97,
+      hasVideo: true,
+      hasAudio: true,
+    };
+    s.commit([
+      { op: 'addAsset', asset: take },
+      { op: 'addFolder', folder: { id: 'day1', name: 'Day 1', parentId: null } },
+    ]);
+    // The same frames three times over: on the starter tracks, then on tracks the operation adds.
+    for (let i = 0; i < 3; i++) {
+      s.commit(addAssetToTimeline(s.get(), take, { frame: 10, sourceIn: 1, sourceOut: 6 }).edits);
+    }
+    s.commit(addGenerator(s.get(), 'text', { frame: 10, duration: 45 }).edits);
+    s.commit(addTrack(s.get(), 'audio').edits);
+    const [v1] = tracksOf(s.get()).video;
+    const first = clipsOnTrack(s.get(), v1.id)[0];
+    s.commit(splitClips(s.get(), withLinked(s.get(), [first.id]), 70).edits);
+    s.commit(trimClips(s.get(), [first.id], 'start', 12));
+    s.commit(slipClips(s.get(), [first.id], 9));
+    s.commit([
+      { op: 'updateTrack', id: v1.id, patch: { ...s.get().tracks[v1.id], name: 'Picture', muted: true } },
+      { op: 'updateClip', id: first.id, patch: { ...s.get().clips[first.id], opacity: 0.5 } },
+      { op: 'setMarker', marker: { id: 'beat', frame: 48, name: 'Beat', color: '#ef4444', note: '' } },
+    ]);
+    s.commit(pasteClips(s.get(), [s.get().clips[first.id]], 400).edits);
+    s.commit(changeFrameRate(s.get(), 25, 1));
+    s.undo();
+    s.commit(removeTrack(s.get(), tracksOf(s.get()).audio.at(-1)!.id));
+    s.undo();
+    s.replaceAll(parseProjectFile(serializeProject(s.get()))!);
+    return s;
+  }
+
+  /** The project of a file as a store shows it now: every track on the main timeline, no clip showing a sequence. */
+  const withNewFields = (file: string): unknown => {
+    const p = JSON.parse(file).project;
+    for (const t of Object.values(p.tracks) as Record<string, unknown>[]) t.seq = MAIN;
+    for (const c of Object.values(p.clips) as Record<string, unknown>[]) c.seqId = null;
+    return p;
+  };
+
+  it('is written byte for byte as it was then, to the document and to a file', () => {
+    const restore = fixedIds();
+    try {
+      const s = sessionBefore();
+      expect(Object.keys(s.get().tracks)).toHaveLength(8);
+      expect(Object.keys(s.get().clips)).toHaveLength(10);
+      expect(JSON.parse(serializeProject(s.get()))).toEqual(JSON.parse(BEFORE.file));
+      sameText(serializeProject(s.get()), BEFORE.file, 'the file');
+      sameText(base64(Y.encodeStateAsUpdate(s.doc)), BEFORE.update, 'the document');
+    } finally {
+      restore();
+    }
+  });
+
+  it('opens as the project it was, seen from its main timeline, and is not written to', () => {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Buffer.from(BEFORE.update, 'base64'));
+    let written = 0;
+    doc.on('update', () => written++);
+    const s = new ProjectStore(doc);
+    const p = s.get();
+    expect(p.seq).toBe(MAIN);
+    expect(Object.keys(p.sequences)).toEqual([MAIN]);
+    expect(p.sequences[MAIN].tracks).toBe(p.tracks);
+    expect(p.sequences[MAIN].clips).toBe(p.clips);
+    expect(p.sequences[MAIN].markers).toBe(p.markers);
+    // What it had then, and the two fields that are new.
+    const { sequences: _, seq: __, ...records } = p;
+    expect(JSON.parse(JSON.stringify(records))).toEqual(withNewFields(BEFORE.file));
+    expect(s.hiddenClips()).toEqual([]);
+    sameText(serializeProject(p), BEFORE.file, 'the file');
+    s.initIfEmpty();
+    expect(written).toBe(0);
+    expect(doc.getMap('meta').get('schema')).toBe(1);
+  });
+
+  it('reads its file as that project, and writes the file again as it was', () => {
+    const p = parseProjectFile(BEFORE.file)!;
+    expect(p.seq).toBe(MAIN);
+    expect(Object.keys(p.sequences)).toEqual([MAIN]);
+    expect(p.sequences[MAIN].tracks).toBe(p.tracks);
+    expect(p.sequences[MAIN].clips).toBe(p.clips);
+    const { sequences: _, seq: __, ...records } = p;
+    expect(JSON.parse(JSON.stringify(records))).toEqual(withNewFields(BEFORE.file));
+    sameText(serializeProject(p), BEFORE.file, 'the file');
+    // Put into a document, it is the project the document had.
+    const s = new ProjectStore();
+    s.replaceAll(p);
+    expect(s.get()).toEqual(p);
+    sameText(serializeProject(s.get()), BEFORE.file, 'the file');
+    const was = new Y.Doc();
+    Y.applyUpdate(was, Buffer.from(BEFORE.update, 'base64'));
+    for (const map of ['settings', 'assets', 'tracks', 'clips', 'folders', 'markers']) {
+      expect(s.doc.getMap(map).toJSON()).toEqual(was.getMap(map).toJSON());
+    }
   });
 });

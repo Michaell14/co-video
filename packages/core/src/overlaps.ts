@@ -4,8 +4,8 @@
  * clip on the same frames at the same moment, and an undo that brings a clip back to where someone
  * else has put one since. What is here finds such clips and moves them apart.
  */
-import { makeTrack } from './defaults';
 import { clipEnd, clipsOnTrack, tracksOf } from './query';
+import { trackFor } from './sequences';
 import type { Clip, Edit, ID, Project, Track } from './types';
 
 /** Every two clips that share frames on a track, the one that starts first (or has the lesser id) first. */
@@ -81,7 +81,7 @@ export function separateClips(p: Project, ids: Iterable<ID>): Edit[] {
     const above = home.kind === 'video' ? list.findIndex((t) => t.id === home.id) + 1 : 0;
     let target = list.find((t, i) => i >= above && t.id !== home.id && !t.locked && fits(c, t.id));
     if (!target) {
-      target = makeTrack(home.kind, list.length ? list[list.length - 1].order + 1 : 0);
+      target = trackFor(p, home.kind, list.length ? list[list.length - 1].order + 1 : 0);
       edits.push({ op: 'addTrack', track: target });
       list.push(target);
       taken.set(target.id, []);

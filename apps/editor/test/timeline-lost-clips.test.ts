@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { makeClip, ProjectStore, removeTrack, tracksOf, trackLabel, addTrack } from '@tandem/core';
+import {
+  MAIN,
+  applyEdits,
+  makeClip,
+  ProjectStore,
+  removeTrack,
+  tracksOf,
+  trackLabel,
+  addTrack,
+  viewOf,
+} from '@tandem/core';
 import { discardEdits, restoreEdits } from '../src/features/timeline/lostClipEdits';
 
 /** Two people in one project who exchange what they did only when `sync` is called. */
@@ -76,6 +86,29 @@ describe('clips whose track was removed as they were placed', () => {
       expect(Object.keys(s.get().clips)).toEqual([]);
       expect(s.hiddenClips()).toHaveLength(3);
       expect(tracksOf(s.get()).video).toHaveLength(before.video);
+    }
+  });
+
+  it('come back on tracks of the timeline that is being looked at', () => {
+    const { b } = lost();
+    // The project with a compound clip in it, seen from the main timeline and from inside.
+    const main = applyEdits(b.get(), [
+      { op: 'addSequence', sequence: { id: 'inside', name: 'Compound 1', createdAt: 0 } },
+    ]);
+    for (const p of [main, viewOf(main, 'inside')]) {
+      const edits = restoreEdits(p, b.hiddenClips());
+      const made = edits.flatMap((e) => (e.op === 'addTrack' ? [e.track] : []));
+      expect(made.map((t) => t.kind)).toEqual(['video', 'audio']);
+      for (const track of made) expect(track.seq).toBe(p.seq);
+      // The clips are on them, in that timeline and in no other.
+      const out = applyEdits(p, [
+        ...b.hiddenClips().map((clip) => ({ op: 'addClip' as const, clip })),
+        ...edits,
+      ]);
+      expect(Object.keys(out.clips)).toHaveLength(3);
+      for (const clip of Object.values(out.clips)) expect(out.tracks[clip.trackId].seq).toBe(p.seq);
+      const other = viewOf(out, p.seq === MAIN ? 'inside' : MAIN);
+      expect(Object.keys(other.clips)).toEqual([]);
     }
   });
 

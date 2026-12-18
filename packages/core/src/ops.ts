@@ -5,14 +5,7 @@
  * that perform the operation. Callers either commit them to the ProjectStore (one undo step, synced to
  * collaborators) or run them through `applyEdits` to render a live preview while dragging.
  */
-import {
-  CLIP_TYPE_COLORS,
-  DEFAULT_SHAPE,
-  DEFAULT_TEXT,
-  hasSourceTime,
-  makeClip,
-  makeTrack,
-} from './defaults';
+import { CLIP_TYPE_COLORS, DEFAULT_SHAPE, DEFAULT_TEXT, hasSourceTime, makeClip } from './defaults';
 import { newId } from './ids';
 import {
   conformEasing,
@@ -39,6 +32,7 @@ import {
   tracksOf,
 } from './query';
 import { mediaToStream, rampTable, shiftRamp, streamToMedia, tidyRamp } from './ramp';
+import { mediaExtent, trackFor } from './sequences';
 import { applyEdits } from './store';
 import { clipAtRate, fpsOf, sameRate, secondsToFrame } from './time';
 import type {
@@ -381,7 +375,7 @@ export function addAssetToTimeline(p: Project, asset: Asset, opts: AddAssetOptio
     if (given && given.kind === kind && !given.locked) return given.id;
     const free = findFreeTrack(working, kind, start, end);
     if (free) return free.id;
-    const track = makeTrack(kind, nextOrder(working, kind));
+    const track = trackFor(working, kind, nextOrder(working, kind));
     edits.push({ op: 'addTrack', track });
     working = { ...working, tracks: { ...working.tracks, [track.id]: track } };
     return track.id;
@@ -448,7 +442,7 @@ export function addGenerator(
     if (top && !top.locked && isRegionFree(p, top.id, start, start + duration)) {
       trackId = top.id;
     } else {
-      const track = makeTrack('video', nextOrder(p, 'video'));
+      const track = trackFor(p, 'video', nextOrder(p, 'video'));
       edits.push({ op: 'addTrack', track });
       working = { ...p, tracks: { ...p.tracks, [track.id]: track } };
       trackId = track.id;
@@ -490,7 +484,7 @@ function handleRange(p: Project, ids: ID[], edge: Edge, ripple: boolean): { min:
   for (const id of ids) {
     const c = p.clips[id];
     if (!c) continue;
-    const h = handles(c, c.assetId ? p.assets[c.assetId] : undefined, p);
+    const h = handles(c, mediaExtent(p, c), p);
     const { prev, next } = neighbors(p, c);
     if (edge === 'start') {
       let ext = h.head;
@@ -544,8 +538,8 @@ export function rollEdit(p: Project, leftId: ID, rightId: ID, delta: number): Ed
   const a = p.clips[leftId];
   const b = p.clips[rightId];
   if (!a || !b) return [];
-  const ha = handles(a, a.assetId ? p.assets[a.assetId] : undefined, p);
-  const hb = handles(b, b.assetId ? p.assets[b.assetId] : undefined, p);
+  const ha = handles(a, mediaExtent(p, a), p);
+  const hb = handles(b, mediaExtent(p, b), p);
   const min = Math.max(-(a.duration - 1), -hb.head);
   const max = Math.min(b.duration - 1, ha.tail);
   const d = clamp(Math.round(delta), min, max);
@@ -562,26 +556,32 @@ export function slipClips(p: Project, ids: ID[], delta: number): Edit[] {
   for (const id of ids) {
     const c = p.clips[id];
     if (!c || !hasSourceTime(c.type)) continue;
-    const asset = c.assetId ? p.assets[c.assetId] : undefined;
+    // The media the clip can show: a file from 0 to its length, or what a compound clip's sequence
+    // covers. With neither, only the start of the axis holds it.
+    const extent = mediaExtent(p, c);
+    const minIn = extent?.start ?? 0;
     if (c.ramp && !c.freeze) {
       // On a ramp the clip moves along the stream: every frame shows what the frame `delta` on
       // from it showed, and the ramp stays on the media. It stops where the clip would begin
-      // before its file or end after it.
+      // before its media or end after it.
       const t = rampTable(c.ramp);
       const length = (c.duration * p.settings.fpsDen) / p.settings.fpsNum;
-      const maxIn =
-        asset && asset.duration > 0
-          ? Math.max(0, streamToMedia(t, mediaToStream(t, asset.duration) - length))
-          : Infinity;
-      const sourceIn = clamp(delta === 0 ? c.sourceIn : mediaAt(c, c.reverse ? -delta : delta, p), 0, maxIn);
+      const maxIn = extent
+        ? Math.max(minIn, streamToMedia(t, mediaToStream(t, extent.end) - length))
+        : Infinity;
+      const sourceIn = clamp(
+        delta === 0 ? c.sourceIn : mediaAt(c, c.reverse ? -delta : delta, p),
+        minIn,
+        maxIn,
+      );
       if (sourceIn !== c.sourceIn && Number.isFinite(sourceIn))
         edits.push({ op: 'updateClip', id, patch: { sourceIn } });
       continue;
     }
     const per = sourcePerFrame(c, p);
     const used = c.duration * per;
-    const maxIn = asset && asset.duration > 0 ? Math.max(0, asset.duration - used) : Infinity;
-    const sourceIn = clamp(c.sourceIn + (c.reverse ? -delta : delta) * per, 0, maxIn);
+    const maxIn = extent ? Math.max(minIn, extent.end - used) : Infinity;
+    const sourceIn = clamp(c.sourceIn + (c.reverse ? -delta : delta) * per, minIn, maxIn);
     if (sourceIn !== c.sourceIn) edits.push({ op: 'updateClip', id, patch: { sourceIn } });
   }
   return edits;
@@ -1641,7 +1641,7 @@ export function pasteClips(p: Project, items: Clip[], frame: number): OpResult {
         lane.spans.every(([s, e]) => isRegionFree(working, t.id, s, e)),
     );
     if (!target) {
-      target = makeTrack(lane.kind, nextOrder(working, lane.kind));
+      target = trackFor(working, lane.kind, nextOrder(working, lane.kind));
       edits.push({ op: 'addTrack', track: target });
       working = { ...working, tracks: { ...working.tracks, [target.id]: target } };
     }
@@ -1672,7 +1672,7 @@ export function pasteClips(p: Project, items: Clip[], frame: number): OpResult {
 // ──────────────────────────────────────────────────────────────── tracks ──
 
 export function addTrack(p: Project, kind: TrackKind): { edits: Edit[]; trackId: ID } {
-  const track = makeTrack(kind, nextOrder(p, kind));
+  const track = trackFor(p, kind, nextOrder(p, kind));
   return { edits: [{ op: 'addTrack', track }], trackId: track.id };
 }
 
