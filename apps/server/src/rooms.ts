@@ -11,6 +11,10 @@
  * size of a message by role, the weight of the document, one presence entry per connection, and
  * one document copy at a time on its way to a client. The document comes first: presence is sent
  * to a client once it has the document, and never while it is behind.
+ *
+ * The project document is also never sent to a client that says it reads an older layout of it
+ * than the document is written in (schema.ts): not when it connects, and not from the change on
+ * that moves the document to the newer layout while it is connected.
  */
 import type { IncomingMessage } from 'node:http';
 import { Socket } from 'node:net';
@@ -24,6 +28,9 @@ import * as Y from 'yjs';
 import {
   NO_DOC_MEMORY,
   PRESENCE_IGNORED,
+  SCHEMA_TOO_NEW,
+  SCHEMA_TOO_NEW_MESSAGE,
+  WS_CLOSE_SCHEMA_TOO_NEW,
   WS_CLOSE_TOO_BIG,
   WS_CLOSE_TRY_AGAIN_LATER,
   WS_MSG_CONTROL,
@@ -42,7 +49,17 @@ import { RoomPresence } from './presence';
 import type { PresenceMember } from './presence';
 import { versionOf, watchAssets } from './references';
 import type { VersionContent } from './references';
-import { RECOUNT_AFTER_STRUCTS, measureUpdate, sameSetAside, setAside, weigh, weightOf } from './updateSize';
+import { OLDEST_SCHEMA, canFallBehind, documentSchema } from './schema';
+import type { ClientSchema } from './schema';
+import {
+  RECOUNT_AFTER_STRUCTS,
+  measureUpdate,
+  sameSetAside,
+  setAside,
+  weigh,
+  weightOf,
+  withoutSetAside,
+} from './updateSize';
 import { delay } from './util';
 
 const MIB = 1024 * 1024;
@@ -214,6 +231,8 @@ class Connection implements PresenceMember {
     private readonly maxBacklogBytes: number,
     /** A frame with the current state of the given presence entries, if any still exist. */
     private readonly presenceFrame: (ids: Iterable<number>) => Uint8Array | null,
+    /** The newest layout of the project document the client reads. */
+    readonly reads: number,
   ) {}
 
   get open(): boolean {
@@ -308,10 +327,13 @@ class Connection implements PresenceMember {
     this.send(controlFrame(message));
   }
 
-  /** Say why, then close. Nothing the client sends from here on is looked at. */
-  turnAway(code: number, reason: string): void {
+  /**
+   * Say why, then close. Nothing the client sends from here on is looked at. `errorCode` goes with
+   * a reason the client is meant to recognise, whatever the words are.
+   */
+  turnAway(code: number, reason: string, errorCode?: ControlMessage['code']): void {
     this.rejected = true;
-    this.send(controlFrame({ type: 'error', message: reason }));
+    this.send(controlFrame({ type: 'error', message: reason, ...(errorCode && { code: errorCode }) }));
     this.ws.close(code, reason);
   }
 }
@@ -370,6 +392,11 @@ export class Room {
   private structsSinceCount = 0;
   /** How many updates have changed the document since it was loaded. */
   private changes = 0;
+  /**
+   * The layout the document is written in, as of the last change to it. A review document has
+   * one layout, which every client reads.
+   */
+  private schema = OLDEST_SCHEMA;
 
   private constructor(
     readonly projectId: string,
@@ -404,6 +431,7 @@ export class Room {
     );
     this.doc.on('update', this.onDocUpdate);
     if (kind === 'project') {
+      this.schema = documentSchema(doc);
       this.unwatchAssets = watchAssets(doc, (assetIds) => opts.onAssetsTouched(projectId, assetIds));
     }
     if (kind === 'project' && opts.autoSnapshotMs > 0) {
@@ -591,12 +619,26 @@ export class Room {
     return !this.full || this.yielding(role) !== undefined;
   }
 
+  /** Whether the document is written in a layout that a client reading up to `reads` does not read. */
+  isBeyond(reads: number): boolean {
+    return reads < this.schema;
+  }
+
   /**
    * Attach a freshly upgraded socket. It is greeted and asked for what it has; who else is here
    * it is told after the document, which it gets when it asks. In a full room it takes the place
-   * hasRoomFor() found for it.
+   * hasRoomFor() found for it. A client that does not read the document as it is written is told
+   * so and closed instead: it gets no greeting, is asked for nothing, takes nobody's place, and
+   * nothing it sends is looked at.
    */
-  connect(ws: WebSocket, socket: Duplex, role: Role, link: string, registry: Set<Connection>): void {
+  connect(
+    ws: WebSocket,
+    socket: Duplex,
+    role: Role,
+    link: string,
+    registry: Set<Connection>,
+    reads: number,
+  ): void {
     if (this.closed) {
       ws.close(CLOSE_RESTARTING, 'room is restarting');
       return;
@@ -609,7 +651,17 @@ export class Room {
       link,
       2 * this.maxBytes + BACKLOG_ALLOWANCE_BYTES,
       (ids) => this.presence.frame(ids),
+      reads,
     );
+    if (this.isBeyond(reads)) {
+      // Known to the manager until the socket is gone, so that a peer which never answers the
+      // close is dropped at the next heartbeat or at shutdown like any other.
+      registry.add(conn);
+      ws.on('error', () => undefined);
+      ws.on('close', () => registry.delete(conn));
+      conn.turnAway(WS_CLOSE_SCHEMA_TOO_NEW, SCHEMA_TOO_NEW_MESSAGE, SCHEMA_TOO_NEW);
+      return;
+    }
     const displaced = this.full ? this.yielding(role) : undefined;
     if (displaced) {
       // The place is free now, not when the peer gets round to answering the close frame.
@@ -768,7 +820,14 @@ export class Room {
     // The copy is at most the whole document. One at a time is always possible.
     if (syncBacklog.used > 0 && !syncBacklog.fits(this.bytes)) return false;
     conn.syncRequest = undefined;
-    const frame = syncStep2Frame(this.doc, stateVector);
+    // What the document has set aside is no part of it yet, and of the project document it may be
+    // the change that a client which is behind must never see. Such a client gets what the
+    // document holds. The rest is passed on to it as to everyone when it gets into the document,
+    // unless that is the moment the document moves on.
+    const frame =
+      this.kind === 'project' && canFallBehind(conn.reads)
+        ? withoutSetAside(this.doc, () => syncStep2Frame(this.doc, stateVector))
+        : syncStep2Frame(this.doc, stateVector);
     conn.syncBytes = frame.byteLength;
     syncBacklog.add(frame.byteLength);
     conn.send(frame, () => {
@@ -792,9 +851,29 @@ export class Room {
     this.store.append(update);
     this.unsnapshotted = true;
     this.opts.onDocChanged(this.projectId);
+    // Before the change is passed on: it may be the one that some of those here do not read.
+    if (this.kind === 'project') this.leaveBehind();
     const frame = updateFrame(update);
     for (const conn of this.conns) if (conn !== origin) conn.send(frame);
   };
+
+  /**
+   * The document changed. If that moved it to a newer layout, everyone who does not read that
+   * layout leaves the room here, before the change that did it is sent to anyone: what such a
+   * client has is the document as it was until now, and nothing of it from now on. That goes for
+   * whoever sent the change as well, should it be one of them. Their places and presence entries
+   * are free at once, and a copy of the document one of them was waiting for is not sent.
+   */
+  private leaveBehind(): void {
+    const before = this.schema;
+    this.schema = documentSchema(this.doc);
+    if (this.schema <= before) return;
+    const behind = Array.from(this.conns).filter((conn) => this.isBeyond(conn.reads));
+    // Told and closed first, all of them: a closing socket is sent nothing more, so none of them
+    // hears of the others leaving either.
+    for (const conn of behind) conn.turnAway(WS_CLOSE_SCHEMA_TOO_NEW, SCHEMA_TOO_NEW_MESSAGE, SCHEMA_TOO_NEW);
+    for (const conn of behind) this.disconnect(conn);
+  }
 
   /** Take an automatic version if the document changed since the last version. Never rejects. */
   private takeAutoVersion(): Promise<void> {
@@ -1041,7 +1120,8 @@ export class RoomManager {
   /**
    * Complete the WebSocket handshake for an already authenticated request and join the room.
    * The room is loaded *before* the upgrade completes, so the client's first frames cannot
-   * arrive while nobody is listening. `link` is the token the request was authenticated with.
+   * arrive while nobody is listening. `link` is the token the request was authenticated with,
+   * `client` the layout of the project document the request says its sender reads.
    */
   async accept(
     req: IncomingMessage,
@@ -1051,18 +1131,28 @@ export class RoomManager {
     kind: DocKind,
     role: Role,
     link: string,
+    client: ClientSchema,
   ): Promise<void> {
     const room = await this.acquire(projectId, kind);
     try {
       if (socket.destroyed) return; // the client gave up while we were loading
+      // A client that does not read the document as it is written is not going to join. One that
+      // named what it reads knows the close code that says so, and is told on the socket, in
+      // connect(). One that named nothing is a build from before there was such a code: it would
+      // take the close for a lost connection and be back within the second, every time. A socket
+      // that does not open is what it backs off from, so its upgrade is refused.
+      const beyond = room.isBeyond(client.reads);
+      if (beyond && !client.named) throw new HttpError(426, SCHEMA_TOO_NEW_MESSAGE);
       // Nothing is awaited between this check and connect(), so concurrent upgrades cannot
       // overshoot the limit together. Nobody is displaced yet: the handshake below can still be
       // refused, and a connection that never joins must not cost anyone their place.
-      if (!room.hasRoomFor(role)) throw new HttpError(503, 'this project has too many open connections');
+      if (!beyond && !room.hasRoomFor(role)) {
+        throw new HttpError(503, 'this project has too many open connections');
+      }
       // The callback runs synchronously inside handleUpgrade, i.e. before the pin is released.
       this.socketServer(kind, role).handleUpgrade(req, socket, head, (ws) => {
         try {
-          room.connect(ws, socket, role, link, this.connections);
+          room.connect(ws, socket, role, link, this.connections, client.reads);
         } catch (err) {
           // The handshake is done, so this can no longer be answered with an HTTP status.
           console.error(`[tandem] could not attach a connection to ${projectId}/${kind}:`, err);

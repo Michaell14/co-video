@@ -35,6 +35,7 @@ import {
   useUndoState,
 } from '../../session/hooks';
 import { registry } from '../../session/registry';
+import { NEEDS_NEWER_VERSION } from '../../session/sync';
 import { cmd } from '../../state/commands';
 import { COMMANDS } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
@@ -127,13 +128,17 @@ export function TopBar() {
   // Edits reach the others at once, media only when its upload is through: say which it is.
   const media = useUploads();
   const uploads = status === 'connected' ? media : 'done';
+  // A build that does not read the project as it is written is not only kept from saving to it: it
+  // is sent nothing of it either, and waiting changes nothing. The sentence itself is the tooltip.
+  const unsavedLabel =
+    meta.notSaving === NEEDS_NEWER_VERSION ? 'Needs a newer version of Tandem' : 'Not saving to the server';
   const statusLabel =
     status === 'local'
       ? 'Saved on this device'
       : status === 'refused'
         ? 'Not syncing: link refused'
         : status === 'unsaved'
-          ? 'Not saving to the server'
+          ? unsavedLabel
           : status === 'readonly'
             ? meta.role === 'commenter'
               ? 'Comment-only access'

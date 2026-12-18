@@ -1,6 +1,10 @@
 /**
  * WebSocket sync provider speaking the y-websocket wire protocol, with capability-token auth,
  * automatic reconnection and awareness (presence) relay.
+ *
+ * Every connection names the newest layout of the project document this build reads. A server
+ * whose document is written in a newer one keeps the document from it (close code 4426), and
+ * nothing but a newer build changes that: the provider then stops for good.
  */
 import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
@@ -9,12 +13,16 @@ import * as syncProtocol from 'y-protocols/sync';
 import type * as Y from 'yjs';
 import {
   PRESENCE_IGNORED,
+  SCHEMA_TOO_NEW,
+  SCHEMA_VERSION,
   WS_CLOSE_PROJECT_DELETED,
+  WS_CLOSE_SCHEMA_TOO_NEW,
   WS_CLOSE_TOO_BIG,
   WS_CLOSE_TRY_AGAIN_LATER,
   WS_MSG_AWARENESS,
   WS_MSG_CONTROL,
   WS_MSG_SYNC,
+  WS_SCHEMA_PARAM,
   type ControlMessage,
 } from '@tandem/core';
 
@@ -53,6 +61,21 @@ interface Options {
    * (close code 4410). There is nothing left to connect to: the provider does not try again.
    */
   onDeleted?: () => void;
+  /**
+   * Called when the server ends the connection because the project is written in a layout that
+   * this build does not read (close code 4426, after an `error` with the code `SCHEMA_TOO_NEW`).
+   * Only a newer build reads it, and only loading the page again brings one: the provider does not
+   * try again.
+   */
+  onOutdated?: () => void;
+}
+
+/** What a person is told when the project is written in a layout this build does not read. */
+export const NEEDS_NEWER_VERSION = 'This project needs a newer version of Tandem. Reload the page.';
+
+/** The address of a room with the newest layout of the project document this build reads named in it. */
+export function namingSchema(url: string): string {
+  return `${url}${url.includes('?') ? '&' : '?'}${WS_SCHEMA_PARAM}=${SCHEMA_VERSION}`;
 }
 
 /** How long a connection waits before it tries again when trying at once has no prospect. */
@@ -111,8 +134,16 @@ export class SyncProvider {
   /** What the server said was wrong, on the connection that is open or was open last. */
   private said: string | null = null;
   private takenTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The server said that the project is deleted: no further attempt is made. */
+  /**
+   * The server has said its last word to this build: the project is deleted, or it needs a newer
+   * build. No further attempt is made.
+   */
   private over = false;
+  /** The server said, on the connection that is open, that the project needs a newer build. */
+  private toldTooNew = false;
+  /** The project is written in a layout this build does not read: see `onOutdated`. */
+  outdated = false;
+  private readonly url: string;
   /**
    * Trying again at once has no prospect: the server will not take what this client holds, or will
    * not load the document at all. Set by a close with code 1009, or from outside when the reason
@@ -121,10 +152,11 @@ export class SyncProvider {
   patient = false;
 
   constructor(
-    private readonly url: string,
+    url: string,
     private readonly doc: Y.Doc,
     private readonly opts: Options = {},
   ) {
+    this.url = namingSchema(url);
     doc.on('update', this.onDocUpdate);
     opts.awareness?.on('update', this.onAwarenessUpdate);
     if (typeof window !== 'undefined') {
@@ -154,6 +186,7 @@ export class SyncProvider {
     this.ws = ws;
     this.opened = false;
     this.said = null;
+    this.toldTooNew = false;
 
     ws.onopen = () => {
       this.opened = true;
@@ -199,6 +232,13 @@ export class SyncProvider {
       if (this.opened && ev.code === WS_CLOSE_PROJECT_DELETED) {
         this.over = true;
         this.opts.onDeleted?.();
+        return;
+      }
+      // By the close code, or by what the server said before a close whose code got lost on the way.
+      if (this.opened && (ev.code === WS_CLOSE_SCHEMA_TOO_NEW || this.toldTooNew)) {
+        this.over = true;
+        this.outdated = true;
+        this.opts.onOutdated?.();
         return;
       }
       if (this.opened && ev.code === WS_CLOSE_TRY_AGAIN_LATER) this.opts.onDisplaced?.();
@@ -253,6 +293,7 @@ export class SyncProvider {
           this.opts.onPresenceIgnored?.(msg.message.slice(PRESENCE_IGNORED.length));
         } else this.said = msg.message;
       }
+      if (msg.type === 'error' && msg.code === SCHEMA_TOO_NEW) this.toldTooNew = true;
       this.opts.onControl?.(msg);
     }
   }

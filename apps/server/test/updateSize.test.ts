@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as encoding from 'lib0/encoding';
 import * as Y from 'yjs';
 import { ProjectStore, makeClip, newId } from '@tandem/core';
-import { measureUpdate, sameSetAside, setAside, weigh, weightOf } from '../src/updateSize';
+import { measureUpdate, sameSetAside, setAside, weigh, weightOf, withoutSetAside } from '../src/updateSize';
 
 /** Structs a document holds, straight from Yjs's own store. */
 function held(doc: Y.Doc): number {
@@ -349,5 +349,54 @@ describe('weigh', () => {
     expect(textCost).toBe(1);
     expect(server.store.pendingDs).toBeNull();
     expect(weigh(server)).toBe(held(server));
+  });
+});
+
+describe('withoutSetAside', () => {
+  it('encodes what a document holds, and leaves what is set aside where it was', () => {
+    const author = new Y.Doc();
+    author.getMap('m').set('held', 'in the document');
+    const held = Y.encodeStateAsUpdate(author);
+    const before = Y.encodeStateVector(author);
+    author.getMap('m').set('skipped', 'never arrives');
+    const afterSkipped = Y.encodeStateVector(author);
+    author.transact(() => {
+      author.getMap('m').set('waiting', 'set aside');
+      author.getMap('m').delete('held');
+    });
+    const waiting = Y.encodeStateAsUpdate(author, afterSkipped);
+    expect(before).not.toEqual(afterSkipped);
+
+    // The later change arrives without the one before it: Yjs keeps what it cannot place.
+    const server = new Y.Doc();
+    Y.applyUpdate(server, held);
+    Y.applyUpdate(server, waiting);
+    const aside = setAside(server);
+    expect(aside[0]).toBeDefined();
+    const whole = Y.encodeStateAsUpdate(server);
+    expect(Buffer.from(whole).includes('set aside')).toBe(true);
+
+    const placed = withoutSetAside(server, () => Y.encodeStateAsUpdate(server));
+    expect(Buffer.from(placed).includes('set aside')).toBe(false);
+    const reader = new Y.Doc();
+    Y.applyUpdate(reader, placed);
+    expect(setAside(reader)).toEqual([undefined, null]);
+    expect(Y.encodeStateVector(reader)).toEqual(Y.encodeStateVector(server));
+    // Nothing of the document changed for the asking, and the next copy is whole again.
+    expect(sameSetAside(aside, setAside(server))).toBe(true);
+    expect(Y.encodeStateAsUpdate(server)).toEqual(whole);
+
+    // Also when the encoding fails half way.
+    expect(() =>
+      withoutSetAside(server, () => {
+        throw new Error('no');
+      }),
+    ).toThrow('no');
+    expect(sameSetAside(aside, setAside(server))).toBe(true);
+
+    // A document that has set nothing aside encodes as it always does.
+    expect(withoutSetAside(author, () => Y.encodeStateAsUpdate(author))).toEqual(
+      Y.encodeStateAsUpdate(author),
+    );
   });
 });

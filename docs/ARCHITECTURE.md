@@ -437,6 +437,24 @@ has nowhere to land, the id is never given out again, and a deletion that a cras
 finished at the next start. A version is deleted by the owner or an editor (`DELETE
 /api/projects/:id/versions/:versionId`).
 
+**Editors of different builds.** An open page keeps the build it was loaded with, and a build from
+before compound clips reads the project document without them: it would show the project wrongly
+and write it back wrongly. So a connection names the newest layout of the project document its
+build reads (`?schema=`, `WS_SCHEMA_PARAM`; none means 1), the document says which layout it is
+written in (`meta.schema`, which the store raises with the first compound clip, in the same
+transaction), and the server keeps the project document from every client that reads less
+(`apps/server/src/schema.ts`, `Room.isBeyond`). At connect such a client gets a control message
+with the code `SCHEMA_TOO_NEW` and close code `4426` (`WS_CLOSE_SCHEMA_TOO_NEW`), and nothing of
+the document. While it is connected, `Room.leaveBehind` looks at the document after every change
+and closes those who do not read it any more before the change is passed on. A client that named
+nothing is a build from before the close code existed, which reconnects at once after a close it
+does not know. Its upgrade is refused instead (`426`), because a socket that does not open is what
+that build backs off from. A change Yjs has set aside because the one it builds on has not arrived
+is no part of the document yet, but would go out with every copy of it: a client that reads less
+than the server knows gets its copy without (`withoutSetAside`), since that change may be the first
+compound clip. The review document and presence are not part of this. The README of
+the server has the details, and `apps/server/test/schema.test.ts` holds the cases.
+
 **Unused media.** A media file leaves the server when nothing can need it any more: no asset of the
 project document and no stored version refers to it (`sweep.ts`). For this the server reads one
 thing out of a project document, the keys of its `assets` map (`references.ts`); a version records
@@ -967,6 +985,17 @@ because an empty document is not the project. For the same reason the editor sta
 screen until a shared project the device holds nothing of has synced once (`Workspace` in
 `features/editor/Editor.tsx`): on first opening a link, and after a copy the server would not take
 has been thrown away.
+
+**A project that needs a newer build.** The server closes the connection to the project document
+with `4426` when the document is written in a layout this build does not read (see "Editors of
+different builds" above). Trying again would get the same answer until the page is loaded again
+with a newer build, so `SyncProvider` stops for good (`outdated`, `onOutdated`), as it does for a
+deleted project. The session files the reason like any other for which the work does not reach
+the server (`SessionMeta.notSaving` is `NEEDS_NEWER_VERSION`, said once as a notice): “This project
+needs a newer version of Tandem. Reload the page.” The top bar then reads “Needs a newer version
+of Tandem”. What the device holds of the project stays open, and what is made there stays on the
+device until a newer build opens it. With nothing of the project on the device it is the “not
+available” screen. Comments keep syncing, because the review document is the same in every layout.
 
 **Replacing a project.** Restoring a version and replacing the open project with a file both go
 through `Session.replaceProject`, the one place that swaps everything a project holds: it keeps

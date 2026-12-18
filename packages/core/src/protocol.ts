@@ -19,9 +19,22 @@
  * upgrade that comes with a genuine link to it is answered 410 and `{ error: PROJECT_DELETED }`,
  * whatever it asks for; only the owner's own DELETE, asked again, still gets its 204.
  *
- * WebSocket: /ws/:projectId/:doc?t=<token>  where doc ∈ { project, review }.
+ * WebSocket: /ws/:projectId/:doc?t=<token>&schema=<n>  where doc ∈ { project, review }.
  * Messages are y-protocols frames: varUint type (0 = sync, 1 = awareness) followed by the payload.
  * The server drops document updates from connections whose role may not write that doc.
+ *
+ * `schema` is the newest layout of the project document the client reads (`SCHEMA_VERSION` of the
+ * build it runs). A build from before the parameter existed sends none, and reads layout 1. The
+ * server never hands the project document to a client that reads less than the document is written
+ * in (`meta.schema` in the document, and never more than the server itself knows): a build that
+ * does not know what a compound clip is would show the project wrongly, and a version it restored
+ * would write the project back without them. Such a connection is told `error` with the code
+ * `SCHEMA_TOO_NEW` and closed with 4426 before anything of the document is sent to it, and one that
+ * is open when the document moves on is told the same and closed without being sent the change
+ * that moved it. A connection that names no schema at all is refused the upgrade itself instead
+ * (status 426): the builds that send none take 4426 for a dropped line and would knock again
+ * every half second, where a socket that does not open has them wait longer each time. The review
+ * document and presence are the same in every layout and are not held back from anyone.
  *
  * Type 2 is the server's own: a JSON `ControlMessage`. `hello` greets a connection with its role and
  * `readonly` says that an edit was dropped. `error` comes in two kinds. Followed by a close it is
@@ -33,7 +46,9 @@
  * has no memory to spare for it, or the message is larger than the role may send (only the last
  * comes without an `error` first), 1012 the room is restarting, 1013 a full room gave this place to
  * someone whose role ranks higher: try again later, 4410 the project was deleted by its owner (an
- * `error` with `PROJECT_DELETED` comes first): there is nothing to come back to.
+ * `error` with `PROJECT_DELETED` comes first): there is nothing to come back to, 4426 the project
+ * document is written in a layout newer than the client reads (an `error` with the code
+ * `SCHEMA_TOO_NEW` comes first): nothing changes until the page is loaded again with a newer build.
  */
 import type { Role } from './presence';
 
@@ -82,6 +97,8 @@ export interface ControlMessage {
   type: 'hello' | 'error' | 'readonly';
   role?: Role;
   message?: string;
+  /** On an `error` that a client is meant to act on by itself: which one it is. */
+  code?: typeof SCHEMA_TOO_NEW;
 }
 
 /** How the message of an `error` that is only a notice begins: a presence update was not relayed. */
@@ -111,6 +128,23 @@ export const WS_CLOSE_PROJECT_DELETED = 4410;
  * get before they are closed with `WS_CLOSE_PROJECT_DELETED`.
  */
 export const PROJECT_DELETED = 'this project was deleted by its owner';
+
+/**
+ * The query parameter of a WebSocket URL in which a client names the newest layout of the project
+ * document it reads. Left out, it reads layout 1: every build from before the parameter existed.
+ */
+export const WS_SCHEMA_PARAM = 'schema';
+/**
+ * The code a connection to the project document is closed with when the document is written in a
+ * layout newer than the client reads. One of the codes a protocol may define for itself, after the
+ * HTTP status "Upgrade Required", which is also what the upgrade of a client that names no schema
+ * is refused with.
+ */
+export const WS_CLOSE_SCHEMA_TOO_NEW = 4426;
+/** The `code` of the `error` that comes before a close with `WS_CLOSE_SCHEMA_TOO_NEW`. */
+export const SCHEMA_TOO_NEW = 'SCHEMA_TOO_NEW';
+/** The message of that `error`, and what a refused upgrade is told with status 426. */
+export const SCHEMA_TOO_NEW_MESSAGE = 'this project needs a newer version of Tandem: reload the page';
 
 /** Which roles may write which document. */
 export function canWriteDoc(role: Role, doc: DocKind): boolean {

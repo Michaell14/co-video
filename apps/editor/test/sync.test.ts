@@ -7,14 +7,25 @@ import * as syncProtocol from 'y-protocols/sync';
 import {
   PRESENCE_IGNORED,
   PRESENCE_TOO_FAST,
+  SCHEMA_TOO_NEW,
+  SCHEMA_TOO_NEW_MESSAGE,
+  SCHEMA_VERSION,
   WS_CLOSE_PROJECT_DELETED,
+  WS_CLOSE_SCHEMA_TOO_NEW,
   WS_MSG_AWARENESS,
   WS_MSG_CONTROL,
   WS_MSG_SYNC,
   docFullMessage,
   type ControlMessage,
 } from '@tandem/core';
-import { PATIENT_RETRY_MS, SyncProvider, TAKEN_AFTER_MS, withoutOwn } from '../src/session/sync';
+import {
+  NEEDS_NEWER_VERSION,
+  PATIENT_RETRY_MS,
+  SyncProvider,
+  TAKEN_AFTER_MS,
+  namingSchema,
+  withoutOwn,
+} from '../src/session/sync';
 
 type Entry = [id: number, clock: number, state: unknown];
 
@@ -387,5 +398,188 @@ describe('SyncProvider and a server that will not take what it is sent', () => {
     vi.advanceTimersByTime(TAKEN_AFTER_MS);
     expect(taken).toHaveBeenCalledOnce();
     expect(provider.patient).toBe(false);
+  });
+});
+
+describe('SyncProvider and a project that needs a newer build', () => {
+  const tooNew: ControlMessage = { type: 'error', code: SCHEMA_TOO_NEW, message: SCHEMA_TOO_NEW_MESSAGE };
+  let doc: Y.Doc;
+  let server: Y.Doc;
+  let provider: SyncProvider;
+  const outdated = vi.fn<() => void>();
+  const deleted = vi.fn<() => void>();
+  const turnedAway = vi.fn<(said: string | null) => void>();
+  const refused = vi.fn<() => void>();
+  const displaced = vi.fn<() => void>();
+  const status = vi.fn<(status: string) => void>();
+  const connected = (): FakeSocket => {
+    const socket = FakeSocket.last;
+    socket.open();
+    return socket;
+  };
+  /** The frames a socket was handed that carry something of the document. */
+  const documentFrames = (socket: FakeSocket): number =>
+    socket.sent.filter((frame) => decoding.readVarUint(decoding.createDecoder(frame)) === WS_MSG_SYNC).length;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    vi.stubGlobal('WebSocket', FakeSocket);
+    FakeSocket.made = 0;
+    doc = new Y.Doc();
+    server = new Y.Doc();
+    provider = new SyncProvider('ws://test/ws/p/project?t=token', doc, {
+      onOutdated: outdated,
+      onDeleted: deleted,
+      onTurnedAway: turnedAway,
+      onRefused: refused,
+      onDisplaced: displaced,
+      onStatus: status,
+    });
+  });
+
+  afterEach(() => {
+    provider.destroy();
+    doc.destroy();
+    server.destroy();
+    vi.clearAllMocks();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('names the newest layout this build reads in the address of every connection', () => {
+    expect(SCHEMA_VERSION).toBe(2);
+    expect(FakeSocket.last.url).toBe('ws://test/ws/p/project?t=token&schema=2');
+    // The next attempt says it again, and says it once.
+    connected().shut(1006);
+    vi.advanceTimersByTime(1000);
+    expect(FakeSocket.made).toBe(2);
+    expect(FakeSocket.last.url).toBe('ws://test/ws/p/project?t=token&schema=2');
+
+    expect(namingSchema('wss://host/ws/p/review')).toBe(`wss://host/ws/p/review?schema=${SCHEMA_VERSION}`);
+    expect(namingSchema('/ws/p/project?t=a%26b')).toBe(`/ws/p/project?t=a%26b&schema=${SCHEMA_VERSION}`);
+  });
+
+  it('stops for good when the server says so, and says so once', () => {
+    const socket = connected();
+    socket.document(server);
+    expect(provider.synced).toBe(true);
+    socket.control(tooNew);
+    // Told, but the connection is still there: nothing has happened yet.
+    expect(outdated).not.toHaveBeenCalled();
+    socket.shut(WS_CLOSE_SCHEMA_TOO_NEW);
+
+    expect(outdated).toHaveBeenCalledOnce();
+    expect(provider.outdated).toBe(true);
+    expect(provider.status).toBe('offline');
+    expect(provider.synced).toBe(false);
+    expect(status.mock.calls.map(([s]) => s)).toEqual(['connecting', 'connected', 'offline']);
+    // It is none of the other endings.
+    for (const other of [deleted, turnedAway, refused, displaced]) expect(other).not.toHaveBeenCalled();
+    expect(provider.patient).toBe(false);
+
+    // No attempt follows: not within the second an ordinary one takes, not after the longest wait
+    // there is, and not after many of them.
+    vi.advanceTimersByTime(1000);
+    expect(FakeSocket.made).toBe(1);
+    vi.advanceTimersByTime(100 * PATIENT_RETRY_MS);
+    expect(FakeSocket.made).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(outdated).toHaveBeenCalledOnce();
+    expect(status).toHaveBeenCalledTimes(3);
+  });
+
+  it('goes by the close code alone', () => {
+    connected().shut(4426);
+    expect(outdated).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(10 * PATIENT_RETRY_MS);
+    expect(FakeSocket.made).toBe(1);
+  });
+
+  it('goes by what the server said when the close code was lost on the way', () => {
+    const socket = connected();
+    socket.control(tooNew);
+    socket.shut(1006);
+    expect(outdated).toHaveBeenCalledOnce();
+    expect(provider.outdated).toBe(true);
+    vi.advanceTimersByTime(10 * PATIENT_RETRY_MS);
+    expect(FakeSocket.made).toBe(1);
+  });
+
+  it('is refused the same on the first connection, before it has anything of the project', () => {
+    const socket = connected();
+    socket.control(tooNew);
+    socket.shut(WS_CLOSE_SCHEMA_TOO_NEW);
+    expect(outdated).toHaveBeenCalledOnce();
+    expect(provider.synced).toBe(false);
+    expect(doc.share.size).toBe(0);
+  });
+
+  it('sends nothing more once it has stopped: what is made here stays here', () => {
+    const socket = connected();
+    socket.shut(WS_CLOSE_SCHEMA_TOO_NEW);
+    doc.getMap('clips').set('made after', true);
+    doc.getMap('clips').set('and another', true);
+    expect(documentFrames(socket)).toBe(0);
+    expect(FakeSocket.last).toBe(socket);
+    expect(FakeSocket.made).toBe(1);
+    // And it stays stopped when it is taken down.
+    provider.destroy();
+    vi.advanceTimersByTime(10 * PATIENT_RETRY_MS);
+    expect(FakeSocket.made).toBe(1);
+  });
+
+  it('stays stopped when the network comes back, which has any other connection try at once', () => {
+    // The page as the provider knows it: something that says when the network is back.
+    const browser = new EventTarget();
+    vi.stubGlobal('window', browser);
+    const other = new Y.Doc();
+    const inBrowser = new SyncProvider('ws://test/ws/p/project?t=token', other, { onOutdated: outdated });
+    try {
+      // A connection that was lost for any other reason does not wait when the network returns.
+      connected().shut(1006);
+      const made = FakeSocket.made;
+      browser.dispatchEvent(new Event('online'));
+      expect(FakeSocket.made).toBe(made + 1);
+
+      // That one is shown the door. The network coming and going changes nothing about it.
+      const socket = connected();
+      socket.control(tooNew);
+      socket.shut(WS_CLOSE_SCHEMA_TOO_NEW);
+      expect(outdated).toHaveBeenCalledOnce();
+      expect(inBrowser.outdated).toBe(true);
+      const stopped = FakeSocket.made;
+      browser.dispatchEvent(new Event('offline'));
+      browser.dispatchEvent(new Event('online'));
+      browser.dispatchEvent(new Event('online'));
+      vi.advanceTimersByTime(10 * PATIENT_RETRY_MS);
+      expect(FakeSocket.made).toBe(stopped);
+      expect(FakeSocket.last).toBe(socket);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(outdated).toHaveBeenCalledOnce();
+    } finally {
+      inBrowser.destroy();
+      other.destroy();
+    }
+  });
+
+  it('does not take another reason for a close, or a close without one, for it', () => {
+    const first = connected();
+    first.control({ type: 'error', message: SCHEMA_TOO_NEW_MESSAGE });
+    first.shut(1006);
+    expect(outdated).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(FakeSocket.made).toBe(2);
+
+    // What one connection was told does not count against the next.
+    const second = connected();
+    second.control(tooNew);
+    second.shut(WS_CLOSE_SCHEMA_TOO_NEW);
+    expect(outdated).toHaveBeenCalledOnce();
+  });
+
+  it('has the sentence the person is told', () => {
+    expect(NEEDS_NEWER_VERSION).toBe('This project needs a newer version of Tandem. Reload the page.');
   });
 });

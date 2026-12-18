@@ -36,6 +36,7 @@ import {
   RoomManager,
   isDocKind,
 } from './rooms';
+import { clientSchema } from './schema';
 import { createStaticHandler } from './static';
 import { sweepUnusedMedia } from './sweep';
 import { delay, isValidId } from './util';
@@ -368,7 +369,7 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
       rejectUpgrade(socket, 404, 'project not found');
       return;
     }
-    await rooms.accept(req, socket, head, projectId, kind, payload.r, token);
+    await rooms.accept(req, socket, head, projectId, kind, payload.r, token, clientSchema(query));
   }
 
   const socketsPerAddress = new ConcurrencyLimiter(

@@ -403,6 +403,12 @@ export class SilentPeer {
     return this.received.includes(text);
   }
 
+  /** Every byte the server sent after its answer to the handshake: its frames, as they came. */
+  get frames(): Buffer {
+    const end = this.received.indexOf('\r\n\r\n');
+    return end === -1 ? Buffer.alloc(0) : this.received.subarray(end + 4);
+  }
+
   destroy(): void {
     this.socket.destroy();
   }

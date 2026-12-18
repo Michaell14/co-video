@@ -215,6 +215,24 @@ export function setAside(doc: Y.Doc): readonly [Uint8Array | undefined, Uint8Arr
 export const sameSetAside = (a: ReturnType<typeof setAside>, b: ReturnType<typeof setAside>): boolean =>
   a[0] === b[0] && a[1] === b[1];
 
+/**
+ * Run `encode` on a document as if Yjs had set nothing aside in it. Yjs writes what it has set
+ * aside into every encoding of the document; this way the encoding is of what the document holds,
+ * without what is still waiting to get into it.
+ */
+export function withoutSetAside<T>(doc: Y.Doc, encode: () => T): T {
+  const { store } = doc;
+  const { pendingStructs, pendingDs } = store;
+  store.pendingStructs = null;
+  store.pendingDs = null;
+  try {
+    return encode();
+  } finally {
+    store.pendingStructs = pendingStructs;
+    store.pendingDs = pendingDs;
+  }
+}
+
 /** Stands in for a document of which nothing is known. */
 const UNKNOWN = new Y.Doc();
 

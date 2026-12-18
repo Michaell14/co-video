@@ -4,7 +4,8 @@ The collaboration and media server for Tandem. One Node process, one data direct
 no native dependencies:
 
 - **Realtime** — Yjs sync and presence over WebSocket (`/ws/:projectId/:doc`, `doc` = `project` or `review`),
-  wire-compatible with y-websocket framing.
+  wire-compatible with y-websocket framing. An editor that does not read the project as it is written
+  is kept from it (see "Editors of different builds").
 - **API** — projects, invite links, versions and resumable media uploads under `/api`.
 - **Static hosting** — serves the built site at `/` and the built editor at `/app/` when those builds exist.
 
@@ -184,6 +185,57 @@ of `404`. Connections that are open when a project is deleted are closed with co
 they still send is taken; uploads and downloads under way are cut off.
 
 Only one server process may use a data directory at a time.
+
+## Editors of different builds
+
+A page that is open keeps running the build it was loaded with, so the people in one project can be
+on different builds for hours. The project document says which layout it is written in (`schema` in
+its `meta` map: 1, and 2 from the first compound clip on; the editor never lowers it), and an editor
+says which is the newest layout it reads when it connects: `/ws/:projectId/project?t=…&schema=2`. One
+that says nothing reads layout 1: every build from before the parameter existed.
+
+The server never hands the project document to a client that reads less than the document is
+written in, and takes nothing from it. A build that does not know what a compound clip is would
+show the project wrongly, and what it wrote back would be the project without them.
+
+- **When it connects** it is told `{ "type": "error", "code": "SCHEMA_TOO_NEW", "message": … }` and the
+  socket is closed with code `4426`. The message is
+  `this project needs a newer version of Tandem: reload the page`. It gets no greeting and not a
+  byte of the document, takes no place in the room and costs nobody theirs.
+- **A client that names no schema at all** has the upgrade itself refused instead: status `426` and
+  the same message as `{ "error": … }`. The builds that send no parameter take a close code they do
+  not know for a dropped line and would be back about twice a second for as long as the page is
+  open. A socket that does not open is what they back off from: such a page waits about 0.6, 1.1,
+  1.9, 3.5, 6.3 and 11 s between its first knocks and 15 s from then on (each ± 25 %), asks
+  `GET /api/projects/:id` once per knock from the third on, and shows that it is waiting for the
+  server.
+- **When the document moves to a newer layout while it is connected**, the client is sent the same
+  control message and closed with `4426` before the change that moved the document is passed on to
+  anyone, whether it named a schema or not. Its place in the room and its presence entry are free
+  at once, and a copy of the document that was still waiting to be sent to it is not sent.
+
+The server compares with the lower of what the document says and the newest layout it knows itself
+(`SCHEMA_VERSION` in `packages/core`), so a client that names more than the server knows is let in,
+and a document that claims a layout nobody has heard of shuts out nobody who reads the newest one.
+It goes by the document as it stands, not by what it once said. The parameter is read leniently and
+never refused as such: only a plain decimal number counts, a fraction is cut off, anything else
+(empty, negative, not a number) reads as 1, and of a parameter given several times the lowest
+reading counts.
+
+A change that reaches the server before the one it builds on is no part of the document yet. Yjs
+keeps it beside the document and writes it into every copy of the document it hands out, and it
+can be the very change that moves the document on, of which the document says nothing until it is
+in. So a client that reads less than the server knows is handed the project document without what
+is set aside. Once that is placed it is passed on to the client like any change, unless the
+document has moved on with it.
+
+The review document and presence are the same in every layout: `/ws/:projectId/review` is open to
+every build, so comments keep arriving in a page that is kept from the project document. The gate
+is on the WebSocket only. Versions (`GET …/versions/:versionId`) and media are handed to whoever
+holds a link, as before.
+
+The editor does not try again after `4426`: nothing changes until the page is loaded again with a
+newer build, and it says so ("This project needs a newer version of Tandem. Reload the page.").
 
 ## Limits
 
@@ -381,13 +433,16 @@ What it does **not** do — know this before exposing a server:
 - `GET …/media/:assetId` supports one byte range per request (`a-b`, `a-`, `-n`); a multi-range request
   gets the whole file with `200`.
 - A WebSocket upgrade that is refused is answered with a normal HTTP status: `401` / `404` when
-  authentication fails, `410` when the project was deleted, `429` when the address has too many sockets open, `503` when the room is full
+  authentication fails, `410` when the project was deleted, `426` when the project document is written
+  in a newer layout than the client reads and the client named none (see "Editors of different
+  builds"), `429` when the address has too many sockets open, `503` when the room is full
   or the server has too many documents open, `507` when the stored document is larger than the server
   loads. Browsers surface all of them only as a failed connection — validate the token with
   `GET /api/projects/:id` first if you need to tell a bad link from a busy server.
 - WebSocket close codes the server uses: `1001` shutting down, `1007` malformed message, `1009`
   message too large or document full, `1012` room restarting, `1013` place given to someone of a
-  higher role, `4410` the project was deleted by its owner. Before `1007`, `1009` and `4410` it sends
-  `{ "type": "error", "message": … }`, except to a
+  higher role, `4410` the project was deleted by its owner, `4426` the project document is written in
+  a newer layout than the client reads. Before `1007`, `1009`, `4410` and `4426` it sends
+  `{ "type": "error", "message": … }` (with `"code": "SCHEMA_TOO_NEW"` before `4426`), except to a
   connection that sent a message larger than it may: that one is cut off unread. The same control
   message without a close says that a presence update was skipped.

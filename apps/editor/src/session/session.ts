@@ -40,7 +40,7 @@ import { displayName, PeerList, published } from './presence';
 import { idbName, whenSynced } from './projects';
 import { getUser, isPoster, ownsProject, registry, setUser } from './registry';
 import { availabilityOf, tooLargeNotice, turnedAwayNotice } from './saving';
-import { SyncProvider, type SyncStatus } from './sync';
+import { NEEDS_NEWER_VERSION, SyncProvider, type SyncStatus } from './sync';
 import { byUrgency, keepUploads, TransferQueue, type Transfer } from './transfers';
 
 type Listener = () => void;
@@ -851,6 +851,7 @@ export class Session {
         onTaken: () => this.setNotSaving(kind, null),
         onPresenceIgnored: (reason) => this.onPresenceIgnored(reason),
         onDeleted: () => this.onProjectDeleted(),
+        onOutdated: () => this.onOutdated(kind),
       });
     this.providers = [room('project', this.doc, this.awareness), room('review', this.reviewDoc)];
     // The answer that settled the link also says how the documents stand. One the server holds
@@ -946,6 +947,18 @@ export class Session {
     if (this.destroyed) return;
     if (canWriteDoc(this.meta.role, kind)) this.setNotSaving(kind, turnedAwayNotice(kind, said));
     else void this.discardLocalCopy(kind);
+  }
+
+  /**
+   * The server keeps a document from this build because it is written in a layout the build does
+   * not read, and the room has stopped asking. Said like any other reason why what is made here
+   * does not reach the server; and with nothing of the project on this device there is nothing to
+   * open either, as for a document the server holds more of than it loads.
+   */
+  private onOutdated(kind: DocKind): void {
+    if (this.destroyed) return;
+    if (kind === 'project' && this.store.isEmpty()) this.setMeta({ busy: false, denied: true });
+    this.setNotSaving(kind, NEEDS_NEWER_VERSION);
   }
 
   /**
