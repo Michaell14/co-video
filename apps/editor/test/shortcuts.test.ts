@@ -29,6 +29,17 @@ describe('command catalogue', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  it('finds the compound clip commands by the words other editors have for them', () => {
+    const found = (word: string): string[] =>
+      COMMANDS.filter((c) => `${c.title} ${c.also ?? ''}`.toLowerCase().includes(word)).map((c) => c.id);
+    for (const word of ['nest', 'nested sequence', 'group', 'combine', 'precompose', 'pre-comp'])
+      expect(found(word), word).toContain('make-compound');
+    for (const word of ['ungroup', 'unnest', 'break apart', 'decompose'])
+      expect(found(word), word).toContain('take-apart');
+    for (const word of ['main timeline', 'leave compound clip'])
+      expect(found(word), word).toContain('back-to-parent');
+  });
+
   it('zooms in on every way of typing +', () => {
     expect(keysOf('zoom-in')).toEqual(expect.arrayContaining(['equal', 'shift+equal', 'mod+shift+equal']));
   });

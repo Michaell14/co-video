@@ -775,8 +775,9 @@ test.describe('compound clips: the commands', () => {
     await expect.poll(() => said(page, 'Markers and comments live on the main timeline.')).toHaveLength(2);
     expect(await inPage(page, (t) => t.session.review.get().length as number)).toBe(0);
     await box.fill('');
-    await inPage(page, (t) => t.ui.getState().set({ commentsOpen: false }));
+    // Out of the box before it goes: keys typed on for a field that is taken away reach nothing.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await inPage(page, (t) => t.ui.getState().set({ commentsOpen: false }));
     expect(viewOf(await root(page), MAIN).markers).toEqual({});
     // A marker of the main timeline, chosen from the list, leads back there.
     await page.keyboard.press('u');

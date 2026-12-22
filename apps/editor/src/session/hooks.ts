@@ -7,7 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import type { Comment, Project } from '@tandem/core';
+import type { Clip, Comment, Project } from '@tandem/core';
 import type { Player, PlayerState } from '@tandem/engine';
 import { useUI } from '../state/ui';
 import type { MediaStatus } from './mediaStore';
@@ -38,6 +38,38 @@ export function useSessionMeta(): SessionMeta {
 export function useProject<T>(select: (p: Project) => T): T {
   const s = useSession();
   return useSyncExternalStore(s.store.subscribe, () => select(s.store.get()));
+}
+
+/**
+ * The clips of the project that no track shows (`ProjectStore.hiddenClips`), the same list for as
+ * long as it holds the same clips. The store tells its subscribers about the project it shows,
+ * which these are not part of: so the document is watched, and looked at once a frame at most.
+ */
+export function useLostClips(): readonly Clip[] {
+  const s = useSession();
+  const [lost, setLost] = useState<readonly Clip[]>(() => s.store.hiddenClips());
+  useEffect(() => {
+    let frame = 0;
+    const look = () => {
+      frame = 0;
+      const now = s.store.hiddenClips();
+      setLost((was) =>
+        was.length === now.length && was.every((c, i) => c.id === now[i].id && c.seqId === now[i].seqId)
+          ? was
+          : now,
+      );
+    };
+    const later = () => {
+      frame ||= requestAnimationFrame(look);
+    };
+    look();
+    s.doc.on('afterTransaction', later);
+    return () => {
+      s.doc.off('afterTransaction', later);
+      cancelAnimationFrame(frame);
+    };
+  }, [s]);
+  return lost;
 }
 
 /** Like `useProject`, but sees the uncommitted drag preview when there is one. */

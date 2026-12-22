@@ -32,6 +32,7 @@ import {
   usingKeyboard,
   type PopoverPlace,
 } from './layers';
+import { guardTyping, whenLost } from './strayKeys';
 import { isDoublePress, isDrag, type Press } from './press';
 import { isSliderKey, sliderKey } from './slider';
 
@@ -850,6 +851,8 @@ interface TextFieldProps {
   invalid?: boolean;
   /** Id of the text that explains the field, or what is wrong with its content. */
   describedBy?: string;
+  /** What to say when the field goes away from under someone who types into it: see `whenLost`. */
+  onLost?: () => string | null;
 }
 
 export function TextField({
@@ -869,8 +872,14 @@ export function TextField({
   readOnly,
   invalid,
   describedBy,
+  onLost,
 }: TextFieldProps) {
   const name = useName(ariaLabel);
+  const field = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = field.current?.querySelector('input, textarea');
+    if (el && onLost) whenLost(el, onLost);
+  });
   const stop = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !multiline) onEnter?.();
     if (e.key === 'Escape') (e.target as HTMLElement).blur();
@@ -878,6 +887,7 @@ export function TextField({
   };
   return (
     <div
+      ref={field}
       className={cx('field', multiline && 'field--area')}
       style={style}
       data-invalid={invalid ? '' : undefined}
@@ -1686,14 +1696,23 @@ export interface Toast {
   kind: 'info' | 'success' | 'error';
   text: string;
   action?: { label: string; run: () => void };
+  /** It stays until this has come, and for its usual time from then on. */
+  until?: Promise<void>;
 }
 
 let pushToast: (t: Toast) => void = () => {};
 let toastId = 0;
 
-export function toast(text: string, kind: Toast['kind'] = 'info', action?: Toast['action']): void {
-  pushToast({ id: ++toastId, kind, text, action });
+export function toast(
+  text: string,
+  kind: Toast['kind'] = 'info',
+  action?: Toast['action'],
+  until?: Toast['until'],
+): void {
+  pushToast({ id: ++toastId, kind, text, action, until });
 }
+
+if (typeof window !== 'undefined') guardTyping((text, until) => toast(text, 'info', undefined, until));
 
 /** Time a toast is given to fade out before it is taken away (`toast-out` in ui.css is shorter). */
 const TOAST_EXIT_MS = 120;
@@ -1720,7 +1739,16 @@ function ToastCard({
   // must not go from under someone who is reading it or about to press.
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const held = hovered || focused;
+  const { until } = t;
+  const [waiting, setWaiting] = useState(!!until);
+  useEffect(() => {
+    let here = true;
+    void until?.then(() => here && setWaiting(false));
+    return () => {
+      here = false;
+    };
+  }, [until]);
+  const held = hovered || focused || waiting;
   const left = useRef(toastLife(t));
   useEffect(() => {
     if (held) return;

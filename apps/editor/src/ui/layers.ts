@@ -228,14 +228,20 @@ export function keyUp(key: string): void {
   spent.delete(key);
 }
 
+/** Whether a key goes to nothing because it was typed for a field that is gone: see `strayKeys.ts`. */
+let astray: (e: KeyboardEvent) => boolean = () => false;
+export function watchKeys(fn: typeof astray): void {
+  astray = fn;
+}
+
 if (typeof window !== 'undefined') {
   const name = (e: KeyboardEvent) => e.code || e.key;
-  // Registered before any other key listener, so a spent key reaches nothing at all.
+  // Registered before any other key listener, so a key that is spent or goes astray reaches nothing.
   window.addEventListener(
     'keydown',
     (e) => {
       pointer = false;
-      if (keyDown(name(e), e.repeat)) return;
+      if (keyDown(name(e), e.repeat) && !astray(e)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
     },

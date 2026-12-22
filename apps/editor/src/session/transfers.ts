@@ -154,11 +154,19 @@ interface Showing {
 }
 
 /**
+ * How many clips inside compound clips are looked at to tell how near their files are. A compound
+ * clip cut into hundreds of pieces shows its contents through every one of them, and what is
+ * inside those as well: gone through to the end, that is more than any page could do.
+ */
+export const LOOKS_INSIDE = 20_000;
+
+/**
  * Orders assets by how soon the person editing will miss them: what is under the playhead first,
  * then what is nearest to it on the timeline, then what the project uses somewhere else, and last
  * what is only in the pool. `p` is the project as the open timeline shows it and `playhead` a frame
  * of that timeline. What is inside a compound clip lies on the timeline where the compound clip
- * shows it.
+ * shows it. The compound clips nearest to the playhead are looked into first, for as many clips as
+ * `LOOKS_INSIDE` says; what that does not get to counts as used somewhere else.
  */
 export function byUrgency(p: Project, playhead: number): (a: Asset, b: Asset) => number {
   const distance = new Map<string, number>();
@@ -167,24 +175,37 @@ export function byUrgency(p: Project, playhead: number): (a: Asset, b: Asset) =>
       if (id) distance.set(id, Math.min(distance.get(id) ?? Infinity, d));
     }
   };
+  let looks = 0;
   const visit = (clips: Project['clips'], at: Showing): void => {
+    const further: { near: number; clips: Project['clips']; at: Showing }[] = [];
     for (const c of Object.values(clips)) {
+      if (at.path.length > 1 && ++looks > LOOKS_INSIDE) return;
       const from = at.spread ? at.from : Math.max(at.from, c.start + at.shift);
       const to = at.spread ? at.to : Math.min(at.to, clipEnd(c) + at.shift);
       // Beyond what a compound clip shows of its contents: not on this timeline through it.
       if (at.path.length > 1 && to <= from) continue;
-      note(c, Math.max(0, from - playhead, playhead - (to - 1)));
+      const near = Math.max(0, from - playhead, playhead - (to - 1));
+      note(c, near);
       if (c.seqId == null || instanceState(p, c, at.path) !== 'ok') continue;
       const inside = sequenceOf(p, c.seqId);
       if (!inside) continue;
       const exact = !at.spread && c.speed === 1 && !c.ramp && !c.reverse && !c.freeze;
-      visit(inside.clips, {
-        path: [...at.path, c.seqId],
-        from,
-        to,
-        shift: at.shift + c.start - secondsToFrame(c.sourceIn, p.settings),
-        spread: !exact,
+      further.push({
+        near,
+        clips: inside.clips,
+        at: {
+          path: [...at.path, c.seqId],
+          from,
+          to,
+          shift: at.shift + c.start - secondsToFrame(c.sourceIn, p.settings),
+          spread: !exact,
+        },
       });
+    }
+    further.sort((a, b) => a.near - b.near);
+    for (const next of further) {
+      if (looks >= LOOKS_INSIDE) return;
+      visit(next.clips, next.at);
     }
   };
   visit(p.clips, { path: [p.seq], from: -Infinity, to: Infinity, shift: 0, spread: false });
@@ -196,6 +217,23 @@ export function byUrgency(p: Project, playhead: number): (a: Asset, b: Asset) =>
   const of = (a: Asset): number => distance.get(a.id) ?? Infinity;
   // Infinity - Infinity is NaN, so equal distances are settled before subtracting.
   return (a, b) => (of(a) === of(b) ? a.createdAt - b.createdAt : of(a) < of(b) ? -1 : 1);
+}
+
+/**
+ * `wanted`, one transfer for a file, with the one that is missed soonest first (`byUrgency`).
+ * Nothing is looked through for fewer than two of them, which is how it stands almost always: this
+ * is asked again after every change to the project.
+ */
+export function soonestFirst(wanted: Transfer[], p: Project, playhead: number): Transfer[] {
+  if (wanted.length < 2) return wanted;
+  const sooner = byUrgency(p, playhead);
+  return wanted
+    .flatMap((transfer) => {
+      const asset = p.assets[transfer.assetId];
+      return asset ? [{ transfer, asset }] : [];
+    })
+    .sort((a, b) => sooner(a.asset, b.asset))
+    .map(({ transfer }) => transfer);
 }
 
 /**

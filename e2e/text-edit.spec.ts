@@ -1,6 +1,20 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { MAIN, everySequence } from '../packages/core/src/index';
+import {
+  allSaid,
+  another,
+  commit,
+  group,
+  inPage,
+  lay,
+  root,
+  seek,
+  select,
+  watchToasts,
+  where,
+} from './compound-stage';
 import { FIXTURES, newProject, noReloads, openLab, trackErrors } from './helpers';
 
 /** Typing into a title where it stands in the picture. */
@@ -1138,12 +1152,337 @@ test.describe('typing into a title is one step, seen by everyone', () => {
     await expect(toast(page, 'This title was removed.')).toBeVisible();
     expect(await typing(page)).toBeNull();
     expect(await editor(page)).toMatchObject({ clips: 0 });
-    // The keys that follow are the editor's again, and nothing was thrown on either side.
+    // A letter typed on is nobody's. From Escape on the keys are the editor's again, and nothing
+    // was thrown on either side.
+    await page.keyboard.press('m');
+    await page.keyboard.press('Escape');
+    expect((await editor(page)).markers).toBe(0);
     await page.keyboard.press('m');
     await expect.poll(async () => (await editor(page)).markers).toBe(1);
     expect(errors).toEqual([]);
     expect(theirErrors).toEqual([]);
     await context.close();
+  });
+});
+
+test.describe('typing on after the title has gone', () => {
+  /** Of what a stray key can do, all that is not in the project. */
+  const settings = (page: Page) =>
+    page.evaluate(() => {
+      const { session, ui } = (window as any).tandem;
+      const { tool, snapping, rippleMode, linkedSelection, ppf, commentsOpen, dialog } = ui.getState();
+      const { playing, loop, muted, range } = session.player.getState();
+      const frame = Math.floor(session.player.getFrame());
+      return {
+        tool,
+        snapping,
+        rippleMode,
+        linkedSelection,
+        ppf,
+        commentsOpen,
+        dialog,
+        playing,
+        loop,
+        muted,
+        range,
+        frame,
+      };
+    });
+  const project = (page: Page) => root(page).then((p) => everySequence(p));
+  const GO_ON = ' Press Escape or click to go on.';
+
+  test('changes nothing, whatever took the title away, and says what it was', async ({ page, browser }) => {
+    test.setTimeout(180_000);
+    const errors = trackErrors(page);
+    await newProject(page);
+    await expect(page.locator('.conn')).toContainText('All changes synced');
+    // Everything here has something a stray letter can cut, trim, move or delete.
+    await lay(page, [
+      { id: 'solid', type: 'solid', track: 'v1', start: 0, duration: 120, fill: '#203040' },
+      { id: 'far', type: 'solid', track: 'v1', start: 400, duration: 60, fill: '#405060' },
+      { id: 'title', type: 'text', track: 'v2', start: 0, duration: 120, content: 'Words' },
+    ]);
+    await seek(page, 60);
+    const { page: ben, context, errors: theirs } = await another(page, browser);
+    await watchToasts(ben);
+    await seek(ben, 60);
+    const start = await project(page);
+    const track = start[MAIN].clips.title.trackId;
+
+    const inTheViewer = async () => {
+      await ben.evaluate(() => (window as any).tandem.cmd.editText('title'));
+      await expect(field(ben)).toBeFocused();
+      await ben.keyboard.press('End');
+    };
+    const inTheInspector = async () => {
+      await select(ben, ['title']);
+      await inspectorField(ben).click();
+      await expect(inspectorField(ben)).toBeFocused();
+      await ben.keyboard.press('Control+End');
+    };
+    const ways: [name: string, away: () => Promise<unknown>, words: string][] = [
+      [
+        'grouped',
+        async () => {
+          await select(page, ['solid', 'title']);
+          await page.keyboard.press('Alt+g');
+        },
+        'This title is now inside “Compound 1”.',
+      ],
+      ['deleted', () => commit(page, [{ op: 'removeClip', id: 'title' }]), 'This title was removed.'],
+      [
+        'its track removed',
+        () => commit(page, [{ op: 'removeTrack', id: track }]),
+        'The track of this title was removed.',
+      ],
+      [
+        'its track locked',
+        () => commit(page, [{ op: 'updateTrack', id: track, patch: { locked: true } }]),
+        'That track is locked. Unlock it to change its clips.',
+      ],
+    ];
+    for (const begin of [inTheViewer, inTheInspector]) {
+      for (const [name, away, words] of ways) {
+        const where = `${name}, ${begin.name}`;
+        await begin();
+        await ben.keyboard.type(' A bird');
+        await expect.poll(() => content(page, 'title'), where).toBe('Words A bird');
+        const [settled, heard] = [await settings(ben), (await allSaid(ben)).length];
+        await away();
+        const after = await project(page);
+        await expect.poll(() => project(ben), where).toEqual(after);
+        await expect
+          .poll(() => ben.evaluate(() => document.activeElement === document.body), where)
+          .toBe(true);
+        // Said as it happens, and not only once a key has done nothing.
+        await expect(toast(ben, words + GO_ON), where).toBeVisible();
+        // Every letter of these has a shortcut, and the keys that edit a text have some as well.
+        await ben.keyboard.type(' was sweet, we swam; jklm hvbn 12+-[]');
+        for (const key of ['Enter', 'Backspace', 'Delete', 'ArrowLeft', 'Shift+ArrowRight', 'Home', 'A'])
+          await ben.keyboard.press(key);
+        expect(await settings(ben), where).toEqual(settled);
+        expect(await project(ben), where).toEqual(after);
+        expect((await allSaid(ben)).slice(heard), where).toEqual([words + GO_ON]);
+        await expect(toast(ben, words), where).toBeVisible();
+
+        // Escape takes note of it and does nothing else. From then on a letter is a shortcut again.
+        await ben.keyboard.press('Escape');
+        expect(await project(ben), where).toEqual(after);
+        await ben.keyboard.press('m');
+        await expect.poll(async () => Object.keys((await project(ben))[MAIN].markers).length, where).toBe(1);
+        await ben.keyboard.press('Control+z');
+        await expect.poll(async () => Object.keys((await project(page))[MAIN].markers).length, where).toBe(0);
+        // Back as it was: Ann takes her step back, and the letters are taken out again.
+        await page.keyboard.press('Control+z');
+        await expect.poll(() => content(ben, 'title'), where).toBe('Words A bird');
+        await commit(page, [
+          { op: 'updateClip', id: 'title', patch: { text: start[MAIN].clips.title.text } },
+        ]);
+        await expect.poll(() => project(page), where).toEqual(start);
+        await expect.poll(() => project(ben), where).toEqual(start);
+        await select(page, []);
+        await select(ben, []);
+      }
+    }
+    expect(errors).toEqual([]);
+    expect(theirs).toEqual([]);
+    await context.close();
+  });
+
+  test('changes nothing when following someone took the person away, and a press or a command goes on at once', async ({
+    page,
+    browser,
+  }) => {
+    const errors = trackErrors(page);
+    await newProject(page);
+    await expect(page.locator('.conn')).toContainText('All changes synced');
+    await lay(page, [
+      { id: 'solid', type: 'solid', track: 'v1', start: 0, duration: 120, fill: '#203040' },
+      { id: 'title', type: 'text', track: 'v2', start: 0, duration: 120, content: 'Words' },
+      { id: 'other', type: 'solid', track: 'v1', start: 200, duration: 60, fill: '#405060' },
+    ]);
+    const { seq } = await group(page, ['other'], 'Scene');
+    await seek(page, 60);
+    const { page: ben, context, errors: theirs } = await another(page, browser);
+    await watchToasts(ben);
+    const ann = await inPage(page, (t) => ({
+      id: t.session.doc.clientID as number,
+      name: t.session.identity?.name as string | undefined,
+    }));
+    await inPage(ben, (t, id) => t.cmd.follow(id), ann.id);
+    await expect.poll(async () => (await where(ben)).frame).toBe(60);
+
+    await inPage(ben, (t) => t.cmd.editText('title'));
+    await expect(field(ben)).toBeFocused();
+    await ben.keyboard.type('Name');
+    await inPage(page, (t, seq) => t.cmd.openSequence(seq), seq);
+    await expect.poll(async () => (await where(ben)).looking).toBe(seq);
+    const before = await project(ben);
+    await ben.keyboard.type(' was sweet, we swam');
+    expect(await project(ben)).toEqual(before);
+    expect((await where(ben)).looking).toBe(seq);
+    await expect.poll(() => allSaid(ben)).toHaveLength(1);
+    expect((await allSaid(ben))[0]).toMatch(
+      /^You followed .+ to another timeline\. Press Escape or click to go on\.$/,
+    );
+    // A command says that something else is meant, and is carried out at once.
+    await inPage(ben, (t) => t.ui.getState().set({ following: null }));
+    await ben.keyboard.press('Control+a');
+    expect((await where(ben)).selection).toHaveLength(1);
+    await ben.keyboard.press('u');
+    expect((await where(ben)).looking).toBe(MAIN);
+
+    // So does a press of the pointer. The title goes with the compound clip that is made of it.
+    await seek(ben, 60);
+    await inPage(ben, (t) => t.cmd.editText('title'));
+    await expect(field(ben)).toBeFocused();
+    await ben.keyboard.press('End');
+    await ben.keyboard.type('!');
+    await inPage(page, (t) => t.cmd.backToParent());
+    await expect.poll(() => content(page, 'title')).toBe('Name!');
+    await commit(page, [{ op: 'removeClip', id: 'title' }]);
+    await expect(field(ben)).toHaveCount(0);
+    await ben.keyboard.press('m');
+    expect(Object.keys((await root(ben)).markers)).toHaveLength(0);
+    const ruler = (await ben.locator('.ruler').boundingBox())!;
+    await ben.mouse.click(ruler.x + ruler.width / 2, ruler.y + ruler.height / 2);
+    await ben.keyboard.press('m');
+    await expect.poll(async () => Object.keys((await root(ben)).markers).length).toBe(1);
+    expect(errors).toEqual([]);
+    expect(theirs).toEqual([]);
+    await context.close();
+  });
+
+  test('changes nothing for another field that takes no more text', async ({ page }) => {
+    await newProject(page);
+    await watchToasts(page);
+    const id = await addTitle(page, { content: 'Words' }, { duration: 300 });
+    const may = (role: 'owner' | 'viewer') =>
+      page.evaluate((role) => (window as any).tandem.session.applyRole(role), role);
+    const start = page.getByLabel('Start', { exact: true });
+    const timecode = page.getByRole('textbox', { name: 'Current timecode' });
+    const markers = async () => Object.keys((await root(page)).markers).length;
+    const ended = 'You can no longer type in that field.' + GO_ON;
+
+    // The access is taken away while a number is typed: the field is still there to be seen.
+    await select(page, [id]);
+    await start.click();
+    await page.keyboard.type('1');
+    await may('viewer');
+    await expect(start).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await page.keyboard.type('2mm');
+    await expect(toast(page, ended)).toBeVisible();
+    expect(await markers()).toBe(0);
+    await page.keyboard.press('Escape');
+    await may('owner');
+
+    // One that is switched off by itself is no different.
+    await timecode.click();
+    await page.keyboard.type('1');
+    await timecode.evaluate((el: HTMLInputElement) => void (el.disabled = true));
+    await page.keyboard.type('mm');
+    expect(await markers()).toBe(0);
+    expect((await allSaid(page)).filter((t) => t === ended)).toHaveLength(2);
+    await page.keyboard.press('Escape');
+    await timecode.evaluate((el: HTMLInputElement) => void (el.disabled = false));
+  });
+
+  test('leaves Space to the transport after a moment, and the letters to their commands once none was typed', async ({
+    page,
+  }) => {
+    await newProject(page);
+    await watchToasts(page);
+    await lay(page, [
+      { id: 'solid', type: 'solid', track: 'v1', start: 0, duration: 3000, fill: '#203040' },
+      { id: 'title', type: 'text', track: 'v2', start: 0, duration: 120, content: 'Words' },
+    ]);
+    const playing = () => inPage(page, (t) => t.session.player.getState().playing as boolean);
+    await seek(page, 60);
+    await inPage(page, (t) => t.cmd.editText('title'));
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' A bird');
+    // Nobody pressed anything here for it to go.
+    await commit(page, [{ op: 'removeClip', id: 'title' }]);
+    await expect(field(page)).toHaveCount(0);
+    const before = await project(page);
+    const frame = async () => (await where(page)).frame;
+    await page.keyboard.type(' was ');
+    expect(await playing()).toBe(false);
+    // An arrow held down since then steps nowhere, also once it would if it were pressed.
+    const at = await frame();
+    await page.keyboard.down('ArrowRight');
+    await page.waitForTimeout(1500);
+    for (let i = 0; i < 3; i++) await page.keyboard.down('ArrowRight');
+    await page.keyboard.up('ArrowRight');
+    expect(await frame()).toBe(at);
+    // A letter is still nobody's, and what says so is there for longer than a notice stays.
+    await page.waitForTimeout(3500);
+    await page.keyboard.press('w');
+    await expect(toast(page, 'This title was removed.')).toBeVisible();
+    await expect
+      .poll(
+        async () => {
+          if (!(await playing())) await page.keyboard.press('Space');
+          return playing();
+        },
+        { intervals: [1500] },
+      )
+      .toBe(true);
+    expect(await project(page)).toEqual(before);
+    // No word came after it. What said that keys do nothing goes, and they do what they always do.
+    await expect(toast(page, 'This title was removed.')).toHaveCount(0);
+    await page.keyboard.press('Space');
+    await expect.poll(playing).toBe(false);
+    await page.keyboard.press('m');
+    await expect.poll(async () => Object.keys((await project(page))[MAIN].markers).length).toBe(1);
+    expect(await allSaid(page)).toEqual(['This title was removed.' + GO_ON]);
+  });
+
+  test('is over at once for whoever ends the typing themselves', async ({ page }) => {
+    await newProject(page);
+    await watchToasts(page);
+    const id = await addTitle(page, { content: 'Words' }, { duration: 300 });
+    const title = page.locator(`[data-clip="${id}"]`);
+    const begin = async (how: 'viewer' | 'inspector') => {
+      await seek(page, 60);
+      if (how === 'viewer') {
+        await page.evaluate((id) => (window as any).tandem.cmd.editText(id), id);
+        await expect(field(page)).toBeFocused();
+      } else {
+        await select(page, [id]);
+        await inspectorField(page).click();
+      }
+      await page.keyboard.press('Control+End');
+      await page.keyboard.type('x');
+    };
+    /** The next key is a shortcut: N turns snapping off, or on again. */
+    const acts = async (where: string) => {
+      const before = (await settings(page)).snapping;
+      await page.keyboard.press('n');
+      expect((await settings(page)).snapping, where).toBe(!before);
+    };
+    const ruler = (await page.locator('.ruler').boundingBox())!;
+    for (const how of ['viewer', 'inspector'] as const) {
+      await begin(how);
+      await page.keyboard.press('Escape');
+      await acts(`Escape, ${how}`);
+
+      await begin(how);
+      await page.mouse.click(ruler.x + 200, ruler.y + ruler.height / 2);
+      await acts(`a press, ${how}`);
+
+      // Their own press takes the title away, and with it the field.
+      await begin(how);
+      await title.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: /^Delete/ }).click();
+      await expect(title).toHaveCount(0);
+      await acts(`their own doing, ${how}`);
+      await page.keyboard.press('Control+z');
+      await expect(title).toHaveCount(1);
+    }
+    expect((await allSaid(page)).filter((t) => t.includes(GO_ON.trim()))).toEqual([]);
   });
 });
 

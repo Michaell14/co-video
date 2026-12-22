@@ -28,7 +28,7 @@ import {
 import { compoundFit, compoundRefusal } from '../src/features/timeline/compoundDrop';
 import { describeClip, describeSelection } from '../src/features/timeline/describe';
 import { restoreEdits } from '../src/features/timeline/lostClipEdits';
-import { usesOf } from '../src/state/sequences';
+import { shownBy, usesOf } from '../src/state/sequences';
 import { compound, plain, staged, storeOf } from './compound-stage';
 
 const well: ChipFacts = {
@@ -283,6 +283,29 @@ describe('the compound clips in the media pool', () => {
     expect([0, 1, 2, 12].map(usesText)).toEqual(['Unused', 'Used once', 'Used 2 times', 'Used 12 times']);
     // The same seen from inside one of them.
     expect(timesUsed(viewOf(store.get(), seq), seq)).toBe(0);
+  });
+
+  it('are in use for as long as a clip that has lost its track shows them', () => {
+    const { store, seq, pic, snd } = staged();
+    const outer = compound(store, [pic, snd], 'Outer');
+    const halves = outer.created.map((id) => store.get().clips[id]);
+    store.commit(outer.created.map((id) => ({ op: 'removeClip', id })));
+    const p = store.get();
+    const [picture] = halves;
+    // One half of it waits for a track, or both: one use, of the outer one and of what is in that.
+    for (const lost of [[picture], halves]) {
+      expect(timesUsed(p, outer.seq, lost)).toBe(1);
+      expect(timesUsed(p, seq, lost)).toBe(1);
+      expect(usesOf(p, outer.seq, lost)).toBe(1);
+      expect(hasUnused(p, shownBy(lost))).toBe(false);
+    }
+    // A half that waits while the other is on the timeline makes no second use.
+    store.undo();
+    const back = store.get();
+    expect(timesUsed(back, outer.seq, [picture])).toBe(1);
+    expect(timesUsed(back, outer.seq, [{ ...picture, id: 'other', linkId: null }])).toBe(2);
+    // A clip that shows no compound clip is none of their business.
+    expect(shownBy([...halves, p.clips.a])).toEqual([outer.seq]);
   });
 
   it('go by the poster of the first film or still that is seen in them', () => {

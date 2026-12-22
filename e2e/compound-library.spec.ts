@@ -269,6 +269,179 @@ test.describe('compound clips in the media pool', () => {
     expect(problems(errors)).toEqual([]);
   });
 
+  test('are in use for as long as a clip that has lost its track shows one', async ({ page }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    const { seq, pic, snd } = await stage(page);
+    const sweep = page.getByRole('button', { name: 'Delete unused compound clips' });
+    // Its picture alone is left, and then its track goes: as when two people work on it at once.
+    await commit(page, [
+      { op: 'updateClip', id: pic.id, patch: { linkId: null } },
+      { op: 'removeClip', id: snd.id },
+    ]);
+    await commit(page, [{ op: 'removeTrack', id: pic.trackId }]);
+    await expect(page.locator('.tl__lost')).toHaveText(/A clip has lost its track/);
+    await expect(uses(page, 'Compound 1')).toHaveText('Used once');
+    await expect(sweep).toHaveCount(0);
+    await inPage(page, (t) => t.cmd.deleteUnusedSequences());
+    await expect(toast(page, 'No compound clip is unused.')).toBeVisible();
+    // Deleting it asks first. Told no, the clip can be restored and shows what it did.
+    await menuOf(page, 'Compound 1');
+    await entry(page, 'Delete…').click();
+    await expect(page.getByRole('dialog')).toContainText('1 clip shows this compound clip.');
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Restore to a new track' }).click();
+    await expect.poll(async () => (await root(page)).clips[pic.id]?.seqId).toBe(seq);
+    await expect(uses(page, 'Compound 1')).toHaveText('Used once');
+
+    // Thrown away instead, nothing uses it.
+    await commit(page, [{ op: 'removeTrack', id: (await root(page)).clips[pic.id].trackId }]);
+    await page.locator('.tl__lost').getByRole('button', { name: 'Discard' }).click();
+    await expect(uses(page, 'Compound 1')).toHaveText('Unused');
+    await expect(sweep).toBeVisible();
+    expect(problems(errors)).toEqual([]);
+  });
+
+  test('fold away under their heading, which is remembered, and an imported file is brought into view', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    const { seq } = await stage(page);
+    await inPage(
+      page,
+      (t, seq) => {
+        for (let i = 0; i < 24; i++) t.cmd.duplicateSequence(seq);
+      },
+      seq,
+    );
+    await expect(page.locator('.pool .compound')).toHaveCount(25);
+    /** Whether a card is to be seen in the part of the panel that shows. */
+    const inView = (card: string) =>
+      page.locator(card).evaluate((el) => {
+        let box = el.getBoundingClientRect();
+        const { top, bottom } = box;
+        for (let up = el.parentElement; up; up = up.parentElement) {
+          if (getComputedStyle(up).overflowY === 'visible') continue;
+          box = up.getBoundingClientRect();
+          if (top < box.top - 1 || bottom > box.bottom + 1) return false;
+        }
+        return true;
+      });
+    const card = (name: string) => `.pool .asset[aria-label="${name}"]`;
+    expect(await inView(card('red.webm'))).toBe(false);
+    // Every file that is held up from here on: a card is so for a moment only.
+    await page.evaluate(() => {
+      const held = new Set<string>();
+      Object.assign(window, { held });
+      new MutationObserver(() => {
+        for (const el of document.querySelectorAll('.pool .asset[data-revealed]'))
+          held.add(el.getAttribute('aria-label') ?? '');
+      }).observe(document.body, { subtree: true, childList: true, attributes: true });
+    });
+    const held = () => page.evaluate(() => [...(window as any).held] as string[]);
+    await importFixtures(page, ['testsrc.mp4']);
+    await expect(page.locator(card('testsrc.mp4'))).toBeVisible();
+    await expect.poll(() => inView(card('testsrc.mp4'))).toBe(true);
+    // It is new, which is to be seen: only a file that was asked after is held up besides.
+    expect(await held()).toEqual([]);
+    await inPage(page, (t) => {
+      const { assets } = t.session.store.get();
+      t.ui.getState().set({ revealAsset: { id: Object.keys(assets)[0], mark: true } });
+    });
+    await expect.poll(held).toHaveLength(1);
+
+    // Folded, the files are all there is to scroll through.
+    const fold = page.getByRole('button', { name: /^Compound clips/ });
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await fold.click();
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await expect(fold).toHaveText('Compound clips25');
+    await expect(page.locator('.pool .compound')).toHaveCount(0);
+    expect(await heads(page)).toEqual(['Compound clips25', 'Files']);
+    await expect.poll(() => inView(card('red.webm'))).toBe(true);
+    // Looked for by their kind or by name, they are found all the same.
+    await page.locator('.pool .chips .chip', { hasText: 'Compound' }).click();
+    await expect(page.locator('.pool .compound')).toHaveCount(25);
+    await expect(fold).toHaveCount(0);
+    await page.locator('.pool .chips .chip', { hasText: 'All' }).click();
+    const search = page.getByRole('textbox', { name: 'Search media' });
+    await search.fill('compound 1');
+    await expect(page.locator('.pool .compound')).toHaveCount(25);
+    // A copy that is made while they are folded is shown, with the others.
+    await menuOf(page, 'Compound 1');
+    await entry(page, 'Duplicate').click();
+    await expect(page.locator('.pool .compound')).toHaveCount(26);
+    await expect(page.locator('.pool .compound[data-revealed]')).toHaveCount(1);
+    await expect(search).toHaveValue('');
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+
+    // The next visit finds them as they were left.
+    await fold.press('Enter');
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('tandem.ui.v1')!).compoundsFolded))
+      .toBe(true);
+    await page.reload();
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('.pool .compound')).toHaveCount(0);
+    await expect(page.locator('.pool .asset')).toHaveCount(3);
+    expect(problems(errors)).toEqual([]);
+  });
+
+  test('lose the clips of a file that is removed, and it is said which of them did', async ({ page }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    await stage(page);
+    const removal = async (name: string) => {
+      await page.locator(`.pool .asset[aria-label="${name}"]`).click({ button: 'right' });
+      await entry(page, 'Remove (and its clips)').click();
+    };
+    // The film is inside the compound clip and nowhere else.
+    await removal('red.webm');
+    await expect(toast(page, 'Removed red.webm and its clips in Compound 1.')).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(page.locator('.pool .asset')).toHaveCount(2);
+
+    // On the open timeline as well, and in two compound clips.
+    const film = (await root(page)).assets;
+    const red = Object.values(film).find((a) => a.name === 'red.webm')!.id;
+    await lay(page, [
+      { id: 'own', type: 'video', track: 'v1', start: 100, duration: 20, file: 'red.webm' },
+      { id: 'second', type: 'video', track: 'v1', start: 200, duration: 20, file: 'red.webm' },
+    ]);
+    await select(page, ['second']);
+    await page.keyboard.press('Alt+g');
+    await select(page, []);
+    // With the Delete key, which asks first.
+    await page.locator('.pool .asset[aria-label="red.webm"]').click();
+    await page.keyboard.press('Delete');
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+    await expect(
+      toast(page, 'Removed red.webm and its clips, also in Compound 1 and Compound 2.'),
+    ).toBeVisible();
+    expect((await root(page)).assets[red]).toBeUndefined();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(page.locator('.pool .asset')).toHaveCount(2);
+
+    // From inside, the main timeline is one of those that cannot be seen.
+    const { 'Compound 2': second } = await compounds(page);
+    await inPage(page, (t, seq) => t.cmd.openSequence(seq), second);
+    await removal('red.webm');
+    await expect(
+      toast(page, 'Removed red.webm and its clips, also in the main timeline and Compound 1.'),
+    ).toBeVisible();
+    // What only the open timeline loses is there to be seen.
+    await inPage(page, (t) => t.cmd.backToParent());
+    const before = (await said(page, 'Removed')).length;
+    await lay(page, [{ id: 'beep', type: 'audio', track: 'a1', start: 300, duration: 20, file: 'tone.ogg' }]);
+    await commit(page, [{ op: 'removeClip', id: 'tone' }]);
+    await removal('tone.ogg');
+    await expect(page.locator('.pool .asset')).toHaveCount(0);
+    expect(await said(page, 'Removed')).toHaveLength(before);
+    expect(problems(errors)).toEqual([]);
+  });
+
   test('that someone deletes while another name is typed for it is said to be gone', async ({ page }) => {
     const errors = trackErrors(page);
     await localProject(page);
@@ -446,6 +619,12 @@ test.describe('compound clips in the media pool', () => {
     const { seq, pic } = await stage(page);
     const { page: b, close } = await joinedBy(page, browser, 'viewer', pic.id);
     const errorsB = trackErrors(b);
+    // Nothing is said of clips that went with a file which they cannot remove.
+    await b.locator('.pool .asset[aria-label="red.webm"]').click({ button: 'right' });
+    await entry(b, 'Remove (and its clips)').click();
+    await expect(b.getByRole('menu')).toHaveCount(0);
+    expect(await said(b, 'Removed')).toEqual([]);
+    await expect(b.locator('.pool .asset')).toHaveCount(2);
     await menuOf(b, 'Compound 1');
     await expect.poll(() => entries(b)).toEqual(['Open']);
     await entry(b, 'Open').click();

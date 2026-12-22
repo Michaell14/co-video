@@ -21,9 +21,11 @@ import { eventKeys } from '../../state/keys';
 import { beginGesture, commit, patchClips } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { isTyping } from '../../state/shortcuts';
+import { whyTitleWent } from '../../state/titleLost';
 import { useUI } from '../../state/ui';
 import { toast } from '../../ui/core';
 import { isTextEntry, layerOpen, spendKeys, usingKeyboard } from '../../ui/layers';
+import { whenLost } from '../../ui/strayKeys';
 import { useCanEdit } from '../timeline/access';
 import { selectedLayers } from './selectedLayers';
 import { titleField } from './titleField';
@@ -90,6 +92,8 @@ export function TitleEditor({ scale }: { scale: number }) {
   return typing ? <TitleInput key={typing.clip} clipId={typing.clip} at={typing.at} scale={scale} /> : null;
 }
 
+const AWAY = 'This title is no longer shown at the playhead.';
+
 const read = (el: HTMLTextAreaElement): TextState => ({
   text: el.value,
   start: el.selectionStart,
@@ -150,21 +154,17 @@ function TitleInput({
     return titleField(box, layout, scale);
   }, [text, layer, W, H, scale, fonts]);
 
-  // Why the typing cannot go on, if it cannot. `quiet` is what the person did themselves, going to
-  // another timeline of the project included: the title is still where it was.
-  const over = !text
-    ? findClip(project, clipId)
-      ? 'quiet'
-      : 'removed'
-    : !editable
-      ? 'access'
-      : locked
-        ? 'locked'
-        : playing || elsewhere
-          ? 'quiet'
-          : !layer
-            ? 'away'
-            : null;
+  // Why the typing cannot go on, if it cannot. `quiet` is what the person did themselves, and the
+  // title is where it was. `gone` is what someone else did to the title, or whoever this person
+  // follows did by going to another timeline: see `whyTitleWent`.
+  const over =
+    !text || !editable || locked ? 'gone' : playing || elsewhere ? 'quiet' : !layer ? 'away' : null;
+  /** The timeline the title is typed into on. */
+  const [seq] = useState(() => project.seq);
+  /** The field has been in the page: what it went away for is said to whoever was typing in it. */
+  const typed = useRef(false);
+  const why = useRef<() => string | null>(() => null);
+  why.current = () => whyTitleWent(clipId, seq) ?? (over === 'away' ? AWAY : null);
 
   const end = () => {
     if (useUI.getState().typing?.clip === clipId) useUI.getState().set({ typing: null });
@@ -173,10 +173,8 @@ function TitleInput({
   useEffect(() => {
     if (!over) return;
     end();
-    if (over === 'removed') toast('This title was removed.', 'info');
-    else if (over === 'away') toast('This title is no longer shown at the playhead.', 'info');
-    // Asking again is refused, in the words every such request is refused in.
-    else if (over !== 'quiet') cmd.editText(clipId);
+    const words = typed.current || over === 'quiet' ? null : why.current();
+    if (words) toast(words, 'info');
   }, [over]);
 
   // The title holds still while it is typed into, all of its text in place: the animation it
@@ -202,6 +200,8 @@ function TitleInput({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    typed.current = true;
+    whenLost(el, () => why.current());
     const active = document.activeElement;
     if (active !== el && usingKeyboard() && active instanceof HTMLElement && !isTextEntry(active)) {
       origin.current = active === document.body ? null : active;

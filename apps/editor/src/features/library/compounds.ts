@@ -1,6 +1,7 @@
 /** The compound clips of the project, as the media pool lists them. */
-import { everySequence, MAIN, memoByRef, sequenceSpan, viewOf, type ID, type Project } from '@tandem/core';
-import { shownOn, usesIn } from '../timeline/compoundChips';
+import { everySequence, MAIN, sequenceSpan, viewOf, type Clip, type ID, type Project } from '@tandem/core';
+import { sequencesInUse, shownBy, usesOf } from '../../state/sequences';
+import { usesIn } from '../timeline/compoundChips';
 import { insideOf, pictureIn, type Inside } from '../timeline/compoundLook';
 
 /** What the list goes by: enough to say which compound clips there are, and in what order. */
@@ -17,37 +18,24 @@ export function compoundsOf(p: Project): PoolCompound[] {
     .map((s) => ({ seq: s.id, name: s.name }));
 }
 
-type Sequences = ReturnType<typeof everySequence>;
-
-/** The sequences that `from` leads to, through its own clips and those inside them, with itself. */
-function reachedFrom(all: Sequences, from: readonly ID[]): ReadonlySet<ID> {
-  const seen = new Set<ID>(from);
-  for (const seq of seen)
-    if (Object.hasOwn(all, seq)) for (const shown of shownOn(all[seq].clips).keys()) seen.add(shown);
-  return seen;
+/**
+ * How many clips show a compound clip, counted as `usesOf` does, with the clips that wait for a
+ * track (`lost`: `ProjectStore.hiddenClips`). 0 as well for one that is only shown inside others
+ * that nothing shows: it is as unused as they are, and goes with them.
+ */
+export function timesUsed(p: Project, seq: ID, lost: readonly Clip[] = []): number {
+  if (!sequencesInUse(p, shownBy(lost)).has(seq)) return 0;
+  // Counted for all of them together, unless one of those that wait is among the uses.
+  return lost.some((c) => c.seqId === seq) ? usesOf(p, seq, lost) : usesIn(p, seq);
 }
 
-/** The ones that are in use: the main timeline leads to them. */
-const inUse = memoByRef((all: Sequences) => reachedFrom(all, [MAIN]));
-
 /**
- * How many clips show a compound clip, counted as `usesOf` does. 0 as well for one that is only
- * shown inside others that nothing shows: it is as unused as they are, and goes with them.
+ * Whether there is a compound clip to delete as unused: one that the main timeline does not lead
+ * to, and none of `held` either: those that are open, and those that clips without a track show.
  */
-export const timesUsed = (p: Project, seq: ID): number =>
-  inUse(everySequence(p)).has(seq) ? usesIn(p, seq) : 0;
-
-/**
- * Whether there is a compound clip to delete as unused: one that nothing shows, and that is
- * neither open (`open` has those that are, by their sequences) nor inside one that is.
- */
-export function hasUnused(p: Project, open: readonly ID[]): boolean {
-  const all = everySequence(p);
-  const used = inUse(all);
-  const unused = Object.keys(all).filter((seq) => !used.has(seq));
-  if (!unused.length || !open.length) return unused.length > 0;
-  const kept = reachedFrom(all, open);
-  return unused.some((seq) => !kept.has(seq));
+export function hasUnused(p: Project, held: readonly ID[]): boolean {
+  const used = sequencesInUse(p, held);
+  return Object.keys(everySequence(p)).some((seq) => !used.has(seq));
 }
 
 /** The words for it. */

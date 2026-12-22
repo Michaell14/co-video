@@ -114,6 +114,7 @@ import {
   closeGapAt,
   closeGapOn,
   copiedAttributes,
+  copyNotes,
   duplicateClips,
   markerBeside,
   matchFrameAt,
@@ -155,7 +156,17 @@ import {
 } from './timing';
 import { FIRST_TRANSITION, useUI, type Tool } from './ui';
 import { fitView, getTimelineWidth, revealedScroll, setTimelineWidth, zoomView } from './view';
-import { enterSequence, leaveSequence, onlyCompound, openSequences, usesOf } from './sequences';
+import {
+  enterSequence,
+  leaveSequence,
+  namesTold,
+  notePlaced,
+  onlyCompound,
+  openSequences,
+  shownBy,
+  timelineName,
+  usesOf,
+} from './sequences';
 
 const ui = () => useUI.getState();
 
@@ -236,7 +247,7 @@ export function downloadBlob(blob: Blob, name: string): void {
 
 const safeName = (s: string): string => s.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Untitled';
 
-const LOCKED_TRACK = 'That track is locked. Unlock it to change its clips.';
+export const LOCKED_TRACK = 'That track is locked. Unlock it to change its clips.';
 
 const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
@@ -262,6 +273,40 @@ export const CAPTIONS_ON_MAIN =
 /** What going back says on the main timeline, which nothing leads back from. */
 export const ON_MAIN = 'You are on the main timeline.';
 
+/** What a command for the file behind a clip says of a compound clip. */
+export const NO_FILE_OF_ITS_OWN =
+  'A compound clip has no file of its own. Open it to work on the clips inside.';
+
+/** What asking a compound clip to keep its pitch says. */
+export const NO_PITCH_TO_KEEP =
+  'The sound of a compound clip plays at normal speed only, so there is no pitch to keep.';
+
+/**
+ * Whether a command that found nothing to work on was asked of compound clips: the selection holds
+ * nothing else, or, for the commands that go by the playhead where the selection has nothing for
+ * them, one is to be seen at the frame `at` and no other clip that is selected.
+ */
+function askedOfCompounds(p: Project, at: number | null = null): boolean {
+  const picked = ui().selection.flatMap((id) => (p.clips[id] ? [p.clips[id]] : []));
+  if (picked.length && picked.every(isCompound)) return true;
+  if (at === null) return false;
+  const under = (c: Clip): boolean => c.start <= at && at < clipEnd(c);
+  if (picked.some((c) => !isCompound(c) && under(c))) return false;
+  return Object.values(p.clips).some(
+    (c) => isCompound(c) && c.enabled && !p.tracks[c.trackId]?.hidden && under(c),
+  );
+}
+
+/**
+ * Bring files that have just been imported into view in the media pool, by the newest of them:
+ * the pool has them newest first, and what stands above the files can be longer than the panel. A
+ * card that arrives is seen to arrive, so it is not marked as well.
+ */
+function revealImported(assets: readonly Asset[]): void {
+  const [newest] = [...assets].sort((a, b) => b.createdAt - a.createdAt || a.name.localeCompare(b.name));
+  if (newest) ui().set({ revealAsset: { id: newest.id, mark: false } });
+}
+
 /** What an operation has to tell about what it did, as one notice. */
 function sayNotes(notes: readonly string[]): void {
   if (notes.length) toast(notes.join(' '));
@@ -285,10 +330,6 @@ function compoundFor(p: Project, clipId?: ID): Clip | string {
 
 /** Whether the things a list of words names are one thing: “opacity” is, “fades” and a list of two are not. */
 const oneThing = (words: readonly string[]): boolean => words.length === 1 && !words[0].endsWith('s');
-
-/** What a timeline is called in a sentence: a compound clip by its name. */
-const timelineName = (p: Project, seq: ID): string =>
-  seq === MAIN ? 'the main timeline' : (sequenceOf(p, seq)?.name ?? 'a compound clip');
 
 /** Whether a timeline is the same in two projects: its name and everything on it. */
 const sameTimeline = (a: Sequence | undefined, b: Sequence | undefined): boolean =>
@@ -339,13 +380,7 @@ function sayElsewhere(before: Project, after: Project, open: readonly ID[], step
   const stayed = changed.filter((id) => had(id) && has(id));
   const names = (stayed.length ? stayed : changed).map((id) => timelineName(has(id) ? after : before, id));
   const did = step === 'undo' ? 'Undid' : 'Redid';
-  toast(
-    names.length === 1
-      ? `${did} a change in ${names[0]}.`
-      : names.length === 2
-        ? `${did} changes in ${names[0]} and ${names[1]}.`
-        : `${did} changes in ${names[0]} and ${names.length - 1} other timelines.`,
-  );
+  toast(`${did} ${names.length === 1 ? 'a change' : 'changes'} in ${namesTold(names)}.`);
 }
 
 /**
@@ -602,9 +637,10 @@ function pasteClipboard(insert: boolean): void {
     if (!clips.length) return;
     // A compound clip is pasted as another clip of the same compound clip, and is left out where
     // it cannot be: inside itself, too deep, or in a project that does not have it. What is left
-    // out is said, and no room is made for it.
+    // out is said, and no room is made for it. In the project it was copied in, one that it does
+    // not have has been deleted since.
     const plain = pasteClips(p, clips, frame());
-    if (plain.leftOut) sayNotes(plain.notes);
+    if (plain.leftOut) sayNotes(ui().clipboardFrom === s.id ? copyNotes(plain.notes) : plain.notes);
     if (!plain.created.length) return;
     const room = insert ? openGapAt(p, frame(), pastedSpan(plain)) : null;
     const r = room ? pasteClips(applyPreview(p, room.edits), clips, frame()) : plain;
@@ -660,6 +696,7 @@ export const cmd = {
     const s = session();
     if (!s?.player) return;
     s.player.seek(f);
+    notePlaced();
     if (reveal) revealFrame(s.player.getFrame());
     if (ui().following !== null) ui().set({ following: null });
   },
@@ -677,6 +714,7 @@ export const cmd = {
     const s = session();
     if (!s?.player) return;
     s.player.step(delta);
+    notePlaced();
     revealFrame(s.player.getFrame());
   },
   /** Go to where the open timeline begins: inside a compound clip that is where its contents do. */
@@ -776,7 +814,11 @@ export const cmd = {
     const m = matchFrameAt(p, at, clipId ? [clipId] : ui().selection);
     if (!m || (clipId && m.clip.id !== clipId)) {
       toast(
-        clipId ? 'That clip has no media to match.' : 'Put the playhead on a clip to match its frame.',
+        clipId
+          ? 'That clip has no media to match.'
+          : askedOfCompounds(p, f)
+            ? NO_FILE_OF_ITS_OWN
+            : 'Put the playhead on a clip to match its frame.',
         'info',
       );
       return;
@@ -803,14 +845,18 @@ export const cmd = {
           .find(hasMedia) ?? matchFrameAt(p, frame())?.clip);
     if (!hasMedia(clip)) {
       toast(
-        clipId ? 'That clip has no media in the pool.' : 'Select a clip to find its media in the pool.',
+        clipId
+          ? 'That clip has no media in the pool.'
+          : askedOfCompounds(p, frame())
+            ? NO_FILE_OF_ITS_OWN
+            : 'Select a clip to find its media in the pool.',
         'info',
       );
       return;
     }
     // Only the colour workspace has no library; the audio one keeps its mixer.
     const workspace = ui().workspace === 'color' ? 'edit' : ui().workspace;
-    ui().set({ workspace, libraryTab: 'media', revealAsset: clip.assetId });
+    ui().set({ workspace, libraryTab: 'media', revealAsset: { id: clip.assetId, mark: true } });
     uncover('left');
   },
 
@@ -957,7 +1003,7 @@ export const cmd = {
     const p = s.store.get();
     const clips = effectiveSelection(p).map((id) => p.clips[id]);
     if (clips.length) {
-      ui().set({ clipboard: clips, clipboardFps: fpsOf(p.settings) });
+      ui().set({ clipboard: clips, clipboardFps: fpsOf(p.settings), clipboardFrom: s.id });
       toast(`Copied ${clips.length} clip${clips.length > 1 ? 's' : ''}`, 'info');
     }
   },
@@ -1162,7 +1208,8 @@ export const cmd = {
       const groups = rampGroups(p, effectiveSelection(p));
       // The sound of a compound clip plays at normal speed or not at all: it has no pitch to keep.
       const sound = groups.flat().filter((id) => p.clips[id].type === 'audio' && !isCompound(p.clips[id]));
-      if (!sound.length) toast('Select a sound clip to keep its pitch.', 'info');
+      if (!sound.length)
+        toast(askedOfCompounds(p) ? NO_PITCH_TO_KEEP : 'Select a sound clip to keep its pitch.', 'info');
       else patchClips(sound, { keepPitch: on ?? p.clips[sound[0]].keepPitch !== true });
     });
   },
@@ -1642,8 +1689,9 @@ export const cmd = {
   },
   /**
    * Delete a compound clip from the library, with everything in it and every clip that shows it,
-   * on whichever timeline. While clips show it that is asked about first. Whoever has it open is
-   * put back on the main timeline, this person included.
+   * on whichever timeline, or waiting for a track after theirs was removed. While clips show it
+   * that is asked about first. Whoever has it open is put back on the main timeline, this person
+   * included.
    */
   async deleteSequence(seq: ID): Promise<void> {
     const s = session();
@@ -1655,7 +1703,7 @@ export const cmd = {
     const root = s.store.root();
     const named = seq === MAIN ? null : sequenceOf(root, seq);
     if (!named) return;
-    const shown = usesOf(root, seq);
+    const shown = usesOf(root, seq, s.store.hiddenClips());
     if (shown) {
       const everyone = s.getMeta().shared ? ', for everyone working on the project' : '';
       const go = await confirm({
@@ -1673,17 +1721,23 @@ export const cmd = {
     }
     // What shows it may have changed while the question stood, so the edits are worked out now.
     const edits = deleteSequence(s.store.get(), seq);
-    if (edits.length) s.store.commit(edits);
+    if (!edits.length) return;
+    // A clip without a track is not in the project as it shows, and would come back empty.
+    const lost = s.store.hiddenClips().filter((c) => c.seqId === seq);
+    s.store.commit([...lost.map((c): Edit => ({ op: 'removeClip', id: c.id })), ...edits]);
   },
   /**
    * Delete every compound clip that nothing shows any more. The ones that are open, here or for
-   * someone else in the project, and those they show, are kept: someone is working in them.
+   * someone else in the project, and those they show, are kept: someone is working in them. So are
+   * those that a clip shows which waits for a track: restoring it is offered above the timeline.
    */
   deleteUnusedSequences(): void {
     editing((s, p) => {
-      const unused = deleteUnusedSequences(p, openSequences(p, ui().seqPath, s.peers.get()));
+      const lost = shownBy(s.store.hiddenClips());
+      const open = openSequences(p, ui().seqPath, s.peers.get());
+      const unused = deleteUnusedSequences(p, [...open, ...lost]);
       if (!unused.count) {
-        const kept = deleteUnusedSequences(p, []).count > 0;
+        const kept = deleteUnusedSequences(p, lost).count > 0;
         toast(kept ? UNUSED_OPEN : 'No compound clip is unused.', 'info');
         return;
       }
@@ -1780,7 +1834,9 @@ export const cmd = {
   },
   /**
    * Put a LUT on the selected clips. `clipId` puts it on that clip alone, on whichever timeline it
-   * is: importing the file took a while, and another timeline can have been opened since.
+   * is: importing the file took a while, and another timeline can have been opened since. It comes
+   * from the grade of that clip, which stays bypassed if it is; the clips of the selection show the
+   * LUT they were asked to.
    */
   applyLut(assetId: ID, clipId?: ID): void {
     editing((s, p) => {
@@ -1797,7 +1853,13 @@ export const cmd = {
             ({
               op: 'updateClip',
               id: c.id,
-              patch: { grade: { ...(c.grade ?? defaultGrade()), lutId: assetId, enabled: true } },
+              patch: {
+                grade: {
+                  ...(c.grade ?? defaultGrade()),
+                  lutId: assetId,
+                  ...(named ? {} : { enabled: true }),
+                },
+              },
             }) as Edit,
         ),
       );
@@ -1997,7 +2059,7 @@ export const cmd = {
       .map((id) => p.clips[id])
       .filter((c) => c && c.type === 'audio' && c.assetId);
     if (!clips.length) {
-      toast('Select one or more audio clips to normalise.');
+      toast(askedOfCompounds(p) ? NO_FILE_OF_ITS_OWN : 'Select one or more audio clips to normalise.');
       return;
     }
     toast(`Measuring ${clips.length === 1 ? 'the clip' : `${clips.length} clips`}…`);
@@ -2086,6 +2148,7 @@ export const cmd = {
     for (const f of subs) cmd.importSubtitles(await f.text());
     if (!media.length) return [];
     const assets = await s.importFiles(media);
+    revealImported(assets);
     if (assets.length) toast(`Imported ${assets.length} file${assets.length > 1 ? 's' : ''}`, 'success');
     // Footage beyond 1080p is where proxies start to pay off: offer, never impose.
     if (assets.some((a) => s.canProxy(a) && Math.min(a.width, a.height) > 1100)) {
@@ -2120,6 +2183,7 @@ export const cmd = {
       return;
     }
     const assets = await s.importFiles(files);
+    revealImported(assets);
     const by = (n: string) => assets.find((a) => a.name === n);
     const [a, b, c, music] = [by('dusk.mp4'), by('fractal.mp4'), by('aurora.mp4'), by('pulse.ogg')];
     if (!a || !b || !c) return;

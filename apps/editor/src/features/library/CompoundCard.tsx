@@ -1,13 +1,13 @@
 /** A compound clip in the media pool: a card like that of a file, opened instead of played. */
 import { CopyPlus, FolderOpen, Pencil, Plus, SquareStack, Trash2 } from 'lucide-react';
 import { memo } from 'react';
-import { formatClock, framesToSeconds, sequenceSpan, type ID } from '@tandem/core';
+import { formatClock, framesToSeconds, sequenceSpan, type Clip, type ID } from '@tandem/core';
 import { useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { cmd } from '../../state/commands';
+import { usesOf } from '../../state/sequences';
 import { cx, openContextMenu, tip } from '../../ui/core';
 import { beginDrag } from '../../ui/dnd';
 import { usingKeyboard } from '../../ui/layers';
-import { usesIn } from '../timeline/compoundChips';
 import { renameCompound } from '../timeline/renameCompound';
 import { posterOf, timesUsed, usesText } from './compounds';
 
@@ -38,6 +38,7 @@ export const CompoundCard = memo(function CompoundCard({
   selected,
   revealed,
   known,
+  lost,
   onPick,
   onCopied,
 }: {
@@ -47,6 +48,8 @@ export const CompoundCard = memo(function CompoundCard({
   revealed: boolean;
   /** It was there when the pool was opened, or has been shown since: it does not arrive again. */
   known: boolean;
+  /** The clips of the project that wait for a track: they use what they show. */
+  lost: readonly Clip[];
   onPick: (seq: ID) => void;
   /** A copy of it was made, which the pool is to point at. */
   onCopied: (seq: ID) => void;
@@ -55,7 +58,7 @@ export const CompoundCard = memo(function CompoundCard({
   useSessionMeta();
   const mayEdit = session.canEdit;
   // Each asked for by itself, so that a card is drawn again when its own answer changes.
-  const uses = useProject((p) => timesUsed(p, seq));
+  const uses = useProject((p) => timesUsed(p, seq, lost));
   const poster = useProject((p) => posterOf(p, seq));
   const open = useProject((p) => p.seq === seq);
   // As long as the clip that a drag or the add button makes of it.
@@ -121,7 +124,7 @@ export const CompoundCard = memo(function CompoundCard({
           mayEdit && 'separator',
           mayEdit && {
             // It asks first when a clip shows it, be that one inside another that is not used itself.
-            label: usesIn(session.store.get(), seq) ? 'Delete…' : 'Delete',
+            label: usesOf(session.store.get(), seq, session.store.hiddenClips()) ? 'Delete…' : 'Delete',
             icon: <Trash2 />,
             danger: true,
             onSelect: () => void removeCompound(seq, card),

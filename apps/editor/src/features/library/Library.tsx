@@ -2,6 +2,7 @@ import {
   AudioLines,
   Blend,
   BrushCleaning,
+  ChevronDown,
   CircleAlert,
   CloudDownload,
   CloudOff,
@@ -51,10 +52,18 @@ import {
   type ShapeKind,
   type TextProps,
 } from '@tandem/core';
-import { currentSession, useMediaStatus, useProject, useSession, useSessionMeta } from '../../session/hooks';
+import {
+  currentSession,
+  useLostClips,
+  useMediaStatus,
+  useProject,
+  useSession,
+  useSessionMeta,
+} from '../../session/hooks';
 import { cmd, withMarkers } from '../../state/commands';
 import { mediaAvailable } from '../../state/media';
 import { commit } from '../../state/props';
+import { shownBy } from '../../state/sequences';
 import { useUI, type LibraryTab } from '../../state/ui';
 import { confirm } from '../../ui/confirm';
 import { Button, cx, hideTip, IconButton, openContextMenu, tip, toast } from '../../ui/core';
@@ -67,6 +76,7 @@ import {
   assetUsed,
   picked,
   removalEdits,
+  removalNotice,
   replaceTarget,
   restOfDrop,
   unusedAssets,
@@ -316,11 +326,16 @@ export function Library() {
 
 /**
  * Take files out of the project, with the clips that show them and the grades that use them as a
- * LUT, on every timeline of it (`removalEdits`).
+ * LUT, on every timeline of it (`removalEdits`). What goes from a timeline that is not open is
+ * said, because it cannot be seen.
  */
 function removeAssets(ids: ID[]): void {
-  const p = currentSession()?.store.get();
-  if (p) commit(removalEdits(p, ids));
+  const session = currentSession();
+  if (!session) return;
+  const p = session.store.get();
+  commit(removalEdits(p, ids));
+  const told = session.canEdit ? removalNotice(p, ids) : null;
+  if (told) toast(told);
 }
 
 /**
@@ -446,7 +461,7 @@ function MediaPool() {
   const [chosenKind, setFilter] = useState<'all' | Asset['kind'] | 'compound'>('all');
   const reveal = useUI((s) => s.revealAsset);
   const selection = useUI((s) => s.poolSelection);
-  const [revealed, setRevealed] = useState<{ id: ID } | null>(null);
+  const [revealed, setRevealed] = useState<{ id: ID; mark: boolean } | null>(null);
   const pool = useRef<HTMLDivElement>(null);
   const [known] = useState(() => new Set(Object.keys(assets)));
   // The file a Shift press measures its run from: the one pressed last without Shift.
@@ -456,7 +471,11 @@ function MediaPool() {
   const compounds = useMemo(() => JSON.parse(written) as PoolCompound[], [written]);
   const path = useUI((s) => s.seqPath);
   const open = useMemo(() => path.map((level) => level.seq), [path]);
-  const unusedCompounds = useProject((p) => hasUnused(p, open));
+  // What a clip without a track shows is in use as well: the clip can be put on a track again.
+  const lost = useLostClips();
+  const held = useMemo(() => [...open, ...shownBy(lost)], [open, lost]);
+  const unusedCompounds = useProject((p) => hasUnused(p, held));
+  const foldedAway = useUI((s) => s.compoundsFolded);
   // The compound clip that is selected in the pool: one at a time, and none beside selected files.
   const [chosen, setChosen] = useState<ID | null>(null);
   const [knownCompounds] = useState(() => new Set(compounds.map((c) => c.seq)));
@@ -465,16 +484,19 @@ function MediaPool() {
   }, [compounds, knownCompounds]);
   // The last compound clip can go while the pool shows nothing else: it shows everything again.
   const filter = chosenKind === 'compound' && !compounds.length ? 'all' : chosenKind;
+  // Folded away, they make room for the files. Asked for by a search or by their own chip, they show.
+  const foldable = filter === 'all' && !query.trim();
+  const folded = foldable && foldedAway;
 
   // Asked to show an asset: drop whatever narrows the list and hides it, then point at its card.
   useEffect(() => {
     if (!reveal) return;
     useUI.getState().set({ revealAsset: null });
-    const asset = assets[reveal];
+    const asset = assets[reveal.id];
     if (!asset) return;
     if (filter !== 'all' && filter !== asset.kind) setFilter('all');
     if (!asset.name.toLowerCase().includes(query.trim().toLowerCase())) setQuery('');
-    setRevealed({ id: asset.id });
+    setRevealed(reveal);
   }, [reveal, assets, filter, query]);
   useEffect(() => {
     if (!revealed) return;
@@ -511,8 +533,9 @@ function MediaPool() {
   const showCopy = useCallback(
     (seq: ID) => {
       setQuery('');
+      useUI.getState().set({ compoundsFolded: false });
       pickCompound(seq);
-      setRevealed({ id: seq });
+      setRevealed({ id: seq, mark: true });
     },
     [pickCompound],
   );
@@ -689,7 +712,21 @@ function MediaPool() {
           {shownCompounds.length > 0 && (
             <div className="pool__head" role="row">
               <div role="gridcell">
-                <h3 className="lib__heading">Compound clips</h3>
+                <h3 className="lib__heading">
+                  {foldable ? (
+                    <button
+                      className="pool__fold"
+                      aria-expanded={!folded}
+                      onClick={() => useUI.getState().set({ compoundsFolded: !folded })}
+                    >
+                      <ChevronDown aria-hidden />
+                      Compound clips
+                      {folded && <span>{shownCompounds.length}</span>}
+                    </button>
+                  ) : (
+                    'Compound clips'
+                  )}
+                </h3>
                 {unusedCompounds && mayEdit && (
                   <IconButton
                     label="Delete unused compound clips"
@@ -707,18 +744,20 @@ function MediaPool() {
               </div>
             </div>
           )}
-          {shownCompounds.map((c) => (
-            <CompoundCard
-              key={c.seq}
-              seq={c.seq}
-              name={c.name}
-              selected={chosen === c.seq && !selection.length}
-              revealed={revealed?.id === c.seq}
-              known={knownCompounds.has(c.seq)}
-              onPick={pickCompound}
-              onCopied={showCopy}
-            />
-          ))}
+          {!folded &&
+            shownCompounds.map((c) => (
+              <CompoundCard
+                key={c.seq}
+                seq={c.seq}
+                name={c.name}
+                selected={chosen === c.seq && !selection.length}
+                revealed={!!revealed?.mark && revealed.id === c.seq}
+                known={knownCompounds.has(c.seq)}
+                lost={lost}
+                onPick={pickCompound}
+                onCopied={showCopy}
+              />
+            ))}
           {shownCompounds.length > 0 && list.length > 0 && (
             <div className="pool__head" role="row">
               <div role="gridcell">
@@ -730,7 +769,7 @@ function MediaPool() {
             <AssetCard
               key={a.id}
               asset={a}
-              revealed={revealed?.id === a.id}
+              revealed={!!revealed?.mark && revealed.id === a.id}
               selected={selection.includes(a.id)}
               pool={cards}
             />

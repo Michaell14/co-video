@@ -11,6 +11,7 @@ import { copyProjectMedia } from '../../session/mediaStore';
 import { createProject, deleteLocalProject, idbName, whenSynced } from '../../session/projects';
 import { registry, type ProjectEntry } from '../../session/registry';
 import { copyOfProject, notUploaded } from '../../session/whole';
+import { NEWER_NOTICE } from '../../state/access';
 import { whyNotDeleted } from './deletion';
 
 /** Run `fn` on the stored copy of a project. Whatever it commits is on the device when this resolves. */
@@ -40,6 +41,8 @@ export async function renameProject(entry: ProjectEntry, name: string): Promise<
   if (!next || next === entry.name) return;
   const renamed = await withStored(entry.id, (store) => {
     if (store.isEmpty()) return false;
+    // Nothing is written to a project of a newer layout, its name included.
+    if (store.newer) throw new Error(NEWER_NOTICE);
     store.commit([{ op: 'settings', patch: { name: next } }], { undoable: false });
     return true;
   });

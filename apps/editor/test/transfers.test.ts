@@ -1,9 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyEdits, ASSET_DEFAULTS, emptyProject, makeClip, makeTrack, type Asset } from '@tandem/core';
+import {
+  applyEdits,
+  ASSET_DEFAULTS,
+  emptyProject,
+  makeClip,
+  makeTrack,
+  type Asset,
+  type Edit,
+  type Project,
+} from '@tandem/core';
 import type { TransferResult } from '../src/session/mediaStore';
+import { Session } from '../src/session/session';
 import {
   byUrgency,
   keepUploads,
+  LOOKS_INSIDE,
+  soonestFirst,
   TransferQueue,
   TRANSFER_SLOTS,
   type Transfer,
@@ -232,6 +244,177 @@ describe('byUrgency', () => {
   it('follows the playhead', () => {
     expect(order(905)).toEqual(['far', 'near', 'under', 'pool-old', 'pool-new']);
     expect(order(0)).toEqual(['far', 'under', 'near', 'pool-old', 'pool-new']);
+  });
+});
+
+describe('how much is looked through to put files in order', () => {
+  const asset = (id: string, createdAt: number): Asset => ({
+    ...ASSET_DEFAULTS,
+    id,
+    name: id,
+    kind: 'video',
+    createdAt,
+  });
+  const files: Edit[] = ['deep', 'far', 'near', 'pool'].map((id, i) => ({
+    op: 'addAsset',
+    asset: asset(id, i),
+  }));
+
+  /** `p` with every timeline counting how often one of its clips is taken in hand. */
+  function counted(p: Project): { p: Project; looks: { main: number; inside: number } } {
+    const looks = { main: 0, inside: 0 };
+    const watch = (clips: Project['clips'], where: keyof typeof looks) =>
+      new Proxy(clips, {
+        get: (target, key) => {
+          if (typeof key === 'string' && Object.hasOwn(target, key)) looks[where]++;
+          return Reflect.get(target, key) as unknown;
+        },
+      });
+    const sequences = Object.fromEntries(
+      Object.entries(p.sequences).map(([id, s]) => [id, { ...s, clips: watch(s.clips, 'inside') }]),
+    );
+    return { p: { ...p, clips: watch(p.clips, 'main'), sequences }, looks };
+  }
+
+  const sequence = (id: string): Edit[] => [
+    { op: 'addSequence', sequence: { id, name: id, createdAt: 1 } },
+    { op: 'addTrack', track: { ...makeTrack('video', 0), id: `${id}-v`, seq: id } },
+  ];
+
+  it('stops inside a compound clip that is cut into hundreds of pieces, nearest pieces first', () => {
+    const edits: Edit[] = [...files, { op: 'addTrack', track: { ...makeTrack('video', 0), id: 'v' } }];
+    edits.push(...sequence('long'));
+    // 2,500 clips inside, and 500 pieces of the compound clip that shows them.
+    for (let i = 0; i < 2500; i++)
+      edits.push({
+        op: 'addClip',
+        clip: makeClip('video', 'long-v', { id: `c${i}`, assetId: 'deep', start: i * 10, duration: 10 }),
+      });
+    for (let i = 0; i < 500; i++)
+      edits.push({
+        op: 'addClip',
+        clip: makeClip('video', 'v', {
+          id: `p${i}`,
+          seqId: 'long',
+          start: i * 50,
+          duration: 50,
+          sourceIn: (i * 50) / 30,
+        }),
+      });
+    edits.push(
+      {
+        op: 'addClip',
+        clip: makeClip('video', 'v', { id: 'x', assetId: 'near', start: 30_000, duration: 9 }),
+      },
+      {
+        op: 'addClip',
+        clip: makeClip('video', 'v', { id: 'y', assetId: 'far', start: 90_000, duration: 9 }),
+      },
+    );
+    const { p, looks } = counted(applyEdits(emptyProject(), edits));
+    const sort = byUrgency(p, 24_900);
+    // The clips of the open timeline are all taken in hand, and none of them again and again. The
+    // ones inside are up to the limit, and then once more each as something the project uses.
+    expect(looks.main).toBeLessThanOrEqual(3 * 502);
+    expect(looks.inside).toBeLessThanOrEqual(LOOKS_INSIDE + 2 * 2500);
+    const order = Object.values(p.assets)
+      .sort(sort)
+      .map((a) => a.id);
+    // The playhead is on the last piece but one, which is looked into before the 498 ahead of it.
+    expect(order).toEqual(['deep', 'near', 'far', 'pool']);
+  });
+
+  it('stops where compound clips lie inside each other, many on every level', () => {
+    const edits: Edit[] = [...files, { op: 'addTrack', track: { ...makeTrack('video', 0), id: 'v' } }];
+    const names = ['one', 'two', 'three', 'four'];
+    for (const name of names) edits.push(...sequence(name));
+    edits.push({
+      op: 'addClip',
+      clip: makeClip('video', 'four-v', { id: 'file', assetId: 'deep', start: 0, duration: 250 }),
+    });
+    // 25 of the next on every level: 25⁴ ways down to the file.
+    ['v', ...names.slice(0, 3).map((name) => `${name}-v`)].forEach((track, level) => {
+      for (let i = 0; i < 25; i++)
+        edits.push({
+          op: 'addClip',
+          clip: makeClip('video', track, {
+            id: `${track}${i}`,
+            seqId: names[level],
+            start: i * 10,
+            duration: 10,
+            sourceIn: (i * 10) / 30,
+          }),
+        });
+    });
+    const { p, looks } = counted(applyEdits(emptyProject(), edits));
+    const sort = byUrgency(p, 0);
+    expect(looks.inside).toBeLessThanOrEqual(LOOKS_INSIDE + 1000);
+    expect(
+      Object.values(p.assets)
+        .sort(sort)
+        .map((a) => a.id)[0],
+    ).toBe('deep');
+  });
+
+  it('looks at nothing for fewer than two transfers, and orders the ones there are', () => {
+    const v = { ...makeTrack('video', 0), id: 'v' };
+    const { p, looks } = counted(
+      applyEdits(emptyProject(), [
+        ...files,
+        { op: 'addTrack', track: v },
+        { op: 'addClip', clip: makeClip('video', 'v', { assetId: 'far', start: 900, duration: 30 }) },
+        { op: 'addClip', clip: makeClip('video', 'v', { assetId: 'near', start: 90, duration: 30 }) },
+      ]),
+    );
+    const up = (assetId: string): Transfer => ({ kind: 'upload', assetId });
+    expect(soonestFirst([], p, 0)).toEqual([]);
+    expect(soonestFirst([up('far')], p, 0)).toEqual([up('far')]);
+    expect(looks).toEqual({ main: 0, inside: 0 });
+    const down: Transfer = { kind: 'download', assetId: 'near' };
+    expect(soonestFirst([up('pool'), up('far'), down], p, 0)).toEqual([down, up('far'), up('pool')]);
+  });
+
+  it('looks at every clip of the open timeline, however many there are', () => {
+    const p = applyEdits(emptyProject(), [
+      ...files,
+      { op: 'addTrack', track: { ...makeTrack('video', 0), id: 'v' } },
+    ]);
+    const many = LOOKS_INSIDE + 1;
+    const clips = Object.fromEntries(
+      Array.from({ length: many }, (_, i) => {
+        // The last one of them is the one at the playhead.
+        const start = (many - 1 - i) * 10;
+        const assetId = i === many - 1 ? 'near' : 'far';
+        return [`c${i}`, makeClip('video', 'v', { id: `c${i}`, assetId, start: start + 10, duration: 10 })];
+      }),
+    );
+    clips.c0 = { ...clips.c0, start: 5_000_000 };
+    expect(
+      Object.values(p.assets)
+        .sort(byUrgency({ ...p, clips }, 10))
+        .map((a) => a.id),
+    ).toEqual(['near', 'far', 'deep', 'pool']);
+  });
+
+  it('is what the project hands its transfers on by', () => {
+    const p = applyEdits(emptyProject(), [
+      ...files,
+      { op: 'addTrack', track: { ...makeTrack('video', 0), id: 'v' } },
+      { op: 'addClip', clip: makeClip('video', 'v', { assetId: 'far', start: 900, duration: 30 }) },
+      { op: 'addClip', clip: makeClip('video', 'v', { assetId: 'near', start: 90, duration: 30 }) },
+    ]);
+    const want = vi.fn<(wanted: Transfer[]) => void>();
+    const session = Object.assign(Object.create(Session.prototype) as object, {
+      store: { get: () => p },
+      media: { connected: true, get: (id: string) => ({ local: id !== 'near' }) },
+      meta: { player: { getFrame: () => 100 }, role: 'owner', newer: false },
+      notHeld: new Set<string>(),
+      transfers: { want },
+    });
+    (session as unknown as { syncMedia(): void }).syncMedia();
+    expect(want.mock.calls.map(([wanted]) => wanted.map((t) => `${t.kind} ${t.assetId}`))).toEqual([
+      ['check near', 'upload far', 'upload deep', 'upload pool'],
+    ]);
   });
 });
 

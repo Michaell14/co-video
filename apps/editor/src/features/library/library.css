@@ -344,6 +344,31 @@
 .pool__head .lib__heading {
   margin: 0;
 }
+/* The heading folds them away, for whoever is after the files. */
+.pool__fold {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin-left: -4px;
+  padding: 0 4px;
+  border-radius: var(--r-sm);
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+.pool__fold:hover {
+  color: var(--fg-1);
+}
+.pool__fold svg {
+  width: 12px;
+  height: 12px;
+  transition: transform var(--dur-2) var(--ease-out);
+}
+.pool__fold[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
 /* A compound clip: the stack that marks it in the timeline too, before its name and, where it has
    no picture of its own, in place of one. */
 .compound .asset__thumb {

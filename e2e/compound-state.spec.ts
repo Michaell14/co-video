@@ -11,6 +11,7 @@ import {
   type ID,
   type Project,
 } from '../packages/core/src/index';
+import { allSaid, another, watchToasts } from './compound-stage';
 import { noReloads, trackErrors } from './helpers';
 
 /**
@@ -368,6 +369,118 @@ test.describe('compound clips: what others have open', () => {
     expect(errors).toEqual([]);
     expect(guestErrors).toEqual([]);
     await context.close();
+  });
+
+  test('someone inside is told when nothing shows it any more', async ({ page, browser }) => {
+    const errors = trackErrors(page);
+    await noReloads(page);
+    const { seq, pic } = await stage(page, true);
+    const guest = await another(page, browser);
+    await watchToasts(guest.page);
+    await inPage(guest.page, `t.cmd.openCompound(${JSON.stringify(pic)});`);
+    expect(await path(guest.page)).toEqual([seq]);
+
+    await inPage(page, `t.ui.getState().select([${JSON.stringify(pic)}]);`);
+    await page.keyboard.press('Alt+Shift+g');
+    await expect.poll(async () => (await rootOf(guest.page)).clips[pic]).toBeUndefined();
+    const notice = '“Compound 1” is no longer used on any timeline. What you change here is not shown.';
+    await expect(guest.page.locator('.toast', { hasText: notice })).toBeVisible();
+    // They are left where they are, and what they do there is no news.
+    expect(await path(guest.page)).toEqual([seq]);
+    await inPage(guest.page, "t.ui.getState().select(t.session.store.get().clips ? ['red'] : []);");
+    await inPage(guest.page, 't.cmd.nudge(1);');
+    expect(await allSaid(guest.page)).toEqual([notice]);
+
+    // Whoever opens it from the library now knows that it is unused.
+    await inPage(guest.page, 't.cmd.backToParent();');
+    await inPage(guest.page, `t.cmd.openSequence(${JSON.stringify(seq)});`);
+    expect(await path(guest.page)).toEqual([seq]);
+    expect(await allSaid(guest.page)).toEqual([notice]);
+    expect(errors).toEqual([]);
+    expect(guest.errors).toEqual([]);
+    await guest.context.close();
+  });
+
+  test('following someone out of compound clips and on leaves a way back that leads outwards', async ({
+    page,
+    browser,
+  }) => {
+    const errors = trackErrors(page);
+    await noReloads(page);
+    const { seq: inner, pic } = await stage(page, true);
+    await inPage(page, `t.ui.getState().select([${JSON.stringify(pic)}, 'blue']); t.cmd.makeCompound();`);
+    const outer = Object.keys((await rootOf(page)).sequences).find((id) => id !== MAIN && id !== inner)!;
+    const ben = await another(page, browser);
+    await watchToasts(ben.page);
+    // Ann is inside, and Ben joins her there.
+    await inPage(
+      page,
+      `t.cmd.openSequence(${JSON.stringify(outer)}); t.cmd.openCompound(${JSON.stringify(pic)});`,
+    );
+    expect(await path(page)).toEqual([outer, inner]);
+    const ann = await inPage<number>(page, 'return t.session.doc.clientID;');
+    await expect
+      .poll(() => inPage(ben.page, 'return t.session.peers.get().map((p) => p.seq ?? null);'))
+      .toEqual([inner]);
+    await inPage(ben.page, `t.cmd.follow(${ann});`);
+    await expect.poll(() => path(ben.page)).toEqual([inner]);
+    // She steps out, and goes in again.
+    await page.keyboard.press('u');
+    await expect.poll(() => path(ben.page)).toEqual([outer]);
+    await inPage(page, `t.cmd.openCompound(${JSON.stringify(pic)});`);
+    await expect.poll(() => path(ben.page)).toEqual([outer, inner]);
+    await page.keyboard.press('u');
+    await expect.poll(() => path(ben.page)).toEqual([outer]);
+
+    // The compound clip that both have open goes. He is told that, and stays with her.
+    await inPage(
+      page,
+      `t.session.store.commit([...Object.values(t.session.store.root().clips)
+        .filter((c) => c.seqId === ${JSON.stringify(outer)})
+        .map((c) => ({ op: 'removeClip', id: c.id })), { op: 'removeSequence', id: ${JSON.stringify(outer)} }]);`,
+    );
+    await expect.poll(() => path(ben.page)).toEqual([]);
+    await expect(ben.page.locator('.toast', { hasText: 'Compound 2 was removed.' })).toBeVisible();
+    await inPage(page, `t.cmd.openSequence(${JSON.stringify(inner)});`);
+    await expect.poll(() => path(ben.page)).toEqual([inner]);
+    expect(await inPage(ben.page, 'return t.ui.getState().following;')).toBe(ann);
+    expect((await allSaid(ben.page)).filter((t) => t.includes('was removed'))).toEqual([
+      'Compound 2 was removed.',
+    ]);
+    expect(errors).toEqual([]);
+    expect(ben.errors).toEqual([]);
+    await ben.context.close();
+  });
+});
+
+test.describe('a project of a newer layout, on the home screen', () => {
+  test('is not given a name that is only on its card', async ({ page }) => {
+    await noReloads(page);
+    await stage(page);
+    await inPage(page, "t.cmd.renameProject('Holiday');");
+    // As it is after someone has worked on it with a newer version.
+    await inPage(page, "t.session.store.doc.getMap('meta').set('schema', 9999);");
+    // By what is on the cards: while a dialog is open, nothing outside it has a role.
+    const card = (name: string) =>
+      page.locator('.pcard', { has: page.locator('.pcard__name', { hasText: new RegExp(`^${name}$`) }) });
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem('tandem.projects.v1')))
+      .toContain('Holiday');
+    await page.goto('/#/');
+    await expect(card('Holiday')).toHaveCount(1);
+    await card('Holiday').hover();
+    await card('Holiday').getByRole('button', { name: 'Options for Holiday' }).click();
+    await page.getByRole('menuitem', { name: 'Rename…' }).click();
+    await expect(
+      page.getByRole('dialog', { name: 'Rename project' }).getByLabel('Project name'),
+    ).toBeFocused();
+    await page.keyboard.type('Work');
+    await page.keyboard.press('Enter');
+    await expect(
+      page.getByText('This project was changed by a newer version of Tandem. Reload to edit it.'),
+    ).toBeVisible();
+    await expect(card('Work')).toHaveCount(0);
+    await expect(card('Holiday')).toHaveCount(1);
   });
 });
 

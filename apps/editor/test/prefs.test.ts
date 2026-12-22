@@ -6,6 +6,7 @@ const FIRST_VISIT = {
   snapping: true,
   linkedSelection: true,
   markersFollow: true,
+  compoundsFolded: false,
   defaultTransition: 'crossDissolve',
   leftWidth: 320,
   rightWidth: 316,
@@ -26,6 +27,7 @@ describe('stored interface preferences', () => {
       snapping: false,
       linkedSelection: false,
       markersFollow: false,
+      compoundsFolded: true,
       defaultTransition: 'dipToBlack',
       leftWidth: 412.5,
       rightWidth: 280,
@@ -47,7 +49,7 @@ describe('stored interface preferences', () => {
   it('replace a switch that is not true or false, also inside the scopes', () => {
     for (const bad of ['null', '0', '1', '"false"', '{}', '[]']) {
       const prefs = readPrefs(
-        `{"snapping": ${bad}, "linkedSelection": ${bad}, "markersFollow": ${bad}, "scopes": {"waveform": ${bad}, "histogram": ${bad}}}`,
+        `{"snapping": ${bad}, "linkedSelection": ${bad}, "markersFollow": ${bad}, "compoundsFolded": ${bad}, "scopes": {"waveform": ${bad}, "histogram": ${bad}}}`,
       );
       expect(prefs, bad).toEqual(FIRST_VISIT);
     }

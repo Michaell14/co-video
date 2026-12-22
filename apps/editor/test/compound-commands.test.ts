@@ -3,19 +3,24 @@
  * actions, and what the commands that were there before do with a compound clip.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
 import {
   COMPOUND_MISSING,
+  DEFAULT_GRADE,
   MAIN,
   MAKE_NOTHING_SELECTED,
   NEST_LOOP,
   NOTE_OWN_CONTENTS,
   NOTE_SOLO,
   NOT_A_COMPOUND,
+  PASTE_FROM_ELSEWHERE,
+  ProjectStore,
   ReviewStore,
   SOUND_AT_NORMAL_SPEED,
   addCompoundToTimeline,
   deepEqual,
   everySequence,
+  instanceState,
   instancesOf,
   isRefused,
   makeClip,
@@ -25,13 +30,21 @@ import {
   type Clip,
   type ID,
   type OpResult,
-  type ProjectStore,
   type Role,
 } from '@tandem/core';
+import { restoreEdits } from '../src/features/timeline/lostClipEdits';
 import { setCurrentSession } from '../src/session/hooks';
 import type { Session } from '../src/session/session';
 import { mayEdit, refusalNotice } from '../src/state/access';
-import { MARKERS_ON_MAIN, ONE_COMPOUND, ON_MAIN, UNUSED_OPEN, cmd } from '../src/state/commands';
+import {
+  MARKERS_ON_MAIN,
+  NO_FILE_OF_ITS_OWN,
+  NO_PITCH_TO_KEEP,
+  ONE_COMPOUND,
+  ON_MAIN,
+  UNUSED_OPEN,
+  cmd,
+} from '../src/state/commands';
 import { duplicateClips, pasteable, replaceEdits } from '../src/state/edits';
 import {
   followSequences,
@@ -63,6 +76,7 @@ interface Transport extends Omit<Deck, 'getState'> {
   playing: boolean;
   getState(): { range: Deck['range']; playing: boolean };
   pause(): void;
+  step(delta: number): void;
 }
 
 function transport(frame = 0): Transport {
@@ -75,6 +89,7 @@ function transport(frame = 0): Transport {
     seek: (f) => void (t.frame = f),
     setRange: (r) => void (t.range = r),
     pause: () => void (t.playing = false),
+    step: (delta) => void (t.frame += delta),
   };
   return t;
 }
@@ -82,11 +97,17 @@ function transport(frame = 0): Transport {
 /** As much of a session as the commands ask for: a store, a playhead, who is asking and who else is there. */
 function open(
   store: ProjectStore,
-  o: { frame?: number; role?: Role; peers?: { clientId: number; seq?: ID; playhead: number }[] } = {},
+  o: {
+    frame?: number;
+    role?: Role;
+    peers?: { clientId: number; seq?: ID; playhead: number }[];
+    id?: string;
+  } = {},
 ) {
   const meta = { role: o.role ?? 'owner', newer: false, shared: false };
   const player = transport(o.frame ?? 0);
   const session = {
+    id: o.id ?? 'stage',
     store,
     review: new ReviewStore(),
     player,
@@ -133,6 +154,7 @@ const reset = () =>
     following: null,
     clipboard: [],
     clipboardFps: 0,
+    clipboardFrom: null,
     rippleMode: false,
     linkedSelection: true,
     ppf: 4,
@@ -404,6 +426,29 @@ describe('going into a compound clip and back', () => {
     expect(said()).toEqual([]);
   });
 
+  it('takes the frame along that was gone to inside, and only then', () => {
+    const { store, pic } = staged();
+    const { player } = open(store, { frame: 900 });
+    cmd.openCompound(pic);
+    expect(player.frame).toBe(200);
+    // Played to there.
+    player.seek(290);
+    cmd.backToParent();
+    expect(player.frame).toBe(900);
+    cmd.openCompound(pic);
+    // Pressed on the ruler there.
+    cmd.seek(290);
+    cmd.backToParent();
+    expect(player.frame).toBe(290);
+    player.seek(900);
+    cmd.openCompound(pic);
+    // Gone to a frame at a time.
+    cmd.step(1);
+    cmd.step(1);
+    cmd.backToParent();
+    expect(player.frame).toBe(202);
+  });
+
   it('lets someone who may only watch look inside', () => {
     const { store, pic, seq } = staged();
     open(store, { role: 'viewer' });
@@ -666,6 +711,64 @@ describe('what the library does with a compound clip', () => {
     expect(said()).toEqual(['Deleted 2 unused compound clips.']);
   });
 
+  /**
+   * “Scene” shown by nothing but its picture, which has lost its track: one person moves it to a
+   * new track and deletes the sound, while another takes that track away.
+   */
+  function lostClip() {
+    const { store, seq, pic, snd } = staged();
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(store.doc), 'remote');
+    const other = new ProjectStore(doc);
+    const { v1 } = store.get().tracks;
+    store.commit([{ op: 'addTrack', track: { ...v1, id: 'v9', order: 5 } }]);
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(store.doc), 'remote');
+    store.commit([
+      { op: 'updateClip', id: pic, patch: { trackId: 'v9', linkId: null } },
+      { op: 'removeClip', id: snd },
+    ]);
+    other.commit([{ op: 'removeTrack', id: 'v9' }]);
+    Y.applyUpdate(store.doc, Y.encodeStateAsUpdate(doc), 'remote');
+    expect(store.hiddenClips().map((c) => c.id)).toEqual([pic]);
+    expect(usesOf(store.root(), seq)).toBe(0);
+    return { store, seq, pic };
+  }
+
+  it('keeps one that a clip without a track shows: the clip can be restored', () => {
+    const { store, seq, pic } = lostClip();
+    open(store);
+    const aside = cmd.duplicateSequence(seq)!;
+    cmd.deleteUnusedSequences();
+    expect(said()).toEqual(['Deleted 1 unused compound clip.']);
+    expect(sequenceOf(store.root(), aside)).toBeNull();
+    vi.mocked(toast).mockClear();
+    cmd.deleteUnusedSequences();
+    expect(said()).toEqual(['No compound clip is unused.']);
+    // Put on a track again, it shows what it did.
+    store.commit(restoreEdits(store.get(), store.hiddenClips()));
+    const back = store.get().clips[pic];
+    expect(instanceState(store.get(), back)).toBe('ok');
+    expect(usesOf(store.root(), seq)).toBe(1);
+  });
+
+  it('asks before deleting one that only a clip without a track shows, and takes that along', async () => {
+    const { store, seq, pic } = lostClip();
+    open(store);
+    vi.mocked(confirm).mockResolvedValue(false);
+    await cmd.deleteSequence(seq);
+    expect(asked()[0].message).toBe(
+      '1 clip shows this compound clip. It is removed with it. Undo brings everything back.',
+    );
+    expect(sequenceOf(store.root(), seq)).not.toBeNull();
+    vi.mocked(confirm).mockResolvedValue(true);
+    await cmd.deleteSequence(seq);
+    expect(sequenceOf(store.root(), seq)).toBeNull();
+    expect(store.hiddenClips()).toEqual([]);
+    expect(store.undo().changed).toBe(true);
+    expect(sequenceOf(store.root(), seq)).not.toBeNull();
+    expect(store.hiddenClips().map((c) => c.id)).toEqual([pic]);
+  });
+
   it('places one at the playhead, selects it and leaves the playhead after it', () => {
     const { store, seq } = staged();
     const { player } = open(store, { frame: 600 });
@@ -814,6 +917,26 @@ describe('copying compound clips', () => {
     expect(instancesOf(store.root(), seq)).toHaveLength(2);
   });
 
+  it('says that the compound clip is gone when it was deleted from this project since', async () => {
+    const { store, seq, pic, snd } = staged();
+    open(store, { frame: 600 });
+    ui().select([pic, snd]);
+    cmd.copy();
+    await cmd.deleteSequence(seq);
+    vi.mocked(toast).mockClear();
+    const before = store.root();
+    cmd.paste();
+    cmd.pasteInsert();
+    expect(said()).toEqual([COMPOUND_MISSING, COMPOUND_MISSING]);
+    expect(store.root()).toBe(before);
+    vi.mocked(toast).mockClear();
+
+    // In another project it never was: there the reason is that it was copied somewhere else.
+    open(storeOf(plain()), { id: 'another' });
+    cmd.paste();
+    expect(said()).toEqual([PASTE_FROM_ELSEWHERE]);
+  });
+
   it('pastes what was copied inside onto the main timeline', () => {
     const { store, seq } = staged();
     const { player } = open(store);
@@ -921,8 +1044,32 @@ describe('the commands that were there before, on a compound clip', () => {
     const before = store.root();
     ui().set({ selection: [snd], linkedSelection: false });
     cmd.setKeepPitch(false);
-    expect(said()).toEqual(['Select a sound clip to keep its pitch.']);
+    expect(said()).toEqual([NO_PITCH_TO_KEEP]);
     expect(store.root()).toBe(before);
+    vi.mocked(toast).mockClear();
+    // Anything else that has no sound to keep is told what to select, as before.
+    ui().set({ selection: ['a', snd] });
+    cmd.setKeepPitch(false);
+    expect(said()).toEqual(['Select a sound clip to keep its pitch.']);
+  });
+
+  it('brings the first in the pool of several files that were imported into view', async () => {
+    const { session } = open(staged().store);
+    // As the pool has them: the newest first, and those of one moment by their name.
+    const made = [
+      { id: 'old', name: 'a.mp4', createdAt: 1 },
+      { id: 'second', name: 'c.mp4', createdAt: 2 },
+      { id: 'first', name: 'b.mp4', createdAt: 2 },
+    ];
+    Object.assign(session, { importFiles: async () => made, canProxy: () => false });
+    ui().set({ revealAsset: null });
+    await cmd.importFiles([new File([], 'a.mp4')]);
+    expect(ui().revealAsset).toEqual({ id: 'first', mark: false });
+    // Files of which none could be read leave the pool where it is.
+    Object.assign(session, { importFiles: async () => [] });
+    ui().set({ revealAsset: null });
+    await cmd.importFiles([new File([], 'a.mp4')]);
+    expect(ui().revealAsset).toBeNull();
   });
 
   it('puts no file behind a compound clip', () => {
@@ -941,12 +1088,54 @@ describe('the commands that were there before, on a compound clip', () => {
   });
 
   it('finds no file to match or to reveal for a compound clip', () => {
-    const { store, pic } = staged();
+    const { store, pic, snd } = staged();
     open(store, { frame: 230 });
     cmd.matchFrame(pic);
     cmd.revealInPool(pic);
     expect(said()).toEqual(['That clip has no media to match.', 'That clip has no media in the pool.']);
     expect(ui().sourceAsset).toBeNull();
+    vi.mocked(toast).mockClear();
+
+    // Asked for by the key or from the palette, with it under the playhead and then selected.
+    cmd.matchFrame();
+    cmd.revealInPool();
+    ui().select([pic, snd]);
+    cmd.matchFrame();
+    cmd.revealInPool();
+    expect(said()).toEqual(Array(4).fill(NO_FILE_OF_ITS_OWN));
+    expect(ui().sourceAsset).toBeNull();
+    vi.mocked(toast).mockClear();
+
+    // A clip that is selected somewhere else is not the one under the playhead. A title that is
+    // selected there is, and a compound clip that is switched off is not to be seen.
+    const over = makeClip('text', 'v2', { id: 'over', start: 225, duration: 20 });
+    store.commit([{ op: 'addClip', clip: over }]);
+    ui().select(['cap']);
+    cmd.matchFrame();
+    ui().select(['over']);
+    cmd.matchFrame();
+    ui().select([]);
+    store.commit([pic, snd].map((id) => ({ op: 'updateClip', id, patch: { enabled: false } })));
+    cmd.matchFrame();
+    // Nor is one whose track is hidden.
+    store.commit([
+      { op: 'updateClip', id: pic, patch: { enabled: true } },
+      { op: 'updateTrack', id: store.get().clips[pic].trackId, patch: { hidden: true } },
+    ]);
+    cmd.matchFrame();
+    const toMatch = 'Put the playhead on a clip to match its frame.';
+    expect(said()).toEqual([NO_FILE_OF_ITS_OWN, toMatch, toMatch, toMatch]);
+    vi.mocked(toast).mockClear();
+
+    // With nothing there at all, it is still said what to do.
+    ui().select([]);
+    cmd.seek(5000);
+    cmd.matchFrame();
+    cmd.revealInPool();
+    expect(said()).toEqual([
+      'Put the playhead on a clip to match its frame.',
+      'Select a clip to find its media in the pool.',
+    ]);
   });
 
   it('puts an effect on the picture of a compound clip and not on its sound', () => {
@@ -982,14 +1171,40 @@ describe('the commands that were there before, on a compound clip', () => {
     expect(said()).toEqual([]);
   });
 
+  it('leaves a grade bypassed that is, for the clip a LUT was imported for', () => {
+    const { store, seq, pic } = staged();
+    const off = { ...DEFAULT_GRADE, exposure: 1, enabled: false };
+    store.commit([
+      { op: 'updateClip', id: 'a', patch: { grade: off } },
+      { op: 'updateClip', id: pic, patch: { grade: off } },
+    ]);
+    open(store);
+    ui().select(['a']);
+    cmd.applyLut('lut', 'a');
+    expect(store.get().clips.a.grade).toEqual({ ...off, lutId: 'lut' });
+    // Also from another timeline than the one the clip is on.
+    cmd.openSequence(seq);
+    cmd.applyLut('lut', pic);
+    expect(store.root().clips[pic].grade).toEqual({ ...off, lutId: 'lut' });
+    // Put on whatever is selected, it is to be seen.
+    cmd.backToParent();
+    ui().select(['a']);
+    cmd.applyLut('lut');
+    expect(store.get().clips.a.grade).toEqual({ ...off, lutId: 'lut', enabled: true });
+  });
+
   it('measures no loudness for the sound of a compound clip', async () => {
     const { store, snd } = staged();
     open(store);
     const before = store.root();
     ui().set({ selection: [snd], linkedSelection: false });
     await cmd.normalizeLoudness();
-    expect(said()).toEqual(['Select one or more audio clips to normalise.']);
+    expect(said()).toEqual([NO_FILE_OF_ITS_OWN]);
     expect(store.root()).toBe(before);
+    vi.mocked(toast).mockClear();
+    ui().set({ selection: [] });
+    await cmd.normalizeLoudness();
+    expect(said()).toEqual(['Select one or more audio clips to normalise.']);
   });
 
   it('cuts a compound clip and pastes it back as a clip of the same compound clip', () => {

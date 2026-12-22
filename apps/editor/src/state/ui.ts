@@ -58,6 +58,14 @@ export interface SeqLevel {
   /** Its scroll and its zoom. */
   scrollX: number;
   ppf: number;
+  /**
+   * The frame of the inside that the playhead was put on, when it did not stand on that clip and so
+   * nothing said which frame to go to. Absent when it did: the inside then opened on the frame the
+   * clip was showing.
+   */
+  entered?: number;
+  /** The person has put the playhead of the inside somewhere themselves (see `notePlaced`). */
+  moved?: boolean;
 }
 
 export interface UIState {
@@ -79,6 +87,8 @@ export interface UIState {
    * sequence or puts it in. One switch for both: it is named after the markers it began with.
    */
   markersFollow: boolean;
+  /** The compound clips of the media pool are folded away under their heading. */
+  compoundsFolded: boolean;
   /** The transition the `Add default transition` command applies: the last one the user chose. */
   defaultTransition: string;
   /** Timeline zoom: pixels per frame. */
@@ -109,6 +119,8 @@ export interface UIState {
   clipboard: Clip[];
   /** Frame rate of the project the clipboard was copied in: its clips count in those frames. */
   clipboardFps: number;
+  /** The project the clipboard was copied in, by its id; null while nothing has been copied. */
+  clipboardFrom: string | null;
   attributes: AttributeClipboard | null;
   /** Asset shown in the source monitor, or null for the programme. */
   sourceAsset: ID | null;
@@ -119,8 +131,11 @@ export interface UIState {
    * monitor or looking at another file loses neither. The user's own, like the playhead.
    */
   sourceMarks: Record<ID, SourceMarks>;
-  /** Asset the media pool is asked to bring into view; the pool clears it once it has. */
-  revealAsset: ID | null;
+  /**
+   * Asset the media pool is asked to bring into view; the pool clears it once it has. `mark` holds
+   * its card up for a moment, for a file that was asked after among the others.
+   */
+  revealAsset: { id: ID; mark: boolean } | null;
   /** Effects just added by hand, for the inspector to bring into view; it clears them once it has looked. */
   revealEffects: ID[];
   /** The files selected in the media pool, in the order they were picked. */
@@ -146,6 +161,7 @@ export type Prefs = Pick<
   | 'snapping'
   | 'linkedSelection'
   | 'markersFollow'
+  | 'compoundsFolded'
   | 'defaultTransition'
   | 'leftWidth'
   | 'rightWidth'
@@ -263,6 +279,7 @@ export function readPrefs(stored: string | null): Prefs {
     snapping: flag(raw.snapping, true),
     linkedSelection: flag(raw.linkedSelection, true),
     markersFollow: flag(raw.markersFollow, true),
+    compoundsFolded: flag(raw.compoundsFolded, false),
     defaultTransition: name(raw.defaultTransition, FIRST_TRANSITION),
     leftWidth: size(raw.leftWidth, 320),
     rightWidth: size(raw.rightWidth, 316),
@@ -298,6 +315,7 @@ export const useUI = create<UIState>((set, get) => ({
   rippleMode: false,
   linkedSelection: persisted.linkedSelection,
   markersFollow: persisted.markersFollow,
+  compoundsFolded: persisted.compoundsFolded,
   defaultTransition: persisted.defaultTransition,
   ppf: 4,
   scrollX: 0,
@@ -318,6 +336,7 @@ export const useUI = create<UIState>((set, get) => ({
   following: null,
   clipboard: [],
   clipboardFps: 0,
+  clipboardFrom: null,
   attributes: null,
   sourceAsset: null,
   sourceCue: null,
@@ -362,6 +381,7 @@ useUI.subscribe((s) => {
           snapping: s.snapping,
           linkedSelection: s.linkedSelection,
           markersFollow: s.markersFollow,
+          compoundsFolded: s.compoundsFolded,
           defaultTransition: s.defaultTransition,
           leftWidth: s.leftWidth,
           rightWidth: s.rightWidth,

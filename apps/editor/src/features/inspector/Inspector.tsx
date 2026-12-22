@@ -91,6 +91,7 @@ import {
   type Retime,
   type SpeedGesture,
 } from '../../state/timing';
+import { whyTitleWent } from '../../state/titleLost';
 import { useUI } from '../../state/ui';
 import {
   Button,
@@ -1418,6 +1419,7 @@ function EffectsSection({ clip }: { clip: Clip }) {
 
 function TextSection({ clip }: { clip: Clip }) {
   const t = clip.text!;
+  const seq = useLiveSelect((p) => p.seq);
   const ids = [clip.id];
   const set = (patch: Partial<TextProps>, merge = false) =>
     patchClips(ids, (c) => ({ text: { ...(c.text ?? DEFAULT_TEXT), ...patch } }), merge);
@@ -1464,6 +1466,7 @@ function TextSection({ clip }: { clip: Clip }) {
           rows={3}
           ariaLabel="Text content"
           placeholder="Type something"
+          onLost={() => whyTitleWent(clip.id, seq)}
         />
         <Row label="Font">
           <Select

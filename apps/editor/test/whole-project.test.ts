@@ -19,11 +19,12 @@ import {
   viewOf,
   type Asset,
   type Clip,
+  type Edit,
   type ID,
   type Project,
 } from '@tandem/core';
 import { changeProjectFrameRate, withFrameRate } from '../src/features/inspector/frameRate';
-import { assetUsed, removalEdits, unusedAssets } from '../src/features/library/pool';
+import { assetUsed, removalEdits, removalNotice, unusedAssets } from '../src/features/library/pool';
 import { restoreEdits } from '../src/features/timeline/lostClipEdits';
 import { SoundLosses } from '../src/features/timeline/soundLoss';
 import { setCurrentSession } from '../src/session/hooks';
@@ -36,7 +37,7 @@ import { commitEdits, withMarkers } from '../src/state/follow';
 import { enterSequence, followSequences } from '../src/state/sequences';
 import { useUI } from '../src/state/ui';
 import { toast } from '../src/ui/core';
-import { deck, hostOf, plain, staged, storeOf } from './compound-stage';
+import { NOW, deck, hostOf, plain, staged, storeOf } from './compound-stage';
 
 vi.mock('../src/ui/core', async (original) => ({
   ...(await original<typeof import('../src/ui/core')>()),
@@ -129,6 +130,52 @@ describe('the media pool, with a compound clip open', () => {
     again.store.commit(removalEdits(again.store.get(), ['lut']));
     expect(again.store.get().clips.b.grade?.lutId).toBeNull();
     expect(again.store.get().assets.lut).toBeUndefined();
+  });
+
+  it('says which timelines out of sight lost something with a file', () => {
+    const { store, seq } = staged();
+    expect(removalNotice(store.get(), ['inner'])).toBe('Removed inner.mp4 and its clips in Scene.');
+    expect(removalNotice(store.get(), ['lut'])).toBe('Removed lut.cube from the grades in Scene.');
+    expect(removalNotice(store.get(), ['inner', 'lut', 'spare', 'gone'])).toBe(
+      'Removed 3 files and their clips in Scene.',
+    );
+    // What the open timeline loses can be seen, and a file that nothing uses takes nothing along.
+    expect(removalNotice(store.get(), ['outer'])).toBeNull();
+    expect(removalNotice(store.get(), ['spare'])).toBeNull();
+    expect(removalNotice(plain(), ['inner'])).toBeNull();
+    store.look(seq);
+    expect(removalNotice(store.get(), ['inner'])).toBeNull();
+    expect(removalNotice(store.get(), ['outer'])).toBe(
+      'Removed outer.mp4 and its clips in the main timeline.',
+    );
+    store.look(MAIN);
+
+    // With a clip of the file on the open timeline as well, and one, two and more others.
+    const own = { ...store.root().clips.a, start: 600, assetId: 'inner' };
+    store.commit([{ op: 'addClip', clip: { ...own, id: 'a2' } }]);
+    expect(removalNotice(store.get(), ['inner'])).toBe('Removed inner.mp4 and its clips, also in Scene.');
+    const more = (name: string, createdAt: number): Edit[] => [
+      { op: 'addSequence', sequence: { id: name, name, createdAt } },
+      { op: 'addTrack', track: { ...store.root().tracks.v1, id: `${name}-v`, seq: name } },
+      { op: 'addClip', clip: { ...own, id: `${name}-c`, trackId: `${name}-v` } },
+    ];
+    store.commit(more('Beta', NOW + 1));
+    expect(removalNotice(store.get(), ['inner'])).toBe(
+      'Removed inner.mp4 and its clips, also in Scene and Beta.',
+    );
+    store.commit(more('Gamma', NOW + 2));
+    expect(removalNotice(store.get(), ['inner'])).toBe(
+      'Removed inner.mp4 and its clips, also in Scene and 2 other timelines.',
+    );
+    // In the order they were made, whatever order they stand in, after the main timeline.
+    store.commit(more('Alpha', NOW - 1));
+    expect(removalNotice(store.get(), ['inner'])).toBe(
+      'Removed inner.mp4 and its clips, also in Alpha and 3 other timelines.',
+    );
+    store.look('Beta');
+    expect(removalNotice(store.get(), ['inner'])).toBe(
+      'Removed inner.mp4 and its clips, also in the main timeline and 3 other timelines.',
+    );
   });
 
   it('is as before for a project without compound clips', () => {

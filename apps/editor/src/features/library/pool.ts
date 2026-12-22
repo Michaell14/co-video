@@ -8,6 +8,7 @@ import {
   everySequence,
   findFreeTrack,
   isRegionFree,
+  MAIN,
   memoByRef,
   type AddAssetOptions,
   type Asset,
@@ -19,6 +20,7 @@ import {
   type TrackKind,
 } from '@tandem/core';
 import { openGapAt, type RippleSpan } from '../../state/edits';
+import { namesTold, timelineName } from '../../state/sequences';
 
 /**
  * The assets that some clip among `clips` uses: as its media, or as the LUT of its grade. Those
@@ -75,6 +77,36 @@ export function removalEdits(p: Project, ids: readonly ID[]): Edit[] {
   }
   for (const id of ids) if (p.assets[id]) edits.push({ op: 'removeAsset', id });
   return edits;
+}
+
+/**
+ * What is said once `removalEdits` has taken files out: that something of timelines the person is
+ * not looking at went with them, and of which. Null when only the open timeline lost something,
+ * which is there to be seen, or none did.
+ */
+export function removalNotice(p: Project, ids: readonly ID[]): string | null {
+  const gone = ids.filter((id) => p.assets[id]);
+  let clips = false;
+  let here = false;
+  const elsewhere: string[] = [];
+  // The main timeline first, and the compound clips after it in the order they were made.
+  const all = Object.values(everySequence(p)).sort(
+    (a, b) => Number(b.id === MAIN) - Number(a.id === MAIN) || a.createdAt - b.createdAt,
+  );
+  for (const s of all) {
+    const used = usedOn(s.clips);
+    if (!gone.some((id) => used.has(id))) continue;
+    clips ||= Object.values(s.clips).some((c) => c.assetId && gone.includes(c.assetId));
+    if (s.id === p.seq) here = true;
+    else elsewhere.push(timelineName(p, s.id));
+  }
+  if (!elsewhere.length) return null;
+  const files = gone.length === 1 ? p.assets[gone[0]].name : `${gone.length} files`;
+  const also = here ? ', also' : '';
+  const names = namesTold(elsewhere);
+  return clips
+    ? `Removed ${files} and ${gone.length === 1 ? 'its' : 'their'} clips${also} in ${names}.`
+    : `Removed ${files}${also} from the grades in ${names}.`;
 }
 
 /** How a press on a card changes the selection: it alone, added to or taken from it, or a run up to it. */

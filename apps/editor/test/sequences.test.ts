@@ -4,25 +4,35 @@ import {
   MAIN,
   ProjectStore,
   deleteSequence,
+  makeIndependent,
   innerFrameAt,
+  isRefused,
+  reaches,
+  takeApart,
+  viewOf,
+  type Edit,
   type ID,
+  type Refused,
   type Project,
   type ProjectStore as Store,
 } from '@tandem/core';
 import {
   enterSequence,
   followSequences,
+  goToPeer,
   leaveSequence,
+  notePlaced,
   rangeOfMain,
   removedNotice,
   retimedPath,
   selectedElsewhere,
   showsTheSame,
+  unusedNotice,
 } from '../src/state/sequences';
 import { useUI, type SeqLevel } from '../src/state/ui';
 import { setTimelineWidth } from '../src/state/view';
 import { toast } from '../src/ui/core';
-import { compound, deck, hostOf, staged } from './compound-stage';
+import { NOW, compound, deck, hostOf, staged } from './compound-stage';
 
 // Coming back out by itself is said in a toast: here it is only noted.
 vi.mock('../src/ui/core', async (original) => ({
@@ -201,9 +211,9 @@ describe('coming back out', () => {
     const { store, seq, pic } = staged();
     const host = hostOf(store, deck(100));
     enterSequence(host, seq, pic);
-    // Left untouched, the playhead is on the first frame of the contents: the clip's first frame.
+    // Left untouched, the playhead is on the first frame of the contents, where nobody put it.
     leaveSequence(host);
-    expect(host.player.frame).toBe(200);
+    expect(host.player.frame).toBe(100);
 
     host.player.seek(100);
     enterSequence(host, seq, pic);
@@ -216,6 +226,49 @@ describe('coming back out', () => {
     host.player.seek(320);
     leaveSequence(host);
     expect(host.player.frame).toBe(100);
+  });
+
+  it('keeps the place and the view of someone who only looked around inside', () => {
+    const { store, seq, pic } = staged();
+    const host = hostOf(store, deck(900));
+    host.player.range = { in: 880, out: 990 };
+    // The playhead is out of view as well, and stays there.
+    ui().set({ ppf: 5, scrollX: 40 });
+    enterSequence(host, seq, pic);
+    expect(host.player.frame).toBe(200);
+    // Played, not put anywhere: on a frame that the clip does show.
+    host.player.seek(260);
+    leaveSequence(host);
+    expect(host.player.frame).toBe(900);
+    expect([ui().ppf, ui().scrollX]).toEqual([5, 40]);
+    expect(host.player.range).toEqual({ in: 880, out: 990 });
+    expect(ui().selection).toEqual([pic]);
+  });
+
+  it('takes along the frame that the person put the playhead on themselves', () => {
+    const { store, seq, pic } = staged();
+    const host = hostOf(store, deck(900));
+    enterSequence(host, seq, pic);
+    host.player.seek(260);
+    notePlaced();
+    // Noted once: a step after the other changes nothing any more.
+    const path = ui().seqPath;
+    notePlaced();
+    expect(ui().seqPath).toBe(path);
+    leaveSequence(host);
+    expect(host.player.frame).toBe(260);
+
+    // Put back on the frame it was opened at, it stands where nobody needed it: as if untouched.
+    host.player.seek(900);
+    enterSequence(host, seq, pic);
+    notePlaced();
+    host.player.seek(200);
+    leaveSequence(host);
+    expect(host.player.frame).toBe(900);
+
+    // Nothing is noted on the main timeline.
+    notePlaced();
+    expect(ui().seqPath).toEqual([]);
   });
 
   it('scrolls the timeline it returns to only as far as the playhead needs', () => {
@@ -306,6 +359,88 @@ describe('a compound clip inside a compound clip', () => {
     expect(ui().selection).toEqual([pic]);
     expect(ui().ppf).toBe(4);
     expect(ui().seqPath).toEqual([]);
+  });
+
+  it('keeps the place on every timeline on the way that the person did not leave themselves', () => {
+    const { store, seq, pic, host } = nested();
+    leaveSequence(host);
+    // From where the clip is not, into “Scene” and on into “Detail”, which is not under it there either.
+    host.player.seek(40);
+    enterSequence(host, seq, pic);
+    expect(host.player.frame).toBe(200);
+    const [title] = compound(store, ['t'], 'Words').created;
+    store.commit([{ op: 'updateClip', id: title, patch: { start: 290 } }]);
+    const words = store.get().clips[title].seqId!;
+    enterSequence(host, words, title);
+    // Played inside: back out in one go, the main timeline is as it was left.
+    host.player.seek(230);
+    leaveSequence(host, 2);
+    expect(host.player.frame).toBe(40);
+
+    // Placed inside “Words”: the frame is taken along, and counts as placed in “Scene” as well.
+    enterSequence(host, seq, pic);
+    enterSequence(host, words, title);
+    host.player.seek(210);
+    notePlaced();
+    leaveSequence(host);
+    expect(host.player.frame).toBe(300);
+    leaveSequence(host);
+    // “Scene” is shown from 500 on, and begins at its frame 200.
+    expect(host.player.frame).toBe(600);
+
+    // Placed in “Scene” only: what happens in “Words” is no reason to lose that place.
+    host.player.seek(40);
+    enterSequence(host, seq, pic);
+    host.player.seek(215);
+    notePlaced();
+    enterSequence(host, words, title);
+    host.player.seek(230);
+    leaveSequence(host);
+    expect(host.player.frame).toBe(215);
+    leaveSequence(host);
+    expect(host.player.frame).toBe(515);
+  });
+
+  it('is left in one go as it is step by step, whoever put the playhead where', () => {
+    const { store, seq, pic, host, detail, detailPic } = nested();
+    store.look(detail);
+    const deep = compound(store, ['b'], 'Core');
+    store.look(seq);
+    leaveSequence(host);
+    const steps: [ID, ID][] = [
+      [seq, pic],
+      [detail, detailPic],
+      [deep.seq, deep.created[0]],
+    ];
+    const seen = new Set<string>();
+    // Every way of having placed the playhead or not in each of the three, on the clip that is
+    // gone into next and off it, and with the contents of the last one shown in part only.
+    for (let way = 0; way < 128; way++) {
+      const bit = (i: number): boolean => ((way >> i) & 1) === 1;
+      const go = (out: () => void) => {
+        ui().set({ seqPath: [], ppf: 4, scrollX: 3 });
+        store.look(MAIN);
+        host.player.seek(bit(0) ? 520 : 40);
+        steps.forEach(([to, via], i) => {
+          enterSequence(host, to, via);
+          host.player.seek(bit(1 + 2 * i) ? 215 + i : 290 + i);
+          if (bit(2 + 2 * i)) notePlaced();
+          ui().set({ scrollX: 100 * (i + 1) });
+        });
+        out();
+        return [host.player.frame, ui().scrollX, ui().selection, ui().seqPath, store.looking()];
+      };
+      for (const levels of [2, 3]) {
+        const one = go(() => leaveSequence(host, levels));
+        expect(one, `${way}, ${levels}`).toEqual(
+          go(() => {
+            for (let i = 0; i < levels; i++) leaveSequence(host);
+          }),
+        );
+        seen.add(JSON.stringify(one.slice(0, 2)));
+      }
+    }
+    expect(seen.size).toBeGreaterThan(6);
   });
 
   it('is left for the main timeline however many levels are asked for', () => {
@@ -432,6 +567,223 @@ describe('a compound clip that stops existing while it is open', () => {
   });
 });
 
+describe('following someone through compound clips', () => {
+  /** “Outer” on the main timeline, with “Inner” in it and “Core” in that; “Aside” beside them. */
+  function three() {
+    const store = staged().store;
+    const [inner, core, outer, aside] = ((): ID[] => {
+      const scene = Object.keys(store.get().sequences).find((id) => id !== MAIN)!;
+      store.look(scene);
+      const deep = compound(store, ['b'], 'Core').seq;
+      store.look(MAIN);
+      const halves = Object.values(store.get().clips).filter((c) => c.seqId === scene);
+      const around = compound(store, [...halves.map((c) => c.id), 'cap'], 'Outer').seq;
+      return [scene, deep, around, compound(store, ['a'], 'Aside').seq];
+    })();
+    return { store, inner, core, outer, aside, host: hostOf(store, deck(230)) };
+  }
+  const path = (): ID[] => ui().seqPath.map((l) => l.seq);
+  const outwards = (store: Store): void => {
+    // Whatever is open further in lies inside what is open further out.
+    const steps = path();
+    expect(store.looking()).toBe(steps.at(-1) ?? MAIN);
+    steps.forEach((seq, i) => {
+      for (const later of steps.slice(i + 1)) expect(reaches(store.root(), later, seq)).toBe(false);
+    });
+  };
+
+  it('keeps a way back that leads outwards, wherever they go', () => {
+    const { store, host, inner, core, outer, aside } = three();
+    expect(goToPeer(host, { seq: inner, playhead: 210 })).toBe(true);
+    expect(path()).toEqual([inner]);
+    // They step out: what is open here lies inside where they are now, and is left first.
+    expect(goToPeer(host, { seq: outer, playhead: 220 })).toBe(true);
+    expect(path()).toEqual([outer]);
+    outwards(store);
+    // Further in, the way there is kept, also when a step of it is left out.
+    goToPeer(host, { seq: core, playhead: 225 });
+    expect(path()).toEqual([outer, core]);
+    goToPeer(host, { seq: inner, playhead: 225 });
+    expect(path()).toEqual([outer, inner]);
+    outwards(store);
+    // Into one that has nothing to do with these.
+    goToPeer(host, { seq: aside, playhead: 120 });
+    expect(path()).toEqual([aside]);
+    goToPeer(host, { seq: core, playhead: 210 });
+    expect(path()).toEqual([core]);
+    outwards(store);
+    leaveSequence(host);
+    expect(store.looking()).toBe(MAIN);
+    expect(host.player.frame).toBe(230);
+  });
+
+  it('puts right a path that has come to be upside down', () => {
+    const { store, host, inner, core, outer, aside } = three();
+    enterSequence(host, inner);
+    enterSequence(host, aside);
+    // As it can be when clips move between compound clips while they are open.
+    enterSequence(host, outer);
+    expect(path()).toEqual([inner, aside, outer]);
+    goToPeer(host, { seq: inner, playhead: 210 });
+    expect(path()).toEqual([inner]);
+    outwards(store);
+
+    // Further in still: only the step that leads there from the main timeline is kept.
+    enterSequence(host, aside);
+    enterSequence(host, outer);
+    expect(path()).toEqual([inner, aside, outer]);
+    goToPeer(host, { seq: core, playhead: 210 });
+    expect(path()).toEqual([inner, core]);
+    outwards(store);
+  });
+
+  it('goes on to where they are when the open one is removed, and says only what is so', () => {
+    const { store, host, outer, aside } = three();
+    const peers = [{ clientId: 7, seq: aside as ID | undefined, playhead: 130 }];
+    const stop = followSequences({ ...host, peers: { get: () => peers } });
+    ui().set({ following: 7 });
+    enterSequence(host, outer);
+    store.commit(deleteSequence(store.get(), outer));
+    expect(store.looking()).toBe(aside);
+    expect(path()).toEqual([aside]);
+    expect(host.player.frame).toBe(130);
+    expect(said()).toEqual(['Outer was removed.']);
+    vi.mocked(toast).mockClear();
+
+    // They are on the main timeline by then, which is where the person goes as well.
+    peers[0] = { clientId: 7, seq: undefined, playhead: 77 };
+    store.commit(deleteSequence(store.get(), aside));
+    expect(store.looking()).toBe(MAIN);
+    expect(host.player.frame).toBe(77);
+    expect(said()).toEqual(['Aside was removed.']);
+    stop();
+    ui().set({ following: null });
+  });
+
+  it('says where someone is who followed a person that has left', () => {
+    const { store, host, outer } = three();
+    const stop = followSequences({ ...host, peers: { get: () => [] } });
+    ui().set({ following: 7 });
+    enterSequence(host, outer);
+    store.commit(deleteSequence(store.get(), outer));
+    expect(said()).toEqual([removedNotice('Outer')]);
+    stop();
+    ui().set({ following: null });
+  });
+});
+
+describe('a compound clip that nothing shows any more while it is open', () => {
+  const NOTICE = '“Scene” is no longer used on any timeline. What you change here is not shown.';
+  const done = <T extends object>(r: T | Refused): T => {
+    if (isRefused(r)) throw new Error(r.refused);
+    return r;
+  };
+
+  it('is said once when someone takes apart the last clip of it', () => {
+    const { store, seq, pic } = staged();
+    const other = fork(store);
+    const host = hostOf(store, deck(230));
+    const stop = followSequences(host);
+    enterSequence(host, seq, pic);
+    expect(said()).toEqual([]);
+    other.commit(done(takeApart(other.get(), pic)).edits);
+    send(other, store);
+    expect(store.looking()).toBe(seq);
+    expect(said()).toEqual([NOTICE]);
+    // Working on, nothing more is said of it.
+    store.commit([{ op: 'updateClip', id: 'b', patch: { name: 'on and on' } }]);
+    expect(said()).toEqual([NOTICE]);
+    // Put to use again and taken off again, it is news once more.
+    other.undo();
+    send(other, store);
+    expect(said()).toEqual([NOTICE]);
+    other.redo();
+    send(other, store);
+    expect(said()).toEqual([NOTICE, NOTICE]);
+    stop();
+  });
+
+  it('is said when the clip is deleted, or shows a copy of its own from then on', () => {
+    for (const how of ['delete', 'copy'] as const) {
+      const { store, seq, pic, snd } = staged();
+      const host = hostOf(store, deck(230));
+      const stop = followSequences(host);
+      enterSequence(host, seq, pic);
+      store.commit(
+        how === 'delete'
+          ? [
+              { op: 'removeClip', id: pic },
+              { op: 'removeClip', id: snd },
+            ]
+          : done(makeIndependent(viewOf(store.root(), MAIN), pic, NOW)).edits,
+      );
+      expect(said(), how).toEqual([NOTICE]);
+      stop();
+      vi.mocked(toast).mockClear();
+      ui().set({ seqPath: [] });
+    }
+  });
+
+  it('is said when only something that is unused itself still shows it', () => {
+    const { store, seq, pic, snd } = staged();
+    const outer = compound(store, [pic, snd], 'Outer');
+    const host = hostOf(store, deck(230));
+    const stop = followSequences(host);
+    enterSequence(host, outer.seq, outer.created[0]);
+    enterSequence(host, seq, pic);
+    store.commit(outer.created.map((id) => ({ op: 'removeClip', id })));
+    expect(said()).toEqual([NOTICE]);
+    // Out one step, the one that is open now is not used either, and that has not been said.
+    leaveSequence(host);
+    expect(said()).toEqual([NOTICE, unusedNotice('Outer')]);
+    stop();
+  });
+
+  it('is no news for one that was opened unused, until it has been in use', () => {
+    const { store, seq, pic, snd } = staged();
+    const off: Edit[] = [
+      { op: 'removeClip', id: pic },
+      { op: 'removeClip', id: snd },
+    ];
+    store.commit(off);
+    const host = hostOf(store, deck(230));
+    const stop = followSequences(host);
+    enterSequence(host, seq);
+    store.commit([{ op: 'updateClip', id: 'b', patch: { name: 'changed' } }]);
+    expect(said()).toEqual([]);
+    store.undo();
+    store.undo();
+    expect(store.root().clips[pic]).toBeDefined();
+    store.commit(off);
+    expect(said()).toEqual([NOTICE]);
+    vi.mocked(toast).mockClear();
+
+    // The same for one that was in use the last time it was open, and is opened again unused.
+    store.undo();
+    leaveSequence(host);
+    enterSequence(host, seq, pic);
+    leaveSequence(host);
+    store.commit(off);
+    enterSequence(host, seq);
+    store.commit([{ op: 'updateClip', id: 'b', patch: { name: 'once more' } }]);
+    expect(said()).toEqual([]);
+    stop();
+  });
+
+  it('does not speak of changes to someone who cannot make any', () => {
+    const { store, seq, pic, snd } = staged();
+    const host = { ...hostOf(store, deck(230)), canEdit: false };
+    const stop = followSequences(host);
+    enterSequence(host, seq, pic);
+    store.commit([
+      { op: 'removeClip', id: pic },
+      { op: 'removeClip', id: snd },
+    ]);
+    expect(said()).toEqual(['“Scene” is no longer used on any timeline.']);
+    stop();
+  });
+});
+
 describe('what is the main timeline’s while a compound clip is open', () => {
   const level = (init: Partial<SeqLevel>): SeqLevel => ({
     seq: 's',
@@ -465,6 +817,10 @@ describe('what is the main timeline’s while a compound clip is open', () => {
     // A range never closes to nothing.
     expect(retimedPath([level({ range: { in: 10, out: 11 } })], 0.4)[0].range).toEqual({ in: 4, out: 5 });
     expect(retimedPath([], 2)).toEqual([]);
+    // So does the frame the inside was opened on, by which it is told that nobody moved off it.
+    expect(retimedPath([level({ entered: 200, moved: true })], 2)).toEqual([
+      level({ entered: 400, moved: true, ppf: 2 }),
+    ]);
   });
 });
 

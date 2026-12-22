@@ -466,6 +466,7 @@ export const COMMANDS: Command[] = [
   {
     id: 'make-compound',
     title: 'Make compound clip',
+    also: 'nest nested sequence group combine precompose pre-comp',
     group: 'Timeline',
     keys: ['alt+g'],
     run: () => cmd.makeCompound(),
@@ -473,6 +474,7 @@ export const COMMANDS: Command[] = [
   {
     id: 'take-apart',
     title: 'Take apart compound clip',
+    also: 'unnest ungroup break apart decompose',
     group: 'Timeline',
     keys: ['alt+shift+g'],
     run: () => void cmd.takeApart(),
@@ -483,7 +485,7 @@ export const COMMANDS: Command[] = [
   {
     id: 'back-to-parent',
     title: 'Back to the timeline outside',
-    also: 'leave compound clip',
+    also: 'main timeline parent timeline leave compound clip',
     group: 'Timeline',
     keys: ['u'],
     run: () => cmd.backToParent(),

@@ -49,7 +49,7 @@ import { idbName, whenSynced } from './projects';
 import { getUser, isPoster, ownsProject, registry, setUser } from './registry';
 import { availabilityOf, tooLargeNotice, turnedAwayNotice } from './saving';
 import { NEEDS_NEWER_VERSION, SyncProvider, type SyncStatus } from './sync';
-import { byUrgency, keepUploads, repointEdits, TransferQueue, type Transfer } from './transfers';
+import { keepUploads, repointEdits, soonestFirst, TransferQueue, type Transfer } from './transfers';
 
 type Listener = () => void;
 
@@ -1442,7 +1442,7 @@ export class Session {
     const p = this.store.get();
     const playhead = Math.floor(this.meta.player?.getFrame() ?? 0);
     const wanted: Transfer[] = [];
-    for (const a of Object.values(p.assets).sort(byUrgency(p, playhead))) {
+    for (const a of Object.values(p.assets)) {
       const st = this.media.get(a.id);
       if (st.local && !a.uploaded) {
         if (this.canEdit) wanted.push({ kind: 'upload', assetId: a.id });
@@ -1453,7 +1453,7 @@ export class Session {
         wanted.push({ kind: 'check', assetId: a.id });
       }
     }
-    this.transfers.want(wanted);
+    this.transfers.want(soonestFirst(wanted, p, playhead));
   }
 
   /**
