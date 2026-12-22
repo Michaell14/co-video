@@ -1422,6 +1422,10 @@ test.describe('tooltips', () => {
     await rest();
     await show('effects');
     const effect = page.locator('.fx-grid .fx', { hasText: 'Gaussian Blur' });
+    // In view before the pointer comes to it: a hover that has to scroll first can have the page told of
+    // that scroll once the pointer is there, which rightly takes the tooltip away again.
+    await effect.scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await effect.hover();
     await expect(tooltip).toBeVisible();
     const said = (await tooltip.textContent())!;

@@ -24,7 +24,7 @@ test.beforeEach(({ page }) => noReloads(page));
 
 const field = (page: Page): Locator => page.getByLabel('Title text');
 const inspectorField = (page: Page): Locator => page.getByLabel('Text content');
-const toast = (page: Page, text: string): Locator => page.locator('.toast', { hasText: text });
+const toast = (page: Page, text: string | RegExp): Locator => page.locator('.toast', { hasText: text });
 
 /** Put a title on the timeline at the playhead, without going on to type into it. */
 function addTitle(page: Page, text: Record<string, unknown> = {}, clip: Record<string, unknown> = {}) {
@@ -1255,7 +1255,9 @@ test.describe('typing on after the title has gone', () => {
           .poll(() => ben.evaluate(() => document.activeElement === document.body), where)
           .toBe(true);
         // Said as it happens, and not only once a key has done nothing.
-        await expect(toast(ben, words + GO_ON), where).toBeVisible();
+        // The whole of it: the sentence of the turn before can still be there, and one ends in the other.
+        const whole = new RegExp(`^${(words + GO_ON).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+        await expect(toast(ben, whole).last(), where).toBeVisible();
         // Every letter of these has a shortcut, and the keys that edit a text have some as well.
         await ben.keyboard.type(' was sweet, we swam; jklm hvbn 12+-[]');
         for (const key of ['Enter', 'Backspace', 'Delete', 'ArrowLeft', 'Shift+ArrowRight', 'Home', 'A'])

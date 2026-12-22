@@ -1855,9 +1855,22 @@ test.describe('home screen', () => {
       return route.fulfill({ status: 404, json: { error: 'No such project' } });
     });
 
+    // Noted from the first moment on: on a slow start the message can be gone before the editor is there.
+    await page.addInitScript(() => {
+      const seen: string[] = ((window as any).__toasts = []);
+      new MutationObserver((records) => {
+        for (const r of records)
+          for (const n of Array.from(r.addedNodes))
+            if (n instanceof HTMLElement)
+              for (const t of [n, ...Array.from(n.querySelectorAll('.toast'))])
+                if (t.classList.contains('toast')) seen.push(t.textContent ?? '');
+      }).observe(document, { childList: true, subtree: true });
+    });
     await page.reload();
     await editorReady(page);
-    await expect(toast(page, 'The collaboration server no longer accepts your link')).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => ((window as any).__toasts as string[]).join('\n')))
+      .toContain('The collaboration server no longer accepts your link');
     expect(asked).toBe(1);
     expect(await clipTypes(page)).toEqual(['text']);
     const entry = (await registry(page))[0];
