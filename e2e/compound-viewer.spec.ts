@@ -83,7 +83,7 @@ test.describe('compound clips in the viewer', () => {
     expect(await press(page, 0.25, 0.2)).toEqual(['back']);
     expect(await press(page, 0.25, 0.5)).toEqual([pic]);
     // Selected, it is moved and scaled as the whole frame that it is.
-    expect(await outline(page)).toEqual(WHOLE);
+    await expect.poll(() => outline(page)).toEqual(WHOLE);
 
     // Half the size and a quarter to the right: what is inside goes with it.
     await commit(page, [
@@ -96,12 +96,14 @@ test.describe('compound clips in the viewer', () => {
     expect(await press(page, 0.25, 0.5)).toEqual(['back']);
     expect(await press(page, 0.9, 0.5)).toEqual(['back']);
     expect(await press(page, 0.625, 0.5)).toEqual([pic]);
-    expect(await outline(page)).toEqual([
-      [0.5, 0.25],
-      [1, 0.25],
-      [0.5, 0.75],
-      [1, 0.75],
-    ]);
+    await expect
+      .poll(() => outline(page))
+      .toEqual([
+        [0.5, 0.25],
+        [1, 0.25],
+        [0.5, 0.75],
+        [1, 0.75],
+      ]);
 
     // Once its contents have ended there is nothing of it to press, though the clip goes on.
     await commit(page, [{ op: 'updateClip', id: pic, patch: { duration: 110 } }]);
@@ -130,7 +132,7 @@ test.describe('compound clips in the viewer', () => {
     await expect(chip(page)).toHaveAccessibleName('Inside “Opening”');
     await expect(chip(page).locator('.inside__name')).toHaveText('Inside “Opening”');
     // Going in moves nothing, and the chip is beside the picture, not on it.
-    expect(await frameBox(page)).toEqual(before);
+    await expect.poll(() => frameBox(page)).toEqual(before);
     expect(await touch(chip(page), page.locator('.viewer__frame'))).toBe(false);
     // The title does what a title does: another double-click types into it.
     await page.mouse.dblclick(...(await at(page, 0.5, 0.5)));
@@ -143,7 +145,7 @@ test.describe('compound clips in the viewer', () => {
     await page.keyboard.press('u');
     await expect(chip(page)).toHaveCount(0);
     expect((await where(page)).looking).toBe(MAIN);
-    expect(await frameBox(page)).toEqual(before);
+    await expect.poll(() => frameBox(page)).toEqual(before);
 
     // In again, and out by the button from the keyboard: the button goes, the keyboard stays near.
     await page.mouse.dblclick(...(await at(page, 0.5, 0.5)));

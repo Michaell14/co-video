@@ -90,7 +90,7 @@ test.describe('compound clips in the media pool', () => {
     ]);
     await select(page, ['film', 'tone']);
     await page.keyboard.press('Alt+g');
-    expect(await heads(page)).toEqual(['Compound clips', 'Files']);
+    await expect.poll(() => heads(page)).toEqual(['Compound clips', 'Files']);
     const card = cardOf(page, 'Compound 1');
     await expect(card).toBeVisible();
     await expect(card.locator('.asset__dur')).toHaveText('0:01');
@@ -109,7 +109,7 @@ test.describe('compound clips in the media pool', () => {
     await expect(card).toBeVisible();
     await page.locator('.pool .chips .chip', { hasText: 'Video' }).click();
     await expect(card).toHaveCount(0);
-    expect(await heads(page)).toEqual([]);
+    await expect.poll(() => heads(page)).toEqual([]);
     await page.locator('.pool .chips .chip', { hasText: 'All' }).click();
     // Searched by name, among the files.
     const search = page.getByRole('textbox', { name: 'Search media' });
@@ -145,7 +145,9 @@ test.describe('compound clips in the media pool', () => {
 
     // The menu, and the clip it puts down where the playhead is.
     await menuOf(page, 'Compound 1');
-    expect(await entries(page)).toEqual(['Open', 'Add at the playhead', 'Rename…', 'Duplicate', 'Delete…']);
+    await expect
+      .poll(() => entries(page))
+      .toEqual(['Open', 'Add at the playhead', 'Rename…', 'Duplicate', 'Delete…']);
     await seek(page, 40);
     await entry(page, 'Add at the playhead').click();
     await expect
@@ -188,7 +190,7 @@ test.describe('compound clips in the media pool', () => {
     await copy.focus();
     await page.keyboard.press('Delete');
     await expect(copy).toHaveCount(0);
-    expect(await listed(page)).toEqual(['Harbour']);
+    await expect.poll(() => listed(page)).toEqual(['Harbour']);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     // The clips on the timeline were not what the key was for.
     expect(await laid(page)).toHaveLength(4);
@@ -206,7 +208,7 @@ test.describe('compound clips in the media pool', () => {
     await question.getByRole('button', { name: 'Delete compound clip' }).click();
     await expect(cardOf(page, 'Harbour')).toHaveCount(0);
     expect(await laid(page)).toEqual([]);
-    expect(await heads(page)).toEqual([]);
+    await expect.poll(() => heads(page)).toEqual([]);
     await expect(page.locator('.pool .asset[aria-label="red.webm"] .asset__used')).toHaveCount(0);
     // One step back brings it all back, the clips and what was inside them.
     await page.keyboard.press('Control+z');
@@ -251,7 +253,7 @@ test.describe('compound clips in the media pool', () => {
     await sweep.focus();
     await page.keyboard.press('Enter');
     await expect(toast(page, 'Deleted 2 unused compound clips.')).toBeVisible();
-    expect(await listed(page)).toEqual(['Compound 1 copy']);
+    await expect.poll(() => listed(page)).toEqual(['Compound 1 copy']);
     await expect(sweep).toHaveCount(0);
     // The button is gone with what it was for; the keyboard goes on in the pool.
     await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('.pool'))).toBe(true);
@@ -384,7 +386,7 @@ test.describe('compound clips in the media pool', () => {
 
     // Into itself.
     await clipOf(page, pic.id).dblclick({ position: { x: 30, y: 34 } });
-    expect(await crumbs(page)).toEqual(['Main timeline', 'Compound 1']);
+    await expect.poll(() => crumbs(page)).toEqual(['Main timeline', 'Compound 1']);
     await carry(page, await gripOf(cardOf(page, 'Compound 1')), await at(page, 60, 'v1'));
     await expect(carried).toHaveAttribute('data-refused', 'true');
     expect(await cursor()).toBe('no-drop');
@@ -445,10 +447,10 @@ test.describe('compound clips in the media pool', () => {
     const { page: b, close } = await joinedBy(page, browser, 'viewer', pic.id);
     const errorsB = trackErrors(b);
     await menuOf(b, 'Compound 1');
-    expect(await entries(b)).toEqual(['Open']);
+    await expect.poll(() => entries(b)).toEqual(['Open']);
     await entry(b, 'Open').click();
     await expect.poll(async () => (await where(b)).looking).toBe(seq);
-    expect(await crumbs(b)).toEqual(['Main timeline', 'Compound 1']);
+    await expect.poll(() => crumbs(b)).toEqual(['Main timeline', 'Compound 1']);
     await b.keyboard.press('u');
     expect((await where(b)).looking).toBe(MAIN);
     await expect(cardOf(b, 'Compound 1').getByRole('button')).toHaveCount(0);

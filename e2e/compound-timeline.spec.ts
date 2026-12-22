@@ -153,17 +153,19 @@ test.describe('compound clips on the timeline', () => {
 
     // In: the row with the way back takes its own height from the lanes, and nothing else moves.
     const before = await layout(page);
-    expect(await crumbs(page)).toEqual([]);
+    await expect.poll(() => crumbs(page)).toEqual([]);
     await open(page, pic.id);
     await expect(page.locator('.crumbs')).toBeVisible();
-    expect(await crumbs(page)).toEqual(['Main timeline', 'Compound 1']);
+    await expect.poll(() => crumbs(page)).toEqual(['Main timeline', 'Compound 1']);
     await expect(page.locator('.crumbs [aria-current="location"]')).toHaveText('Compound 1');
     const row = (await page.locator('.crumbs').boundingBox())!.height;
     expect(row).toBeLessThan(40);
-    expect(await layout(page)).toEqual({
-      ...before,
-      ruler: { ...before.ruler, y: before.ruler.y + row },
-    });
+    await expect
+      .poll(() => layout(page))
+      .toEqual({
+        ...before,
+        ruler: { ...before.ruler, y: before.ruler.y + row },
+      });
     await expect(clipOf(page, 'film')).toBeVisible();
     await expect(clipOf(page, 'solid')).toHaveCount(0);
     expect(await where(page)).toMatchObject({ looking: seq, path: [seq] });
@@ -178,7 +180,7 @@ test.describe('compound clips on the timeline', () => {
     // Out by the name of the main timeline: everything is where it was, and the clip is up to date.
     await page.locator('.crumbs').getByRole('button', { name: 'Main timeline', exact: true }).click();
     await expect(page.locator('.crumbs')).toHaveCount(0);
-    expect(await layout(page)).toEqual(before);
+    await expect.poll(() => layout(page)).toEqual(before);
     expect(await where(page)).toMatchObject({ looking: MAIN, path: [] });
     await expect.poll(async () => hue(await painted(page, pic.id), 130, 230)).toBe('red');
     await expect.poll(async () => hue(await painted(page, pic.id), 10, 110)).toBe('other');
@@ -391,9 +393,9 @@ test.describe('compound clips on the timeline', () => {
     const behind = (await painted(page, pic.id)).slice(123, 140);
     expect(Math.max(...behind.map((column) => column.r))).toBeLessThan(60);
     // A line every 7 pixels over 105 of them, on both halves, and none where there is something.
-    expect(await stripes(page, pic.id, 125, 230)).toBeGreaterThanOrEqual(14);
-    expect(await stripes(page, snd.id, 125, 230)).toBeGreaterThanOrEqual(14);
-    expect(await stripes(page, pic.id, 10, 75)).toBeLessThan(3);
+    await expect.poll(() => stripes(page, pic.id, 125, 230)).toBeGreaterThanOrEqual(14);
+    await expect.poll(() => stripes(page, snd.id, 125, 230)).toBeGreaterThanOrEqual(14);
+    await expect.poll(() => stripes(page, pic.id, 10, 75)).toBeLessThan(3);
 
     // Outside it is cut at both ends: 10 frames off the head and 25 off the tail.
     await cutShort('v1', 40, 15);
@@ -429,7 +431,7 @@ test.describe('compound clips on the timeline', () => {
     await expect.poll(() => chips(page, pic.id)).toContain('missing');
     // There is no name to change of one that is gone.
     await menuOf(page, pic.id);
-    expect(await entries(page)).toContain('Take apart');
+    await expect.poll(() => entries(page)).toContain('Take apart');
     expect(await entries(page)).not.toContain('Rename…');
     await page.keyboard.press('Escape');
     await open(page, pic.id, 15);
@@ -591,7 +593,9 @@ test.describe('compound clips on the timeline', () => {
       inPage(page, (t) => Object.values(t.session.store.get().clips as Record<string, Clip>)[0].id);
     for (let level = 1; level <= 3; level++) {
       await open(page, await topmost());
-      expect(await crumbs(page)).toEqual(['Main timeline', 'Reel', 'Act one', names[0]].slice(0, level + 1));
+      await expect
+        .poll(() => crumbs(page))
+        .toEqual(['Main timeline', 'Reel', 'Act one', names[0]].slice(0, level + 1));
     }
 
     // In a narrow window the short names are whole still, and the open one can be read.
@@ -635,7 +639,7 @@ test.describe('compound clips on the timeline', () => {
     // Two levels at once, by the name; and from there one, by the button.
     await page.locator('.crumbs').getByRole('button', { name: 'Reel', exact: true }).click();
     expect(await where(page)).toMatchObject({ looking: all.Reel, path: [all.Reel] });
-    expect(await crumbs(page)).toEqual(['Main timeline', 'Reel']);
+    await expect.poll(() => crumbs(page)).toEqual(['Main timeline', 'Reel']);
     await page.locator('.crumbs__back').click();
     expect(await where(page)).toMatchObject({ looking: MAIN, path: [] });
     // A fifth level is refused in words, and nothing is made.
@@ -737,7 +741,7 @@ test.describe('compound clips on the timeline', () => {
     );
     await expect(clipOf(page, snd.id).locator('[data-chip="lost"]')).toHaveText('Sound stops');
     await expect(clipOf(page, snd.id)).toHaveAttribute('aria-label', /its sound stopped decoding at 0:00.15/);
-    expect(await chips(page, pic.id)).toEqual(['linked']);
+    await expect.poll(() => chips(page, pic.id)).toEqual(['linked']);
     // Inside, the clip whose file it is says so itself.
     await open(page, snd.id);
     await expect(clipOf(page, 'tone')).toHaveAttribute('aria-label', /its sound stopped decoding at 0:00.15/);
@@ -768,7 +772,7 @@ test.describe('compound clips on the timeline', () => {
     await zoom(page, ppf);
     await expect(clipOf(page, pic.id).locator('[data-chip="offline"]')).toHaveText('Offline');
     await expect(clipOf(page, pic.id)).toHaveAttribute('aria-label', /media offline/);
-    expect(await chips(page, snd.id)).toEqual(['lost', 'linked']);
+    await expect.poll(() => chips(page, snd.id)).toEqual(['lost', 'linked']);
     expect(Object.keys((await root(page)).sequences)).toContain(seq);
     expect(problems(errors)).toEqual([]);
   });
