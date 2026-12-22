@@ -451,7 +451,9 @@ export class TimelineMedia {
     if (problem.reason === 'decode-error' && problem.lost === 'all' && asset && !this.wave.done(assetId)) {
       let clips = this.unsettled.get(assetId);
       if (!clips) this.unsettled.set(assetId, (clips = new Map()));
-      if (!clips.has(problem.clipId)) clips.set(problem.clipId, { problem, project });
+      // Inside a compound clip there can be several clips of one file, told apart by their keys.
+      const clip = `${problem.clipId} ${problem.key ?? ''}`;
+      if (!clips.has(clip)) clips.set(clip, { problem, project });
       this.wave.get(assetId, asset.duration);
       return;
     }

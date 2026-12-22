@@ -3,7 +3,7 @@
  * presets). Unlike HTML5 DnD this gives drop targets live pointer positions, which the timeline
  * needs to draw an exact, snapped preview of where a clip will land.
  */
-import { GripVertical } from 'lucide-react';
+import { Ban, GripVertical } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { create } from 'zustand';
 import type { ShapeProps, TextProps } from '@tandem/core';
@@ -19,7 +19,9 @@ export type DragPayload =
   | { kind: 'transition'; type: string }
   | { kind: 'text'; text: Partial<TextProps> }
   | { kind: 'shape'; shape: Partial<ShapeProps> }
-  | { kind: 'generator'; type: 'solid' | 'adjustment' };
+  | { kind: 'generator'; type: 'solid' | 'adjustment' }
+  /** A compound clip of the library, by the sequence it shows. */
+  | { kind: 'compound'; seq: string };
 
 interface DragState {
   payload: DragPayload | null;
@@ -29,6 +31,19 @@ interface DragState {
 }
 
 export const useDrag = create<DragState>(() => ({ payload: null, label: '', x: 0, y: 0 }));
+
+/** Whether what is being dragged would be turned down where the pointer is. */
+const useRefused = create<{ refused: boolean }>(() => ({ refused: false }));
+
+/**
+ * Say, while something is dragged, that it cannot be dropped where it is held right now, or that
+ * it can again: the pointer and what is carried show it. Every drag begins as one that can.
+ */
+export function refuseDrop(refused: boolean): void {
+  if (useRefused.getState().refused === refused) return;
+  useRefused.setState({ refused });
+  if (useDrag.getState().payload) document.body.style.cursor = refused ? 'no-drop' : 'grabbing';
+}
 
 type DropHandler = (payload: DragPayload, x: number, y: number) => boolean;
 const handlers = new Set<DropHandler>();
@@ -77,6 +92,9 @@ export function beginDrag(
         for (const h of Array.from(handlers)) if (h(payload, ev.clientX, ev.clientY)) break;
       }
       useDrag.setState({ payload: null });
+      refuseDrop(false);
+      // A target that takes its refusal back as the drop is over has set the cursor again.
+      document.body.style.cursor = '';
     } else if (!cancelled && !repeated) onClick?.();
   };
   const up = (ev: PointerEvent) => finish(ev, false);
@@ -95,6 +113,7 @@ export function DragLayer() {
   const ref = useRef<HTMLDivElement>(null);
   const active = useDrag((s) => !!s.payload);
   const label = useDrag((s) => s.label);
+  const refused = useRefused((s) => s.refused);
   useEffect(
     () =>
       useDrag.subscribe((s) => {
@@ -105,8 +124,13 @@ export function DragLayer() {
   if (!active) return null;
   const { x, y } = useDrag.getState();
   return (
-    <div ref={ref} className="drag-ghost" style={{ transform: `translate(${x + 12}px, ${y + 14}px)` }}>
-      <GripVertical />
+    <div
+      ref={ref}
+      className="drag-ghost"
+      data-refused={refused || undefined}
+      style={{ transform: `translate(${x + 12}px, ${y + 14}px)` }}
+    >
+      {refused ? <Ban /> : <GripVertical />}
       {label}
     </div>
   );

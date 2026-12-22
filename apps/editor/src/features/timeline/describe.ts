@@ -12,6 +12,7 @@ import {
 } from '@tandem/core';
 import type { DecoderGap } from '@tandem/engine';
 import { faultSpoken, soundLossSpoken } from '../library/fault';
+import { compoundFacts, STATE_SPOKEN, type CompoundFacts } from './compoundChips';
 import type { SoundGap } from './soundLoss';
 
 /** A frame as it is read out: minutes, seconds and frames, with hours only when there are any. */
@@ -21,7 +22,11 @@ export function spokenTime(frame: number, settings: Project['settings']): string
   return `${head}:${seconds}.${frames}`;
 }
 
-/** The name a clip goes by: what a title says, else the name of its media, else what kind it is. */
+/**
+ * The name a clip goes by: what a title says, else the name of its media, else what kind it is. A
+ * compound clip without a name of its own goes by that of the sequence it shows, which only the
+ * project it is in knows (see `compoundFacts`).
+ */
 export function clipName(clip: Clip): string {
   if (clip.type === 'text' && clip.text) return clip.text.content.replace(/\s+/g, ' ').trim() || 'Text';
   return clip.name || clip.type;
@@ -54,22 +59,25 @@ export interface ClipTrouble {
 
 /**
  * A clip in words: its name, its track and the time it takes up, the ramp its speed is on, and
- * anything wrong with it.
+ * anything wrong with it. Of a compound clip (`compound`) also that it is one, and what there is
+ * to say of what it shows.
  */
 export function describeClip(
   clip: Clip,
   track: string,
   settings: Project['settings'],
   trouble: ClipTrouble = {},
+  compound: CompoundFacts | null = null,
 ): string {
   const parts = [
-    clipName(clip),
+    ...(compound ? [compound.name, 'compound clip'] : [clipName(clip)]),
     track,
     `${spokenTime(clip.start, settings)} to ${spokenTime(clipEnd(clip), settings)}`,
   ];
   if (clip.ramp && !clip.freeze) parts.push(`speed ramp ${rampSpeeds(clip, settings)}`);
   if (!clip.enabled) parts.push('disabled');
-  if (trouble.offline) parts.push('media offline');
+  if (compound && compound.state !== 'ok') parts.push(STATE_SPOKEN[compound.state]);
+  if (trouble.offline && compound?.state !== 'missing') parts.push('media offline');
   if (trouble.undecodable) {
     parts.push(faultSpoken(clip.type === 'audio' ? 'audio' : 'video', trouble.gap ?? null));
   }
@@ -77,7 +85,9 @@ export function describeClip(
     const { lost, frame } = trouble.soundLost;
     parts.push(soundLossSpoken(lost, frame === null ? null : spokenTime(frame, settings)));
   }
+  if (compound?.silent) parts.push('silent at this speed');
   if (trouble.overlapping) parts.push('overlaps another clip');
+  if (compound && compound.uses > 1) parts.push(`shown by ${compound.uses} clips`);
   return parts.join(', ');
 }
 
@@ -97,7 +107,13 @@ export function describeSelection(p: Project, ids: readonly ID[]): string {
   const group = first.linkId !== null && clips.every((c) => c.linkId === first.linkId);
   if (clips.length > 1 && !group) return `${clips.length} clips selected`;
   const track = p.tracks[first.trackId];
-  const said = describeClip(first, track ? trackLabel(p, track) : '', p.settings);
+  const said = describeClip(
+    first,
+    track ? trackLabel(p, track) : '',
+    p.settings,
+    {},
+    compoundFacts(p, first),
+  );
   const linked = clips.length - 1;
   return linked ? `${said}, with ${linked === 1 ? 'its linked clip' : `${linked} linked clips`}` : said;
 }

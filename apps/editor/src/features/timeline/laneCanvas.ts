@@ -1,6 +1,7 @@
 /** Canvas painting for a track lane: filmstrips for picture clips, waveforms for sound. */
-import { animated, CLIP_TYPE_COLORS, dbToGain, hexToRgb, type Clip, type Project } from '@tandem/core';
+import { animated, clipColor, dbToGain, hexToRgb, type Clip, type Project } from '@tandem/core';
 import { canvasTheme, type CanvasTheme } from './canvasTheme';
+import { emptyStretches, lacksFile, soundColumns, tilePicture, type Stretch } from './compoundLook';
 import { columnPeak, loadedEdge, tileStep, tileTime } from './laneTimes';
 import { clipWidth, LABEL_H, LABEL_MIN_W, LABEL_TINT, NARROW_W } from './layout';
 import { clipBody, LEVEL_MIN_H, levelCurve } from './levelLine';
@@ -43,8 +44,9 @@ export function drawLane(
     const x0 = clip.start * ppf - scrollX;
     const w = clip.duration * ppf;
     if (x0 + w < 0 || x0 > width) continue;
-    const color = clip.label ?? CLIP_TYPE_COLORS[clip.type];
+    const color = clipColor(clip);
     const asset = clip.assetId ? project.assets[clip.assetId] : undefined;
+    const empties = clip.seqId != null ? emptyStretches(project, clip) : NOTHING;
     const visL = Math.max(0, x0);
     const visR = Math.min(width, x0 + w);
 
@@ -62,7 +64,10 @@ export function drawLane(
     // short clips keeps its band of colour instead of breaking into darker gaps. It is the strip
     // of a clip with room for its name in every respect: red when the media is missing.
     if (!compact && boxW <= LABEL_MIN_W) {
-      const missing = !!clip.assetId && (!asset || offline.has(clip.assetId));
+      const missing =
+        clip.seqId != null
+          ? lacksFile(project, clip, offline)
+          : !!clip.assetId && (!asset || offline.has(clip.assetId));
       ctx.fillStyle = missing ? theme.offlineLabel : tint(color, 1, LABEL_TINT);
       ctx.fillRect(visL, 0, visR - visL, LABEL_H);
     }
@@ -79,6 +84,9 @@ export function drawLane(
         theme,
       );
       if (bodyH >= LEVEL_MIN_H) drawLevel(ctx, clip, { x0, visL, visR, top, bodyH, ppf }, theme);
+    } else if (clip.seqId != null) {
+      if (bodyH > 8)
+        drawInside(ctx, project, clip, empties, { x0, visL, visR, top, bodyH, ppf }, media, theme);
     } else if (asset && bodyH > 8) {
       const aspect = asset.width > 0 && asset.height > 0 ? asset.width / asset.height : 16 / 9;
       const th = bodyH;
@@ -105,8 +113,102 @@ export function drawLane(
       ctx.fillStyle = theme.thumbShade;
       ctx.fillRect(visL, top, visR - visL, th);
     }
+    for (const empty of empties) drawEmpty(ctx, empty, { x0, visL, visR, top, bodyH, ppf }, theme);
     ctx.restore();
   }
+}
+
+const NOTHING: readonly Stretch[] = [];
+
+/** Where a clip lies on the canvas, and the part of it that is painted. */
+interface Body {
+  x0: number;
+  visL: number;
+  visR: number;
+  top: number;
+  bodyH: number;
+  ppf: number;
+}
+
+/**
+ * The filmstrip of a compound clip: tiles of the project's own shape, each with the picture that
+ * is on top inside at that moment. Where nothing inside has one (a title, a solid, a pause) the
+ * colour of the clip shows.
+ */
+function drawInside(
+  ctx: CanvasRenderingContext2D,
+  project: Project,
+  clip: Clip,
+  empties: readonly Stretch[],
+  g: Body,
+  media: TimelineMedia,
+  theme: CanvasTheme,
+): void {
+  const { width, height } = project.settings;
+  const th = g.bodyH;
+  const tw = Math.max(20, th * (width > 0 && height > 0 ? width / height : 16 / 9));
+  const first = Math.max(0, Math.floor((g.visL - g.x0) / tw));
+  const last = Math.floor((g.visR - g.x0) / tw);
+  // The last tile is wider than what is left of the inside: its picture ends where that does.
+  let [from, to] = [0, clip.duration];
+  for (const empty of empties) {
+    if (empty.from <= from) from = empty.to;
+    else to = empty.from;
+  }
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(g.x0 + from * g.ppf, g.top, Math.max(0, to - from) * g.ppf, th);
+  ctx.clip();
+  for (let i = first; i <= last; i++) {
+    const picture = tilePicture(project, clip, (i * tw) / g.ppf, tw / g.ppf);
+    if (!picture) continue;
+    const { asset, at } = picture;
+    const img =
+      (at &&
+        media.film.get(
+          asset.id,
+          Math.max(0, Math.min(at.time, Math.max(0, asset.duration - 0.05))),
+          at.step,
+        )) ??
+      media.poster(asset.id, asset.thumb);
+    if (!img) continue;
+    // Files of another shape than the project fill the tile without being stretched to it.
+    const iw = 'naturalWidth' in img ? img.naturalWidth : img.width;
+    const ih = 'naturalHeight' in img ? img.naturalHeight : img.height;
+    const k = Math.min(iw / tw, ih / th);
+    const tx = g.x0 + i * tw;
+    ctx.drawImage(img, (iw - tw * k) / 2, (ih - th * k) / 2, tw * k, th * k, tx, g.top, tw, th);
+    ctx.fillStyle = theme.thumbShade;
+    ctx.fillRect(Math.max(g.visL, tx), g.top, Math.min(g.visR, tx + tw) - Math.max(g.visL, tx), th);
+  }
+  ctx.restore();
+}
+
+/** How far apart the lines lie that mark a stretch of a compound clip with nothing in it, in pixels. */
+const HATCH = 7;
+
+/** Mark a stretch of a compound clip that shows nothing: slanting lines, which move with the clip. */
+function drawEmpty(ctx: CanvasRenderingContext2D, empty: Stretch, g: Body, theme: CanvasTheme): void {
+  const left = Math.max(g.visL, g.x0 + empty.from * g.ppf);
+  const right = Math.min(g.visR, g.x0 + empty.to * g.ppf);
+  if (right <= left) return;
+  const { top, bodyH: height } = g;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(left, top, right - left, height);
+  ctx.clip();
+  ctx.fillStyle = theme.emptyShade;
+  ctx.fillRect(left, top, right - left, height);
+  ctx.beginPath();
+  // The lines are counted from the start of the clip, so that they do not swim as the view scrolls.
+  for (let x = g.x0 + Math.floor((left - g.x0) / HATCH) * HATCH; x < right + height; x += HATCH) {
+    ctx.moveTo(x, top);
+    ctx.lineTo(x - height, top + height);
+  }
+  ctx.strokeStyle = theme.emptyHatch;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawWaveform(
@@ -119,9 +221,10 @@ function drawWaveform(
   color: string,
   theme: CanvasTheme,
 ): void {
-  if (!clip.assetId || g.bodyH < 6) return;
-  const wave = media.wave.get(clip.assetId, assetDuration);
-  if (!wave) return;
+  if (g.bodyH < 6) return;
+  const compound = clip.seqId != null;
+  const wave = clip.assetId && !compound ? media.wave.get(clip.assetId, assetDuration) : null;
+  if (!wave && !compound) return;
   const mid = g.top + g.bodyH / 2;
   // The height of the waveform follows the clip's volume, through its keyframes where it has any:
   // a stretch that is turned down looks turned down.
@@ -134,8 +237,13 @@ function drawWaveform(
   const ys: number[] = [];
   const startX = Math.floor(g.visL);
   const endX = Math.ceil(g.visR);
+  const inside = compound
+    ? soundColumns(project, clip, { x0: g.x0, from: startX, to: endX + 1, ppf: g.ppf }, (asset) =>
+        media.wave.get(asset.id, asset.duration),
+      )
+    : null;
   for (let x = startX; x <= endX; x++) {
-    const p = columnPeak(clip, project, x - g.x0, g.ppf, wave);
+    const p = inside ? inside.peaks[x - startX] : wave ? columnPeak(clip, project, x - g.x0, g.ppf, wave) : 0;
     xs.push(x);
     // Perceptual scaling: quiet material stays visible instead of collapsing into a flat line.
     ys.push(Math.max(0.5, Math.pow(Math.min(1, p), 0.6) * ampAt(x)));
@@ -169,7 +277,18 @@ function drawWaveform(
     ctx.closePath();
     ctx.fill();
   }
-  if (!wave.done) {
+  if (inside) {
+    // Columns under which a file inside is still being analysed.
+    ctx.fillStyle = theme.pending;
+    for (let i = 0; i < inside.pending.length; i++) {
+      if (!inside.pending[i]) continue;
+      let to = i + 1;
+      while (inside.pending[to]) to++;
+      ctx.fillRect(startX + i, g.top, to - i, g.bodyH);
+      i = to;
+    }
+  }
+  if (wave && !wave.done) {
     // Still analysing: hatch the part we have not reached yet.
     const edge = loadedEdge(clip, project, wave.loaded);
     const loadedX = g.x0 + edge.frame * g.ppf;

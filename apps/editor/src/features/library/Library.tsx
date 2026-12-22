@@ -26,6 +26,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -71,6 +72,8 @@ import {
   unusedAssets,
   type PickMode,
 } from './pool';
+import { CompoundCard } from './CompoundCard';
+import { compoundsOf, hasUnused, type PoolCompound } from './compounds';
 import { search } from './search';
 import { tileToward } from './tiles';
 import './library.css';
@@ -440,7 +443,7 @@ function MediaPool() {
   const mayEdit = session.canEdit;
   const assets = useProject((p) => p.assets);
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<'all' | Asset['kind']>('all');
+  const [chosenKind, setFilter] = useState<'all' | Asset['kind'] | 'compound'>('all');
   const reveal = useUI((s) => s.revealAsset);
   const selection = useUI((s) => s.poolSelection);
   const [revealed, setRevealed] = useState<{ id: ID } | null>(null);
@@ -448,6 +451,20 @@ function MediaPool() {
   const [known] = useState(() => new Set(Object.keys(assets)));
   // The file a Shift press measures its run from: the one pressed last without Shift.
   const anchor = useRef<ID | null>(null);
+  // Read as text, so that an edit inside a compound clip does not draw the whole pool again.
+  const written = useProject((p) => JSON.stringify(compoundsOf(p)));
+  const compounds = useMemo(() => JSON.parse(written) as PoolCompound[], [written]);
+  const path = useUI((s) => s.seqPath);
+  const open = useMemo(() => path.map((level) => level.seq), [path]);
+  const unusedCompounds = useProject((p) => hasUnused(p, open));
+  // The compound clip that is selected in the pool: one at a time, and none beside selected files.
+  const [chosen, setChosen] = useState<ID | null>(null);
+  const [knownCompounds] = useState(() => new Set(compounds.map((c) => c.seq)));
+  useEffect(() => {
+    for (const c of compounds) knownCompounds.add(c.seq);
+  }, [compounds, knownCompounds]);
+  // The last compound clip can go while the pool shows nothing else: it shows everything again.
+  const filter = chosenKind === 'compound' && !compounds.length ? 'all' : chosenKind;
 
   // Asked to show an asset: drop whatever narrows the list and hides it, then point at its card.
   useEffect(() => {
@@ -461,8 +478,9 @@ function MediaPool() {
   }, [reveal, assets, filter, query]);
   useEffect(() => {
     if (!revealed) return;
+    const id = CSS.escape(revealed.id);
     pool.current
-      ?.querySelector(`[data-asset="${CSS.escape(revealed.id)}"]`)
+      ?.querySelector(`[data-asset="${id}"], [data-seq="${id}"]`)
       ?.scrollIntoView({ block: 'center' });
     const done = setTimeout(() => setRevealed(null), REVEAL_MS);
     return () => clearTimeout(done);
@@ -479,7 +497,26 @@ function MediaPool() {
       .filter((a) => (filter === 'all' || a.kind === filter) && (!q || a.name.toLowerCase().includes(q)))
       .sort((a, b) => b.createdAt - a.createdAt || a.name.localeCompare(b.name));
   }, [assets, query, filter]);
-  const total = Object.keys(assets).length;
+  const shownCompounds = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return filter === 'all' || filter === 'compound'
+      ? compounds.filter((c) => !q || c.name.toLowerCase().includes(q))
+      : [];
+  }, [compounds, query, filter]);
+  const pickCompound = useCallback((seq: ID) => {
+    useUI.getState().set({ poolSelection: [] });
+    setChosen(seq);
+  }, []);
+  // A copy is pointed at, wherever in the list its name and its age have put it.
+  const showCopy = useCallback(
+    (seq: ID) => {
+      setQuery('');
+      pickCompound(seq);
+      setRevealed({ id: seq });
+    },
+    [pickCompound],
+  );
+  const total = Object.keys(assets).length + compounds.length;
   const shown = list.map((a) => a.id);
   // The handlers of a card outlive the render they were made in (a press ends in a later one),
   // so they read the list and the selection as they are when they are called.
@@ -496,6 +533,7 @@ function MediaPool() {
       pick: (id, how) => {
         const ui = useUI.getState();
         const ids = live.current.map((a) => a.id);
+        setChosen(null);
         ui.set({ poolSelection: picked(ids, ui.poolSelection, anchor.current, id, how) });
         if (how !== 'range') anchor.current = id;
       },
@@ -537,8 +575,9 @@ function MediaPool() {
       ref={pool}
       onPointerDown={(e) => {
         // A press beside the cards lets go of them.
-        if ((e.target as HTMLElement).classList.contains('pool__grid') && selection.length)
-          useUI.getState().set({ poolSelection: [] });
+        if (!(e.target as HTMLElement).matches('.pool__grid, .pool__head, .pool__head *')) return;
+        setChosen(null);
+        if (selection.length) useUI.getState().set({ poolSelection: [] });
       }}
     >
       <div className="lib__bar">
@@ -569,8 +608,13 @@ function MediaPool() {
         )}
       </div>
       <div className="chips">
-        {(['all', 'video', 'audio', 'image', 'lut'] as const).map((k) => {
-          const n = k === 'all' ? total : Object.values(assets).filter((a) => a.kind === k).length;
+        {(['all', 'video', 'audio', 'image', 'lut', 'compound'] as const).map((k) => {
+          const n =
+            k === 'all'
+              ? total
+              : k === 'compound'
+                ? compounds.length
+                : Object.values(assets).filter((a) => a.kind === k).length;
           if (k !== 'all' && n === 0) return null;
           return (
             <button key={k} className="chip" aria-pressed={filter === k} onClick={() => setFilter(k)}>
@@ -580,7 +624,7 @@ function MediaPool() {
           );
         })}
       </div>
-      {list.length === 0 ? (
+      {list.length + shownCompounds.length === 0 ? (
         <div className="lib__none">Nothing matches “{query}”.</div>
       ) : (
         <TileGrid
@@ -588,7 +632,10 @@ function MediaPool() {
           role="grid"
           aria-label="Media"
           aria-multiselectable
-          onSpace={(tile) => tile.dataset.asset && cards.pick(tile.dataset.asset, 'toggle')}
+          onSpace={(tile) => {
+            if (tile.dataset.asset) cards.pick(tile.dataset.asset, 'toggle');
+            else if (tile.dataset.seq) pickCompound(tile.dataset.seq);
+          }}
           onKeyDown={(e, worked) => {
             // With a card in hand, the keys that act on a selection are about the files, and the
             // clips in the timeline keep theirs meanwhile. Ctrl+A is every file the pool shows.
@@ -599,6 +646,7 @@ function MediaPool() {
               if (e.shiftKey || e.key.toLowerCase() !== 'a') return;
               e.preventDefault();
               e.stopPropagation();
+              setChosen(null);
               useUI.getState().set({ poolSelection: shown });
               return;
             }
@@ -638,6 +686,46 @@ function MediaPool() {
             });
           }}
         >
+          {shownCompounds.length > 0 && (
+            <div className="pool__head" role="row">
+              <div role="gridcell">
+                <h3 className="lib__heading">Compound clips</h3>
+                {unusedCompounds && mayEdit && (
+                  <IconButton
+                    label="Delete unused compound clips"
+                    onClick={(e) => {
+                      const panel = e.currentTarget.closest<HTMLElement>('.lib');
+                      handFocus(e.currentTarget, () =>
+                        panel?.querySelector<HTMLElement>('[data-tile][tabindex="0"], input'),
+                      );
+                      cmd.deleteUnusedSequences();
+                    }}
+                  >
+                    <BrushCleaning />
+                  </IconButton>
+                )}
+              </div>
+            </div>
+          )}
+          {shownCompounds.map((c) => (
+            <CompoundCard
+              key={c.seq}
+              seq={c.seq}
+              name={c.name}
+              selected={chosen === c.seq && !selection.length}
+              revealed={revealed?.id === c.seq}
+              known={knownCompounds.has(c.seq)}
+              onPick={pickCompound}
+              onCopied={showCopy}
+            />
+          ))}
+          {shownCompounds.length > 0 && list.length > 0 && (
+            <div className="pool__head" role="row">
+              <div role="gridcell">
+                <h3 className="lib__heading">Files</h3>
+              </div>
+            </div>
+          )}
           {list.map((a) => (
             <AssetCard
               key={a.id}

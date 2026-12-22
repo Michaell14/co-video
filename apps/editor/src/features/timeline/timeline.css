@@ -17,6 +17,10 @@
   --tl-fade-shade: color-mix(in srgb, var(--bg-0) 55%, transparent);
   --tl-pending: var(--line-1);
   --tl-offline-label: color-mix(in srgb, var(--red) 45%, #000);
+  --tl-empty-shade: color-mix(in srgb, var(--bg-0) 45%, transparent);
+  --tl-empty-hatch: color-mix(in srgb, var(--fg-1) 22%, transparent);
+  /* The colour of a clip that shows a timeline of its own: COMPOUND_COLOR of the project model. */
+  --tl-compound: #84cc16;
   --tl-level: color-mix(in srgb, var(--fg-1) 80%, transparent);
   --tl-level-edge: color-mix(in srgb, var(--bg-0) 40%, transparent);
   display: flex;
@@ -45,6 +49,90 @@
   height: 24px;
   /* Concentric with the group around it. */
   border-radius: calc(var(--r-md) - 2px);
+}
+/* The way into the compound clip that is open, on a row of its own above the ruler. */
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 28px;
+  padding: 0 10px 0 6px;
+  border-bottom: 1px solid var(--line-1);
+  background: var(--bg-3);
+  font-size: var(--text-sm);
+}
+.crumbs__back {
+  flex: none;
+  gap: 5px;
+}
+.crumbs__path {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  /* What is clipped at the ends leaves room for the focus ring of the first part. */
+  margin: 0 -4px;
+  padding: 0 4px;
+  overflow-x: clip;
+  list-style: none;
+}
+/*
+ * Short of room the long names of the way back are cut, and only they: a short one would lose its
+ * last letters to a fraction of a pixel, and the place itself stays readable.
+ */
+.crumbs__path li {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 44px;
+}
+.crumbs__path li[data-short],
+.crumbs__path li[data-current] {
+  flex-shrink: 0;
+}
+.crumbs__path li[data-current] {
+  max-width: 60%;
+}
+.crumbs__step {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--fg-4);
+}
+.crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: var(--r-sm);
+  color: var(--fg-3-raised);
+  transition:
+    background var(--dur-1) ease,
+    color var(--dur-1) ease;
+}
+button.crumb:hover {
+  background: var(--bg-5);
+  color: var(--fg-1);
+}
+.crumb__name {
+  min-width: 0;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crumb--current {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+.crumb--current svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--tl-compound);
 }
 .tl__main {
   position: relative;
@@ -314,6 +402,29 @@
 .playhead--peer[data-following='true'] span {
   opacity: 1;
   transform: none;
+}
+
+/* What is not seen through the clip that the open compound clip was opened through. */
+.tl__shade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+}
+.tl__shade i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--bg-0) 48%, transparent);
+}
+/* A line as pale as the ruler's own: a coloured one would be taken for a playhead. */
+.tl__shade i[data-side='before'] {
+  border-right: 1px solid var(--line-3);
+}
+.tl__shade i[data-side='after'] {
+  border-left: 1px solid var(--line-3);
 }
 
 /* ────────────────────────────────────────────────────────────── headers ── */
@@ -717,6 +828,21 @@
 .clip__chip--warn {
   background: var(--amber);
   color: var(--accent-ink);
+}
+/* A chip that can be asked what it means. The rest of the label lets the pointer through to the
+   clip; this one takes it, and is a part of the clip to every press all the same. */
+.clip__chip--tip {
+  pointer-events: auto;
+}
+/* Linked and graded are signs and not words: bare, as every clip has them. */
+.clip__chip--sign {
+  padding: 0;
+  background: none;
+  opacity: 0.82;
+}
+.clip__chip--sign svg {
+  width: 11px;
+  height: 11px;
 }
 .clip__trim {
   position: absolute;

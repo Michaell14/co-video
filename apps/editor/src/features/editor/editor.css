@@ -457,6 +457,10 @@ button.conn:hover {
   color: var(--accent);
   flex: none;
 }
+/* What is carried cannot be dropped where it is held. */
+.drag-ghost[data-refused] svg {
+  color: var(--red);
+}
 
 /* Shared inspector-style rows */
 .rows {

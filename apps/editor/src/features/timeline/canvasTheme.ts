@@ -15,6 +15,9 @@ export interface CanvasTheme {
   pending: string;
   /** The label strip of a clip whose media is missing. */
   offlineLabel: string;
+  /** The stretch of a compound clip that has nothing in it, and the lines across it. */
+  emptyShade: string;
+  emptyHatch: string;
   /** The level line of a sound clip, and the darker edge that sets it off from the waveform. */
   level: string;
   levelEdge: string;
@@ -30,6 +33,8 @@ const COLORS = {
   fadeShade: '--tl-fade-shade',
   pending: '--tl-pending',
   offlineLabel: '--tl-offline-label',
+  emptyShade: '--tl-empty-shade',
+  emptyHatch: '--tl-empty-hatch',
   level: '--tl-level',
   levelEdge: '--tl-level-edge',
 } as const;
@@ -57,6 +62,8 @@ export function canvasTheme(canvas: HTMLCanvasElement): CanvasTheme {
     fadeShade: color(COLORS.fadeShade),
     pending: color(COLORS.pending),
     offlineLabel: color(COLORS.offlineLabel),
+    emptyShade: color(COLORS.emptyShade),
+    emptyHatch: color(COLORS.emptyHatch),
     level: color(COLORS.level),
     levelEdge: color(COLORS.levelEdge),
     clipRadius: length('--tl-clip-r'),

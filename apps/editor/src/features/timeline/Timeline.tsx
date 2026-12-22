@@ -19,6 +19,7 @@ import {
   Plus,
   Scissors,
   SquareSplitHorizontal,
+  SquareStack,
   Trash2,
   Type,
   Volume2,
@@ -32,6 +33,7 @@ import {
   editPoints,
   formatTimecode,
   framesToSeconds,
+  MAIN,
   MARKER_COLORS,
   moveTrack,
   sequenceEnd,
@@ -68,6 +70,8 @@ import {
 } from '../../ui/core';
 import { editEntry, useCanEdit } from './access';
 import { canvasTheme } from './canvasTheme';
+import { shownThrough } from './compoundLook';
+import { Crumbs } from './Crumbs';
 import { EdgeScroller, timeAxis } from './edgeScroll';
 import { Lanes } from './Lanes';
 import { HEADER_W, LABEL_H, LABEL_TINT, layoutLanes, RULER_H, tickInterval, type Lane } from './layout';
@@ -179,12 +183,13 @@ export function Timeline() {
   return (
     <div className="tl" style={LAYOUT_VARS}>
       <Toolbar />
+      <Crumbs />
       <div className="tl__main" ref={mainRef}>
         <div className="tl__corner" style={{ width: HEADER_W, height: RULER_H }}>
           <TrackAdder />
         </div>
         <div className="tl__area" ref={areaRef}>
-          <Ruler width={width} settings={live.settings} markers={live.markers} />
+          <Ruler width={width} settings={live.settings} markers={live.markers} inside={live.seq !== MAIN} />
         </div>
         <div className="tl__body" ref={bodyRef}>
           <div className="tl__headers" style={{ width: HEADER_W, height }}>
@@ -196,14 +201,25 @@ export function Timeline() {
             <Lanes lanes={lanes} height={height} width={width} live={live} />
           </div>
         </div>
+        <Shade left={HEADER_W} width={width} />
         <Playhead left={HEADER_W} width={width} />
-        <RemotePlayheads left={HEADER_W} width={width} />
-        {end === 0 && Object.keys(live.assets).length === 0 && (
+        <RemotePlayheads left={HEADER_W} width={width} seq={live.seq} />
+        {end === 0 && live.seq === MAIN && Object.keys(live.assets).length === 0 && (
           <div className="tl__hint">
             <Film />
             <b>Your timeline is empty</b>
             <span>
               Import media, then drag it here — or press <kbd className="kbd">T</kbd> to start with a title.
+            </span>
+          </div>
+        )}
+        {end === 0 && live.seq !== MAIN && (
+          <div className="tl__hint">
+            <SquareStack />
+            <b>This compound clip is empty</b>
+            <span>
+              {editable ? 'Drag media here to fill it — or press' : 'Press'} <kbd className="kbd">U</kbd> to
+              go back.
             </span>
           </div>
         )}
@@ -432,9 +448,11 @@ interface RulerProps {
   width: number;
   settings: Project['settings'];
   markers: Project['markers'];
+  /** The inside of a compound clip is open: markers and comments are of the main timeline. */
+  inside: boolean;
 }
 
-const Ruler = memo(function Ruler({ width, settings, markers: markerMap }: RulerProps) {
+const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside }: RulerProps) {
   const session = useSession();
   const editable = useCanEdit();
   const player = usePlayer();
@@ -476,6 +494,10 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap }: Ruler
     [session],
   );
   useEffect(() => () => scroller.stop(), [scroller]);
+  // A marker is of the main timeline: its editor does not stay open over the inside of a compound clip.
+  useEffect(() => {
+    if (inside) setEditing(null);
+  }, [inside]);
 
   useEffect(() => {
     const canvas = canvasRef.current!;
@@ -618,16 +640,17 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap }: Ruler
         const edit = editEntry(session.canEdit);
         openContextMenu(e, [
           marker ? edit({ label: 'Edit marker…', onSelect: () => editMarker(marker.id) }) : null,
-          edit(
-            marker
-              ? {
-                  label: 'Delete marker',
-                  danger: true,
-                  onSelect: () => commit([{ op: 'removeMarker', id: marker.id }]),
-                }
-              : { label: 'Add marker here', onSelect: () => cmd.addMarker(at) },
-          ),
-          'separator',
+          !inside &&
+            edit(
+              marker
+                ? {
+                    label: 'Delete marker',
+                    danger: true,
+                    onSelect: () => commit([{ op: 'removeMarker', id: marker.id }]),
+                  }
+                : { label: 'Add marker here', onSelect: () => cmd.addMarker(at) },
+            ),
+          !inside && 'separator',
           { label: 'Mark in', keys: shortcutOf('mark-in'), onSelect: () => cmd.markIn() },
           { label: 'Mark out', keys: shortcutOf('mark-out'), onSelect: () => cmd.markOut() },
           { label: 'Mark clip', keys: shortcutOf('mark-clip'), onSelect: () => cmd.markClip() },
@@ -687,7 +710,7 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap }: Ruler
           </svg>
         </button>
       ))}
-      {comments
+      {(inside ? [] : comments)
         .filter((c) => !c.resolved)
         .map((c) => (
           <button
@@ -826,7 +849,40 @@ const Playhead = memo(function Playhead({ left, width }: { left: number; width: 
   );
 });
 
-const RemotePlayheads = memo(function RemotePlayheads({ left, width }: { left: number; width: number }) {
+/**
+ * While a compound clip is open that was opened through a clip which shows a part of it: a shade
+ * over the rest, on the ruler and on the lanes. What lies there can be edited like anything else
+ * and is only not seen through that clip.
+ */
+const Shade = memo(function Shade({ left, width }: { left: number; width: number }) {
+  const path = useUI((s) => s.seqPath);
+  const ppf = useUI((s) => s.ppf);
+  const scrollX = useUI((s) => s.scrollX);
+  // Written as text, so that an edit which leaves the stretch as it is draws nothing again.
+  const shown = useProject((p) => {
+    const stretch = path.length ? shownThrough(p, path) : null;
+    return stretch ? `${stretch.from} ${stretch.to}` : null;
+  });
+  if (shown === null) return null;
+  const [from, to] = shown.split(' ').map((frame) => clamp(Number(frame) * ppf - scrollX, 0, width));
+  return (
+    <div className="tl__shade" style={{ left, width }} aria-hidden>
+      {from > 0 && <i data-side="before" style={{ left: 0, width: from }} />}
+      {to < width && <i data-side="after" style={{ left: to, right: 0 }} />}
+    </div>
+  );
+});
+
+/** Where the other people on the timeline `seq` have their playheads. */
+const RemotePlayheads = memo(function RemotePlayheads({
+  left,
+  width,
+  seq,
+}: {
+  left: number;
+  width: number;
+  seq: ID;
+}) {
   const peers = usePeers();
   const ppf = useUI((s) => s.ppf);
   const scrollX = useUI((s) => s.scrollX);
@@ -834,6 +890,8 @@ const RemotePlayheads = memo(function RemotePlayheads({ left, width }: { left: n
   return (
     <>
       {peers.map((p) => {
+        // A frame means something on the timeline it was counted on, and nowhere else.
+        if ((p.seq ?? MAIN) !== seq) return null;
         const x = p.playhead * ppf - scrollX;
         if (x < 0 || x > width) return null;
         return (

@@ -3,12 +3,25 @@
  * stays in the shared document, but no track shows it. The same happens to a clip added while
  * someone replaces the project with one that has other tracks.
  */
-import { addTrack, applyEdits, trackKindFor, type Clip, type Edit, type Project } from '@tandem/core';
+import {
+  addTrack,
+  applyEdits,
+  MAIN,
+  nestRefusal,
+  trackKindFor,
+  viewOf,
+  type Clip,
+  type Edit,
+  type Project,
+} from '@tandem/core';
 
 /**
  * Edits that give every one of `lost` a track again, as one step: a new track of the right kind
  * for each track that is gone, so that clips which shared a track still do and none lands on
  * another. A clip keeps its place in time.
+ *
+ * The tracks are of the timeline `p` shows, where the person sees them come back. A compound clip
+ * that cannot be inside that one, because it is it or leads to it, comes back on the main timeline.
  */
 export function restoreEdits(p: Project, lost: readonly Clip[]): Edit[] {
   const edits: Edit[] = [];
@@ -16,10 +29,11 @@ export function restoreEdits(p: Project, lost: readonly Clip[]): Edit[] {
   let working = p;
   for (const clip of lost) {
     const kind = trackKindFor(clip.type);
-    const from = `${kind}:${clip.trackId}`;
+    const seq = clip.seqId != null && nestRefusal(p, clip.seqId) ? MAIN : p.seq;
+    const from = `${seq}:${kind}:${clip.trackId}`;
     let to = tracks.get(from);
     if (!to) {
-      const added = addTrack(working, kind);
+      const added = addTrack(viewOf(working, seq), kind);
       working = applyEdits(working, added.edits);
       edits.push(...added.edits);
       tracks.set(from, (to = added.trackId));

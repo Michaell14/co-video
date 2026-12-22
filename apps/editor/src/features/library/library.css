@@ -2,6 +2,8 @@
   /* What a label lies on when it is set over a picture (duration, status, HDR), so that it reads
      the same on bright footage as on dark. */
   --thumb-scrim: color-mix(in srgb, var(--bg-0) 74%, transparent);
+  /* The colour of a clip that shows a timeline of its own: COMPOUND_COLOR of the project model. */
+  --compound: #84cc16;
   display: flex;
   flex-direction: column;
   animation: fade-in var(--dur-2) ease;
@@ -115,13 +117,13 @@
   align-content: start;
   flex: 1;
 }
-.asset {
+:is(.asset, .compound) {
   min-width: 0;
   cursor: grab;
 }
 /* Only a file that has just come in arrives. Cards the pool merely shows again (another tab, a
    filter, the workspace coming back) are simply there. */
-.asset[data-added] {
+:is(.asset, .compound)[data-added] {
   animation: pop-in var(--dur-2) var(--ease-out);
 }
 .asset__thumb {
@@ -141,15 +143,15 @@
     box-shadow var(--dur-1) ease,
     transform var(--dur-hover) var(--ease-out);
 }
-.asset:hover .asset__thumb {
+:is(.asset, .compound):hover .asset__thumb {
   outline-color: var(--line-3);
   transform: translateY(-1px);
 }
 /* The card has the keyboard: its picture shows it, and offers what a hover would. */
-.asset:focus-visible {
+:is(.asset, .compound):focus-visible {
   box-shadow: none;
 }
-.asset:focus-visible .asset__thumb {
+:is(.asset, .compound):focus-visible .asset__thumb {
   box-shadow: var(--ring);
 }
 .asset[data-kind='audio'] .asset__thumb {
@@ -165,16 +167,16 @@
   color: #fff;
 }
 /* Selected: the frame of its picture and its name say so, under the pointer or not. */
-.asset[aria-selected='true'] .asset__thumb,
-.asset[aria-selected='true']:hover .asset__thumb {
+:is(.asset, .compound)[aria-selected='true'] .asset__thumb,
+:is(.asset, .compound)[aria-selected='true']:hover .asset__thumb {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-.asset[aria-selected='true'] .asset__name {
+:is(.asset, .compound)[aria-selected='true'] .asset__name {
   color: var(--accent);
 }
 /* Asked for from the timeline: the card is held up for a moment, then settles back. */
-.asset[data-revealed] .asset__thumb {
+:is(.asset, .compound)[data-revealed] .asset__thumb {
   animation: asset-reveal 1600ms ease-out;
 }
 @keyframes asset-reveal {
@@ -292,13 +294,13 @@
   height: 14px;
   stroke-width: 2.5;
 }
-.asset:hover .asset__add,
-.asset:focus-visible .asset__add,
+:is(.asset, .compound):hover .asset__add,
+:is(.asset, .compound):focus-visible .asset__add,
 .asset__add:focus-visible {
   opacity: 1;
   transform: scale(1);
 }
-.asset .asset__add:hover {
+:is(.asset, .compound) .asset__add:hover {
   transform: scale(1.12);
 }
 .asset__used {
@@ -327,6 +329,49 @@
 }
 .asset__meta span {
   margin-left: auto;
+}
+
+/* Between the compound clips of the pool and its files. */
+.pool__head {
+  grid-column: 1 / -1;
+}
+.pool__head > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 24px;
+}
+.pool__head .lib__heading {
+  margin: 0;
+}
+/* A compound clip: the stack that marks it in the timeline too, before its name and, where it has
+   no picture of its own, in place of one. */
+.compound .asset__thumb {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--compound) 22%, transparent),
+    color-mix(in srgb, var(--compound) 7%, transparent)
+  );
+  color: var(--compound);
+}
+.compound .asset__name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.compound .asset__name svg {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  color: var(--compound);
+}
+.compound .asset__name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.compound__open {
+  color: var(--compound);
+  font-weight: 600;
 }
 
 /* Titles */
