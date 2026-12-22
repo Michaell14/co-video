@@ -178,11 +178,17 @@ that count, and `sequences.ts` is where that rule is kept.
 Each keeps its id, its frame and all it has, except that a transition across the edge can go to the
 compound clip, and the compound clip begins at the same frame of the sequence as on the timeline.
 What someone else changes of such a clip at the same moment therefore survives, unless it is the
-track. `takeApart` goes the other way with copies, because the sequence may be shown elsewhere and
-stays as it is. The ids of the copies are worked out from those of the compound clip and of what is
-copied (`derivedId`), so two people who take one apart at the same moment make one set of clips and
-not two. A transition with a random pattern is seeded by the id of its clip (`seedOf`), so on a
-copy it has another pattern.
+track. The sound goes back on the track it came from when that was one track with nothing else
+there; the track then goes on shaping it. Otherwise the tracks inside take the settings of the ones
+outside, and the sound goes where nothing is done to it a second time: on the first plain, unlocked
+track with room, and on a new one at the bottom only when there is none. `takeApart` goes the other
+way with copies, because the sequence may be shown elsewhere and stays as it is. What is seen or
+heard otherwise afterwards is worked out with the edits and said as notes: a fade that was cut, a
+blend mode that now acts on what lies below, a solo that no longer has the same clips under it. The
+ids of the copies are worked out from those of the compound clip and of what is copied
+(`derivedId`), so two people who take one apart at the same moment make one set of clips and not
+two. A transition with a random pattern is seeded by the id of its clip (`seedOf`), so on a copy it
+has another pattern.
 
 **Which frame it shows.** `sourceIn` counts seconds of the sequence, and `innerFrameAt` gives the
 frame that is reached at the second the clip is at, so a piece of a cut compound clip shows what
@@ -1030,7 +1036,8 @@ when it starts.
 - **A compound clip says when its sound is missing, and does not add it by itself.** One made of
   pictures has no sound clip, and somebody who puts sound inside later changes nothing on the
   timelines that show it. The picture is marked there instead (`missesSound`), and “Add its sound”
-  (`addCompoundSound`) makes the sound clip on a track with room.
+  (`addCompoundSound`) makes the sound clip on a track with room. Neither happens when the sound
+  plays already, unlinked or inside another compound clip, because it would then be heard twice.
 - **Panel sizes are preferences.** The widths and heights a person drags are stored as they set
   them and fitted to the window each time it is laid out (`features/editor/layout.ts`), so a layout
   made on a large monitor still shows every panel on a laptop and comes back when the window grows.

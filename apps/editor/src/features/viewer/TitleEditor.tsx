@@ -27,6 +27,7 @@ import { toast } from '../../ui/core';
 import { isTextEntry, layerOpen, spendKeys, usingKeyboard } from '../../ui/layers';
 import { whenLost } from '../../ui/strayKeys';
 import { useCanEdit } from '../timeline/access';
+import { focusClip } from '../timeline/Lanes';
 import { selectedLayers } from './selectedLayers';
 import { titleField } from './titleField';
 import { TypingHistory, type TextState } from './typingHistory';
@@ -341,7 +342,13 @@ function TitleInput({
       spendKeys();
       end();
       e.currentTarget.blur();
-      if (origin.current?.isConnected) origin.current.focus({ preventScroll: true });
+      // Back to where the keyboard came from. From a clip of the timeline a new title can have been
+      // asked for, and then its own clip is the one that is selected now.
+      const from = origin.current;
+      const clips = from?.dataset.clip ? document.querySelectorAll<HTMLElement>('.clip') : [];
+      const own = [...clips].find((el) => el.dataset.clip === clipId);
+      if (own) focusClip(own, { preventScroll: true });
+      else if (from?.isConnected) from.focus({ preventScroll: true });
     } else if (keys === 'mod+z') {
       e.preventDefault();
       restore(history.current?.undo());

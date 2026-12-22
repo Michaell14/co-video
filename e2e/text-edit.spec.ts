@@ -1257,7 +1257,8 @@ test.describe('typing on after the title has gone', () => {
         // Said as it happens, and not only once a key has done nothing.
         // The whole of it: the sentence of the turn before can still be there, and one ends in the other.
         const whole = new RegExp(`^${(words + GO_ON).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
-        await expect(toast(ben, whole).last(), where).toBeVisible();
+        const notice = toast(ben, whole).last();
+        await expect(notice, where).toBeVisible();
         // Every letter of these has a shortcut, and the keys that edit a text have some as well.
         await ben.keyboard.type(' was sweet, we swam; jklm hvbn 12+-[]');
         for (const key of ['Enter', 'Backspace', 'Delete', 'ArrowLeft', 'Shift+ArrowRight', 'Home', 'A'])
@@ -1548,6 +1549,34 @@ test.describe('a new title, and the keyboard', () => {
     await expect(field(page)).toHaveValue('Name Surname');
     await page.keyboard.type('Ada Lovelace');
     await expect.poll(texts).toEqual(['Ada Lovelace', 'Name', 'hold shot']);
+  });
+
+  test('a title asked for from a clip that has the keyboard is typed into as well', async ({ page }) => {
+    const errors = trackErrors(page);
+    await newProject(page);
+    const first = await addTitle(page, { content: 'First' }, { duration: 300 });
+    // The keyboard comes to the clip by Tab, and Enter selects it.
+    await page.locator('.th .icon-btn').last().focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    const onClip = () => page.evaluate(() => (document.activeElement as HTMLElement).dataset.clip ?? null);
+    expect(await onClip()).toBe(first);
+
+    await page.keyboard.press('t');
+    await expect(field(page)).toBeFocused();
+    const second = (await typing(page)) as string;
+    expect(second).not.toBe(first);
+    await page.keyboard.type('Second shot');
+    await expect.poll(() => content(page, second)).toBe('Second shot');
+    expect(await content(page, first)).toBe('First');
+    expect(await editor(page)).toMatchObject({ clips: 2, tool: 'select', range: null, markers: 0 });
+
+    // Escape hands the keyboard to the clip that was typed into, which is the one selected.
+    await page.keyboard.press('Escape');
+    await expect(field(page)).toHaveCount(0);
+    expect(await onClip()).toBe(second);
+    await expect(page.locator(`.clip[data-clip="${second}"]`)).toHaveAttribute('data-focus', 'true');
+    expect(errors).toEqual([]);
   });
 
   test('Enter or F2 on the selected title starts the typing, with its text selected', async ({ page }) => {

@@ -217,8 +217,10 @@ show the project wrongly, and what it wrote back would be the project without th
 The server compares with the lower of what the document says and the newest layout it knows itself
 (`SCHEMA_VERSION` in `packages/core`), so a client that names more than the server knows is let in,
 and a document that claims a layout nobody has heard of shuts out nobody who reads the newest one.
-It goes by the document as it stands, not by what it once said. The parameter is read leniently and
-never refused as such: only a plain decimal number counts, a fraction is cut off, anything else
+When a change raises the number above that, the server puts it back to the newest it knows with a
+change of its own, because an editor lets nobody edit a document that claims a newer layout than its
+own. It goes by the document as it stands, not by what it once said. The parameter is read leniently
+and never refused as such: only a plain decimal number counts, a fraction is cut off, anything else
 (empty, negative, not a number) reads as 1, and of a parameter given several times the lowest
 reading counts.
 

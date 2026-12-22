@@ -1,7 +1,8 @@
 /**
- * The one thing the server reads out of a project document: which media files it refers to.
- * Everything else in a document is relayed and stored unread. It is read to decide which uploaded
- * files nothing can need any more (see sweep.ts), and for nothing else.
+ * Which media files a project document refers to. With the number of the layout it is written in
+ * (schema.ts) this is all the server reads out of one: the rest is relayed and stored unread. The
+ * files are read to decide which uploads nothing can need any more (see sweep.ts), and for nothing
+ * else.
  */
 import * as Y from 'yjs';
 import { isValidId } from './util';

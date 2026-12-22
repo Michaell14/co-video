@@ -88,7 +88,7 @@ import { shortcutOf, spaceOperates } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
 import { cx, openContextMenu, tip, toast, type MenuEntry } from '../../ui/core';
 import { insideRect, onDrop, refuseDrop, useDrag, type DragPayload } from '../../ui/dnd';
-import { usingKeyboard } from '../../ui/layers';
+import { isTextEntry, usingKeyboard } from '../../ui/layers';
 import { faultChip, soundLossChip } from '../library/fault';
 import { editEntry, useCanEdit } from './access';
 import {
@@ -291,9 +291,9 @@ let presses = 0;
 let focusing = false;
 
 /** Give a clip the keyboard as Tab would: from here on the arrow keys go from clip to clip. */
-export function focusClip(el: HTMLElement): void {
+export function focusClip(el: HTMLElement, options?: FocusOptions): void {
   focusing = true;
-  el.focus();
+  el.focus(options);
   focusing = false;
 }
 if (typeof window !== 'undefined') {
@@ -1406,7 +1406,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
     if (!el) return;
     wantFocus.current = null;
     carry.current = null;
-    if (document.activeElement === el) return;
+    // A title that was asked for from here is typed into at once: its field has the keyboard by now.
+    if (document.activeElement === el || isTextEntry(document.activeElement)) return;
     focusClip(el);
   });
 
