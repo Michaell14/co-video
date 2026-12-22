@@ -899,6 +899,21 @@ describe('the commands that were there before, on a compound clip', () => {
     expect(store.get().clips[snd].grade).toBeNull();
   });
 
+  it('puts a LUT on the clip it was imported for, whichever timeline is open by then', () => {
+    const { store, seq, pic } = staged();
+    open(store);
+    ui().select([]);
+    cmd.openSequence(seq);
+    expect(store.looking()).toBe(seq);
+    cmd.applyLut('lut', pic);
+    expect(store.root().clips[pic].grade).toMatchObject({ lutId: 'lut', enabled: true });
+    expect(store.looking()).toBe(seq);
+    const before = store.root();
+    cmd.applyLut('lut', 'gone');
+    expect(store.root()).toBe(before);
+    expect(said()).toEqual([]);
+  });
+
   it('measures no loudness for the sound of a compound clip', async () => {
     const { store, snd } = staged();
     open(store);

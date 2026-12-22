@@ -1120,7 +1120,7 @@ function LutTab({ grade, set, clip, frozen }: TabProps & { clip: Clip }) {
               const file = input.files?.[0];
               if (!file) return;
               const [a] = await cmd.importFiles([file]);
-              if (a) set({ lutId: a.id }, false);
+              if (a) cmd.applyLut(a.id, clip.id);
             };
             input.click();
           }}

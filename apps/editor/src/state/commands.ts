@@ -1751,9 +1751,15 @@ export const cmd = {
     const last = ui().defaultTransition;
     cmd.applyTransition(getTransitionDef(last) ? last : FIRST_TRANSITION);
   },
-  applyLut(assetId: ID): void {
+  /**
+   * Put a LUT on the selected clips. `clipId` puts it on that clip alone, on whichever timeline it
+   * is: importing the file took a while, and another timeline can have been opened since.
+   */
+  applyLut(assetId: ID, clipId?: ID): void {
     editing((s, p) => {
-      const clips = selectedClips(p).filter((c) => c.type !== 'audio');
+      const named = clipId === undefined ? null : findClip(p, clipId);
+      if (clipId !== undefined && !named) return;
+      const clips = named ? [named.clip] : selectedClips(p).filter((c) => c.type !== 'audio');
       if (!clips.length) {
         toast('Select a clip to apply the LUT to.', 'info');
         return;

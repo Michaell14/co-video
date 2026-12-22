@@ -12,6 +12,8 @@ import './palette.css';
 interface Item {
   id: string;
   title: string;
+  /** Words it is found by that its title does not have (see `Command.also`). */
+  also?: string;
   group: string;
   keys?: string;
   run: () => void;
@@ -51,6 +53,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     const base: Item[] = COMMANDS.filter((c) => c.id !== 'palette').map((c: Command) => ({
       id: c.id,
       title: c.title,
+      also: c.also,
       group: c.group,
       keys: c.keys?.[0],
       run: c.run,
@@ -82,7 +85,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     const q = query.trim();
     if (!q) return items.filter((i) => !i.id.startsWith('fx:') && !i.id.startsWith('tr:'));
     return items
-      .map((i) => ({ i, s: score(q, i.title) }))
+      .map((i) => ({ i, s: score(q, i.also ? `${i.title} ${i.also}` : i.title) }))
       .filter((x) => x.s > 0)
       .sort((a, b) => b.s - a.s)
       .slice(0, 60)

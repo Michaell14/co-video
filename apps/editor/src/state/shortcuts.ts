@@ -11,6 +11,8 @@ import { useUI } from './ui';
 export interface Command {
   id: string;
   title: string;
+  /** Words the palette finds it by that its title does not have. */
+  also?: string;
   group: 'Playback' | 'Edit' | 'Timeline' | 'Tools' | 'View' | 'File' | 'Insert' | 'Markers';
   /** One or more shortcuts, e.g. `mod+shift+z`. */
   keys?: string[];
@@ -481,6 +483,7 @@ export const COMMANDS: Command[] = [
   {
     id: 'back-to-parent',
     title: 'Back to parent timeline',
+    also: 'leave compound clip',
     group: 'Timeline',
     keys: ['u'],
     run: () => cmd.backToParent(),
@@ -488,6 +491,7 @@ export const COMMANDS: Command[] = [
   {
     id: 'make-independent',
     title: 'Make independent copy',
+    also: 'of compound clip',
     group: 'Timeline',
     run: () => cmd.makeIndependent(),
   },

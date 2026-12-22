@@ -15,6 +15,7 @@ import {
   section,
   seek,
   select,
+  toast,
   unfold,
   where,
   type Made,
@@ -29,8 +30,6 @@ import { importFixtures, newProject, noReloads, trackErrors } from './helpers';
 
 const MAIN_ONLY = 'Markers and comments live on the main timeline. Go back to add one.';
 const NEEDS_NEWER = 'This project needs a newer version of Tandem. Reload the page.';
-
-const toast = (page: Page, text: string) => page.locator('.toast', { hasText: text });
 
 /** Go to another workspace by its button in the top bar. */
 const workspace = (page: Page, name: string): Promise<void> =>
@@ -426,7 +425,7 @@ test.describe('the panels while a compound clip is open', () => {
     await expect(place).toBeVisible();
     await place.click();
     await expect(dialog).toHaveCount(0);
-    await expect.poll(() => where(page)).toEqual({ looking: MAIN, frame: 30, selection: [pic] });
+    await expect.poll(() => where(page)).toEqual({ looking: MAIN, frame: 30, path: [], selection: [pic] });
     await expect(inspector(page).locator('.insp__title')).toHaveText('Opening');
   });
 
@@ -492,6 +491,21 @@ test.describe('the panels while a compound clip is open', () => {
     await expect(line('Open the selected compound clip').locator('.kbd')).toHaveText('↵');
     await expect(line('Back to parent timeline').locator('.kbd')).toHaveText('U');
     await expect(line('Open a compound clip')).toContainText('Double-click it');
+    await page.keyboard.press('Escape');
+
+    // The palette finds every one of them by the word for what they are about.
+    await page.keyboard.press('Control+k');
+    await page.locator('.palette input').fill('compound');
+    const found = page.locator('.palette__item');
+    for (const name of [
+      'Make compound clip',
+      'Open compound clip',
+      'Back to parent timeline',
+      'Make independent copy',
+      'Take apart compound clip',
+      'Delete unused compound clips',
+    ])
+      await expect(found.filter({ hasText: name })).toHaveCount(1);
     expect(problems(errors)).toEqual([]);
   });
 });

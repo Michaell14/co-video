@@ -6,16 +6,19 @@ import {
   cardOf,
   carry,
   clipOf,
-  commit,
   compounds,
   crumbs,
   entry,
   ghosts,
   gripOf,
   halves,
-  inPage,
   joinedBy,
   laid,
+  zoom,
+} from './compound-lanes';
+import {
+  commit,
+  inPage,
   lay,
   localProject,
   problems,
@@ -26,8 +29,7 @@ import {
   toast,
   watchToasts,
   where,
-  zoom,
-} from './compoundStage';
+} from './compound-stage';
 
 /**
  * Compound clips in the media pool: listed beside the files, opened, copied, renamed and deleted

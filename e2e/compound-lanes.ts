@@ -1,82 +1,15 @@
 import { expect, type Browser, type Locator, type Page } from '@playwright/test';
-import {
-  DEFAULT_SHAPE,
-  DEFAULT_TEXT,
-  MAIN,
-  makeClip,
-  tracksOf,
-  viewOf,
-  type Clip,
-  type Edit,
-  type ID,
-  type Project,
-} from '../packages/core/src/index';
-import { newProject, noReloads } from './helpers';
+import { MAIN, viewOf, type Clip, type ID, type Project } from '../packages/core/src/index';
+import { inPage, root, seek, watchToasts } from './compound-stage';
+import { noReloads } from './helpers';
 
-/** What the tests of compound clips on the screen have in common. */
-
-/** Run `fn` in the page with the editor's handle and one value from here. */
-export const inPage = <A, T>(page: Page, fn: (t: any, arg: A) => T, arg?: A): Promise<Awaited<T>> =>
-  page.evaluate(`(${fn.toString()})(window.tandem, ${JSON.stringify(arg ?? null)})`) as Promise<Awaited<T>>;
-
-/** Start noting what every toast says as it appears: a toast is gone again after a few seconds. */
-export const watchToasts = (page: Page): Promise<void> =>
-  page.evaluate(() => {
-    const seen: string[] = ((window as any).__toasts = []);
-    new MutationObserver((records) => {
-      for (const r of records)
-        for (const n of Array.from(r.addedNodes))
-          if (n instanceof HTMLElement && n.classList.contains('toast')) seen.push(n.textContent ?? '');
-    }).observe(document.body, { childList: true, subtree: true });
-  });
-
-/** The toasts so far that said `text`, whether they are still showing or not. */
-export const said = (page: Page, text: string): Promise<string[]> =>
-  page.evaluate((text) => ((window as any).__toasts as string[]).filter((t) => t.includes(text)), text);
-
-/** Every toast so far. */
-export const allSaid = (page: Page): Promise<string[]> =>
-  page.evaluate(() => (window as any).__toasts as string[]);
-
-export const toast = (page: Page, text: string | RegExp): Locator =>
-  page.locator('.toast', { hasText: text });
-
-/** A project in this browser only: what is tested there needs no server. */
-export async function localProject(page: Page): Promise<void> {
-  await page.route('**/api/health', (route) => route.abort());
-  await newProject(page);
-  await watchToasts(page);
-}
-
-/** What went wrong in the page, but for the question to the server that `localProject` cuts off. */
-export const problems = (errors: string[]): string[] => errors.filter((e) => !e.includes('net::ERR_FAILED'));
-
-/** The whole project, seen from its main timeline, whichever timeline is open. */
-export const root = (page: Page): Promise<Project> => inPage(page, (t) => t.session.store.root());
+/** What the browser tests of compound clips on the lanes and in the media pool share, beside `compound-stage`. */
 
 /** The clips of one timeline as `kind@start+duration`, sorted; a compound clip is told as one. */
 export const laid = async (page: Page, seq: ID = MAIN): Promise<string[]> =>
   Object.values(viewOf(await root(page), seq).clips)
     .map((c) => `${c.seqId ? `compound ${c.type}` : c.type}@${c.start}+${c.duration}`)
     .sort();
-
-export const commit = (page: Page, edits: Edit[]): Promise<void> =>
-  inPage(page, (t, edits) => t.session.store.commit(edits), edits);
-
-export const select = (page: Page, ids: ID[]): Promise<void> =>
-  inPage(page, (t, ids) => t.ui.getState().select(ids), ids);
-
-export const seek = (page: Page, frame: number): Promise<void> =>
-  inPage(page, (t, f) => t.cmd.seek(f), frame);
-
-/** Where this person is: the open timeline, the playhead, the path in, and what is selected. */
-export const where = (page: Page) =>
-  inPage(page, (t) => ({
-    looking: t.session.store.looking() as string,
-    frame: t.session.player.getFrame() as number,
-    path: (t.ui.getState().seqPath as { seq: string }[]).map((l) => l.seq),
-    selection: [...(t.ui.getState().selection as string[])].sort(),
-  }));
 
 /** The colour in the middle of the viewer's picture, once the frame asked for has been drawn. */
 export const middle = (page: Page): Promise<number[]> =>
@@ -112,54 +45,6 @@ export async function shows(page: Page, frame: number): Promise<Colour> {
 /** Wait until the viewer shows `colour` at `frame`: a picture is drawn a moment after it is asked for. */
 export const expectShows = (page: Page, frame: number, colour: Colour): Promise<void> =>
   expect.poll(() => shows(page, frame), { message: `frame ${frame}` }).toBe(colour);
-
-export interface Piece {
-  id: ID;
-  type: 'video' | 'audio' | 'solid' | 'text';
-  /** The track by its place: `v1` is the lowest picture track, `a1` the first sound track. */
-  track: 'v1' | 'v2' | 'a1' | 'a2';
-  start: number;
-  duration: number;
-  /** The file behind a video or a sound clip, by name. */
-  file?: string;
-  /** The colour of a solid. */
-  fill?: string;
-  /** What a title says. */
-  content?: string;
-  link?: ID;
-}
-
-/** Put clips on the main timeline of a new project, as one step. */
-export async function lay(page: Page, pieces: Piece[]): Promise<void> {
-  const p = await root(page);
-  const files = Object.fromEntries(Object.values(p.assets).map((a) => [a.name, a.id]));
-  const { video, audio } = tracksOf(p);
-  const trackOf = (name: Piece['track']): ID =>
-    (name[0] === 'v' ? video : audio)[Number(name.slice(1)) - 1].id;
-  const edits: Edit[] = pieces.map((piece) => {
-    const init: Partial<Clip> = {
-      id: piece.id,
-      start: piece.start,
-      duration: piece.duration,
-      assetId: piece.file ? files[piece.file] : null,
-      linkId: piece.link ?? null,
-    };
-    if (piece.type === 'solid')
-      Object.assign(init, {
-        name: 'Solid',
-        fit: 'stretch',
-        shape: { ...DEFAULT_SHAPE, kind: 'rect', w: 1, h: 1, fill: piece.fill ?? '#ff0000' },
-      });
-    if (piece.type === 'text')
-      Object.assign(init, {
-        name: 'Text',
-        fit: 'none',
-        text: { ...DEFAULT_TEXT, content: piece.content ?? 'Title' },
-      });
-    return { op: 'addClip', clip: makeClip(piece.type, trackOf(piece.track), init) };
-  });
-  await commit(page, edits);
-}
 
 /** The compound clips of the project: each sequence but the main one, by name. */
 export const compounds = async (page: Page): Promise<Record<string, ID>> =>

@@ -2,11 +2,9 @@ import { expect, test, type Page } from '@playwright/test';
 import { MAIN, makeClip, viewOf, type Clip, type Edit } from '../packages/core/src/index';
 import { importFixtures, newProject, noReloads, trackErrors } from './helpers';
 import {
-  allSaid,
   at,
   carry,
   clipOf,
-  commit,
   compounds,
   crumbs,
   entry,
@@ -15,22 +13,26 @@ import {
   gripOf,
   halves,
   hue,
-  inPage,
   joinedBy,
   laid,
+  painted,
+  stripes,
+  zoom,
+} from './compound-lanes';
+import {
+  allSaid,
+  commit,
+  inPage,
   lay,
   localProject,
-  painted,
   problems,
   root,
   seek,
   select,
-  stripes,
   toast,
   watchToasts,
   where,
-  zoom,
-} from './compoundStage';
+} from './compound-stage';
 
 /**
  * Compound clips on the timeline, worked by pointer and by key: how one looks beside other clips,
@@ -665,6 +667,12 @@ test.describe('compound clips on the timeline', () => {
     const offered = await entries(page);
     expect(offered).toContain('Mark in');
     expect(offered.filter((label) => /marker/i.test(label))).toEqual([]);
+    await page.keyboard.press('Escape');
+    // Captions are exported from the main timeline, so a track inside does not offer its own.
+    await page.locator('.th[data-kind="video"]').first().click({ button: 'right', position: { x: 60, y: 6 } });
+    const ofTrack = await entries(page);
+    expect(ofTrack).toContain('Rename');
+    expect(ofTrack.filter((label) => /captions/i.test(label))).toEqual([]);
     await page.keyboard.press('Escape');
 
     // A file from the pool, carried to frame 60 of the inside.

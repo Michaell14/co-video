@@ -1002,11 +1002,13 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
           'separator',
           edit({ label: 'Add video track', onSelect: () => cmd.addTrack('video') }),
           edit({ label: 'Add audio track', onSelect: () => cmd.addTrack('audio') }),
-          t.kind === 'video' && 'separator',
-          t.kind === 'video' && {
-            label: 'Export captions from this track',
-            onSelect: () => cmd.exportSubtitles(t.id),
-          },
+          // Captions are those of the main timeline: a track inside a compound clip has none to give.
+          t.kind === 'video' && session.store.looking() === MAIN && 'separator',
+          t.kind === 'video' &&
+            session.store.looking() === MAIN && {
+              label: 'Export captions from this track',
+              onSelect: () => cmd.exportSubtitles(t.id),
+            },
           'separator',
           edit({
             label: 'Delete track',

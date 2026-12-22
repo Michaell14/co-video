@@ -635,9 +635,12 @@ function FollowSync() {
   useEffect(() => {
     if (following !== null && !peer) useUI.getState().set({ following: null });
   }, [following, peer]);
+  // Word of where someone is can be here before the compound clip they have made and opened is:
+  // they are gone to once it has arrived, also if they stay where they are.
+  const known = useProject((p) => peer?.seq === undefined || sequenceOf(p, peer.seq) !== null);
   useEffect(() => {
     if (peer && player) goToPeer(session, peer);
-  }, [session, peer, peer?.playhead, peer?.seq, player]);
+  }, [session, peer, peer?.playhead, peer?.seq, known, player]);
   const place = useProject((p) => (peer ? openedBy(p, peer) : null));
   if (!peer) return null;
   return (

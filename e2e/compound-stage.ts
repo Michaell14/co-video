@@ -1,4 +1,4 @@
-/** What the browser tests of the screens around compound clips share: a project to look at, and how it is looked at. */
+/** What the browser tests of compound clips on the screen share: a project to look at, and how it is looked at. */
 import { expect, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import {
   DEFAULT_SHAPE,
@@ -21,7 +21,30 @@ export async function localProject(page: Page): Promise<void> {
   await noReloads(page);
   await page.route('**/api/health', (route) => route.abort());
   await newProject(page);
+  await watchToasts(page);
 }
+
+/** Start noting what every toast says as it appears: a toast is gone again after a few seconds. */
+export const watchToasts = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    const seen: string[] = ((window as any).__toasts = []);
+    new MutationObserver((records) => {
+      for (const r of records)
+        for (const n of Array.from(r.addedNodes))
+          if (n instanceof HTMLElement && n.classList.contains('toast')) seen.push(n.textContent ?? '');
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+
+/** The toasts so far that said `text`, whether they are still showing or not. */
+export const said = (page: Page, text: string): Promise<string[]> =>
+  page.evaluate((text) => ((window as any).__toasts as string[]).filter((t) => t.includes(text)), text);
+
+/** Every toast so far. */
+export const allSaid = (page: Page): Promise<string[]> =>
+  page.evaluate(() => (window as any).__toasts as string[]);
+
+export const toast = (page: Page, text: string | RegExp): Locator =>
+  page.locator('.toast', { hasText: text });
 
 /** What went wrong in the page, but for the question to the server that `localProject` cuts off. */
 export const problems = (errors: string[]): string[] => errors.filter((e) => !e.includes('net::ERR_FAILED'));
@@ -41,11 +64,12 @@ export const select = (page: Page, ids: ID[]): Promise<void> =>
 export const seek = (page: Page, frame: number): Promise<void> =>
   inPage(page, (t, f) => t.cmd.seek(f), frame);
 
-/** Where this person is: the open timeline, the playhead, and what is selected. */
+/** Where this person is: the open timeline, the playhead, the path in, and what is selected. */
 export const where = (page: Page) =>
   inPage(page, (t) => ({
     looking: t.session.store.looking() as string,
     frame: t.session.player.getFrame() as number,
+    path: (t.ui.getState().seqPath as { seq: string }[]).map((l) => l.seq),
     selection: [...(t.ui.getState().selection as string[])].sort(),
   }));
 
