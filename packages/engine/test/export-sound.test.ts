@@ -489,6 +489,32 @@ describe('several files, and several clips of one file, inside one compound clip
   });
 });
 
+describe('a compound clip with a great many sounds inside', () => {
+  it('has the files that are missing told of like any other', async () => {
+    // 400 compound clips, apart from one another, each of the same 350 sounds: 140,000 to be played.
+    const track = (seq: string): Track => ({ ...makeTrack('audio', 0, undefined, seq), id: `${seq}-t` });
+    const one = (id: string, on: string, seqId: string, start: number, duration: number): Edit => ({
+      op: 'addClip',
+      clip: clip(id, 'audio', on, start, duration, { assetId: null, seqId }),
+    });
+    const sounds = Array.from({ length: 350 }, (_, i): Edit => {
+      const init = { assetId: i === 200 ? 'gone' : 'fine' };
+      return { op: 'addClip', clip: clip(`s${i}`, 'audio', 'few-t', i, 1, init) };
+    });
+    const p = apply(withFiles(stage(), 'gone', 'fine'), [
+      ...['many', 'few'].flatMap((id): Edit[] => [
+        { op: 'addSequence', sequence: { id, name: id, createdAt: 0 } },
+        { op: 'addTrack', track: track(id) },
+      ]),
+      ...sounds,
+      ...Array.from({ length: 400 }, (_, i) => one(`m${i}`, 'many-t', 'few', i * 400, 350)),
+      one('C', 'a1', 'many', 10, 400 * 400),
+    ]);
+    expect(audioPlan(p).voices.length).toBeGreaterThan(130_000);
+    expect(await looked(p)).toEqual(['C gone audio:missing@210']);
+  }, 30_000);
+});
+
 describe('a sound file inside a compound clip inside a compound clip', () => {
   it('is told of under the outermost, the clip of the main timeline', async () => {
     const { q, C, seq } = scene('gone');

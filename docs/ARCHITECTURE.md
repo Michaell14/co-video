@@ -835,13 +835,16 @@ meanwhile, was held for most of that time by something other than the sound, and
 about to catch up, it begins anew from the playhead, and from then on that preview's sound is
 decoded by a worker (`audio/offpage.ts`, `audio/offpage.worker.ts`). Being late is not enough: a
 voice whose file is still on its way from the server, or one of so many that decoding them is all
-the page does, would only be later for having to begin again. The worker opens the file for itself
-and reads it with the same sink over the same decoder, up to four seconds ahead of what the page has
-taken, and the page gets what was decoded meanwhile many packets at a time. The worker is started
-when it is first needed and stopped when the last file it has read is closed. A preview that keeps
-up never starts one, a render never does, and where the browser gives a worker no decoder, or the
-worker cannot open the file, the page goes on by itself. What a decoder fails on is handled by
-`Sound` the same way whichever of the two decodes.
+the page does, would only be later for having to begin again. For the same reason a voice whose file
+is still read from the server is not begun anew at once: the worker, which has to ask for the file
+once more, gets ready beside the page's decoder and takes over only if the voice is still behind
+when it has the sound. The worker opens the file for itself and reads it with the same sink over the
+same decoder, up to four seconds ahead of what the page has taken, and the page gets what was
+decoded meanwhile many packets at a time. The worker is started when it is first needed and stopped
+when the last file it has read is closed. A preview that keeps up never starts one, a render never
+does, and where the browser gives a worker no decoder, or the worker cannot open the file, the page
+goes on by itself. What a decoder fails on is handled by `Sound` the same way whichever of the two
+decodes.
 
 **A voiceover on a page that is busy.** The browser hands over a microphone's sound at the same
 pace, in pieces of 10 ms, and lets go of what is not read within a tenth of a second: a page that

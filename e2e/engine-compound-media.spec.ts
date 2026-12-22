@@ -1167,10 +1167,12 @@ test.describe('compound clips: loops, and the timeline of a compound clip on its
       close();
       return { preflight, stepped, keys, file, played };
     }, EXPORT);
-    expect(r.preflight).toEqual([]);
+    // The clip on the timeline is named, once for all that is left out below it.
+    const told = expect.objectContaining({ clipId: 'show', part: 'compound', reason: 'loop', frame: 0 });
+    expect(r.preflight).toEqual([told]);
     expect(r.stepped).toBe(9);
     expect(r.keys).toEqual(['show/c', 'show/toY/d']);
-    expect(r.file).toEqual({ exact: 60, frames: 60, warnings: [], started: 2 });
+    expect(r.file).toEqual({ exact: 60, frames: 60, warnings: [told], started: 2 });
     expect(r.played.settled).toBe(true);
     const seen: [number, number][] = r.played.seen;
     expect(seen.length).toBeGreaterThan(20);

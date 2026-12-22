@@ -49,6 +49,8 @@ const FAR = 2 ** 50;
 const SPARE = 2;
 /** The lowest sample rate a read that does not know the file's allows for. */
 const LOWEST_RATE = 8000;
+/** The longest that a block of grains is at any rate (seconds): see `stretch.ts`. */
+const GRAIN_BLOCK = 2.02;
 /** In samples: far more than the rounding noise of a time computed in seconds, far less than a sample. */
 const HALF_SAMPLE_BIAS = 1e-4;
 
@@ -242,6 +244,14 @@ export class Retimed implements Sounding {
     return this.sound.rate;
   }
 
+  /**
+   * How far beyond a place of the stream (in its seconds) the file is read, at the most, before the
+   * buffer with that place is given: to the end of the buffer, and of the block its grains are laid in.
+   */
+  get ahead(): number {
+    return BLOCK / (this.rate ?? LOWEST_RATE) + (this.keepPitch ? GRAIN_BLOCK : 0);
+  }
+
   /** The blocks that cover seconds `[from, to)` of the stream at `rate`: first and last. */
   private blocks(rate: number, from: number, to: number): [first: number, last: number] {
     return [Math.floor(Math.floor(from * rate) / BLOCK), Math.floor((Math.ceil(to * rate) - 1) / BLOCK)];
@@ -258,10 +268,10 @@ export class Retimed implements Sounding {
    * The seconds of the file that cover what seconds `[from, to)` of the stream are made from at
    * any sample rate from `LOWEST_RATE` up. How far a read reaches is counted in samples, so in
    * seconds it reaches furthest at the lowest rate: a buffer of the stream is then half a second
-   * long, a block of grains never more than 2.02 s, a grain's reach under 30 ms.
+   * long, a block of grains never more than `GRAIN_BLOCK`, a grain's reach under 30 ms.
    */
   private needsAtAnyRate(from: number, to: number): [from: number, to: number] {
-    const around = BLOCK / LOWEST_RATE + (this.keepPitch ? 2.02 : 0);
+    const around = BLOCK / LOWEST_RATE + (this.keepPitch ? GRAIN_BLOCK : 0);
     const reach = this.keepPitch ? 0.03 : (REACH + SPARE + 1) / LOWEST_RATE;
     return [this.map.media(from - around) - reach, this.map.media(to + around) + reach];
   }

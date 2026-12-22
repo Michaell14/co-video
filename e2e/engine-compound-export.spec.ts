@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { commit, group, inPage, lay, localProject, problems, root } from './compound-stage';
 import { noReloads, openLab, trackErrors } from './helpers';
 
 /**
@@ -454,5 +455,55 @@ test.describe('an export of compound clips', () => {
     ]);
     expect(r.clean.before).toEqual([]);
     expect(r.clean.frames).toBe(12);
+  });
+});
+
+test.describe('compound clips that show nothing, in the export dialog', () => {
+  test('are named before an export and after it: one whose contents are gone, and one it lies inside', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    await commit(page, [{ op: 'settings', patch: { width: 320, height: 180 } }]);
+    await lay(page, [
+      { id: 'a', type: 'solid', track: 'v1', start: 0, duration: 10, fill: '#ff0000' },
+      { id: 'b', type: 'solid', track: 'v1', start: 20, duration: 10, fill: '#00ff00' },
+      { id: 'c', type: 'solid', track: 'v1', start: 40, duration: 10, fill: '#0000ff' },
+    ]);
+    const gone = await group(page, ['b'], 'Gone');
+    const outer = await group(page, ['a', gone.pic], 'Outer');
+    const alone = await group(page, ['c'], 'Alone');
+    // The contents of two of them go, as when someone else deletes them at the same moment.
+    await commit(page, [
+      { op: 'removeSequence', id: gone.seq },
+      { op: 'removeSequence', id: alone.seq },
+    ]);
+    const on = Object.keys((await root(page)).clips).sort();
+    expect(on).toEqual([outer.pic, alone.pic].sort());
+
+    await inPage(page, (t) => t.ui.getState().set({ dialog: 'export' }));
+    const warning = page.locator('.exp .callout--warn');
+    await expect(warning.locator('.exp__problems li')).toHaveCount(1);
+    await expect(warning).toContainText('The contents of a compound clip no longer exist');
+    await expect(warning.locator('.exp__place .mono')).toHaveText(['00:00:00:20', '00:00:01:10']);
+    await expect(warning.locator('.exp__place').first()).toContainText('in “Outer”');
+    const button = page.locator('.dialog__foot .btn--primary');
+    await expect(button).toHaveText('Export anyway');
+
+    // A place leads to the clip on the main timeline.
+    await warning.locator('.exp__place').first().click();
+    await expect(page.locator('.exp')).toHaveCount(0);
+    expect(await inPage(page, (t) => t.ui.getState().selection)).toEqual([outer.pic]);
+
+    await inPage(page, (t) => t.ui.getState().set({ dialog: 'export' }));
+    await expect(button).toHaveText('Export anyway');
+    const download = page.waitForEvent('download');
+    await button.click();
+    await download;
+    const done = page.locator('.dialog');
+    await expect(done).toContainText('Exported with gaps', { timeout: 60_000 });
+    await expect(done.locator('.exp__problems li')).toHaveCount(1);
+    await expect(done.locator('.exp__place .mono')).toHaveText(['00:00:00:20', '00:00:01:10']);
+    expect(problems(errors)).toEqual([]);
   });
 });

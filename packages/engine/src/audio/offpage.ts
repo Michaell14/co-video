@@ -104,6 +104,11 @@ export class OffPage {
 
   constructor(private readonly at: MediaLocation) {}
 
+  /** Whether the file is read from a server: its worker asks for all it needs of it once more. */
+  get far(): boolean {
+    return !this.at.blob;
+  }
+
   /** Whether there is any point in asking. */
   get usable(): boolean {
     return !lost && !this.unopened && typeof Worker !== 'undefined';
@@ -170,4 +175,46 @@ export class OffPage {
       worker = null;
     }
   }
+}
+
+/** For how long (seconds) a file is read on that nobody plays yet. */
+const WARMED = 5;
+
+/** A read by the worker of what the page may ask of it soon. */
+export interface Warming {
+  /** The first of the sound has come. */
+  readonly there: boolean;
+  /** Where in the file (seconds) it stops. */
+  readonly to: number;
+  /** It is of no use any more. */
+  stop(): void;
+}
+
+/**
+ * Have the worker open `file` and read on from second `from` of it, so that it has the sound at
+ * hand when it is asked for what follows. Where it cannot, the sound is never there.
+ */
+export function warm(file: Pick<OffPage, 'buffers'>, from: number): Warming {
+  let stopped = false;
+  let there = false;
+  const to = from + WARMED;
+  void (async () => {
+    try {
+      for await (const _ of file.buffers(from, to)) {
+        if (stopped) return;
+        there = true;
+      }
+    } catch {
+      // Whoever plays the file has it open, and is told by its own reads what is wrong with it.
+    }
+  })();
+  return {
+    get there() {
+      return there;
+    },
+    to,
+    stop() {
+      stopped = true;
+    },
+  };
 }

@@ -18,6 +18,9 @@
  * track plays into the gain of every piece (of every one that is anywhere near what plays: see
  * `PIECES_WITHIN`). A piece's gain is at nothing outside the piece's own frames, so at any moment
  * the sound goes on through one piece only, and an EQ or a compressor inside never hears of the cut.
+ *
+ * In a preview a compound clip has its gain and its tracks only while it is that near itself: what
+ * was played elsewhere on the timeline is let go of, and made again when it comes near.
  */
 import type { WrappedAudioBuffer } from 'mediabunny';
 import {
@@ -45,7 +48,7 @@ import {
 } from '@tandem/core';
 import { describeCause } from '../media/cause';
 import type { MediaFault, MediaLibrary } from '../media/library';
-import type { OffPage } from './offpage';
+import { warm, type OffPage, type Warming } from './offpage';
 import { FULL_KERNEL_STEP, Resampler, resampleReach, type Resampled } from './resample';
 import { Retimed, type Sounding } from './retimed';
 import { Sound, type SoundTrouble } from './sound';
@@ -63,9 +66,13 @@ const SLICE_MS = 6;
  * it is heard then or not. A film that is one compound clip cut at every shot has a thousand, and
  * those near the place that plays are all that matter there. It is far more than a preview
  * schedules ahead, so a piece is in place long before it is heard.
+ *
+ * A preview holds every compound clip to that, with the tracks inside it: an EQ and a compressor go
+ * on working on silence, and whoever has listened here and there in a long film would have those of
+ * every place at work at once. It is also far more than a compressor or an EQ takes to ring out.
  */
 const PIECES_WITHIN = 30;
-/** How many seconds of timeline a preview plays before it looks anew which pieces are that near. */
+/** How many seconds of timeline a preview plays before it looks anew what is that near. */
 const PIECES_EVERY = 5;
 /**
  * A voice of a preview is late when it begins, by what it takes to open its file and to start a
@@ -74,16 +81,24 @@ const PIECES_EVERY = 5;
  * to be may be kept back by the page (see `leftBehind`).
  */
 const KEPT_BACK = 0.15;
+/** For so long (seconds) after its first sound came nothing can be said of how a decoder gets on. */
+const JUST_BEGUN = 0.04;
 /**
- * How many turns a page has in that time, at the least, that is not short of them. A decoder in the
- * page gives one packet a turn, about 20 ms of sound: with fewer turns than this it hardly gains on
- * the playhead.
+ * How many turns a page has in the time that a voice is watched, at the least, that is not short
+ * of them. A decoder in the page gives one packet a turn, about 20 ms of sound: with fewer turns
+ * than this it hardly gains on the playhead.
  */
 const TURNS = 20;
 /** Something other than the sound keeps a page that has no turn for the mixer for this long (ms). */
 const HELD_MS = 8;
 /** A voice that gains on the playhead is left to it if it makes up for all in this many times as long. */
 const SOON = 10;
+/**
+ * And if it gains this many times as fast as it plays, however much it has to make up for. That is
+ * a decoder at work, not one kept from it: one that waits for every turn of a page that draws gives
+ * little more than is heard meanwhile, and to begin anew would only be to read all of it again.
+ */
+const FAST = 10;
 
 /** An audio clip that could not be mixed as asked. */
 export interface AudioProblem {
@@ -481,18 +496,46 @@ interface Voice {
    * which it is to be heard. Null until its sound is asked for, and for every other voice.
    */
   due: number | null;
+  /**
+   * For such a voice where its decoder has more to give before the first of it is heard than what
+   * lies at the playhead: how far it has got (see `AudioGraph.reading`). Null for every other voice.
+   */
+  read: Read | null;
+  /**
+   * The context time at which its decoder first gave it something, null before that: until then it
+   * may be the file that it waits for.
+   */
+  begun: number | null;
+  /** The second of its file up to which it has been read. */
+  readTo: number;
+  /** Its file, where that is read from a server: see `AudioGraph.takesOver`. */
+  far: OffPage | null;
+  /** What the worker reads of that file meanwhile. */
+  warming: Warming | null;
   /** Since when it is watched, being behind the playhead; null while it is not. */
   behind: Behind | null;
   /** Its decoder has failed, and nothing was decoded since (see `Sound.buffers`). */
   failing: boolean;
 }
 
+/**
+ * How far the file of a voice has been read that is not heard as it is read. A clip that plays
+ * backwards is heard once all of it is read, and one that keeps its pitch once two seconds of it
+ * are, at its own speed: until then nothing is scheduled of a voice that is well on its way.
+ */
+interface Read {
+  /** What is read so far, as the time it takes to play: up to which context time, or backwards how many seconds. */
+  at: number;
+  /** How much is needed: seconds beyond the playhead, or backwards in all. */
+  needs: number;
+}
+
 /** What there was when a voice was seen to be behind the playhead: see `AudioGraph.leftBehind`. */
 interface Behind {
   /** The context time. */
   at: number;
-  /** The context time up to which the voice had been given its sound, heard or not. */
-  until: number;
+  /** How much sound its decoder had to give to be heard at the playhead (see `AudioGraph.short`). */
+  short: number;
   /** `AudioGraph.turns` and `AudioGraph.held`. */
   turns: number;
   held: number;
@@ -518,9 +561,15 @@ export class AudioGraph {
   readonly masterAnalysers: [AnalyserNode, AnalyserNode] | null;
   /** By the keys of the plan's buses: the tracks of the timeline, and those of compound clips that sound. */
   private readonly tracks = new Map<string, TrackNodes>();
-  /** By the keys of the plan's sends: the compound clips that sound. Of a run, the pieces that are `near`. */
+  /**
+   * By the keys of the plan's sends: the compound clips that sound. Of a run, and in a preview,
+   * those that are `near`.
+   */
   private readonly sends = new Map<string, SendNodes>();
-  /** The stretch of the timeline (seconds) in which the pieces of runs have their gains (see `PIECES_WITHIN`). */
+  /**
+   * The stretch of the timeline (seconds) in which the pieces of runs have their gains, and in a
+   * preview every compound clip its gain and its tracks (see `PIECES_WITHIN`).
+   */
   private near = { from: -Infinity, to: Infinity };
   /**
    * By the keys of the plan's buses that are tracks of compound clips: the gains each of them
@@ -702,16 +751,37 @@ export class AudioGraph {
     for (const [id, n] of this.tracks) {
       if (seen.has(id)) continue;
       // The tracks of a compound clip are not among the project's own. They stay, and follow
-      // their tracks' settings, for as long as the plan has them.
+      // their tracks' settings, for as long as the plan has them (and see `letGo`).
       const bus = n.into !== null ? busesOf(audioPlan(project)).get(id) : undefined;
       if (bus && bus.into !== null) {
         this.syncNodes(id, n, bus.track, true, immediate);
         continue;
       }
-      for (const node of [n.input, n.low, n.mid, n.high, n.comp, n.makeup, n.fader, n.pan]) node.disconnect();
-      this.tracks.delete(id);
-      this.fed.delete(id);
+      this.dropTrack(id, n);
     }
+  }
+
+  private dropTrack(key: string, n: TrackNodes): void {
+    for (const node of [n.input, n.low, n.mid, n.high, n.comp, n.makeup, n.fader, n.pan]) node.disconnect();
+    this.tracks.delete(key);
+    this.fed.delete(key);
+  }
+
+  /**
+   * Let go of the tracks of compound clips that are not near what a preview plays, once the compound
+   * clips themselves are gone (`syncSends`). A track stays for a clip that is to play into it, be it
+   * a clip or a compound clip: one that has a voice before it is near, while shuttling. The voices
+   * of what is over by that long are kept until the play ends, and nothing more comes from them.
+   */
+  private letGo(): void {
+    if (!this.realtime) return;
+    const used = new Set<string>();
+    for (const v of this.voices.values()) if (v.to > this.near.from * this.fps) used.add(v.bus);
+    for (const n of this.sends.values()) used.add(n.into);
+    const plan = audioPlan(this.project!);
+    for (const [key, n] of this.tracks)
+      if (n.into !== null && !used.has(key) && !this.nearby(piecesOf(plan, n.into)).length)
+        this.dropTrack(key, n);
   }
 
   /**
@@ -775,23 +845,31 @@ export class AudioGraph {
   // ─────────────────────────────────────────────────────── compound clips ──
 
   /**
-   * The pieces of runs that have gains from now on are those around timeline time `at` (seconds),
-   * where a preview plays, or around all that an offline mix plays.
+   * The pieces of runs that have gains from now on, and the compound clips that a preview has at
+   * all, are those around timeline time `at` (seconds), where a preview plays, or around all that an
+   * offline mix plays.
    */
   private lookAround(at: number): void {
     const end = this.realtime ? at : this.session!.endSec;
     this.near = { from: at - PIECES_WITHIN, to: end + PIECES_WITHIN };
   }
 
-  /** Whether a compound clip is to have nodes when its tracks have: always, unless it is a piece of a run and not near. */
+  /**
+   * Whether a compound clip is to have nodes when its tracks have: when it is near. An offline mix
+   * makes the tracks of those that it plays and of no others, so there it is always, but for a
+   * piece of a run.
+   */
   private wanted(send: AudioSend): boolean {
-    if (send.mix === undefined) return true;
+    if (send.mix === undefined && !this.realtime) return true;
     return send.to > this.near.from * this.fps && send.from < this.near.to * this.fps;
   }
 
-  /** Those of a run's pieces that are to have nodes. They follow one another, so no other piece is looked at. */
+  /**
+   * Those of a run's pieces that are to have nodes, or of the one compound clip that is no run. They
+   * follow one another, so no other piece is looked at.
+   */
   private nearby(pieces: readonly AudioSend[]): readonly AudioSend[] {
-    if (pieces.length < 2) return pieces;
+    if (pieces.length < 2) return pieces.filter((piece) => this.wanted(piece));
     let first = 0;
     for (let hi = pieces.length; first < hi;) {
       const mid = (first + hi) >> 1;
@@ -919,7 +997,7 @@ export class AudioGraph {
 
   /**
    * Bring the compound clips that have nodes in line with the plan: one that is no longer in it
-   * goes, and so does a piece of a run that is not near any more; one that is on another track is
+   * goes, and so does one that is not near any more (see `wanted`); one that is on another track is
    * connected to that; and one that has changed, or all of them when the mix begins anew
    * (`immediate`), gets its envelope written again. A piece of a run has changed as well when the
    * frames over which it is heard have: a neighbour came or went.
@@ -1100,6 +1178,11 @@ export class AudioGraph {
       nudge: null,
       conversion: null,
       due: null,
+      read: null,
+      begun: null,
+      readTo: 0,
+      far: null,
+      warming: null,
       behind: null,
       failing: false,
     };
@@ -1107,6 +1190,7 @@ export class AudioGraph {
 
   private killVoice(v: Voice): void {
     v.cancelled = true;
+    v.warming?.stop();
     for (const s of v.sources) {
       try {
         s.stop();
@@ -1341,7 +1425,10 @@ export class AudioGraph {
       waited = true;
     }
     if (!waited && performance.now() - this.yieldedAt < SLICE_MS) return;
-    if (!waited) await new Promise((r) => setTimeout(r, 0));
+    if (!waited) {
+      await new Promise((r) => setTimeout(r, 0));
+      this.turned();
+    }
     this.yieldedAt = performance.now();
   }
 
@@ -1354,9 +1441,42 @@ export class AudioGraph {
    */
   private async turn(v: Voice): Promise<void> {
     if (v.cancelled) throw new Error('the voice was stopped');
+    this.worked();
     if (performance.now() - this.yieldedAt < SLICE_MS) return;
     await new Promise((r) => setTimeout(r, 0));
+    this.turned();
     this.yieldedAt = performance.now();
+  }
+
+  /**
+   * The sound of a file for a preview's retimed voice: as it is, with each buffer noted by `came`
+   * when it comes, the second of the file at which it ends. The buffers of the stream are no
+   * measure of how the read goes: many of the file's go into one, and none is given before.
+   */
+  private reading(sound: Sounding, came: (end: number) => void): Sounding {
+    return {
+      get rate() {
+        return sound.rate;
+      },
+      async *buffers(from, to, report, read) {
+        for await (const wb of sound.buffers(from, to, report, read)) {
+          came(wb.timestamp + wb.duration);
+          yield wb;
+        }
+      },
+    };
+  }
+
+  /**
+   * How much sound (seconds of the mix) the decoder of a voice that is behind the playhead has
+   * still to give before the voice is heard there. That is what lies between what it has given and
+   * the playhead, which moves on. A voice that plays backwards needs all that it plays instead,
+   * and no more however long that takes.
+   */
+  private short(v: Voice): number {
+    const now = this.ctx.currentTime;
+    if (!v.read) return now - Math.max(v.due!, v.scheduledUntil);
+    return (v.clip.reverse ? 0 : now) + v.read.needs - v.read.at;
   }
 
   /**
@@ -1368,30 +1488,50 @@ export class AudioGraph {
    *
    * A voice can be late for other reasons, and to begin it anew elsewhere would only make it later
    * then: its file is still on its way from the server, or so many voices play that decoding them
-   * is all that the page does. So it is watched from one look to the next. The page has to be short
-   * of turns meanwhile, and that because something other than sound held it, and the voice must not
-   * be about to catch up.
+   * is all that the page does. So nothing is said of one whose decoder has hardly begun to give,
+   * and any other is watched from one look to the next. The page has to be short of turns meanwhile,
+   * and that because something other than sound held it, and the voice must not be about to catch
+   * up. What it has read counts for that, whether any of it is scheduled or not.
    */
   private leftBehind(v: Voice): boolean {
     const now = this.ctx.currentTime;
     if (v.due === null || !v.feeding || now < v.due || now <= v.scheduledUntil) {
       v.behind = null;
+      // It has caught up, and the worker is ready for a place that it is past: no use any more.
+      if (v.warming?.there && v.readTo > v.warming.to) {
+        v.warming.stop();
+        v.warming = null;
+      }
       return false;
     }
     const seen = v.behind;
     if (seen && now - seen.at < KEPT_BACK) return false;
     this.turned();
-    const until = Math.max(v.due, v.scheduledUntil);
-    v.behind = { at: now, until, turns: this.turns, held: this.held };
+    const short = this.short(v);
+    v.behind = { at: now, short, turns: this.turns, held: this.held };
     this.countTurns();
-    if (!seen) return false;
+    if (!seen || (v.begun === null ? !v.failing : now - v.begun < JUST_BEGUN)) return false;
     const watched = now - seen.at;
-    const gained = v.scheduledUntil - seen.until - watched;
+    const gained = seen.short - short;
     return (
       this.turns - seen.turns < TURNS &&
       this.held - seen.held > (watched * 1000 * 2) / 3 &&
-      gained * SOON < now - v.scheduledUntil
+      gained * SOON < short &&
+      gained < watched * FAST
     );
+  }
+
+  /**
+   * Whether the worker can go on with a voice that is left behind. With a file that is at hand it
+   * can, at once. One that is read from a server it has to open and ask for anew, which takes
+   * seconds, and a page is often busy for a moment only, as when a play begins: its own decoder has
+   * caught up long before. So the worker reads on from where the voice is while the page does, and
+   * takes over if the voice is still left behind when it has the sound.
+   */
+  private takesOver(v: Voice): boolean {
+    if (!v.far || v.failing) return true;
+    v.warming ??= warm(v.far, v.readTo);
+    return v.warming.there;
   }
 
   /** The page has a turn for the mixer. */
@@ -1400,6 +1540,11 @@ export class AudioGraph {
     const since = now - this.turnedAt;
     if (since > HELD_MS) this.held += since;
     this.turnedAt = now;
+  }
+
+  /** The time since the last turn went into sound: nothing else held the page. */
+  private worked(): void {
+    this.turnedAt = performance.now();
   }
 
   /**
@@ -1435,6 +1580,10 @@ export class AudioGraph {
     const project = this.project!;
     const session = this.session!;
     const assetId = clip.assetId;
+    // For a voice that is not heard as it is read: how much more of the stream it needs than what
+    // lies up to the place that is heard, and what notes that it was read up to `source`.
+    let ahead = 0;
+    let took: (source: number) => void = () => {};
     try {
       let opened = assetId ? await this.sinkFor(assetId) : null;
       if (v.cancelled) return;
@@ -1468,15 +1617,18 @@ export class AudioGraph {
         }
         v.as = clip = { ...clip, speed: 1, ramp: null, keepPitch: null, sourceIn };
         const turn = this.realtime ? () => this.turn(v) : undefined;
-        const sound = new Retimed(
-          opened.sound,
-          opened.start,
-          map,
-          v.clip.keepPitch === true,
-          streamBuffer,
-          turn,
-        );
+        const { start } = opened;
+        const file = this.realtime
+          ? this.reading(opened.sound, (end) => {
+              this.turned();
+              v.begun ??= this.ctx.currentTime;
+              v.readTo = end;
+              took(map.stream(end - start));
+            })
+          : opened.sound;
+        const sound = new Retimed(file, start, map, v.clip.keepPitch === true, streamBuffer, turn);
         opened = { ...opened, sound, start: 0 };
+        ahead = sound.ahead;
       }
       const per = sourcePerFrame(clip, project) * this.fps;
       const clipStartSec = framesToSeconds(clip.start, project.settings);
@@ -1493,7 +1645,6 @@ export class AudioGraph {
         v.done = true;
         return;
       }
-      if (this.realtime && !this.crowded && opened.offPage?.usable) v.due = this.ctxTime(fromTl);
       const srcB = clip.sourceIn + (clipEndSec - clipStartSec) * per;
       const srcFrom = clip.reverse
         ? srcB - (toTl - clipStartSec) * per
@@ -1501,6 +1652,22 @@ export class AudioGraph {
       const srcTo = clip.reverse
         ? srcB - (fromTl - clipStartSec) * per
         : clip.sourceIn + (toTl - clipStartSec) * per;
+      if (this.realtime && !this.crowded && opened.offPage?.usable) {
+        v.due = this.ctxTime(fromTl);
+        v.far = opened.offPage.far ? opened.offPage : null;
+        if (clip.reverse || v.as) {
+          const speed = per * session.rate;
+          const base = clip.reverse ? 0 : v.due;
+          ahead /= speed;
+          // A read of a stream can begin as far before the place that is heard as it goes on after.
+          const read = { at: base - ahead, needs: ahead + (clip.reverse ? (srcTo - srcFrom) / speed : 0) };
+          v.read = read;
+          took = (source) => {
+            const at = base + (source - srcFrom) / speed;
+            if (at > read.at) read.at = at;
+          };
+        }
+      }
       // Converted sound is made from the samples around each position, so the first and the last
       // of it need the source a little beyond what plays: what really is there, not silence. A
       // file can decode to another rate than it declares (a stream that doubles its rate in the
@@ -1555,10 +1722,18 @@ export class AudioGraph {
         const all: WrappedAudioBuffer[] = [];
         for await (const wb of buffers) {
           if (v.cancelled) return;
-          this.turned();
+          if (v.as) this.worked();
+          else {
+            this.turned();
+            v.begun ??= this.ctx.currentTime;
+            v.readTo = wb.timestamp + wb.duration;
+            took(v.readTo - opened.start);
+          }
           all.push(wb);
           if (all.length > 20000) break;
         }
+        // All of it is there: nothing more is waited for.
+        v.due = null;
         for (let i = all.length - 1; i >= 0; i--) {
           if (v.cancelled) return;
           v.scheduledUntil = this.scheduleBuffer(v, all[i], opened.start);
@@ -1567,7 +1742,13 @@ export class AudioGraph {
       } else {
         for await (const wb of buffers) {
           if (v.cancelled) return;
-          this.turned();
+          // The buffers of a stream are made here, out of ones that were noted when they came.
+          if (v.as) this.worked();
+          else {
+            this.turned();
+            v.begun ??= this.ctx.currentTime;
+            v.readTo = wb.timestamp + wb.duration;
+          }
           v.scheduledUntil = this.scheduleBuffer(v, wb, opened.start);
           if (this.realtime) await this.pace(v, horizon);
         }
@@ -1658,6 +1839,7 @@ export class AudioGraph {
     this.lookAround(session.startSec);
     this.syncTracks(project, true);
     this.syncSends(project, true);
+    this.letGo();
     this.patchTracks();
   }
 
@@ -1677,9 +1859,10 @@ export class AudioGraph {
       : session.endSec;
     const horizon = () => ctx.currentTime + aheadSec;
     if (this.realtime && nowTl > this.near.from + PIECES_WITHIN + PIECES_EVERY) {
-      // It has played on: the pieces that come near get their gains, and those long past lose them.
+      // It has played on: what comes near gets its gains, and what is long past loses them.
       this.lookAround(nowTl);
       this.syncSends(project, false);
+      this.letGo();
       this.patchTracks();
     }
     const jobs: Promise<void>[] = [];
@@ -1688,7 +1871,7 @@ export class AudioGraph {
       const b = framesToSeconds(entry.to, project.settings);
       if (b <= nowTl || a >= untilTl) continue;
       let v = this.voices.get(entry.key);
-      if (v && this.leftBehind(v)) {
+      if (v && this.leftBehind(v) && this.takesOver(v)) {
         this.crowded = true;
         // Nothing of it is scheduled that is not over: it begins anew from where the playhead is.
         // But not while its decoder fails, which would only be found out again. That decoder is
@@ -1718,6 +1901,7 @@ export class AudioGraph {
     if (!prev || !this.session) return false;
     this.syncTracks(project, false);
     this.syncSends(project, false);
+    this.letGo();
     this.patchTracks();
     let restart = false;
     const planned = this.voices.size ? voicesOf(audioPlan(project)) : null;

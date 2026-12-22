@@ -41,6 +41,7 @@ import {
   isCompound,
   isHdrMode,
   MAIN,
+  MAX_NEST,
   outermostAt,
   resolveFrame,
   rootOf,
@@ -92,9 +93,13 @@ export interface ExportProgress {
   elapsedSeconds: number;
 }
 
+/** Why a compound clip draws nothing. */
+export type CompoundFault = 'missing' | 'loop' | 'deep';
+
 /**
- * A clip whose media could not be rendered as it should be. An export does not stop for it: the
- * clip is left out (or shown with the nearest frame there is) and the caller is told.
+ * A clip whose media could not be rendered as it should be, or a compound clip that shows nothing,
+ * or nothing in some part of it. An export does not stop for it: the clip is left out (or shown
+ * with the nearest frame there is) and the caller is told.
  */
 export interface ExportWarning {
   /**
@@ -103,24 +108,31 @@ export interface ExportWarning {
    * timeline exported.
    */
   clipId: string;
-  /** The asset at fault: the clip's media, or the LUT of its grade. */
+  /** The asset at fault: the clip's media, or the LUT of its grade. Empty for the part `compound`. */
   assetId: string;
-  /** What the clip needed from the asset. */
-  part: 'video' | 'image' | 'audio' | 'lut';
+  /**
+   * What the clip needed from the asset. `compound` is no asset's trouble: the clip is a compound
+   * clip that draws nothing, or has one inside it, however deep, that draws nothing.
+   */
+  part: 'video' | 'image' | 'audio' | 'lut' | 'compound';
   /**
    * `missing`: the file is neither on this device nor on the server. `unreadable`: it is there but
    * could not be opened (damaged, not media, refused by the server). `undecodable`: it opens, and
    * this browser cannot decode what is in it. `timeout`: a frame did not arrive in time and a
    * neighbouring one was used. `decode-error`: some of it, or all of it, would not decode.
+   *
+   * Of a `compound`, why it draws nothing: see `instanceState`. `missing`: the project does not have
+   * the contents it shows. `loop`: it lies inside itself. `deep`: it lies deeper than compound clips
+   * are shown.
    */
-  reason: SourceFault;
+  reason: SourceFault | CompoundFault;
   /**
    * Project frame at which the problem starts. For a file that is missing or will not open, in a
    * pre-flight check and in an export alike: where the clip enters the range, or where a clip
    * inside a compound clip first comes to be shown or heard in it.
    */
   frame: number;
-  /** One sentence for the person exporting, naming the file. */
+  /** For the person exporting: one sentence naming the file, or for a `compound` what is wrong and what to do. */
   message: string;
   /**
    * Of a `decode-error` in sound, how much the clip is without. `stretch`: a part, with what
@@ -142,7 +154,10 @@ export interface ExportResult {
   seconds: number;
   /** Where the time went, in seconds: waiting for decoded frames, compositing, encoding, audio. */
   timings: { decode: number; render: number; encode: number; audio: number };
-  /** Every clip whose media was missing or failed, once per clip and kind of problem. Empty for a clean export. */
+  /**
+   * Every clip whose media was missing or failed, and every compound clip that showed nothing or had
+   * one inside it that did, once per clip and kind of problem. Empty for a clean export.
+   */
   warnings: ExportWarning[];
 }
 
@@ -422,8 +437,20 @@ const AUDIO_CHUNK_SECONDS = 4;
 /** A problem as the picture's sources and the mixer report it: a warning before it has its place and its sentence. */
 export type ExportProblem = Pick<ExportWarning, 'clipId' | 'assetId' | 'part' | 'reason' | 'lost' | 'cause'>;
 
+/**
+ * What is wrong with a compound clip that draws nothing, and what to do about it. The clip it is
+ * told of under is that compound clip, or one that has it inside: the sentence holds for both.
+ */
+const COMPOUND_SAID: Record<CompoundFault, string> = {
+  missing:
+    'The contents of a compound clip no longer exist, so the export shows nothing there. Delete that clip, or put something in its place.',
+  loop: 'A compound clip lies inside itself, so the export shows nothing there. Delete it from inside itself.',
+  deep: `Compound clips are shown ${MAX_NEST} deep at most, so the export shows nothing where one lies deeper. Take one of them apart.`,
+};
+
 /** The sentence that tells the person exporting of a problem: what is wrong with which file, and what the export does about it. */
 export function describeProblem(project: Project, p: ExportProblem): string {
+  if (p.part === 'compound') return COMPOUND_SAID[p.reason as CompoundFault];
   const asset = project.assets[p.assetId];
   const name = asset ? `“${asset.name}”` : 'A file that is no longer in the project';
   // The same where the file is not what the sentence begins with.
@@ -492,14 +519,61 @@ function exportScope(project: Project, settings: ExportSettings) {
   return { startFrame, endFrame, audioOnly, wantAudio };
 }
 
-/** A file an export needs, and where. */
+/** A file an export needs, and where; or a compound clip that draws nothing, and where. */
 interface MediaUse {
   /** The clip of the main timeline that uses the file, or that shows the clip which does. */
   clip: Clip;
+  /** Empty for a compound clip that draws nothing. */
   assetId: string;
   part: ExportWarning['part'];
-  /** The first frame of the export at which the file is needed. */
+  /** The first frame of the export at which the file is needed, or at which there is nothing to draw. */
   at: number;
+  /** Why the compound clip draws nothing. Not set for a file. */
+  fault?: CompoundFault;
+}
+
+/**
+ * Uses by the clip of the main timeline they are told of under, the file and the part: each once,
+ * with the first frame of all the ones that were put in. A file can be shown or heard any number of
+ * times through one compound clip, and it is asked for once.
+ */
+type Uses = Map<string, MediaUse>;
+
+const useKey = (use: MediaUse): string => `${use.clip.id}|${use.assetId}|${use.part}|${use.fault ?? ''}`;
+
+function addUse(uses: Uses, use: MediaUse): void {
+  const key = useKey(use);
+  const known = uses.get(key);
+  if (known && known.at <= use.at) return;
+  // At the end, where a list of all of them would have the one that counts.
+  if (known) uses.delete(key);
+  uses.set(key, use);
+}
+
+/**
+ * How many clips inside compound clips are looked at to find where each file is first shown. Every
+ * compound clip has its contents looked through once more, and one that shows many others, each of
+ * which shows many, multiplies: a document of a hundred clips can be put together to have millions
+ * of showings. No project that was edited by hand comes near this many.
+ */
+const MOST_LOOKS = 100_000;
+/**
+ * What it counts as to pass over a clip that lies outside the frames shown, which takes next to no
+ * time. A long film can be one compound clip cut at every shot: each of a thousand pieces then
+ * passes over nearly all of a thousand clips, and shows one or two.
+ */
+const PASSED_OVER = 0.01;
+
+/** The search for what the picture of an export needs. */
+interface Search {
+  root: Project;
+  uses: Uses;
+  /** How many more clips inside compound clips it looks at where they are shown. Below 0 once it has stopped. */
+  looks: number;
+  /** By sequence, as a view of it: its clips that are drawn when their frames are (see `isDrawn`). */
+  drawn: Map<Project, Clip[]>;
+  /** For when it has stopped: the sequences gone through since, each with how deep it lay (see `withoutPlaces`). */
+  through: Set<string>;
 }
 
 /**
@@ -538,9 +612,9 @@ interface Showing {
  * clips that continue one another play their sequence once, and a clip that sounds on across the
  * cut between two of them is needed once: under the piece in whose frames it first sounds.
  */
-function soundUses(project: Project, from: number, to: number): Map<ID, MediaUse[]> {
+function soundUses(project: Project, from: number, to: number): Map<ID, Uses> {
   const plan = audioPlan(project);
-  const uses = new Map<ID, MediaUse[]>();
+  const uses = new Map<ID, Uses>();
   for (const voice of plan.voices) {
     const assetId = voice.clip.assetId;
     if (!assetId || voice.from >= to || voice.to <= from) continue;
@@ -548,10 +622,9 @@ function soundUses(project: Project, from: number, to: number): Map<ID, MediaUse
     // A voice of the main timeline has the id of its clip for a key.
     const clip = outermostAt(plan, voice, at)?.clip ?? project.clips[voice.key];
     if (!clip) continue;
-    const use: MediaUse = { clip, assetId, part: 'audio', at };
-    const known = uses.get(clip.id);
-    if (known) known.push(use);
-    else uses.set(clip.id, [use]);
+    let own = uses.get(clip.id);
+    if (!own) uses.set(clip.id, (own = new Map()));
+    addUse(own, { clip, assetId, part: 'audio', at });
   }
   return uses;
 }
@@ -577,10 +650,7 @@ function soundPlaces(project: Project, startFrame: number, endFrame: number) {
     if (!needed) {
       needed = new Map();
       for (const uses of soundUses(project, startFrame, endFrame).values())
-        for (const { clip, assetId: file, at } of uses) {
-          const key = `${clip.id}|${file}`;
-          needed.set(key, Math.min(needed.get(key) ?? Infinity, at));
-        }
+        for (const { clip, assetId: file, at } of uses.values()) needed.set(`${clip.id}|${file}`, at);
     }
     return needed.get(`${clipId}|${assetId}`);
   };
@@ -610,22 +680,30 @@ function firstFrame(from: number, to: number, reached: (r: number) => boolean): 
   let lo = from;
   let hi = to;
   while (lo < hi) {
-    const mid = (lo + hi) >> 1;
+    // Not by a shift, which would lose its way in frames past the thirty-first bit and never end.
+    const mid = Math.floor((lo + hi) / 2);
     if (reached(mid)) hi = mid;
     else lo = mid + 1;
   }
   return lo;
 }
 
+/** Why the compound clip `clip`, reached by way of `path`, draws nothing. Null when it draws, and when it is empty. */
+function faultOf(root: Project, clip: Clip, path: readonly ID[]): CompoundFault | null {
+  const state = instanceState(root, clip, path);
+  return state === 'ok' || state === 'empty' ? null : state;
+}
+
 /**
- * The files the picture of `clip` needs while `shown` lasts, added to `uses`: its own, and its
+ * The files the picture of `clip` needs while `shown` lasts, added to the search: its own, and its
  * look's. `clip` is a clip of the sequence `view` shows that lies among the frames shown, is
  * enabled and is on a track that is not hidden. For a compound clip they are the files of what it
  * shows over those frames, looked for the same way one level down. A compound clip that draws
  * nothing (its sequence is gone, is one of those it is itself shown in, or lies too deep) needs
- * none: the rule is the one frames are resolved by.
+ * none, and is noted for that itself: the rule is the one frames are resolved by.
  */
-function pictureUses(root: Project, view: Project, clip: Clip, shown: Showing, uses: MediaUse[]): void {
+function pictureUses(search: Search, view: Project, clip: Clip, shown: Showing): void {
+  const { root, uses } = search;
   const [start, end] = [clip.start, clipEnd(clip)];
   const { at, rising } = shown;
   // The frame of the main timeline at which the sequence reaches the clip.
@@ -635,7 +713,9 @@ function pictureUses(root: Project, view: Project, clip: Clip, shown: Showing, u
     // And the one at which it leaves it again. A sequence that is itself shown fast can step
     // over a short clip between one frame and the next: then there is no frame of it to go into.
     const to = firstFrame(from, shown.to, rising ? (r) => at(r) >= end : (r) => at(r) < start);
-    if (from < to && instanceState(root, clip, shown.path) === 'ok') {
+    const fault = faultOf(root, clip, shown.path);
+    if (from < to && fault) addUse(uses, { clip: top, assetId: '', part: 'compound', at: from, fault });
+    else if (from < to) {
       const seq = clip.seqId as ID;
       const inside: Showing = {
         from,
@@ -645,53 +725,85 @@ function pictureUses(root: Project, view: Project, clip: Clip, shown: Showing, u
         path: [...shown.path, seq],
         top,
       };
-      sequenceUses(root, viewOf(root, seq), inside, uses);
+      sequenceUses(search, viewOf(root, seq), inside);
     }
   } else if ((clip.type === 'video' || clip.type === 'image') && clip.assetId)
-    uses.push({ clip: top, assetId: clip.assetId, part: clip.type, at: from });
-  if (clip.grade?.lutId) uses.push({ clip: top, assetId: clip.grade.lutId, part: 'lut', at: from });
+    addUse(uses, { clip: top, assetId: clip.assetId, part: clip.type, at: from });
+  if (clip.grade?.lutId) addUse(uses, { clip: top, assetId: clip.grade.lutId, part: 'lut', at: from });
+}
+
+/** Whether `clip`, a clip of the sequence `view` shows, has a picture that is drawn when its frames are. */
+function isDrawn(view: Project, clip: Clip): boolean {
+  if (clip.type === 'audio' || !clip.enabled) return false;
+  const track = view.tracks[clip.trackId];
+  return !!track && !track.hidden;
 }
 
 /**
- * The files the picture of the sequence `view` shows needs while `shown` lasts, added to `uses`:
- * those of its clips between the first and the last of its frames that are shown.
+ * The files the picture of the sequence `view` shows needs while `shown` lasts, added to the
+ * search: those of its clips between the first and the last of its frames that are shown. None
+ * once the search has stopped.
  */
-function sequenceUses(root: Project, view: Project, shown: Showing, uses: MediaUse[]): void {
+function sequenceUses(search: Search, view: Project, shown: Showing): void {
+  if (search.looks < 0) return;
   const [a, b] = [shown.at(shown.from), shown.at(shown.to - 1)];
   const [first, last] = [Math.min(a, b), Math.max(a, b)];
-  for (const clip of Object.values(view.clips)) {
-    if (clip.type === 'audio' || !clip.enabled || clip.start > last || clipEnd(clip) <= first) continue;
-    const track = view.tracks[clip.trackId];
-    if (!track || track.hidden) continue;
-    pictureUses(root, view, clip, shown, uses);
+  let clips = search.drawn.get(view);
+  if (!clips) search.drawn.set(view, (clips = Object.values(view.clips).filter((c) => isDrawn(view, c))));
+  for (const clip of clips) {
+    const shows = clip.start <= last && clipEnd(clip) > first;
+    search.looks -= shows ? 1 : PASSED_OVER;
+    if (search.looks < 0) return;
+    if (shows) pictureUses(search, view, clip, shown);
   }
 }
 
 /**
- * Pre-flight for an export: the clips in its range whose media `resolver` cannot supply, cannot be
- * opened or cannot be decoded by this browser, without rendering anything. An empty list means
- * every file is there and every video and audio file opens; a non-empty one is what
- * `exportProject` would report as `missing` / `unreadable` / `undecodable` warnings, with the same
- * reasons, so the person can be asked before a long render rather than after it. Video and audio
- * files are opened (their headers read), not decoded; stills and LUTs are only located.
- *
- * The picture is followed into compound clips: a file used only inside one is checked when a
- * compound clip on a shown track brings it into the range, and is told of under that clip, at the
- * frame of the main timeline where it first shows. What no compound clip in the range shows (a
- * compound clip that is only in the library, the part of one that is trimmed away) is not looked at.
- * The sound is followed into them as well, by what the mixer would play: a file is checked when it
- * is heard in the range, and told of under the compound clip it is heard through, at the frame
- * where it first sounds (`soundUses`).
+ * What the compound clip `top` of the main timeline leads to, added to a search that has stopped, so
+ * that every file is still asked for: all that is drawn of the sequences inside it, whether the
+ * frames that are shown come to it or not, told of at `at`, where the clip itself begins. A sequence
+ * is gone through once for each depth it lies at, under the first clip of the main timeline that
+ * leads there, however many do.
  */
-export async function checkExportMedia(
-  given: Project,
-  resolver: MediaResolver,
-  settings: ExportSettings,
-): Promise<ExportWarning[]> {
-  const project = rootOf(given);
-  const { startFrame, endFrame, audioOnly, wantAudio } = exportScope(project, settings);
+function withoutPlaces({ root, uses, through }: Search, top: Clip, at: number): void {
+  // Whatever the search came to before it stopped keeps the place it was found at.
+  const add = (assetId: string, part: MediaUse['part'], fault?: CompoundFault): void => {
+    const use: MediaUse = { clip: top, assetId, part, at, fault };
+    if (!uses.has(useKey(use))) addUse(uses, use);
+  };
+  const enter = (compound: Clip, path: readonly ID[]): void => {
+    const fault = faultOf(root, compound, path);
+    if (fault) return add('', 'compound', fault);
+    const seq = compound.seqId as ID;
+    const key = `${path.length}|${seq}`;
+    if (through.has(key)) return;
+    through.add(key);
+    const view = viewOf(root, seq);
+    for (const clip of Object.values(view.clips)) {
+      if (!isDrawn(view, clip)) continue;
+      if (clip.type === 'video' && isCompound(clip)) enter(clip, [...path, seq]);
+      else if ((clip.type === 'video' || clip.type === 'image') && clip.assetId) add(clip.assetId, clip.type);
+      if (clip.grade?.lutId) add(clip.grade.lutId, 'lut');
+    }
+  };
+  enter(top, [MAIN]);
+}
+
+/**
+ * All that an export of the main timeline `project` over the frames of `scope` needs, and the
+ * compound clips that draw nothing in it: by clip, and within a compound clip by where each is
+ * first needed.
+ */
+function usesOf(project: Project, scope: ReturnType<typeof exportScope>): MediaUse[] {
+  const { startFrame, endFrame, audioOnly, wantAudio } = scope;
   const sound = wantAudio ? soundUses(project, startFrame, endFrame) : null;
-  const uses: MediaUse[] = [];
+  const search: Search = {
+    root: project,
+    uses: new Map(),
+    looks: MOST_LOOKS,
+    drawn: new Map(),
+    through: new Set(),
+  };
   const range: Showing = {
     from: startFrame,
     to: endFrame,
@@ -702,17 +814,48 @@ export async function checkExportMedia(
   };
   for (const clip of Object.values(project.clips)) {
     if (!clip.enabled || clip.start >= endFrame || clipEnd(clip) <= startFrame) continue;
-    const track = project.tracks[clip.trackId];
-    if (!track) continue;
     if (clip.type === 'audio') {
       // Its own file, or for the sound of a compound clip the files that are heard through it.
-      const heard = sound?.get(clip.id);
-      if (heard) uses.push(...heard);
+      const heard = project.tracks[clip.trackId] && sound?.get(clip.id);
+      if (heard) for (const use of heard.values()) addUse(search.uses, use);
       continue;
     }
-    if (audioOnly || track.hidden) continue;
-    pictureUses(project, project, clip, range, uses);
+    if (audioOnly || !isDrawn(project, clip)) continue;
+    pictureUses(search, project, clip, range);
+    if (search.looks < 0 && clip.type === 'video' && isCompound(clip))
+      withoutPlaces(search, clip, Math.max(clip.start, startFrame));
   }
+  return Array.from(search.uses.values()).sort((a, b) => a.clip.start - b.clip.start || a.at - b.at);
+}
+
+/**
+ * Pre-flight for an export: the clips in its range whose media `resolver` cannot supply, cannot be
+ * opened or cannot be decoded by this browser, and the compound clips that show nothing or have one
+ * inside that does, without rendering anything. An empty list means every file is there, every
+ * video and audio file opens and every compound clip shows what is in it; a non-empty one is what
+ * `exportProject` would report as `missing` / `unreadable` / `undecodable` warnings, and of the part
+ * `compound`, with the same reasons, so the person can be asked before a long render rather than
+ * after it. Video and audio files are opened (their headers read), not decoded; stills and LUTs are
+ * only located.
+ *
+ * The picture is followed into compound clips: a file used only inside one is checked when a
+ * compound clip on a shown track brings it into the range, and is told of under that clip, at the
+ * frame of the main timeline where it first shows. What no compound clip in the range shows (a
+ * compound clip that is only in the library, the part of one that is trimmed away) is not looked at.
+ * The sound is followed into them as well, by what the mixer would play: a file is checked when it
+ * is heard in the range, and told of under the compound clip it is heard through, at the frame
+ * where it first sounds (`soundUses`).
+ *
+ * It answers in bounded time, whatever the document: past `MOST_LOOKS` every file is still asked
+ * for, and told of where the compound clip begins.
+ */
+export async function checkExportMedia(
+  given: Project,
+  resolver: MediaResolver,
+  settings: ExportSettings,
+): Promise<ExportWarning[]> {
+  const project = rootOf(given);
+  const uses = usesOf(project, exportScope(project, settings));
 
   const library = new MediaLibrary(resolver);
   const verdicts = new Map<string, Promise<ExportWarning['reason'] | null>>();
@@ -735,11 +878,8 @@ export async function checkExportMedia(
   };
   try {
     const log = warningLog(project);
-    // By clip, and within a compound clip by where each file is first needed: that use is the one
-    // the warning is made of.
-    uses.sort((a, b) => a.clip.start - b.clip.start || a.at - b.at);
-    for (const { clip, assetId, part, at } of uses) {
-      const reason = await judge(assetId, part);
+    for (const { clip, assetId, part, at, fault } of uses) {
+      const reason = fault ?? (await judge(assetId, part));
       if (reason) log.add({ clipId: clip.id, assetId, part, reason }, at);
     }
     return log.warnings;
@@ -763,7 +903,8 @@ export async function exportProject(
 
   const projFps = project.settings.fpsNum / project.settings.fpsDen;
   const outFps = settings.fpsNum / settings.fpsDen;
-  const { startFrame, endFrame, audioOnly, wantAudio } = exportScope(project, settings);
+  const scope = exportScope(project, settings);
+  const { startFrame, endFrame, audioOnly, wantAudio } = scope;
   const startSec = startFrame / projFps;
   const durationSec = (endFrame - startFrame) / projFps;
   if (durationSec <= 0) throw new Error('Nothing to export: the timeline is empty.');
@@ -843,6 +984,10 @@ export async function exportProject(
   const timings = { decode: 0, render: 0, encode: 0, audio: 0 };
   const log = warningLog(project, handle.onWarning);
   const soundPlace = soundPlaces(project, startFrame, endFrame);
+  // The compound clips that show nothing, each told of when the export comes to the place.
+  const empty = usesOf(project, { ...scope, wantAudio: false })
+    .filter((use) => use.fault)
+    .sort((a, b) => a.at - b.at);
   // Sound is rendered a few seconds at a time, and decoded in one pass all the same.
   const audioRuns = new AudioRuns(startSec + durationSec);
   let audioRenderedTo = 0;
@@ -895,6 +1040,10 @@ export async function exportProject(
         const p0 = performance.now();
         const problems = await sources.prepare(project, desc, true, settings.width, settings.height);
         for (const problem of problems) log.add(problem, frame);
+        for (; empty.length && empty[0].at <= frame; empty.shift()) {
+          const { clip, assetId, part, at, fault } = empty[0];
+          log.add({ clipId: clip.id, assetId, part, reason: fault! }, at);
+        }
         const p1 = performance.now();
         compositor.render(project, desc, sources, {
           output: hdr ? (settings.dynamicRange as 'pq' | 'hlg') : 'display',

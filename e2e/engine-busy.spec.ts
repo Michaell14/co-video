@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { expect, test, type Page } from '@playwright/test';
 import { noReloads, openLab, trackErrors } from './helpers';
 
@@ -128,6 +130,122 @@ for (const [name, change, rate] of WAYS) {
     }
   });
 }
+
+/** A minute of a mono tone as a WAV file. */
+function minute(): Buffer {
+  const rate = 48000;
+  const samples = Buffer.alloc(60 * rate * 2);
+  for (let i = 0; i < samples.length / 2; i++)
+    samples.writeInt16LE(Math.round(8000 * Math.sin((i * 2 * Math.PI * 440) / rate)), i * 2);
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(36 + samples.length, 4);
+  head.write('WAVEfmt ', 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * 2, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write('data', 36);
+  head.writeUInt32LE(samples.length, 40);
+  return Buffer.concat([head, samples]);
+}
+
+test('sound that a slow server sends is waited for, and not asked for once more', async ({ page }) => {
+  // Every answer begins after 400 ms and brings a megabyte a second: ten times what is heard.
+  const file = minute();
+  const server = createServer((request, answer) => {
+    const [, from, to] = /bytes=(\d+)-(\d*)/.exec(request.headers.range ?? 'bytes=0-')!;
+    const end = to ? Math.min(file.length, Number(to) + 1) : file.length;
+    let sent = Number(from);
+    const cors = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': '*',
+      'access-control-expose-headers': '*',
+    };
+    if (request.method === 'OPTIONS') return void answer.writeHead(204, cors).end();
+    let sending: ReturnType<typeof setInterval>;
+    const waiting = setTimeout(() => {
+      answer.writeHead(206, {
+        ...cors,
+        'content-type': 'audio/wav',
+        'content-range': `bytes ${from}-${end - 1}/${file.length}`,
+        'content-length': end - sent,
+      });
+      sending = setInterval(() => {
+        if (answer.writableLength > 1e5) return;
+        answer.write(file.subarray(sent, (sent = Math.min(end, sent + 5e4))));
+        if (sent < end) return;
+        clearInterval(sending);
+        answer.end();
+      }, 50);
+    }, 400);
+    answer.on('close', () => {
+      clearTimeout(waiting);
+      clearInterval(sending);
+    });
+  });
+  await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));
+  let workers: string[] = [];
+  page.on('worker', (worker) => workers.push(worker.url()));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/tone.wav`;
+  /** How late a play from the start is heard, and then one from a place far on. */
+  const plays = () =>
+    page.evaluate(async (url) => {
+      const { core, engine } = (window as any).lab;
+      const track = core.makeTrack('audio', 0);
+      const project = core.applyEdits(core.emptyProject({ sampleRate: 48000 }), [
+        { op: 'addTrack', track },
+        {
+          op: 'addAsset',
+          asset: {
+            ...core.ASSET_DEFAULTS,
+            id: 'tone',
+            name: 'tone.wav',
+            kind: 'audio',
+            duration: 60,
+            hasAudio: true,
+          },
+        },
+        { op: 'addClip', clip: core.makeClip('audio', track.id, { assetId: 'tone', duration: 1800 }) },
+      ]);
+      const player = new engine.Player(document.createElement('canvas'), project, async () => ({ url }));
+      player.play();
+      /** How long after `began` the mix is first heard (seconds), which is ten at the most. */
+      const heard = async (began: number): Promise<number> => {
+        const { graph, audioCtx } = player;
+        while (Math.max(...graph.masterLevels()) < 0.01 && audioCtx.currentTime < began + 10)
+          await new Promise((next) => setTimeout(next, 10));
+        return audioCtx.currentTime - began;
+      };
+      while (player.audioCtx?.state !== 'running') await new Promise((next) => setTimeout(next, 10));
+      const late = [await heard(player.audioCtx.currentTime)];
+      // On to a place that has not come yet, while it plays.
+      await new Promise((next) => setTimeout(next, 1000));
+      player.seek(1200);
+      const began = player.audioCtx.currentTime;
+      // What was heard up to then has left the meter.
+      await new Promise((next) => setTimeout(next, 150));
+      late.push(await heard(began));
+      player.dispose();
+      return late;
+    }, url);
+  try {
+    // A machine that has much else to do can keep the page itself back, and then the worker is
+    // right to get ready. So one play of a few has to go as they all do on one that has not.
+    await expect(async () => {
+      await openLab(page);
+      workers = [];
+      for (const seconds of await plays()) expect(seconds).toBeLessThan(2);
+      // The mixer's one for sound is not started, which would read the file from its start again.
+      expect(workers.filter((at) => at.includes('offpage'))).toEqual([]);
+    }).toPass({ timeout: 60_000 });
+  } finally {
+    server.close();
+  }
+});
 
 test('a voiceover recorded on a page that draws without a pause, and then stands still, is whole', async ({
   page,

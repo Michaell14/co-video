@@ -7,6 +7,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_COMPRESSOR,
+  DEFAULT_EQ,
   MAIN,
   applyEdits,
   audibleTracks,
@@ -31,7 +33,7 @@ import { seeded } from '../../core/test/compound-random';
 import { wild, wildProject } from '../../core/test/mixdown-wild';
 import { AudioGraph, type Session } from '../src/audio/graph';
 import { Sound } from '../src/audio/sound';
-import { FakeContext, countingSound, curveOf, fakeLibrary, type FakeNode } from './fake-audio';
+import { FakeContext, countingSound, curveOf, fakeLibrary, wayOut, type FakeNode } from './fake-audio';
 
 const RATE = 48000;
 
@@ -604,17 +606,25 @@ describe('a long programme that is one compound clip cut at every shot', () => {
       expect(heard(graph, sec, sec - 100)[0]).toBe(ids[under(sec)]);
   });
 
-  it('leaves alone what is no piece of anything, however far behind it is', async () => {
+  it('lets go of what is no piece of anything too, once it is far behind', async () => {
     // A compound clip in one piece at the start, and long after it a clip of the timeline itself.
     const { q } = scene(60);
     const m = new Preview(put(q, clip('late', 'audio', 'a1', 0, 3000)), 0, 2);
     await m.look();
     const send = [...kept(m.graph).sends.values()][0];
     const { gain } = m.ctx.count();
+    const inner = () => [...kept(m.graph).tracks.values()].filter((n) => n.into !== null);
+    // What an EQ or a compressor inside still gives when its clips are over is heard to its end.
+    for (; m.ctx.currentTime < 32; m.ctx.currentTime += 0.5) await m.look();
+    expect([...kept(m.graph).sends.values()]).toEqual([send]);
+    expect(inner().map((n) => n.fader.outs.has(send.gain))).toEqual([true, true]);
     for (; m.ctx.currentTime < 80; m.ctx.currentTime += 0.5) await m.look();
-    expect([...kept(m.graph).sends.values()]).toHaveLength(1);
-    expect([...kept(m.graph).sends.values()][0]).toBe(send);
+    expect(kept(m.graph).sends.size).toBe(0);
+    expect(inner()).toEqual([]);
+    expect(send.gain.outs.size).toBe(0);
+    // And nothing is made for that, nor for the clip that plays on.
     expect(m.ctx.count().gain).toBe(gain);
+    tidy(m);
     m.graph.dispose();
   });
 
@@ -653,5 +663,150 @@ describe('a long programme that is one compound clip cut at every shot', () => {
     expect(m.ctx.made.filter((n) => n.stopped).length).toBe(0);
     tidy(m);
     m.graph.dispose();
+  });
+});
+
+describe('compound clips all over a long film, listened to here and there', () => {
+  const PLACES = 50;
+  /** Frames from one to the next: two minutes. */
+  const APART = 3600;
+
+  /**
+   * One compound clip on `PLACES` places of a timeline, ten seconds long. Inside it is another, and
+   * in that one two tracks with an EQ and a compressor each.
+   */
+  function film(): Project {
+    const { q, C, seq } = scene(300);
+    const set = {
+      eq: { ...DEFAULT_EQ, enabled: true },
+      compressor: { ...DEFAULT_COMPRESSOR, enabled: true },
+    };
+    const view = viewOf(q, seq);
+    const inside = Object.keys(view.tracks).map((id): Edit => ({ op: 'updateTrack', id, patch: set }));
+    const outer = make(viewOf(rootOf(apply(view, inside)), MAIN), [C]);
+    const one = outer.snd as Clip;
+    return apply(
+      outer.q,
+      Array.from({ length: PLACES - 1 }, (_, i) => ({
+        op: 'addClip',
+        clip: { ...one, id: `place${i + 1}`, start: (i + 1) * APART },
+      })),
+    );
+  }
+
+  /** How many nodes of each kind are at work: connected, and not a source that is over. */
+  const working = (m: Preview): Record<string, number> => {
+    const out: Record<string, number> = {};
+    for (const n of m.ctx.made) if (n.outs.size > 0 && !n.stopped) out[n.kind] = (out[n.kind] ?? 0) + 1;
+    return out;
+  };
+
+  /** All that the sound now playing goes through, and what each node is set to. */
+  const ways = (m: Preview): string[] =>
+    [...kept(m.graph).voices.values()].map(({ gain }) =>
+      wayOut(gain)
+        .map((n) =>
+          [
+            n.kind,
+            ...[n.gain, n.pan, n.frequency, n.threshold, n.ratio, n.knee, n.attack, n.release].map(
+              ({ value }) => value,
+            ),
+          ].join(' '),
+        )
+        .join('\n'),
+    );
+
+  it('keep no more at work in a preview than the place that plays has', async () => {
+    const p = film();
+    const second = APART / 30;
+    const m = new Preview(p, 0);
+    await m.jump(1, 2);
+    const first = working(m);
+    const through = ways(m);
+    expect(first).toMatchObject({ biquad: 6, compressor: 2 });
+    expect(through).toHaveLength(2);
+    for (let i = 1; i < PLACES; i++) {
+      m.ctx.currentTime += 0.5;
+      await m.jump(i * second + 1, 2);
+      expect(working(m), `place ${i}`).toEqual(first);
+      expect(ways(m), `place ${i}`).toEqual(through);
+      tidy(m);
+    }
+    // Back at the first of them all is as it was there.
+    m.ctx.currentTime += 0.5;
+    await m.jump(1, 1000);
+    asItLies(m, () => 7, 300, 'the first again');
+    expect(ways(m).slice(0, 2)).toEqual(through);
+    m.graph.dispose();
+  });
+
+  it('are made in time and let go of again while a preview plays on over them', async () => {
+    const p = film();
+    const second = APART / 30;
+    const m = new Preview(p, 0, 2);
+    let most = 0;
+    const plan = audioPlan(p);
+    for (; m.ctx.currentTime < 3 * second + 12; m.ctx.currentTime += 0.2) {
+      await m.look();
+      await Promise.resolve();
+      const k = kept(m.graph);
+      most = Math.max(most, k.sends.size);
+      // Whatever sounds until long after the next look has its whole way to the speakers.
+      for (const later of [0.01, 0.21, 1.9]) {
+        const frame = Math.floor((m.ctx.currentTime + later) * 30);
+        const heard = plan.voices.filter((v) => v.from <= frame && frame < v.to);
+        for (const v of heard)
+          expect(wayOut(k.voices.get(v.key)!.gain).at(-1)!.kind, `frame ${frame}`).toBe('destination');
+      }
+    }
+    // The compound clip and the one inside it, at one place at a time.
+    expect(most).toBe(2);
+    expect(kept(m.graph).sends.size).toBe(2);
+    tidy(m);
+    m.graph.dispose();
+  });
+
+  it('are gone from the mix as soon as an edit takes them away from where it plays', async () => {
+    const p = film();
+    const m = new Preview(p, 0, 2);
+    await m.look();
+    const inMix = () => [...kept(m.graph).tracks.values()].filter((n) => n.into !== null).length;
+    expect([kept(m.graph).sends.size, inMix()]).toEqual([2, 3]);
+    m.ctx.currentTime = 1;
+    // The one that plays goes to the end of the film, and comes back.
+    const outer = Object.values(p.clips).find((c) => c.start === 0 && c.type === 'audio')!;
+    await m.edit(patch(p, outer.id, { start: PLACES * APART }));
+    expect([kept(m.graph).sends.size, inMix()]).toEqual([0, 0]);
+    await m.edit(p);
+    expect([kept(m.graph).sends.size, inMix()]).toEqual([2, 3]);
+    asItLies(m, () => 7, 40, 'back again');
+    m.graph.dispose();
+  });
+
+  it('stay for sound that is made ready long before it is heard', async () => {
+    const p = film();
+    const second = APART / 30;
+    // The next place is a minute away, further than what a compound clip has nodes for.
+    const m = new Preview(p, second - 60, 70);
+    const voices = () => [...kept(m.graph).voices.values()].filter((v) => v.gain.outs.size > 0);
+    for (; m.ctx.currentTime < 59; m.ctx.currentTime += 4) {
+      await m.look();
+      await Promise.resolve();
+      expect(voices().length).toBe(2);
+    }
+    for (const { gain } of voices()) expect(wayOut(gain).at(-1)!.kind).toBe('destination');
+    m.graph.dispose();
+  });
+
+  it('are all there for a render, which makes the ones that it plays and no others', async () => {
+    const p = film();
+    const ctx = new FakeContext(RATE);
+    const graph = new AudioGraph(ctx.real, fakeLibrary([MEDIA.id], RATE), false);
+    graph.start(p, session(0, 0, 250));
+    await graph.pump();
+    expect(kept(graph).sends.size).toBe(6);
+    // At three places, each with one track inside and two more inside that.
+    expect([...kept(graph).tracks.values()].filter((n) => n.into !== null)).toHaveLength(9);
+    graph.dispose();
   });
 });

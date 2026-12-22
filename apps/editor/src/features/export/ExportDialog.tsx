@@ -170,7 +170,10 @@ const MAX_PLACES = 8;
 /** And how many different answers of a decoder: a file rarely fails in more than one way. */
 const MAX_CAUSES = 2;
 
-/** Export problems, one sentence per file, each with the places on the timeline it affects. */
+/**
+ * Export problems, one entry for each file and fault and for each reason that compound clips show
+ * nothing, with the places on the timeline it affects.
+ */
 function ProblemList({
   warnings,
   project,
@@ -183,7 +186,7 @@ function ProblemList({
   onShow?: (place: ProblemPlace) => void;
 }) {
   const fps: Fps = project.settings;
-  /** Where the problem begins, and the compound clip that the file is inside of there, if it is in one. */
+  /** Where the problem begins, and the compound clip it is in there, if it is in one. */
   const written = (place: ProblemPlace) => {
     const within = compoundAt(project, place.clipId);
     return (
@@ -254,7 +257,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     hardware: 'no-preference',
   });
   const [probed, setProbed] = useState<{ key: string; support: CodecSupport } | null>(null);
-  /** Media problems found before exporting; null until the first look has finished. */
+  /** Problems found before exporting; null until the first look has finished. */
   const [problems, setProblems] = useState<ExportWarning[] | null>(null);
   const [checking, setChecking] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
@@ -577,7 +580,9 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       ? null
       : phase.warnings.some((w) => w.reason === 'timeout')
         ? 'A file that keeps the export waiting can cost up to eight seconds on every frame of its clip. Cancel to sort the media out first, or let the export run on.'
-        : 'Cancel to sort the media out first, or let the export run on.';
+        : phase.warnings.every((w) => w.part === 'compound')
+          ? 'Cancel to sort that out first, or let the export run on.'
+          : 'Cancel to sort the media out first, or let the export run on.';
     return (
       <Dialog
         solid

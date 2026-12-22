@@ -83,6 +83,7 @@ const turns = async (count = 20): Promise<void> => {
 };
 
 let OffPage: typeof import('../src/audio/offpage').OffPage;
+let warm: typeof import('../src/audio/offpage').warm;
 
 beforeEach(async () => {
   Object.assign(stage, { as: 'works', made: 0, stopped: 0, asks: [], answers: [], fail: () => {} });
@@ -98,7 +99,7 @@ beforeEach(async () => {
   );
   // Whether a worker decodes here is found out once for a page: each test is a page of its own.
   vi.resetModules();
-  ({ OffPage } = await import('../src/audio/offpage'));
+  ({ OffPage, warm } = await import('../src/audio/offpage'));
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -314,5 +315,36 @@ describe('a file’s sound from a worker', () => {
   it('is not to be had where there are no workers', () => {
     vi.stubGlobal('Worker', undefined);
     expect(new OffPage({ blob: wav(1) }).usable).toBe(false);
+  });
+
+  it('is had at hand from a place on before anybody plays it, and let go of again', async () => {
+    const file = new OffPage({ blob: wav(60) });
+    const ready = warm(file, 30);
+    expect(ready.there).toBe(false);
+    await turns(80);
+    expect(ready.there).toBe(true);
+    const [asked] = stage.asks;
+    expect(asked).toMatchObject({ ask: 'read', from: 30, to: 35 });
+    // Read to its end, it is over by itself. One that is of no use any more is stopped.
+    const useless = warm(file, 40);
+    useless.stop();
+    await turns(80);
+    const { length } = stage.answers;
+    await turns(80);
+    expect(stage.answers.length).toBe(length);
+    expect(stage.asks.at(-1)!.ask).toBe('stop');
+    expect(useless.there).toBe(false);
+  });
+
+  it('is never at hand where no worker gives it', async () => {
+    stage.as = 'none';
+    const ready = warm(new OffPage({ blob: wav(3) }), 0);
+    await turns();
+    expect(ready.there).toBe(false);
+  });
+
+  it('is told apart by whether its file is here or on the server', () => {
+    expect(new OffPage({ blob: wav(1) }).far).toBe(false);
+    expect(new OffPage({ url: '/api/media/a' }).far).toBe(true);
   });
 });

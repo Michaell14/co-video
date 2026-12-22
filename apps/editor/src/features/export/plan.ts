@@ -20,7 +20,7 @@ export interface ProblemPlace {
 
 export interface ProblemGroup {
   key: string;
-  /** One finished sentence naming the file. */
+  /** What is wrong, in finished words: with which file, or why compound clips show nothing. */
   message: string;
   /** The clips it affects, in timeline order. */
   places: ProblemPlace[];
@@ -28,7 +28,10 @@ export interface ProblemGroup {
   causes: string[];
 }
 
-/** A file and what is wrong with it. Sound lost in part and sound lost for good are told apart. */
+/**
+ * A file and what is wrong with it. Sound lost in part and sound lost for good are told apart. The
+ * compound clips that show nothing for one and the same reason are of one kind, which has no file.
+ */
 const kindOf = (w: ExportWarning): string =>
   `${w.assetId}|${w.part}|${w.reason}${w.lost ? `|${w.lost}` : ''}`;
 

@@ -89,6 +89,31 @@ describe('groupProblems', () => {
     ]);
   });
 
+  it('gathers the compound clips that show nothing by the reason, apart from any file', () => {
+    const nothing = (clipId: string, frame: number, reason: ExportWarning['reason']) =>
+      warning(clipId, '', frame, { part: 'compound', reason, message: `${reason}` });
+    const groups = groupProblems([
+      warning('c1', 'beach.mp4', 0),
+      nothing('c1', 30, 'missing'),
+      nothing('c2', 90, 'missing'),
+      nothing('c2', 60, 'loop'),
+    ]);
+    expect(groups.map((g) => [g.key, g.places])).toEqual([
+      ['beach.mp4|video|missing', [{ clipId: 'c1', frame: 0 }]],
+      [
+        '|compound|missing',
+        [
+          { clipId: 'c1', frame: 30 },
+          { clipId: 'c2', frame: 90 },
+        ],
+      ],
+      ['|compound|loop', [{ clipId: 'c2', frame: 60 }]],
+    ]);
+    // One more of them, found when the export is asked for, has not been seen yet.
+    expect(hasUnseen([nothing('c3', 0, 'missing')], [nothing('c1', 30, 'missing')])).toBe(true);
+    expect(hasUnseen([nothing('c1', 30, 'loop')], [nothing('c1', 30, 'missing')])).toBe(true);
+  });
+
   it('lists what the decoder said under a sentence, each answer once', () => {
     const failed = (clipId: string, cause?: string) =>
       warning(clipId, 'beach.mp4', 0, { part: 'audio', reason: 'decode-error', lost: 'all', cause });

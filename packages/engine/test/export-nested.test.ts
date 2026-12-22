@@ -51,11 +51,19 @@ const exportSettings = (patch: Partial<ExportSettings> = {}): ExportSettings => 
   ...patch,
 });
 
-/** What the pre-flight looked for: `clip file part@frame`, in the order it tells of them. */
+/**
+ * What the pre-flight looked for: `clip file part@frame`, in the order it tells of them. A compound
+ * clip that draws nothing is told of beside the files, as `clip why compound@frame`.
+ */
 async function looked(p: Project, patch: Partial<ExportSettings> = {}): Promise<string[]> {
   const warnings = await checkExportMedia(p, async () => null, exportSettings(patch));
-  for (const w of warnings) expect(w.reason).toBe('missing');
-  return warnings.map((w) => `${w.clipId} ${w.assetId} ${w.part}@${w.frame}`);
+  for (const w of warnings) {
+    if (w.part === 'compound') expect(w.assetId).toBe('');
+    else expect(w.reason).toBe('missing');
+  }
+  return warnings.map(
+    (w) => `${w.clipId} ${w.part === 'compound' ? w.reason : w.assetId} ${w.part}@${w.frame}`,
+  );
 }
 
 const asset = (id: string, kind: Asset['kind'] = 'video'): Asset => ({
@@ -99,11 +107,12 @@ const base = (ids: string[]): Edit[] => ids.map((id) => ({ op: 'addAsset', asset
 /**
  * What an export would meet, found the slow way: every frame of the range resolved as the export
  * resolves it, and for each file a layer needs the first frame at which a layer needs it, told
- * under the clip of the main timeline the layer is drawn through.
+ * under the clip of the main timeline the layer is drawn through. And for each compound clip that
+ * has no frame to draw, however deep it lies, why it has none, told in the same way.
  */
 function met(p: Project, from = 0, to = sequenceEnd(p)): string[] {
   const first = new Map<string, number>();
-  const walk = (desc: FrameDesc, frame: number, through?: Clip): void => {
+  const walk = (desc: FrameDesc, frame: number, through?: Clip, path: readonly string[] = []): void => {
     for (const layer of desc.layers) {
       for (const l of layer.kind === 'clip' ? [layer.layer] : [layer.a, layer.b]) {
         if (!l) continue;
@@ -114,7 +123,10 @@ function met(p: Project, from = 0, to = sequenceEnd(p)): string[] {
         };
         const { clip }: ClipLayer = l;
         if (l.inner !== undefined) {
-          if (l.inner) walk(l.inner, frame, top);
+          const seq = clip.seqId as string;
+          if (l.inner) walk(l.inner, frame, top, [...path, seq]);
+          else if (!Object.hasOwn(p.sequences, seq)) note('missing', 'compound');
+          else note(path.includes(seq) || seq === 'main' ? 'loop' : 'deep', 'compound');
         } else if ((clip.type === 'video' || clip.type === 'image') && clip.assetId)
           note(clip.assetId, clip.type);
         if (clip.grade?.lutId) note(clip.grade.lutId, 'lut');
@@ -275,6 +287,10 @@ describe('files used inside a compound clip', () => {
     const trimmed = withX((v) => [instance('show', v[0].id, 'X', 0, 15, 135)]);
     expect(await looked(trimmed)).toEqual(['show two video@0', 'show still image@0', 'show look lut@0']);
     expect((await looked(trimmed)).sort()).toEqual(met(trimmed));
+    // Of `early` its last frame only, and of `later` its first.
+    const across = withX((v) => [instance('show', v[0].id, 'X', 0, 2, 129)]);
+    expect((await looked(across)).filter((line) => line.endsWith('video@0'))).toEqual(['show one video@0']);
+    expect((await looked(across)).sort()).toEqual(met(across));
     // The range of the export cuts as a trim does.
     const whole = withX((v) => [instance('show', v[0].id, 'X', 40, 60, 100)]);
     expect(await looked(whole, { range: { in: 75, out: 85 } })).toEqual([
@@ -287,6 +303,9 @@ describe('files used inside a compound clip', () => {
     // No clip of the main timeline shows X at all.
     const unused = withX((v) => [video('plain', v[0].id, 'four', 0, 30)]);
     expect(await looked(unused)).toEqual(['plain four video@0']);
+    // Nor is one that begins where the export ends.
+    const after = withX((v) => [video('plain', v[0].id, 'four', 40, 30)]);
+    expect(await looked(after, { range: { in: 0, out: 40 } })).toEqual([]);
   });
 
   it('are left alone behind a hidden track or a disabled clip, inside the compound clip or outside', async () => {
@@ -417,8 +436,9 @@ describe('compound clips inside compound clips', () => {
   it('too deep to be drawn, a compound clip’s files are not needed', async () => {
     const p = chain(MAX_NEST + 1);
     const found = await looked(p);
-    expect(found).toHaveLength(MAX_NEST + 1);
+    expect(found).toHaveLength(MAX_NEST + 2);
     expect(found.some((line) => line.includes(`file${MAX_NEST + 1}`))).toBe(false);
+    expect(found.at(-1)).toBe('show1 deep compound@5');
     expect(found.sort()).toEqual(met(p));
   });
 
@@ -426,14 +446,298 @@ describe('compound clips inside compound clips', () => {
     for (const close of ['X2', 'X1', 'main']) {
       const p = chain(2, close);
       const found = await looked(p);
-      expect(found, close).toEqual(['clip0 file0 video@0', 'show1 file1 video@5', 'show1 file2 video@5']);
+      expect(found, close).toEqual([
+        'clip0 file0 video@0',
+        'show1 file1 video@5',
+        'show1 file2 video@5',
+        'show1 loop compound@5',
+      ]);
       expect(found.sort(), close).toEqual(met(p));
     }
   });
 
   it('a compound clip whose sequence is gone needs nothing, and a file it once used is not asked for', async () => {
     const p = applyEdits(chain(2), [{ op: 'removeSequence', id: 'X2' }]);
-    expect(await looked(p)).toEqual(['clip0 file0 video@0', 'show1 file1 video@5']);
+    expect(await looked(p)).toEqual([
+      'clip0 file0 video@0',
+      'show1 file1 video@5',
+      'show1 missing compound@5',
+    ]);
     expect((await looked(p)).sort()).toEqual(met(p));
+  });
+});
+
+describe('a compound clip that draws nothing', () => {
+  /**
+   * `whole` shows X, which is gone, from frame 100 on; `part` shows O from frame 300 on, in which a
+   * clip that shows X lies at 40 to 80 beside one of a file. `again` shows O too.
+   */
+  function gone(): Project {
+    const [t] = tracks('main', 1);
+    const [low, high] = tracks('O', 2);
+    return applyEdits(emptyProject(projectSettings), [
+      ...base(['a']),
+      sequence('O'),
+      { op: 'addTrack', track: t },
+      { op: 'addTrack', track: low },
+      { op: 'addTrack', track: high },
+      add(video('a', low.id, 'a', 0, 200)),
+      add(instance('inside', high.id, 'X', 40, 40, 0)),
+      add(instance('twice', high.id, 'X', 90, 40, 0)),
+      add(instance('whole', t.id, 'X', 100, 50, 0)),
+      add(instance('part', t.id, 'O', 300, 200, 0)),
+      add(instance('again', t.id, 'O', 600, 60, 30)),
+    ]);
+  }
+
+  it('is told of itself, and one inside another under the one on the main timeline, once for each', async () => {
+    const p = gone();
+    const found = await looked(p);
+    expect(found).toEqual([
+      'whole missing compound@100',
+      'part a video@300',
+      'part missing compound@340',
+      'again a video@600',
+      'again missing compound@610',
+    ]);
+    expect(found.sort()).toEqual(met(p));
+  });
+
+  it('is left alone where the export does not come to it', async () => {
+    const p = gone();
+    const compounds = async (q: Project, patch: Partial<ExportSettings> = {}): Promise<string[]> =>
+      (await looked(q, patch)).filter((line) => line.includes(' compound@'));
+    expect(await compounds(p, { range: { in: 150, out: 340 } })).toEqual([]);
+    expect(await compounds(p, { range: { in: 149, out: 341 } })).toEqual([
+      'whole missing compound@149',
+      'part missing compound@340',
+    ]);
+    // An export of sound alone has no picture to be empty.
+    expect(await compounds(p, { includeVideo: false })).toEqual([]);
+    const off = applyEdits(p, [{ op: 'updateClip', id: 'whole', patch: { enabled: false } }]);
+    expect(await compounds(off)).toHaveLength(2);
+    const hidden = applyEdits(p, [
+      { op: 'updateTrack', id: Object.keys(p.tracks)[0], patch: { hidden: true } },
+    ]);
+    expect(await compounds(hidden)).toEqual([]);
+  });
+
+  it('is left alone where a fast compound clip steps over it', async () => {
+    // Sixteen frames of O to one of the timeline: 0, 16, 32, 48. The one that is gone has 33…42.
+    const [t] = tracks('main', 1);
+    const [o] = tracks('O', 1);
+    const p = applyEdits(emptyProject(projectSettings), [
+      sequence('O'),
+      { op: 'addTrack', track: t },
+      { op: 'addTrack', track: o },
+      add(instance('inside', o.id, 'X', 33, 10, 0)),
+      add(instance('fast', t.id, 'O', 0, 4, 0, { speed: 16 })),
+    ]);
+    expect(met(p)).toEqual([]);
+    expect(await looked(p)).toEqual([]);
+    const wider = applyEdits(p, [{ op: 'updateClip', id: 'fast', patch: { sourceIn: 0.1 } }]);
+    expect(await looked(wider)).toEqual(met(wider));
+    expect(met(wider)).toEqual(['fast missing compound@2']);
+  });
+
+  it('is told of with a sentence for each reason, that says what to do', async () => {
+    const p = gone();
+    const [t] = tracks('main', 1);
+    const [o] = tracks('L', 1);
+    const q = applyEdits(p, [
+      sequence('L'),
+      { op: 'addTrack', track: t },
+      { op: 'addTrack', track: o },
+      add(instance('loop', o.id, 'L', 0, 30, 0)),
+      add(instance('looped', t.id, 'L', 0, 30, 0)),
+    ]);
+    const said = (await checkExportMedia(q, async () => null, exportSettings())).filter(
+      (w) => w.part === 'compound',
+    );
+    expect(said.map((w) => [w.clipId, w.reason, w.message])).toEqual([
+      ['looped', 'loop', expect.stringContaining('A compound clip lies inside itself')],
+      ['whole', 'missing', expect.stringContaining('The contents of a compound clip no longer exist')],
+      ['part', 'missing', said[1].message],
+      ['again', 'missing', said[1].message],
+    ]);
+  });
+
+  it('is nothing to tell of when it is only empty: that is what is in it', async () => {
+    const [t] = tracks('main', 1);
+    const p = applyEdits(emptyProject(projectSettings), [
+      sequence('E'),
+      { op: 'addTrack', track: t },
+      add(instance('empty', t.id, 'E', 0, 30, 0)),
+    ]);
+    expect(await looked(p)).toEqual([]);
+  });
+});
+
+describe('compound clips that show one another many times over', () => {
+  /** `n` clips on each of the timelines main, X1 … X4: of the next one down, and in the last of a file each. */
+  function wide(n: number): Project {
+    const edits: Edit[] = base(Array.from({ length: n }, (_, i) => `file${i}`));
+    for (let level = 0; level <= MAX_NEST; level++) {
+      const seq = level === 0 ? 'main' : `X${level}`;
+      if (level > 0) edits.push(sequence(seq));
+      const [t] = tracks(seq, 1);
+      edits.push({ op: 'addTrack', track: t });
+      // Each clip shows the whole of the next timeline, so nothing in it goes unseen.
+      const long = 10 * n ** (MAX_NEST - level);
+      for (let i = 0; i < n; i++)
+        edits.push(
+          add(
+            level < MAX_NEST
+              ? instance(`show${level}-${i}`, t.id, `X${level + 1}`, i * long, long, 0)
+              : video(`clip${i}`, t.id, `file${i}`, i * long, long),
+          ),
+        );
+    }
+    return applyEdits(emptyProject(projectSettings), edits);
+  }
+
+  /** `p`, and how often the start of a clip in one of its sequences has been read since. */
+  function counted(p: Project): { p: Project; reads: () => number } {
+    let reads = 0;
+    const watched = (clip: Clip): Clip =>
+      new Proxy(clip, {
+        get(of, key) {
+          if (key === 'start') reads++;
+          return Reflect.get(of, key) as unknown;
+        },
+      });
+    const sequences = Object.fromEntries(
+      Object.entries(p.sequences).map(([id, s]) => [
+        id,
+        { ...s, clips: Object.fromEntries(Object.entries(s.clips).map(([k, c]) => [k, watched(c)])) },
+      ]),
+    );
+    return { p: { ...p, sequences }, reads: () => reads };
+  }
+
+  const files = (lines: string[]): string[] => [...new Set(lines.map((line) => line.split(' ')[1]))].sort();
+
+  it('have each file told of once for each clip of the main timeline', async () => {
+    const p = wide(5);
+    const found = await looked(p);
+    expect(found).toHaveLength(25);
+    expect(found.slice(0, 6)).toEqual([
+      ...[0, 1, 2, 3, 4].map((i) => `show0-0 file${i} video@${i * 10}`),
+      'show0-1 file0 video@6250',
+    ]);
+  });
+
+  it('are done with in bounded time, and still every file is named', async () => {
+    // 20 clips on each of 5 timelines: 3.2 million showings of the 20 files.
+    const small = counted(wide(20));
+    const found = await looked(small.p);
+    expect(files(found)).toEqual(Array.from({ length: 20 }, (_, i) => `file${i}`).sort());
+    // Where the first compound clip shows each of them is found all the same.
+    expect(found.slice(0, 3)).toEqual([
+      'show0-0 file0 video@0',
+      'show0-0 file1 video@10',
+      'show0-0 file2 video@20',
+    ]);
+    // Three times the clips on each has 81 times the showings, and costs no more than before.
+    const big = counted(wide(60));
+    expect(files(await looked(big.p))).toHaveLength(60);
+    expect(small.reads()).toBeLessThan(1_000_000);
+    expect(big.reads()).toBeLessThan(small.reads() * 1.2);
+  });
+
+  it('name no file that is not shown, also where one is cut into hundreds of pieces', async () => {
+    // A long sequence of 600 clips of a file each, and 600 pieces of its first half on the timeline.
+    const [t] = tracks('long', 1);
+    const [m] = tracks('main', 1);
+    const n = 600;
+    const p = applyEdits(emptyProject(projectSettings), [
+      ...base(Array.from({ length: n }, (_, i) => `file${i}`)),
+      sequence('long'),
+      { op: 'addTrack', track: t },
+      { op: 'addTrack', track: m },
+      ...Array.from({ length: n }, (_, i) => add(video(`clip${i}`, t.id, `file${i}`, i * 20, 20))),
+      ...Array.from({ length: n }, (_, i) => add(instance(`piece${i}`, m.id, 'long', i * 10, 10, i * 10))),
+    ]);
+    expect(await looked(p)).toEqual(
+      Array.from({ length: n }, (_, i) => `piece${i} file${Math.floor(i / 2)} video@${i * 10}`),
+    );
+  });
+
+  it('are done with in bounded time also where each shows next to nothing of very many clips', async () => {
+    // 125,000 showings of one clip out of a thousand.
+    const n = 1_000;
+    const edits: Edit[] = base(Array.from({ length: n }, (_, i) => `file${i}`));
+    for (const [level, seq] of ['main', 'X1', 'X2', 'long'].entries()) {
+      if (level > 0) edits.push(sequence(seq));
+      const [t] = tracks(seq, 1);
+      edits.push({ op: 'addTrack', track: t });
+      const long = 10 * 50 ** (2 - level);
+      for (let i = 0; i < (seq === 'long' ? n : 50); i++)
+        edits.push(
+          add(
+            seq === 'long'
+              ? video(`clip${i}`, t.id, `file${i}`, i * 10, 10)
+              : instance(`${seq}-${i}`, t.id, ['X1', 'X2', 'long'][level], i * long, long, 0),
+          ),
+        );
+    }
+    const { p, reads } = counted(applyEdits(emptyProject(projectSettings), edits));
+    expect((await looked(p))[0]).toBe('main-0 file0 video@0');
+    expect(reads()).toBeLessThan(15_000_000);
+  });
+
+  it('name a file and an empty compound clip that the search would have come to last', async () => {
+    const p = wide(20);
+    const [t] = tracks('X4', 1);
+    const [m] = tracks('main', 1);
+    const last = applyEdits(p, [
+      ...base(['last', 'after', 'unseen']),
+      { op: 'addAsset', asset: asset('look', 'lut') },
+      sequence('late'),
+      { op: 'addTrack', track: t },
+      { op: 'addTrack', track: m },
+      ...tracks('late', 1).flatMap((track): Edit[] => [
+        { op: 'addTrack', track },
+        add(video('zz-after', track.id, 'after', 0, 100, { grade: { ...DEFAULT_GRADE, lutId: 'look' } })),
+        add(instance('zz-gone', track.id, 'nowhere', 100, 100, 0)),
+        // N3 shows N4, which lies too deep where N3 is reached by way of N1 and N2.
+        add(instance('zz-n3', track.id, 'N3', 200, 100, 0)),
+        add(instance('zz-n1', track.id, 'N1', 300, 100, 0)),
+        add(video('zz-off', track.id, 'unseen', 400, 100, { enabled: false })),
+      ]),
+      ...tracks('late', 2, { hidden: true })
+        .slice(1)
+        .flatMap((track): Edit[] => [
+          { op: 'addTrack', track },
+          add(video('zz-hidden', track.id, 'unseen', 0, 100)),
+        ]),
+      ...['N1', 'N2', 'N3', 'N4'].map(sequence),
+      ...['N1', 'N2', 'N3', 'N4'].flatMap((seq, i): Edit[] =>
+        tracks(seq, 1).flatMap((track): Edit[] => [
+          { op: 'addTrack', track },
+          add(
+            seq === 'N4'
+              ? video('zz-n', track.id, 'after', 0, 100)
+              : instance(`zz-in${seq}`, track.id, `N${i + 2}`, 0, 100, 0),
+          ),
+        ]),
+      ),
+      add(video('zz-last', t.id, 'last', 1_000, 5)),
+      add(instance('zz-late', m.id, 'late', 5_000_000, 500, 0)),
+    ]);
+    const found = await looked(last);
+    // The clip at the very end is told of where it begins: by then the search has stopped.
+    expect(found.slice(-4).sort()).toEqual([
+      'zz-late after video@5000000',
+      'zz-late deep compound@5000000',
+      'zz-late look lut@5000000',
+      'zz-late missing compound@5000000',
+    ]);
+    // And nothing of a clip that is off, or on a track that is hidden.
+    expect(files(found)).not.toContain('unseen');
+    // No place lies before the range of the export.
+    const cut = await looked(last, { range: { in: 1_000, out: 5_000_500 } });
+    expect(cut).toContain('show0-0 last video@1000');
+    expect(cut.filter((line) => Number(line.split('@')[1]) < 1_000)).toEqual([]);
   });
 });

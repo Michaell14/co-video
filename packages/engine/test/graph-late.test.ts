@@ -30,6 +30,8 @@ const page = {
   each: 0,
   /** The rate of the file's sound. */
   rate: 48000,
+  /** Where in the file (seconds) its sound begins. */
+  begins: 0,
   /** The packet from which on no decoder gives anything, and the one from which on they do again. */
   bad: Infinity,
   good: Infinity,
@@ -101,10 +103,14 @@ vi.mock('mediabunny', async (original) => ({
 const { AudioGraph } = await import('../src/audio/graph');
 const { forgetSound } = await import('../src/audio/sound');
 const { OffPageLost } = await import('../src/audio/offpage');
+const { Stretcher } = await import('../src/audio/stretch');
+type Stretcher = InstanceType<typeof Stretcher>;
 
 /** What stands in for a worker's way to the file: four seconds of sound for every turn of the page. */
 const offPage = {
   usable: true,
+  /** The file is read from a server. */
+  far: false,
   buffers(from: number, to: number) {
     page.worker.push(from);
     if (!offPage.usable) throw new OffPageLost();
@@ -121,7 +127,7 @@ const library = () =>
         getPreRollDuration: async () => 0,
       },
       audioDecodable: true,
-      audioStart: 0,
+      audioStart: page.begins,
       offPage,
     }),
   }) as never;
@@ -177,9 +183,9 @@ beforeEach(() => {
     still: [0, 0],
     each: 0,
   });
-  Object.assign(page, { rate: 48000, bad: Infinity, good: Infinity, breaks: Infinity });
+  Object.assign(page, { rate: 48000, begins: 0, bad: Infinity, good: Infinity, breaks: Infinity });
   Object.assign(page, { asked: [], worker: [], open: 0, workerOpen: 0 });
-  offPage.usable = true;
+  Object.assign(offPage, { usable: true, far: false });
   forgetSound(MEDIA.id);
 });
 afterEach(() => {
@@ -277,6 +283,49 @@ const WAYS: [name: string, project: () => ReturnType<typeof stage>, rate?: numbe
   ],
 ];
 
+/**
+ * Sound of which much is read before the first is heard: how much of the file that is (seconds),
+ * and how many packets a page that keeps up with it decodes in a turn of 12 ms.
+ */
+const DEEP: [name: string, project: () => ReturnType<typeof stage>, read: number, packets: number][] = [
+  ['backwards for a minute', () => sounding({ reverse: true }, 1800), 60, 10],
+  ['backwards for four minutes', () => sounding({ reverse: true }, 7200), 240, 10],
+  ['eight times as fast with its pitch kept', () => sounding({ speed: 8, keepPitch: true }, 600), 16, 40],
+  [
+    'backwards on a speed ramp with its pitch kept',
+    () =>
+      sounding(
+        {
+          reverse: true,
+          keepPitch: true,
+          ramp: [
+            { m: 0, v: 2 },
+            { m: 90, v: 10 },
+          ] as Clip['ramp'],
+        },
+        450,
+      ),
+    90,
+    40,
+  ],
+  [
+    'on a speed ramp from ten times as fast',
+    () =>
+      sounding(
+        {
+          ramp: [
+            { m: 0, v: 10 },
+            { m: 60, v: 10 },
+            { m: 90, v: 1 },
+          ] as Clip['ramp'],
+        },
+        450,
+      ),
+    1,
+    40,
+  ],
+];
+
 describe('a clip in a preview whose page takes longer over a turn than a packet of sound lasts', () => {
   it.each(WAYS)('is heard, played %s', async (_name, project, rate = 48000) => {
     page.rate = rate;
@@ -295,6 +344,14 @@ describe('a clip in a preview whose page takes longer over a turn than a packet 
     expect([page.open, page.workerOpen]).toEqual([0, 0]);
   });
 
+  it.each(WAYS)('is heard of a file whose sound begins later, played %s', async (_name, project) => {
+    page.begins = 5;
+    const { stretches } = await play(preview(), project(), 5);
+    expect(page.worker.length).toBe(1);
+    expect(stretches.at(-1)![0]).toBeLessThan(1);
+    expect(stretches.at(-1)![1]).toBeGreaterThan(4.99);
+  });
+
   it.each(WAYS)('is never heard where only the page can decode, played %s', async (_name, project, rate) => {
     page.rate = rate ?? 48000;
     offPage.usable = false;
@@ -303,6 +360,17 @@ describe('a clip in a preview whose page takes longer over a turn than a packet 
     // To begin anew would be no use: the voice is left as it is.
     expect(page.asked.length).toBe(1);
     expect(page.worker).toEqual([]);
+  });
+
+  it.each(DEEP)('is heard soon, played %s', async (_name, project) => {
+    // A packet for each frame of a page that draws all the time: more than is heard meanwhile, and
+    // not nearly what has to be read before anything is.
+    page.turn = 16;
+    const { stretches } = await play(preview(), project(), 6);
+    expect(page.asked.length).toBe(1);
+    expect(page.worker.length).toBe(1);
+    expect(stretches.at(-1)![0]).toBeLessThan(2);
+    expect(stretches.at(-1)![1]).toBeGreaterThan(5.99);
   });
 
   it('is on the samples it would have been on, from the first that is heard', async () => {
@@ -350,6 +418,93 @@ describe('a clip in a preview whose page takes longer over a turn than a packet 
     page.start = 250;
     await play(preview(), sounding(), 2);
     expect(page.worker).toEqual([expect.closeTo(0.4, 1)]);
+  });
+
+  it.each<[string, () => ReturnType<typeof stage>]>([
+    ['as it is', () => sounding()],
+    ['backwards', () => sounding({ reverse: true })],
+    ['with its pitch kept', () => sounding({ speed: 2, keepPitch: true })],
+  ])('is not begun anew while its file is on its way, played %s', async (_name, project) => {
+    // A worker would only ask the server for the file again. Once it is there it is decoded at once.
+    Object.assign(page, { packets: 50, start: 1100 });
+    const { stretches } = await play(preview(), project(), 5);
+    expect(page.worker).toEqual([]);
+    expect(stretches.at(-1)![0]).toBeLessThan(2.1);
+    expect(stretches.at(-1)![1]).toBeGreaterThan(4.99);
+  });
+
+  describe('and whose file is read from a server', () => {
+    beforeEach(() => {
+      offPage.far = true;
+      // It has to open the file and to ask for its sound itself.
+      page.workerStart = 1500;
+    });
+
+    it('is left to the page if that was busy for a moment only', async () => {
+      inTurn(() => (page.turn = 4), 400);
+      const { stretches } = await play(preview(), sounding(), 5);
+      expect(page.asked.length).toBe(1);
+      expect(stretches.length).toBe(1);
+      expect(stretches[0][0]).toBeLessThan(1);
+      expect(stretches[0][1]).toBeGreaterThan(4.99);
+      // The worker was asked to get ready, from about where the clip was, and was not needed.
+      expect(page.worker).toEqual([expect.closeTo(0.2, 0)]);
+    });
+
+    it.each(WAYS)(
+      'goes on with the page until the worker has it, played %s',
+      async (_name, project, rate) => {
+        page.rate = rate ?? 48000;
+        // Once it has the file open it gives what it is asked for at once.
+        inTurn(() => (page.workerStart = 0), 1400);
+        const { stretches } = await play(preview(), project(), 6);
+        expect(page.asked.length).toBe(1);
+        // Once to get ready, from where the page was, and once for the clip itself.
+        expect(page.worker.length).toBe(2);
+        expect(page.worker[0]).toBeGreaterThan(Math.max(0, page.asked[0]) + 0.05);
+        expect(stretches.at(-1)![0]).toBeGreaterThan(1.5);
+        expect(stretches.at(-1)![0]).toBeLessThan(2.6);
+        expect(stretches.at(-1)![1]).toBeGreaterThan(5.99);
+      },
+    );
+
+    it('is left to the page once more where that is busy again far from where the worker is ready', async () => {
+      // Busy as the play begins, for long enough that the worker has the sound there, and for a
+      // while much later. By then the worker would have to ask the server for another place.
+      const at = performance.now();
+      for (const [after, turn, packets] of [
+        [1900, 4, 1],
+        [10_000, 50, 1],
+        [14_300, 4, 10],
+      ])
+        inTurn(() => Object.assign(page, { turn, packets }), at + after - performance.now());
+      page.packets = 2;
+      const { stretches } = await play(preview(), sounding({}, 900), 20);
+      expect(page.asked.length).toBe(1);
+      // It was asked to get ready both times, and needed neither time.
+      expect(page.worker.length).toBe(2);
+      expect(page.worker[1]).toBeGreaterThan(page.worker[0] + 10);
+      expect(stretches.length).toBe(2);
+      expect(stretches[1][0]).toBeLessThan(14.7);
+      expect(stretches[1][1]).toBeGreaterThan(19.99);
+    });
+
+    it('is left to the page where the worker cannot get at it', async () => {
+      page.breaks = 0;
+      await play(preview(), sounding(), 5);
+      expect(page.asked.length).toBe(1);
+      expect(page.worker.length).toBe(1);
+    });
+
+    it('asks no more of the worker once it is not played any more', async () => {
+      // Which breaks if it is made to read on, for all of what it would get ready.
+      page.breaks = 60;
+      const { open } = await play(preview(), sounding(), 1);
+      expect(open).toEqual([1, 1]);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect([page.open, page.workerOpen]).toEqual([0, 0]);
+      expect(offPage.usable).toBe(true);
+    });
   });
 
   it('is begun anew where the page has no more than a moment to itself between two frames', async () => {
@@ -473,6 +628,21 @@ describe('a clip in a preview whose page keeps up', () => {
     expect(page.worker).toEqual([]);
   });
 
+  it.each(DEEP)(
+    'is not taken for one that falls behind while it is read, played %s',
+    async (_name, project, read, packets) => {
+      // A page that has the next frame to draw as soon as one is done, and time for them in between.
+      Object.assign(page, { turn: 12, packets });
+      const { stretches } = await play(preview(), project(), 6);
+      expect(page.worker).toEqual([]);
+      expect(page.asked.length).toBe(1);
+      // Heard not long after that much is read, and from then on without a break.
+      expect(stretches.length).toBe(1);
+      expect(stretches[0][0]).toBeLessThan(((read / PACKET / packets) * page.turn * 2.5) / 1000 + 0.2);
+      expect(stretches[0][1]).toBeGreaterThan(5.99);
+    },
+  );
+
   it('makes up for a late start by itself', async () => {
     Object.assign(page, { turn: 4, packets: 10, start: 250 });
     const { stretches } = await play(preview(), sounding(), 5);
@@ -543,6 +713,26 @@ describe('a clip in a preview whose page keeps up', () => {
       expect(page.asked.length).toBe(30);
     },
   );
+
+  it.each<[string, Partial<Clip>]>([
+    ['forwards', {}],
+    ['backwards', { reverse: true }],
+  ])('is left to the page where the sound itself is what holds that, played %s', async (_name, init) => {
+    // More work than there is time for, with each packet. A worker would only decode those.
+    Object.assign(page, { turn: 12, packets: 10 });
+    const clock = performance.now.bind(performance);
+    let worked = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock() + worked);
+    const { push } = Stretcher.prototype;
+    vi.spyOn(Stretcher.prototype, 'push').mockImplementation(function (this: Stretcher, ...packet) {
+      push.apply(this, packet);
+      worked += 12;
+    });
+    await play(preview(), sounding({ speed: 2, keepPitch: true, ...init }), 5);
+    expect(worked).toBeGreaterThan(1000);
+    expect(page.worker).toEqual([]);
+    expect(page.asked.length).toBe(1);
+  });
 
   it('is not taken for one that falls behind while its turn to play has not come', async () => {
     Object.assign(page, { turn: 4, packets: 10, start: 900 });
