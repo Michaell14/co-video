@@ -231,6 +231,10 @@ describe('what is inside a compound clip', () => {
     store.commit([{ op: 'updateAsset', id: 'inner', patch: { duration: 30 } }]);
     expect(sameInside(again, at(), clip)).toBe(false);
     const third = at();
+    // Asked of two canvases that were painted at different times, it is told of each.
+    store.commit([{ op: 'updateAsset', id: 'outer', patch: { name: 'third.mp4' } }]);
+    const now = at();
+    expect([sameInside(again, now, clip), sameInside(third, now, clip)]).toEqual([false, true]);
     store.commit([{ op: 'removeClip', id: 'c' }]);
     expect(sameInside(third, at(), clip)).toBe(false);
   });

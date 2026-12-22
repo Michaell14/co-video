@@ -31,7 +31,14 @@ import {
   unheardSentence,
   type ChipFacts,
 } from '../src/features/timeline/compoundChips';
-import { atAnotherSpeed, faultInside, faultSentence } from '../src/features/timeline/compoundLook';
+import {
+  atAnotherSpeed,
+  faultInside,
+  faultSentence,
+  heardInside,
+  lacksFile,
+  sameInside,
+} from '../src/features/timeline/compoundLook';
 import { describeClip, describePlace } from '../src/features/timeline/describe';
 import { keptTops, topAfter } from '../src/features/timeline/keptScroll';
 import type { SeqLevel } from '../src/state/ui';
@@ -410,6 +417,56 @@ describe('what it costs to find out', () => {
     expect(looks()).toBeLessThanOrEqual(2 * once);
   });
 
+  it('is for each piece of a long one what lies in that piece', () => {
+    const p = build({
+      [MAIN]: Array.from({ length: 400 }, (_, i): Shows => ['a', { sourceIn: (i * 100) / 30 }]),
+      a: Array.from({ length: 400 }, (): Shows => ['b']),
+      b: [],
+    });
+    const { project, looks } = counted(p);
+    for (const c of Object.values(project.clips)) expect(faultInside(project, c)).toBeNull();
+    expect(looks()).toBeLessThan(400 * 100);
+  });
+
+  it('is one look at each file inside, however many clips show them, whenever a file changes', () => {
+    const files = Array.from({ length: 200 }, (_, i) => `f${i}`);
+    const p = applyEdits(
+      build({ [MAIN]: Array.from({ length: 100 }, (): Shows => ['a', { duration: 20_000 }]), a: [] }),
+      files.flatMap((id, i): Edit[] => [
+        { op: 'addAsset', asset: { ...ASSET_DEFAULTS, id, name: id, kind: 'video', duration: 9 } },
+        { op: 'addClip', clip: makeClip('video', 'v:a', { id: `c:${id}`, assetId: id, start: i * 10 }) },
+        { op: 'addClip', clip: makeClip('audio', 'a:a', { id: `s:${id}`, assetId: id, start: i * 10 }) },
+      ]),
+    );
+    let looks = 0;
+    const watch = (assets: Project['assets']): Project['assets'] =>
+      new Proxy(assets, {
+        get: (all, id, receiver) => (looks++, Reflect.get(all, id, receiver)),
+        getOwnPropertyDescriptor: (all, id) => (looks++, Reflect.getOwnPropertyDescriptor(all, id)),
+      });
+    const online = new Set<ID>();
+    const ask = (q: Project, before: Project): boolean[] =>
+      Object.values(q.clips).map((c) => {
+        expect(compoundFacts(q, c)?.unheard).toBe(true);
+        expect(lacksFile(q, c, online)).toBe(false);
+        return sameInside({ project: before, offline: online }, { project: q, offline: online }, c);
+      });
+    const start = { ...p, assets: watch(p.assets) };
+    ask(start, start);
+    looks = 0;
+    // Another file than any inside, and then one of those.
+    const spare = { ...ASSET_DEFAULTS, id: 'spare', name: 'spare', kind: 'image' as const };
+    const more = { ...start, assets: watch({ ...p.assets, spare }) };
+    expect(new Set(ask(more, start))).toEqual(new Set([true]));
+    const renamed = { ...more, assets: watch({ ...p.assets, spare, f7: { ...p.assets.f7, name: 'seven' } }) };
+    expect(new Set(ask(renamed, more))).toEqual(new Set([false]));
+    expect(looks).toBeLessThan(200 * 2 * 8);
+    // What is offline by now is seen, and what is gone.
+    const clip = first(renamed);
+    expect(lacksFile(renamed, clip, new Set(['f3']))).toBe(true);
+    expect(lacksFile({ ...renamed, assets: { spare } }, clip, online)).toBe(true);
+  });
+
   it('is no more for a sound that is missed, of which each clip that shows it is asked once', () => {
     const silent = Array.from({ length: 200 }, (): Shows => ['b', { type: 'audio', enabled: false }]);
     const p = build({
@@ -423,10 +480,12 @@ describe('what it costs to find out', () => {
     };
     ask(project);
     const once = looks();
+    // A few looks at each of the two hundred clips inside, not one for each clip that shows them.
+    expect(once).toBeLessThan(200 * 25);
     ask(applyEdits(project, [{ op: 'updateTrack', id: 'v:main', patch: { height: 80 } }]));
     expect(looks()).toBe(once);
     ask(patch(project, 'main>7', { start: 90_000 }));
-    expect(looks() - once).toBeLessThan(once / 20);
+    expect(looks() - once).toBeLessThan(200 * 5);
   });
 
   it('is not multiplied by the levels: four of twenty-five clips each', () => {
@@ -556,6 +615,31 @@ describe('a sound inside that is not heard', () => {
     expect(compoundFacts(store.get(), clip)?.unheard).toBe(true);
     expect(compoundFacts(muted, clip)?.unheard).toBe(false);
     expect(compoundFacts(store.get(), clip)?.unheard).toBe(true);
+  });
+
+  it('goes with the file of the sound inside, and comes back with it', () => {
+    const { store, pic } = alone();
+    const clip = store.get().clips[pic];
+    expect(compoundFacts(store.get(), clip)?.unheard).toBe(true);
+    store.commit([{ op: 'removeAsset', id: 'spare' }]);
+    expect(compoundFacts(store.get(), clip)?.unheard).toBe(true);
+    store.undoManager.stopCapturing();
+    store.commit([{ op: 'removeAsset', id: 'inner' }]);
+    expect(store.get().clips[pic]).toBe(clip);
+    expect(compoundFacts(store.get(), clip)?.unheard).toBe(false);
+    expect(troubleInside(store.get(), clip).unheard).toBeNull();
+    store.undo();
+    expect(compoundFacts(store.get(), store.get().clips[pic])?.unheard).toBe(true);
+  });
+
+  it('is told of the timeline it is asked for', () => {
+    const { store, pic } = alone();
+    const p = store.get();
+    const clip = p.clips[pic];
+    expect(heardInside(p, clip)).toBe(true);
+    // On the timeline it shows itself it would lie in itself.
+    expect(heardInside(viewOf(p, clip.seqId as ID), clip)).toBe(false);
+    expect(heardInside(p, clip)).toBe(true);
   });
 });
 

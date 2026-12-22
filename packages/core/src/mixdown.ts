@@ -115,7 +115,7 @@ const heard = new WeakMap<Project['tracks'], Track[]>();
  * it, and going through all its tracks each time, muted ones too, would cost the one number times
  * the other.
  */
-function heardTracks(view: Project): Track[] {
+export function heardTracks(view: Project): Track[] {
   let list = heard.get(view.tracks);
   if (!list) {
     const audible = audibleTracks(view);
@@ -128,7 +128,7 @@ function heardTracks(view: Project): Track[] {
  * Whether a clip can sound at all, wherever it is shown from: sound that is switched on, not muted,
  * and has a file, or is that of a compound clip at the one speed at which it is heard.
  */
-const canSound = (c: Clip): boolean =>
+export const canSound = (c: Clip): boolean =>
   c.type === 'audio' && c.enabled && !c.audioMuted && (c.seqId != null ? onIdentityClock(c) : !!c.assetId);
 
 /**
@@ -147,11 +147,11 @@ const reachOf = memoByRef((list: Clip[]): number[] => {
 });
 
 /**
- * The clips of `list` (a track's clips in order of start) that share a frame with `[from, to)`, in
- * that order. Found without looking at the rest of the track: a sequence is gone through once for
- * every compound clip that shows it, and a long one can be shown in many short pieces.
+ * The clips of `list` (in order of start, as those of a track are) that share a frame with
+ * `[from, to)`, in that order. Found without looking at the rest: a sequence is gone through once
+ * for every compound clip that shows it, and a long one can be shown in many short pieces.
  */
-function within(list: Clip[], from: number, to: number): Clip[] {
+export function within(list: Clip[], from: number, to: number): Clip[] {
   // The first clip that starts at `from` or later.
   let lo = 0;
   let hi = list.length;
@@ -383,6 +383,58 @@ function sounds(p: Project, c: Clip, path: readonly ID[]): boolean {
   if (!onIdentityClock(c)) return false;
   const state = instanceState(p, c, path);
   return state === 'ok' || state === 'empty';
+}
+
+/**
+ * What a search for a sound has found out so far. `silent` holds the stretches of sequences in which
+ * nothing is heard, so that a sequence shown a thousand times is searched once. `cut` counts the
+ * compound clips that were not gone into because they lie inside themselves: what was found below
+ * such a place holds for this way to it only, and is not remembered.
+ */
+interface Listening {
+  silent: Set<string>;
+  cut: number;
+  steps: number;
+}
+
+/**
+ * The most clips one search looks at. Only a document put together to be searched for ever has as
+ * many that are all silent; past them nothing is taken to be heard.
+ */
+const LISTEN_LIMIT = 200_000;
+
+/**
+ * Whether something is heard in the frames `[from, to)` of the sequence `seq`, reached by way of
+ * `path`: whether the plan of a compound clip that shows them would have a voice there with a file
+ * that is in the project. It stops at the first it finds.
+ */
+export function soundWithin(p: Project, seq: ID, from: number, to: number, path: readonly ID[]): boolean {
+  return listen(p, seq, from, to, path, { silent: new Set(), cut: 0, steps: 0 });
+}
+
+function listen(p: Project, seq: ID, from: number, to: number, path: readonly ID[], l: Listening): boolean {
+  const key = `${seq}|${path.length}|${from}|${to}`;
+  if (l.silent.has(key)) return false;
+  const { cut } = l;
+  const view = viewOf(p, seq);
+  const inside = [...path, seq];
+  for (const track of heardTracks(view)) {
+    for (const c of within(soundingOf(clipsOnTrack(view, track.id)), from, to)) {
+      if (++l.steps > LISTEN_LIMIT) return false;
+      if (c.seqId == null) {
+        if (Object.hasOwn(p.assets, c.assetId as ID)) return true;
+        continue;
+      }
+      const state = instanceState(p, c, inside);
+      if (state === 'loop') l.cut++;
+      if (state !== 'ok') continue;
+      const by = secondsToFrame(c.sourceIn, p.settings) - c.start;
+      if (listen(p, c.seqId, Math.max(from, c.start) + by, Math.min(to, clipEnd(c)) + by, inside, l))
+        return true;
+    }
+  }
+  if (l.cut === cut) l.silent.add(key);
+  return false;
 }
 
 const made = new WeakMap<Project, AudioPlan>();

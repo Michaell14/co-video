@@ -13,6 +13,7 @@
 import { DEFAULT_GRADE, MAIN, MAX_NEST, isVisual, makeClip } from './defaults';
 import { derivedId, newId } from './ids';
 import { cutTransitionWindow } from './frame';
+import { canSound, heardTracks, soundWithin, within } from './mixdown';
 import { type OpResult, cutEdges, insertClips, landingTrack, nextOrder, retime } from './ops';
 import {
   audibleTracks,
@@ -32,6 +33,7 @@ import {
   findClip,
   innerFrameAt,
   instanceState,
+  instancesIn,
   instancesOfEach,
   nestRefusal,
   onIdentityClock,
@@ -364,7 +366,8 @@ export interface TakenApart {
    * What is seen or heard otherwise after taking it apart, as sentences to show afterwards: the
    * track its sound was on shaped all of that sound, and no longer shapes what went onto tracks of
    * its own; a fade that its edge ran through is gone; a fade from nothing now has a neighbour, or
-   * one from a neighbour none; a blend mode now acts on what lay under the compound clip.
+   * one from a neighbour none; a blend mode now acts on what lay under the compound clip; a solo no
+   * longer has the same clips under it.
    */
   notes: string[];
 }
@@ -404,6 +407,9 @@ export const NOTE_EDGES = 'Fades and transitions cut by the edge of the compound
 /** What to say when a layer that acts on what is under it comes out, and there is something under it. */
 export const NOTE_ACTS_BELOW =
   'Adjustment layers and blend modes that were inside now act on everything below them.';
+
+/** What to say when sounds come out that a soloed track of the sequence had left out: solo does not come out with them. */
+export const NOTE_SOLO_INSIDE = 'A track inside was soloed, so sounds that were silent before are heard now.';
 
 /** What to say when a picture is taken apart alone and there is sound in its sequence. */
 export const NOTE_SOUND_LEFT = 'The sound inside was not heard and stays behind.';
@@ -478,7 +484,8 @@ const plainSound = (t: Track): boolean => !shapesSound(t) && !t.muted;
  * onto the track of the sound; every other gets a new track with its level, pan, EQ, compressor and
  * mute, muted as well when the track of the sound is. The track of the sound shaped all of it while
  * it was one clip, and does not shape what is now on tracks of their own: where it has a level, a
- * pan, an EQ or a compressor to shape sound with, `notes` says so.
+ * pan, an EQ or a compressor to shape sound with, `notes` says so. Solo is a way of listening, and no
+ * track gets it: `notes` says so where other sounds are heard for it.
  *
  * The copies, their links and the tracks made for them have ids worked out from the ids of the
  * compound clip and of what is copied. Two people who take the same compound clip apart at the
@@ -506,7 +513,6 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
   if (off) return refuse(`Set “${clipLabel(p, off)}” to normal speed before taking it apart.`);
 
   const contents = viewOf(p, seqId);
-  const gone = new Set(halves.map((h) => h.id));
   // The links of the copies are worked out from one of the halves, the same whoever asks.
   const root = halves[0].id;
   const tracks: Track[] = [];
@@ -604,9 +610,20 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
 
     if (!picture) {
       const home = own?.kind === 'audio' ? from.find(({ t }) => plainSound(t)) : undefined;
+      const heardOutside = audibleTracks(p);
+      const heardInside = heardTracks(contents);
+      const soloed = tracksOf(p).audio.some((t) => t.solo);
+      // A solo goes neither onto a new track nor out of the sequence, and what is heard can change by it.
+      const sayHeard = ({ t, clips }: (typeof from)[number], onto: Track): void => {
+        if (h.audioMuted || !clips.some(canSound)) return;
+        const was = heardOutside.has(h.trackId) && heardInside.includes(t);
+        const is = onto === own ? heardOutside.has(h.trackId) : !onto.muted && !soloed;
+        if (was !== is) note(is ? NOTE_SOLO_INSIDE : NOTE_SOLO);
+      };
       for (const entry of from) {
         if (entry === home) {
           land(own as Track, entry.clips);
+          sayHeard(entry, own as Track);
           continue;
         }
         const last = lanes.audio[lanes.audio.length - 1];
@@ -618,6 +635,7 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
         // What was silent stays silent: on a muted track the compound clip made no sound at all.
         made.muted = entry.t.muted || (own?.kind === 'audio' && own.muted);
         land(made, entry.clips);
+        sayHeard(entry, made);
         if (own?.kind === 'audio' && shapesSound(own))
           note(
             `The settings of track ${trackName(p, own)} no longer shape the sound that moved to new tracks.`,
@@ -688,14 +706,30 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
 
   // Inside, an adjustment layer or a blend mode had nothing under it but the clips it was there with.
   const own = new Set(copies);
-  const shown = lanes.video.filter((t) => !t.hidden);
-  const acts = (c: Clip, t: Track): boolean =>
-    c.enabled &&
-    (c.type === 'adjustment' || c.blend !== 'normal') &&
-    shown
-      .slice(0, shown.indexOf(t))
-      .some((under) => lying(under).some((x) => x.enabled && !own.has(x) && isVisual(x.type) && meet(x, c)));
-  if (shown.some((t) => placed.get(t.id)?.some((c) => acts(c, t)))) note(NOTE_ACTS_BELOW);
+  // The clips of the tracks gone through so far, which is what lies under the next.
+  const under: Clip[][] = [];
+  const acts = lanes.video.some((t) => {
+    if (t.hidden) return false;
+    const there = lying(t).sort((a, b) => a.start - b.start);
+    const layers = (placed.get(t.id) ?? []).filter(
+      (c) => c.enabled && (c.type === 'adjustment' || c.blend !== 'normal'),
+    );
+    const found = layers.some((c) => {
+      let from = c.start;
+      let to = clipEnd(c);
+      // A transition at either end draws it for some frames more than its own.
+      for (const x of within(there, c.start - 1, to + 1)) {
+        const into = joins(x, c) ? cutTransitionWindow(x, c) : null;
+        const out = joins(c, x) ? cutTransitionWindow(c, x) : null;
+        if (into) from = c.start - into.before;
+        if (out) to = clipEnd(c) + out.duration - out.before;
+      }
+      return under.some((list) => within(list, from, to).length > 0);
+    });
+    under.push(there.filter((x) => x.enabled && !own.has(x) && isVisual(x.type)));
+    return found;
+  });
+  if (acts) note(NOTE_ACTS_BELOW);
 
   // The clips that are heard inside come out only where the sound of the compound clip does.
   if (halves.some((h) => missesSound(p, h))) note(NOTE_SOUND_LEFT);
@@ -768,63 +802,8 @@ export function addCompoundToTimeline(p: Project, seq: ID, o: AddCompoundOptions
 
 // ─────────────────────────────────────────────────── the sound of a picture ──
 
-/**
- * What the search for a sound inside has found out so far. `silent` holds the stretches of
- * sequences in which nothing is heard, so that a sequence shown a thousand times is searched once.
- * `cut` counts the compound clips that were not gone into because they lie inside themselves: what
- * was found below such a place holds for this way to it only, and is not remembered.
- */
-interface Listening {
-  silent: Set<string>;
-  cut: number;
-  steps: number;
-}
-
-/**
- * The most clips one search looks at. Only a document put together to be searched for ever has as
- * many that are all silent; past them nothing is taken to be heard.
- */
-const LISTEN_LIMIT = 200_000;
-
-/** Whether a clip sounds in the frames `[from, to)` of the sequence `seq`, reached by way of `path`. */
-function heardWithin(
-  p: Project,
-  seq: ID,
-  from: number,
-  to: number,
-  path: readonly ID[],
-  l: Listening,
-): boolean {
-  const key = `${seq}|${path.length}|${from}|${to}`;
-  if (l.silent.has(key)) return false;
-  const cut = l.cut;
-  const view = viewOf(p, seq);
-  const inside = [...path, seq];
-  const audible = audibleTracks(view);
-  for (const t of tracksOf(view).audio) {
-    if (!audible.has(t.id)) continue;
-    for (const c of clipsOnTrack(view, t.id)) {
-      if (c.start >= to || ++l.steps > LISTEN_LIMIT) break;
-      if (clipEnd(c) <= from || c.type !== 'audio' || !c.enabled || c.audioMuted) continue;
-      if (c.seqId == null) {
-        if (c.assetId && Object.hasOwn(p.assets, c.assetId)) return true;
-        continue;
-      }
-      if (!onIdentityClock(c)) continue;
-      const state = instanceState(p, c, inside);
-      if (state === 'loop') l.cut++;
-      if (state !== 'ok') continue;
-      const by = secondsToFrame(c.sourceIn, p.settings) - c.start;
-      if (heardWithin(p, c.seqId, Math.max(from, c.start) + by, Math.min(to, clipEnd(c)) + by, inside, l))
-        return true;
-    }
-  }
-  if (l.cut === cut) l.silent.add(key);
-  return false;
-}
-
 /** The frames `[from, to)` of its sequence that a compound clip shows. */
-function framesShown(p: Project, c: Clip): [number, number] {
+export function framesShown(p: Project, c: Clip): [number, number] {
   const a = innerFrameAt(c, 0, p);
   const b = innerFrameAt(c, c.duration - 1, p);
   return [Math.min(a, b), Math.max(a, b) + 1];
@@ -832,14 +811,13 @@ function framesShown(p: Project, c: Clip): [number, number] {
 
 /**
  * Whether there is a sound to hear in the frames of its sequence that the compound clip `c` shows,
- * by the tests `audioPlan` makes: on tracks that are heard, of clips that are on, however deep
- * inside. Sound whose file is no longer in the project is not one. It is asked of the picture of a compound clip that has no sound with it: this is what one
- * would play.
+ * however deep inside (see `soundWithin`). It is asked of the picture of a compound clip that has
+ * no sound with it: this is what one would play.
  */
 export function soundInside(p: Project, c: Clip, path: readonly ID[] = [p.seq]): boolean {
   if (c.seqId == null || instanceState(p, c, path) !== 'ok') return false;
   const [from, to] = framesShown(p, c);
-  return heardWithin(p, c.seqId, from, to, path, { silent: new Set(), cut: 0, steps: 0 });
+  return soundWithin(p, c.seqId, from, to, path);
 }
 
 /** A compound clip by the frames of its sequence it shows, and how much later than those it lies. */
@@ -850,18 +828,31 @@ interface Shown {
   by: number;
 }
 
+const shownBy = (p: Project, clip: Clip): Shown => {
+  const [from, to] = framesShown(p, clip);
+  return { clip, from, to, by: clip.start - secondsToFrame(clip.sourceIn, p.settings) };
+};
+
 /** A sound of a compound clip that plays on a timeline. */
 interface Playing extends Shown {
   /** Whether it has no picture of its own, so that it can be that of one it is out of step with. */
   alone: boolean;
-  /** The sequence it is in, for a sound that another compound clip plays; null on the timeline itself. */
-  within: ID | null;
+  /** The sequences gone into on the way to it: that of the timeline, then one for each compound clip it plays through. */
+  path: readonly ID[];
 }
 
-/** The sounds of compound clips among some clips, and those of them with no picture of the same one beside them. */
+/** The sequence a sound is in that another compound clip plays; null for one on the timeline itself. */
+const playedIn = ({ path }: Playing): ID | null => (path.length > 1 ? path[path.length - 1] : null);
+
+/**
+ * The sounds of compound clips among some clips, in order of start, and those of them with no picture
+ * of the same one beside them.
+ */
 const soundsAmong = memoByRef((clips: Sequence['clips']): { all: Clip[]; alone: ReadonlySet<Clip> } => {
-  const compounds = Object.values(clips).filter((c) => c.seqId != null);
-  const all = compounds.filter((c) => c.type === 'audio');
+  const compounds = instancesIn(clips);
+  const all = compounds
+    .filter((c) => c.type === 'audio')
+    .sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1));
   const seen = new Set(compounds.filter((c) => c.type !== 'audio').map((c) => c.seqId));
   return { all, alone: new Set(all.filter((c) => !seen.has(c.seqId))) };
 });
@@ -869,35 +860,43 @@ const soundsAmong = memoByRef((clips: Sequence['clips']): { all: Clip[]; alone: 
 /** The most sounds inside other compound clips that are looked at for the pictures of one timeline. */
 const TAKEN_LIMIT = 20_000;
 
+const idsOf = memoByRef((tracks: Track[]): ReadonlySet<ID> => new Set(tracks.map((t) => t.id)));
+
+/** Whether the sound `c` of a compound clip is heard, as far as it goes itself. */
+const isOn = (c: Clip): boolean => c.enabled && !c.audioMuted && onIdentityClock(c);
+
 /**
  * The sounds of the compound clips in `wanted` that the compound clips `through` play on the
- * timeline of `p`, however far down, at the frames and the place they play them at. One that has a
+ * timeline of `p`, however far down, at the frames and the place they play them at; those that are
+ * muted there as well. Without `wanted`, those of any compound clip that are heard. One that has a
  * picture of the same compound clip beside it in there is not alone.
  */
-function soundsTakenIn(p: Project, through: readonly Clip[], wanted: ReadonlyMap<ID, unknown>): Playing[] {
+function soundsTakenIn(p: Project, through: readonly Clip[], wanted?: ReadonlyMap<ID, unknown>): Playing[] {
   const taken: Playing[] = [];
   let left = TAKEN_LIMIT;
   // Frame f of the sequence that `c` shows lies at f + by on the timeline.
-  const into = (c: Clip, from: number, to: number, by: number, path: readonly ID[]): void => {
-    if (instanceState(p, c, path) !== 'ok') return;
-    const within = c.seqId as ID;
-    const { all, alone } = soundsAmong(viewOf(p, within).clips);
-    for (const x of all) {
+  const into = (seq: ID, from: number, to: number, by: number, outer: readonly ID[]): void => {
+    const path = [...outer, seq];
+    const view = viewOf(p, seq);
+    const { all, alone } = soundsAmong(view.clips);
+    if (!all.length) return;
+    const on = idsOf(heardTracks(view));
+    for (const x of within(all, from, to)) {
       if (--left < 0) return;
-      if (!onIdentityClock(x)) continue;
+      if (wanted ? !onIdentityClock(x) : !isOn(x) || !on.has(x.trackId)) continue;
       const own = x.start - secondsToFrame(x.sourceIn, p.settings);
       const first = Math.max(from, x.start) - own;
       const end = Math.min(to, clipEnd(x)) - own;
-      if (first >= end) continue;
-      if (wanted.has(x.seqId as ID))
-        taken.push({ clip: x, from: first, to: end, by: by + own, alone: alone.has(x), within });
-      into(x, first, end, by + own, [...path, within]);
+      if (first >= end || instanceState(p, x, path) !== 'ok') continue;
+      if (!wanted || wanted.has(x.seqId as ID))
+        taken.push({ clip: x, from: first, to: end, by: by + own, alone: alone.has(x), path });
+      into(x.seqId as ID, first, end, by + own, path);
     }
   };
   for (const c of through) {
-    if (!onIdentityClock(c)) continue;
+    if (!onIdentityClock(c) || instanceState(p, c) !== 'ok') continue;
     const [from, to] = framesShown(p, c);
-    into(c, from, to, c.start - secondsToFrame(c.sourceIn, p.settings), [p.seq]);
+    into(c.seqId as ID, from, to, c.start - secondsToFrame(c.sourceIn, p.settings), [p.seq]);
   }
   return taken;
 }
@@ -917,14 +916,11 @@ const looseSounds = memoByRef((p: Project): ReadonlyMap<ID, Playing> => {
   // The links that join a picture to a sound of the same sequence: 1 for a picture, 2 for a sound.
   const joined = new Map<string, number>();
   const link = (c: Clip): string => `${c.linkId}|${c.seqId}`;
-  const all = Object.values(p.clips).filter((c) => c.seqId != null);
+  const all = instancesIn(p.clips);
   for (const c of all)
     if (c.linkId) joined.set(link(c), (joined.get(link(c)) ?? 0) | (c.type === 'audio' ? 2 : 1));
   const alone = (c: Clip): boolean => !c.linkId || joined.get(link(c)) !== 3;
-  const shown = (clip: Clip): Shown => {
-    const [from, to] = framesShown(p, clip);
-    return { clip, from, to, by: clip.start - secondsToFrame(clip.sourceIn, p.settings) };
-  };
+  const shown = (clip: Clip): Shown => shownBy(p, clip);
   const loose = new Map<ID, { pictures: Shown[]; sounds: Playing[] }>();
   for (const c of all) {
     if (c.type === 'audio' || !alone(c)) continue;
@@ -937,7 +933,7 @@ const looseSounds = memoByRef((p: Project): ReadonlyMap<ID, Playing> => {
   const sounds = all.filter((c) => c.type === 'audio');
   for (const s of soundsTakenIn(p, sounds, loose)) loose.get(s.clip.seqId as ID)?.sounds.push(s);
   for (const c of sounds)
-    loose.get(c.seqId as ID)?.sounds.push({ ...shown(c), alone: alone(c), within: null });
+    loose.get(c.seqId as ID)?.sounds.push({ ...shown(c), alone: alone(c), path: [p.seq] });
   for (const { pictures, sounds } of loose.values()) {
     if (!sounds.length) continue;
     pictures.sort((a, b) => a.by - b.by);
@@ -971,6 +967,67 @@ const looseSounds = memoByRef((p: Project): ReadonlyMap<ID, Playing> => {
 /** The sound of the compound clip whose picture is `c`, where one plays on the timeline without its link (see `looseSounds`). */
 export const looseSoundOf = (p: Project, c: Clip): Clip | null => looseSounds(p).get(c.id)?.clip ?? null;
 
+/** Sounds of compound clips, by the one that each plays and by how much later than its contents it lies. */
+type Placed = ReadonlyMap<ID, ReadonlyMap<number, readonly Playing[]>>;
+
+/** `sounds` by their places, each `by` frames earlier. */
+function byPlace(sounds: readonly Playing[], by = 0): Placed {
+  const placed = new Map<ID, Map<number, Playing[]>>();
+  for (const s of sounds) {
+    const seq = s.clip.seqId as ID;
+    let places = placed.get(seq);
+    if (!places) placed.set(seq, (places = new Map()));
+    const there = places.get(s.by - by);
+    if (there) there.push(s);
+    else places.set(s.by - by, [s]);
+  }
+  return placed;
+}
+
+/**
+ * Every sound of a compound clip that is heard on the timeline of `p`, by itself or inside another.
+ * Solo on this timeline is a way of listening: what it leaves out for now still counts.
+ */
+const playingAt = memoByRef((p: Project): Placed => {
+  const sounds = soundsAmong(p.clips).all.filter((c) => isOn(c) && p.tracks[c.trackId]?.muted === false);
+  const own = sounds.map((c): Playing => ({ ...shownBy(p, c), alone: false, path: [p.seq] }));
+  return byPlace([...own, ...soundsTakenIn(p, sounds)]);
+});
+
+/** For a project, the sounds inside each stretch of a compound clip that was asked about, once for all that show it. */
+const partsIn = memoByRef((_: Project) => new Map<string, Placed>());
+
+/**
+ * A sound that is heard on the timeline of `p` and would be heard a second time, on the same frames,
+ * with the sound of the compound clip whose picture is `c`: that of a compound clip inside it, which
+ * lies on the timeline by itself too, or in another compound clip, is in step with the picture, and
+ * has something to hear in the frames the two have in common.
+ */
+function partHeard(p: Project, c: Clip): Playing | null {
+  const playing = playingAt(p);
+  if (!playing.size || !onIdentityClock(c)) return null;
+  const { from, to, by } = shownBy(p, c);
+  const known = partsIn(p);
+  const stretch = `${from}|${to}|${c.seqId}`;
+  let parts = known.get(stretch);
+  if (!parts) known.set(stretch, (parts = byPlace(soundsTakenIn(p, [c]), by)));
+  for (const [seq, inside] of parts) {
+    const outside = playing.get(seq);
+    if (!outside) continue;
+    // Gone through on the side that has fewer places.
+    const places = inside.size <= outside.size ? inside.keys() : Array.from(outside.keys(), (at) => at - by);
+    for (const at of places)
+      for (const x of inside.get(at) ?? [])
+        for (const s of outside.get(at + by) ?? []) {
+          const from = Math.max(s.from, x.from);
+          const to = Math.min(s.to, x.to);
+          // How deep each lies, and in what, is not the same for the two: what one plays can be silent in the other.
+          if (from < to && [s, x].every(({ path }) => soundWithin(p, seq, from, to, path))) return s;
+        }
+  }
+  return null;
+}
+
 /** Whether the picture `c` of a compound clip has the sound of it linked to it. */
 const hasSound = (p: Project, c: Clip): boolean =>
   linkedIds(p, c.id).some((id) => p.clips[id].type === 'audio' && p.clips[id].seqId === c.seqId);
@@ -980,8 +1037,8 @@ const hasSound = (p: Project, c: Clip): boolean =>
  * the sound of the compound clip is not on this timeline: it was made or placed when there was
  * nothing to hear in it, or its sound was deleted. A sound that was only unlinked still lies
  * somewhere, by itself or as a part of another compound clip, and plays there, and one that another
- * picture has can play in step with this one. A picture that is switched off or holds one frame has
- * no sound to miss.
+ * picture has can play in step with this one, as can that of a compound clip further inside. A
+ * picture that is switched off or holds one frame has no sound to miss.
  *
  * `heard` is asked last, and is for a caller that keeps the answers.
  */
@@ -991,7 +1048,7 @@ export function missesSound(
   heard: (p: Project, c: Clip) => boolean = soundInside,
 ): boolean {
   if (c.seqId == null || c.type === 'audio' || !c.enabled || c.freeze) return false;
-  return !hasSound(p, c) && !looseSoundOf(p, c) && heard(p, c);
+  return !hasSound(p, c) && !looseSoundOf(p, c) && heard(p, c) && !partHeard(p, c);
 }
 
 export interface AddedSound {
@@ -1019,17 +1076,25 @@ export function addCompoundSound(p: Project, clipId: ID): AddedSound | Refused {
   const name = clipLabel(p, c);
   if (c.type === 'audio' || hasSound(p, c)) return refuse(`“${name}” already has its sound.`);
   const loose = looseSounds(p).get(c.id);
+  // Where a sound of a compound clip inside another one plays, in words.
+  const where = (s: Playing): string => {
+    const seq = playedIn(s);
+    return `already on this timeline${seq === null ? '' : `, inside “${sequenceOf(p, seq)?.name}”`}.`;
+  };
   if (loose)
     return refuse(
-      loose.within === null
-        ? `The sound of “${name}” is already on this timeline. Select both and link them.`
-        : `The sound of “${name}” is already on this timeline, inside “${sequenceOf(p, loose.within)?.name}”. Delete it there first.`,
+      `The sound of “${name}” is ${where(loose)} ${playedIn(loose) === null ? 'Select both and link them.' : 'Delete it there first.'}`,
     );
   const under = p.tracks[c.trackId];
   if (under?.locked) return refuse(`Unlock ${trackName(p, under)} first.`);
   if (!onIdentityClock(c))
     return refuse(`Set “${name}” to normal speed first. The sound of a compound clip plays at no other.`);
   if (!soundInside(p, c)) return refuse(`There is nothing to hear in this part of “${name}”.`);
+  const part = partHeard(p, c);
+  if (part)
+    return refuse(
+      `The sound of “${clipLabel(p, part.clip)}”, which is a part of “${name}”, is ${where(part)} Delete it there first.`,
+    );
 
   const { audio } = tracksOf(p);
   const edits: Edit[] = [];
@@ -1163,6 +1228,27 @@ export function deleteSequence(p: Project, seq: ID): Edit[] {
   return s ? removeSequences(p, [s]) : [];
 }
 
+/** By every sequence of a project, those that are in use, for each list of ones to keep that was asked about. */
+const inUse = memoByRef((_: ReturnType<typeof everySequence>) => new Map<string, ReadonlySet<ID>>());
+
+/**
+ * The sequences that are in use: the main timeline and those it leads to, through its own clips and
+ * the ones inside them, and `keep` with what they lead to. What else keeps one is for whoever asks to
+ * say: the ones that are open, the ones that clips waiting for a track show. The answer is kept: every
+ * compound clip in the library asks, after every edit.
+ */
+export function sequencesInUse(p: Project, keep: readonly ID[] = []): ReadonlySet<ID> {
+  const answers = inUse(everySequence(p));
+  const key = JSON.stringify(keep);
+  const known = answers.get(key);
+  if (known) return known;
+  const roots = [MAIN, ...keep];
+  const used = reachedFrom(p, roots);
+  for (const root of roots) used.add(root);
+  answers.set(key, used);
+  return used;
+}
+
 /**
  * Delete every sequence that nothing shows: one that the main timeline does not lead to, through
  * its own clips or through the compound clips inside them. Sequences that only show each other
@@ -1170,9 +1256,7 @@ export function deleteSequence(p: Project, seq: ID): Edit[] {
  * they lead to. `count` is how many are deleted.
  */
 export function deleteUnusedSequences(p: Project, keep: readonly ID[]): { edits: Edit[]; count: number } {
-  const roots = [MAIN, ...keep];
-  const used = reachedFrom(p, roots);
-  for (const root of roots) used.add(root);
+  const used = sequencesInUse(p, keep);
   const unused = Object.values(everySequence(p)).filter((s) => !used.has(s.id));
   return { edits: removeSequences(p, unused), count: unused.length };
 }

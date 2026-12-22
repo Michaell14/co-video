@@ -361,6 +361,146 @@ describe('whether the sound inside a compound clip is missed', () => {
     expect(misses(whole(snd.start + 1), pic.id)).toBe(true);
   });
 
+  it('is not, while the sound of a compound clip inside it plays in step with it', () => {
+    // The sound of “Scene” stays on the timeline, and its picture goes into “Reel” and gets it anew there.
+    const { p, pic } = silentScene();
+    const { q, snd } = added(p, pic.id);
+    const parted = change(change(q, pic.id, { linkId: null }), snd.id, { linkId: null });
+    const reel = make(parted, [pic.id], 'Reel');
+    const out = reel.pic?.id as ID;
+    expect(misses(reel.q, out)).toBe(false);
+    const inside = added(viewOf(reel.q, reel.seq), pic.id);
+    const both = viewOf(inside.q, MAIN);
+    // With the sound of “Reel” the one voice there is would play twice over.
+    expect(audioPlan(both).voices).toHaveLength(1);
+    expect(misses(both, out)).toBe(false);
+    expect(refusal(addCompoundSound(both, out))).toBe(
+      'The sound of “Scene”, which is a part of “Reel”, is already on this timeline. Delete it there first.',
+    );
+    const mix = make(put(both, clip('music', 'audio', 'a2', 40, 80)), [snd.id, 'music'], 'Mix');
+    expect(misses(mix.q, out)).toBe(false);
+    expect(refusal(addCompoundSound(mix.q, out))).toBe(
+      'The sound of “Scene”, which is a part of “Reel”, is already on this timeline, inside “Mix”. Delete it there first.',
+    );
+    // On a track that is muted in there it is not heard.
+    const mixed = viewOf(mix.q, mix.seq);
+    const hush: Edit = { op: 'updateTrack', id: mixed.clips[snd.id].trackId, patch: { muted: true } };
+    expect(misses(viewOf(applyEdits(mixed, [hush]), MAIN), out)).toBe(true);
+    // Out of step, muted, or gone it is not what the picture shows.
+    expect(misses(change(both, snd.id, { start: snd.start + 1 }), out)).toBe(true);
+    expect(misses(change(both, snd.id, { audioMuted: true }), out)).toBe(true);
+    expect(misses(change(both, snd.id, { enabled: false }), out)).toBe(true);
+    expect(misses(change(both, snd.id, { speed: 2 }), out)).toBe(true);
+    const hushed: Edit = { op: 'updateTrack', id: snd.trackId, patch: { muted: true } };
+    expect(misses(applyEdits(both, [hushed]), out)).toBe(true);
+    expect(misses(applyEdits(both, [{ op: 'removeClip', id: snd.id }]), out)).toBe(true);
+    // Solo on another track leaves it out only for as long as somebody listens that way.
+    const other = Object.values(both.tracks).find((t) => t.kind === 'audio' && t.id !== snd.trackId)
+      ?.id as ID;
+    const alone = applyEdits(both, [{ op: 'updateTrack', id: other, patch: { solo: true } }]);
+    expect(audioPlan(alone).voices).toHaveLength(0);
+    expect(misses(alone, out)).toBe(false);
+    // Nor is it, where that part of “Reel” is muted and something else in it is not heard.
+    const lane = Object.values(viewOf(both, reel.seq).tracks).find((t) => t.kind === 'audio')?.id as ID;
+    const muted = change(viewOf(both, reel.seq), inside.snd.id, { audioMuted: true });
+    const more = viewOf(put(muted, clip('hum', 'audio', lane, 200, 20)), MAIN);
+    expect(misses(more, out)).toBe(false);
+    expect(misses(change(more, out, { duration: 200 }), out)).toBe(true);
+  });
+
+  it('is, when the part that plays outside has nothing to hear where the picture shows it', () => {
+    // “scene” is silent for its first 50 frames. “reel” shows those, and has a voice of its own over them.
+    const contents = {
+      scene: [clip('late', 'audio', '', 50, 50)],
+      reel: [plays('part', 'scene', 0, 40), clip('voice', 'audio', '', 40, 40)],
+    };
+    const outside = plays('own', 'scene', 0, 100);
+    const p = built(contents, [outside]);
+    const pic = (duration: number, from = 0): Clip => ({ ...shows('reel', duration), sourceIn: from / 30 });
+    expect(audioPlan(p).voices.map((v) => [v.from, v.to])).toEqual([[50, 100]]);
+    expect(missesSound(p, pic(80))).toBe(true);
+    const lane = track('v', 'video', 0);
+    const q = applyEdits(p, [
+      { op: 'addTrack', track: lane },
+      { op: 'addClip', clip: { ...pic(80), trackId: 'v' } },
+    ]);
+    expect(misses(added(q, 'x').q, 'x')).toBe(false);
+    // Where it is heard as far as “reel” shows it, one frame of it will do.
+    const longer = { ...contents, reel: [plays('part', 'scene', 0, 51), clip('voice', 'audio', '', 51, 29)] };
+    expect(missesSound(built(longer, [outside]), pic(80))).toBe(false);
+    // What lies inside itself out there is not heard either.
+    const round = { ...contents, scene: [...contents.scene, plays('again', 'scene', 0, 40)] };
+    expect(missesSound(built(round, [outside]), pic(80))).toBe(true);
+  });
+
+  it('is, when what the part has to hear lies too deep where it plays outside', () => {
+    // “scene” has its sound one step further in, and plays outside through more and more of the others.
+    const contents: Record<ID, Clip[]> = {
+      reel: [plays('part', 'scene', 0, 40)],
+      scene: [plays('deep', 'voice', 0, 40)],
+      voice: [clip('it', 'audio', '', 0, 40)],
+    };
+    const seen: [number, boolean][] = [];
+    let outer = 'scene';
+    for (let steps = 1; steps <= MAX_NEST + 1; steps++) {
+      const p = built(contents, [plays('own', outer, 0, 40)]);
+      seen.push([audioPlan(p).voices.length, missesSound(p, shows('reel', 40))]);
+      contents[`m${steps}`] = [plays(`c${steps}`, outer, 0, 40)];
+      outer = `m${steps}`;
+    }
+    const heard = Array.from({ length: MAX_NEST - 1 }, () => [1, false]);
+    expect(seen).toEqual([...heard, [0, true], [0, true]]);
+  });
+
+  it('is, when what plays outside lies too deep where the picture shows it', () => {
+    // “scene” is heard outside, and the picture shows it through more and more of the others.
+    const contents: Record<ID, Clip[]> = {
+      scene: [plays('deep', 'voice', 0, 40)],
+      voice: [clip('it', 'audio', '', 0, 40)],
+    };
+    const own = clip('own', 'audio', '', 40, 20);
+    const outside = plays('outside', 'scene', 0, 40);
+    const seen: boolean[] = [];
+    let inner = 'scene';
+    for (let steps = 1; steps <= MAX_NEST; steps++) {
+      contents[`m${steps}`] = [plays(`c${steps}`, inner, 0, 40)];
+      inner = `m${steps}`;
+      const p = built({ ...contents, reel: [...contents[inner], own] }, [outside]);
+      expect(audioPlan(p).voices).toHaveLength(1);
+      seen.push(missesSound(p, shows('reel', 60)));
+    }
+    expect(seen).toEqual([...Array.from({ length: MAX_NEST - 2 }, () => false), true, true]);
+  });
+
+  it('is found out for each picture by the frames and the speed it shows a part at', () => {
+    // “scene” begins to sound at its frame 50.
+    const contents = {
+      scene: [clip('late', 'audio', '', 50, 50)],
+      reel: [plays('part', 'scene', 0, 60), clip('voice', 'audio', '', 0, 30)],
+    };
+    const p = built(contents, [plays('own', 'scene', 0, 100)]);
+    const pic = shows('reel', 60);
+    // Asked one after the other of the same project.
+    expect(missesSound(p, pic)).toBe(false);
+    expect(missesSound(p, { ...pic, id: 'y', duration: 40 })).toBe(true);
+    expect(missesSound(p, { ...pic, id: 'z', duration: 51 })).toBe(false);
+    // Backwards it is not in step with anything, though it shows the same frames.
+    expect(missesSound(p, { ...pic, id: 'back', reverse: true })).toBe(true);
+  });
+
+  it('is not taken care of by a sound inside the timeline that is inside itself', () => {
+    // The sound of “scene” has its picture; what plays the timeline again, 100 frames later, is silent.
+    const own = plays('own', 'scene', 0, 40, 0, { linkId: 'pair' });
+    const p = built({ scene: [clip('it', 'audio', '', 0, 40)] }, [own, plays('round', MAIN, 100, 100)]);
+    const q = applyEdits(p, [
+      { op: 'addTrack', track: track('v', 'video', 0) },
+      { op: 'addClip', clip: { ...shows('scene', 40), trackId: 'v', linkId: 'pair' } },
+      { op: 'addClip', clip: { ...shows('scene', 40), id: 'later', trackId: 'v', start: 100 } },
+    ]);
+    expect(audioPlan(q).voices.map((v) => [v.from, v.to])).toEqual([[0, 40]]);
+    expect([misses(q, 'x'), misses(q, 'later')]).toEqual([false, true]);
+  });
+
   it('is, when the other compound clip does not play its sound, or plays it for another use', () => {
     const { p, pic } = silentScene();
     const { q, snd } = added(p, pic.id);
@@ -721,18 +861,63 @@ describe('whether the sound inside a compound clip is missed', () => {
   });
 
   it('stops looking after more clips than any project has that was made by editing', () => {
-    // The n-th way in shows the n-th frame of `long`, and passes the clips before that frame.
+    // Every way in shows another stretch of `long`, of as many clips as there are ways, and none of
+    // those has its file in the project.
     const after = (ways: number): boolean => {
+      const gone = { assetId: 'gone' };
       const p = built({
-        long: Array.from({ length: ways }, (_, i) => clip(`c${i}`, 'audio', '', i, 1, { enabled: false })),
+        long: Array.from({ length: 2 * ways }, (_, i) => clip(`c${i}`, 'audio', '', i, 1, gone)),
         top: [
-          ...Array.from({ length: ways }, (_, i) => plays(`w${i}`, 'long', i, 1, i)),
-          clip('tone', 'audio', '', ways, 1),
+          ...Array.from({ length: ways }, (_, i) => plays(`w${i}`, 'long', i * ways, ways, i)),
+          clip('tone', 'audio', '', ways * ways, 1),
         ],
       });
-      return soundInside(p, shows('top', ways + 1));
+      return soundInside(p, shows('top', ways * ways + 1));
     };
-    expect([after(600), after(650)]).toEqual([true, false]);
+    expect([after(400), after(450)]).toEqual([true, false]);
+  });
+
+  it('looks for a piece of a long one at no more than lies in that piece', () => {
+    let looks = 0;
+    const p = built({
+      long: Array.from({ length: 2000 }, (_, i) =>
+        clip(`c${i}`, 'audio', '', i * 10, 10, { assetId: 'gone' }),
+      ),
+    });
+    for (const c of Object.values(p.sequences.long.clips)) {
+      const { start } = c;
+      Object.defineProperty(c, 'start', { enumerable: true, get: () => (looks++, start) });
+    }
+    const piece = (i: number): Clip => ({ ...shows('long', 20), id: `x${i}`, sourceIn: (i * 20) / 30 });
+    // The first look puts the clips of the track in order.
+    expect(soundInside(p, piece(0))).toBe(false);
+    looks = 0;
+    for (let i = 1; i < 1000; i++) expect(soundInside(p, piece(i))).toBe(false);
+    expect(looks).toBeLessThan(40_000);
+  });
+
+  it('goes through the parts of a compound clip once, however many pictures show it', () => {
+    let looks = 0;
+    const p = built(
+      {
+        scene: [clip('voice', 'audio', '', 0, 100)],
+        reel: Array.from({ length: 200 }, (_, i) => plays(`r${i}`, 'scene', i * 10, 10)),
+      },
+      // One “scene” plays outside, in step with no picture.
+      [plays('own', 'scene', 3, 100)],
+    );
+    for (const c of Object.values(p.sequences.reel.clips)) {
+      const { sourceIn } = c;
+      Object.defineProperty(c, 'sourceIn', { enumerable: true, get: () => (looks++, sourceIn) });
+    }
+    const use = (i: number): Clip => ({ ...shows('reel', 2000), id: `x${i}`, start: i * 2000 + 1 });
+    const missed = (c: Clip): boolean => missesSound(p, c, () => true);
+    expect(missed(use(0))).toBe(true);
+    const once = looks;
+    for (let i = 1; i < 100; i++) expect(missed(use(i))).toBe(true);
+    expect(looks).toBeLessThan(2 * once + 200);
+    // The one that is in step is found among them.
+    expect(missed({ ...use(0), start: 3 })).toBe(false);
   });
 
   it('finds the owners of a thousand loose sounds in one pass', () => {

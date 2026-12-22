@@ -20,7 +20,6 @@ import { layerCorners, layerPoint, measureClip } from '@tandem/engine';
 import { inside, openedBy, timelineOf } from '../src/features/collab/place';
 import { pointInQuad } from '../src/features/viewer/geometry';
 import {
-  missingPictureAt,
   pictureGapsAt,
   pictureNotice,
   pictureWithin,
@@ -304,7 +303,7 @@ describe('why the picture is black', () => {
     (a: Asset): PictureFault | null =>
       offline.includes(a.id) ? 'offline' : null;
   const said = (p: Project, frame: number, offline: ID[]): string | null => {
-    const missing = missingPictureAt(p, frame, faultOf(offline));
+    const { missing } = pictureGapsAt(p, frame, faultOf(offline));
     return missing && pictureNotice(missing, null) + pictureWithin(missing);
   };
 

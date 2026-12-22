@@ -7,6 +7,7 @@ import {
   clipLabel,
   everySequence,
   instanceState,
+  instancesIn,
   MAX_NEST,
   memoByRef,
   missesSound,
@@ -40,12 +41,12 @@ export interface CompoundFacts {
  * How many times each compound clip is shown on a timeline with these clips. A picture and its
  * sound, linked, are two clips and count once.
  */
-export const shownOn = memoByRef((clips: Sequence['clips']): ReadonlyMap<ID, number> => {
+const shownOn = memoByRef((clips: Sequence['clips']): ReadonlyMap<ID, number> => {
   const uses = new Map<ID, Set<string>>();
-  for (const c of Object.values(clips)) {
-    if (c.seqId == null) continue;
-    let one = uses.get(c.seqId);
-    if (!one) uses.set(c.seqId, (one = new Set()));
+  for (const c of instancesIn(clips)) {
+    const seq = c.seqId as ID;
+    let one = uses.get(seq);
+    if (!one) uses.set(seq, (one = new Set()));
     one.add(c.linkId == null ? `clip/${c.id}` : `link/${c.linkId}`);
   }
   return new Map(Array.from(uses, ([seq, one]) => [seq, one.size]));

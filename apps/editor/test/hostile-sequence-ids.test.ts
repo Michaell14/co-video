@@ -9,7 +9,7 @@ import { MAIN, ReviewStore, everySequence, type ProjectStore } from '@tandem/cor
 import { setCurrentSession } from '../src/session/hooks';
 import type { Session } from '../src/session/session';
 import { cmd } from '../src/state/commands';
-import { enterSequence, goToPeer, usesOf, type FollowHost } from '../src/state/sequences';
+import { enterSequence, goToPeer, usesOf, type SequenceHost } from '../src/state/sequences';
 import { useUI } from '../src/state/ui';
 import { setTimelineWidth } from '../src/state/view';
 import { confirm } from '../src/ui/confirm';
@@ -28,7 +28,7 @@ const reset = () =>
 
 const NAMES = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf', 'prototype', ''];
 
-function open(store: ProjectStore): FollowHost {
+function open(store: ProjectStore): SequenceHost {
   const meta = { role: 'owner', newer: false, shared: false };
   const player = { ...deck(230), pause: () => {}, getState: () => ({ range: null, playing: false }) };
   const session = {
@@ -40,7 +40,7 @@ function open(store: ProjectStore): FollowHost {
     peers: { get: () => [] },
   } as unknown as Session;
   setCurrentSession(session);
-  return session as unknown as FollowHost;
+  return session as unknown as SequenceHost;
 }
 
 beforeEach(() => {

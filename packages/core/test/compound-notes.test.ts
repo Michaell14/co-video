@@ -6,8 +6,10 @@ import {
   NOTE_ACTS_BELOW,
   NOTE_EDGES,
   NOTE_SOLO,
+  NOTE_SOLO_INSIDE,
   NOTE_SOUND_LEFT,
   applyEdits,
+  audioPlan,
   makeClip,
   makeTrack,
   makeTransition,
@@ -118,9 +120,51 @@ describe('taking a compound clip apart whose sound is on a track with settings',
     expect(taken({}).notes).toEqual([]);
     // What was silent stays silent: the new tracks are muted with it.
     expect(taken({ muted: true }).notes).toEqual([]);
-    expect(taken({ solo: true }).notes).toEqual([]);
     expect(taken({ eq: { ...DEFAULT_EQ, enabled: false, low: 4 } }).notes).toEqual([]);
     expect(taken({ compressor: { ...DEFAULT_COMPRESSOR, enabled: false } }).notes).toEqual([]);
+  });
+
+  it('says that solo is not on the new tracks, when it was on the track of the sound', () => {
+    const { notes, q, snd } = taken({ solo: true });
+    expect(notes).toEqual([NOTE_SOLO]);
+    // The music stays on the soloed track, and the voice is silent for as long as that is so.
+    expect(audioPlan(q).voices.map((v) => v.bus)).toEqual([snd.trackId]);
+    // With another track soloed both were silent already, and are still.
+    const m = make(scene({ a1: { volume: -6 } }), ['shot', 'music']);
+    const other = applyEdits(m.q, [{ op: 'updateTrack', id: 'a1', patch: { solo: true } }]);
+    expect(apart(other, (m.snd as Clip).id).notes).toEqual([]);
+    // What cannot be heard, muted here or by itself, is no reason to say it.
+    expect(taken({ solo: true, muted: true }).notes).toEqual([]);
+    const solo = applyEdits(m.q, [{ op: 'updateTrack', id: (m.snd as Clip).trackId, patch: { solo: true } }]);
+    const off = applyEdits(solo, [{ op: 'updateClip', id: (m.snd as Clip).id, patch: { audioMuted: true } }]);
+    expect(apart(solo, (m.snd as Clip).id).notes).toContain(NOTE_SOLO);
+    expect(apart(off, (m.snd as Clip).id).notes).not.toContain(NOTE_SOLO);
+  });
+
+  it('says that sounds are heard which a solo inside had left out', () => {
+    const sentence = 'A track inside was soloed, so sounds that were silent before are heard now.';
+    expect(NOTE_SOLO_INSIDE).toBe(sentence);
+    const m = make(scene({ a1: { volume: -6 } }), ['shot', 'music']);
+    const lane = (id: ID): ID => viewOf(m.q, m.seq).clips[id].trackId;
+    const heard = (p: Project): number => audioPlan(p).voices.length;
+    // Whichever is soloed, the one that goes onto the track of the sound or the one that gets its own.
+    for (const id of ['voice', 'music']) {
+      const soloed = applyEdits(m.q, [{ op: 'updateTrack', id: lane(id), patch: { solo: true } }]);
+      const r = apart(soloed, (m.snd as Clip).id);
+      expect([heard(soloed), heard(r.q)]).toEqual([1, 2]);
+      expect(r.notes).toEqual([sentence]);
+    }
+    // Nothing is, where what the solo left out makes no sound.
+    const quiet = applyEdits(m.q, [
+      { op: 'updateTrack', id: lane('voice'), patch: { solo: true } },
+      { op: 'updateClip', id: 'music', patch: { audioMuted: true } },
+    ]);
+    expect(apart(quiet, (m.snd as Clip).id).notes).toEqual([]);
+    const all = applyEdits(
+      m.q,
+      ['voice', 'music'].map((id): Edit => ({ op: 'updateTrack', id: lane(id), patch: { solo: true } })),
+    );
+    expect(apart(all, (m.snd as Clip).id).notes).toEqual([]);
   });
 
   it('says nothing when all of the sound stays on the track', () => {
@@ -389,6 +433,30 @@ describe('taking a compound clip apart that has a layer in it that acts on what 
     expect(NOTE_ACTS_BELOW).toBe(sentence);
     expect(notes({ blend: 'screen' }, [below])).toEqual([sentence]);
     expect(notes({ type: 'adjustment' }, [below])).toEqual([sentence]);
+  });
+
+  it('says so when that is only under the frames a transition draws it on for', () => {
+    // The frames 120 to 140 are its own; a dissolve of ten frames into the next one takes it on to 145.
+    const p = put(
+      stage(),
+      clip('over', 'solid', 'v2', 120, 20, { blend: 'screen' }),
+      clip('next', 'solid', 'v2', 140, 20, { transIn: makeTransition('dissolve', 10) }),
+    );
+    const m = make(p, ['over', 'next']);
+    const at = (start: number): string[] =>
+      apart(put(m.q, clip('below', 'image', 'v1', start, 9)), m.created[0]).notes;
+    expect([at(110), at(144)]).toEqual([[], [sentence]]);
+    expect(at(145)).toEqual([]);
+    // And at its start, where a dissolve from the one before begins as much earlier.
+    const q = put(
+      stage(),
+      clip('first', 'solid', 'v2', 100, 20),
+      clip('over', 'solid', 'v2', 120, 20, { blend: 'screen', transIn: makeTransition('dissolve', 10) }),
+    );
+    const n = make(q, ['first', 'over']);
+    const before = (start: number): string[] =>
+      apart(put(n.q, clip('below', 'image', 'v1', start, 9)), n.created[0]).notes;
+    expect([before(106), before(107)]).toEqual([[], [sentence]]);
   });
 
   it('says nothing when all it acts on is what it was there with', () => {

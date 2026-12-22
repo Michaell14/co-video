@@ -16,12 +16,14 @@ import {
   dbToGain,
   everySequence,
   findIndexAtOrBefore,
+  framesShown,
   heardThrough,
   innerFrameAt,
   instanceState,
   MAIN,
   MAX_NEST,
   mediaAt,
+  onIdentityClock,
   piecesOf,
   secondsToFrame,
   sequenceOf,
@@ -29,6 +31,7 @@ import {
   soundInside,
   tracksOf,
   viewOf,
+  within,
   type Asset,
   type AudioBus,
   type AudioPlan,
@@ -141,14 +144,47 @@ export function filesOf(p: Project, c: Clip): ReadonlySet<ID> {
   return c.type === 'audio' ? inside.sounds : inside.pictures;
 }
 
+/** What can be had of the files of a project: those it lists, and those of them that are offline. */
+interface Files {
+  assets: Project['assets'];
+  offline: ReadonlySet<ID>;
+}
+
+/**
+ * The answers to a question about some files, for each set of them the last one. A thousand pieces of
+ * one compound clip have one set of files, and it is gone through once for all of them.
+ */
+function askedOnce(ask: (files: ReadonlySet<ID>, a: Files, b: Files) => boolean): typeof ask {
+  const known = new WeakMap<ReadonlySet<ID>, { a: Files; b: Files; answer: boolean }>();
+  const same = (x: Files, y: Files): boolean => x.assets === y.assets && x.offline === y.offline;
+  return (files, a, b) => {
+    const last = known.get(files);
+    if (last && same(last.a, a) && same(last.b, b)) return last.answer;
+    const answer = ask(files, a, b);
+    known.set(files, { a, b, answer });
+    return answer;
+  };
+}
+
+const someLacking = askedOnce((files, { assets, offline }) => {
+  for (const id of files) if (!assets[id] || offline.has(id)) return true;
+  return false;
+});
+
+const allAsBefore = askedOnce((files, a, b) => {
+  for (const id of files)
+    if (a.assets[id] !== b.assets[id] || a.offline.has(id) !== b.offline.has(id)) return false;
+  return true;
+});
+
 /**
  * Whether what is behind a compound clip cannot be had: a file inside it is gone from the project
  * or offline, or the sequence it shows is gone itself.
  */
 export function lacksFile(p: Project, c: Clip, offline: ReadonlySet<ID>): boolean {
   if (c.seqId != null && !sequenceOf(p, c.seqId)) return true;
-  for (const id of filesOf(p, c)) if (!p.assets[id] || offline.has(id)) return true;
-  return false;
+  const now = { assets: p.assets, offline };
+  return someLacking(filesOf(p, c), now, now);
 }
 
 /**
@@ -163,27 +199,52 @@ export function sameInside(
   if (c.seqId == null) return true;
   if (insideOf(a.project, c.seqId) !== insideOf(b.project, c.seqId)) return false;
   if (a.project.assets === b.project.assets && a.offline === b.offline) return true;
-  for (const id of filesOf(b.project, c)) {
-    if (a.project.assets[id] !== b.project.assets[id] || a.offline.has(id) !== b.offline.has(id))
-      return false;
-  }
-  return true;
+  return allAsBefore(
+    filesOf(b.project, c),
+    { assets: a.project.assets, offline: a.offline },
+    { assets: b.project.assets, offline: b.offline },
+  );
+}
+
+const listings = new WeakMap<ReadonlySet<ID>, { assets: Project['assets']; listing: object }>();
+
+/** Which of `files` a project lists, as an object: the same one until a file goes or one comes back. */
+function listingOf(files: ReadonlySet<ID>, assets: Project['assets']): object {
+  const last = listings.get(files);
+  if (last?.assets === assets) return last.listing;
+  let listing = last?.listing ?? {};
+  if (last)
+    for (const id of files)
+      if (Object.hasOwn(last.assets, id) !== Object.hasOwn(assets, id)) {
+        listing = {};
+        break;
+      }
+  listings.set(files, { assets, listing });
+  return listing;
 }
 
 /**
  * The answer `ask` gives of a compound clip, asked again only when the clip, something inside it, the
- * settings or the timeline it is on have changed. Every compound clip in view is asked about at
- * every step of a drag, and what is inside the others has not changed.
+ * settings or the timeline it is on have changed, or a file that sounds inside it was removed from
+ * the project or came back. Every compound clip in view is asked about at every step of a drag, and
+ * what is inside the others has not changed.
  */
 function keptFor<T>(ask: (p: Project, c: Clip) => T): (p: Project, c: Clip) => T {
-  const kept = new WeakMap<Clip, { inside: Inside; settings: object; on: ID; answer: T }>();
+  const kept = new WeakMap<Clip, { inside: Inside; settings: object; on: ID; listing: object; answer: T }>();
   return (p, c) => {
     const inside = c.seqId == null ? NOTHING : insideOf(p, c.seqId);
+    const { settings, seq: on } = p;
+    const listing = listingOf(inside.sounds, p.assets);
     const before = kept.get(c);
-    if (before?.inside === inside && before.settings === p.settings && before.on === p.seq)
+    if (
+      before?.inside === inside &&
+      before.settings === settings &&
+      before.on === on &&
+      before.listing === listing
+    )
       return before.answer;
     const answer = ask(p, c);
-    kept.set(c, { inside, settings: p.settings, on: p.seq, answer });
+    kept.set(c, { inside, settings, on, listing, answer });
     return answer;
   };
 }
@@ -253,9 +314,9 @@ function faultWithin(
     return view.tracks[c.trackId]?.hidden === false;
   };
   const further: Clip[] = [];
-  for (const c of ownOf(view.clips).compounds) {
-    if (c.start >= to || --walk.left < 0) break;
-    if (clipEnd(c) <= from || !counts(c)) continue;
+  for (const c of within(ownOf(view.clips).compounds, from, to)) {
+    if (--walk.left < 0) break;
+    if (!counts(c)) continue;
     const state = instanceState(p, c, inside);
     if (state === 'ok') further.push(c);
     else if (state !== 'empty') return { why: state, seq: c.seqId as ID, within: seq };
@@ -271,7 +332,7 @@ function faultWithin(
 }
 
 /** Whether a clip plays what it shows at another speed than it has, backwards, or as one held frame. */
-export const atAnotherSpeed = (c: Clip): boolean => c.speed !== 1 || !!c.ramp || c.reverse || c.freeze;
+export const atAnotherSpeed = (c: Clip): boolean => !onIdentityClock(c);
 
 /**
  * What is at fault inside the compound clip `c` of the timeline `p` shows: a compound clip in the
@@ -283,10 +344,9 @@ export const faultInside = keptFor((p, c): FaultInside | null => {
   if (c.seqId == null || instanceState(p, c) !== 'ok') return null;
   const audio = c.type === 'audio';
   if (audio && atAnotherSpeed(c)) return null;
-  const a = innerFrameAt(c, 0, p);
-  const b = innerFrameAt(c, c.duration - 1, p);
+  const [from, to] = framesShown(p, c);
   const walk = { left: FAULT_LOOKS, clean: faultlessIn(p, audio) };
-  return faultWithin(p, c.seqId, Math.min(a, b), Math.max(a, b) + 1, [p.seq], audio, walk);
+  return faultWithin(p, c.seqId, from, to, [p.seq], audio, walk);
 });
 
 /** What a fault inside a compound clip is, in a sentence that names the one at fault and what to do about it. */
@@ -356,7 +416,7 @@ export function shownThrough(p: Project, path: readonly { seq: ID; via: ID | nul
   const outer = path.length > 1 ? path[path.length - 2].seq : MAIN;
   const clips = viewOf(p, outer).clips;
   const c = Object.hasOwn(clips, open.via) ? clips[open.via] : undefined;
-  if (!c || c.seqId !== open.seq || c.speed !== 1 || c.ramp || c.reverse || c.freeze) return null;
+  if (!c || c.seqId !== open.seq || atAnotherSpeed(c)) return null;
   const from = secondsToFrame(c.sourceIn, p.settings);
   return { from, to: from + c.duration };
 }
@@ -374,7 +434,7 @@ export interface TilePicture {
  * The most clips that are looked at for one tile. A handful will do in any project that was made
  * by editing; a document can be put together in which the ways down multiply into billions.
  */
-export const TILE_LOOKS = 400;
+const TILE_LOOKS = 400;
 
 const reaches = new WeakMap<readonly Clip[], number[]>();
 

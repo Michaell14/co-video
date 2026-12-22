@@ -39,7 +39,14 @@ export interface PictureGaps {
   partial: boolean;
 }
 
-/** Both of them for the picture at `frame`. See `missingPictureAt` for the first. */
+/**
+ * What is not in the picture at `frame`: the topmost clip on screen whose picture cannot be shown,
+ * if there is one, and whether the picture is whole. `faultOf` says what is wrong with a file, or
+ * null for one that is fine or still on its way. Both clips of a transition are on screen, the
+ * incoming one on top. A clip whose file is no longer listed in the project at all is offline under
+ * the name it took from that file. A compound clip has no file of its own: what it shows at that
+ * frame is looked through in its place.
+ */
 export function pictureGapsAt(
   project: Project,
   frame: number,
@@ -47,21 +54,6 @@ export function pictureGapsAt(
 ): PictureGaps {
   const desc = resolveFrame(project, frame);
   return { missing: missingIn(project, desc, faultOf, null), partial: !!desc.partial };
-}
-
-/**
- * The topmost clip on screen at `frame` whose picture cannot be shown, if there is one. `faultOf`
- * says what is wrong with a file, or null for one that is fine or still on its way. Both clips of
- * a transition are on screen, the incoming one on top. A clip whose file is no longer listed in
- * the project at all is offline under the name it took from that file. A compound clip has no
- * file of its own: what it shows at that frame is looked through in its place.
- */
-export function missingPictureAt(
-  project: Project,
-  frame: number,
-  faultOf: (asset: Asset) => PictureFault | null,
-): MissingPicture | null {
-  return pictureGapsAt(project, frame, faultOf).missing;
 }
 
 function missingIn(

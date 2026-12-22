@@ -52,7 +52,7 @@ import {
   onlyCompound,
   removedNotice,
   usesOf,
-  type FollowHost,
+  type SequenceHost,
 } from '../src/state/sequences';
 import { COMMANDS } from '../src/state/shortcuts';
 import { useUI } from '../src/state/ui';
@@ -1298,7 +1298,7 @@ describe('which clips are one compound clip', () => {
 });
 
 describe('following someone', () => {
-  const host = (store: ProjectStore, player: Transport): FollowHost => ({ store, player });
+  const host = (store: ProjectStore, player: Transport): SequenceHost => ({ store, player });
 
   it('opens the compound clip they have open before going to their playhead', () => {
     const { store, seq } = staged();

@@ -12,7 +12,7 @@
  * the same moment. Nothing here assumes there is none: every walk through the sequences ends.
  */
 import { DEFAULT_SETTINGS, MAIN, MAX_NEST, mainSequence, makeTrack } from './defaults';
-import { type MediaExtent, mediaAt, sourceTimeAt, streamIn } from './query';
+import { type MediaExtent, mediaAt, streamIn } from './query';
 import { mediaToStream, rampTable } from './ramp';
 import { type Fps, clipAtRate, fpsOf, framesToSeconds, secondsToFrame, secondsToFrames } from './time';
 import type { Clip, ID, Marker, Project, Sequence, Track, TrackKind } from './types';
@@ -150,7 +150,9 @@ export function timelineStart(p: Project): number {
 }
 
 /** The compound clips among `clips`. Kept for each record of clips: a sequence changes by getting a new one. */
-const instancesIn = memoByRef((clips: Sequence['clips']): Clip[] => Object.values(clips).filter(isCompound));
+export const instancesIn = memoByRef((clips: Sequence['clips']): readonly Clip[] =>
+  Object.values(clips).filter(isCompound),
+);
 
 /** The sequences that the clips of a record show, each once. */
 const shownIn = memoByRef((clips: Sequence['clips']): readonly ID[] => [

@@ -1677,13 +1677,19 @@ export function Lanes({ lanes, height, width, live }: Props) {
     }
     return null;
   })();
+  // Asked once for each set of files: the pieces of one compound clip have the same.
+  const faulty = new Map<ReadonlySet<ID>, boolean>();
   /** Whether a file inside a compound clip has a picture, or for its sound half a sound, that this page cannot decode. */
   const cannotDecode = (p: Project, c: Clip): boolean => {
-    for (const id of filesOf(p, c)) {
-      const fault = session.thumbs.fault(id);
-      if (fault && (c.type === 'audio' ? fault.sound : fault.picture)) return true;
+    const files = filesOf(p, c);
+    let cannot = faulty.get(files);
+    if (cannot === undefined) {
+      cannot = Array.from(files, (id) => session.thumbs.fault(id)).some((fault) =>
+        c.type === 'audio' ? fault?.sound : fault?.picture,
+      );
+      faulty.set(files, cannot);
     }
-    return false;
+    return cannot;
   };
   const cursor =
     tool === 'blade' ? 'crosshair' : tool === 'hand' ? 'grab' : tool === 'slip' ? 'ew-resize' : undefined;

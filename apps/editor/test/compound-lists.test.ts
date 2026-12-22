@@ -214,6 +214,25 @@ describe('how often a compound clip is used', () => {
     expect(hasUnused(watched, [])).toBe(false);
     expect(walks).toBe(1);
   });
+
+  it('goes through what is in use once, however many ask, with clips waiting for a track as well', () => {
+    const p = many(40, 0);
+    let looks = 0;
+    const watched: Project = {
+      ...p,
+      sequences: new Proxy(p.sequences, {
+        get: (all, id, receiver) => {
+          looks++;
+          return Reflect.get(all, id, receiver);
+        },
+      }),
+    };
+    const waiting = [makeClip('video', 'gone', { id: 'w', seqId: 's3', start: 0, duration: 4 })];
+    expect(timesUsed(watched, 's3', waiting)).toBe(3);
+    const once = looks;
+    for (let i = 4; i < 40; i++) expect(timesUsed(watched, `s${i}`, waiting)).toBe(2);
+    expect(looks - once).toBeLessThan(2 * 40);
+  });
 });
 
 describe('a compound clip in words', () => {

@@ -46,7 +46,6 @@ import {
   TRANSITION_CATEGORIES,
   TRANSITIONS,
   type Asset,
-  type Edit,
   type ID,
   type Project,
   type ShapeKind,

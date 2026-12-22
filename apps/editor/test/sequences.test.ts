@@ -291,6 +291,12 @@ describe('coming back out', () => {
     leaveSequence(host);
     expect(host.player.frame).toBe(205);
     expect(ui().scrollX).toBe(800);
+    // One frame further it is out of view on that side.
+    ui().set({ scrollX: 824 });
+    enterSequence(host, seq, pic);
+    host.player.seek(205);
+    leaveSequence(host);
+    expect(ui().scrollX).toBe(820 - 120);
   });
 
   it('selects nothing when the clip it went in through is gone', () => {

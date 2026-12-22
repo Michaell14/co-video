@@ -11,7 +11,7 @@ import {
   type Project,
   type Track,
 } from '@tandem/core';
-import { missingPictureAt, pictureNotice, type PictureFault } from '../src/features/viewer/mediaNotice';
+import { pictureGapsAt, pictureNotice, type PictureFault } from '../src/features/viewer/mediaNotice';
 
 const asset = (id: string, kind: Asset['kind'] = 'video'): Asset => ({
   ...ASSET_DEFAULTS,
@@ -55,11 +55,11 @@ const faultOf = (a: Asset): PictureFault | null =>
 
 /** What the viewer says on a page that has a video decoder, as the test browser does. */
 const said = (p: Project, frame: number): string | null => {
-  const missing = missingPictureAt(p, frame, faultOf);
+  const { missing } = pictureGapsAt(p, frame, faultOf);
   return missing && pictureNotice(missing, null);
 };
 
-describe('missingPictureAt', () => {
+describe('the picture that is missing', () => {
   it('names the file of the clip under the frame and says what is wrong with it', () => {
     const f = fixture();
     let p = add(f.p, f.v1, 'fine', 0);

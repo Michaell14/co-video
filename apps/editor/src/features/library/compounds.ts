@@ -1,7 +1,15 @@
 /** The compound clips of the project, as the media pool lists them. */
-import { everySequence, MAIN, sequenceSpan, viewOf, type Clip, type ID, type Project } from '@tandem/core';
-import { sequencesInUse, shownBy, usesOf } from '../../state/sequences';
-import { usesIn } from '../timeline/compoundChips';
+import {
+  everySequence,
+  MAIN,
+  sequencesInUse,
+  sequenceSpan,
+  viewOf,
+  type Clip,
+  type ID,
+  type Project,
+} from '@tandem/core';
+import { shownBy, usesOf } from '../../state/sequences';
 import { insideOf, pictureIn, type Inside } from '../timeline/compoundLook';
 
 /** What the list goes by: enough to say which compound clips there are, and in what order. */
@@ -24,9 +32,7 @@ export function compoundsOf(p: Project): PoolCompound[] {
  * that nothing shows: it is as unused as they are, and goes with them.
  */
 export function timesUsed(p: Project, seq: ID, lost: readonly Clip[] = []): number {
-  if (!sequencesInUse(p, shownBy(lost)).has(seq)) return 0;
-  // Counted for all of them together, unless one of those that wait is among the uses.
-  return lost.some((c) => c.seqId === seq) ? usesOf(p, seq, lost) : usesIn(p, seq);
+  return sequencesInUse(p, shownBy(lost)).has(seq) ? usesOf(p, seq, lost) : 0;
 }
 
 /**

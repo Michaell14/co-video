@@ -8,7 +8,7 @@ import { MAIN, ReviewStore, type ProjectStore } from '@tandem/core';
 import { setCurrentSession } from '../src/session/hooks';
 import type { Session } from '../src/session/session';
 import { cmd } from '../src/state/commands';
-import { followSequences, removedNotice, type FollowHost } from '../src/state/sequences';
+import { followSequences, removedNotice, type SequenceHost } from '../src/state/sequences';
 import { useUI } from '../src/state/ui';
 import { setTimelineWidth } from '../src/state/view';
 import { toast } from '../src/ui/core';
@@ -36,7 +36,7 @@ function open(store: ProjectStore): Session {
     peers: { get: () => [] },
   } as unknown as Session;
   setCurrentSession(session);
-  store.subscribe(() => followSequences(session as unknown as FollowHost));
+  store.subscribe(() => followSequences(session as unknown as SequenceHost));
   return session;
 }
 

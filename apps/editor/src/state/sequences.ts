@@ -21,10 +21,11 @@ import {
   instancesOf,
   isCompound,
   MAIN,
-  memoByRef,
+  onIdentityClock,
   reaches,
   secondsToFrame,
   sequenceOf,
+  sequencesInUse,
   sequenceSpan,
   viewOf,
   type Clip,
@@ -32,7 +33,7 @@ import {
   type Project,
   type ProjectStore,
 } from '@tandem/core';
-import { shownOn } from '../features/timeline/compoundChips';
+import { usesIn } from '../features/timeline/compoundChips';
 import { toast } from '../ui/core';
 import { clampPpf, useUI, type SeqLevel } from './ui';
 import { getTimelineWidth, revealedScroll, revealMargin } from './view';
@@ -67,9 +68,6 @@ export interface SequenceHost {
   readonly peers?: { get(): readonly (Followed & { clientId: number })[] };
   readonly canEdit?: boolean;
 }
-
-/** Whether a compound clip plays its sequence frame for frame: then a frame inside is one frame of it. */
-const onIdentityClock = (c: Clip): boolean => c.speed === 1 && !c.ramp && !c.reverse && !c.freeze;
 
 /** The sequence a step of the path was gone into from. */
 const outerOf = (path: readonly SeqLevel[], i: number): ID => (i > 0 ? path[i - 1].seq : MAIN);
@@ -234,18 +232,16 @@ export function onlyCompound(p: Project, ids: readonly ID[]): Clip | null {
  * restoring one brings back a use of what it shows.
  */
 export function usesOf(p: Project, seq: ID, lost: readonly Clip[] = []): number {
-  const uses = new Set<string>();
-  const links = new Set<ID>();
-  for (const { clip, seq: holder } of instancesOf(p, seq)) {
-    uses.add(clip.linkId == null ? `${holder}/clip/${clip.id}` : `${holder}/link/${clip.linkId}`);
-    if (clip.linkId != null) links.add(clip.linkId);
-  }
-  for (const clip of lost) {
+  const waiting = lost.filter((c) => c.seqId === seq);
+  if (!waiting.length) return usesIn(p, seq);
+  const links = new Set(instancesOf(p, seq).map(({ clip }) => clip.linkId));
+  const more = new Set<string>();
+  for (const { id, linkId } of waiting) {
+    if (linkId == null) more.add(`clip/${id}`);
     // The other half of one that is still on a timeline is no use of its own.
-    if (clip.seqId !== seq || (clip.linkId != null && links.has(clip.linkId))) continue;
-    uses.add(clip.linkId == null ? `lost/clip/${clip.id}` : `lost/link/${clip.linkId}`);
+    else if (!links.has(linkId)) more.add(`link/${linkId}`);
   }
-  return uses.size;
+  return usesIn(p, seq) + more.size;
 }
 
 /** The sequences that some clips show themselves, not looking inside those. */
@@ -254,29 +250,6 @@ export const shownBy = (clips: Iterable<Clip>): ID[] => {
   for (const c of clips) if (c.seqId != null) shown.add(c.seqId);
   return [...shown];
 };
-
-type Sequences = ReturnType<typeof everySequence>;
-
-/** The sequences that `from` leads to, through its own clips and those inside them, with itself. */
-function reachedFrom(all: Sequences, from: readonly ID[]): ReadonlySet<ID> {
-  const seen = new Set<ID>(from);
-  for (const seq of seen)
-    if (Object.hasOwn(all, seq)) for (const shown of shownOn(all[seq].clips).keys()) seen.add(shown);
-  return seen;
-}
-
-const reachedFromMain = memoByRef((all: Sequences) => reachedFrom(all, [MAIN]));
-
-/**
- * The compound clips that are in use, by their sequences: those the main timeline leads to, through
- * its own clips and the ones inside them, and those that `held` lead to. What else holds one is for
- * whoever asks to say: the ones that are open (`openSequences`), the ones that clips waiting for a
- * track show (`shownBy` of `ProjectStore.hiddenClips`). Without either it is what is shown.
- */
-export function sequencesInUse(p: Project, held: readonly ID[] = []): ReadonlySet<ID> {
-  const all = everySequence(p);
-  return held.length ? reachedFrom(all, [MAIN, ...held]) : reachedFromMain(all);
-}
 
 /** What a timeline is called in a sentence: a compound clip by its name. */
 export const timelineName = (p: Project, seq: ID): string =>
@@ -301,16 +274,6 @@ export function openSequences(p: Project, path: readonly SeqLevel[], others: rea
     for (const id of Object.keys(everySequence(p))) if (reaches(p, id, seq)) open.add(id);
   }
   return [...open];
-}
-
-/** A host whose player can also be told to stop, which following does before it moves the playhead. */
-export interface FollowHost extends SequenceHost {
-  readonly player:
-    | (Omit<NonNullable<SequenceHost['player']>, 'getState'> & {
-        getState(): { range: MarkedRange | null; playing: boolean };
-        pause(): void;
-      })
-    | null;
 }
 
 /**

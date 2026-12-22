@@ -9,7 +9,7 @@ import { VoiceRecorder } from '@tandem/engine';
 import { setCurrentSession } from '../src/session/hooks';
 import type { Session } from '../src/session/session';
 import { VOICEOVER_ELSEWHERE, cmd } from '../src/state/commands';
-import { followSequences, type FollowHost } from '../src/state/sequences';
+import { followSequences, type SequenceHost } from '../src/state/sequences';
 import { useUI } from '../src/state/ui';
 import { toast } from '../src/ui/core';
 import { deck, staged, type Deck } from './compound-stage';
@@ -139,7 +139,7 @@ describe('a voiceover and the open timeline', () => {
       ],
       { undoable: false },
     );
-    followSequences(session as unknown as FollowHost);
+    followSequences(session as unknown as SequenceHost);
     expect(store.looking()).toBe(MAIN);
     await cmd.toggleVoiceover();
     expect(takes(store)).toEqual([]);
