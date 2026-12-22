@@ -140,6 +140,8 @@ function TitleInput({
   const composed = useRef<TextState | null>(null);
   /** The control the keyboard came from, when it was the keyboard that asked for the title. */
   const origin = useRef<HTMLElement | null>(null);
+  /** Whether that is a clip of the timeline that the keyboard had come to, and not one that was clicked. */
+  const walked = useRef(false);
   const { width: W, height: H } = project.settings;
 
   const clip = project.clips[clipId];
@@ -206,6 +208,7 @@ function TitleInput({
     const active = document.activeElement;
     if (active !== el && usingKeyboard() && active instanceof HTMLElement && !isTextEntry(active)) {
       origin.current = active === document.body ? null : active;
+      walked.current = active.dataset.clip !== undefined && active.dataset.focus === 'true';
     }
     // All of the typing is one step of the project's history, begun here.
     beginGesture();
@@ -342,11 +345,11 @@ function TitleInput({
       spendKeys();
       end();
       e.currentTarget.blur();
-      // Back to where the keyboard came from. From a clip of the timeline a new title can have been
-      // asked for, and then its own clip is the one that is selected now.
+      // Back to where the keyboard came from. Where that was going from clip to clip and asked for a
+      // new title, it goes on from the title, which is the clip that is selected now.
       const from = origin.current;
-      const clips = from?.dataset.clip ? document.querySelectorAll<HTMLElement>('.clip') : [];
-      const own = [...clips].find((el) => el.dataset.clip === clipId);
+      const clips = walked.current ? document.querySelectorAll<HTMLElement>('.clip') : [];
+      const own = [...clips].find((el) => el !== from && el.dataset.clip === clipId);
       if (own) focusClip(own, { preventScroll: true });
       else if (from?.isConnected) from.focus({ preventScroll: true });
     } else if (keys === 'mod+z') {

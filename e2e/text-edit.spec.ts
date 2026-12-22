@@ -1575,7 +1575,25 @@ test.describe('a new title, and the keyboard', () => {
     await page.keyboard.press('Escape');
     await expect(field(page)).toHaveCount(0);
     expect(await onClip()).toBe(second);
-    await expect(page.locator(`.clip[data-clip="${second}"]`)).toHaveAttribute('data-focus', 'true');
+    const ring = (id: string) => page.locator(`.clip[data-clip="${id}"][data-focus="true"]`);
+    await expect(ring(second)).toHaveCount(1);
+    // From there the arrows go from clip to clip.
+    const at = (await editor(page)).frame;
+    await page.keyboard.press('ArrowDown');
+    await expect(ring(first)).toHaveCount(1);
+    expect((await editor(page)).frame).toBe(at);
+
+    // A clip that was clicked leaves its keys to the editor, and does so after the typing as well.
+    const clip = (await page.locator(`[data-clip="${first}"]`).boundingBox())!;
+    await page.mouse.click(clip.x + clip.width / 2, clip.y + clip.height / 2);
+    await page.keyboard.press('t');
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.type('Third shot');
+    await page.keyboard.press('Escape');
+    await expect(field(page)).toHaveCount(0);
+    await expect(page.locator('.clip[data-focus="true"]')).toHaveCount(0);
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(async () => (await editor(page)).frame).toBe(at + 1);
     expect(errors).toEqual([]);
   });
 
