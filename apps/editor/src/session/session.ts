@@ -11,6 +11,7 @@ import {
   canWriteDoc,
   fpsOf,
   framesToSeconds,
+  MAIN,
   newId,
   PRESENCE_TOO_FAST,
   ProjectStore,
@@ -27,8 +28,15 @@ import {
   type Role,
 } from '@tandem/core';
 import { Player, probeFile, proxySize, type MediaResolver } from '@tandem/engine';
-import { ACCESS_NAME, refuseEdit } from '../state/access';
-import { useUI } from '../state/ui';
+import { ACCESS_NAME, mayEdit, refuseEdit } from '../state/access';
+import {
+  followSequences,
+  goToPeer,
+  playheadAfter,
+  selectedElsewhere,
+  showsTheSame,
+} from '../state/sequences';
+import { useUI, type SeqLevel } from '../state/ui';
 import { toast } from '../ui/core';
 import { chooseAccess, claimedRole, entryFate, type Verdict } from './access';
 import { api, ApiError, isDeleted, isRefusal, serverAvailable, wsBase } from './api';
@@ -41,7 +49,7 @@ import { idbName, whenSynced } from './projects';
 import { getUser, isPoster, ownsProject, registry, setUser } from './registry';
 import { availabilityOf, tooLargeNotice, turnedAwayNotice } from './saving';
 import { NEEDS_NEWER_VERSION, SyncProvider, type SyncStatus } from './sync';
-import { byUrgency, keepUploads, TransferQueue, type Transfer } from './transfers';
+import { byUrgency, keepUploads, repointEdits, TransferQueue, type Transfer } from './transfers';
 
 type Listener = () => void;
 
@@ -80,6 +88,11 @@ export interface SessionMeta {
   notSaving: string | null;
   /** Preview from proxy media where it exists (a per-device preference). */
   proxies: boolean;
+  /**
+   * The project was changed by a newer version of Tandem (`ProjectStore.newer`): it is shown as
+   * far as this version reads it, and nothing in it can be changed from here, whatever the role.
+   */
+  newer: boolean;
 }
 
 const PROXY_PREF = 'tandem.proxies';
@@ -211,6 +224,8 @@ export class Session {
    */
   private readonly notHeld = new Set<string>();
   private assetsSeen: Project['assets'] | null = null;
+  /** The timeline this client last said it is on (see `announceSequence`). */
+  private announcedSeq: string = MAIN;
 
   private constructor(readonly id: string) {
     this.store = new ProjectStore(this.doc);
@@ -241,6 +256,7 @@ export class Session {
       busy: false,
       notSaving: null,
       proxies: readProxyPref(),
+      newer: this.store.newer,
     };
     this.presence = {
       user: this.meta.user,
@@ -350,22 +366,25 @@ export class Session {
   private followFrameRate(): void {
     // Kept per transaction: one that a listener starts while another is being wound up begins
     // before that one has ended.
-    const pending = new WeakMap<Y.Transaction, { fps: number; frame: number | null }>();
+    const pending = new WeakMap<Y.Transaction, { fps: number; frame: number | null; path: SeqLevel[] }>();
     const onBefore = (tr: Y.Transaction): void => {
       // A document that is still empty is being loaded, not re-timed.
       if (tr.local || this.store.isEmpty()) return;
       pending.set(tr, {
         fps: fpsOf(this.store.get().settings),
         frame: this.meta.player?.getFrame() ?? null,
+        path: useUI.getState().seqPath,
       });
     };
     // Registered after the store's own listener, so the player has the re-timed project by now. It
     // may have pulled the playhead inside a sequence of fewer frames: hence the frame from before.
+    // The change may also have taken away the compound clip that was open (a version restored
+    // without it): the person is on the main timeline then, at the frame they had left it at.
     const onAfter = (tr: Y.Transaction): void => {
       const before = pending.get(tr);
       if (!before) return;
       const k = fpsOf(this.store.get().settings) / before.fps;
-      if (Math.abs(k - 1) > 1e-9) retimeView(this, k, before.frame);
+      if (Math.abs(k - 1) > 1e-9) retimeView(this, k, playheadAfter(before.frame, before.path));
     };
     this.doc.on('beforeTransaction', onBefore);
     this.doc.on('afterTransaction', onAfter);
@@ -378,15 +397,46 @@ export class Session {
   /**
    * A lock puts a track's clips out of reach of every edit, so they do not stay selected either:
    * not when the track is locked under them, and not as the linked partner of a clip that is free.
-   * Returns true when it had to change the selection.
+   * Nor does a clip that has left the open timeline for another one: someone made a compound clip
+   * of it, or took apart the one it was in. Returns true when it had to change the selection.
    */
   private keepSelectionUnlocked(): boolean {
     const p = this.store.get();
-    const { selection, set } = useUI.getState();
-    const free = selection.filter((id) => !p.tracks[p.clips[id]?.trackId]?.locked);
+    const { selection, selectedTransition, set } = useUI.getState();
+    const away = new Set(selectedElsewhere(p, selection));
+    const free = selection.filter((id) => !p.tracks[p.clips[id]?.trackId]?.locked && !away.has(id));
+    // A selected transition is one of a clip, and goes with it.
+    const cut = selectedTransition !== null && selectedElsewhere(p, [selectedTransition.clipId]).length > 0;
+    if (cut) set({ selectedTransition: null });
     if (free.length === selection.length) return false;
     set({ selection: free });
     return true;
+  }
+
+  /**
+   * Say which timeline this person is on, when that has changed. Their playhead and their pointer
+   * on the timeline count in its frames, so everyone else has to know which it is to draw them.
+   */
+  private announceSequence(): void {
+    const seq = this.store.looking();
+    if (seq === this.announcedSeq) return;
+    this.announcedSeq = seq;
+    this.setPresence({ seq: seq === MAIN ? undefined : seq });
+  }
+
+  /**
+   * Following someone begins where they are: on the timeline they have open, at their playhead.
+   * It begins here, the moment it is asked for by whatever control, so that the timeline is theirs
+   * before anything seeks to a frame of it; the viewer keeps to them from then on.
+   */
+  private joinFollowed(clientId: number | null): void {
+    const peer = clientId === null ? undefined : this.peers.get().find((p) => p.clientId === clientId);
+    if (peer) goToPeer(this, peer);
+  }
+
+  /** The store says whether the project is of a layout this version does not write: keep it in `meta`. */
+  private noteNewer(): void {
+    if (this.store.newer !== this.meta.newer) this.setMeta({ newer: this.store.newer });
   }
 
   /**
@@ -453,6 +503,7 @@ export class Session {
       role: stored ? (entry?.role ?? claimedRole(stored) ?? 'viewer') : this.token ? 'viewer' : 'owner',
       shared: this.token !== null,
       refusedLink: stored ? null : (registry.linkAside(this.id)?.role ?? null),
+      newer: this.store.newer,
     };
 
     // Only a document we know (loaded from this device, with content) may decide what is orphaned.
@@ -479,13 +530,18 @@ export class Session {
     this.watchOverlaps();
     this.unsubs.push(
       this.store.subscribe(() => {
+        this.noteNewer();
         this.pushProjectToPlayer();
-        this.thumbs.follow(this.store.get());
+        this.thumbs.follow(this.store.root());
         this.noteUploads();
         this.keepSelectionUnlocked();
+        this.announceSequence();
         this.scheduleRegistry();
         this.scheduleMediaSync();
       }),
+      // After the session's own: by the time a compound clip that went takes the person back to
+      // the main timeline, the player has the view the store fell back to.
+      followSequences(this),
       useUI.subscribe((s, prev) => {
         if (s.preview !== prev.preview) this.pushProjectToPlayer();
         if (s.selection !== prev.selection) {
@@ -494,6 +550,7 @@ export class Session {
           this.setPresence({ selection: s.selection });
         }
         if (s.workspace !== prev.workspace) this.setPresence({ page: s.workspace });
+        if (s.following !== prev.following) this.joinFollowed(s.following);
       }),
     );
 
@@ -1139,8 +1196,13 @@ export class Session {
     for (const fn of Array.from(this.listeners)) fn();
   }
 
+  /**
+   * Whether this person can change the project: their role allows it, and the project is of a
+   * layout this version writes. Every control and every command asks here, so one answer puts the
+   * whole editor out of reach of a project that a newer version has changed.
+   */
   get canEdit(): boolean {
-    return canEdit(this.meta.role);
+    return mayEdit(this.meta);
   }
 
   /**
@@ -1215,8 +1277,17 @@ export class Session {
     this.setMeta({ player: null });
   }
 
+  /**
+   * Hand the player the project as it should be drawn now: the timeline that is open, as the store
+   * or a drag in flight has it. The store makes a new project of every change, also of one inside a
+   * compound clip that the open timeline never shows. Such a project is the same to the player as
+   * the one it has, and it is left with that: nothing is drawn again or looked through for it.
+   */
   private pushProjectToPlayer(): void {
-    this.meta.player?.setProject(this.effectiveProject());
+    const player = this.meta.player;
+    if (!player) return;
+    const next = this.effectiveProject();
+    if (!showsTheSame(player.getProject(), next)) player.setProject(next);
   }
 
   // ──────────────────────────────────────────────────────────── presence ──
@@ -1230,7 +1301,10 @@ export class Session {
     if (this.presenceTimer || this.destroyed) return;
     this.presenceTimer = setTimeout(() => {
       this.presenceTimer = null;
-      this.presence = { ...this.presence, ...this.pendingPresence };
+      // Someone on the main timeline says nothing about it, as a client from before there were
+      // compound clips does not.
+      const { seq, ...rest } = { ...this.presence, ...this.pendingPresence };
+      this.presence = seq === undefined ? rest : { ...rest, seq };
       this.pendingPresence = {};
       this.announce();
     }, 80);
@@ -1258,7 +1332,7 @@ export class Session {
   /** Import files into the media pool. Returns the created assets. */
   async importFiles(files: File[], folderId: string | null = null): Promise<Asset[]> {
     if (!this.canEdit) {
-      refuseEdit(this.meta.role, 'error');
+      refuseEdit(this.meta, 'error');
       return [];
     }
     const created: Asset[] = [];
@@ -1304,13 +1378,14 @@ export class Session {
   /**
    * Swap the file behind an asset (relink offline media, or replace a shot with a new version).
    * The new file becomes a new asset and every clip is repointed in the same undo step, so
-   * collaborators fetch the new media instead of keeping a stale copy under the old id.
+   * collaborators fetch the new media instead of keeping a stale copy under the old id. Every clip
+   * is every clip of the project, whichever timeline is open.
    */
   async replaceAsset(assetId: string, file: File): Promise<Asset | null> {
     const old = this.store.get().assets[assetId];
     if (!old) return null;
     if (!this.canEdit) {
-      refuseEdit(this.meta.role, 'error');
+      refuseEdit(this.meta, 'error');
       return null;
     }
     try {
@@ -1329,15 +1404,12 @@ export class Session {
         uploaded: false,
       };
       this.keep(asset, file);
-      const p = this.store.get();
-      const edits: Edit[] = [{ op: 'addAsset', asset }];
-      for (const c of Object.values(p.clips)) {
-        if (c.assetId === assetId) edits.push({ op: 'updateClip', id: c.id, patch: { assetId: asset.id } });
-        else if (c.grade?.lutId === assetId)
-          edits.push({ op: 'updateClip', id: c.id, patch: { grade: { ...c.grade, lutId: asset.id } } });
-      }
-      edits.push({ op: 'removeAsset', id: assetId });
-      this.store.commit(edits);
+      // Every clip of the file, on the main timeline and inside every compound clip.
+      this.store.commit([
+        { op: 'addAsset', asset },
+        ...repointEdits(this.store.get(), assetId, asset.id),
+        { op: 'removeAsset', id: assetId },
+      ]);
       for (const w of probe.warnings) toast(w, 'error');
       if (old.duration > 0 && asset.duration > 0 && asset.duration < old.duration - 0.05) {
         toast(
@@ -1365,6 +1437,8 @@ export class Session {
    */
   private syncMedia(): void {
     if (!this.media.connected || this.destroyed) return;
+    // The timeline that is open and its playhead say what is wanted soonest; the files are those of
+    // the whole project either way.
     const p = this.store.get();
     const playhead = Math.floor(this.meta.player?.getFrame() ?? 0);
     const wanted: Transfer[] = [];
@@ -1437,7 +1511,8 @@ export class Session {
   }
 
   private flushRegistry(): void {
-    const p = this.store.get();
+    // The project list tells how long the project is: its main timeline, whichever one is open.
+    const p = this.store.root();
     if (this.store.isEmpty()) return;
     // A project reached through a link is listed once the server has accepted the link, not before.
     if (this.token && !registry.get(this.id)) return;

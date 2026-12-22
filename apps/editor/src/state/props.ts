@@ -32,7 +32,7 @@ function guard(): ReturnType<typeof currentSession> {
   if (!s.canEdit) {
     if (performance.now() - warned > 4000) {
       warned = performance.now();
-      refuseEdit(s.getMeta().role);
+      refuseEdit(s.getMeta());
     }
     return null;
   }

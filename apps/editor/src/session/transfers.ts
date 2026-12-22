@@ -10,7 +10,18 @@
  * server hold a file that the project says was never uploaded? It is one short request, and it is
  * scheduled and tried again like the rest.
  */
-import { clipEnd, type Asset, type Project } from '@tandem/core';
+import {
+  clipEnd,
+  everyClip,
+  instanceState,
+  secondsToFrame,
+  sequenceOf,
+  type Asset,
+  type Clip,
+  type Edit,
+  type ID,
+  type Project,
+} from '@tandem/core';
 import type { TransferResult } from './mediaStore';
 
 export type TransferKind = 'upload' | 'download' | 'check';
@@ -123,21 +134,82 @@ export class TransferQueue {
   }
 }
 
+/** How far a file is from the playhead when the project uses it, but not on the timeline that is open. */
+const ELSEWHERE = Number.MAX_VALUE;
+
+/** Where the clips of a timeline come to lie on the open one. */
+interface Showing {
+  /** The sequences gone into on the way here, the open one first. */
+  path: readonly ID[];
+  /** The frames of the open timeline through which they show. */
+  from: number;
+  to: number;
+  /** What to add to a frame of theirs for the frame of the open timeline that shows it. */
+  shift: number;
+  /**
+   * A compound clip on the way does not play frame for frame (another speed, a ramp, backwards, a
+   * still): its contents then count as lying wherever that clip lies.
+   */
+  spread: boolean;
+}
+
 /**
  * Orders assets by how soon the person editing will miss them: what is under the playhead first,
- * then what is nearest to it on the timeline, and last what is only in the pool.
+ * then what is nearest to it on the timeline, then what the project uses somewhere else, and last
+ * what is only in the pool. `p` is the project as the open timeline shows it and `playhead` a frame
+ * of that timeline. What is inside a compound clip lies on the timeline where the compound clip
+ * shows it.
  */
 export function byUrgency(p: Project, playhead: number): (a: Asset, b: Asset) => number {
   const distance = new Map<string, number>();
-  for (const c of Object.values(p.clips)) {
-    const d = Math.max(0, c.start - playhead, playhead - (clipEnd(c) - 1));
+  const note = (c: Clip, d: number): void => {
     for (const id of [c.assetId, c.grade?.lutId]) {
       if (id) distance.set(id, Math.min(distance.get(id) ?? Infinity, d));
     }
+  };
+  const visit = (clips: Project['clips'], at: Showing): void => {
+    for (const c of Object.values(clips)) {
+      const from = at.spread ? at.from : Math.max(at.from, c.start + at.shift);
+      const to = at.spread ? at.to : Math.min(at.to, clipEnd(c) + at.shift);
+      // Beyond what a compound clip shows of its contents: not on this timeline through it.
+      if (at.path.length > 1 && to <= from) continue;
+      note(c, Math.max(0, from - playhead, playhead - (to - 1)));
+      if (c.seqId == null || instanceState(p, c, at.path) !== 'ok') continue;
+      const inside = sequenceOf(p, c.seqId);
+      if (!inside) continue;
+      const exact = !at.spread && c.speed === 1 && !c.ramp && !c.reverse && !c.freeze;
+      visit(inside.clips, {
+        path: [...at.path, c.seqId],
+        from,
+        to,
+        shift: at.shift + c.start - secondsToFrame(c.sourceIn, p.settings),
+        spread: !exact,
+      });
+    }
+  };
+  visit(p.clips, { path: [p.seq], from: -Infinity, to: Infinity, shift: 0, spread: false });
+  // A file that only another timeline uses is still part of the edit, and wanted before one that
+  // nothing uses.
+  if (Object.keys(p.sequences).length > 1) {
+    for (const c of everyClip(p)) note(c, ELSEWHERE);
   }
   const of = (a: Asset): number => distance.get(a.id) ?? Infinity;
   // Infinity - Infinity is NaN, so equal distances are settled before subtracting.
   return (a, b) => (of(a) === of(b) ? a.createdAt - b.createdAt : of(a) < of(b) ? -1 : 1);
+}
+
+/**
+ * The edits that point every clip of the project at the file `to` where it shows the file `from`,
+ * as its media or as the LUT of its grade: the clips of every timeline, whichever one `p` shows.
+ */
+export function repointEdits(p: Project, from: ID, to: ID): Edit[] {
+  const edits: Edit[] = [];
+  for (const c of everyClip(p)) {
+    if (c.assetId === from) edits.push({ op: 'updateClip', id: c.id, patch: { assetId: to } });
+    else if (c.grade?.lutId === from)
+      edits.push({ op: 'updateClip', id: c.id, patch: { grade: { ...c.grade, lutId: to } } });
+  }
+  return edits;
 }
 
 /**

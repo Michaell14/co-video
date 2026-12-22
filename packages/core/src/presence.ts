@@ -26,6 +26,12 @@ export interface PresenceState {
   dragging: { id: ID; start: number; duration: number; trackId: ID }[] | null;
   /** Workspace the user is in, e.g. edit / color. */
   page: string;
+  /**
+   * The compound clip this user has open, by the id of its sequence. Absent on the main timeline,
+   * and from a client that knows no compound clips, which is on the main timeline too. `playhead`,
+   * a timeline `cursor` and `dragging` count in the frames of this timeline.
+   */
+  seq?: ID;
 }
 
 export type Role = 'owner' | 'editor' | 'commenter' | 'viewer';

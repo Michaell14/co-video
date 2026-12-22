@@ -15,8 +15,9 @@
 import { changeFrameRate, fpsOf, sameRate } from '@tandem/core';
 import type { Session } from '../../session/session';
 import { commit } from '../../state/props';
+import { playheadAfter, retimedPath } from '../../state/sequences';
 import { retimeComments, type Moved } from '../../state/timing';
-import { clampPpf, useUI } from '../../state/ui';
+import { clampPpf, useUI, type SeqLevel } from '../../state/ui';
 
 interface Retime {
   /** New rate over old rate. */
@@ -29,7 +30,8 @@ const watched = new WeakSet<object>();
 
 /**
  * Re-time what this device alone counts in frames, after the rate changed by the factor `k`: the
- * marked range, the playhead and the timeline zoom. `frame` is the playhead before the change.
+ * marked range, the playhead and the timeline zoom, and with them what was left behind on each
+ * timeline a compound clip was opened from. `frame` is the playhead before the change.
  */
 export function retimeView(session: Session, k: number, frame: number | null): void {
   const player = session.player;
@@ -43,7 +45,7 @@ export function retimeView(session: Session, k: number, frame: number | null): v
   }
   // The same stretch of time stays in view.
   const ui = useUI.getState();
-  ui.set({ ppf: clampPpf(ui.ppf / k) });
+  ui.set({ ppf: clampPpf(ui.ppf / k), seqPath: retimedPath(ui.seqPath, k) });
 }
 
 /** Re-time what lives outside the project document. `frame` is the playhead before the change. */
@@ -65,10 +67,14 @@ function watch(session: Session): void {
   if (watched.has(undoManager)) return;
   watched.add(undoManager);
   let frame: number | null = null;
+  let path: readonly SeqLevel[] = [];
   // The player follows the document before the undo manager reports the step, and by then may have
-  // pulled the playhead back inside a sequence that has fewer frames.
+  // pulled the playhead back inside a sequence that has fewer frames. The step may also take away
+  // the compound clip that is open, which puts the person back on the main timeline.
   doc.on('beforeTransaction', (tr) => {
-    if (tr.origin === undoManager) frame = session.player?.getFrame() ?? null;
+    if (tr.origin !== undoManager) return;
+    frame = session.player?.getFrame() ?? null;
+    path = useUI.getState().seqPath;
   });
   undoManager.on('stack-item-added', ({ stackItem }) => {
     // Undoing moves the step to the redo stack as a new item (and back again): carry the note over.
@@ -78,8 +84,9 @@ function watch(session: Session): void {
   undoManager.on('stack-item-popped', ({ stackItem, type }) => {
     const retime = stackItem.meta.get(META) as Retime | undefined;
     if (!retime) return;
-    if (type === 'undo') follow(session, 1 / retime.k, frame, retime.moved);
-    else follow(session, retime.k, frame);
+    const at = playheadAfter(frame, path);
+    if (type === 'undo') follow(session, 1 / retime.k, at, retime.moved);
+    else follow(session, retime.k, at);
   });
 }
 
@@ -91,18 +98,24 @@ function watch(session: Session): void {
 export function withFrameRate(session: Session, change: () => void): void {
   const before = fpsOf(session.store.get().settings);
   const frame = session.player?.getFrame() ?? null;
+  const path = useUI.getState().seqPath;
   const { undoStack } = session.store.undoManager;
   const last = undoStack[undoStack.length - 1]?.meta.get(META) as Retime | undefined;
   change();
   const k = fpsOf(session.store.get().settings) / before;
   if (!session.canEdit || sameRate(k)) return;
   watch(session);
+  // A project put in the place of this one may not have the compound clip that was open.
+  const at = playheadAfter(frame, path);
   // Going to the rate that was just left is the same journey as undoing the change.
-  const moved = follow(session, k, frame, last && sameRate(last.k * k) ? last.moved : {});
+  const moved = follow(session, k, at, last && sameRate(last.k * k) ? last.moved : {});
   undoStack[undoStack.length - 1]?.meta.set(META, { k, moved } satisfies Retime);
 }
 
-/** Switch the open project to another frame rate, keeping every moment where it was in real time. */
+/**
+ * Switch the open project to another frame rate, keeping every moment where it was in real time:
+ * on the main timeline and inside every compound clip, whichever of them is open.
+ */
 export function changeProjectFrameRate(session: Session, fpsNum: number, fpsDen: number): void {
-  withFrameRate(session, () => commit(changeFrameRate(session.store.get(), fpsNum, fpsDen)));
+  withFrameRate(session, () => commit(changeFrameRate(session.store.root(), fpsNum, fpsDen)));
 }

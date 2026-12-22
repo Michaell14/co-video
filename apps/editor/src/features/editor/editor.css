@@ -28,6 +28,19 @@
   flex-direction: column;
   min-height: 0;
 }
+/* A notice that concerns the whole project, above its panels for as long as it holds. */
+.work__notice {
+  flex: none;
+  align-items: center;
+  margin: 0 0 6px;
+  color: var(--fg-1);
+}
+.work__notice > span {
+  flex: 1;
+}
+.work__notice svg {
+  margin-top: 0;
+}
 .work__top {
   position: relative;
   flex: 1;

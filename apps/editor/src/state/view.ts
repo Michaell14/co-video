@@ -6,6 +6,28 @@ export interface TimelineView {
   scrollX: number;
 }
 
+/** Timeline viewport width in CSS pixels; set by the Timeline component. */
+let timelineWidth = 800;
+export const setTimelineWidth = (w: number): void => {
+  timelineWidth = w;
+};
+export const getTimelineWidth = (): number => timelineWidth;
+
+/** How near an edge of the viewport a frame that is brought into view comes to lie, in pixels. */
+export const revealMargin = (width: number): number => Math.min(120, width * 0.15);
+
+/**
+ * The scroll at which `frame` is in view across a viewport `width` pixels wide, with a little room
+ * beside it: the scroll as it is when the frame is in view already.
+ */
+export function revealedScroll(view: TimelineView, frame: number, width: number): number {
+  const x = frame * view.ppf;
+  const margin = revealMargin(width);
+  if (x < view.scrollX + margin) return Math.max(0, x - margin);
+  if (x > view.scrollX + width - margin) return Math.max(0, x - width + margin);
+  return view.scrollX;
+}
+
 /**
  * Change the zoom by `factor`, keeping the frame `anchorX` pixels into the viewport where it is.
  * Without an anchor that is the playhead, as long as it is in view: an off-screen playhead would

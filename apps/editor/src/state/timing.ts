@@ -24,6 +24,7 @@ import {
   shapeRamp,
   sourceSpan,
   sourceTimeAt,
+  speedRefusal,
   streamSpeed,
   tidyRamp,
   trackLabel,
@@ -261,12 +262,16 @@ function reached(p: Project, ids: ID[], change: Retime): ID[][] {
 }
 
 /**
- * Why a change cannot be made at all: a clip it reaches is on a locked track. A lock protects a
- * track from every edit, and a clip linked to one on a ramp cannot stay behind, so nothing is
- * changed. Null when nothing is in the way.
+ * Why a change cannot be made at all. It would take the sound of a compound clip off normal speed
+ * (`speedRefusal`): that is asked first and for all of `ids` at once, because the change is then
+ * made for none of them, the picture that could take it included. Or a clip it reaches is on a
+ * locked track: a lock protects a track from every edit, and a clip linked to one on a ramp cannot
+ * stay behind, so nothing is changed. Null when nothing is in the way.
  */
 export function retimeRefusal(p: Project, ids: ID[], change: number | Retime): string | null {
   const to = asRetime(change);
+  const sound = speedRefusal(p, ids, to);
+  if (sound) return sound;
   for (const id of reached(p, ids, to).flat()) {
     const track = p.tracks[p.clips[id].trackId];
     if (!track?.locked) continue;
@@ -972,8 +977,13 @@ export function speedStepped(g: SpeedGesture, p: Project, step?: number | Retime
   return { ...g, left, ripple, last: step === undefined ? null : asRetime(step), starts };
 }
 
-/** Play the given clips backwards or forwards. Nothing but the direction changes. */
+/**
+ * Play the given clips backwards or forwards. Nothing but the direction changes. No edits when the
+ * sound of a compound clip is among them and would play backwards: `speedRefusal` says why, for
+ * all of `ids` together.
+ */
 export function reverseEdits(p: Project, ids: ID[], reverse: boolean): Edit[] {
+  if (speedRefusal(p, ids, { reverse })) return [];
   const edits: Edit[] = [];
   for (const id of ids) {
     const c = p.clips[id];

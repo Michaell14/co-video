@@ -1,5 +1,5 @@
 /** Telling a person that the access they have does not allow what they just tried. */
-import type { Role } from '@tandem/core';
+import { canEdit, type Role } from '@tandem/core';
 import { toast } from '../ui/core';
 
 /** What the access of each role is called in a sentence. */
@@ -13,7 +13,31 @@ export const ACCESS_NAME: Record<Role, string> = {
 /** The sentence that says which access a person has: a commenter is not told they can only view. */
 export const accessNotice = (role: Role): string => `You have ${ACCESS_NAME[role]} access to this project.`;
 
+/**
+ * What is said of a project that a newer version of Tandem has changed (`ProjectStore.newer`).
+ * This version shows what it reads of it and writes nothing to it, whoever is asking.
+ */
+export const NEWER_NOTICE = 'This project was changed by a newer version of Tandem. Reload to edit it.';
+
+/** Who is asking for an edit, as the session knows them: `Session.getMeta()` is one. */
+export interface Editing {
+  role: Role;
+  /** The project is of a layout this version does not write. */
+  newer?: boolean;
+}
+
+/** Whether an edit asked for by `who` is made: see `Session.canEdit`, which goes by the same. */
+export const mayEdit = (who: Editing): boolean => canEdit(who.role) && !who.newer;
+
+/**
+ * Why an edit asked for by `who` did nothing. Someone whose access allows edits is kept from them
+ * only by the project being a newer one; anyone else is told of their access, which a reload
+ * would not change.
+ */
+export const refusalNotice = (who: Editing): string =>
+  who.newer && canEdit(who.role) ? NEWER_NOTICE : accessNotice(who.role);
+
 /** Say why an edit did nothing. */
-export function refuseEdit(role: Role, kind: 'info' | 'error' = 'info'): void {
-  toast(accessNotice(role), kind);
+export function refuseEdit(who: Editing, kind: 'info' | 'error' = 'info'): void {
+  toast(refusalNotice(who), kind);
 }

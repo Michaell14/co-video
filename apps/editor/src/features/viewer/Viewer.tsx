@@ -68,6 +68,7 @@ import { cmd } from '../../state/commands';
 import { eventKeys } from '../../state/keys';
 import { mediaAvailable } from '../../state/media';
 import { beginGesture, setClipValues } from '../../state/props';
+import { goToPeer } from '../../state/sequences';
 import { isTyping, spaceOperates } from '../../state/shortcuts';
 import { useUI, type SourceMarks } from '../../state/ui';
 import { IconButton, MenuButton, Slider, tip, cx, Button, hideTip } from '../../ui/core';
@@ -614,8 +615,12 @@ function PeerCursors() {
   );
 }
 
-/** While following someone, keep our playhead where theirs is. */
+/**
+ * While following someone, keep to them: on the timeline they have open, with our playhead where
+ * theirs is. They can go into a compound clip or come out of one while they are followed.
+ */
 function FollowSync() {
+  const session = useSession();
   const player = usePlayer();
   const peers = usePeers();
   const following = useUI((s) => s.following);
@@ -624,12 +629,8 @@ function FollowSync() {
     if (following !== null && !peer) useUI.getState().set({ following: null });
   }, [following, peer]);
   useEffect(() => {
-    if (!peer || !player) return;
-    if (Math.abs(player.getFrame() - peer.playhead) > 0.5) {
-      if (player.getState().playing) player.pause();
-      player.seek(peer.playhead);
-    }
-  }, [peer, peer?.playhead, player]);
+    if (peer && player) goToPeer(session, peer);
+  }, [session, peer, peer?.playhead, peer?.seq, player]);
   if (!peer) return null;
   return (
     <div className="following" style={{ ['--c' as string]: peer.user.color }}>

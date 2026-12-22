@@ -9,19 +9,24 @@ import {
   applyEdits,
   clamp,
   clipAt,
+  clipAtFps,
   clipAtRate,
   clipEnd,
   clipsOnTrack,
+  COMPOUND_MISSING,
   deleteRange,
   displayTracks,
   handles,
+  isCompound,
   isRegionFree,
   linkedIds,
+  MAIN,
   mediaExtent,
   mediaToStream,
   neighbors,
   newId,
   openGap,
+  PASTE_FROM_ELSEWHERE,
   pasteClips,
   placeClips,
   rampTable,
@@ -112,12 +117,16 @@ export function rippledFrame(frame: number, spans: readonly RippleSpan[]): numbe
  * up the titles on a track above leaves what stands on the shots below alone. When the edit cut
  * or removed that clip itself, or the frame is on empty time, it moves with the time the ripple
  * took out or put in.
+ *
+ * Markers and comments stand on the main timeline. A ripple inside a compound clip moves time
+ * there and none on the main timeline, so nothing follows it: every frame stays where it is.
  */
 export function rippleFollower(
   p: Project,
   edits: readonly Edit[],
   spans: readonly RippleSpan[],
 ): (frame: number) => number {
+  if (p.seq !== MAIN) return (frame) => frame;
   const moved = new Map<ID, number>();
   const cut = new Set<ID>();
   for (const e of edits) {
@@ -143,6 +152,8 @@ export function rippleFollower(
  * so that each marker stays on the shot it was put on (see `rippleFollower`).
  */
 export function markerEdits(p: Project, edits: readonly Edit[], spans: readonly RippleSpan[]): Edit[] {
+  // The markers are the main timeline's, whatever a copy of another timeline carries along.
+  if (p.seq !== MAIN) return [];
   const follow = rippleFollower(p, edits, spans);
   const out: Edit[] = [];
   for (const m of Object.values(p.markers)) {
@@ -260,23 +271,45 @@ export function trimReference(p: Project, frame: number): Clip | null {
 }
 
 /**
+ * What copying clips within their own project says about the ones it left out. A compound clip
+ * that cannot be copied because nothing is left of what it shows comes from this project all the
+ * same, and is told as that.
+ */
+export const copyNotes = (notes: readonly string[]): string[] =>
+  notes.map((note) => (note === PASTE_FROM_ELSEWHERE ? COMPOUND_MISSING : note));
+
+/** Copies made beside their originals: the edits, the copies, and what was left out and why. */
+export interface Duplicated extends OpResult {
+  spans: RippleSpan[];
+  /** Sentences for the person, each reason once, about the clips that could not be copied. */
+  notes: string[];
+}
+
+/**
  * Copies of the given clips, placed straight after the last of them. Where something is already
  * there, room is made first by pushing everything from that point on later, on every unlocked
  * track, so that the copies overwrite nothing and what follows stays in sync.
+ *
+ * The copy of a compound clip shows the same compound clip. One that shows a compound clip which
+ * no longer exists is not copied, and `notes` says so; when nothing can be copied, nothing is
+ * moved to make room either.
  */
-export function duplicateClips(p: Project, ids: ID[]): OpResult & { spans: RippleSpan[] } {
+export function duplicateClips(p: Project, ids: ID[]): Duplicated {
   const clips = unlocked(p, ids).map((id) => p.clips[id]);
-  if (!clips.length) return { edits: [], created: [], spans: [] };
+  if (!clips.length) return { edits: [], created: [], spans: [], notes: [] };
   const start = Math.min(...clips.map((c) => c.start));
   const end = Math.max(...clips.map(clipEnd));
   const by = end - start;
   const free = clips.every((c) => isRegionFree(p, c.trackId, c.start + by, clipEnd(c) + by));
   const room = free ? [] : openGap(p, unlockedTracks(p), end, by);
   const copies = pasteClips(room.length ? applyEdits(p, room) : p, clips, end);
+  const notes = copyNotes(copies.notes);
+  if (!copies.created.length) return { edits: [], created: [], spans: [], notes };
   return {
     edits: [...room, ...copies.edits],
     created: copies.created,
     spans: room.length ? [{ from: end, by }] : [],
+    notes,
   };
 }
 
@@ -414,14 +447,20 @@ export function markerBeside(p: Project, frame: number, dir: 1 | -1): number | n
  * in this project's pool (it was copied in another project, or the media was removed since) would
  * arrive permanently offline with nothing to relink, so it is left out. A grade pointing at a
  * missing LUT loses only the LUT. Clips copied at another frame rate (the rate was changed since,
- * or they come from another project) are re-timed, so that they keep their length in real time.
+ * or they come from another project) are re-timed, so that they keep their length in real time;
+ * a compound clip also keeps the frame of its contents that it begins on.
+ *
+ * A compound clip has no media of its own and is passed on: `pasteClips` leaves it out where this
+ * project has nothing for it to show.
  */
 export function pasteable(p: Project, items: Clip[], fps?: number): { clips: Clip[]; missing: number } {
   const k = fps ? p.settings.fpsNum / p.settings.fpsDen / fps : 1;
   const clips: Clip[] = [];
   for (const item of items) {
     if (item.assetId && !p.assets[item.assetId]) continue;
-    const c = sameRate(k) ? item : { ...item, ...clipAtRate(item, k) };
+    const there =
+      fps && isCompound(item) ? clipAtFps(item, { fpsNum: fps, fpsDen: 1 }, p.settings) : clipAtRate(item, k);
+    const c = sameRate(k) ? item : { ...item, ...there };
     const lut = c.grade?.lutId;
     clips.push(lut && !p.assets[lut] && c.grade ? { ...c, grade: { ...c.grade, lutId: null } } : c);
   }
@@ -864,6 +903,8 @@ const REPLACED_BY: Record<string, string> = {
   audio: 'A sound clip can only be replaced by a file that has sound.',
 };
 
+const NO_MEDIA_TO_REPLACE = 'This clip has no media to replace.';
+
 export interface Replaced {
   edits: Edit[];
   /** The new media is shorter than the clip was, so the clip (or its sound) now ends earlier. */
@@ -922,15 +963,18 @@ function swapped(
  * file, to the microsecond. Where the new media is shorter than the clip, the clip ends where the
  * media does. The sound that belongs to a picture (its linked audio from the same file) is
  * replaced with it, keeping the offset it had, and removed when the new file has no sound.
+ * A clip without a file behind it (a title, a compound clip) is refused.
  */
 export function replaceEdits(p: Project, clipId: ID, asset: Asset, sourceIn = 0): Replaced {
   const clip = p.clips[clipId];
   if (!clip) return { edits: [], shortened: false, refused: null };
+  // A compound clip shows a timeline, not a file: there is nothing behind it to exchange.
+  if (isCompound(clip)) return { edits: [], shortened: false, refused: NO_MEDIA_TO_REPLACE };
   if (!takes(clip, asset)) {
     return {
       edits: [],
       shortened: false,
-      refused: REPLACED_BY[clip.type] ?? 'This clip has no media to replace.',
+      refused: REPLACED_BY[clip.type] ?? NO_MEDIA_TO_REPLACE,
     };
   }
   const own = swapped(p, clip, asset, sourceIn);

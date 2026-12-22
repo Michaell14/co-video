@@ -6,34 +6,53 @@ import {
   applyEdits as applyPreview,
   DEFAULT_GRADE,
   addAssetToTimeline,
+  addCompoundToTimeline,
   addGenerator,
   addTrack,
-  canEdit,
   clipEnd,
+  clipLabel,
   clipsUnderFrame,
+  COMPOUND_MISSING,
   deleteClips,
   deleteRange,
+  deleteSequence,
+  deleteUnusedSequences,
   displayTracks,
+  duplicateSequence,
   editPoints,
+  edlNotice,
+  everySequence,
   fpsOf,
   getEffectDef,
   getTransitionDef,
+  isCompound,
+  isRefused,
   linkClips,
+  MAIN,
+  makeCompound,
   makeEffect,
+  makeIndependent,
   makeTransition,
   MARKER_COLORS,
   newId,
+  NOT_A_COMPOUND,
   parseProjectFile,
   parseSubtitles,
   pasteClips,
   placeClips,
   removeTrack,
+  renameSequence,
   secondsToFrame,
   sequenceEnd,
+  sequenceOf,
+  sequenceSpan,
   serializeProject,
   setTransition,
+  speedRefusal,
   splitClips,
+  srtNotice,
   freezeFrame,
+  takeApart,
   toSrt,
   toEdl,
   trackLabel,
@@ -47,9 +66,11 @@ import {
   type Clip,
   type Edit,
   type ID,
+  type OpResult,
   type Project,
   type RampPoint,
   type RampShape,
+  type Sequence,
   type ShapeProps,
   type StepOutcome,
   type TextProps,
@@ -78,7 +99,7 @@ import type { Session } from '../session/session';
 import { confirm } from '../ui/confirm';
 import { toast } from '../ui/core';
 import { spendKeys } from '../ui/layers';
-import { refuseEdit } from './access';
+import { mayEdit, refuseEdit } from './access';
 import {
   attributePatch,
   CAPTION_TRACK,
@@ -129,7 +150,8 @@ import {
   type Retime,
 } from './timing';
 import { FIRST_TRANSITION, useUI, type Tool } from './ui';
-import { fitView, zoomView } from './view';
+import { fitView, getTimelineWidth, revealedScroll, setTimelineWidth, zoomView } from './view';
+import { enterSequence, leaveSequence, onlyCompound, usesOf } from './sequences';
 
 const ui = () => useUI.getState();
 
@@ -141,8 +163,8 @@ function session(): Session | null {
 function editing(fn: (s: Session, p: Project) => void): void {
   const s = session();
   if (!s) return;
-  if (!canEdit(s.getMeta().role)) {
-    refuseEdit(s.getMeta().role);
+  if (!mayEdit(s.getMeta())) {
+    refuseEdit(s.getMeta());
     return;
   }
   fn(s, s.store.get());
@@ -168,21 +190,13 @@ export function effectiveSelection(p: Project, ids: ID[] = ui().selection): ID[]
 // The timeline and the media pool plan ripples of their own and take this from here.
 export { withMarkers };
 
-/** Timeline viewport width in CSS pixels; set by the Timeline component. */
-let timelineWidth = 800;
-export const setTimelineWidth = (w: number): void => {
-  timelineWidth = w;
-};
-export const getTimelineWidth = (): number => timelineWidth;
+// The timeline tells how wide it is through here, where it always has.
+export { getTimelineWidth, setTimelineWidth };
 
 /** Scroll the timeline so `f` is visible, with a little breathing room. */
 export function revealFrame(f: number): void {
-  const { ppf, scrollX } = ui();
-  const x = f * ppf;
-  const margin = Math.min(120, timelineWidth * 0.15);
-  if (x < scrollX + margin) ui().set({ scrollX: Math.max(0, x - margin) });
-  else if (x > scrollX + timelineWidth - margin)
-    ui().set({ scrollX: Math.max(0, x - timelineWidth + margin) });
+  const scrollX = revealedScroll(ui(), f, getTimelineWidth());
+  if (scrollX !== ui().scrollX) ui().set({ scrollX });
 }
 
 function pickFiles(accept: string, multiple: boolean): Promise<File[]> {
@@ -221,6 +235,118 @@ const safeName = (s: string): string => s.replace(/[\\/:*?"<>|]+/g, ' ').trim() 
 const LOCKED_TRACK = 'That track is locked. Unlock it to change its clips.';
 
 const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
+/** A sentence for a toast, with what else there is to say after it. */
+const said = (text: string, more: string | null): string => (more ? `${text} ${more}` : text);
+
+/** Why a marker or a comment cannot be added while a compound clip is open. */
+export const MAIN_ONLY = 'Markers and comments live on the main timeline. Go back to add one.';
+
+/** What stepping from marker to marker says inside a compound clip, which has none. */
+export const MARKERS_ON_MAIN = 'Markers live on the main timeline. Go back to step through them.';
+
+/** What a command for one compound clip says when the selection holds more than one. */
+export const ONE_COMPOUND = 'Select a single compound clip first.';
+
+/** What going back says on the main timeline, which nothing leads back from. */
+export const ON_MAIN = 'You are on the main timeline.';
+
+/** What an operation has to tell about what it did, as one notice. */
+function sayNotes(notes: readonly string[]): void {
+  if (notes.length) toast(notes.join(' '));
+}
+
+/**
+ * The compound clip a command is about: the clip a menu names, else the one that is selected. The
+ * picture and the sound of a compound clip are one compound clip while they are linked, and of the
+ * two it is the picture. In place of a clip, the sentence that says why there is none: the clip
+ * named is no compound clip, none is selected, or more than one is.
+ */
+function compoundFor(p: Project, clipId?: ID): Clip | string {
+  if (clipId !== undefined) {
+    const named = p.clips[clipId];
+    return named && isCompound(named) ? named : NOT_A_COMPOUND;
+  }
+  const picked = ui().selection.filter((id) => p.clips[id] && isCompound(p.clips[id]));
+  if (!picked.length) return NOT_A_COMPOUND;
+  return onlyCompound(p, picked) ?? ONE_COMPOUND;
+}
+
+/** What a timeline is called in a sentence: a compound clip by its name. */
+const timelineName = (p: Project, seq: ID): string =>
+  seq === MAIN ? 'the main timeline' : (sequenceOf(p, seq)?.name ?? 'a compound clip');
+
+/** Whether a timeline is the same in two projects: its name and everything on it. */
+const sameTimeline = (a: Sequence | undefined, b: Sequence | undefined): boolean =>
+  a === b ||
+  (!!a &&
+    !!b &&
+    a.name === b.name &&
+    a.tracks === b.tracks &&
+    a.clips === b.clips &&
+    a.markers === b.markers);
+
+/**
+ * Say what an undo or a redo did where the person is not looking. The history is one for all of a
+ * person's edits, on whichever timeline each was made, so a step can change a timeline that is not
+ * open and leave the open one as it is: the key then seems to have done nothing. `before` and
+ * `after` are the project around the step, and `open` the compound clips that were open before it.
+ *
+ * A step can also take a compound clip away while clips still show it: its maker takes back
+ * having made it after others have placed it. Those clips are empty until the step is made again,
+ * and that is what is said then. Someone whose open compound clip the step took away has been told
+ * so, and that they are back on the main timeline (see `followSequences`); nothing is added to that.
+ */
+function sayElsewhere(before: Project, after: Project, open: readonly ID[], step: 'undo' | 'redo'): void {
+  const then = everySequence(before);
+  const now = everySequence(after);
+  const had = (id: ID): boolean => Object.hasOwn(then, id);
+  const has = (id: ID): boolean => Object.hasOwn(now, id);
+  const gone = Object.keys(then).filter((id) => !has(id));
+  const empty = gone.reduce((n, id) => n + usesOf(after, id), 0);
+  if (empty) {
+    const back = step === 'undo' ? 'Redo' : 'Undo';
+    const [show, it] = gone.length === 1 ? ['this compound clip', 'it'] : ['these compound clips', 'them'];
+    toast(
+      empty === 1
+        ? `1 other clip shows ${show} and is now empty. ${back} brings ${it} back.`
+        : `${empty} other clips show ${show} and are now empty. ${back} brings ${it} back.`,
+    );
+    return;
+  }
+  if (open.some((id) => gone.includes(id))) return;
+  const changed = [...new Set([...Object.keys(then), ...Object.keys(now)])].filter(
+    (id) => !sameTimeline(had(id) ? then[id] : undefined, has(id) ? now[id] : undefined),
+  );
+  // A change to the timeline that is open is there to be seen.
+  if (!changed.length || changed.includes(after.seq)) return;
+  // A compound clip that the step made or took away is named only when nothing else changed: the
+  // change that matters to the person is on the timeline it was made on.
+  const stayed = changed.filter((id) => had(id) && has(id));
+  const names = (stayed.length ? stayed : changed).map((id) => timelineName(has(id) ? after : before, id));
+  const did = step === 'undo' ? 'Undid' : 'Redid';
+  toast(
+    names.length === 1
+      ? `${did} a change in ${names[0]}.`
+      : names.length === 2
+        ? `${did} changes in ${names[0]} and ${names[1]}.`
+        : `${did} changes in ${names[0]} and ${names.length - 1} other timelines.`,
+  );
+}
+
+/**
+ * How many clips and tracks a project holds in all: those of the main timeline and those inside
+ * every compound clip, whichever timeline `p` shows. What replacing the project takes away.
+ */
+export function contentsOf(p: Project): { clips: number; tracks: number } {
+  let clips = 0;
+  let tracks = 0;
+  for (const s of Object.values(everySequence(p))) {
+    clips += Object.keys(s.clips).length;
+    tracks += Object.keys(s.tracks).length;
+  }
+  return { clips, tracks };
+}
 
 /** What each way of pasting attributes says it pasted. */
 const PASTED: Record<AttributeMode, string> = {
@@ -454,26 +580,53 @@ function pasteClipboard(insert: boolean): void {
       toast(`${clips.length ? `${what} left out` : 'Nothing was pasted'}: the media is not in this project.`);
     }
     if (!clips.length) return;
-    const span = Math.max(...clips.map(clipEnd)) - Math.min(...clips.map((c) => c.start));
-    const room = insert ? openGapAt(p, frame(), span) : null;
-    const r = pasteClips(room ? applyPreview(p, room.edits) : p, clips, frame());
+    // A compound clip is pasted as another clip of the same compound clip, and is left out where
+    // it cannot be: inside itself, too deep, or in a project that does not have it. What is left
+    // out is said, and no room is made for it.
+    const plain = pasteClips(p, clips, frame());
+    if (plain.leftOut) sayNotes(plain.notes);
+    if (!plain.created.length) return;
+    const room = insert ? openGapAt(p, frame(), pastedSpan(plain)) : null;
+    const r = room ? pasteClips(applyPreview(p, room.edits), clips, frame()) : plain;
     commitEdits(s, room ? withMarkers(p, room, r.edits) : r.edits);
     ui().select(r.created);
   });
 }
 
+/** The frames that the clips an operation added cover, from where the first starts to where the last ends. */
+function pastedSpan(r: OpResult): number {
+  const added = r.edits.flatMap((e) => (e.op === 'addClip' && r.created.includes(e.clip.id) ? [e.clip] : []));
+  return Math.max(...added.map(clipEnd)) - Math.min(...added.map((c) => c.start));
+}
+
 let recorder: VoiceRecorder | null = null;
 let recorderBusy = false;
+/** The timeline the take in progress was begun on. */
+let recordedOn: ID = MAIN;
+
+/** What ending a voiceover says when another timeline is open than the one it was begun on. */
+export const VOICEOVER_ELSEWHERE =
+  'Voiceover saved to the library. It was recorded on another timeline, so it was not placed.';
 
 export const MEDIA_ACCEPT = 'video/*,audio/*,image/*,.mkv,.mov,.ts,.cube,.srt,.vtt';
 
 export const cmd = {
   // ───────────────────────────────────────────────────────────── history ──
   undo(): void {
-    editing((s) => saySteps(s.store.undo(), 'undo', 'undone'));
+    editing((s, before) => {
+      const open = ui().seqPath.map((level) => level.seq);
+      const out = s.store.undo();
+      saySteps(out, 'undo', 'undone');
+      if (out.changed) sayElsewhere(before, s.store.get(), open, 'undo');
+    });
   },
   redo(): void {
-    editing((s) => saySteps(s.store.redo(), 'redo', 'redone'));
+    editing((s, before) => {
+      const open = ui().seqPath.map((level) => level.seq);
+      const out = s.store.redo();
+      saySteps(out, 'redo', 'redone');
+      if (out.changed) sayElsewhere(before, s.store.get(), open, 'redo');
+    });
   },
 
   // ─────────────────────────────────────────────────────────── transport ──
@@ -489,6 +642,16 @@ export const cmd = {
     s.player.seek(f);
     if (reveal) revealFrame(s.player.getFrame());
     if (ui().following !== null) ui().set({ following: null });
+  },
+  /**
+   * Go to a moment of the main timeline, which is where comments and markers are: out of whatever
+   * compound clip is open first.
+   */
+  seekMain(f: number): void {
+    const s = session();
+    if (!s) return;
+    leaveSequence(s, ui().seqPath.length);
+    cmd.seek(f);
   },
   step(delta: number): void {
     const s = session();
@@ -679,13 +842,16 @@ export const cmd = {
   },
 
   // ───────────────────────────────────────────────────────────── editing ──
-  /** Hold the frame under the playhead for two seconds (on the selected clip, else the top-most video). */
+  /**
+   * Hold the frame under the playhead for two seconds (on the selected clip, else the top-most
+   * video). The picture of a compound clip is held like a video clip's; its sound is not.
+   */
   freezeFrame(): void {
     editing((s, p) => {
       const f = frame();
       const under = (id: string): boolean => {
         const c = p.clips[id];
-        return !!c && c.type === 'video' && !!c.assetId && c.start <= f && f < clipEnd(c);
+        return !!c && c.type === 'video' && (!!c.assetId || isCompound(c)) && c.start <= f && f < clipEnd(c);
       };
       const order = new Map(tracksOf(p).video.map((t, i) => [t.id, i]));
       const pick =
@@ -782,6 +948,7 @@ export const cmd = {
   duplicate(): void {
     editing((s, p) => {
       const r = duplicateClips(p, effectiveSelection(p));
+      sayNotes(r.notes);
       if (!r.edits.length) return;
       commitEdits(s, withMarkers(p, r));
       ui().select(r.created);
@@ -966,7 +1133,8 @@ export const cmd = {
   setKeepPitch(on?: boolean): void {
     editing((_, p) => {
       const groups = rampGroups(p, effectiveSelection(p));
-      const sound = groups.flat().filter((id) => p.clips[id].type === 'audio');
+      // The sound of a compound clip plays at normal speed or not at all: it has no pitch to keep.
+      const sound = groups.flat().filter((id) => p.clips[id].type === 'audio' && !isCompound(p.clips[id]));
       if (!sound.length) toast('Select a sound clip to keep its pitch.', 'info');
       else patchClips(sound, { keepPitch: on ?? p.clips[sound[0]].keepPitch !== true });
     });
@@ -981,7 +1149,13 @@ export const cmd = {
   },
   /** Play the selected clips backwards or forwards, each at the speed it already has. */
   setReverse(reverse: boolean): void {
-    editing((s, p) => s.store.commit(reverseEdits(p, effectiveSelection(p), reverse)));
+    editing((s, p) => {
+      const ids = effectiveSelection(p);
+      // The sound of a compound clip does not play backwards, and then nothing is turned round.
+      const refused = speedRefusal(p, ids, { reverse });
+      if (refused) toast(refused, 'info');
+      else s.store.commit(reverseEdits(p, ids, reverse));
+    });
   },
   /**
    * Give the selected clips, or `clipIds`, an exact length by moving their ends, linked partners
@@ -1197,6 +1371,11 @@ export const cmd = {
   /** Toggle a marker at the playhead, or add one at `at` (a place picked with the pointer). */
   addMarker(at?: number): void {
     editing((s, p) => {
+      // The playhead inside a compound clip is on no frame of the main timeline, where markers are.
+      if (p.seq !== MAIN) {
+        toast(MAIN_ONLY, 'info');
+        return;
+      }
       const f = at ?? frame();
       const existing = Object.values(p.markers).find((m) => m.frame === f);
       if (existing) {
@@ -1225,6 +1404,11 @@ export const cmd = {
     const s = session();
     if (!s) return;
     const p = s.store.get();
+    // A compound clip has no markers, and its frames are not those the markers stand on.
+    if (p.seq !== MAIN) {
+      toast(MARKERS_ON_MAIN, 'info');
+      return;
+    }
     const to = markerBeside(p, frame(), dir);
     if (to !== null) cmd.seek(to);
     else if (!Object.keys(p.markers).length) toast('There are no markers yet. Press M to add one.', 'info');
@@ -1243,6 +1427,254 @@ export const cmd = {
         ? 'Comments and markers follow ripple edits.'
         : 'Comments and markers stay where they are through ripple edits.',
     );
+  },
+
+  // ────────────────────────────────────────────────────── compound clips ──
+  /**
+   * Put the selected clips into a compound clip, which takes their place: one clip on the timeline
+   * (two when they have sound) that shows a timeline of its own with those clips on it. Clips
+   * linked to the selected ones go in with them.
+   */
+  makeCompound(): void {
+    editing((s, p) => {
+      const made = makeCompound(
+        p,
+        ui().selection.filter((id) => p.clips[id]),
+        { now: Date.now() },
+      );
+      if (isRefused(made)) {
+        toast(made.refused, 'info');
+        return;
+      }
+      s.store.commit(made.edits);
+      ui().select(made.created);
+      sayNotes(made.notes);
+    });
+  },
+  /**
+   * Put the clips inside a compound clip back on the timeline in its place: the selected compound
+   * clip, or the one a menu names. What the compound clip has of its own (an effect, a grade, a
+   * fade) cannot come out with them, so that is asked about first. Every other clip that shows
+   * the same compound clip stays as it is, and so does its entry in the library.
+   */
+  async takeApart(clipId?: ID): Promise<void> {
+    const s = session();
+    if (!s) return;
+    if (!mayEdit(s.getMeta())) {
+      refuseEdit(s.getMeta());
+      return;
+    }
+    const clip = compoundFor(s.store.get(), clipId);
+    if (typeof clip === 'string') {
+      toast(clip, 'info');
+      return;
+    }
+    const plan = takeApart(s.store.get(), clip.id);
+    if (isRefused(plan)) {
+      toast(plan.refused, 'info');
+      return;
+    }
+    if (plan.dropped.length) {
+      const go = await confirm({
+        title: `Take apart “${clipLabel(s.store.get(), clip)}”?`,
+        message: `This compound clip has its own ${plan.dropped.join(', ')}. The clips inside come out without them. Take apart?`,
+        confirmLabel: 'Take apart',
+      });
+      // The question was about that clip in the project that was open when it was asked.
+      if (!go || session() !== s || !mayEdit(s.getMeta())) return;
+    }
+    // The project may have changed while the question stood, so the edits are worked out now.
+    const p = s.store.get();
+    if (!p.clips[clip.id]) return;
+    const apart = takeApart(p, clip.id);
+    if (isRefused(apart)) {
+      toast(apart.refused, 'info');
+      return;
+    }
+    s.store.commit(apart.edits);
+    ui().select(apart.created);
+    sayNotes(apart.notes);
+  },
+  /**
+   * Open a compound clip: the timeline and the viewer show its inside, and every edit is made
+   * there, until `backToParent`. The selected compound clip, or the one named. Looking inside
+   * changes nothing, so someone who may only view can do it too.
+   */
+  openCompound(clipId?: ID): void {
+    const s = session();
+    if (!s) return;
+    const p = s.store.get();
+    const clip = compoundFor(p, clipId);
+    if (typeof clip === 'string') {
+      toast(clip, 'info');
+      return;
+    }
+    if (clip.seqId == null || !sequenceOf(p, clip.seqId)) {
+      toast(COMPOUND_MISSING, 'info');
+      return;
+    }
+    // Going somewhere of one's own accord ends following someone else around.
+    if (ui().following !== null) ui().set({ following: null });
+    enterSequence(s, clip.seqId, clip.id);
+  },
+  /** Open a compound clip by its entry in the library, through no clip in particular. */
+  openSequence(seq: ID): void {
+    const s = session();
+    if (!s) return;
+    if (seq === MAIN) {
+      cmd.backToParent(ui().seqPath.length);
+      return;
+    }
+    if (!sequenceOf(s.store.get(), seq)) {
+      toast(COMPOUND_MISSING, 'info');
+      return;
+    }
+    if (ui().following !== null) ui().set({ following: null });
+    enterSequence(s, seq);
+  },
+  /**
+   * Go back out of the open compound clip to the timeline it was opened from, or `levels` steps
+   * out at once (a breadcrumb further up the path).
+   */
+  backToParent(levels = 1): void {
+    const s = session();
+    if (!s) return;
+    if (!ui().seqPath.length) {
+      toast(ON_MAIN, 'info');
+      return;
+    }
+    if (levels < 1) return;
+    if (ui().following !== null) ui().set({ following: null });
+    leaveSequence(s, levels);
+  },
+  /**
+   * Give a compound clip contents of its own: a copy of what it shows, which this clip (its
+   * picture and its sound) shows from then on, so that changing it changes no other clip.
+   */
+  makeIndependent(clipId?: ID): void {
+    editing((s, p) => {
+      const clip = compoundFor(p, clipId);
+      if (typeof clip === 'string') {
+        toast(clip, 'info');
+        return;
+      }
+      const made = makeIndependent(p, clip.id, Date.now());
+      if (isRefused(made)) {
+        toast(made.refused, 'info');
+        return;
+      }
+      s.store.commit(made.edits);
+      const name = sequenceOf(s.store.get(), made.seq)?.name;
+      if (name) toast(`This clip now shows its own copy, “${name}”.`, 'success');
+    });
+  },
+  /** Give a compound clip another name, in the library and on every clip that shows it. */
+  renameSequence(seq: ID, name: string): void {
+    editing((s, p) => {
+      const edits = renameSequence(p, seq, name);
+      if (edits.length) s.store.commit(edits);
+    });
+  },
+  /**
+   * Copy a compound clip in the library: a second one with the same contents, which nothing shows
+   * yet. Returns the copy's sequence, for the library to point at, or null when none was made.
+   */
+  duplicateSequence(seq: ID): ID | null {
+    let copy: ID | null = null;
+    editing((s, p) => {
+      const made = duplicateSequence(p, seq, Date.now());
+      if (isRefused(made)) {
+        toast(made.refused, 'info');
+        return;
+      }
+      s.store.commit(made.edits);
+      copy = made.seq;
+    });
+    return copy;
+  },
+  /**
+   * Delete a compound clip from the library, with everything in it and every clip that shows it,
+   * on whichever timeline. While clips show it that is asked about first. Whoever has it open is
+   * put back on the main timeline, this person included.
+   */
+  async deleteSequence(seq: ID): Promise<void> {
+    const s = session();
+    if (!s) return;
+    if (!mayEdit(s.getMeta())) {
+      refuseEdit(s.getMeta());
+      return;
+    }
+    const root = s.store.root();
+    const named = seq === MAIN ? null : sequenceOf(root, seq);
+    if (!named) return;
+    const shown = usesOf(root, seq);
+    if (shown) {
+      const everyone = s.getMeta().shared ? ', for everyone working on the project' : '';
+      const go = await confirm({
+        title: `Delete “${named.name}”?`,
+        message:
+          (shown === 1
+            ? `1 clip shows this compound clip. It is removed with it${everyone}.`
+            : `${shown} clips show this compound clip. They are removed with it${everyone}.`) +
+          ' Undo brings everything back.',
+        confirmLabel: 'Delete compound clip',
+        danger: true,
+      });
+      // The question was about the project that was open when it was asked.
+      if (!go || session() !== s || !mayEdit(s.getMeta())) return;
+    }
+    // What shows it may have changed while the question stood, so the edits are worked out now.
+    const edits = deleteSequence(s.store.get(), seq);
+    if (edits.length) s.store.commit(edits);
+  },
+  /**
+   * Delete every compound clip that nothing shows any more. The ones that are open, and those
+   * they show, are kept: someone is working in them.
+   */
+  deleteUnusedSequences(): void {
+    editing((s, p) => {
+      const unused = deleteUnusedSequences(
+        p,
+        ui().seqPath.map((level) => level.seq),
+      );
+      if (!unused.count) {
+        toast('No compound clip is unused.', 'info');
+        return;
+      }
+      s.store.commit(unused.edits);
+      toast(`Deleted ${count(unused.count, 'unused compound clip')}.`, 'success');
+    });
+  },
+  /**
+   * Put a compound clip from the library on the open timeline at the playhead, which then stands
+   * after it, or at `at` (a place and tracks picked with the pointer).
+   */
+  addCompound(
+    seq: ID,
+    at: { frame?: number; videoTrackId?: ID | null; audioTrackId?: ID | null } = {},
+  ): void {
+    editing((s, p) => {
+      const r = addCompoundToTimeline(p, seq, { ...at, frame: at.frame ?? frame() });
+      if (isRefused(r)) {
+        toast(r.refused, 'info');
+        return;
+      }
+      s.store.commit(r.edits);
+      ui().select(r.created);
+      if (at.frame !== undefined || !r.created.length) return;
+      const now = s.store.get();
+      cmd.seek(Math.max(...r.created.map((id) => clipEnd(now.clips[id]))));
+    });
+  },
+  /**
+   * Follow someone: go where they are and stay with them, on whichever timeline they have open.
+   * `null` stops following. A person who has left cannot be followed.
+   */
+  follow(clientId: number | null): void {
+    const s = session();
+    if (!s) return;
+    if (clientId !== null && !s.peers.get().some((peer) => peer.clientId === clientId)) return;
+    ui().set({ following: clientId });
   },
 
   // ─────────────────────────────────────────────── effects & transitions ──
@@ -1370,13 +1802,20 @@ export const cmd = {
 
   // ───────────────────────────────────────────────────────────────── view ──
   zoom(factor: number, anchorX?: number): void {
-    ui().set(zoomView(ui(), factor, timelineWidth, frame(), anchorX));
+    ui().set(zoomView(ui(), factor, getTimelineWidth(), frame(), anchorX));
   },
   zoomFit(): void {
     const s = session();
     if (!s) return;
-    const end = Math.max(sequenceEnd(s.store.get()), secondsToFrame(10, s.store.get().settings));
-    ui().set(fitView(0, end, timelineWidth));
+    const p = s.store.get();
+    // The inside of a compound clip keeps the frames its clips had outside, which can be far from
+    // zero: what is fitted there is the stretch its contents cover.
+    const span = p.seq === MAIN ? null : sequenceSpan(p, p.seq);
+    if (span) ui().set(fitView(span.start, span.end, getTimelineWidth()));
+    else {
+      const end = Math.max(sequenceEnd(p), secondsToFrame(10, p.settings));
+      ui().set(fitView(0, end, getTimelineWidth()));
+    }
   },
   /** Fill the timeline with the selected clips, or with the marked range when nothing is selected. */
   zoomToSelection(): void {
@@ -1389,9 +1828,9 @@ export const cmd = {
     const range = s.player?.getState().range;
     if (clips.length) {
       ui().set(
-        fitView(Math.min(...clips.map((c) => c.start)), Math.max(...clips.map(clipEnd)), timelineWidth),
+        fitView(Math.min(...clips.map((c) => c.start)), Math.max(...clips.map(clipEnd)), getTimelineWidth()),
       );
-    } else if (range) ui().set(fitView(range.in, range.out, timelineWidth));
+    } else if (range) ui().set(fitView(range.in, range.out, getTimelineWidth()));
     else toast('Select clips or mark a range to zoom to.', 'info');
   },
 
@@ -1405,7 +1844,7 @@ export const cmd = {
     if (!s || recorderBusy) return;
     if (!recorder) {
       if (!s.canEdit) {
-        refuseEdit(s.getMeta().role, 'error');
+        refuseEdit(s.getMeta(), 'error');
         return;
       }
       recorderBusy = true;
@@ -1437,6 +1876,7 @@ export const cmd = {
       } finally {
         recorderBusy = false;
       }
+      recordedOn = s.store.looking();
       ui().set({ recording: { startFrame: frame(), startedAt: performance.now() } });
       s.getMeta().player?.play();
       return;
@@ -1454,6 +1894,12 @@ export const cmd = {
       while (taken.has(`Voiceover ${n}.wav`)) n++;
       const [asset] = await s.importFiles([new File([blob], `Voiceover ${n}.wav`, { type: 'audio/wav' })]);
       if (!asset) return;
+      // The frame the take began at is a frame of the timeline that was open then. With another
+      // one open by now it names a different moment, so the take is left for the person to place.
+      if (s.store.looking() !== recordedOn) {
+        toast(VOICEOVER_ELSEWHERE);
+        return;
+      }
       // Start the clip where recording began; skip the input latency so speech lines up with picture.
       const r = addAssetToTimeline(s.store.get(), asset, {
         frame: info?.startFrame ?? 0,
@@ -1491,7 +1937,7 @@ export const cmd = {
     const s = session();
     if (!s) return;
     if (!s.canEdit) {
-      refuseEdit(s.getMeta().role, 'error');
+      refuseEdit(s.getMeta(), 'error');
       return;
     }
     const p = s.store.get();
@@ -1601,8 +2047,8 @@ export const cmd = {
   async loadSample(): Promise<void> {
     const s = session();
     if (!s) return;
-    if (!canEdit(s.getMeta().role)) {
-      refuseEdit(s.getMeta().role);
+    if (!mayEdit(s.getMeta())) {
+      refuseEdit(s.getMeta());
       return;
     }
     const names = ['dusk.mp4', 'fractal.mp4', 'aurora.mp4', 'pulse.ogg'];
@@ -1624,11 +2070,14 @@ export const cmd = {
     const by = (n: string) => assets.find((a) => a.name === n);
     const [a, b, c, music] = [by('dusk.mp4'), by('fractal.mp4'), by('aurora.mp4'), by('pulse.ogg')];
     if (!a || !b || !c) return;
-    let p = s.store.get();
+    // The sample edit is a programme: it is put together on the main timeline, when that is empty,
+    // whichever timeline is open.
+    let p = s.store.root();
     if (sequenceEnd(p) > 0) {
       toast('Sample media added to the pool', 'success');
       return;
     }
+    leaveSequence(s, ui().seqPath.length);
     const fps = p.settings.fpsNum / p.settings.fpsDen;
     const { video, audio } = tracksOf(p);
     const edits: Edit[] = [];
@@ -1703,8 +2152,15 @@ export const cmd = {
     cmd.zoomFit();
     toast('Sample project loaded — press Space to play', 'success');
   },
+  /**
+   * Captions from a subtitle file, as titles on a track of their own. They are the programme's, and
+   * their times are its times: they go onto the main timeline, whichever timeline is open, which is
+   * also where exporting captions takes them from.
+   */
   importSubtitles(text: string): void {
-    editing((s, p) => {
+    editing((s) => {
+      const p = s.store.root();
+      const inside = s.store.get().seq !== MAIN;
       const cues = parseSubtitles(text);
       if (!cues.length) {
         toast('No subtitles found in that file.', 'error');
@@ -1737,22 +2193,28 @@ export const cmd = {
         working = applyPreview(working, r.edits);
       }
       s.store.commit(edits);
-      toast(`Added ${cues.length} captions`, 'success');
+      toast(`Added ${cues.length} captions${inside ? ' to the main timeline' : ''}`, 'success');
     });
   },
   /** A CMX 3600 edit decision list of the cut, for conforming in another editor. */
   exportEdl(): void {
     const s = session();
     if (!s) return;
-    const p = s.store.get();
+    // The cut is the main timeline's, whichever timeline is open. A compound clip on it has no
+    // file to list, and the person is told how many were left out.
+    const p = s.store.root();
     const edl = toEdl(p);
+    const leftOut = edlNotice(p);
     if (!/^\d{3} /m.test(edl)) {
-      toast('There are no media clips to list.', 'info');
+      toast(said('There are no media clips to list.', leftOut), 'info');
       return;
     }
     downloadBlob(new Blob([edl], { type: 'text/plain' }), `${safeName(p.settings.name)}.edl`);
     toast(
-      'EDL exported: cuts, source ranges and speed changes. A speed ramp is written at its average speed. Effects and titles are not part of an EDL.',
+      said(
+        'EDL exported: cuts, source ranges and speed changes. A speed ramp is written at its average speed. Effects and titles are not part of an EDL.',
+        leftOut,
+      ),
     );
   },
 
@@ -1760,19 +2222,27 @@ export const cmd = {
    * Write captions as an .srt file: the selected text clips, else what is on the caption tracks,
    * so that titles and lower thirds do not come out as subtitles (see `captionClips`). `trackId`
    * exports one track, whatever it is called.
+   *
+   * Subtitles are those of the main timeline, whichever timeline is open: a selection or a track
+   * inside a compound clip names nothing there. Titles inside compound clips are left out, and the
+   * person is told how many.
    */
   exportSubtitles(trackId?: ID): void {
     const s = session();
     if (!s) return;
-    const p = s.store.get();
+    const p = s.store.root();
+    const leftOut = srtNotice(p);
     const { clips, from, tracks } = captionClips(p, ui().selection, trackId);
     const where =
       tracks.length === 1 ? tracks[0].name || trackLabel(p, tracks[0]) : `${tracks.length} caption tracks`;
     if (!clips.length) {
       toast(
-        from === 'everything'
-          ? 'There are no text clips to export.'
-          : `There is no text on ${where} to export.`,
+        said(
+          from === 'everything'
+            ? 'There are no text clips to export.'
+            : `There is no text on ${where} to export.`,
+          leftOut,
+        ),
         'info',
       );
       return;
@@ -1788,18 +2258,22 @@ export const cmd = {
     );
     const several = tracks.length > 1 ? ' Hide a caption track to leave it out.' : '';
     toast(
-      from === 'selection'
-        ? `Exported ${count(cues.length, 'selected caption')}.`
-        : from === 'everything'
-          ? `Exported all ${count(cues.length, 'text clip')}, titles included. To leave titles out, select the captions or keep them on a track named “${CAPTION_TRACK}”.`
-          : `Exported ${count(cues.length, 'caption')} from ${where}.${several}`,
+      said(
+        from === 'selection'
+          ? `Exported ${count(cues.length, 'selected caption')}.`
+          : from === 'everything'
+            ? `Exported all ${count(cues.length, 'text clip')}, titles included. To leave titles out, select the captions or keep them on a track named “${CAPTION_TRACK}”.`
+            : `Exported ${count(cues.length, 'caption')} from ${where}.${several}`,
+        leftOut,
+      ),
       from === 'everything' ? 'info' : 'success',
     );
   },
   saveProjectFile(): void {
     const s = session();
     if (!s) return;
-    const p = s.store.get();
+    // All of the project, from its main timeline, whichever timeline is open.
+    const p = s.store.root();
     downloadBlob(
       new Blob([serializeProject(p)], { type: 'application/json' }),
       `${safeName(p.settings.name)}.tandem`,
@@ -1845,15 +2319,16 @@ export const cmd = {
     const s = session();
     if (!s) return;
     if (!s.canEdit) {
-      refuseEdit(s.getMeta().role);
+      refuseEdit(s.getMeta());
       return;
     }
     const parsed = await pickProjectFile();
     if (!parsed) return;
-    const open = s.store.get();
+    const open = s.store.root();
+    const { clips, tracks } = contentsOf(open);
     const contents = [
-      count(Object.keys(open.clips).length, 'clip'),
-      count(Object.keys(open.tracks).length, 'track'),
+      count(clips, 'clip'),
+      count(tracks, 'track'),
       count(Object.keys(open.assets).length, 'media file'),
     ];
     const everyone = s.getMeta().shared ? ' for everyone working on it' : '';
@@ -1869,6 +2344,9 @@ export const cmd = {
     // The question was about the project that was open when it was asked.
     if (!go || session() !== s) return;
     editing((s) => {
+      // Another project takes the place of this one, and opens on its main timeline as any does:
+      // the compound clip that was open here is not one of its own.
+      leaveSequence(s, ui().seqPath.length);
       // What the file says about uploads was true of the project it was saved from. The session
       // keeps what the server holds of this one.
       s.replaceProject(withUploads(parsed, () => false));

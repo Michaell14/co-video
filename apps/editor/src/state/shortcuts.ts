@@ -35,7 +35,7 @@ function typeIntoTitle(): void {
   const session = currentSession();
   if (!session) return;
   if (!session.canEdit) {
-    refuseEdit(session.getMeta().role);
+    refuseEdit(session.getMeta());
     return;
   }
   const { selection } = ui();
@@ -461,6 +461,42 @@ export const COMMANDS: Command[] = [
   },
   { id: 'link', title: 'Link clips', group: 'Timeline', keys: ['mod+g'], run: () => cmd.link() },
   { id: 'unlink', title: 'Unlink clips', group: 'Timeline', keys: ['mod+shift+g'], run: () => cmd.unlink() },
+  {
+    id: 'make-compound',
+    title: 'Make compound clip',
+    group: 'Timeline',
+    keys: ['alt+g'],
+    run: () => cmd.makeCompound(),
+  },
+  {
+    id: 'take-apart',
+    title: 'Take apart compound clip',
+    group: 'Timeline',
+    keys: ['alt+shift+g'],
+    run: () => void cmd.takeApart(),
+  },
+  // Enter opens the selected compound clip as well: it is handled where Enter on a title is,
+  // because Enter belongs to whatever has the focus first.
+  { id: 'open-compound', title: 'Open compound clip', group: 'Timeline', run: () => cmd.openCompound() },
+  {
+    id: 'back-to-parent',
+    title: 'Back to parent timeline',
+    group: 'Timeline',
+    keys: ['u'],
+    run: () => cmd.backToParent(),
+  },
+  {
+    id: 'make-independent',
+    title: 'Make independent copy',
+    group: 'Timeline',
+    run: () => cmd.makeIndependent(),
+  },
+  {
+    id: 'delete-unused-compounds',
+    title: 'Delete unused compound clips',
+    group: 'Timeline',
+    run: () => cmd.deleteUnusedSequences(),
+  },
   {
     id: 'snapping',
     title: 'Toggle snapping',

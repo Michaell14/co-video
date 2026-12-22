@@ -10,12 +10,13 @@ import {
   UserRound,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import * as Y from 'yjs';
-import { canEdit, initials, ProjectStore, USER_COLORS, type Role, type VersionInfo } from '@tandem/core';
+import { canEdit, initials, USER_COLORS, type Role, type VersionInfo } from '@tandem/core';
 import { navigate } from '../../App';
 import { api } from '../../session/api';
 import { usePeers, useSession, useSessionMeta } from '../../session/hooks';
 import { deleteLocalProject } from '../../session/projects';
+import { projectOfVersion } from '../../session/whole';
+import { refuseEdit } from '../../state/access';
 import { confirm } from '../../ui/confirm';
 import { Button, Dialog, Segmented, TextField, toast } from '../../ui/core';
 import { focusables, handFocus } from '../../ui/layers';
@@ -321,10 +322,14 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
     setRestoring(v.id);
     try {
       const data = await api.versionData(session.id, token, v.id);
-      const doc = new Y.Doc();
-      Y.applyUpdate(doc, data);
-      const snapshot = new ProjectStore(doc).get();
-      session.replaceProject(snapshot);
+      // The question stood and the version was fetched: the project may no longer take edits
+      // from this person, and then nothing was restored.
+      if (!session.canEdit) {
+        refuseEdit(session.getMeta(), 'error');
+        return;
+      }
+      // All of the version takes the place of all of the project, whichever timeline is open.
+      session.replaceProject(projectOfVersion(data));
       toast(`Restored “${v.name}”`, 'success');
       onClose();
     } catch (err) {

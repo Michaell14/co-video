@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { TriangleAlert } from 'lucide-react';
+import { canEdit } from '@tandem/core';
 import { Splash, navigate } from '../../App';
 import { SessionContext, setCurrentSession, useSession, useSessionMeta } from '../../session/hooks';
 import { Session } from '../../session/session';
+import { NEWER_NOTICE } from '../../state/access';
 import { cmd } from '../../state/commands';
 import { handleKey } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
@@ -76,6 +79,8 @@ export function Editor({ projectId, token }: { projectId: string; token: string 
         revealAsset: null,
         revealEffects: [],
         poolSelection: [],
+        // The next project opens on its main timeline.
+        seqPath: [],
       });
       if (opened) {
         setCurrentSession(null);
@@ -239,6 +244,17 @@ function Workspace() {
     >
       <TopBar />
       <div className="work">
+        {/* Said for as long as it holds, and only to someone whose access would let them edit:
+            every edit they try does nothing until then. */}
+        {meta.newer && canEdit(meta.role) && (
+          <p className="callout callout--warn work__notice" role="alert">
+            <TriangleAlert />
+            <span>{NEWER_NOTICE}</span>
+            <Button size="sm" onClick={() => window.location.reload()}>
+              Reload
+            </Button>
+          </p>
+        )}
         <div
           className="work__top"
           data-resizing={resizing || undefined}

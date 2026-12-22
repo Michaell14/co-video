@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { formatTimecode, initials, type Comment, type ProjectSettings } from '@tandem/core';
+import { formatTimecode, initials, MAIN, type Comment, type ProjectSettings } from '@tandem/core';
 import {
   useComments,
   useFrame,
@@ -18,9 +18,9 @@ import {
   useSession,
   useSessionMeta,
 } from '../../session/hooks';
-import { cmd } from '../../state/commands';
+import { cmd, MAIN_ONLY } from '../../state/commands';
 import { useUI } from '../../state/ui';
-import { Button, cx, IconButton, tip } from '../../ui/core';
+import { Button, cx, IconButton, tip, toast } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import './collab.css';
 
@@ -92,6 +92,12 @@ export function CommentsPanel() {
   const post = () => {
     const body = text.trim();
     if (!body) return;
+    // A comment is pinned to a frame of the main timeline, and the playhead inside a compound
+    // clip is on none. What was written stays in the box.
+    if (session.store.looking() !== MAIN) {
+      toast(MAIN_ONLY, 'info');
+      return;
+    }
     session.review.add({
       frame: Math.floor(meta.player?.getFrame() ?? 0),
       text: body,
@@ -240,7 +246,7 @@ const CommentCard = memo(function CommentCard({
         )}
         <button
           className="comment__tc mono"
-          onClick={() => cmd.seek(c.frame)}
+          onClick={() => cmd.seekMain(c.frame)}
           {...tip('Jump to this moment')}
         >
           {tc}

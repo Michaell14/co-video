@@ -176,7 +176,7 @@ describe('duplicateClips', () => {
 
   it('does nothing without clips to copy', () => {
     const f = fixture();
-    expect(duplicateClips(f.p, ['nope'])).toEqual({ edits: [], created: [], spans: [] });
+    expect(duplicateClips(f.p, ['nope'])).toEqual({ edits: [], created: [], spans: [], notes: [] });
   });
 
   it('says how much room it made, and none when the space was free', () => {

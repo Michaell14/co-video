@@ -61,6 +61,7 @@ import { decoderGap } from '@tandem/engine';
 import { usePeers, useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { cmd, effectiveSelection, revealFrame, withMarkers } from '../../state/commands';
 import {
+  copyNotes,
   edgeCuts,
   edgeRange,
   openGapAt,
@@ -1034,8 +1035,13 @@ export function Lanes({ lanes, height, width, live }: Props) {
               trackId: m.trackId,
             }));
             const r = pasteClips(plan.project, copies, Math.min(...copies.map((c) => c.start)));
-            commit([...(plan.prefix ?? []), ...r.edits]);
-            ui().select(r.created);
+            // The copy of a compound clip shows the same compound clip. One that cannot be made,
+            // because nothing is left of what it would show, is said and not passed over.
+            if (r.leftOut) toast(copyNotes(r.notes).join(' '));
+            if (r.created.length) {
+              commit([...(plan.prefix ?? []), ...r.edits]);
+              ui().select(r.created);
+            }
           } else commit(plan.commit);
         }
         session.setPresence({ dragging: null });

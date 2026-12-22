@@ -7,6 +7,7 @@ import {
   formatClock,
   formatTimecode,
   framesToSeconds,
+  rootOf,
   FRAME_RATE_PRESETS,
   sequenceEnd,
   type Fps,
@@ -30,6 +31,7 @@ import {
 } from '@tandem/engine';
 import { usePlayerState, useProject, useSession } from '../../session/hooks';
 import { cmd, downloadBlob } from '../../state/commands';
+import { leaveSequence, rangeOfMain } from '../../state/sequences';
 import { useUI } from '../../state/ui';
 import { Button, Dialog, NumberField, Segmented, Select, tip, toast } from '../../ui/core';
 import { describeSize } from '../../ui/labels';
@@ -215,8 +217,11 @@ function ProblemList({
 
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   const session = useSession();
-  const project = useProject((p) => p);
-  const range = usePlayerState().range;
+  // What is exported is the main timeline, with the range that is marked on it, whichever
+  // compound clip is open: a range marked inside one is that timeline's own.
+  const project = useProject(rootOf);
+  const seqPath = useUI((u) => u.seqPath);
+  const range = rangeOfMain(seqPath, usePlayerState().range);
   const s = project.settings;
   const hdrProject = s.colorMode !== 'sdr';
   const native: ExportDynamicRange = hdrProject ? (s.colorMode === 'hdr-hlg' ? 'hlg' : 'pq') : 'sdr';
@@ -394,7 +399,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     if (encoding && !(verdict ?? (await askEncoder(encoding))).accepted) return;
     if (closed.current) return;
     const resolver = session.exportResolver();
-    const now = session.store.get();
+    const now = session.store.root();
     // The list on screen stands for what is being exported unless the project or the range has
     // changed under it, or it has not arrived yet. Then the look is taken now, and whatever the
     // person has not been shown is shown first: going ahead takes a second, informed press.
@@ -463,7 +468,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       warnings: [],
     });
     try {
-      const result = await exportProject(session.store.get(), resolver, settings, {
+      const result = await exportProject(session.store.root(), resolver, settings, {
         writable,
         signal: ctrl.signal,
         onProgress: (progress) => {
@@ -524,6 +529,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   };
   const show = (place: ProblemPlace) => {
     close();
+    // A problem is that of a clip on the main timeline, and is shown there.
+    leaveSequence(session, useUI.getState().seqPath.length);
     useUI.getState().select([place.clipId]);
     cmd.seek(place.frame);
   };
@@ -920,6 +927,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                 onChange={(r) => update({ range: r === 'inout' && !range ? 'all' : r })}
               />
             </Row>
+            {seqPath.length > 0 && (
+              <p className="form__hint" style={{ margin: 0 }}>
+                Exports the main timeline.
+              </p>
+            )}
             {!range && (
               <p className="form__hint" style={{ margin: 0 }}>
                 Press I and O on the timeline to mark a range.

@@ -4,8 +4,11 @@ import {
   addTrack,
   applyEdits,
   clipEnd,
+  everyClip,
+  everySequence,
   findFreeTrack,
   isRegionFree,
+  memoByRef,
   type AddAssetOptions,
   type Asset,
   type Clip,
@@ -30,17 +33,48 @@ export function assetsUsedBy(clips: Iterable<Clip>): Set<ID> {
   return used;
 }
 
+/** The assets the clips of one timeline use, found once for each state of its clips. */
+const usedOn = memoByRef((clips: Project['clips']) => assetsUsedBy(Object.values(clips)));
+
 /**
- * The files of the pool that no clip uses, oldest first. A clip counts wherever it is: on a track
- * that is locked, hidden or muted, and among the clips whose track is gone for the moment (`lost`:
+ * Whether some clip of the project uses the file: on the main timeline or inside any compound
+ * clip, whichever of them `p` shows. However many cards ask, a timeline is gone through once for
+ * each state of its clips.
+ */
+export function assetUsed(p: Project, id: ID): boolean {
+  for (const s of Object.values(everySequence(p))) if (usedOn(s.clips).has(id)) return true;
+  return false;
+}
+
+/**
+ * The files of the pool that no clip uses, oldest first. A clip counts wherever it is: on the main
+ * timeline or inside a compound clip, whichever of them `p` shows, on a track that is locked,
+ * hidden or muted, and among the clips whose track is gone for the moment (`lost`:
  * `ProjectStore.hiddenClips`). Those are not in the project as it shows, but an undo of the
  * track's removal brings them back, and they want their files then.
  */
 export function unusedAssets(p: Project, lost: readonly Clip[] = []): Asset[] {
-  const used = assetsUsedBy([...Object.values(p.clips), ...lost]);
+  const used = assetsUsedBy([...everyClip(p), ...lost]);
   return Object.values(p.assets)
     .filter((asset) => !used.has(asset.id))
     .sort((a, b) => a.createdAt - b.createdAt || a.name.localeCompare(b.name));
+}
+
+/**
+ * The edits that take files out of the project, with the clips that show them and the grades that
+ * use them as a LUT: on the main timeline and inside every compound clip, whichever of them `p`
+ * shows. A file is gone for all of them at once, and a clip left without its file plays nothing.
+ */
+export function removalEdits(p: Project, ids: readonly ID[]): Edit[] {
+  const gone = new Set(ids);
+  const edits: Edit[] = [];
+  for (const c of everyClip(p)) {
+    if (c.assetId && gone.has(c.assetId)) edits.push({ op: 'removeClip', id: c.id });
+    else if (c.grade?.lutId && gone.has(c.grade.lutId))
+      edits.push({ op: 'updateClip', id: c.id, patch: { grade: { ...c.grade, lutId: null } } });
+  }
+  for (const id of ids) if (p.assets[id]) edits.push({ op: 'removeAsset', id });
+  return edits;
 }
 
 /** How a press on a card changes the selection: it alone, added to or taken from it, or a run up to it. */

@@ -10,6 +10,7 @@ import { api } from '../../session/api';
 import { copyProjectMedia } from '../../session/mediaStore';
 import { createProject, deleteLocalProject, idbName, whenSynced } from '../../session/projects';
 import { registry, type ProjectEntry } from '../../session/registry';
+import { copyOfProject, notUploaded } from '../../session/whole';
 import { whyNotDeleted } from './deletion';
 
 /** Run `fn` on the stored copy of a project. Whatever it commits is on the device when this resolves. */
@@ -26,12 +27,6 @@ async function withStored<T>(id: string, fn: (store: ProjectStore) => T): Promis
     store.destroy();
     doc.destroy();
   }
-}
-
-/** A new project is its own: nothing of it is on the server yet, whatever its source says. */
-function notUploaded(project: Project): Project {
-  const assets = Object.values(project.assets).map((a) => [a.id, { ...a, uploaded: false }]);
-  return { ...project, assets: Object.fromEntries(assets) };
 }
 
 const NEVER_OPENED = 'Open this project once on this device first: nothing of it is stored here yet.';
@@ -57,10 +52,10 @@ export async function renameProject(entry: ProjectEntry, name: string): Promise<
  * the copy's id.
  */
 export async function duplicateProject(entry: ProjectEntry): Promise<string> {
-  const source = await withStored(entry.id, (store) => (store.isEmpty() ? null : store.get()));
+  // All of it: the main timeline and the inside of every compound clip.
+  const source = await withStored(entry.id, (store) => (store.isEmpty() ? null : store.root()));
   if (!source) throw new Error(NEVER_OPENED);
-  const name = `${source.settings.name} copy`;
-  const copy = notUploaded({ ...source, settings: { ...source.settings, name } });
+  const copy = copyOfProject(source);
   const id = await createProject(copy.settings, copy);
   const media = Object.keys(copy.assets);
   if (media.length) await copyProjectMedia(entry.id, id, media);

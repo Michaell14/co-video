@@ -42,9 +42,34 @@ export interface SourceMarks {
   at: number | null;
 }
 
+/**
+ * One step into a compound clip: the sequence that was gone into, and what the timeline it was
+ * gone into from looked like at that moment, to come back to.
+ */
+export interface SeqLevel {
+  /** The sequence that was opened. */
+  seq: ID;
+  /** The clip it was opened through, on the timeline it was opened from; null when it was opened by name. */
+  via: ID | null;
+  /** The playhead of the timeline it was opened from, as it stood then. */
+  frame: number;
+  /** That timeline's marked range. */
+  range: { in: number; out: number } | null;
+  /** Its scroll and its zoom. */
+  scrollX: number;
+  ppf: number;
+}
+
 export interface UIState {
   selection: ID[];
   selectedTransition: { clipId: ID; side: 'in' | 'out' } | null;
+  /**
+   * The compound clips that are open, each inside the one before it: empty on the main timeline.
+   * The last one is the timeline being edited, which is the sequence the project store looks at.
+   * It changes through `enterSequence` and `leaveSequence` (state/sequences.ts) and never by hand,
+   * and it is not kept from one visit to the next.
+   */
+  seqPath: SeqLevel[];
   tool: Tool;
   snapping: boolean;
   rippleMode: boolean;
@@ -267,6 +292,7 @@ const persisted = readPrefs(
 export const useUI = create<UIState>((set, get) => ({
   selection: [],
   selectedTransition: null,
+  seqPath: [],
   tool: 'select',
   snapping: persisted.snapping,
   rippleMode: false,

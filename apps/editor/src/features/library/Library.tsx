@@ -37,12 +37,10 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  canEdit,
   EFFECT_CATEGORIES,
   EFFECTS,
   formatBytes,
   formatClock,
-  memoByRef,
   TRANSITION_CATEGORIES,
   TRANSITIONS,
   type Asset,
@@ -64,7 +62,15 @@ import { handFocus, usingKeyboard } from '../../ui/layers';
 import { onTabListKey } from '../editor/tabs';
 import { decodeNotice } from './fault';
 import { FxThumb } from './fxPreview';
-import { assetsUsedBy, picked, replaceTarget, restOfDrop, unusedAssets, type PickMode } from './pool';
+import {
+  assetUsed,
+  picked,
+  removalEdits,
+  replaceTarget,
+  restOfDrop,
+  unusedAssets,
+  type PickMode,
+} from './pool';
 import { search } from './search';
 import { tileToward } from './tiles';
 import './library.css';
@@ -306,24 +312,12 @@ export function Library() {
 // ───────────────────────────────────────────────────────────────── media ──
 
 /**
- * The assets some clip uses, as its media or as the LUT of its grade. Found once for each state of
- * the clips, however many cards ask.
+ * Take files out of the project, with the clips that show them and the grades that use them as a
+ * LUT, on every timeline of it (`removalEdits`).
  */
-const usedAssets = memoByRef((clips: Project['clips']) => assetsUsedBy(Object.values(clips)));
-
-/** Take files out of the project, with the clips that show them and the grades that use them as a LUT. */
 function removeAssets(ids: ID[]): void {
   const p = currentSession()?.store.get();
-  if (!p) return;
-  const gone = new Set(ids);
-  const edits: Edit[] = [];
-  for (const c of Object.values(p.clips)) {
-    if (c.assetId && gone.has(c.assetId)) edits.push({ op: 'removeClip', id: c.id });
-    else if (c.grade?.lutId && gone.has(c.grade.lutId))
-      edits.push({ op: 'updateClip', id: c.id, patch: { grade: { ...c.grade, lutId: null } } });
-  }
-  for (const id of ids) if (p.assets[id]) edits.push({ op: 'removeAsset', id });
-  commit(edits);
+  if (p) commit(removalEdits(p, ids));
 }
 
 /**
@@ -336,10 +330,10 @@ async function mayRemove(ids: ID[]): Promise<boolean> {
   // Someone who may not edit is told so by the attempt, as for any other edit, and is not asked
   // about what it would take along.
   if (!session.canEdit) return true;
-  const { assets, clips } = session.store.get();
-  const inUse = usedAssets(clips);
-  const files = ids.flatMap((id) => (assets[id] ? [assets[id]] : []));
-  const used = files.filter((a) => inUse.has(a.id));
+  // A file counts as used wherever its clips are: inside a compound clip too.
+  const p = session.store.get();
+  const files = ids.flatMap((id) => (p.assets[id] ? [p.assets[id]] : []));
+  const used = files.filter((a) => assetUsed(p, a.id));
   if (files.length < 2 && !used.length) return true;
   const several = files.length > 1;
   return confirm({
@@ -441,8 +435,9 @@ interface Pool {
 function MediaPool() {
   const session = useSession();
   // Asked of the session as it stands: the role of someone who has just joined arrives a moment
-  // after the pool is first drawn.
-  const mayEdit = canEdit(useSessionMeta().role);
+  // after the pool is first drawn, and a project can turn out to be one this version only reads.
+  useSessionMeta();
+  const mayEdit = session.canEdit;
   const assets = useProject((p) => p.assets);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | Asset['kind']>('all');
@@ -676,7 +671,7 @@ function AssetCard({
   const meta = useSessionMeta();
   const status = useMediaStatus(asset.id);
   // Asked as a yes or no, a card is drawn again when its own answer changes, not with every edit.
-  const used = useProject((p) => usedAssets(p.clips).has(asset.id));
+  const used = useProject((p) => assetUsed(p, asset.id));
   // Likewise what this browser cannot decode of the file: the verdict on another file is not this
   // card's. It is known once the timeline has opened the file, so for files that have a clip there.
   const fault = useSyncExternalStore(session.thumbs.subscribeFaults, () => session.thumbs.fault(asset.id));

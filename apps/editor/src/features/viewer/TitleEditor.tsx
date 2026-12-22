@@ -19,6 +19,7 @@ import {
 import { cmd } from '../../state/commands';
 import { eventKeys } from '../../state/keys';
 import { beginGesture, patchClips } from '../../state/props';
+import { onlyCompound } from '../../state/sequences';
 import { isTyping } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
 import { toast } from '../../ui/core';
@@ -55,15 +56,28 @@ export function TitleEditor({ scale }: { scale: number }) {
   // so wherever the keyboard is. Enter is the key of whatever control has the keyboard, so it only
   // counts where none has it, or a clip on the timeline that a press left it on. (A clip the
   // keyboard walked to takes Enter itself, to select.)
+  //
+  // Enter on the one compound clip that is selected opens it, under the same rule for where the
+  // keyboard is. That changes nothing in the project, so it needs neither the right to edit nor
+  // the editing workspace.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const keys = eventKeys(e);
       if ((keys !== 'enter' && keys !== 'f2') || e.defaultPrevented || e.repeat || e.isComposing) return;
       const { selection, workspace, dialog } = useUI.getState();
-      if (isTyping(e.target) || dialog || layerOpen() || workspace !== 'edit' || !session.canEdit) return;
+      if (isTyping(e.target) || dialog || layerOpen()) return;
       const on = e.target as HTMLElement | null;
       if (keys === 'enter' && on !== document.body && !on?.dataset?.clip) return;
-      const clip = selection.length === 1 ? session.store.get().clips[selection[0]] : undefined;
+      const p = session.store.get();
+      const compound = keys === 'enter' ? onlyCompound(p, selection) : null;
+      if (compound) {
+        e.preventDefault();
+        e.stopPropagation();
+        cmd.openCompound(compound.id);
+        return;
+      }
+      if (workspace !== 'edit' || !session.canEdit) return;
+      const clip = selection.length === 1 ? p.clips[selection[0]] : undefined;
       if (clip?.type !== 'text') return;
       e.preventDefault();
       e.stopPropagation();

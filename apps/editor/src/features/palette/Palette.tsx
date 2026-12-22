@@ -1,7 +1,7 @@
 import { Search } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { EFFECTS, formatTimecode, TRANSITIONS } from '@tandem/core';
+import { EFFECTS, formatTimecode, rootOf, TRANSITIONS } from '@tandem/core';
 import { useProject } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { COMMANDS, type Command } from '../../state/shortcuts';
@@ -43,7 +43,8 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const listRef = useRef<HTMLDivElement>(null);
   const listId = useId();
   const optionId = (item: Item) => `${listId}${item.id}`;
-  const markers = useProject((p) => p.markers);
+  // Markers are the main timeline's, whichever timeline is open: choosing one goes back there.
+  const markers = useProject((p) => rootOf(p).markers);
   const settings = useProject((p) => p.settings);
 
   const items = useMemo<Item[]>(() => {
@@ -72,7 +73,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         id: `mk:${m.id}`,
         title: `Go to marker: ${m.name}`,
         group: formatTimecode(m.frame, settings),
-        run: () => cmd.seek(m.frame),
+        run: () => cmd.seekMain(m.frame),
       }));
     return [...base, ...mk, ...fx, ...tr];
   }, [markers, settings]);

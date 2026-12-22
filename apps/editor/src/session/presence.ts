@@ -11,6 +11,7 @@
 import {
   colorForId,
   hexColor,
+  MAIN,
   type PresenceCursor,
   type PresenceState,
   type PresenceUser,
@@ -114,6 +115,9 @@ export function readPresence(raw: unknown): PresenceState | null {
     cursor: readCursor(raw.cursor),
     dragging: raw.dragging == null ? null : readList(raw.dragging, MAX_DRAGGING, readDrag),
     page: typeof raw.page === 'string' && Object.hasOwn(PAGES, raw.page) ? raw.page : 'edit',
+    // Someone who does not say which compound clip they have open is on the main timeline: a
+    // client from before compound clips never says, and anything that is not an id says nothing.
+    ...(isId(raw.seq) && raw.seq !== MAIN ? { seq: raw.seq } : {}),
   };
 }
 

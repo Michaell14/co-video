@@ -9,6 +9,7 @@
  */
 import {
   clipEnd,
+  findClip,
   frameOfMedia,
   mediaAt,
   secondsToFrames,
@@ -140,12 +141,13 @@ export class SoundLosses {
   /**
    * The project changed: let go of what was heard of clips that are gone, that are of another
    * file now or play the other way round, or that no longer play the place. Whatever is still
-   * true of such a clip is said again when it is next played.
+   * true of such a clip is said again when it is next played. A clip is looked for on every
+   * timeline of the project: one inside a compound clip is still there when that is closed.
    */
   keep(project: Project): boolean {
     let changed = false;
     for (const [id, heard] of this.heard) {
-      const clip = project.clips[id];
+      const clip = findClip(project, id)?.clip;
       if (same(heard, clip)) {
         for (const kind of KINDS) {
           const loss = heard.losses[kind];
