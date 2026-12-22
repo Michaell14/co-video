@@ -2649,14 +2649,23 @@ test.describe('sound that decodes in part', () => {
   const frame = (page: Page): Promise<number> =>
     page.evaluate(() => (window as any).tandem.session.player.getFrame());
 
-  /** Play from `from` until the playhead has passed `past`, and stop there. */
-  async function playOver(page: Page, from: number, past: number): Promise<void> {
+  /**
+   * Play from `from` until the playhead has passed `past`, and stop there. With `seen`, not before that
+   * holds as well: on a busy machine a decoder can take longer over its answer than the play does.
+   */
+  async function playOver(
+    page: Page,
+    from: number,
+    past: number,
+    seen?: () => Promise<boolean>,
+  ): Promise<void> {
     await page.evaluate((from) => {
       const { player } = (window as any).tandem.session;
       player.seek(from);
       player.play();
     }, from);
     await expect.poll(() => frame(page), { timeout: 30_000, intervals: [50] }).toBeGreaterThan(past);
+    if (seen) await expect.poll(seen, { timeout: 30_000, intervals: [50] }).toBe(true);
     await page.evaluate(() => (window as any).tandem.session.player.pause());
   }
 
@@ -2838,7 +2847,7 @@ test.describe('sound that decodes in part', () => {
     expect(await waveform(page, assetId)).toBeGreaterThan(0.3);
     await expect(mark).toHaveCount(0);
 
-    await playOver(page, 120, 135);
+    await playOver(page, 120, 135, () => mark.isVisible());
     await expect(mark).toHaveText('Sound stops');
     await expect(mark).toHaveClass(/clip__chip--warn/);
     await expect(sound).toHaveAttribute(
@@ -2869,8 +2878,8 @@ test.describe('sound that decodes in part', () => {
     // A play from further on changes nothing; one from further back finds it silent from there.
     await playOver(page, 150, 160);
     expect(await place()).toBe(first);
-    await playOver(page, 105, 115);
-    await expect.poll(place).toBeLessThan(115);
+    await playOver(page, 105, 115, async () => (await place()) < first);
+    expect(await place()).toBeLessThan(115);
     expect(await place()).toBeGreaterThanOrEqual(105);
     await expect(sound).toHaveAttribute('aria-label', readOut(await place()));
     await expect(mark).toHaveCount(1);

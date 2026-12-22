@@ -506,7 +506,9 @@ describe('signs of life', () => {
   const BEAT = 500;
 
   it('lets a client take many heartbeats over a large document, as long as it keeps reading', async () => {
-    const { api, project, viewerToken } = await largeProject({ heartbeatMs: BEAT });
+    // It has to be on time for every one of them, and moves 24 MiB on that thread meanwhile.
+    const heartbeatMs = 3 * BEAT;
+    const { api, project, viewerToken } = await largeProject({ heartbeatMs });
     const slow = connect(api, project, 'project', viewerToken);
     await slow.whenOpen();
     slow.stall();
@@ -514,7 +516,7 @@ describe('signs of life', () => {
     // first of them is in the queue behind 24 MiB of document all that time, and so is every later one.
     for (let turn = 0; turn < 8; turn++) {
       await slow.readABit();
-      await sleep(BEAT / 2);
+      await sleep(heartbeatMs / 2);
     }
     expect(slow.synced).toBe(false);
     slow.resume();
@@ -524,7 +526,7 @@ describe('signs of life', () => {
     expect((slow.map.get('blob') as string).length).toBe(24 * MIB);
     expect(slow.answers).toBe(1);
     // From here on it answers pings like anyone else.
-    await sleep(4 * BEAT);
+    await sleep(4 * heartbeatMs);
     expect(slow.closed).toBe(false);
   });
 
