@@ -11,21 +11,16 @@ import {
   BlobSource,
   CanvasSink,
   Input,
-  UrlSource,
   VideoSampleSink,
   type InputAudioTrack,
   type InputVideoTrack,
 } from 'mediabunny';
 import { ASSET_DEFAULTS, type Asset, type AssetKind } from '@tandem/core';
+import { OffPage } from '../audio/offpage';
 import { forgetSound } from '../audio/sound';
+import { inputFor, type MediaLocation } from './input';
 
-export interface MediaLocation {
-  blob?: Blob;
-  url?: string;
-  headers?: Record<string, string>;
-  /** A lower-resolution stand-in for the video track (see `media/proxy.ts`). Preview only. */
-  proxy?: Blob;
-}
+export { inputFor, type MediaLocation };
 
 export type MediaResolver = (assetId: string) => Promise<MediaLocation | null>;
 
@@ -51,18 +46,14 @@ export interface OpenMedia {
   /** Original pixels per decoded pixel: 1, or more when `video` is a proxy of the real track. */
   videoScale: number;
   proxyInput: Input | null;
+  /** The sound of `audio` as a worker decodes it, for a preview whose page is too busy to. */
+  offPage: OffPage | null;
 }
 
 function disposeMedia(m: OpenMedia | null): void {
   m?.input.dispose();
   m?.proxyInput?.dispose();
-}
-
-export function inputFor(loc: MediaLocation): Input {
-  const source = loc.blob
-    ? new BlobSource(loc.blob)
-    : new UrlSource(loc.url!, loc.headers ? { requestInit: { headers: loc.headers } } : undefined);
-  return new Input({ source, formats: ALL_FORMATS });
+  m?.offPage?.close();
 }
 
 /** A file's time zero in its own timestamps: see `OpenMedia.videoStart`. */
@@ -198,6 +189,7 @@ export class MediaLibrary {
       local: !!loc.blob,
       videoScale,
       proxyInput,
+      offPage: audio ? new OffPage(loc) : null,
     };
   }
 

@@ -825,6 +825,34 @@ for as long as the page lives and forgotten with `MediaLibrary.invalidate`. A cl
 backwards keeps the sound that did decode when its decoder stops: what could not be given is then a
 stretch at the clip's start, and is reported as one.
 
+**A page too busy to decode as fast as it plays.** The browser's `AudioDecoder` takes one packet at
+a time, and begins the next when the page has been told of the one before. A page whose every frame
+takes longer to draw than a frame lasts comes to it once between two frames: one packet a frame, 20
+ms of Opus for 30 to 100 ms of playing, however fast the decoder is. A voice that is once behind the
+playhead would then never be heard. So the pump watches a voice of a preview that is behind
+(`AudioGraph.leftBehind`). Where it still is 0.15 s later, and the page had fewer than 20 turns
+meanwhile, was held for most of that time by something other than the sound, and the voice is not
+about to catch up, it begins anew from the playhead, and from then on that preview's sound is
+decoded by a worker (`audio/offpage.ts`, `audio/offpage.worker.ts`). Being late is not enough: a
+voice whose file is still on its way from the server, or one of so many that decoding them is all
+the page does, would only be later for having to begin again. The worker opens the file for itself
+and reads it with the same sink over the same decoder, up to four seconds ahead of what the page has
+taken, and the page gets what was decoded meanwhile many packets at a time. The worker is started
+when it is first needed and stopped when the last file it has read is closed. A preview that keeps
+up never starts one, a render never does, and where the browser gives a worker no decoder, or the
+worker cannot open the file, the page goes on by itself. What a decoder fails on is handled by
+`Sound` the same way whichever of the two decodes.
+
+**A voiceover on a page that is busy.** The browser hands over a microphone's sound at the same
+pace, in pieces of 10 ms, and lets go of what is not read within a tenth of a second: a page that
+draws without a pause lost from half of a take to nine tenths of it. So a worker reads the
+microphone (`audio/capture.ts`, `audio/capture.worker.ts`) and passes the pieces on, 0.2 s at a
+time, and what it has passed on waits for the page. The worker reads before the take begins and is
+told when it begins and ends, so that neither end of it is lost; `VoiceRecorder.stop` waits for the
+last of it. Browsers that hand no sound to a worker record through Mediabunny's
+`MediaStreamAudioTrackSource`, which on them loses sound only while the page stands still for longer
+than a buffer or two of 85 ms.
+
 In the preview the mixer's reports reach the editor through `Player.onAudioProblem`. The timeline's
 media cache keeps them by clip and kind, a stretch or the rest (`TimelineMedia.heard`,
 `features/timeline/soundLoss.ts`). Each is kept as a place in the clip's file, found on the clip's

@@ -903,7 +903,7 @@ test.describe('the sound of compound clips', () => {
     expect(errors).toEqual([]);
   });
 
-  test('a cut, a cut of a piece and a cut that is moved do not begin the mix anew while it plays', async ({
+  test('a cut, a cut of a piece, a cut that is moved and one that is taken back do not begin the mix anew while it plays', async ({
     page,
   }, info) => {
     const errors = trackErrors(page);
@@ -991,6 +991,17 @@ test.describe('the sound of compound clips', () => {
       steps['a cut behind'] = await change(behind.edits);
       const again = cut(ahead.piece, 650);
       steps['a piece cut again'] = await change(again.edits);
+      // The two pieces are one clip again, as an undo leaves them, and then a redo.
+      const { duration } = project.clips[ahead.piece];
+      const longer = duration + project.clips[again.piece].duration;
+      steps['a cut taken back'] = await change([
+        { op: 'removeClip', id: again.piece },
+        { op: 'updateClip', id: ahead.piece, patch: { duration: longer } },
+      ]);
+      steps['a cut made again'] = await change([
+        { op: 'updateClip', id: ahead.piece, patch: { duration } },
+        ...again.edits.filter((e: any) => e.op === 'addClip'),
+      ]);
       steps['a cut moved'] = await change(core.rollEdit(project, behind.piece, ahead.piece, -60));
       steps['the level of a piece'] = await change([
         { op: 'updateClip', id: behind.piece, patch: { volume: -5 } },
@@ -1017,6 +1028,8 @@ test.describe('the sound of compound clips', () => {
       'a cut ahead': [1, 1],
       'a cut behind': [1, 1],
       'a piece cut again': [1, 1],
+      'a cut taken back': [0, 0],
+      'a cut made again': [1, 1],
       'a cut moved': [0, 0],
       'the level of a piece': [0, 0],
       'a piece deleted': [0, 0],
@@ -1025,6 +1038,8 @@ test.describe('the sound of compound clips', () => {
       ['a cut ahead', 2],
       ['a cut behind', 3],
       ['a piece cut again', 4],
+      ['a cut taken back', 3],
+      ['a cut made again', 4],
       ['a cut moved', 4],
       ['the level of a piece', 4],
       ['a piece that carries on nothing any more', 0],
@@ -1043,6 +1058,95 @@ test.describe('the sound of compound clips', () => {
       // A gain and a panner for a new piece, and nothing for anything else.
       expect(step.made, name).toEqual(made[name]);
     }
+    expect(errors).toEqual([]);
+  });
+
+  test('a long compound clip in hundreds of pieces plays on with only those around it in the mix', async ({
+    page,
+  }, info) => {
+    const errors = trackErrors(page);
+    await noReloads(page);
+    await openSoundLab(page);
+    const r = await page.evaluate(async () => {
+      const { lab, kit } = window as any;
+      const { core, engine } = lab;
+      lab.init(160, 90);
+      const [mono] = await kit.files(48000, 26);
+      // A hundred seconds: one file four times over, in a compound clip cut every ten frames.
+      const clips = [0, 1, 2, 3].map((i) => ({
+        id: `c${i}`,
+        assetId: 'mono',
+        start: i * 750,
+        duration: 750,
+      }));
+      const flat = kit.project([mono], [{ compressor: kit.comp }], clips, { sampleRate: 48000 });
+      const { q, C } = kit.make(
+        flat,
+        clips.map((c) => c.id),
+      );
+      const { cut, ids } = kit.pieces(
+        q,
+        C,
+        Array.from({ length: 299 }, (_, i) => (i + 1) * 10),
+      );
+      const count = { restarts: 0, stopped: 0 };
+      const mixer = engine.AudioGraph.prototype;
+      const source = AudioBufferSourceNode.prototype;
+      const [begin, stop] = [mixer.start, source.stop];
+      let graph: any = null;
+      mixer.start = function (...args: unknown[]) {
+        graph = this;
+        count.restarts++;
+        return begin.apply(this, args);
+      };
+      source.stop = function (...args: any[]) {
+        count.stopped++;
+        return stop.apply(this, args as []);
+      };
+      const canvas = document.createElement('canvas');
+      document.body.append(canvas);
+      const player = new engine.Player(canvas, cut, lab.resolver);
+      player.seek(40 * 30);
+      player.play();
+      /** The pieces that are in the mix, by their number: the first, the last and how many. */
+      const near = (): number[] => {
+        const at: number[] = [];
+        ids.forEach((id: string, i: number) => graph.sends.has(id) && at.push(i));
+        return [at[0], at[at.length - 1], at.length];
+      };
+      const loud = (): number => Math.max(...(Object.values(player.levels().tracks) as number[]));
+      const wait = async (until: () => boolean): Promise<void> => {
+        for (const end = performance.now() + 30_000; !until() && performance.now() < end;)
+          await new Promise((res) => setTimeout(res, 20));
+      };
+      await wait(() => loud() > 0);
+      const early = near();
+      const { currentTime: from } = graph.ctx;
+      // Heard all the time, from the first sound on until well past the next look around.
+      let quietest = Infinity;
+      await wait(() => {
+        quietest = Math.min(quietest, loud());
+        return graph.ctx.currentTime > from + 6.5;
+      });
+      const late = near();
+      const { restarts, stopped } = count;
+      player.dispose();
+      canvas.remove();
+      Object.assign(mixer, { start: begin });
+      Object.assign(source, { stop });
+      return { early, late, quietest, pieces: core.audioPlan(cut).sends.length, restarts, stopped };
+    });
+    await info.attach('measured', { body: JSON.stringify(r, null, 1), contentType: 'application/json' });
+    expect(r.pieces).toBe(300);
+    // Three pieces to a second, half a minute to either side of second 40, and then further on.
+    expect(r.early).toEqual([30, 209, 180]);
+    expect(r.late[0]).toBeGreaterThanOrEqual(45);
+    expect(r.late[1]).toBeGreaterThanOrEqual(224);
+    expect(r.late[2]).toBeLessThanOrEqual(181);
+    expect(r.late[1] - r.late[0]).toBe(r.late[2] - 1);
+    // It is heard on and on, and nothing is stopped or begun anew for it.
+    expect(r.quietest).toBeGreaterThan(0.001);
+    expect([r.restarts, r.stopped]).toEqual([1, 0]);
     expect(errors).toEqual([]);
   });
 
@@ -1358,6 +1462,150 @@ test.describe('the sound of compound clips', () => {
       expect(m.early, name).toBeGreaterThan(1e-4);
       expect(m.late, name).toBeGreaterThan(1e-4);
     }
+    expect(errors).toEqual([]);
+  });
+
+  test('every sample of a cut compound clip is heard through one piece, wherever between two samples a cut falls', async ({
+    page,
+  }, info) => {
+    const errors = trackErrors(page);
+    await noReloads(page);
+    const measured: Record<string, { cuts: number; between: number; go: number[]; chunks: number[] }> = {};
+    for (const rate of RATES) {
+      await openSoundLab(page);
+      const r = await page.evaluate(
+        async ([rate, frames]) => {
+          const { lab, kit } = window as any;
+          lab.init(160, 90);
+          // The same value all along: what is heard of it says which pieces let it through.
+          const flat = new Float32Array(rate * 8).fill(0.25);
+          const asset = await lab.addFile(
+            'flat',
+            URL.createObjectURL(kit.floatWav([flat], rate)),
+            'flat.wav',
+          );
+          const out: Record<string, unknown> = {};
+          for (const [fpsNum, fpsDen] of [...frames, [24000, 1001]]) {
+            const settings = { sampleRate: rate, fpsNum, fpsDen };
+            const p = kit.project(
+              [asset],
+              [{}],
+              [{ id: 'a', assetId: 'flat', start: 3, duration: 180 }],
+              settings,
+            );
+            const { q, C } = kit.make(p, ['a']);
+            const cuts: number[] = [];
+            for (let frame = 5; frame < 180; frame += 1 + (frame % 9)) cuts.push(frame);
+            const { cut, ids } = kit.pieces(q, C, cuts);
+            // To the left and to the right by turns, so that every sample says whose it is.
+            let turns = cut;
+            ids.forEach((id: string, i: number) => (turns = kit.patch(turns, id, { pan: i % 2 ? 1 : -1 })));
+            const edges = [3, ...cuts].map((frame) => kit.sampleOf(frame, settings));
+            // The clip ends at frame 183. A render that stops between two samples has nothing on
+            // its last one, whatever is in it, so the samples are counted up to a frame before.
+            const last = kit.sampleOf(181, settings);
+            // How many samples are heard through the piece they are in and through no other, how
+            // many through another as well or instead, and how many through none.
+            const count = (x: Float32Array): number[] => {
+              const half = x.length / 2;
+              const found = [0, 0, 0];
+              let i = edges[0];
+              edges.forEach((_, n) => {
+                for (const end = edges[n + 1] ?? last; i < end; i++) {
+                  const both = [Math.abs(x[i]) > 1e-9, Math.abs(x[half + i]) > 1e-9];
+                  const [its, other] = n % 2 ? both.reverse() : both;
+                  found[other ? 1 : its ? 0 : 2]++;
+                }
+              });
+              return found;
+            };
+            const seconds = (182 * fpsDen) / fpsNum;
+            out[`${rate} Hz, ${fpsNum}/${fpsDen}`] = {
+              cuts: cuts.length,
+              between: cuts.filter((frame) => (frame * fpsDen * rate) % fpsNum).length,
+              go: count(await kit.render(turns, 0, seconds)),
+              chunks: count(await kit.chunked(turns, seconds, 0.7, true)),
+            };
+          }
+          return out as Record<string, { cuts: number; between: number; go: number[]; chunks: number[] }>;
+        },
+        [rate, FRAMES] as const,
+      );
+      Object.assign(measured, r);
+    }
+    await info.attach('measured', {
+      body: JSON.stringify(measured, null, 1),
+      contentType: 'application/json',
+    });
+    expect(Object.keys(measured).length).toBe(6);
+    for (const [name, m] of Object.entries(measured)) {
+      expect(m.cuts, name).toBeGreaterThan(30);
+      for (const [its, others, none] of [m.go, m.chunks]) {
+        expect(its, name).toBeGreaterThan(5 * 44100);
+        expect([others, none], name).toEqual([0, 0]);
+      }
+    }
+    // At 44100 samples and 29.97 frames a second a cut almost never falls on a sample.
+    expect(measured['44100 Hz, 30000/1001'].between).toBeGreaterThan(30);
+    expect(errors).toEqual([]);
+  });
+
+  test('without its middle piece a cut compound clip plays the piece before as if it were there, and the one after anew', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await noReloads(page);
+    await openSoundLab(page);
+    const r = await page.evaluate(async () => {
+      const { lab, kit } = window as any;
+      const { core } = lab;
+      lab.init(160, 90);
+      const assets = await kit.files(48000);
+      const settings = { sampleRate: 48000, fpsNum: 30000, fpsDen: 1001 };
+      const flat = kit.project(
+        assets,
+        [{ compressor: kit.comp, eq: kit.eq }, { volume: -4 }],
+        [
+          { id: 'a', lane: 0, assetId: 'mono', start: 4, duration: 170 },
+          { id: 'b', lane: 1, assetId: 'stereo', start: 4, duration: 170 },
+        ],
+        settings,
+      );
+      const { q, C } = kit.make(flat, ['a', 'b']);
+      const { cut, ids } = kit.pieces(q, C, [60, 100]);
+      const [first, middle, last] = ids;
+      const gone = kit.edit(cut, [{ op: 'removeClip', id: middle }]);
+      const alone = kit.edit(gone, [{ op: 'removeClip', id: first }]);
+      const [out, back] = [60, 100].map((frame) => kit.sampleOf(frame, settings));
+      const render = (p: any): Promise<Float32Array> => kit.render(p, 0, (170 * 1001) / 30000);
+      const [whole, without, by] = [await render(q), await render(gone), await render(alone)];
+      const same: Record<string, number> = {};
+      for (const [name, p] of [
+        ['switched off', kit.patch(cut, middle, { enabled: false })],
+        ['muted', kit.patch(cut, middle, { audioMuted: true })],
+      ])
+        same[name] = kit.apart(without, await render(p));
+      return {
+        last: !!gone.clips[last],
+        runs: core.audioPlan(gone).sends.filter((s: any) => s.mix !== undefined).length,
+        before: kit.apart(whole, without, 0, out),
+        after: kit.apart(by, without, back),
+        // The compressor has not heard what came before, so this is not what the whole clip plays.
+        anew: kit.apart(whole, without, back, back + 2000),
+        // What the EQ and the compressor give out after the first piece, and then nothing.
+        between: kit.peak(without, out + 24000, back),
+        peak: kit.peak(without, back),
+        same,
+      };
+    });
+    expect(r.last).toBe(true);
+    expect(r.runs).toBe(0);
+    expect(r.peak).toBeGreaterThan(0.1);
+    expect(r.before).toBe(0);
+    expect(r.after).toBe(0);
+    expect(r.anew).toBeGreaterThan(0.01);
+    expect(r.between).toBeLessThan(1e-3);
+    expect(r.same).toEqual({ 'switched off': 0, muted: 0 });
     expect(errors).toEqual([]);
   });
 

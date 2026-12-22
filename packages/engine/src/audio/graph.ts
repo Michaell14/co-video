@@ -15,9 +15,9 @@
  *
  * Compound clips that continue one another on a track (the pieces of one that was cut) are a run in
  * the plan, and play their sequence once: the voices and the tracks are those of the run, and each
- * track plays into the gain of every piece. A piece's gain is at nothing outside the piece's own
- * frames, so at any moment the sound goes on through one piece only, and an EQ or a compressor
- * inside never hears of the cut.
+ * track plays into the gain of every piece (of every one that is anywhere near what plays: see
+ * `PIECES_WITHIN`). A piece's gain is at nothing outside the piece's own frames, so at any moment
+ * the sound goes on through one piece only, and an EQ or a compressor inside never hears of the cut.
  */
 import type { WrappedAudioBuffer } from 'mediabunny';
 import {
@@ -45,6 +45,7 @@ import {
 } from '@tandem/core';
 import { describeCause } from '../media/cause';
 import type { MediaFault, MediaLibrary } from '../media/library';
+import type { OffPage } from './offpage';
 import { FULL_KERNEL_STEP, Resampler, resampleReach, type Resampled } from './resample';
 import { Retimed, type Sounding } from './retimed';
 import { Sound, type SoundTrouble } from './sound';
@@ -55,6 +56,34 @@ const RETRY_MS = 2000;
 const HALF_SAMPLE_BIAS = 1e-4;
 /** A preview's mixer gives way to the rest of the page after scheduling for this long at a stretch. */
 const SLICE_MS = 6;
+/**
+ * How far from what plays (seconds of timeline, to either side) a piece of a run may lie and still
+ * have its gain in the mix. Every piece of a run takes the sound of all its tracks all the time, so
+ * each one costs a preview a little of every moment and an export a little of every chunk, whether
+ * it is heard then or not. A film that is one compound clip cut at every shot has a thousand, and
+ * those near the place that plays are all that matter there. It is far more than a preview
+ * schedules ahead, so a piece is in place long before it is heard.
+ */
+const PIECES_WITHIN = 30;
+/** How many seconds of timeline a preview plays before it looks anew which pieces are that near. */
+const PIECES_EVERY = 5;
+/**
+ * A voice of a preview is late when it begins, by what it takes to open its file and to start a
+ * decoder, and after the page was held up. A decoder that works at its own pace has made up for
+ * that at once. One that is still behind the playhead this long (seconds) after it was first seen
+ * to be may be kept back by the page (see `leftBehind`).
+ */
+const KEPT_BACK = 0.15;
+/**
+ * How many turns a page has in that time, at the least, that is not short of them. A decoder in the
+ * page gives one packet a turn, about 20 ms of sound: with fewer turns than this it hardly gains on
+ * the playhead.
+ */
+const TURNS = 20;
+/** Something other than the sound keeps a page that has no turn for the mixer for this long (ms). */
+const HELD_MS = 8;
+/** A voice that gains on the playhead is left to it if it makes up for all in this many times as long. */
+const SOON = 10;
 
 /** An audio clip that could not be mixed as asked. */
 export interface AudioProblem {
@@ -90,9 +119,9 @@ export interface AudioProblem {
 /**
  * `rate` is the sample rate the file declares for its sound. Decoded buffers carry their own, and
  * once one has been seen `sound.rate` is the rate to go by. `sound` is the file's own, or for a
- * retimed voice the stream made from it (see `Voice.as`).
+ * retimed voice the stream made from it (see `Voice.as`). `offPage` is a worker's way to the file.
  */
-type OpenAudio = { sound: Sounding; start: number; rate: number };
+type OpenAudio = { sound: Sounding; start: number; rate: number; offPage: OffPage | null };
 
 /** Told of each stretch of a clip's sound that could not be decoded. */
 type Report = (trouble: SoundTrouble) => void;
@@ -342,8 +371,8 @@ interface TrackNodes {
   /**
    * For a track of a compound clip, the key of the compound clip its sound goes on into, as the
    * plan has it: for a track of a run the first of its pieces, and the sound goes into the gain of
-   * each of them (see `patchTrack`). Null for a track of the timeline being played, which goes into the
-   * master.
+   * each of them that is near (see `patchTrack`). Null for a track of the timeline being played,
+   * which goes into the master.
    */
   into: string | null;
   /** For a track of a compound clip: whether its panner is in the path. Null until it is patched. */
@@ -447,6 +476,26 @@ interface Voice {
   nudge: number | null;
   /** Set while the voice's sound is being converted to the context's rate (see `convert`). */
   conversion: Conversion | null;
+  /**
+   * For a voice of a preview whose sound the page decodes and a worker could: the context time from
+   * which it is to be heard. Null until its sound is asked for, and for every other voice.
+   */
+  due: number | null;
+  /** Since when it is watched, being behind the playhead; null while it is not. */
+  behind: Behind | null;
+  /** Its decoder has failed, and nothing was decoded since (see `Sound.buffers`). */
+  failing: boolean;
+}
+
+/** What there was when a voice was seen to be behind the playhead: see `AudioGraph.leftBehind`. */
+interface Behind {
+  /** The context time. */
+  at: number;
+  /** The context time up to which the voice had been given its sound, heard or not. */
+  until: number;
+  /** `AudioGraph.turns` and `AudioGraph.held`. */
+  turns: number;
+  held: number;
 }
 
 /** Fields whose change requires re-scheduling a clip's buffers. */
@@ -469,11 +518,13 @@ export class AudioGraph {
   readonly masterAnalysers: [AnalyserNode, AnalyserNode] | null;
   /** By the keys of the plan's buses: the tracks of the timeline, and those of compound clips that sound. */
   private readonly tracks = new Map<string, TrackNodes>();
-  /** By the keys of the plan's sends: the compound clips that sound. */
+  /** By the keys of the plan's sends: the compound clips that sound. Of a run, the pieces that are `near`. */
   private readonly sends = new Map<string, SendNodes>();
+  /** The stretch of the timeline (seconds) in which the pieces of runs have their gains (see `PIECES_WITHIN`). */
+  private near = { from: -Infinity, to: Infinity };
   /**
    * By the keys of the plan's buses that are tracks of compound clips: the gains each of them
-   * plays into now, one for every piece of its run.
+   * plays into now, one for every piece of its run that is near.
    */
   private readonly fed = new Map<string, Set<AudioNode>>();
   /** By the keys of the plan's voices. */
@@ -489,6 +540,18 @@ export class AudioGraph {
   private fps = 30;
   /** When the voices of a preview last gave way to the rest of the page (`performance.now()`). */
   private yieldedAt = 0;
+  /**
+   * The page has been found too busy to decode as fast as it plays (see `leftBehind`): from then on
+   * a worker decodes for this preview.
+   */
+  private crowded = false;
+  /** Turns of the page counted so far, and how many are to be: see `countTurns`. */
+  private turns = 0;
+  private turnsWanted = 0;
+  private counting = false;
+  /** When the page last had a turn for the mixer, and for how long something else held it before (ms). */
+  private turnedAt = 0;
+  private held = 0;
   private readonly meterBuf = new Float32Array(1024);
 
   constructor(
@@ -662,7 +725,8 @@ export class AudioGraph {
     const bus = busesOf(audioPlan(this.project!)).get(key);
     if (!bus) return null;
     if (bus.into === null) return this.trackNodes(bus.track);
-    if (!this.sendNodes(bus.into)) return null;
+    const into = sendsOf(audioPlan(this.project!)).get(bus.into);
+    if (!into || (this.wanted(into) && !this.sendNodes(into.key))) return null;
     const n = this.trackNodes(bus.track, key, bus.into);
     this.syncNodes(key, n, bus.track, true, true);
     this.patchTrack(key, n);
@@ -671,17 +735,18 @@ export class AudioGraph {
 
   /**
    * Connect the track `n` of a compound clip, kept by `key`, to what takes its sound in the plan
-   * as it is now: the gain of the compound clip, or of every piece of the run it is a track of. A
-   * piece that has no nodes yet gets them here, and what is no longer among the pieces is let go
-   * of. Only what changes is touched: a piece that is added to a run that plays is one more thing
-   * its tracks play into, and nothing in the way of the sound is taken out or put in for it.
+   * as it is now: the gain of the compound clip, or of every piece near by of the run it is a
+   * track of. A piece that has no nodes yet gets them here, and what is no longer among the pieces
+   * is let go of. Only what changes is touched: a piece that is added to a run that plays is one
+   * more thing its tracks play into, and nothing in the way of the sound is taken out or put in
+   * for it.
    */
   private patchTrack(key: string, n: TrackNodes): void {
     let fed = this.fed.get(key);
     if (!fed) this.fed.set(key, (fed = new Set()));
     const want: AudioNode[] = [];
     let same = true;
-    for (const piece of piecesOf(audioPlan(this.project!), n.into!)) {
+    for (const piece of this.nearby(piecesOf(audioPlan(this.project!), n.into!))) {
       const send = this.sendNodes(piece.key);
       if (!send) continue;
       want.push(send.gain);
@@ -708,6 +773,35 @@ export class AudioGraph {
   }
 
   // ─────────────────────────────────────────────────────── compound clips ──
+
+  /**
+   * The pieces of runs that have gains from now on are those around timeline time `at` (seconds),
+   * where a preview plays, or around all that an offline mix plays.
+   */
+  private lookAround(at: number): void {
+    const end = this.realtime ? at : this.session!.endSec;
+    this.near = { from: at - PIECES_WITHIN, to: end + PIECES_WITHIN };
+  }
+
+  /** Whether a compound clip is to have nodes when its tracks have: always, unless it is a piece of a run and not near. */
+  private wanted(send: AudioSend): boolean {
+    if (send.mix === undefined) return true;
+    return send.to > this.near.from * this.fps && send.from < this.near.to * this.fps;
+  }
+
+  /** Those of a run's pieces that are to have nodes. They follow one another, so no other piece is looked at. */
+  private nearby(pieces: readonly AudioSend[]): readonly AudioSend[] {
+    if (pieces.length < 2) return pieces;
+    let first = 0;
+    for (let hi = pieces.length; first < hi;) {
+      const mid = (first + hi) >> 1;
+      if (pieces[mid].to <= this.near.from * this.fps) first = mid + 1;
+      else hi = mid;
+    }
+    let end = first;
+    while (end < pieces.length && this.wanted(pieces[end])) end++;
+    return pieces.slice(first, end);
+  }
 
   /** The nodes of the plan's send `key`, made when first asked for. Null when the plan has no such send. */
   private sendNodes(key: string): SendNodes | null {
@@ -825,9 +919,10 @@ export class AudioGraph {
 
   /**
    * Bring the compound clips that have nodes in line with the plan: one that is no longer in it
-   * goes, one that is on another track is connected to that, and one that has changed, or all of
-   * them when the mix begins anew (`immediate`), gets its envelope written again. A piece of a
-   * run has changed as well when the frames over which it is heard have: a neighbour came or went.
+   * goes, and so does a piece of a run that is not near any more; one that is on another track is
+   * connected to that; and one that has changed, or all of them when the mix begins anew
+   * (`immediate`), gets its envelope written again. A piece of a run has changed as well when the
+   * frames over which it is heard have: a neighbour came or went.
    */
   private syncSends(project: Project, immediate: boolean): void {
     if (!this.sends.size) return;
@@ -835,7 +930,7 @@ export class AudioGraph {
     const now = this.realtime ? this.ctx.currentTime : 0;
     for (const [key, n] of this.sends) {
       const send = sends.get(key);
-      const into = send ? this.busNodes(send.into) : null;
+      const into = send && this.wanted(send) ? this.busNodes(send.into) : null;
       if (!send || !into) {
         n.gain.disconnect();
         n.pan.disconnect();
@@ -882,10 +977,12 @@ export class AudioGraph {
         }
         if (!m.audio) return null;
         if (!m.audioDecodable) return 'undecodable';
+        const { offPage } = m;
         return {
-          sound: new Sound(assetId, m.audio),
+          sound: new Sound(assetId, m.audio, () => (this.crowded ? offPage : null)),
           start: m.audioStart,
           rate: await m.audio.getSampleRate(),
+          offPage,
         };
       });
       this.sinks.set(assetId, (p = opening));
@@ -1002,6 +1099,9 @@ export class AudioGraph {
       retryAt: 0,
       nudge: null,
       conversion: null,
+      due: null,
+      behind: null,
+      failing: false,
     };
   }
 
@@ -1259,6 +1359,74 @@ export class AudioGraph {
     this.yieldedAt = performance.now();
   }
 
+  /**
+   * Whether a voice is behind the playhead because of the page, and will stay there. A decoder in
+   * the page gives one packet for each turn it gets, and a page that has always the next frame to
+   * draw gives it one turn a frame (see `offpage.ts`). Where a packet is shorter than that, each
+   * buffer is over before it can be scheduled, and the one after it by more: nothing of the clip
+   * would ever be heard.
+   *
+   * A voice can be late for other reasons, and to begin it anew elsewhere would only make it later
+   * then: its file is still on its way from the server, or so many voices play that decoding them
+   * is all that the page does. So it is watched from one look to the next. The page has to be short
+   * of turns meanwhile, and that because something other than sound held it, and the voice must not
+   * be about to catch up.
+   */
+  private leftBehind(v: Voice): boolean {
+    const now = this.ctx.currentTime;
+    if (v.due === null || !v.feeding || now < v.due || now <= v.scheduledUntil) {
+      v.behind = null;
+      return false;
+    }
+    const seen = v.behind;
+    if (seen && now - seen.at < KEPT_BACK) return false;
+    this.turned();
+    const until = Math.max(v.due, v.scheduledUntil);
+    v.behind = { at: now, until, turns: this.turns, held: this.held };
+    this.countTurns();
+    if (!seen) return false;
+    const watched = now - seen.at;
+    const gained = v.scheduledUntil - seen.until - watched;
+    return (
+      this.turns - seen.turns < TURNS &&
+      this.held - seen.held > (watched * 1000 * 2) / 3 &&
+      gained * SOON < now - v.scheduledUntil
+    );
+  }
+
+  /** The page has a turn for the mixer. */
+  private turned(): void {
+    const now = performance.now();
+    const since = now - this.turnedAt;
+    if (since > HELD_MS) this.held += since;
+    this.turnedAt = now;
+  }
+
+  /**
+   * Counts the page's turns from here on, up to `TURNS` of them. Those that follow at once, on a
+   * page that has nothing else to do, count as one a millisecond: a packet takes about as long.
+   */
+  private countTurns(): void {
+    this.turnsWanted = this.turns + TURNS;
+    if (this.counting) return;
+    this.counting = true;
+    let last = performance.now();
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      this.turned();
+      if (this.turnedAt - last >= 1) {
+        last = this.turnedAt;
+        this.turns++;
+      }
+      if (this.turns < this.turnsWanted) port2.postMessage(null);
+      else {
+        this.counting = false;
+        port1.close();
+      }
+    };
+    port2.postMessage(null);
+  }
+
   /** Keep a voice's buffers scheduled up to `horizon` (context time). */
   private async feed(v: Voice, horizon: () => number): Promise<void> {
     if (v.feeding || v.done || v.cancelled || performance.now() < v.retryAt) return;
@@ -1325,6 +1493,7 @@ export class AudioGraph {
         v.done = true;
         return;
       }
+      if (this.realtime && !this.crowded && opened.offPage?.usable) v.due = this.ctxTime(fromTl);
       const srcB = clip.sourceIn + (clipEndSec - clipStartSec) * per;
       const srcFrom = clip.reverse
         ? srcB - (toTl - clipStartSec) * per
@@ -1379,13 +1548,14 @@ export class AudioGraph {
       };
       const buffers = this.runs
         ? this.runs.of(clip, v.key).read(opened.sound, from, to, again, low, high, clip.reverse, report)
-        : inSequence(opened.sound.buffers(from, to, report));
+        : inSequence(opened.sound.buffers(from, to, report, v));
 
       if (clip.reverse) {
         // Reverse playback needs the buffers in descending order: collect, then schedule backwards.
         const all: WrappedAudioBuffer[] = [];
         for await (const wb of buffers) {
           if (v.cancelled) return;
+          this.turned();
           all.push(wb);
           if (all.length > 20000) break;
         }
@@ -1397,6 +1567,7 @@ export class AudioGraph {
       } else {
         for await (const wb of buffers) {
           if (v.cancelled) return;
+          this.turned();
           v.scheduledUntil = this.scheduleBuffer(v, wb, opened.start);
           if (this.realtime) await this.pace(v, horizon);
         }
@@ -1484,6 +1655,7 @@ export class AudioGraph {
     this.project = project;
     this.session = session;
     this.fps = project.settings.fpsNum / project.settings.fpsDen;
+    this.lookAround(session.startSec);
     this.syncTracks(project, true);
     this.syncSends(project, true);
     this.patchTracks();
@@ -1504,12 +1676,29 @@ export class AudioGraph {
       ? Math.min(session.endSec, nowTl + aheadSec * session.rate)
       : session.endSec;
     const horizon = () => ctx.currentTime + aheadSec;
+    if (this.realtime && nowTl > this.near.from + PIECES_WITHIN + PIECES_EVERY) {
+      // It has played on: the pieces that come near get their gains, and those long past lose them.
+      this.lookAround(nowTl);
+      this.syncSends(project, false);
+      this.patchTracks();
+    }
     const jobs: Promise<void>[] = [];
     for (const entry of audioPlan(project).voices) {
       const a = framesToSeconds(entry.from, project.settings);
       const b = framesToSeconds(entry.to, project.settings);
       if (b <= nowTl || a >= untilTl) continue;
       let v = this.voices.get(entry.key);
+      if (v && this.leftBehind(v)) {
+        this.crowded = true;
+        // Nothing of it is scheduled that is not over: it begins anew from where the playhead is.
+        // But not while its decoder fails, which would only be found out again. That decoder is
+        // started further and further on, and from here on it is the worker's.
+        if (!v.failing) {
+          this.killVoice(v);
+          this.voices.delete(entry.key);
+          v = undefined;
+        }
+      }
       if (!v) {
         const made = this.makeVoice(entry);
         if (!made) continue;

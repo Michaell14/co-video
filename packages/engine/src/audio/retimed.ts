@@ -293,6 +293,7 @@ export class Retimed implements Sounding {
     from: number,
     to: number,
     report?: (trouble: SoundTrouble) => void,
+    read?: { failing: boolean },
   ): AsyncGenerator<WrappedAudioBuffer, void, unknown> {
     if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return;
     // Until it gives its first buffer a read can still close its decode and ask the file again,
@@ -329,7 +330,8 @@ export class Retimed implements Sounding {
             ? this.needs(rate, ...this.blocks(rate, from, to))
             : this.needsAtAnyRate(from, to);
         let again = false;
-        for await (const wb of this.sound.buffers(this.start + asked[0], this.start + asked[1], tell)) {
+        const decode = this.sound.buffers(this.start + asked[0], this.start + asked[1], tell, read);
+        for await (const wb of decode) {
           const { sampleRate, numberOfChannels, length } = wb.buffer;
           if (!run || run.rate !== sampleRate || run.channels !== numberOfChannels) {
             const [first, last] = this.blocks(sampleRate, from, to);

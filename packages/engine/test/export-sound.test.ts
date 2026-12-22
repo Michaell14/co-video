@@ -80,8 +80,13 @@ function fault(assetId: string): ExportWarning['reason'] | 'silent' | null {
 
 const resolver: MediaResolver = async (id) => (fault(id) === 'missing' ? null : { blob: new Blob([]) });
 
-/** The file whose decoder gives up, for the tests that have one give up: at which second of the file, and how. */
-let breaks: { file: string; where: number; lost: SoundTrouble['lost'] } | null = null;
+/** Where a decoder gives up: at which second of the file, and how. */
+interface Break {
+  where: number;
+  lost: SoundTrouble['lost'];
+}
+/** The file whose decoder gives up, for the tests that have one give up, and where: once, or `also` further on. */
+let breaks: (Break & { file: string; also?: Break }) | null = null;
 
 beforeEach(() => {
   breaks = null;
@@ -100,12 +105,13 @@ beforeEach(() => {
   const plain = countingSound(RATE, 700);
   vi.spyOn(Sound.prototype, 'buffers').mockImplementation(async function* (this: Sound, from, to, report) {
     // A read that begins behind the damage does not meet it.
-    const broken = breaks?.file === this.assetId && (from ?? 0) <= breaks.where ? breaks : null;
-    let met = false;
+    const ahead: Break[] =
+      breaks?.file === this.assetId ? [breaks, ...(breaks.also ? [breaks.also] : [])] : [];
+    while (ahead.length && (from ?? 0) > ahead[0].where) ahead.shift();
     for await (const block of plain(from, to, report)) {
-      if (broken && !met && block.timestamp + block.duration > broken.where) {
+      if (ahead.length && block.timestamp + block.duration > ahead[0].where) {
         // Said when it happens, as a decoder says it: after the sound in front of it was given.
-        met = true;
+        const broken = ahead.shift()!;
         report({ lost: broken.lost, from: broken.where, cause: 'broken' });
         if (broken.lost === 'stretch') continue;
         return;
@@ -393,6 +399,12 @@ describe('a sound file that is only inside a compound clip', () => {
     const later = scene('fine', [snd('z', 'a2', 'gone', 300, 30)]);
     expect(await told(later.q, { range: { in: 0, out: 300 } })).toEqual([]);
     expect(await told(later.q)).toEqual([`${later.C} gone audio:missing@300`]);
+    // And what has just ended where the range begins is not heard in it.
+    const before = scene('fine', [snd('z', 'a2', 'gone', 10, 30)]);
+    expect(await told(before.q, { range: { in: 40, out: 100 } })).toEqual([]);
+    expect(await told(before.q, { range: { in: 39, out: 100 } })).toEqual([
+      `${before.C} gone audio:missing@39`,
+    ]);
   });
 
   it('is not looked at when the part of the sequence it is in is trimmed away', async () => {
@@ -631,6 +643,36 @@ describe('sound inside a compound clip that stops decoding during the export', (
     );
     // The pre-flight opens files and decodes nothing: it cannot know.
     expect(await looked(q)).toEqual([]);
+  });
+
+  it('is told of where its clip begins when no one can say where it is lost, as for one that plays backwards', async () => {
+    breaks = { file: 'cracked', where: 0.5, lost: 'rest' };
+    const back = snd('y', 'a1', 'cracked', 60, 60, { reverse: true });
+    const flat = put(withFiles(stage(), 'cracked'), back);
+    expect(await reported(flat)).toEqual(['y cracked audio:decode-error@60 stretch']);
+    // The compound clip begins with the export, a second before the clip that is without its sound.
+    const p = put(withFiles(stage(), 'fine', 'cracked'), snd('x', 'a1', 'fine', 0, 60), back);
+    const m = make(p, ['x', 'y']);
+    const C = m.snd!.id;
+    expect(await reported(m.q)).toEqual([`${C} cracked audio:decode-error@60 stretch`]);
+    // In a range that begins after it, that is where the range begins.
+    expect(await reported(m.q, { range: { in: 70, out: 120 } })).toEqual([
+      `${C} cracked audio:decode-error@70 stretch`,
+    ]);
+  });
+
+  it('is told of for a stretch that is lost and for the rest of it, each under the piece it is lost in', async () => {
+    const { q, C } = scene('cracked');
+    const { q: two, ids } = cut(q, C, [90]);
+    breaks = { file: 'cracked', where: 0.5, lost: 'stretch', also: { where: 1.5, lost: 'rest' } };
+    expect(await reported(q)).toEqual([
+      `${C} cracked audio:decode-error@75 stretch`,
+      `${C} cracked audio:decode-error@105 rest`,
+    ]);
+    expect(await reported(two)).toEqual([
+      `${ids[0]} cracked audio:decode-error@75 stretch`,
+      `${ids[1]} cracked audio:decode-error@105 rest`,
+    ]);
   });
 
   it('is told of once in compound clips that continue one another: under the first that is without it', async () => {

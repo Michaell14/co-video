@@ -4,7 +4,17 @@
  * PCM is deliberate. A WAV has an exact duration and seeks to the sample, which a browser-recorded
  * WebM (no duration, no cues) does not, and at about 6 MB a minute it is cheap for speech.
  */
-import { BufferTarget, MediaStreamAudioTrackSource, Output, WavOutputFormat } from 'mediabunny';
+import {
+  AudioSample,
+  AudioSampleSource,
+  BufferTarget,
+  MediaStreamAudioTrackSource,
+  Output,
+  WavOutputFormat,
+} from 'mediabunny';
+import { Capture } from './capture';
+
+const PCM = { codec: 'pcm-s16' } as const;
 
 export class VoiceRecorder {
   /**
@@ -18,6 +28,8 @@ export class VoiceRecorder {
   private readonly meter = new Float32Array(1024);
   private done = false;
   private failure: Error | null = null;
+  /** Resolves once everything the worker has handed over is in the file. */
+  private written: Promise<void> = Promise.resolve();
 
   private constructor(
     private readonly stream: MediaStream,
@@ -27,6 +39,8 @@ export class VoiceRecorder {
     private readonly analyser: AnalyserNode | null,
     /** Seconds between sound reaching the microphone and it reaching the file. */
     readonly latency: number,
+    /** What takes the sound from the microphone; null where the page has to do it. */
+    private readonly capture: Capture | null,
   ) {}
 
   /** Ask for the microphone and start recording. Rejects if access is refused or there is no input. */
@@ -37,16 +51,17 @@ export class VoiceRecorder {
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
     });
     let ctx: AudioContext | null = null;
+    let capture: Capture | null = null;
     try {
       const [track] = stream.getAudioTracks();
       if (!track) throw new Error('No microphone was found.');
       const target = new BufferTarget();
       const output = new Output({ format: new WavOutputFormat(), target });
-      const source = new MediaStreamAudioTrackSource(
-        track as MediaStreamAudioTrack,
-        { codec: 'pcm-s16' },
-        { timestampBase: 'zero' },
-      );
+      capture = await Capture.open(track);
+      const taken = capture && new AudioSampleSource(PCM);
+      const source =
+        taken ??
+        new MediaStreamAudioTrackSource(track as MediaStreamAudioTrack, PCM, { timestampBase: 'zero' });
       output.addAudioTrack(source);
 
       let analyser: AnalyserNode | null = null;
@@ -66,21 +81,38 @@ export class VoiceRecorder {
         ctx,
         analyser,
         Number.isFinite(latency) ? Math.min(Math.max(latency, 0), 0.5) : 0,
+        capture,
       );
-      // Neither of these stops the take by itself. Left alone, a source that has failed drops
-      // everything it is given from then on, and a track that has ended delivers nothing more: the
-      // recording would simply come out short, or empty, without a word.
-      source.errorPromise.catch((cause: unknown) =>
-        recorder.fail(new Error('The recording failed part-way, so the take was lost.', { cause })),
-      );
-      track.addEventListener('ended', () =>
-        recorder.fail(new Error('The microphone was disconnected, so the take was lost.')),
-      );
+      // None of these stops the take by itself. Left alone, a source that has failed drops
+      // everything it is given from then on, and a track that has ended or a worker that broke
+      // delivers nothing more: the recording would simply come out short, or empty, without a word.
+      const broke = (cause?: unknown): void =>
+        recorder.fail(new Error('The recording failed part-way, so the take was lost.', { cause }));
+      if (source instanceof MediaStreamAudioTrackSource) source.errorPromise.catch(broke);
+      if (capture && taken) {
+        let zero: number | null = null;
+        capture.onPieces = (pieces) => {
+          for (const piece of pieces) {
+            const sample = new AudioSample(piece);
+            zero ??= sample.timestamp;
+            sample.setTimestamp(sample.timestamp - zero);
+            recorder.written = recorder.written.then(() => taken.add(sample)).finally(() => sample.close());
+          }
+          recorder.written.catch(broke);
+        };
+        capture.onError = broke;
+      }
+      const gone = (): Error => new Error('The microphone was disconnected, so the take was lost.');
+      // It may have gone while the worker was made ready, which is told once and not again.
+      if (track.readyState === 'ended') throw gone();
+      track.addEventListener('ended', () => recorder.fail(gone()));
       await output.start();
       if (recorder.failure) throw recorder.failure;
+      capture?.begin();
       recorder.startedAt = performance.now();
       return recorder;
     } catch (err) {
+      capture?.close();
       for (const t of stream.getTracks()) t.stop();
       void ctx?.close().catch(() => {});
       throw err;
@@ -103,6 +135,7 @@ export class VoiceRecorder {
 
   private release(): void {
     this.done = true;
+    this.capture?.close();
     for (const t of this.stream.getTracks()) t.stop();
     void this.ctx?.close().catch(() => {});
   }
@@ -123,6 +156,8 @@ export class VoiceRecorder {
     // From here on the take is being written out: what was captured is kept, whatever comes next.
     this.done = true;
     try {
+      await this.capture?.end();
+      await this.written;
       await this.output.finalize();
     } finally {
       this.release();

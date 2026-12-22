@@ -1520,38 +1520,50 @@ async function failingSoundDecoders(
 ): Promise<void> {
   await page.addInitScript(
     ({ both, only, rate }) => {
-      class Failing extends AudioDecoder {
-        private ours = false;
-        private failing = false;
-        private readonly failed: (error: DOMException) => void;
-        constructor(init: AudioDecoderInit) {
-          super(init);
-          this.failed = init.error;
-        }
-        override configure(config: AudioDecoderConfig): void {
-          this.ours = config.codec.startsWith('mp4a') && config.sampleRate === rate;
-          super.configure(config);
-        }
-        override decode(chunk: EncodedAudioChunk): void {
-          if (!this.ours) return super.decode(chunk);
-          if (this.failing || this.state === 'closed') return;
-          const error = new DOMException('Decoding error.', 'EncodingError');
-          if (!only) {
-            this.close();
-            queueMicrotask(() => this.failed(error));
-          } else if (chunk.timestamp < only.from || chunk.timestamp >= (only.to ?? Infinity)) {
-            super.decode(chunk);
-          } else {
-            this.failing = true;
-            const fail = (): void => {
-              if (this.state !== 'closed') this.close();
-              this.failed(error);
-            };
-            void this.flush().then(fail, fail);
+      const failing = (only: { from: number; to?: number } | null, rate: number): void => {
+        class Failing extends AudioDecoder {
+          private ours = false;
+          private failing = false;
+          private readonly failed: (error: DOMException) => void;
+          constructor(init: AudioDecoderInit) {
+            super(init);
+            this.failed = init.error;
+          }
+          override configure(config: AudioDecoderConfig): void {
+            this.ours = config.codec.startsWith('mp4a') && config.sampleRate === rate;
+            super.configure(config);
+          }
+          override decode(chunk: EncodedAudioChunk): void {
+            if (!this.ours) return super.decode(chunk);
+            if (this.failing || this.state === 'closed') return;
+            const error = new DOMException('Decoding error.', 'EncodingError');
+            if (!only) {
+              this.close();
+              queueMicrotask(() => this.failed(error));
+            } else if (chunk.timestamp < only.from || chunk.timestamp >= (only.to ?? Infinity)) {
+              super.decode(chunk);
+            } else {
+              this.failing = true;
+              const fail = (): void => {
+                if (this.state !== 'closed') this.close();
+                this.failed(error);
+              };
+              void this.flush().then(fail, fail);
+            }
           }
         }
-      }
-      window.AudioDecoder = Failing;
+        self.AudioDecoder = Failing;
+      };
+      failing(only, rate);
+      // A worker that decodes for the page has a decoder of its own, which fails in the same way.
+      const script = (code: string): string =>
+        URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+      const first = script(`(${failing})(${JSON.stringify(only)}, ${rate})`);
+      window.Worker = class extends Worker {
+        constructor(url: string | URL, options?: WorkerOptions) {
+          super(script(`import '${first}'; import '${new URL(url, location.href)}';`), options);
+        }
+      };
       if (!both) return;
       /** Whether `bytes` are what the engine makes of a file for the browser's own decoder, and which. */
       const madeFor = (bytes: Uint8Array): 'adts' | 'mp4' | null => {

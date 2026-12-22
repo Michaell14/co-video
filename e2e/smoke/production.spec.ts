@@ -164,6 +164,37 @@ test('the production build works in a browser: site, editor, a second person, ex
     expect(second.problems).toEqual([]);
   });
 
+  await test.step('while the page is busy, workers decode the sound and read the microphone', async () => {
+    // Each of the two is a script of its own in the build, and starts under the page's policy.
+    const running = (name: RegExp) => page.workers().some((worker) => name.test(worker.url()));
+    await page.evaluate(() => {
+      const w = window as any;
+      w.busy = true;
+      const draw = (): void => {
+        const began = performance.now();
+        while (performance.now() - began < 40);
+        if (w.busy) requestAnimationFrame(draw);
+      };
+      requestAnimationFrame(draw);
+      w.tandem.cmd.seek(0);
+      w.tandem.session.player.play();
+    });
+    await expect.poll(() => running(/\/offpage\.worker/)).toBe(true);
+    await expect
+      .poll(() => page.evaluate(() => Math.max(...(window as any).tandem.session.player.levels().master)))
+      .toBeGreaterThan(0.01);
+
+    const clips = await clipCount(page);
+    await page.keyboard.press('Shift+r');
+    await expect(page.locator('.rec')).toBeVisible();
+    await expect.poll(() => running(/\/capture\.worker/)).toBe(true);
+    await page.waitForTimeout(1500);
+    await page.keyboard.press('Shift+r');
+    await expect.poll(() => clipCount(page)).toBe(clips + 1);
+    expect(running(/\/capture\.worker/)).toBe(false);
+    await page.evaluate(() => void ((window as any).busy = false));
+  });
+
   await test.step('the export dialog writes a file', async () => {
     await page.evaluate(() => {
       const { session } = (window as any).tandem;

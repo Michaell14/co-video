@@ -2813,6 +2813,8 @@ async function openSoundLab(page: Page): Promise<void> {
       }
     }
     (window as any).AudioDecoder = StandIn;
+    // A worker would have a decoder of its own, which nothing here reaches.
+    delete (window as any).Worker;
 
     /** What the engine makes of a file for the browser's own decoder, if `bytes` are that. */
     const madeFor = (bytes: Uint8Array): 'adts' | 'mp4' | null => {

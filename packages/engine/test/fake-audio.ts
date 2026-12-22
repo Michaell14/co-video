@@ -129,8 +129,9 @@ export class FakeNode {
     this.outs.add(to);
     return to;
   }
-  /** From everything it plays into, or from `to` alone. */
+  /** From everything it plays into, or from `to` alone, which it has to play into, as in a browser. */
   disconnect(to?: FakeNode): void {
+    if (to && !this.outs.has(to)) throw new Error('the given destination is not connected');
     this.unplugged++;
     if (to) this.outs.delete(to);
     else this.outs.clear();

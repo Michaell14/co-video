@@ -11,6 +11,7 @@
 import { AudioBufferSink, type InputAudioTrack, type WrappedAudioBuffer } from 'mediabunny';
 import { describeCause } from '../media/cause';
 import { aacByBrowser, type AacByBrowser } from './adts';
+import { OffPageLost, type OffPage } from './offpage';
 
 /** Sound that was asked for and could not be given. */
 export interface SoundTrouble {
@@ -72,9 +73,15 @@ export class Sound {
   private otherFailed = false;
   private begins: Promise<number> | null = null;
 
+  /**
+   * `offPage` is asked at every start of the WebCodecs decoder who is to run it: a worker when it
+   * gives one (see `offpage.ts`), and the page otherwise. Which of the two it is makes no difference
+   * to the buffers, only to when they come.
+   */
   constructor(
     readonly assetId: string,
     private readonly track: InputAudioTrack,
+    private readonly offPage: () => OffPage | null = () => null,
   ) {}
 
   /** The sample rate the file's sound has been seen to decode to; null until a buffer was. */
@@ -105,12 +112,14 @@ export class Sound {
    * The buffers `AudioBufferSink.buffers(from, to)` gives, without its exceptions: what cannot be
    * decoded is missing from them, `report` is told where, and what can be decoded behind it
    * follows at its own time. Only the end of the file itself is still thrown (the project was
-   * closed, or the file moved).
+   * closed, or the file moved). Meanwhile `read.failing` says whether a decoder has failed and
+   * nothing was decoded since.
    */
   async *buffers(
     from: number | undefined,
     to: number | undefined,
     report: (trouble: SoundTrouble) => void,
+    read: { failing: boolean } = { failing: false },
   ): AsyncGenerator<WrappedAudioBuffer, void, unknown> {
     const { assetId } = this;
     // Taken once: a read that began before the file changed (`forgetSound`) learns into what was
@@ -140,11 +149,12 @@ export class Sound {
     };
     for (;;) {
       let moved = false;
+      const worker = way === 'webcodecs' ? this.offPage() : null;
       try {
         const source =
           way === 'browser'
             ? (await this.byBrowser())!.buffers(pos, to)
-            : (this.sink ??= new AudioBufferSink(this.track)).buffers(pos, to);
+            : (worker?.usable ? worker : (this.sink ??= new AudioBufferSink(this.track))).buffers(pos, to);
         for await (const wb of source) {
           // A decoder started again begins with what it needs to get going, which was given before.
           if (end !== null && wb.timestamp < end - NO_GAP) continue;
@@ -164,6 +174,7 @@ export class Sound {
           }
           k.rate = wb.buffer.sampleRate;
           moved = true;
+          read.failing = false;
           if (wb.timestamp >= begins - NO_GAP) sounded = true;
           packet = wb.duration;
           end = wb.timestamp + wb.duration;
@@ -174,6 +185,12 @@ export class Sound {
         break;
       } catch (err) {
         if (disposed(err)) throw err;
+        if (err instanceof OffPageLost) {
+          // That says nothing of the sound: the page goes on from where the worker was.
+          if (moved) [pos, fruitless] = [end!, 0];
+          continue;
+        }
+        read.failing = true;
         const said = describeCause(err);
         cause ||= said;
         if (!k.said.has(`${way}|${said}`)) {
