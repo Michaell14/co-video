@@ -119,6 +119,26 @@ with projects stored in your browser.
 - Subtitles: import `.srt` / `.vtt` as editable captions, export `.srt` (captions only: titles and
   lower thirds are not subtitles)
 - 18 blend modes, rectangular and elliptical masks with feathering, on-canvas transform handles
+- **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
+  the selected clips, with what is linked to them, into one clip: a picture, a sound, or the two
+  linked. It is moved, cut, trimmed, graded, faded and given effects like any other clip, and what
+  is inside can still be changed. A double-click in the timeline or the viewer, or `Enter`, opens
+  it: the timeline, the viewer and the mixer then show its inside. `U`, “Back” and the names above
+  the ruler lead out again, to the timeline as you left it. A compound clip can lie in another one
+- One compound clip can be used in many places. A change made inside shows in every clip of it, and
+  so does a new name; the clip says how many there are (“×3”), and “Make independent copy” gives it
+  contents of its own. The media pool lists the compound clips of the project with their length and
+  how often each is used. From there one is dragged to the timeline, added at the playhead, opened,
+  renamed, duplicated or deleted, and one button deletes all that are not used
+- “Take apart” (`Alt+Shift+G`) puts what is inside a compound clip back on the timeline and leaves
+  its other uses alone. It asks first when the clip has something of its own to lose (a grade, an
+  effect, a fade), and says what looks or sounds different afterwards
+- A compound clip keeps its length when more is added inside. The ruler marks as “Not shown” what
+  the clip you opened leaves out; go back and trim the clip out to show it. One that was made
+  without sound does not play sound that is added inside later: it is marked **Sound inside not
+  heard**, and “Add its sound”, in its menu and in the inspector, puts the linked sound beside it.
+  The timeline also marks a compound clip that is **Empty** (nothing is inside) or **Missing** (the
+  compound clip it showed was deleted), and one that has a missing one inside
 - A source monitor with in / out marking, driven by the same transport keys as the timeline. What
   is marked is inserted at the playhead, added there on a free track, or dragged to the timeline by
   the file's name; **match frame** opens the monitor on the very frame under the playhead. It stays
@@ -155,7 +175,9 @@ with projects stored in your browser.
 - The home screen renames, duplicates and deletes the projects on your device. The owner of a
   shared project can also delete it for everyone there: the server then holds nothing of it and
   every link to it stops working
-- Per-user undo and redo, a command palette, and a complete keyboard workflow
+- Per-user undo and redo, a command palette, and a complete keyboard workflow. Undo takes back your
+  last edit wherever it was, inside a compound clip or out, and says so when that is not on the
+  timeline you have open
 
 ### Effects
 
@@ -198,7 +220,11 @@ with projects stored in your browser.
 
 - Real-time co-editing on a CRDT (Yjs): two people can move, trim and grade the same clip at once
   and every field converges
-- Live cursors, playheads, selections and in-flight drags; follow someone's playhead with one click
+- Live cursors, playheads, selections and in-flight drags; follow someone's playhead with one
+  click. People can work in different compound clips of a project at once. You see the cursor and
+  the playhead of those who are on the timeline you have open, pointing at anyone in the top bar
+  says which compound clip they are in, and following them goes in and out with them. When someone
+  deletes the compound clip you have open, you are back on the main timeline and a notice says why
 - Time-coded comments with replies and resolve. A comment stays on its shot when the cut is
   rippled: whoever makes the edit moves it, for everyone, and undoing the edit brings it back
 - Share links with **editor**, **commenter** and **viewer** roles, enforced by the server. For
@@ -213,12 +239,15 @@ with projects stored in your browser.
 - Media syncs itself — originals upload in resumable chunks and collaborators stream them
   immediately while a local copy downloads in the background. A transfer the network interrupted is
   tried again by itself, or at once from the media pool
-- The top bar says how the project stands with the server, also when it does not: “Not syncing:
-  link refused” for a project whose link the server no longer accepts (Share has “Try again”),
-  “Waiting for the server” while a server that answers has no place for the project yet, and “Not
-  saving to the server” when the server has stopped taking changes, with the reason, such as a
-  project that has reached the size the server allows. The changes stay on the device meanwhile and
-  are offered to the server again every minute
+- The top bar says how the project stands with the server, also when it does not: “Not syncing: link
+  refused” for a project whose link the server no longer accepts (Share has “Try again”), “Waiting
+  for the server” while a server that answers has no place for the project yet, and “Not saving to
+  the server” when the server has stopped taking changes, with the reason, such as a project that
+  has reached the size the server allows. The changes stay on the device meanwhile and are offered
+  to the server again every minute. Two more notes are for a page that was loaded before the server
+  was updated, in a project that a newer version has changed: “Needs a newer version of Tandem” when
+  the project is no longer synced, and “Newer version: view only” when it cannot be edited here
+  either. Reloading the page brings the newer version
 - Clips that two people put on the same frames are moved apart, and clips whose track someone else
   removed are kept: a notice in the timeline restores them to a new track or discards them
 - The home screen marks a project whose link was refused and says when the browser has no room left
@@ -283,6 +312,8 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 | Paste · paste insert (what follows makes room)  | `Ctrl+V` · `Ctrl+Shift+V`                   |
 | Nudge the selection by a frame · by ten         | `,` `.` · `Shift+,` `Shift+.`               |
 | Move the selection up / down a track            | `Alt+↑` `Alt+↓`                             |
+| Make a compound clip · take one apart           | `Alt+G` · `Alt+Shift+G`                     |
+| Open the selected compound clip · go back out   | `Enter` · `U`                               |
 | Marker: add or remove · next · previous         | `M` · `Shift+M` · `Ctrl+Shift+M` or `Alt+M` |
 | Tools: select · blade · slip · hand             | `V` · `B` · `Y` · `H`                       |
 | Zoom the timeline · fit it · zoom to selection  | `+` `-` · `Shift+Z` · `Z`                   |
@@ -306,6 +337,10 @@ walked to it selects); `F2` starts it anywhere. A title that is not on show at t
 in the inspector's field instead, and a title left empty says again what it said before. The command
 palette has the same as “Type into the selected title”, and says why when there is no one title
 selected that you may type into.
+
+A text field can go away while you type in it: someone deletes the title, locks its track or puts
+it into a compound clip. The rest of what you type then sets off no shortcuts, and a notice says
+what happened; `Esc` or a click gives you the shortcuts back.
 
 While the source monitor is open, `Space`, `J` `K` `L`, the arrow keys (with `Shift` for a second),
 `Home`, `End`, `I` and `O` drive it instead of the timeline; `Shift+I` and `Shift+O` go to its
@@ -344,8 +379,9 @@ The rest of the editor is within reach of the keyboard as well:
 - The timeline's clips are one stop for `Tab`. On a clip the keyboard has reached, `←` `→` go to
   the clip before and after it, `↑` `↓` to the track above and below, `Home` and `End` to the first
   and last clip of the track. The selection goes along, and grows with `Shift`; `Enter` and `Space`
-  select the clip the keyboard is on, and `Shift+F10` opens its menu. A press of the pointer gives
-  the arrow keys back to the playhead
+  select the clip the keyboard is on, `Enter` opens a compound clip that is selected already, and
+  `Shift+F10` opens the clip's menu. A press of the pointer gives the arrow keys back to the
+  playhead
 - A slider moves a step with the arrow keys and ten with `Shift`, a tenth of its range with
   `Page Up` and `Page Down`, to either end with `Home` and `End`, and back to its default with
   `Delete` or `Backspace`. A run of presses is one undo step. The colour wheels, the points of a
@@ -459,12 +495,13 @@ pnpm test:smoke   # the production build, served by the built server, in a brows
 The end-to-end suite drives the real application: it edits with the mouse, exports through the
 export dialog and inspects the files with `ffprobe`, connects several browsers to one project,
 records a voiceover from a fake microphone, builds a proxy, exports a clip on a speed ramp and
-measures with `ffmpeg` where its tone and its clicks lie, and compares the picture that an HDR
-export hands to the encoder with its 10-bit PQ source, to within one code value. The smoke test
-goes through the built product once, under the security headers and the service worker that only
-a production build has. CI runs all of it on every pull request, and also builds the Docker image
-and checks what the container serves. [`CONTRIBUTING.md`](CONTRIBUTING.md) says how to run the
-browser tests beside a dev server and what a failed one leaves behind.
+measures with `ffmpeg` where its tone and its clicks lie, compares compound clips with the clips
+they were made of, in the picture pixel by pixel and in the sound sample by sample, and compares
+the picture that an HDR export hands to the encoder with its 10-bit PQ source, to within one code
+value. The smoke test goes through the built product once, under the security headers and the
+service worker that only a production build has. CI runs all of it on every pull request, and also
+builds the Docker image and checks what the container serves. [`CONTRIBUTING.md`](CONTRIBUTING.md)
+says how to run the browser tests beside a dev server and what a failed one leaves behind.
 
 ## How it is built
 
@@ -682,8 +719,42 @@ Three ideas carry most of the weight:
   video or sound clip to ramp its speed.” and “Keep pitch” answers “Select a sound clip to keep its
   pitch.”, instead of naming the lock. The lock is named only where the clip is linked to one on a
   track that is not locked.
+- The sound of a compound clip plays forwards at normal speed or not at all. A change of speed, a
+  ramp or a reversal that would reach it is refused, with what to do about it: unlink or delete the
+  sound clip, and the picture takes any of the three. Match frame, Keep pitch and loudness
+  normalisation work on files, so they are for the clips inside.
+- Comments, markers, captions, the EDL and the export belong to the main timeline. While a compound
+  clip is open no comment or marker can be added, a ripple moves none, and “Export” still exports
+  the main timeline (“Export frame as PNG” takes the picture you see). An EDL leaves compound clips
+  out, an `.srt` file leaves out the captions and titles inside them, and the notice after the
+  export says how many.
+- A compound clip is drawn as one picture as large as the frame, and then placed. An adjustment
+  layer or a blend mode inside therefore acts only on what is inside, what reaches beyond the frame
+  inside is cut off there, and a compound clip scaled above 100 % is enlarged as a picture, where
+  the clips by themselves would be drawn from their files again. In a transition it holds its first
+  or last frame, also when there is more inside.
+- Nothing of a compound clip is kept rendered: each clip that shows it is drawn anew on every
+  frame, with a video decoder of its own for each video inside. Compound clips can be nested 4
+  deep. One frame draws 2,000 layers inside them at most; past that some are left out, the same for
+  everyone and in an export, and the viewer and the export say so. One with more than 5,000 clips
+  cannot be duplicated or made independent, and none can be pasted into another project.
+- Taking a compound clip apart gives copies of the clips inside. Transitions with a random pattern
+  (Grain Dissolve, Glitch, Film Burn) have another pattern on a copy. Fades and transitions that the
+  edge of the compound clip cut through are removed, and a notice says so.
+- Two people who make compound clips of the same clips at the same moment get both, with each clip
+  in one of the two. Undoing “Make compound clip” after others have used it puts your clips back on
+  the timeline; the clips others placed of it are then marked “Missing”, and what they added inside
+  waits as clips that have lost their track, until Redo brings all of it back. Two people nesting at
+  once can put a compound clip inside itself, or too deep: it shows nothing there and is marked
+  “Loop” or “Too deep”, and pointing at the mark says what to do.
+- Versions of Tandem from before compound clips cannot work on a shared project that has had one. A
+  tab that was opened before the server was updated is shut out when the first is made: it says
+  “Waiting for the server” until it is reloaded, and what is changed in it meanwhile stays on the
+  device. Such a version says of a `.tandem` file with compound clips that it is no project file.
+  Do not take a server back to such a version: its editor opens the project, shows compound clips as
+  empty clips and offers to restore or discard what is inside, as clips that have lost their track.
 - Keyframes ease by preset; there is no curve editor with bezier handles.
-- No multicam, no nested sequences, no motion tracking, no AI features. Not yet.
+- No multicam, no motion tracking, no AI features. Not yet.
 - A change of frame rate re-times what the project holds at that moment. Edits a collaborator made
   offline at the old rate arrive with their old frame numbers when they reconnect.
 - Proxies are made and kept per device; collaborators each create their own. HDR sources are not

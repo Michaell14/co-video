@@ -21,12 +21,13 @@ read top to bottom once; after that the section headings should be enough to fin
 
 ## 1. The project model (`packages/core`)
 
-A project is plain JSON: settings, assets, tracks, clips, markers. Three rules shape it.
+A project is plain JSON: settings, assets, tracks, clips, markers, and the compound clips, each
+with tracks and clips of its own (see “Compound clips” below). Three rules shape it.
 
 **Timeline positions are integer frames; source offsets are seconds.** Integer frames make cuts
 exact and comparisons trivial. Source media has its own timebase, so a clip stores `sourceIn` in
-seconds and either one `speed` or a `ramp` (see “Speed ramps” below). `changeFrameRate` re-times a
-whole sequence when the frame rate changes.
+seconds and either one `speed` or a `ramp` (see “Speed ramps” below). `changeFrameRate` re-times
+every clip of the project when the frame rate changes, those inside compound clips too.
 
 **Spatial values are resolution independent.** Positions are fractions of the frame, text sizes
 are fractions of the frame height, blur radii are "pixels at 1080p". The compositor multiplies by
@@ -35,7 +36,9 @@ and switch aspect ratio without touching a clip.
 
 **The model is flat.** Clips live in one map keyed by id and carry a `trackId`. Transitions are
 fields on the incoming clip (`transIn` / `transOut`), not separate objects that reference two
-clips. Nothing in the document points at anything that could dangle after a concurrent delete.
+clips. What a clip does point at, its track or the compound clip it shows, can be gone after a
+concurrent delete. Nothing tries to prevent that: whoever reads the document decides what such a
+clip is, by the same rule for everyone.
 
 ### Edits are operations
 
@@ -47,7 +50,8 @@ Every mutation is a list of atomic `Edit`s (`addClip`, `updateClip`, `removeClip
 - asserted on in a unit test, with no browser and no CRDT.
 
 Overwrite semantics, ripple, roll, slip, split, paste, speed changes, speed ramps and frame-rate
-conforming are all implemented once, here, and covered by `packages/core/test`.
+conforming are all implemented once, here, and covered by `packages/core/test`. The operations on
+compound clips are in `compound.ts`, and return edits like the others.
 
 **Ripples are sync-locked.** A ripple takes time out of the sequence, or puts it in, and every
 unlocked track follows — not only the one being edited — so picture, sound and titles further down
@@ -67,7 +71,8 @@ and a thing on empty time, or in time the edit removed, moves with the time and 
 ripple's; `commitEdits`, which `commit` goes through, commits a marked list and has the comments
 moved. One switch, `markersFollow`, turns both off. A list that is copied or spread loses the mark,
 so a ripple is committed as `commit(withMarkers(p, ripple))`, with anything else for the same step
-passed as its third argument.
+passed as its third argument. Markers and comments are the main timeline's. A ripple inside a
+compound clip moves time there and none outside, so nothing follows it.
 
 ### Speed ramps
 
@@ -141,14 +146,57 @@ microsecond.
 
 **There is no migration.** Both fields are null by default, and a field at its default is not
 written with a new clip, so a clip made before the fields existed has neither key, and a missing key
-reads as null. The schema number did not change. An old project renders as it did because a clip
-without a ramp that does not keep its pitch takes the code path it took before: `sourcePerFrame`,
-`sourceTimeAt`, `retime`, `slipClips` and `handles` ask for `clip.ramp` first and otherwise run the
-expressions they had, and the mixer and the timeline's drawing do the same. Tests hold copies of the
-old expressions and compare (`packages/core/test/query.test.ts`, `ramp-ops.test.ts`,
-`apps/editor/test/lane-times.test.ts`), and `e2e/engine-ramp.spec.ts` mixes such clips with the two
-fields and without them, as a project made before has them, and holds the two mixes to a difference
-of 0.
+reads as null. The schema number did not change for them. An old project renders as it did because a
+clip without a ramp that does not keep its pitch takes the code path it took before:
+`sourcePerFrame`, `sourceTimeAt`, `retime`, `slipClips` and `handles` ask for `clip.ramp` first and
+otherwise run the expressions they had, and the mixer and the timeline's drawing do the same. Tests
+hold copies of the old expressions and compare (`packages/core/test/query.test.ts`,
+`ramp-ops.test.ts`, `apps/editor/test/lane-times.test.ts`), and `e2e/engine-ramp.spec.ts` mixes such
+clips with the two fields and without them, as a project made before has them, and holds the two
+mixes to a difference of 0.
+
+### Compound clips
+
+A compound clip is a clip that shows a timeline of the project instead of a file. The code calls
+such a timeline a sequence. `sequences` holds all of them by id, the main timeline (`MAIN`) among
+them, and a clip names the one it shows in `seqId`. Its picture is a clip of type `video` and its
+sound one of type `audio`, linked as the two halves of a file are, so that a trim, a split, a fade
+or an effect is the operation it is on any clip. Using a compound clip twice is having two clips
+with one `seqId`.
+
+**A `Project` is always seen from one sequence.** `p.seq` says which, and `p.tracks`, `p.clips` and
+`p.markers` are that sequence's. So what was written for one timeline, the operations, the frame
+resolver, the drawing of the lanes, works inside a compound clip and does not know that it does.
+`viewOf(p, seq)` is the same project seen from another sequence, made of that sequence's own
+objects, so what is cached by identity holds in every view. What means the whole project goes
+through `everySequence`, and what means the main timeline whichever one is open (an export, a file)
+through `rootOf`. Much code changes a copy by hand (`{ ...p, clips }`), and such a copy still
+carries the old `sequences`: for the sequence a project shows, the records at its top are the ones
+that count, and `sequences.ts` is where that rule is kept.
+
+**Making one is a change of track.** `makeCompound` moves the clips to tracks of a new sequence.
+Each keeps its id, its frame and all it has, except that a transition across the edge can go to the
+compound clip, and the compound clip begins at the same frame of the sequence as on the timeline.
+What someone else changes of such a clip at the same moment therefore survives, unless it is the
+track. `takeApart` goes the other way with copies, because the sequence may be shown elsewhere and
+stays as it is. The ids of the copies are worked out from those of the compound clip and of what is
+copied (`derivedId`), so two people who take one apart at the same moment make one set of clips and
+not two. A transition with a random pattern is seeded by the id of its clip (`seedOf`), so on a
+copy it has another pattern.
+
+**Which frame it shows.** `sourceIn` counts seconds of the sequence, and `innerFrameAt` gives the
+frame that is reached at the second the clip is at, so a piece of a cut compound clip shows what
+the whole one showed there. At normal speed this is counted in whole frames, because a change of
+frame rate rounds the clip and what is inside it each by themselves. A clip keeps its length when
+the sequence gets longer or shorter. How far it can be trimmed out is worked out when it is asked
+for (`mediaExtent`), so an edit inside writes nothing outside.
+
+**Loops and depth are refused, and also read as if they had not been.** `nestRefusal` keeps a
+person from placing a compound clip inside itself, or more than `MAX_NEST` (4) deep. But two people
+can each make one half of a loop at the same moment, or one can place what the other deletes. So
+whatever reads a compound clip asks `instanceState`, which goes by the document and by the way
+taken to the clip: one that is `missing`, a `loop` or too `deep` draws nothing and is silent, the
+same for everyone, and every walk through the sequences ends.
 
 ### Frame resolution
 
@@ -159,7 +207,19 @@ The compositor never looks at tracks, keyframes or transition windows — it dra
 That boundary is why the renderer is deterministic and why frame logic is unit-testable.
 
 Two-sided transitions are centred on the cut and use _handles_ (media beyond the clip's in / out
-points). When a clip has no handle left the source time clamps, which holds the last frame.
+points). When a clip has no handle left the source time clamps, which holds the last frame. A
+compound clip has no handles: beyond its own frames it holds the first or the last of them.
+
+The layer of a compound clip's picture carries the frame of its sequence (`inner`), resolved by the
+same function. A clip inside can be in the picture twice at once, at two frames of its own, so its
+id does not say which picture is meant. Each layer has a `key` that does: the ids of the compound
+clips gone through, then the clip's own.
+
+A compound clip is resolved again for every way that leads to it, and that multiplies: a hundred
+clips can be put together into a frame of millions of layers. So compound clips may add 2,000 layers
+to a frame at most (`FRAME_LIMIT`; the clips of the timeline itself are not counted). One there is
+no room left for draws nothing, and the frame says that it is `partial`. The count goes in an order
+that hangs on the document alone, so everyone is short of the same layers, and an export too.
 
 ## 2. Collaboration
 
@@ -171,6 +231,21 @@ clip while another changes its opacity and both edits survive. Structured values
 a curve) are stored as whole JSON values — two people editing the same effect list in the same
 instant resolve to one of the two lists, which is the right trade for values that are edited as a
 unit.
+
+A project without compound clips is stored exactly as it was before there were any: `tracks` and
+`markers` are the main timeline's. Two more maps hold the rest. `sequences` has the name of each
+compound clip, and `seqTracks` the tracks inside, each with the sequence it is in. The clips of
+every timeline are in the one map `clips`, and a clip is in the sequence of its track. The first
+compound clip raises the layout number, `meta.schema`, from 1 to 2, and undoing it does not lower
+it again: a build from before would take the clips inside for clips that have lost their track (see
+“Editors of different builds” below). By the same rule a store that reads a number above its own
+`SCHEMA_VERSION` shows what it can and writes nothing, no undo and no tidying up either
+(`ProjectStore.newer`).
+
+A project file says what it is in one word, `tandem-project`. An older build goes by that word
+alone, and would open a file with compound clips, show them empty and not say why. Such a file
+therefore says `tandem-project-2`, which that build refuses. A project without compound clips is
+written as the text it always was.
 
 A `ramp` is such a value, and more hangs on it than on most: a clip's length and in point were
 worked out from it. It is written like any other field all the same. `setRamp` puts `ramp`,
@@ -199,8 +274,8 @@ hand at the same moment as someone else's change of speed stands.
 The store rebuilds only the entities a transaction touched and keeps every other object
 referentially identical, so React can skip unchanged clips and the engine can cache by identity.
 
-**Nothing is taken on trust.** The server relays updates without understanding them, so whatever is
-read from the document is conformed against the default shape, field by field and all the way down:
+**Nothing is taken on trust.** The server relays updates without judging them, so whatever is read
+from the document is conformed against the default shape, field by field and all the way down:
 keyframe lists, effect stacks, grades and their curves, titles, shapes, markers and folders are read
 item by item; enumerations are checked against their lists; colours are hex or they are the
 default, because a colour ends up in a style attribute; an asset poster is an inline image or
@@ -215,11 +290,12 @@ update can neither crash a peer's renderer nor make their browser fetch anything
 through the same readers.
 
 **Clips can outlive their track.** Someone undoes "add track" after a collaborator dropped a clip
-on it, or deletes a track while a clip is on its way there. Such a clip stays in the document and
-is left out of the snapshot: nothing renders it, snaps to it or counts it towards the length of the
-sequence, and it is back the moment its track is (an undo, a redo). `ProjectStore.hiddenClips()`
-lists them. A frame-rate change re-times them with everything else, in the same transaction and
-undo step, so one that returns later is where it was in real time.
+on it, or deletes a track while a clip is on its way there, or deletes a compound clip while
+someone works inside it. Such a clip stays in the document and is left out of the snapshot: nothing
+renders it, snaps to it or counts it towards the length of the sequence, and it is back the moment
+its track is (an undo, a redo). `ProjectStore.hiddenClips()` lists them. A frame-rate change
+re-times them with everything else, in the same transaction and undo step, so one that returns
+later is where it was in real time.
 
 **Clips can land on each other.** No edit leaves two clips on the same frames of a track, but two
 people can each put one there at the same moment, and both edits arrive.
@@ -230,7 +306,8 @@ alike. The editor's session calls it when changes from others have stopped comin
 and after each sync, never on the first update: a collaborator's undo arrives as several, and the
 first of them is not yet the project they mean. It passes the client ids of everyone presence
 shows with a role that edits, so a clip does not wait for a session that has left. With nobody
-there who may move it, the clip stays, marked in the timeline, until someone does.
+there who may move it, the clip stays, marked in the timeline, until someone does. The inside of
+each compound clip is gone through like the main timeline, whether anyone has it open or not.
 
 ### Undo
 
@@ -239,8 +316,9 @@ else's alone. Continuous gestures (dragging a slider) commit with `merge: true` 
 one step; `beginGesture()` starts the next.
 
 `ProjectStore.undo()` and `redo()` take back, or make again, one of your steps per call, and say
-what came of it (`StepOutcome`). Between your step and its undo other people have been editing, and
-the store decides what the step still means:
+what came of it (`StepOutcome`). There is one history for all timelines of the project, whichever
+is open. Between your step and its undo other people have been editing, and the store decides what
+the step still means:
 
 - A value the step replaced is put back, also when a collaborator wrote the same field at the same
   instant and lost the merge. Left to Yjs, undoing such a step deletes the field.
@@ -252,6 +330,10 @@ the store decides what the step still means:
 - A clip that returns onto frames another clip has taken since moves to a free track of its kind,
   or to a new one, within the same step. A person working alone always gets back exactly the state
   before the step.
+- Undoing the making of a compound clip gives the timeline its clips back, also those that someone
+  has since moved to another track inside (`bringHome`). What others have added inside has never
+  been anywhere else, so it waits without a track, and their clips of the compound clip show
+  nothing, until the step is made again.
 - Keep pitch that a change of speed or of ramp switched on is part of that step and of no later
   one. Its undo leaves it on (`leavePitch`) while a speed or a ramp that someone else has set since
   stands on the clip, and it then stays on when they take theirs back as well; where nothing else of
@@ -317,7 +399,10 @@ the frame numbers it was written with.
 
 Awareness state carries each user's name, colour, role, playhead, selection, cursor and — while
 they are dragging — the previewed positions of the clips in flight, so collaborators see a ghost of
-the move before it is committed. Updates are coalesced to about twelve a second.
+the move before it is committed. Updates are coalesced to about twelve a second. It also says which
+compound clip they have open (`seq`, absent on the main timeline). A frame or a place in the
+picture means something on one timeline only, so playheads, cursors and ghosts are drawn for people
+on the same one.
 
 Presence is announced by whoever is in the room and passed on to everyone, so it is never trusted.
 Everything that draws a collaborator reads the room through `session/presence.ts`, which makes a
@@ -463,18 +548,24 @@ the same transaction (`sayCompound`), an undo that brings such a thing back incl
 number is there already, each session that writes such a thing first writes one value that builds on
 it and leaves it standing (`standBehind`): writing the number once more would delete the one that is
 there, and what a waiting change deletes is gone at once. So no part of a compound clip gets into the
-document ahead of the number that speaks for it, and the number stays. The review document
-and presence are not part of this. The README of the server has the details, and
+document ahead of the number that speaks for it, and the number stays.
+
+The number shuts people out, so a wrong one would do harm: a client that wrote a number no build
+reads would lock everyone out of the project. No editor does that, since none writes into a
+document newer than it knows. When a change raises the number above the newest layout the server
+knows, the server puts it back to that one (`Room.keepSchemaKnown`), by a change that is kept and
+sent on like any other. It is the one thing the server writes into a project document. The review
+document and presence are not part of any of this. The README of the server has the details, and
 `apps/server/test/schema.test.ts` holds the cases.
 
 **Unused media.** A media file leaves the server when nothing can need it any more: no asset of the
-project document and no stored version refers to it (`sweep.ts`). For this the server reads one
-thing out of a project document, the keys of its `assets` map (`references.ts`); a version records
-its own when it is made. Taking a file out of a project does not delete it. A file goes only when
-two sweeps a grace period apart (`UNUSED_MEDIA_EXPIRY_HOURS`) both found nothing referring to it,
-and it is deleted in the same turn of the event loop in which the document was looked at, so an
-undo inside the grace period always finds its file. What a sweep noted about a file is forgotten
-the moment the document refers to its asset again.
+project document and no stored version refers to it (`sweep.ts`). For this the server reads the
+keys of the document's `assets` map (`references.ts`), which with the layout number is all it reads
+of a project; a version records its own when it is made. Taking a file out of a project does not
+delete it. A file goes only when two sweeps a grace period apart (`UNUSED_MEDIA_EXPIRY_HOURS`) both
+found nothing referring to it, and it is deleted in the same turn of the event loop in which the
+document was looked at, so an undo inside the grace period always finds its file. What a sweep
+noted about a file is forgotten the moment the document refers to its asset again.
 
 A heartbeat every 30 seconds ends connections that have gone away without closing
 (`Connection.beat` in `rooms.ts`). What counts as a sign of life depends on whether something is on
@@ -523,6 +614,18 @@ An adjustment layer has no picture of its own; it is what its grade and effects 
 below it. In a transition it stands for exactly that, so its look is brought in or out the way any
 other clip is.
 
+The picture of a compound clip is the frame of its sequence, drawn there and then by the routine
+that draws the timeline (`compose`, which enters itself), onto a target of its own. That target is
+as large as the frame and starts as nothing, without the background. This is why an adjustment
+layer or a blend mode inside acts on what is inside and on nothing under the compound clip, why
+what lies outside the frame inside is cut off, and why a compound clip that is scaled up gets
+softer. From there on it is a source like a file: it gets the grade, the effects, the transform and
+the blend mode of its clip. Nothing of it is kept for the next frame. While a compound clip is open
+its timeline is composed on nothing as well, and put over the background by the draw that puts an
+untouched compound clip on a timeline, so what a person sees inside is what every clip of it shows.
+Plain clips made into a compound clip look as they did, to the pixel; `e2e/engine-compound.spec.ts`
+compares the two.
+
 Internal buffers store row 0 at the top of the picture and are never flipped; only the final blit
 to the canvas flips. `readPixels` therefore returns rows in image order.
 
@@ -561,7 +664,9 @@ The working encoding is display-referred gamma (the sRGB curve, extended above 1
 primaries on SDR timelines and Rec.2020 on HDR ones. That choice is deliberate: blending, opacity
 and text anti-aliasing behave the way editors expect, and on an SDR timeline with SDR sources the
 input and output transforms are the identity — the picture is passed through untouched. Effects
-that need linear light convert locally with `toLinear` / `fromLinear`.
+that need linear light convert locally with `toLinear` / `fromLinear`. The frame of a compound clip
+is in the working encoding already and has no input transform on any timeline: each file inside has
+its own, and values above diffuse white come through.
 
 The grade pass applies, in order: input transform → white balance, exposure and tonal zones in
 linear light → highlights / shadows / contrast → lift, gamma, gain, offset → curves (baked to a
@@ -590,12 +695,15 @@ Each video clip on screen has a _cursor_: a forward-running WebCodecs pipeline (
 with a few frames of look-ahead and back-pressure. Sequential playback never seeks; scrubbing
 restarts the pipeline at the nearest keyframe, and a restart that is already in flight is allowed to
 land before the next one starts so fast scrubbing always shows _something_. Clips that are about to
-start are warmed up a second ahead so cuts play cleanly.
+start are warmed up a second ahead so cuts play cleanly, those inside compound clips too. A clip
+that is shown through two compound clips at once is at two places in its file, so cursors are kept
+by the layer's `key` and it has two.
 
 A clip that carries on in its file where the clip before it stops (a take cut into pieces) takes
 that clip's cursor over instead of starting one of its own. Cuts inside a take therefore cost no
-decoder start and no decode from the keyframe before, in the preview and in an export alike. A
-cursor whose decoder broke on a damaged spot is never handed on.
+decoder start and no decode from the keyframe before, in the preview and in an export alike. The
+same goes for what is inside a compound clip that was cut. A cursor whose decoder broke on a
+damaged spot is never handed on.
 
 Decoders are a scarce thing, so the ones no clip in the picture uses are not kept for long: for
 four seconds at most, the three used last while paused (stepping back over a cut should not seek)
@@ -648,9 +756,13 @@ fast render has passed.
 
 Media that is missing or will not decode does not stop an export, and never passes in silence.
 `checkExportMedia` finds the clips whose media cannot be had before a frame is rendered. During the
-export each problem is reported once per clip as it is met (`onWarning`), and all of them are in
-`ExportResult.warnings`: which clip, which file, what was wrong, from which frame; for media that
-would not decode, `lost` and `cause` say how much and why.
+export each problem is reported once per clip, file and kind as it is met (`onWarning`), and all of
+them are in `ExportResult.warnings`: which clip, which file, what was wrong, from which frame; for
+media that would not decode, `lost` and `cause` say how much and why. An export is always of the
+main timeline, whichever is open, so a file used inside a compound clip is told of under the clip of
+the main timeline that shows it. A compound clip that draws nothing is a problem of the same kind
+and is found beforehand as well. A frame with more in it than `FRAME_LIMIT` allows is met only while
+rendering.
 
 What the video encoder is set up with is built in one place, `videoEncoding`, and `encoderAccepts`
 puts the same to the browser ahead of time: the question the export dialog asks before anything
@@ -665,6 +777,26 @@ During playback, buffers are decoded and scheduled a couple of seconds ahead; ga
 (volume, keyframes, equal-power fades) are written as parameter automation. For export the mix is
 rendered offline in four-second chunks with a discarded pre-roll so filters and compressors have
 settled, and interleaved with the video as it is encoded.
+
+What the graph is built from is a plan that core makes of the project (`audioPlan`, `mixdown.ts`):
+voices (clips that play a file), buses (tracks) and, for each compound clip, a send. A compound
+clip is not mixed first and then played. The clips inside it are voices of their own on the
+timeline that plays, so they are scheduled, decoded and carried from chunk to chunk like any
+others. They go through copies of the tracks inside, those into the send, which is the volume, the
+fades and the pan of the compound clip, and that into the track it is on. A compound clip shown
+twice sounds twice, through copies of its own. Mute and solo count within one sequence.
+
+Cutting a compound clip must not be heard, and with separate copies for each piece a compressor
+inside would begin anew at the cut. So pieces that carry on where the one before stops are a run:
+the sequence plays once, through one set of tracks, and each piece is a send that is open over its
+own frames only. The nodes of a compound clip exist in a preview only within 30 seconds of what
+plays (`PIECES_WITHIN`), since an EQ and a compressor go on working on silence. As with the layers
+of a frame there is a bound on what compound clips add to a plan (`PLAN_LIMIT`), the same for
+everyone.
+
+The sound of a compound clip plays at normal speed and forwards, or not at all (`onIdentityClock`).
+The operations refuse a change of speed that would reach it. Where a document has it otherwise all
+the same, the plan leaves that sound out and the clip says so.
 
 The mix is rendered in chunks, but each clip's sound is decoded in one pass over the whole export
 (`AudioRuns` carries the decoders from chunk to chunk). A decoder does not always place sound after
@@ -860,16 +992,17 @@ In the preview the mixer's reports reach the editor through `Player.onAudioProbl
 media cache keeps them by clip and kind, a stretch or the rest (`TimelineMedia.heard`,
 `features/timeline/soundLoss.ts`). Each is kept as a place in the clip's file, found on the clip's
 own clock (`mediaAt` there, `frameOfMedia` back), so it follows the clip when it is moved, slipped,
-played at another speed or put on a ramp, and however often the mixer says it again
-(it does on every play) it is one mark. It is let go when the clip goes, is of another file or is
-turned round, no longer plays the place, or when its file is read anew (`TimelineMedia.refresh`).
-Sound of which nothing decodes is a fault of the file instead (`DecodeFault.sound`, with the
-decoder's `cause`) and is not also kept by clip. Which of the two it is, the file's waveform finds
-out, since it reads all of the file: a clip of which the preview heard nothing decode waits for it
-(`TimelineMedia.heard`, `WaveformCache.done`), and is marked only if some of the file's sound
-decodes. Normalise loudness reads through `Sound` too, so it measures what plays. Of a clip on a
-ramp it reads the stretch of the file the clip covers (`sourceSpan`), as the file has it: it does
-not measure the stream.
+played at another speed or put on a ramp, and however often the mixer says it again (it does on
+every play) it is one mark. It is let go when the clip goes, is of another file or is turned round,
+no longer plays the place, or when its file is read anew (`TimelineMedia.refresh`). What is lost
+inside a compound clip is kept with the clip it was lost in, and every compound clip that plays the
+place is marked with it. Sound of which nothing decodes is a fault of the file instead
+(`DecodeFault.sound`, with the decoder's `cause`) and is not also kept by clip. Which of the two it
+is, the file's waveform finds out, since it reads all of the file: a clip of which the preview heard
+nothing decode waits for it (`TimelineMedia.heard`, `WaveformCache.done`), and is marked only if
+some of the file's sound decodes. Normalise loudness reads through `Sound` too, so it measures what
+plays. Of a clip on a ramp it reads the stretch of the file the clip covers (`sourceSpan`), as the
+file has it: it does not measure the stream.
 
 The player's master clock is the audio clock, offset by output latency, so picture follows sound.
 If the audio context is not running yet the player uses a monotonic clock and hands over cleanly
@@ -879,10 +1012,25 @@ when it starts.
 
 - **Session** owns everything that exists while a project is open: documents, IndexedDB
   persistence, the sync providers, presence, media storage and the player.
-- **Local state** (selection, zoom, tool, panels, the drag preview) lives in a small Zustand store
-  and is never synced.
+- **Local state** (selection, zoom, tool, panels, the drag preview, which compound clips are open)
+  lives in a small Zustand store and is never synced.
 - **Commands** (`state/commands.ts`) are the single implementation behind the keyboard, menus,
   buttons and the command palette.
+- **The open timeline is a path** (`seqPath`, `state/sequences.ts`): the compound clips gone into,
+  outermost first, each with the clip it was opened through and with the playhead, the marked range,
+  the scroll and the zoom of the timeline that was left. Going in puts the playhead on the frame the
+  clip was showing, or at the start of the contents when it was not on the clip. Coming back
+  restores the range, the scroll and the zoom. The playhead stays on the frame that was looked at
+  inside when the clip shows it. Otherwise it goes back to where it stood, and so it does for
+  someone who had it off the clip and has not placed it inside. The store is told which sequence to
+  show (`ProjectStore.look`), and everything that reads the project follows. When an open compound
+  clip goes, `followSequences` comes back to the main timeline and says why. When it is there but no
+  clip shows it any more, it stays open, and a notice says that changes are not shown. Following
+  someone goes to the timeline they have open and then to their frame.
+- **A compound clip says when its sound is missing, and does not add it by itself.** One made of
+  pictures has no sound clip, and somebody who puts sound inside later changes nothing on the
+  timelines that show it. The picture is marked there instead (`missesSound`), and “Add its sound”
+  (`addCompoundSound`) makes the sound clip on a track with room.
 - **Panel sizes are preferences.** The widths and heights a person drags are stored as they set
   them and fitted to the window each time it is laid out (`features/editor/layout.ts`), so a layout
   made on a large monitor still shows every panel on a laptop and comes back when the window grows.
@@ -911,6 +1059,13 @@ when it starts.
   the work again once it is done; Space, which presses a button as it comes up, is refused as it
   goes down. The kit's `Button` shows nothing that turns while it is busy, because over a dialog's
   live backdrop blur whatever keeps moving has the whole page composited again for every frame.
+- **Keys meant for a field that is gone reach nothing** (`ui/strayKeys.ts`). Someone else can
+  delete the title a person is typing into, lock its track or put it into a compound clip. The
+  keyboard then falls back to the page, where the rest of the word would be shortcuts that cut and
+  delete. So these keys are held until the person shows that they mean something else: a press of
+  the pointer, `Esc`, `Tab`, a key with `Ctrl`, `Alt` or `⌘`, a function key, another field. Space
+  and the arrows change nothing in the project and work again after a second without typing. A
+  field the person closed themselves holds nothing back.
 - **Two tokens are about more than colour.** `--panel-pad` is the one distance between a panel's
   edge and its content, so rows, tiles and cards of every panel start on the same line.
   `--line-control` is the edge of a control that has nothing but its edge to be told by (an empty
@@ -1039,6 +1194,9 @@ needs a newer version of Tandem. Reload the page.” The top bar then reads “N
 of Tandem”. What the device holds of the project stays open, and what is made there stays on the
 device until a newer build opens it. With nothing of the project on the device it is the “not
 available” screen. Comments keep syncing, because the review document is the same in every layout.
+The copy on the device can be of a newer layout itself, when a newer build has worked on it in
+another tab or before. It is then shown and cannot be edited (`ProjectStore.newer` above), and the
+top bar reads “Newer version: view only”.
 
 **Replacing a project.** Restoring a version and replacing the open project with a file both go
 through `Session.replaceProject`, the one place that swaps everything a project holds: it keeps
@@ -1066,14 +1224,14 @@ bundle; the editor chunk is warmed in the background while you choose a project.
 
 ## 5. Testing strategy
 
-| Layer   | What is checked                                                                                                                                                                                                                                                                       | Where                                                                                                                                        |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Model   | timecode, keyframes, every edit operation, the clock of a speed ramp, CRDT convergence, per-user undo, hostile input                                                                                                                                                                  | `packages/core/test`                                                                                                                         |
-| Server  | auth, roles, sync, persistence across restart and torn logs, resumable media, versions, connection limits, deleting projects and versions, the sweep of unused media                                                                                                                  | `apps/server/test`                                                                                                                           |
-| Engine  | all shaders compile and draw, geometry and colour, frame accuracy, HDR code values, memory held, context loss, title wrapping, sound that will not decode, sound along a speed ramp and at kept pitch, exports inspected with ffprobe and ffmpeg                                      | `e2e/engine*.spec.ts`, `packages/engine/test`                                                                                                |
-| Editor  | the parts that are plain functions: panel layout, layers and focus, access, the transfer queue, timing, shortcuts, the service worker, the title field's geometry, the typing history, the ramp graph's arithmetic, what the lanes draw where; and the uploader against a real server | `apps/editor/test`                                                                                                                           |
-| Product | mouse-driven editing, reload persistence, panels and dialogs from the keyboard, export, multi-user sessions with roles, typing into titles, deleting, speed ramps                                                                                                                     | `e2e/editor.spec.ts`, `e2e/collab.spec.ts`, `e2e/text-edit.spec.ts`, `e2e/delete.spec.ts`, `e2e/ramp*.spec.ts` and the other specs in `e2e/` |
-| Build   | the production build in a browser: the site, its menu and notices, the editor under `/app/`, security headers, service worker, no network                                                                                                                                             | `e2e/smoke` (`pnpm test:smoke`)                                                                                                              |
+| Layer   | What is checked                                                                                                                                                                                                                                                                                                                                                                    | Where                                                                                                                                                                                            |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Model   | timecode, keyframes, every edit operation, the clock of a speed ramp, compound clips (operations, frames, the sound plan, several people at once, random sessions from fixed seeds), CRDT convergence, per-user undo, hostile input                                                                                                                                                | `packages/core/test`                                                                                                                                                                             |
+| Server  | auth, roles, sync, persistence across restart and torn logs, resumable media, versions, connection limits, deleting projects and versions, the sweep of unused media, who is kept out by the layout number                                                                                                                                                                         | `apps/server/test`                                                                                                                                                                               |
+| Engine  | all shaders compile and draw, geometry and colour, frame accuracy, HDR code values, memory held, context loss, title wrapping, sound that will not decode, sound along a speed ramp and at kept pitch, compound clips against the clips they were made of, a project from before compound clips against its stored picture and schedule, exports inspected with ffprobe and ffmpeg | `e2e/engine*.spec.ts`, `packages/engine/test`                                                                                                                                                    |
+| Editor  | the parts that are plain functions: panel layout, layers and focus, access, the transfer queue, timing, shortcuts, the service worker, the title field's geometry, the typing history, the ramp graph's arithmetic, what the lanes draw where; and the uploader against a real server                                                                                              | `apps/editor/test`                                                                                                                                                                               |
+| Product | mouse-driven editing, reload persistence, panels and dialogs from the keyboard, export, multi-user sessions with roles, typing into titles, deleting, speed ramps, compound clips, pages of an older build                                                                                                                                                                         | `e2e/editor.spec.ts`, `e2e/collab.spec.ts`, `e2e/text-edit.spec.ts`, `e2e/delete.spec.ts`, `e2e/ramp*.spec.ts`, `e2e/compound*.spec.ts`, `e2e/schema-gate.spec.ts` and the other specs in `e2e/` |
+| Build   | the production build in a browser: the site, its menu and notices, the editor under `/app/`, security headers, service worker, no network                                                                                                                                                                                                                                          | `e2e/smoke` (`pnpm test:smoke`)                                                                                                                                                                  |
 
 The engine tests run through a bare "lab" page (`apps/editor/lab.html`) that exposes the engine
 without the editor around it. WebGL runs on SwiftShader, so the suite needs no GPU.

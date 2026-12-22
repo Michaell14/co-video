@@ -29,13 +29,14 @@ read the clock, which fails a test on a machine that is busy with something else
 between runs of a reference filter in the same process, and its cost is what the reference gets
 through in the same processor time (`packages/engine/test/cost.ts`). Saving a project is held in the
 same way to twice what writing its clips as they are takes, and by a count to one look at each field
-of each clip (`packages/core/test/save-cost.test.ts`). Three unit tests still compare the time a
-piece of work took with a limit. Two of them allow many times what they measure
-(`packages/core/test/query.test.ts`, `packages/core/test/ripple.test.ts`). The third gives a server
-four seconds to close, two of which are the server's own grace (`apps/server/test/server.test.ts`).
-The browser tests have more guards on wall time, among them that stretching one voice of a preview
-costs under 60 ms for a second of sound (`e2e/engine-ramp.spec.ts`). Such a test can fail on a busy
-machine; run it again by itself before looking for a cause in your change.
+of each clip (`packages/core/test/save-cost.test.ts`). Some unit tests still compare the time a
+piece of work took with a limit. Most of them allow many times what they measure
+(`packages/core/test/query.test.ts`, `packages/core/test/ripple.test.ts`, those of compound clips).
+One gives a server four seconds to close, two of which are the server's own grace
+(`apps/server/test/server.test.ts`). The browser tests have more guards on wall time, among them
+that stretching one voice of a preview costs under 60 ms for a second of sound
+(`e2e/engine-ramp.spec.ts`). Such a test can fail on a busy machine; run it again by itself before
+looking for a cause in your change.
 
 ### The browser tests
 
