@@ -40,7 +40,10 @@ const SHORT = 14;
 function carryOn(): void {
   const way = document.querySelector<HTMLElement>('.crumbs__back');
   if (way) return way.focus();
+  // The clip that was open is the first of the selection, its other half comes with it.
+  const [open] = useUI.getState().selection;
   const clip =
+    [...document.querySelectorAll<HTMLElement>('.clip')].find((el) => el.dataset.clip === open) ??
     document.querySelector<HTMLElement>('.clip[data-selected="true"]') ??
     document.querySelector<HTMLElement>('.clip[tabindex="0"]');
   if (clip) focusClip(clip);

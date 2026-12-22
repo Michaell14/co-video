@@ -92,7 +92,7 @@ async function previewed(project: Project, from: number, rate = 1): Promise<Mix>
  * to 200 (`y` from 100 seconds into the file), made into the compound clip `C`: two tracks inside,
  * `t1` with `x` and `t2` with `y`. A second clip `D` shows the same sequence from frame 130 on a
  * track of its own, and is itself made into the compound clip `E`. And a clip `z` of the timeline.
- * `home` is the track `C` lies on, which was made for it.
+ * `home` is the track `C` lies on: `a1`, the first that its sound was on.
  */
 function scene() {
   const p = put(
@@ -357,7 +357,7 @@ describe('what the mixer keeps for compound clips', () => {
     await m.graph.pump();
     tidy(m, flat, 'without compound clips');
     expect(kept(m.graph).sends.size).toBe(0);
-    expect([...kept(m.graph).tracks.keys()].sort()).toEqual(['a1', 'a2', 'a3', 'a4', home].sort());
+    expect([...kept(m.graph).tracks.keys()].sort()).toEqual(['a1', 'a2', 'a3', 'a4']);
   });
 
   it('lets go of every node of a piece that no longer carries on another, and keeps the pieces of a run on its tracks', async () => {

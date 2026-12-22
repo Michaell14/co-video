@@ -138,7 +138,7 @@ describe('going into a compound clip', () => {
   });
 
   it('follows the clip’s own clock for a clip that plays its contents at another speed', () => {
-    const { store, seq, pic } = staged();
+    const { store, seq, pic, snd } = staged();
     store.commit([{ op: 'updateClip', id: pic, patch: { speed: 2, duration: 60 } }]);
     const host = hostOf(store, deck(220));
     enterSequence(host, seq, pic);
@@ -149,7 +149,7 @@ describe('going into a compound clip', () => {
     host.player.seek(250);
     leaveSequence(host);
     expect(host.player.frame).toBe(220);
-    expect(ui().selection).toEqual([pic]);
+    expect(ui().selection).toEqual([pic, snd]);
   });
 
   it('is refused for the main timeline, for a sequence that is not there and for the one that is open', () => {
@@ -182,7 +182,7 @@ describe('going into a compound clip', () => {
 
 describe('coming back out', () => {
   it('stays on the frame that is showing, and finds the timeline as it was left', () => {
-    const { store, seq, pic } = staged();
+    const { store, seq, pic, snd } = staged();
     store.commit([{ op: 'updateClip', id: pic, patch: { start: 500 } }]);
     const host = hostOf(store, deck(530));
     host.player.range = { in: 510, out: 600 };
@@ -203,8 +203,31 @@ describe('coming back out', () => {
     expect(host.player.range).toEqual({ in: 510, out: 600 });
     expect(ui().ppf).toBe(4);
     expect(ui().scrollX).toBe(1800);
-    expect(ui().selection).toEqual([pic]);
+    expect(ui().selection).toEqual([pic, snd]);
     expect(ui().preview).toBeNull();
+  });
+
+  it('selects what a click on the clip it was gone into through would: its other half with it, or not', () => {
+    const { store, seq, pic, snd } = staged();
+    const host = hostOf(store, deck(230));
+    enterSequence(host, seq, pic);
+    leaveSequence(host);
+    expect(ui().selection).toEqual([pic, snd]);
+    // Gone into through the sound, that comes first: it is where the keyboard goes back to.
+    enterSequence(host, seq, snd);
+    leaveSequence(host);
+    expect(ui().selection).toEqual([snd, pic]);
+    // With linked selection off, a click selects one clip.
+    ui().set({ linkedSelection: false });
+    enterSequence(host, seq, pic);
+    leaveSequence(host);
+    expect(ui().selection).toEqual([pic]);
+    ui().set({ linkedSelection: true });
+    // Two halves that are not linked are two clips.
+    store.commit([pic, snd].map((id) => ({ op: 'updateClip', id, patch: { linkId: null } })));
+    enterSequence(host, seq, snd);
+    leaveSequence(host);
+    expect(ui().selection).toEqual([snd]);
   });
 
   it('goes back to where the playhead stood when the frame inside is not one the clip shows', () => {
@@ -229,7 +252,7 @@ describe('coming back out', () => {
   });
 
   it('keeps the place and the view of someone who only looked around inside', () => {
-    const { store, seq, pic } = staged();
+    const { store, seq, pic, snd } = staged();
     const host = hostOf(store, deck(900));
     host.player.range = { in: 880, out: 990 };
     // The playhead is out of view as well, and stays there.
@@ -242,7 +265,7 @@ describe('coming back out', () => {
     expect(host.player.frame).toBe(900);
     expect([ui().ppf, ui().scrollX]).toEqual([5, 40]);
     expect(host.player.range).toEqual({ in: 880, out: 990 });
-    expect(ui().selection).toEqual([pic]);
+    expect(ui().selection).toEqual([pic, snd]);
   });
 
   it('takes along the frame that the person put the playhead on themselves', () => {
@@ -366,14 +389,14 @@ describe('a compound clip inside a compound clip', () => {
   });
 
   it('is left for the main timeline in one go, through every clip on the way', () => {
-    const { store, pic, host, detail, detailPic } = nested();
+    const { store, pic, snd, host, detail, detailPic } = nested();
     enterSequence(host, detail, detailPic);
     host.player.seek(245);
     expect(leaveSequence(host, 2)).toBe(true);
     expect(store.looking()).toBe(MAIN);
     // Frame 245 of “Detail” is frame 245 of “Scene”, which the clip at 500 shows on its 45th frame.
     expect(host.player.frame).toBe(545);
-    expect(ui().selection).toEqual([pic]);
+    expect(ui().selection).toEqual([pic, snd]);
     expect(ui().ppf).toBe(4);
     expect(ui().seqPath).toEqual([]);
   });

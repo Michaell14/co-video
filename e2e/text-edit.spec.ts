@@ -1265,7 +1265,7 @@ test.describe('typing on after the title has gone', () => {
         expect(await settings(ben), where).toEqual(settled);
         expect(await project(ben), where).toEqual(after);
         expect((await allSaid(ben)).slice(heard), where).toEqual([words + GO_ON]);
-        await expect(toast(ben, words), where).toBeVisible();
+        await expect(notice, where).toBeVisible();
 
         // Escape takes note of it and does nothing else. From then on a letter is a shortcut again.
         await ben.keyboard.press('Escape');

@@ -97,7 +97,7 @@ describe('a voiceover and the open timeline', () => {
   });
 
   it('is kept in the library when the person has left the compound clip before they stop', async () => {
-    const { store, seq, pic } = staged();
+    const { store, seq, pic, snd } = staged();
     const { player } = open(store, 230);
     cmd.openCompound(pic);
     await cmd.toggleVoiceover();
@@ -109,7 +109,7 @@ describe('a voiceover and the open timeline', () => {
     expect(store.root().assets.take).toBeDefined();
     expect(said()).toContain(VOICEOVER_ELSEWHERE);
     expect(said()).not.toContain('Voiceover added to the timeline.');
-    expect(ui().selection).toEqual([pic]);
+    expect(ui().selection).toEqual([pic, snd]);
     expect(seq).not.toBe(MAIN);
   });
 

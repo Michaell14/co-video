@@ -514,6 +514,7 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rulerRef = useRef<HTMLDivElement>(null);
   const comments = useComments();
+  const [shownFrom, shownTo] = useShownThrough(width) ?? [0, width];
   const [editing, setEditing] = useState<{ marker: Marker; rect: DOMRect } | null>(null);
   const scrub = useRef<
     | { kind: 'seek' }
@@ -566,6 +567,12 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
     const last = (scrollX + width) / ppf;
     ctx.font = '500 10px "JetBrains Mono Variable", ui-monospace, monospace';
     ctx.textBaseline = 'top';
+    // Where the words "Not shown" lie. A time they would cover in part is left out: what is left
+    // of it to the side of the words reads as another time.
+    const words = [
+      ...(hasRoomForWords(shownFrom) ? [[shownFrom - NOT_SHOWN_W, shownFrom - NOT_SHOWN_GAP]] : []),
+      ...(hasRoomForWords(width - shownTo) ? [[shownTo + NOT_SHOWN_GAP, shownTo + NOT_SHOWN_W]] : []),
+    ];
     for (let f = first; f <= last; f += major) {
       for (let k = 0; k < minor; k++) {
         const x = Math.round((f + k * step) * ppf - scrollX) + 0.5;
@@ -578,11 +585,14 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
       }
       const x = f * ppf - scrollX;
       if (x > -80 && x < width) {
+        const time = formatTimecode(f, settings);
+        const [left, right] = [x + 4, x + 4 + ctx.measureText(time).width];
+        if (words.some(([from, to]) => left < to && right > from)) continue;
         ctx.fillStyle = theme.rulerLabel;
-        ctx.fillText(formatTimecode(f, settings), x + 4, 5);
+        ctx.fillText(time, left, 5);
       }
     }
-  }, [width, ppf, scrollX, fps, settings]);
+  }, [width, ppf, scrollX, fps, settings, shownFrom, shownTo]);
 
   const frameAt = (clientX: number, snapEdits: boolean): number => {
     const r = canvasRef.current!.getBoundingClientRect();
@@ -937,8 +947,14 @@ const Shade = memo(function Shade({ left, width }: { left: number; width: number
   );
 });
 
-/** The least room the words "Not shown" are written in. */
-const NOT_SHOWN_W = 66;
+/**
+ * What the words "Not shown" take from the edge on, the space before them and that of their box
+ * included, and so the least room they are written in.
+ */
+const NOT_SHOWN_W = 72;
+/** How far they stand from the edge of the stretch they are said of. */
+const NOT_SHOWN_GAP = 4;
+const hasRoomForWords = (room: number): boolean => room >= NOT_SHOWN_W;
 
 /**
  * The shaded stretches of the ruler in words, with what to do about them. They are part of the
@@ -962,7 +978,7 @@ const NotShown = memo(function NotShown({ width }: { width: number }) {
           'top',
         )}
       >
-        {room >= NOT_SHOWN_W && <b>Not shown</b>}
+        {hasRoomForWords(room) && <b>Not shown</b>}
       </span>
     );
   return (

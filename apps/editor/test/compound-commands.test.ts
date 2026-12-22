@@ -16,6 +16,8 @@ import {
   PASTE_FROM_ELSEWHERE,
   ProjectStore,
   ReviewStore,
+  LOOSE_SOUND_AT_NORMAL_SPEED,
+  ONLY_SOUND_AT_NORMAL_SPEED,
   SOUND_AT_NORMAL_SPEED,
   addCompoundToTimeline,
   deepEqual,
@@ -235,8 +237,8 @@ describe('making a compound clip', () => {
     cmd.makeCompound();
     expect(said()).toHaveLength(1);
     expect(said()[0]).toContain(NOTE_OWN_CONTENTS);
-    // A title without a name of its own is called by what it is.
-    expect(said()[0]).toContain('“text” was between the selected clips; check the stacking order.');
+    // A title is called by what it says.
+    expect(said()[0]).toContain('“Outside” was between the selected clips; check the stacking order.');
   });
 
   it('is refused in the words of the operation, and changes nothing', () => {
@@ -422,7 +424,7 @@ describe('going into a compound clip and back', () => {
     cmd.backToParent();
     expect(store.looking()).toBe(MAIN);
     expect(ui().seqPath).toEqual([]);
-    expect(ui().selection).toEqual([pic]);
+    expect(ui().selection).toEqual([pic, snd]);
     expect(said()).toEqual([]);
   });
 
@@ -1002,17 +1004,26 @@ describe('the commands that were there before, on a compound clip', () => {
     expect(store.root()).toBe(before);
     vi.mocked(toast).mockClear();
 
-    // Unlinked, the picture alone takes a speed, and its sound stays as it was.
+    // Unlinked, the two are still selected, and what is said is what is left to do.
     ui().set({ rippleMode: false });
     ui().select([pic, snd]);
     cmd.unlink();
+    expect(ui().selection).toEqual([pic, snd]);
+    const unlinked = store.root();
+    cmd.setSpeed(2);
+    cmd.setReverse(true);
+    cmd.setRamp('rampUp');
+    expect(said()).toEqual(Array(3).fill(LOOSE_SOUND_AT_NORMAL_SPEED));
+    expect(store.root()).toBe(unlinked);
+    vi.mocked(toast).mockClear();
+    // The picture alone takes a speed, and its sound stays as it was.
     ui().select([pic]);
     cmd.setSpeed(2);
     expect(store.get().clips[pic]).toMatchObject({ speed: 2, duration: 60 });
     expect(store.get().clips[snd]).toMatchObject({ speed: 1, duration: 120 });
     ui().select([snd]);
     cmd.setSpeed(2);
-    expect(said()).toEqual([SOUND_AT_NORMAL_SPEED]);
+    expect(said()).toEqual([ONLY_SOUND_AT_NORMAL_SPEED]);
     expect(store.get().clips[snd]).toMatchObject({ speed: 1, duration: 120 });
   });
 

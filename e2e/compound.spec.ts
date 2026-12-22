@@ -279,10 +279,16 @@ test.describe('compound clips: the commands', () => {
     await expectShows(page, 30, 'green');
     await expectShows(page, 5, 'red');
 
-    // Back with the key: on the frame that shows the same, with the clip selected that was opened.
+    // Back with the key: on the frame that shows the same, with the clip selected that was opened,
+    // and its sound with it.
     await seek(page, 30);
     await page.keyboard.press('u');
-    expect(await where(page)).toMatchObject({ looking: MAIN, frame: 30, path: [], selection: [pic.id] });
+    expect(await where(page)).toMatchObject({
+      looking: MAIN,
+      frame: 30,
+      path: [],
+      selection: [pic.id, snd.id].sort(),
+    });
     // Both clips show what was done inside; past the end of what is inside there is nothing.
     await expectShows(page, 30, 'green');
     await expectShows(page, 5, 'red');
@@ -299,7 +305,11 @@ test.describe('compound clips: the commands', () => {
     expect(await where(page)).toMatchObject({ looking: seq, frame: 45 });
     await seek(page, 20);
     await page.keyboard.press('u');
-    expect(await where(page)).toMatchObject({ looking: MAIN, frame: 220, selection: [pic2.id] });
+    expect(await where(page)).toMatchObject({
+      looking: MAIN,
+      frame: 220,
+      selection: [pic2.id, snd2.id].sort(),
+    });
 
     // The second clip loses its first ten frames to the key that trims to the playhead (what
     // follows closes up, so it still begins at 200) and is moved: it now begins at 240, on frame
@@ -323,7 +333,11 @@ test.describe('compound clips: the commands', () => {
     await page.keyboard.press('Enter');
     await seek(page, 5);
     await page.keyboard.press('u');
-    expect(await where(page)).toMatchObject({ looking: MAIN, frame: 245, selection: [pic2.id] });
+    expect(await where(page)).toMatchObject({
+      looking: MAIN,
+      frame: 245,
+      selection: [pic2.id, snd2.id].sort(),
+    });
 
     expect(problems(errors)).toEqual([]);
   });
@@ -391,7 +405,11 @@ test.describe('compound clips: the commands', () => {
 
     // Two steps back at once, as a breadcrumb asks; and one at a time with the key.
     await inPage(page, (t) => t.cmd.backToParent(2));
-    expect(await where(page)).toMatchObject({ looking: MAIN, path: [], selection: [pic.id] });
+    expect(await where(page)).toMatchObject({
+      looking: MAIN,
+      path: [],
+      selection: [pic.id, snd.id].sort(),
+    });
     await expectShows(page, 245, 'green');
     await page.keyboard.press('Enter');
     await select(page, [(await halves(page, nested))[0].id]);

@@ -1785,7 +1785,7 @@ test.describe('the sound of compound clips', () => {
         ],
         { sampleRate: 48000 },
       );
-      // The compound clip lies on a track made for it: the two its clips were on are left empty.
+      // The compound clip lies on the first track its clips were on, and the second is left empty.
       const { q, C } = kit.make(flat, ['a', 'b']);
       const home: string = q.clips[C].trackId;
       const canvas = document.createElement('canvas');
@@ -1812,10 +1812,10 @@ test.describe('the sound of compound clips', () => {
     await info.attach('measured', { body: JSON.stringify(r, null, 1), contentType: 'application/json' });
     expect(r.master).toBeGreaterThan(0.05);
     expect(r.own).toBeGreaterThan(0.05);
-    // The master, the track of the compound clip and the three other tracks of the timeline, which
+    // The master, the track of the compound clip and the two other tracks of the timeline, which
     // have nothing on them: no track inside the compound clip has a meter of its own out here.
-    expect(r.metered).toBe(5);
-    expect(Object.values(r.others)).toEqual([0, 0, 0]);
+    expect(r.metered).toBe(4);
+    expect(Object.values(r.others)).toEqual([0, 0]);
     expect(errors).toEqual([]);
   });
 });

@@ -346,6 +346,27 @@ describe('the stand-ins of this file', () => {
       'b torn audio:unreadable@50',
     ]);
   });
+
+  it('tell of no clip that begins on the frame the range ends before, at any frame rate', async () => {
+    for (const [fpsNum, fpsDen] of [
+      [30, 1],
+      [30000, 1001],
+      [24000, 1001],
+      [60000, 1001],
+    ]) {
+      const base = put(
+        withFiles(stage(), 'gone', 'fine'),
+        snd('a', 'a1', 'fine', 0, 102),
+        snd('b', 'a1', 'gone', 102, 60),
+      );
+      const p = { ...base, settings: { ...base.settings, fpsNum, fpsDen } };
+      for (let from = 0; from < 102; from += 6) {
+        const at = `${fpsNum}/${fpsDen} from ${from}`;
+        expect(await told(p, { range: { in: from, out: 102 } }), at).toEqual([]);
+        expect(await told(p, { range: { in: from, out: 103 } }), at).toEqual(['b gone audio:missing@102']);
+      }
+    }
+  });
 });
 
 describe('a sound file that is only inside a compound clip', () => {

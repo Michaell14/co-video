@@ -1854,9 +1854,11 @@ export class AudioGraph {
     if (!project || !session) return;
     const ctx = this.ctx;
     const nowTl = this.realtime ? this.timelineSec(ctx.currentTime) : session.startSec;
+    // Rendered to its end, a clip that begins there has not a sample in the result, and none is
+    // missing from it. The end is a sum, which can come out a hair past the frame the clip begins on.
     const untilTl = this.realtime
       ? Math.min(session.endSec, nowTl + aheadSec * session.rate)
-      : session.endSec;
+      : session.endSec - 0.5 / ctx.sampleRate;
     const horizon = () => ctx.currentTime + aheadSec;
     if (this.realtime && nowTl > this.near.from + PIECES_WITHIN + PIECES_EVERY) {
       // It has played on: what comes near gets its gains, and what is long past loses them.

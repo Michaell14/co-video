@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_COMPRESSOR,
   DEFAULT_EQ,
+  DEFAULT_TEXT,
   MAIN,
   MAKE_NOTHING_SELECTED,
   MAX_NEST,
@@ -292,8 +293,12 @@ describe('making a compound clip', () => {
       expect(editsOf(m.edits, 'addTrack').every((e) => e.track.seq === m.seq)).toBe(true);
     });
 
-    it('is a new plain track when another clip lies on that track over those frames', () => {
-      const p = put(scene({ a1: shaped }), clip('music', 'audio', 'a1', 0, 45));
+    it('is a new plain track when another clip lies on every track over those frames', () => {
+      const p = put(
+        scene({ a1: shaped }),
+        clip('music', 'audio', 'a1', 0, 45),
+        clip('birds', 'audio', 'a2', 89, 60),
+      );
       const m = make(p, ['shot']);
       const [inside] = tracksOf(viewOf(m.q, m.seq)).audio;
       // The sound was shaped by A1 and still is: by the copy of its settings inside.
@@ -304,6 +309,26 @@ describe('making a compound clip', () => {
       expect(mix(outer)).toEqual(PLAIN);
       expect(tracksOf(m.q).audio.map((t) => t.id)).toEqual(['a1', 'a2', outer.id]);
       expect(m.q.clips.music).toBe(p.clips.music);
+    });
+
+    it('is another plain track with room for it before a new one is made, which would be out of sight', () => {
+      const home = (tracks: Parameters<typeof scene>[0], ...more: Clip[]): string => {
+        // The film before it on the same track reaches into the frames of the compound clip.
+        const p = put(scene({ a1: shaped, ...tracks }), clip('music', 'audio', 'a1', 0, 45), ...more);
+        const m = make(p, ['shot']);
+        const id = m.snd?.trackId as string;
+        const added = editsOf(m.edits, 'addTrack').filter((e) => e.track.seq === MAIN);
+        expect(added.map((e) => e.track.id)).toEqual(id in p.tracks ? [] : [id]);
+        expect(mix(m.q.tracks[id])).toEqual(PLAIN);
+        expect(tracksOf(viewOf(m.q, m.seq)).audio.map(mix)).toEqual([mix(p.tracks.a1)]);
+        return id;
+      };
+      expect(home({})).toBe('a2');
+      expect(home({}, clip('birds', 'audio', 'a2', 0, 40), clip('wind', 'audio', 'a2', 90, 60))).toBe('a2');
+      // Not a track that would change the sound, one that nothing may be put on, or one that alone
+      // is heard while the sound was not.
+      for (const patch of [{ volume: 3 }, { muted: true }, { locked: true }, { solo: true }])
+        expect(['a1', 'a2']).not.toContain(home({ a2: patch }));
     });
 
     it('is a new plain track when the sound was on several tracks, each of which keeps its settings inside', () => {
@@ -322,6 +347,33 @@ describe('making a compound clip', () => {
       expect(m.snd).toMatchObject({ start: 30, duration: 100 });
     });
 
+    it('is the first plain track the sound was on that has the room, when it was on several: no sound goes out of sight', () => {
+      const two = (tracks: Parameters<typeof scene>[0] = {}, ...more: Clip[]): Project =>
+        put(scene(tracks), clip('music', 'audio', 'a2', 30, 100, { name: 'Music' }), ...more);
+      const home = (p: Project): string => {
+        const m = make(p, ['shot', 'music']);
+        const id = m.snd?.trackId as string;
+        const added = editsOf(m.edits, 'addTrack').filter((e) => e.track.seq === MAIN);
+        // A track is added for it only when it goes on neither of the two.
+        expect(added.map((e) => e.track.id)).toEqual(id in p.tracks ? [] : [id]);
+        expect(mix(m.q.tracks[id])).toEqual(PLAIN);
+        // Inside, each sound keeps the settings of the track it was on.
+        const inside = tracksOf(viewOf(m.q, m.seq)).audio;
+        expect(inside.map(mix)).toEqual([mix(p.tracks.a1), mix(p.tracks.a2)]);
+        return id;
+      };
+      expect(home(two())).toBe('a1');
+      // Not where the sound would be shaped, or silenced, a second time.
+      expect(home(two({ a1: { volume: -6 } }))).toBe('a2');
+      expect(home(two({ a1: { muted: true } }))).toBe('a2');
+      expect(['a1', 'a2']).not.toContain(home(two({ a1: { pan: 0.3 }, a2: { muted: true } })));
+      // Nor where something else lies over any of the frames the compound clip spans.
+      expect(home(two({}, clip('birds', 'audio', 'a1', 100, 60)))).toBe('a2');
+      const both = [clip('birds', 'audio', 'a1', 0, 31), clip('wind', 'audio', 'a2', 0, 30)];
+      expect(home(two({}, ...both))).toBe('a2');
+      expect(['a1', 'a2']).not.toContain(home(two({ a2: { volume: 3 } }, ...both)));
+    });
+
     it('leaves every sound going through the same settings as before, whichever way it went', () => {
       const cases: [Project, string[]][] = [
         [scene({ a1: shaped }), ['shot']],
@@ -330,6 +382,8 @@ describe('making a compound clip', () => {
           put(scene({ a1: shaped, a2: { volume: 3 } }), clip('music', 'audio', 'a2', 30, 100)),
           ['shot', 'music'],
         ],
+        [put(scene({ a1: shaped }), clip('music', 'audio', 'a2', 30, 100)), ['shot', 'music']],
+        [put(scene({ a2: { volume: 3 } }), clip('music', 'audio', 'a2', 30, 100)), ['shot', 'music']],
       ];
       for (const [p, ids] of cases) {
         const m = make(p, ids);
@@ -440,6 +494,33 @@ describe('making a compound clip', () => {
       expect(refusal(makeCompound(q, [m.pic?.id as string, 'wide'], { now: NOW }))).toContain(
         'between “Opening” and “solid”',
       );
+    });
+
+    it('names titles by what they say: most have no name but “Text”', () => {
+      const says = (content: string): Partial<Clip> => ({ name: 'Text', text: { ...DEFAULT_TEXT, content } });
+      const cut = (from: string, into: string): string =>
+        refusal(
+          makeCompound(
+            put(
+              stage(),
+              clip('out', 'text', 'v1', 50, 50, says(from)),
+              clip('in', 'text', 'v1', 100, 50, { ...says(into), transIn: dissolve }),
+              clip('long', 'solid', 'v2', 60, 80),
+            ),
+            ['out', 'long'],
+            { now: NOW },
+          ),
+        );
+      expect(cut('WINTER', ' by\n  hand ')).toContain('between “WINTER” and “by hand”');
+      expect(cut('A title that goes on for longer than anyone reads', '😀'.repeat(33))).toContain(
+        `between “A title that goes on for longer…” and “${'😀'.repeat(32)}…”`,
+      );
+      // One that just fits is said in full.
+      expect(cut('Thirty-two letters, not one more', 'x')).toContain(
+        'between “Thirty-two letters, not one more” and “x”',
+      );
+      // One that says nothing is called what it is called elsewhere.
+      expect(cut(' ', 'x')).toContain('between “Text” and “x”');
     });
 
     it('goes inside as it is when both clips are chosen', () => {

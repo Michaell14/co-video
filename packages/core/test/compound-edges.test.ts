@@ -124,8 +124,8 @@ describe('taking apart a compound clip that showed or sounded nothing', () => {
     );
     const m = make(p, ['voice', 'music']);
     const snd = m.snd as Clip;
-    // Two tracks of sound went in, so the compound clip's sound is on a track of its own.
-    expect(['a1', 'a2']).not.toContain(snd.trackId);
+    // Two tracks of sound went in. The compound clip's sound is on the plain one of them.
+    expect(snd.trackId).toBe('a1');
 
     const loud = apart(m.q, snd.id);
     const quiet = apart(

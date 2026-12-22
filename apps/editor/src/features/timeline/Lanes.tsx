@@ -1317,7 +1317,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
       // On a compound clip that is all that is selected already, Enter goes in.
       Enter: () => {
         const only = e.shiftKey ? null : onlyCompound(p, ui().selection);
-        if (only && selectedSet.has(id)) cmd.openCompound(only.id);
+        if (only && selectedSet.has(id)) cmd.openCompound(id);
         else goTo(p, clip, e.shiftKey);
       },
       ' ': () => {

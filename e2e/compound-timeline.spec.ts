@@ -276,7 +276,7 @@ test.describe('compound clips on the timeline', () => {
     ).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.locator('.crumbs')).toHaveCount(0);
-    expect((await where(page)).selection).toEqual([pic.id]);
+    expect((await where(page)).selection).toEqual([pic.id, snd.id].sort());
     await expect(clipOf(page, pic.id)).toBeFocused();
 
     // Enter is for the clip that has the keyboard. While that is another than the one selected,
@@ -300,6 +300,30 @@ test.describe('compound clips on the timeline', () => {
     await page.keyboard.press('Escape');
     await open(page, 'solid');
     expect((await where(page)).looking).toBe(MAIN);
+    expect(problems(errors)).toEqual([]);
+  });
+
+  test('the keyboard comes back out on the half of the clip that it went in through', async ({ page }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    const { seq, pic, snd } = await stage(page);
+    for (const by of ['its key', 'the way back']) {
+      await tabTo(page, snd.id);
+      await page.keyboard.press('Enter');
+      expect((await where(page)).selection).toEqual([pic.id, snd.id].sort());
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.crumbs')).toBeVisible();
+      expect((await where(page)).looking).toBe(seq);
+      if (by === 'its key') await page.keyboard.press('u');
+      else {
+        await page.locator('.crumbs__back').focus();
+        await page.keyboard.press('Enter');
+      }
+      await expect(page.locator('.crumbs')).toHaveCount(0);
+      // Both are selected, as after a click on either.
+      expect((await where(page)).selection).toEqual([pic.id, snd.id].sort());
+      await expect(clipOf(page, snd.id), `by ${by}`).toBeFocused();
+    }
     expect(problems(errors)).toEqual([]);
   });
 
@@ -800,6 +824,72 @@ test.describe('compound clips on the timeline', () => {
     await part('before').hover({ position: { x: 10, y: 5 } });
     await expect(words).toContainText('drag its start to the left');
     await expect(part('after')).toHaveText('Not shown');
+    expect(problems(errors)).toEqual([]);
+  });
+
+  test('the ruler writes no time that the words “Not shown” would cover in part', async ({ page }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    const { pic, snd } = await stage(page);
+    const cut = { start: 20, duration: 10, sourceIn: 20 / 30 };
+    await commit(page, [
+      { op: 'updateClip', id: pic.id, patch: cut },
+      { op: 'updateClip', id: snd.id, patch: cut },
+    ]);
+    /** Whether a time is written beside the tick at each of `frames`, at `ppf` pixels to a frame. */
+    const written = (frames: number[], ppf = 12) =>
+      page.locator('.ruler canvas').evaluate(
+        (el, [frames, ppf]) => {
+          const canvas = el as HTMLCanvasElement;
+          const dpr = canvas.width / canvas.clientWidth;
+          const ctx = canvas.getContext('2d')!;
+          return frames.map((frame) => {
+            const { data } = ctx.getImageData((frame * ppf + 4) * dpr, 4 * dpr, 60 * dpr, 10 * dpr);
+            return data.some((v, i) => i % 4 === 3 && v > 0);
+          });
+        },
+        [frames, ppf] as const,
+      );
+    const ticks = [0, 10, 20, 30, 40, 50];
+    await zoom(page, 12);
+    await expect.poll(() => written(ticks)).toEqual([true, true, true, true, true, true]);
+    await open(page, pic.id);
+    await zoom(page, 12);
+    const words = (side: 'before' | 'after') => page.locator(`.ruler__unshown[data-side="${side}"] b`);
+    await expect(words('before')).toBeVisible();
+    // The time at frame 10 would run under the words before the clip, and the one at 30 lie under
+    // those after it with its end sticking out. The others are clear of them.
+    const x = (await page.locator('.ruler').boundingBox())!.x;
+    const before = (await words('before').boundingBox())!;
+    expect(before.x - x).toBeGreaterThan(10 * 12 + 4);
+    expect(before.x - x).toBeLessThan(10 * 12 + 60);
+    expect((await words('after').boundingBox())!.x - x).toBeGreaterThan(30 * 12);
+    await expect.poll(() => written(ticks)).toEqual([true, false, true, false, true, true]);
+    // A few pixels are enough: here the box around the words before the clip would lie on the last
+    // digit of the time at 10, and the one after it on the first digit of the time at 30.
+    await page.keyboard.press('u');
+    const narrow = { start: 21, duration: 4, sourceIn: 21 / 30 };
+    await commit(page, [
+      { op: 'updateClip', id: pic.id, patch: narrow },
+      { op: 'updateClip', id: snd.id, patch: narrow },
+    ]);
+    await open(page, pic.id);
+    await zoom(page, 12.5);
+    await expect(words('after')).toBeVisible();
+    const box = async (side: 'before' | 'after') => {
+      const b = (await words(side).boundingBox())!;
+      return [b.x - x, b.x - x + b.width];
+    };
+    expect((await box('before'))[0]).toBeLessThan(10 * 12.5 + 70);
+    expect((await box('after'))[1]).toBeGreaterThan(30 * 12.5 + 4);
+    await expect.poll(() => written(ticks, 12.5)).toEqual([true, false, false, false, true, true]);
+    // Where there is no room for the words, there is nothing to keep clear of.
+    await zoom(page, 12, 190);
+    await expect(words('before')).toHaveCount(0);
+    await zoom(page, 12);
+    await page.keyboard.press('u');
+    await zoom(page, 12);
+    await expect.poll(() => written(ticks)).toEqual([true, true, true, true, true, true]);
     expect(problems(errors)).toEqual([]);
   });
 

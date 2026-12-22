@@ -1196,6 +1196,14 @@ const isSoundHalf = (c: Clip | undefined): boolean => !!c && c.type === 'audio' 
 /** Why the sound of a compound clip is not given another speed, a ramp or the other direction. */
 export const SOUND_AT_NORMAL_SPEED =
   "A compound clip's sound plays at normal speed only. Unlink or delete its sound clip to change the speed of the picture.";
+/**
+ * The same of a sound that is linked to nothing. There is no link left to undo: it is in the way
+ * only because it is selected with other clips, as the two are right after they were unlinked.
+ */
+export const LOOSE_SOUND_AT_NORMAL_SPEED =
+  "A compound clip's sound plays at normal speed only. Leave its sound clip out of the selection to change the speed of the others.";
+/** The same of such a sound on its own, or among others like it: there is no speed to change. */
+export const ONLY_SOUND_AT_NORMAL_SPEED = "A compound clip's sound plays at normal speed only.";
 
 /** A change of speed as it is asked for: one speed and perhaps a direction, a direction alone, or ramps. */
 export interface SpeedAsk {
@@ -1215,6 +1223,12 @@ export interface SpeedAsk {
  */
 export function speedRefusal(p: Project, ids: Iterable<ID>, ask: SpeedAsk): string | null {
   const named = new Set(ids);
+  /** What the person can do about the sound `c`, which depends on how it came to be reached. */
+  const because = (c: Clip): string => {
+    if (linkedIds(p, c.id).length > 1) return SOUND_AT_NORMAL_SPEED;
+    const others = [...named].some((id) => speedable(p.clips[id]) && !isSoundHalf(p.clips[id]));
+    return others ? LOOSE_SOUND_AT_NORMAL_SPEED : ONLY_SOUND_AT_NORMAL_SPEED;
+  };
   if (ask.ramps) {
     const ramps = ask.ramps;
     const asked = (c: Clip): RampPoint[] | null =>
@@ -1227,7 +1241,7 @@ export function speedRefusal(p: Project, ids: Iterable<ID>, ask: SpeedAsk): stri
         // A clip in step with the lead goes where the lead goes, whatever is asked for the clip
         // itself; any other gets the ramp that is asked for it, or else the lead's.
         const own = c === lead || (Object.hasOwn(ramps, c.id) && inStep(p, lead, c) === null);
-        if (asked(own ? c : lead) !== null) return SOUND_AT_NORMAL_SPEED;
+        if (asked(own ? c : lead) !== null) return because(c);
       }
     }
     return null;
@@ -1237,7 +1251,7 @@ export function speedRefusal(p: Project, ids: Iterable<ID>, ask: SpeedAsk): stri
   for (const id of named) {
     const c = p.clips[id];
     if (!speedable(c)) continue;
-    if (isSoundHalf(c)) return SOUND_AT_NORMAL_SPEED;
+    if (isSoundHalf(c)) return because(c);
     // A clip on a ramp goes to one speed with every clip linked to it.
     if (ask.speed !== undefined && c.ramp && speedGroup(p, c).some(isSoundHalf)) return SOUND_AT_NORMAL_SPEED;
   }

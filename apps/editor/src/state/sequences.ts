@@ -28,6 +28,7 @@ import {
   sequencesInUse,
   sequenceSpan,
   viewOf,
+  withLinked,
   type Clip,
   type ID,
   type Project,
@@ -185,7 +186,11 @@ export function leaveSequence(host: SequenceHost, levels = 1): boolean {
   }
   const landed = path[keep];
   const to = outerOf(path, keep);
-  const opened = landed.via !== null && viewOf(p, to).clips[landed.via] ? [landed.via] : [];
+  // What a click on the clip gone in through would select: with linked selection, its other half as
+  // well. The clip itself comes first, because that is where the keyboard goes back to.
+  const around = viewOf(p, to);
+  const via = landed.via !== null && around.clips[landed.via] ? [landed.via] : [];
+  const opened = ui.linkedSelection ? [...new Set([...via, ...withLinked(around, via)])] : via;
   const left = path.slice(0, keep);
   const width = getTimelineWidth();
   const x = frame * landed.ppf - landed.scrollX;

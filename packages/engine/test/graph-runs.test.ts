@@ -326,7 +326,7 @@ describe('compound clips that continue one another, in the mix', () => {
     const apartBy: [string, Project][] = [
       ['a gap of a frame', apply(cut, placeClips(cut, [{ id: D, start: 151, trackId: home }]))],
       ['another frame of the sequence', patch(cut, D, { sourceIn: cut.clips[D].sourceIn + 1 / 30 })],
-      ['another track', apply(cut, placeClips(cut, [{ id: D, start: 150, trackId: 'a1' }]))],
+      ['another track', apply(cut, placeClips(cut, [{ id: D, start: 150, trackId: 'a2' }]))],
     ];
     for (const [what, next] of apartBy) {
       const m = await mixed(next);
@@ -685,7 +685,7 @@ describe('a cut while a compound clip plays', () => {
       ['it is switched off', patch(cut, D, { enabled: false })],
       ['it is muted', patch(cut, D, { audioMuted: true })],
       ['it is deleted', apply(cut, deleteClips(cut, [D]))],
-      ['it goes to another track', apply(cut, placeClips(cut, [{ id: D, start: 150, trackId: 'a1' }]))],
+      ['it goes to another track', apply(cut, placeClips(cut, [{ id: D, start: 150, trackId: 'a2' }]))],
       ['the one before it is switched off', patch(cut, C, { enabled: false })],
       ['the one before it is deleted', apply(cut, deleteClips(cut, [C]))],
     ];

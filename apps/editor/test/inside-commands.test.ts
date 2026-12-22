@@ -236,12 +236,12 @@ describe('markers and comments, with a compound clip open', () => {
   });
 
   it('are gone to on the main timeline, out of whatever is open', () => {
-    const { store, player, pic } = inside();
+    const { store, player, pic, snd } = inside();
     cmd.seekMain(410);
     expect(store.looking()).toBe(MAIN);
     expect(ui().seqPath).toEqual([]);
     expect(player.frame).toBe(410);
-    expect(ui().selection).toEqual([pic]);
+    expect(ui().selection).toEqual([pic, snd]);
     // On the main timeline it is a plain seek.
     cmd.seekMain(120);
     expect(player.frame).toBe(120);

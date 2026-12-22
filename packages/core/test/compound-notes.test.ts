@@ -73,17 +73,20 @@ describe('making a compound clip while a track is soloed', () => {
 describe('taking a compound clip apart whose sound is on a track with settings', () => {
   /**
    * A compound clip of the voice, from a track at minus six, and the music, from a plain track.
-   * Its sound is on a new plain track, which is then given `settings`. Taken apart, the music
-   * comes out on that track and the voice on a new one with the minus six it had inside.
+   * Its sound is on the plain track, which is then given `settings`. Taken apart, the music comes
+   * out on that track and the voice on a new one with the minus six it had inside.
    */
   function taken(settings: Partial<Track>): { notes: string[]; q: Project; name: string; snd: Clip } {
     const m = make(scene({ a1: { volume: -6 } }), ['shot', 'music']);
     const snd = m.snd as Clip;
     const set = applyEdits(m.q, [{ op: 'updateTrack', id: snd.trackId, patch: settings }]);
     const r = apart(set, snd.id);
-    return { notes: r.notes, q: r.q, name: 'A3', snd };
+    return { notes: r.notes, q: r.q, name: 'A2', snd };
   }
-  const sentence = 'The settings of track A3 no longer shape the sound that moved to new tracks.';
+  /** Said of the track that the sound of the compound clip is on. */
+  const said = (track: string): string =>
+    `The settings of track ${track} no longer shape the sound that moved to new tracks.`;
+  const sentence = said('A2');
 
   it('says that the track no longer shapes what went to new tracks: for a fader, a pan, an EQ, a compressor', () => {
     expect(taken({ volume: -3 }).notes).toEqual([sentence]);
@@ -111,9 +114,10 @@ describe('taking a compound clip apart whose sound is on a track with settings',
     const set = applyEdits(m.q, [{ op: 'updateTrack', id: snd.trackId, patch: { volume: -3 } }]);
     const r = apart(set, snd.id);
     expect(r.edits.filter((e) => e.op === 'addTrack' && e.track.kind === 'audio')).toHaveLength(2);
-    expect(r.notes).toEqual([sentence]);
+    // With no plain track among the two, the sound was on a new one.
+    expect(r.notes).toEqual([said('A3')]);
     // Whichever half is named.
-    expect(apart(set, (m.pic as Clip).id).notes).toEqual([sentence]);
+    expect(apart(set, (m.pic as Clip).id).notes).toEqual([said('A3')]);
   });
 
   it('says nothing while the track is neutral: plain, muted, or with an EQ or a compressor that is off', () => {
@@ -391,6 +395,28 @@ describe('taking a compound clip apart beside a clip that touches it', () => {
     expect(apart(put(m.q, { ...after, start: 180, transIn: null }), m.created[0]).notes).toEqual([]);
     expect(apart(put(m.q, { ...after, start: 181 }), m.created[0]).notes).toEqual([]);
     expect(apart(put(m.q, { ...after, start: 180, enabled: false }), m.created[0]).notes).toEqual([]);
+  });
+
+  it('calls titles by what they say, whichever of the two they are', () => {
+    const says = (content: string): Partial<Clip> => ({
+      type: 'text',
+      name: 'Text',
+      text: { ...DEFAULT_TEXT, content },
+    });
+    const [dusk, dawn, night] = ['Dusk', 'Dawn', 'Night'].map(says);
+    expect(
+      taken({ ...dawn, transIn: dissolve }, [
+        { ...before, ...dusk },
+        { ...after, ...night },
+      ]).notes,
+    ).toEqual([
+      'The fade at the start of “Dawn” now dissolves from “Dusk”.',
+      'The fade at the start of “Night” now dissolves from “Dawn”.',
+    ]);
+    const p = put(stage(), clip('a', 'image', 'v1', 100, 60), clip('top', 'image', 'v2', 100, 80));
+    const m = make(p, ['a', 'top']);
+    const q = put(m.q, { ...after, ...night, start: 180 });
+    expect(apart(q, m.created[0]).notes).toEqual(['“Night” now fades in from nothing.']);
   });
 
   it('says so of two linked compound clips beside one another as well', () => {

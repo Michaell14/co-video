@@ -3,6 +3,8 @@ import {
   CLIP_TYPE_COLORS,
   COMPOUND_COLOR,
   MAIN,
+  LOOSE_SOUND_AT_NORMAL_SPEED,
+  ONLY_SOUND_AT_NORMAL_SPEED,
   SOUND_AT_NORMAL_SPEED,
   addAssetToTimeline,
   addCompoundToTimeline,
@@ -310,6 +312,43 @@ describe('the speed of a compound clip', () => {
     expect(setSpeed(mixed, ['plain', snd.id], 2)).toEqual([]);
     expect(speedRefusal(mixed, ['plain', snd.id], { speed: 2 })).toBe(sentence);
     expect(setSpeed(mixed, ['plain'], 2)).toHaveLength(1);
+  });
+
+  it('is not said to need unlinking where nothing is linked: the sound is only selected as well', () => {
+    const { q, pic, snd, ids } = nested();
+    const ramp = [
+      { m: 0.3, v: 1 },
+      { m: 0.8, v: 3 },
+    ];
+    const asks = [
+      { speed: 2 },
+      { reverse: true },
+      { ramps: { [pic.id]: ramp, [snd.id]: ramp } },
+    ] satisfies Parameters<typeof speedRefusal>[2][];
+    const leaveOut =
+      "A compound clip's sound plays at normal speed only. Leave its sound clip out of the selection to change the speed of the others.";
+    expect(LOOSE_SOUND_AT_NORMAL_SPEED).toBe(leaveOut);
+    expect(ONLY_SOUND_AT_NORMAL_SPEED).toBe("A compound clip's sound plays at normal speed only.");
+    const loose = applyEdits(q, unlinkClips(q, ids));
+    // Unlinked by one half alone, or with its picture deleted, the sound keeps a link to nothing.
+    const half = applyEdits(q, [{ op: 'updateClip', id: pic.id, patch: { linkId: null } }]);
+    for (const p of [loose, half]) {
+      for (const ask of asks) {
+        expect(speedRefusal(p, ids, ask)).toBe(LOOSE_SOUND_AT_NORMAL_SPEED);
+        expect(speedRefusal(p, [snd.id], ask)).toBe(ONLY_SOUND_AT_NORMAL_SPEED);
+        // Doing as it says is enough.
+        expect(speedRefusal(p, [pic.id], ask)).toBeNull();
+      }
+    }
+    // Leaving it out is no way on when nothing else that is selected has a speed.
+    const more = put(
+      loose,
+      clip('title', 'text', 'v3', 0, 30),
+      { ...loose.clips[snd.id], id: 'again', start: 400 },
+      clip('held', 'video', 'v3', 40, 30, { freeze: true }),
+    );
+    for (const id of ['title', 'again', 'held'])
+      expect(speedRefusal(more, [snd.id, id], { speed: 2 })).toBe(ONLY_SOUND_AT_NORMAL_SPEED);
   });
 
   it('can always be set back to normal, forwards, and off a ramp', () => {

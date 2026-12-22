@@ -91,6 +91,19 @@ export function clipLabel(p: Project, c: Clip): string {
   return c.name || c.type;
 }
 
+/** The most of what a title says that is quoted in a sentence, in characters. */
+const TITLE_SAID = 32;
+
+/**
+ * What a clip is called in a sentence about it. A title is known by the words it shows, which is
+ * what the timeline has on it: all titles that nobody named are called “Text”. Long ones are cut.
+ */
+function calledIn(p: Project, c: Clip): string {
+  const words = c.type === 'text' ? [...(c.text?.content ?? '').replace(/\s+/g, ' ').trim()] : [];
+  if (!words.length) return clipLabel(p, c);
+  return words.length > TITLE_SAID ? `${words.slice(0, TITLE_SAID).join('').trimEnd()}…` : words.join('');
+}
+
 /** The order of a new track directly above `under` in `lanes` (bottom to top): midway to the next one up. */
 function orderAbove(lanes: readonly Track[], under: Track): number {
   const next = lanes[lanes.indexOf(under) + 1];
@@ -169,8 +182,11 @@ function nextName(p: Project): string {
  * goes back on the track the clips' sound was on, when that was one track with nothing else there
  * over those frames; the sequence's sound track is then a plain one, and the outer track goes on
  * shaping the sound. Otherwise the sequence's sound tracks take the level, pan, EQ, compressor and
- * mute of the tracks the sound was on, and the compound clip's sound goes on a new plain track.
- * Clips that were not chosen stay where they are.
+ * mute of the tracks the sound was on, and the compound clip's sound goes where nothing is done to
+ * it a second time. That is the first track that is plain, not locked and holds nothing else over
+ * those frames, looked for among those tracks and then among the others that are not soloed (one
+ * that is would let sound be heard that the solo keeps silent); else it is a new track below all of
+ * them, which is often out of sight. Clips that were not chosen stay where they are.
  *
  * A transition across a cut between a chosen clip and one that was not is kept when the picture of
  * the compound clip comes to stand on that track with its edge on that cut. It is then the
@@ -250,7 +266,7 @@ export function makeCompound(p: Project, ids: ID[], o: MakeCompoundOptions): Mad
         kept = true;
       } else {
         return refuse(
-          `Cannot make a compound clip: the transition between “${clipLabel(p, from)}” and “${clipLabel(p, into)}” would be cut in two. Select both clips or remove the transition.`,
+          `Cannot make a compound clip: the transition between “${calledIn(p, from)}” and “${calledIn(p, into)}” would be cut in two. Select both clips or remove the transition.`,
         );
       }
     }
@@ -275,8 +291,14 @@ export function makeCompound(p: Project, ids: ID[], o: MakeCompoundOptions): Mad
   }
   let soundTrack: Track | null = null;
   if (wantSound) {
-    soundTrack = soundStays ? usedAudio[0] : trackFor(p, 'audio', nextOrder(p, 'audio'));
-    if (!soundStays) outer.push(soundTrack);
+    soundTrack =
+      [...usedAudio, ...audio.filter((t) => !t.solo)].find(
+        (t) => !t.locked && (soundStays || plainSound(t)) && isRegionFree(p, t.id, S, E, selected),
+      ) ?? null;
+    if (!soundTrack) {
+      soundTrack = trackFor(p, 'audio', nextOrder(p, 'audio'));
+      outer.push(soundTrack);
+    }
   }
 
   const linkId = pictureTrack && soundTrack ? newId() : null;
@@ -310,7 +332,7 @@ export function makeCompound(p: Project, ids: ID[], o: MakeCompoundOptions): Mad
   if (pictureTrack) {
     const between = cameBetween(p, video, usedVideo, pictureTrack, selected, S, E);
     if (between)
-      notes.push(`“${clipLabel(p, between)}” was between the selected clips; check the stacking order.`);
+      notes.push(`“${calledIn(p, between)}” was between the selected clips; check the stacking order.`);
   }
   if (kept) notes.push(NOTE_EDGE_TRANSITION);
   if (wantSound && audio.some((t) => t.solo)) notes.push(NOTE_SOLO);
@@ -694,14 +716,12 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
       for (const x of others) {
         const [from, into] = joins(x, c) ? [x, c] : joins(c, x) ? [c, x] : [];
         if (from && into)
-          note(
-            `The fade at the start of “${clipLabel(p, into)}” now dissolves from “${clipLabel(p, from)}”.`,
-          );
+          note(`The fade at the start of “${calledIn(p, into)}” now dissolves from “${calledIn(p, from)}”.`);
       }
     }
     const next = others.find((x) => joins(h, x));
     if (next && ![...mine].some((c) => joins(c, next)))
-      note(`“${clipLabel(p, next)}” now fades in from nothing.`);
+      note(`“${calledIn(p, next)}” now fades in from nothing.`);
   }
 
   // Inside, an adjustment layer or a blend mode had nothing under it but the clips it was there with.
