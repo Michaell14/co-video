@@ -1444,6 +1444,62 @@ test.describe('compound clips: everything a timeline can hold, inside one', () =
     }
   });
 
+  test('a compound clip that plays at another speed draws on every frame what it drew, wherever it is cut and trimmed', async ({
+    page,
+  }) => {
+    await openKit(page);
+    const r = await page.evaluate(async () => {
+      const { kit, lab } = window as any;
+      const { core } = lab;
+      const s = await kit.scene();
+      const all = Object.keys(s.p.clips);
+      const ways: Record<string, Record<string, unknown>> = {
+        'half as fast': { speed: 0.5 },
+        'half as fast, backwards': { speed: 0.5, reverse: true },
+        'a little slower, backwards': { speed: 0.8, reverse: true },
+        'half as fast again': { speed: 1.5, duration: 26 },
+      };
+      const out: { name: string; frame: number; diff: Diff; drawn: number }[] = [];
+      const pieces: Record<string, number[][]> = {};
+      for (const [name, init] of Object.entries(ways)) {
+        const whole = kit.group(s.p, all, 'X', init);
+        // Cut four times with the operation, two of the cuts next to one another, and the first
+        // piece trimmed at its head.
+        let cut = whole;
+        for (const at of [7, 21, 13, 14]) {
+          const under = Object.values(cut.clips as Record<string, any>).find(
+            (c) => c.start < at && at < c.start + c.duration,
+          );
+          cut = core.applyEdits(cut, core.splitClips(cut, [under.id], at).edits);
+        }
+        cut = core.applyEdits(cut, core.trimClips(cut, ['X-clip'], 'start', 3));
+        pieces[name] = Object.values(cut.clips as Record<string, any>)
+          .map((c) => [c.start, c.start + c.duration])
+          .sort((a, b) => a[0] - b[0]);
+        for (let frame = 3; frame < whole.clips['X-clip'].duration; frame++) {
+          const now = (await kit.render(cut, frame)).pixels;
+          const diff = kit.diff((await kit.render(whole, frame)).pixels, now);
+          out.push({ name, frame, diff, drawn: kit.unlike(now, [0, 0, 0]) });
+        }
+      }
+      return { out, pieces };
+    });
+    for (const [name, pieces] of Object.entries(r.pieces)) {
+      const end = name === 'half as fast again' ? 26 : 40;
+      expect(pieces, name).toEqual([
+        [3, 7],
+        [7, 13],
+        [13, 14],
+        [14, 21],
+        [21, end],
+      ]);
+    }
+    expect(r.out).toHaveLength(3 * 37 + 23);
+    for (const row of r.out) expect(row.diff, `${row.name}, frame ${row.frame}`).toEqual(NOTHING);
+    // None of them is empty.
+    expect(Math.min(...r.out.map((row) => row.drawn))).toBeGreaterThan(3000);
+  });
+
   test('a title is held at rest only on the timeline being drawn, not inside a compound clip on it', async ({
     page,
   }) => {

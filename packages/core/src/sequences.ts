@@ -12,7 +12,8 @@
  * the same moment. Nothing here assumes there is none: every walk through the sequences ends.
  */
 import { DEFAULT_SETTINGS, MAIN, MAX_NEST, mainSequence, makeTrack } from './defaults';
-import { type MediaExtent, sourceTimeAt } from './query';
+import { type MediaExtent, mediaAt, sourceTimeAt, streamIn } from './query';
+import { mediaToStream, rampTable } from './ramp';
 import { type Fps, clipAtRate, fpsOf, framesToSeconds, secondsToFrame, secondsToFrames } from './time';
 import type { Clip, ID, Marker, Project, Sequence, Track, TrackKind } from './types';
 import { clamp, memoByRef } from './util';
@@ -167,6 +168,21 @@ export function instancesOf(p: Project, seq: ID): { clip: Clip; seq: ID }[] {
   return out;
 }
 
+/** The clips that show each of the sequences `seqs`, in the order `instancesOf` gives them, all found in one pass. */
+export function instancesOfEach(p: Project, seqs: ReadonlySet<ID>): Map<ID, Clip[]> {
+  const out = new Map<ID, Clip[]>();
+  for (const s of Object.values(everySequence(p))) {
+    for (const clip of instancesIn(s.clips)) {
+      const seq = clip.seqId as ID;
+      if (!seqs.has(seq)) continue;
+      const list = out.get(seq);
+      if (list) list.push(clip);
+      else out.set(seq, [clip]);
+    }
+  }
+  return out;
+}
+
 /** Sequence → the sequences it leads to, one step along: the ones it shows, or the ones that show it. */
 type Step = (seq: ID) => readonly ID[];
 
@@ -214,6 +230,21 @@ export function reaches(p: Project, from: ID, to: ID): boolean {
     }
   }
   return false;
+}
+
+/** Every sequence that one of `roots` shows somewhere inside it (see `reaches`). Each is gone into once. */
+export function reachedFrom(p: Project, roots: readonly ID[]): Set<ID> {
+  const step = inside(everySequence(p));
+  const reached = new Set<ID>();
+  const open = [...roots];
+  for (let seq = open.pop(); seq !== undefined; seq = open.pop()) {
+    for (const next of step(seq)) {
+      if (reached.has(next)) continue;
+      reached.add(next);
+      open.push(next);
+    }
+  }
+  return reached;
 }
 
 /** Past this many a count of nested sequences says no more than "too many". */
@@ -358,46 +389,199 @@ export function mediaExtent(p: Project, c: Clip): MediaExtent | undefined {
   return asset && asset.duration > 0 ? { start: 0, end: asset.duration } : undefined;
 }
 
+/** Whether a clip plays what it shows as it is: at normal speed, forwards, on no ramp, not held. */
+export const onIdentityClock = (c: Clip): boolean => c.speed === 1 && !c.ramp && !c.reverse && !c.freeze;
+
+/**
+ * Whether a compound clip goes through its sequence frame for frame, or stands still in it: at
+ * normal speed, forwards or backwards, or held on one frame. One whole number then says where in
+ * the sequence it is. Its sound always does: at another speed a compound clip has none.
+ */
+export const frameForFrame = (c: Clip): boolean =>
+  c.type === 'audio' || !!c.freeze || (c.speed === 1 && !c.ramp);
+
+/**
+ * Where in its sequence a compound clip begins, in frames at the rate `at`: the nearest frame when
+ * it goes frame for frame, and any real number at another speed (see `innerFrameAt`).
+ */
+export const beginsAt = (c: Clip, at: Fps): number =>
+  frameForFrame(c) ? secondsToFrame(c.sourceIn, at) : secondsToFrames(c.sourceIn, at);
+
+/** The frame that is reached `at` frames into a sequence, `at` being any real number. */
+const frameReached = (at: number): number => Math.floor(at + 1e-6);
+
 /**
  * The frame of its sequence that a compound clip shows at its local frame `localFrame`. Picture and
- * sound both go by this, so they agree on every frame. `sourceIn` says where in the sequence the
- * clip begins, in seconds; at normal speed the answer is that frame plus `localFrame`.
+ * sound both go by this, so they agree on every frame.
+ *
+ * It is the frame the sequence has reached at the second the clip is at there. So it hangs on that
+ * second alone, and not on where the clip begins or ends: a piece of the clip, however it was cut
+ * or trimmed, shows on every frame what the whole clip showed there.
+ *
+ * For a clip that goes frame for frame the same is said in whole numbers, which stays right when a
+ * change of frame rate has left `sourceIn` a little beside the frame it means: the frame nearest to
+ * `sourceIn`, and one more for every frame of the clip.
+ *
+ * A change of frame rate rounds the frames of a clip and those of its sequence each on their own,
+ * and the end of the clip, or backwards its beginning, can come to lie past the end of what it
+ * shows. When it is on the very next frame of the sequence, or is the first frame of the clip that
+ * is past the end, it shows the last frame there is. And where one person changes the speed of a
+ * clip while another changes the frame rate, the clip can come to begin a part of a frame before
+ * the first there is: it shows that one there.
  */
 export function innerFrameAt(clip: Clip, localFrame: number, p: Project): number {
   // Outside its own frames (a transition's handle) the clip holds its first or its last one.
   const f = clamp(localFrame, 0, clip.duration - 1);
-  const n0 = secondsToFrame(clip.sourceIn, p.settings);
-  let n = n0 + Math.floor(secondsToFrames(sourceTimeAt(clip, f, p) - clip.sourceIn, p.settings) + 1e-6);
-  // After a change of frame rate a clip that was moved can run one frame past what it shows. Its
-  // last frame, when it lands exactly one frame past the end of the sequence, shows the last one.
+  const byFrames = frameForFrame(clip);
+  // The frame it shows `u` of its frames after its in point, counted forwards through the sequence
+  // whichever way the clip plays.
+  const shownAt = (u: number): number =>
+    byFrames
+      ? secondsToFrame(clip.sourceIn, p.settings) +
+        frameReached(secondsToFrames(mediaAt(clip, u, p) - clip.sourceIn, p.settings))
+      : frameReached(secondsToFrames(mediaAt(clip, u, p), p.settings));
+  const u = clip.reverse ? clip.duration - 1 - f : f;
+  const n = shownAt(u);
   const span = clip.seqId ? sequenceSpan(p, clip.seqId) : null;
-  if (span && f === clip.duration - 1 && n === span.end && span.end > span.start) n = span.end - 1;
-  return n;
+  if (!span) return n;
+  if (!byFrames && n === span.start - 1 && secondsToFrames(mediaAt(clip, u, p), p.settings) > n + 1e-6)
+    return span.start;
+  if (n < span.end) return n;
+  const last = clip.duration - 1;
+  return shownAt(last) === span.end || (u === last && shownAt(last - 1) < span.end) ? span.end - 1 : n;
+}
+
+/**
+ * Where in its sequence a compound clip begins at the frame rate `to`, when it begins at
+ * `c.sourceIn` at the rate `from`. In seconds, and the very number it has where that will do.
+ *
+ * That place is kept in seconds. The clips of the sequence are kept in frames, and each change of
+ * rate rounds them anew from where the last one left them. After two changes the two no longer
+ * agree: a clip that began on frame 2 at 30 frames a second begins on frame 2 at 24 and on frame 3
+ * back at 30, while the second it began at still reads as frame 2. So the frame a compound clip
+ * begins on is rounded the way the starts of the clips inside are, and where that is no longer the
+ * frame its seconds read as, the seconds are set to it.
+ *
+ * At another speed a clip can begin between two frames of its sequence, as a piece of a cut one
+ * does. It is then as far between the two frames that these come to as it was between them.
+ */
+export function sourceInAtFps(c: Clip, from: Fps, to: Fps): number {
+  const k = fpsOf(to) / fpsOf(from);
+  if (frameForFrame(c)) {
+    const begins = Math.round(secondsToFrame(c.sourceIn, from) * k);
+    return secondsToFrame(c.sourceIn, to) !== begins ? framesToSeconds(begins, to) : c.sourceIn;
+  }
+  const at = secondsToFrames(c.sourceIn, from);
+  const whole = frameReached(at);
+  const before = Math.round(whole * k);
+  const begins = before + Math.max(0, at - whole) * (Math.round((whole + 1) * k) - before);
+  return Math.abs(secondsToFrames(c.sourceIn, to) - begins) > 1e-6 ? framesToSeconds(begins, to) : c.sourceIn;
+}
+
+/**
+ * Where in its sequence, in seconds, the compound clip `c` begins once its speed or its ramp is that
+ * of `as`: where it does now, unless it goes through its sequence frame for frame on only one of
+ * the two. Then the frame it begins on is read off its seconds in two ways (see `innerFrameAt`),
+ * and the seconds are set to the frame it begins on now, which both ways read alike. A clip at
+ * another speed that begins past the end of its contents, and shows their last frame there, begins
+ * on that frame: how far past the end it may be hangs on its speed.
+ */
+export function sourceInFor(c: Clip, as: Clip, p: Project): number {
+  if (c.seqId == null || (frameForFrame(c) && frameForFrame(as))) return c.sourceIn;
+  const at = beginsAt(c, p.settings);
+  const shown = sequenceSpan(p, c.seqId);
+  const held = !!shown && frameReached(at) >= shown.end && keepsTo(c, p.settings, shown);
+  if (!held && frameForFrame(c) === frameForFrame(as)) return c.sourceIn;
+  const sourceIn = framesToSeconds(held ? shown.end - 1 : frameReached(at), p.settings);
+  return Math.abs(sourceIn - c.sourceIn) <= 1e-9 ? c.sourceIn : sourceIn;
 }
 
 /**
  * Everything a clip counts in frames, at the frame rate `to` when it is now at `from` (see
- * `clipAtRate`), and for a compound clip also where in its sequence it begins.
- *
- * That place is kept in seconds, and read as the nearest frame. The clips of the sequence are kept
- * in frames, and each change of rate rounds them anew from where the last one left them. After
- * two changes the two no longer agree: a clip that began on frame 2 at 30 frames a second begins
- * on frame 2 at 24 and on frame 3 back at 30, while the second it began at still reads as frame 2.
- * So the frame a compound clip begins on is rounded the way the starts of the clips inside are,
- * and where that is no longer the frame its seconds read as, the seconds are set to it.
+ * `clipAtRate`), and for a compound clip also where in its sequence it begins (`sourceInAtFps`).
  *
  * This is all that can be said of one clip by itself, and what the shared document goes by where
  * it has to re-time a clip on its own. `changeFrameRate`, which has the sequence the clip shows as
  * well, goes on from here to keep the clip on its contents.
  */
 export function clipAtFps(c: Clip, from: Fps, to: Fps): Partial<Clip> {
-  const k = fpsOf(to) / fpsOf(from);
-  const patch = clipAtRate(c, k);
+  const patch = clipAtRate(c, fpsOf(to) / fpsOf(from));
   if (c.seqId != null) {
-    const begins = Math.round(secondsToFrame(c.sourceIn, from) * k);
-    if (secondsToFrame(c.sourceIn, to) !== begins) patch.sourceIn = framesToSeconds(begins, to);
+    const sourceIn = sourceInAtFps(c, from, to);
+    if (sourceIn !== c.sourceIn) patch.sourceIn = sourceIn;
   }
   return patch;
+}
+
+/** The frames that the clips of a sequence cover (see `sequenceSpan`). */
+export type Covered = { start: number; end: number };
+
+/**
+ * How long a compound clip can be, when it begins `begins` frames into its sequence, and still show
+ * something on every frame: as many frames as begin inside the contents, and those that show the
+ * last frame although they lie past it (see `innerFrameAt`). None when it begins too far past it.
+ */
+function longestFrom(c: Clip, at: Fps, begins: number, { end }: Covered): number {
+  // How many of its frames it takes to come to frame `n` of the sequence. On a ramp that hangs on
+  // the second it begins at, and not on a frame.
+  const upTo = (n: number): number =>
+    c.ramp
+      ? secondsToFrames(mediaToStream(rampTable(c.ramp), framesToSeconds(n, at)) - streamIn(c), at)
+      : (n - begins) / c.speed;
+  const before = (n: number): number => Math.max(0, Math.ceil(upTo(n - 1e-6)));
+  // The first frame that is past the end is one of the clip's own when the one before it is not.
+  return Math.max(upTo(end - 1e-6) > -1 ? before(end) + 1 : 0, before(end + 1));
+}
+
+/**
+ * Whether a compound clip, with its frames counted at the rate `at`, shows something on every one of
+ * them, when its sequence covers the frames `shown`. Never said of a held one, which has one frame
+ * and keeps it.
+ */
+export function keepsTo(c: Clip, at: Fps, shown: Covered): boolean {
+  if (c.freeze || (c.type === 'audio' && !onIdentityClock(c))) return false;
+  const begins = beginsAt(c, at);
+  // Less than a frame before the first one, it shows that one (see `innerFrameAt`).
+  return Math.ceil(begins - 1e-6) >= shown.start && c.duration <= longestFrom(c, at, begins, shown);
+}
+
+/**
+ * Where in its sequence a compound clip has to begin, in frames, and how long it can be for it to
+ * keep to the frames `shown`, when each of them has been re-timed by itself. Rounded each on their
+ * own, the clip can come to begin before its contents or to run past them, and would show nothing
+ * there. So it begins on their first frame, or as many frames earlier in its sequence as it runs too
+ * far, and where there is no room for that it ends sooner. On a ramp it always does the last: to
+ * begin elsewhere would take it to another stretch of the ramp. What `stay` names is left alone.
+ */
+export function heldTo(
+  c: Clip,
+  at: Fps,
+  shown: Covered,
+  stay?: ReadonlySet<string>,
+): { begins: number; duration: number } {
+  let begins = beginsAt(c, at);
+  if (!c.ramp && !stay?.has('sourceIn')) {
+    if (c.duration > longestFrom(c, at, begins, shown))
+      begins -= frameReached(begins + (c.duration - 1) * c.speed) - shown.end;
+    if (begins + 1e-6 < shown.start) begins = shown.start;
+  }
+  const longest = Math.max(1, longestFrom(c, at, begins, shown));
+  return { begins, duration: stay?.has('duration') ? c.duration : Math.min(c.duration, longest) };
+}
+
+/** Where it begins is let be, and only its length given way (see `heldTo`). */
+const STAYS: ReadonlySet<string> = new Set(['sourceIn']);
+
+/**
+ * How many frames `now` keeps, a clip that has been given another speed as `was` had it. The length
+ * a new speed gives is rounded, and a clip that was made fast is only a few frames long: made slow
+ * again it comes out longer than what it shows. A compound clip that showed something on every frame
+ * is as long as it goes on doing so. Any other clip has the length it was given.
+ */
+export function lengthShown(was: Clip, now: Clip, p: Project): number {
+  const shown = now.seqId ? sequenceSpan(p, now.seqId) : null;
+  if (!shown || !keepsTo(was, p.settings, shown)) return now.duration;
+  return heldTo(now, p.settings, shown, STAYS).duration;
 }
 
 /**

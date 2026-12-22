@@ -4,6 +4,7 @@ import {
   MAIN,
   everySequence,
   makeClip,
+  makeTrack,
   tracksOf,
   type Clip,
   type Edit,
@@ -215,6 +216,15 @@ test.describe('compound clips: what one timeline leaves behind', () => {
     page,
   }) => {
     const errors = trackErrors(page);
+    // The server puts a number it does not know back as soon as it hears of it. From the moment
+    // `held` is set it hears nothing more from this page.
+    let held = false;
+    await page.routeWebSocket(/\/ws\//, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((message) => {
+        if (!held) server.send(message);
+      });
+    });
     await page.goto('/');
     await page.locator('.starter').first().click();
     await expect(page.locator('.tl')).toBeVisible();
@@ -241,6 +251,7 @@ test.describe('compound clips: what one timeline leaves behind', () => {
     const yes = page.getByRole('button', { name: 'Restore version' });
     await expect(yes).toBeVisible();
     // While the question stands, the project becomes one that only a later version writes.
+    held = true;
     await inPage(page, "t.session.store.doc.getMap('meta').set('schema', 9999);");
     await page.waitForFunction(() => (window as any).tandem.session.canEdit === false);
     await yes.click();
@@ -357,5 +368,67 @@ test.describe('compound clips: what others have open', () => {
     expect(errors).toEqual([]);
     expect(guestErrors).toEqual([]);
     await context.close();
+  });
+});
+
+test.describe('compound clips: more on one frame than is drawn', () => {
+  test.beforeEach(({ page }) => noReloads(page));
+
+  test('the viewer says that some are not drawn and what to do, and that helps', async ({ page }) => {
+    const errors = trackErrors(page);
+    await stage(page);
+    // Made by hand: five clips that each show five clips that each show a hundred tracks.
+    const showing: [ID, number, ID | null][] = [
+      ['one', 5, 'two'],
+      ['two', 5, 'three'],
+      ['three', 100, null],
+    ];
+    const edits: Edit[] = showing.flatMap(([seq, tracks, shows]): Edit[] => [
+      { op: 'addSequence', sequence: { id: seq, name: seq, createdAt: 0 } },
+      ...Array.from({ length: tracks }, (_, i): Edit => ({
+        op: 'addTrack',
+        track: { ...makeTrack('video', i, undefined, seq), id: `${seq}-${i}` },
+      })),
+      ...Array.from({ length: shows ? tracks : 1 }, (_, i): Edit => {
+        const init = shows
+          ? { seqId: shows, assetId: null }
+          : { shape: { ...DEFAULT_SHAPE, kind: 'rect' as const, w: 0.5, h: 0.5, fill: '#ffffff' } };
+        const clip = makeClip(shows ? 'video' : 'solid', `${seq}-${i}`, { start: 0, duration: 300, ...init });
+        return { op: 'addClip', clip };
+      }),
+    ]);
+    const [, v2] = tracksOf(await rootOf(page)).video;
+    const many = makeClip('video', v2.id, {
+      id: 'many',
+      seqId: 'one',
+      assetId: null,
+      start: 20,
+      duration: 60,
+    });
+    await page.evaluate(
+      (edits) => (window as any).tandem.session.store.commit(edits),
+      [...edits, { op: 'addClip', clip: many } satisfies Edit],
+    );
+
+    const notice = page.locator('.viewer__media');
+    await inPage(page, 't.cmd.seek(10);');
+    await expect(notice).toHaveCount(0);
+    await inPage(page, 't.cmd.seek(30);');
+    await expect(notice).toHaveText(
+      'Too many compound clips on this frame: some are not drawn. Disable or delete a few.',
+    );
+    await expect(notice).toHaveAttribute('role', 'status');
+    // All of it can be read, however narrow the picture is.
+    const [box, picture] = await Promise.all([notice.boundingBox(), page.locator('.viewer').boundingBox()]);
+    expect(box!.x).toBeGreaterThanOrEqual(picture!.x);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(picture!.x + picture!.width);
+    const words = notice.locator('span');
+    expect(
+      await words.evaluate((el) => [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight]),
+    ).toEqual([0, 0]);
+
+    await inPage(page, "t.ui.getState().select(['many']); t.cmd.toggleEnabled();");
+    await expect(notice).toHaveCount(0);
+    expect(errors.filter((e) => !e.includes('net::ERR_FAILED'))).toEqual([]);
   });
 });

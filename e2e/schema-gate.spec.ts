@@ -242,3 +242,49 @@ test.describe('a project with a compound clip and a page that does not read one'
     expect([...errors, ...olderErrors, ...beforeErrors, ...strangerErrors, ...todayErrors]).toEqual([]);
   });
 });
+
+test.describe('a page that writes a layout nobody knows into a shared project', () => {
+  test('locks nobody out: the project is open to edits again at once, and undo goes on working', async ({
+    page,
+    browser,
+  }) => {
+    await naming(page.context(), 'as built');
+    const errors = trackErrors(page);
+    await newProject(page);
+    const meta = await page.evaluate(() => (window as any).tandem.session.getMeta());
+    test.skip(!meta.online || !meta.shared, 'collaboration server not reachable');
+    await addTitle(page, 0, 'One');
+    await addTitle(page, 200, 'Two');
+    await expect(status(page)).toHaveText('All changes synced');
+    const link: string = await page.evaluate(() => (window as any).tandem.session.inviteLink('editor'));
+    const context = await browser.newContext();
+    await naming(context, 'as built');
+    const guest = await context.newPage();
+    const guestErrors = trackErrors(guest);
+    await guest.goto(link);
+    await expect.poll(async () => (await holds(guest).catch(() => null))?.titles).toEqual(['One', 'Two']);
+
+    // What each page was told of the number, from here on.
+    for (const p of [page, guest]) {
+      await p.evaluate(() => {
+        const meta = (window as any).tandem.session.store.doc.getMap('meta');
+        const seen: unknown[] = ((window as any).__schemas = []);
+        meta.observe(() => seen.push(meta.get('schema')));
+      });
+    }
+    await guest.evaluate(() => (window as any).tandem.session.store.doc.getMap('meta').set('schema', 999));
+    for (const p of [page, guest]) {
+      await expect.poll(() => p.evaluate(() => (window as any).__schemas)).toEqual([999, 2]);
+      await expect.poll(() => p.evaluate(() => (window as any).tandem.session.canEdit)).toBe(true);
+      await expect(p.locator('.work__notice')).toHaveCount(0);
+      await expect(status(p)).toHaveText('All changes synced');
+    }
+    // Everyone goes on, with what they did before to take back.
+    await page.evaluate(() => (window as any).tandem.cmd.undo());
+    await expect.poll(async () => (await holds(guest)).titles).toEqual(['One']);
+    await addTitle(guest, 400, 'Three');
+    await expect.poll(async () => (await holds(page)).titles).toEqual(['One', 'Three']);
+    expect([...errors, ...guestErrors]).toEqual([]);
+    await context.close();
+  });
+});

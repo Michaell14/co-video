@@ -82,8 +82,8 @@
   font-size: var(--text-xs);
   animation: slide-up var(--dur-2) var(--ease-out);
 }
-/* Why the picture is black, said in the middle of it. It lies under the handles and takes no
-   press: whatever is laid out in the viewer is reached through it. */
+/* Why the picture is black or not whole, said in the middle of it. It lies under the handles and
+   takes no press: whatever is laid out in the viewer is reached through it. */
 .viewer__media {
   position: absolute;
   top: 50%;
@@ -111,6 +111,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A sentence, not a name that can be cut short: it goes on in a second line. */
+.viewer__media--long {
+  width: max-content;
+}
+.viewer__media--long span {
+  white-space: normal;
 }
 /* The compound clip a file is in stays readable beside a long file name, and gives way after it. */
 .viewer__media .viewer__media-in {

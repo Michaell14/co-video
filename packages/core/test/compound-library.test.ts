@@ -24,6 +24,7 @@ import {
   makeClip,
   makeIndependent,
   pasteClips,
+  reaches,
   renameSequence,
   rootOf,
   sequenceSpan,
@@ -41,6 +42,7 @@ import {
   ladder,
   make,
   put,
+  random,
   refusal,
   stage,
   wellFormed,
@@ -635,5 +637,75 @@ describe('deleting the sequences that nothing shows', () => {
   it('removes nothing when everything is shown', () => {
     const p = graph({ [MAIN]: ['a'], a: ['b'], b: [] });
     expect(deleteUnusedSequences(p, [])).toEqual({ edits: [], count: 0 });
+  });
+
+  /** What is to be removed, said the long way: by asking of every sequence what shows it and what leads to it. */
+  function theLongWay(p: Project, keep: readonly ID[]): ReturnType<typeof deleteUnusedSequences> {
+    const roots = [MAIN, ...keep];
+    const gone = Object.values(everySequence(p)).filter(
+      (s) => !roots.includes(s.id) && !roots.some((root) => reaches(p, root, s.id)),
+    );
+    const clips = new Set<ID>();
+    for (const s of gone) {
+      for (const { clip } of instancesOf(p, s.id)) clips.add(clip.id);
+      for (const id of Object.keys(s.clips)) clips.add(id);
+    }
+    const edits: Edit[] = Array.from(clips, (id): Edit => ({ op: 'removeClip', id }));
+    for (const s of gone) for (const id of Object.keys(s.tracks)) edits.push({ op: 'removeTrack', id });
+    for (const s of gone) edits.push({ op: 'removeSequence', id: s.id });
+    return { edits, count: gone.length };
+  }
+
+  it('gives the edits that asking of every sequence by itself gives, in the same order', () => {
+    const rnd = random(99);
+    let some = 0;
+    for (let round = 0; round < 300; round++) {
+      const ids = Array.from({ length: 1 + Math.floor(rnd() * 12) }, (_, i) => `s${i}`);
+      const holds: Record<ID, ID[]> = {};
+      for (const id of [MAIN, ...ids]) holds[id] = ids.filter(() => rnd() < 1.2 / ids.length);
+      const p = graph(holds);
+      const keep = ids.filter(() => rnd() < 0.1);
+      const view = viewOf(p, rnd() < 0.5 ? MAIN : ids[0]);
+      const r = deleteUnusedSequences(view, keep);
+      expect(r, `round ${round}`).toEqual(theLongWay(view, keep));
+      some += r.count;
+      for (const id of ids) {
+        const one = deleteSequence(view, id);
+        expect(one.filter((e) => e.op === 'removeClip').map((e) => (e as { id: ID }).id)).toEqual([
+          ...new Set([
+            ...instancesOf(view, id).map(({ clip }) => clip.id),
+            ...Object.keys(everySequence(view)[id].clips),
+          ]),
+        ]);
+      }
+    }
+    expect(some).toBeGreaterThan(300);
+  });
+
+  it('looks at each sequence a few times, however many there are', () => {
+    // Half of them are shown one after another from the main timeline, the other half by nothing.
+    const count = 1000;
+    const holds: Record<ID, ID[]> = { [MAIN]: [] };
+    for (let i = 0; i < count; i++) {
+      holds[`s${i}`] = i % 2 === 0 && i > 1 ? [`s${i - 2}`] : [];
+      if (i % 50 === 0) holds[MAIN].push(`s${i}`);
+    }
+    const plain = graph(holds);
+    let looks = 0;
+    const sequences = Object.fromEntries(
+      Object.entries(plain.sequences).map(([id, s]) => [
+        id,
+        new Proxy(s, {
+          get: (of, key) => {
+            if (key === 'clips') looks++;
+            return Reflect.get(of, key) as unknown;
+          },
+        }),
+      ]),
+    );
+    const r = deleteUnusedSequences({ ...plain, sequences }, []);
+    // The odd ones, and the even ones after the last that the main timeline shows.
+    expect(r.count).toBe(500 + 24);
+    expect(looks).toBeLessThan(10 * count);
   });
 });

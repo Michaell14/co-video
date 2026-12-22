@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { MAIN, ProjectStore, changeFrameRate, makeClip, makeTrack, tracksOf, viewOf } from '../src';
+import {
+  MAIN,
+  ProjectStore,
+  changeFrameRate,
+  makeClip,
+  makeTrack,
+  parseProjectFile,
+  serializeProject,
+  tracksOf,
+  viewOf,
+} from '../src';
 import type { Edit, ID, Track } from '../src';
 import { hidden, mapOf, scene, wellFormed } from './store-sequences-helpers';
 
@@ -271,4 +281,41 @@ describe('something that is no track, under the id of a track inside a compound 
       wellFormed(s);
     }
   });
+});
+
+describe('a sequence under an id that no clip can name', () => {
+  for (const [length, read] of [
+    [0, false],
+    [64, true],
+    [65, false],
+  ] as const) {
+    it(`is ${read ? 'one like any other' : 'not listed, and what is in it waits like clips without a track'}: ${length} characters`, () => {
+      const id = 'x'.repeat(length);
+      const { s, v1 } = scene();
+      // Written by someone who does not keep to the rules.
+      const them = new ProjectStore(new Y.Doc());
+      Y.applyUpdate(them.doc, Y.encodeStateAsUpdate(s.doc));
+      them.commit([
+        { op: 'addSequence', sequence: { id, name: 'Odd', createdAt: 0 } },
+        { op: 'addTrack', track: inner(id, 'xv') },
+        { op: 'addClip', clip: makeClip('video', 'xv', { id: 'inside', start: 0, duration: 10 }) },
+        {
+          op: 'addClip',
+          clip: makeClip('video', v1.id, { id: 'shows', start: 900, duration: 10, seqId: id }),
+        },
+      ]);
+      Y.applyUpdate(s.doc, Y.encodeStateAsUpdate(them.doc), 'them');
+      const loaded = new ProjectStore(s.doc);
+      for (const store of [s, loaded]) {
+        const p = store.root();
+        expect(Object.keys(p.sequences)).toEqual(read ? [MAIN, id] : [MAIN]);
+        // The clip and what is listed agree: it shows a sequence there is, or none at all.
+        expect(p.clips.shows.seqId).toBe(read ? id : null);
+        expect(hidden(store)).toEqual(read ? [] : ['inside']);
+        wellFormed(store);
+      }
+      expect(parseProjectFile(serializeProject(s.root()))).toEqual(s.root());
+      loaded.destroy();
+    });
+  }
 });

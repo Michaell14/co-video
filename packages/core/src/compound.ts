@@ -12,6 +12,8 @@
  */
 import { DEFAULT_GRADE, MAIN, MAX_NEST, isVisual, makeClip } from './defaults';
 import { derivedId, newId } from './ids';
+import { cutTransitionWindow } from './frame';
+import { holdsSound } from './mixdown';
 import { type OpResult, cutEdges, insertClips, landingTrack, nextOrder, retime } from './ops';
 import { clipEnd, clipsOnTrack, isRegionFree, linkedIds, trackLabel, tracksOf, withLinked } from './query';
 import {
@@ -19,9 +21,10 @@ import {
   above,
   below,
   everySequence,
-  instancesOf,
+  instancesOfEach,
   nestRefusal,
-  reaches,
+  onIdentityClock,
+  reachedFrom,
   sequenceOf,
   sequenceSpan,
   trackFor,
@@ -71,9 +74,6 @@ const trackName = (p: Project, t: Track): string => t.name || trackLabel(p, t);
 export function clipLabel(p: Project, c: Clip): string {
   return c.name || (c.seqId != null ? sequenceOf(p, c.seqId)?.name : '') || c.type;
 }
-
-/** Whether a clip plays what it shows as it is: at normal speed, forwards, on no ramp, not held. */
-const onIdentityClock = (c: Clip): boolean => c.speed === 1 && !c.ramp && !c.reverse && !c.freeze;
 
 /** The order of a new track directly above `under` in `lanes` (bottom to top): midway to the next one up. */
 function orderAbove(lanes: readonly Track[], under: Track): number {
@@ -347,8 +347,10 @@ export interface TakenApart {
    */
   dropped: string[];
   /**
-   * What changes for the ear by taking it apart, as sentences to show afterwards: the track its
-   * sound was on shaped all of that sound, and no longer shapes what went onto tracks of its own.
+   * What is seen or heard otherwise after taking it apart, as sentences to show afterwards: the
+   * track its sound was on shaped all of that sound, and no longer shapes what went onto tracks of
+   * its own; a fade that its edge ran through is gone; a fade from nothing now has a neighbour, or
+   * one from a neighbour none; a blend mode now acts on what lay under the compound clip.
    */
   notes: string[];
 }
@@ -382,6 +384,57 @@ const OWN: [string, (c: Clip) => boolean][] = [
   ['fades', (c) => c.fadeIn !== 0 || c.fadeOut !== 0],
 ];
 
+/** What to say when `cutEdges` took something from a clip that was seen or heard up to the cut. */
+export const NOTE_EDGES = 'Fades and transitions cut by the edge of the compound clip were removed.';
+
+/** What to say when a layer that acts on what is under it comes out, and there is something under it. */
+export const NOTE_ACTS_BELOW =
+  'Adjustment layers and blend modes that were inside now act on everything below them.';
+
+/** What to say when a picture is taken apart alone and there is sound in its sequence. */
+export const NOTE_SOUND_LEFT = 'The sound inside was not heard and stays behind.';
+
+/** A clip that comes out of a compound clip, and what there is beside it on its track inside. */
+interface Beside {
+  /** The enabled clip it comes out of through its own `transIn`. */
+  prev?: Clip;
+  /** The enabled clip after it that comes in through a transition from it. */
+  next?: Clip;
+}
+
+/**
+ * Whether a fade, a transition or a title's animation of the clip `c` comes out of a compound clip
+ * that shows the frames `[from, until)` otherwise than it was seen or heard in it. `c` lies in those
+ * frames, and an edge of the compound clip can run through it: what was still to be seen of a fade
+ * there is gone (`cutEdges`), and a fade that is left is never longer than what is left of the clip.
+ * One that lay all outside had no part in what the compound clip showed. A transition also ends at an
+ * edge that lies right on it: the other clip of the two does not come out.
+ */
+function edgeThrough(c: Clip, { prev, next }: Beside, from: number, until: number): boolean {
+  if (!c.enabled) return false;
+  const left = (x: Clip): number => Math.min(clipEnd(x), until) - Math.max(x.start, from);
+  /** How much of the clip is cut off at either end. */
+  const head = Math.max(0, from - c.start);
+  const tail = Math.max(0, clipEnd(c) - until);
+  /** Whether a fade of `length` frames at an end that loses `off` of them comes out otherwise. */
+  const changes = (length: number, off: number): boolean => length > (off || left(c));
+  if (c.type === 'audio' && (changes(c.fadeIn, head) || changes(c.fadeOut, tail))) return true;
+  if (c.text) {
+    const { animIn, animOut } = c.text;
+    if (head > 0 && animIn.type !== 'none' && animIn.duration > head) return true;
+    if (tail > 0 && animOut.type !== 'none' && animOut.duration > tail + 1) return true;
+  }
+  const into = prev ? cutTransitionWindow(prev, c) : null;
+  if (prev && into) {
+    if (from >= c.start ? into.duration - into.before > head : into.duration > Math.min(left(prev), left(c)))
+      return true;
+  } else if (c.transIn && changes(Math.min(c.transIn.duration, c.duration), head)) return true;
+  // The clip after it, when that does not come out: the transition into it begins before the cut.
+  const out = next ? cutTransitionWindow(c, next) : null;
+  if (out) return until <= clipEnd(c) && out.before > tail;
+  return !!c.transOut && changes(Math.min(c.transOut.duration, c.duration), tail);
+}
+
 /** Whether a track of sound changes what goes through it: by its level, its pan, its EQ or its compressor. */
 const shapesSound = (t: Track): boolean =>
   t.volume !== 0 || t.pan !== 0 || !!t.eq?.enabled || !!t.compressor?.enabled;
@@ -403,19 +456,24 @@ const plainSound = (t: Track): boolean => !shapesSound(t) && !t.muted;
  * The lowest track of the sequence that is showing goes onto the track of the picture. Each track
  * above it goes onto the next track above the last one used that is not locked or hidden and has
  * room over those frames (and no clip that would start to dissolve into or out of what lands
- * there), else onto a new track directly above the last one used. A hidden track
- * of the sequence always gets a new hidden track of its own, and so does every track above the
- * lowest when the compound clip is itself on a hidden track. The first track of sound with plain
- * settings goes onto the track of the sound; every other gets a new track with its level, pan, EQ,
- * compressor and mute, muted as well when the track of the sound is. The track of the sound shaped
- * all of it while it was one clip, and does not shape what is now on tracks of their own: where it
- * has a level, a pan, an EQ or a compressor to shape sound with, `notes` says so.
+ * there), else onto a new track directly above the last one used. What lay over the compound clip
+ * goes on lying over all of it: a track with a clip that is seen over the frames of what is still to
+ * come out is neither used nor passed, and the new tracks go under it. A hidden track of the
+ * sequence always gets a new hidden track of its own, and so does every track above the lowest when
+ * the compound clip is itself on a hidden track. The first track of sound with plain settings goes
+ * onto the track of the sound; every other gets a new track with its level, pan, EQ, compressor and
+ * mute, muted as well when the track of the sound is. The track of the sound shaped all of it while
+ * it was one clip, and does not shape what is now on tracks of their own: where it has a level, a
+ * pan, an EQ or a compressor to shape sound with, `notes` says so.
  *
  * The copies, their links and the tracks made for them have ids worked out from the ids of the
  * compound clip and of what is copied. Two people who take the same compound clip apart at the
  * same moment so make the same clips, once.
  *
- * What the compound clip had of its own (`dropped`) is not handed on to the copies.
+ * What the compound clip had of its own (`dropped`) is not handed on to the copies. `notes` also says
+ * what comes out otherwise than it was seen or heard: a fade that the edge of the compound clip ran
+ * through, a fade beside it that has another neighbour now or none, a layer that now acts on what
+ * lay under the compound clip, and sound that a picture alone leaves.
  */
 export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
   const named = p.clips[clipId];
@@ -445,13 +503,27 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
   // A transition runs across a cut from both sides when its clip touches the enabled clip before it.
   const joins = (a: Clip, b: Clip): boolean =>
     a.enabled && b.enabled && b.transIn !== null && clipEnd(a) === b.start;
+  /** The halves that have been gone through. One that has not still lies where it is, over what comes out. */
+  const done = new Set<ID>();
+  const lying = (t: Track): Clip[] => [
+    ...clipsOnTrack(p, t.id).filter((c) => !done.has(c.id)),
+    ...(placed.get(t.id) ?? []),
+  ];
   // Room for clips on a track: nothing lies where they go, and nothing touches them in a way that
   // would turn a fade from nothing, theirs or a neighbour's, into a transition between the two.
   const free = (t: Track, clips: Clip[]): boolean => {
-    const there = [...clipsOnTrack(p, t.id).filter((c) => !gone.has(c.id)), ...(placed.get(t.id) ?? [])];
+    const there = lying(t);
     return clips.every((c) =>
       there.every((x) => (x.start >= clipEnd(c) || clipEnd(x) <= c.start) && !joins(c, x) && !joins(x, c)),
     );
+  };
+  const meet = (a: Clip, b: Clip): boolean => a.start < clipEnd(b) && clipEnd(a) > b.start;
+  /** Whether a clip that is seen on this track lies over any of the frames of `clips`, which come out of `h`. */
+  const covers = (t: Track, clips: Clip[], h: Clip): boolean =>
+    !t.hidden &&
+    lying(t).some((x) => x.enabled && isVisual(x.type) && meet(x, h) && clips.some((c) => meet(x, c)));
+  const note = (sentence: string): void => {
+    if (!notes.includes(sentence)) notes.push(sentence);
   };
   const land = (t: Track, clips: Clip[]): void => {
     const there = placed.get(t.id) ?? [];
@@ -465,21 +537,34 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
   const lanes = { video: tracksOf(p).video.slice(), audio: tracksOf(p).audio.slice() };
 
   for (const h of halves) {
+    done.add(h.id);
     const n0 = secondsToFrame(h.sourceIn, p.settings);
     const until = n0 + h.duration;
     const picture = h.type !== 'audio';
+    const own = p.tracks[h.trackId] as Track | undefined;
+    /** Whether nothing on this track of the sequence was seen or heard through the compound clip. */
+    const unseen = (t: Track): boolean => !h.enabled || t.hidden || t.muted || !!own?.hidden || !!own?.muted;
     /** The clips of a track of the sequence that the compound clip shows, as they come out. */
     const cut = (t: Track): Clip[] => {
       const out: Clip[] = [];
+      const beside = new Map<ID, Beside>();
+      for (const [prev, next] of transitionPairs(contents, t.id)) {
+        beside.set(prev.id, { ...beside.get(prev.id), next });
+        beside.set(next.id, { ...beside.get(next.id), prev });
+      }
       for (const c of clipsOnTrack(contents, t.id)) {
         if (c.start >= until) break;
         if (clipEnd(c) <= n0 || isVisual(c.type) !== picture) continue;
         const s = Math.max(c.start, n0);
         const e = Math.min(clipEnd(c), until);
+        if (!unseen(t) && edgeThrough(c, beside.get(c.id) ?? {}, n0, until)) note(NOTE_EDGES);
         out.push({
           ...c,
           ...retime(c, s, e, p),
           ...cutEdges(c, s !== c.start, e !== clipEnd(c)),
+          // What it came in from, or went out into, does not come out with it.
+          ...(c.start === n0 && beside.get(c.id)?.prev ? { transIn: null } : {}),
+          ...(clipEnd(c) === until && beside.get(c.id)?.next ? { transOut: null } : {}),
           id: derivedId(h.id, c.id),
           start: h.start + (s - n0),
           enabled: c.enabled && h.enabled,
@@ -488,7 +573,6 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
       }
       return out;
     };
-    const own = p.tracks[h.trackId] as Track | undefined;
     const from = (picture ? tracksOf(contents).video : tracksOf(contents).audio)
       .map((t) => ({ t, clips: cut(t) }))
       .filter(({ clips }) => clips.length > 0);
@@ -520,10 +604,10 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
         // What was silent stays silent: on a muted track the compound clip made no sound at all.
         made.muted = entry.t.muted || (own?.kind === 'audio' && own.muted);
         land(made, entry.clips);
-        if (own?.kind === 'audio' && shapesSound(own)) {
-          const note = `The settings of track ${trackName(p, own)} no longer shape the sound that moved to new tracks.`;
-          if (!notes.includes(note)) notes.push(note);
-        }
+        if (own?.kind === 'audio' && shapesSound(own))
+          note(
+            `The settings of track ${trackName(p, own)} no longer shape the sound that moved to new tracks.`,
+          );
       }
       continue;
     }
@@ -537,7 +621,7 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
       const highest = lanes.video[lanes.video.length - 1];
       return highest ? highest.order + 1 : 0;
     };
-    for (const entry of from) {
+    for (const [i, entry] of from.entries()) {
       if (entry === home) {
         land(own as Track, entry.clips);
         last = own as Track;
@@ -550,13 +634,64 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
         if (!under) last = made;
       } else {
         const above = last ? lanes.video.slice(lanes.video.indexOf(last) + 1) : [];
+        // What comes after this goes above it, so the first track that is over any of that is the
+        // end for this as well: on it, or past it, this would leave the rest no place under it.
+        const rest = from.slice(i).flatMap(({ t, clips }) => (t.hidden ? [] : clips));
+        const lid = above.findIndex((t) => covers(t, rest, h));
         const target =
-          above.find((t) => !t.locked && !t.hidden && free(t, entry.clips)) ??
+          above
+            .slice(0, lid < 0 ? above.length : lid)
+            .find((t) => !t.locked && !t.hidden && free(t, entry.clips)) ??
           make(entry.t, last ? orderAbove(lanes.video, last) : top());
         land(target, entry.clips);
         last = target;
       }
     }
+  }
+
+  // On the track of a picture its copies have the neighbours that it had. It hid a fade from nothing
+  // at its first frame from the clip before it, and was itself what a clip after it came in from.
+  for (const h of halves) {
+    const own = p.tracks[h.trackId] as Track | undefined;
+    if (h.type === 'audio' || own?.kind !== 'video' || own.hidden) continue;
+    const mine = new Set(
+      (placed.get(own.id) ?? []).filter((c) => c.start >= h.start && clipEnd(c) <= clipEnd(h)),
+    );
+    const others = lying(own).filter((x) => !mine.has(x));
+    for (const c of mine) {
+      for (const x of others) {
+        const [from, into] = joins(x, c) ? [x, c] : joins(c, x) ? [c, x] : [];
+        if (from && into)
+          note(
+            `The fade at the start of “${clipLabel(p, into)}” now dissolves from “${clipLabel(p, from)}”.`,
+          );
+      }
+    }
+    const next = others.find((x) => joins(h, x));
+    if (next && ![...mine].some((c) => joins(c, next)))
+      note(`“${clipLabel(p, next)}” now fades in from nothing.`);
+  }
+
+  // Inside, an adjustment layer or a blend mode had nothing under it but the clips it was there with.
+  const own = new Set(copies);
+  const shown = lanes.video.filter((t) => !t.hidden);
+  const acts = (c: Clip, t: Track): boolean =>
+    c.enabled &&
+    (c.type === 'adjustment' || c.blend !== 'normal') &&
+    shown
+      .slice(0, shown.indexOf(t))
+      .some((under) => lying(under).some((x) => x.enabled && !own.has(x) && isVisual(x.type) && meet(x, c)));
+  if (shown.some((t) => placed.get(t.id)?.some((c) => acts(c, t)))) note(NOTE_ACTS_BELOW);
+
+  // A picture without its sound was silent, unless that sound is here and only not linked to it.
+  if (halves.every((h) => h.type !== 'audio')) {
+    const heard = (h: Clip): boolean =>
+      Object.values(p.clips).some((c) => c.seqId === seqId && c.type === 'audio' && meet(c, h));
+    const silent = halves.filter((h) => {
+      const n0 = secondsToFrame(h.sourceIn, p.settings);
+      return !heard(h) && holdsSound(p, seqId, n0, n0 + h.duration);
+    });
+    if (silent.length) note(NOTE_SOUND_LEFT);
   }
 
   // A link group of one is not a link: the other clip lay outside the frames that were shown.
@@ -703,8 +838,9 @@ export function renameSequence(p: Project, seq: ID, name: string): Edit[] {
 function removeSequences(p: Project, gone: readonly Sequence[]): Edit[] {
   const clips = new Set<ID>();
   const edits: Edit[] = [];
+  const instances = instancesOfEach(p, new Set(gone.map((s) => s.id)));
   for (const s of gone) {
-    for (const { clip } of instancesOf(p, s.id)) clips.add(clip.id);
+    for (const clip of instances.get(s.id) ?? []) clips.add(clip.id);
     for (const id of Object.keys(s.clips)) clips.add(id);
   }
   for (const id of clips) edits.push({ op: 'removeClip', id });
@@ -730,10 +866,9 @@ export function deleteSequence(p: Project, seq: ID): Edit[] {
  * they lead to. `count` is how many are deleted.
  */
 export function deleteUnusedSequences(p: Project, keep: readonly ID[]): { edits: Edit[]; count: number } {
-  const all = everySequence(p);
   const roots = [MAIN, ...keep];
-  const unused = Object.values(all).filter(
-    (s) => !roots.includes(s.id) && !roots.some((root) => reaches(p, root, s.id)),
-  );
+  const used = reachedFrom(p, roots);
+  for (const root of roots) used.add(root);
+  const unused = Object.values(everySequence(p)).filter((s) => !used.has(s.id));
   return { edits: removeSequences(p, unused), count: unused.length };
 }

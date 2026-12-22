@@ -22,7 +22,7 @@ import {
   tracksOf,
   viewOf,
 } from '../src';
-import type { Clip, ClipLayer, Edit, ID, Layer, Project, Track } from '../src';
+import type { Clip, ClipLayer, Edit, FrameDesc, ID, Layer, Project, Track } from '../src';
 import { apart, clip, editsOf, make, put, random, refusal, stage, wellFormed } from './compound-helpers';
 
 /** What shapes the picture or the sound of everything on a track. */
@@ -455,23 +455,143 @@ describe('taking a compound clip apart', () => {
       expect(made).toEqual([]);
     });
 
-    it('is the next track up that has room, past one that holds a clip over those frames', () => {
-      // V2 holds a clip from frame 240: the middle layer goes on V3, and the top one has no
-      // track left above it.
+    it('stays under a track that holds a clip over those frames, however many are free above it', () => {
+      // V2 holds a clip from frame 240, which lay over the compound clip: the other two layers get
+      // tracks of their own under it, although V3 is free.
       const { on, made, order, pic, within } = three({}, [clip('held', 'video', 'v2', 240, 30)]);
       expect(on('low').id).toBe('v1');
-      expect(on('mid').id).toBe('v3');
-      expect(made).toHaveLength(1);
-      expect(on('high')).toBe(made[0]);
+      expect(made).toHaveLength(2);
+      expect(on('mid')).toBe(made[0]);
+      expect(on('high')).toBe(made[1]);
       expect(made[0]).toMatchObject({
-        id: derivedId(pic.id, within.high.trackId),
+        id: derivedId(pic.id, within.mid.trackId),
         kind: 'video',
         seq: MAIN,
-        order: 3,
+        order: 0.5,
         hidden: false,
         locked: false,
       });
-      expect(order).toEqual(['v1', 'v2', 'v3', made[0].id]);
+      expect(order).toEqual(['v1', made[0].id, made[1].id, 'v2', 'v3']);
+    });
+
+    it('goes past a clip that is not seen, or not over those frames', () => {
+      const off = three({}, [clip('held', 'video', 'v2', 240, 30, { enabled: false })]);
+      expect([off.on('low').id, off.on('mid').id]).toEqual(['v1', 'v3']);
+      expect(off.order).toEqual(['v1', 'v2', 'v3', off.made[0].id]);
+      const dark = three({ v2: { hidden: true } }, [clip('held', 'video', 'v2', 240, 30)]);
+      expect([dark.on('low').id, dark.on('mid').id]).toEqual(['v1', 'v3']);
+      const beside = three({}, [clip('held', 'video', 'v2', 250, 30), clip('held2', 'video', 'v2', 150, 50)]);
+      expect([beside.on('low').id, beside.on('mid').id, beside.on('high').id]).toEqual(['v1', 'v2', 'v3']);
+      // One on a locked track is seen like any other.
+      const locked = three({ v2: { locked: true } }, [clip('held', 'video', 'v2', 240, 30)]);
+      expect(locked.order).toEqual(['v1', locked.made[0].id, locked.made[1].id, 'v2', 'v3']);
+    });
+
+    it('leaves room under a clip that lies over a layer further up', () => {
+      // Two layers that never share a frame, and a clip on V2 over the upper one alone. On V2, where
+      // the lower one would have room, it would leave the upper one no place under that clip.
+      const p = put(
+        stage(),
+        clip('low', 'solid', 'v1', 200, 10),
+        clip('mid', 'solid', 'v2', 210, 10),
+        clip('high', 'solid', 'v3', 220, 30),
+      );
+      const { q, pic } = make(p, ['low', 'mid', 'high']);
+      const over = put(q, clip('over', 'solid', 'v2', 230, 10));
+      const r = apart(over, (pic as Clip).id);
+      const at = tracksOf(r.q).video.map(({ id }) =>
+        clipsOnTrack(r.q, id).map((c) => (c.id === 'over' ? 'over' : [c.start, c.duration])),
+      );
+      expect(at).toEqual([[[200, 10]], [[210, 10]], [[220, 30]], ['over'], []]);
+    });
+
+    it('takes a track above although a clip lies over a pause, or over what is hidden', () => {
+      for (const [frame, hidden] of [
+        [212, false],
+        [230, true],
+      ] as const) {
+        const p = put(
+          stage({ v3: { hidden } }),
+          clip('low', 'solid', 'v1', 200, 50),
+          clip('mid', 'solid', 'v2', 200, 10),
+          clip('high', 'solid', 'v3', 220, 30),
+        );
+        const { q, pic } = make(p, ['low', 'mid', 'high']);
+        const own = (pic as Clip).trackId;
+        const next = tracksOf(q).video[tracksOf(q).video.findIndex((t) => t.id === own) + 1];
+        const r = apart(put(q, clip('over', 'solid', next.id, frame, 4)), (pic as Clip).id);
+        const mid = r.q.clips[derivedId((pic as Clip).id, 'mid')];
+        expect(mid.trackId, `a clip at ${frame}`).toBe(next.id);
+      }
+    });
+
+    it('keeps two linked compound clips on two tracks one over the other', () => {
+      const p = put(stage(), clip('low', 'solid', 'v1', 200, 50), clip('high', 'solid', 'v2', 200, 50));
+      const { q, pic } = make(p, ['low', 'high']);
+      const one = { ...(pic as Clip), linkId: 'both' };
+      for (const id of ['0', 'zzzzzzzzzzzzz']) {
+        // Whichever of the two is gone through first.
+        const two = put(applyEdits(q, [{ op: 'updateClip', id: one.id, patch: { linkId: 'both' } }]), {
+          ...one,
+          id,
+          trackId: 'v2',
+        });
+        const r = apart(two, one.id);
+        const at = tracksOf(r.q).video.map((t) => clipsOnTrack(r.q, t.id).map((c) => c.id));
+        const from = (half: ID, name: ID): ID => derivedId(half, name);
+        expect(at).toEqual([
+          [from(one.id, 'low')],
+          [from(one.id, 'high')],
+          [from(id, 'low')],
+          [from(id, 'high')],
+        ]);
+      }
+    });
+
+    it('leaves everything in the order it was seen in, whatever lies over the compound clip', () => {
+      // The names of what is seen at a frame, from the bottom up, inside compound clips as well.
+      const names = (p: Project, frame: number): string[] => {
+        const out: string[] = [];
+        const add = (desc: FrameDesc): void => {
+          for (const l of desc.layers) {
+            if (l.kind !== 'clip') throw new Error('no transitions here');
+            if (l.layer.inner) add(l.layer.inner);
+            else out.push(l.layer.clip.name);
+          }
+        };
+        add(resolveFrame(p, frame));
+        return out;
+      };
+      const rnd = random(4711);
+      let over = 0;
+      for (let round = 0; round < 300; round++) {
+        const tracks: Record<ID, Partial<Track>> = {};
+        for (const id of ['v2', 'v3']) {
+          const roll = rnd();
+          if (roll < 0.15) tracks[id] = { hidden: true };
+          else if (roll < 0.3) tracks[id] = { locked: true };
+        }
+        const others: Clip[] = [];
+        for (const id of ['v2', 'v3']) {
+          let at = 180;
+          while (at < 260 && rnd() < 0.7) {
+            const start = at + Math.floor(rnd() * 30);
+            const length = 1 + Math.floor(rnd() * 40);
+            const name = `${id} at ${start}`;
+            others.push(
+              clip(`x${others.length}`, 'shape', id, start, length, { name, enabled: rnd() < 0.8 }),
+            );
+            at = start + length;
+          }
+        }
+        const { q, r } = three(tracks, others);
+        for (let frame = 195; frame < 255; frame++) {
+          const before = names(q, frame);
+          if (before.length > 3) over++;
+          expect(names(r.q, frame), `round ${round}, frame ${frame}`).toEqual(before);
+        }
+      }
+      expect(over).toBeGreaterThan(1000);
     });
 
     it('is not a locked track and not a hidden one', () => {

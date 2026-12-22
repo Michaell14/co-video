@@ -5,6 +5,11 @@
  * The editor raises `meta.schema` in the same change that first writes something an older build
  * does not understand, and never lowers it. The server reads nothing else of it: a client that is
  * behind is kept away from the whole document, not from parts of it.
+ *
+ * No editor writes in a document that says it is newer than what that editor knows. The editor
+ * comes from the server, so in a project of this server a number above the server's own is no
+ * work of an editor, and left there it would take the project from everyone who works in it. The
+ * server therefore takes such a number out of what clients send (see `Room.keepSchemaKnown`).
  */
 import type * as Y from 'yjs';
 import { SCHEMA_VERSION, WS_SCHEMA_PARAM } from '@tandem/core';
@@ -45,6 +50,12 @@ export function clientSchema(query: URLSearchParams): ClientSchema {
  */
 export function canFallBehind(reads: number): boolean {
   return reads < SCHEMA_VERSION;
+}
+
+/** Whether a project document says that it is written in a layout beyond the newest this server knows of. */
+export function claimsUnknownSchema(doc: Y.Doc): boolean {
+  const schema = doc.getMap('meta').get('schema');
+  return typeof schema === 'number' && schema > SCHEMA_VERSION;
 }
 
 /**

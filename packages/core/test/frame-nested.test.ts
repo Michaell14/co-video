@@ -12,6 +12,7 @@ import {
   easeProgress,
   emptyProject,
   findIndexAtOrBefore,
+  FRAME_LIMIT,
   framesToSeconds,
   getTransitionDef,
   IDENTITY_ANIM,
@@ -975,15 +976,17 @@ describe('compound clips that cannot be drawn', () => {
 
     const fromMain = everyLayer(resolveFrame(p, 50));
     // From the main timeline: 6 sequences to go into first, then 5, 4 and 3 that are not yet on the
-    // way, and no further. Each sequence gone into draws its take and its six clips.
-    const entered = 6 + 6 * 5 + 6 * 5 * 4 + 6 * 5 * 4 * 3;
+    // way, and no further. Each sequence gone into draws its take and its six clips, and that ends
+    // where one frame has as much in it as it may.
+    const entered = Math.min(6 + 6 * 5 + 6 * 5 * 4 + 6 * 5 * 4 * 3, Math.floor(FRAME_LIMIT / 7));
     expect(fromMain).toHaveLength(6 + entered * 7);
     expect(fromMain.filter((l) => l.inner === null).length).toBeGreaterThan(0);
     expect(Math.max(...fromMain.map((l) => l.key.split('/').length))).toBe(MAX_NEST + 1);
     for (const seq of ids) {
       const open = everyLayer(resolveFrame(viewOf(p, seq), 50));
       // Opened: its own seven layers, and going in from here 5, 4, 3 and 2 that are not on the way.
-      expect(open).toHaveLength(7 * (1 + 5 + 5 * 4 + 5 * 4 * 3 + 5 * 4 * 3 * 2));
+      const inside = Math.min(5 + 5 * 4 + 5 * 4 * 3 + 5 * 4 * 3 * 2, Math.floor(FRAME_LIMIT / 7));
+      expect(open).toHaveLength(7 * (1 + inside));
       const keys = open.map((l) => l.key);
       expect(new Set(keys).size).toBe(keys.length);
       // No way down goes through one sequence twice.
@@ -997,6 +1000,210 @@ describe('compound clips that cannot be drawn', () => {
       expect(upcomingVideo(viewOf(p, seq), 50, 80)).toEqual([]);
     }
     expect(upcomingVideo(p, -10, 20).length).toBeGreaterThan(0);
+  });
+});
+
+describe('a frame with more in it than one frame may hold', () => {
+  /** A project made by hand: for each sequence, its video tracks by number, and on each its clips. */
+  type Laid = Record<ID, Record<number, Clip[]>>;
+  function laid(sequences: Laid, order: (ids: ID[]) => ID[] = (ids) => ids): Project {
+    const f = fixture();
+    const all: Record<ID, Sequence> = {};
+    for (const seq of order(Object.keys(sequences))) {
+      const tracks: Record<ID, Track> = {};
+      const clips: Record<ID, Clip> = {};
+      for (const n of order(Object.keys(sequences[seq]))) {
+        const t = { ...makeTrack('video', Number(n), undefined, seq), id: `${seq}-${n}` };
+        tracks[t.id] = t;
+        const on = Object.fromEntries(sequences[seq][Number(n)].map((c) => [c.id, c]));
+        for (const id of order(Object.keys(on))) clips[id] = { ...on[id], trackId: t.id };
+      }
+      all[seq] = { id: seq, name: seq, createdAt: 0, tracks, clips, markers: {} };
+    }
+    const { tracks, clips } = all[MAIN];
+    return { ...f.p, tracks, clips, sequences: all, seq: MAIN };
+  }
+  const show = (id: ID, seq: ID, start = 0, duration = 200): Clip =>
+    makeClip('video', '', { id, seqId: seq, assetId: null, start, duration });
+  const shot = (id: ID, start = 0, duration = 200, init: Partial<Clip> = {}): Clip =>
+    take('', start, duration, { id, ...init });
+  /** A sequence of `n` tracks with a take on the first of them. */
+  const wide = (seq: ID, n: number): Record<number, Clip[]> =>
+    Object.fromEntries(Array.from({ length: n }, (_, i) => [i, i ? [] : [shot(`${seq}-shot`)]]));
+  /** `width` tracks on the main timeline and in each of `levels` sequences, and every clip shows the next one. */
+  const tower = (width: number, levels: number): Laid => {
+    const at = (level: number): ID => (level ? `S${level}` : MAIN);
+    return Object.fromEntries(
+      Array.from({ length: levels + 1 }, (_, l) => [
+        at(l),
+        Object.fromEntries(
+          Array.from({ length: width }, (_, i) => [
+            i,
+            [l < levels ? show(`${at(l)}>${i}`, at(l + 1)) : shot(`${at(l)}>${i}`)],
+          ]),
+        ),
+      ]),
+    );
+  };
+  const keys = (desc: FrameDesc): string[] => everyLayer(desc).map((l) => l.key);
+
+  it('goes into compound clips as far as there is room, and says that it is not whole', () => {
+    // A hundred clips that ask for more than three million layers.
+    const p = laid(tower(20, MAX_NEST));
+    expect(Object.values(p.sequences).flatMap((s) => Object.keys(s.clips))).toHaveLength(100);
+    const desc = resolveFrame(p, 50);
+    expect(desc.partial).toBe(true);
+    const all = keys(desc);
+    expect(all).toHaveLength(20 + FRAME_LIMIT);
+    // Every clip of the timeline itself is there, whether or not there was room for what it shows.
+    expect(clipLayers(desc)).toHaveLength(20);
+    expect(everyLayer(desc).filter((l) => l.inner === null).length).toBeGreaterThan(0);
+    // The same for everyone: it does not hang on the order in which the document holds things.
+    expect(
+      keys(
+        resolveFrame(
+          laid(tower(20, MAX_NEST), (ids) => ids.slice().reverse()),
+          50,
+        ),
+      ),
+    ).toEqual(all);
+    // The look ahead ends as well, and names clips once each.
+    const cuts = tower(20, MAX_NEST);
+    for (let i = 0; i < 20; i++)
+      cuts.S4[i] = [shot(`one${i}`, 0, 100), shot(`two${i}`, 100, 100, { sourceIn: 30 })];
+    const ahead = upcomingVideo(laid(cuts), 50, 150).map((l) => l.key);
+    expect(ahead.length).toBeGreaterThan(0);
+    expect(ahead.length).toBeLessThanOrEqual(FRAME_LIMIT);
+    expect(new Set(ahead).size).toBe(ahead.length);
+  });
+
+  it('holds exactly as much as is said, counted in the tracks that are gone through', () => {
+    const whole = resolveFrame(laid({ [MAIN]: { 0: [show('it', 'S')] }, S: wide('S', FRAME_LIMIT) }), 50);
+    expect(keys(whole)).toEqual(['it', 'it/S-shot']);
+    expect('partial' in whole).toBe(false);
+    // One track more, and the compound clip draws nothing. One there is room for is still drawn.
+    const p = laid({
+      [MAIN]: { 0: [show('it', 'S')], 1: [show('small', 'T')] },
+      S: wide('S', FRAME_LIMIT + 1),
+      T: wide('T', 3),
+    });
+    const desc = resolveFrame(p, 50);
+    expect(keys(desc)).toEqual(['it', 'small', 'small/T-shot']);
+    expect(layerOf(desc, 'it').inner).toBeNull();
+    expect(desc.partial).toBe(true);
+    // Opened, that sequence is a timeline of its own, and none is too long for itself.
+    const open = resolveFrame(viewOf(p, 'S'), 50);
+    expect(keys(open)).toEqual(['S-shot']);
+    expect('partial' in open).toBe(false);
+  });
+
+  it('counts the second side of a transition inside, and leaves the two out together', () => {
+    const T = {
+      0: [shot('a', 0, 60), shot('b', 60, 60, { sourceIn: 9, transIn: makeTransition('crossDissolve', 20) })],
+    };
+    const beside = (n: number): Project =>
+      laid({ [MAIN]: { 0: [show('it', 'S')], 1: [show('cut', 'T')] }, S: wide('S', n), T });
+    const whole = resolveFrame(beside(FRAME_LIMIT - 2), 60);
+    expect(keys(whole)).toEqual(['it', 'it/S-shot', 'cut', 'cut/a', 'cut/b']);
+    expect('partial' in whole).toBe(false);
+    const short = resolveFrame(beside(FRAME_LIMIT - 1), 60);
+    expect(keys(short)).toEqual(['it', 'it/S-shot', 'cut']);
+    expect(short.partial).toBe(true);
+    // Away from the transition the track is one layer, and there is room for that.
+    expect(keys(resolveFrame(beside(FRAME_LIMIT - 1), 20))).toEqual(['it', 'it/S-shot', 'cut', 'cut/a']);
+  });
+
+  it('counts one for a compound clip that is empty, and one for each clip it has to go past', () => {
+    const empty = (n: number): Project => {
+      const S = Object.fromEntries(Array.from({ length: n }, (_, i) => [i, [show(`e${i}`, 'E')]]));
+      return laid({ [MAIN]: { 0: [show('it', 'S')] }, S, E: {} });
+    };
+    expect('partial' in resolveFrame(empty(FRAME_LIMIT / 2), 50)).toBe(false);
+    expect(resolveFrame(empty(FRAME_LIMIT / 2 + 1), 50).partial).toBe(true);
+    // The long one is what is seen, under as many short ones that have begun since and are over.
+    const under = (n: number): FrameDesc => {
+      const short = Array.from({ length: n }, (_, i) => shot(`c${i}`, i + 1, 1));
+      const S = { 0: [shot('long', 0, 5000), ...short] };
+      return resolveFrame(laid({ [MAIN]: { 0: [show('it', 'S', 0, 5000)] }, S }), 4000);
+    };
+    expect(keys(under(FRAME_LIMIT - 1))).toEqual(['it', 'it/long']);
+    expect('partial' in under(FRAME_LIMIT - 1)).toBe(false);
+    expect(keys(under(FRAME_LIMIT))).toEqual(['it']);
+    expect(under(FRAME_LIMIT).partial).toBe(true);
+  });
+
+  it('never counts the clips of the timeline itself', () => {
+    const lanes = Object.fromEntries(
+      Array.from({ length: FRAME_LIMIT + 200 }, (_, i) => [i, [shot(`c${i}`)]]),
+    );
+    const desc = resolveFrame(laid({ [MAIN]: { ...lanes, 9999: [show('it', 'S')] }, S: wide('S', 5) }), 50);
+    expect(desc.layers).toHaveLength(FRAME_LIMIT + 201);
+    expect(layerOf(desc, 'it').inner?.layers).toHaveLength(1);
+    expect('partial' in desc).toBe(false);
+    // Nor the second side of a transition on it.
+    const transIn = makeTransition('crossDissolve', 20);
+    const cut = [shot('a', 0, 60), shot('b', 60, 60, { sourceIn: 9, transIn })];
+    const full = resolveFrame(
+      laid({ [MAIN]: { 0: cut, 1: [show('it', 'S')] }, S: wide('S', FRAME_LIMIT) }),
+      60,
+    );
+    expect(keys(full)).toEqual(['a', 'b', 'it', 'it/S-shot']);
+    expect('partial' in full).toBe(false);
+  });
+
+  it('looks past any number of clips that are over or switched off without counting them', () => {
+    const many = Array.from({ length: 3 * FRAME_LIMIT }, (_, i) => i);
+    const S = {
+      0: many.map((i) => shot(`over${i}`, i % 90, 1)),
+      1: [shot('under'), ...many.map((i) => shot(`off${i}`, i % 90, 100, { enabled: false }))],
+    };
+    const desc = resolveFrame(laid({ [MAIN]: { 0: [show('it', 'S')] }, S }), 95);
+    expect(keys(desc)).toEqual(['it', 'it/under']);
+    expect('partial' in desc).toBe(false);
+  });
+
+  it('counts the clips a look ahead comes to inside a compound clip, and no others', () => {
+    const row = (seq: ID, n: number): Record<number, Clip[]> => ({
+      0: Array.from({ length: n }, (_, i) => shot(`${seq}${i}`, i, 1, { sourceIn: (i * 7) % 50 })),
+    });
+    const n = FRAME_LIMIT + 500;
+    const main = { 0: [show('it', 'S', 0, n)] };
+    // As far as an editor looks ahead, all of them, and at most as many as there is room for.
+    const some = upcomingVideo(laid({ [MAIN]: main, S: row('s', n) }), 0, 300);
+    expect(some.map((l) => l.key)).toEqual(Array.from({ length: 300 }, (_, i) => `it/s${i + 1}`));
+    const all = upcomingVideo(laid({ [MAIN]: main, S: row('s', n) }), 0, n);
+    expect(all.length).toBeGreaterThan(FRAME_LIMIT / 2);
+    expect(all.length).toBeLessThan(FRAME_LIMIT);
+    // Backwards they are come to from the other end, and counted just the same.
+    const turned = { 0: [{ ...show('it', 'S', 0, n), reverse: true }] };
+    const last = upcomingVideo(laid({ [MAIN]: turned, S: row('s', n) }), 0, 300);
+    expect(last.map((l) => l.key)).toEqual(Array.from({ length: 300 }, (_, i) => `it/s${n - 2 - i}`));
+    const back = upcomingVideo(laid({ [MAIN]: turned, S: row('s', n) }), 0, n);
+    expect(back.length).toBeGreaterThan(FRAME_LIMIT / 2);
+    expect(back.length).toBeLessThan(FRAME_LIMIT);
+    // On the timeline itself there is no end to them.
+    expect(upcomingVideo(laid({ [MAIN]: row('m', n) }), 0, n)).toHaveLength(n - 1);
+  });
+
+  it('draws a track with clips that lie on one another as it always did', () => {
+    const rnd = random(77);
+    for (let round = 0; round < 60; round++) {
+      const clips = Array.from({ length: 12 }, (_, i) =>
+        shot(`c${i}`, Math.floor(rnd() * 80), 1 + Math.floor(rnd() * 40), {
+          enabled: rnd() < 0.7,
+          transIn: rnd() < 0.3 ? makeTransition('crossDissolve', 8) : null,
+        }),
+      );
+      // Some that begin exactly where another ends, so that there are transitions between two.
+      for (let i = 1; i < clips.length; i += 2) clips[i] = { ...clips[i], start: clipEnd(clips[i - 1]) };
+      const p = laid({ [MAIN]: { 0: [show('it', 'S')] }, S: { 0: clips } });
+      const open = viewOf(p, 'S');
+      for (let f = 0; f < 130; f += 3) {
+        const now = resolveFrame(open, f);
+        expect(bareFrame(now)).toEqual(resolveFrameBefore(open, f));
+        expectSameFrame(layerOf(resolveFrame(p, f), 'it').inner, now, 'it/', false);
+      }
+    }
   });
 });
 

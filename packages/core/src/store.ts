@@ -51,17 +51,24 @@ import { overlappingPairs, roundedTogether, separateClips } from './overlaps';
 import { clipEnd, inStep } from './query';
 import { conformRamp } from './ramp';
 import {
+  type Covered,
+  beginsAt,
   below,
   clipAtFps,
   everySequence,
   findClip,
+  frameForFrame,
+  heldTo,
+  keepsTo,
+  onIdentityClock,
   projectOf,
   rootOf,
   sequenceOf,
   sequenceSpan,
+  sourceInAtFps,
   viewOf,
 } from './sequences';
-import { type Fps, clipAtRate, fpsOf, framesToSeconds, sameRate, secondsToFrame } from './time';
+import { type Fps, clipAtRate, fpsOf, framesToSeconds, sameRate } from './time';
 import { getTransitionDef } from './transitions';
 import type {
   Asset,
@@ -375,7 +382,7 @@ const readCurve: Reader = (v) => {
   return pts.length >= 2 ? inOrder(pts, (pt) => pt[0]) : undefined;
 };
 
-/** Longest id of a sequence that a clip can name as the one it shows. */
+/** Longest id of a sequence. No clip can name one that is longer, so none is read. */
 const MAX_SEQUENCE_ID_LENGTH = 64;
 
 /** The sequence a clip shows. No clip shows the main timeline: that is what everything is shown on. */
@@ -557,10 +564,10 @@ const SEQUENCE_NAME = 'Compound clip';
 
 /**
  * The entry of a compound clip among the sequences. The main timeline has none: nobody adds it,
- * renames it or removes it.
+ * renames it or removes it. Nor has a sequence whose id no clip can name: it could be shown nowhere.
  */
 function readSequence(id: ID, json: unknown): SequenceInfo | null {
-  if (!isSafeId(id) || id === MAIN || !isObj(json)) return null;
+  if (!isSafeId(id) || sequenceId(id) !== id || !isObj(json)) return null;
   // Cut after the spaces at its ends are taken off, and once more where the cut left one.
   const name = typeof json.name === 'string' ? cut(json.name.trim(), MAX_SEQUENCE_NAME_LENGTH).trimEnd() : '';
   return { id, name: name || SEQUENCE_NAME, createdAt: isNum(json.createdAt) ? json.createdAt : 0 };
@@ -785,26 +792,12 @@ function standsFor(now: Y.Item, was: Y.Item): void {
 /** The fields that say where a clip is. A change of frame rate writes them whether they change or not. */
 const PLACEMENT: ReadonlySet<string> = new Set(['start', 'duration']);
 
-/** The frames that the clips of a sequence cover (see `sequenceSpan`). */
-type Span = { start: number; end: number };
-
-/**
- * Whether a compound clip, with its frames counted at the rate `at`, plays its sequence as it is
- * and shows nothing outside the frames `shown` that the sequence covers. One frame past the end
- * counts as inside: it shows the last one (see `innerFrameAt`).
- */
-function keepsTo(c: Clip, at: Fps, shown: Span): boolean {
-  if (c.speed !== 1 || c.ramp || c.reverse || c.freeze) return false;
-  const begins = secondsToFrame(c.sourceIn, at);
-  return begins >= shown.start && begins + c.duration <= shown.end + 1;
-}
-
 /**
  * The frames that the clips of a sequence may have covered at another frame rate, when they cover
  * `now` at one `k` times that: at the most, every frame that comes to one of these, and every frame
  * that these come to.
  */
-const beforeRate = ({ start, end }: Span, k: number): Span => ({
+const beforeRate = ({ start, end }: Covered, k: number): Covered => ({
   start: Math.min(Math.ceil((start - 0.5) / k), Math.round(start / k)),
   end: Math.max(Math.floor((end + 0.5) / k), Math.round(end / k)),
 });
@@ -812,7 +805,7 @@ const beforeRate = ({ start, end }: Span, k: number): Span => ({
 /** A compound clip that may have to be held to its contents (see `heldToContents`). */
 interface Kept {
   /** Whether it kept to them at the rate it comes from, given the frames they cover now. */
-  did: (shown: Span) => boolean;
+  did: (shown: Covered) => boolean;
   /** What of it is to stay as it is, for it may be what somebody has set. */
   stay?: ReadonlySet<string>;
 }
@@ -821,11 +814,9 @@ interface Kept {
  * What to change of the compound clips in `kept` for them to keep to their contents.
  *
  * In `p` each clip has been re-timed by itself, and what a compound clip shows has been too, or is
- * back at the numbers it had before a change of rate. Rounded each on their own, the clip can come
- * to begin before its contents or to run past them, and would show nothing there. It is held to
- * them then, the way a change of rate holds it (`changeFrameRate`): it begins on their first
- * frame, or as much earlier in its sequence as it would run past the one frame that is let be, and
- * where there is no room for that it ends sooner.
+ * back at the numbers it had before a change of rate. It is held to them the way a change of rate
+ * holds it (`changeFrameRate`): see `heldTo`. Only a clip that plays its sequence as it is: any
+ * other is left as it comes out.
  *
  * The innermost go first: where a compound clip ends can be where the contents of the next one end.
  */
@@ -844,13 +835,8 @@ function heldToContents(p: Project, kept: ReadonlyMap<ID, Kept>): Map<ID, Partia
       const shown = c?.seqId ? sequenceSpan(p, c.seqId) : null;
       const { did, stay } = kept.get(id) as Kept;
       if (!c || !shown || !did(shown)) continue;
-      const at = secondsToFrame(c.sourceIn, p.settings);
-      const begins = stay?.has('sourceIn')
-        ? at
-        : Math.max(shown.start, Math.min(at, shown.end + 1 - c.duration));
-      const duration = stay?.has('duration')
-        ? c.duration
-        : Math.max(1, Math.min(c.duration, shown.end + 1 - begins));
+      const at = beginsAt(c, p.settings);
+      const { begins, duration } = heldTo(c, p.settings, shown, stay);
       if (begins === at && duration === c.duration) continue;
       const patch: Partial<Clip> = { duration };
       if (begins !== at) patch.sourceIn = framesToSeconds(begins, p.settings);
@@ -861,6 +847,9 @@ function heldToContents(p: Project, kept: ReadonlyMap<ID, Kept>): Map<ID, Partia
   }
   return out;
 }
+
+/** Whether two places in a sequence, in frames, are the same one: worked out in two ways they differ by a hair. */
+const samePlace = (a: number, b: number): boolean => Math.abs(a - b) < 1e-5;
 
 /**
  * Whether where the compound clip `c` of `p` begins in its sequence, or how long it is, is still what
@@ -876,27 +865,28 @@ function heldToContents(p: Project, kept: ReadonlyMap<ID, Kept>): Map<ID, Partia
  */
 function onlyRetimed(p: Project, c: Clip, key: 'duration' | 'sourceIn', left: Place, from: Fps): boolean {
   const k = fpsOf(p.settings) / fpsOf(from);
-  const at = secondsToFrame(c.sourceIn, p.settings);
-  const begins = Math.round(secondsToFrame(left.sourceIn, from) * k);
+  const at = beginsAt(c, p.settings);
+  /** The clip where the change of rate takes it by itself. */
+  const there = { ...c, sourceIn: sourceInAtFps({ ...c, sourceIn: left.sourceIn }, from, p.settings) };
   const length = left.duration * k;
-  if (key === 'sourceIn' ? at === begins : Math.abs(c.duration - length) <= 1) return true;
-  const shown = c.seqId === null ? null : sequenceSpan(p, c.seqId);
+  if (key === 'sourceIn' ? samePlace(at, beginsAt(there, p.settings)) : Math.abs(c.duration - length) <= 1)
+    return true;
+  const shown = c.seqId === null || c.ramp || c.freeze ? null : sequenceSpan(p, c.seqId);
   if (!shown) return false;
   const end = Math.round((left.start + left.duration) * k);
   if (c.start !== Math.round(left.start * k) && clipEnd(c) === end) return false;
   for (let n = Math.max(1, Math.ceil(length - 1)); n <= length + 1; n++) {
-    const held = Math.max(shown.start, Math.min(begins, shown.end + 1 - n));
-    if (at === held && c.duration === Math.max(1, Math.min(n, shown.end + 1 - held))) return true;
+    const held = heldTo({ ...there, duration: n }, p.settings, shown);
+    if (samePlace(at, held.begins) && c.duration === held.duration) return true;
   }
   return false;
 }
 
 /** Whether where `c` begins, or how long it is, comes to what `left` has when it is taken from the rate `at` to `to`. */
 function comesTo(c: Clip, at: Fps, key: 'duration' | 'sourceIn', left: Place, to: Fps): boolean {
-  const k = fpsOf(to) / fpsOf(at);
-  return key === 'duration'
-    ? Math.abs(c.duration * k - left.duration) <= 1
-    : Math.round(secondsToFrame(c.sourceIn, at) * k) === secondsToFrame(left.sourceIn, to);
+  if (key === 'duration') return Math.abs((c.duration * fpsOf(to)) / fpsOf(at) - left.duration) <= 1;
+  const there = { ...c, sourceIn: sourceInAtFps(c, at, to) };
+  return samePlace(beginsAt(there, to), beginsAt({ ...c, sourceIn: left.sourceIn }, to));
 }
 
 /** What an undo or redo wrote: the fields of each clip (`true` for a clip put there whole) and the markers. */
@@ -2193,7 +2183,8 @@ export class ProjectStore {
    * In a clip the step left alone it stays as it is: whoever set it since set it to a frame of
    * the rate that is being left, which reads at any other rate as the frame the clips inside are
    * rounded to; and one that nobody has set is exactly what a change of rate that is taken back
-   * has to leave.
+   * has to leave. Only at another speed than the normal one, where a clip can begin between two
+   * frames, one that somebody has set is taken across as well.
    *
    * A compound clip that kept to its contents before all this still does afterwards
    * (`heldToContents`). `found` is the project as the undo or redo found it.
@@ -2250,7 +2241,8 @@ export class ProjectStore {
           duration: stale('duration') ? (placed ?? c).duration : stood.duration,
           sourceIn: stale('sourceIn') ? c.sourceIn : stood.sourceIn,
         };
-        kept.set(id, { did: (shown) => keepsTo(given, was, beforeRate(shown, back)), stay });
+        if (onIdentityClock(given))
+          kept.set(id, { did: (shown) => keepsTo(given, was, beforeRate(shown, back)), stay });
       }
       for (const id of written.markers) {
         if (!Object.hasOwn(markers, id)) continue;
@@ -2278,6 +2270,15 @@ export class ProjectStore {
             !fields?.has(key) &&
             (PLACEMENT.has(key) || !deepEqual(unmoved[key as keyof Clip], c[key as keyof Clip])),
         );
+        // At another speed a compound clip can begin between two frames of its sequence, and what
+        // somebody has set there since does not read at any rate as the frame it was set to.
+        if (
+          c.seqId !== null &&
+          !frameForFrame(c) &&
+          !fields?.has('sourceIn') &&
+          c.sourceIn !== leftAt?.get(c.id)?.sourceIn
+        )
+          patch.sourceIn = sourceInAtFps(c, left, now);
         give(c.id, patch, PLACEMENT);
         // A compound clip that nobody has placed, trimmed or slipped since is as it was before the
         // step, whatever it showed then.
@@ -2288,7 +2289,8 @@ export class ProjectStore {
         if (c.seqId === null || untouched) continue;
         const then = findClip(found, c.id)?.clip;
         const shown = sequenceSpan(found, c.seqId);
-        if (then && shown && keepsTo(then, left, shown)) kept.set(c.id, { did: () => true });
+        if (then && shown && onIdentityClock(then) && keepsTo(then, left, shown))
+          kept.set(c.id, { did: () => true });
       }
       for (const m of Object.values(markers)) {
         if (written.markers.has(m.id)) continue;
@@ -2872,13 +2874,22 @@ export function applyEdits(project: Project, edits: Edit[]): Project {
 }
 
 /**
+ * The word a project file says it is one with. A file that holds compound clips says another: a
+ * build from before there were any goes by the word alone, would open the file without a word and
+ * show the compound clips empty. This way it says that it cannot open it.
+ */
+const FILE_FORMAT = 'tandem-project';
+const COMPOUND_FILE_FORMAT = 'tandem-project-2';
+
+/**
  * Serialise a project to a portable JSON file, whichever of its sequences it shows.
  *
  * The main timeline is written in the layout every version of the file has had: which sequence a
  * track is in is not written, nor that a clip shows none. A project without compound clips is so
  * exactly the text it always was. The compound clips, when there are any, follow under `sequences`,
  * each with its name, its tracks and its clips, and the file then says that it is of the layout
- * that has them. So does one in which a clip shows a compound clip that is gone.
+ * that has them, in its number and in its word (`COMPOUND_FILE_FORMAT`). So does one in which a
+ * clip shows a compound clip that is gone.
  */
 export function serializeProject(project: Project): string {
   const { sequences: _, seq: __, ...main } = rootOf(project);
@@ -2886,8 +2897,8 @@ export function serializeProject(project: Project): string {
   const { clips, shows } = clipsInFile(main.clips);
   const inside = Object.entries(everySequence(project)).filter(([id]) => id !== MAIN);
   if (!inside.length) {
-    const schema = shows ? SCHEMA_VERSION : BASE_SCHEMA;
-    return JSON.stringify({ format: 'tandem-project', schema, project: { ...main, tracks, clips } }, null, 0);
+    const [format, schema] = shows ? [COMPOUND_FILE_FORMAT, SCHEMA_VERSION] : [FILE_FORMAT, BASE_SCHEMA];
+    return JSON.stringify({ format, schema, project: { ...main, tracks, clips } }, null, 0);
   }
   const sequences = Object.fromEntries(
     inside.map(([id, s]) => [
@@ -2903,7 +2914,7 @@ export function serializeProject(project: Project): string {
   // In one order of keys, whichever sequence the project shows and however it was put together.
   const { settings, assets, folders, markers } = main;
   const file = { settings, assets, tracks, clips, folders, markers, sequences };
-  return JSON.stringify({ format: 'tandem-project', schema: SCHEMA_VERSION, project: file }, null, 0);
+  return JSON.stringify({ format: COMPOUND_FILE_FORMAT, schema: SCHEMA_VERSION, project: file }, null, 0);
 }
 
 /**
@@ -2940,10 +2951,15 @@ function mapRecord<T>(record: Readonly<Record<ID, T>>, f: (entity: T) => object)
   return out;
 }
 
+/** Whether a file says that it is of a layout newer than this code knows. */
+const isNewerFile = (data: Record<string, unknown>): boolean =>
+  typeof data.schema === 'number' && data.schema > SCHEMA_VERSION;
+
 /**
  * Read a project file, of the layout from before there were compound clips or of the one with
  * them: a project showing its main timeline, or null for what is no project file. A file of a
- * layout newer than this code knows is not read in part: null as well.
+ * layout newer than this code knows is not read in part: null as well (`whyNotRead` tells the two
+ * apart). There are files with compound clips that have the word of those without.
  *
  * What is malformed is repaired or left out as it is when read from a document. In a file, a clip
  * whose track is missing can never get it back, so each sequence keeps the clips that are on its
@@ -2952,9 +2968,9 @@ function mapRecord<T>(record: Readonly<Record<ID, T>>, f: (entity: T) => object)
  */
 export function parseProjectFile(text: string): Project | null {
   try {
-    const data = JSON.parse(text);
-    if (data?.format !== 'tandem-project' || !isObj(data.project)) return null;
-    if (typeof data.schema === 'number' && data.schema > SCHEMA_VERSION) return null;
+    const data: unknown = JSON.parse(text);
+    if (!isObj(data) || (data.format !== FILE_FORMAT && data.format !== COMPOUND_FILE_FORMAT)) return null;
+    if (!isObj(data.project) || isNewerFile(data)) return null;
     const p = data.project;
     const tracks = readRecord(p.tracks, readTrack);
     const main = projectOf({
@@ -2990,4 +3006,18 @@ export function parseProjectFile(text: string): Project | null {
   } catch {
     return null;
   }
+}
+
+/** What to tell the person who opened a file that `parseProjectFile` does not read. */
+export function whyNotRead(text: string): string {
+  try {
+    const data: unknown = JSON.parse(text);
+    // A later layout may come with a word of its own again.
+    if (isObj(data) && String(data.format).startsWith(FILE_FORMAT) && isNewerFile(data)) {
+      return 'This file was made by a newer version of Tandem. Reload the page to get it, then open the file again.';
+    }
+  } catch {
+    // Not even JSON.
+  }
+  return 'That is not a Tandem project file.';
 }

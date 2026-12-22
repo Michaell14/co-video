@@ -5,7 +5,7 @@
  */
 import { IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
-import { parseProjectFile, ProjectStore, type Project } from '@tandem/core';
+import { parseProjectFile, ProjectStore, whyNotRead, type Project } from '@tandem/core';
 import { api } from '../../session/api';
 import { copyProjectMedia } from '../../session/mediaStore';
 import { createProject, deleteLocalProject, idbName, whenSynced } from '../../session/projects';
@@ -63,10 +63,11 @@ export async function duplicateProject(entry: ProjectEntry): Promise<string> {
   return id;
 }
 
-/** Make a project from a `.tandem` file. Null when the file is not one. */
-export async function projectFromFile(file: File): Promise<{ id: string; project: Project } | null> {
-  const parsed = parseProjectFile(await file.text());
-  if (!parsed) return null;
+/** Make a project from a `.tandem` file. Why one cannot be read is thrown as a sentence for the person. */
+export async function projectFromFile(file: File): Promise<{ id: string; project: Project }> {
+  const text = await file.text();
+  const parsed = parseProjectFile(text);
+  if (!parsed) throw new Error(whyNotRead(text));
   const project = notUploaded(parsed);
   return { id: await createProject(project.settings, project), project };
 }

@@ -60,6 +60,7 @@ import {
   trackLabel,
   tracksOf,
   unlinkClips,
+  whyNotRead,
   withLinked,
   framesToSeconds,
   DEFAULT_TEXT,
@@ -499,12 +500,13 @@ function saySteps(out: StepOutcome, verb: 'undo' | 'redo', done: 'undone' | 'red
   );
 }
 
-/** Let the user pick a `.tandem` file and read it. Says so when it is not a project file. */
+/** Let the user pick a `.tandem` file and read it. Says why when it cannot be read. */
 async function pickProjectFile(): Promise<Project | null> {
   const [file] = await pickFiles('.tandem,application/json', false);
   if (!file) return null;
-  const parsed = parseProjectFile(await file.text());
-  if (!parsed) toast('That is not a Tandem project file.', 'error');
+  const text = await file.text();
+  const parsed = parseProjectFile(text);
+  if (!parsed) toast(whyNotRead(text), 'error');
   return parsed;
 }
 

@@ -71,10 +71,11 @@ import { inside, openedBy, timelineOf } from '../collab/place';
 import { useCanEdit } from '../timeline/access';
 import { angleStep, wrapDegrees } from './geometry';
 import {
-  missingPictureAt,
+  PARTIAL_NOTICE,
+  pictureGapsAt,
   pictureNotice,
   pictureWithin,
-  type MissingPicture,
+  type PictureGaps,
   type PictureFault,
 } from './mediaNotice';
 import { boxOf, hides, shownAt, type Shown } from './picking';
@@ -523,14 +524,16 @@ const NOTICE_HZ = 8;
  * One line over the picture that says why it is black, when it is black because the file of the
  * clip under the playhead is nowhere to be had or cannot be decoded here: the timeline marks such
  * clips, and without this the viewer would show nothing and say nothing. A file that is still on
- * its way counts as neither. The line is not in the way of the pointer, and it is drawn again
- * only when what it says changes: the playhead is listened to, not rendered with.
+ * its way counts as neither. When there are more compound clips on the frame than are drawn it says
+ * that in its place, because nothing else does and no file mends it. The line is not in the way of
+ * the pointer, and it is drawn again only when what it says changes: the playhead is listened to,
+ * not rendered with.
  */
 function MediaNotice() {
   const session = useSession();
   const player = usePlayer();
   const { shared } = useSessionMeta();
-  const [missing, setMissing] = useState<MissingPicture | null>(null);
+  const [{ missing, partial }, setGaps] = useState<PictureGaps>({ missing: null, partial: false });
 
   useEffect(() => {
     if (!player) return;
@@ -541,9 +544,12 @@ function MediaNotice() {
           ? 'undecodable'
           : null;
     const look = () => {
-      const now = missingPictureAt(session.store.get(), Math.floor(player.getFrame()), faultOf);
-      setMissing((before) =>
-        before?.name === now?.name && before?.why === now?.why && before?.within === now?.within
+      const now = pictureGapsAt(session.store.get(), Math.floor(player.getFrame()), faultOf);
+      setGaps((before) =>
+        before.partial === now.partial &&
+        before.missing?.name === now.missing?.name &&
+        before.missing?.why === now.missing?.why &&
+        before.missing?.within === now.missing?.within
           ? before
           : now,
       );
@@ -567,6 +573,13 @@ function MediaNotice() {
     return () => offs.forEach((off) => off());
   }, [session, player, shared]);
 
+  if (partial)
+    return (
+      <div className="viewer__media viewer__media--long" role="status">
+        <CircleAlert />
+        <span>{PARTIAL_NOTICE}</span>
+      </div>
+    );
   if (!missing) return null;
   return (
     <div className="viewer__media" role="status">

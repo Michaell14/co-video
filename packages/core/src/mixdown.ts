@@ -26,7 +26,7 @@
  * outermost first, then its own, joined by '/'. On the timeline itself a key is the bare id.
  */
 import { audibleTracks, clipEnd, clipsOnTrack, tracksOf } from './query';
-import { instanceState, viewOf } from './sequences';
+import { instanceState, onIdentityClock, viewOf } from './sequences';
 import { secondsToFrame } from './time';
 import type { Clip, ID, Project, Track } from './types';
 import { memoByRef } from './util';
@@ -105,9 +105,6 @@ export interface AudioPlan {
  */
 export const PLAN_LIMIT = 200_000;
 
-/** Whether a clip plays what it shows as it is: at normal speed, forwards, on no ramp, not held. */
-const onIdentityClock = (c: Clip): boolean => c.speed === 1 && !c.ramp && !c.reverse && !c.freeze;
-
 const heard = new WeakMap<Project['tracks'], Track[]>();
 
 /**
@@ -126,6 +123,20 @@ function heardTracks(view: Project): Track[] {
   }
   return list;
 }
+
+/**
+ * Whether a clip can sound at all, wherever it is shown from: sound that is switched on, not muted,
+ * and has a file, or is that of a compound clip at the one speed at which it is heard.
+ */
+const canSound = (c: Clip): boolean =>
+  c.type === 'audio' && c.enabled && !c.audioMuted && (c.seqId != null ? onIdentityClock(c) : !!c.assetId);
+
+/**
+ * The clips of a track that can sound, in order of start. Kept for each list of clips: a sequence is
+ * gone through once for every compound clip that shows it, and those that never sound would be
+ * looked at every time and leave nothing in the plan to count them by.
+ */
+const soundingOf = memoByRef((list: Clip[]): Clip[] => list.filter(canSound));
 
 /** For a track's clips in order of start: how far the clips up to and including each one reach. */
 const reachOf = memoByRef((list: Clip[]): number[] => {
@@ -265,8 +276,12 @@ const NO_RUNS: Piece[][] = [];
  * order their first pieces lie in. `list` holds clips of one track of a sequence in order of
  * start, shown `by` frames later on the root timeline, where their keys begin with `prefix`;
  * `path` is the sequences gone into on the way to them.
+ *
+ * One that is silent because of where it is reached from cannot be left out before: it takes up
+ * room in the plan as if it were heard, so that a plan full of them comes to an end as well.
  */
 function runsOn(
+  plan: Draft,
   p: Project,
   list: Clip[],
   by: number,
@@ -277,10 +292,14 @@ function runsOn(
 ): Piece[][] {
   let pieces: Piece[] | null = null;
   for (const c of list) {
-    if (c.seqId == null || c.type !== 'audio' || !c.enabled || c.audioMuted) continue;
+    if (c.seqId == null) continue;
     const a = Math.max(from, c.start + by);
     const b = Math.min(to, clipEnd(c) + by);
-    if (b <= a || !sounds(p, c, path)) continue;
+    if (b <= a) continue;
+    if (!sounds(p, c, path)) {
+      plan.room--;
+      continue;
+    }
     (pieces ??= []).push({ clip: movedBy(c, by), key: prefix + c.id, from: a, to: b });
   }
   if (!pieces) return NO_RUNS;
@@ -334,20 +353,19 @@ function enter(plan: Draft, p: Project, run: readonly Piece[], into: string, pat
     if (!free(plan.busKeys, bus)) continue;
     plan.room--;
     plan.buses.push({ key: bus, track, into: key });
-    const list = within(clipsOnTrack(view, track.id), from - by, to - by);
+    const list = within(soundingOf(clipsOnTrack(view, track.id)), from - by, to - by);
     // The compound clips on the track are gone into run by run, each run where its first piece lies.
-    const runs = runsOn(p, list, by, from, to, `${key}/`, inside);
+    const runs = runsOn(plan, p, list, by, from, to, `${key}/`, inside);
     let next = 0;
     for (const c of list) {
       if (plan.room <= 0) return;
-      if (c.type !== 'audio' || !c.enabled || c.audioMuted) continue;
       const a = Math.max(from, c.start + by);
       const b = Math.min(to, clipEnd(c) + by);
       if (b <= a) continue;
       const own = `${key}/${c.id}`;
       if (c.seqId != null) {
         if (next < runs.length && runs[next][0].key === own) enter(plan, p, runs[next++], bus, inside);
-      } else if (c.assetId && free(plan.clipKeys, own)) {
+      } else if (free(plan.clipKeys, own)) {
         plan.room--;
         plan.voices.push({ key: own, clip: movedBy(c, by), bus, from: a, to: b });
       }
@@ -365,6 +383,29 @@ function sounds(p: Project, c: Clip, path: readonly ID[]): boolean {
   if (!onIdentityClock(c)) return false;
   const state = instanceState(p, c, path);
   return state === 'ok' || state === 'empty';
+}
+
+/**
+ * Whether a compound clip of the timeline `p` that shows the sequence `seq` would be heard within the
+ * frames `[from, to)` of that sequence, if it had sound: whether a clip with a file sounds there, or
+ * a compound clip that holds sound anywhere. Each sequence is looked through once.
+ */
+export function holdsSound(p: Project, seq: ID, from: number, to: number): boolean {
+  const looked = new Set<string>();
+  const heardIn = (id: ID, path: readonly ID[], from: number, to: number): boolean => {
+    const view = viewOf(p, id);
+    return heardTracks(view).some((t) =>
+      within(soundingOf(clipsOnTrack(view, t.id)), from, to).some((c) => {
+        if (c.seqId == null) return Object.hasOwn(p.assets, c.assetId as ID);
+        // How deep it lies counts: what is inside can be too deep from here and not from elsewhere.
+        const key = `${path.length}/${c.seqId}`;
+        if (looked.has(key) || !sounds(p, c, path)) return false;
+        looked.add(key);
+        return heardIn(c.seqId, [...path, c.seqId], -Infinity, Infinity);
+      }),
+    );
+  };
+  return heardIn(seq, [p.seq, seq], from, to);
 }
 
 const made = new WeakMap<Project, AudioPlan>();

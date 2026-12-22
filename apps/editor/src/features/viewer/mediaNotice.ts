@@ -1,4 +1,7 @@
-/** What the viewer says when the picture under the playhead is black for want of its file. */
+/**
+ * What the viewer says when the picture under the playhead is black for want of its file, or is
+ * not whole because there are more compound clips in it than one frame may hold.
+ */
 import {
   clipLabel,
   resolveFrame,
@@ -29,6 +32,23 @@ export interface MissingPicture {
   within: string | null;
 }
 
+/** What is not in the picture under the playhead although it is on the timeline. */
+export interface PictureGaps {
+  missing: MissingPicture | null;
+  /** Whether some of its compound clips draw nothing, for want of room in one frame (`FRAME_LIMIT`). */
+  partial: boolean;
+}
+
+/** Both of them for the picture at `frame`. See `missingPictureAt` for the first. */
+export function pictureGapsAt(
+  project: Project,
+  frame: number,
+  faultOf: (asset: Asset) => PictureFault | null,
+): PictureGaps {
+  const desc = resolveFrame(project, frame);
+  return { missing: missingIn(project, desc, faultOf, null), partial: !!desc.partial };
+}
+
 /**
  * The topmost clip on screen at `frame` whose picture cannot be shown, if there is one. `faultOf`
  * says what is wrong with a file, or null for one that is fine or still on its way. Both clips of
@@ -41,7 +61,7 @@ export function missingPictureAt(
   frame: number,
   faultOf: (asset: Asset) => PictureFault | null,
 ): MissingPicture | null {
-  return missingIn(project, resolveFrame(project, frame), faultOf, null);
+  return pictureGapsAt(project, frame, faultOf).missing;
 }
 
 function missingIn(
@@ -89,3 +109,7 @@ export const pictureNotice = (
 
 /** What is added to that line for a file inside a compound clip: which one it is in. */
 export const pictureWithin = (missing: Pick<MissingPicture, 'within'>): string => inside(missing.within);
+
+/** The line for a picture that is not whole. An export leaves the same clips out. */
+export const PARTIAL_NOTICE =
+  'Too many compound clips on this frame: some are not drawn. Disable or delete a few.';

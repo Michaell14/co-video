@@ -482,4 +482,85 @@ describe('the plan of a document no editor makes', () => {
     expect(audioPlan(solo).voices.length).toBe(0);
     expect(tracksOf(viewOf(solo, 'wide')).audio.length).toBe(N);
   });
+
+  /**
+   * `outer` compound clips on the main timeline that each show `middle` compound clips, which each
+   * show the clips `leaves`. The looks at each of those leaves are counted.
+   */
+  function threeDeep(outer: number, middle: number, leaves: Partial<Clip>[]) {
+    const looked = { times: 0 };
+    const counting = (c: Clip): Clip =>
+      new Proxy(c, {
+        get(target, key, self) {
+          looked.times++;
+          return Reflect.get(target, key, self);
+        },
+      });
+    const track = (seq: ID): Track => ({ ...makeTrack('audio', 0, undefined, seq), id: `${seq}.a` });
+    const shows = (n: number, trackId: ID, seqId: ID): Clip[] =>
+      Array.from({ length: n }, (_, i) =>
+        makeClip('audio', trackId, { id: `${trackId}${i}`, seqId, start: i * 100, duration: 100 }),
+      );
+    const p = built({
+      [MAIN]: { tracks: [track(MAIN)], clips: shows(outer, `${MAIN}.a`, 'one') },
+      one: {
+        tracks: [track('one')],
+        // All of them within the frames that every outer one shows.
+        clips: shows(middle, 'one.a', 'two').map((c) => ({ ...c, start: 0 })),
+      },
+      two: {
+        tracks: [track('two')],
+        clips: leaves.map((leaf, i) =>
+          counting(makeClip('audio', 'two.a', { id: `leaf${i}`, assetId: 'file', start: 0, ...leaf })),
+        ),
+      },
+    });
+    return { p, looked };
+  }
+
+  it('does not look at clips that can never sound each time they are shown', () => {
+    // Shown 10,000 times over: five million looks and more, and no voice to count them by.
+    for (const silent of [
+      { enabled: false },
+      { audioMuted: true },
+      { type: 'video' as const },
+      { assetId: null },
+      { assetId: null, seqId: 'gone', speed: 2 },
+      { assetId: null, seqId: 'gone', reverse: true },
+    ]) {
+      const leaves = Array.from({ length: 500 }, () => ({ duration: 100, ...silent }));
+      const { p, looked } = threeDeep(100, 100, leaves);
+      const plan = audioPlan(p);
+      expect(plan.sends.length).toBe(100 + 100 * 100);
+      expect(plan.voices).toEqual([]);
+      expect(looked.times, JSON.stringify(silent)).toBeLessThan(500 * 40);
+    }
+  });
+
+  it('comes to an end for clips that are silent only where they are reached', () => {
+    // Compound clips whose sequence is gone, and ones that would lie inside themselves.
+    for (const seqId of ['gone', 'two', 'one']) {
+      const leaves = Array.from({ length: 500 }, () => ({ duration: 100, assetId: null, seqId }));
+      const { p, looked } = threeDeep(100, 100, leaves);
+      const plan = audioPlan(p);
+      expect(plan.voices).toEqual([]);
+      expect(plan.sends.length).toBeGreaterThan(300);
+      // Each is counted like one that sounds, so the plan is full long before the last of them.
+      expect(looked.times, seqId).toBeLessThan(PLAN_LIMIT * 20);
+    }
+  });
+
+  it('plays what sounds among clips that do not', () => {
+    const { p } = threeDeep(2, 3, [
+      { duration: 100, enabled: false },
+      { duration: 40 },
+      { duration: 100, audioMuted: true },
+      { start: 60, duration: 40 },
+    ]);
+    const plan = audioPlan(p);
+    expect(plan.voices.length).toBe(2 * 3 * 2);
+    expect(new Set(plan.voices.map((v) => `${v.from % 100}-${v.to % 100}`))).toEqual(
+      new Set(['0-40', '60-0']),
+    );
+  });
 });

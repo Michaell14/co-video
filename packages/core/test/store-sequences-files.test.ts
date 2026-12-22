@@ -8,6 +8,7 @@ import {
   parseProjectFile,
   projectOf,
   serializeProject,
+  whyNotRead,
   viewOf,
 } from '../src';
 import type { Edit, ID, Project } from '../src';
@@ -84,7 +85,7 @@ describe('a project file with compound clips', () => {
     const { s, v1, a1, xv, xa, yv } = compounds();
     const text = serializeProject(s.get());
     const json = fileOf(text);
-    expect(json.format).toBe('tandem-project');
+    expect(json.format).toBe('tandem-project-2');
     expect(json.schema).toBe(2);
     expect(Object.keys(json.project)).toEqual([
       'settings',
@@ -205,6 +206,57 @@ describe('a project file that someone else wrote', () => {
     start: 0,
     duration: 10,
     ...more,
+  });
+
+  it('says another word than a file without compound clips, and is read with either', () => {
+    // A build from before there were compound clips reads the file when this holds, and nothing else.
+    const opensInAnOldBuild = (text: string): boolean => JSON.parse(text).format === 'tandem-project';
+    const { s } = compounds();
+    const text = serializeProject(s.root());
+    expect(opensInAnOldBuild(text)).toBe(false);
+    const old = text.replace('"tandem-project-2"', '"tandem-project"');
+    expect(opensInAnOldBuild(old)).toBe(true);
+    for (const written of [text, old]) expect(parseProjectFile(written)).toEqual(s.root());
+    // A clip whose compound clip is gone is something an old build does not know either.
+    s.commit([
+      { op: 'removeSequence', id: 'X' },
+      { op: 'removeSequence', id: 'Y' },
+    ]);
+    const gone = serializeProject(s.root());
+    expect(Object.keys(parseProjectFile(gone)!.sequences)).toEqual([MAIN]);
+    expect(opensInAnOldBuild(gone)).toBe(false);
+    // Without any it is the file it always was.
+    const plain = scene().s;
+    expect(serializeProject(plain.root())).toMatch(/^\{"format":"tandem-project","schema":1,"project":\{/);
+    for (const format of ['tandem-project-1', 'tandem-project-3', 'tandem-project2', 'Tandem-project-2', 2]) {
+      expect(parseProjectFile(text.replace('"tandem-project-2"', JSON.stringify(format)))).toBeNull();
+    }
+  });
+
+  it('is refused with the reason: made by a newer version, or no project file at all', () => {
+    const { s } = compounds();
+    const { project } = fileOf(serializeProject(s.root()));
+    const newer = whyNotRead(file(project, 3));
+    expect(newer).toContain('newer version of Tandem');
+    for (const format of ['tandem-project', 'tandem-project-2', 'tandem-project-3']) {
+      const text = JSON.stringify({ format, schema: 3, project });
+      expect(parseProjectFile(text)).toBeNull();
+      expect(whyNotRead(text)).toBe(newer);
+    }
+    for (const text of [
+      '',
+      '{',
+      'null',
+      '[]',
+      '7',
+      '{"schema":3}',
+      JSON.stringify({ format: 'other', schema: 3, project }),
+      JSON.stringify({ format: 'tandem-project', schema: 1 }),
+      JSON.stringify({ format: 'tandem-project-7', schema: 1, project }),
+    ]) {
+      expect(parseProjectFile(text), text).toBeNull();
+      expect(whyNotRead(text), text).toBe('That is not a Tandem project file.');
+    }
   });
 
   it('is not read when it is of a layout newer than this code knows', () => {

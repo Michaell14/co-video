@@ -3,6 +3,7 @@ import {
   addCompoundToTimeline,
   applyEdits,
   clipEnd,
+  clipsOnTrack,
   derivedId,
   everyClip,
   hasSourceTime,
@@ -156,9 +157,12 @@ describe('taking apart compound clips that were trimmed, moved, cut and slipped 
                 );
               expect(visualStateAt(copy, k), `${label}: ${c.id} frame ${k}`).toEqual(visualStateAt(c, at));
             }
-            // What ran across a cut is gone, and nothing else.
-            expect(copy.transIn, label).toEqual(s > c.start ? null : c.transIn);
-            expect(copy.transOut, label).toEqual(e < clipEnd(c) ? null : c.transOut);
+            // What ran across a cut is gone, and nothing else. A cut can lie right between two clips.
+            const beside = clipsOnTrack(inner, c.trackId).filter((x) => x.enabled && c.enabled);
+            const from = c.start === n0 && beside.some((x) => clipEnd(x) === c.start && c.transIn);
+            const into = clipEnd(c) === until && beside.some((x) => x.start === clipEnd(c) && x.transIn);
+            expect(copy.transIn, label).toEqual(s > c.start || from ? null : c.transIn);
+            expect(copy.transOut, label).toEqual(e < clipEnd(c) || into ? null : c.transOut);
             expect(copy.fadeIn, label).toBe(s > c.start ? 0 : Math.min(c.fadeIn, e - s));
             expect(copy.fadeOut, label).toBe(e < clipEnd(c) ? 0 : Math.min(c.fadeOut, e - s));
             // Sound: the first plain track inside goes onto the track of the compound clip's

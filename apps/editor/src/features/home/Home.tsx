@@ -143,11 +143,6 @@ export function Home() {
     setCreating('file');
     try {
       const made = await projectFromFile(file);
-      if (!made) {
-        toast('That is not a Tandem project file.', 'error');
-        setCreating(null);
-        return;
-      }
       navigate(made.id);
       const opened = `Opened “${made.project.settings.name}” as a new project.`;
       toast(

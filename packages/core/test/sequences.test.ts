@@ -978,10 +978,9 @@ describe('the frame of its sequence that a compound clip shows', () => {
     expect(innerFrameAt(long, 199, p)).toBe(299);
     // A clip that ends where its sequence ends is not touched.
     expect(innerFrameAt(pic, 119, p)).toBe(219);
-    // Played backwards it is the first frame of the clip that shows the end, and the rule is for
-    // the last.
+    // Played backwards it is the first frame of the clip that lies past the end.
     const backwards = { ...late, reverse: true };
-    expect(innerFrameAt(backwards, 0, p)).toBe(220);
+    expect(innerFrameAt(backwards, 0, p)).toBe(219);
     expect(innerFrameAt(backwards, 119, p)).toBe(101);
     // Twice as fast, a last frame that lands on the end shows the last frame as well.
     const fast = { ...pic, speed: 2, duration: 61 };

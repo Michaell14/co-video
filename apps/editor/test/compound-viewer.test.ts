@@ -21,6 +21,7 @@ import { inside, openedBy, timelineOf } from '../src/features/collab/place';
 import { pointInQuad } from '../src/features/viewer/geometry';
 import {
   missingPictureAt,
+  pictureGapsAt,
   pictureNotice,
   pictureWithin,
   type PictureFault,
@@ -334,6 +335,46 @@ describe('why the picture is black', () => {
     expect(said(store.get(), 330, ['inner'])).toBeNull();
     store.commit([{ op: 'updateClip', id: pic, patch: { enabled: false } }]);
     expect(said(store.get(), 210, ['inner'])).toBeNull();
+  });
+});
+
+describe('a picture that is not whole', () => {
+  it('is said to be so while more is nested on its frame than one frame may hold', () => {
+    const { store, seq } = staged();
+    const none = (): null => null;
+    const gaps = (frame: number) => pictureGapsAt(store.get(), frame, none);
+    expect(gaps(210)).toEqual({ missing: null, partial: false });
+
+    // Compound clips made by hand: twenty tracks in each, and on every track the next of them.
+    const names = ['one', 'two', 'three'];
+    const clipOn = (trackId: ID, seqId: ID): Clip =>
+      makeClip('video', trackId, { id: `on-${trackId}`, seqId, assetId: null, start: 0, duration: 300 });
+    store.commit(
+      names.flatMap((id, n) => [
+        { op: 'addSequence' as const, sequence: { id, name: id, createdAt: 0 } },
+        ...Array.from({ length: 20 }, (_, i) => ({
+          op: 'addTrack' as const,
+          track: { ...makeTrack('video', i, undefined, id), id: `${id}-${i}` },
+        })),
+        ...Array.from({ length: 20 }, (_, i) => ({
+          op: 'addClip' as const,
+          clip: clipOn(`${id}-${i}`, names[n + 1] ?? seq),
+        })),
+      ]),
+    );
+    const top = { ...makeTrack('video', 9), id: 'top' };
+    store.commit([
+      { op: 'addTrack', track: top },
+      { op: 'addClip', clip: clipOn('top', 'one') },
+    ]);
+    expect(gaps(210)).toEqual({ missing: null, partial: true });
+    // What the line says to do helps: with that clip disabled the picture is whole again.
+    store.commit([{ op: 'updateClip', id: 'on-top', patch: { enabled: false } }]);
+    expect(gaps(210)).toEqual({ missing: null, partial: false });
+    // A file that is missing is found as well.
+    store.commit([{ op: 'updateClip', id: 'on-top', patch: { enabled: true } }]);
+    const away = pictureGapsAt(store.get(), 110, (a) => (a.id === 'outer' ? 'offline' : null));
+    expect(away).toEqual({ missing: { name: 'outer.mp4', why: 'offline', within: null }, partial: true });
   });
 });
 

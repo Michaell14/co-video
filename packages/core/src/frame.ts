@@ -9,7 +9,7 @@ import { innerFrameAt, instanceState, isCompound, viewOf } from './sequences';
 import { IDENTITY_ANIM, textAnimAt, type AnimModifiers } from './textAnim';
 import { easeProgress, getTransitionDef } from './transitions';
 import type { Clip, ID, Project, Track, Transition } from './types';
-import { clamp, dbToGain } from './util';
+import { clamp, dbToGain, memoByRef } from './util';
 
 export interface VisualState {
   x: number;
@@ -69,7 +69,25 @@ export type Layer =
 export interface FrameDesc {
   frame: number;
   layers: Layer[];
+  /**
+   * Set on a frame that is not whole: more is nested in it than one frame may hold (`FRAME_LIMIT`),
+   * and some of its compound clips draw nothing for that reason.
+   */
+  partial?: true;
 }
+
+/**
+ * The most layers that compound clips may add to one frame. Counted is the work, not what is drawn
+ * in the end: every track that is gone through inside a compound clip, one more for the second side
+ * of a transition, and in a look ahead (`upcomingVideo`) every clip that is come to in there.
+ *
+ * A compound clip is gone into again for every way that leads to it, and that multiplies: a hundred
+ * clips can be put together so that one frame asks for millions of layers and takes many seconds.
+ * A project somebody works in is far from this many. A compound clip whose tracks there is no room
+ * left for draws nothing. The count goes in the order in which the frame is put together, which
+ * hangs on the document alone, so everyone sees the same, and an export writes the same.
+ */
+export const FRAME_LIMIT = 2000;
 
 /** Stable pseudo-random 0…1 derived from an id, so stochastic looks are identical for every peer. */
 export function seedOf(id: string): number {
@@ -130,9 +148,37 @@ interface Way {
   prefix: string;
   /** Whether an odd number of those compound clips are reversed. */
   flipped: boolean;
+  /** What is left of `FRAME_LIMIT`: one account for the whole of a frame, or of a look ahead. */
+  room: Room;
 }
 
-const wayFrom = (p: Project): Way => ({ top: p, path: [p.seq], prefix: '', flipped: false });
+interface Room {
+  left: number;
+  /** Whether something was left out for want of room. */
+  short: boolean;
+}
+
+const wayFrom = (p: Project): Way => ({
+  top: p,
+  path: [p.seq],
+  prefix: '',
+  flipped: false,
+  room: { left: FRAME_LIMIT, short: false },
+});
+
+/** Take `n` from the room there is. False, and nothing is taken, when that much is not left. */
+function take(room: Room, n: number): boolean {
+  if (n > room.left) {
+    room.short = true;
+    return false;
+  }
+  room.left -= n;
+  return true;
+}
+
+/** Whether there is room to go into the timeline `view`. An empty one has to be looked at too. */
+const roomFor = (way: Way, view: Project): boolean =>
+  take(way.room, Math.max(1, tracksOf(view).video.length));
 
 /** Whether a clip is the picture of a compound clip. Its sound, a clip of type 'audio', is never drawn. */
 const showsSequence = (clip: Clip): boolean => clip.type === 'video' && isCompound(clip);
@@ -143,21 +189,26 @@ const wayInto = (way: Way, clip: Clip, seq: ID): Way => ({
   path: [...way.path, seq],
   prefix: `${way.prefix}${clip.id}/`,
   flipped: way.flipped !== !!clip.reverse,
+  room: way.room,
 });
 
 /**
  * What the compound clip `clip`, a clip of `view`, shows at its local frame: that frame of its
  * sequence, or null where it draws nothing. One rule decides that for picture and sound alike
- * (`instanceState`), from the document and the way alone, so everyone sees the same.
+ * (`instanceState`), from the document and the way alone, so everyone sees the same. And it draws
+ * nothing where the frame is full (`FRAME_LIMIT`).
  */
 function innerFrame(way: Way, view: Project, clip: Clip, localFrame: number): FrameDesc | null {
   const state = instanceState(way.top, clip, way.path);
   if (state === 'missing' || state === 'loop' || state === 'deep') return null;
   const seq = clip.seqId as ID;
-  return resolveIn(wayInto(way, clip, seq), viewOf(way.top, seq), innerFrameAt(clip, localFrame, view));
+  const contents = viewOf(way.top, seq);
+  if (!roomFor(way, contents)) return null;
+  return resolveIn(wayInto(way, clip, seq), contents, innerFrameAt(clip, localFrame, view));
 }
 
-function layerFor(way: Way, p: Project, clip: Clip, track: Track, frame: number): ClipLayer {
+/** The layer of one clip. With `flat`, what a compound clip shows is not gone into, and not said. */
+function layerFor(way: Way, p: Project, clip: Clip, track: Track, frame: number, flat: boolean): ClipLayer {
   const localFrame = frame - clip.start;
   let sourceTime = sourceTimeAt(clip, localFrame, p);
   // A compound clip has no file whose length could hold it back: where it ends is the business of
@@ -176,7 +227,7 @@ function layerFor(way: Way, p: Project, clip: Clip, track: Track, frame: number)
     key: way.prefix + clip.id,
     backwards: way.flipped ? !clip.reverse : clip.reverse,
   };
-  if (shows) layer.inner = innerFrame(way, p, clip, localFrame);
+  if (shows && !flat) layer.inner = innerFrame(way, p, clip, localFrame);
   return layer;
 }
 
@@ -187,40 +238,38 @@ export function cutTransitionWindow(a: Clip, b: Clip): { duration: number; befor
   return { duration, before: Math.floor(duration / 2) };
 }
 
-function resolveTrack(way: Way, p: Project, track: Track, frame: number): Layer | null {
-  const all = clipsOnTrack(p, track.id);
-  if (!all.length) return null;
-  const idx = findIndexAtOrBefore(all, frame);
+/**
+ * The enabled clips of a track, in the order they lie on it, and for each of them the last end that
+ * it or one before it has. Kept for each list, because one frame can ask the same track many times.
+ */
+const enabledOf = memoByRef((all: Clip[]): { clips: Clip[]; reach: number[] } => {
+  const clips = all.every((c) => c.enabled) ? all : all.filter((c) => c.enabled);
+  let end = -Infinity;
+  return { clips, reach: clips.map((c) => (end = Math.max(end, clipEnd(c)))) };
+});
 
-  // Find the enabled clip covering `frame`, plus its enabled neighbours.
-  let cur: Clip | null = null;
-  let curIdx = -1;
-  for (let i = idx; i >= 0; i--) {
-    const c = all[i];
-    if (c.enabled && frame < clipEnd(c)) {
-      cur = c;
-      curIdx = i;
-      break;
-    }
-    if (frame - c.start > 100000) break;
+function resolveTrack(way: Way, p: Project, track: Track, frame: number, flat = false): Layer | null {
+  const { clips, reach } = enabledOf(clipsOnTrack(p, track.id));
+
+  // Find the enabled clip covering `frame`. It is the last that starts by then, unless two clips
+  // lie on the same frames. In a compound clip going past one of those counts like any other step.
+  let curIdx = findIndexAtOrBefore(clips, frame);
+  while (curIdx >= 0 && frame >= clipEnd(clips[curIdx])) {
+    if (frame >= reach[curIdx] || frame - clips[curIdx].start > 100000) return null;
+    if (way.path.length > 1 && !take(way.room, 1)) return null;
+    curIdx--;
   }
-  const prevEnabled = (from: number): Clip | null => {
-    for (let i = from - 1; i >= 0; i--) if (all[i].enabled) return all[i];
-    return null;
-  };
-  const nextEnabled = (from: number): Clip | null => {
-    for (let i = from + 1; i < all.length; i++) if (all[i].enabled) return all[i];
-    return null;
-  };
+  if (curIdx < 0) return null;
+  const cur = clips[curIdx];
 
-  if (!cur) return null;
-
-  const mk = (a: Clip | null, b: Clip | null, t: Transition, raw: number, seedId: string): Layer => {
+  const mk = (a: Clip | null, b: Clip | null, t: Transition, raw: number, seedId: string): Layer | null => {
     const def = getTransitionDef(t.type);
+    // The track was counted for one layer when its sequence was gone into. This is another.
+    if (a && b && way.path.length > 1 && !take(way.room, 1)) return null;
     return {
       kind: 'transition',
-      a: a ? layerFor(way, p, a, track, frame) : null,
-      b: b ? layerFor(way, p, b, track, frame) : null,
+      a: a ? layerFor(way, p, a, track, frame, flat) : null,
+      b: b ? layerFor(way, p, b, track, frame, flat) : null,
       transition: t,
       progress: easeProgress(def?.ease ?? 'linear', raw),
       seed: seedOf(seedId),
@@ -228,7 +277,7 @@ function resolveTrack(way: Way, p: Project, track: Track, frame: number): Layer 
   };
 
   // Incoming two-sided transition (this clip is B).
-  const prev = prevEnabled(curIdx);
+  const prev: Clip | undefined = clips[curIdx - 1];
   if (prev && cur.transIn) {
     const w = cutTransitionWindow(prev, cur);
     if (w && frame < cur.start + (w.duration - w.before)) {
@@ -237,7 +286,7 @@ function resolveTrack(way: Way, p: Project, track: Track, frame: number): Layer 
     }
   }
   // Outgoing two-sided transition (this clip is A).
-  const next = nextEnabled(curIdx);
+  const next: Clip | undefined = clips[curIdx + 1];
   let outgoingCut = false;
   if (next && next.transIn) {
     const w = cutTransitionWindow(cur, next);
@@ -259,7 +308,7 @@ function resolveTrack(way: Way, p: Project, track: Track, frame: number): Layer 
     const into = local - (cur.duration - d);
     if (into >= 0) return mk(cur, null, cur.transOut, (into + 1) / (d + 1), cur.id + 'o');
   }
-  return { kind: 'clip', layer: layerFor(way, p, cur, track, frame) };
+  return { kind: 'clip', layer: layerFor(way, p, cur, track, frame, flat) };
 }
 
 /** The frame `frame` of `p`, a sequence reached along `way`. */
@@ -275,10 +324,14 @@ function resolveIn(way: Way, p: Project, frame: number): FrameDesc {
 
 /**
  * Everything visible at `frame` of the timeline that `p` shows, bottom layer first. A compound clip
- * is one layer, and carries the frame of its sequence that it shows (`ClipLayer.inner`).
+ * is one layer, and carries the frame of its sequence that it shows (`ClipLayer.inner`). The clips
+ * of that timeline itself are all there, however many: only what is nested in them can be too much.
  */
 export function resolveFrame(p: Project, frame: number): FrameDesc {
-  return resolveIn(wayFrom(p), p, frame);
+  const way = wayFrom(p);
+  const desc = resolveIn(way, p, frame);
+  if (way.room.short) desc.partial = true;
+  return desc;
 }
 
 /** The clips a layer is made of: the one it is, or the sides of a transition. */
@@ -330,7 +383,8 @@ function upcomingIn(way: Way, p: Project, frame: number, horizon: number, out: C
     const end = innerFrameAt(clip, to - clip.start, p);
     if (end === first) return;
     const seq = clip.seqId as ID;
-    upcomingIn(wayInto(way, clip, seq), viewOf(way.top, seq), first, end, out);
+    const contents = viewOf(way.top, seq);
+    if (roomFor(way, contents)) upcomingIn(wayInto(way, clip, seq), contents, first, end, out);
   };
   // All that the compound clip `found` comes in with. Of a piece that goes on where the piece
   // beside it leaves off, only what that one, `beside`, is not showing at the cut: a clip of the
@@ -347,14 +401,17 @@ function upcomingIn(way: Way, p: Project, frame: number, horizon: number, out: C
       for (const l of starts) if (!shown.has(l.key.slice(found.key.length))) out.push(l);
     }
   };
+  // Inside a compound clip each clip that is come to is counted as well: there can be any number of
+  // them before the horizon, and what is not looked ahead to is only drawn a little later.
+  const nested = way.path.length > 1;
   for (const track of tracksOf(p).video) {
     if (track.hidden) continue;
     const clips = clipsOnTrack(p, track.id);
     if (!clips.length) continue;
     const layerOf = (clip: Clip, at: number): ClipLayer | undefined =>
       clipLayers(resolveTrack(way, p, track, at)).find((l) => l.clip === clip);
-    for (const l of clipLayers(resolveTrack(way, p, track, frame))) {
-      if (l.inner) inside(l.clip, clamp(frame, l.clip.start, clipEnd(l.clip) - 1));
+    for (const l of clipLayers(resolveTrack(way, p, track, frame, true))) {
+      if (showsSequence(l.clip)) inside(l.clip, clamp(frame, l.clip.start, clipEnd(l.clip) - 1));
     }
     if (back) {
       for (let i = findIndexAtOrBefore(clips, frame); i >= 0; i--) {
@@ -364,6 +421,7 @@ function upcomingIn(way: Way, p: Project, frame: number, horizon: number, out: C
         const w = next?.enabled ? cutTransitionWindow(clip, next) : null;
         const last = clipEnd(clip) - 1 + (w ? w.duration - w.before : 0);
         if (last < horizon) break;
+        if (nested && !take(way.room, 1)) return;
         if (last >= frame || clip.type !== 'video' || !clip.enabled) continue;
         const shows = isCompound(clip);
         if (!shows && !clip.assetId) continue;
@@ -383,6 +441,7 @@ function upcomingIn(way: Way, p: Project, frame: number, horizon: number, out: C
     for (let i = findIndexAtOrBefore(clips, frame) + 1; i < clips.length; i++) {
       const clip = clips[i];
       if (clip.start > horizon) break;
+      if (nested && !take(way.room, 1)) return;
       if (clip.type !== 'video' || !clip.enabled) continue;
       const shows = isCompound(clip);
       if (!shows && !clip.assetId) continue;
@@ -413,6 +472,9 @@ function upcomingIn(way: Way, p: Project, frame: number, horizon: number, out: C
  *
  * A clip that goes on where the clip before it on its track leaves off is passed over: whatever
  * plays that one has its first frame.
+ *
+ * A look ahead goes no further than one frame does (`FRAME_LIMIT`). What it does not come to is
+ * drawn when its frame comes, and takes its time then.
  */
 export function upcomingVideo(p: Project, frame: number, horizon: number): ClipLayer[] {
   const out: ClipLayer[] = [];

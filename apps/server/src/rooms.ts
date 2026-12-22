@@ -14,7 +14,8 @@
  *
  * The project document is also never sent to a client that says it reads an older layout of it
  * than the document is written in (schema.ts): not when it connects, and not from the change on
- * that moves the document to the newer layout while it is connected.
+ * that moves the document to the newer layout while it is connected. And no client moves it to a
+ * layout that this server does not know of.
  */
 import type { IncomingMessage } from 'node:http';
 import { Socket } from 'node:net';
@@ -30,6 +31,7 @@ import {
   PRESENCE_IGNORED,
   SCHEMA_TOO_NEW,
   SCHEMA_TOO_NEW_MESSAGE,
+  SCHEMA_VERSION,
   WS_CLOSE_SCHEMA_TOO_NEW,
   WS_CLOSE_TOO_BIG,
   WS_CLOSE_TRY_AGAIN_LATER,
@@ -49,7 +51,7 @@ import { RoomPresence } from './presence';
 import type { PresenceMember } from './presence';
 import { versionOf, watchAssets } from './references';
 import type { VersionContent } from './references';
-import { OLDEST_SCHEMA, canFallBehind, documentSchema } from './schema';
+import { OLDEST_SCHEMA, canFallBehind, claimsUnknownSchema, documentSchema } from './schema';
 import type { ClientSchema } from './schema';
 import {
   RECOUNT_AFTER_STRUCTS,
@@ -785,8 +787,14 @@ export class Room {
         }
         const changesBefore = this.changes;
         const waiting = setAside(this.doc);
-        // The connection is the transaction origin, so onDocUpdate can skip echoing it back.
-        Y.applyUpdate(this.doc, update, conn);
+        const schemaKnown = this.kind === 'project' && !claimsUnknownSchema(this.doc);
+        try {
+          // The connection is the transaction origin, so onDocUpdate can skip echoing it back.
+          Y.applyUpdate(this.doc, update, conn);
+        } finally {
+          // Where Yjs gives up in the middle of an update, what it took by then is in the document.
+          if (schemaKnown) this.keepSchemaKnown();
+        }
         // Deletions that were news after all leave their few bytes in the document.
         if (structs === 0 && this.changes !== changesBefore) this.book(update.byteLength, 0);
         // What Yjs sets aside for later was weighed against the document as it is now and will
@@ -846,8 +854,27 @@ export class Room {
     this.manager.syncNextInLine();
   }
 
+  /**
+   * A change just taken may say that the document is now written in a layout this server does not
+   * know of, which would leave it to be looked at and no more for everyone. The number is then put
+   * back at once, by a change of the room's own that is kept and sent to everyone like any other,
+   * whoever sent the first included. It becomes the newest layout the server knows: the document
+   * may have been in that one, or be on its way there by a change that is still set aside, and
+   * nobody who reads the newest is kept out by it.
+   *
+   * It is put back once for each change that raises it, so a client that says it again and again is
+   * answered as often as it says it and no more. Asked only of a document that did not say so
+   * before: one that was read from its files that way is left as it is.
+   */
+  private keepSchemaKnown(): void {
+    if (!claimsUnknownSchema(this.doc)) return;
+    this.doc.transact(() => this.doc.getMap('meta').set('schema', SCHEMA_VERSION), this);
+  }
+
   private readonly onDocUpdate = (update: Uint8Array, origin: unknown): void => {
     this.changes++;
+    // What the room writes itself nobody has weighed yet.
+    if (origin === this) this.book(update.byteLength, 1);
     this.store.append(update);
     this.unsnapshotted = true;
     this.opts.onDocChanged(this.projectId);

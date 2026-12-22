@@ -40,14 +40,20 @@ import {
 } from './query';
 import { mediaToStream, rampTable, shiftRamp, streamToMedia, tidyRamp } from './ramp';
 import {
+  beginsAt,
   below,
   clipAtFps,
   everySequence,
+  frameForFrame,
+  heldTo,
   innerFrameAt,
+  keepsTo,
+  lengthShown,
   mediaExtent,
   nestRefusal,
   rootOf,
   sequenceOf,
+  sourceInFor,
   trackFor,
 } from './sequences';
 import { applyEdits } from './store';
@@ -589,15 +595,28 @@ export function rollEdit(p: Project, leftId: ID, rightId: ID, delta: number): Ed
 /** Slip: change which part of the source a clip shows without moving it. `delta` in frames. */
 export function slipClips(p: Project, ids: ID[], delta: number): Edit[] {
   const edits: Edit[] = [];
-  // A compound clip begins on a whole frame of its sequence: where a slip takes it is read as the
-  // nearest one, and a slip that leaves it on the frame it began on changes nothing.
-  const landed = (c: Clip, sourceIn: number): number =>
-    c.seqId != null ? framesToSeconds(secondsToFrame(sourceIn, p.settings), p.settings) : sourceIn;
-  const moved = (c: Clip, sourceIn: number): boolean =>
-    Number.isFinite(sourceIn) &&
-    (c.seqId != null
-      ? secondsToFrame(sourceIn, p.settings) !== secondsToFrame(c.sourceIn, p.settings)
-      : sourceIn !== c.sourceIn);
+  // A compound clip is slipped by whole frames of its sequence, and a slip that comes to less than
+  // one changes nothing. One that goes frame for frame lands on a frame. At another speed it can
+  // begin between two, as a piece of a cut one does, and stays as far between them: pieces that
+  // are slipped together still carry on from one another.
+  const landed = (c: Clip, sourceIn: number, minIn: number, maxIn: number): number => {
+    if (c.seqId == null || !Number.isFinite(sourceIn)) return sourceIn;
+    if (frameForFrame(c)) {
+      const to = secondsToFrame(sourceIn, p.settings);
+      return to === secondsToFrame(c.sourceIn, p.settings) ? c.sourceIn : framesToSeconds(to, p.settings);
+    }
+    const slipped = (by: number): number => c.sourceIn + framesToSeconds(by, p.settings);
+    let by = secondsToFrame(sourceIn - c.sourceIn, p.settings);
+    // The nearest whole number of frames can lie past the end that the slip stopped at.
+    if (by > 0 && slipped(by) > maxIn + SAME_MEDIA) by--;
+    else if (by < 0 && slipped(by) < minIn - SAME_MEDIA) by++;
+    return by === 0 ? c.sourceIn : slipped(by);
+  };
+  const slip = (c: Clip, sourceIn: number, minIn: number, maxIn: number): void => {
+    const to = landed(c, sourceIn, minIn, maxIn);
+    if (Number.isFinite(to) && to !== c.sourceIn)
+      edits.push({ op: 'updateClip', id: c.id, patch: { sourceIn: to } });
+  };
   for (const id of ids) {
     const c = p.clips[id];
     if (!c || !hasSourceTime(c.type)) continue;
@@ -619,14 +638,14 @@ export function slipClips(p: Project, ids: ID[], delta: number): Edit[] {
         minIn,
         maxIn,
       );
-      if (moved(c, sourceIn)) edits.push({ op: 'updateClip', id, patch: { sourceIn: landed(c, sourceIn) } });
+      slip(c, sourceIn, minIn, maxIn);
       continue;
     }
     const per = sourcePerFrame(c, p);
     const used = c.duration * per;
     const maxIn = extent ? Math.max(minIn, extent.end - used) : Infinity;
     const sourceIn = clamp(c.sourceIn + (c.reverse ? -delta : delta) * per, minIn, maxIn);
-    if (moved(c, sourceIn)) edits.push({ op: 'updateClip', id, patch: { sourceIn: landed(c, sourceIn) } });
+    slip(c, sourceIn, minIn, maxIn);
   }
   return edits;
 }
@@ -1143,17 +1162,20 @@ export function setSpeed(p: Project, ids: ID[], speed: number, reverse?: boolean
   for (const id of named) {
     const c = q.clips[id];
     if (!c || !hasSourceTime(c.type) || c.freeze || off.ids.has(id)) continue;
-    const natural = Math.max(1, Math.round((c.duration * c.speed) / sp));
+    const begins = sourceInFor(c, { ...c, speed: sp }, q);
+    const rounded = Math.max(1, Math.round((c.duration * c.speed) / sp));
+    const natural = lengthShown(c, { ...c, speed: sp, sourceIn: begins, duration: rounded }, q);
     let duration = natural;
     const { next } = neighbors(q, c);
     if (next) duration = Math.min(duration, Math.max(1, next.start - c.start));
     const patch: Partial<Clip> = { speed: sp, duration };
     if (reverse !== undefined) patch.reverse = reverse;
+    if (begins !== c.sourceIn) patch.sourceIn = begins;
     // A reversed clip plays its source range from the top down, so what no longer fits before the
     // next clip comes off the bottom of the range and the first frame stays the one it was.
     if (duration < natural && (reverse ?? c.reverse)) {
       const per = (sp * q.settings.fpsDen) / q.settings.fpsNum;
-      patch.sourceIn = c.sourceIn + (natural - duration) * per;
+      patch.sourceIn = begins + (natural - duration) * per;
     }
     // Keyframes follow the picture, so they stretch with the speed even when the clip is cut short.
     if (Object.keys(c.keyframes).length) patch.keyframes = scaleKeyframes(c.keyframes, c.speed / sp);
@@ -1377,10 +1399,20 @@ function retimeGroup(
 
   // Who is in step with the lead is a matter of the project as it was found. A clip that is turned
   // round in the same edit is taken by itself: turning a split edit round parts it at any speed.
+  const stepped = (a: Clip, b: Clip): number | null => (turned(a) || turned(b) ? null : inStep(p, a, b));
+  // The picture of a compound clip can have to begin a little beside where it does (`sourceInFor`),
+  // and everything is worked out from there.
+  const begin = (c: Clip, to: Aim): Clip => {
+    const sourceIn = sourceInFor(c, { ...c, ...to }, p);
+    return sourceIn === c.sourceIn ? c : { ...c, sourceIn };
+  };
+  const first = lead;
+  lead = begin(first, aim);
+  members = members.map((c) => (c === first ? lead : begin(c, stepped(first, c) === null ? aimOf(c) : aim)));
   const offsets = new Map<ID, number>();
   for (const c of members) {
-    if (c === lead || turned(lead) || turned(c)) continue;
-    const offset = inStep(p, lead, c);
+    if (c === lead) continue;
+    const offset = stepped(lead, c);
     // To the microsecond, as the points of a ramp are kept: the clip is then exactly in step on a
     // ramp that is exactly the lead's, that far along.
     if (offset !== null) offsets.set(c.id, Math.round(offset * 1e6) / 1e6);
@@ -1440,8 +1472,9 @@ function retimeGroup(
   const alone = (c: Clip, to: Aim): { clock: Clock; place: Place; natural: number } | null => {
     const clock = clockOf(to);
     const { in: a, out: b } = sourceSpan(c, p);
-    const natural = Math.max(1, roundHalfUp(frames(clock.stream(b) - clock.stream(a))));
-    if (!Number.isFinite(natural)) return null;
+    const rounded = Math.max(1, roundHalfUp(frames(clock.stream(b) - clock.stream(a))));
+    if (!Number.isFinite(rounded)) return null;
+    const natural = lengthShown(c, { ...c, ...to, duration: rounded }, p);
     let duration = natural;
     const { next } = lanes.around(c);
     if (!how.free && next) duration = Math.min(duration, Math.max(1, next.start - c.start));
@@ -1622,7 +1655,6 @@ export function setRamp(p: Project, ids: ID[], change: RampChange, free = false)
   };
   const aimAt = (c: Clip, ramp: RampPoint[] | null): Aim => ({ ramp, speed: c.speed });
   for (const members of speedGroups(p, new Set(ids), () => true)) {
-    const named = members.filter((c) => Object.hasOwn(change.ramps, c.id));
     const lead = rampLead(members, change.ramps);
     if (!lead) continue;
     const ramp = asked(lead);
@@ -1632,7 +1664,7 @@ export function setRamp(p: Project, ids: ID[], change: RampChange, free = false)
       members,
       lead,
       aimAt(lead, ramp),
-      (c) => aimAt(c, named.includes(c) ? asked(c) : ramp),
+      (c) => aimAt(c, Object.hasOwn(change.ramps, c.id) ? asked(c) : ramp),
       { free, speed: false },
     );
     if (group) edits.push(...group);
@@ -2021,23 +2053,14 @@ export function changeFrameRate(p: Project, fpsNum: number, fpsDen: number): Edi
       const start = patch.start ?? c.start;
       let duration = patch.duration ?? c.duration;
       const shown = c.seqId != null ? spans.get(c.seqId) : undefined;
-      const n0 = secondsToFrame(c.sourceIn, p.settings);
-      // Only a clip that plays its sequence as it is, and showed none of what lies outside it,
-      // is held to it. One frame past the end is what an earlier change of rate can have left.
-      if (
-        shown &&
-        c.speed === 1 &&
-        !c.ramp &&
-        !c.reverse &&
-        !c.freeze &&
-        n0 >= shown.from.start &&
-        n0 + c.duration <= shown.from.end + 1
-      ) {
-        const begins = Math.max(shown.to.start, Math.min(Math.round(n0 * k), shown.to.end + 1 - duration));
-        duration = Math.max(1, Math.min(duration, shown.to.end + 1 - begins));
+      // Only a clip that showed none of what lies outside its sequence is held to it.
+      if (shown && keepsTo(c, p.settings, shown.from)) {
+        const there = { ...c, ...patch };
+        const held = heldTo(there, to, shown.to);
+        duration = held.duration;
         patch.duration = duration;
-        if (secondsToFrame(c.sourceIn, to) !== begins) patch.sourceIn = framesToSeconds(begins, to);
-        else delete patch.sourceIn;
+        if (beginsAt(c, to) === held.begins) delete patch.sourceIn;
+        else if (beginsAt(there, to) !== held.begins) patch.sourceIn = framesToSeconds(held.begins, to);
       }
       edits.push({ op: 'updateClip', id: c.id, patch });
       from.start = Math.min(from.start, c.start);
