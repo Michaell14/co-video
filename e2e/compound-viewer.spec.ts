@@ -149,7 +149,7 @@ test.describe('compound clips in the viewer', () => {
 
     // In again, and out by the button from the keyboard: the button goes, the keyboard stays near.
     await page.mouse.dblclick(...(await at(page, 0.5, 0.5)));
-    const back = page.getByRole('button', { name: 'Back to the main timeline' });
+    const back = chip(page).getByRole('button', { name: 'Back to the main timeline' });
     await expect(back).toBeVisible();
     await back.hover();
     await expect(page.locator('.tooltip')).toHaveText('Back to the main timelineU');
