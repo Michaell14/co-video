@@ -12,6 +12,12 @@
  *
  *   clip voice ─► track of the compound clip ─► gain (the compound clip's volume · fades ·
  *   keyframes) ─► [pan] ─► input of the track the compound clip is on
+ *
+ * Compound clips that continue one another on a track (the pieces of one that was cut) are a run in
+ * the plan, and play their sequence once: the voices and the tracks are those of the run, and each
+ * track plays into the gain of every piece. A piece's gain is at nothing outside the piece's own
+ * frames, so at any moment the sound goes on through one piece only, and an EQ or a compressor
+ * inside never hears of the cut.
  */
 import type { WrappedAudioBuffer } from 'mediabunny';
 import {
@@ -24,6 +30,7 @@ import {
   framesToSeconds,
   gainBreakpoints,
   memoByRef,
+  piecesOf,
   rampKey,
   sourcePerFrame,
   timeMap,
@@ -333,10 +340,12 @@ interface TrackNodes {
   analyser: AnalyserNode | null;
   wiring: string;
   /**
-   * For a track of a compound clip, what its sound goes on into: the gain of that clip. Null for
-   * a track of the timeline being played, which goes into the master.
+   * For a track of a compound clip, the key of the compound clip its sound goes on into, as the
+   * plan has it: for a track of a run the first of its pieces, and the sound goes into the gain of
+   * each of them (see `patchTrack`). Null for a track of the timeline being played, which goes into the
+   * master.
    */
-  out: AudioNode | null;
+  into: string | null;
   /** For a track of a compound clip: whether its panner is in the path. Null until it is patched. */
   panned: boolean | null;
 }
@@ -354,6 +363,29 @@ interface SendNodes {
   into: string;
   /** Whether the panner is in the path. Null until it is patched. */
   panned: boolean | null;
+  /**
+   * For a piece of a run: the frame of the timeline at which it begins to be heard, where another
+   * piece is heard up to there, and the frame at which it stops being heard, where another is
+   * heard from there on. Null at an edge that no other piece meets, where it is not cut off.
+   */
+  opens: number | null;
+  closes: number | null;
+}
+
+/**
+ * The context times between which a piece of a run is heard, each just before the output sample
+ * that is the first to be heard, or the first not to be. Null on a side on which it is not cut off.
+ */
+interface Heard {
+  open: number | null;
+  close: number | null;
+}
+
+/** One value written to a gain: set at `time`, or reached at `time` in a straight line from the one before. */
+interface Step {
+  ramp: boolean;
+  value: number;
+  time: number;
 }
 
 /** What `automate` writes the envelope of: a voice, or a compound clip. */
@@ -439,6 +471,11 @@ export class AudioGraph {
   private readonly tracks = new Map<string, TrackNodes>();
   /** By the keys of the plan's sends: the compound clips that sound. */
   private readonly sends = new Map<string, SendNodes>();
+  /**
+   * By the keys of the plan's buses that are tracks of compound clips: the gains each of them
+   * plays into now, one for every piece of its run.
+   */
+  private readonly fed = new Map<string, Set<AudioNode>>();
   /** By the keys of the plan's voices. */
   private readonly voices = new Map<string, Voice>();
   private readonly sinks = new Map<string, Promise<OpenAudio | AudioProblem['reason'] | null>>();
@@ -480,10 +517,10 @@ export class AudioGraph {
   /**
    * The nodes of a track, made when first asked for. A track of the timeline being played is kept
    * by its id, plays into the master and has a meter. A track of a compound clip is kept by `key`,
-   * its key in the plan, plays into `out` (see `syncNodes`) and has no meter: such a clip is
-   * heard, and metered, on the track it is on.
+   * its key in the plan, plays into the compound clip `into` (see `syncNodes` and `patchTrack`) and has
+   * no meter: such a clip is heard, and metered, on the track it is on.
    */
-  private trackNodes(track: Track, key: string = track.id, out: AudioNode | null = null): TrackNodes {
+  private trackNodes(track: Track, key: string = track.id, into: string | null = null): TrackNodes {
     let n = this.tracks.get(key);
     if (!n) {
       const ctx = this.ctx;
@@ -496,16 +533,16 @@ export class AudioGraph {
         makeup: ctx.createGain(),
         fader: ctx.createGain(),
         pan: ctx.createStereoPanner(),
-        analyser: this.realtime && !out ? ctx.createAnalyser() : null,
+        analyser: this.realtime && into === null ? ctx.createAnalyser() : null,
         wiring: '',
-        out,
+        into,
         panned: null,
       };
       n.low.type = 'lowshelf';
       n.mid.type = 'peaking';
       n.high.type = 'highshelf';
       n.mid.Q.value = 0.9;
-      if (!out) {
+      if (into === null) {
         n.fader.connect(n.pan);
         n.pan.connect(this.master);
         if (n.analyser) {
@@ -519,11 +556,11 @@ export class AudioGraph {
   }
 
   private syncTrack(track: Track, audible: boolean, immediate: boolean): void {
-    this.syncNodes(this.trackNodes(track), track, audible, immediate);
+    this.syncNodes(track.id, this.trackNodes(track), track, audible, immediate);
   }
 
-  /** Bring the nodes `n` of a track in line with the track as it is now. */
-  private syncNodes(n: TrackNodes, track: Track, audible: boolean, immediate: boolean): void {
+  /** Bring the nodes `n` of a track, kept by `key`, in line with the track as it is now. */
+  private syncNodes(key: string, n: TrackNodes, track: Track, audible: boolean, immediate: boolean): void {
     const ctx = this.ctx;
     const eqOn = !!track.eq?.enabled;
     const compOn = !!track.compressor?.enabled;
@@ -546,7 +583,7 @@ export class AudioGraph {
       tail.connect(n.fader);
       n.wiring = wiring;
     }
-    if (n.out) {
+    if (n.into !== null) {
       // A track of a compound clip is one more track in the way of each of its clips, and a track
       // with nothing set must not change a sample of them: a compound clip made of some clips has
       // to sound as those clips did. A panner in the middle does not quite manage that. It adds to
@@ -559,11 +596,10 @@ export class AudioGraph {
       if (n.panned === null || (panned !== n.panned && (panned || immediate))) {
         n.fader.disconnect();
         n.pan.disconnect();
-        if (panned) {
-          n.fader.connect(n.pan);
-          n.pan.connect(n.out);
-        } else n.fader.connect(n.out);
+        if (panned) n.fader.connect(n.pan);
         n.panned = panned;
+        // Its sound leaves it elsewhere now, and goes on into what it went into.
+        for (const gain of this.fed.get(key) ?? []) (panned ? n.pan : n.fader).connect(gain);
       }
     }
     const now = ctx.currentTime;
@@ -604,13 +640,14 @@ export class AudioGraph {
       if (seen.has(id)) continue;
       // The tracks of a compound clip are not among the project's own. They stay, and follow
       // their tracks' settings, for as long as the plan has them.
-      const bus = n.out ? busesOf(audioPlan(project)).get(id) : undefined;
+      const bus = n.into !== null ? busesOf(audioPlan(project)).get(id) : undefined;
       if (bus && bus.into !== null) {
-        this.syncNodes(n, bus.track, true, immediate);
+        this.syncNodes(id, n, bus.track, true, immediate);
         continue;
       }
       for (const node of [n.input, n.low, n.mid, n.high, n.comp, n.makeup, n.fader, n.pan]) node.disconnect();
       this.tracks.delete(id);
+      this.fed.delete(id);
     }
   }
 
@@ -625,11 +662,49 @@ export class AudioGraph {
     const bus = busesOf(audioPlan(this.project!)).get(key);
     if (!bus) return null;
     if (bus.into === null) return this.trackNodes(bus.track);
-    const send = this.sendNodes(bus.into);
-    if (!send) return null;
-    const n = this.trackNodes(bus.track, key, send.gain);
-    this.syncNodes(n, bus.track, true, true);
+    if (!this.sendNodes(bus.into)) return null;
+    const n = this.trackNodes(bus.track, key, bus.into);
+    this.syncNodes(key, n, bus.track, true, true);
+    this.patchTrack(key, n);
     return n;
+  }
+
+  /**
+   * Connect the track `n` of a compound clip, kept by `key`, to what takes its sound in the plan
+   * as it is now: the gain of the compound clip, or of every piece of the run it is a track of. A
+   * piece that has no nodes yet gets them here, and what is no longer among the pieces is let go
+   * of. Only what changes is touched: a piece that is added to a run that plays is one more thing
+   * its tracks play into, and nothing in the way of the sound is taken out or put in for it.
+   */
+  private patchTrack(key: string, n: TrackNodes): void {
+    let fed = this.fed.get(key);
+    if (!fed) this.fed.set(key, (fed = new Set()));
+    const want: AudioNode[] = [];
+    let same = true;
+    for (const piece of piecesOf(audioPlan(this.project!), n.into!)) {
+      const send = this.sendNodes(piece.key);
+      if (!send) continue;
+      want.push(send.gain);
+      if (!fed.has(send.gain)) same = false;
+    }
+    if (same && want.length === fed.size) return;
+    const tail = n.panned ? n.pan : n.fader;
+    const wanted = new Set(want);
+    for (const gain of fed) {
+      if (wanted.has(gain)) continue;
+      tail.disconnect(gain);
+      fed.delete(gain);
+    }
+    for (const gain of want) {
+      if (fed.has(gain)) continue;
+      tail.connect(gain);
+      fed.add(gain);
+    }
+  }
+
+  /** Every track of a compound clip that has nodes, connected to what takes its sound now. */
+  private patchTracks(): void {
+    for (const [key, n] of this.tracks) if (n.into !== null) this.patchTrack(key, n);
   }
 
   // ─────────────────────────────────────────────────────── compound clips ──
@@ -647,6 +722,8 @@ export class AudioGraph {
       pan: this.ctx.createStereoPanner(),
       into: send.into,
       panned: null,
+      opens: send.prev === undefined ? null : send.from,
+      closes: send.next === undefined ? null : send.to,
     };
     this.patchSend(n, into, true);
     this.sends.set(key, n);
@@ -675,13 +752,82 @@ export class AudioGraph {
   private automateSend(n: SendNodes, from: number): void {
     // Its nodes outlive the mix they were made for, and what was written for another is void.
     n.pan.pan.cancelScheduledValues(Math.max(0, from));
-    this.automate(n, from);
+    const cut = n.opens !== null || n.closes !== null;
+    this.automate(
+      n,
+      from,
+      cut
+        ? {
+            open: n.opens === null ? null : this.edge(n.opens),
+            close: n.closes === null ? null : this.edge(n.closes),
+          }
+        : null,
+    );
+  }
+
+  /**
+   * The context time at which a piece of a run that begins on `frame` begins to be heard, and one
+   * that ends there stops: half a sample before the first output sample at or after the frame's
+   * own time. Both are worked out from the frame and from nothing else of either piece, so they
+   * are the same number, and a time between two samples leaves no doubt about which sample is the
+   * first to follow it: the one piece is heard up to the sample before, the other from that
+   * sample on, wherever between two samples the frame begins (at 29.97 frames a second it mostly
+   * does). A sample that rounding noise puts a hair before the frame is on it, as for the samples
+   * of a clip that is converted.
+   */
+  private edge(frame: number): number {
+    const rate = this.ctx.sampleRate;
+    const time = this.ctxTime(framesToSeconds(frame, this.project!.settings));
+    return (Math.ceil(time * rate - HALF_SAMPLE_BIAS) - 0.5) / rate;
+  }
+
+  /**
+   * Write the envelope `steps` of a piece of a run to its gain from context time `from` on, at
+   * nothing before `heard.open` and from `heard.close` on. That is what makes a piece heard over
+   * its own frames only: every piece of the run is given the same sound all the time.
+   *
+   * Where the piece is heard the envelope is the one it has. It begins at `open` with the value
+   * it has there, and a ramp that is under way at `close` is ended there, at the value it has
+   * reached: left to end after the gain is set to nothing, it would bring the gain up again.
+   */
+  private cutTo(g: AudioParam, steps: Step[], from: number, heard: Heard): void {
+    const { open, close } = heard;
+    // Already over: nothing more of it is heard.
+    if (close !== null && from >= close) {
+      g.setValueAtTime(0, from);
+      return;
+    }
+    // The envelope at `time`, which lies before step `i` and not before the one ahead of it.
+    const at = (i: number, time: number): number => {
+      const last = steps[i - 1];
+      const next = steps[i];
+      if (!last) return next?.value ?? 0;
+      if (!next?.ramp || next.time <= last.time) return last.value;
+      return last.value + ((next.value - last.value) * (time - last.time)) / (next.time - last.time);
+    };
+    let i = 0;
+    if (open !== null && from < open) {
+      g.setValueAtTime(0, from);
+      while (i < steps.length && steps[i].time <= open) i++;
+      g.setValueAtTime(at(i, open), open);
+    }
+    for (; i < steps.length; i++) {
+      const { ramp, value, time } = steps[i];
+      if (close !== null && time >= close) {
+        if (ramp) g.linearRampToValueAtTime(at(i, close), close);
+        break;
+      }
+      if (ramp) g.linearRampToValueAtTime(value, time);
+      else g.setValueAtTime(value, time);
+    }
+    if (close !== null) g.setValueAtTime(0, close);
   }
 
   /**
    * Bring the compound clips that have nodes in line with the plan: one that is no longer in it
    * goes, one that is on another track is connected to that, and one that has changed, or all of
-   * them when the mix begins anew (`immediate`), gets its envelope written again.
+   * them when the mix begins anew (`immediate`), gets its envelope written again. A piece of a
+   * run has changed as well when the frames over which it is heard have: a neighbour came or went.
    */
   private syncSends(project: Project, immediate: boolean): void {
     if (!this.sends.size) return;
@@ -697,9 +843,13 @@ export class AudioGraph {
         continue;
       }
       const moved = send.into !== n.into;
-      const changed = send.clip !== n.clip;
+      const opens = send.prev === undefined ? null : send.from;
+      const closes = send.next === undefined ? null : send.to;
+      const changed = send.clip !== n.clip || opens !== n.opens || closes !== n.closes;
       n.clip = send.clip;
       n.into = send.into;
+      n.opens = opens;
+      n.closes = closes;
       this.patchSend(n, into, moved);
       if (immediate || changed) this.automateSend(n, now);
     }
@@ -743,14 +893,25 @@ export class AudioGraph {
     return p;
   }
 
-  /** Program a voice's gain envelope from context time `from` onward, or a compound clip's. */
-  private automate(v: Enveloped, from: number): void {
+  /**
+   * Program a voice's gain envelope from context time `from` onward, or a compound clip's. For a
+   * piece of a run, `heard` says between which times it is heard at all (see `cutTo`).
+   */
+  private automate(v: Enveloped, from: number, heard: Heard | null = null): void {
     const project = this.project!;
     const clip = v.clip;
-    const g = v.gain.gain;
+    const param = v.gain.gain;
+    // The envelope of a piece of a run is noted down first, and written cut to where it is heard.
+    const noted: Step[] = [];
+    const g: Pick<AudioParam, 'setValueAtTime' | 'linearRampToValueAtTime'> = heard
+      ? {
+          setValueAtTime: (value, time) => (noted.push({ ramp: false, value, time }), param),
+          linearRampToValueAtTime: (value, time) => (noted.push({ ramp: true, value, time }), param),
+        }
+      : param;
     const startSec = framesToSeconds(clip.start, project.settings);
     const frameAt = (ctxT: number) => (this.timelineSec(ctxT) - startSec) * this.fps;
-    g.cancelScheduledValues(Math.max(0, from));
+    param.cancelScheduledValues(Math.max(0, from));
     const f0 = Math.max(0, Math.min(clip.duration, frameAt(from)));
     g.setValueAtTime(clipGainAt(clip, f0), Math.max(0, from));
     if (f0 <= 0) {
@@ -775,6 +936,7 @@ export class AudioGraph {
       // Sample just inside the clip so the last point does not read the post-clip silence.
       g.linearRampToValueAtTime(clipGainAt(clip, Math.min(f, clip.duration - 1e-3)), t);
     }
+    if (heard) this.cutTo(param, noted, Math.max(0, from), heard);
     v.pan.pan.setValueAtTime(
       Math.max(-1, Math.min(1, animated(clip, 'pan', f0, clip.pan))),
       Math.max(0, from),
@@ -1257,14 +1419,61 @@ export class AudioGraph {
   }
 
   /**
+   * The clips of the timeline being played that take the sound of the plan's bus `key` to the
+   * master: the outermost of the compound clips it is a track of, with every other piece of that
+   * one's run. None for a track of the timeline itself.
+   */
+  private topsOf(key: string): readonly AudioSend[] {
+    const plan = audioPlan(this.project!);
+    let tops: readonly AudioSend[] = [];
+    for (let bus = busesOf(plan).get(key); bus && bus.into !== null;) {
+      const pieces = piecesOf(plan, bus.into);
+      if (!pieces.length) break;
+      tops = pieces;
+      bus = busesOf(plan).get(pieces[0].into);
+    }
+    return tops;
+  }
+
+  /**
    * Report sound that a voice is without. It is reported under the clip of the timeline being
    * played: a clip inside a compound clip is not on that timeline, and whoever hears of the
    * trouble looks the clip up there.
+   *
+   * A voice of a run is heard through one piece after the other, and each of them is such a clip.
+   * Its trouble is reported under the pieces in whose frames it lies: a stretch that is lost under
+   * the piece it begins in, and what is lost from some place on, or altogether, under every piece
+   * the voice is heard through from there on, for each from where that piece begins to be without
+   * it. Where the place cannot be said, that is every piece the voice is heard through.
    */
   private tell(v: Voice, problem: Omit<AudioProblem, 'clipId' | 'key'>): void {
-    const told: AudioProblem = { clipId: v.top, ...problem };
-    if (v.key !== v.top) told.key = v.key;
-    this.onProblem?.(told, framesToSeconds(v.to, this.project!.settings));
+    const settings = this.project!.settings;
+    const say = (clipId: string, told: Omit<AudioProblem, 'clipId' | 'key'>, to: number): void => {
+      const all: AudioProblem = { clipId, ...told };
+      if (v.key !== clipId) all.key = v.key;
+      this.onProblem?.(all, framesToSeconds(to, settings));
+    };
+    const pieces = this.topsOf(v.bus);
+    if (pieces.length < 2) {
+      say(pieces[0]?.clip.id ?? v.top, problem, v.to);
+      return;
+    }
+    // The frame the lost sound begins in. Rounding noise below a frame's own time is that frame.
+    const frame = problem.at === undefined ? null : Math.floor(problem.at * this.fps + 1e-6);
+    const through = pieces.filter((piece) => Math.max(piece.from, v.from) < Math.min(piece.to, v.to));
+    let lies = through.filter((piece) => frame === null || frame < Math.min(piece.to, v.to));
+    if (frame !== null && problem.lost === 'stretch') lies = lies.slice(0, 1);
+    // Lost where no piece lets the voice be heard: said under the last that does, or the first of all.
+    if (!lies.length) lies = [through[through.length - 1] ?? pieces[0]];
+    for (const piece of lies) {
+      const begins = Math.max(piece.from, v.from);
+      const later = frame !== null && frame < begins && problem.lost !== 'stretch';
+      say(
+        piece.clip.id,
+        later ? { ...problem, at: framesToSeconds(begins, settings) } : problem,
+        Math.min(piece.to, v.to),
+      );
+    }
   }
 
   // ─────────────────────────────────────────────────────────── public API ──
@@ -1277,6 +1486,7 @@ export class AudioGraph {
     this.fps = project.settings.fpsNum / project.settings.fpsDen;
     this.syncTracks(project, true);
     this.syncSends(project, true);
+    this.patchTracks();
   }
 
   /**
@@ -1319,6 +1529,7 @@ export class AudioGraph {
     if (!prev || !this.session) return false;
     this.syncTracks(project, false);
     this.syncSends(project, false);
+    this.patchTracks();
     let restart = false;
     const planned = this.voices.size ? voicesOf(audioPlan(project)) : null;
     for (const [key, v] of this.voices) {
@@ -1339,6 +1550,9 @@ export class AudioGraph {
       }
       if (next.clip !== v.clip) {
         v.clip = next.clip;
+        // The pan it was given is void from now on, as its envelope is: a ramp left standing
+        // would carry the sound on to where the clip no longer sends it.
+        v.pan.pan.cancelScheduledValues(Math.max(0, this.ctx.currentTime));
         this.automate(v, this.ctx.currentTime);
       }
     }
@@ -1384,6 +1598,7 @@ export class AudioGraph {
     this.master.disconnect();
     this.tracks.clear();
     this.sends.clear();
+    this.fed.clear();
     this.sinks.clear();
   }
 }

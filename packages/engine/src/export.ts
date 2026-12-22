@@ -34,13 +34,14 @@ import {
   type VideoEncodingAdditionalOptions,
 } from 'mediabunny';
 import {
-  audibleTracks,
+  audioPlan,
   clipEnd,
   innerFrameAt,
   instanceState,
   isCompound,
   isHdrMode,
   MAIN,
+  outermostAt,
   resolveFrame,
   rootOf,
   sequenceEnd,
@@ -98,7 +99,8 @@ export interface ExportProgress {
 export interface ExportWarning {
   /**
    * The clip at fault, or for a clip inside a compound clip the clip of the main timeline that
-   * shows it (through however many compound clips): always a clip of the timeline exported.
+   * shows it or lets it be heard (through however many compound clips): always a clip of the
+   * timeline exported.
    */
   clipId: string;
   /** The asset at fault: the clip's media, or the LUT of its grade. */
@@ -112,7 +114,11 @@ export interface ExportWarning {
    * neighbouring one was used. `decode-error`: some of it, or all of it, would not decode.
    */
   reason: SourceFault;
-  /** Project frame at which the problem starts (for a pre-flight check, where the clip enters the range). */
+  /**
+   * Project frame at which the problem starts. For a file that is missing or will not open, in a
+   * pre-flight check and in an export alike: where the clip enters the range, or where a clip
+   * inside a compound clip first comes to be shown or heard in it.
+   */
   frame: number;
   /** One sentence for the person exporting, naming the file. */
   message: string;
@@ -518,6 +524,87 @@ interface Showing {
   top: Clip | null;
 }
 
+/**
+ * The files the sound of the main timeline needs between the frames `from` and `to`, by the id of
+ * the clip of the main timeline each is told of under. They are the files of what the mixer would
+ * play there, taken from the plan it plays by, so nothing that is silent in the export is looked
+ * at: a clip on a muted track, on the main timeline or inside a compound clip, the part of a
+ * sequence that no compound clip in the range shows, a compound clip that is silent because of its
+ * speed, or because its sequence is gone, is one of those it is itself heard in, or lies too deep.
+ *
+ * A clip of the main timeline is told of under itself, where it enters the range. A clip inside a
+ * compound clip is told of under the compound clip of the main timeline that it is heard through,
+ * the outermost of those it is inside, at the frame where it first sounds in the range. Compound
+ * clips that continue one another play their sequence once, and a clip that sounds on across the
+ * cut between two of them is needed once: under the piece in whose frames it first sounds.
+ */
+function soundUses(project: Project, from: number, to: number): Map<ID, MediaUse[]> {
+  const plan = audioPlan(project);
+  const uses = new Map<ID, MediaUse[]>();
+  for (const voice of plan.voices) {
+    const assetId = voice.clip.assetId;
+    if (!assetId || voice.from >= to || voice.to <= from) continue;
+    const at = Math.max(voice.from, from);
+    // A voice of the main timeline has the id of its clip for a key.
+    const clip = outermostAt(plan, voice, at)?.clip ?? project.clips[voice.key];
+    if (!clip) continue;
+    const use: MediaUse = { clip, assetId, part: 'audio', at };
+    const known = uses.get(clip.id);
+    if (known) known.push(use);
+    else uses.set(clip.id, [use]);
+  }
+  return uses;
+}
+
+/**
+ * Where an export puts the problems its mixer reports while it renders: for each of them the frame
+ * of the main timeline to tell of it at, or null for one that is not told of.
+ *
+ * A clip of the main timeline is without its sound from where it enters the chunk being rendered,
+ * unless the mixer says where. A clip inside a compound clip is reported under the compound clip
+ * of the main timeline, which can begin long before the clip inside comes to be heard. And inside
+ * compound clips that continue one another a clip is played once and heard through one piece after
+ * the other, and the mixer reports it under every piece that is without its sound. An export names
+ * the file once for such a clip, under the first of those pieces. So a file that is missing or
+ * will not open inside a compound clip is told of where the pre-flight tells of it (`soundUses`),
+ * and nowhere else; and of sound that would not decode, the first piece reported is the one named.
+ */
+function soundPlaces(project: Project, startFrame: number, endFrame: number) {
+  const fps = project.settings.fpsNum / project.settings.fpsDen;
+  /** For each clip of the main timeline and each file heard through it, the frame it is first needed at. */
+  let needed: Map<string, number> | null = null;
+  const neededAt = (clipId: string, assetId: string): number | undefined => {
+    if (!needed) {
+      needed = new Map();
+      for (const uses of soundUses(project, startFrame, endFrame).values())
+        for (const { clip, assetId: file, at } of uses) {
+          const key = `${clip.id}|${file}`;
+          needed.set(key, Math.min(needed.get(key) ?? Infinity, at));
+        }
+    }
+    return needed.get(`${clipId}|${assetId}`);
+  };
+  /** For each clip inside a compound clip and each way its sound was lost, the clip it was first reported under. */
+  const under = new Map<string, string>();
+  let voices: Map<string, number> | null = null;
+  return (p: AudioProblem, chunkFrame: number): number | null => {
+    let enters = project.clips[p.clipId]?.start ?? 0;
+    if (p.key !== undefined) {
+      if (p.reason !== 'decode-error') return neededAt(p.clipId, p.assetId) ?? null;
+      const loss = `${p.key}|${p.lost ?? ''}`;
+      const first = under.get(loss);
+      if (first === undefined) under.set(loss, p.clipId);
+      else if (first !== p.clipId) return null;
+      voices ??= new Map(audioPlan(project).voices.map((v) => [v.key, v.from]));
+      enters = Math.max(enters, voices.get(p.key) ?? 0);
+    }
+    // Where the sound is lost, when the mixer can say; else where the clip enters the chunk.
+    return p.at === undefined
+      ? Math.max(chunkFrame, enters)
+      : Math.min(endFrame - 1, Math.max(startFrame, Math.floor(p.at * fps + 1e-6)));
+  };
+}
+
 /** The first frame `r` of `from`…`to` for which `reached(r)` holds, given that it holds from one frame on; `to` when it never does. */
 function firstFrame(from: number, to: number, reached: (r: number) => boolean): number {
   let lo = from;
@@ -592,6 +679,9 @@ function sequenceUses(root: Project, view: Project, shown: Showing, uses: MediaU
  * compound clip on a shown track brings it into the range, and is told of under that clip, at the
  * frame of the main timeline where it first shows. What no compound clip in the range shows (a
  * compound clip that is only in the library, the part of one that is trimmed away) is not looked at.
+ * The sound is followed into them as well, by what the mixer would play: a file is checked when it
+ * is heard in the range, and told of under the compound clip it is heard through, at the frame
+ * where it first sounds (`soundUses`).
  */
 export async function checkExportMedia(
   given: Project,
@@ -600,7 +690,7 @@ export async function checkExportMedia(
 ): Promise<ExportWarning[]> {
   const project = rootOf(given);
   const { startFrame, endFrame, audioOnly, wantAudio } = exportScope(project, settings);
-  const audible = audibleTracks(project);
+  const sound = wantAudio ? soundUses(project, startFrame, endFrame) : null;
   const uses: MediaUse[] = [];
   const range: Showing = {
     from: startFrame,
@@ -615,8 +705,9 @@ export async function checkExportMedia(
     const track = project.tracks[clip.trackId];
     if (!track) continue;
     if (clip.type === 'audio') {
-      if (wantAudio && clip.assetId && !clip.audioMuted && audible.has(track.id))
-        uses.push({ clip, assetId: clip.assetId, part: 'audio', at: Math.max(clip.start, startFrame) });
+      // Its own file, or for the sound of a compound clip the files that are heard through it.
+      const heard = sound?.get(clip.id);
+      if (heard) uses.push(...heard);
       continue;
     }
     if (audioOnly || track.hidden) continue;
@@ -751,6 +842,7 @@ export async function exportProject(
 
   const timings = { decode: 0, render: 0, encode: 0, audio: 0 };
   const log = warningLog(project, handle.onWarning);
+  const soundPlace = soundPlaces(project, startFrame, endFrame);
   // Sound is rendered a few seconds at a time, and decoded in one pass all the same.
   const audioRuns = new AudioRuns(startSec + durationSec);
   let audioRenderedTo = 0;
@@ -776,14 +868,10 @@ export async function exportProject(
         len,
         project.settings.sampleRate,
         undefined,
-        (p) =>
-          log.add(
-            { ...p, part: 'audio' },
-            // Where the sound is lost, when the mixer can say; else where the clip enters the chunk.
-            p.at === undefined
-              ? Math.max(chunkFrame, project.clips[p.clipId]?.start ?? 0)
-              : Math.min(endFrame - 1, Math.max(startFrame, Math.floor(p.at * projFps + 1e-6))),
-          ),
+        (p) => {
+          const frame = soundPlace(p, chunkFrame);
+          if (frame !== null) log.add({ ...p, part: 'audio' }, frame);
+        },
         audioRuns,
       );
       await audioSource.add(buf);

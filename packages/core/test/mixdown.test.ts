@@ -10,6 +10,7 @@ import {
   emptyProject,
   everySequence,
   framesToSeconds,
+  heardThrough,
   isRefused,
   makeClip,
   makeCompound,
@@ -26,6 +27,7 @@ import {
 import type { AudioPlan, Clip, Edit, ID, Project, Sequence, Track } from '../src';
 import { MEDIA, NOW, clip, make, put, stage } from './compound-helpers';
 import { deepFreeze, int, pick, randomProject, resetIds, seeded, some } from './compound-random';
+import { runsAmong } from './mixdown-helpers';
 
 /** How many projects the random tests try. They are the same on every run; `FUZZ_SEEDS` asks for more. */
 const SEEDS = Number(process.env.FUZZ_SEEDS ?? 300);
@@ -49,20 +51,25 @@ function oldVoices(p: Project): Clip[] {
   return out;
 }
 
-/** The way a voice's sound takes to the master, as the plan routes it: bus, send, bus, … */
-function route(plan: AudioPlan, bus: string): string[] {
+/**
+ * The way a voice's sound takes to the master at `frame`, as the plan routes it: bus, send, bus, …
+ * The buses of a run play into every piece of it, and the sound goes on through the piece that is
+ * heard at the frame.
+ */
+function route(plan: AudioPlan, bus: string, frame: number): string[] {
   const buses = new Map(plan.buses.map((b) => [b.key, b]));
-  const sends = new Map(plan.sends.map((s) => [s.key, s]));
   const out: string[] = [];
   for (let at: string | null = bus; at !== null;) {
     const b = buses.get(at);
     if (!b) throw new Error(`no bus ${at}`);
     out.push(`bus ${b.key}`);
     if (b.into === null) break;
-    const s = sends.get(b.into);
-    if (!s) throw new Error(`no send ${b.into}`);
-    out.push(`send ${s.key}`);
-    at = s.into;
+    const pieces = plan.sends.filter((s) => (s.mix ?? s.key) === b.into);
+    if (!pieces.some((s) => s.key === b.into)) throw new Error(`no send ${b.into}`);
+    const heard = pieces.filter((s) => frame >= s.from && frame < s.to);
+    if (heard.length !== 1) throw new Error(`${heard.length} pieces of ${b.into} are heard at ${frame}`);
+    out.push(`send ${heard[0].key}`);
+    at = heard[0].into;
   }
   return out;
 }
@@ -72,7 +79,9 @@ function plannedAt(plan: AudioPlan, frame: number): string[] {
   const out: string[] = [];
   for (const v of plan.voices) {
     if (frame < v.from || frame >= v.to) continue;
-    out.push(`${v.key} at ${frame - v.clip.start} of ${v.clip.assetId} by ${route(plan, v.bus).join(' > ')}`);
+    out.push(
+      `${v.key} at ${frame - v.clip.start} of ${v.clip.assetId} by ${route(plan, v.bus, frame).join(' > ')}`,
+    );
   }
   return out.sort();
 }
@@ -82,6 +91,11 @@ function plannedAt(plan: AudioPlan, frame: number): string[] {
  * each clip under the frame on a track that is heard, and for the sound of a compound clip at
  * normal speed whatever is heard at the frame of its sequence it shows there, which is the frame
  * its `sourceIn` names plus how far into the clip the frame is.
+ *
+ * Compound clips that continue one another play their sequence once: what is heard inside goes
+ * by the first of them, through tracks that are that one's, and out through the one that lies
+ * under the frame. `from` and `to` are the frames of `view` that are shown at all on the way here:
+ * a compound clip that lies outside them is not played, and continues nothing.
  */
 function heardAt(
   p: Project,
@@ -91,21 +105,44 @@ function heardAt(
   prefix = '',
   out: string[] = [],
   way: string[] = [],
+  from = -Infinity,
+  to = Infinity,
 ): string[] {
   const audible = audibleTracks(view);
+  const heard = (c: Clip): boolean =>
+    c.type === 'audio' && c.enabled && !c.audioMuted && audible.has(c.trackId);
+  const played = (c: Clip): boolean =>
+    c.seqId != null &&
+    !(c.speed !== 1 || c.ramp || c.reverse || c.freeze) &&
+    !(!sequenceOf(p, c.seqId) || path.includes(c.seqId) || path.length > MAX_NEST);
+  const runs = runsAmong(
+    p,
+    Object.values(view.clips).filter((c) => heard(c) && played(c) && c.start < to && clipEnd(c) > from),
+  );
   for (const c of Object.values(view.clips)) {
-    if (c.type !== 'audio' || !c.enabled || c.audioMuted || !audible.has(c.trackId)) continue;
+    if (!heard(c)) continue;
     if (frame < c.start || frame >= clipEnd(c)) continue;
-    const key = prefix + c.id;
     const onward = [`bus ${prefix}${c.trackId}`, ...way];
     if (c.seqId == null) {
-      if (c.assetId) out.push(`${key} at ${frame - c.start} of ${c.assetId} by ${onward.join(' > ')}`);
+      if (c.assetId)
+        out.push(`${prefix}${c.id} at ${frame - c.start} of ${c.assetId} by ${onward.join(' > ')}`);
       continue;
     }
-    if (c.speed !== 1 || c.ramp || c.reverse || c.freeze) continue;
-    if (!sequenceOf(p, c.seqId) || path.includes(c.seqId) || path.length > MAX_NEST) continue;
-    const inner = secondsToFrame(c.sourceIn, p.settings) + (frame - c.start);
-    heardAt(p, inner, viewOf(p, c.seqId), [...path, c.seqId], `${key}/`, out, [`send ${key}`, ...onward]);
+    const run = runs.find((r) => r.includes(c));
+    if (!run) continue;
+    const key = prefix + run[0].id;
+    const by = secondsToFrame(c.sourceIn, p.settings) - c.start;
+    heardAt(
+      p,
+      frame + by,
+      viewOf(p, c.seqId),
+      [...path, c.seqId],
+      `${key}/`,
+      out,
+      [`send ${prefix}${c.id}`, ...onward],
+      Math.max(from, run[0].start) + by,
+      Math.min(to, clipEnd(run[run.length - 1])) + by,
+    );
   }
   return prefix ? out : out.sort();
 }
@@ -121,11 +158,19 @@ function sound(plan: AudioPlan): void {
   expect(sends.size).toBe(plan.sends.length);
   expect(new Set(plan.voices.map((v) => v.key)).size).toBe(plan.voices.length);
   for (const b of plan.buses) if (b.into !== null) expect(sends.has(b.into), b.key).toBe(true);
+  const byKey = new Map(plan.sends.map((s) => [s.key, s]));
   for (const s of plan.sends) {
     expect(buses.has(s.into), s.key).toBe(true);
     expect(s.to).toBeGreaterThan(s.from);
     expect(s.from).toBeGreaterThanOrEqual(s.clip.start);
     expect(s.to).toBeLessThanOrEqual(clipEnd(s.clip));
+    // A piece of a run names the run's first piece, and its neighbours name it back, frame on frame.
+    expect(s.mix === undefined, s.key).toBe(s.prev === undefined && s.next === undefined);
+    if (s.prev !== undefined)
+      expect(byKey.get(s.prev), s.key).toMatchObject({ next: s.key, to: s.from, mix: s.mix });
+    if (s.next !== undefined)
+      expect(byKey.get(s.next), s.key).toMatchObject({ prev: s.key, from: s.to, mix: s.mix });
+    if (s.mix !== undefined) expect(s.prev === undefined, s.key).toBe(s.mix === s.key);
   }
   for (const v of plan.voices) {
     expect(buses.has(v.bus), v.key).toBe(true);
@@ -277,29 +322,41 @@ describe('the sound of a compound clip', () => {
         { key: `${C}/y`, clip: { ...y, start: 450 }, bus, from: 450, to: 470 },
       ]);
 
-      // Split at 460: two compound clips, each with tracks of its own, that share `y` between them.
+      // Split at 460: two compound clips of which the second carries on where the first stops.
+      // They play the sequence once, through the tracks of the first, and `y` is one voice that
+      // sounds across the cut: nothing inside is any different for it.
       const cut = splitClips(short, [C], 460);
       const halves = apply(short, cut.edits);
       const D = cut.created[0];
       plan = audioPlan(halves);
       sound(plan);
       expect(plan.sends).toEqual([
-        { key: C, clip: halves.clips[C], into: 'a2', from: 420, to: 460 },
-        { key: D, clip: halves.clips[D], into: 'a2', from: 460, to: 470 },
+        { key: C, clip: halves.clips[C], into: 'a2', from: 420, to: 460, mix: C, next: D },
+        { key: D, clip: halves.clips[D], into: 'a2', from: 460, to: 470, mix: C, prev: C },
       ]);
-      expect(keys(plan.buses)).toEqual([bus, `${D}/${inner}`, 'a1', 'a2'].sort());
-      expect(plan.voices).toEqual([
-        { key: `${C}/x`, clip: { ...x, start: 400 }, bus, from: 420, to: 450 },
-        { key: `${C}/y`, clip: { ...y, start: 450 }, bus, from: 450, to: 460 },
-        { key: `${D}/y`, clip: { ...y, start: 450 }, bus: `${D}/${inner}`, from: 460, to: 470 },
+      expect(keys(plan.buses)).toEqual([bus, 'a1', 'a2'].sort());
+      expect(plan.voices).toEqual(audioPlan(short).voices);
+      // The voices are the very clips they were before the cut.
+      for (const key of [`${C}/x`, `${C}/y`])
+        expect(voice(plan, key).clip).toBe(voice(audioPlan(short), key).clip);
+      // Each piece lets through what sounds in its own frames.
+      expect(heardThrough(plan, C)).toEqual([
+        { voice: voice(plan, `${C}/x`), from: 420, to: 450 },
+        { voice: voice(plan, `${C}/y`), from: 450, to: 460 },
       ]);
-      // Both show `y` at the same place: one clip object for the two voices.
-      expect(voice(plan, `${D}/y`).clip).toBe(voice(plan, `${C}/y`).clip);
+      expect(heardThrough(plan, D)).toEqual([{ voice: voice(plan, `${C}/y`), from: 460, to: 470 }]);
 
-      // Moved to the very start of the timeline, the second half shows `y` from its 11th frame
-      // on: the clip inside begins before the timeline does.
+      // Moved to the very start of the timeline, the second half carries on nothing, and plays
+      // the sequence for itself, through tracks of its own. It shows `y` from its 11th frame on:
+      // the clip inside begins before the timeline does.
       const early = apply(halves, placeClips(halves, [{ id: D, start: 0, trackId: 'a1' }]));
       plan = audioPlan(early);
+      sound(plan);
+      expect(plan.sends).toEqual([
+        { key: D, clip: early.clips[D], into: 'a1', from: 0, to: 10 },
+        { key: C, clip: early.clips[C], into: 'a2', from: 420, to: 460 },
+      ]);
+      expect(keys(plan.buses)).toEqual([bus, `${D}/${inner}`, 'a1', 'a2'].sort());
       expect(voice(plan, `${D}/y`)).toEqual({
         key: `${D}/y`,
         clip: { ...y, start: -10 },
@@ -781,6 +838,8 @@ describe('the plan of projects put together at random', () => {
     let compounds = 0;
     let nested = 0;
     let voices = 0;
+    let continued = 0;
+    let across = 0;
     for (let seed = 1; seed <= SEEDS; seed++) {
       resetIds();
       const rnd = seeded(seed * 15485863);
@@ -838,6 +897,12 @@ describe('the plan of projects put together at random', () => {
         compounds += plan.sends.length;
         nested += plan.sends.filter((s) => s.key.includes('/')).length;
         voices += plan.voices.filter((v) => v.key.includes('/')).length;
+        // Compound clips that carry on another, and voices that sound across the cut into one.
+        for (const s of plan.sends) {
+          if (s.prev === undefined) continue;
+          continued++;
+          across += heardThrough(plan, s.key).filter((h) => h.voice.from < s.from).length;
+        }
         // A voice inside a compound clip is the clip of its sequence, moved and nothing else.
         for (const v of plan.voices) {
           const id = v.key.slice(v.key.lastIndexOf('/') + 1);
@@ -852,6 +917,8 @@ describe('the plan of projects put together at random', () => {
     expect(compounds).toBeGreaterThan(SEEDS);
     expect(nested).toBeGreaterThan(SEEDS / 20);
     expect(voices).toBeGreaterThan(SEEDS);
+    expect(continued).toBeGreaterThan(SEEDS / 10);
+    expect(across).toBeGreaterThan(SEEDS / 20);
   });
 });
 

@@ -10,9 +10,12 @@ import {
   audioPlan,
   framesToSeconds,
   makeTrack,
+  piecesOf,
   placeClips,
+  rollEdit,
   sequenceOf,
   slipClips,
+  splitClips,
   tracksOf,
   trimClips,
   viewOf,
@@ -355,6 +358,97 @@ describe('what the mixer keeps for compound clips', () => {
     tidy(m, flat, 'without compound clips');
     expect(kept(m.graph).sends.size).toBe(0);
     expect([...kept(m.graph).tracks.keys()].sort()).toEqual(['a1', 'a2', 'a3', 'a4', home].sort());
+  });
+
+  it('lets go of every node of a piece that no longer carries on another, and keeps the pieces of a run on its tracks', async () => {
+    const { q, C, seq, outer, t1, home } = scene();
+    // `C` cut in three by the operation an editor cuts with: frames 100 to 130, to 170, to 200.
+    const one = splitClips(q, [C], 130);
+    const two = splitClips(apply(q, one.edits), one.created, 170);
+    const cut = apply(apply(q, one.edits), two.edits);
+    const [B, D] = [one.created[0], two.created[0]];
+    expect(
+      audioPlan(cut)
+        .sends.filter((s) => s.mix === C)
+        .map((s) => s.key),
+    ).toEqual([C, B, D]);
+    const m = await mixed(cut);
+    const k = kept(m.graph);
+    /** Every track inside a compound clip gives its sound to the gain of each piece of its run, and to nothing else. */
+    const fanned = (project: Project, when: string): void => {
+      const plan = audioPlan(project);
+      for (const [key, n] of k.tracks) {
+        const bus = plan.buses.find((b) => b.key === key);
+        if (!bus || bus.into === null) continue;
+        const want = new Set(piecesOf(plan, bus.into).map((piece) => k.sends.get(piece.key)!.gain));
+        expect(want.size, `${when}: ${key}`).toBeGreaterThan(0);
+        const fader = n.fader as FakeNode;
+        const pan = n.pan as FakeNode;
+        expect((n.panned ? pan : fader).outs, `${when}: ${key}`).toEqual(want);
+        if (n.panned) expect(fader.outs, `${when}: ${key}`).toEqual(new Set([pan]));
+        else expect(pan.outs.size, `${when}: ${key}`).toBe(0);
+      }
+    };
+    tidy(m, cut, 'at first');
+    fanned(cut, 'at first');
+    const live = () => m.ctx.made.filter((n) => n.outs.size > 0 && n.kind !== 'source').length;
+    const full = live();
+    const inner = (p: Project, seqId: ID, edits: (view: Project) => Edit[]): Project => {
+      const view = viewOf(p, seqId);
+      return viewOf(apply(view, edits(view)), p.seq);
+    };
+    const again = splitClips(cut, [D], 185);
+    /** The steps of a session: each is a project, played as the player plays it after an edit. */
+    const steps: [string, Project][] = [
+      ['the middle piece moved away', apply(cut, placeClips(cut, [{ id: B, start: 400, trackId: home }]))],
+      ['all as it was', cut],
+      ['the last piece slipped', patch(cut, D, { sourceIn: cut.clips[D].sourceIn - 5 / 30 })],
+      ['the middle piece at another speed', patch(cut, B, { speed: 2 })],
+      ['the middle piece switched off', patch(cut, B, { enabled: false })],
+      ['the first piece deleted', apply(cut, [{ op: 'removeClip', id: C }])],
+      [
+        'the last piece on another track',
+        apply(cut, placeClips(cut, [{ id: D, start: 170, trackId: 'a1' }])),
+      ],
+      ['the last piece cut again', apply(cut, again.edits)],
+      ['a cut moved', apply(cut, rollEdit(cut, C, B, 9))],
+      [
+        'a pan on a track inside',
+        inner(cut, seq, () => [{ op: 'updateTrack', id: t1, patch: { pan: 0.4 } }]),
+      ],
+      ['a pan on a piece', patch(cut, B, { pan: -0.5 })],
+      [
+        'every piece deleted',
+        apply(
+          cut,
+          [C, B, D].map((id): Edit => ({ op: 'removeClip', id })),
+        ),
+      ],
+      ['all as it was again', cut],
+      [
+        'the compound clip inside the other cut',
+        inner(cut, outer, (view) => splitClips(view, ['D'], 150).edits),
+      ],
+      ['its track muted', apply(cut, [{ op: 'updateTrack', id: home, patch: { muted: true } }])],
+      ['its sequence deleted', apply(cut, [{ op: 'removeSequence', id: seq }])],
+    ];
+    for (const [what, next] of steps) {
+      if (m.graph.update(next)) m.graph.start(next, session());
+      tidy(m, next, `${what}, before the next look`);
+      fanned(next, `${what}, before the next look`);
+      await m.graph.pump();
+      tidy(m, next, what);
+      fanned(next, what);
+      // A send for every piece that plays, and not one more than the plan has.
+      expect(k.sends.size, what).toBeLessThanOrEqual(audioPlan(next).sends.length);
+    }
+    // Played whole once more: as many nodes at work as the first time, after all that.
+    m.graph.start(cut, session());
+    await m.graph.pump();
+    tidy(m, cut, 'in the end');
+    fanned(cut, 'in the end');
+    expect(live()).toBe(full);
+    expect([...k.sends.keys()].sort()).toEqual([...kept((await mixed(cut)).graph).sends.keys()].sort());
   });
 
   it('keeps as much after many edits as a mixer that was made for the last of them', async () => {

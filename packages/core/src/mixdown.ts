@@ -10,6 +10,17 @@
  * compound clip itself (its volume, fades and pan), and that into the track the compound clip is
  * on. A sequence shown by two compound clips sounds twice, each time through tracks of its own.
  *
+ * Unless the one carries on where the other stops. A compound clip that is cut in two has to sound
+ * as it did in one piece, and with tracks of its own for each piece it would not: a compressor or
+ * an EQ on a track inside would begin afresh at the cut. So compound clips that continue one
+ * another are a run. They lie on one track, show the same sequence and are each heard, and each
+ * begins on the frame the one before it ends on and shows the sequence at the same distance, as
+ * the pieces of a clip that was cut do. A run plays its sequence once, over the frames of all its
+ * pieces: one copy of the tracks and one voice for each clip, however many pieces the clip sounds
+ * through, all under the key of the run's first piece. Every piece is still a send of its own,
+ * with its own volume, fades and pan, and is heard over its own frames only. A compound clip that
+ * continues none and is continued by none is a run of one piece.
+ *
  * Everything in a plan is counted in frames of the timeline being played ("root frames"), and
  * everything has a key that says which occurrence it is: the ids of the compound clips gone into,
  * outermost first, then its own, joined by '/'. On the timeline itself a key is the bare id.
@@ -24,7 +35,11 @@ import { memoByRef } from './util';
 export interface AudioBus {
   key: string;
   track: Track;
-  /** The key of the send it plays into: the compound clip this is a track of. Null: the master. */
+  /**
+   * The key of the send it plays into: the compound clip this is a track of. For a track of a run
+   * that is the run's first piece, and every piece of the run takes the sound from here (see
+   * `piecesOf`). Null: the master.
+   */
   into: string | null;
 }
 
@@ -38,6 +53,21 @@ export interface AudioSend {
   /** The frames `[from, to)` of the root timeline in which the compound clip is heard. */
   from: number;
   to: number;
+  /**
+   * On a piece of a run of two or more: the key of the run's first piece, which is what the run's
+   * buses name as the send they play into. Sends with the same `mix` share those buses and all
+   * that plays through them. Not set on a compound clip that is a run by itself: its buses name it.
+   */
+  mix?: string;
+  /**
+   * On a piece of a run: the key of the piece that is heard up to the frame `from`, and of the
+   * piece that is heard from the frame `to` on. An edge with such a neighbour is a cut inside the
+   * run: the sound goes on across it, and there the one piece has to stop being heard and the
+   * other to start on the same sample. An edge without one is an end of the run, where nothing is
+   * cut off: what the tracks inside still give out after the last piece is heard through it.
+   */
+  prev?: string;
+  next?: string;
 }
 
 /** A clip that plays a file. */
@@ -51,7 +81,11 @@ export interface AudioVoice {
   clip: Clip;
   /** The key of the bus it plays into. */
   bus: string;
-  /** The frames `[from, to)` of the root timeline in which it may sound: never more than the clip's own. */
+  /**
+   * The frames `[from, to)` of the root timeline in which it may sound: never more than the clip's
+   * own. Inside a run they are cut by the run as a whole and by no piece of it: which piece the
+   * voice is heard through at a frame is for the sends to say (see `heardThrough`).
+   */
   from: number;
   to: number;
 }
@@ -186,30 +220,113 @@ function free(keys: Set<string>, key: string): boolean {
   return true;
 }
 
+/** A compound clip on its way into a plan: itself in root frames, its key, and the frames in which it is heard. */
+interface Piece {
+  clip: Clip;
+  key: string;
+  from: number;
+  to: number;
+}
+
 /**
- * Add what the compound clip `half` plays to the plan: itself as a send, the tracks of its
- * sequence as buses into it, and the clips of the sequence that sound in `[from, to)` as voices.
- * `half` is in root frames, `key` is its own, `into` the bus of the track it is on, `path` the
- * sequences gone into on the way to it, the one being played first.
+ * The runs of one track that have been begun, by what the piece that carries one on has to be:
+ * which sequence it shows, at what distance, and the frame it begins on. They wait in the order
+ * they came to end there, and `taken` of them have been carried on.
  */
-function enter(
-  plan: Draft,
+type Open = Map<string, { runs: Piece[][]; taken: number }>;
+
+/**
+ * Put `piece` at the end of the run it carries on, or begin a run with it; returns the run it
+ * began. The pieces of a track have to come in an order the document settles: on a track on which
+ * clips lie over one another, two runs can end where a piece begins, and it carries on the one
+ * that came to end there first. Every piece is looked at once, so the work does not grow with
+ * the number of pieces times itself.
+ */
+function chain(open: Open, piece: Piece, p: Project): Piece[] | null {
+  const c = piece.clip;
+  // How far the frames of its sequence lie from the frames they are shown at.
+  const by = c.start - secondsToFrame(c.sourceIn, p.settings);
+  const at = (frame: number): string => `${by}|${frame}|${c.seqId}`;
+  const ended = open.get(at(c.start));
+  const carried = ended && ended.taken < ended.runs.length ? ended.runs[ended.taken++] : null;
+  const run = carried ?? [];
+  run.push(piece);
+  const end = at(clipEnd(c));
+  const ending = open.get(end);
+  if (ending) ending.runs.push(run);
+  else open.set(end, { runs: [run], taken: 0 });
+  return carried ? null : run;
+}
+
+const NO_RUNS: Piece[][] = [];
+
+/**
+ * The compound clips among `list` that are heard within the frames `[from, to)`, as runs, in the
+ * order their first pieces lie in. `list` holds clips of one track of a sequence in order of
+ * start, shown `by` frames later on the root timeline, where their keys begin with `prefix`;
+ * `path` is the sequences gone into on the way to them.
+ */
+function runsOn(
   p: Project,
-  half: Clip,
-  key: string,
-  into: string,
-  path: readonly ID[],
+  list: Clip[],
+  by: number,
   from: number,
   to: number,
-): void {
-  if (plan.room <= 0 || !free(plan.clipKeys, key)) return;
-  plan.room--;
-  plan.sends.push({ key, clip: half, into, from, to });
+  prefix: string,
+  path: readonly ID[],
+): Piece[][] {
+  let pieces: Piece[] | null = null;
+  for (const c of list) {
+    if (c.seqId == null || c.type !== 'audio' || !c.enabled || c.audioMuted) continue;
+    const a = Math.max(from, c.start + by);
+    const b = Math.min(to, clipEnd(c) + by);
+    if (b <= a || !sounds(p, c, path)) continue;
+    (pieces ??= []).push({ clip: movedBy(c, by), key: prefix + c.id, from: a, to: b });
+  }
+  if (!pieces) return NO_RUNS;
+  if (pieces.length === 1) return [pieces];
+  const open: Open = new Map();
+  const runs: Piece[][] = [];
+  for (const piece of pieces) {
+    const begun = chain(open, piece, p);
+    if (begun) runs.push(begun);
+  }
+  return runs;
+}
+
+/**
+ * Add what the run `run` of compound clips plays to the plan: each piece as a send, the tracks of
+ * their sequence as buses into the first of them, and the clips of the sequence that sound in the
+ * frames of the run as voices. The pieces are in root frames, `into` is the bus of the track they
+ * are on, `path` the sequences gone into on the way to them, the one being played first.
+ */
+function enter(plan: Draft, p: Project, run: readonly Piece[], into: string, path: readonly ID[]): void {
+  // The pieces the plan has room and a key for. From the first that it has neither for, the run
+  // is left out: what is in the plan of a run is one stretch without a hole.
+  const pieces: Piece[] = [];
+  for (const piece of run) {
+    if (plan.room <= 0 || !free(plan.clipKeys, piece.key)) break;
+    plan.room--;
+    pieces.push(piece);
+  }
+  if (!pieces.length) return;
+  const { clip: half, key, from } = pieces[0];
+  const { to } = pieces[pieces.length - 1];
+  pieces.forEach((piece, i) => {
+    const send: AudioSend = { key: piece.key, clip: piece.clip, into, from: piece.from, to: piece.to };
+    if (pieces.length > 1) {
+      send.mix = key;
+      if (i > 0) send.prev = pieces[i - 1].key;
+      if (i < pieces.length - 1) send.next = pieces[i + 1].key;
+    }
+    plan.sends.push(send);
+  });
   const seq = half.seqId as ID;
   const view = viewOf(p, seq);
   const inside = [...path, seq];
-  // The clip begins at the frame of its sequence that `sourceIn` names, and from there on a frame
+  // A piece begins at the frame of its sequence that `sourceIn` names, and from there on a frame
   // of the sequence is a frame of the timeline: its contents lie this many frames later out here.
+  // That is the same number for every piece of a run.
   const by = half.start - secondsToFrame(half.sourceIn, p.settings);
   for (const track of heardTracks(view)) {
     if (plan.room <= 0) return;
@@ -217,7 +334,11 @@ function enter(
     if (!free(plan.busKeys, bus)) continue;
     plan.room--;
     plan.buses.push({ key: bus, track, into: key });
-    for (const c of within(clipsOnTrack(view, track.id), from - by, to - by)) {
+    const list = within(clipsOnTrack(view, track.id), from - by, to - by);
+    // The compound clips on the track are gone into run by run, each run where its first piece lies.
+    const runs = runsOn(p, list, by, from, to, `${key}/`, inside);
+    let next = 0;
+    for (const c of list) {
       if (plan.room <= 0) return;
       if (c.type !== 'audio' || !c.enabled || c.audioMuted) continue;
       const a = Math.max(from, c.start + by);
@@ -225,7 +346,7 @@ function enter(
       if (b <= a) continue;
       const own = `${key}/${c.id}`;
       if (c.seqId != null) {
-        if (sounds(p, c, inside)) enter(plan, p, movedBy(c, by), own, bus, inside, a, b);
+        if (next < runs.length && runs[next][0].key === own) enter(plan, p, runs[next++], bus, inside);
       } else if (c.assetId && free(plan.clipKeys, own)) {
         plan.room--;
         plan.voices.push({ key: own, clip: movedBy(c, by), bus, from: a, to: b });
@@ -282,10 +403,146 @@ export function audioPlan(p: Project): AudioPlan {
     // same clip for everyone.
     halves.sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const path = [p.seq];
-    for (const c of halves)
-      if (sounds(p, c, path)) enter(plan, p, c, c.id, c.trackId, path, c.start, clipEnd(c));
+    // Those of a track that continue one another go in together, where the first of them lies.
+    const open = new Map<ID, Open>();
+    const runs: Piece[][] = [];
+    for (const c of halves) {
+      if (!sounds(p, c, path)) continue;
+      let onTrack = open.get(c.trackId);
+      if (!onTrack) open.set(c.trackId, (onTrack = new Map()));
+      const begun = chain(onTrack, { clip: c, key: c.id, from: c.start, to: clipEnd(c) }, p);
+      if (begun) runs.push(begun);
+    }
+    for (const run of runs) enter(plan, p, run, run[0].clip.trackId, path);
   }
   const done: AudioPlan = { buses: plan.buses, sends: plan.sends, voices: plan.voices };
   made.set(p, done);
   return done;
+}
+
+/** The sends of a plan by the key of the send whose buses they take their sound from: the runs. */
+const runsOf = memoByRef((plan: AudioPlan) => {
+  const runs = new Map<string, AudioSend[]>();
+  for (const send of plan.sends) {
+    const key = send.mix ?? send.key;
+    const run = runs.get(key);
+    if (run) run.push(send);
+    else runs.set(key, [send]);
+  }
+  return runs;
+});
+
+const NO_SENDS: readonly AudioSend[] = [];
+
+/**
+ * The pieces of the run whose first piece has the key `key`, in the order they are heard: the
+ * sends that take the sound of the buses whose `into` is `key`. For a compound clip that is a run
+ * by itself that is the one send. None for any other key: a later piece of a run is found by the
+ * `mix` its send names.
+ */
+export function piecesOf(plan: AudioPlan, key: string): readonly AudioSend[] {
+  return runsOf(plan).get(key) ?? NO_SENDS;
+}
+
+/** A voice as one compound clip lets it be heard: in the frames `[from, to)` of the root timeline. */
+export interface HeardVoice {
+  voice: AudioVoice;
+  from: number;
+  to: number;
+}
+
+/**
+ * For every run of a plan, by the key of its first piece: the voices that play through it,
+ * however deep inside, in the order they begin to sound, and for each the latest frame that it or
+ * one of those before it sounds up to.
+ */
+const voicesUnder = memoByRef((plan: AudioPlan) => {
+  const buses = new Map(plan.buses.map((b): [string, AudioBus] => [b.key, b]));
+  const under = new Map<string, AudioVoice[]>();
+  for (const voice of plan.voices) {
+    // From bus to send to bus, as its sound goes. No way out is longer than compound clips nest.
+    let bus = buses.get(voice.bus);
+    for (let steps = 0; bus && bus.into !== null && steps < 64; steps++) {
+      const list = under.get(bus.into);
+      if (list) list.push(voice);
+      else under.set(bus.into, [voice]);
+      const first = runsOf(plan).get(bus.into)?.[0];
+      bus = first ? buses.get(first.into) : undefined;
+    }
+  }
+  const out = new Map<string, { voices: AudioVoice[]; ends: number[] }>();
+  for (const [key, voices] of under) {
+    voices.sort((a, b) => a.from - b.from);
+    let end = -Infinity;
+    out.set(key, { voices, ends: voices.map((v) => (end = Math.max(end, v.to))) });
+  }
+  return out;
+});
+
+/**
+ * What is heard through the send `key`: the voices that play through the compound clip, however
+ * deep inside it, each with the frames in which this compound clip lets it be heard, in the
+ * order they begin to sound. For a piece of a run those are the voices of the run that sound
+ * within the piece's own frames, and a voice that sounds across a cut is in the answer for the
+ * piece on either side of it, with the frames that are that piece's. Whoever draws the sound of
+ * one compound clip draws these: the keys of the voices say which run they belong to, not which
+ * piece they are heard through.
+ *
+ * It does not look at every voice of a long run for each of its pieces: only at those that begin
+ * before the piece ends, back to where none can reach into it any more.
+ */
+export function heardThrough(plan: AudioPlan, key: string): HeardVoice[] {
+  const send = plan.sends.length ? sendOf(plan).get(key) : undefined;
+  const under = send && voicesUnder(plan).get(send.mix ?? send.key);
+  if (!send || !under) return [];
+  const { voices, ends } = under;
+  // The first voice that begins at the end of the piece or after it: none from there on is heard.
+  let lo = 0;
+  let hi = voices.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (voices[mid].from < send.to) lo = mid + 1;
+    else hi = mid;
+  }
+  const out: HeardVoice[] = [];
+  for (let i = lo - 1; i >= 0 && ends[i] > send.from; i--) {
+    const voice = voices[i];
+    if (voice.to > send.from)
+      out.push({ voice, from: Math.max(voice.from, send.from), to: Math.min(voice.to, send.to) });
+  }
+  return out.reverse();
+}
+
+const sendOf = memoByRef(
+  (plan: AudioPlan) => new Map(plan.sends.map((s): [string, AudioSend] => [s.key, s])),
+);
+
+const busOf = memoByRef((plan: AudioPlan) => new Map(plan.buses.map((b): [string, AudioBus] => [b.key, b])));
+
+/**
+ * The compound clip of the timeline being played through which `voice` is heard at `frame`: the
+ * outermost of the compound clips it is inside, and where that one is a piece of a run, the piece
+ * in whose frames `frame` lies. Whoever has to point at a clip of the timeline for a voice that is
+ * inside compound clips points at this one: nothing further in is on the timeline. Null for a
+ * voice of the timeline itself, and at a frame at which that compound clip is not heard.
+ */
+export function outermostAt(plan: AudioPlan, voice: AudioVoice, frame: number): AudioSend | null {
+  let run: readonly AudioSend[] = NO_SENDS;
+  // From bus to send to bus, as its sound goes. No way out is longer than compound clips nest.
+  let bus = busOf(plan).get(voice.bus);
+  for (let steps = 0; bus && bus.into !== null && steps < 64; steps++) {
+    const pieces = piecesOf(plan, bus.into);
+    if (!pieces.length) break;
+    run = pieces;
+    bus = busOf(plan).get(pieces[0].into);
+  }
+  // The pieces of a run follow one another frame on frame: the first that ends after the frame.
+  let lo = 0;
+  let hi = run.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (run[mid].to <= frame) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < run.length && run[lo].from <= frame ? run[lo] : null;
 }

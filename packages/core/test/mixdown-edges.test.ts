@@ -15,6 +15,7 @@ import {
   clipEnd,
   emptyProject,
   everySequence,
+  heardThrough,
   innerFrameAt,
   instanceState,
   isRefused,
@@ -35,6 +36,7 @@ import {
 import type { AudioPlan, Clip, Edit, ID, Project, Sequence, Track } from '../src';
 import { NOW } from './compound-helpers';
 import { deepFreeze, int, pick, randomProject, resetIds, seeded, some, type Rnd } from './compound-random';
+import { runsAmong } from './mixdown-helpers';
 
 /** How many projects the random tests try. They are the same on every run; `FUZZ_SEEDS` asks for more. */
 const SEEDS = Number(process.env.FUZZ_SEEDS ?? 200);
@@ -54,6 +56,10 @@ interface Met {
  * `instanceState` says whether a compound clip shows anything on the way that leads to it, and
  * `innerFrameAt` which frame of its sequence it shows. Each entry is a voice's key and the frame
  * of its clip that plays.
+ *
+ * Compound clips that continue one another play their sequence once, and what is heard inside
+ * has its key by the first of them. `from` and `to` are the frames of `view` that are shown at
+ * all on the way here: a compound clip that lies outside them is not played, and continues nothing.
  */
 function shownAt(
   p: Project,
@@ -63,22 +69,39 @@ function shownAt(
   path: readonly ID[] = [p.seq],
   prefix = '',
   out: string[] = [],
+  from = -Infinity,
+  to = Infinity,
 ): string[] {
   const audible = audibleTracks(view);
+  const heard = (c: Clip): boolean =>
+    c.type === 'audio' && c.enabled && !c.audioMuted && audible.has(c.trackId);
+  const drawn = (c: Clip): boolean => ['ok', 'empty'].includes(instanceState(p, c, path));
+  const runs = runsAmong(
+    p,
+    Object.values(view.clips).filter(
+      (c) =>
+        heard(c) &&
+        c.seqId != null &&
+        !(c.speed !== 1 || c.ramp || c.reverse || c.freeze) &&
+        drawn(c) &&
+        c.start < to &&
+        clipEnd(c) > from,
+    ),
+  );
   for (const c of Object.values(view.clips)) {
-    if (c.type !== 'audio' || !c.enabled || c.audioMuted || !audible.has(c.trackId)) continue;
+    if (!heard(c)) continue;
     if (frame < c.start || frame >= clipEnd(c)) continue;
-    const key = prefix + c.id;
     if (c.seqId == null) {
-      if (c.assetId) out.push(`${key} at ${frame - c.start}`);
+      if (c.assetId) out.push(`${prefix}${c.id} at ${frame - c.start}`);
       continue;
     }
     if (c.speed !== 1 || c.ramp || c.reverse || c.freeze) continue;
-    const state = instanceState(p, c, path);
-    if (state !== 'ok' && state !== 'empty') {
+    if (!drawn(c)) {
       met.cut++;
       continue;
     }
+    const run = runs.find((r) => r.includes(c))!;
+    const key = prefix + run[0].id;
     const local = frame - c.start;
     const inner = innerFrameAt(c, local, p);
     const straight = secondsToFrame(c.sourceIn, p.settings) + local;
@@ -91,7 +114,17 @@ function shownAt(
       continue;
     }
     met.entered++;
-    shownAt(p, inner, met, viewOf(p, c.seqId), [...path, c.seqId], `${key}/`, out);
+    shownAt(
+      p,
+      inner,
+      met,
+      viewOf(p, c.seqId),
+      [...path, c.seqId],
+      `${key}/`,
+      out,
+      Math.max(from, run[0].start) + straight - frame,
+      Math.min(to, clipEnd(run[run.length - 1])) + straight - frame,
+    );
   }
   return prefix ? out : out.sort();
 }
@@ -250,10 +283,11 @@ describe('the sound of a compound clip and its picture', () => {
               // The frame the picture holds at its end is the one frame the sound is not at.
               if (span && f === clipEnd(pic) - 1 && shown === span.end - 1 && f - pic.start > 0)
                 if (innerFrameAt(pic, f - pic.start - 1, view) === shown) continue;
-              // Every voice of this compound clip is at the frame of its clip that lies there.
-              for (const v of plan.voices) {
-                if (!v.key.startsWith(`${snd.id}/`) || v.key.split('/').length !== 2) continue;
-                if (f < v.from || f >= v.to) continue;
+              // Every voice heard through this compound clip is at the frame of its clip that lies
+              // there. A piece of a run has its voices under the key of the run's first piece.
+              for (const { voice: v, from, to } of heardThrough(plan, send.key)) {
+                if (v.key.split('/').length !== 2) continue;
+                if (f < from || f >= to) continue;
                 const inner = viewOf(view, snd.seqId!).clips[v.key.split('/')[1]];
                 expect(f - v.clip.start, `seed ${seed} ${v.key} frame ${f}`).toBe(shown - inner.start);
                 frames++;

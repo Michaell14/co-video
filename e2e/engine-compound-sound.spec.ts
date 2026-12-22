@@ -148,6 +148,26 @@ async function openSoundLab(page: Page): Promise<void> {
           for (let i = Math.max(0, from); i < Math.min(half - by, to); i++) out[base + i + by] = x[base + i];
         return out;
       },
+      /**
+       * `p` with the compound clip `id` cut at each of `frames`, by the operation an editor cuts
+       * with: the project, and the pieces from first to last.
+       */
+      pieces(p: any, id: string, frames: number[]) {
+        let cut = p;
+        const ids = [id];
+        for (const frame of frames) {
+          const r = core.splitClips(cut, [ids[ids.length - 1]], frame);
+          cut = core.applyEdits(cut, r.edits);
+          ids.push(r.created[0]);
+        }
+        return { cut, ids: ids as string[] };
+      },
+      /** The first output sample at or after the time frame `frame` begins at, counted in whole numbers. */
+      sampleOf(frame: number, settings: { sampleRate: number; fpsNum: number; fpsDen: number }): number {
+        const num = frame * settings.fpsDen * settings.sampleRate;
+        const rest = num % settings.fpsNum;
+        return (num - rest) / settings.fpsNum + (rest ? 1 : 0);
+      },
       edit: (p: any, edits: unknown[]) => core.applyEdits(p, edits),
       patch: (p: any, id: string, patch: object) => core.applyEdits(p, [{ op: 'updateClip', id, patch }]),
       /** A track's EQ and compressor, switched on and set to be heard. */
@@ -883,6 +903,149 @@ test.describe('the sound of compound clips', () => {
     expect(errors).toEqual([]);
   });
 
+  test('a cut, a cut of a piece and a cut that is moved do not begin the mix anew while it plays', async ({
+    page,
+  }, info) => {
+    const errors = trackErrors(page);
+    await noReloads(page);
+    await openSoundLab(page);
+    const r = await page.evaluate(async () => {
+      const { lab, kit } = window as any;
+      const { core, engine } = lab;
+      lab.init(160, 90);
+      const assets = await kit.files(48000, 30);
+      const flat = kit.project(
+        assets,
+        [{ compressor: kit.comp }, { volume: -2, eq: kit.eq }],
+        [
+          { id: 'a', lane: 0, assetId: 'mono', start: 0, duration: 800 },
+          { id: 'b', lane: 1, assetId: 'stereo', start: 0, duration: 800 },
+        ],
+        { sampleRate: 48000 },
+      );
+      const made = kit.make(flat, ['a', 'b']);
+      let project = made.q;
+      // Every time the player begins its mix anew, every stretch of sound it hands to the browser
+      // and every one it takes back, and every gain and panner it makes.
+      const count = { restarts: 0, started: 0, stopped: 0, gains: 0, panners: 0 };
+      let ctx: BaseAudioContext | null = null;
+      const mixer = engine.AudioGraph.prototype;
+      const source = AudioBufferSourceNode.prototype;
+      const context = BaseAudioContext.prototype;
+      const [begin, start, stop] = [mixer.start, source.start, source.stop];
+      const [gain, panner] = [context.createGain, context.createStereoPanner];
+      mixer.start = function (...args: unknown[]) {
+        count.restarts++;
+        return begin.apply(this, args);
+      };
+      source.start = function (...args: any[]) {
+        count.started++;
+        ctx = this.context;
+        return start.apply(this, args as []);
+      };
+      source.stop = function (...args: any[]) {
+        count.stopped++;
+        return stop.apply(this, args as []);
+      };
+      context.createGain = function () {
+        count.gains++;
+        return gain.call(this);
+      };
+      context.createStereoPanner = function () {
+        count.panners++;
+        return panner.call(this);
+      };
+      const canvas = document.createElement('canvas');
+      document.body.append(canvas);
+      const player = new engine.Player(canvas, project, lab.resolver);
+      player.play();
+      const flowing = performance.now() + 15_000;
+      while (performance.now() < flowing && !count.started) await new Promise((res) => setTimeout(res, 50));
+      const until = async (time: number) => {
+        while (ctx!.currentTime < time) await new Promise((res) => setTimeout(res, 50));
+      };
+      await until(ctx!.currentTime + 0.7);
+      /** Make an edit, and say what the mixer did in the 0.8 s after it. */
+      const change = async (edits: unknown[]) => {
+        const was = { ...count };
+        project = core.applyEdits(project, edits);
+        player.setProject(project);
+        await until(ctx!.currentTime + 0.8);
+        return {
+          restarted: count.restarts - was.restarts,
+          stopped: count.stopped - was.stopped,
+          fed: count.started > was.started,
+          made: [count.gains - was.gains, count.panners - was.panners],
+          pieces: core.audioPlan(project).sends.filter((send: any) => send.mix === made.C).length,
+        };
+      };
+      const cut = (id: string, frame: number) => {
+        const r = core.splitClips(project, [id], frame);
+        return { edits: r.edits, piece: r.created[0] as string };
+      };
+      const steps: Record<string, object> = {};
+      // Far ahead of where it plays, then behind it, then a piece cut again.
+      const ahead = cut(made.C, 500);
+      steps['a cut ahead'] = await change(ahead.edits);
+      const behind = cut(made.C, 6);
+      steps['a cut behind'] = await change(behind.edits);
+      const again = cut(ahead.piece, 650);
+      steps['a piece cut again'] = await change(again.edits);
+      steps['a cut moved'] = await change(core.rollEdit(project, behind.piece, ahead.piece, -60));
+      steps['the level of a piece'] = await change([
+        { op: 'updateClip', id: behind.piece, patch: { volume: -5 } },
+      ]);
+      // What does need the mix anew, to show that the count counts: the piece that plays shows
+      // another frame of the sequence, and is a run of its own.
+      steps['a piece that carries on nothing any more'] = await change(
+        core.slipClips(project, [behind.piece], 20),
+      );
+      // The last piece gone: what it played through is let go of, and the rest plays on.
+      steps['a piece deleted'] = await change([{ op: 'removeClip', id: again.piece }]);
+      player.dispose();
+      canvas.remove();
+      Object.assign(mixer, { start: begin });
+      Object.assign(source, { start, stop });
+      Object.assign(context, { createGain: gain, createStereoPanner: panner });
+      return steps as Record<
+        string,
+        { restarted: number; stopped: number; fed: boolean; made: number[]; pieces: number }
+      >;
+    });
+    await info.attach('measured', { body: JSON.stringify(r, null, 1), contentType: 'application/json' });
+    const made: Record<string, number[]> = {
+      'a cut ahead': [1, 1],
+      'a cut behind': [1, 1],
+      'a piece cut again': [1, 1],
+      'a cut moved': [0, 0],
+      'the level of a piece': [0, 0],
+      'a piece deleted': [0, 0],
+    };
+    expect(Object.entries(r).map(([name, step]) => [name, step.pieces])).toEqual([
+      ['a cut ahead', 2],
+      ['a cut behind', 3],
+      ['a piece cut again', 4],
+      ['a cut moved', 4],
+      ['the level of a piece', 4],
+      ['a piece that carries on nothing any more', 0],
+      ['a piece deleted', 0],
+    ]);
+    for (const [name, step] of Object.entries(r)) {
+      // It goes on playing whatever is done.
+      expect(step.fed, name).toBe(true);
+      if (name === 'a piece that carries on nothing any more') {
+        expect(step.restarted, name).toBe(1);
+        expect(step.stopped, name).toBeGreaterThan(0);
+        continue;
+      }
+      expect(step.restarted, name).toBe(0);
+      expect(step.stopped, name).toBe(0);
+      // A gain and a panner for a new piece, and nothing for anything else.
+      expect(step.made, name).toEqual(made[name]);
+    }
+    expect(errors).toEqual([]);
+  });
+
   test('a compound clip cut into pieces sounds as it did in one piece', async ({ page }, info) => {
     const errors = trackErrors(page);
     await noReloads(page);
@@ -973,13 +1136,307 @@ test.describe('the sound of compound clips', () => {
     for (const [name, m] of Object.entries(measured)) {
       expect(m.pieces, name).toBe(4);
       expect(m.peak, name).toBeGreaterThan(0.1);
-      // Sound that is not converted is the same samples, at the cuts as well: a piece ends on the
-      // sample before the one the next begins on. So is sound on a ramp or with its pitch kept,
-      // which is made the same from wherever it is read. Converted, every sample is worked out
-      // from where its piece begins, and comes out a last bit or two apart.
-      if (name.startsWith('converted')) expect(m.apart, `${name}: ${db(m.apart)}`).toBeLessThan(5e-7);
-      else expect(m.apart, `${name}: ${db(m.apart)}`).toBe(0);
-      expect(m.chunks, `${name} in chunks: ${db(m.chunks)}`).toBeLessThan(5e-7);
+      // The pieces carry on one another, and play the sequence once: each clip inside is one
+      // voice across every cut, read, converted and retimed as for the clip that was not cut. So
+      // it is the same samples however its sound is made, in one go and chunk for chunk.
+      expect(m.apart, `${name}: ${db(m.apart)}`).toBe(0);
+      expect(m.chunks, `${name} in chunks: ${db(m.chunks)}`).toBe(0);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test('a compound clip with a compressor and an EQ inside sounds the same cut in two and in four', async ({
+    page,
+  }, info) => {
+    const errors = trackErrors(page);
+    await noReloads(page);
+    const measured: Record<string, Record<string, number>> = {};
+    for (const rate of RATES) {
+      await openSoundLab(page);
+      const r = await page.evaluate(
+        async ([rate, frames]) => {
+          const { lab, kit } = window as any;
+          const { core } = lab;
+          lab.init(160, 90);
+          const assets = await kit.files(rate);
+          const out: Record<string, Record<string, number>> = {};
+          for (const [fpsNum, fpsDen] of frames) {
+            const settings = { sampleRate: rate, fpsNum, fpsDen };
+            // Two tracks that sound all the while, loud enough for the compressor to work: it is
+            // on the one, an EQ on the other. A compressor that began afresh at a cut would let
+            // the sound through at full level there, and an EQ would click.
+            const flat = kit.project(
+              assets,
+              [
+                { volume: -2, pan: -0.3, compressor: kit.comp },
+                { volume: 1, eq: kit.eq },
+              ],
+              [
+                { id: 'a', lane: 0, assetId: 'mono', start: 10, duration: 140, sourceIn: 0.25 },
+                { id: 'b', lane: 1, assetId: 'stereo', start: 10, duration: 140, sourceIn: 1 },
+              ],
+              settings,
+            );
+            const made = kit.make(flat, ['a', 'b']);
+            const whole = kit.patch(made.q, made.C, { volume: -4, pan: 0.2 });
+            const two = kit.pieces(whole, made.C, [70]);
+            // Twice a frame apart and once more. At 29.97 each cut falls between two samples.
+            const four = kit.pieces(whole, made.C, [47, 48, 83]);
+            const runs = (p: any): number =>
+              core.audioPlan(p).sends.filter((send: any) => send.mix === made.C).length;
+            // Up to frame 135, while both clips still sound: what a compressor and an EQ give out
+            // after the last clip of their track is not the same from one render to the next.
+            const seconds = (135 * fpsDen) / fpsNum;
+            const once: Float32Array = await kit.render(whole, 0, seconds);
+            const chunks: Float32Array = await kit.chunked(whole, seconds, 1, true);
+            const loose: Float32Array = await kit.chunked(whole, seconds, 1.5, false);
+            // And on over the end of the clips at frame 150, for what is left of the sound there.
+            const long = (170 * fpsDen) / fpsNum;
+            const ended = kit.sampleOf(150, settings);
+            const over: Float32Array = await kit.render(whole, 0, long);
+            const overFour: Float32Array = await kit.render(four.cut, 0, long);
+            out[`${rate} Hz, ${fpsNum}/${fpsDen}`] = {
+              pieces: runs(two.cut) * 10 + runs(four.cut),
+              peak: kit.peak(once),
+              squeezed: kit.peak(once) / kit.peak(await kit.render(flat, 0, seconds)),
+              itself: kit.apart(once, await kit.render(whole, 0, seconds)),
+              two: kit.apart(once, await kit.render(two.cut, 0, seconds)),
+              four: kit.apart(once, await kit.render(four.cut, 0, seconds)),
+              // In chunks as an export makes them, chunks against chunks: with the decodes
+              // carried along, and each chunk decoding for itself.
+              chunksItself: kit.apart(chunks, await kit.chunked(whole, seconds, 1, true)),
+              chunksTwo: kit.apart(chunks, await kit.chunked(two.cut, seconds, 1, true)),
+              chunksFour: kit.apart(chunks, await kit.chunked(four.cut, seconds, 1, true)),
+              looseFour: kit.apart(loose, await kit.chunked(four.cut, seconds, 1.5, false)),
+              after: kit.peak(over, ended),
+              afterFour: kit.peak(overFour, ended),
+              // Measured and not held to anything: see below.
+              afterItselfApart: kit.apart(over, await kit.render(whole, 0, long), ended),
+              afterFourApart: kit.apart(over, overFour, ended),
+            };
+          }
+          return out;
+        },
+        [rate, FRAMES] as const,
+      );
+      Object.assign(measured, r);
+    }
+    await info.attach('measured', {
+      body: JSON.stringify(measured, null, 1),
+      contentType: 'application/json',
+    });
+    expect(Object.keys(measured).length).toBe(4);
+    for (const [name, m] of Object.entries(measured)) {
+      // One run of two pieces and one of four.
+      expect(m.pieces, name).toBe(24);
+      expect(m.peak, name).toBeGreaterThan(0.1);
+      // Not a sample is another: in one go, and chunk for chunk.
+      expect(m.itself, name).toBe(0);
+      expect(m.two, `${name}, in two: ${db(m.two)}`).toBe(0);
+      expect(m.four, `${name}, in four: ${db(m.four)}`).toBe(0);
+      expect(m.chunksItself, name).toBe(0);
+      expect(m.chunksTwo, `${name}, in two, in chunks: ${db(m.chunksTwo)}`).toBe(0);
+      expect(m.chunksFour, `${name}, in four, in chunks: ${db(m.chunksFour)}`).toBe(0);
+      expect(m.looseFour, `${name}, in four, each chunk for itself: ${db(m.looseFour)}`).toBe(0);
+      // What the compressor still holds when the clips end, and what the EQ rings out, is heard
+      // after the last piece as it is after the clip that was not cut: the last piece is not
+      // closed where it ends. The two are not held against each other sample for sample there,
+      // where a browser does not render the same thing twice.
+      expect(m.after, name).toBeGreaterThan(0.01);
+      expect(m.afterFour, name).toBeGreaterThan(0.01);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test('the pieces of a cut compound clip are its mix, each at its own level, pan and fades', async ({
+    page,
+  }, info) => {
+    const errors = trackErrors(page);
+    await noReloads(page);
+    const measured: Record<string, Record<string, number>> = {};
+    for (const rate of RATES) {
+      await openSoundLab(page);
+      const r = await page.evaluate(
+        async ([rate, frames]) => {
+          const { lab, kit } = window as any;
+          const { core } = lab;
+          lab.init(160, 90);
+          const assets = await kit.files(rate);
+          const out: Record<string, Record<string, number>> = {};
+          for (const [fpsNum, fpsDen] of frames) {
+            const settings = { sampleRate: rate, fpsNum, fpsDen };
+            const flat = kit.project(
+              assets,
+              [
+                { volume: -2, pan: -0.3, compressor: kit.comp },
+                { volume: 1, eq: kit.eq },
+              ],
+              [
+                { id: 'a', lane: 0, assetId: 'mono', start: 10, duration: 140, sourceIn: 0.25 },
+                { id: 'b', lane: 1, assetId: 'stereo', start: 10, duration: 140, sourceIn: 1 },
+              ],
+              settings,
+            );
+            const { q, C } = kit.make(flat, ['a', 'b']);
+            const { cut, ids } = kit.pieces(q, C, [47, 48, 83]);
+            // The first quieter and faded in, the second to the right, the third at another
+            // level, the fourth faded out.
+            const own = [{ volume: -6, fadeIn: 20 }, { pan: 0.5 }, { volume: -3 }, { fadeOut: 15 }];
+            let shaped = cut;
+            ids.forEach((id: string, i: number) => (shaped = kit.patch(shaped, id, own[i])));
+            // To just before the clips end: frames 10 to 149.
+            const seconds = (149 * fpsDen) / fpsNum;
+            const got: Float32Array = await kit.render(shaped, 0, seconds);
+            const mix: Float32Array = await kit.render(q, 0, seconds);
+            // The clip that was not cut, with what one piece has, is that piece over its frames:
+            // a fade in lies where the clip begins and a fade out where it ends, cut or not.
+            const as = (change: object): Promise<Float32Array> =>
+              kit.render(kit.patch(q, C, change), 0, seconds);
+            const level = Math.fround(core.dbToGain(-3));
+            const at = [47, 48, 83].map((frame) => kit.sampleOf(frame, settings));
+            const end = got.length / 2;
+            // The fade out is over the last fifteen frames: it begins a little after frame 134.
+            const fades = kit.sampleOf(134, settings);
+            const faded: Float32Array = await as(own[3]);
+            out[`${rate} Hz, ${fpsNum}/${fpsDen}`] = {
+              peak: kit.peak(got),
+              first: kit.apart(got, await as(own[0]), 0, at[0]),
+              second: kit.apart(got, await as(own[1]), at[0], at[1]),
+              // At a level, the mix times that level.
+              third: kit.apart(
+                got,
+                mix.map((x) => Math.fround(x * level)),
+                at[1],
+                at[2],
+              ),
+              fourth: kit.apart(got, faded, at[2], fades),
+              fading: kit.apart(got, faded, fades, end),
+              fade: kit.apart(mix, faded, fades, end),
+              // Each of them really is another sound than the mix as it is: by a sample to
+              // either side of a cut, the piece on the other side of it would be far off.
+              plain: Math.min(
+                kit.apart(got, mix, at[0] - 1000, at[0]),
+                kit.apart(got, mix, at[0], at[1]),
+                kit.apart(got, mix, at[1], at[2]),
+                kit.apart(got, mix, end - 1000, end),
+              ),
+              early: kit.apart(got, await as(own[1]), at[0] - 1, at[0]),
+              late: kit.apart(
+                got,
+                mix.map((x) => Math.fround(x * level)),
+                at[2],
+                at[2] + 1,
+              ),
+            };
+          }
+          return out;
+        },
+        [rate, FRAMES] as const,
+      );
+      Object.assign(measured, r);
+    }
+    await info.attach('measured', {
+      body: JSON.stringify(measured, null, 1),
+      contentType: 'application/json',
+    });
+    expect(Object.keys(measured).length).toBe(4);
+    for (const [name, m] of Object.entries(measured)) {
+      expect(m.peak, name).toBeGreaterThan(0.1);
+      expect(m.plain, name).toBeGreaterThan(0.01);
+      // Each piece from its first sample to its last, with nothing of its neighbour in either.
+      expect(m.first, `${name}, the first: ${db(m.first)}`).toBe(0);
+      expect(m.second, `${name}, the second: ${db(m.second)}`).toBe(0);
+      expect(m.third, `${name}, the third: ${db(m.third)}`).toBe(0);
+      expect(m.fourth, `${name}, the fourth: ${db(m.fourth)}`).toBe(0);
+      // A fade out is written from where its clip begins, which for the piece is another frame
+      // than for the clip that was not cut: the same curve at times that differ in their last
+      // digits, which a browser's ramps turn into a last bit or two of a sample.
+      expect(m.fade, name).toBeGreaterThan(0.1);
+      expect(m.fading, `${name}, the fade out: ${db(m.fading)}`).toBeLessThan(2e-6);
+      // The sample before the second piece is not the second piece's, nor is the first sample
+      // of the fourth the third's.
+      expect(m.early, name).toBeGreaterThan(1e-4);
+      expect(m.late, name).toBeGreaterThan(1e-4);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test('a compound clip cut into pieces inside another sounds as it did in one piece, and so does the other cut over it', async ({
+    page,
+  }, info) => {
+    const errors = trackErrors(page);
+    await noReloads(page);
+    const measured: Record<string, Record<string, number>> = {};
+    for (const [rate, fps] of [
+      [48000, FRAMES[1]],
+      [44100, FRAMES[0]],
+      [44100, FRAMES[1]],
+    ] as const) {
+      await openSoundLab(page);
+      const r = await page.evaluate(
+        async ([rate, fpsNum, fpsDen]) => {
+          const { lab, kit } = window as any;
+          const { core } = lab;
+          lab.init(160, 90);
+          const assets = await kit.files(rate);
+          const settings = { sampleRate: rate, fpsNum, fpsDen };
+          const flat = kit.project(
+            assets,
+            [
+              { volume: -2, pan: -0.3, compressor: kit.comp },
+              { volume: 1, eq: kit.eq },
+            ],
+            [
+              { id: 'a', lane: 0, assetId: 'mono', start: 10, duration: 140, sourceIn: 0.25 },
+              { id: 'b', lane: 1, assetId: 'stereo', start: 10, duration: 140, sourceIn: 1 },
+            ],
+            settings,
+          );
+          const inner = kit.make(flat, ['a', 'b']);
+          // The clip in one piece inside another compound clip, and its four pieces inside one.
+          const whole = kit.make(inner.q, [inner.C]);
+          const cut = kit.pieces(inner.q, inner.C, [47, 48, 83]);
+          const around = kit.make(cut.cut, cut.ids);
+          // And that one cut as well, across the pieces inside it.
+          const both = kit.pieces(around.q, around.C, [60, 100]);
+          const sends = (p: any): string[] =>
+            core.audioPlan(p).sends.map((send: any) => `${send.key.split('/').length}${send.mix ? 'r' : ''}`);
+          const seconds = (135 * fpsDen) / fpsNum;
+          const once: Float32Array = await kit.render(whole.q, 0, seconds);
+          const chunks: Float32Array = await kit.chunked(whole.q, seconds, 1, true);
+          return {
+            [`${rate} Hz, ${fpsNum}/${fpsDen}`]: {
+              // Four pieces of a run one level down; then three of a run on the timeline as well.
+              inside: sends(around.q).filter((x) => x === '2r').length,
+              outside: sends(both.cut).filter((x) => x === '1r').length,
+              insideStill: sends(both.cut).filter((x) => x === '2r').length,
+              peak: kit.peak(once),
+              flat: kit.apart(once, await kit.render(inner.q, 0, seconds)),
+              itself: kit.apart(once, await kit.render(whole.q, 0, seconds)),
+              cutInside: kit.apart(once, await kit.render(around.q, 0, seconds)),
+              cutBoth: kit.apart(once, await kit.render(both.cut, 0, seconds)),
+              chunksInside: kit.apart(chunks, await kit.chunked(around.q, seconds, 1, true)),
+              chunksBoth: kit.apart(chunks, await kit.chunked(both.cut, seconds, 1, true)),
+            },
+          };
+        },
+        [rate, fps[0], fps[1]] as const,
+      );
+      Object.assign(measured, r);
+    }
+    await info.attach('measured', {
+      body: JSON.stringify(measured, null, 1),
+      contentType: 'application/json',
+    });
+    expect(Object.keys(measured).length).toBe(3);
+    for (const [name, m] of Object.entries(measured)) {
+      expect([m.inside, m.outside, m.insideStill], name).toEqual([4, 3, 4]);
+      expect(m.peak, name).toBeGreaterThan(0.1);
+      expect(m.itself, name).toBe(0);
+      expect(m.cutInside, `${name}, cut inside: ${db(m.cutInside)}`).toBe(0);
+      expect(m.cutBoth, `${name}, cut inside and outside: ${db(m.cutBoth)}`).toBe(0);
+      expect(m.chunksInside, `${name}, cut inside, in chunks: ${db(m.chunksInside)}`).toBe(0);
+      expect(m.chunksBoth, `${name}, cut inside and outside, in chunks: ${db(m.chunksBoth)}`).toBe(0);
     }
     expect(errors).toEqual([]);
   });

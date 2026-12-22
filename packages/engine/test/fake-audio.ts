@@ -36,6 +36,55 @@ export class FakeParam {
   }
 }
 
+/** When an event written to a parameter takes hold, or from when on a `cancel` takes back. */
+const timeOf = (e: ParamEvent): number => (e[0] === 'cancel' ? e[1] : e[2]);
+
+/**
+ * What stands written to a parameter, in order of time: every event that no later `cancel` took
+ * back. A `cancel` takes back what lies at its time or after it, as a browser's does.
+ */
+export function standing(param: FakeParam): ParamEvent[] {
+  let left: ParamEvent[] = [];
+  for (const e of param.events) {
+    if (e[0] === 'cancel') left = left.filter((x) => timeOf(x) < e[1]);
+    else left.push(e);
+  }
+  // Events at one time stay in the order they were written in.
+  return left
+    .map((e, i): [ParamEvent, number] => [e, i])
+    .sort((a, b) => timeOf(a[0]) - timeOf(b[0]) || a[1] - b[1])
+    .map(([e]) => e);
+}
+
+/**
+ * The value a parameter has at any time by what stands written to it now, worked out as a browser
+ * does for values that are set and reached in straight lines: a value holds from its time on, and
+ * towards a ramp the line from the event before it is followed. Before the first event it is the
+ * parameter's own value.
+ */
+export function curveOf(param: FakeParam): (time: number) => number {
+  const events = standing(param);
+  if (events.some((e) => e[0] === 'target'))
+    throw new Error('a value that is approached has no value worked out here');
+  return (time) => {
+    let value = param.value;
+    let since = 0;
+    for (const e of events) {
+      if (e[2] <= time) {
+        value = e[1];
+        since = e[2];
+        continue;
+      }
+      if (e[0] === 'ramp') return value + ((e[1] - value) * (time - since)) / (e[2] - since);
+      break;
+    }
+    return value;
+  };
+}
+
+/** The value a parameter has at `time` by what stands written to it (see `curveOf`). */
+export const valueAt = (param: FakeParam, time: number): number => curveOf(param)(time);
+
 export type NodeKind =
   'gain' | 'biquad' | 'compressor' | 'panner' | 'analyser' | 'splitter' | 'source' | 'destination';
 
@@ -80,9 +129,11 @@ export class FakeNode {
     this.outs.add(to);
     return to;
   }
-  disconnect(): void {
+  /** From everything it plays into, or from `to` alone. */
+  disconnect(to?: FakeNode): void {
     this.unplugged++;
-    this.outs.clear();
+    if (to) this.outs.delete(to);
+    else this.outs.clear();
   }
   start(when = 0, offset = 0, duration?: number): void {
     this.started = { when, offset, duration };
