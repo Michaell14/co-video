@@ -669,7 +669,10 @@ test.describe('compound clips on the timeline', () => {
     expect(offered.filter((label) => /marker/i.test(label))).toEqual([]);
     await page.keyboard.press('Escape');
     // Captions are exported from the main timeline, so a track inside does not offer its own.
-    await page.locator('.th[data-kind="video"]').first().click({ button: 'right', position: { x: 60, y: 6 } });
+    await page
+      .locator('.th[data-kind="video"]')
+      .first()
+      .click({ button: 'right', position: { x: 60, y: 6 } });
     const ofTrack = await entries(page);
     expect(ofTrack).toContain('Rename');
     expect(ofTrack.filter((label) => /captions/i.test(label))).toEqual([]);
