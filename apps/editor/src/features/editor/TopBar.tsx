@@ -24,7 +24,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { describeSettings, initials, type Role } from '@tandem/core';
+import { canEdit, describeSettings, initials, type Role } from '@tandem/core';
 import { Logo, navigate } from '../../App';
 import {
   useComments,
@@ -36,11 +36,14 @@ import {
 } from '../../session/hooks';
 import { registry } from '../../session/registry';
 import { NEEDS_NEWER_VERSION } from '../../session/sync';
+import { NEWER_NOTICE } from '../../state/access';
 import { cmd } from '../../state/commands';
+import { onlyCompound } from '../../state/sequences';
 import { COMMANDS } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
 import { Button, IconButton, MenuButton, Segmented, tip, type MenuEntry } from '../../ui/core';
 import { usingKeyboard } from '../../ui/layers';
+import { inside, openedBy } from '../collab/place';
 import { askToDeleteForEveryone, ownsProject } from '../home/deletion';
 
 /** What a person in the project may do, as the Share dialog words the access a link gives. */
@@ -82,6 +85,10 @@ export function TopBar() {
   const commentsOpen = useUI((s) => s.commentsOpen);
   const attributes = useUI((s) => s.attributes);
   const markersFollow = useUI((s) => s.markersFollow);
+  const selection = useUI((s) => s.selection);
+  const selected = selection.length > 0;
+  const compound = useProject((p) => onlyCompound(p, selection) !== null);
+  const isInside = useUI((s) => s.seqPath.length > 0);
   const set = useUI((s) => s.set);
   const comments = useComments();
   const open = comments.filter((c) => !c.resolved).length;
@@ -114,10 +121,15 @@ export function TopBar() {
   // taking changes for still looks connected: both are said first, because in both the work that
   // seems to be shared is not. A server that answers and has no place for the project is not the
   // device being offline: that is said in the words of the notice the session gave when it began.
+  // Someone whose own access would let them edit can be kept from it by the project alone, on this
+  // device as on the server.
+  const outdated = meta.newer && canEdit(meta.role);
   const status = !meta.shared
     ? meta.refusedLink !== null
       ? 'refused'
-      : 'local'
+      : outdated
+        ? 'readonly'
+        : 'local'
     : meta.notSaving !== null
       ? 'unsaved'
       : !session.canEdit
@@ -140,9 +152,11 @@ export function TopBar() {
         : status === 'unsaved'
           ? unsavedLabel
           : status === 'readonly'
-            ? meta.role === 'commenter'
-              ? 'Comment-only access'
-              : 'View-only access'
+            ? outdated
+              ? 'Newer version: view only'
+              : meta.role === 'commenter'
+                ? 'Comment-only access'
+                : 'View-only access'
             : status === 'connected'
               ? uploads === 'stopped'
                 ? 'Media not uploaded'
@@ -157,15 +171,17 @@ export function TopBar() {
   const statusTip =
     status === 'refused'
       ? 'The server did not accept this project’s link. Open Share to try it again.'
-      : status === 'unsaved'
-        ? (meta.notSaving ?? statusLabel)
-        : status === 'waiting'
-          ? 'The collaboration server is busy: it answers, but has not let this project in yet. Your edits are kept on this device and sync as soon as it does.'
-          : uploads === 'stopped'
-            ? 'Your edits are synced, but some media has not reached the server. The media pool marks the files; click a mark to try again.'
-            : uploads === 'running'
-              ? 'Your edits are synced. Collaborators see the media as soon as its upload is through.'
-              : statusLabel;
+      : status === 'readonly' && outdated
+        ? NEWER_NOTICE
+        : status === 'unsaved'
+          ? (meta.notSaving ?? statusLabel)
+          : status === 'waiting'
+            ? 'The collaboration server is busy: it answers, but has not let this project in yet. Your edits are kept on this device and sync as soon as it does.'
+            : uploads === 'stopped'
+              ? 'Your edits are synced, but some media has not reached the server. The media pool marks the files; click a mark to try again.'
+              : uploads === 'running'
+                ? 'Your edits are synced. Collaborators see the media as soon as its upload is through.'
+                : statusLabel;
 
   return (
     <header className="topbar">
@@ -339,6 +355,12 @@ export function TopBar() {
             command('trim-edge-right'),
             command('extend-edit'),
             command('default-transition'),
+            { heading: 'Compound clip' },
+            command('make-compound', { disabled: !selected }),
+            command('open-compound', { disabled: !compound }),
+            command('back-to-parent', { disabled: !isInside }),
+            command('make-independent', { disabled: !compound }),
+            command('take-apart', { disabled: !compound }),
           ]}
         >
           <SquarePen />
@@ -427,32 +449,37 @@ function Presence() {
   const peers = usePeers();
   const following = useUI((s) => s.following);
   const set = useUI((s) => s.set);
+  // Drawn again as compound clips are renamed, and as they come and go.
+  useProject((p) => p.sequences);
+  const project = session.store.get();
   // One avatar per person even if they have several tabs open.
   const seen = new Set<string>();
   const unique = peers.filter((p) => (seen.has(p.user.id) ? false : (seen.add(p.user.id), true)));
   return (
     <div className="avatars" aria-label="People in this project">
-      {unique.slice(0, 6).map((p) => (
-        <button
-          key={p.clientId}
-          className="avatar"
-          style={{ background: p.user.color }}
-          data-following={following === p.clientId}
-          data-playing={p.playing}
-          onClick={() => {
-            const next = following === p.clientId ? null : p.clientId;
-            set({ following: next });
-            if (next !== null) session.player?.seek(p.playhead);
-          }}
-          {...tip(
-            following === p.clientId
-              ? `Following ${p.user.name} — click to stop`
-              : `${p.user.name} · ${ACCESS[p.role]} · click to follow`,
-          )}
-        >
-          {initials(p.user.name)}
-        </button>
-      ))}
+      {unique.slice(0, 6).map((p) => {
+        const place = inside(openedBy(project, p));
+        return (
+          <button
+            key={p.clientId}
+            className="avatar"
+            aria-label={`Follow ${p.user.name}${place}`}
+            aria-pressed={following === p.clientId}
+            style={{ background: p.user.color }}
+            data-following={following === p.clientId}
+            data-playing={p.playing}
+            // Following begins where they are: on the timeline they have open, at their playhead.
+            onClick={() => cmd.follow(following === p.clientId ? null : p.clientId)}
+            {...tip(
+              following === p.clientId
+                ? `Following ${p.user.name}${place} — click to stop`
+                : `${p.user.name}${place} · ${ACCESS[p.role]} · click to follow`,
+            )}
+          >
+            {initials(p.user.name)}
+          </button>
+        );
+      })}
       {unique.length > 6 && (
         <span className="avatar" style={{ background: 'var(--bg-6)', color: 'var(--fg-1)' }}>
           +{unique.length - 6}

@@ -70,20 +70,34 @@ const SHAPES = Object.keys(RAMP_SHAPES) as RampShape[];
 export function RampChips({
   pressed,
   onPick,
+  refusal,
 }: {
   pressed: RampChoice;
   onPick: (choice: RampChoice) => void;
+  /** The props of a chip that would only be refused, where a ramp is: taking one off is not. */
+  refusal?: object;
 }) {
   return (
     <div className="ramp__chips" role="group" aria-label="Ramp shape">
       <button className="chip" aria-pressed={pressed === 'none'} onClick={() => onPick('none')}>
         None
       </button>
-      <button className="chip" aria-pressed={pressed === 'custom'} onClick={() => onPick('custom')}>
+      <button
+        className="chip"
+        aria-pressed={pressed === 'custom'}
+        onClick={() => onPick('custom')}
+        {...refusal}
+      >
         Custom
       </button>
       {SHAPES.map((shape) => (
-        <button key={shape} className="chip" aria-pressed={pressed === shape} onClick={() => onPick(shape)}>
+        <button
+          key={shape}
+          className="chip"
+          aria-pressed={pressed === shape}
+          onClick={() => onPick(shape)}
+          {...refusal}
+        >
           <svg
             className="ramp__shape"
             viewBox={`0 0 ${ICON.width} ${ICON.height}`}

@@ -3,6 +3,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, Diamond } from 'lucide-react';
 import {
   createContext,
   useContext,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -78,6 +79,7 @@ export function Section({
   actions,
   defaultCollapsed,
   open,
+  looking,
 }: {
   id: string;
   title: ReactNode;
@@ -86,6 +88,11 @@ export function Section({
   defaultCollapsed?: boolean;
   /** Something in the section is to be shown: unfold it if it is folded. */
   open?: boolean;
+  /**
+   * The section also holds what someone who may only look can use. It is left within their reach
+   * then, and has to keep them from its other controls itself.
+   */
+  looking?: boolean;
 }) {
   // Someone who may not edit can fold and unfold the sections and read what they hold. The
   // controls themselves are out of reach, for the keyboard as for the pointer.
@@ -117,7 +124,7 @@ export function Section({
         )}
       </div>
       {!collapsed && (
-        <div className="section__body" data-opened={opened || undefined} inert={readOnly}>
+        <div className="section__body" data-opened={opened || undefined} inert={readOnly && !looking}>
           {children}
         </div>
       )}
@@ -152,6 +159,36 @@ export function Row({
       </div>
       <div className="row__ctrl">{children}</div>
     </Labelled>
+  );
+}
+
+/**
+ * A row whose controls would only be refused, for as long as there is a reason (`why`): it is
+ * greyed and nothing in it can be worked, and it says why, to the pointer resting on it and to the
+ * keyboard arriving at it. The keyboard stops at the row, not at the controls in it, and a screen
+ * reader hears `name` and the reason. Without a reason the row is as it would be alone.
+ */
+export function Withheld({ why, name, children }: { why: string | null; name: string; children: ReactNode }) {
+  const id = useId();
+  const said = why === null ? null : { role: 'group', tabIndex: 0, ...tip(why) };
+  return (
+    <div
+      className="withheld"
+      data-off={said ? '' : undefined}
+      aria-label={said ? name : undefined}
+      aria-disabled={said ? true : undefined}
+      aria-describedby={said ? id : undefined}
+      {...said}
+    >
+      <div className="withheld__row" inert={!!said}>
+        {children}
+      </div>
+      {said && (
+        <span id={id} hidden>
+          {why}
+        </span>
+      )}
+    </div>
   );
 }
 

@@ -4,6 +4,7 @@ import { canEdit } from '@tandem/core';
 import { Splash, navigate } from '../../App';
 import { SessionContext, setCurrentSession, useSession, useSessionMeta } from '../../session/hooks';
 import { Session } from '../../session/session';
+import { NEEDS_NEWER_VERSION } from '../../session/sync';
 import { NEWER_NOTICE } from '../../state/access';
 import { cmd } from '../../state/commands';
 import { handleKey } from '../../state/shortcuts';
@@ -151,6 +152,9 @@ function Workspace() {
     // On a project its owner deleted the server has said its last word: the screen says so, and
     // there is nothing to wait for and nothing to ask again.
     const gone = meta.deleted;
+    // The project is written in a way this build does not read. Asking the server again changes
+    // nothing: only the page itself, loaded anew, can be a build that does.
+    const outdated = !gone && !meta.unlisted && meta.notSaving === NEEDS_NEWER_VERSION;
     return (
       <div className="splash">
         <div className="splash__title">This project is not available</div>
@@ -159,7 +163,9 @@ function Workspace() {
             ? 'Its owner deleted it from the collaboration server: nothing of it is left there, and nothing of it is stored on this device.'
             : meta.unlisted
               ? 'The collaboration server no longer accepts the link to it, and nothing of it is stored on this device.'
-              : 'It is not stored on this device, and the link either expired or the collaboration server cannot be reached.'}
+              : outdated
+                ? NEEDS_NEWER_VERSION
+                : 'It is not stored on this device, and the link either expired or the collaboration server cannot be reached.'}
           {meta.unlisted && (
             <>
               <br />
@@ -167,14 +173,23 @@ function Workspace() {
             </>
           )}
         </p>
-        {!gone && !meta.online && <div className="splash__label">Still trying to reach the server…</div>}
+        {!gone && !outdated && !meta.online && (
+          <div className="splash__label">Still trying to reach the server…</div>
+        )}
         <div className="splash__actions">
           {/* Every opening asks the server about the link again: a link that was refused for a
               while, or a server that was away, may answer differently now. */}
-          {!gone && !meta.unlisted && (
-            <Button variant="primary" onClick={() => session.onReload()}>
-              Try again
+          {outdated ? (
+            <Button variant="primary" onClick={() => window.location.reload()}>
+              Reload
             </Button>
+          ) : (
+            !gone &&
+            !meta.unlisted && (
+              <Button variant="primary" onClick={() => session.onReload()}>
+                Try again
+              </Button>
+            )
           )}
           <Button onClick={() => navigate(null)}>Back to projects</Button>
         </div>

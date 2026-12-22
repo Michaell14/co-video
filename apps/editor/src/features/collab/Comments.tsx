@@ -2,13 +2,14 @@ import {
   Check,
   CircleCheck,
   CornerDownRight,
+  CornerLeftUp,
   MessageSquare,
   MessageSquarePlus,
   RotateCcw,
   Trash2,
   X,
 } from 'lucide-react';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatTimecode, initials, MAIN, type Comment, type ProjectSettings } from '@tandem/core';
 import {
   useComments,
@@ -39,16 +40,23 @@ function ago(t: number): string {
  */
 function usePinnedFrame(comments: Comment[]): number | null {
   const player = usePlayer();
+  // Comments are pinned to frames of the main timeline: the playhead inside a compound clip counts
+  // frames of its own, and stands on none of theirs.
+  const onMain = useProject((p) => p.seq === MAIN);
   const [pinned, setPinned] = useState<number | null>(null);
   useEffect(() => {
     if (!player) return;
+    if (!onMain) {
+      setPinned(null);
+      return;
+    }
     const look = (at: number) => {
       const frame = Math.floor(at);
       setPinned(comments.some((c) => Math.abs(c.frame - frame) < 1) ? frame : null);
     };
     look(player.getFrame());
     return player.onFrame(look);
-  }, [player, comments]);
+  }, [player, comments, onMain]);
   return pinned;
 }
 
@@ -88,6 +96,9 @@ export function CommentsPanel() {
   const list = showResolved ? comments : open;
   const pinned = usePinnedFrame(list);
   const box = useRef<HTMLTextAreaElement>(null);
+  const inside = useProject((p) => p.seq !== MAIN);
+  const depth = useUI((s) => s.seqPath.length);
+  const note = useId();
 
   const post = () => {
     const body = text.trim();
@@ -145,7 +156,9 @@ export function CommentsPanel() {
           <div className="empty">
             <MessageSquarePlus />
             <b>{comments.length ? 'All caught up' : 'No comments yet'}</b>
-            Leave a note at the playhead. Comments are pinned to a timecode and sync to everyone instantly.
+            {inside
+              ? 'Comments live on the main timeline. Go back to leave one at the playhead there.'
+              : 'Leave a note at the playhead. Comments are pinned to a timecode and sync to everyone instantly.'}
           </div>
         ) : (
           list.map((c) => (
@@ -163,7 +176,10 @@ export function CommentsPanel() {
           ref={box}
           value={text}
           aria-label="Comment at the playhead"
-          placeholder={canComment ? 'Add a comment at the playhead…' : 'You have view-only access'}
+          aria-describedby={canComment && inside ? note : undefined}
+          placeholder={
+            !canComment ? 'You have view-only access' : inside ? MAIN_ONLY : 'Add a comment at the playhead…'
+          }
           disabled={!canComment}
           rows={2}
           onChange={(e) => {
@@ -182,11 +198,33 @@ export function CommentsPanel() {
           }}
         />
         <div className="composer__foot">
-          <PlayheadTimecode settings={settings} />
+          {/* The playhead inside a compound clip is no place to pin a comment to. What stands in
+              the place of its timecode leads to where there is one, with what was written so far. */}
+          {canComment && inside ? (
+            <>
+              <span id={note} hidden>
+                {MAIN_ONLY}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="composer__back"
+                icon={<CornerLeftUp />}
+                onClick={() => {
+                  box.current?.focus();
+                  cmd.backToParent(depth);
+                }}
+              >
+                Back to main timeline
+              </Button>
+            </>
+          ) : (
+            <PlayheadTimecode settings={settings} />
+          )}
           <Button
             size="sm"
             variant="primary"
-            disabled={!canComment || !text.trim()}
+            disabled={!canComment || inside || !text.trim()}
             onClick={() => {
               // With nothing left to post the button is switched off, under the keyboard that
               // pressed it: that goes back to the box, where the next note is written.

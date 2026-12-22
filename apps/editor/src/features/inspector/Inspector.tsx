@@ -6,6 +6,8 @@ import {
   ArrowUp,
   CaseUpper,
   CloudOff,
+  CopyPlus,
+  CornerRightDown,
   FileWarning,
   FlipHorizontal2,
   FlipVertical2,
@@ -18,12 +20,15 @@ import {
   Sparkles,
   Trash2,
   TriangleAlert,
+  Ungroup,
   Unlink2,
   SlidersHorizontal,
 } from 'lucide-react';
 import {
   useCallback,
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -39,9 +44,12 @@ import {
   fxPath,
   getEffectDef,
   getTransitionDef,
+  isCompound,
   maxTransitionDuration,
   meanSpeed,
   removeEffect,
+  sequenceOf,
+  sequenceSpan,
   setEffectParam,
   shapeOf,
   speedRange,
@@ -66,6 +74,8 @@ import { currentSession, useSession, useSessionMeta } from '../../session/hooks'
 import { cmd, effectiveSelection } from '../../state/commands';
 import { mediaAvailable } from '../../state/media';
 import { beginGesture, commit, patchClips, setClipValues } from '../../state/props';
+import { onlyCompound, usesOf } from '../../state/sequences';
+import { shortcutOf } from '../../state/shortcuts';
 import {
   rampGroups,
   rampLead,
@@ -97,6 +107,7 @@ import {
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { decodeNotice, soundLossNotice } from '../library/fault';
 import { clipName } from '../timeline/describe';
+import { compoundTrouble, speedGates, timesUsed, TROUBLE_SAID } from './compound';
 import {
   ColorField,
   FieldSubject,
@@ -109,6 +120,7 @@ import {
   Section,
   TimecodeField,
   valueOf,
+  Withheld,
 } from './controls';
 import { useLiveClips, useLiveSelect, usePlayheadTick } from './live';
 import { ProjectSettingsForm } from './ProjectSettings';
@@ -162,6 +174,11 @@ export function Inspector() {
     if (revealed.length && !shows) useUI.getState().set({ revealEffects: [] });
   }, [revealed, shows]);
 
+  // The picture and the sound of one compound clip are one thing, by the name the timeline has it
+  // under. One whose compound clip is gone has no name left.
+  const one = useLiveSelect((p) => onlyCompound(p, selection));
+  const label = useLiveSelect((p) => (one ? one.name || nameOfShown(p, one) : null));
+
   let title = 'Project';
   let body: React.ReactNode;
   // The fields of the panel stand for what it shows: these clips, in this order, or this
@@ -174,7 +191,7 @@ export function Inspector() {
       </FieldSubject>
     );
   } else if (clips.length) {
-    title = clips.length === 1 ? clips[0].name || labelFor(clips[0]) : `${clips.length} clips`;
+    title = label ?? (clips.length === 1 ? clips[0].name || labelFor(clips[0]) : `${clips.length} clips`);
     body = (
       <FieldSubject of={clips.map((c) => c.id).join(' ')}>
         <ClipInspector settings={settings} clips={clips} />
@@ -196,7 +213,9 @@ export function Inspector() {
       <div className="panel__head">
         <SlidersHorizontal size={14} style={{ marginLeft: 8, color: 'var(--fg-3)' }} />
         <div className="panel__title insp__title">{title}</div>
-        {clips.length === 1 && !selTrans && <span className="badge">{clips[0].type}</span>}
+        {!selTrans && (one || clips.length === 1) && (
+          <span className="badge">{one ? 'compound' : clips[0].type}</span>
+        )}
         <span className="panel__spacer" />
         {readOnly && <span className="badge badge--amber">Read only</span>}
       </div>
@@ -204,6 +223,9 @@ export function Inspector() {
     </>
   );
 }
+
+/** The name of the compound clip that `c` shows, or what it is where that no longer exists. */
+const nameOfShown = (p: Project, c: Clip) => sequenceOf(p, c.seqId ?? '')?.name || 'Compound clip';
 
 const labelFor = (c: Clip) => (c.type === 'text' ? 'Text' : c.type[0].toUpperCase() + c.type.slice(1));
 
@@ -228,9 +250,16 @@ function ClipInspector({ settings, clips }: { settings: ProjectSettings; clips: 
   const timed = clips.filter((c) => (c.type === 'video' || c.type === 'audio') && !c.freeze);
   const transformable = visual.filter((c) => c.type !== 'adjustment');
   const first = clips[0];
+  const compound = useLiveSelect((p) =>
+    onlyCompound(
+      p,
+      clips.map((c) => c.id),
+    ),
+  );
   return (
     <div className="rows">
       <ClipSection clips={clips} settings={settings} />
+      {compound && <CompoundSection clip={compound} settings={settings} />}
       {first.type === 'text' && first.text && clips.length === 1 && <TextSection clip={first} />}
       {first.type === 'shape' && first.shape && clips.length === 1 && <ShapeSection clip={first} />}
       {first.type === 'solid' && clips.length === 1 && <SolidSection clip={first} />}
@@ -253,6 +282,8 @@ function ClipSection({ clips, settings: s }: { clips: Clip[]; settings: ProjectS
   // One clip of a file, or a shot selected with its linked sound: where everything selected is of
   // one file, what is the matter with that file is said, once.
   const file = clips.every((c) => c.assetId === first.assetId) ? first.assetId : null;
+  // Without a name of its own a compound clip goes by that of what it shows.
+  const calledAfter = useLiveSelect((p) => (isCompound(first) ? nameOfShown(p, first) : labelFor(first)));
   return (
     <Section id="clip" title="Clip">
       {/* A title is known by its text, which is what the timeline shows for it. */}
@@ -263,7 +294,7 @@ function ClipSection({ clips, settings: s }: { clips: Clip[]; settings: ProjectS
             onChange={(name) => patchClips([first.id], { name }, true)}
             onFocus={beginGesture}
             ariaLabel="Clip name"
-            placeholder={labelFor(first)}
+            placeholder={calledAfter}
           />
         </Row>
       )}
@@ -290,6 +321,123 @@ function ClipSection({ clips, settings: s }: { clips: Clip[]; settings: ProjectS
         <span className="mono insp__read">{formatTimecode(Math.max(...clips.map(clipEnd)), s)}</span>
       </Row>
     </Section>
+  );
+}
+
+/**
+ * What is inside a compound clip and what can be done with it: the name it has in the library,
+ * how often it is used, how long its contents are, and anything that keeps it from being shown or
+ * heard. Opening it changes nothing, so someone who may only look has that too.
+ */
+function CompoundSection({ clip, settings: s }: { clip: Clip; settings: ProjectSettings }) {
+  const editable = useSession().canEdit;
+  const seq = clip.seqId as ID;
+  const name = useLiveSelect((p) => sequenceOf(p, seq)?.name ?? null);
+  const uses = useLiveSelect((p) => usesOf(p, seq));
+  const length = useLiveSelect((p) => {
+    const span = sequenceSpan(p, seq);
+    return span ? span.end - span.start : 0;
+  });
+  const trouble = useLiveSelect((p) => compoundTrouble(p, clip));
+  // Opening it and taking it apart put something else into the panel: on the key that asks for it,
+  // or after a question, which hands the keyboard back to the button first. The keyboard goes on
+  // to the way back out, or to what the panel shows then.
+  const handOn = (e: React.SyntheticEvent<HTMLElement>) => {
+    const pressed = e.target as HTMLElement;
+    const next = 'opens' in pressed.dataset ? '.inside__back' : '[aria-label="Inspector"] .section__head';
+    handFocus(pressed, () => document.querySelector<HTMLElement>(next));
+  };
+  return (
+    <Section id="compound" title="Compound clip" looking>
+      {name !== null && (
+        <Row label="Name">
+          <SequenceName key={seq} seq={seq} name={name} editable={editable} />
+        </Row>
+      )}
+      {trouble && (
+        <p className="insp__trouble" data-trouble={trouble}>
+          <TriangleAlert />
+          <span>{TROUBLE_SAID[trouble]}</span>
+        </p>
+      )}
+      {name !== null && (
+        <>
+          <Row label="Used">
+            <span className="insp__read">{timesUsed(uses)}</span>
+          </Row>
+          <Row label="Length">
+            <span className="mono insp__read">{formatTimecode(length, s)}</span>
+          </Row>
+          <div className="insp__acts" onKeyDown={handOn} onFocus={handOn}>
+            <Button size="sm" icon={<CornerRightDown />} data-opens onClick={() => cmd.openCompound(clip.id)}>
+              Open
+            </Button>
+            <Button
+              size="sm"
+              icon={<Ungroup />}
+              disabled={!editable}
+              onClick={() => void cmd.takeApart(clip.id)}
+              {...tip('Put its contents back on this timeline', shortcutOf('take-apart'))}
+            >
+              Take apart
+            </Button>
+            <Button
+              size="sm"
+              icon={<CopyPlus />}
+              disabled={!editable}
+              onClick={() => cmd.makeIndependent(clip.id)}
+              {...tip('Give this clip its own copy, so that changing it changes no other clip')}
+            >
+              Make independent copy
+            </Button>
+          </div>
+        </>
+      )}
+    </Section>
+  );
+}
+
+/**
+ * The name of a compound clip in the library, which every clip that shows it goes by. It is taken
+ * on Enter and when the field is left; Escape gives it up, and so does a name with nothing in it.
+ */
+function SequenceName({ seq, name, editable }: { seq: ID; name: string; editable: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [typed, setTyped] = useState<string | null>(null);
+  const abandoned = useRef(false);
+  const take = () => {
+    if (typed !== null && !abandoned.current && typed.trim()) cmd.renameSequence(seq, typed);
+    abandoned.current = false;
+    setTyped(null);
+  };
+  const latest = useRef(take);
+  useLayoutEffect(() => {
+    latest.current = take;
+  });
+  // A press on another clip selects that clip, and the field is gone before the focus has moved:
+  // like a timecode, the name is taken the moment a press elsewhere begins.
+  const pending = typed !== null;
+  useLayoutEffect(() => {
+    if (!pending) return;
+    const settle = (e: PointerEvent) => {
+      if (!(e.target instanceof Node && box.current?.contains(e.target))) latest.current();
+    };
+    window.addEventListener('pointerdown', settle, true);
+    return () => window.removeEventListener('pointerdown', settle, true);
+  }, [pending]);
+  return (
+    <div
+      ref={box}
+      className="insp__name"
+      inert={!editable}
+      onKeyDownCapture={(e) => {
+        if (e.key === 'Escape') abandoned.current = true;
+        // The Enter that ends a word being composed is not yet the end of the name.
+        else if (e.key === 'Enter' && !e.nativeEvent.isComposing) (e.target as HTMLElement).blur();
+      }}
+    >
+      <TextField value={typed ?? name} onChange={setTyped} onBlur={take} ariaLabel="Compound clip name" />
+    </div>
   );
 }
 
@@ -480,7 +628,8 @@ function TransformSection({ clips, settings }: { clips: Clip[]; settings: Projec
         // held to the half turn either way that the slider covers.
         numberRange={clips.some((c) => c.keyframes.rotation?.length) ? [-3600, 3600] : undefined}
       />
-      {(first.type === 'video' || first.type === 'image') && (
+      {/* What a compound clip shows has the size of the frame: it fits in every way there is. */}
+      {(first.type === 'video' || first.type === 'image') && !clips.some(isCompound) && (
         <Row label="Fit">
           <Select<FitMode>
             value={first.fit}
@@ -703,10 +852,19 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
   // The points of a ramp are shaped for one clip at a time: a shape, a speed or the direction is
   // set on all that is selected.
   const several = groups.length > 1;
-  const sound = groups
+  const sounds = groups
     .flat()
     .map((id) => project.clips[id])
-    .find((c) => c.type === 'audio');
+    .filter((c) => c.type === 'audio');
+  // The sound of a compound clip plays at normal speed or not at all: it has no pitch to keep, and
+  // what would take it off normal speed is refused. Such controls are out of reach and say why.
+  const sound = sounds.some(isCompound) ? undefined : sounds[0];
+  const gates = speedGates(project, effectiveSelection(project), groups);
+  const whyId = useId();
+  const refusal = (why: string | null) =>
+    why === null
+      ? undefined
+      : { 'aria-disabled': true, 'aria-describedby': whyId, ...tip(why), onClick: undefined };
   // Folded for a clip that plays at normal speed, and opened once it no longer does. It never folds
   // by itself while the clip is shown: a drag that passes through 100% would lose the section from
   // under the pointer.
@@ -832,37 +990,44 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
   }
   return (
     <Section id="speed" title="Speed" defaultCollapsed={shown.folded}>
-      <div className="ramp__still" inert={!!ramp}>
-        <Row label="Speed">
-          <Slider
-            value={Math.log2(speed)}
-            min={-3}
-            max={4}
-            onStart={begin}
-            onEnd={end}
-            onChange={(v) => change({ speed: Math.round(Math.pow(2, v) * 100) / 100 })}
-            origin={0}
-            defaultValue={0}
-            disabled={!!ramp}
-            valueText={(v) => `${Math.round(2 ** v * 100)}%${ramp ? ' on average' : ''}`}
-          />
-          <NumberField
-            value={speed}
-            onStart={begin}
-            onEnd={end}
-            onChange={(v) => change({ speed: v })}
-            min={0.05}
-            max={100}
-            step={0.01}
-            scale={100}
-            precision={0}
-            suffix="%"
-            defaultValue={1}
-            disabled={!!ramp}
-            ariaLabel="Speed"
-          />
-        </Row>
-      </div>
+      <Withheld why={gates.speed} name="Speed">
+        <div className="ramp__still" inert={!!ramp}>
+          <Row label="Speed">
+            <Slider
+              value={Math.log2(speed)}
+              min={-3}
+              max={4}
+              onStart={begin}
+              onEnd={end}
+              onChange={(v) => change({ speed: Math.round(Math.pow(2, v) * 100) / 100 })}
+              origin={0}
+              defaultValue={0}
+              disabled={!!ramp}
+              valueText={(v) => `${Math.round(2 ** v * 100)}%${ramp ? ' on average' : ''}`}
+            />
+            <NumberField
+              value={speed}
+              onStart={begin}
+              onEnd={end}
+              onChange={(v) => change({ speed: v })}
+              min={0.05}
+              max={100}
+              step={0.01}
+              scale={100}
+              precision={0}
+              suffix="%"
+              defaultValue={1}
+              disabled={!!ramp}
+              ariaLabel="Speed"
+            />
+          </Row>
+        </div>
+      </Withheld>
+      {(gates.speed ?? gates.ramp) && (
+        <span id={whyId} hidden>
+          {gates.speed ?? gates.ramp}
+        </span>
+      )}
       <Row label="Presets" wrap>
         {[0.25, 0.5, 1, 2, 4].map((v) => (
           <button
@@ -870,6 +1035,7 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
             className="chip"
             aria-pressed={!ramp && first.speed === v}
             onClick={() => cmd.setSpeed(v)}
+            {...(v === 1 ? undefined : refusal(gates.speed))}
           >
             {v}×
           </button>
@@ -879,6 +1045,7 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
         <RampChips
           pressed={ramp ? (shapeOf(ramp, lead.reverse) ?? 'custom') : 'none'}
           onPick={(choice) => cmd.setRamp(choice)}
+          refusal={refusal(gates.ramp)}
         />
       </Row>
       {ramp && (
@@ -901,20 +1068,26 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
             }}
             onSet={(points) => cmd.setRampPoints(points)}
             onSeek={(frame) => cmd.seek(frame)}
-            inert={several}
+            inert={several || gates.ramp !== null}
           />
           {several ? (
             <p className="ramp__note">Select one clip to shape its ramp.</p>
           ) : (
             <div className="ramp__foot">
-              <Button size="sm" variant="ghost" icon={<Plus />} onClick={addPoint}>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<Plus />}
+                disabled={gates.ramp !== null}
+                onClick={addPoint}
+              >
                 Add point
               </Button>
               <Button
                 size="sm"
                 variant="ghost"
                 icon={<Minus />}
-                disabled={at < 0 || ramp.length <= 2}
+                disabled={at < 0 || ramp.length <= 2 || gates.ramp !== null}
                 onClick={removePointAt}
               >
                 Remove point
@@ -923,9 +1096,12 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
           )}
         </div>
       )}
-      <Row label="Reverse">
-        <Switch checked={first.reverse} onChange={(r) => cmd.setReverse(r)} label="Reverse" />
-      </Row>
+      {/* Playing forwards again is never refused. */}
+      <Withheld why={first.reverse ? null : gates.reverse} name="Reverse">
+        <Row label="Reverse">
+          <Switch checked={first.reverse} onChange={(r) => cmd.setReverse(r)} label="Reverse" />
+        </Row>
+      </Withheld>
       {sound && (
         <>
           <Row label="Keep pitch">
@@ -1010,20 +1186,23 @@ function AudioSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
           label="Mute clip"
         />
       </Row>
-      <Row label="Loudness">
-        <MenuButton
-          className="btn btn--sm"
-          label="Normalise loudness"
-          items={[
-            { heading: 'Set the gain so the clip plays at' },
-            { label: '−14 LUFS · streaming, social', onSelect: () => void cmd.normalizeLoudness(-14) },
-            { label: '−16 LUFS · podcast, mobile', onSelect: () => void cmd.normalizeLoudness(-16) },
-            { label: '−23 LUFS · broadcast (EBU R 128)', onSelect: () => void cmd.normalizeLoudness(-23) },
-          ]}
-        >
-          Normalise…
-        </MenuButton>
-      </Row>
+      {/* Loudness is measured of a file, and a compound clip has none. */}
+      {!clips.some(isCompound) && (
+        <Row label="Loudness">
+          <MenuButton
+            className="btn btn--sm"
+            label="Normalise loudness"
+            items={[
+              { heading: 'Set the gain so the clip plays at' },
+              { label: '−14 LUFS · streaming, social', onSelect: () => void cmd.normalizeLoudness(-14) },
+              { label: '−16 LUFS · podcast, mobile', onSelect: () => void cmd.normalizeLoudness(-16) },
+              { label: '−23 LUFS · broadcast (EBU R 128)', onSelect: () => void cmd.normalizeLoudness(-23) },
+            ]}
+          >
+            Normalise…
+          </MenuButton>
+        </Row>
+      )}
     </Section>
   );
 }

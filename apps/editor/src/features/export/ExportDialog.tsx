@@ -36,9 +36,11 @@ import { useUI } from '../../state/ui';
 import { Button, Dialog, NumberField, Segmented, Select, tip, toast } from '../../ui/core';
 import { describeSize } from '../../ui/labels';
 import { spendKeys } from '../../ui/layers';
+import { inside } from '../collab/place';
 import { Row } from '../inspector/controls';
 import { askEncoder, encodingKey } from './encoder';
 import {
+  compoundAt,
   groupProblems,
   hasUnseen,
   refusalNotice,
@@ -171,14 +173,26 @@ const MAX_CAUSES = 2;
 /** Export problems, one sentence per file, each with the places on the timeline it affects. */
 function ProblemList({
   warnings,
-  fps,
+  project,
   onShow,
 }: {
   warnings: ExportWarning[];
-  fps: Fps;
+  /** The main timeline: the clips the problems are named by are on it. */
+  project: Project;
   /** Go to a clip. Left out while an export is running, when leaving would throw it away. */
   onShow?: (place: ProblemPlace) => void;
 }) {
+  const fps: Fps = project.settings;
+  /** Where the problem begins, and the compound clip that the file is inside of there, if it is in one. */
+  const written = (place: ProblemPlace) => {
+    const within = compoundAt(project, place.clipId);
+    return (
+      <>
+        <span className="mono">{formatTimecode(place.frame, fps)}</span>
+        {within !== null && <span className="exp__within">{inside(within)}</span>}
+      </>
+    );
+  };
   return (
     <ul className="exp__problems">
       {groupProblems(warnings).map((g) => (
@@ -189,7 +203,7 @@ function ProblemList({
               Cause: <span className="mono">{cause}</span>
             </span>
           ))}
-          <span className="exp__places mono">
+          <span className="exp__places">
             {g.places.slice(0, MAX_PLACES).map((place) =>
               onShow ? (
                 <button
@@ -199,11 +213,11 @@ function ProblemList({
                   onClick={() => onShow(place)}
                   {...tip('Go to this clip')}
                 >
-                  {formatTimecode(place.frame, fps)}
+                  {written(place)}
                 </button>
               ) : (
                 <span key={place.clipId} className="exp__place">
-                  {formatTimecode(place.frame, fps)}
+                  {written(place)}
                 </span>
               ),
             )}
@@ -622,7 +636,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               <TriangleAlert />
               <div>
                 <b>This export will have gaps.</b>
-                <ProblemList warnings={phase.warnings} fps={s} />
+                <ProblemList warnings={phase.warnings} project={project} />
                 {gapsAdvice}
               </div>
             </div>
@@ -680,7 +694,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               <TriangleAlert />
               <div>
                 <b>The file was written, but not everything is in it.</b>
-                <ProblemList warnings={phase.warnings} fps={s} onShow={show} />
+                <ProblemList warnings={phase.warnings} project={project} onShow={show} />
                 Pick a timecode to go to that clip.
               </div>
             </div>
@@ -770,7 +784,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             <TriangleAlert />
             <div>
               <b>Not everything can be exported.</b>
-              <ProblemList warnings={problems} fps={s} onShow={show} />
+              <ProblemList warnings={problems} project={project} onShow={show} />
               Pick a timecode to go to that clip, or export anyway.
             </div>
           </div>
@@ -934,7 +948,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             )}
             {!range && (
               <p className="form__hint" style={{ margin: 0 }}>
-                Press I and O on the timeline to mark a range.
+                Press I and O {seqPath.length ? 'there' : 'on the timeline'} to mark a range.
               </p>
             )}
             {!audioOnly && (

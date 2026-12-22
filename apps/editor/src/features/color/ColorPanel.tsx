@@ -21,10 +21,12 @@ import {
 } from 'react';
 import {
   clipEnd,
+  clipLabel,
   DEFAULT_GRADE,
   FLAT_CURVE,
   IDENTITY_CURVE,
   INPUT_COLOR_SPACES,
+  isCompound,
   resolveInputSpace,
   trackLabel,
   tracksOf,
@@ -125,6 +127,7 @@ export function ColorPanel() {
   const track = useLiveSelect((p) => (clip ? p.tracks[clip.trackId] : undefined));
   const trackName = useLiveSelect((p) => (track ? track.name || trackLabel(p, track) : ''));
   const locked = !!track?.locked;
+  const called = useLiveSelect((p) => (clip ? clipLabel(p, clip) : ''));
   const [tab, setTab] = useState<Tab>('wheels');
   const tabsRef = useRef<HTMLDivElement>(null);
   const [ink, setInk] = useState({ x: 0, w: 0 });
@@ -225,7 +228,7 @@ export function ColorPanel() {
               {...tip('Click to select this clip')}
             >
               <i style={{ background: 'var(--accent)' }} />
-              <span>{clip.name || clip.type}</span>
+              <span>{called}</span>
               {!grade.enabled && <span className="badge badge--amber">Bypassed</span>}
             </button>
             {locked && (
@@ -1196,7 +1199,11 @@ function LutTab({ grade, set, clip, frozen }: TabProps & { clip: Clip }) {
           </p>
         </>
       ) : (
-        <p className="form__hint">Generated clips (text, shapes, solids) are authored in sRGB.</p>
+        <p className="form__hint">
+          {isCompound(clip)
+            ? 'Each file inside a compound clip has a source colour space of its own. Open the compound clip to set them.'
+            : 'Generated clips (text, shapes, solids) are authored in sRGB.'}
+        </p>
       )}
     </div>
   );

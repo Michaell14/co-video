@@ -221,6 +221,10 @@
   justify-content: space-between;
   margin-top: 6px;
 }
+/* Starts where the text in the box above it does, as the timecode does it stands in for. */
+.composer__back {
+  margin-left: -8px;
+}
 .composer__tc {
   color: var(--fg-3);
   font-size: var(--text-xs);

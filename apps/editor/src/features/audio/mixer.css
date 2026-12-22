@@ -9,6 +9,20 @@
 .mixer__fx[inert] {
   opacity: 0.7;
 }
+/* A long name gives way to what stands at the end of the line. */
+.mixer__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Takes the room of the strips that are not there, beside the mix meter. */
+.mixer__empty {
+  flex: 1 1 0;
+  min-width: 0;
+  height: auto;
+  padding: 16px 10px;
+}
 .mixer__strips {
   display: flex;
   gap: 6px;

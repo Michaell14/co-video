@@ -11,6 +11,7 @@
 }
 /* Out of reach for someone who may not edit (`inert`), and dimmed so that it also looks it. */
 .section__body[inert],
+.insp__name[inert],
 .form[inert] {
   opacity: 0.7;
 }
@@ -58,6 +59,20 @@
    its own, as a link after a sentence has. */
 .insp__cause .insp__linkbtn {
   margin-left: 0;
+}
+/* The name of a compound clip fills its row as any other field does. */
+.insp__name {
+  flex: 1;
+  min-width: 0;
+}
+.insp__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+.insp__acts .btn {
+  flex: 1 1 auto;
 }
 .insp__empty {
   color: var(--fg-3);
@@ -160,6 +175,26 @@
 .subrows .row {
   /* The label gives up what the indent and its rule take, so the controls stay in the section's column. */
   grid-template-columns: 74px minmax(0, 1fr);
+}
+
+/* A row that would only be refused. It keeps its place and says why; without a reason the two
+   boxes are not there. */
+.withheld,
+.withheld__row {
+  display: contents;
+}
+.withheld[data-off] {
+  display: block;
+  border-radius: var(--r-sm);
+}
+.withheld[data-off] .row {
+  opacity: 0.45;
+}
+/* Greyed by its colours, not as a whole: the keyboard stops at it, and its ring is to be seen. */
+.insp .chip[aria-disabled='true'],
+.insp .chip[aria-disabled='true']:hover {
+  background: color-mix(in srgb, var(--bg-3) 45%, transparent);
+  color: color-mix(in srgb, var(--fg-2) 45%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {

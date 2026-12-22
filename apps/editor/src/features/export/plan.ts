@@ -1,4 +1,5 @@
 /** Decisions of the export dialog that need no browser to make, so they can be tested without one. */
+import { clipLabel, isCompound, type Project } from '@tandem/core';
 import type { ExportWarning } from '@tandem/engine';
 
 /**
@@ -44,6 +45,16 @@ export function groupProblems(warnings: readonly ExportWarning[]): ProblemGroup[
   const out = Array.from(groups.values());
   for (const g of out) g.places.sort((a, b) => a.frame - b.frame);
   return out.sort((a, b) => a.places[0].frame - b.places[0].frame);
+}
+
+/**
+ * The name of the compound clip that `clipId`, a clip of the main timeline, is, or null for any
+ * other clip. A problem with a file inside a compound clip is told of the compound clip: without
+ * its name, the place would seem to be that of a clip with the file itself.
+ */
+export function compoundAt(project: Project, clipId: string): string | null {
+  const clip = project.clips[clipId];
+  return clip && isCompound(clip) ? clipLabel(project, clip) : null;
 }
 
 /** Whether `found` holds a problem that is not among the ones already `shown` to the person. */

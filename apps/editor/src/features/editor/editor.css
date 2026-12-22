@@ -102,6 +102,11 @@
   flex: none;
   border-bottom: 1px solid var(--line-1);
 }
+/* A long title gives way to what stands beside it. */
+.panel__head > svg,
+.panel__head > .badge {
+  flex: none;
+}
 .panel__title {
   padding: 0 8px;
   font-size: var(--text-sm);

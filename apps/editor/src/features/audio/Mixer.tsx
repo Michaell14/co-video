@@ -1,9 +1,11 @@
-import { SlidersHorizontal, X } from 'lucide-react';
+import { SlidersHorizontal, VolumeOff, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   clamp,
   DEFAULT_COMPRESSOR,
   DEFAULT_EQ,
+  MAIN,
+  sequenceOf,
   trackLabel,
   tracksOf,
   type ID,
@@ -40,13 +42,17 @@ export function Mixer() {
   useSessionMeta();
   const project = useProject((p) => p);
   const { audio } = tracksOf(project);
+  // The strips are those of the timeline that is open, and what it plays is the mix.
+  const inside = project.seq === MAIN ? null : (sequenceOf(project, project.seq)?.name ?? null);
   const [fx, setFx] = useState<ID | null>(null);
   const fxTrack = audio.find((t) => t.id === fx);
   return (
     <>
       <div className="panel__head">
         <SlidersHorizontal size={14} style={{ marginLeft: 8, color: 'var(--fg-3)' }} />
-        <div className="panel__title">Mixer</div>
+        <div className="panel__title mixer__title" title={inside ?? undefined}>
+          {inside === null ? 'Mixer' : `Mixer — inside “${inside}”`}
+        </div>
         <span className="panel__spacer" />
         {readOnly && <span className="badge badge--amber">Read only</span>}
       </div>
@@ -62,6 +68,13 @@ export function Mixer() {
               readOnly={readOnly}
             />
           ))}
+          {inside !== null && !audio.length && (
+            <div className="empty mixer__empty">
+              <VolumeOff />
+              <b>No sound in here</b>
+              This compound clip has no sound tracks. Add a sound to it and its track is mixed here.
+            </div>
+          )}
           <MasterStrip />
         </div>
         {fxTrack && (

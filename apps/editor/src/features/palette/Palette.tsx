@@ -247,9 +247,9 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
             </div>
           ))}
         </section>
-        {/* Typing into a title is the viewer's: it takes these keys itself, Enter only where no
-            control has the keyboard. They are not in the list above, which is of the keys that
-            work wherever the keyboard is. */}
+        {/* Typing into a title and opening a compound clip are the viewer's: it takes these keys
+            itself, Enter only where no control has the keyboard. They are not in the list above,
+            which is of the keys that work wherever the keyboard is. */}
         <section>
           <h4>Titles</h4>
           {[
@@ -266,6 +266,15 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
               </span>
             </div>
           ))}
+        </section>
+        <section>
+          <h4>Compound clips</h4>
+          <div className="shortcut">
+            <span>Open the selected compound clip</span>
+            <span className="shortcut__keys">
+              <Kbd keys="enter" />
+            </span>
+          </div>
         </section>
         <section>
           <h4>Mouse</h4>
@@ -285,6 +294,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
             ['Add or remove a ramp point', 'Double-click the graph'],
             ['Source monitor to timeline', 'Drag the file’s name'],
             ['Type into a title', 'Double-click it in the viewer'],
+            ['Open a compound clip', 'Double-click it'],
             ['Disable snapping', 'Hold Shift while dragging'],
             ['Fine control', 'Shift / Alt on number fields'],
             ['Reset a control', 'Double-click it'],

@@ -7,7 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { DEFAULT_TEXT, type ID } from '@tandem/core';
+import { DEFAULT_TEXT, findClip, type ID } from '@tandem/core';
 import { fontEpoch, fontStack, layerAtRest, layoutLayer, layoutText, onFontsLoaded } from '@tandem/engine';
 import {
   useLiveProject,
@@ -18,7 +18,7 @@ import {
 } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { eventKeys } from '../../state/keys';
-import { beginGesture, patchClips } from '../../state/props';
+import { beginGesture, commit, patchClips } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { isTyping } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
@@ -150,9 +150,12 @@ function TitleInput({
     return titleField(box, layout, scale);
   }, [text, layer, W, H, scale, fonts]);
 
-  // Why the typing cannot go on, if it cannot. `quiet` is what the person did themselves.
+  // Why the typing cannot go on, if it cannot. `quiet` is what the person did themselves, going to
+  // another timeline of the project included: the title is still where it was.
   const over = !text
-    ? 'removed'
+    ? findClip(project, clipId)
+      ? 'quiet'
+      : 'removed'
     : !editable
       ? 'access'
       : locked
@@ -221,12 +224,17 @@ function TitleInput({
     const el = ref.current;
     return () => {
       if (!el || el.isConnected) return;
-      const now = session.store.get().clips[clipId];
-      if (now?.type === 'text' && !now.text?.content.trim() && said.trim() && session.canEdit) {
+      // Whoever follows someone can be taken to another timeline in the middle of a word: the title
+      // is then on the one that was left.
+      const now = findClip(session.store.get(), clipId);
+      const { type, text } = now?.clip ?? {};
+      if (now && type === 'text' && !text?.content.trim() && said.trim() && session.canEdit) {
         // An empty title would stay on the timeline and show nothing. The inspector's field takes
         // no clip away either, so the title says again what it said before.
-        patchClips([clipId], (c) => ({ text: { ...(c.text ?? DEFAULT_TEXT), content: said } }), true);
-        if (session.store.get().clips[clipId]?.text?.content === said) {
+        const patch = { text: { ...(text ?? DEFAULT_TEXT), content: said } };
+        if (now.seq === session.store.looking()) patchClips([clipId], patch, true);
+        else commit([{ op: 'updateClip', id: clipId, patch }], true);
+        if (findClip(session.store.get(), clipId)?.clip.text?.content === said) {
           toast('The title was left empty: its text from before was put back.', 'info');
         }
       }

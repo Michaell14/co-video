@@ -21,7 +21,9 @@ import {
   X,
   Frame,
   CornerDownRight,
+  CornerLeftUp,
   ArrowDownToLine,
+  SquareStack,
 } from 'lucide-react';
 import {
   useCallback,
@@ -33,26 +35,17 @@ import {
   useSyncExternalStore,
 } from 'react';
 import {
+  MAIN,
   formatTimecode,
   hasKeyframes,
+  isCompound,
   parseTimecode,
   resolveFrame,
   sequenceEnd,
+  sequenceOf,
   type Asset,
-  type Clip,
-  type ClipLayer,
-  type Project,
 } from '@tandem/core';
-import {
-  fontEpoch,
-  layerAtRest,
-  layerCorners,
-  layoutLayer,
-  measureClip,
-  onFontsLoaded,
-  type LayerBox,
-  type Player,
-} from '@tandem/engine';
+import { fontEpoch, layerAtRest, layerCorners, onFontsLoaded, type Player } from '@tandem/engine';
 import {
   useFrame,
   useLiveProject,
@@ -69,14 +62,22 @@ import { eventKeys } from '../../state/keys';
 import { mediaAvailable } from '../../state/media';
 import { beginGesture, setClipValues } from '../../state/props';
 import { goToPeer } from '../../state/sequences';
-import { isTyping, spaceOperates } from '../../state/shortcuts';
+import { isTyping, shortcutOf, spaceOperates } from '../../state/shortcuts';
 import { useUI, type SourceMarks } from '../../state/ui';
-import { IconButton, MenuButton, Slider, tip, cx, Button, hideTip } from '../../ui/core';
+import { IconButton, Kbd, MenuButton, Slider, tip, cx, Button, hideTip } from '../../ui/core';
 import { beginDrag } from '../../ui/dnd';
 import { handFocus, layerOpen } from '../../ui/layers';
+import { inside, openedBy, timelineOf } from '../collab/place';
 import { useCanEdit } from '../timeline/access';
-import { angleStep, pointInQuad, quadCovers, wrapDegrees } from './geometry';
-import { missingPictureAt, pictureNotice, type MissingPicture, type PictureFault } from './mediaNotice';
+import { angleStep, wrapDegrees } from './geometry';
+import {
+  missingPictureAt,
+  pictureNotice,
+  pictureWithin,
+  type MissingPicture,
+  type PictureFault,
+} from './mediaNotice';
+import { boxOf, hides, shownAt, type Shown } from './picking';
 import { selectedLayers } from './selectedLayers';
 import {
   marksOfKnown,
@@ -197,24 +198,14 @@ export function Viewer() {
         <FollowSync />
         {sourceAsset && <SourceMonitor key={sourceAsset} assetId={sourceAsset} />}
       </div>
+      {/* Beside the stage, not in it: the stage scrolls when the picture is larger than it. */}
+      {!sourceAsset && <InsideChip />}
       <Transport />
     </div>
   );
 }
 
 // ─────────────────────────────────────────────────────────────── gizmo ──
-
-interface Target {
-  clip: Clip;
-  layer: ClipLayer;
-  box: LayerBox;
-}
-
-function boxFor(project: Project, layer: ClipLayer): LayerBox | null {
-  const m = measureClip(layer.clip, project);
-  if (!m) return null;
-  return layoutLayer(layer, m.w, m.h, project.settings.width, project.settings.height, 1);
-}
 
 type DragMode = 'move' | 'rotate' | 'scale' | 'scale-x' | 'scale-y';
 
@@ -250,16 +241,16 @@ function Gizmo({ scale }: { scale: number }) {
     dist: number;
     /** Angle of the pointer around the pivot when it was last read, in radians. */
     angle: number;
-    /** The layer to select instead if the press turns out to be a click: it never moves. */
-    click: string | null;
+    /** What to select instead, nothing for null, if the press turns out to be a click: it never moves. */
+    click: { select: string | null } | null;
   } | null>(null);
   const { width: W, height: H } = project.settings;
 
-  const target = useMemo<Target | null>(() => {
+  const target = useMemo<Shown | null>(() => {
     for (const shown of selectedLayers(project, frame, selection)) {
       const layer = shown.clip.id === typing ? layerAtRest(shown) : shown;
-      const box = boxFor(project, layer);
-      if (box) return { clip: layer.clip, layer, box };
+      const box = boxOf(project, layer);
+      if (box) return { layer, box };
     }
     return null;
   }, [project, selection, frame, fonts, typing]);
@@ -273,37 +264,26 @@ function Gizmo({ scale }: { scale: number }) {
   );
 
   /** The top-most visible layer under the pointer. */
-  const layerAt = (e: { clientX: number; clientY: number }): Target | null => {
-    const [x, y] = toFrame(e);
-    const f = Math.floor(player?.getFrame() ?? frame);
-    const layers = resolveFrame(project, f).layers;
-    for (let i = layers.length - 1; i >= 0; i--) {
-      const l = layers[i];
-      const candidates = l.kind === 'clip' ? [l.layer] : [l.b, l.a];
-      for (const c of candidates) {
-        if (!c || c.clip.type === 'adjustment' || project.tracks[c.clip.trackId]?.locked) continue;
-        const box = boxFor(project, c);
-        if (box && pointInQuad(layerCorners(box), x, y)) return { clip: c.clip, layer: c, box };
-      }
-    }
-    return null;
+  const layerAt = (e: { clientX: number; clientY: number }): Shown | null => {
+    const at = resolveFrame(project, Math.floor(player?.getFrame() ?? frame));
+    return shownAt(project, at, ...toFrame(e));
   };
 
   const start = (
     e: React.PointerEvent,
     mode: DragMode,
-    on: Target | null = target,
-    click: string | null = null,
+    on: Shown | null = target,
+    click: { select: string | null } | null = null,
   ) => {
     if (!on || !session.canEdit || e.button !== 0) return;
     e.stopPropagation();
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     const [x, y] = toFrame(e);
-    const { clip, layer, box } = on;
+    const { layer, box } = on;
     beginGesture();
     drag.current = {
       mode,
-      id: clip.id,
+      id: layer.clip.id,
       startX: x,
       startY: y,
       x: layer.v.x,
@@ -325,17 +305,19 @@ function Gizmo({ scale }: { scale: number }) {
    * first. A layer on top that leaves some of the selected one free is the one being pressed: it
    * is selected and dragged in its place. One that covers all of the selected layer would leave
    * no spot to move that layer by, so there the drag stays with the selection and only a click
-   * goes to the layer on top.
+   * goes to the layer on top. A selected compound clip is dragged by all of its frame, also where
+   * nothing in it can be seen: with nothing under it there either, a click is one on the empty
+   * picture and leaves nothing selected.
    */
   const pressBody = (e: React.PointerEvent) => {
-    const hit = tool === 'select' && e.button === 0 ? layerAt(e) : null;
-    if (!target || !hit || hit.clip.id === target.clip.id) return start(e, 'move');
+    const picks = tool === 'select' && e.button === 0;
+    const hit = picks ? layerAt(e) : null;
+    if (picks && !hit) return start(e, 'move', target, { select: null });
+    if (!target || !hit || hit.layer.clip.id === target.layer.clip.id) return start(e, 'move');
     // With Shift the press only changes the selection, which `pick` does as it travels on.
     if (e.shiftKey) return;
-    if (quadCovers(layerCorners(hit.box), layerCorners(target.box))) {
-      return start(e, 'move', target, hit.clip.id);
-    }
-    useUI.getState().select([hit.clip.id]);
+    if (hides(project, hit, target)) return start(e, 'move', target, { select: hit.layer.clip.id });
+    useUI.getState().select([hit.layer.clip.id]);
     start(e, 'move', hit);
   };
 
@@ -392,7 +374,7 @@ function Gizmo({ scale }: { scale: number }) {
     (e.currentTarget as Element).releasePointerCapture(e.pointerId);
     drag.current = null;
     setGuides({ v: false, h: false });
-    if (d.click) useUI.getState().select([d.click]);
+    if (d.click) useUI.getState().select(d.click.select === null ? [] : [d.click.select]);
   };
 
   /** Click-to-select: the top-most visible layer under the pointer. */
@@ -400,17 +382,22 @@ function Gizmo({ scale }: { scale: number }) {
     if (e.button !== 0 || tool !== 'select') return;
     const hit = layerAt(e);
     if (!hit) useUI.getState().clearSelection();
-    else if (e.shiftKey) useUI.getState().toggleSelect(hit.clip.id);
-    else useUI.getState().select([hit.clip.id]);
+    else if (e.shiftKey) useUI.getState().toggleSelect(hit.layer.clip.id);
+    else useUI.getState().select([hit.layer.clip.id]);
   };
 
   /**
-   * Double-clicking a title puts the caret into its text, where the pointer is. Like the handles,
-   * that belongs to laying the picture out: where it is graded or mixed nothing is offered.
+   * Double-clicking goes into what is under the pointer. A compound clip opens on its own
+   * timeline, for whoever may look at the project and wherever it is worked on. A title takes the
+   * caret into its text, where the pointer is: like the handles, that belongs to laying the picture
+   * out, so where it is graded or mixed nothing is offered.
    */
-  const editText = (e: React.MouseEvent) => {
-    const hit = tool === 'select' && workspace === 'edit' ? layerAt(e) : null;
-    if (hit?.clip.type === 'text') cmd.editText(hit.clip.id, { x: e.clientX, y: e.clientY });
+  const goInto = (e: React.MouseEvent) => {
+    const clip = tool === 'select' ? layerAt(e)?.layer.clip : undefined;
+    if (!clip) return;
+    if (isCompound(clip)) cmd.openCompound(clip.id);
+    else if (clip.type === 'text' && editable && workspace === 'edit')
+      cmd.editText(clip.id, { x: e.clientX, y: e.clientY });
   };
 
   // The handles belong to laying a picture out. Where it is graded or mixed they would sit on
@@ -418,16 +405,20 @@ function Gizmo({ scale }: { scale: number }) {
   const outlined = !!target && !playing && workspace === 'edit';
   // A title that is being typed into keeps its outline and gives up its handles: a press on it is
   // for the caret, and the text field that lies over it takes it.
-  const handled = editable && target?.clip.id !== typing;
+  const handled = editable && target?.layer.clip.id !== typing;
   // A drag is held by what is drawn for it. When that goes while the pointer is still down (the
   // access to edit is taken away, playback starts), the release never arrives here: the drag is
   // over then, and is not picked up again by a pointer that merely passes once the handles are back.
+  // A key can go into a compound clip or out of it in the middle of a drag: what is drawn then is
+  // for a clip of the other timeline, and the drag was not of that.
   const held = outlined && handled;
   useEffect(() => {
-    if (held || !drag.current) return;
-    drag.current = null;
-    setGuides({ v: false, h: false });
-  }, [held]);
+    return () => {
+      if (!drag.current) return;
+      drag.current = null;
+      setGuides({ v: false, h: false });
+    };
+  }, [held, project.seq]);
 
   const hs = 5 / scale;
   const sw = 1.25 / scale;
@@ -514,7 +505,7 @@ function Gizmo({ scale }: { scale: number }) {
       viewBox={`0 0 ${W} ${H}`}
       data-readonly={!editable || undefined}
       onPointerDown={pick}
-      onDoubleClick={editable ? editText : undefined}
+      onDoubleClick={goInto}
     >
       {guides.v && <line className="gizmo__guide" x1={W / 2} y1={0} x2={W / 2} y2={H} strokeWidth={sw} />}
       {guides.h && <line className="gizmo__guide" x1={0} y1={H / 2} x2={W} y2={H / 2} strokeWidth={sw} />}
@@ -551,7 +542,11 @@ function MediaNotice() {
           : null;
     const look = () => {
       const now = missingPictureAt(session.store.get(), Math.floor(player.getFrame()), faultOf);
-      setMissing((before) => (before?.name === now?.name && before?.why === now?.why ? before : now));
+      setMissing((before) =>
+        before?.name === now?.name && before?.why === now?.why && before?.within === now?.within
+          ? before
+          : now,
+      );
     };
     let looked = 0;
     const onFrame = () => {
@@ -577,18 +572,30 @@ function MediaNotice() {
     <div className="viewer__media" role="status">
       {missing.why === 'offline' ? <CircleAlert /> : <FileWarning />}
       <span>{pictureNotice(missing)}</span>
+      {missing.within && <span className="viewer__media-in">{pictureWithin(missing)}</span>}
     </div>
   );
 }
 
 // ───────────────────────────────────────────────────────────── presence ──
 
+/**
+ * Where the others point in the picture. A place in a picture says something only to who sees the
+ * same one: the pointers of people on another timeline of the project are left out.
+ */
 function PeerCursors() {
   const peers = usePeers();
+  const { store } = useSession();
+  const open = useProject((p) => p.seq);
+  // Drawn again as compound clips come and go: whoever has one open that is gone is on the main one.
+  useProject((p) => p.sequences);
   return (
     <>
       {peers.map((p) =>
-        p.cursor && p.cursor.area === 'viewer' && typeof p.cursor.y === 'number' ? (
+        p.cursor &&
+        p.cursor.area === 'viewer' &&
+        typeof p.cursor.y === 'number' &&
+        timelineOf(store.get(), p) === open ? (
           <div
             key={p.clientId}
             className="peer-cursor"
@@ -631,12 +638,56 @@ function FollowSync() {
   useEffect(() => {
     if (peer && player) goToPeer(session, peer);
   }, [session, peer, peer?.playhead, peer?.seq, player]);
+  const place = useProject((p) => (peer ? openedBy(p, peer) : null));
   if (!peer) return null;
   return (
     <div className="following" style={{ ['--c' as string]: peer.user.color }}>
-      Following {peer.user.name}
+      <span className="following__who">Following {peer.user.name}</span>
+      {place && <span className="following__place">{inside(place)}</span>}
       <button onClick={() => useUI.getState().set({ following: null })} aria-label="Stop following">
         <X size={12} />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * What the viewer shows while a compound clip is open, and the way back out: the picture is that
+ * of the compound clip alone, which nothing in the picture itself would say. It stands in the
+ * margin the fitted frame leaves above itself, clear of the handles, and is no part of the
+ * picture: a still or an export knows nothing of it.
+ */
+function InsideChip() {
+  const path = useUI((s) => s.seqPath);
+  const following = useUI((s) => s.following !== null);
+  const name = useProject((p) => (p.seq === MAIN ? null : (sequenceOf(p, p.seq)?.name ?? null)));
+  const outer = path.length > 1 ? path[path.length - 2].seq : null;
+  const back = useProject((p) => (outer === null ? null : (sequenceOf(p, outer)?.name ?? null)));
+  if (name === null) return null;
+  const to = back === null ? 'Back to the main timeline' : `Back to “${back}”`;
+  return (
+    <div
+      className="inside"
+      role="group"
+      aria-label={`Inside “${name}”`}
+      data-following={following || undefined}
+    >
+      <SquareStack />
+      <span className="inside__name" title={name}>
+        Inside “{name}”
+      </span>
+      <button
+        className="inside__back"
+        aria-label={to}
+        onClick={(e) => {
+          handFocus(e.currentTarget, () => document.querySelector<HTMLElement>('.transport .play'));
+          cmd.backToParent();
+        }}
+        {...tip(to, shortcutOf('back-to-parent'))}
+      >
+        <CornerLeftUp />
+        Back
+        <Kbd keys={shortcutOf('back-to-parent') ?? ''} />
       </button>
     </div>
   );

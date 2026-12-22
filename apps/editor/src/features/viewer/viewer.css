@@ -112,6 +112,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The compound clip a file is in stays readable beside a long file name, and gives way after it. */
+.viewer__media .viewer__media-in {
+  flex: 0 1 auto;
+  max-width: 45%;
+  margin-left: -2px;
+}
 
 /* Transform handles */
 .gizmo {
@@ -230,6 +236,7 @@ textarea.title-edit::selection {
   display: flex;
   align-items: center;
   gap: 6px;
+  max-width: 44%;
   padding: 3px 4px 3px 10px;
   border-radius: var(--r-full);
   background: var(--c);
@@ -239,7 +246,20 @@ textarea.title-edit::selection {
   box-shadow: var(--shadow-2);
   animation: pop-in var(--dur-2) var(--ease-out);
 }
+.following__who,
+.following__place {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Who it is comes first: where they are gives way before the name does. */
+.following__place {
+  flex-shrink: 20;
+  margin-left: -2px;
+}
 .following button {
+  flex: none;
   display: grid;
   place-items: center;
   width: 18px;
@@ -253,8 +273,104 @@ textarea.title-edit::selection {
   background: color-mix(in srgb, var(--accent-ink) 32%, transparent);
 }
 
+/* Which compound clip the viewer shows. It lies in the margin a fitted frame leaves above itself,
+   low enough to clear a handle on the frame's corner, and ends before the middle, where the handle
+   that turns a clip stands. */
+.inside {
+  position: absolute;
+  top: 5px;
+  left: 8px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: min(340px, calc(50% - 30px));
+  height: 22px;
+  padding: 0 2px 0 8px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--bg-0) 78%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--fg-2);
+  font-size: var(--text-xs);
+}
+.inside > svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.inside__name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inside__back {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  margin-left: 2px;
+  padding: 0 4px 0 5px;
+  border-radius: 4px;
+  color: var(--fg-2);
+  transition:
+    background var(--dur-1) ease,
+    color var(--dur-1) ease;
+}
+.inside__back:hover {
+  background: var(--bg-4);
+  color: var(--fg-1);
+}
+.inside__back svg {
+  width: 12px;
+  height: 12px;
+}
+/* Beside the name of whoever is being followed, which is in the middle, there is half as much room. */
+.inside[data-following] {
+  max-width: calc(28% - 16px);
+}
+.inside .kbd {
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+}
+/* A narrow viewer has no room beside the middle: there it takes the margin below the frame, above
+   the transport bar. A picture that is scrolled has no margin and its scroll bar there, so then it
+   stays at the top, and whoever is followed is named below it. */
+@container (max-width: 520px) {
+  .inside .kbd {
+    display: none;
+  }
+  .inside,
+  .inside[data-following] {
+    max-width: calc(100% - 16px);
+  }
+  .viewer__stage:not(.viewer__stage--scroll) ~ .inside {
+    top: auto;
+    bottom: 49px;
+  }
+  /* As wide as the viewer, it keeps to the margin above the handles on the frame's corners. */
+  .viewer:has(.inside) .following {
+    top: 4px;
+    max-width: calc(100% - 16px);
+  }
+  .viewer:has(.viewer__stage--scroll ~ .inside) .following {
+    top: 32px;
+  }
+  .viewer:has(.inside[data-following]) .viewer__stats {
+    top: 62px;
+  }
+}
+/* What the preview costs, when that is shown, stands under it. */
+.viewer:has(.inside) .viewer__stats {
+  top: 32px;
+}
+
 /* Transport */
 .viewer {
+  position: relative;
   container-type: inline-size;
 }
 .transport {

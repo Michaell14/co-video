@@ -163,6 +163,15 @@
     background var(--dur-1) ease,
     color var(--dur-1) ease;
 }
+.exp__within {
+  display: inline-block;
+  max-width: 220px;
+  margin-left: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
 button.exp__place:hover {
   background: var(--bg-5);
   color: var(--fg-1);
