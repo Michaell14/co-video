@@ -58,7 +58,7 @@ function join(api: Api, project: Project, schema: string | null, doc = 'project'
 }
 
 /** Lay out a small project in a client's document the way the editor does: starter tracks and two clips. */
-function layOut(client: TestClient): ProjectDocument {
+function layOut(client: { doc: Y.Doc }): ProjectDocument {
   const store = new ProjectDocument(client.doc);
   store.initIfEmpty({});
   const [v1] = tracksOf(store.get()).video;
@@ -1084,6 +1084,27 @@ describe('a change the server cannot place yet', () => {
     return [changes[0], changes[1]];
   }
 
+  /**
+   * The same after the page has been loaded again in between: each of `changes` is made under a
+   * client id of its own by a copy of the project that has what came before, `from` first of all. A
+   * document that is given a later one alone places what does not name anything it lacks.
+   */
+  function changesAcrossReloads(from: Y.Doc, changes: ((store: ProjectDocument) => void)[]): Uint8Array[] {
+    let kept = Y.encodeStateAsUpdate(from);
+    return changes.map((change) => {
+      const page = new Y.Doc();
+      Y.applyUpdate(page, kept);
+      const made: Uint8Array[] = [];
+      page.on('update', (update: Uint8Array) => made.push(update));
+      const store = new ProjectDocument(page);
+      change(store);
+      store.destroy();
+      expect(made).toHaveLength(1);
+      kept = Y.encodeStateAsUpdate(page);
+      return made[0];
+    });
+  }
+
   /** Whether a document holds something it could not place. */
   const setAside = (doc: Y.Doc): boolean => doc.store.pendingStructs !== null || doc.store.pendingDs !== null;
 
@@ -1180,6 +1201,137 @@ describe('a change the server cannot place yet', () => {
     expect(setAside(fellow.doc)).toBe(false);
     expect(schemaIn(fellow.doc)).toBe(2);
     expect(fellow.closed || author.closed).toBe(false);
+  });
+
+  /** The id and the name of a clip that shows a sequence: text that is in the document nowhere else. */
+  const SHOWS = 'clip-shows';
+  /** A clip that shows the sequence `seqId`, on the second picture track of the project. */
+  const showing = (store: ProjectDocument, seqId: string) =>
+    makeClip('video', tracksOf(store.get()).video[1].id, {
+      id: SHOWS,
+      name: SHOWS,
+      seqId,
+      start: 200,
+      duration: 30,
+    });
+  const firstOnes: Record<string, (store: ProjectDocument) => void> = {
+    'the first compound clip': (store) => void group(store),
+    'a project written over it that has one': (store) => {
+      const other = layOut({ doc: new Y.Doc() });
+      group(other);
+      store.replaceAll(other.get());
+    },
+    'a project written over it with a clip whose compound clip is gone': (store) => {
+      const other = layOut({ doc: new Y.Doc() });
+      other.commit([{ op: 'addClip', clip: showing(other, 'gone') }]);
+      store.replaceAll(other.get());
+    },
+    'a clip whose compound clip is gone': (store) =>
+      store.commit([{ op: 'addClip', clip: showing(store, 'gone') }]),
+  };
+  for (const [what, make] of Object.entries(firstOnes)) {
+    it(`is not passed on in part to a client that is behind, when it is ${what} and the project has not arrived`, async () => {
+      const { api } = await start();
+      const project = await api.createProject();
+      // Made and gone on with while the server was away, with the page loaded again in between.
+      const begun = new Y.Doc();
+      layOut({ doc: begun }).destroy();
+      const [compound] = changesAcrossReloads(begun, [make]);
+      const texts = ['Compound 1', SHOWS, 'seqId'].filter((text) => Buffer.from(compound).includes(text));
+      expect(texts).toContain('seqId');
+      const whole = new Y.Doc();
+      Y.applyUpdate(whole, Y.encodeStateAsUpdate(begun));
+      Y.applyUpdate(whole, compound);
+      texts.push(...whole.getMap('sequences').keys());
+
+      const old = new Recorder(urlOf(api, project, '1'));
+      await old.has(2);
+      old.send(stateVectorFrame(new Y.Doc()));
+      await old.has(3);
+      const sender = new Recorder(urlOf(api, project, CURRENT));
+      await sender.has(2);
+      sender.send(updateFrame(compound));
+      await stored(api, project, setAside);
+      // Nothing of it is placed, and the client that is behind has been sent nothing.
+      const now = await join(api, project, CURRENT).whenSynced();
+      expect(holdsCompound(now.doc)).toBe(false);
+      expect(now.doc.getMap('clips').size).toBe(0);
+      expect(old.frames.slice(3).filter((frame) => kindOf(frame) === 'sync')).toEqual([]);
+      expect(old.closeCode).toBeNull();
+
+      // The start of the project arrives, and with it all of the other change.
+      sender.send(updateFrame(Y.encodeStateAsUpdate(begun)));
+      expect((await old.over()).closeCode).toBe(WS_CLOSE_SCHEMA_TOO_NEW);
+      await waitFor(() => holdsCompound(now.doc), 'the change that waited');
+      expect(schemaIn(now.doc)).toBe(2);
+      for (const frame of old.frames) {
+        for (const text of [...texts, ALPHA]) expect(Buffer.from(frame).includes(text), text).toBe(false);
+      }
+    });
+  }
+
+  it('is not passed on to a client that is behind when it is the second compound clip, and the first has not arrived', async () => {
+    const { api } = await start();
+    const { project, author } = await laidOut(api);
+    // Two compound clips made while the server was away, the page loaded again in between.
+    const seqs: string[] = [];
+    const [first, second] = changesAcrossReloads(author.doc, [
+      (store) => void seqs.push(group(store, ALPHA)),
+      (store) => void seqs.push(group(store, BETA)),
+    ]);
+    const old = new Recorder(urlOf(api, project, '1'));
+    await old.has(2);
+    old.send(stateVectorFrame(new Y.Doc()));
+    await old.has(3);
+    const sender = new Recorder(urlOf(api, project, CURRENT));
+    await sender.has(2);
+    sender.send(updateFrame(second));
+    await stored(api, project, setAside);
+    expect(holdsCompound(author.doc)).toBe(false);
+    expect(schemaIn(author.doc)).toBe(1);
+    sender.send(updateFrame(first));
+    expect((await old.over()).closeCode).toBe(WS_CLOSE_SCHEMA_TOO_NEW);
+    await waitFor(() => seqs.every((seq) => author.doc.getMap('sequences').has(seq)), 'both compound clips');
+    for (const frame of old.frames) {
+      for (const text of ['Compound 1', 'Compound 2', 'seqId', ...seqs]) {
+        expect(Buffer.from(frame).includes(text), text).toBe(false);
+      }
+    }
+  });
+
+  it('leaves the compound clips that are there closed to a client that is behind, while a change to one waits', async () => {
+    const { api } = await start();
+    const { project, author, seq } = await withCompound(api);
+    // Somebody else on the project does two things, and the server is sent the second one only.
+    const page = new Y.Doc();
+    Y.applyUpdate(page, Y.encodeStateAsUpdate(author.doc));
+    const made: Uint8Array[] = [];
+    page.on('update', (update: Uint8Array) => made.push(update));
+    const store = new ProjectDocument(page);
+    store.commit([{ op: 'updateClip', id: BETA, patch: { opacity: 0.5 } }]);
+    store.commit([{ op: 'updateSequence', id: seq, patch: { name: 'Opening' } }]);
+    store.destroy();
+    expect(made).toHaveLength(2);
+    const sender = new Recorder(urlOf(api, project, CURRENT));
+    await sender.has(2);
+    sender.send(updateFrame(made[1]));
+    await stored(api, project, setAside);
+    // What it takes away is gone already. The number that shuts out who cannot read this is not.
+    const now = await join(api, project, CURRENT).whenSynced();
+    expect(holdsCompound(now.doc)).toBe(true);
+    expect(schemaIn(now.doc)).toBe(2);
+    const old = await new Recorder(urlOf(api, project, '1')).over();
+    expect(old.closeCode).toBe(WS_CLOSE_SCHEMA_TOO_NEW);
+    expect(old.frames.map(kindOf)).toEqual(['control']);
+    expect((await new Recorder(urlOf(api, project, null)).over()).refusal?.status).toBe(UPGRADE_REQUIRED);
+    sender.send(updateFrame(made[0]));
+    await waitFor(
+      () =>
+        !setAside(now.doc) &&
+        (now.doc.getMap('sequences').get(seq) as Y.Map<unknown>)?.get('name') === 'Opening',
+      'both changes',
+    );
+    expect(schemaIn(now.doc)).toBe(2);
   });
 
   it('reaches a client that is behind whole once it is placed, when it is a plain change', async () => {

@@ -3,7 +3,7 @@
  * snapshot that the rest of the app reads.
  *
  * Document layout (all top-level Y.Maps):
- *   meta       { schema }
+ *   meta       { schema }                       ← the layout it is written in (see `sayCompound`)
  *   settings   flat ProjectSettings fields
  *   assets     id → Y.Map(flat Asset fields)
  *   tracks     id → Y.Map(flat Track fields)      ← the tracks of the main timeline
@@ -48,10 +48,20 @@ import {
 import { getEffectDef, type ParamDef } from './effects';
 import { conformEasing } from './keyframes';
 import { overlappingPairs, roundedTogether, separateClips } from './overlaps';
-import { inStep } from './query';
+import { clipEnd, inStep } from './query';
 import { conformRamp } from './ramp';
-import { clipAtFps, everySequence, findClip, projectOf, rootOf, sequenceOf, viewOf } from './sequences';
-import { type Fps, clipAtRate, fpsOf, sameRate } from './time';
+import {
+  below,
+  clipAtFps,
+  everySequence,
+  findClip,
+  projectOf,
+  rootOf,
+  sequenceOf,
+  sequenceSpan,
+  viewOf,
+} from './sequences';
+import { type Fps, clipAtRate, fpsOf, framesToSeconds, sameRate, secondsToFrame } from './time';
 import { getTransitionDef } from './transitions';
 import type {
   Asset,
@@ -692,8 +702,9 @@ const STEP_VALUES = 'tandem.values';
 /** Where an undo step keeps how far through this client's writes its values have been noted. */
 const STEP_NOTED = 'tandem.noted';
 /**
- * Where an undo step keeps the place it left each clip in that it moved or trimmed: both where the
- * clip starts and how long it is, though the step wrote only one of the two (see `atStepRate`).
+ * Where an undo step keeps the place it left each clip in that it moved, trimmed or slipped: where
+ * the clip starts, how long it is and where it begins in what it shows, though the step may have
+ * written only one of the three (see `atStepRate` and `retime`).
  */
 const STEP_PLACES = 'tandem.places';
 /**
@@ -711,7 +722,7 @@ type UndoStep = Y.UndoManager['undoStack'][number];
 /** A map that holds single values: the settings, the markers, the folders, or one asset, track or clip. */
 type ValueMap = Y.Map<unknown>;
 type StepValues = Map<ValueMap, Map<string, unknown>>;
-type Place = Pick<Clip, 'start' | 'duration'>;
+type Place = Pick<Clip, 'start' | 'duration' | 'sourceIn'>;
 type StepPlaces = Map<ID, Place>;
 type StepPitch = Map<ValueMap, Map<string, Y.ID | null>>;
 
@@ -774,6 +785,120 @@ function standsFor(now: Y.Item, was: Y.Item): void {
 /** The fields that say where a clip is. A change of frame rate writes them whether they change or not. */
 const PLACEMENT: ReadonlySet<string> = new Set(['start', 'duration']);
 
+/** The frames that the clips of a sequence cover (see `sequenceSpan`). */
+type Span = { start: number; end: number };
+
+/**
+ * Whether a compound clip, with its frames counted at the rate `at`, plays its sequence as it is
+ * and shows nothing outside the frames `shown` that the sequence covers. One frame past the end
+ * counts as inside: it shows the last one (see `innerFrameAt`).
+ */
+function keepsTo(c: Clip, at: Fps, shown: Span): boolean {
+  if (c.speed !== 1 || c.ramp || c.reverse || c.freeze) return false;
+  const begins = secondsToFrame(c.sourceIn, at);
+  return begins >= shown.start && begins + c.duration <= shown.end + 1;
+}
+
+/**
+ * The frames that the clips of a sequence may have covered at another frame rate, when they cover
+ * `now` at one `k` times that: at the most, every frame that comes to one of these, and every frame
+ * that these come to.
+ */
+const beforeRate = ({ start, end }: Span, k: number): Span => ({
+  start: Math.min(Math.ceil((start - 0.5) / k), Math.round(start / k)),
+  end: Math.max(Math.floor((end + 0.5) / k), Math.round(end / k)),
+});
+
+/** A compound clip that may have to be held to its contents (see `heldToContents`). */
+interface Kept {
+  /** Whether it kept to them at the rate it comes from, given the frames they cover now. */
+  did: (shown: Span) => boolean;
+  /** What of it is to stay as it is, for it may be what somebody has set. */
+  stay?: ReadonlySet<string>;
+}
+
+/**
+ * What to change of the compound clips in `kept` for them to keep to their contents.
+ *
+ * In `p` each clip has been re-timed by itself, and what a compound clip shows has been too, or is
+ * back at the numbers it had before a change of rate. Rounded each on their own, the clip can come
+ * to begin before its contents or to run past them, and would show nothing there. It is held to
+ * them then, the way a change of rate holds it (`changeFrameRate`): it begins on their first
+ * frame, or as much earlier in its sequence as it would run past the one frame that is let be, and
+ * where there is no room for that it ends sooner.
+ *
+ * The innermost go first: where a compound clip ends can be where the contents of the next one end.
+ */
+function heldToContents(p: Project, kept: ReadonlyMap<ID, Kept>): Map<ID, Partial<Clip>> {
+  const out = new Map<ID, Partial<Clip>>();
+  const inside = new Map<ID, ID[]>();
+  for (const id of kept.keys()) {
+    const seq = findClip(p, id)?.seq;
+    if (seq !== undefined) inside.set(seq, [...(inside.get(seq) ?? []), id]);
+  }
+  const order = Array.from(inside.keys(), (seq) => ({ seq, depth: below(p, seq) }));
+  for (const { seq } of order.sort((a, b) => a.depth - b.depth)) {
+    const edits: Edit[] = [];
+    for (const id of inside.get(seq) ?? []) {
+      const c = findClip(p, id)?.clip;
+      const shown = c?.seqId ? sequenceSpan(p, c.seqId) : null;
+      const { did, stay } = kept.get(id) as Kept;
+      if (!c || !shown || !did(shown)) continue;
+      const at = secondsToFrame(c.sourceIn, p.settings);
+      const begins = stay?.has('sourceIn')
+        ? at
+        : Math.max(shown.start, Math.min(at, shown.end + 1 - c.duration));
+      const duration = stay?.has('duration')
+        ? c.duration
+        : Math.max(1, Math.min(c.duration, shown.end + 1 - begins));
+      if (begins === at && duration === c.duration) continue;
+      const patch: Partial<Clip> = { duration };
+      if (begins !== at) patch.sourceIn = framesToSeconds(begins, p.settings);
+      out.set(id, patch);
+      edits.push({ op: 'updateClip', id, patch });
+    }
+    p = applyEdits(p, edits);
+  }
+  return out;
+}
+
+/**
+ * Whether where the compound clip `c` of `p` begins in its sequence, or how long it is, is still what
+ * a step left there, when it left the clip at `left` at the frame rate `from` and the rate has been
+ * changed since: whether nobody but the change of rate has written it.
+ *
+ * It is when it is what the old number comes to, a length a frame either side of that. And a change
+ * of rate holds a compound clip to its contents (`changeFrameRate`): where the clip would run past
+ * them it begins earlier in its sequence, and where there is no room for that it is shorter. Which
+ * numbers that gives is worked out here, for a clip can come to end where such a one does in
+ * another way: one that is trimmed at its head. That one starts elsewhere than the change of rate
+ * put it and ends where it did, while one that was moved does neither.
+ */
+function onlyRetimed(p: Project, c: Clip, key: 'duration' | 'sourceIn', left: Place, from: Fps): boolean {
+  const k = fpsOf(p.settings) / fpsOf(from);
+  const at = secondsToFrame(c.sourceIn, p.settings);
+  const begins = Math.round(secondsToFrame(left.sourceIn, from) * k);
+  const length = left.duration * k;
+  if (key === 'sourceIn' ? at === begins : Math.abs(c.duration - length) <= 1) return true;
+  const shown = c.seqId === null ? null : sequenceSpan(p, c.seqId);
+  if (!shown) return false;
+  const end = Math.round((left.start + left.duration) * k);
+  if (c.start !== Math.round(left.start * k) && clipEnd(c) === end) return false;
+  for (let n = Math.max(1, Math.ceil(length - 1)); n <= length + 1; n++) {
+    const held = Math.max(shown.start, Math.min(begins, shown.end + 1 - n));
+    if (at === held && c.duration === Math.max(1, Math.min(n, shown.end + 1 - held))) return true;
+  }
+  return false;
+}
+
+/** Whether where `c` begins, or how long it is, comes to what `left` has when it is taken from the rate `at` to `to`. */
+function comesTo(c: Clip, at: Fps, key: 'duration' | 'sourceIn', left: Place, to: Fps): boolean {
+  const k = fpsOf(to) / fpsOf(at);
+  return key === 'duration'
+    ? Math.abs(c.duration * k - left.duration) <= 1
+    : Math.round(secondsToFrame(c.sourceIn, at) * k) === secondsToFrame(left.sourceIn, to);
+}
+
 /** What an undo or redo wrote: the fields of each clip (`true` for a clip put there whole) and the markers. */
 interface StepWrites {
   clips: Map<ID, Set<string> | true>;
@@ -792,12 +917,7 @@ const noWrites = (): StepWrites => ({ clips: new Map(), markers: new Set() });
  * where a compound clip begins in its sequence, when the frame its seconds read as is no longer
  * the one the clips inside were rounded to.
  */
-function retimed(
-  c: Clip,
-  k: number,
-  at: Partial<Clip>,
-  stale: (key: string) => boolean,
-): Record<string, unknown> {
+function retimed(c: Clip, k: number, at: Partial<Clip>, stale: (key: string) => boolean): Partial<Clip> {
   const patch = Object.fromEntries(Object.entries(at).filter(([key]) => stale(key)));
   if ('duration' in patch && !('start' in patch)) patch.duration = Math.max(1, Math.round(c.duration * k));
   return patch;
@@ -871,6 +991,8 @@ export class ProjectStore {
   private readonly clipSeq = new Map<ID, ID>();
   /** Whether the document says it was written by code newer than this (see `newer`). */
   private isNewer: boolean;
+  /** The client id under which this store last saw to it that the document says so (see `sayCompound`). */
+  private saidBy: number | null = null;
   private listeners = new Set<Listener>();
   private metaListeners = new Set<Listener>();
   /** Bumps whenever the undo / redo stacks change. */
@@ -1090,7 +1212,9 @@ export class ProjectStore {
   initIfEmpty(settings: Partial<ProjectSettings> = {}): void {
     if (!this.isEmpty() || this.isNewer) return;
     this.doc.transact(() => {
-      this.yMeta.set('schema', BASE_SCHEMA);
+      // Never less than the document says: what is of a newer layout can be on its way here still.
+      const schema = this.yMeta.get('schema');
+      if (!(typeof schema === 'number' && schema > BASE_SCHEMA)) this.yMeta.set('schema', BASE_SCHEMA);
       const s = { ...DEFAULT_SETTINGS, ...settings };
       for (const [k, v] of Object.entries(s)) this.ySettings.set(k, v);
       for (const t of starterTracks()) this.writeTrack(t);
@@ -1199,6 +1323,7 @@ export class ProjectStore {
     const inside = Object.entries(everySequence(project)).filter(([id]) => id !== MAIN);
     this.undoManager.stopCapturing();
     this.doc.transact(() => {
+      if (holdsCompound(project)) this.sayCompound();
       for (const m of [
         this.ySettings,
         this.yAssets,
@@ -1525,7 +1650,8 @@ export class ProjectStore {
    * The last value the step has written under each key, read off the document while it still holds
    * them all: a transaction's own values are intact until the transaction is wound up. A step grows
    * with every commit of a gesture, and only what has been added since the last time is read. With
-   * a value that places a clip goes the whole place the clip is left in.
+   * a value that places a clip, or says where it begins in what it shows, goes the whole place the
+   * clip is left in.
    */
   private noteValues(step: UndoStep): void {
     let values = step.meta.get(STEP_VALUES) as StepValues | undefined;
@@ -1557,9 +1683,11 @@ export class ProjectStore {
           const on = item.content.getContent()[last] === true;
           this.notePitch(step, parent, on ? Y.createID(client, item.id.clock + last) : null);
         }
-        if (!PLACEMENT.has(item.parentSub) || parent._item?.parent !== this.yClips) continue;
+        if (!PLACEMENT.has(item.parentSub) && item.parentSub !== 'sourceIn') continue;
+        if (parent._item?.parent !== this.yClips) continue;
         const clip = this.allClips.get(parent._item.parentSub as ID);
-        if (clip) places.set(clip.id, { start: clip.start, duration: clip.duration });
+        if (clip)
+          places.set(clip.id, { start: clip.start, duration: clip.duration, sourceIn: clip.sourceIn });
       }
     }
     // Which speed and which ramp each clip had whose Keep pitch the step switched on, when it did
@@ -1617,7 +1745,9 @@ export class ProjectStore {
 
   /**
    * The undo manager takes a step back by looking at what stands under each key now, and four
-   * things mislead it. They are put right before it looks.
+   * things mislead it. They are put right before it looks. And what it puts back is written by this
+   * client, whoever wrote it before: when something of a compound clip is among it, the document
+   * says first that it holds one (`sayCompound`).
    *
    * - A value the step wrote may since have been written again by someone else without being
    *   changed: a change of frame rate writes the place of every clip, moved or not, and what it
@@ -1643,13 +1773,13 @@ export class ProjectStore {
   private prepare(step: UndoStep, type: 'undo' | 'redo'): void {
     const values = step.meta.get(STEP_VALUES) as StepValues | undefined;
     const setsRate = this.setsRate(step);
-    const k = fpsOf(this.project.settings) / fpsOf(stepRate(step));
     /**
      * The keys under which nothing is to be put back: the step's value is gone and nothing has
      * come in its place, or it is one the step leaves standing (`leavePitch`).
      */
     const gone = new Map<ValueMap, Set<string>>();
     const retired = Y.createDeleteSet();
+    let compound = false;
     this.doc.transact((tr) => {
       eachValue(tr, step.insertions, (mine) => {
         if (!mine.deleted || Y.isDeleted(step.deletions, mine.id)) return;
@@ -1659,7 +1789,7 @@ export class ProjectStore {
         const last = this.latest(tr, mine);
         if (!last?.deleted) return;
         const own = values?.get(map);
-        const same = (is: unknown): boolean => this.sameValue(map, key, own?.get(key), is, k);
+        const same = (is: unknown): boolean => this.sameValue(step, map, key, own?.get(key), is);
         // On from there to the value that stands now, for as long as each one on the way reads as
         // the step's own. There can be several: what stands in for a length is written again when
         // an undo of this session puts the clip somewhere else (`atStepRate`).
@@ -1682,12 +1812,17 @@ export class ProjectStore {
       if (type === 'undo') this.leavePitch(tr, step, gone);
       eachValue(tr, step.deletions, (was) => {
         this.unlinkCollected(was);
+        const map = ((was.parent as ValueMap)._item?.parent ?? was.parent) as Y.Map<Y.Map<unknown>>;
+        compound ||= was.content
+          .getContent()
+          .some((value) => this.isOfCompound(map, was.parentSub as string, value));
         if (!gone.get(was.parent as ValueMap)?.has(was.parentSub as string)) return;
         if (!(was.content instanceof Y.ContentAny) || Y.isDeleted(step.insertions, was.id)) return;
         const ranges = retired.clients.get(was.id.client) ?? [];
         ranges.push({ clock: was.id.clock, len: 1 });
         retired.clients.set(was.id.client, ranges);
       });
+      if (compound) this.sayCompound();
     });
     if (retired.clients.size) step.insertions = Y.mergeDeleteSets([step.insertions, retired]);
     this.retired = retired;
@@ -1721,11 +1856,13 @@ export class ProjectStore {
   }
 
   /**
-   * Whether `is` is the value `was` under the same key, as `was` reads at a frame rate `k` times
-   * the one it was written at.
+   * Whether `is` is the value `was` under the same key, as `was`, which `step` wrote, reads at the
+   * present frame rate.
    */
-  private sameValue(map: ValueMap, key: string, was: unknown, is: unknown, k: number): boolean {
+  private sameValue(step: UndoStep, map: ValueMap, key: string, was: unknown, is: unknown): boolean {
     if (deepEqual(was, is)) return true;
+    const from = stepRate(step);
+    const k = fpsOf(this.project.settings) / fpsOf(from);
     if (sameRate(k)) return false;
     if (map === this.yMarkers) {
       const marker = readMarker(key, was);
@@ -1741,8 +1878,22 @@ export class ProjectStore {
     const before = holding(was);
     const after = holding(is);
     if (!before || !after) return false;
-    // A length is re-timed from both ends of its clip, and comes out a frame either side of this.
-    if (key === 'duration') return Math.abs(after.duration - before.duration * k) <= 1;
+    if (key === 'duration' || key === 'sourceIn') {
+      const id = map._item.parentSub as ID;
+      const clip = this.allClips.get(id);
+      const left = (step.meta.get(STEP_PLACES) as StepPlaces | undefined)?.get(id);
+      if (clip && clip.seqId !== null && left)
+        return onlyRetimed(
+          this.project,
+          { ...clip, [key]: after[key] },
+          key,
+          { ...left, [key]: before[key] },
+          from,
+        );
+      // A length is re-timed from both ends of its clip, and comes out a frame either side of this.
+      // Where a clip begins in its file is no matter of frames, and a change of rate leaves it.
+      return key === 'duration' && Math.abs(after.duration - before.duration * k) <= 1;
+    }
     const there: Partial<Clip> = clipAtRate(before, k);
     return key in there && deepEqual(there[key as keyof Clip], after[key as keyof Clip]);
   }
@@ -1858,7 +2009,7 @@ export class ProjectStore {
     const now = fpsOf(this.project.settings);
     const back = now / fpsOf(stepRate(step));
     const rest = now / fpsOf(stepRate(filed));
-    if (!sameRate(back) || !sameRate(rest)) this.retime(step, stepRate(step), stepRate(filed), written);
+    if (!sameRate(back) || !sameRate(rest)) this.retime(step, found, stepRate(filed), written);
     else this.keepInStep(step, found, written);
     this.makeRoom(step, filed, written, !sameRate(back), !sameRate(rest));
     for (const extra of stack.splice(stack.indexOf(filed) + 1)) {
@@ -2032,8 +2183,8 @@ export class ProjectStore {
    * - what it left alone, when the step is itself a change of rate: the clip someone else has
    *   added or moved since, which was never part of it.
    *
-   * Both are re-timed here: the first from the rate `was`, which the step was recorded at, the
-   * second from the rate `left`, which the document had until just now. Where a clip is has two
+   * Both are re-timed here: the first from the rate the step was recorded at, the second from the
+   * rate `left`, which the document had until just now. Where a clip is has two
    * halves, and a step that put back only one of them takes the clip across by both wherever the
    * other is known at the step's rate (`atStepRate`).
    *
@@ -2043,58 +2194,110 @@ export class ProjectStore {
    * the rate that is being left, which reads at any other rate as the frame the clips inside are
    * rounded to; and one that nobody has set is exactly what a change of rate that is taken back
    * has to leave.
+   *
+   * A compound clip that kept to its contents before all this still does afterwards
+   * (`heldToContents`). `found` is the project as the undo or redo found it.
    */
-  private retime(step: UndoStep, was: Fps, left: Fps, written: StepWrites): void {
+  private retime(step: UndoStep, found: Project, left: Fps, written: StepWrites): void {
     const { markers } = this.project.sequences[MAIN];
     const now = rateOf(this.project.settings);
+    const was = stepRate(step);
     const back = fpsOf(now) / fpsOf(was);
     const rest = fpsOf(now) / fpsOf(left);
     // A step that changed the rate left its clips at the rate it set, not at the one it began at.
-    const places = this.setsRate(step) ? undefined : (step.meta.get(STEP_PLACES) as StepPlaces | undefined);
+    const leftAt = step.meta.get(STEP_PLACES) as StepPlaces | undefined;
+    const places = this.setsRate(step) ? undefined : leftAt;
+    // Everything is worked out first and written then, each value once: someone who has to take
+    // back what they did to a clip finds the value that stands in for theirs next to it.
+    const edits: Edit[] = [];
+    const writes: (() => void)[] = [];
+    let held: ReadonlyMap<ID, Partial<Clip>> = new Map();
+    const give = (id: ID, patch: Partial<Clip>, always?: ReadonlySet<string>): void => {
+      edits.push({ op: 'updateClip', id, patch });
+      writes.push(() =>
+        this.patchEntity(this.yClips, id, { ...patch, ...held.get(id) }, CLIP_DEFAULTS, always),
+      );
+    };
+    /** The compound clips to hold to what they show. */
+    const kept = new Map<ID, Kept>();
+    if (!sameRate(back)) {
+      for (const [id, fields] of written.clips) {
+        const c = this.allClips.get(id);
+        if (!c) continue;
+        const placed = fields === true ? null : atStepRate(c, fields, places?.get(id), back);
+        const stale = (key: string): boolean =>
+          fields === true || fields.has(key) || (!!placed && PLACEMENT.has(key));
+        const at = clipAtFps(placed ?? c, was, now);
+        give(id, retimed(placed ?? c, back, at, stale));
+        // The clip as the step gave it back, at the step's rate: what it did not put back stands
+        // for what it had left there. Where somebody has set that since, the two of them have made
+        // the clip what it is, and it is no more held to its contents than at one rate.
+        const stood = fields === true ? c : places?.get(id);
+        if (c.seqId === null || !stood || !(stale('sourceIn') || stale('start') || stale('duration')))
+          continue;
+        const then = fields === true ? undefined : findClip(found, id)?.clip;
+        // Nobody has when it is what the change of rate has made of it. It can also be what that was
+        // made of, when the change has been taken back since. Whether it is that or was set a frame
+        // away from it cannot be told, so then it stays, and what the step put back gives way.
+        const stay = new Set(
+          (['duration', 'sourceIn'] as const).filter(
+            (key) => then && !stale(key) && !onlyRetimed(found, then, key, stood, was),
+          ),
+        );
+        if (then && !Array.from(stay).every((key) => comesTo(then, now, key, stood, was))) continue;
+        const given: Clip = {
+          ...c,
+          duration: stale('duration') ? (placed ?? c).duration : stood.duration,
+          sourceIn: stale('sourceIn') ? c.sourceIn : stood.sourceIn,
+        };
+        kept.set(id, { did: (shown) => keepsTo(given, was, beforeRate(shown, back)), stay });
+      }
+      for (const id of written.markers) {
+        if (!Object.hasOwn(markers, id)) continue;
+        const frame = Math.round(markers[id].frame * back);
+        if (frame !== markers[id].frame) writes.push(() => this.yMarkers.set(id, { ...markers[id], frame }));
+      }
+    }
+    if (!sameRate(rest)) {
+      // A change of rate writes where every clip is and where every marker is, so a place the
+      // step did not put back is one that somebody has set since, at the rate that is being
+      // left. It is re-timed and written here in the same way, changed or not: taking the step
+      // the other way then puts back exactly what that person had set. For the other fields the
+      // step holds only what the change altered: one that reads the same at both rates (taking
+      // it from this rate to the other would not alter it) is one the change never touched, and
+      // it stays exactly as it is.
+      for (const c of this.allClips.values()) {
+        const fields = written.clips.get(c.id);
+        if (fields === true) continue;
+        const unmoved: Partial<Clip> = clipAtRate(c, 1 / rest);
+        const patch = retimed(
+          c,
+          rest,
+          clipAtRate(c, rest),
+          (key) =>
+            !fields?.has(key) &&
+            (PLACEMENT.has(key) || !deepEqual(unmoved[key as keyof Clip], c[key as keyof Clip])),
+        );
+        give(c.id, patch, PLACEMENT);
+        // A compound clip that nobody has placed, trimmed or slipped since is as it was before the
+        // step, whatever it showed then.
+        const untouched =
+          fields?.has('start') &&
+          fields.has('duration') &&
+          (fields.has('sourceIn') || c.sourceIn === leftAt?.get(c.id)?.sourceIn);
+        if (c.seqId === null || untouched) continue;
+        const then = findClip(found, c.id)?.clip;
+        const shown = sequenceSpan(found, c.seqId);
+        if (then && shown && keepsTo(then, left, shown)) kept.set(c.id, { did: () => true });
+      }
+      for (const m of Object.values(markers)) {
+        if (written.markers.has(m.id)) continue;
+        writes.push(() => this.yMarkers.set(m.id, { ...m, frame: Math.round(m.frame * rest) }));
+      }
+    }
+    if (kept.size) held = heldToContents(applyEdits(this.project, edits), kept);
     this.doc.transact(() => {
-      if (!sameRate(back)) {
-        for (const [id, fields] of written.clips) {
-          const c = this.allClips.get(id);
-          if (!c) continue;
-          const placed = fields === true ? null : atStepRate(c, fields, places?.get(id), back);
-          const stale = (key: string): boolean =>
-            fields === true || fields.has(key) || (!!placed && PLACEMENT.has(key));
-          const at = clipAtFps(placed ?? c, was, now);
-          this.patchEntity(this.yClips, id, retimed(placed ?? c, back, at, stale), CLIP_DEFAULTS);
-        }
-        for (const id of written.markers) {
-          if (!Object.hasOwn(markers, id)) continue;
-          const frame = Math.round(markers[id].frame * back);
-          if (frame !== markers[id].frame) this.yMarkers.set(id, { ...markers[id], frame });
-        }
-      }
-      if (!sameRate(rest)) {
-        // A change of rate writes where every clip is and where every marker is, so a place the
-        // step did not put back is one that somebody has set since, at the rate that is being
-        // left. It is re-timed and written here in the same way, changed or not: taking the step
-        // the other way then puts back exactly what that person had set. For the other fields the
-        // step holds only what the change altered: one that reads the same at both rates (taking
-        // it from this rate to the other would not alter it) is one the change never touched, and
-        // it stays exactly as it is.
-        for (const c of this.allClips.values()) {
-          const fields = written.clips.get(c.id);
-          if (fields === true) continue;
-          const unmoved: Partial<Clip> = clipAtRate(c, 1 / rest);
-          const patch = retimed(
-            c,
-            rest,
-            clipAtRate(c, rest),
-            (key) =>
-              !fields?.has(key) &&
-              (PLACEMENT.has(key) || !deepEqual(unmoved[key as keyof Clip], c[key as keyof Clip])),
-          );
-          this.patchEntity(this.yClips, c.id, patch, CLIP_DEFAULTS, PLACEMENT);
-        }
-        for (const m of Object.values(markers)) {
-          if (!written.markers.has(m.id))
-            this.yMarkers.set(m.id, { ...m, frame: Math.round(m.frame * rest) });
-        }
-      }
+      for (const write of writes) write();
     }, this.origin);
   }
 
@@ -2210,9 +2413,71 @@ export class ProjectStore {
     for (const [k, v] of Object.entries(entity)) {
       if (k === 'id' || v === undefined) continue;
       if (skipDefaults && k in skipDefaults && deepEqual(skipDefaults[k], v)) continue;
+      if (this.isOfCompound(map, k, v)) this.sayCompound();
       m.set(k, v);
     }
+    // Only now is anything of it in the document, behind what `sayCompound` has written.
     map.set(entity.id as string, m);
+  }
+
+  /**
+   * Whether `value`, under the field `key` of an entity of `map`, is something only code that knows
+   * compound clips can read: anything of the entry of one or of a track inside one, that a clip
+   * shows one (whether there is such a sequence or not), or that a clip is on a track inside one,
+   * or on one that was: whoever has not heard that the track is gone has the clip in there still.
+   */
+  private isOfCompound(map: Y.Map<Y.Map<unknown>>, key: string, value: unknown): boolean {
+    if (map === this.ySequences || map === this.ySeqTracks) return true;
+    if (map !== this.yClips) return false;
+    if (key === 'seqId') return value !== null;
+    // The shared map keeps the key of an entry that has been deleted.
+    return key === 'trackId' && typeof value === 'string' && this.ySeqTracks._map.has(value);
+  }
+
+  /**
+   * Have the document say that it holds a compound clip. Code from before there were any is then
+   * kept from editing what it would take apart: the tracks inside, which it knows nothing of, and
+   * the clips on them, which it takes for lost. What says so is no part of the undo step it is
+   * written in, and stays when the step is undone. It is never lowered.
+   *
+   * It is written before the thing it speaks of, in the same transaction. Whoever receives a
+   * document change by change, the server among them, may be missing an earlier one, and then places
+   * what it can: of one client's changes everything up to the first that builds on what is missing,
+   * and nothing after it. So nothing this client writes of a compound clip is ever placed ahead of
+   * the number.
+   *
+   * Where the document says so already, every session that writes such a thing puts one value under
+   * the number that builds on it (`standBehind`). What the session writes after that is only placed
+   * by a receiver that has the number, too.
+   */
+  private sayCompound(): void {
+    const schema = this.yMeta.get('schema');
+    const said = typeof schema === 'number' && schema >= SCHEMA_VERSION;
+    if (said && this.saidBy === this.doc.clientID) return;
+    if (said) this.standBehind(this.yMeta, 'schema');
+    else this.yMeta.set('schema', SCHEMA_VERSION);
+    this.saidBy = this.doc.clientID;
+  }
+
+  /**
+   * Have what this client writes from here on build on the value that stands under `key`, without
+   * writing another in its place.
+   *
+   * Another one, the same again, would take the first away. And of a change that a receiver cannot
+   * place yet, what it takes away goes at once: the receiver would be left with no value at all.
+   * So the value is written in front of the one that stands, as when somebody else had written it at
+   * the same moment and lost to it: it is deleted as it is placed, and nothing else is changed.
+   */
+  private standBehind(map: Y.Map<unknown>, key: string): void {
+    const now = map._map.get(key);
+    if (!now) return;
+    this.doc.transact((tr) => {
+      const { clientID, store } = this.doc;
+      const id = Y.createID(clientID, Y.getState(store, clientID));
+      const { left } = now;
+      const again = new Y.ContentAny([map.get(key)]);
+      new Y.Item(id, left, left && left.lastId, now, now.id, map, key, again).integrate(tr, 0);
+    });
   }
 
   /**
@@ -2233,26 +2498,13 @@ export class ProjectStore {
 
   /**
    * Write the entry of a compound clip. One that is there keeps its map, and with it everything
-   * that hangs on it. A document that holds a compound clip says so: code from before there were
-   * any is then kept from editing what it would take apart (the tracks inside it knows nothing of,
-   * and the clips on them it takes for lost). What says so is no part of the step, and stays when
-   * the step is undone.
+   * that hangs on it. The document says first that it holds one (`sayCompound`).
    */
   private writeSequence({ id, name, createdAt }: SequenceInfo): void {
     // The main timeline is not a sequence anyone adds.
     if (id === MAIN) return;
-    const entry = this.ySequences.get(id);
-    if (entry instanceof Y.Map) {
-      if (entry.get('name') !== name) entry.set('name', name);
-      if (entry.get('createdAt') !== createdAt) entry.set('createdAt', createdAt);
-    } else {
-      const m = new Y.Map<unknown>();
-      m.set('name', name);
-      m.set('createdAt', createdAt);
-      this.ySequences.set(id, m);
-    }
-    const schema = this.yMeta.get('schema');
-    if (!(typeof schema === 'number' && schema >= SCHEMA_VERSION)) this.yMeta.set('schema', SCHEMA_VERSION);
+    if (this.ySequences.get(id) instanceof Y.Map) this.patchEntity(this.ySequences, id, { name, createdAt });
+    else this.writeEntity(this.ySequences, { id, name, createdAt });
   }
 
   /**
@@ -2292,7 +2544,9 @@ export class ProjectStore {
     for (const [k, v] of Object.entries(patch)) {
       if (k === 'id' || v === undefined) continue;
       const cur = m.has(k) ? m.get(k) : defaults?.[k];
-      if (always?.has(k) || !deepEqual(cur, v)) m.set(k, v);
+      if (!always?.has(k) && deepEqual(cur, v)) continue;
+      if (this.isOfCompound(map, k, v)) this.sayCompound();
+      m.set(k, v);
     }
   }
 
@@ -2384,12 +2638,10 @@ export class ProjectStore {
       case 'addSequence':
         this.writeSequence(e.sequence);
         break;
-      case 'updateSequence': {
-        const entry = e.id === MAIN ? undefined : this.ySequences.get(e.id);
-        if (!(entry instanceof Y.Map) || e.patch.name === undefined) break;
-        if (entry.get('name') !== e.patch.name) entry.set('name', e.patch.name);
+      case 'updateSequence':
+        // A name is all there is to change of it.
+        if (e.id !== MAIN) this.patchEntity(this.ySequences, e.id, { name: e.patch.name });
         break;
-      }
       case 'removeSequence': {
         if (!this.hasSequence(e.id)) break;
         // Its tracks and the clips on them go with it. The clips elsewhere that show it stay, and
@@ -2631,10 +2883,9 @@ export function applyEdits(project: Project, edits: Edit[]): Project {
 export function serializeProject(project: Project): string {
   const { sequences: _, seq: __, ...main } = rootOf(project);
   const tracks = mapRecord(main.tracks, withoutSeq);
-  const clips = mapRecord(main.clips, withoutNoSequence);
+  const { clips, shows } = clipsInFile(main.clips);
   const inside = Object.entries(everySequence(project)).filter(([id]) => id !== MAIN);
   if (!inside.length) {
-    const shows = Object.values(main.clips).some((c) => c.seqId != null);
     const schema = shows ? SCHEMA_VERSION : BASE_SCHEMA;
     return JSON.stringify({ format: 'tandem-project', schema, project: { ...main, tracks, clips } }, null, 0);
   }
@@ -2645,7 +2896,7 @@ export function serializeProject(project: Project): string {
         name: s.name,
         createdAt: s.createdAt,
         tracks: mapRecord(s.tracks, withoutSeq),
-        clips: mapRecord(s.clips, withoutNoSequence),
+        clips: clipsInFile(s.clips).clips,
       },
     ]),
   );
@@ -2655,11 +2906,32 @@ export function serializeProject(project: Project): string {
   return JSON.stringify({ format: 'tandem-project', schema: SCHEMA_VERSION, project: file }, null, 0);
 }
 
-/** A clip as a file holds it: an ordinary clip without the field that says it shows no sequence. */
-function withoutNoSequence(clip: Clip): object {
-  if (clip.seqId != null) return clip;
-  const { seqId: _, ...rest } = clip;
-  return rest;
+/**
+ * The clips of a sequence as a file holds them, an ordinary clip without the field that says it
+ * shows no sequence, and whether any of them shows one.
+ *
+ * Saving writes every clip of the project, so each is gone over once here. The field is not taken
+ * off the copy but set to undefined, which JSON leaves out: V8 copies an object whole in one move,
+ * and one with a field left out (`{ seqId, ...rest }`) field by field, which made this take longer
+ * than writing the text.
+ */
+function clipsInFile(record: Readonly<Record<ID, Clip>>): { clips: Record<ID, object>; shows: boolean } {
+  const clips: Record<ID, object> = {};
+  let shows = false;
+  for (const id of Object.keys(record)) {
+    const clip = record[id];
+    const plain = clip.seqId == null;
+    clips[id] = plain ? { ...clip, seqId: undefined } : clip;
+    if (!plain) shows = true;
+  }
+  return { clips, shows };
+}
+
+/** Whether a project has a compound clip, or a clip that shows one that is gone. */
+function holdsCompound(project: Project): boolean {
+  return Object.entries(everySequence(project)).some(
+    ([id, s]) => id !== MAIN || Object.values(s.clips).some((c) => c.seqId != null),
+  );
 }
 
 function mapRecord<T>(record: Readonly<Record<ID, T>>, f: (entity: T) => object): Record<ID, object> {

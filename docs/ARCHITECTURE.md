@@ -290,6 +290,11 @@ the store looks at each undo and redo once it is done:
 - If the step is itself a change of rate, what it did not put back is re-timed with it: the clip
   someone else added or moved in the meantime. Values that are the same at both rates are left
   alone, so undoing a change of rate on your own returns every number exactly.
+- A compound clip that is re-timed in either of these ways, and that kept to its contents before,
+  still does (`heldToContents`), as after the change of rate itself: its own frames and those of the
+  clips inside are rounded each by themselves and can come out a frame or two apart. One that nobody
+  has touched since is left with the numbers it had, and one whose length or whose place in its
+  sequence somebody else has set since keeps what they set (`onlyRetimed`).
 
 The re-timing becomes part of the step it follows: the opposite step takes it back, and an earlier
 step that removes a value finds the re-timed one in its place. A gesture that is still going when
@@ -452,8 +457,15 @@ does not know. Its upgrade is refused instead (`426`), because a socket that doe
 that build backs off from. A change Yjs has set aside because the one it builds on has not arrived
 is no part of the document yet, but would go out with every copy of it: a client that reads less
 than the server knows gets its copy without (`withoutSetAside`), since that change may be the first
-compound clip. The review document and presence are not part of this. The README of
-the server has the details, and `apps/server/test/schema.test.ts` holds the cases.
+compound clip. A change that waits can also be placed in part, up to the first thing in it that
+builds on what is missing. So the store writes `meta.schema` before anything of a compound clip in
+the same transaction (`sayCompound`), an undo that brings such a thing back included. Where the
+number is there already, each session that writes such a thing first writes one value that builds on
+it and leaves it standing (`standBehind`): writing the number once more would delete the one that is
+there, and what a waiting change deletes is gone at once. So no part of a compound clip gets into the
+document ahead of the number that speaks for it, and the number stays. The review document
+and presence are not part of this. The README of the server has the details, and
+`apps/server/test/schema.test.ts` holds the cases.
 
 **Unused media.** A media file leaves the server when nothing can need it any more: no asset of the
 project document and no stored version refers to it (`sweep.ts`). For this the server reads one

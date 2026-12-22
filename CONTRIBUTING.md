@@ -27,8 +27,10 @@ first block after a seek (`packages/engine/test/stretch.test.ts`), and the reade
 reading such a second at ten times the speed (`packages/engine/test/retimed.test.ts`). They do not
 read the clock, which fails a test on a machine that is busy with something else. The work is run
 between runs of a reference filter in the same process, and its cost is what the reference gets
-through in the same processor time (`packages/engine/test/cost.ts`). Three unit tests still compare
-the time a piece of work took with a limit. Two of them allow many times what they measure
+through in the same processor time (`packages/engine/test/cost.ts`). Saving a project is held in the
+same way to twice what writing its clips as they are takes, and by a count to one look at each field
+of each clip (`packages/core/test/save-cost.test.ts`). Three unit tests still compare the time a
+piece of work took with a limit. Two of them allow many times what they measure
 (`packages/core/test/query.test.ts`, `packages/core/test/ripple.test.ts`). The third gives a server
 four seconds to close, two of which are the server's own grace (`apps/server/test/server.test.ts`).
 The browser tests have more guards on wall time, among them that stretching one voice of a preview

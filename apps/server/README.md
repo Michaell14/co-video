@@ -227,7 +227,8 @@ keeps it beside the document and writes it into every copy of the document it ha
 can be the very change that moves the document on, of which the document says nothing until it is
 in. So a client that reads less than the server knows is handed the project document without what
 is set aside. Once that is placed it is passed on to the client like any change, unless the
-document has moved on with it.
+document has moved on with it. Where Yjs can place the beginning of such a change and not the rest,
+the beginning says so: the editor writes `schema` before anything of a compound clip.
 
 The review document and presence are the same in every layout: `/ws/:projectId/review` is open to
 every build, so comments keep arriving in a page that is kept from the project document. The gate
