@@ -25,9 +25,12 @@ const path = (page: Page): Promise<ID[]> =>
   inPage(page, 'return t.ui.getState().seqPath.map((level) => level.seq);');
 const previewing = (page: Page): Promise<boolean> => inPage(page, 'return t.ui.getState().preview !== null;');
 
-/** A project in this browser only: three solids on the first video track, the first made a compound clip. */
-async function stage(page: Page): Promise<{ seq: ID; pic: ID }> {
-  await page.route('**/api/health', (route) => route.abort());
+/**
+ * Three solids on the first video track, the first made a compound clip. The project is in this
+ * browser only, unless it is to be `shared` through the collaboration server.
+ */
+async function stage(page: Page, shared = false): Promise<{ seq: ID; pic: ID }> {
+  if (!shared) await page.route('**/api/health', (route) => route.abort());
   await page.goto('/');
   await page.locator('.starter').first().click();
   await expect(page.locator('.tl')).toBeVisible();
@@ -133,6 +136,39 @@ test.describe('compound clips: what one timeline leaves behind', () => {
     expect(errors.filter((e) => !e.includes('net::ERR_FAILED'))).toEqual([]);
   });
 
+  test('a drag that goes on after another timeline has opened changes nothing on either', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    const { seq, pic } = await stage(page);
+    const staged = everySequence(await rootOf(page));
+    /** Pull a clip, change timelines, pull on with the button still down, and only then let go. */
+    const pullAcross = async (
+      id: ID,
+      at: number,
+      leave: () => Promise<unknown>,
+      now: ID[],
+    ): Promise<void> => {
+      await pull(page, id, at, 60);
+      await leave();
+      expect(await path(page)).toEqual(now);
+      const box = (await page.locator('.lanes').boundingBox())!;
+      await page.mouse.move(box.x + 500, box.y + 20, { steps: 5 });
+      await page.mouse.move(box.x + 300, box.y + 20, { steps: 5 });
+      expect(await previewing(page)).toBe(false);
+      await page.mouse.up();
+      expect(await previewing(page)).toBe(false);
+      expect(everySequence(await rootOf(page))).toEqual(staged);
+    };
+    const enter = () => inPage(page, `t.cmd.openCompound(${JSON.stringify(pic)});`);
+    const back = () => page.keyboard.press('u');
+    for (const at of [0.5, 0.98]) {
+      await pullAcross('blue', at, enter, [seq]);
+      await pullAcross('red', at, back, []);
+    }
+    expect(errors.filter((e) => !e.includes('net::ERR_FAILED'))).toEqual([]);
+  });
+
   test('the next project opens on its main timeline, with nothing of the last one', async ({ page }) => {
     const errors = trackErrors(page);
     const { seq } = await stage(page);
@@ -216,5 +252,110 @@ test.describe('compound clips: what one timeline leaves behind', () => {
     await expect(page.locator('.toast', { hasText: 'Restored' })).toHaveCount(0);
     expect(everySequence(await rootOf(page))).toEqual(before);
     expect(errors).toEqual([]);
+  });
+});
+
+test.describe('compound clips: where the timeline inside one begins', () => {
+  test.beforeEach(({ page }) => noReloads(page));
+
+  test('Home, the previous edit and playing again go to the first frame of the contents', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await stage(page);
+    const frame = (): Promise<number> => inPage(page, 'return t.session.player.getFrame();');
+    const seek = (at: number) => inPage(page, `t.cmd.seek(${at});`);
+    // What is inside keeps the frames it had outside: these contents are frames 100 to 160.
+    await inPage(page, "t.ui.getState().select(['blue']); t.cmd.makeCompound();");
+    await page.keyboard.press('Home');
+    expect(await frame()).toBe(0);
+    await inPage(page, 't.cmd.seek(110); t.cmd.openCompound(t.ui.getState().selection[0]);');
+    expect(await path(page)).toHaveLength(1);
+
+    await page.keyboard.press('Home');
+    expect(await frame()).toBe(100);
+    await page.keyboard.press('ArrowUp');
+    expect(await frame()).toBe(100);
+    await seek(130);
+    await page.keyboard.press('ArrowUp');
+    expect(await frame()).toBe(100);
+    await seek(20);
+    await page.keyboard.press('ArrowUp');
+    expect(await frame()).toBe(100);
+
+    // Every frame the playhead passes from here on.
+    await inPage(
+      page,
+      't.passed = []; t.session.player.onFrame(() => t.passed.push(t.session.player.getFrame()));',
+    );
+    const passed = (): Promise<number[]> => inPage(page, 'return t.passed;');
+    const playing = (): Promise<boolean> => inPage(page, 'return t.session.player.getState().playing;');
+    await page.keyboard.press('End');
+    const end = await frame();
+    expect(end).toBeGreaterThan(150);
+    await inPage(page, 't.passed.length = 0;');
+    // Playing from the end is playing from the start again, which here is not the first frame.
+    await page.keyboard.press('Space');
+    await expect.poll(async () => Math.max(...(await passed()).slice(0, -1), 0)).toBeGreaterThan(110);
+    await expect.poll(playing).toBe(false);
+    expect(Math.min(...(await passed()))).toBeGreaterThanOrEqual(100);
+    expect(Math.min(...(await passed()))).toBeLessThan(150);
+
+    // On the main timeline all of this goes to the first frame, as it always did.
+    await page.keyboard.press('u');
+    expect(await path(page)).toEqual([]);
+    await page.keyboard.press('Home');
+    expect(await frame()).toBe(0);
+    expect(errors.filter((e) => !e.includes('net::ERR_FAILED'))).toEqual([]);
+  });
+});
+
+test.describe('compound clips: what others have open', () => {
+  test('unused ones that someone else is in are kept until they leave', async ({ page, browser }) => {
+    const errors = trackErrors(page);
+    await noReloads(page);
+    const { seq } = await stage(page, true);
+    const meta = await inPage<{ online: boolean; shared: boolean }>(page, 'return t.session.getMeta();');
+    test.skip(!meta.online || !meta.shared, 'collaboration server not reachable');
+    // A second one, which nothing on the main timeline shows.
+    const copy = await inPage<ID>(page, `return t.cmd.duplicateSequence(${JSON.stringify(seq)});`);
+
+    const link = await inPage<string>(page, "return t.session.inviteLink('editor');");
+    const context = await browser.newContext();
+    await noReloads(context);
+    const guest = await context.newPage();
+    const guestErrors = trackErrors(guest);
+    await guest.goto(link);
+    await guest.waitForFunction((copy) => {
+      const s = (window as any).tandem?.session;
+      return !!s?.player && Object.hasOwn(s.store.root().sequences, copy);
+    }, copy);
+    await inPage(guest, `t.cmd.openSequence(${JSON.stringify(copy)});`);
+    expect(await path(guest)).toEqual([copy]);
+    const where = (): Promise<(ID | null)[]> =>
+      inPage(page, 'return t.session.peers.get().map((p) => p.seq ?? null);');
+    await expect.poll(where).toEqual([copy]);
+
+    const compounds = async (): Promise<ID[]> =>
+      Object.keys((await rootOf(page)).sequences)
+        .filter((id) => id !== MAIN)
+        .sort();
+    await inPage(page, 't.cmd.deleteUnusedSequences();');
+    await expect(
+      page.locator('.toast', { hasText: 'Unused compound clips are kept while someone has them open.' }),
+    ).toBeVisible();
+    expect(await compounds()).toEqual([seq, copy].sort());
+    expect(await path(guest)).toEqual([copy]);
+
+    // Back on the main timeline, the guest holds nothing any more.
+    await guest.keyboard.press('u');
+    await expect.poll(where).toEqual([null]);
+    await inPage(page, 't.cmd.deleteUnusedSequences();');
+    await expect(page.locator('.toast', { hasText: 'Deleted 1 unused compound clip.' })).toBeVisible();
+    expect(await compounds()).toEqual([seq]);
+    await expect(guest.locator('.toast', { hasText: 'was removed' })).toHaveCount(0);
+    expect(errors).toEqual([]);
+    expect(guestErrors).toEqual([]);
+    await context.close();
   });
 });

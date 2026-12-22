@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { importFixtures, newProject, noReloads } from './helpers';
+import { importFixtures, lanesDrawn, newProject, noReloads } from './helpers';
 
 /** `track:type@start+duration` for every clip, sorted, with tracks named V1, A1, … */
 function layout(page: Page): Promise<string[]> {
@@ -1209,6 +1209,7 @@ test.describe('timeline', () => {
 
   test('a commit repaints only the lanes whose clips it changed', async ({ page }) => {
     await sample(page);
+    await lanesDrawn(page);
     const paints = await page.evaluate(async () => {
       const { session } = (window as any).tandem;
       const clips = Object.values(session.store.get().clips) as any[];

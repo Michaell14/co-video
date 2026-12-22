@@ -17,6 +17,7 @@ import {
   resolveFrame,
   secondsToFrames,
   sequenceEnd,
+  timelineStart,
   tracksOf,
   framesToSeconds,
   upcomingVideo,
@@ -388,7 +389,8 @@ export class Player {
   private bounds(): { start: number; end: number } {
     const r = this.state.range;
     if (r && r.out > r.in) return { start: r.in, end: r.out };
-    return { start: 0, end: sequenceEnd(this.project) };
+    // Inside a compound clip that is where its contents begin, not the empty time before them.
+    return { start: timelineStart(this.project), end: sequenceEnd(this.project) };
   }
 
   play(rate = 1): void {

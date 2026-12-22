@@ -29,7 +29,7 @@ import {
 import { setCurrentSession } from '../src/session/hooks';
 import type { Session } from '../src/session/session';
 import { mayEdit, refusalNotice } from '../src/state/access';
-import { MARKERS_ON_MAIN, ONE_COMPOUND, ON_MAIN, cmd } from '../src/state/commands';
+import { MARKERS_ON_MAIN, ONE_COMPOUND, ON_MAIN, UNUSED_OPEN, cmd } from '../src/state/commands';
 import { duplicateClips, pasteable, replaceEdits } from '../src/state/edits';
 import {
   followSequences,
@@ -560,6 +560,42 @@ describe('what the library does with a compound clip', () => {
     expect(said()).toEqual(['Deleted 2 unused compound clips.']);
     expect(sequenceOf(store.root(), three)).toBeNull();
     expect(sequenceOf(store.root(), seq)).not.toBeNull();
+  });
+
+  it('keeps an unused one that someone else has open, with what led there', () => {
+    const { store, seq } = staged();
+    // Three that nothing on the main timeline shows: “Scene copy”, one that shows it and “Scene”
+    // as well, and another.
+    open(store);
+    const inner = cmd.duplicateSequence(seq)!;
+    cmd.openSequence(cmd.duplicateSequence(seq)!);
+    const outer = store.looking();
+    cmd.addCompound(inner, { frame: 600 });
+    cmd.addCompound(seq, { frame: 900 });
+    cmd.backToParent();
+    const alone = cmd.duplicateSequence(seq)!;
+    const there = (): boolean[] =>
+      [seq, inner, outer, alone].map((id) => sequenceOf(store.root(), id) !== null);
+    vi.mocked(toast).mockClear();
+
+    // They are in the inner one, and can only have come there through the outer one.
+    open(store, { peers: [{ clientId: 7, seq: inner, playhead: 0 }] });
+    cmd.deleteUnusedSequences();
+    expect(there()).toEqual([true, true, true, false]);
+    expect(said()).toEqual(['Deleted 1 unused compound clip.']);
+    vi.mocked(toast).mockClear();
+    cmd.deleteUnusedSequences();
+    expect(there()).toEqual([true, true, true, false]);
+    expect(said()).toEqual([UNUSED_OPEN]);
+    vi.mocked(toast).mockClear();
+
+    // They have gone into the one that the main timeline shows: the others are nobody's now. A
+    // client that names a compound clip there is none of holds nothing back.
+    const elsewhere = { clientId: 8, seq: 'constructor', playhead: 0 };
+    open(store, { peers: [{ clientId: 7, seq, playhead: 0 }, elsewhere] });
+    cmd.deleteUnusedSequences();
+    expect(there()).toEqual([true, false, false, false]);
+    expect(said()).toEqual(['Deleted 2 unused compound clips.']);
   });
 
   it('places one at the playhead, selects it and leaves the playhead after it', () => {

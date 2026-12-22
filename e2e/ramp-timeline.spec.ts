@@ -6,7 +6,7 @@ import {
   type Clip,
   type Project,
 } from '../packages/core/src/index';
-import { importFixtures, newProject, noReloads } from './helpers';
+import { importFixtures, lanesDrawn, newProject, noReloads } from './helpers';
 
 /**
  * Speed ramps as the timeline shows them: the chip and the read-out of a clip on a ramp, what its
@@ -600,6 +600,7 @@ test.describe('speed ramps on the timeline', () => {
     });
     expect(pair).toHaveLength(2);
     const [dusk] = await idsOf(page, 'video');
+    await lanesDrawn(page);
     const painted = await page.evaluate(
       async ([pair, dusk]) => {
         const { session, cmd, ui } = (window as any).tandem;

@@ -2477,9 +2477,14 @@ test.describe('comments', () => {
       page.evaluate(async (frames) => {
         const w = window as any;
         for (const name of Object.keys(w.__renders)) delete w.__renders[name];
+        const drawn = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+        const timecode = document.querySelector('.composer__tc')!;
         for (const f of frames) {
+          const before = timecode.textContent;
           w.tandem.session.player.seek(f);
-          await new Promise((drawn) => requestAnimationFrame(() => setTimeout(drawn, 0)));
+          await drawn();
+          // On a busy machine React can take up two steps in one go: the next waits for this one.
+          while (timecode.textContent === before) await drawn();
         }
         return { ...w.__renders };
       }, frames);

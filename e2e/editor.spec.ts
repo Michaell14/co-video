@@ -46,15 +46,26 @@ test.describe('editor', () => {
     await expect(page.locator('.asset')).toHaveCount(4);
 
     // Everything is persisted locally (IndexedDB + OPFS): reload and it is all still there.
+    await page.evaluate(() => (window as any).tandem.session.media.savesSettled());
     await page.waitForTimeout(600);
+    const fetched: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'GET' && /\/api\/projects\/[^/]+\/media\//.test(r.url())) fetched.push(r.url());
+    });
     await page.reload();
     await page.waitForFunction(() => !!(window as any).tandem?.session?.player);
     expect(await clips(page)).toHaveLength(5);
-    const local = await page.evaluate(() => {
-      const s = (window as any).tandem.session;
-      return Object.values(s.store.get().assets).every((a: any) => s.media.get(a.id).local);
-    });
-    expect(local).toBe(true);
+    // The project is there before this browser's copies of its files have been looked for.
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const s = (window as any).tandem.session;
+          return Object.values(s.store.get().assets).every((a: any) => s.media.get(a.id).local);
+        }),
+      )
+      .toBe(true);
+    // They came from this device, and not back from the server.
+    expect(fetched).toEqual([]);
     expect(errors).toEqual([]);
   });
 

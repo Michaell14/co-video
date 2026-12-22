@@ -22,6 +22,7 @@ import {
   editPoints,
   edlNotice,
   everySequence,
+  findClip,
   fpsOf,
   getEffectDef,
   getTransitionDef,
@@ -53,6 +54,7 @@ import {
   srtNotice,
   freezeFrame,
   takeApart,
+  timelineStart,
   toSrt,
   toEdl,
   trackLabel,
@@ -151,7 +153,7 @@ import {
 } from './timing';
 import { FIRST_TRANSITION, useUI, type Tool } from './ui';
 import { fitView, getTimelineWidth, revealedScroll, setTimelineWidth, zoomView } from './view';
-import { enterSequence, leaveSequence, onlyCompound, usesOf } from './sequences';
+import { enterSequence, leaveSequence, onlyCompound, openSequences, usesOf } from './sequences';
 
 const ui = () => useUI.getState();
 
@@ -247,6 +249,13 @@ export const MARKERS_ON_MAIN = 'Markers live on the main timeline. Go back to st
 
 /** What a command for one compound clip says when the selection holds more than one. */
 export const ONE_COMPOUND = 'Select a single compound clip first.';
+
+/** What deleting the unused compound clips says when every one of them is open. */
+export const UNUSED_OPEN = 'Unused compound clips are kept while someone has them open.';
+
+/** Why the track of a menu is not exported as captions while a compound clip is open. */
+export const CAPTIONS_ON_MAIN =
+  'Captions are exported from the main timeline only. Go back to export a track of it.';
 
 /** What going back says on the main timeline, which nothing leads back from. */
 export const ON_MAIN = 'You are on the main timeline.';
@@ -393,6 +402,7 @@ function moveEdge(delta: number | 'playhead'): void {
  */
 function offerRoom(s: Session, short: CutShort[]): void {
   const left = s.store.get();
+  const on = s.store.looking();
   const seconds = (frames: number): number => Number(framesToSeconds(frames, left.settings).toFixed(1));
   const [first] = short;
   const alike = short.every((c) => c.duration === first.duration && c.natural === first.natural);
@@ -407,7 +417,10 @@ function offerRoom(s: Session, short: CutShort[]): void {
     : `The next clip is in the way, so ${short.length} clips are cut short at their new speed.`;
   toast(text, 'info', {
     label: 'Make room',
-    run: () =>
+    run: () => {
+      if (session() !== s) return;
+      // The clips are on the timeline that was open then: the room is made there, to be seen.
+      if (s.store.looking() !== on) cmd.openSequence(on);
       editing((s, p) => {
         // The offer was about the clips as the change of speed left them.
         const still = short.filter((c) => {
@@ -419,7 +432,8 @@ function offerRoom(s: Session, short: CutShort[]): void {
         const r = roomEdits(p, still);
         if (r.refused) toast(r.refused);
         else if (r.edits.length) commitEdits(s, withMarkers(r.from, r));
-      }),
+      });
+    },
   });
 }
 
@@ -659,19 +673,24 @@ export const cmd = {
     s.player.step(delta);
     revealFrame(s.player.getFrame());
   },
+  /** Go to where the open timeline begins: inside a compound clip that is where its contents do. */
   goStart(): void {
-    cmd.seek(0);
+    const s = session();
+    if (s) cmd.seek(timelineStart(s.store.get()));
   },
   goEnd(): void {
     const s = session();
     if (s) cmd.seek(sequenceEnd(s.store.get()));
   },
+  /** Go to the last edit before the playhead, or to where the timeline begins when there is none. */
   prevEdit(): void {
     const s = session();
     if (!s) return;
+    const p = s.store.get();
     const f = frame();
-    const pts = editPoints(s.store.get()).filter((p) => p < f);
-    cmd.seek(pts.length ? pts[pts.length - 1] : 0);
+    const start = timelineStart(p);
+    const pts = editPoints(p).filter((at) => at < f && at >= start);
+    cmd.seek(pts.length ? pts[pts.length - 1] : start);
   },
   nextEdit(): void {
     const s = session();
@@ -715,7 +734,9 @@ export const cmd = {
     if (!p) return;
     const f = frame() + 1;
     const r = p.getState().range;
-    p.setRange({ in: r && r.in < f ? r.in : 0, out: f });
+    // Without an in point the range begins where the timeline does, if that is before the playhead.
+    const start = timelineStart(p.getProject());
+    p.setRange({ in: r && r.in < f ? r.in : start < f ? start : 0, out: f });
   },
   clearRange(): void {
     session()?.player?.setRange(null);
@@ -1628,17 +1649,15 @@ export const cmd = {
     if (edits.length) s.store.commit(edits);
   },
   /**
-   * Delete every compound clip that nothing shows any more. The ones that are open, and those
-   * they show, are kept: someone is working in them.
+   * Delete every compound clip that nothing shows any more. The ones that are open, here or for
+   * someone else in the project, and those they show, are kept: someone is working in them.
    */
   deleteUnusedSequences(): void {
     editing((s, p) => {
-      const unused = deleteUnusedSequences(
-        p,
-        ui().seqPath.map((level) => level.seq),
-      );
+      const unused = deleteUnusedSequences(p, openSequences(p, ui().seqPath, s.peers.get()));
       if (!unused.count) {
-        toast('No compound clip is unused.', 'info');
+        const kept = deleteUnusedSequences(p, []).count > 0;
+        toast(kept ? UNUSED_OPEN : 'No compound clip is unused.', 'info');
         return;
       }
       s.store.commit(unused.edits);
@@ -1965,9 +1984,10 @@ export const cmd = {
         patch: { volume: clamp(Math.round(gain * 10) / 10, -48, 24) },
       });
     }
-    // The measurement was asynchronous: only touch clips that still exist.
+    // The measurement was asynchronous: only touch clips that still exist, on whichever timeline
+    // they are. The person may have gone into a compound clip or out of one since.
     const now = s.store.get();
-    const live = edits.filter((e) => e.op === 'updateClip' && now.clips[e.id]);
+    const live = edits.filter((e) => e.op === 'updateClip' && findClip(now, e.id));
     if (live.length) s.store.commit(live);
     const done = live.length;
     toast(
@@ -2223,14 +2243,19 @@ export const cmd = {
    * so that titles and lower thirds do not come out as subtitles (see `captionClips`). `trackId`
    * exports one track, whatever it is called.
    *
-   * Subtitles are those of the main timeline, whichever timeline is open: a selection or a track
-   * inside a compound clip names nothing there. Titles inside compound clips are left out, and the
-   * person is told how many.
+   * Subtitles are those of the main timeline, whichever timeline is open: a selection inside a
+   * compound clip names nothing there. A track inside one, asked for by its own menu, is refused:
+   * the file would hold the captions of other tracks. Titles inside compound clips are left out,
+   * and the person is told how many.
    */
   exportSubtitles(trackId?: ID): void {
     const s = session();
     if (!s) return;
     const p = s.store.root();
+    if (trackId !== undefined && !p.tracks[trackId] && s.store.get().tracks[trackId]) {
+      toast(CAPTIONS_ON_MAIN, 'info');
+      return;
+    }
     const leftOut = srtNotice(p);
     const { clips, from, tracks } = captionClips(p, ui().selection, trackId);
     const where =
@@ -2362,9 +2387,11 @@ export const cmd = {
     if (!s) return;
     try {
       const p = s.store.get();
+      // The playhead can move on while the picture is made, and the file is named for its frame.
+      const at = frame();
       const resolver = s.exportResolver();
-      const blob = await renderStill(p, resolver, frame(), (w) => toast(w.message));
-      downloadBlob(blob, `${safeName(p.settings.name)}-frame-${frame()}.png`);
+      const blob = await renderStill(p, resolver, at, (w) => toast(w.message));
+      downloadBlob(blob, `${safeName(p.settings.name)}-frame-${at}.png`);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not capture the frame', 'error');
     }

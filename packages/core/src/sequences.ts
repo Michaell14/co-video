@@ -139,6 +139,15 @@ export function sequenceSpan(p: Project, seq: ID): { start: number; end: number 
   return s ? spanOf(s.clips) : null;
 }
 
+/**
+ * The frame the timeline that `p` shows begins on. The main timeline is a programme and begins on
+ * frame 0, whatever is there. What is inside a compound clip has kept the frames it had outside,
+ * which can be minutes in, and nothing was ever before it: that timeline begins with its contents.
+ */
+export function timelineStart(p: Project): number {
+  return p.seq === MAIN ? 0 : (sequenceSpan(p, p.seq)?.start ?? 0);
+}
+
 /** The compound clips among `clips`. Kept for each record of clips: a sequence changes by getting a new one. */
 const instancesIn = memoByRef((clips: Sequence['clips']): Clip[] => Object.values(clips).filter(isCompound));
 

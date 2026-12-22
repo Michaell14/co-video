@@ -1293,9 +1293,8 @@ async function openScopeLab(page: Page): Promise<void> {
         ]);
         lab.compositor.render(project, core.resolveFrame(project, 0), lab.sources);
       },
-      /** How a read ended, how long that took, and the pixel in the middle of what it brought. */
-      async read(pending: Promise<any> = lab.compositor.readScope(64)) {
-        const t0 = performance.now();
+      /** How a read begun at `t0` ended, how long that took, and the pixel in the middle of what it brought. */
+      async read(pending: Promise<any> = lab.compositor.readScope(64), t0 = performance.now()) {
         const frame = await Promise.race([pending, wait(15_000).then(() => 'pending')]);
         const ms = Math.round(performance.now() - t0);
         if (!frame || frame === 'pending') return { answer: frame, ms };
@@ -1350,11 +1349,12 @@ test.describe('render engine: reading back for scopes', () => {
       const { lab, scopes } = window as any;
       scopes.draw('#ff0000');
       scopes.never();
+      const begun = performance.now();
       const pending = lab.compositor.readScope(64);
       const second = await lab.compositor.readScope(64);
       await scopes.wait(100);
       scopes.draw('#00ff00');
-      const overtaken = await scopes.read(pending);
+      const overtaken = await scopes.read(pending, begun);
       const looks = scopes.seen.looks;
       await scopes.wait(300);
       const then = { fetches: scopes.seen.fetches, looks: scopes.seen.looks - looks };

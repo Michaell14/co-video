@@ -38,6 +38,7 @@ import {
   sequenceSpan,
   slipClips,
   sourceTimeAt,
+  timelineStart,
   trackFor,
   tracksOf,
   trimClips,
@@ -482,6 +483,10 @@ describe('what the sequences of a project hold of one another', () => {
     expect(sequenceSpan(p, MAIN)).toEqual({ start: 0, end: 220 });
     expect(sequenceSpan(viewOf(p, A), MAIN)).toEqual({ start: 0, end: 220 });
     expect(sequenceSpan(p, 'gone')).toBeNull();
+    // The main timeline begins on its first frame, the inside of a compound clip with its contents.
+    expect(timelineStart(p)).toBe(0);
+    expect(timelineStart(viewOf(p, A))).toBe(100);
+    expect(timelineStart(viewOf(p, 'gone'))).toBe(0);
     expect(sequenceSpan(emptyProject(), MAIN)).toBeNull();
     const emptied = applyEdits(
       p,

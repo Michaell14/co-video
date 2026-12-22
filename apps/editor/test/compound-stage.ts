@@ -127,6 +127,8 @@ export interface Deck {
   getState(): { range: MarkedRange | null };
   seek(frame: number): void;
   setRange(range: MarkedRange | null): void;
+  /** The project it plays, for the commands that ask the player for it. */
+  getProject?: () => Project;
 }
 
 export function deck(frame = 0): Deck {

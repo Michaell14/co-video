@@ -21,7 +21,9 @@ import {
   instancesOf,
   isCompound,
   MAIN,
+  reaches,
   secondsToFrame,
+  sequenceOf,
   sequenceSpan,
   viewOf,
   type Clip,
@@ -186,6 +188,23 @@ export function usesOf(p: Project, seq: ID): number {
   for (const { clip, seq: holder } of instancesOf(p, seq))
     uses.add(clip.linkId == null ? `${holder}/clip/${clip.id}` : `${holder}/link/${clip.linkId}`);
   return uses.size;
+}
+
+/**
+ * The compound clips that someone is working in, by their sequences: those on `path`, which this
+ * person has open, and the one each of the others in the project says they have open. Someone else
+ * says only which one they are in, not how they came there. Where the main timeline does not lead
+ * to it they can have come through any compound clip that does, so those count as open as well.
+ */
+export function openSequences(p: Project, path: readonly SeqLevel[], others: readonly { seq?: ID }[]): ID[] {
+  const open = new Set(path.map((level) => level.seq));
+  for (const { seq } of others) {
+    if (seq === undefined || seq === MAIN || !sequenceOf(p, seq)) continue;
+    open.add(seq);
+    if (reaches(p, MAIN, seq)) continue;
+    for (const id of Object.keys(everySequence(p))) if (reaches(p, id, seq)) open.add(id);
+  }
+  return [...open];
 }
 
 /** What following someone goes by: the timeline they have open, and where their playhead is on it. */

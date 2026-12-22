@@ -5,6 +5,43 @@ import { fileURLToPath } from 'node:url';
 
 export const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
+/**
+ * Wait until the files of the project are stored and uploaded, and the lanes hold every thumbnail
+ * and waveform they have asked for. Each of these paints lanes when it arrives. They are made in
+ * the pauses the page leaves, so a test that counts what its own edits paint, with an edit in every
+ * frame, would otherwise keep them coming for minutes.
+ */
+export async function lanesDrawn(page: Page): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const { session } = (window as any).tandem;
+          const { store, media, thumbs } = session;
+          const { film, wave } = thumbs;
+          const { online, shared } = session.getMeta();
+          const idle = (): boolean =>
+            !film.busy &&
+            !film.pending.size &&
+            !wave.busy &&
+            !wave.queue.length &&
+            (Object.values(store.root().assets) as any[]).every((asset) => {
+              const { local, unsaved, uploading } = media.get(asset.id);
+              return local && !unsaved && uploading === null && (asset.uploaded || !online || !shared);
+            });
+          // What has just arrived can lead a lane to ask for more: it is quiet after a while of quiet.
+          const until = performance.now() + 500;
+          while (idle()) {
+            if (performance.now() > until) return true;
+            await new Promise((r) => requestAnimationFrame(r));
+          }
+          return false;
+        }),
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+}
+
 /** Page errors and console errors that are not expected noise. */
 export function trackErrors(page: Page): string[] {
   const errors: string[] = [];

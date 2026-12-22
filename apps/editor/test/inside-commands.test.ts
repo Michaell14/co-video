@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MAIN,
+  ReviewStore,
   SOUND_AT_NORMAL_SPEED,
   applyEdits,
   parseProjectFile,
@@ -15,19 +16,24 @@ import {
   type ProjectStore,
   type Role,
 } from '@tandem/core';
+import { renderStill } from '@tandem/engine';
 import { readPresence } from '../src/session/presence';
-import { setCurrentSession } from '../src/session/hooks';
+import { currentSession, setCurrentSession } from '../src/session/hooks';
 import type { Session } from '../src/session/session';
 import { NEWER_NOTICE, accessNotice, mayEdit, refusalNotice } from '../src/state/access';
-import { MAIN_ONLY, cmd } from '../src/state/commands';
+import { CAPTIONS_ON_MAIN, MAIN_ONLY, cmd } from '../src/state/commands';
 import { markerEdits, rippleDeleteClips, rippleFollower } from '../src/state/edits';
 import { enterSequence } from '../src/state/sequences';
 import { retimeRefusal, reverseEdits } from '../src/state/timing';
 import { useUI } from '../src/state/ui';
 import { fitView, setTimelineWidth } from '../src/state/view';
 import { toast } from '../src/ui/core';
-import { deck, staged, type Deck } from './compound-stage';
+import { deck, staged, storeOf, type Deck } from './compound-stage';
 
+vi.mock('@tandem/engine', async (original) => ({
+  ...(await original<typeof import('@tandem/engine')>()),
+  renderStill: vi.fn(),
+}));
 vi.mock('../src/ui/core', async (original) => ({
   ...(await original<typeof import('../src/ui/core')>()),
   toast: vi.fn(),
@@ -41,6 +47,7 @@ function open(store: ProjectStore, player: Deck, role: Role = 'owner', newer = f
   const meta = { role, newer, shared: false };
   const session = {
     store,
+    review: new ReviewStore(),
     player,
     getMeta: () => meta,
     get canEdit() {
@@ -132,6 +139,36 @@ describe('the exports, with a compound clip open', () => {
     expect(said()).toHaveLength(1);
     expect(said()[0]).toMatch(/ 1 title inside a compound clip is left out of the subtitles\.$/);
     expect(store.looking()).not.toBe(MAIN);
+  });
+
+  it('names a still after the frame it shows, on the timeline that was open when it was asked for', async () => {
+    const { session, store, seq, player } = inside();
+    Object.assign(session, { exportResolver: () => ({}) });
+    const saved = downloads();
+    let made!: (picture: Blob) => void;
+    vi.mocked(renderStill).mockReturnValue(new Promise((done) => (made = done)));
+    player.frame = 210;
+    const done = cmd.captureStill();
+    cmd.backToParent();
+    expect(store.looking()).toBe(MAIN);
+    player.frame = 0;
+    made(new Blob(['picture']));
+    await done;
+    const [shown, , at] = vi.mocked(renderStill).mock.calls[0];
+    expect([shown.seq, at]).toEqual([seq, 210]);
+    expect(saved.map((f) => f.name)).toEqual(['Stage-frame-210.png']);
+  });
+
+  it('does not write the captions of other tracks for a track inside', async () => {
+    const { store } = inside();
+    const saved = downloads();
+    cmd.exportSubtitles(store.get().clips.t.trackId);
+    expect(saved).toEqual([]);
+    expect(said()).toEqual([CAPTIONS_ON_MAIN]);
+    // A track of the main timeline is one from there and from here.
+    cmd.exportSubtitles('v1');
+    expect(saved).toHaveLength(1);
+    expect(await saved[0].text()).toContain('Outside');
   });
 
   it('saves the whole project to a file: every timeline, from the main one', async () => {
@@ -248,6 +285,94 @@ describe('commands that go by the open timeline', () => {
     expect(player.frame).toBe(260);
     cmd.prevEdit();
     expect(player.frame).toBe(200);
+  });
+
+  it('go to where the contents begin, and not to the empty time before them', () => {
+    const { store, player } = inside();
+    cmd.goStart();
+    expect(player.frame).toBe(200);
+    // Nothing is before the first clip, however often it is asked for, and wherever from.
+    cmd.prevEdit();
+    expect(player.frame).toBe(200);
+    player.frame = 40;
+    cmd.prevEdit();
+    expect(player.frame).toBe(200);
+
+    // A clip that is put before the others is where the timeline begins from then on.
+    store.commit([{ op: 'updateClip', id: 'b', patch: { start: 90 } }]);
+    cmd.goStart();
+    expect(player.frame).toBe(90);
+
+    // With nothing left in it there is no other beginning than the first frame.
+    store.commit(['b', 'c', 's', 't'].map((id) => ({ op: 'removeClip', id })));
+    player.frame = 40;
+    cmd.goStart();
+    expect(player.frame).toBe(0);
+  });
+
+  it('mark a range from where the contents begin when only its end is marked', () => {
+    const { player } = inside();
+    player.getProject = () => currentSession()!.store.get();
+    player.frame = 250;
+    cmd.markOut();
+    expect(player.range).toEqual({ in: 200, out: 251 });
+    cmd.clearRange();
+    // An end before the contents still makes a range.
+    player.frame = 100;
+    cmd.markOut();
+    expect(player.range).toEqual({ in: 0, out: 101 });
+  });
+
+  it('begin on frame 0 on the main timeline, whatever stands on it', () => {
+    const { store } = staged();
+    const player = deck(130);
+    open(store, player);
+    player.getProject = () => store.get();
+    cmd.markOut();
+    expect(player.range).toEqual({ in: 0, out: 131 });
+    cmd.prevEdit();
+    expect(player.frame).toBe(100);
+    cmd.prevEdit();
+    expect(player.frame).toBe(0);
+    player.frame = 130;
+    cmd.goStart();
+    expect(player.frame).toBe(0);
+  });
+});
+
+describe('an offer to make room', () => {
+  it('is taken up on the timeline it was made on, after a look inside a compound clip', () => {
+    const { store, seq } = staged();
+    open(store, deck());
+    ui().set({ selection: ['a'] });
+    cmd.setSpeed(0.5);
+    // `a` is twice as long now and stops at the compound clip, which begins on frame 200.
+    expect(store.get().clips.a).toMatchObject({ start: 100, duration: 100, speed: 0.5 });
+    const offer = vi.mocked(toast).mock.calls.at(-1)![2]!;
+    expect(offer.label).toBe('Make room');
+
+    cmd.openSequence(seq);
+    const contents = store.root().sequences[seq];
+    offer.run();
+    expect(store.looking()).toBe(MAIN);
+    expect(store.get().clips.a).toMatchObject({ start: 100, duration: 120 });
+    expect(store.root().sequences[seq]).toBe(contents);
+  });
+
+  it('is let go when another project is open by then', () => {
+    const { store } = staged();
+    open(store, deck());
+    ui().set({ selection: ['a'] });
+    cmd.setSpeed(0.5);
+    const offer = vi.mocked(toast).mock.calls.at(-1)![2]!;
+    const before = store.root();
+    // A copy of the project has clips of the same names, as they are here.
+    const copy = storeOf(before);
+    open(copy, deck());
+    const there = copy.root();
+    offer.run();
+    expect(store.root()).toBe(before);
+    expect(copy.root()).toBe(there);
   });
 });
 
