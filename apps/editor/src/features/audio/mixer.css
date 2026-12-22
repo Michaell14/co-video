@@ -16,6 +16,25 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* What is mixed here is not heard where the compound clip lies. */
+.mixer__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 8px var(--panel-pad, 10px);
+  border-bottom: 1px solid var(--line-1);
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+.mixer__note svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+  color: var(--amber);
+}
 /* Takes the room of the strips that are not there, beside the mix meter. */
 .mixer__empty {
   flex: 1 1 0;

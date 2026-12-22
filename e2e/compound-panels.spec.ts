@@ -70,10 +70,10 @@ test.describe('the inspector of a compound clip', () => {
     // The picture and the sound of it are one compound clip.
     await expect(inspector(page).locator('.insp__title')).toHaveText('Opening');
     await expect(inspector(page).locator('.badge')).toHaveText('compound');
-    await expect(row(page, 'Used').locator('.row__ctrl')).toHaveText('Once');
+    await expect(row(page, 'In project').locator('.row__ctrl')).toHaveText('Used once');
     await expect(row(page, 'Length').locator('.row__ctrl')).toHaveText('00:00:02:00');
     const two = await again(page, made, 60);
-    await expect(row(page, 'Used').locator('.row__ctrl')).toHaveText('2 times');
+    await expect(row(page, 'In project').locator('.row__ctrl')).toHaveText('Used 2 times');
 
     const field = page.getByRole('textbox', { name: 'Compound clip name' });
     const called = async () => (await root(page)).sequences[made.seq].name;
@@ -161,7 +161,7 @@ test.describe('the inspector of a compound clip', () => {
     // A copy of its own: the other clip keeps what it showed.
     await select(page, [two.pic, two.snd]);
     await button('Make independent copy').click();
-    await expect(row(page, 'Used').locator('.row__ctrl')).toHaveText('Once');
+    await expect(row(page, 'In project').locator('.row__ctrl')).toHaveText('Used once');
     const { clips, sequences } = await root(page);
     const own = clips[two.pic].seqId as ID;
     expect(own).not.toBe(made.seq);
@@ -304,6 +304,136 @@ test.describe('the inspector of a compound clip', () => {
   });
 });
 
+test.describe('the one name of a compound clip', () => {
+  test('is changed in the inspector or from the menu, and is the same wherever it is shown', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    const made = await stage(page);
+    // A name of its own, as an earlier version could give it, is not what it is called by.
+    await commit(page, [{ op: 'updateClip', id: made.pic, patch: { name: 'Mine' } }]);
+    const clip = page.locator(`.clip[data-clip="${made.pic}"]`);
+    const everywhere = async (name: string) => {
+      await expect(clip.locator('.clip__name')).toHaveText(name);
+      await expect(inspector(page).locator('.insp__title')).toHaveText(name);
+      await expect(page.locator(`.pool .compound[aria-label="${name}, compound clip"]`)).toHaveCount(1);
+    };
+    // One half of it selected, there is one field with its name, and not a second one for the clip.
+    await select(page, [made.pic]);
+    await everywhere('Opening');
+    await expect(inspector(page).getByRole('textbox', { name: /name$/i })).toHaveCount(1);
+    const field = page.getByRole('textbox', { name: 'Compound clip name' });
+    await field.fill('Harbour');
+    await field.press('Enter');
+    await everywhere('Harbour');
+    await clip.click({ button: 'right', position: { x: 30, y: 34 } });
+    await page.getByRole('menuitem', { name: 'Rename…' }).click();
+    await page.getByRole('textbox', { name: 'Name of the compound clip' }).fill('Dawn');
+    await page.keyboard.press('Enter');
+    await everywhere('Dawn');
+    // Gone, it is called by what is left: its own name, which can be changed as any clip's can.
+    await commit(page, [{ op: 'removeSequence', id: made.seq }]);
+    await select(page, [made.pic]);
+    await expect(inspector(page).locator('.insp__title')).toHaveText('Mine');
+    await expect(page.getByRole('textbox', { name: 'Clip name' })).toHaveValue('Mine');
+    expect(problems(errors)).toEqual([]);
+  });
+});
+
+test.describe('a sound inside that is not heard outside', () => {
+  test('is promised by nobody, said by the mixer and the inspector, and added with a button', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    await importFixtures(page, ['tone.ogg']);
+    await lay(page, [{ id: 'back', type: 'solid', track: 'v1', start: 0, duration: 60, fill: '#1f3a5f' }]);
+    const { pic, seq } = await group(page, ['back'], 'Backdrop');
+    await workspace(page, 'Audio');
+    const mixer = page.locator('.panel', { has: page.locator('.mixer') });
+    const note = mixer.locator('.mixer__note');
+    const trouble = inspector(page).locator('[data-trouble="unheard"]');
+    await inPage(page, (t, id) => t.cmd.openCompound(id), pic);
+    // Before there is a sound, what it takes for one to be heard outside.
+    await expect(mixer.locator('.empty')).toContainText(
+      'To hear it outside too, go back afterwards, right-click the clip and choose “Add its sound”.',
+    );
+    await expect(note).toHaveCount(0);
+    await inPage(page, (t) => {
+      const tone = Object.values(t.session.store.get().assets as Record<string, { id: string }>)[0];
+      t.cmd.addAsset(tone);
+    });
+    await expect(note).toHaveText(
+      'The clip you opened does not play this sound. Go back, right-click it and choose “Add its sound”.',
+    );
+    // What it says to do can be done from here, where the mixer is in the place of the inspector.
+    await page.keyboard.press('u');
+    await expect(page.locator('.insp')).toHaveCount(0);
+    await page.locator(`.clip[data-clip="${pic}"]`).click({ button: 'right', position: { x: 30, y: 34 } });
+    await expect(page.getByRole('menuitem', { name: 'Add its sound' })).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await inPage(page, (t, id) => t.cmd.openCompound(id), pic);
+    await expect(note).toBeVisible();
+    // Opened by its name, through no clip, there is none to speak of.
+    await page.keyboard.press('u');
+    await inPage(page, (t, seq) => t.cmd.openSequence(seq), seq);
+    await expect(mixer.locator('.panel__title')).toContainText('inside');
+    await expect(note).toHaveCount(0);
+    await page.keyboard.press('u');
+
+    await workspace(page, 'Edit');
+    await select(page, [pic]);
+    await expect(trouble).toContainText('Sound inside not heard: this clip has a picture only.');
+    const add = trouble.getByRole('button', { name: 'Add its sound' });
+    // At another speed it cannot be, which is said in place of doing it.
+    await commit(page, [{ op: 'updateClip', id: pic, patch: { speed: 2 } }]);
+    await expect(trouble).toContainText('Set it to normal speed to add its sound.');
+    await add.click();
+    await expect(toast(page, 'Set “Backdrop” to normal speed first.')).toBeVisible();
+    await commit(page, [{ op: 'updateClip', id: pic, patch: { speed: 1 } }]);
+    await add.click();
+    await expect(trouble).toHaveCount(0);
+    const sounds = Object.values((await root(page)).clips).filter((c) => c.type === 'audio');
+    expect(sounds.map((c) => [c.seqId, c.start, c.duration])).toEqual([[seq, 0, 60]]);
+    await expect(inspector(page).locator('.insp__title')).toHaveText('Backdrop');
+    await workspace(page, 'Audio');
+    await inPage(page, (t, id) => t.cmd.openCompound(id), pic);
+    await expect(mixer.locator('.panel__title')).toContainText('inside');
+    await expect(note).toHaveCount(0);
+    // Two deep it is the clip on the timeline in between that it goes by.
+    await page.keyboard.press('u');
+    await commit(page, [{ op: 'removeClip', id: sounds[0].id }]);
+    const outer = await group(page, [pic], 'Outer');
+    await inPage(page, (t, id) => t.cmd.openCompound(id), outer.pic);
+    await expect(note).toHaveCount(0);
+    await inPage(page, (t, id) => t.cmd.openCompound(id), pic);
+    await expect(note).toBeVisible();
+    expect(problems(errors)).toEqual([]);
+  });
+
+  test('and a part that is not shown are both said in the inspector', async ({ page }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    const made = await stage(page);
+    const film = Object.values((await root(page)).sequences[made.seq].clips).find((c) => c.id === 'film')!;
+    await commit(page, [
+      { op: 'updateClip', id: 'film', patch: { duration: 30 } },
+      {
+        op: 'addClip',
+        clip: { ...film, id: 'hole', assetId: null, linkId: null, seqId: 'gone', start: 30, duration: 30 },
+      },
+      { op: 'removeClip', id: made.snd },
+    ]);
+    await select(page, [made.pic]);
+    await expect(inspector(page).locator('[data-trouble="part"]')).toHaveText(
+      'Part not shown: a compound clip inside “Opening” has been deleted, so that part shows nothing; open “Opening” and delete the clip that is left.',
+    );
+    await expect(inspector(page).locator('[data-trouble="unheard"]')).toBeVisible();
+    expect(problems(errors)).toEqual([]);
+  });
+});
+
 test.describe('the panels while a compound clip is open', () => {
   test('the mixer has the tracks that are open and says which they are', async ({ page }) => {
     const errors = trackErrors(page);
@@ -374,7 +504,7 @@ test.describe('the panels while a compound clip is open', () => {
     await expect(page.locator('.comment')).toHaveCount(2);
 
     // The way back takes along what was written, and the keyboard is in the box to go on.
-    await page.locator('.composer').getByRole('button', { name: 'Back to main timeline' }).click();
+    await page.locator('.composer').getByRole('button', { name: 'Back to the main timeline' }).click();
     expect((await where(page)).looking).toBe(MAIN);
     await expect(box).toBeFocused();
     await expect(box).toHaveValue('Hold this longer');
@@ -393,7 +523,7 @@ test.describe('the panels while a compound clip is open', () => {
     const inner = await group(page, ['film', 'sound'], 'Take');
     await inPage(page, (t, id) => t.cmd.openCompound(id), inner.pic);
     expect((await where(page)).looking).toBe(inner.seq);
-    await page.locator('.composer').getByRole('button', { name: 'Back to main timeline' }).click();
+    await page.locator('.composer').getByRole('button', { name: 'Back to the main timeline' }).click();
     expect((await where(page)).looking).toBe(MAIN);
     expect(problems(errors)).toEqual([]);
   });
@@ -442,7 +572,7 @@ test.describe('the panels while a compound clip is open', () => {
       const names = [
         'Make compound clip',
         'Open compound clip',
-        'Back to parent timeline',
+        'Back to the timeline outside',
         'Make independent copy',
         'Take apart compound clip',
       ];
@@ -455,7 +585,7 @@ test.describe('the panels while a compound clip is open', () => {
     expect(await off()).toEqual([
       'Make compound clip',
       'Open compound clip',
-      'Back to parent timeline',
+      'Back to the timeline outside',
       'Make independent copy',
       'Take apart compound clip',
     ]);
@@ -463,7 +593,7 @@ test.describe('the panels while a compound clip is open', () => {
 
     await select(page, [pic, snd]);
     await show();
-    expect(await off()).toEqual(['Back to parent timeline']);
+    expect(await off()).toEqual(['Back to the timeline outside']);
     await item('Open compound clip').click();
     await expect.poll(async () => (await where(page)).looking).toBe(seq);
     await show();
@@ -473,7 +603,7 @@ test.describe('the panels while a compound clip is open', () => {
       'Make independent copy',
       'Take apart compound clip',
     ]);
-    await item('Back to parent timeline').click();
+    await item('Back to the timeline outside').click();
     await expect.poll(async () => (await where(page)).looking).toBe(MAIN);
 
     // The colour panel goes by the same name, and says where the files inside are looked after.
@@ -489,7 +619,7 @@ test.describe('the panels while a compound clip is open', () => {
     const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
     const line = (text: string) => sheet.locator('.shortcut', { hasText: text });
     await expect(line('Open the selected compound clip').locator('.kbd')).toHaveText('↵');
-    await expect(line('Back to parent timeline').locator('.kbd')).toHaveText('U');
+    await expect(line('Back to the timeline outside').locator('.kbd')).toHaveText('U');
     await expect(line('Open a compound clip')).toContainText('Double-click it');
     await page.keyboard.press('Escape');
 
@@ -500,7 +630,7 @@ test.describe('the panels while a compound clip is open', () => {
     for (const name of [
       'Make compound clip',
       'Open compound clip',
-      'Back to parent timeline',
+      'Back to the timeline outside',
       'Make independent copy',
       'Take apart compound clip',
       'Delete unused compound clips',

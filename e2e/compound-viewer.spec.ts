@@ -27,6 +27,33 @@ import { importFixtures, newProject, noReloads, trackErrors } from './helpers';
 
 const chip = (page: Page) => page.locator('.inside');
 
+/** How long what is measured after the window has got another size may take to be right. */
+const SETTLES = { timeout: 20_000 };
+
+/**
+ * Give the window another size and wait until the viewer has kept its own for a while: the panels
+ * beside it are laid out anew some frames after the window, and it is very narrow until then.
+ */
+async function resize(page: Page, width: number, height: number): Promise<void> {
+  await page.setViewportSize({ width, height });
+  await page.evaluate(
+    (width) =>
+      new Promise<void>((done) => {
+        let size = '';
+        let since = 0;
+        const look = (now: number): void => {
+          const box = document.querySelector('.viewer')!.getBoundingClientRect();
+          const next = [innerWidth, box.x, box.width, box.height].join(' ');
+          if (next !== size) [size, since] = [next, now];
+          if (innerWidth === width && now - since > 200) done();
+          else requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      }),
+    width,
+  );
+}
+
 /** Press on the picture, at a share of its width and height, and say what is selected then. */
 async function press(page: Page, x: number, y: number): Promise<string[]> {
   await page.mouse.click(...(await at(page, x, y)));
@@ -149,10 +176,10 @@ test.describe('compound clips in the viewer', () => {
 
     // In again, and out by the button from the keyboard: the button goes, the keyboard stays near.
     await page.mouse.dblclick(...(await at(page, 0.5, 0.5)));
-    const back = chip(page).getByRole('button', { name: 'Back to the main timeline' });
+    const back = chip(page).getByRole('button', { name: 'Back to the timeline outside' });
     await expect(back).toBeVisible();
     await back.hover();
-    await expect(page.locator('.tooltip')).toHaveText('Back to the main timelineU');
+    await expect(page.locator('.tooltip')).toHaveText('Back to the timeline outsideU');
     await back.focus();
     await page.keyboard.press('Enter');
     await expect(chip(page)).toHaveCount(0);
@@ -178,7 +205,7 @@ test.describe('compound clips in the viewer', () => {
     // Where the title is, the nearer compound clip is pressed: the one on this timeline.
     await page.mouse.dblclick(...(await at(page, 0.5, 0.5)));
     await expect(chip(page)).toHaveAccessibleName('Inside “Act one”');
-    await expect(chip(page).getByRole('button', { name: 'Back to the main timeline' })).toBeVisible();
+    await expect(chip(page).getByRole('button', { name: 'Back to the timeline outside' })).toBeVisible();
     await page.mouse.dblclick(...(await at(page, 0.5, 0.5)));
     await expect(chip(page)).toHaveAccessibleName(`Inside “${long}”`);
     expect((await where(page)).looking).toBe(inner.seq);
@@ -187,30 +214,30 @@ test.describe('compound clips in the viewer', () => {
     expect(await name.evaluate((n) => n.scrollWidth > n.clientWidth)).toBe(true);
     await expect(name).toHaveAttribute('title', long);
     for (const width of [1440, 760]) {
-      await page.setViewportSize({ width, height: 900 });
-      const [box, viewer] = [
-        (await chip(page).boundingBox())!,
-        (await page.locator('.viewer').boundingBox())!,
-      ];
-      expect(box.x).toBeGreaterThanOrEqual(viewer.x);
-      expect(box.x + box.width).toBeLessThanOrEqual(viewer.x + viewer.width);
-      const back = (await chip(page).locator('.inside__back').boundingBox())!;
-      expect(back.x + back.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
-      expect(await touch(chip(page), page.locator('.viewer__frame'))).toBe(false);
+      await resize(page, width, 900);
+      await expect(async () => {
+        const [box, viewer] = [
+          (await chip(page).boundingBox())!,
+          (await page.locator('.viewer').boundingBox())!,
+        ];
+        expect(box.x).toBeGreaterThanOrEqual(viewer.x);
+        expect(box.x + box.width).toBeLessThanOrEqual(viewer.x + viewer.width);
+        const back = (await chip(page).locator('.inside__back').boundingBox())!;
+        expect(back.x + back.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+        expect(await touch(chip(page), page.locator('.viewer__frame'))).toBe(false);
+      }).toPass(SETTLES);
     }
 
     // A step further in, the way back is to the one before, not to the outermost.
     const last = await group(page, ['words'], 'Words');
     await inPage(page, (t, id) => t.cmd.openCompound(id), last.pic);
     await expect(chip(page)).toHaveAccessibleName('Inside “Words”');
-    await chip(page)
-      .getByRole('button', { name: `Back to “${long}”` })
-      .click();
+    await chip(page).getByRole('button', { name: 'Back to the timeline outside' }).click();
 
-    await chip(page).getByRole('button', { name: 'Back to “Act one”' }).click();
+    await chip(page).getByRole('button', { name: 'Back to the timeline outside' }).click();
     await expect(chip(page)).toHaveAccessibleName('Inside “Act one”');
     expect((await where(page)).looking).toBe(outer.seq);
-    await chip(page).getByRole('button', { name: 'Back to the main timeline' }).click();
+    await chip(page).getByRole('button', { name: 'Back to the timeline outside' }).click();
     await expect(chip(page)).toHaveCount(0);
     expect(problems(errors)).toEqual([]);
   });
@@ -280,6 +307,58 @@ test.describe('compound clips in the viewer', () => {
     expect(problems(errors)).toEqual([]);
   });
 
+  test('the chip says how often a compound clip is used, where a change in it is seen in several places', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    await lay(page, [{ id: 'patch', type: 'solid', track: 'v1', start: 0, duration: 60 }]);
+    const { pic } = await group(page, ['patch'], 'Opening');
+    const uses = chip(page).locator('.inside__uses');
+    await inPage(page, (t, id) => t.cmd.openCompound(id), pic);
+    await expect(chip(page)).toBeVisible();
+    await expect(uses).toHaveCount(0);
+    await page.keyboard.press('u');
+    const { clips } = await root(page);
+    await commit(
+      page,
+      [1, 2].map((n) => ({ op: 'addClip', clip: { ...clips[pic], id: `use${n}`, start: n * 60 } })),
+    );
+    await inPage(page, (t, id) => t.cmd.openCompound(id), pic);
+    await expect(uses.locator('span')).toHaveText('used 3 times');
+    await expect(uses).toBeVisible();
+    await uses.hover();
+    await expect(page.locator('.tooltip')).toHaveText(
+      '3 clips show this compound clip, and a change inside shows in all of them; make an independent copy to change this one only.',
+    );
+    // Where there is little room the number is left of it, and the name and the way back keep theirs.
+    const seen = (): Promise<string> =>
+      uses.evaluate((el) =>
+        Array.from(el.children)
+          .filter((part) => part.getBoundingClientRect().width > 4)
+          .map((part) => part.textContent)
+          .join(' '),
+      );
+    const short = [1220, 760];
+    for (const width of [1800, 1440, 1280, 1220, 1100, 900, 760]) {
+      await resize(page, width, 800);
+      await expect(async () => {
+        expect(await seen()).toBe(short.includes(width) ? '×3' : 'used 3 times');
+        const box = (await chip(page).boundingBox())!;
+        const back = (await chip(page).locator('.inside__back').boundingBox())!;
+        expect(back.x + back.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+        const name = chip(page).locator('.inside__name');
+        expect(await name.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
+      }).toPass(SETTLES);
+    }
+    // One use less, by whoever: the count goes along, and with one left there is none.
+    await commit(page, [{ op: 'removeClip', id: 'use1' }]);
+    await expect(uses.locator('span')).toHaveText('used 2 times');
+    await commit(page, [{ op: 'removeClip', id: 'use2' }]);
+    await expect(uses).toHaveCount(0);
+    expect(problems(errors)).toEqual([]);
+  });
+
   test('the chip leaves every handle free, however long the name, however narrow the viewer', async ({
     page,
   }) => {
@@ -291,6 +370,9 @@ test.describe('compound clips in the viewer', () => {
       ['patch'],
       'The harbour at dawn, before the boats go out, second cut with the new music',
     );
+    // Used more than once, so that the chip has all there is to it.
+    const [shown] = Object.values((await root(page)).clips);
+    await commit(page, [{ op: 'addClip', clip: { ...shown, id: 'again', start: 60 } }]);
     await page.mouse.dblclick(...(await at(page, 0.5, 0.5)));
     await expect(chip(page)).toBeVisible();
     await select(page, ['patch']);
@@ -447,9 +529,25 @@ test.describe('compound clips in the viewer, with someone else', () => {
     await expect(cursor).toHaveCount(1);
     await expect(chip(page)).toBeVisible();
     for (const width of [1440, 760]) {
-      await page.setViewportSize({ width, height: 900 });
-      expect(await touch(pill, chip(page))).toBe(false);
+      await resize(page, width, 900);
+      await expect.poll(() => touch(pill, chip(page))).toBe(false);
     }
+    // With how often it is used in it as well, the name is not squeezed out of it.
+    const { clips } = await root(page);
+    const once = Object.values(clips).find((c) => c.seqId === seq)!;
+    await commit(page, [{ op: 'addClip', clip: { ...once, id: 'again', start: 600 } }]);
+    await expect(chip(page).locator('.inside__uses')).toBeVisible();
+    for (const width of [1440, 1280]) {
+      await resize(page, width, 900);
+      await expect.poll(() => touch(pill, chip(page))).toBe(false);
+      const room = () =>
+        chip(page)
+          .locator('.inside__name')
+          .evaluate((el) => el.clientWidth);
+      await expect.poll(room).toBeGreaterThan(60);
+      await expect(chip(page).getByRole('button', { name: 'Back to the timeline outside' })).toBeInViewport();
+    }
+    await commit(page, [{ op: 'removeClip', id: 'again' }]);
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // Someone who is not following sees that this person is in there as well.

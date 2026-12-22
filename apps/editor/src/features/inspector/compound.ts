@@ -10,6 +10,8 @@ import {
   type Project,
 } from '@tandem/core';
 import { rampLead } from '../../state/timing';
+import { compoundFacts } from '../timeline/compoundChips';
+import { atAnotherSpeed } from '../timeline/compoundLook';
 
 /** What can be the matter with a compound clip: the states of `instanceState`, and a sound that is silent. */
 export type CompoundTrouble = 'missing' | 'loop' | 'deep' | 'empty' | 'silent';
@@ -23,9 +25,6 @@ export const TROUBLE_SAID: Record<CompoundTrouble, string> = {
   silent: 'No sound at this speed: the sound of a compound clip plays at normal speed only.',
 };
 
-/** Whether a clip plays its media as it is: at normal speed, forwards, on no ramp, not held. */
-const atNormalSpeed = (c: Clip): boolean => c.speed === 1 && !c.ramp && !c.reverse && !c.freeze;
-
 /**
  * What is the matter with a compound clip of the open timeline, of which `clip` is the picture or
  * the sound, or null when all is well. What keeps it from showing anything comes before what
@@ -36,12 +35,40 @@ export function compoundTrouble(p: Project, clip: Clip): CompoundTrouble | null 
   if (state !== 'ok') return state;
   const silent = [clip.id, ...linkedIds(p, clip.id)]
     .map((id) => p.clips[id])
-    .some((c) => c && c.type === 'audio' && c.seqId === clip.seqId && !atNormalSpeed(c));
+    .some((c) => c && c.type === 'audio' && c.seqId === clip.seqId && atAnotherSpeed(c));
   return silent ? 'silent' : null;
 }
 
-/** How often a compound clip is on a timeline, as the inspector writes it after "Used". */
-export const timesUsed = (n: number): string => (n === 1 ? 'Once' : `${n} times`);
+/** What is the matter inside a compound clip that is shown, in the words the timeline has for it. */
+export interface TroubleInside {
+  /** A part of it is not shown, or of a sound that lies by itself not heard, and why; else null. */
+  part: string | null;
+  /** The sound inside is not heard, and what to do about it; else null. */
+  unheard: string | null;
+}
+
+/**
+ * What is the matter further inside the compound clip of which `clip` is the picture or the sound,
+ * as its chips on the timeline say it, each beginning with the words of its chip.
+ */
+export function troubleInside(p: Project, clip: Clip): TroubleInside {
+  const halves = linkedIds(p, clip.id)
+    .map((id) => p.clips[id])
+    .filter((c) => c.seqId === clip.seqId);
+  let part: string | null = null;
+  let unheard: string | null = null;
+  for (const c of halves) {
+    const facts = compoundFacts(p, c);
+    if (facts?.part)
+      part ??= `${c.type === 'audio' ? 'Part not heard' : 'Part not shown'}: ${lower(facts.part)}`;
+    if (facts?.unheard)
+      unheard ??= `Sound inside not heard: this clip has a picture only.${atAnotherSpeed(c) ? ' Set it to normal speed to add its sound.' : ''}`;
+  }
+  return { part, unheard };
+}
+
+/** A sentence as it goes on after a colon. */
+const lower = (sentence: string): string => sentence[0].toLowerCase() + sentence.slice(1);
 
 /** Why each way of changing the speed of a selection would be refused; null for one that would not. */
 export interface SpeedGates {

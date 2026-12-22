@@ -945,7 +945,7 @@ describe('taking a compound clip apart', () => {
       // Asked for by the sound, which plays at normal speed: refused for the picture all the same.
       expect(refusal(takeApart(set({ speed: 0.5 }), m.snd?.id as string))).toBe(sentence);
       expect(refusal(takeApart(set({ speed: 0.5, name: 'Intro' }), pic))).toBe(
-        'Set “Intro” to normal speed before taking it apart.',
+        'Set “Compound 1” to normal speed before taking it apart.',
       );
     });
   });

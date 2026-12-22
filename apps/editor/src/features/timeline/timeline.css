@@ -308,6 +308,35 @@ button.crumb:hover {
 .ruler__range i:last-child {
   right: -4px;
 }
+/* A stretch the clip that was opened does not show, in words. The shade lies over it as over the rest
+   of the ruler, and the words are light enough to be read through it. The ends of a marked range lie
+   above the words, to be dragged there as anywhere. */
+.ruler__unshown {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  overflow: hidden;
+}
+.ruler__unshown b {
+  position: absolute;
+  top: 3px;
+  padding: 0 5px;
+  border-radius: var(--r-xs);
+  background: var(--bg-4);
+  color: var(--fg-1);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 15px;
+  white-space: nowrap;
+}
+/* As far from the edge as a time is from its tick, so that the time of a tick on the edge lies under
+   the words. */
+.ruler__unshown[data-side='before'] b {
+  right: 4px;
+}
+.ruler__unshown[data-side='after'] b {
+  left: 4px;
+}
 .marker {
   position: absolute;
   bottom: 0;

@@ -4,11 +4,12 @@
  * are ranked: the ones that say something is wrong are the last to go.
  */
 import {
+  clipLabel,
   everySequence,
   instanceState,
   MAX_NEST,
   memoByRef,
-  sequenceOf,
+  missesSound,
   type Clip,
   type ID,
   type Project,
@@ -16,11 +17,12 @@ import {
 } from '@tandem/core';
 import type { DecoderGap } from '@tandem/engine';
 import { faultChip, soundLossChip, undecodable } from '../library/fault';
+import { atAnotherSpeed, faultInside, faultSentence, heardInside } from './compoundLook';
 import type { SoundLossKind } from './soundLoss';
 
 /** What a clip that shows a sequence is, as far as its sequence is concerned. */
 export interface CompoundFacts {
-  /** The name it goes by: its own, else that of the sequence it shows. */
+  /** The name it goes by: that of the sequence it shows. */
   name: string;
   /** What keeps it from showing the sequence: see `instanceState`. */
   state: ReturnType<typeof instanceState>;
@@ -28,6 +30,10 @@ export interface CompoundFacts {
   uses: number;
   /** It is the sound of one, at a speed or in a direction at which that is not heard. */
   silent: boolean;
+  /** It is the picture of one, and the sound inside is not heard because this clip has none with it. */
+  unheard: boolean;
+  /** What is wrong with a compound clip further inside, so that a part of this one shows nothing; else null. */
+  part: string | null;
 }
 
 /**
@@ -61,11 +67,15 @@ export const usesIn = (p: Project, seq: ID): number => counted(everySequence(p))
 /** What `clip`, which is on the timeline `p` shows, is as a compound clip; null when it is none. */
 export function compoundFacts(p: Project, clip: Clip): CompoundFacts | null {
   if (clip.seqId == null) return null;
+  const audio = clip.type === 'audio';
+  const fault = faultInside(p, clip);
   return {
-    name: clip.name || sequenceOf(p, clip.seqId)?.name || 'Compound clip',
+    name: clipLabel(p, clip),
     state: instanceState(p, clip),
     uses: usesIn(p, clip.seqId),
-    silent: clip.type === 'audio' && (clip.speed !== 1 || !!clip.ramp || clip.reverse || clip.freeze),
+    silent: audio && atAnotherSpeed(clip),
+    unheard: missesSound(p, clip, heardInside),
+    part: fault && faultSentence(p, fault, audio),
   };
 }
 
@@ -77,14 +87,26 @@ export const STATE_SPOKEN: Record<Exclude<CompoundFacts['state'], 'ok'>, string>
   empty: 'nothing inside',
 };
 
+/** Why the sound inside a picture is not heard, and what to do about it. */
+export const unheardSentence = (clip: Clip): string =>
+  atAnotherSpeed(clip)
+    ? 'This clip has a picture only, so the sound inside is not heard; set it to normal speed, then add its sound.'
+    : 'This clip has a picture only, so the sound inside is not heard; add its sound from its menu or the inspector.';
+
+/** What is said of several clips that show one compound clip. */
+export const usesSentence = (uses: number): string =>
+  `${uses} clips show this compound clip, and a change inside shows in all of them; make an independent copy to change this one only.`;
+
 export type ChipId =
   | 'missing'
   | 'loop'
   | 'deep'
+  | 'part'
   | 'offline'
   | 'undecodable'
   | 'overlap'
   | 'silent'
+  | 'unheard'
   | 'lost'
   | 'empty'
   | 'speed'
@@ -145,6 +167,13 @@ export function chipsOf(clip: Clip, facts: CompoundFacts, more: ChipFacts): Chip
       tip: `Compound clips can be nested ${MAX_NEST} deep at most, so this one shows nothing; take apart one of those around it.`,
       warn: true,
     });
+  if (facts.part)
+    chips.push({
+      id: 'part',
+      texts: [sound ? 'Part not heard' : 'Part not shown', ''],
+      tip: facts.part,
+      warn: true,
+    });
   if (more.missing && facts.state !== 'missing')
     chips.push({
       id: 'offline',
@@ -171,6 +200,13 @@ export function chipsOf(clip: Clip, facts: CompoundFacts, more: ChipFacts): Chip
       id: 'silent',
       texts: ['No sound at this speed', 'No sound', ''],
       tip: 'The sound of a compound clip plays at normal speed only; set this clip to 100%, forwards, to hear it.',
+      warn: true,
+    });
+  if (facts.unheard)
+    chips.push({
+      id: 'unheard',
+      texts: ['Sound inside not heard', 'Not heard', ''],
+      tip: unheardSentence(clip),
       warn: true,
     });
   if (more.soundLost)
@@ -201,7 +237,7 @@ export function chipsOf(clip: Clip, facts: CompoundFacts, more: ChipFacts): Chip
     chips.push({
       id: 'uses',
       texts: [`×${facts.uses}`],
-      tip: `${facts.uses} clips show this compound clip, and a change inside shows in all of them; make an independent copy to change this one only.`,
+      tip: usesSentence(facts.uses),
     });
   if (clip.linkId)
     chips.push({

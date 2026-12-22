@@ -9,6 +9,7 @@ import {
   MAKE_NOTHING_SELECTED,
   NEST_LOOP,
   NOTE_OWN_CONTENTS,
+  NOTE_SOLO,
   NOT_A_COMPOUND,
   ReviewStore,
   SOUND_AT_NORMAL_SPEED,
@@ -18,6 +19,7 @@ import {
   instancesOf,
   isRefused,
   makeClip,
+  makeTrack,
   sequenceOf,
   viewOf,
   type Clip,
@@ -158,7 +160,7 @@ describe('the catalogue', () => {
       ['make-compound', 'Make compound clip', ['alt+g']],
       ['take-apart', 'Take apart compound clip', ['alt+shift+g']],
       ['open-compound', 'Open compound clip', undefined],
-      ['back-to-parent', 'Back to parent timeline', ['u']],
+      ['back-to-parent', 'Back to the timeline outside', ['u']],
       ['make-independent', 'Make independent copy', undefined],
       ['delete-unused-compounds', 'Delete unused compound clips', undefined],
     ] as const;
@@ -279,7 +281,7 @@ describe('taking a compound clip apart', () => {
     await cmd.takeApart();
     expect(asked()).toHaveLength(1);
     expect(asked()[0].message).toBe(
-      'This compound clip has its own opacity, fades. The clips inside come out without them. Take apart?',
+      'This compound clip has its own opacity, fades. The clips inside come out without them.',
     );
     expect(asked()[0].title).toBe('Take apart “Scene”?');
     // The answer was no.
@@ -293,6 +295,25 @@ describe('taking a compound clip apart', () => {
     expect(ui().selection).toHaveLength(4);
     expect(store.undo().changed).toBe(true);
     expect(everySequence(store.root())).toEqual(everySequence(before));
+  });
+
+  it('asks in the singular about one thing, and in the plural about several or what is several itself', async () => {
+    const { store, pic } = staged();
+    open(store);
+    const words: [Partial<Clip>, string][] = [
+      [{ opacity: 0.5 }, 'opacity. The clips inside come out without it.'],
+      [{ opacity: 1, fadeIn: 10 }, 'fades. The clips inside come out without them.'],
+      [
+        { opacity: 0.5, fadeIn: 0, blend: 'add' },
+        'opacity, blend mode. The clips inside come out without them.',
+      ],
+    ];
+    vi.mocked(confirm).mockResolvedValue(false);
+    for (const [patch, end] of words) {
+      store.commit([{ op: 'updateClip', id: pic, patch }]);
+      await cmd.takeApart(pic);
+      expect(asked()[asked().length - 1].message).toBe(`This compound clip has its own ${end}`);
+    }
   });
 
   it('does nothing when the clip went while the question stood', async () => {
@@ -486,6 +507,53 @@ describe('what the library does with a compound clip', () => {
     expect(store.undo().changed).toBe(true);
     expect(store.get().clips[pic].seqId).toBe(seq);
     expect(sequenceOf(store.root(), own)).toBeNull();
+  });
+
+  it('gives one that has a picture only its sound, in one step', () => {
+    const { store, seq, pic, snd } = staged();
+    open(store);
+    cmd.addCompoundSound(pic);
+    expect(said()).toEqual(['“Scene” already has its sound.']);
+    store.commit([{ op: 'removeClip', id: snd }]);
+    const before = store.root();
+    ui().select([pic]);
+    cmd.addCompoundSound();
+    const { clips } = store.get();
+    const [added] = Object.values(clips).filter((c) => c.type === 'audio' && c.seqId === seq);
+    expect(added).toMatchObject({ start: 200, duration: 120, linkId: clips[pic].linkId });
+    expect(ui().selection).toEqual([pic, added.id]);
+    expect(store.undo().changed).toBe(true);
+    expect(everySequence(store.root())).toEqual(everySequence(before));
+    expect(said()).toHaveLength(1);
+  });
+
+  it('says of the sound it adds that a soloed track keeps it from being heard', () => {
+    const { store, pic, snd } = staged();
+    open(store);
+    store.commit([
+      { op: 'removeClip', id: snd },
+      { op: 'addTrack', track: { ...makeTrack('audio', 5), id: 'alone', solo: true } },
+    ]);
+    cmd.addCompoundSound(pic);
+    expect(Object.values(store.get().clips).filter((c) => c.type === 'audio' && c.seqId)).toHaveLength(1);
+    expect(said()).toEqual([NOTE_SOLO]);
+  });
+
+  it('says why its sound cannot be added, and changes nothing', () => {
+    const { store, pic, snd } = staged();
+    open(store);
+    store.commit([
+      { op: 'removeClip', id: snd },
+      { op: 'updateClip', id: pic, patch: { speed: 2 } },
+    ]);
+    const before = store.root();
+    cmd.addCompoundSound(pic);
+    cmd.addCompoundSound('a');
+    expect(store.root()).toBe(before);
+    expect(said()).toEqual([
+      'Set “Scene” to normal speed first. The sound of a compound clip plays at no other.',
+      NOT_A_COMPOUND,
+    ]);
   });
 
   it('deletes one that nothing shows without asking', async () => {

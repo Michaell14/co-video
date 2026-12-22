@@ -12,7 +12,7 @@ import { shortcutOf } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
 import { Kbd, MenuButton, tip } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
-import { crumbsShown } from './crumbTrail';
+import { crumbsShown, TO_MAIN, TO_OUTSIDE } from './crumbTrail';
 import { focusClip } from './Lanes';
 
 /** Shows the whole name where the row has room for a part of it only, and nothing otherwise. */
@@ -74,13 +74,12 @@ export const Crumbs = memo(function Crumbs() {
   if (!path.length) return null;
   const names = [MAIN_NAME, ...(JSON.parse(written) as string[])];
   const last = names.length - 1;
-  const out = `Back to ${last === 1 ? 'the main timeline' : `“${names[last - 1]}”`}`;
   const crumb = (i: number): ReactNode => (
     <button
       type="button"
       className="crumb"
       onClick={(e) => back(last - i, e.currentTarget)}
-      {...whenCut(names[i])}
+      {...(i === 0 ? tip(TO_MAIN, undefined, 'top') : whenCut(names[i]))}
     >
       <span className="crumb__name" dir="auto">
         {names[i]}
@@ -92,10 +91,10 @@ export const Crumbs = memo(function Crumbs() {
       <button
         type="button"
         className="crumbs__back btn btn--ghost btn--sm"
-        aria-label={out}
+        aria-label={TO_OUTSIDE}
         aria-keyshortcuts="U"
         onClick={(e) => back(1, e.currentTarget)}
-        {...tip(out, undefined, 'top')}
+        {...tip(TO_OUTSIDE, undefined, 'top')}
       >
         <CornerUpLeft />
         Back

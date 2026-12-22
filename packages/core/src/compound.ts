@@ -15,12 +15,24 @@ import { derivedId, newId } from './ids';
 import { cutTransitionWindow } from './frame';
 import { holdsSound } from './mixdown';
 import { type OpResult, cutEdges, insertClips, landingTrack, nextOrder, retime } from './ops';
-import { clipEnd, clipsOnTrack, isRegionFree, linkedIds, trackLabel, tracksOf, withLinked } from './query';
+import {
+  audibleTracks,
+  clipEnd,
+  clipsOnTrack,
+  isRegionFree,
+  linkedIds,
+  trackLabel,
+  tracksOf,
+  withLinked,
+} from './query';
 import {
   NEST_DEEP,
   above,
   below,
   everySequence,
+  findClip,
+  innerFrameAt,
+  instanceState,
   instancesOfEach,
   nestRefusal,
   onIdentityClock,
@@ -32,7 +44,7 @@ import {
 } from './sequences';
 import { framesToSeconds, secondsToFrame } from './time';
 import type { Clip, Edit, ID, Project, Sequence, Track, Transition } from './types';
-import { deepEqual } from './util';
+import { deepEqual, memoByRef } from './util';
 
 /** An operation that was not carried out: no edits, and why, for the person who asked for it. */
 export interface Refused {
@@ -68,11 +80,14 @@ export const DUPLICATE_LIMIT = 5000;
 const trackName = (p: Project, t: Track): string => t.name || trackLabel(p, t);
 
 /**
- * What a clip is called where a sentence names it: its own name, else for a compound clip the
- * name of the sequence it shows, else the kind of clip it is.
+ * What a clip is called wherever it is named. A compound clip has one name, that of the sequence it
+ * shows: every clip that shows it is called the same, and so is its entry in the library. A name of
+ * its own, which a file or an earlier version can have given it, counts only when that sequence no
+ * longer exists. Any other clip is called by its own name, else by the kind of clip it is.
  */
 export function clipLabel(p: Project, c: Clip): string {
-  return c.name || (c.seqId != null ? sequenceOf(p, c.seqId)?.name : '') || c.type;
+  if (c.seqId != null) return sequenceOf(p, c.seqId)?.name || c.name || 'Compound clip';
+  return c.name || c.type;
 }
 
 /** The order of a new track directly above `under` in `lanes` (bottom to top): midway to the next one up. */
@@ -758,6 +773,304 @@ export function addCompoundToTimeline(p: Project, seq: ID, o: AddCompoundOptions
   if (wantSound) halves.push(makeClip('audio', trackOf('audio', o.audioTrackId), half));
   const placed = insertClips(working, halves);
   return { edits: [...edits, ...placed.edits], created: placed.created };
+}
+
+// ─────────────────────────────────────────────────── the sound of a picture ──
+
+/**
+ * What the search for a sound inside has found out so far. `silent` holds the stretches of
+ * sequences in which nothing is heard, so that a sequence shown a thousand times is searched once.
+ * `cut` counts the compound clips that were not gone into because they lie inside themselves: what
+ * was found below such a place holds for this way to it only, and is not remembered.
+ */
+interface Listening {
+  silent: Set<string>;
+  cut: number;
+  steps: number;
+}
+
+/**
+ * The most clips one search looks at. Only a document put together to be searched for ever has as
+ * many that are all silent; past them nothing is taken to be heard.
+ */
+const LISTEN_LIMIT = 200_000;
+
+/** Whether a clip sounds in the frames `[from, to)` of the sequence `seq`, reached by way of `path`. */
+function heardWithin(
+  p: Project,
+  seq: ID,
+  from: number,
+  to: number,
+  path: readonly ID[],
+  l: Listening,
+): boolean {
+  const key = `${seq}|${path.length}|${from}|${to}`;
+  if (l.silent.has(key)) return false;
+  const cut = l.cut;
+  const view = viewOf(p, seq);
+  const inside = [...path, seq];
+  const audible = audibleTracks(view);
+  for (const t of tracksOf(view).audio) {
+    if (!audible.has(t.id)) continue;
+    for (const c of clipsOnTrack(view, t.id)) {
+      if (c.start >= to || ++l.steps > LISTEN_LIMIT) break;
+      if (clipEnd(c) <= from || c.type !== 'audio' || !c.enabled || c.audioMuted) continue;
+      if (c.seqId == null) {
+        if (c.assetId) return true;
+        continue;
+      }
+      if (!onIdentityClock(c)) continue;
+      const state = instanceState(p, c, inside);
+      if (state === 'loop') l.cut++;
+      if (state !== 'ok') continue;
+      const by = secondsToFrame(c.sourceIn, p.settings) - c.start;
+      if (heardWithin(p, c.seqId, Math.max(from, c.start) + by, Math.min(to, clipEnd(c)) + by, inside, l))
+        return true;
+    }
+  }
+  if (l.cut === cut) l.silent.add(key);
+  return false;
+}
+
+/** The frames `[from, to)` of its sequence that a compound clip shows. */
+function framesShown(p: Project, c: Clip): [number, number] {
+  const a = innerFrameAt(c, 0, p);
+  const b = innerFrameAt(c, c.duration - 1, p);
+  return [Math.min(a, b), Math.max(a, b) + 1];
+}
+
+/**
+ * Whether there is a sound to hear in the frames of its sequence that the compound clip `c` shows,
+ * by the tests `audioPlan` makes: on tracks that are heard, of clips that are on, however deep
+ * inside. It is asked of the picture of a compound clip that has no sound with it: this is what one
+ * would play.
+ */
+export function soundInside(p: Project, c: Clip, path: readonly ID[] = [p.seq]): boolean {
+  if (c.seqId == null || instanceState(p, c, path) !== 'ok') return false;
+  const [from, to] = framesShown(p, c);
+  return heardWithin(p, c.seqId, from, to, path, { silent: new Set(), cut: 0, steps: 0 });
+}
+
+/** A compound clip by the frames of its sequence it shows, and how much later than those it lies. */
+interface Shown {
+  clip: Clip;
+  from: number;
+  to: number;
+  by: number;
+}
+
+/** A sound of a compound clip that plays on a timeline. */
+interface Playing extends Shown {
+  /** Whether it has no picture of its own, so that it can be that of one it is out of step with. */
+  alone: boolean;
+  /** The sequence it is in, for a sound that another compound clip plays; null on the timeline itself. */
+  within: ID | null;
+}
+
+/** The sounds of compound clips among some clips, and those of them with no picture of the same one beside them. */
+const soundsAmong = memoByRef((clips: Sequence['clips']): { all: Clip[]; alone: ReadonlySet<Clip> } => {
+  const compounds = Object.values(clips).filter((c) => c.seqId != null);
+  const all = compounds.filter((c) => c.type === 'audio');
+  const seen = new Set(compounds.filter((c) => c.type !== 'audio').map((c) => c.seqId));
+  return { all, alone: new Set(all.filter((c) => !seen.has(c.seqId))) };
+});
+
+/** The most sounds inside other compound clips that are looked at for the pictures of one timeline. */
+const TAKEN_LIMIT = 20_000;
+
+/**
+ * The sounds of the compound clips in `wanted` that the compound clips `through` play on the
+ * timeline of `p`, however far down, at the frames and the place they play them at. One that has a
+ * picture of the same compound clip beside it in there is not alone.
+ */
+function soundsTakenIn(p: Project, through: readonly Clip[], wanted: ReadonlyMap<ID, unknown>): Playing[] {
+  const taken: Playing[] = [];
+  let left = TAKEN_LIMIT;
+  // Frame f of the sequence that `c` shows lies at f + by on the timeline.
+  const into = (c: Clip, from: number, to: number, by: number, path: readonly ID[]): void => {
+    if (instanceState(p, c, path) !== 'ok') return;
+    const within = c.seqId as ID;
+    const { all, alone } = soundsAmong(viewOf(p, within).clips);
+    for (const x of all) {
+      if (--left < 0) return;
+      if (!onIdentityClock(x)) continue;
+      const own = x.start - secondsToFrame(x.sourceIn, p.settings);
+      const first = Math.max(from, x.start) - own;
+      const end = Math.min(to, clipEnd(x)) - own;
+      if (first >= end) continue;
+      if (wanted.has(x.seqId as ID))
+        taken.push({ clip: x, from: first, to: end, by: by + own, alone: alone.has(x), within });
+      into(x, first, end, by + own, [...path, within]);
+    }
+  };
+  for (const c of through) {
+    if (!onIdentityClock(c)) continue;
+    const [from, to] = framesShown(p, c);
+    into(c, from, to, c.start - secondsToFrame(c.sourceIn, p.settings), [p.seq]);
+  }
+  return taken;
+}
+
+/**
+ * The sounds of compound clips that play on the timeline of `p` for a picture they are not linked
+ * to, by the id of that picture: unlinked, and perhaps moved since, or made part of another
+ * compound clip.
+ *
+ * A sound on its own does not say which picture it came from, and there can be several of the same
+ * compound clip. It is taken to belong to the one it is the least out of step with, of those that
+ * have no sound linked to them and show frames it plays: to each of them where several are as near,
+ * as the pieces of a picture that was cut are. A sound that has a picture of its own is heard with
+ * another one only where it is in step with it, as with a piece that was cut from its picture.
+ */
+const looseSounds = memoByRef((p: Project): ReadonlyMap<ID, Playing> => {
+  // The links that join a picture to a sound of the same sequence: 1 for a picture, 2 for a sound.
+  const joined = new Map<string, number>();
+  const link = (c: Clip): string => `${c.linkId}|${c.seqId}`;
+  const all = Object.values(p.clips).filter((c) => c.seqId != null);
+  for (const c of all)
+    if (c.linkId) joined.set(link(c), (joined.get(link(c)) ?? 0) | (c.type === 'audio' ? 2 : 1));
+  const alone = (c: Clip): boolean => !c.linkId || joined.get(link(c)) !== 3;
+  const shown = (clip: Clip): Shown => {
+    const [from, to] = framesShown(p, clip);
+    return { clip, from, to, by: clip.start - secondsToFrame(clip.sourceIn, p.settings) };
+  };
+  const loose = new Map<ID, { pictures: Shown[]; sounds: Playing[] }>();
+  for (const c of all) {
+    if (c.type === 'audio' || !alone(c)) continue;
+    const of = loose.get(c.seqId as ID);
+    if (of) of.pictures.push(shown(c));
+    else loose.set(c.seqId as ID, { pictures: [shown(c)], sounds: [] });
+  }
+  const owners = new Map<ID, Playing>();
+  if (!loose.size) return owners;
+  const sounds = all.filter((c) => c.type === 'audio');
+  for (const s of soundsTakenIn(p, sounds, loose)) loose.get(s.clip.seqId as ID)?.sounds.push(s);
+  for (const c of sounds)
+    loose.get(c.seqId as ID)?.sounds.push({ ...shown(c), alone: alone(c), within: null });
+  for (const { pictures, sounds } of loose.values()) {
+    if (!sounds.length) continue;
+    pictures.sort((a, b) => a.by - b.by);
+    for (const s of sounds) {
+      // From the place of the sound outwards, as far as the nearest picture it shares frames with.
+      let lo = -1;
+      let hi = pictures.length;
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (pictures[mid].by >= s.by) hi = mid;
+        else lo = mid;
+      }
+      let nearest = s.alone ? Infinity : 0;
+      while (lo >= 0 || hi < pictures.length) {
+        const below = lo >= 0 ? s.by - pictures[lo].by : Infinity;
+        const over = hi < pictures.length ? pictures[hi].by - s.by : Infinity;
+        const off = Math.min(below, over);
+        if (off > nearest) break;
+        const x = below <= over ? pictures[lo--] : pictures[hi++];
+        if (x.from >= s.to || s.from >= x.to) continue;
+        // A picture at another speed is in step with a sound at one frame at the most.
+        if (!s.alone && !onIdentityClock(x.clip)) continue;
+        nearest = off;
+        owners.set(x.clip.id, s);
+      }
+    }
+  }
+  return owners;
+});
+
+/** The sound of the compound clip whose picture is `c`, where one plays on the timeline without its link (see `looseSounds`). */
+export const looseSoundOf = (p: Project, c: Clip): Clip | null => looseSounds(p).get(c.id)?.clip ?? null;
+
+/** Whether the picture `c` of a compound clip has the sound of it linked to it. */
+const hasSound = (p: Project, c: Clip): boolean =>
+  linkedIds(p, c.id).some((id) => p.clips[id].type === 'audio' && p.clips[id].seqId === c.seqId);
+
+/**
+ * Whether `c` is the picture of a compound clip with a sound inside that nobody hears here, because
+ * the sound of the compound clip is not on this timeline: it was made or placed when there was
+ * nothing to hear in it, or its sound was deleted. A sound that was only unlinked still lies
+ * somewhere, by itself or as a part of another compound clip, and plays there, and one that another
+ * picture has can play in step with this one. A picture that is switched off or holds one frame has
+ * no sound to miss.
+ *
+ * `heard` is asked last, and is for a caller that keeps the answers.
+ */
+export function missesSound(
+  p: Project,
+  c: Clip,
+  heard: (p: Project, c: Clip) => boolean = soundInside,
+): boolean {
+  if (c.seqId == null || c.type === 'audio' || !c.enabled || c.freeze) return false;
+  return !hasSound(p, c) && !looseSoundOf(p, c) && heard(p, c);
+}
+
+export interface AddedSound {
+  edits: Edit[];
+  /** The picture and its new sound, for selecting them. */
+  created: ID[];
+  /** What the person should know about the result, in sentences, for one notice. */
+  notes: string[];
+}
+
+/**
+ * Give the picture `clipId` of a compound clip the sound of it: a clip that plays the sequence over
+ * the same frames, linked to the picture. It goes on the first track of sound that is neither
+ * locked nor muted and has room there, else on a new one below the others.
+ *
+ * The ids of what it makes are worked out from the id of the picture, so that two people who ask
+ * for it at the same moment make one sound and not two on top of each other. Where such an id is
+ * taken, by a sound that was made before and is something else by now, the id is a new one.
+ */
+export function addCompoundSound(p: Project, clipId: ID): AddedSound | Refused {
+  const c = p.clips[clipId];
+  if (!c || c.seqId == null) return refuse(NOT_A_COMPOUND);
+  const s = sequenceOf(p, c.seqId);
+  if (!s) return refuse(COMPOUND_MISSING);
+  const name = clipLabel(p, c);
+  if (c.type === 'audio' || hasSound(p, c)) return refuse(`“${name}” already has its sound.`);
+  const loose = looseSounds(p).get(c.id);
+  if (loose)
+    return refuse(
+      loose.within === null
+        ? `The sound of “${name}” is already on this timeline. Select both and link them.`
+        : `The sound of “${name}” is already on this timeline, inside “${sequenceOf(p, loose.within)?.name}”. Delete it there first.`,
+    );
+  const under = p.tracks[c.trackId];
+  if (under?.locked) return refuse(`Unlock ${trackName(p, under)} first.`);
+  if (!onIdentityClock(c))
+    return refuse(`Set “${name}” to normal speed first. The sound of a compound clip plays at no other.`);
+  if (!soundInside(p, c)) return refuse(`There is nothing to hear in this part of “${name}”.`);
+
+  const { audio } = tracksOf(p);
+  const edits: Edit[] = [];
+  let track = audio.find((t) => !t.locked && !t.muted && isRegionFree(p, t.id, c.start, clipEnd(c)));
+  if (!track) {
+    track = trackFor(p, 'audio', nextOrder(p, 'audio'));
+    const id = derivedId(c.id, 'sound track');
+    if (!Object.values(everySequence(p)).some((x) => x.tracks[id])) track.id = id;
+    edits.push({ op: 'addTrack', track });
+  }
+  let { linkId } = c;
+  if (!linkId) {
+    const id = derivedId(c.id, 'sound link');
+    linkId = Object.values(p.clips).some((x) => x.linkId === id) ? newId() : id;
+    edits.push({ op: 'updateClip', id: c.id, patch: { linkId } });
+  }
+  const id = derivedId(c.id, 'sound');
+  const sound = makeClip('audio', track.id, {
+    id: findClip(p, id) ? newId() : id,
+    seqId: c.seqId,
+    assetId: null,
+    start: c.start,
+    duration: c.duration,
+    sourceIn: c.sourceIn,
+    name: '',
+    label: c.label,
+    enabled: c.enabled,
+    linkId,
+  });
+  edits.push({ op: 'addClip', clip: sound });
+  const notes = audio.some((t) => t.solo) && !track.solo ? [NOTE_SOLO] : [];
+  return { edits, created: [c.id, sound.id], notes };
 }
 
 export interface MadeSequence {

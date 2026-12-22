@@ -314,9 +314,9 @@ describe('why the picture is black', () => {
     expect(said(store.get(), 210, ['inner'])).toBe('Media offline: inner.mp4 in “Scene”');
     // A clip of the open timeline is told of as ever.
     expect(said(store.get(), 110, ['outer', 'inner'])).toBe('Media offline: outer.mp4');
-    // The clip goes by its own name where it was given one.
+    // It goes by the name of what it shows, whatever the clip itself is called.
     store.commit([{ op: 'updateClip', id: pic, patch: { name: 'Opening' } }]);
-    expect(said(store.get(), 210, ['inner'])).toBe('Media offline: inner.mp4 in “Opening”');
+    expect(said(store.get(), 210, ['inner'])).toBe('Media offline: inner.mp4 in “Scene”');
     // Inside, the file is on the open timeline itself: clips keep the frames they had.
     store.look(seq);
     expect(said(store.get(), 210, ['inner'])).toBe('Media offline: inner.mp4');

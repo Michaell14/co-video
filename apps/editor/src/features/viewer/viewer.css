@@ -312,6 +312,52 @@ textarea.title-edit::selection {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* How often it is used, where a change in here is seen: in words, and as the timeline has it where
+   the name would be left too little room beside them. The words are then only read out. */
+.inside__uses {
+  flex: none;
+  white-space: nowrap;
+}
+.inside__uses::before {
+  content: '·';
+  margin-right: 5px;
+}
+.inside__uses i {
+  display: none;
+  font-style: normal;
+}
+@container (min-width: 521px) {
+  .inside:has(.inside__uses) {
+    max-width: min(440px, calc(50% - 30px));
+  }
+  .inside[data-following] .inside__uses span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .inside[data-following] .inside__uses i {
+    display: inline;
+  }
+}
+@container ((min-width: 521px) and (max-width: 600px)) or (max-width: 320px) {
+  .inside__uses span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .inside__uses i {
+    display: inline;
+  }
+}
+@container (max-width: 760px) {
+  .inside__uses ~ .inside__back .kbd {
+    display: none;
+  }
+}
 .inside__back {
   flex: none;
   display: flex;
@@ -337,6 +383,13 @@ textarea.title-edit::selection {
 /* Beside the name of whoever is being followed, which is in the middle, there is half as much room. */
 .inside[data-following] {
   max-width: calc(28% - 16px);
+}
+/* With the number in it as well, the arrow by itself is the way back, for the name to be read. */
+@container (min-width: 521px) and (max-width: 760px) {
+  .inside[data-following] .inside__uses ~ .inside__back {
+    gap: 0;
+    font-size: 0;
+  }
 }
 .inside .kbd {
   min-width: 14px;

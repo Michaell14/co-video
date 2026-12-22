@@ -1,4 +1,9 @@
-/** Which parts of the way into the open compound clip the row above the ruler has room to name. */
+/** The way into the open compound clip: which parts of it the row above the ruler has room to name, and the words for the way back. */
+
+/** One step out, to the timeline the open compound clip was opened from: what the key U does. */
+export const TO_OUTSIDE = 'Back to the timeline outside';
+/** All the way out. */
+export const TO_MAIN = 'Back to the main timeline';
 
 /** A part that is named, by its place on the way, or the ones left out between two that are. */
 export type CrumbPart = { kind: 'part'; at: number } | { kind: 'more'; hidden: number[] };

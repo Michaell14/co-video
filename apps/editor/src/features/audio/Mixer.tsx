@@ -5,19 +5,24 @@ import {
   DEFAULT_COMPRESSOR,
   DEFAULT_EQ,
   MAIN,
+  missesSound,
   sequenceOf,
   trackLabel,
   tracksOf,
+  viewOf,
   type ID,
+  type Project,
   type Track,
   type TrackCompressor,
   type TrackEQ,
 } from '@tandem/core';
 import { usePlayer, useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { beginGesture, commit } from '../../state/props';
+import { useUI, type SeqLevel } from '../../state/ui';
 import { cx, IconButton, NumberField, Slider, Switch, tip } from '../../ui/core';
 import { isDoublePress, type Press } from '../../ui/press';
 import { useFaderKeys } from '../inspector/sliderKeys';
+import { heardInside } from '../timeline/compoundLook';
 import { watchLevels, type Levels } from '../timeline/levels';
 import { AT_REST, meterStep, type MeterChannel } from './meter';
 import './mixer.css';
@@ -36,6 +41,23 @@ const decibels = (db: number): string => `${db > 0 ? '+' : db < 0 ? '−' : ''}$
 const panText = (pan: number): string =>
   pan === 0 ? 'C' : pan < 0 ? `L${Math.round(-pan * 100)}` : `R${Math.round(pan * 100)}`;
 
+/**
+ * What becomes outside of the sound of the open compound clip, where nothing does: `silent`, the
+ * clip it was opened through has no sound with it, so that nothing in here is heard there, and
+ * `missed`, there is something that would be. Both false when it was opened through no clip.
+ */
+function outside(p: Project, path: readonly SeqLevel[]): { silent: boolean; missed: boolean } {
+  const open = path[path.length - 1];
+  const outer = path.length > 1 ? path[path.length - 2].seq : MAIN;
+  const view = viewOf(p, outer);
+  const clip = open?.via ? view.clips[open.via] : undefined;
+  if (!clip || clip.seqId !== p.seq) return { silent: false, missed: false };
+  return {
+    silent: missesSound(view, clip, () => true),
+    missed: missesSound(view, clip, heardInside),
+  };
+}
+
 export function Mixer() {
   const readOnly = !useSession().canEdit;
   // Access can change while the panel is open.
@@ -44,6 +66,8 @@ export function Mixer() {
   const { audio } = tracksOf(project);
   // The strips are those of the timeline that is open, and what it plays is the mix.
   const inside = project.seq === MAIN ? null : (sequenceOf(project, project.seq)?.name ?? null);
+  const path = useUI((s) => s.seqPath);
+  const { silent, missed } = outside(project, path);
   const [fx, setFx] = useState<ID | null>(null);
   const fxTrack = audio.find((t) => t.id === fx);
   return (
@@ -56,6 +80,14 @@ export function Mixer() {
         <span className="panel__spacer" />
         {readOnly && <span className="badge badge--amber">Read only</span>}
       </div>
+      {missed && (
+        <p className="mixer__note">
+          <VolumeOff />
+          <span>
+            The clip you opened does not play this sound. Go back, right-click it and choose “Add its sound”.
+          </span>
+        </p>
+      )}
       <div className="panel__body mixer">
         <div className="mixer__strips">
           {audio.map((t) => (
@@ -73,6 +105,8 @@ export function Mixer() {
               <VolumeOff />
               <b>No sound in here</b>
               This compound clip has no sound tracks. Add a sound to it and its track is mixed here.
+              {silent &&
+                ' To hear it outside too, go back afterwards, right-click the clip and choose “Add its sound”.'}
             </div>
           )}
           <MasterStrip />

@@ -18,6 +18,7 @@ import {
   SquareStack,
   TriangleAlert,
   Type,
+  VolumeOff,
   VolumeX,
 } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -37,6 +38,7 @@ import {
   LABEL_COLORS,
   MAIN,
   maxTransitionDuration,
+  missesSound,
   neighbors,
   overlappingClips,
   placeClips,
@@ -99,7 +101,7 @@ import {
 } from './compoundChips';
 import { compoundFit, compoundRefusal } from './compoundDrop';
 import { filesOf, lacksFile, sameInside } from './compoundLook';
-import { describeClip, describeSelection, rampSpeeds } from './describe';
+import { describeClip, describePlace, describeSelection, rampSpeeds } from './describe';
 import { EdgeScroller, laneAxis, timeAxis } from './edgeScroll';
 import { keyframeRange, keyframeTimes, moveKeyframes, removeKeyframes } from './keyframes';
 import { drawLane } from './laneCanvas';
@@ -143,10 +145,12 @@ const CHIP_ICONS: Record<ChipId, typeof Film> = {
   missing: CircleAlert,
   loop: TriangleAlert,
   deep: TriangleAlert,
+  part: TriangleAlert,
   offline: CircleAlert,
   undecodable: FileWarning,
   overlap: Layers2,
   silent: VolumeX,
+  unheard: VolumeOff,
   lost: TriangleAlert,
   empty: SquareDashed,
   freeze: Snowflake,
@@ -354,6 +358,9 @@ const standingCuts = (p: Project, cuts: Cut[]): Cut[] =>
     const b = p.clips[right];
     return !!a && !!b && a.trackId === b.trackId && clipEnd(a) === b.start;
   });
+
+/** The compound clips that are open, one inside the other, by their sequences. */
+const wayIn = (): ID[] => useUI.getState().seqPath.map((level) => level.seq);
 
 export function Lanes({ lanes, height, width, live }: Props) {
   const session = useSession();
@@ -1404,15 +1411,22 @@ export function Lanes({ lanes, height, width, live }: Props) {
   });
 
   // Say what is selected when the keyboard changed it and nothing else says so: focus on the
-  // selected clip is read out by itself, and a press of the pointer is seen where it lands.
-  const announced = useRef(selection);
+  // selected clip is read out by itself, and a press of the pointer is seen where it lands. Another
+  // timeline comes with another selection, and there it is the timeline that is said, whoever or
+  // whatever opened it.
+  const announced = useRef({ selection, seq: live.seq, way: wayIn() });
   useEffect(() => {
-    if (announced.current === selection) return;
-    announced.current = selection;
+    const before = announced.current;
+    if (before.selection === selection && before.seq === live.seq) return;
+    announced.current = { selection, seq: live.seq, way: wayIn() };
+    if (before.seq !== live.seq) {
+      setSaid(describePlace(store(), before.way));
+      return;
+    }
     const active = document.activeElement as HTMLElement | null;
     const onClip = !!active?.dataset.clip && selectedSet.has(active.dataset.clip);
     setSaid(usingKeyboard() && !onClip ? describeSelection(store(), selection) : '');
-  }, [selection]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selection, live.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ─────────────────────────────────────────────── drops from the library ──
   const dropPlan = (payload: DragPayload, x: number, y: number, pinned: AddTrack[]): DropPlan | null => {
@@ -1814,6 +1828,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
                     compoundState={compound?.state ?? 'ok'}
                     uses={compound?.uses ?? 0}
                     silent={compound?.silent ?? false}
+                    unheard={compound?.unheard ?? false}
+                    part={compound?.part ?? null}
                   />
                 );
               })}
@@ -2047,6 +2063,9 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
       keys: 'enter',
       onSelect: () => cmd.openCompound(compound.id),
     },
+    compound &&
+      missesSound(p, compound) &&
+      edit({ label: 'Add its sound', onSelect: () => cmd.addCompoundSound(compound.id) }),
     compound &&
       edit({
         label: 'Take apart',
@@ -2287,6 +2306,8 @@ interface ClipViewProps {
   compoundState: CompoundFacts['state'];
   uses: number;
   silent: boolean;
+  unheard: boolean;
+  part: string | null;
 }
 
 const ClipView = memo(function ClipView({
@@ -2316,10 +2337,12 @@ const ClipView = memo(function ClipView({
   compoundState,
   uses,
   silent,
+  unheard,
+  part,
 }: ClipViewProps) {
   const w = clipWidth(clip.duration, ppf);
   const compound: CompoundFacts | null =
-    compoundName === null ? null : { name: compoundName, state: compoundState, uses, silent };
+    compoundName === null ? null : { name: compoundName, state: compoundState, uses, silent, unheard, part };
   const Icon = compound ? SquareStack : ICONS[clip.type];
   const color = clipColor(clip);
   const roomy = w > LABEL_MIN_W;

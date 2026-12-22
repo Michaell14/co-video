@@ -1,13 +1,14 @@
 /**
- * What a compound clip looks like on the timeline: which files lie behind it, which picture each
- * tile of its filmstrip shows, how loud each column of its waveform is, and which part of it shows
- * nothing.
+ * What a compound clip looks like on the timeline: which files lie behind it, whether a part of it
+ * cannot be shown, which picture each tile of its filmstrip shows, how loud each column of its
+ * waveform is, and which stretch of it is empty.
  *
  * All of it is read from the sequence the clip shows, by the maps the renderer and the mixer go
  * by, so that the clip on the timeline agrees with what is seen and heard. It is asked for while
  * a lane is painted, and so for the tiles and the columns that are in view and no others.
  */
 import {
+  audibleTracks,
   audioPlan,
   clipEnd,
   clipGainAt,
@@ -19,11 +20,13 @@ import {
   innerFrameAt,
   instanceState,
   MAIN,
+  MAX_NEST,
   mediaAt,
   piecesOf,
   secondsToFrame,
   sequenceOf,
   sequenceSpan,
+  soundInside,
   tracksOf,
   viewOf,
   type Asset,
@@ -53,16 +56,20 @@ export interface Inside {
   /** The files behind the pictures, and behind the sound. */
   readonly pictures: ReadonlySet<ID>;
   readonly sounds: ReadonlySet<ID>;
+  /** The sequence itself and every one it leads to, those that no longer exist too. */
+  readonly leadsTo: ReadonlySet<ID>;
 }
 
-/** What one record of clips has itself: the files it uses and the sequences it shows. */
+/** What one record of clips has itself: the files it uses, the sequences it shows, and the clips that show them. */
 interface Own {
   pictures: ID[];
   sounds: ID[];
   shows: ID[];
+  /** In order of start. */
+  compounds: Clip[];
 }
 
-const NOTHING: Inside = { records: [], pictures: new Set(), sounds: new Set() };
+const NOTHING: Inside = { records: [], pictures: new Set(), sounds: new Set(), leadsTo: new Set() };
 
 const owned = new WeakMap<Sequence['clips'], Own>();
 
@@ -72,11 +79,15 @@ function ownOf(clips: Sequence['clips']): Own {
   const pictures = new Set<ID>();
   const sounds = new Set<ID>();
   const shows = new Set<ID>();
+  const compounds: Clip[] = [];
   for (const c of Object.values(clips)) {
-    if (c.seqId != null) shows.add(c.seqId);
-    else if (c.assetId) (c.type === 'audio' ? sounds : pictures).add(c.assetId);
+    if (c.seqId != null) {
+      shows.add(c.seqId);
+      compounds.push(c);
+    } else if (c.assetId) (c.type === 'audio' ? sounds : pictures).add(c.assetId);
   }
-  own = { pictures: [...pictures], sounds: [...sounds], shows: [...shows] };
+  compounds.sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1));
+  own = { pictures: [...pictures], sounds: [...sounds], shows: [...shows], compounds };
   owned.set(clips, own);
   return own;
 }
@@ -115,7 +126,7 @@ export function insideOf(p: Project, seq: ID): Inside {
   const before = latest.get(top);
   const same =
     !!before && before.records.length === records.length && before.records.every((r, i) => r === records[i]);
-  const inside = same ? before : { records, pictures, sounds };
+  const inside = same ? before : { records, pictures, sounds, leadsTo: seen };
   latest.set(top, inside);
   known.set(seq, inside);
   return inside;
@@ -157,6 +168,136 @@ export function sameInside(
       return false;
   }
   return true;
+}
+
+/**
+ * The answer `ask` gives of a compound clip, asked again only when the clip, something inside it, the
+ * settings or the timeline it is on have changed. Every compound clip in view is asked about at
+ * every step of a drag, and what is inside the others has not changed.
+ */
+function keptFor<T>(ask: (p: Project, c: Clip) => T): (p: Project, c: Clip) => T {
+  const kept = new WeakMap<Clip, { inside: Inside; settings: object; on: ID; answer: T }>();
+  return (p, c) => {
+    const inside = c.seqId == null ? NOTHING : insideOf(p, c.seqId);
+    const before = kept.get(c);
+    if (before?.inside === inside && before.settings === p.settings && before.on === p.seq)
+      return before.answer;
+    const answer = ask(p, c);
+    kept.set(c, { inside, settings: p.settings, on: p.seq, answer });
+    return answer;
+  };
+}
+
+/** `soundInside` of a clip of the timeline `p` shows. */
+export const heardInside = keptFor((p, c) => soundInside(p, c));
+
+// ─────────────────────────────────────────────── a part that cannot be shown ──
+
+/** A compound clip somewhere inside another one that shows nothing, or is not heard, where it lies. */
+export interface FaultInside {
+  /** The sequence is gone, is one of those it lies in, or lies deeper than compound clips can be nested. */
+  why: 'missing' | 'loop' | 'deep';
+  /** The sequence it shows. */
+  seq: ID;
+  /** The sequence it lies on the timeline of. */
+  within: ID;
+}
+
+/**
+ * The most compound clips that are looked at for one. Where sequences show each other in circles, the
+ * ways down multiply and none of them can be left out; a project that was made by editing has none.
+ */
+const FAULT_LOOKS = 20_000;
+
+/**
+ * By every sequence of a project, the stretches of sequences in which nothing is wrong, so that what
+ * a thousand clips show is gone through once. One set for what is seen and one for what is heard.
+ */
+const faultless = new WeakMap<object, { settings: object; seen: Set<string>; heard: Set<string> }>();
+
+function faultlessIn(p: Project, audio: boolean): Set<string> {
+  const all = everySequence(p);
+  let known = faultless.get(all);
+  if (known?.settings !== p.settings)
+    faultless.set(all, (known = { settings: p.settings, seen: new Set(), heard: new Set() }));
+  return audio ? known.heard : known.seen;
+}
+
+/**
+ * The compound clip that is at fault in the frames `[from, to)` of the sequence `seq`, reached by way
+ * of `path`: the first of those on its own timeline, else one further down. Those that are switched
+ * off, or on a track that is not shown or not heard, would show nothing anyway and do not count.
+ */
+function faultWithin(
+  p: Project,
+  seq: ID,
+  from: number,
+  to: number,
+  path: readonly ID[],
+  audio: boolean,
+  walk: { left: number; clean: Set<string> },
+): FaultInside | null {
+  // What is found holds for every way here that is as long, unless a sequence on the way is shown
+  // again further down: then it is the way that decides what lies inside itself.
+  const key = `${seq}|${path.length}|${from}|${to}`;
+  const { leadsTo } = insideOf(p, seq);
+  const anyWay = !path.some((id) => leadsTo.has(id));
+  if (anyWay && walk.clean.has(key)) return null;
+  const view = viewOf(p, seq);
+  const inside = [...path, seq];
+  const heard = audio ? audibleTracks(view) : null;
+  const counts = (c: Clip): boolean => {
+    if (!c.enabled || (c.type === 'audio') !== audio) return false;
+    // At any speed but its own the sound of one is silent whatever is inside.
+    if (heard) return heard.has(c.trackId) && !c.audioMuted && !atAnotherSpeed(c);
+    return view.tracks[c.trackId]?.hidden === false;
+  };
+  const further: Clip[] = [];
+  for (const c of ownOf(view.clips).compounds) {
+    if (c.start >= to || --walk.left < 0) break;
+    if (clipEnd(c) <= from || !counts(c)) continue;
+    const state = instanceState(p, c, inside);
+    if (state === 'ok') further.push(c);
+    else if (state !== 'empty') return { why: state, seq: c.seqId as ID, within: seq };
+  }
+  for (const c of further) {
+    const a = innerFrameAt(c, Math.max(from, c.start) - c.start, p);
+    const b = innerFrameAt(c, Math.min(to, clipEnd(c)) - c.start - 1, p);
+    const fault = faultWithin(p, c.seqId as ID, Math.min(a, b), Math.max(a, b) + 1, inside, audio, walk);
+    if (fault) return fault;
+  }
+  if (anyWay && walk.left >= 0) walk.clean.add(key);
+  return null;
+}
+
+/** Whether a clip plays what it shows at another speed than it has, backwards, or as one held frame. */
+export const atAnotherSpeed = (c: Clip): boolean => c.speed !== 1 || !!c.ramp || c.reverse || c.freeze;
+
+/**
+ * What is at fault inside the compound clip `c` of the timeline `p` shows: a compound clip in the
+ * frames it shows, however far down, that would be drawn and is missing, lies inside itself or lies
+ * too deep, counted from that timeline. For the sound of one, a sound in there that would be heard.
+ * Null when there is none, and when `c` itself shows nothing for one of those reasons.
+ */
+export const faultInside = keptFor((p, c): FaultInside | null => {
+  if (c.seqId == null || instanceState(p, c) !== 'ok') return null;
+  const audio = c.type === 'audio';
+  if (audio && atAnotherSpeed(c)) return null;
+  const a = innerFrameAt(c, 0, p);
+  const b = innerFrameAt(c, c.duration - 1, p);
+  const walk = { left: FAULT_LOOKS, clean: faultlessIn(p, audio) };
+  return faultWithin(p, c.seqId, Math.min(a, b), Math.max(a, b) + 1, [p.seq], audio, walk);
+});
+
+/** What a fault inside a compound clip is, in a sentence that names the one at fault and what to do about it. */
+export function faultSentence(p: Project, { why, seq, within }: FaultInside, audio: boolean): string {
+  const called = (id: ID): string => `“${sequenceOf(p, id)?.name || 'Compound clip'}”`;
+  const so = audio ? 'plays nothing' : 'shows nothing';
+  if (why === 'missing')
+    return `A compound clip inside ${called(within)} has been deleted, so that part ${so}; open ${called(within)} and delete the clip that is left.`;
+  if (why === 'loop')
+    return `${called(seq)} lies inside itself, so that part ${so}; open ${called(within)} and delete it there.`;
+  return `${called(seq)} inside ${called(within)} lies more than ${MAX_NEST} compound clips deep here, so that part ${so}; take apart one of those around it.`;
 }
 
 // ────────────────────────────────────────────────────── where it shows nothing ──

@@ -23,6 +23,8 @@ import {
   Ungroup,
   Unlink2,
   SlidersHorizontal,
+  Volume2,
+  VolumeOff,
 } from 'lucide-react';
 import {
   useCallback,
@@ -37,6 +39,7 @@ import {
 } from 'react';
 import {
   clipEnd,
+  clipLabel,
   DEFAULT_MASK,
   DEFAULT_SHAPE,
   DEFAULT_TEXT,
@@ -105,9 +108,10 @@ import {
   toast,
 } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
+import { usesText } from '../library/compounds';
 import { decodeNotice, soundLossNotice } from '../library/fault';
 import { clipName } from '../timeline/describe';
-import { compoundTrouble, speedGates, timesUsed, TROUBLE_SAID } from './compound';
+import { compoundTrouble, speedGates, TROUBLE_SAID, troubleInside } from './compound';
 import {
   ColorField,
   FieldSubject,
@@ -177,7 +181,7 @@ export function Inspector() {
   // The picture and the sound of one compound clip are one thing, by the name the timeline has it
   // under. One whose compound clip is gone has no name left.
   const one = useLiveSelect((p) => onlyCompound(p, selection));
-  const label = useLiveSelect((p) => (one ? one.name || nameOfShown(p, one) : null));
+  const label = useLiveSelect((p) => (one ? clipLabel(p, one) : null));
 
   let title = 'Project';
   let body: React.ReactNode;
@@ -223,9 +227,6 @@ export function Inspector() {
     </>
   );
 }
-
-/** The name of the compound clip that `c` shows, or what it is where that no longer exists. */
-const nameOfShown = (p: Project, c: Clip) => sequenceOf(p, c.seqId ?? '')?.name || 'Compound clip';
 
 const labelFor = (c: Clip) => (c.type === 'text' ? 'Text' : c.type[0].toUpperCase() + c.type.slice(1));
 
@@ -282,19 +283,20 @@ function ClipSection({ clips, settings: s }: { clips: Clip[]; settings: ProjectS
   // One clip of a file, or a shot selected with its linked sound: where everything selected is of
   // one file, what is the matter with that file is said, once.
   const file = clips.every((c) => c.assetId === first.assetId) ? first.assetId : null;
-  // Without a name of its own a compound clip goes by that of what it shows.
-  const calledAfter = useLiveSelect((p) => (isCompound(first) ? nameOfShown(p, first) : labelFor(first)));
+  // A compound clip has the name of what it shows, which is written with what else there is to say
+  // of that. It has none but its own where that no longer exists.
+  const named = useLiveSelect((p) => isCompound(first) && sequenceOf(p, first.seqId ?? '') !== null);
   return (
     <Section id="clip" title="Clip">
       {/* A title is known by its text, which is what the timeline shows for it. */}
-      {clips.length === 1 && first.type !== 'text' && (
+      {clips.length === 1 && first.type !== 'text' && !named && (
         <Row label="Name">
           <TextField
             value={first.name}
             onChange={(name) => patchClips([first.id], { name }, true)}
             onFocus={beginGesture}
             ariaLabel="Clip name"
-            placeholder={calledAfter}
+            placeholder={isCompound(first) ? 'Compound clip' : labelFor(first)}
           />
         </Row>
       )}
@@ -339,6 +341,8 @@ function CompoundSection({ clip, settings: s }: { clip: Clip; settings: ProjectS
     return span ? span.end - span.start : 0;
   });
   const trouble = useLiveSelect((p) => compoundTrouble(p, clip));
+  const part = useLiveSelect((p) => troubleInside(p, clip).part);
+  const unheard = useLiveSelect((p) => troubleInside(p, clip).unheard);
   // Opening it and taking it apart put something else into the panel: on the key that asks for it,
   // or after a question, which hands the keyboard back to the button first. The keyboard goes on
   // to the way back out, or to what the panel shows then.
@@ -360,10 +364,37 @@ function CompoundSection({ clip, settings: s }: { clip: Clip; settings: ProjectS
           <span>{TROUBLE_SAID[trouble]}</span>
         </p>
       )}
+      {part && (
+        <p className="insp__trouble" data-trouble="part">
+          <TriangleAlert />
+          <span>{part}</span>
+        </p>
+      )}
+      {unheard && (
+        <div className="insp__trouble" data-trouble="unheard">
+          <VolumeOff />
+          <div>
+            <span>{unheard}</span>
+            <Button
+              size="sm"
+              icon={<Volume2 />}
+              disabled={!editable}
+              onClick={(e) => {
+                handFocus(e.currentTarget, () =>
+                  document.querySelector<HTMLElement>('[aria-label="Inspector"] .section__head'),
+                );
+                cmd.addCompoundSound(clip.id);
+              }}
+            >
+              Add its sound
+            </Button>
+          </div>
+        </div>
+      )}
       {name !== null && (
         <>
-          <Row label="Used">
-            <span className="insp__read">{timesUsed(uses)}</span>
+          <Row label="In project">
+            <span className="insp__read">{usesText(uses)}</span>
           </Row>
           <Row label="Length">
             <span className="mono insp__read">{formatTimecode(length, s)}</span>

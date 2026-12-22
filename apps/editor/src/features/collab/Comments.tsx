@@ -23,6 +23,7 @@ import { cmd, MAIN_ONLY } from '../../state/commands';
 import { useUI } from '../../state/ui';
 import { Button, cx, IconButton, tip, toast } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
+import { TO_MAIN } from '../timeline/crumbTrail';
 import './collab.css';
 
 function ago(t: number): string {
@@ -215,7 +216,7 @@ export function CommentsPanel() {
                   cmd.backToParent(depth);
                 }}
               >
-                Back to main timeline
+                {TO_MAIN}
               </Button>
             </>
           ) : (

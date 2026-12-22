@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { MAIN, makeClip, viewOf, type Clip, type Edit } from '../packages/core/src/index';
+import { MAIN, makeClip, makeTrack, viewOf, type Clip, type Edit } from '../packages/core/src/index';
 import { importFixtures, newProject, noReloads, trackErrors } from './helpers';
 import {
   at,
@@ -75,6 +75,42 @@ async function tabTo(page: Page, id: string): Promise<void> {
   await expect(clipOf(page, id)).toBeFocused();
   await select(page, []);
 }
+
+/** How far down its tracks the timeline is scrolled, and whether a clip on it is in view. */
+const scrolled = (page: Page): Promise<number> =>
+  page.locator('.tl__body').evaluate((el) => Math.round(el.scrollTop));
+const inView = (page: Page, id: string): Promise<boolean> =>
+  clipOf(page, id).evaluate((el) => {
+    const [clip, body] = [el, el.closest('.tl__body')!].map((e) => e.getBoundingClientRect());
+    return clip.top < body.bottom && clip.bottom > body.top;
+  });
+
+/** More tracks than there is room for: seven of picture, of which the first is the lowest. */
+async function manyTracks(page: Page): Promise<void> {
+  await inPage(page, (t) => {
+    const has = () =>
+      Object.values(t.session.store.get().tracks as Record<string, { kind: string }>).filter(
+        (k) => k.kind === 'video',
+      ).length;
+    while (has() < 7) t.cmd.addTrack('video');
+    t.ui.getState().clearSelection();
+  });
+  await expect(page.locator('.lane')).not.toHaveCount(3);
+}
+
+/** Start noting what the timeline has read out, each time that changes. */
+const listen = (page: Page): Promise<void> =>
+  page.locator('.lanes > .sr-only[role="status"]').evaluate((el) => {
+    const heard: string[] = ((window as any).__heard = []);
+    new MutationObserver(() => heard.push(el.textContent ?? '')).observe(el, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+  });
+/** What was read out since the last time this was asked. */
+const heard = (page: Page): Promise<string[]> =>
+  page.evaluate(() => ((window as any).__heard as string[]).splice(0).filter((text) => text !== ''));
 
 /** The chips on a clip, by what each of them is. */
 const chips = (page: Page, id: string): Promise<(string | null)[]> =>
@@ -188,7 +224,7 @@ test.describe('compound clips on the timeline', () => {
     // In again, and out by the button beside it, which names its key, and by that key.
     await open(page, pic.id);
     const back = page.locator('.crumbs__back');
-    await expect(back).toHaveAccessibleName('Back to the main timeline');
+    await expect(back).toHaveAccessibleName('Back to the timeline outside');
     await expect(back).toContainText('U');
     await back.click();
     await expect(page.locator('.crumbs')).toHaveCount(0);
@@ -575,6 +611,323 @@ test.describe('compound clips on the timeline', () => {
     expect(problems(errors)).toEqual([]);
   });
 
+  test('the tracks are scrolled as they were left, by whatever way and however many steps one comes back', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    const { seq, pic } = await stage(page);
+    await manyTracks(page);
+    // One inside the other, with as many tracks in there.
+    await select(page, [pic.id]);
+    await page.keyboard.press('Alt+g');
+    const [outer] = await halves(page, (await compounds(page))['Compound 2']);
+    await select(page, []);
+    const down = async (top: number): Promise<number> => {
+      await page.locator('.tl__body').evaluate((el, top) => (el.scrollTop = top), top);
+      return scrolled(page);
+    };
+    const end = 10_000;
+    const main = (await down(end)) - 6;
+    await down(main);
+    expect(main).toBeGreaterThan(100);
+    await expect.poll(() => inView(page, outer.id)).toBe(true);
+
+    // In and out by the key: inside it begins at the top.
+    await open(page, outer.id);
+    await expect(page.locator('.crumbs')).toBeVisible();
+    expect(await scrolled(page)).toBe(0);
+    await page.keyboard.press('u');
+    await expect.poll(() => scrolled(page)).toBe(main);
+    expect(await inView(page, outer.id)).toBe(true);
+    expect((await where(page)).selection).toContain(outer.id);
+
+    // Two deep, each level where it was left: a step by the viewer's button, one by the crumb.
+    await open(page, outer.id);
+    await manyTracks(page);
+    const middle = (await down(end)) - 11;
+    await down(middle);
+    expect(middle).toBeGreaterThan(100);
+    const deeper = async () => {
+      await open(page, pic.id);
+      await expect.poll(async () => (await where(page)).looking).toBe(seq);
+      expect(await scrolled(page)).toBe(0);
+    };
+    await deeper();
+    await page.locator('.inside__back').click();
+    await expect.poll(() => scrolled(page)).toBe(middle);
+    expect(await inView(page, pic.id)).toBe(true);
+    await page.locator('.crumbs').getByRole('button', { name: 'Main timeline', exact: true }).click();
+    await expect.poll(() => scrolled(page)).toBe(main);
+
+    // Both at once, by the crumb of the main timeline.
+    await open(page, outer.id);
+    await down(middle);
+    await deeper();
+    await page.locator('.crumbs').getByRole('button', { name: 'Main timeline', exact: true }).click();
+    await expect.poll(() => scrolled(page)).toBe(main);
+    // Two steps in at one go: the one in between was never on screen, and is as far down as it takes
+    // for the clip that was open to be seen, not where the main timeline was left.
+    await inPage(
+      page,
+      (t, [outer, inner]) => {
+        t.cmd.openCompound(outer);
+        t.cmd.openCompound(inner);
+      },
+      [outer.id, pic.id] as const,
+    );
+    await expect.poll(async () => (await where(page)).looking).toBe(seq);
+    await page.keyboard.press('u');
+    await expect.poll(async () => (await where(page)).path.length).toBe(1);
+    const between = await scrolled(page);
+    await down(0);
+    const body = (await page.locator('.tl__body').boundingBox())!;
+    const clip = (await clipOf(page, pic.id).boundingBox())!;
+    const bottom = body.y + body.height;
+    expect(Math.abs(between - (clip.y >= bottom ? clip.y + clip.height - bottom : 0))).toBeLessThan(2);
+    await page.keyboard.press('u');
+    await expect.poll(() => scrolled(page)).toBe(main);
+
+    // And when the one that is open is deleted.
+    await open(page, outer.id);
+    await deeper();
+    await inPage(page, (t, seq) => void t.cmd.deleteSequence(seq), seq);
+    await page.getByRole('button', { name: 'Delete compound clip' }).click();
+    await expect.poll(async () => (await where(page)).looking).not.toBe(seq);
+    await expect(toast(page, 'was removed')).toBeVisible();
+    if ((await where(page)).path.length) await page.keyboard.press('u');
+    await expect.poll(() => scrolled(page)).toBe(main);
+
+    // A clip that was opened from out of view is brought into it.
+    await down(0);
+    expect(await inView(page, outer.id)).toBe(false);
+    await inPage(page, (t, id) => t.cmd.openCompound(id), outer.id);
+    await page.keyboard.press('u');
+    await expect(page.locator('.crumbs')).toHaveCount(0);
+    await expect.poll(() => inView(page, outer.id)).toBe(true);
+    expect(problems(errors)).toEqual([]);
+  });
+
+  test('says once which timeline is open, whoever or whatever opened it', async ({ page }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    const { seq, pic, snd } = await stage(page);
+    await listen(page);
+    // By the keyboard, from the clip and back to it.
+    await tabTo(page, pic.id);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await where(page)).selection.length).toBe(2);
+    await heard(page);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.crumbs')).toBeVisible();
+    await expect.poll(() => heard(page)).toEqual(['Inside “Compound 1”']);
+    await page.keyboard.press('u');
+    await expect(page.locator('.crumbs')).toHaveCount(0);
+    await expect(clipOf(page, pic.id)).toBeFocused();
+    await expect.poll(() => heard(page)).toEqual(['Main timeline']);
+    // By the pointer.
+    await open(page, snd.id);
+    await expect.poll(() => heard(page)).toEqual(['Inside “Compound 1”']);
+    await page.locator('.crumbs__back').click();
+    await expect.poll(() => heard(page)).toEqual(['Main timeline']);
+    // Where a notice says it, that is enough.
+    await open(page, pic.id);
+    await expect.poll(() => heard(page)).toEqual(['Inside “Compound 1”']);
+    await inPage(page, (t, seq) => void t.cmd.deleteSequence(seq), seq);
+    await page.getByRole('button', { name: 'Delete compound clip' }).click();
+    await expect(toast(page, 'You are back on the main timeline.')).toBeVisible();
+    expect(await heard(page)).toEqual([]);
+    expect(problems(errors)).toEqual([]);
+  });
+
+  test('the ruler says of what the clip does not show that it is not shown, and what to do about it', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    const { pic, snd } = await stage(page);
+    const cut = { start: 20, duration: 10, sourceIn: 20 / 30 };
+    await commit(page, [
+      { op: 'updateClip', id: pic.id, patch: cut },
+      { op: 'updateClip', id: snd.id, patch: cut },
+    ]);
+    await expect(page.locator('.ruler__unshown')).toHaveCount(0);
+    await zoom(page, 12);
+    await open(page, pic.id);
+    const part = (side: 'before' | 'after') => page.locator(`.ruler__unshown[data-side="${side}"]`);
+    await expect(part('before')).toHaveText('Not shown');
+    await expect(part('after')).toHaveText('Not shown');
+    await zoom(page, 12);
+    // It is over the shaded stretch and nowhere else.
+    for (const side of ['before', 'after'] as const) {
+      const shade = (await page.locator(`.tl__shade [data-side="${side}"]`).boundingBox())!;
+      const box = (await part(side).boundingBox())!;
+      expect(Math.abs(box.x - shade.x)).toBeLessThan(2);
+      expect(Math.abs(box.width - shade.width)).toBeLessThan(2);
+    }
+    const words = page.locator('.tooltip');
+    await part('after').locator('b').hover();
+    await expect(words).toHaveText(
+      'The clip you opened does not show what lies here. To show it, go back and drag its end to the right.',
+    );
+    await part('before').locator('b').hover();
+    await expect(words).toHaveText(
+      'The clip you opened does not show what lies here. To show it, go back and drag its start to the left.',
+    );
+    // A press on the words is one on the ruler.
+    const box = (await part('after').locator('b').boundingBox())!;
+    const ruler = (await page.locator('.ruler').boundingBox())!;
+    await page.mouse.click(box.x + 20, box.y + 6);
+    await expect.poll(async () => (await where(page)).frame).toBeGreaterThanOrEqual(30);
+    expect(Math.abs((await where(page)).frame - (box.x + 20 - ruler.x) / 12)).toBeLessThan(2);
+    // An end of the marked range that lies on them is taken hold of like any other.
+    await zoom(page, 12);
+    await inPage(page, (t) => t.session.player.setRange({ in: 22, out: 33 }));
+    const end = page.locator('[data-range="out"]');
+    const grip = (await end.boundingBox())!;
+    const over = (await part('after').locator('b').boundingBox())!;
+    expect(grip.x).toBeGreaterThan(over.x);
+    expect(grip.x + grip.width).toBeLessThan(over.x + over.width);
+    await page.mouse.move(grip.x + 4, grip.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + 4 + 10 * 12, grip.y + 8, { steps: 5 });
+    await page.mouse.up();
+    const range = () => inPage(page, (t) => t.session.player.getState().range as { in: number; out: number });
+    await expect.poll(range).toEqual({ in: 22, out: 43 });
+    // Too narrow for the words, the stretch still answers the pointer.
+    await zoom(page, 2);
+    await expect(part('before').locator('b')).toHaveCount(0);
+    await part('before').hover({ position: { x: 10, y: 5 } });
+    await expect(words).toContainText('drag its start to the left');
+    await expect(part('after')).toHaveText('Not shown');
+    expect(problems(errors)).toEqual([]);
+  });
+
+  test('a clip whose compound clip got its sound afterwards says so, and is given the sound from its menu', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    await importFixtures(page, ['tone.ogg']);
+    await lay(page, [{ id: 'title', type: 'text', track: 'v1', start: 0, duration: 60, content: 'Dawn' }]);
+    await zoom(page, 8);
+    await select(page, ['title']);
+    await page.keyboard.press('Alt+g');
+    const { 'Compound 1': seq } = await compounds(page);
+    const [pic, none] = await halves(page, seq);
+    expect(none).toBeUndefined();
+    const voices = () =>
+      inPage(page, (t) => {
+        const own = Object.values(t.session.store.root().clips as Record<string, Clip>);
+        return own.filter((c) => c.type === 'audio').length;
+      });
+    await expect.poll(() => chips(page, pic.id)).toEqual([]);
+    await menuOf(page, pic.id);
+    await expect.poll(() => entries(page)).toContain('Take apart');
+    expect(await entries(page)).not.toContain('Add its sound');
+    await page.keyboard.press('Escape');
+
+    // A tone goes in, from the pool as anyone would put it there.
+    await open(page, pic.id);
+    await expect(page.locator('.crumbs')).toBeVisible();
+    await inPage(page, (t) => {
+      const tone = Object.values(t.session.store.get().assets as Record<string, { id: string }>)[0];
+      t.cmd.addAsset(tone);
+    });
+    await expect.poll(async () => (await laid(page, seq)).length).toBe(2);
+    await page.keyboard.press('u');
+    await expect.poll(() => chips(page, pic.id)).toEqual(['unheard']);
+    await expect(clipOf(page, pic.id)).toHaveAttribute('aria-label', /, the sound inside is not heard$/);
+    await clipOf(page, pic.id).locator('[data-chip="unheard"]').hover();
+    await expect(page.locator('.tooltip')).toHaveText(
+      'This clip has a picture only, so the sound inside is not heard; add its sound from its menu or the inspector.',
+    );
+    expect(await voices()).toBe(0);
+
+    await menuOf(page, pic.id);
+    await entry(page, 'Add its sound').click();
+    await expect.poll(() => laid(page)).toEqual(['compound audio@0+60', 'compound video@0+60']);
+    await expect.poll(() => chips(page, pic.id)).toEqual(['linked']);
+    // The waveform of the new clip is that of the tone inside.
+    const [, snd] = await halves(page, seq);
+    await expect
+      .poll(async () => (await painted(page, snd.id)).filter((column) => column.ink > 0.12).length)
+      .toBeGreaterThan(20);
+    expect((await where(page)).selection).toEqual([pic.id, snd.id].sort());
+    // One step takes it back, and with it the link and the chip.
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => laid(page)).toEqual(['compound video@0+60']);
+    await expect.poll(() => chips(page, pic.id)).toEqual(['unheard']);
+    // Unlinked and moved, the sound still lies there, and is not said to be missing.
+    await page.keyboard.press('Control+Shift+z');
+    await commit(page, [
+      { op: 'updateClip', id: pic.id, patch: { linkId: null } },
+      { op: 'updateClip', id: snd.id, patch: { linkId: null, start: 90 } },
+    ]);
+    await expect.poll(() => chips(page, pic.id)).toEqual(['uses']);
+    expect(problems(errors)).toEqual([]);
+  });
+
+  test('a clip says when a part of it is not shown, by the compound clip inside that is at fault', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    await lay(page, [{ id: 'red', type: 'solid', track: 'v1', start: 0, duration: 60, fill: '#ff0000' }]);
+    await zoom(page, 8);
+    // Four deep is as deep as they go, and all of it is shown.
+    for (let i = 0; i < 4; i++) {
+      await inPage(page, (t) => t.cmd.selectAll());
+      await page.keyboard.press('Alt+g');
+    }
+    await select(page, []);
+    const all = await compounds(page);
+    expect(Object.keys(all).sort()).toEqual(['Compound 1', 'Compound 2', 'Compound 3', 'Compound 4']);
+    const [clip] = await halves(page, all['Compound 4']);
+    await expect.poll(() => chips(page, clip.id)).toEqual([]);
+
+    // Someone else made a compound clip inside the innermost one at the same moment.
+    const red = viewOf(await root(page), all['Compound 1']).clips.red;
+    await commit(page, [
+      { op: 'addSequence', sequence: { id: 'late', name: 'Late', createdAt: 2 } },
+      { op: 'addTrack', track: { ...makeTrack('video', 0, undefined, 'late'), id: 'late-v' } },
+      { op: 'addClip', clip: makeClip('solid', 'late-v', { id: 'blue', start: 0, duration: 60 }) },
+      {
+        op: 'addClip',
+        clip: makeClip('video', red.trackId, { id: 'late-clip', seqId: 'late', start: 60, duration: 60 }),
+      },
+    ]);
+    // It lies after what the clip shows, and is none of it.
+    await expect.poll(() => chips(page, clip.id)).toEqual([]);
+    await commit(page, [
+      { op: 'updateClip', id: 'red', patch: { duration: 30 } },
+      { op: 'updateClip', id: 'late-clip', patch: { start: 30 } },
+    ]);
+    await expect.poll(() => chips(page, clip.id)).toEqual(['part']);
+    await expect(clipOf(page, clip.id).locator('[data-chip="part"]')).toHaveText('Part not shown');
+    await clipOf(page, clip.id).locator('[data-chip="part"]').hover();
+    await expect(page.locator('.tooltip')).toHaveText(
+      '“Late” inside “Compound 1” lies more than 4 compound clips deep here, so that part shows nothing; take apart one of those around it.',
+    );
+    await expect(clipOf(page, clip.id)).toHaveAttribute('aria-label', /, part of it is not shown$/);
+    // One step in, it is no longer too deep.
+    await open(page, clip.id);
+    await expect(page.locator('.crumbs')).toBeVisible();
+    const [inner] = await halves(page, all['Compound 3']);
+    await expect(clipOf(page, inner.id)).toBeVisible();
+    await expect.poll(() => chips(page, inner.id)).toEqual([]);
+    // Deleted, it is missing from every level; switched off, from none.
+    await commit(page, [{ op: 'updateClip', id: 'late-clip', patch: { seqId: 'gone' } }]);
+    await expect.poll(() => chips(page, inner.id)).toEqual(['part']);
+    await clipOf(page, inner.id).locator('[data-chip="part"]').hover();
+    await expect(page.locator('.tooltip')).toContainText(
+      'A compound clip inside “Compound 1” has been deleted',
+    );
+    await commit(page, [{ op: 'updateClip', id: 'late-clip', patch: { enabled: false } }]);
+    await expect.poll(() => chips(page, inner.id)).toEqual([]);
+    expect(problems(errors)).toEqual([]);
+  });
+
   test('the way back names every level, and goes to any of them in one step', async ({ page }) => {
     const errors = trackErrors(page);
     await localProject(page);
@@ -639,6 +992,12 @@ test.describe('compound clips on the timeline', () => {
     // Two levels at once, by the name; and from there one, by the button.
     await page.locator('.crumbs').getByRole('button', { name: 'Reel', exact: true }).click();
     expect(await where(page)).toMatchObject({ looking: all.Reel, path: [all.Reel] });
+    // The name of the main timeline says where it leads, and the button beside it what it does.
+    const words = page.locator('.tooltip');
+    await page.locator('.crumbs').getByRole('button', { name: 'Main timeline', exact: true }).hover();
+    await expect(words).toHaveText('Back to the main timeline');
+    await page.locator('.crumbs__back').hover();
+    await expect(words).toHaveText('Back to the timeline outside');
     await expect.poll(() => crumbs(page)).toEqual(['Main timeline', 'Reel']);
     await page.locator('.crumbs__back').click();
     expect(await where(page)).toMatchObject({ looking: MAIN, path: [] });
@@ -803,6 +1162,49 @@ test.describe('compound clips on the timeline', () => {
     expect(await laid(page)).toContain('solid@50+20');
     expect(await laid(page, seq)).toEqual(['audio@0+40', 'video@0+40']);
     expect(problems(errors)).toEqual([]);
+  });
+
+  test('someone else takes away the compound clips one is inside of, and the tracks outside are where they were left', async ({
+    page,
+    browser,
+  }) => {
+    const errors = trackErrors(page);
+    await newProject(page);
+    const meta = await inPage(page, (t) => t.session.getMeta() as { online: boolean; shared: boolean });
+    test.skip(!meta.online || !meta.shared, 'collaboration server not reachable');
+    const { seq, pic } = await stage(page);
+    await manyTracks(page);
+    await select(page, [pic.id]);
+    await page.keyboard.press('Alt+g');
+    const around = (await compounds(page))['Compound 2'];
+    const [outer] = await halves(page, around);
+    const kept = makeClip('solid', outer.trackId, { id: 'kept', start: 200, duration: 20 });
+    await commit(page, [{ op: 'addClip', clip: kept }]);
+    await select(page, []);
+    const { page: b, close } = await joinedBy(page, browser, 'editor', 'kept');
+    const errorsB = trackErrors(b);
+
+    const top = await page.locator('.tl__body').evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      return (el.scrollTop -= 7);
+    });
+    expect(top).toBeGreaterThan(100);
+    await expect.poll(() => scrolled(page)).toBe(Math.round(top));
+    await open(page, outer.id);
+    await open(page, pic.id);
+    await expect.poll(async () => (await where(page)).looking).toBe(seq);
+    expect(await scrolled(page)).toBe(0);
+    await listen(page);
+    // The outer one goes, and with it the way in. A notice says so, and nothing else does.
+    await inPage(b, (t, around) => void t.cmd.deleteSequence(around), around);
+    await b.getByRole('button', { name: 'Delete compound clip' }).click();
+    await expect(page.locator('.crumbs')).toHaveCount(0);
+    await expect(toast(page, 'You are back on the main timeline.')).toBeVisible();
+    await expect.poll(() => scrolled(page)).toBe(Math.round(top));
+    expect(await heard(page)).toEqual([]);
+    expect(problems(errors)).toEqual([]);
+    expect(problems(errorsB)).toEqual([]);
+    await close();
   });
 
   test('someone else’s edits inside are seen on the clip as they are made, and their playhead only by who is there with them', async ({

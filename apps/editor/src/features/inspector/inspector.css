@@ -46,6 +46,15 @@
   margin-top: 2px;
   color: var(--amber);
 }
+/* What can be done about it, under the words. */
+.insp__trouble .btn {
+  display: flex;
+  margin: 6px 0 2px;
+}
+.insp__trouble .btn svg {
+  margin-top: 0;
+  color: inherit;
+}
 /* Under the sentence, where it is and what the decoder said: details to read out or copy, so
    they can be selected like text. */
 .insp__cause {

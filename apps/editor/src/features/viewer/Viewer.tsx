@@ -69,6 +69,8 @@ import { beginDrag } from '../../ui/dnd';
 import { handFocus, layerOpen } from '../../ui/layers';
 import { inside, openedBy, timelineOf } from '../collab/place';
 import { useCanEdit } from '../timeline/access';
+import { usesIn, usesSentence } from '../timeline/compoundChips';
+import { TO_OUTSIDE } from '../timeline/crumbTrail';
 import { angleStep, wrapDegrees } from './geometry';
 import {
   PARTIAL_NOTICE,
@@ -674,13 +676,10 @@ function FollowSync() {
  * picture: a still or an export knows nothing of it.
  */
 function InsideChip() {
-  const path = useUI((s) => s.seqPath);
   const following = useUI((s) => s.following !== null);
   const name = useProject((p) => (p.seq === MAIN ? null : (sequenceOf(p, p.seq)?.name ?? null)));
-  const outer = path.length > 1 ? path[path.length - 2].seq : null;
-  const back = useProject((p) => (outer === null ? null : (sequenceOf(p, outer)?.name ?? null)));
+  const uses = useProject((p) => (p.seq === MAIN ? 0 : usesIn(p, p.seq)));
   if (name === null) return null;
-  const to = back === null ? 'Back to the main timeline' : `Back to “${back}”`;
   return (
     <div
       className="inside"
@@ -692,14 +691,20 @@ function InsideChip() {
       <span className="inside__name" title={name}>
         Inside “{name}”
       </span>
+      {uses > 1 && (
+        <span className="inside__uses" {...tip(usesSentence(uses))}>
+          <span>used {uses} times</span>
+          <i aria-hidden>×{uses}</i>
+        </span>
+      )}
       <button
         className="inside__back"
-        aria-label={to}
+        aria-label={TO_OUTSIDE}
         onClick={(e) => {
           handFocus(e.currentTarget, () => document.querySelector<HTMLElement>('.transport .play'));
           cmd.backToParent();
         }}
-        {...tip(to, shortcutOf('back-to-parent'))}
+        {...tip(TO_OUTSIDE, shortcutOf('back-to-parent'))}
       >
         <CornerLeftUp />
         Back

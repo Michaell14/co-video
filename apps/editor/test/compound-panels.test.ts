@@ -16,7 +16,8 @@ import {
 import type { ExportWarning } from '@tandem/engine';
 import { inside, openedBy, timelineOf } from '../src/features/collab/place';
 import { compoundAt, groupProblems } from '../src/features/export/plan';
-import { TROUBLE_SAID, compoundTrouble, speedGates, timesUsed } from '../src/features/inspector/compound';
+import { TROUBLE_SAID, compoundTrouble, speedGates } from '../src/features/inspector/compound';
+import { usesText } from '../src/features/library/compounds';
 import { onlyCompound, usesOf } from '../src/state/sequences';
 import { rampGroups } from '../src/state/timing';
 import { compound, plain, staged, storeOf } from './compound-stage';
@@ -113,8 +114,8 @@ describe('what is the matter with a compound clip', () => {
     }
   });
 
-  it('comes with how often it is used', () => {
-    expect([0, 1, 2, 12].map(timesUsed)).toEqual(['0 times', 'Once', '2 times', '12 times']);
+  it('comes with how often it is used, in the words the library has for it', () => {
+    expect([0, 1, 2, 12].map(usesText)).toEqual(['Unused', 'Used once', 'Used 2 times', 'Used 12 times']);
   });
 });
 
@@ -250,9 +251,9 @@ describe('an export problem with a file inside a compound clip', () => {
   it('is placed by the name of the compound clip on the main timeline', () => {
     const { store, seq, pic } = staged();
     expect(compoundAt(store.root(), pic)).toBe('Scene');
-    // The clip’s own name comes first, as on the timeline.
+    // It is the name of what the clip shows, whatever the clip itself is called.
     store.commit([{ op: 'updateClip', id: pic, patch: { name: 'Opening' } }]);
-    expect(compoundAt(store.root(), pic)).toBe('Opening');
+    expect(compoundAt(store.root(), pic)).toBe('Scene');
     // Inside another, it is the outer one that lies on the main timeline.
     const outer = compound(store, [pic, ...linkedIds(store.get(), pic).filter((id) => id !== pic)], 'Act');
     expect(compoundAt(store.root(), outer.created[0])).toBe('Act');

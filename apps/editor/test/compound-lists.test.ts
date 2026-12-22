@@ -48,14 +48,22 @@ describe('the chips of a compound clip', () => {
   const { store, seq, pic, snd } = staged();
   const p = store.get();
 
-  it('are for a clip that shows a sequence, which goes by its own name or by the sequence’s', () => {
+  it('are for a clip that shows a sequence, which goes by the name of that sequence', () => {
     expect(compoundFacts(p, p.clips.a)).toBeNull();
-    expect(compoundFacts(p, p.clips[pic])).toEqual({ name: 'Scene', state: 'ok', uses: 1, silent: false });
+    expect(compoundFacts(p, p.clips[pic])).toEqual({
+      name: 'Scene',
+      state: 'ok',
+      uses: 1,
+      silent: false,
+      unheard: false,
+      part: null,
+    });
     const renamed = applyEdits(p, [{ op: 'updateSequence', id: seq, patch: { name: 'Second scene' } }]);
     const clip = { ...renamed.clips[pic], name: '' };
     expect(compoundFacts(renamed, clip)?.name).toBe('Second scene');
-    expect(compoundFacts(renamed, { ...clip, name: 'Intro' })?.name).toBe('Intro');
-    // A sequence that is gone has no name to give.
+    expect(compoundFacts(renamed, { ...clip, name: 'Intro' })?.name).toBe('Second scene');
+    // A sequence that is gone has no name to give, and the clip's own is what is left.
+    expect(compoundFacts(p, { ...clip, name: 'Intro', seqId: 'gone' })?.name).toBe('Intro');
     expect(compoundFacts(p, { ...clip, seqId: 'gone' })).toMatchObject({
       name: 'Compound clip',
       state: 'missing',
@@ -102,7 +110,7 @@ describe('the chips of a compound clip', () => {
   it('each have a sentence, and the ones that are wrong are marked as that', () => {
     const chips = chipsOf(
       p.clips[snd],
-      { name: 'x', state: 'empty', uses: 3, silent: true },
+      { name: 'x', state: 'empty', uses: 3, silent: true, unheard: false, part: null },
       {
         ...well,
         undecodable: true,
@@ -122,7 +130,7 @@ describe('the chips of a compound clip', () => {
   it('go one after the other from the last as the clip gets smaller, and come back the same way', () => {
     const chips = chipsOf(
       { ...p.clips[snd], speed: 2 },
-      { name: 'x', state: 'ok', uses: 2, silent: true },
+      { name: 'x', state: 'ok', uses: 2, silent: true, unheard: false, part: null },
       { ...well, overlapping: true, speed: '200%' },
     );
     let before: ReturnType<typeof chipsThatFit> = [];

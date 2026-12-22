@@ -6,6 +6,7 @@ import {
   applyEdits as applyPreview,
   DEFAULT_GRADE,
   addAssetToTimeline,
+  addCompoundSound,
   addCompoundToTimeline,
   addGenerator,
   addTrack,
@@ -281,6 +282,9 @@ function compoundFor(p: Project, clipId?: ID): Clip | string {
   if (!picked.length) return NOT_A_COMPOUND;
   return onlyCompound(p, picked) ?? ONE_COMPOUND;
 }
+
+/** Whether the things a list of words names are one thing: “opacity” is, “fades” and a list of two are not. */
+const oneThing = (words: readonly string[]): boolean => words.length === 1 && !words[0].endsWith('s');
 
 /** What a timeline is called in a sentence: a compound clip by its name. */
 const timelineName = (p: Project, seq: ID): string =>
@@ -1500,7 +1504,7 @@ export const cmd = {
     if (plan.dropped.length) {
       const go = await confirm({
         title: `Take apart “${clipLabel(s.store.get(), clip)}”?`,
-        message: `This compound clip has its own ${plan.dropped.join(', ')}. The clips inside come out without them. Take apart?`,
+        message: `This compound clip has its own ${plan.dropped.join(', ')}. The clips inside come out without ${oneThing(plan.dropped) ? 'it' : 'them'}.`,
         confirmLabel: 'Take apart',
       });
       // The question was about that clip in the project that was open when it was asked.
@@ -1589,6 +1593,27 @@ export const cmd = {
       s.store.commit(made.edits);
       const name = sequenceOf(s.store.get(), made.seq)?.name;
       if (name) toast(`This clip now shows its own copy, “${name}”.`, 'success');
+    });
+  },
+  /**
+   * Give a compound clip that has a picture only the sound of it, linked to the picture, so that
+   * what there is to hear inside is heard: the selected one, or the one a menu names.
+   */
+  addCompoundSound(clipId?: ID): void {
+    editing((s, p) => {
+      const clip = compoundFor(p, clipId);
+      if (typeof clip === 'string') {
+        toast(clip, 'info');
+        return;
+      }
+      const r = addCompoundSound(p, clip.id);
+      if (isRefused(r)) {
+        toast(r.refused, 'info');
+        return;
+      }
+      s.store.commit(r.edits);
+      ui().select(r.created);
+      sayNotes(r.notes);
     });
   },
   /** Give a compound clip another name, in the library and on every clip that shows it. */

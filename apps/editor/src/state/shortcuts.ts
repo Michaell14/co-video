@@ -482,7 +482,7 @@ export const COMMANDS: Command[] = [
   { id: 'open-compound', title: 'Open compound clip', group: 'Timeline', run: () => cmd.openCompound() },
   {
     id: 'back-to-parent',
-    title: 'Back to parent timeline',
+    title: 'Back to the timeline outside',
     also: 'leave compound clip',
     group: 'Timeline',
     keys: ['u'],

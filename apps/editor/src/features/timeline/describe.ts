@@ -4,6 +4,9 @@ import {
   displayTracks,
   emptyProject,
   formatTimecode,
+  MAIN,
+  MAIN_NAME,
+  sequenceOf,
   speedRange,
   trackLabel,
   type Clip,
@@ -24,8 +27,8 @@ export function spokenTime(frame: number, settings: Project['settings']): string
 
 /**
  * The name a clip goes by: what a title says, else the name of its media, else what kind it is. A
- * compound clip without a name of its own goes by that of the sequence it shows, which only the
- * project it is in knows (see `compoundFacts`).
+ * compound clip goes by that of the sequence it shows, which only the project it is in knows (see
+ * `compoundFacts`).
  */
 export function clipName(clip: Clip): string {
   if (clip.type === 'text' && clip.text) return clip.text.content.replace(/\s+/g, ' ').trim() || 'Text';
@@ -77,6 +80,7 @@ export function describeClip(
   if (clip.ramp && !clip.freeze) parts.push(`speed ramp ${rampSpeeds(clip, settings)}`);
   if (!clip.enabled) parts.push('disabled');
   if (compound && compound.state !== 'ok') parts.push(STATE_SPOKEN[compound.state]);
+  if (compound?.part) parts.push(`part of it is not ${clip.type === 'audio' ? 'heard' : 'shown'}`);
   if (trouble.offline && compound?.state !== 'missing') parts.push('media offline');
   if (trouble.undecodable) {
     parts.push(faultSpoken(clip.type === 'audio' ? 'audio' : 'video', trouble.gap ?? null));
@@ -86,9 +90,20 @@ export function describeClip(
     parts.push(soundLossSpoken(lost, frame === null ? null : spokenTime(frame, settings)));
   }
   if (compound?.silent) parts.push('silent at this speed');
+  if (compound?.unheard) parts.push('the sound inside is not heard');
   if (trouble.overlapping) parts.push('overlaps another clip');
   if (compound && compound.uses > 1) parts.push(`shown by ${compound.uses} clips`);
   return parts.join(', ');
+}
+
+/**
+ * Which timeline is open, in words, for when that changes. `way` is the compound clips that were
+ * open before, one inside the other: where any of them has been deleted under the person working in
+ * there, a notice says so and says where they are now, and there is nothing to add to it.
+ */
+export function describePlace(p: Project, way: readonly ID[]): string {
+  if (way.some((seq) => !sequenceOf(p, seq))) return '';
+  return p.seq === MAIN ? MAIN_NAME : `Inside “${sequenceOf(p, p.seq)?.name ?? 'a compound clip'}”`;
 }
 
 /**

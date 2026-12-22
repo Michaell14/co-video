@@ -523,7 +523,7 @@ test.describe('compound clips: the commands', () => {
     await page.keyboard.press('Alt+Shift+g');
     const question = page.getByRole('dialog', { name: 'Take apart “Compound 1”?' });
     await expect(question).toContainText(
-      'This compound clip has its own opacity. The clips inside come out without them. Take apart?',
+      'This compound clip has its own opacity. The clips inside come out without it.',
     );
     // While it is asked, the keys do nothing.
     for (const key of ['u', 'Alt+g']) await page.keyboard.press(key);

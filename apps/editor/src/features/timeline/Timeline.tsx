@@ -56,7 +56,15 @@ import {
 import { cmd, getTimelineWidth, setTimelineWidth } from '../../state/commands';
 import { beginGesture, commit } from '../../state/props';
 import { shortcutOf } from '../../state/shortcuts';
-import { clampPpf, LANE_HEIGHT, MAX_PPF, MIN_PPF, useUI, withLaneHeight } from '../../state/ui';
+import {
+  clampPpf,
+  LANE_HEIGHT,
+  MAX_PPF,
+  MIN_PPF,
+  useUI,
+  withLaneHeight,
+  type SeqLevel,
+} from '../../state/ui';
 import {
   IconButton,
   openContextMenu,
@@ -73,6 +81,7 @@ import { canvasTheme } from './canvasTheme';
 import { shownThrough } from './compoundLook';
 import { Crumbs } from './Crumbs';
 import { EdgeScroller, timeAxis } from './edgeScroll';
+import { keptTops, topAfter } from './keptScroll';
 import { Lanes } from './Lanes';
 import { HEADER_W, LABEL_H, LABEL_TINT, layoutLanes, RULER_H, tickInterval, type Lane } from './layout';
 import { meterFall, watchLevels } from './levels';
@@ -133,6 +142,8 @@ export function Timeline() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  useKeptScroll(bodyRef, live.seq);
 
   // Open with the whole sequence in view.
   useEffect(() => {
@@ -229,6 +240,47 @@ export function Timeline() {
     </div>
   );
 }
+
+/**
+ * How far down its tracks each timeline on the way into the open compound clip is scrolled. A
+ * compound clip opens at its top track; going back, however many steps and whoever or whatever
+ * the reason, the tracks outside are where they were left, with the clip that was open among them.
+ */
+function useKeptScroll(bodyRef: React.RefObject<HTMLDivElement | null>, seq: ID): void {
+  const path = useUI((s) => s.seqPath);
+  /** The timeline whose tracks are on screen, and how far down those further out are, main first. */
+  const drawn = useRef(seq);
+  const tops = useRef<number[]>([]);
+  // Read as the way changes: by the time the other timeline is drawn, the list of its tracks may
+  // be too short to be scrolled as far.
+  useEffect(
+    () =>
+      useUI.subscribe((s, before) => {
+        if (s.seqPath === before.seqPath) return;
+        const known = openIn(before.seqPath) === drawn.current;
+        const top = known ? (bodyRef.current?.scrollTop ?? 0) : null;
+        tops.current = keptTops(tops.current, before.seqPath, s.seqPath, top);
+      }),
+    [bodyRef],
+  );
+  useLayoutEffect(() => {
+    if (drawn.current === seq || openIn(path) !== seq) return;
+    drawn.current = seq;
+    const body = bodyRef.current;
+    if (!body) return;
+    body.scrollTop = tops.current[path.length] ?? 0;
+    // What the keyboard is on, or the clip that was open, is on screen in any case.
+    const active = document.activeElement;
+    const el = body.contains(active) ? active : body.querySelector('.clip[data-selected="true"]');
+    if (!el || el === body) return;
+    const box = body.getBoundingClientRect();
+    const { top, bottom } = el.getBoundingClientRect();
+    body.scrollTop = topAfter(body.scrollTop, box, { top, bottom });
+  }, [bodyRef, seq, path]);
+}
+
+/** The timeline that is open at the end of a way in. */
+const openIn = (path: readonly SeqLevel[]): ID => path[path.length - 1]?.seq ?? MAIN;
 
 // ───────────────────────────────────────────────────────────── toolbar ──
 
@@ -677,6 +729,7 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
       }}
     >
       <canvas ref={canvasRef} style={{ width, height: RULER_H }} />
+      {inside && <NotShown width={width} />}
       {range && (
         <div
           className="ruler__range"
@@ -850,11 +903,10 @@ const Playhead = memo(function Playhead({ left, width }: { left: number; width: 
 });
 
 /**
- * While a compound clip is open that was opened through a clip which shows a part of it: a shade
- * over the rest, on the ruler and on the lanes. What lies there can be edited like anything else
- * and is only not seen through that clip.
+ * The stretch of the open compound clip that is seen through the clip it was opened through, from
+ * and to where in a view `width` wide; null when it was opened through none (see `shownThrough`).
  */
-const Shade = memo(function Shade({ left, width }: { left: number; width: number }) {
+function useShownThrough(width: number): [number, number] | null {
   const path = useUI((s) => s.seqPath);
   const ppf = useUI((s) => s.ppf);
   const scrollX = useUI((s) => s.scrollX);
@@ -865,11 +917,59 @@ const Shade = memo(function Shade({ left, width }: { left: number; width: number
   });
   if (shown === null) return null;
   const [from, to] = shown.split(' ').map((frame) => clamp(Number(frame) * ppf - scrollX, 0, width));
+  return [from, to];
+}
+
+/**
+ * While a compound clip is open that was opened through a clip which shows a part of it: a shade
+ * over the rest, on the ruler and on the lanes. What lies there can be edited like anything else
+ * and is only not seen through that clip, which the ruler says in words (`NotShown`).
+ */
+const Shade = memo(function Shade({ left, width }: { left: number; width: number }) {
+  const shown = useShownThrough(width);
+  if (!shown) return null;
+  const [from, to] = shown;
   return (
     <div className="tl__shade" style={{ left, width }} aria-hidden>
       {from > 0 && <i data-side="before" style={{ left: 0, width: from }} />}
       {to < width && <i data-side="after" style={{ left: to, right: 0 }} />}
     </div>
+  );
+});
+
+/** The least room the words "Not shown" are written in. */
+const NOT_SHOWN_W = 66;
+
+/**
+ * The shaded stretches of the ruler in words, with what to do about them. They are part of the
+ * ruler: a press on one goes to the frame under it like any other.
+ */
+const NotShown = memo(function NotShown({ width }: { width: number }) {
+  const shown = useShownThrough(width);
+  if (!shown) return null;
+  const [from, to] = shown;
+  const stretch = (side: 'before' | 'after', style: React.CSSProperties, room: number) =>
+    room > 0 && (
+      <span
+        className="ruler__unshown"
+        data-side={side}
+        style={style}
+        {...tip(
+          `The clip you opened does not show what lies here. To show it, go back and drag its ${
+            side === 'before' ? 'start to the left' : 'end to the right'
+          }.`,
+          undefined,
+          'top',
+        )}
+      >
+        {room >= NOT_SHOWN_W && <b>Not shown</b>}
+      </span>
+    );
+  return (
+    <>
+      {stretch('before', { left: 0, width: from }, from)}
+      {stretch('after', { left: to, width: width - to }, width - to)}
+    </>
   );
 });
 
