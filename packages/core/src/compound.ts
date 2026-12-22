@@ -13,7 +13,6 @@
 import { DEFAULT_GRADE, MAIN, MAX_NEST, isVisual, makeClip } from './defaults';
 import { derivedId, newId } from './ids';
 import { cutTransitionWindow } from './frame';
-import { holdsSound } from './mixdown';
 import { type OpResult, cutEdges, insertClips, landingTrack, nextOrder, retime } from './ops';
 import {
   audibleTracks,
@@ -698,16 +697,8 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
       .some((under) => lying(under).some((x) => x.enabled && !own.has(x) && isVisual(x.type) && meet(x, c)));
   if (shown.some((t) => placed.get(t.id)?.some((c) => acts(c, t)))) note(NOTE_ACTS_BELOW);
 
-  // A picture without its sound was silent, unless that sound is here and only not linked to it.
-  if (halves.every((h) => h.type !== 'audio')) {
-    const heard = (h: Clip): boolean =>
-      Object.values(p.clips).some((c) => c.seqId === seqId && c.type === 'audio' && meet(c, h));
-    const silent = halves.filter((h) => {
-      const n0 = secondsToFrame(h.sourceIn, p.settings);
-      return !heard(h) && holdsSound(p, seqId, n0, n0 + h.duration);
-    });
-    if (silent.length) note(NOTE_SOUND_LEFT);
-  }
+  // The clips that are heard inside come out only where the sound of the compound clip does.
+  if (halves.some((h) => missesSound(p, h))) note(NOTE_SOUND_LEFT);
 
   // A link group of one is not a link: the other clip lay outside the frames that were shown.
   const counts = new Map<ID, number>();
@@ -816,7 +807,7 @@ function heardWithin(
       if (c.start >= to || ++l.steps > LISTEN_LIMIT) break;
       if (clipEnd(c) <= from || c.type !== 'audio' || !c.enabled || c.audioMuted) continue;
       if (c.seqId == null) {
-        if (c.assetId) return true;
+        if (c.assetId && Object.hasOwn(p.assets, c.assetId)) return true;
         continue;
       }
       if (!onIdentityClock(c)) continue;
@@ -842,7 +833,7 @@ function framesShown(p: Project, c: Clip): [number, number] {
 /**
  * Whether there is a sound to hear in the frames of its sequence that the compound clip `c` shows,
  * by the tests `audioPlan` makes: on tracks that are heard, of clips that are on, however deep
- * inside. It is asked of the picture of a compound clip that has no sound with it: this is what one
+ * inside. Sound whose file is no longer in the project is not one. It is asked of the picture of a compound clip that has no sound with it: this is what one
  * would play.
  */
 export function soundInside(p: Project, c: Clip, path: readonly ID[] = [p.seq]): boolean {

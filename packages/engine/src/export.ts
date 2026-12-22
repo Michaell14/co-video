@@ -93,8 +93,8 @@ export interface ExportProgress {
   elapsedSeconds: number;
 }
 
-/** Why a compound clip draws nothing. */
-export type CompoundFault = 'missing' | 'loop' | 'deep';
+/** Why a compound clip draws nothing, or not all that is in it. */
+export type CompoundFault = 'missing' | 'loop' | 'deep' | 'many';
 
 /**
  * A clip whose media could not be rendered as it should be, or a compound clip that shows nothing,
@@ -123,7 +123,8 @@ export interface ExportWarning {
    *
    * Of a `compound`, why it draws nothing: see `instanceState`. `missing`: the project does not have
    * the contents it shows. `loop`: it lies inside itself. `deep`: it lies deeper than compound clips
-   * are shown.
+   * are shown. `many`: more is nested in one frame than is drawn (`FRAME_LIMIT`), and some of what is
+   * in it is left out. That is only met while rendering: the pre-flight does not look for it.
    */
   reason: SourceFault | CompoundFault;
   /**
@@ -446,7 +447,11 @@ const COMPOUND_SAID: Record<CompoundFault, string> = {
     'The contents of a compound clip no longer exist, so the export shows nothing there. Delete that clip, or put something in its place.',
   loop: 'A compound clip lies inside itself, so the export shows nothing there. Delete it from inside itself.',
   deep: `Compound clips are shown ${MAX_NEST} deep at most, so the export shows nothing where one lies deeper. Take one of them apart.`,
+  many: 'There are too many compound clips on one frame, so the export leaves some of them out. Disable or delete a few.',
 };
+
+/** The problem of a frame that is not whole: `clipId` is the clip something is left out of (`FrameDesc.partial`). */
+const tooMany = (clipId: ID): ExportProblem => ({ clipId, assetId: '', part: 'compound', reason: 'many' });
 
 /** The sentence that tells the person exporting of a problem: what is wrong with which file, and what the export does about it. */
 export function describeProblem(project: Project, p: ExportProblem): string {
@@ -1040,6 +1045,7 @@ export async function exportProject(
         const p0 = performance.now();
         const problems = await sources.prepare(project, desc, true, settings.width, settings.height);
         for (const problem of problems) log.add(problem, frame);
+        if (desc.partial !== undefined) log.add(tooMany(desc.partial), frame);
         for (; empty.length && empty[0].at <= frame; empty.shift()) {
           const { clip, assetId, part, at, fault } = empty[0];
           log.add({ clipId: clip.id, assetId, part, reason: fault! }, at);
@@ -1148,6 +1154,7 @@ export async function renderStill(
     const desc = resolveFrame(project, frame);
     const log = warningLog(project, onWarning);
     for (const problem of await sources.prepare(project, desc, true)) log.add(problem, frame);
+    if (desc.partial !== undefined) log.add(tooMany(desc.partial), frame);
     compositor.render(project, desc, sources, { skipPresent: true });
     const pixels = compositor.readPixels();
     assertContext(compositor);

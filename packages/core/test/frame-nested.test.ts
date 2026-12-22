@@ -1052,7 +1052,7 @@ describe('a frame with more in it than one frame may hold', () => {
     const p = laid(tower(20, MAX_NEST));
     expect(Object.values(p.sequences).flatMap((s) => Object.keys(s.clips))).toHaveLength(100);
     const desc = resolveFrame(p, 50);
-    expect(desc.partial).toBe(true);
+    expect(desc.partial).toBe(desc.layers.flatMap((l) => (l.kind === 'clip' ? [l.layer.clip.id] : []))[0]);
     const all = keys(desc);
     expect(all).toHaveLength(20 + FRAME_LIMIT);
     // Every clip of the timeline itself is there, whether or not there was room for what it shows.
@@ -1090,7 +1090,8 @@ describe('a frame with more in it than one frame may hold', () => {
     const desc = resolveFrame(p, 50);
     expect(keys(desc)).toEqual(['it', 'small', 'small/T-shot']);
     expect(layerOf(desc, 'it').inner).toBeNull();
-    expect(desc.partial).toBe(true);
+    // It names the clip that is not whole, not the one above it that is.
+    expect(desc.partial).toBe('it');
     // Opened, that sequence is a timeline of its own, and none is too long for itself.
     const open = resolveFrame(viewOf(p, 'S'), 50);
     expect(keys(open)).toEqual(['S-shot']);
@@ -1108,7 +1109,7 @@ describe('a frame with more in it than one frame may hold', () => {
     expect('partial' in whole).toBe(false);
     const short = resolveFrame(beside(FRAME_LIMIT - 1), 60);
     expect(keys(short)).toEqual(['it', 'it/S-shot', 'cut']);
-    expect(short.partial).toBe(true);
+    expect(short.partial).toBe('cut');
     // Away from the transition the track is one layer, and there is room for that.
     expect(keys(resolveFrame(beside(FRAME_LIMIT - 1), 20))).toEqual(['it', 'it/S-shot', 'cut', 'cut/a']);
   });
@@ -1119,7 +1120,7 @@ describe('a frame with more in it than one frame may hold', () => {
       return laid({ [MAIN]: { 0: [show('it', 'S')] }, S, E: {} });
     };
     expect('partial' in resolveFrame(empty(FRAME_LIMIT / 2), 50)).toBe(false);
-    expect(resolveFrame(empty(FRAME_LIMIT / 2 + 1), 50).partial).toBe(true);
+    expect(resolveFrame(empty(FRAME_LIMIT / 2 + 1), 50).partial).toBe('it');
     // The long one is what is seen, under as many short ones that have begun since and are over.
     const under = (n: number): FrameDesc => {
       const short = Array.from({ length: n }, (_, i) => shot(`c${i}`, i + 1, 1));
@@ -1129,7 +1130,7 @@ describe('a frame with more in it than one frame may hold', () => {
     expect(keys(under(FRAME_LIMIT - 1))).toEqual(['it', 'it/long']);
     expect('partial' in under(FRAME_LIMIT - 1)).toBe(false);
     expect(keys(under(FRAME_LIMIT))).toEqual(['it']);
-    expect(under(FRAME_LIMIT).partial).toBe(true);
+    expect(under(FRAME_LIMIT).partial).toBe('it');
   });
 
   it('never counts the clips of the timeline itself', () => {

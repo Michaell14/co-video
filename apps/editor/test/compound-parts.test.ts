@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  ASSET_DEFAULTS,
   MAIN,
   MAX_NEST,
   addCompoundSound,
@@ -351,6 +352,10 @@ describe('what the inspector says of the picture and the sound of a compound cli
   it('is that the speed comes first, where there is a sound to add at another one', () => {
     const p = build({ [MAIN]: [['a', { speed: 2, duration: 50 }]], a: [] });
     const heard = applyEdits(p, [
+      {
+        op: 'addAsset',
+        asset: { ...ASSET_DEFAULTS, id: 'tone', name: 'tone.wav', kind: 'audio', duration: 4 },
+      },
       { op: 'addClip', clip: makeClip('audio', 'a:a', { id: 'tone', assetId: 'tone', duration: 100 }) },
     ]);
     expect(troubleInside(heard, first(heard))).toEqual({

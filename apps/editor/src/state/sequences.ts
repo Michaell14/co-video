@@ -189,6 +189,8 @@ export function leaveSequence(host: SequenceHost, levels = 1): boolean {
   const to = outerOf(path, keep);
   const opened = landed.via !== null && viewOf(p, to).clips[landed.via] ? [landed.via] : [];
   const left = path.slice(0, keep);
+  const width = getTimelineWidth();
+  const x = frame * landed.ppf - landed.scrollX;
   // Where the person has put the playhead inside is where it stands out here: they have placed it
   // on this timeline too, for when they leave that one.
   if (moved && keep > 0 && !left[keep - 1].moved) left[keep - 1] = { ...left[keep - 1], moved };
@@ -198,7 +200,7 @@ export function leaveSequence(host: SequenceHost, levels = 1): boolean {
     selectedTransition: null,
     preview: null,
     ppf: landed.ppf,
-    scrollX: asItWas ? landed.scrollX : revealedScroll(landed, frame, getTimelineWidth()),
+    scrollX: asItWas || (x >= 0 && x <= width) ? landed.scrollX : revealedScroll(landed, frame, width),
   });
   host.store.look(to);
   // Selected once the store shows the timeline the clip is on: a selection is kept to the clips

@@ -71,9 +71,10 @@ export interface FrameDesc {
   layers: Layer[];
   /**
    * Set on a frame that is not whole: more is nested in it than one frame may hold (`FRAME_LIMIT`),
-   * and some of its compound clips draw nothing for that reason.
+   * and some of its compound clips draw nothing for that reason. It is the id of the lowest clip of
+   * the timeline itself that something is left out of.
    */
-  partial?: true;
+  partial?: ID;
 }
 
 /**
@@ -146,6 +147,8 @@ interface Way {
   path: readonly ID[];
   /** What the keys of the layers here begin with: the id of each compound clip gone through, then '/'. */
   prefix: string;
+  /** The first of those compound clips, a clip of the timeline that was asked for. Null on that itself. */
+  outermost: ID | null;
   /** Whether an odd number of those compound clips are reversed. */
   flipped: boolean;
   /** What is left of `FRAME_LIMIT`: one account for the whole of a frame, or of a look ahead. */
@@ -154,31 +157,35 @@ interface Way {
 
 interface Room {
   left: number;
-  /** Whether something was left out for want of room. */
-  short: boolean;
+  /** The clip of the timeline that something was first left out of for want of room. */
+  short: ID | null;
 }
 
 const wayFrom = (p: Project): Way => ({
   top: p,
   path: [p.seq],
   prefix: '',
+  outermost: null,
   flipped: false,
-  room: { left: FRAME_LIMIT, short: false },
+  room: { left: FRAME_LIMIT, short: null },
 });
 
-/** Take `n` from the room there is. False, and nothing is taken, when that much is not left. */
-function take(room: Room, n: number): boolean {
+/**
+ * Take `n` from the room there is, for something inside the clip `outermost` of the timeline that
+ * was asked for. False, and nothing is taken, when that much is not left.
+ */
+function take(room: Room, n: number, outermost: ID | null): boolean {
   if (n > room.left) {
-    room.short = true;
+    room.short ??= outermost;
     return false;
   }
   room.left -= n;
   return true;
 }
 
-/** Whether there is room to go into the timeline `view`. An empty one has to be looked at too. */
-const roomFor = (way: Way, view: Project): boolean =>
-  take(way.room, Math.max(1, tracksOf(view).video.length));
+/** Whether there is room to go into `clip`, which shows the timeline `view`. An empty one has to be looked at too. */
+const roomFor = (way: Way, clip: Clip, view: Project): boolean =>
+  take(way.room, Math.max(1, tracksOf(view).video.length), way.outermost ?? clip.id);
 
 /** Whether a clip is the picture of a compound clip. Its sound, a clip of type 'audio', is never drawn. */
 const showsSequence = (clip: Clip): boolean => clip.type === 'video' && isCompound(clip);
@@ -188,6 +195,7 @@ const wayInto = (way: Way, clip: Clip, seq: ID): Way => ({
   top: way.top,
   path: [...way.path, seq],
   prefix: `${way.prefix}${clip.id}/`,
+  outermost: way.outermost ?? clip.id,
   flipped: way.flipped !== !!clip.reverse,
   room: way.room,
 });
@@ -203,7 +211,7 @@ function innerFrame(way: Way, view: Project, clip: Clip, localFrame: number): Fr
   if (state === 'missing' || state === 'loop' || state === 'deep') return null;
   const seq = clip.seqId as ID;
   const contents = viewOf(way.top, seq);
-  if (!roomFor(way, contents)) return null;
+  if (!roomFor(way, clip, contents)) return null;
   return resolveIn(wayInto(way, clip, seq), contents, innerFrameAt(clip, localFrame, view));
 }
 
@@ -256,7 +264,7 @@ function resolveTrack(way: Way, p: Project, track: Track, frame: number, flat = 
   let curIdx = findIndexAtOrBefore(clips, frame);
   while (curIdx >= 0 && frame >= clipEnd(clips[curIdx])) {
     if (frame >= reach[curIdx] || frame - clips[curIdx].start > 100000) return null;
-    if (way.path.length > 1 && !take(way.room, 1)) return null;
+    if (way.path.length > 1 && !take(way.room, 1, way.outermost)) return null;
     curIdx--;
   }
   if (curIdx < 0) return null;
@@ -265,7 +273,7 @@ function resolveTrack(way: Way, p: Project, track: Track, frame: number, flat = 
   const mk = (a: Clip | null, b: Clip | null, t: Transition, raw: number, seedId: string): Layer | null => {
     const def = getTransitionDef(t.type);
     // The track was counted for one layer when its sequence was gone into. This is another.
-    if (a && b && way.path.length > 1 && !take(way.room, 1)) return null;
+    if (a && b && way.path.length > 1 && !take(way.room, 1, way.outermost)) return null;
     return {
       kind: 'transition',
       a: a ? layerFor(way, p, a, track, frame, flat) : null,
@@ -330,7 +338,7 @@ function resolveIn(way: Way, p: Project, frame: number): FrameDesc {
 export function resolveFrame(p: Project, frame: number): FrameDesc {
   const way = wayFrom(p);
   const desc = resolveIn(way, p, frame);
-  if (way.room.short) desc.partial = true;
+  if (way.room.short !== null) desc.partial = way.room.short;
   return desc;
 }
 
@@ -384,7 +392,7 @@ function upcomingIn(way: Way, p: Project, frame: number, horizon: number, out: C
     if (end === first) return;
     const seq = clip.seqId as ID;
     const contents = viewOf(way.top, seq);
-    if (roomFor(way, contents)) upcomingIn(wayInto(way, clip, seq), contents, first, end, out);
+    if (roomFor(way, clip, contents)) upcomingIn(wayInto(way, clip, seq), contents, first, end, out);
   };
   // All that the compound clip `found` comes in with. Of a piece that goes on where the piece
   // beside it leaves off, only what that one, `beside`, is not showing at the cut: a clip of the
@@ -421,7 +429,7 @@ function upcomingIn(way: Way, p: Project, frame: number, horizon: number, out: C
         const w = next?.enabled ? cutTransitionWindow(clip, next) : null;
         const last = clipEnd(clip) - 1 + (w ? w.duration - w.before : 0);
         if (last < horizon) break;
-        if (nested && !take(way.room, 1)) return;
+        if (nested && !take(way.room, 1, way.outermost)) return;
         if (last >= frame || clip.type !== 'video' || !clip.enabled) continue;
         const shows = isCompound(clip);
         if (!shows && !clip.assetId) continue;
@@ -441,7 +449,7 @@ function upcomingIn(way: Way, p: Project, frame: number, horizon: number, out: C
     for (let i = findIndexAtOrBefore(clips, frame) + 1; i < clips.length; i++) {
       const clip = clips[i];
       if (clip.start > horizon) break;
-      if (nested && !take(way.room, 1)) return;
+      if (nested && !take(way.room, 1, way.outermost)) return;
       if (clip.type !== 'video' || !clip.enabled) continue;
       const shows = isCompound(clip);
       if (!shows && !clip.assetId) continue;

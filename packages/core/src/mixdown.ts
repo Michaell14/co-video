@@ -385,29 +385,6 @@ function sounds(p: Project, c: Clip, path: readonly ID[]): boolean {
   return state === 'ok' || state === 'empty';
 }
 
-/**
- * Whether a compound clip of the timeline `p` that shows the sequence `seq` would be heard within the
- * frames `[from, to)` of that sequence, if it had sound: whether a clip with a file sounds there, or
- * a compound clip that holds sound anywhere. Each sequence is looked through once.
- */
-export function holdsSound(p: Project, seq: ID, from: number, to: number): boolean {
-  const looked = new Set<string>();
-  const heardIn = (id: ID, path: readonly ID[], from: number, to: number): boolean => {
-    const view = viewOf(p, id);
-    return heardTracks(view).some((t) =>
-      within(soundingOf(clipsOnTrack(view, t.id)), from, to).some((c) => {
-        if (c.seqId == null) return Object.hasOwn(p.assets, c.assetId as ID);
-        // How deep it lies counts: what is inside can be too deep from here and not from elsewhere.
-        const key = `${path.length}/${c.seqId}`;
-        if (looked.has(key) || !sounds(p, c, path)) return false;
-        looked.add(key);
-        return heardIn(c.seqId, [...path, c.seqId], -Infinity, Infinity);
-      }),
-    );
-  };
-  return heardIn(seq, [p.seq, seq], from, to);
-}
-
 const made = new WeakMap<Project, AudioPlan>();
 
 /**

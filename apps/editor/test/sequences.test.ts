@@ -282,6 +282,17 @@ describe('coming back out', () => {
     expect(ui().scrollX).toBe(1240 - 800 + 120);
   });
 
+  it('leaves the timeline it returns to where it was while the playhead is in view, however near an edge', () => {
+    const { store, seq, pic } = staged();
+    const host = hostOf(store, deck(210));
+    ui().set({ scrollX: 800 });
+    enterSequence(host, seq, pic);
+    host.player.seek(205);
+    leaveSequence(host);
+    expect(host.player.frame).toBe(205);
+    expect(ui().scrollX).toBe(800);
+  });
+
   it('selects nothing when the clip it went in through is gone', () => {
     const { store, seq, pic, snd } = staged();
     const host = hostOf(store, deck(230));

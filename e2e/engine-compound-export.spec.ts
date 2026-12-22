@@ -458,6 +458,62 @@ test.describe('an export of compound clips', () => {
   });
 });
 
+test.describe('more compound clips on one frame than are drawn', () => {
+  test('are told of by an export and by a still, under the clip that is not whole and from where it begins', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await openExportLab(page);
+    const r = await page.evaluate(async () => {
+      const { lab, kit } = window as any;
+      const { core, engine } = lab;
+      const solid = (id: string, track: string, start: number, fill: string) =>
+        core.makeClip('solid', track, { id, start, duration: 6, shape: { ...core.DEFAULT_SHAPE, fill } });
+      const lanes = Array.from({ length: core.FRAME_LIMIT + 1 }, (_, i) => `s${i}`);
+      const show = (id: string, track: string, seqId: string, start: number, duration: number) =>
+        core.makeClip('video', track, { id, seqId, start, duration });
+      const p = core.applyEdits(kit.project([], [], []), [
+        { op: 'addSequence', sequence: { id: 'S', name: 'Crowded', createdAt: 1 } },
+        { op: 'addSequence', sequence: { id: 'T', name: 'Small', createdAt: 1 } },
+        ...lanes.map((id, i) => ({ op: 'addTrack', track: { ...core.makeTrack('video', i), id, seq: 'S' } })),
+        { op: 'addTrack', track: { ...core.makeTrack('video', 0), id: 't0', seq: 'T' } },
+        { op: 'addClip', clip: solid('inside', 's0', 0, '#ff0000') },
+        { op: 'addClip', clip: solid('small', 't0', 0, '#00ff00') },
+        { op: 'addClip', clip: show('crowded', 'v0', 'S', 2, 4) },
+        { op: 'addClip', clip: show('whole', 'v1', 'T', 0, 6) },
+      ]);
+      const brief = (list: any[]) => list.map((w) => `${w.clipId} ${w.part}:${w.reason}@${w.frame}`);
+      const settings = kit.settings({ container: 'webm', includeVideo: true, includeAudio: false });
+      const said: any[] = [];
+      const out = await engine.exportProject(p, lab.resolver, settings, {
+        onWarning: (w: any) => said.push(w),
+      });
+      const still: any[] = [];
+      await engine.renderStill(p, lab.resolver, 4, (w: any) => still.push(w));
+      const before: any[] = [];
+      await engine.renderStill(p, lab.resolver, 1, (w: any) => before.push(w));
+      return {
+        frames: out.frames,
+        export: brief(out.warnings),
+        said: brief(said),
+        message: out.warnings[0]?.message,
+        still: brief(still),
+        before: brief(before),
+      };
+    });
+    expect(r).toEqual({
+      frames: 6,
+      export: ['crowded compound:many@2'],
+      said: ['crowded compound:many@2'],
+      message:
+        'There are too many compound clips on one frame, so the export leaves some of them out. Disable or delete a few.',
+      still: ['crowded compound:many@4'],
+      before: [],
+    });
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe('compound clips that show nothing, in the export dialog', () => {
   test('are named before an export and after it: one whose contents are gone, and one it lies inside', async ({
     page,

@@ -463,19 +463,20 @@ describe('taking the picture of a compound clip apart that has no sound with it'
 
   /**
    * A picture of S over its frames 0 to 100, and sequences of sound put together by hand: for each
-   * what lies one after another on its one track, each for 100 frames, a sequence or the file.
+   * what sounds at once over its first 100 frames, each on a track of its own, a sequence or the
+   * file. `later` is the file after those frames.
    */
   function sounds(sequences: Record<ID, ID[]>): string[] {
     const edits: Edit[] = [];
     for (const [seq, shows] of Object.entries(sequences)) {
-      edits.push(
-        { op: 'addSequence', sequence: { id: seq, name: seq, createdAt: 1 } },
-        { op: 'addTrack', track: { ...makeTrack('audio', 0), id: `${seq}-t`, seq } },
-      );
+      edits.push({ op: 'addSequence', sequence: { id: seq, name: seq, createdAt: 1 } });
       for (const [i, what] of shows.entries()) {
-        const init = what === 'file' ? { assetId: MEDIA.id } : { seqId: what };
-        const place = { id: `${seq}-${i}`, start: i * 100, duration: 100 };
-        edits.push({ op: 'addClip', clip: makeClip('audio', `${seq}-t`, { ...place, ...init }) });
+        const init = what === 'file' || what === 'later' ? { assetId: MEDIA.id } : { seqId: what };
+        const place = { id: `${seq}-${i}`, start: what === 'later' ? 100 : 0, duration: 100 };
+        edits.push(
+          { op: 'addTrack', track: { ...makeTrack('audio', i), id: `${seq}-t${i}`, seq } },
+          { op: 'addClip', clip: makeClip('audio', `${seq}-t${i}`, { ...place, ...init }) },
+        );
       }
     }
     const pic = makeClip('video', 'v1', { id: 'pic', seqId: 'S', start: 0, duration: 100 });
@@ -490,9 +491,12 @@ describe('taking the picture of a compound clip apart that has no sound with it'
     expect(sounds({ ...deep, S: ['A'], A: ['T', 'U'] })).toEqual([sentence]);
     expect(sounds({ ...deep, S: ['B'], B: ['A', 'U'], A: ['U'] })).toEqual([sentence]);
     expect(sounds({ ...deep, S: ['B'], B: ['A', 'T'], A: ['U', 'T'] })).toEqual([]);
-    // Coming round to itself it is silent, and the file lies outside the frames shown.
-    expect(sounds({ S: ['T', 'file'], T: ['S'] })).toEqual([]);
-    expect(sounds({ S: ['file', 'T'], T: ['S'] })).toEqual([sentence]);
+    // Coming round to itself it is silent.
+    expect(sounds({ S: ['T'], T: ['S'] })).toEqual([]);
+    expect(sounds({ S: ['T', 'file'], T: ['S'] })).toEqual([sentence]);
+    // The file lies outside the frames shown, here and further in.
+    expect(sounds({ S: ['later'] })).toEqual([]);
+    expect(sounds({ S: ['T'], T: ['later'] })).toEqual([]);
   });
 
   it('looks through a sequence once, however many ways lead to it', () => {

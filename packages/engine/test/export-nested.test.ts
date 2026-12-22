@@ -523,7 +523,7 @@ describe('a compound clip that draws nothing', () => {
   });
 
   it('is left alone where a fast compound clip steps over it', async () => {
-    // Sixteen frames of O to one of the timeline: 0, 16, 32, 48. The one that is gone has 33…42.
+    // Sixteen frames of O to one of the timeline: 0, 16, 32. The one that is gone has 33…42.
     const [t] = tracks('main', 1);
     const [o] = tracks('O', 1);
     const p = applyEdits(emptyProject(projectSettings), [
@@ -531,7 +531,7 @@ describe('a compound clip that draws nothing', () => {
       { op: 'addTrack', track: t },
       { op: 'addTrack', track: o },
       add(instance('inside', o.id, 'X', 33, 10, 0)),
-      add(instance('fast', t.id, 'O', 0, 4, 0, { speed: 16 })),
+      add(instance('fast', t.id, 'O', 0, 3, 0, { speed: 16 })),
     ]);
     expect(met(p)).toEqual([]);
     expect(await looked(p)).toEqual([]);
