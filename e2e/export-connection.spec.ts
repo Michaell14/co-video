@@ -107,6 +107,33 @@ test.describe('export without a connection to the server', () => {
     await theirs.context().close();
   });
 
+  test('sound is given up on when the connection is lost after the look at the media, and can be cancelled before', async ({
+    page,
+    browser,
+  }) => {
+    const theirs = await guest(page, browser);
+    // The connection is there for the look at the media, and gone for as long as an export runs.
+    let lost = 0;
+    const running = theirs.locator('.exp__run');
+    await theirs.context().route(MEDIA, async (route) => {
+      if (!(await running.count())) return route.fallback();
+      lost++;
+      return route.abort('internetdisconnected');
+    });
+    await openExport(theirs);
+    await theirs.locator('.exp__preset', { hasText: 'Audio only' }).click();
+    await exportButton(theirs).click();
+    await expect.poll(() => lost, { timeout: 30_000 }).toBeGreaterThan(0);
+    await theirs.getByRole('button', { name: 'Cancel export' }).click();
+    await expect(running).toHaveCount(0, { timeout: 2000 });
+
+    await expect(exportButton(theirs)).toHaveText('Export');
+    await exportButton(theirs).click();
+    await expect(theirs.getByText('Exported with gaps')).toBeVisible({ timeout: 30_000 });
+    await expect(problems(theirs)).toHaveText(UNREACHABLE.slice(0, 1));
+    await theirs.context().close();
+  });
+
   test('a slow connection is waited for', async ({ page, browser }) => {
     const theirs = await guest(page, browser);
     // Each request takes longer to be answered than one that fails is made again.

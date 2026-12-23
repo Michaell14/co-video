@@ -139,7 +139,8 @@ export interface ExportWarning {
   message: string;
   /**
    * Of a `decode-error` in sound, how much the clip is without. `stretch`: a part, with what
-   * follows it in its place. `rest`: everything from `frame` on. `all`: all of it.
+   * follows it in its place. `rest`: everything from `frame` on. `all`: all of it. Of sound that is
+   * `unreachable`, `stretch` when the server was lost while the file was being read.
    */
   lost?: AudioProblem['lost'];
   /**
@@ -433,8 +434,8 @@ export interface ExportHandle {
   onProgress?: (p: ExportProgress) => void;
   /**
    * The pre-flight could not reach the server, and the person exports all the same: a file that
-   * still cannot be had is left out, as they were told. Otherwise an export waits for a connection
-   * that is lost on the way, which costs it less than a clip.
+   * still cannot be had is left out, as they were told. Otherwise the picture of a clip is waited
+   * for frame by frame when the connection is lost on the way, which costs it less than the clip.
    */
   withoutServer?: boolean;
   /** Called as soon as a problem is met, with the same objects that end up in `ExportResult.warnings`. */
@@ -475,6 +476,8 @@ export function describeProblem(project: Project, p: ExportProblem): string {
     case 'unreadable':
       return `${name} could not be opened, so ${lost}.`;
     case 'unreachable':
+      if (p.lost)
+        return `The connection to the server was lost for a stretch of the audio in ${within}, so the export is silent there.`;
       return `${name} is not on this device and there is no connection to the server, so ${lost}.`;
     case 'undecodable':
       if (p.part === 'lut') return `${name} cannot be read as a LUT, so ${lost}.`;
@@ -944,7 +947,7 @@ export async function exportProject(
   const output = new Output({ format, target });
 
   // ── picture ─────────────────────────────────────────────────────────────
-  const library = new MediaLibrary(resolver, handle.withoutServer ? new Patience() : null);
+  const library = new MediaLibrary(resolver, new Patience(), handle.withoutServer ?? false);
   let compositor: Compositor | null = null;
   let sources: SourceManager | null = null;
   let canvasSource: CanvasSource | null = null;
@@ -1035,7 +1038,11 @@ export async function exportProject(
           if (frame !== null) log.add({ ...p, part: 'audio' }, frame);
         },
         audioRuns,
-      );
+        signal,
+      ).catch((err: unknown) => {
+        check();
+        throw err;
+      });
       await audioSource.add(buf);
       audioRenderedTo += len;
     }

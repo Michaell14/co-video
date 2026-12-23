@@ -265,6 +265,69 @@ describe('a server that cannot be reached', () => {
     expect(await asked[1]).toMatchObject({ assetId: 'queued' });
   });
 
+  it('is found again after it was given up on: the file has gone on being opened', async () => {
+    let up = false;
+    online((_, init) => (up ? Promise.resolve(served(init)) : failed()));
+    const library = new MediaLibrary(resolver, new Patience());
+    const first = library.open('a');
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(await now([first])).toEqual(['unreachable']);
+    // Whoever asks while it is still down hears so without waiting as long again.
+    const second = library.open('a');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await now([second])).toEqual(['unreachable']);
+    up = true;
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await library.open('a')).toMatchObject({ assetId: 'a', local: false });
+  });
+
+  it('is given up on by the sound of an export, while the picture waits for the same file', async () => {
+    let up = false;
+    online((_, init) => (up ? Promise.resolve(served(init)) : failed()));
+    const library = new MediaLibrary(resolver, new Patience(), false);
+    const picture = library.open('a');
+    const sound = library.open('a', true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await now([picture, sound])).toEqual(['waiting', 'unreachable']);
+    up = true;
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await picture).toMatchObject({ assetId: 'a', local: false });
+  });
+
+  it('has nothing to do with how long a file on this device takes', async () => {
+    online(failed);
+    let give = (_: MediaLocation) => {};
+    const library = new MediaLibrary(
+      (id) => (id === 'here' ? new Promise((resolve) => (give = resolve)) : resolver(id)),
+      new Patience(),
+    );
+    const asked = [library.open('a'), library.open('here')];
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await now(asked)).toEqual(['unreachable', 'waiting']);
+    give({ blob: new Blob([new Uint8Array(tone)]) });
+    vi.useRealTimers();
+    expect(await asked[1]).toMatchObject({ assetId: 'here', local: true });
+  });
+
+  it('is not asked any more once the library is closed', async () => {
+    online(failed);
+    for (const library of [
+      new MediaLibrary(resolver),
+      new MediaLibrary(resolver, new Patience()),
+      new MediaLibrary(resolver, new Patience(), false),
+    ]) {
+      void library.open('a');
+      void library.read('b');
+      await vi.advanceTimersByTimeAsync(3000);
+      library.dispose();
+      const requests = vi.mocked(fetch).mock.calls.length;
+      expect(requests).toBeGreaterThan(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(vi.mocked(fetch).mock.calls.length).toBe(requests);
+      vi.mocked(fetch).mockClear();
+    }
+  });
+
   it('is told from one that answers and has no such file', async () => {
     online(async () => new Response('no such file', { status: 404 }));
     const library = new MediaLibrary(resolver, new Patience());

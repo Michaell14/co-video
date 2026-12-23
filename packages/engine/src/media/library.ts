@@ -19,7 +19,7 @@ import { ASSET_DEFAULTS, type Asset, type AssetKind } from '@tandem/core';
 import { OffPage } from '../audio/offpage';
 import { forgetSound } from '../audio/sound';
 import { inputFor, type MediaLocation } from './input';
-import { ConnectionLost, type Patience, type Wait } from './patience';
+import { ConnectionLost, RETRY_SECONDS, type Patience } from './patience';
 
 export { inputFor, type MediaLocation };
 
@@ -77,51 +77,31 @@ export type MediaFault = 'missing' | 'unreadable' | 'unreachable';
 const found = <T extends object>(answer: T | MediaFault): T | null =>
   typeof answer === 'string' ? null : answer;
 
-/** Ask the server for a file, or a part of it: again while `wait` has patience, or just once. */
-async function request(loc: MediaLocation, wait: Wait | null, part?: { Range: string }): Promise<Response> {
-  for (let attempts = 1; ; attempts++) {
-    try {
-      return await fetch(loc.url!, { headers: { ...loc.headers, ...part }, signal: wait?.signal });
-    } catch (err) {
-      const delay = wait ? wait.retryDelay(attempts) : null;
-      if (delay === null) throw new ConnectionLost(err);
-      await new Promise((resolve) => setTimeout(resolve, 1000 * delay));
-    }
-  }
-}
-
-async function download(loc: MediaLocation, wait: Wait | null): Promise<Blob> {
-  const res = await request(loc, wait);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  // Piece by piece, so that a large file on a slow connection is not taken for silence.
-  const pieces: BlobPart[] = [];
-  const reader = res.body?.getReader();
-  try {
-    for (let next = await reader?.read(); next && !next.done; next = await reader?.read()) {
-      wait?.heard();
-      pieces.push(next.value);
-    }
-  } catch (err) {
-    throw new ConnectionLost(err);
-  }
-  return new Blob(pieces, { type: res.headers.get('Content-Type') ?? '' });
-}
-
 export class MediaLibrary {
   private readonly opened = new Map<string, Promise<OpenMedia | MediaFault>>();
   private readonly blobs = new Map<string, Promise<Blob | MediaFault>>();
   /** Per asset, what was tried for it and failed with a warning. */
   private readonly reported = new Map<string, Set<string>>();
-  private disposed = false;
+  /** Files that are being opened. */
+  private readonly opening = new Set<Input>();
+  /** The assets for which the server is being asked, by what is opened or fetched whole. */
+  private readonly asking = new Set<string>();
+  private readonly closing = new AbortController();
 
   /**
    * With `patience`, a server that cannot be reached is given up on after a while, and its files are
-   * `unreachable`. Without, opening one takes until the connection is back.
+   * `unreachable`. Without, opening one takes until the connection is back. So it does with patience
+   * for whoever opens a file without a word on it when `inTime` is false.
    */
   constructor(
     private readonly resolver: MediaResolver,
-    private readonly patience: Patience | null = null,
+    readonly patience: Patience | null = null,
+    private readonly inTime = patience !== null,
   ) {}
+
+  private get disposed(): boolean {
+    return this.closing.signal.aborted;
+  }
 
   /**
    * Share one request per asset between callers, and keep its answer only while it is worth
@@ -150,7 +130,7 @@ export class MediaLibrary {
       const failed = (fault: MediaFault, doing: string) => (err: unknown) => {
         let said = this.reported.get(assetId);
         if (!said) this.reported.set(assetId, (said = new Set()));
-        if (!said.has(doing)) {
+        if (!said.has(doing) && !this.disposed) {
           said.add(doing);
           console.warn(`[media] could not ${doing} ${assetId}`, err);
         }
@@ -174,9 +154,18 @@ export class MediaLibrary {
   /**
    * Open (or reuse) the demuxer for a timed-media asset, or say why there is none: see
    * `MediaFault`. Ask again later, at intervals, for media that is missing and may yet turn up.
+   * `inTime` is for whoever does not wait for the server any longer than the library has patience.
+   * The file goes on being opened, for whoever asks after that.
    */
-  open(assetId: string): Promise<OpenMedia | MediaFault> {
-    return this.shared(this.opened, assetId, (loc) => this.load(assetId, loc), 'open');
+  open(assetId: string, inTime = this.inTime): Promise<OpenMedia | MediaFault> {
+    const opened = this.shared(this.opened, assetId, (loc) => this.load(assetId, loc), 'open');
+    return inTime ? this.patiently(assetId, opened) : opened;
+  }
+
+  /** `answer`, or `unreachable` when the server cannot be reached for it. */
+  private patiently<T>(assetId: string, answer: Promise<T | MediaFault>): Promise<T | MediaFault> {
+    if (!this.patience) return answer;
+    return this.patience.during(answer, () => this.asking.has(assetId)).catch(() => 'unreachable' as const);
   }
 
   /** As `open`, for callers to whom every reason is the same: null when there is no media to be had. */
@@ -186,14 +175,17 @@ export class MediaLibrary {
 
   private async load(assetId: string, loc: MediaLocation): Promise<OpenMedia | null> {
     if (this.disposed) return null;
-    if (loc.blob || !this.patience) return this.describe(assetId, loc, inputFor(loc));
-    const wait = this.patience.begin();
-    const input = inputFor(loc, wait);
+    const input = inputFor(loc, this.patience);
+    this.opening.add(input);
+    if (!loc.blob) this.asking.add(assetId);
     try {
-      return await wait.during(this.describe(assetId, loc, input));
+      return await this.describe(assetId, loc, input);
     } catch (err) {
       input.dispose();
       throw err;
+    } finally {
+      this.opening.delete(input);
+      this.asking.delete(assetId);
     }
   }
 
@@ -245,17 +237,50 @@ export class MediaLibrary {
 
   /** Whole-file bytes for small assets (images, LUTs), or why they cannot be had, as for `open`. */
   read(assetId: string): Promise<Blob | MediaFault> {
-    return this.shared(
+    const bytes = this.shared(
       this.blobs,
       assetId,
-      async (loc) => {
-        if (loc.blob) return loc.blob;
-        const wait = this.patience?.begin() ?? null;
-        const bytes = download(loc, wait);
-        return wait ? wait.during(bytes) : bytes;
-      },
+      async (loc) => loc.blob ?? this.download(assetId, loc),
       'fetch',
     );
+    return this.inTime ? this.patiently(assetId, bytes) : bytes;
+  }
+
+  /** Ask the server for a file, or a part of it: just once, or with patience until it answers. */
+  private async request(loc: MediaLocation, part?: { Range: string }): Promise<Response> {
+    const { signal } = this.closing;
+    const ask = this.patience?.fetch ?? fetch;
+    for (;;) {
+      try {
+        return await ask(loc.url!, { headers: { ...loc.headers, ...part }, signal });
+      } catch (err) {
+        if (this.inTime && !signal.aborted)
+          await new Promise((resolve) => setTimeout(resolve, 1000 * RETRY_SECONDS));
+        if (!this.inTime || signal.aborted) throw new ConnectionLost(err);
+      }
+    }
+  }
+
+  private async download(assetId: string, loc: MediaLocation): Promise<Blob> {
+    this.asking.add(assetId);
+    try {
+      const res = await this.request(loc);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // Piece by piece, so that a large file on a slow connection is not taken for silence.
+      const pieces: BlobPart[] = [];
+      const reader = res.body?.getReader();
+      try {
+        for (let next = await reader?.read(); next && !next.done; next = await reader?.read()) {
+          this.patience?.heard();
+          pieces.push(next.value);
+        }
+      } catch (err) {
+        throw new ConnectionLost(err);
+      }
+      return new Blob(pieces, { type: res.headers.get('Content-Type') ?? '' });
+    } finally {
+      this.asking.delete(assetId);
+    }
   }
 
   /**
@@ -266,9 +291,8 @@ export class MediaLibrary {
     const loc = await (async () => this.resolver(assetId))().catch(() => null);
     if (!loc) return 'missing';
     if (loc.blob || !this.patience) return null;
-    const wait = this.patience.begin();
     try {
-      const res = await wait.during(request(loc, wait, { Range: 'bytes=0-0' }));
+      const res = await this.patience.during(this.request(loc, { Range: 'bytes=0-0' }));
       return res.ok ? null : 'unreadable';
     } catch {
       return 'unreachable';
@@ -294,7 +318,9 @@ export class MediaLibrary {
   }
 
   dispose(): void {
-    this.disposed = true;
+    this.closing.abort();
+    // One that waits for the server would go on asking for it.
+    for (const input of this.opening) input.dispose();
     for (const p of this.opened.values()) p.then((m) => disposeMedia(found(m))).catch(() => {});
     this.opened.clear();
     this.blobs.clear();

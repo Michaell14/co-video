@@ -770,14 +770,20 @@ the main timeline that shows it. A compound clip that draws nothing is a problem
 and is found beforehand as well. A frame with more in it than `FRAME_LIMIT` allows is met only while
 rendering.
 
-A file on the server is read with Mediabunny's `UrlSource`, which by default goes on trying for as
-long as the connection is down. Playback wants just that. `checkExportMedia` has someone waiting for
-its answer, so its media library is given `Patience` (`media/patience.ts`): requests that fail are
-made again for six seconds, and requests that bring nothing are waited for for thirty, counted over
-all files together and from the last byte that came, so that a slow connection is not taken for a
-lost one. The files are then `unreachable`, which the dialog shows like missing ones while it goes on
-asking. An export started all the same (`withoutServer`) has the same patience and leaves them out.
-Any other export waits for a connection that is lost on the way.
+A file on the server is read with Mediabunny's `UrlSource`, which goes on trying for as long as the
+connection is down. Playback wants just that. `checkExportMedia` has someone waiting for its answer,
+so its media library is given `Patience` (`media/patience.ts`), which ends the waiting and not the
+trying: requests that fail are waited for for six seconds, and requests that bring nothing for thirty,
+counted over all files together and from the last byte that came, so that a slow connection is not
+taken for a lost one. The files are then `unreachable`, which the dialog shows like missing ones while
+it goes on asking. An export started all the same (`withoutServer`) has the same patience and leaves
+them out.
+
+In any other export the picture waits eight seconds for each frame, and has the file as soon as the
+connection is back. The sound is rendered a few seconds at a time and has the patience above for each
+stretch, in opening a file and in reading it. Once that has run out, the stretches that follow are
+silent without a wait of their own until something comes from the server again. An export that is
+cancelled does not wait for its sound at all.
 
 What the video encoder is set up with is built in one place, `videoEncoding`, and `encoderAccepts`
 puts the same to the browser ahead of time: the question the export dialog asks before anything
