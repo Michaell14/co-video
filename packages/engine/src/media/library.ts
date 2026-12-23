@@ -19,6 +19,7 @@ import { ASSET_DEFAULTS, type Asset, type AssetKind } from '@tandem/core';
 import { OffPage } from '../audio/offpage';
 import { forgetSound } from '../audio/sound';
 import { inputFor, type MediaLocation } from './input';
+import { ConnectionLost, type Patience, type Wait } from './patience';
 
 export { inputFor, type MediaLocation };
 
@@ -69,11 +70,42 @@ const FAILURE_HOLD_MS = 2000;
  * Why an asset's file could not be had. `missing`: there is nothing to open, on this device or on
  * the server, or nobody could say where; it may yet arrive. `unreadable`: there is a file, but it
  * could not be opened: it is damaged or not media at all, or the server would not hand it over.
+ * `unreachable`: it is on the server, and there is no connection to that.
  */
-export type MediaFault = 'missing' | 'unreadable';
+export type MediaFault = 'missing' | 'unreadable' | 'unreachable';
 
 const found = <T extends object>(answer: T | MediaFault): T | null =>
   typeof answer === 'string' ? null : answer;
+
+/** Ask the server for a file, or a part of it: again while `wait` has patience, or just once. */
+async function request(loc: MediaLocation, wait: Wait | null, part?: { Range: string }): Promise<Response> {
+  for (let attempts = 1; ; attempts++) {
+    try {
+      return await fetch(loc.url!, { headers: { ...loc.headers, ...part }, signal: wait?.signal });
+    } catch (err) {
+      const delay = wait ? wait.retryDelay(attempts) : null;
+      if (delay === null) throw new ConnectionLost(err);
+      await new Promise((resolve) => setTimeout(resolve, 1000 * delay));
+    }
+  }
+}
+
+async function download(loc: MediaLocation, wait: Wait | null): Promise<Blob> {
+  const res = await request(loc, wait);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  // Piece by piece, so that a large file on a slow connection is not taken for silence.
+  const pieces: BlobPart[] = [];
+  const reader = res.body?.getReader();
+  try {
+    for (let next = await reader?.read(); next && !next.done; next = await reader?.read()) {
+      wait?.heard();
+      pieces.push(next.value);
+    }
+  } catch (err) {
+    throw new ConnectionLost(err);
+  }
+  return new Blob(pieces, { type: res.headers.get('Content-Type') ?? '' });
+}
 
 export class MediaLibrary {
   private readonly opened = new Map<string, Promise<OpenMedia | MediaFault>>();
@@ -82,7 +114,14 @@ export class MediaLibrary {
   private readonly reported = new Map<string, Set<string>>();
   private disposed = false;
 
-  constructor(private readonly resolver: MediaResolver) {}
+  /**
+   * With `patience`, a server that cannot be reached is given up on after a while, and its files are
+   * `unreachable`. Without, opening one takes until the connection is back.
+   */
+  constructor(
+    private readonly resolver: MediaResolver,
+    private readonly patience: Patience | null = null,
+  ) {}
 
   /**
    * Share one request per asset between callers, and keep its answer only while it is worth
@@ -116,7 +155,7 @@ export class MediaLibrary {
           console.warn(`[media] could not ${doing} ${assetId}`, err);
         }
         setTimeout(forget, FAILURE_HOLD_MS);
-        return fault;
+        return err instanceof ConnectionLost ? 'unreachable' : fault;
       };
       // `async`, so that a resolver that throws outright fails like one whose promise rejects.
       const locate = async () => this.resolver(assetId);
@@ -147,7 +186,18 @@ export class MediaLibrary {
 
   private async load(assetId: string, loc: MediaLocation): Promise<OpenMedia | null> {
     if (this.disposed) return null;
-    const input = inputFor(loc);
+    if (loc.blob || !this.patience) return this.describe(assetId, loc, inputFor(loc));
+    const wait = this.patience.begin();
+    const input = inputFor(loc, wait);
+    try {
+      return await wait.during(this.describe(assetId, loc, input));
+    } catch (err) {
+      input.dispose();
+      throw err;
+    }
+  }
+
+  private async describe(assetId: string, loc: MediaLocation, input: Input): Promise<OpenMedia> {
     const original = await input.getPrimaryVideoTrack();
     let video = original;
     const audio = await input.getPrimaryAudioTrack();
@@ -200,12 +250,29 @@ export class MediaLibrary {
       assetId,
       async (loc) => {
         if (loc.blob) return loc.blob;
-        const res = await fetch(loc.url!, { headers: loc.headers });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return await res.blob();
+        const wait = this.patience?.begin() ?? null;
+        const bytes = download(loc, wait);
+        return wait ? wait.during(bytes) : bytes;
       },
       'fetch',
     );
+  }
+
+  /**
+   * Why the bytes of a small asset cannot be had, or null when they can: found out without fetching
+   * them. What is on the server is asked for its first byte, so this is for a library with patience.
+   */
+  async lacks(assetId: string): Promise<MediaFault | null> {
+    const loc = await (async () => this.resolver(assetId))().catch(() => null);
+    if (!loc) return 'missing';
+    if (loc.blob || !this.patience) return null;
+    const wait = this.patience.begin();
+    try {
+      const res = await wait.during(request(loc, wait, { Range: 'bytes=0-0' }));
+      return res.ok ? null : 'unreadable';
+    } catch {
+      return 'unreachable';
+    }
   }
 
   /** As `read`, with null for bytes that cannot be had, whatever the reason. */

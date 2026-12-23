@@ -770,6 +770,15 @@ the main timeline that shows it. A compound clip that draws nothing is a problem
 and is found beforehand as well. A frame with more in it than `FRAME_LIMIT` allows is met only while
 rendering.
 
+A file on the server is read with Mediabunny's `UrlSource`, which by default goes on trying for as
+long as the connection is down. Playback wants just that. `checkExportMedia` has someone waiting for
+its answer, so its media library is given `Patience` (`media/patience.ts`): requests that fail are
+made again for six seconds, and requests that bring nothing are waited for for thirty, counted over
+all files together and from the last byte that came, so that a slow connection is not taken for a
+lost one. The files are then `unreachable`, which the dialog shows like missing ones while it goes on
+asking. An export started all the same (`withoutServer`) has the same patience and leaves them out.
+Any other export waits for a connection that is lost on the way.
+
 What the video encoder is set up with is built in one place, `videoEncoding`, and `encoderAccepts`
 puts the same to the browser ahead of time: the question the export dialog asks before anything
 starts is the one the export meets at its first frame, 10-bit HDR included. An export can be
