@@ -37,7 +37,13 @@ import { clip, make, put, stage } from '../../core/test/compound-helpers';
 import { int, pick, randomProject, resetIds, seeded, some } from '../../core/test/compound-random';
 import { runsAmong } from '../../core/test/mixdown-helpers';
 import { Sound, type SoundTrouble } from '../src/audio/sound';
-import { checkExportMedia, exportProject, type ExportSettings, type ExportWarning } from '../src/export';
+import {
+  ExportCancelled,
+  checkExportMedia,
+  exportProject,
+  type ExportSettings,
+  type ExportWarning,
+} from '../src/export';
 import { MediaLibrary, type MediaResolver, type OpenMedia } from '../src/media/library';
 import { FakeBuffer, FakeContext, countingSound } from './fake-audio';
 
@@ -323,6 +329,23 @@ describe('the stand-ins of this file', () => {
     // Five seconds of two channels of 16-bit sound, and a header.
     expect(out.blob!.size).toBeGreaterThanOrEqual(5 * RATE * 4);
     expect(out.blob!.size).toBeLessThan(5 * RATE * 4 + 200);
+  });
+
+  it('let an export of sound alone say how far it is', async () => {
+    const p = put(withFiles(stage(), 'fine'), snd('x', 'a1', 'fine', 0, 300));
+    const steps: string[] = [];
+    await exportProject(p, resolver, settings(), {
+      onProgress: ({ phase, frame, totalFrames }) => steps.push(`${phase} ${frame}/${totalFrames}`),
+    });
+    // Ten seconds, four at a time.
+    expect(steps).toEqual([
+      'preparing 0/300',
+      'rendering 0/300',
+      'rendering 120/300',
+      'rendering 240/300',
+      'finalizing 300/300',
+      'done 300/300',
+    ]);
   });
 
   it('tell of a clip of the main timeline as an export always has', async () => {
@@ -765,6 +788,97 @@ describe('sound inside a compound clip that stops decoding during the export', (
       `${pieces.ids[1]} cracked audio:decode-error@120 rest`,
       `${pieces.ids[3]} cracked audio:decode-error@420 rest`,
     ]);
+  });
+});
+
+describe('sound that stops coming from the server during the export', () => {
+  /** The stretches of the file that decoders were started for, and how many of them were closed. */
+  let asked: [number, number][];
+  let closed: number;
+  /** The connection comes back. */
+  let back: () => void;
+
+  // Twenty seconds of a file, of which five have come when the connection is lost.
+  const p = put(withFiles(stage(), 'far'), snd('x', 'a1', 'far', 0, 600));
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    asked = [];
+    closed = 0;
+    let libraries: MediaLibrary[] = [];
+    let up = false;
+    const down = new Promise<void>((resolve) => {
+      back = () => {
+        up = true;
+        for (const library of libraries) library.patience!.heard();
+        libraries = [];
+        resolve();
+      };
+    });
+    const open = vi.mocked(MediaLibrary.prototype.open).getMockImplementation()!;
+    vi.spyOn(MediaLibrary.prototype, 'open').mockImplementation(function (this: MediaLibrary, id, inTime) {
+      libraries.push(this);
+      return open.call(this, id, inTime);
+    });
+    const plain = countingSound(RATE, 700, asked);
+    vi.spyOn(Sound.prototype, 'buffers').mockImplementation(async function* (from, to, report) {
+      try {
+        for await (const block of plain(from, to, report)) {
+          if (!up && block.timestamp > 5) await down;
+          yield block;
+        }
+      } finally {
+        closed++;
+      }
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('is waited for only so long, and the export ends without it', async () => {
+    let over = false;
+    const out = exportProject(p, resolver, settings()).finally(() => (over = true));
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(over).toBe(false);
+    // Once it is given up on, what comes after is not waited for as long again.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(over).toBe(true);
+    const { warnings } = await out;
+    expect(warnings.map(line)).toEqual(['x far audio:unreachable@120']);
+    expect(warnings[0].message).toBe(
+      'The connection to the server was lost for a stretch of the audio in “far.wav”, so the export is silent there.',
+    );
+    // No decoder is left open once it has what it was waiting for.
+    back();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(closed).toBe(asked.length);
+  });
+
+  it('is there again in what the export renders after the connection is back', async () => {
+    const out = exportProject(p, resolver, settings());
+    await vi.advanceTimersByTimeAsync(30_100);
+    back();
+    expect((await out).warnings.map(line)).toEqual(['x far audio:unreachable@120']);
+    // One decode up to the loss, and one from the four seconds that follow the ones that were lost.
+    expect(asked).toHaveLength(2);
+    expect(asked[1][0]).toBeCloseTo(7.5, 1);
+    expect(closed).toBe(2);
+  });
+
+  it('is not waited for by an export that is cancelled', async () => {
+    const cancel = new AbortController();
+    const told: ExportWarning[] = [];
+    const out = exportProject(p, resolver, settings(), {
+      signal: cancel.signal,
+      onWarning: (w) => told.push(w),
+    });
+    const end = expect(out).rejects.toBeInstanceOf(ExportCancelled);
+    await vi.advanceTimersByTimeAsync(1000);
+    cancel.abort();
+    await end;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(told).toEqual([]);
   });
 });
 

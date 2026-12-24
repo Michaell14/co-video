@@ -48,6 +48,7 @@ import {
 } from '@tandem/core';
 import { describeCause } from '../media/cause';
 import type { MediaFault, MediaLibrary } from '../media/library';
+import { ConnectionLost, type Patience } from '../media/patience';
 import { warm, type OffPage, type Warming } from './offpage';
 import { FULL_KERNEL_STEP, Resampler, resampleReach, type Resampled } from './resample';
 import { Retimed, type Sounding } from './retimed';
@@ -115,14 +116,15 @@ export interface AudioProblem {
   assetId: string;
   /**
    * `missing`: the file is neither on this device nor on the server. `unreadable`: it is there but
-   * could not be opened. `undecodable`: this browser cannot decode its audio. `decode-error`:
-   * some or all of it would not decode, as `lost` says.
+   * could not be opened. `unreachable`: it is on the server, and a render that does not wait for
+   * that for ever could not reach it. `undecodable`: this browser cannot decode its audio.
+   * `decode-error`: some or all of it would not decode, as `lost` says.
    */
   reason: MediaFault | 'undecodable' | 'decode-error';
   /**
    * Of a `decode-error`, what the clip is without. `stretch`: a part of its sound, with what
    * follows that part in its place. `rest`: everything from where decoding stopped. `all`: all
-   * of what was to be played.
+   * of what was to be played. An `unreachable` file that was open already is without a `stretch`.
    */
   lost?: SoundTrouble['lost'];
   /** Timeline time (seconds) at which the lost sound begins, where that can be said. */
@@ -167,6 +169,42 @@ async function* inSequence(
     } else {
       [start, counted, rate] = [wb.timestamp, length, sampleRate];
       yield wb;
+    }
+  }
+}
+
+/**
+ * The sound of a file on the server, for a render that has only so much patience with that: what a
+ * read waits for in vain ends it with a `ConnectionLost`.
+ */
+class Patiently implements Sounding {
+  constructor(
+    private readonly sound: Sounding,
+    private readonly patience: Patience,
+  ) {}
+
+  get rate(): number | null {
+    return this.sound.rate;
+  }
+
+  async *buffers(
+    ...asked: Parameters<Sounding['buffers']>
+  ): AsyncGenerator<WrappedAudioBuffer, void, unknown> {
+    const buffers = this.sound.buffers(...asked);
+    let lost = false;
+    try {
+      for (;;) {
+        const next = await this.patience.during(buffers.next());
+        if (next.done) return;
+        yield next.value;
+      }
+    } catch (err) {
+      lost = err instanceof ConnectionLost;
+      throw err;
+    } finally {
+      // One that still waits for the server closes when that is back, or with its file.
+      const closed = buffers.return().catch(() => {});
+      if (!lost) await closed;
     }
   }
 }
@@ -1046,7 +1084,8 @@ export class AudioGraph {
   private sinkFor(assetId: string): Promise<OpenAudio | AudioProblem['reason'] | null> {
     let p = this.sinks.get(assetId);
     if (!p) {
-      const opening = this.library.open(assetId).then(async (m) => {
+      const { patience } = this.library;
+      const opening = this.library.open(assetId, true).then(async (m) => {
         if (typeof m === 'string') {
           // Nothing that lasts: a missing file may have arrived by the time the next voice asks,
           // and one that did not open is tried again when playback next starts.
@@ -1056,8 +1095,9 @@ export class AudioGraph {
         if (!m.audio) return null;
         if (!m.audioDecodable) return 'undecodable';
         const { offPage } = m;
+        const sound = new Sound(assetId, m.audio, () => (this.crowded ? offPage : null));
         return {
-          sound: new Sound(assetId, m.audio, () => (this.crowded ? offPage : null)),
+          sound: patience && !m.local ? new Patiently(sound, patience) : sound,
           start: m.audioStart,
           rate: await m.audio.getSampleRate(),
           offPage,
@@ -1758,10 +1798,15 @@ export class AudioGraph {
     } catch (err) {
       if (!v.cancelled) {
         // Not a decoder that failed, which `Sound` deals with: the file went away under the
-        // voice, or the voice could not be scheduled.
+        // voice, the server did, or the voice could not be scheduled.
         console.warn(`[audio] ${assetId}: the clip’s sound stopped`, err);
         if (assetId)
-          this.tell(v, { assetId, reason: 'decode-error', lost: 'rest', cause: describeCause(err) });
+          this.tell(
+            v,
+            err instanceof ConnectionLost
+              ? { assetId, reason: 'unreachable', lost: 'stretch' }
+              : { assetId, reason: 'decode-error', lost: 'rest', cause: describeCause(err) },
+          );
         this.endConversion(v);
       }
       v.done = true;
@@ -2007,6 +2052,17 @@ function reversed(ctx: BaseAudioContext, src: AudioBuffer): AudioBuffer {
   return out;
 }
 
+/** What `work` comes to, or the reason `signal` was aborted with as soon as it is. */
+function unlessAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) stop();
+    signal.addEventListener('abort', stop, { once: true });
+    void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
+}
+
 /**
  * Render a stretch of the project's audio offline. A short pre-roll is rendered and discarded so
  * filters and compressors have settled by the first returned sample. `onProblem` hears about every
@@ -2018,6 +2074,9 @@ function reversed(ctx: BaseAudioContext, src: AudioBuffer): AudioBuffer {
  * chunks, in order, the same `runs`, made for the time at which the last of them ends: every clip
  * is then decoded in one pass over all of them, and sound from a lossy codec joins at the seams as
  * well (see `AudioRuns`). Dispose of it at the end.
+ *
+ * With a `library` that has patience, sound whose server cannot be reached is given up on, and
+ * reported. Aborting `signal` ends the render with its reason, whatever it is waiting for.
  */
 export async function renderAudioChunk(
   project: Project,
@@ -2028,6 +2087,7 @@ export async function renderAudioChunk(
   preRollSec = 0.5,
   onProblem?: (problem: AudioProblem) => void,
   runs?: AudioRuns,
+  signal?: AbortSignal,
 ): Promise<AudioBuffer> {
   // A whole number of samples of pre-roll, so that sample 0 of the result is the one at `startSec`
   // even when there is less than `preRollSec` of timeline before it.
@@ -2043,9 +2103,13 @@ export async function renderAudioChunk(
     if ((end - startSec) * sampleRate >= 0.5) onProblem?.(problem);
   };
   graph.start(project, { startSec: startSec - pre, t0: 0, rate: 1, endSec: startSec + durationSec });
-  await graph.pump();
-  const rendered = await ctx.startRendering();
-  graph.dispose();
+  let rendered: AudioBuffer;
+  try {
+    await unlessAborted(graph.pump(), signal);
+    rendered = await ctx.startRendering();
+  } finally {
+    graph.dispose();
+  }
   if (skip === 0) return rendered;
   const out = new AudioBuffer({ numberOfChannels: 2, length, sampleRate });
   for (let c = 0; c < 2; c++) {

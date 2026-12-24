@@ -54,6 +54,7 @@ import {
 import { AudioRuns, hasAudibleAudio, renderAudioChunk, type AudioProblem } from './audio/graph';
 import { Compositor } from './gl/compositor';
 import { MediaLibrary, type MediaResolver } from './media/library';
+import { Patience } from './media/patience';
 import { SourceManager, type SourceFault } from './media/sources';
 
 export type ExportContainer = 'mp4' | 'mov' | 'webm' | 'mkv' | 'wav';
@@ -85,6 +86,7 @@ export interface ExportProgress {
    * is being put in place, and from this report on the export can no longer be cancelled.
    */
   phase: 'preparing' | 'rendering' | 'finalizing' | 'saving' | 'done';
+  /** How far the export is, out of `totalFrames`. Without picture: the frames whose sound is mixed. */
   frame: number;
   totalFrames: number;
   /** Rendered frames per second (rolling). */
@@ -117,9 +119,10 @@ export interface ExportWarning {
   part: 'video' | 'image' | 'audio' | 'lut' | 'compound';
   /**
    * `missing`: the file is neither on this device nor on the server. `unreadable`: it is there but
-   * could not be opened (damaged, not media, refused by the server). `undecodable`: it opens, and
-   * this browser cannot decode what is in it. `timeout`: a frame did not arrive in time and a
-   * neighbouring one was used. `decode-error`: some of it, or all of it, would not decode.
+   * could not be opened (damaged, not media, refused by the server). `unreachable`: it is on the
+   * server, and the server could not be reached. `undecodable`: it opens, and this browser cannot
+   * decode what is in it. `timeout`: a frame did not arrive in time and a neighbouring one was used.
+   * `decode-error`: some of it, or all of it, would not decode.
    *
    * Of a `compound`, why it draws nothing: see `instanceState`. `missing`: the project does not have
    * the contents it shows. `loop`: it lies inside itself. `deep`: it lies deeper than compound clips
@@ -137,7 +140,8 @@ export interface ExportWarning {
   message: string;
   /**
    * Of a `decode-error` in sound, how much the clip is without. `stretch`: a part, with what
-   * follows it in its place. `rest`: everything from `frame` on. `all`: all of it.
+   * follows it in its place. `rest`: everything from `frame` on. `all`: all of it. Of sound that is
+   * `unreachable`, `stretch` when the server was lost while the file was being read.
    */
   lost?: AudioProblem['lost'];
   /**
@@ -429,6 +433,12 @@ export interface ExportHandle {
    */
   signal?: AbortSignal;
   onProgress?: (p: ExportProgress) => void;
+  /**
+   * The pre-flight could not reach the server, and the person exports all the same: a file that
+   * still cannot be had is left out, as they were told. Otherwise the picture of a clip is waited
+   * for frame by frame when the connection is lost on the way, which costs it less than the clip.
+   */
+  withoutServer?: boolean;
   /** Called as soon as a problem is met, with the same objects that end up in `ExportResult.warnings`. */
   onWarning?: (w: ExportWarning) => void;
 }
@@ -466,6 +476,10 @@ export function describeProblem(project: Project, p: ExportProblem): string {
       return `${name} is not on this device or the server, so ${lost}.`;
     case 'unreadable':
       return `${name} could not be opened, so ${lost}.`;
+    case 'unreachable':
+      if (p.lost)
+        return `The connection to the server was lost for a stretch of the audio in ${within}, so the export is silent there.`;
+      return `${name} is not on this device and there is no connection to the server, so ${lost}.`;
     case 'undecodable':
       if (p.part === 'lut') return `${name} cannot be read as a LUT, so ${lost}.`;
       if (p.part === 'image') return `${name} cannot be read as an image, so ${lost}.`;
@@ -838,10 +852,10 @@ function usesOf(project: Project, scope: ReturnType<typeof exportScope>): MediaU
  * opened or cannot be decoded by this browser, and the compound clips that show nothing or have one
  * inside that does, without rendering anything. An empty list means every file is there, every
  * video and audio file opens and every compound clip shows what is in it; a non-empty one is what
- * `exportProject` would report as `missing` / `unreadable` / `undecodable` warnings, and of the part
- * `compound`, with the same reasons, so the person can be asked before a long render rather than
- * after it. Video and audio files are opened (their headers read), not decoded; stills and LUTs are
- * only located.
+ * `exportProject` would report as `missing` / `unreadable` / `unreachable` / `undecodable` warnings,
+ * and of the part `compound`, with the same reasons, so the person can be asked before a long render
+ * rather than after it. Video and audio files are opened (their headers read), not decoded; stills
+ * and LUTs are only located, and those on the server asked for.
  *
  * The picture is followed into compound clips: a file used only inside one is checked when a
  * compound clip on a shown track brings it into the range, and is told of under that clip, at the
@@ -852,7 +866,8 @@ function usesOf(project: Project, scope: ReturnType<typeof exportScope>): MediaU
  * where it first sounds (`soundUses`).
  *
  * It answers in bounded time, whatever the document: past `MOST_LOOKS` every file is still asked
- * for, and told of where the compound clip begins.
+ * for, and told of where the compound clip begins. And whatever the connection: a server that cannot
+ * be reached is given up on (see `Patience`), while a slow one is waited for.
  */
 export async function checkExportMedia(
   given: Project,
@@ -862,15 +877,14 @@ export async function checkExportMedia(
   const project = rootOf(given);
   const uses = usesOf(project, exportScope(project, settings));
 
-  const library = new MediaLibrary(resolver);
+  const library = new MediaLibrary(resolver, new Patience());
   const verdicts = new Map<string, Promise<ExportWarning['reason'] | null>>();
   const judge = (assetId: string, part: ExportWarning['part']) => {
     const key = `${part}|${assetId}`;
     let v = verdicts.get(key);
     if (!v) {
       v = (async () => {
-        if (part === 'image' || part === 'lut')
-          return (await resolver(assetId).catch(() => null)) ? null : 'missing';
+        if (part === 'image' || part === 'lut') return library.lacks(assetId);
         // The verdict of the library the export itself opens files with.
         const media = await library.open(assetId);
         if (typeof media === 'string') return media;
@@ -883,6 +897,8 @@ export async function checkExportMedia(
   };
   try {
     const log = warningLog(project);
+    // All at once: a server that cannot be reached is waited for once, not once for every file.
+    for (const { assetId, part, fault } of uses) if (!fault) void judge(assetId, part);
     for (const { clip, assetId, part, at, fault } of uses) {
       const reason = fault ?? (await judge(assetId, part));
       if (reason) log.add({ clipId: clip.id, assetId, part, reason }, at);
@@ -932,7 +948,7 @@ export async function exportProject(
   const output = new Output({ format, target });
 
   // ── picture ─────────────────────────────────────────────────────────────
-  const library = new MediaLibrary(resolver);
+  const library = new MediaLibrary(resolver, new Patience(), handle.withoutServer ?? false);
   let compositor: Compositor | null = null;
   let sources: SourceManager | null = null;
   let canvasSource: CanvasSource | null = null;
@@ -1009,6 +1025,8 @@ export async function exportProject(
     if (!audioSource) return;
     while (audioRenderedTo < durationSec && (flush || audioRenderedTo + AUDIO_CHUNK_SECONDS <= upToSec)) {
       check();
+      // With a picture, it is the frames of that which are counted.
+      if (audioOnly) report('rendering', Math.round(audioRenderedTo * outFps));
       const len = Math.min(AUDIO_CHUNK_SECONDS, durationSec - audioRenderedTo);
       const chunkFrame = startFrame + Math.round(audioRenderedTo * projFps);
       const buf = await renderAudioChunk(
@@ -1023,7 +1041,11 @@ export async function exportProject(
           if (frame !== null) log.add({ ...p, part: 'audio' }, frame);
         },
         audioRuns,
-      );
+        signal,
+      ).catch((err: unknown) => {
+        check();
+        throw err;
+      });
       await audioSource.add(buf);
       audioRenderedTo += len;
     }

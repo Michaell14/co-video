@@ -169,6 +169,9 @@ type Phase =
 const MAX_PLACES = 8;
 /** And how many different answers of a decoder: a file rarely fails in more than one way. */
 const MAX_CAUSES = 2;
+/** How long after a look at the media that found no connection to the server the next one is taken. */
+const LOOK_AGAIN_MS = 3000;
+const isUnreachable = (w: ExportWarning): boolean => w.reason === 'unreachable';
 
 /**
  * Export problems, one entry for each file and fault and for each reason that compound clips show
@@ -384,16 +387,16 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!choosing) return;
     let cancelled = false;
+    const look = async () => {
+      const found = await checkExportMedia(project, session.exportResolver(), latest.current).catch(() => []);
+      if (cancelled) return;
+      checked.current = { project, scope };
+      setProblems(found);
+      // Nothing in the project changes when the connection comes back, so that is looked for.
+      if (found.some(isUnreachable)) timer = setTimeout(look, LOOK_AGAIN_MS);
+    };
     // Edits by collaborators arrive in bursts; one look after they settle is enough.
-    const timer = setTimeout(() => {
-      void checkExportMedia(project, session.exportResolver(), latest.current)
-        .catch(() => [])
-        .then((found) => {
-          if (cancelled) return;
-          checked.current = { project, scope };
-          setProblems(found);
-        });
-    }, 150);
+    let timer = setTimeout(look, 150);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -417,6 +420,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     if (closed.current) return;
     const resolver = session.exportResolver();
     const now = session.store.root();
+    /** What the person has been shown when the export starts. */
+    let known = problems ?? [];
     // The list on screen stands for what is being exported unless the project or the range has
     // changed under it, or it has not arrived yet. Then the look is taken now, and whatever the
     // person has not been shown is shown first: going ahead takes a second, informed press.
@@ -428,8 +433,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       if (closed.current) return;
       setChecking(false);
       checked.current = { project: now, scope };
-      const unseen = hasUnseen(found, problems ?? []);
-      setProblems(found);
+      const unseen = hasUnseen(found, known);
+      setProblems((known = found));
       if (unseen) return;
     }
     const ext = draft.container;
@@ -488,6 +493,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       const result = await exportProject(session.store.root(), resolver, settings, {
         writable,
         signal: ctrl.signal,
+        withoutServer: known.some(isUnreachable),
         onProgress: (progress) => {
           const show = () => setPhase((prev) => (prev.kind === 'running' ? { ...prev, progress } : prev));
           // The engine goes on to put the file in place as soon as it has said so, and from then
@@ -791,6 +797,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               <b>Not everything can be exported.</b>
               <ProblemList warnings={problems} project={project} onShow={show} />
               Pick a timecode to go to that clip, or export anyway.
+              {problems.some(isUnreachable) && ' The server is asked again every few seconds.'}
             </div>
           </div>
         )}
