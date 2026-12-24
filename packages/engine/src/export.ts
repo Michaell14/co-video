@@ -86,6 +86,7 @@ export interface ExportProgress {
    * is being put in place, and from this report on the export can no longer be cancelled.
    */
   phase: 'preparing' | 'rendering' | 'finalizing' | 'saving' | 'done';
+  /** How far the export is, out of `totalFrames`. Without picture: the frames whose sound is mixed. */
   frame: number;
   totalFrames: number;
   /** Rendered frames per second (rolling). */
@@ -1024,6 +1025,8 @@ export async function exportProject(
     if (!audioSource) return;
     while (audioRenderedTo < durationSec && (flush || audioRenderedTo + AUDIO_CHUNK_SECONDS <= upToSec)) {
       check();
+      // With a picture, it is the frames of that which are counted.
+      if (audioOnly) report('rendering', Math.round(audioRenderedTo * outFps));
       const len = Math.min(AUDIO_CHUNK_SECONDS, durationSec - audioRenderedTo);
       const chunkFrame = startFrame + Math.round(audioRenderedTo * projFps);
       const buf = await renderAudioChunk(

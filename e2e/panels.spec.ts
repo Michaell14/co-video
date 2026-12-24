@@ -1827,6 +1827,36 @@ test.describe('export', () => {
     await expect(exportButton(page)).toBeEnabled();
     await expect(close).toBeVisible();
   });
+  test('an export of sound alone shows how far it is', async ({ page }) => {
+    await newLocal(page);
+    await page.evaluate(() => {
+      const { session, cmd, ui } = (window as any).tandem;
+      cmd.addSolid('#c04020');
+      const solid = Object.values(session.store.get().clips)[0] as any;
+      session.store.commit([{ op: 'updateClip', id: solid.id, patch: { duration: 360 } }]);
+      ui.getState().set({ dialog: 'export' });
+      // Twelve seconds, mixed four at a time: hold the last of them.
+      const real = OfflineAudioContext.prototype.startRendering;
+      const hold = new Promise<void>((go) => ((window as any).letGo = go));
+      let mixed = 0;
+      OfflineAudioContext.prototype.startRendering = async function () {
+        if (++mixed === 3) await hold;
+        return real.call(this);
+      };
+    });
+    await expect(page.locator('.exp')).toBeVisible();
+    await probed(page);
+    await page.locator('.exp__preset', { hasText: 'Audio only' }).click();
+    const download = page.waitForEvent('download');
+    await exportButton(page).click();
+    const bar = page.getByRole('progressbar', { name: 'Export progress' });
+    await expect(bar).toHaveAttribute('aria-valuetext', '67%, mixing audio');
+    await expect(page.locator('.exp__pct')).toHaveText('67%');
+    await page.evaluate(() => (window as any).letGo());
+    await download;
+    await expect(page.getByText('Export complete')).toBeVisible();
+  });
+
   test('the keyboard stays in the dialog from the first press to Done', async ({ page }) => {
     await newLocal(page);
     await page.evaluate(() => {

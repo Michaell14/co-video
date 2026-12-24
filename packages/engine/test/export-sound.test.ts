@@ -331,6 +331,23 @@ describe('the stand-ins of this file', () => {
     expect(out.blob!.size).toBeLessThan(5 * RATE * 4 + 200);
   });
 
+  it('let an export of sound alone say how far it is', async () => {
+    const p = put(withFiles(stage(), 'fine'), snd('x', 'a1', 'fine', 0, 300));
+    const steps: string[] = [];
+    await exportProject(p, resolver, settings(), {
+      onProgress: ({ phase, frame, totalFrames }) => steps.push(`${phase} ${frame}/${totalFrames}`),
+    });
+    // Ten seconds, four at a time.
+    expect(steps).toEqual([
+      'preparing 0/300',
+      'rendering 0/300',
+      'rendering 120/300',
+      'rendering 240/300',
+      'finalizing 300/300',
+      'done 300/300',
+    ]);
+  });
+
   it('tell of a clip of the main timeline as an export always has', async () => {
     const p = put(
       withFiles(stage(), 'gone', 'torn', 'odd', 'mute', 'fine'),
