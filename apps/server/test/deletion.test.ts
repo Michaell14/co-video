@@ -143,7 +143,7 @@ describe('deleting a project', () => {
 
     // The directory is gone, with everything in it. What is left is the id, and when it went.
     expect(await tree(dataDir)).toEqual(
-      [`deleted/${project.id}`, `projects/${other.id}/meta.json`, 'secret'].sort(),
+      [`deleted/${project.id}`, 'identity', `projects/${other.id}/meta.json`, 'secret'].sort(),
     );
     expect(JSON.parse(await readFile(join(dataDir, 'deleted', project.id), 'utf8'))).toEqual({
       deletedAt: expect.any(Number),
@@ -238,7 +238,7 @@ describe('deleting a project', () => {
       deaf.send(updateFrame((doc) => doc.getMap('assets').set('asset_late', new Y.Map())));
       await sleep(400);
       expect(existsSync(join(dataDir, 'projects', project.id))).toBe(false);
-      expect(await tree(dataDir)).toEqual([`deleted/${project.id}`, 'projects/', 'secret']);
+      expect(await tree(dataDir)).toEqual([`deleted/${project.id}`, 'identity', 'projects/', 'secret']);
       expect(logged).toEqual([]);
     } finally {
       deaf.destroy();
@@ -261,7 +261,7 @@ describe('deleting a project', () => {
     // The client tries again, as it does after any interruption, and is told.
     expect((await upload(api, project, 'asset_inflight', Buffer.alloc(100))).status).toBe(410);
     await sleep(200);
-    expect(await tree(dataDir)).toEqual([`deleted/${project.id}`, 'projects/', 'secret']);
+    expect(await tree(dataDir)).toEqual([`deleted/${project.id}`, 'identity', 'projects/', 'secret']);
     expect(logged).toEqual([]);
   });
 
