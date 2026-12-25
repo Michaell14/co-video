@@ -7,7 +7,7 @@
  * There are no accounts and no server-side token list, so tokens cannot be revoked one by one
  * (deleting `<dataDir>/secret` invalidates all of them at once).
  */
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmod, readFile, writeFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
@@ -29,27 +29,32 @@ export function invitableRoles(role: Role): readonly Role[] {
 }
 
 /**
- * Read the signing secret, creating it on first run (32 random bytes, mode 0600).
- * `wx` makes creation exclusive, so two processes racing on first start cannot each write one.
+ * Read a file only this server's user may read, creating it on first run (mode 0600) with what
+ * `make` returns. `wx` makes creation exclusive, so two processes racing on first start cannot
+ * each write one.
  */
-export async function loadOrCreateSecret(dataDir: string): Promise<Buffer> {
-  const path = join(dataDir, 'secret');
-  let secret: Buffer;
+export async function loadOrCreatePrivateFile(path: string, make: () => Buffer): Promise<Buffer> {
   try {
-    secret = await readFile(path);
+    return await readFile(path);
   } catch (err) {
     if (!isNotFound(err)) throw err;
-    const fresh = randomBytes(SECRET_BYTES);
-    try {
-      await writeFile(path, fresh, { mode: 0o600, flag: 'wx' });
-      // The mode passed to open() is filtered by the umask; make sure it really is 0600.
-      await chmod(path, 0o600).catch(() => undefined);
-      return fresh;
-    } catch (writeErr) {
-      if (errorCode(writeErr) !== 'EEXIST') throw writeErr;
-      secret = await readFile(path);
-    }
   }
+  const fresh = make();
+  try {
+    await writeFile(path, fresh, { mode: 0o600, flag: 'wx' });
+  } catch (err) {
+    if (errorCode(err) !== 'EEXIST') throw err;
+    return readFile(path);
+  }
+  // The mode passed to open() is filtered by the umask; make sure it really is 0600.
+  await chmod(path, 0o600).catch(() => undefined);
+  return fresh;
+}
+
+/** Read the signing secret, creating it on first run: 32 random bytes. */
+export async function loadOrCreateSecret(dataDir: string): Promise<Buffer> {
+  const path = join(dataDir, 'secret');
+  const secret = await loadOrCreatePrivateFile(path, () => randomBytes(SECRET_BYTES));
   if (secret.length < SECRET_BYTES) {
     throw new Error(
       `${path} holds fewer than ${SECRET_BYTES} bytes; refusing to sign tokens with a weak secret`,
@@ -108,12 +113,19 @@ export class TokenAuthority {
   }
 }
 
+/** What `Authorization: Bearer …` carries, or `null`. */
+export function bearerToken(req: IncomingMessage): string | null {
+  const match = /^Bearer[ \t]+(\S+)[ \t]*$/i.exec(req.headers.authorization ?? '');
+  return match ? match[1] : null;
+}
+
 /** Token from `Authorization: Bearer …` (preferred) or the `?t=` query parameter. */
 export function extractToken(req: IncomingMessage, query: URLSearchParams): string | null {
-  const header = req.headers.authorization;
-  if (header) {
-    const match = /^Bearer[ \t]+(\S+)[ \t]*$/i.exec(header);
-    if (match) return match[1];
-  }
-  return query.get('t');
+  return bearerToken(req) ?? query.get('t');
+}
+
+/** Whether two texts are the same, in a time that tells nothing about where they differ or how long they are. */
+export function sameSecret(a: string, b: string): boolean {
+  const digest = (text: string): Buffer => createHash('sha256').update(text, 'utf8').digest();
+  return timingSafeEqual(digest(a), digest(b));
 }

@@ -33,8 +33,9 @@ export function applySecurityHeaders(res: ServerResponse): void {
   res.setHeader('Referrer-Policy', 'no-referrer');
 }
 
-/** CORS headers for every `/api` response, preflight included. */
-export function applyCorsHeaders(res: ServerResponse, origin: string): void {
+/** CORS headers for every `/api` response, preflight included. `null` sends none: this origin only. */
+export function applyCorsHeaders(res: ServerResponse, origin: string | null): void {
+  if (origin === null) return;
   res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,HEAD,DELETE,OPTIONS');
   res.setHeader(
@@ -81,6 +82,27 @@ export function clientIp(req: IncomingMessage, trustProxy: boolean): string {
   }
   return req.socket.remoteAddress ?? 'unknown';
 }
+
+/** Headers a proxy or a tunnel adds to what it passes on. */
+const RELAY_HEADERS = ['x-forwarded-for', 'forwarded', 'cf-connecting-ip'] as const;
+
+/**
+ * Whether a request was made on this computer to `http://localhost:<port>`, with nobody in between.
+ *
+ * That address names another computer for everyone, so it is not enough that a request says it: a
+ * program on somebody else's port of that number could pass a question on to this server through
+ * its public address. Such a request comes from this computer as well, by way of the tunnel, but
+ * with the public name for a `Host` and with what the tunnel adds.
+ */
+export function isDirectLocal(req: IncomingMessage, port: number): boolean {
+  const peer = req.socket.remoteAddress ?? '';
+  if (peer !== '::1' && !/^(::ffff:)?127\./.test(peer)) return false;
+  if (RELAY_HEADERS.some((name) => req.headers[name] !== undefined)) return false;
+  return req.headers.host?.toLowerCase() === new URL(localAddress(port)).host;
+}
+
+/** The address of this server on its own computer, as a browser writes it (without a port of 80). */
+export const localAddress = (port: number): string => new URL(`http://localhost:${port}`).origin;
 
 /**
  * Make sure an unread request body cannot wedge the connection once we have decided to respond.
