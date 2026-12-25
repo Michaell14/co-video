@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Camera,
   Download,
   FileDown,
@@ -44,6 +45,7 @@ import { useUI } from '../../state/ui';
 import { Button, IconButton, MenuButton, Segmented, tip, type MenuEntry } from '../../ui/core';
 import { usingKeyboard } from '../../ui/layers';
 import { inside, openedBy } from '../collab/place';
+import { openGuide } from '../guide/state';
 import { askToDeleteForEveryone, ownsProject } from '../home/deletion';
 
 /** What a person in the project may do, as the Share dialog words the access a link gives. */
@@ -241,6 +243,7 @@ export function TopBar() {
             { label: 'Version history…', icon: <History />, onSelect: () => set({ dialog: 'versions' }) },
             'separator',
             { label: 'Project settings…', icon: <Settings2 />, onSelect: () => set({ dialog: 'project' }) },
+            { label: 'Guide', icon: <BookOpen />, onSelect: () => openGuide() },
             {
               label: 'Keyboard shortcuts',
               icon: <Keyboard />,

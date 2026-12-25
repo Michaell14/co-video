@@ -1,5 +1,6 @@
 import { TriangleAlert } from 'lucide-react';
 import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { GuideLayer } from './features/guide/Guide';
 import { Home } from './features/home/Home';
 import { ConnectScreen, SharedScreen } from './features/share/screens';
 import { readRoute, type Route } from './session/links';
@@ -62,6 +63,7 @@ export function App() {
           <div className="insecure__screen">{screen}</div>
         </div>
       )}
+      <GuideLayer />
       <TooltipLayer />
       <ContextMenuLayer />
       <ToastLayer />

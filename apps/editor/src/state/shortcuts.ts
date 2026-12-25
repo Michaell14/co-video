@@ -1,5 +1,6 @@
 /** The command catalogue: one list drives keyboard shortcuts, the palette and the cheat sheet. */
 import { RAMP_SHAPE_NAMES, secondsToFrame, type RampShape } from '@tandem/core';
+import { openGuide } from '../features/guide/state';
 import { currentSession } from '../session/hooks';
 import { toast } from '../ui/core';
 import { layerOpen } from '../ui/layers';
@@ -653,6 +654,13 @@ export const COMMANDS: Command[] = [
     group: 'View',
     keys: ['shift+slash'],
     run: () => ui().set({ dialog: 'shortcuts' }),
+  },
+  {
+    id: 'guide',
+    title: 'Guide',
+    also: 'help how to tutorial getting started edit with friends join backup',
+    group: 'View',
+    run: () => openGuide(),
   },
   {
     id: 'comments',
