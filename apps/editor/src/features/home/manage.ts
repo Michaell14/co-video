@@ -9,7 +9,9 @@ import { parseProjectFile, ProjectStore, whyNotRead, type Project } from '@tande
 import { NotReached, serverOf } from '../../session/api';
 import { copyProjectMedia } from '../../session/mediaStore';
 import { createProject, deleteLocalProject, idbName, whenSynced } from '../../session/projects';
+import { whereabouts } from '../../session/place';
 import { registry, type ProjectEntry } from '../../session/registry';
+import { nameServer } from '../../session/serverName';
 import { copyOfProject, notUploaded } from '../../session/whole';
 import { NEWER_NOTICE } from '../../state/access';
 import { whyNotDeleted } from './deletion';
@@ -97,7 +99,7 @@ export async function deleteFromServer(entry: ProjectEntry, keepCopy: boolean): 
     if (!server) throw new NotReached();
     await server.deleteProject(entry.id, entry.token, AbortSignal.timeout(DELETE_TIMEOUT_MS));
   } catch (err) {
-    throw new Error(whyNotDeleted(err));
+    throw new Error(whyNotDeleted(err, nameServer(whereabouts(entry))));
   }
 }
 

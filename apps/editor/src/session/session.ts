@@ -55,11 +55,18 @@ import {
 } from './api';
 import { retimeView, withFrameRate } from '../features/inspector/frameRate';
 import { TimelineMedia } from '../features/timeline/mediaCache';
-import { projectLink, type ProjectLink } from './links';
+import type { ProjectLink } from './links';
 import { copyAllProjectMedia, MediaStore, moveProjectMedia, type TransferResult } from './mediaStore';
 import { holdOpen, moves, oneAtATime } from './moves';
 import { ownServer } from './ownServer';
-import { answers, publishPlace, whereabouts, type PlaceState, type PublishPlace } from './place';
+import {
+  answers,
+  publishPlace,
+  whereabouts,
+  type PlaceState,
+  type PublishPlace,
+  type Whereabouts,
+} from './place';
 import { fitPoster } from './poster';
 import { displayName, PeerList, published } from './presence';
 import {
@@ -72,8 +79,10 @@ import {
   storedDoc,
   whenSynced,
 } from './projects';
-import { getUser, isPoster, ownsProject, registry, setUser, typedName, type ProjectEntry } from './registry';
+import { getUser, isPoster, ownsProject, registry, setUser, type ProjectEntry } from './registry';
 import { availabilityOf, tooLargeNotice, turnedAwayNotice } from './saving';
+import { makeInvite } from './invite';
+import { atStart, cannotReach, nameServer, type ServerName } from './serverName';
 import { NEEDS_NEWER_VERSION, SyncProvider, type SyncStatus } from './sync';
 import { keepUploads, repointEdits, soonestFirst, TransferQueue, type Transfer } from './transfers';
 import { copyOfProject } from './whole';
@@ -177,23 +186,21 @@ type Deleted = 'deleted';
 
 const DISPLACED =
   'This project is full, and your place went to someone with more access. Rejoining as soon as there is room…';
-const DELETED = 'This project was deleted from the collaboration server by its owner.';
-const SERVER_BUSY = 'The collaboration server is busy. Still trying to connect…';
+const deletedFrom = ({ full }: ServerName): string => `This project was deleted from ${full} by its owner.`;
 const INCOMPLETE_LINK =
   'This link is not complete: the part that says whose computer the project is on is missing. Ask for it again and copy all of it.';
 const OTHER_COMPUTER =
   'This link leads to another computer than the one this project was shared from. Nothing was sent and nothing was changed.';
-const NO_ADDRESS = 'Your computer has no web address yet. Look at the window where sharing runs.';
 const NO_ROOM_TO_PUBLISH =
   'This project could not be shared: for that this device has to store it a second time for a moment, and could not. Is there room left on it? Nothing was changed.';
 const NO_ROOM_TO_JOIN =
   'There is no room on this device for a copy of this project as it is now, so it was not joined. Nothing was changed.';
 
 /** Why a project cannot be published right now, for whoever asked for it all the same. */
-const NOT_PUBLISHED: Record<Exclude<PlaceState, 'ready'>, string> = {
-  away: 'No collaboration server is reachable.',
+const NOT_PUBLISHED: Record<Exclude<PlaceState, 'ready' | 'away'>, string> = {
   none: 'This editor is not connected to a server to share from.',
   ask: 'This editor is not connected to your computer. Connect first.',
+  refused: 'The browser does not let this page reach your computer.',
   key: 'Only the person who runs this server can share new projects from it.',
   closed: 'This server does not take new projects.',
 };
@@ -259,6 +266,8 @@ export class Session {
   private named: { server: string | null; serverId: string } | null = null;
   /** Who made the link, by what it says. */
   private by: string | null = null;
+  /** Whose server the project was last known to be on. */
+  private lastSeen: Whereabouts | null = null;
   /** The server the project is on, from when it has accepted a link of ours. */
   private at: Server | null = homeServer();
   private stopFollowingServer: () => void = () => {};
@@ -274,7 +283,7 @@ export class Session {
   private regainedAt = -Infinity;
   private leftAlone = 0;
   /** Looking for the place to publish to is under way. */
-  private lookingAtPlace = false;
+  private looking: Promise<void> | null = null;
   /** The id this project goes on under. From then on the project list is not written from here. */
   private moved: string | null = null;
   /** What this tab alone had of it is being taken there, until all of it is. */
@@ -369,7 +378,7 @@ export class Session {
       status: 'offline',
       online: false,
       away: null,
-      place: isHosted() ? 'none' : 'away',
+      place: isHosted() && !ownServer.get() ? 'none' : 'away',
       publicUrl: null,
       contact: !isHosted(),
       shared: false,
@@ -821,6 +830,34 @@ export class Session {
   }
 
   /**
+   * What that server is called in a sentence. It is known from the project's link: the one that is
+   * in use, the one that was refused, or the one this session was opened with. What is said when a
+   * link is gone is about the server it led to all the same.
+   */
+  get serverName(): ServerName {
+    return nameServer(this.seenAt);
+  }
+
+  /** Whose server the project is on by the link there is, or was: see `serverName`. `null`: there was none. */
+  get seenAt(): Whereabouts | null {
+    this.lastSeen = this.whereabouts ?? this.lostWhereabouts() ?? this.lastSeen;
+    return this.lastSeen;
+  }
+
+  private lostWhereabouts(): Whereabouts | null {
+    const aside = registry.linkAside(this.id);
+    if (aside) return whereabouts(aside);
+    if (!this.offered) return null;
+    const { server, serverId } = this.named ?? {};
+    return whereabouts({
+      token: this.offered,
+      server: server ?? undefined,
+      serverId,
+      by: this.by ?? undefined,
+    });
+  }
+
+  /**
    * The server for this attempt, or `null` when there is none to go by for now. An editor with a
    * server of its own asks that one whether it is there. The hosted editor goes to the server the
    * project is on, and there may be two addresses for it: the one it had when this device last
@@ -1055,18 +1092,18 @@ export class Session {
    * Look whether a project that is not shared could be published from here now. What is found goes
    * into `meta.place` and `meta.online`. A shared project has its own server to go by.
    */
-  async lookAtPlace(force = true): Promise<void> {
-    if (this.lookingAtPlace || this.destroyed || this.meta.shared) return;
-    this.lookingAtPlace = true;
-    try {
-      const place = await publishPlace(force);
-      if (this.destroyed || this.meta.shared) return;
-      this.notePlace(place);
-      const online = answers(place.state);
-      if (online !== this.meta.online) this.setMeta({ online });
-    } finally {
-      this.lookingAtPlace = false;
-    }
+  lookAtPlace(force = true): Promise<void> {
+    if (this.destroyed || this.meta.shared) return Promise.resolve();
+    this.looking ??= this.lookNow(force).finally(() => (this.looking = null));
+    return this.looking;
+  }
+
+  private async lookNow(force: boolean): Promise<void> {
+    const place = await publishPlace(force);
+    if (this.destroyed || this.meta.shared) return;
+    this.notePlace(place);
+    const online = answers(place.state);
+    if (online !== this.meta.online) this.setMeta({ online });
   }
 
   /** Try the project's server now instead of when its turn comes. */
@@ -1220,9 +1257,7 @@ export class Session {
     }
     this.setMeta({ shared: true, denied: false, deniedBy: null, refusedLink: null });
     this.applyRole(granted.role);
-    // What address it gives to others can have changed since this device last asked.
-    if (server.explicit)
-      void server.health(true).then((health) => this.at === server && this.noteAddress(health?.publicUrl));
+    if (server.explicit) this.lookAtAddress(server);
     return granted;
   }
 
@@ -1232,6 +1267,8 @@ export class Session {
    * is the server's answer about the token the project list holds, if it holds one.
    */
   private loseAccess(stored: Verdict | null): void {
+    // Looked up while there is still a link to go by.
+    const server = atStart(this.serverName.full);
     this.refused = true;
     this.token = null;
     const entry = registry.get(this.id);
@@ -1255,12 +1292,20 @@ export class Session {
       this.setMeta({ shared: false, refusedLink: aside?.role ?? null });
       this.applyRole('owner');
       toast(
-        'The collaboration server no longer accepts your link to this project. Your copy stays on this device and does not sync.' +
+        `${server} no longer accepts your link to this project. Your copy stays on this device and does not sync.` +
           (aside ? ' The link is kept, and you can try it again under Share.' : ''),
         'error',
       );
       if (isHosted()) void this.lookAtPlace();
     }
+  }
+
+  /**
+   * Ask what address the project's server gives to others now, for `meta.publicUrl`. It can be
+   * another one after every start.
+   */
+  lookAtAddress(server = this.server): void {
+    void server?.health(true).then((health) => this.server === server && this.noteAddress(health?.publicUrl));
   }
 
   private noteAddress(publicUrl: string | null | undefined): void {
@@ -1289,6 +1334,7 @@ export class Session {
     if (this.destroyed) return;
     const entry = registry.get(this.id);
     const owners = own || (entry !== undefined && ownsProject(entry));
+    const said = deletedFrom(this.serverName);
     this.refused = true;
     this.deleted = { notice: !owners };
     this.token = null;
@@ -1300,7 +1346,7 @@ export class Session {
     this.media.cancelTransfers();
     if (this.offDevice) {
       this.nothingLeft();
-      toast(DELETED, 'error');
+      toast(said, 'error');
       return;
     }
     if (this.store.isEmpty()) {
@@ -1312,7 +1358,7 @@ export class Session {
         unlisted: entry !== undefined,
         deleted: true,
       });
-      toast(DELETED, 'error');
+      toast(said, 'error');
       return;
     }
     // A look at the list that was already due would come too soon.
@@ -1322,7 +1368,7 @@ export class Session {
     this.setMeta({ shared: false, refusedLink: null, deleted: true });
     if (isHosted()) void this.lookAtPlace();
     this.applyRole('owner');
-    toast(owners ? DELETED : `${DELETED} Your copy stays on this device and is no longer shared.`, 'error');
+    toast(owners ? said : `${said} Your copy stays on this device and is no longer shared.`, 'error');
   }
 
   /** A room was closed because the project was deleted. Its other room hears the same. */
@@ -1574,7 +1620,8 @@ export class Session {
    */
   private onTurnedAway(kind: DocKind, said: string | null): void {
     if (this.destroyed) return;
-    if (canWriteDoc(this.meta.role, kind)) this.setNotSaving(kind, turnedAwayNotice(kind, said));
+    if (canWriteDoc(this.meta.role, kind))
+      this.setNotSaving(kind, turnedAwayNotice(kind, said, this.serverName));
     else void this.discardLocalCopy(kind);
   }
 
@@ -1628,7 +1675,7 @@ export class Session {
   private judgeRefusal(kind: DocKind, info: ProjectInfo): void {
     const provider = this.provider(kind);
     if (!provider) return;
-    const tooLarge = tooLargeNotice(kind);
+    const tooLarge = tooLargeNotice(kind, this.serverName);
     if (availabilityOf(info, kind) === 'too-large') {
       provider.patient = true;
       // There is no place to wait for. And with nothing of the project on this device there is
@@ -1647,7 +1694,8 @@ export class Session {
       provider.patient = false;
       this.setNotSaving(kind, null);
     }
-    this.waitFor(kind, this.store.isEmpty() ? null : SERVER_BUSY);
+    const busy = `${atStart(this.serverName.full)} is busy. Still trying to connect…`;
+    this.waitFor(kind, this.store.isEmpty() ? null : busy);
   }
 
   /**
@@ -1706,7 +1754,9 @@ export class Session {
     if (!this.destroyed) this.notePlace(place);
     const { server } = place;
     if (place.state !== 'ready' || !server)
-      throw new Error(NOT_PUBLISHED[place.state === 'ready' ? 'away' : place.state]);
+      throw place.state === 'ready' || place.state === 'away'
+        ? new NotReached(cannotReach(nameServer(null)))
+        : new Error(NOT_PUBLISHED[place.state]);
     // An import still being copied to the device is written under the id this project is about to
     // leave. Let it land first, so that it moves along with everything else.
     if (this.media.saving) {
@@ -1777,29 +1827,10 @@ export class Session {
   async inviteLink(role: Role): Promise<string> {
     const { token, at: server } = this;
     if (!token) throw new Error('This project is not shared.');
-    if (!server) throw new NotReached();
-    let page = location.href;
-    let address: string | null = null;
-    if (server.explicit || !server.base) {
-      const health = await server.health(true);
-      if (!health && server.explicit) throw new NotReached();
-      address = health?.publicUrl ?? null;
-      if (!address && server.explicit) throw new Error(NO_ADDRESS);
-      // The home server that this page came from has the editor under the same path there.
-      if (address && !server.explicit) {
-        const there = new URL(address);
-        there.pathname = location.pathname;
-        page = there.href;
-      }
-      this.noteAddress(address);
-    }
-    const invite = await server.invite(this.id, token, role);
-    // Taken off the device in another tab meanwhile, it is not to come back by this.
-    if (address && registry.get(this.id)) registry.upsert({ id: this.id, sharedAt: address });
-    return projectLink(page, this.id, invite.token, {
-      by: typedName(),
-      ...(address && server.explicit && { server: address, serverId: server.serverId! }),
-    });
+    if (!server) throw new NotReached(cannotReach(this.serverName));
+    const { link, address } = await makeInvite(server, this.id, token, role, this.serverName);
+    if (server.explicit || !server.base) this.noteAddress(address);
+    return link;
   }
 
   destroy(): void {

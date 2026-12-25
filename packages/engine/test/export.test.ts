@@ -191,6 +191,23 @@ describe('describeProblem', () => {
     );
   });
 
+  it('names the place that the project is on, or none where it is on this device only', () => {
+    const missing = (patch: Partial<ExportProblem>, server?: string | null) =>
+      describeProblem(
+        project,
+        { clipId: 'c1', assetId: 'a1', part: 'video', reason: 'missing', ...patch },
+        server,
+      );
+    expect(missing({}, 'Mia’s computer')).toContain('is not on this device or Mia’s computer, so');
+    expect(missing({}, null)).toContain('is not on this device, so');
+    expect(missing({ reason: 'unreachable' }, 'Mia’s computer')).toContain('no connection to Mia’s computer');
+    expect(missing({ reason: 'unreachable', lost: 'stretch' }, 'Mia’s computer')).toContain(
+      'The connection to Mia’s computer was lost',
+    );
+    for (const lost of [undefined, 'stretch' as const])
+      expect(missing({ reason: 'unreachable', lost }, null)).not.toMatch(/null|server/);
+  });
+
   it('still has a sentence for a file that has left the project', () => {
     expect(said({ assetId: 'gone', lost: 'all' })).toBe(
       'The audio in a file that is no longer in the project could not be decoded, so it is missing from the export.',

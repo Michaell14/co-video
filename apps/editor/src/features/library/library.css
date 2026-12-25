@@ -577,6 +577,11 @@
     background var(--dur-1) ease,
     transform var(--dur-hover) var(--ease-out);
 }
+@media (max-height: 700px) {
+  .lib__sample {
+    margin-top: 4px;
+  }
+}
 .lib__sample:hover {
   background: color-mix(in srgb, var(--violet) 28%, transparent);
   transform: translateY(-1px);

@@ -249,6 +249,10 @@ describe('where a project would be shared from', () => {
     later();
     permission('prompt');
     expect((await publishPlace()).state).toBe('ask');
+    // Said no to, it is not simply away: the person can change that, and not by starting anything.
+    later();
+    permission('denied');
+    expect((await publishPlace()).state).toBe('refused');
   });
 
   it('tells whose server a shared project is on', async () => {

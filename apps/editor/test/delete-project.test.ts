@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ownsProject, whyNotDeleted } from '../src/features/home/deletion';
 import { ApiError } from '../src/session/api';
+import { nameServer } from '../src/session/serverName';
+
+/** The server an editor belongs to, as this build has one. */
+const HOME = nameServer(null);
 
 /** A link as the server signs it, as far as the client reads it: the payload names the role. */
 const link = (role: string): string => `${btoa(JSON.stringify({ p: 'project', r: role, iat: 1 }))}.signature`;
@@ -30,7 +34,8 @@ describe('who is offered to delete a project for everyone', () => {
 });
 
 describe('why a project was not deleted from the server', () => {
-  const refused = (status: number): string => whyNotDeleted(new ApiError('said the server', status, true));
+  const refused = (status: number): string =>
+    whyNotDeleted(new ApiError('said the server', status, true), HOME);
 
   it('says that only the owner can, when the server does not take the link for the owner’s', () => {
     expect(refused(403)).toMatch(/only the owner can delete a project for everyone\. Nothing was deleted\./);
@@ -52,14 +57,14 @@ describe('why a project was not deleted from the server', () => {
     expect(refused(500)).toBe(
       'The server could not delete the project (500). Nothing was changed on this device. Try again.',
     );
-    expect(whyNotDeleted(new ApiError('Request failed (502)', 502, false))).toMatch(/\(502\)/);
+    expect(whyNotDeleted(new ApiError('Request failed (502)', 502, false), HOME)).toMatch(/\(502\)/);
   });
 
   it('does not claim that nothing was deleted when no answer came', () => {
-    const late = whyNotDeleted(new DOMException('The operation timed out.', 'TimeoutError'));
+    const late = whyNotDeleted(new DOMException('The operation timed out.', 'TimeoutError'), HOME);
     expect(late).toMatch(/did not answer in time, so the project may or may not be deleted there/);
     expect(late).toMatch(/Nothing was changed on this device\. Try again to make sure\./);
-    const offline = whyNotDeleted(new TypeError('Failed to fetch'));
+    const offline = whyNotDeleted(new TypeError('Failed to fetch'), HOME);
     expect(offline).toMatch(/could not be reached\. Nothing was changed on this device\./);
     expect(offline).not.toMatch(/Nothing was deleted/);
   });

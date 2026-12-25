@@ -1206,8 +1206,11 @@ test.describe('projects, links and media', () => {
       const s = (window as any).tandem?.session;
       return s && s.id !== local && !!s.player;
     }, local);
-    // The project is open again under the id the server gave it, in an editor made anew: the
-    // keyboard is on its Share button, where it was before the dialog, and one project was made.
+    // The project is open again under the id the server gave it, in an editor made anew, and so is
+    // the dialog: the keyboard is on what comes next. Closed, it hands the keyboard to the Share
+    // button, where it was before the dialog. One project was made.
+    await expect(page.getByRole('button', { name: 'Copy link' })).toBeFocused();
+    await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: 'Share', exact: true })).toBeFocused();
     expect(await toastCount(page, 'Project published')).toBe(1);
 

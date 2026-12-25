@@ -95,7 +95,8 @@ if (typeof window !== 'undefined') {
   });
 }
 
-const lockOf = (id: string): string => `tandem.open.${id}`;
+const OPEN = 'tandem.open.';
+const lockOf = (id: string): string => OPEN + id;
 
 /**
  * Say that this tab has a project open, until the function that comes back is called. Browsers keep
@@ -127,6 +128,16 @@ export async function onceClosed(id: string, fn: () => Promise<void>, now = fals
     await fn();
     return true;
   });
+}
+
+/**
+ * The projects that tabs of this browser have open, for a screen that has none open itself. A
+ * browser that keeps no locks says of none that it is open.
+ */
+export async function openElsewhere(): Promise<string[]> {
+  if (typeof navigator === 'undefined' || !navigator.locks) return [];
+  const { held = [] } = await navigator.locks.query().catch(() => ({ held: [] as LockInfo[] }));
+  return held.flatMap(({ name }) => (name?.startsWith(OPEN) ? [name.slice(OPEN.length)] : []));
 }
 
 /** Run `fn` while no other tab is running one under the same name. */

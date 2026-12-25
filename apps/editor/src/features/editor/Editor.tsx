@@ -3,11 +3,16 @@ import { TriangleAlert } from 'lucide-react';
 import { canEdit } from '@tandem/core';
 import { Splash, navigate } from '../../App';
 import { isHosted } from '../../session/api';
-import { SessionContext, setCurrentSession, useSession, useSessionMeta } from '../../session/hooks';
+import {
+  SessionContext,
+  setCurrentSession,
+  useServerName,
+  useSession,
+  useSessionMeta,
+} from '../../session/hooks';
 import type { ProjectLink } from '../../session/links';
 import { takeShareRequest } from '../../session/moves';
-import { Session, type DeniedBy } from '../../session/session';
-import { NEEDS_NEWER_VERSION } from '../../session/sync';
+import { Session } from '../../session/session';
 import { NEWER_NOTICE } from '../../state/access';
 import { cmd } from '../../state/commands';
 import { handleKey } from '../../state/shortcuts';
@@ -16,13 +21,17 @@ import { Button, cx } from '../../ui/core';
 import { ColorPanel } from '../color/ColorPanel';
 import { Scopes } from '../color/Scopes';
 import { CommentsPanel } from '../collab/Comments';
-import { ShareDialog, VersionsDialog, ProfileDialog } from '../collab/Dialogs';
+import { VersionsDialog, ProfileDialog } from '../collab/Dialogs';
 import { ExportDialog } from '../export/ExportDialog';
+import { GuideRow } from '../guide/GuideRow';
+import { onboarding } from '../guide/onboarding';
 import { Inspector } from '../inspector/Inspector';
 import { ProjectSettingsDialog } from '../inspector/ProjectSettings';
 import { Library } from '../library/Library';
 import { Mixer } from '../audio/Mixer';
 import { CommandPalette, ShortcutsDialog } from '../palette/Palette';
+import { NotAvailable } from '../share/NotAvailable';
+import { ShareDialog } from '../share/ShareDialog';
 import { Timeline } from '../timeline/Timeline';
 import { Viewer } from '../viewer/Viewer';
 import {
@@ -58,6 +67,8 @@ export function Editor({ link }: { link: ProjectLink }) {
         if (cancelled) return;
         opened = s;
         s.onReload = () => setReloads((n) => n + 1);
+        const { assets, clips } = s.store.root();
+        onboarding.opened(projectId, !Object.keys(assets).length && !Object.keys(clips).length);
         setCurrentSession(s);
         setSession(s);
         // A small console / automation hook: `tandem.session.store.get()`, `tandem.cmd.split()`, …
@@ -119,15 +130,6 @@ export function Editor({ link }: { link: ProjectLink }) {
   );
 }
 
-/** Why a project is not opened, where it is the link or the page that is the matter. */
-const DENIED_BY: Record<DeniedBy, string> = {
-  'incomplete-link':
-    'This link is not complete: the part that says whose computer the project is on is missing. Ask for it again and copy all of it.',
-  'other-computer':
-    'This link leads to another computer than the one this project was shared from. Nothing was sent and nothing was changed.',
-  'needs-https': 'A shared project can only be opened on a page that came over HTTPS.',
-};
-
 /** How long a project may be on its way before the way back is offered beside the wait. */
 const ARRIVAL_PATIENCE_MS = 5000;
 
@@ -152,6 +154,7 @@ function Arriving() {
 function Workspace() {
   const session = useSession();
   const meta = useSessionMeta();
+  const server = useServerName();
   const workspace = useUI((s) => s.workspace);
   const left = useUI((s) => s.leftWidth);
   const right = useUI((s) => s.rightWidth);
@@ -172,64 +175,15 @@ function Workspace() {
   // Published in another tab: this one is on its way there, and nothing more is to be done here.
   if (meta.movedTo) return <Splash label="Opening project" steady />;
 
-  if (meta.denied) {
-    // On a project its owner deleted the server has said its last word: the screen says so, and
-    // there is nothing to wait for and nothing to ask again.
-    const gone = meta.deleted;
-    // The project is written in a way this build does not read. Asking the server again changes
-    // nothing: only the page itself, loaded anew, can be a build that does.
-    const outdated = !gone && !meta.unlisted && meta.notSaving === NEEDS_NEWER_VERSION;
-    return (
-      <div className="splash">
-        <div className="splash__title">This project is not available</div>
-        <p className="splash__text">
-          {gone
-            ? 'Its owner deleted it from the collaboration server: nothing of it is left there, and nothing of it is stored on this device.'
-            : meta.unlisted
-              ? 'The collaboration server no longer accepts the link to it, and nothing of it is stored on this device.'
-              : outdated
-                ? NEEDS_NEWER_VERSION
-                : meta.deniedBy
-                  ? DENIED_BY[meta.deniedBy]
-                  : 'It is not stored on this device, and the link either expired or the collaboration server cannot be reached.'}
-          {meta.unlisted && (
-            <>
-              <br />
-              It has been removed from your projects.
-            </>
-          )}
-        </p>
-        {!gone && !outdated && !meta.online && !meta.deniedBy && (
-          <div className="splash__label">Still trying to reach the server…</div>
-        )}
-        <div className="splash__actions">
-          {/* Every opening asks the server about the link again: a link that was refused for a
-              while, or a server that was away, may answer differently now. */}
-          {outdated ? (
-            <Button variant="primary" onClick={() => window.location.reload()}>
-              Reload
-            </Button>
-          ) : (
-            !gone &&
-            !meta.unlisted && (
-              <Button variant="primary" onClick={() => session.onReload()}>
-                Try again
-              </Button>
-            )
-          )}
-          <Button onClick={() => navigate(null)}>Back to projects</Button>
-        </div>
-      </div>
-    );
-  }
+  if (meta.denied) return <NotAvailable />;
 
   if (meta.busy && !meta.synced && session.store.isEmpty()) {
     return (
       <div className="splash">
         <div className="splash__title">Waiting for a place in this project</div>
         <p className="splash__text">
-          Your link is fine, but the collaboration server is at capacity right now. This page joins by itself
-          as soon as there is room.
+          Your link is fine, but {server.full} is at capacity right now. This page joins by itself as soon as
+          there is room.
         </p>
         <div className="splash__label">
           <span className="spinner" />
@@ -286,8 +240,9 @@ function Workspace() {
       <TopBar />
       <div className="work">
         {/* Said for as long as it holds, and only to someone whose access would let them edit:
-            every edit they try does nothing until then. */}
-        {meta.newer && canEdit(meta.role) && (
+            every edit they try does nothing until then. There is one row above the panels at most:
+            a warning takes the place of what helps with the first steps. */}
+        {meta.newer && canEdit(meta.role) ? (
           <p className="callout callout--warn work__notice" role="alert">
             <TriangleAlert />
             <span>{NEWER_NOTICE}</span>
@@ -295,6 +250,8 @@ function Workspace() {
               Reload
             </Button>
           </p>
+        ) : (
+          <GuideRow />
         )}
         <div
           className="work__top"

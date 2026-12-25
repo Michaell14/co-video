@@ -14,10 +14,11 @@ import { ownServer, serverOfOwn } from './ownServer';
  *  - `away`: there is one, and it does not answer.
  *  - `ask`: it is on this computer, and the browser would put a question to the person before the
  *    editor may ask whether it is there. That takes a press.
+ *  - `refused`: it is on this computer, and the browser has been told not to let this page reach it.
  *  - `key`: the server is there, and lets only whoever holds its key share from it.
  *  - `closed`: the server is there, and makes no projects for anyone.
  */
-export type PlaceState = 'ready' | 'none' | 'away' | 'ask' | 'key' | 'closed';
+export type PlaceState = 'ready' | 'none' | 'away' | 'ask' | 'refused' | 'key' | 'closed';
 
 export interface PublishPlace {
   state: PlaceState;
@@ -42,8 +43,10 @@ export async function publishPlace(force = false): Promise<PublishPlace> {
   const server = home ?? (own && serverOfOwn(own));
   if (!server) return { state: 'none', server, key: null, publicUrl: null };
   const nothing = { server, key: null, publicUrl: null };
-  if (!home && (await server.identify()) !== 'same')
-    return { ...nothing, state: server.trouble === 'ask' ? 'ask' : 'away' };
+  if (!home && (await server.identify()) !== 'same') {
+    const { trouble } = server;
+    return { ...nothing, state: trouble === 'ask' || trouble === 'refused' ? trouble : 'away' };
+  }
   const health = await server.health(force || !home);
   if (!health) return { ...nothing, state: 'away' };
   const { create, publicUrl } = health;

@@ -1,5 +1,5 @@
 import { defineConfig } from '@playwright/test';
-import { CHROMIUM_ARGS, REPORTERS, dataDirectory } from './e2e/run';
+import { CHROMIUM_ARGS, REPORTERS, dataDirectory, onboarded } from './e2e/run';
 
 /**
  * End-to-end tests drive the real editor, the real collaboration server and the real render engine
@@ -26,6 +26,12 @@ export default defineConfig({
   reporter: REPORTERS,
   use: {
     baseURL: `http://localhost:${EDITOR_PORT}`,
+    storageState: onboarded(
+      `http://localhost:${EDITOR_PORT}`,
+      `http://localhost:${HOSTED_PORT}`,
+      // The hosted editor under a name that is not this computer's own: `WEBSITE` in e2e/own-servers.ts.
+      `http://editor.localhost:${HOSTED_PORT}`,
+    ),
     viewport: { width: 1440, height: 900 },
     acceptDownloads: true,
     // Every attempt is recorded and the recording is kept only when the attempt failed, so the
@@ -57,7 +63,8 @@ export default defineConfig({
     },
     {
       command: `pnpm --filter @tandem/editor exec vite --port ${HOSTED_PORT} --strictPort`,
-      env: { VITE_SERVER_URL: 'none' },
+      // The address of the website goes into the line that people paste. Nothing is fetched from it.
+      env: { VITE_SERVER_URL: 'none', VITE_SHARE_SITE: 'https://tandem.example/' },
       url: `http://localhost:${HOSTED_PORT}/lab.html`,
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,
