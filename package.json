@@ -17,6 +17,7 @@
     "build": "pnpm --filter @tandem/editor build && pnpm --filter @tandem/site build && pnpm --filter @tandem/server build",
     "build:hosted": "node scripts/build-hosted.mjs",
     "start": "pnpm --filter @tandem/server start",
+    "share": "pnpm build && node apps/server/dist/share.js",
     "typecheck": "pnpm -r typecheck && tsc --noEmit -p tsconfig.tests.json",
     "test": "vitest run",
     "test:watch": "vitest",

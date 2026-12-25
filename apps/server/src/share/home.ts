@@ -1,0 +1,67 @@
+/** The folder the share command keeps its things in: `~/.tandem`, or `TANDEM_HOME`. */
+import { randomBytes } from 'node:crypto';
+import { chmod, mkdir } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { isCreateKey } from '@tandem/core';
+import { loadOrCreatePrivateFile } from '../auth';
+import { atomicWrite, readFileIfExists } from '../util';
+import { PlainError } from './arguments';
+
+export interface Home {
+  dir: string;
+  /** Programs we downloaded: cloudflared, and nothing we did not ask about first. */
+  bin: string;
+  log: string;
+  /** Configuration for cloudflared with nothing in it: see cloudflared.ts. */
+  config: string;
+}
+
+export async function openHome(env: NodeJS.ProcessEnv): Promise<Home> {
+  const dir = resolve(env.TANDEM_HOME?.trim() || join(homedir(), '.tandem'));
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  // Projects, keys and logs of one person: nobody else on this computer has business in here.
+  await chmod(dir, 0o700).catch(() => undefined);
+  return {
+    dir,
+    bin: join(dir, 'bin'),
+    log: join(dir, 'tunnel.log'),
+    config: join(dir, 'cloudflared.yml'),
+  };
+}
+
+const newCreateKey = (): Buffer => Buffer.from(randomBytes(32).toString('base64url'), 'utf8');
+
+/**
+ * The create key of the server on `dataDir`, made on the first start and kept beside the secret
+ * its links are signed with. `renew` makes another one, so that connect links from before end.
+ */
+export async function loadCreateKey(dataDir: string, renew: boolean): Promise<string> {
+  await mkdir(dataDir, { recursive: true });
+  const path = join(dataDir, 'create-key');
+  if (renew) await atomicWrite(path, newCreateKey(), 0o600);
+  const key = (await loadOrCreatePrivateFile(path, newCreateKey)).toString('utf8').trim();
+  if (!isCreateKey(key)) {
+    throw new PlainError(`The file ${path} does not hold a key. Start with --new-key to make another one.`);
+  }
+  return key;
+}
+
+/**
+ * The public address each server here had last, by server id. A clone and the one line from the
+ * website are two servers on one computer, and the links of one say nothing about the other's.
+ */
+export async function swapLastAddress(home: Home, serverId: string, address: string): Promise<string | null> {
+  const path = join(home.dir, 'address');
+  const all: Record<string, unknown> = {};
+  try {
+    Object.assign(all, JSON.parse((await readFileIfExists(path))?.toString('utf8') ?? '{}'));
+  } catch {
+    // Not one of ours, or half of one. It only serves to say that an address has changed.
+  }
+  const last = all[serverId];
+  if (last !== address) {
+    await atomicWrite(path, `${JSON.stringify({ ...all, [serverId]: address }, null, 2)}\n`, 0o600);
+  }
+  return typeof last === 'string' ? last : null;
+}

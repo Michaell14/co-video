@@ -15,7 +15,7 @@ The wire contract lives in [`packages/core/src/protocol.ts`](../../packages/core
 
 ```sh
 pnpm --filter @tandem/server dev      # tsx watch, restarts on change
-pnpm --filter @tandem/server build    # bundles to dist/server.js
+pnpm --filter @tandem/server build    # bundles to dist/server.js and dist/share.js (build.mjs)
 pnpm --filter @tandem/server start    # node dist/server.js
 pnpm vitest run apps/server           # tests (from the repo root)
 ```
@@ -38,11 +38,14 @@ await server.close();
 | Variable                    | Default                | Meaning                                                                                                      |
 | --------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `PORT`                      | `8787`                 | TCP port.                                                                                                    |
-| `HOST`                      | `0.0.0.0`              | Interface to bind.                                                                                           |
+| `HOST`                      | `0.0.0.0`              | Address to listen on, or several with commas between them, such as `127.0.0.1,::1`.                          |
+| `PUBLIC_URL`                | none                   | The origin others reach this server at, such as `https://tandem.example.com` (see "Identity").               |
+| `TANDEM_CREATE_KEY`         | none                   | Key that `POST /api/projects` needs from then on (see "Who may make projects").                              |
+| `EDITOR_URL`                | none                   | Editor hosted elsewhere: while none is served here, `/app/` leads there, and `/` if there is no site.        |
 | `DATA_DIR`                  | `./data`               | Where everything is stored (see below).                                                                      |
-| `CORS_ORIGIN`               | `*`                    | Value of `Access-Control-Allow-Origin` on API responses. Set it to the editor's origin in production.        |
-| `EDITOR_DIST`               | `../editor/dist`       | Built editor, served at `/app/` (relative default is resolved against this package).                         |
-| `SITE_DIST`                 | `../site/dist`         | Built site, served at `/`.                                                                                   |
+| `CORS_ORIGIN`               | `*`                    | `Access-Control-Allow-Origin` of the API. The editor's origin in production; `none`: no CORS headers.        |
+| `EDITOR_DIST`               | `../editor/dist`       | Built editor, served at `/app/`. The default counts from this package; `none` serves none.                   |
+| `SITE_DIST`                 | `../site/dist`         | Built site, served at `/`. `none` serves none.                                                               |
 | `MAX_UPLOAD_BYTES`          | `21474836480` (20 GiB) | Largest single asset.                                                                                        |
 | `UPLOAD_EXPIRY_DAYS`        | `7`                    | Days after which the stored part of an upload that was never finished is deleted; `0` keeps them.            |
 | `UNUSED_MEDIA_EXPIRY_HOURS` | `24`                   | Hours after which media that neither a project nor one of its versions refers to is deleted; `0` keeps it.   |
@@ -123,6 +126,9 @@ What this server does for the pages it serves, the other host has to do for the 
 ```
 <DATA_DIR>/
   secret                        32 random bytes, mode 0600 — signs all tokens
+  identity                      the server's private key, mode 0600 — see "Identity"
+  create-key                    the key for new projects, mode 0600 — only the share command makes it
+  lock                          { pid, port, host, url } of the server that is using the directory
   projects/<projectId>/
     meta.json                   { createdAt, updatedAt, name }   (timestamps in ms)
     project.snapshot            full Yjs state of the project document
@@ -138,7 +144,7 @@ What this server does for the pages it serves, the other host has to do for the 
 ```
 
 Backing up means copying the directory; restoring means copying it back. Keep `secret` with it, or every
-existing link stops working.
+existing link stops working, and `identity`, or editors that know this server by it take it for another.
 
 **Documents.** Incoming updates are appended to the log within ~100 ms (one write + fdatasync per batch).
 A log record is `u32 length | u32 CRC-32 | Yjs update`. When the log passes 1 MiB, when a room is unloaded
@@ -184,7 +190,40 @@ signed for it), and lets the server tell whoever comes back with such a link wha
 of `404`. Connections that are open when a project is deleted are closed with code `4410` and nothing
 they still send is taken; uploads and downloads under way are cut off.
 
-Only one server process may use a data directory at a time.
+Only one server process may use a data directory at a time. A second one refuses to start and names the
+first. It goes by `lock`: when the process in it is alive on this computer and a Tandem answers at its
+address, the directory is in use. Anything else is what a killed server left behind, and is ignored.
+
+## Who may make projects
+
+By default anyone who reaches the server may store projects on it, and with `TANDEM_OPEN_CREATE=false`
+nobody. `TANDEM_CREATE_KEY` is the way in between: `POST /api/projects` then needs
+`Authorization: Bearer <key>` and answers `401` without a key and `403` with a wrong one. The key counts in
+that header only, never in an address. It opens no project. It has 32 to 200 characters of `A-Za-z0-9_-`,
+and the server does not start with one that is shorter or has others in it. To make one:
+
+```sh
+node -p "crypto.randomBytes(32).toString('base64url')"
+```
+
+## Identity
+
+The address of a server can change, and whoever has the old address next can answer there. So a server has
+a key pair of its own (P-256, made on the first start, kept in `identity`), and `POST /api/identity` lets a
+client find out who answers before it hands over a token or the create key. The client sends
+`{ address, nonce }`: the origin it dialled and something random. The server answers `{ server, signature }`:
+its public key and a signature over `tandem-server-v1`, the address and the nonce, one to a line. The first
+16 bytes of the SHA-256 of the public key, as 22 characters of base64url, are the **server id**. It stays
+the same wherever the server is reached.
+
+A server signs only for its own addresses, so that nobody can pass a question on to it and use the answer:
+
+- its public address (`PUBLIC_URL`), whatever `Host` says, because proxies rewrite that;
+- `http://localhost:<port>`, but only for a request made on the same computer with nobody in between: from a
+  loopback address, with that very `Host`, and without `X-Forwarded-For`, `Forwarded` or `CF-Connecting-IP`.
+
+For any other address it answers `421`. A malformed request is `400`, and more than 600 a minute from one
+client address `429`. No token is needed. `checkIdentity` in `packages/core` is the client's half.
 
 ## Editors of different builds
 
@@ -353,7 +392,9 @@ The only `owner` token is the one returned when the project is created; it canno
 What the server enforces:
 
 - Every API route and WebSocket upgrade requires a valid token for that project (`401` otherwise), except
-  `GET /api/health`, CORS preflights and — if `TANDEM_OPEN_CREATE` is on — `POST /api/projects`.
+  `GET /api/health`, `POST /api/identity`, CORS preflights and `POST /api/projects`. The last is open to
+  anyone, unless `TANDEM_CREATE_KEY` asks for a key or `TANDEM_OPEN_CREATE` is off. `GET /api/health` says
+  which it is (`create`), and what the public address is, to whoever asks.
 - Role checks happen on the server. Document updates from a connection whose role may not write that
   document are dropped — neither applied nor relayed — and the client receives a `readonly` control message.
 - Ids (project, asset, version) must match `^[A-Za-z0-9_-]{6,64}$` before they are used in a path; static

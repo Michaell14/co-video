@@ -4,7 +4,8 @@
  *   /        the marketing site   (siteDist)
  *   /app/    the editor, an SPA   (editorDist) — unknown paths below it fall back to index.html
  *
- * Both are optional; a mount exists only if its directory does when the server starts.
+ * Both are optional; a mount exists only if its directory does when the server starts. In place of
+ * an editor of its own the server can send people to one that is hosted elsewhere (`editorUrl`).
  */
 import { statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -141,14 +142,24 @@ async function sendFile(
   await streamFile(res, file.handle); // closes the handle
 }
 
+export interface StaticMounts {
+  /** `null`: no site, and nowhere to look for one. */
+  siteDist: string | null;
+  editorDist: string | null;
+  /** An editor hosted elsewhere, without a hash. Only used while this server has none of its own. */
+  editorUrl: string | null;
+}
+
 /**
- * Returns a request handler for everything that is not `/api` or `/ws`, or `null` if neither
- * build directory exists.
+ * Returns a request handler for everything that is not `/api` or `/ws`, or `null` if there is
+ * neither a build to serve nor an editor to send people to.
  */
-export function createStaticHandler(dirs: { siteDist: string; editorDist: string }) {
-  const siteRoot = isDirectory(dirs.siteDist) ? resolve(dirs.siteDist) : null;
-  const editorRoot = isDirectory(dirs.editorDist) ? resolve(dirs.editorDist) : null;
-  if (!siteRoot && !editorRoot) return null;
+export function createStaticHandler(mounts: StaticMounts) {
+  const rootOf = (dist: string | null) => (dist !== null && isDirectory(dist) ? resolve(dist) : null);
+  const siteRoot = rootOf(mounts.siteDist);
+  const editorRoot = rootOf(mounts.editorDist);
+  const elsewhere = editorRoot ? null : mounts.editorUrl;
+  if (!siteRoot && !editorRoot && !elsewhere) return null;
 
   async function serve(
     req: IncomingMessage,
@@ -164,6 +175,20 @@ export function createStaticHandler(dirs: { siteDist: string; editorDist: string
       throw new HttpError(400, 'malformed URL');
     }
     if (!path.startsWith('/') || path.includes('\0')) throw new HttpError(400, 'malformed URL');
+
+    // A redirect that may lead somewhere else after the next start is not to be remembered.
+    const sendTo = (location: string): void =>
+      sendEmpty(res, 302, { Location: location, 'Cache-Control': 'no-store' });
+    if (elsewhere && (path === EDITOR_PREFIX || path.startsWith(`${EDITOR_PREFIX}/`))) {
+      sendTo(elsewhere);
+      return;
+    }
+    if (elsewhere && !siteRoot && path === '/') {
+      // Somebody was given the bare address of this server, which is no link to anything: the
+      // editor says so at this place.
+      sendTo(`${elsewhere}#/shared`);
+      return;
+    }
 
     let root = siteRoot;
     let spa = false;

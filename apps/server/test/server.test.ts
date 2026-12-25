@@ -43,6 +43,8 @@ describe('tandem server', () => {
         ok: true,
         name: 'tandem',
         version: expect.stringMatching(/^\d+\.\d+\.\d+/),
+        publicUrl: null,
+        create: 'open',
       });
       expect(res.headers.get('x-content-type-options')).toBe('nosniff');
       expect(res.headers.get('referrer-policy')).toBe('no-referrer');
