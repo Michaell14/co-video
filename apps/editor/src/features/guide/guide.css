@@ -108,6 +108,12 @@
   background: var(--accent);
   color: var(--accent-ink);
 }
+@container (max-width: 1200px) {
+  .guiderow__how {
+    flex-basis: calc(100% - 60px);
+    justify-content: flex-start;
+  }
+}
 /* A window too narrow for six names has the numbers, and the name of the step it explains. */
 @container (max-width: 760px) {
   .first__step {
@@ -120,12 +126,13 @@
     overflow: hidden;
     clip: rect(0 0 0 0);
   }
-  .guiderow__how {
-    flex-basis: 220px;
-    justify-content: flex-start;
-  }
   .guiderow__more {
     margin-left: 0;
+  }
+}
+@container (max-width: 480px) {
+  .guiderow__how {
+    min-height: 35px;
   }
 }
 
