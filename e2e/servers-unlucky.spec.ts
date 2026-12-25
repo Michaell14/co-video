@@ -6,6 +6,7 @@ import {
   addTitle,
   connected,
   connectTo,
+  freePort,
   hash,
   HOSTED,
   idOf,
@@ -23,6 +24,7 @@ import {
   shared,
   startServer,
   startStranger,
+  startTunnel,
   titles,
   tokenIn,
   type OwnServer,
@@ -158,12 +160,24 @@ test('two tabs that share a project at the same moment share one', async ({ brow
   const { page, context, old } = await readyToShare(browser, server);
   const other = await context.newPage();
   await open(other, old);
+  const third = await context.newPage();
+  await open(third, old);
   // What the server says to the first of them takes a while.
+  let asked = false;
   await page.route(`${server.address}/api/projects`, async (route) => {
+    asked = true;
     await new Promise((r) => setTimeout(r, 1500));
     await route.continue();
   });
-  const [here, there] = await Promise.all([publish(page), publish(other)]);
+  const first = publish(page);
+  await expect.poll(() => asked).toBe(true);
+  const second = publish(other);
+  // Pressed there as well, and then left before it was that tab's turn.
+  await third.evaluate(() => {
+    void (window as any).tandem.session.publish();
+    location.hash = '#/';
+  });
+  const [here, there] = await Promise.all([first, second]);
   expect(here).not.toBe(old);
   expect(there).toBe(here);
   await page.evaluate((id) => void (location.hash = `#/p/${id}`), here);
@@ -173,6 +187,8 @@ test('two tabs that share a project at the same moment share one', async ({ brow
     expect(await titles(tab)).toEqual(['One']);
     expect(await kept(tab)).toEqual([true, true]);
   }
+  await expect(third.locator('.starter').first()).toBeAttached();
+  await settled(page);
   expect((await list(page)).map((p) => p.id)).toEqual([here]);
   expect(liveProjects(server)).toEqual([here]);
 });
@@ -201,6 +217,44 @@ test('the old project stays whole while the list with the new one cannot be stor
   await open(page, old);
   expect(await titles(page)).toEqual(['One']);
   expect(await kept(page)).toEqual([true, true]);
+});
+
+test('a host stays on their own computer while the way in from outside comes and goes', async ({
+  browser,
+}) => {
+  const outside = await freePort();
+  const server = await startServer(undefined, undefined, `http://localhost:${outside}`);
+  let tunnel = await startTunnel(outside, server.port);
+  const owner = await shared(browser, server);
+  const id = await idOf(owner);
+  const link = await invite(owner);
+  expect(link).toContain(`&s=${encodeURIComponent(tunnel.address)}&v=${server.id}`);
+  const { page: friend } = await person(browser);
+  await friend.goto(link);
+  await connected(friend);
+  expect((await list(friend))[0]).toMatchObject({ server: tunnel.address, serverId: server.id });
+
+  // The host follows the link they sent, and is not led out of the house and in again.
+  const wentOut: string[] = [];
+  owner.on('request', (r) => r.url().startsWith(tunnel.address) && wentOut.push(r.url()));
+  await owner.goto(link);
+  await connected(owner);
+  await expect.poll(() => hash(owner)).toBe(`#/p/${id}`);
+  expect((await list(owner))[0]).toMatchObject({ role: 'owner', server: server.address });
+
+  // The tunnel falls down. The host works on, and the friend does as well, for themselves.
+  await tunnel.stop();
+  await friend.waitForFunction(() => (window as any).tandem.session.getMeta().status !== 'connected');
+  await addTitle(friend, 'Meanwhile, out there');
+  await addTitle(owner, 'Meanwhile, at home');
+  expect((await meta(owner)).status).toBe('connected');
+  await friend.waitForFunction(() => (window as any).tandem.session.getMeta().away === 'silent');
+  tunnel = await startTunnel(outside, server.port);
+  for (const page of [owner, friend])
+    await expect
+      .poll(() => titles(page), { timeout: 40_000 })
+      .toEqual(['First', 'Meanwhile, at home', 'Meanwhile, out there']);
+  expect(wentOut).toEqual([]);
 });
 
 test('no server is asked with the link of another', async ({ browser }) => {
@@ -301,36 +355,78 @@ test('of two links that two tabs follow at once the better one is kept', async (
   expect((await meta(other)).role).toBe('editor');
 });
 
-test('contact with a server that has moved does not hang on its old address', async ({ browser }) => {
-  let server = await startServer();
+test('a no to the link that was used before does not cost the one that took its place', async ({
+  browser,
+}) => {
+  const server = await startServer();
   const owner = await shared(browser, server);
-  const id = await idOf(owner);
-  const { page: friend, context } = await person(browser);
-  await friend.goto(await invite(owner));
-  await connected(friend);
-  // Something goes wrong while the rooms are open, and the server does not say who it is.
-  const before = server.address;
-  await friend.route(`${before}/api/identity`, (route) => route.abort());
-  await friend.evaluate(() => (window as any).tandem.session.server.lose());
-  await expect.poll(async () => (await meta(friend)).contact).toBe(false);
+  const [edit, view] = [await invite(owner, 'editor'), await invite(owner, 'viewer')];
+  const { page, context } = await person(browser);
+  await page.goto(view);
+  await connected(page);
+  let go = (): void => {};
+  const held = new Promise<void>((r) => (go = r));
+  let asked = false;
+  await page.route(`${server.address}/api/projects/*`, async (route) => {
+    if (route.request().headers()['authorization'] !== `Bearer ${tokenIn(view)}`) return route.continue();
+    asked = true;
+    await held;
+    await route.fulfill({
+      status: 401,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      json: { error: 'this link was taken back' },
+    });
+  });
+  // What a room does that is turned away a few times: it has the server asked why.
+  await page.evaluate(() => void (window as any).tandem.session.whyRefused('project'));
+  await expect.poll(() => asked).toBe(true);
+  const other = await context.newPage();
+  await other.goto(edit);
+  await connected(other);
+  await expect.poll(async () => (await meta(page)).role).toBe('editor');
+  await connected(page);
+  go();
+  await page.waitForTimeout(1500);
+  expect(await meta(page)).toMatchObject({ shared: true, role: 'editor', status: 'connected' });
+  expect((await list(page))[0]).toMatchObject({ role: 'editor', token: tokenIn(edit) });
+});
 
-  await server.stop();
-  server = await startServer(server);
-  await connectTo(owner, server);
-  await owner.goto(`${HOSTED}#/p/${id}`);
-  await connected(owner);
-  // Another tab is given the new link.
-  const second = await context.newPage();
-  await second.goto(await invite(owner));
-  await connected(second);
+test('contact with a server that has moved does not hang on its old address', async ({ browser }) => {
+  const outside = await freePort();
+  const server = await startServer(undefined, undefined, `http://localhost:${outside}`);
+  const tunnel = await startTunnel(outside, server.port);
+  const owner = await shared(browser, server);
+  const { page, context } = await person(browser);
+  await page.goto(await invite(owner));
+  await connected(page);
+  const contact = async (): Promise<boolean> => (await meta(page)).contact;
+  const lose = (): Promise<void> => page.evaluate(() => (window as any).tandem.session.server.lose());
+  const asked: string[] = [];
+  page.on('request', (r) => r.url().endsWith('/api/identity') && asked.push(new URL(r.url()).origin));
+
+  // Something goes wrong while the rooms are open, and nobody says there who they are.
+  await page.route(`${tunnel.address}/api/identity`, (route) => route.abort());
+  await lose();
+  await expect.poll(contact).toBe(false);
+  // Asked at once, and after one and two seconds. The next time is four seconds later.
+  await expect.poll(() => asked.length).toBe(3);
+  // Meanwhile another tab has reached the server at another address.
+  const other = await context.newPage();
+  await other.goto(HOSTED);
+  await other.evaluate((server) => {
+    const [entry] = JSON.parse(localStorage.getItem('tandem.projects.v1')!);
+    localStorage.setItem('tandem.projects.v1', JSON.stringify([{ ...entry, server }]));
+  }, server.address);
   await expect
-    .poll(() => friend.evaluate(() => (window as any).tandem.session.server?.base))
+    .poll(() => page.evaluate(() => (window as any).tandem.session.server?.base))
     .toBe(server.address);
-  await connected(friend);
-  await expect.poll(async () => (await meta(friend)).contact).toBe(true);
+  await connected(page);
+  expect(await contact()).toBe(true);
+  await page.waitForTimeout(5000);
+  expect(asked.filter((origin) => origin === tunnel.address)).toHaveLength(3);
   // The same goes wrong there, and is over as soon as that server has answered.
-  await friend.evaluate(() => (window as any).tandem.session.server.lose());
-  await expect.poll(async () => (await meta(friend)).contact, { timeout: 8000 }).toBe(true);
+  await lose();
+  await expect.poll(contact, { timeout: 5000 }).toBe(true);
 });
 
 test('an error page in front of a server does not have everything asked for again without a pause', async ({
@@ -338,6 +434,11 @@ test('an error page in front of a server does not have everything asked for agai
 }) => {
   const server = await startServer();
   const { page: owner } = await readyToShare(browser, server);
+  await owner.evaluate(() => {
+    const { session, cmd } = (window as any).tandem;
+    for (const asset of Object.values(session.store.get().assets)) cmd.addAsset(asset);
+  });
+  await settled(owner);
   const id = await publish(owner);
   await owner.evaluate((id) => void (location.hash = `#/p/${id}`), id);
   await connected(owner);

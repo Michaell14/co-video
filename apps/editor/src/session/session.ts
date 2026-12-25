@@ -277,8 +277,6 @@ export class Session {
   private lookingAtPlace = false;
   /** The id this project goes on under. From then on the project list is not written from here. */
   private moved: string | null = null;
-  /** It is being published. */
-  private publishing: Promise<string> | null = null;
   /** What this tab alone had of it is being taken there, until all of it is. */
   private carrying: Promise<void> | null = null;
   private carried = false;
@@ -1688,21 +1686,20 @@ export class Session {
    * comes of it.
    */
   publish(): Promise<string> {
-    if (this.publishing) return this.publishing;
     // Until it is done nobody is to tidy up behind it, also when this session is closed meanwhile.
     const letGo = holdOpen(this.id);
-    this.publishing = oneAtATime(`publish.${this.id}`, () => this.publishOnce()).finally(() => {
-      this.publishing = null;
-      letGo();
-    });
-    return this.publishing;
+    return oneAtATime(`publish.${this.id}`, () => this.publishOnce()).finally(letGo);
   }
 
   private async publishOnce(): Promise<string> {
     if (this.meta.shared) return this.id;
-    // Another tab may have done it while this one waited for its turn.
-    if (!this.destroyed) this.followMove();
-    if (this.moved) return this.moved;
+    // It may have been done while this waited for its turn, here or in another tab, and this tab may
+    // have left the project since.
+    const there = this.moved ?? moves.to(this.id);
+    if (there && registry.get(there)) {
+      if (!this.destroyed) this.followMove();
+      return there;
+    }
     const place = await publishPlace(true);
     if (!this.destroyed) this.notePlace(place);
     const { server } = place;

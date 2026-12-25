@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
+import { connect, createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join as joinPath } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +31,7 @@ export function putAwayAfterEach(): void {
   });
 }
 
-function freePort(): Promise<number> {
+export function freePort(): Promise<number> {
   return new Promise((resolve) => {
     const probe = createNetServer().listen(0, '127.0.0.1', () => {
       const { port } = probe.address() as AddressInfo;
@@ -52,8 +52,11 @@ export interface OwnServer {
   stop(): Promise<void>;
 }
 
-/** Somebody's own server. With `again`, the same one as before: on another port, or on the one named. */
-export async function startServer(again?: OwnServer, port?: number): Promise<OwnServer> {
+/**
+ * Somebody's own server. With `again`, the same one as before: on another port, or on the one named.
+ * `outside` is the address other people reach it at, where that is not the one it has here.
+ */
+export async function startServer(again?: OwnServer, port?: number, outside?: string): Promise<OwnServer> {
   const dataDir = again?.dataDir ?? mkdtempSync(joinPath(tmpdir(), 'tandem-own-'));
   if (!again) leave.push(() => rmSync(dataDir, { recursive: true, force: true, maxRetries: 3 }));
   const at = port ?? (await freePort());
@@ -66,7 +69,7 @@ export async function startServer(again?: OwnServer, port?: number): Promise<Own
       HOST: '127.0.0.1',
       PORT: String(at),
       DATA_DIR: dataDir,
-      PUBLIC_URL: address,
+      PUBLIC_URL: outside ?? address,
       TANDEM_CREATE_KEY: key,
       CORS_ORIGIN: new URL(HOSTED).origin,
       EDITOR_DIST: 'none',
@@ -95,12 +98,45 @@ export async function startServer(again?: OwnServer, port?: number): Promise<Own
   });
   const { server } = (await answer.json()) as { server: string };
   const id = serverIdOf(Buffer.from(server, 'base64url'));
-  const connect = `${HOSTED}#/connect?l=${at}&k=${key}&v=${id}`;
-  return { address, port: at, id, key, dataDir, connect, stop };
+  const link = `${HOSTED}#/connect?l=${at}&k=${key}&v=${id}`;
+  return { address, port: at, id, key, dataDir, connect: link, stop };
 }
 
 const serverIdOf = (spki: Buffer): string =>
   createHash('sha256').update(spki).digest().subarray(0, 16).toString('base64url');
+
+export interface Tunnel {
+  address: string;
+  stop(): Promise<void>;
+}
+
+/** What a tunnel does: whoever comes to `port` is led on to `to`, a port of this computer. */
+export async function startTunnel(port: number, to: number): Promise<Tunnel> {
+  const open = new Set<Socket>();
+  const outside = createNetServer((visitor) => {
+    const inside = connect(to, '127.0.0.1');
+    for (const [socket, other] of [
+      [visitor, inside],
+      [inside, visitor],
+    ]) {
+      open.add(socket);
+      socket.on('error', () => {});
+      socket.on('close', () => (open.delete(socket), other.destroy()));
+    }
+    visitor.pipe(inside).pipe(visitor);
+  });
+  await new Promise<void>((resolve, reject) => {
+    outside.once('error', reject);
+    outside.listen(port, '127.0.0.1', resolve);
+  });
+  const stop = (): Promise<void> =>
+    new Promise((done) => {
+      outside.close(() => done());
+      for (const socket of open) socket.destroy();
+    });
+  leave.push(stop);
+  return { address: `http://localhost:${port}`, stop };
+}
 
 export interface Stranger {
   address: string;
