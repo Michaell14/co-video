@@ -5,16 +5,30 @@
  *
  *   pnpm try:share            both ways, one after the other
  *   pnpm try:share here       with the Node.js that is here
- *   pnpm try:share fetched    with none in sight, so that the script gets one from nodejs.org
+ *   pnpm try:share fetched    with none in sight, so that the script gets one
  *
- * It is not a test of the suite, because the second way downloads some 50 MB. CI runs it on Linux,
- * macOS and Windows.
+ * What it gets is the Node.js that is here, packed the way nodejs.org does it and offered by this
+ * machine, or what TANDEM_NODE_DIST points at. Only with `--from-nodejs-org` does it download the
+ * real one, some 50 MB. CI does that, on Linux, macOS and Windows, which is why this is not a test of
+ * the suite. Everything is written into a temporary folder, the home folder of the script included.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { startPages } from './pages.ts';
+import type { Pages } from './pages.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const WINDOWS = process.platform === 'win32';
@@ -33,6 +47,8 @@ type End = 'interrupt' | 'close';
 // through at the end need not have the one we would look for.
 const work = mkdtempSync(join(realpathSync.native(tmpdir()), 'tandem-try-'));
 const home = join(work, 'home');
+/** Where the script gets its Node.js from. `null` is nodejs.org. */
+let nodeDist: string | null = null;
 
 function check(holds: boolean, what: string): void {
   if (!holds) throw new Error(`not so: ${what}`);
@@ -58,16 +74,50 @@ function environment(way: Way): NodeJS.ProcessEnv {
   // PowerShell 7, which CI starts everything from, leaves the places of its own modules in there.
   // Windows PowerShell finds those and cannot load them.
   drop('PSMODULEPATH');
-  if (way === 'here') return env;
+  // Not what this machine may be set to, for whatever reason.
+  drop('TANDEM_NODE_DIST');
+  env.TANDEM_SITE = SITE;
+  if (nodeDist) env.TANDEM_NODE_DIST = nodeDist;
+  if (!WINDOWS) {
+    // In case something takes the usual place instead of TANDEM_HOME.
+    env.HOME = join(work, 'user');
+    mkdirSync(env.HOME, { recursive: true });
+    if (nodeDist && !nodeDist.startsWith('https:')) {
+      // Nothing is meant to leave this machine then, and with this nothing with https can.
+      drop('HTTPS_PROXY');
+      env.https_proxy = 'http://127.0.0.1:9';
+    }
+  }
+  if (WINDOWS && way === 'here') return env;
   drop('PATH');
   const windows = process.env.SystemRoot ?? 'C:\\Windows';
   const plain = WINDOWS
     ? [`${windows}\\System32`, windows, `${windows}\\System32\\WindowsPowerShell\\v1.0`]
     : ['/usr/bin', '/bin', '/usr/sbin', '/sbin'];
   const node = plain.map((dir) => join(dir, WINDOWS ? 'node.exe' : 'node')).find((file) => existsSync(file));
-  if (node) throw new Error(`there is a Node.js at ${node}, so the script would not fetch one`);
+  if (way === 'here') plain.unshift(dirname(process.execPath));
+  else if (node) throw new Error(`there is a Node.js at ${node}, so the script would not fetch one`);
   env[WINDOWS ? 'Path' : 'PATH'] = plain.join(WINDOWS ? ';' : ':');
   return env;
+}
+
+/** A nodejs.org on this machine, with one version for this system: the one that runs this. */
+async function offerNode(): Promise<Pages> {
+  if (WINDOWS) {
+    throw new Error('on Windows say where Node.js comes from: TANDEM_NODE_DIST, or --from-nodejs-org');
+  }
+  const name = `node-${process.version}-${process.platform}-${process.arch}`;
+  const latest = join(work, 'dist/latest-v24.x');
+  mkdirSync(join(work, name, 'bin'), { recursive: true });
+  mkdirSync(latest, { recursive: true });
+  copyFileSync(process.execPath, join(work, name, 'bin/node'));
+  writeFileSync(join(work, name, 'LICENSE'), 'See https://nodejs.org\n');
+  execFileSync('tar', ['-cf', join(work, 'node.tar'), '-C', work, name]);
+  const archive = gzipSync(readFileSync(join(work, 'node.tar')), { level: 1 });
+  writeFileSync(join(latest, `${name}.tar.gz`), archive);
+  const sum = createHash('sha256').update(archive).digest('hex');
+  writeFileSync(join(latest, 'SHASUMS256.txt'), `${sum}  ${name}.tar.gz\n`);
+  return startPages({ dir: join(work, 'dist'), base: '/dist/' });
 }
 
 interface Window {
@@ -221,7 +271,9 @@ async function tryAsPasted(): Promise<void> {
   }
 }
 
-const asked = process.argv[2];
+const words = process.argv.slice(2);
+const real = words.includes('--from-nodejs-org');
+const [asked] = words.filter((word) => word !== '--from-nodejs-org');
 if (asked !== undefined && asked !== 'here' && asked !== 'fetched') {
   throw new Error(`"${asked}" is neither "here" nor "fetched"`);
 }
@@ -232,7 +284,17 @@ execFileSync(
   { stdio: 'inherit' },
 );
 const pages = await startPages({ dir: join(work, 'site'), port: SITE_PORT });
+let offered: Pages | null = null;
 try {
+  if (!real) {
+    nodeDist = process.env.TANDEM_NODE_DIST ?? null;
+    if (!nodeDist && asked !== 'here') {
+      offered = await offerNode();
+      nodeDist = `http://localhost:${offered.port}/dist`;
+    }
+    // With the Node.js that is here none is fetched. Should one be all the same, there is none.
+    nodeDist ??= 'http://127.0.0.1:9';
+  }
   // On Unix the line below is the pasted one, with the options behind it.
   if (WINDOWS) await tryAsPasted();
   const links: string[] = [];
@@ -243,5 +305,6 @@ try {
   console.log('\nThe line works on this system.');
 } finally {
   await pages.close();
+  await offered?.close();
   rmSync(work, { recursive: true, force: true, maxRetries: 5 });
 }

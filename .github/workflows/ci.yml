@@ -109,7 +109,7 @@ jobs:
       - run: pnpm exec vitest run apps/server/test/share
       # Against a copy of the site on this machine, with no way in from outside: once with the Node
       # that is here, once with none, so that the script fetches its own from nodejs.org.
-      - run: pnpm try:share
+      - run: pnpm try:share --from-nodejs-org
 
   pages:
     # The website, the editor that needs no server, and the scripts of the one line, on GitHub Pages.
