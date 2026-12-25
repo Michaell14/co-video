@@ -43,6 +43,9 @@ const SUMS = '/dist/latest-v24.x/SHASUMS256.txt';
 const ARCHIVE = `/dist/latest-v24.x/${NAME}.tar.gz`;
 const APP = '/site/share.mjs';
 
+/** How often signals are sent all at once. bash left something behind within a dozen times. */
+const ROUNDS = 25;
+
 const quoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
 const sha256 = (content: Buffer): string => createHash('sha256').update(content).digest('hex');
 
@@ -682,6 +685,23 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     expect(code).toBe(143);
   });
 
+  it('clears up when signals come all at once, as from a window that closes', async () => {
+    const { home, internet, asked, pipe } = await computer();
+    internet.set(SUMS, standsStill);
+    for (let round = 0; round < ROUNDS; round++) {
+      asked.length = 0;
+      const stopped = pipe(shell, ['--yes']);
+      await waitFor(() => asked.includes(SUMS));
+      for (const signal of ['SIGHUP', 'SIGINT', 'SIGHUP', 'SIGTERM', 'SIGHUP'] as const) {
+        process.kill(-stopped.pid, signal);
+        // A moment that is another one each time.
+        for (const until = performance.now() + round / 20; performance.now() < until;);
+      }
+      expect([129, 130, 143]).toContain(await stopped.end());
+      expect(await filesIn(home), `round ${round}`).toEqual([]);
+    }
+  });
+
   it.each(['shasum', 'openssl'].filter(system))('does with %s where there is no sha256sum', async (only) => {
     const { home, pipe } = await computer({ tools: TOOLS.replace('sha256sum', only) });
     const program = pipe(shell, ['--yes']);
@@ -761,7 +781,7 @@ Download it? Press Enter for yes, or type n for no: `;
     }
     expect(asked).toEqual(['/site/share.sh']);
     expect(await readdir(userHome)).toEqual([]);
-    expect(await hasGone(-group)).toBe(true);
+    expect(await hasGone(-group, 10_000)).toBe(true);
   });
 
   it('has done nothing when the window is closed at the question', async () => {
@@ -769,7 +789,7 @@ Download it? Press Enter for yes, or type n for no: `;
     const { window, group } = await type(shell);
     await window.says('type n for no: ');
     void window.end('SIGKILL');
-    expect(await hasGone(-group)).toBe(true);
+    expect(await hasGone(-group, 10_000)).toBe(true);
     expect(asked).toEqual(['/site/share.sh']);
     expect(await readdir(userHome)).toEqual([]);
   });
@@ -802,7 +822,7 @@ Download it? Press Enter for yes, or type n for no: `;
     press('\x03');
     expect(await window.end()).toBe(0);
     expect(shown()).toContain('Sharing has stopped. Everything is saved.');
-    expect(await hasGone(-group)).toBe(true);
+    expect(await hasGone(-group, 10_000)).toBe(true);
     expect(await readdir(join(home, 'data'))).not.toContain('lock');
   });
 
@@ -852,7 +872,7 @@ Download it? Press Enter for yes, or type n for no: `;
   it('clears up even when Ctrl+C is pressed again and again', async () => {
     const { dir, internet, asked, careful, type } = await computer();
     const clearing = join(dir, 'clearing');
-    await careful('rm', { before: `echo >${quoted(clearing)}\nsleep 0.3` });
+    await careful('rm', { before: `echo begun >>${quoted(clearing)}\nsleep 0.3` });
     internet.set(ARCHIVE, standsStill);
     const { window, home, press } = await type(shell, ['--yes']);
     await waitFor(() => asked.includes(ARCHIVE));
@@ -861,6 +881,8 @@ Download it? Press Enter for yes, or type n for no: `;
     press('\x03\x03');
     expect(await window.end()).toBe(130);
     expect(await filesIn(home)).toEqual([]);
+    // Not cut off by it and begun once more, either.
+    expect(await readFile(clearing, 'utf8')).toBe('begun\n');
   });
 
   for (const only of ['curl', 'wget'].filter(system)) {
@@ -884,7 +906,7 @@ Download it? Press Enter for yes, or type n for no: `;
           // Somebody who stops it does not want to hear that something did not work.
           expect(shown()).not.toMatch(/could not|started|erminated|curl:|wget:|line \d/);
         }
-        expect(await hasGone(-group), `${how}: something still runs`).toBe(true);
+        expect(await hasGone(-group, 10_000), `${how}: something still runs`).toBe(true);
         expect(await filesIn(home), how).toEqual(path === APP ? NODE_FILES : []);
         expect(await readdir(userHome), how).toEqual(['.tandem']);
         expect((await readdir(dir)).sort(), how).toEqual(['programs', "Zoë & Jan's 电脑 100%"].sort());

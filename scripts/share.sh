@@ -67,14 +67,17 @@ download() {
 }
 
 # Leaves nothing half-made behind. A window that closes tells us so more than once, and people press
-# Ctrl+C more than once, neither of which may keep this from its work.
+# Ctrl+C more than once, neither of which may keep this from its work. Whatever comes before its first
+# line has been run starts it over, and it does no harm to do it twice.
 clean() {
   trap '' INT TERM HUP
   if [ -n "$loading" ]; then
     kill "$loading"
     wait "$loading"
   fi 2>/dev/null
+  loading=
   if [ -n "$part" ]; then rm -rf "$part"; fi
+  part=
 }
 
 # The SHA-256 of a file, with whichever program this system has for it.
@@ -266,10 +269,12 @@ main() {
   # Before there is anything to clean up, so that there is no moment in which it would be left.
   part=
   loading=
+  # `exit` alone would do for a signal, but not for one that comes while the shell is on its way out:
+  # it then leaves at once.
   trap clean EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  trap 'exit 129' HUP
+  trap 'clean; exit 130' INT
+  trap 'clean; exit 143' TERM
+  trap 'clean; exit 129' HUP
   umask 077
   { mkdir -p "$home" && chmod 700 "$home" && part=$(mktemp -d "$home/part.XXXXXX"); } 2>/dev/null ||
     fail "Nothing can be written into $home."
