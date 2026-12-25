@@ -8,6 +8,8 @@ no native dependencies:
   is kept from it (see "Editors of different builds").
 - **API** — projects, invite links, versions and resumable media uploads under `/api`.
 - **Static hosting** — serves the built site at `/` and the built editor at `/app/` when those builds exist.
+- **The share command** — the same server on somebody's own computer, with a web address for as long as its
+  window is open (see "Sharing from a computer").
 
 The wire contract lives in [`packages/core/src/protocol.ts`](../../packages/core/src/protocol.ts).
 
@@ -91,13 +93,13 @@ the process runs out of memory, not a quota: the defaults leave room for an offi
 The editor is a static build and does not have to be served by this process: a CDN or any static
 host will do. These settings connect the pieces.
 
-| Set it for              | Variable          | Meaning                                                                                                                           |
-| ----------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| the editor's build      | `VITE_SERVER_URL` | Address of this server, such as `https://api.example.com`. Without it the editor talks to the origin it was loaded from.          |
-| the editor's build      | `TANDEM_BASE`     | Path the editor is served under. `/app/` by default; `/` for a host of its own.                                                   |
-| this server             | `CORS_ORIGIN`     | The editor's origin, such as `https://edit.example.com`.                                                                          |
-| the website's build     | `VITE_EDITOR_URL` | Where the website's links to the editor point. `/app/` by default.                                                                |
-| the editor's dev server | `TANDEM_SERVER`   | The server it passes `/api` and `/ws` on to. `http://localhost:8787` by default; this one is for development, not for deployment. |
+| Set it for              | Variable          | Meaning                                                                                                                                                               |
+| ----------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the editor's build      | `VITE_SERVER_URL` | Address of this server, such as `https://api.example.com`. Without it the editor talks to the origin it was loaded from. `none` is another kind of editor, see below. |
+| the editor's build      | `TANDEM_BASE`     | Path the editor is served under. `/app/` by default; `/` for a host of its own.                                                                                       |
+| this server             | `CORS_ORIGIN`     | The editor's origin, such as `https://edit.example.com`.                                                                                                              |
+| the website's build     | `VITE_EDITOR_URL` | Where the website's links to the editor point. `/app/` by default.                                                                                                    |
+| the editor's dev server | `TANDEM_SERVER`   | The server it passes `/api` and `/ws` on to. `http://localhost:8787` by default; this one is for development, not for deployment.                                     |
 
 ```sh
 VITE_SERVER_URL=https://api.example.com TANDEM_BASE=/ pnpm --filter @tandem/editor build
@@ -120,6 +122,92 @@ What this server does for the pages it serves, the other host has to do for the 
   content in its name and can be cached for good.
 - **The service worker's reach** is the path the editor is served under. Nothing else should live
   under that path.
+
+An editor built with `VITE_SERVER_URL=none` belongs to no server. It works on the device it runs on, and
+with whichever server a link names. `pnpm build:hosted` makes such a build for GitHub Pages, and the share
+command uses it. It asks a server who it is before it tells it a link or a key (see "Identity"), so a server
+it is to work with needs a `PUBLIC_URL`. That address also goes into the links people send each other.
+`CORS_ORIGIN` has to let the editor's origin in, which the default does. The editor's side of it is in
+[`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md).
+
+## Sharing from a computer
+
+The share command starts this server on somebody's own computer, gets it a web address and opens the editor
+with the key to it. It ends with its window, and the projects stay on that computer. The code is in
+[`src/share`](src/share); there are two builds of it:
+
+|              | In a clone: `pnpm share`                                                   | From the free site: `share.mjs`                                        |
+| ------------ | -------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| **Start**    | builds everything, then runs `dist/share.js`                               | `share.sh` and `share.ps1` fetch it and run it, with a Node if need be |
+| **Editor**   | the clone's own, served at `/app/`; friends open it at the public address  | the hosted one of that site; the server serves none                    |
+| **Port**     | `PORT`, or `8787`                                                          | `8788`                                                                 |
+| **Projects** | `DATA_DIR`, or the `data` folder of this package: the ones of `pnpm start` | `~/.tandem/data`                                                       |
+| **Settings** | the limits and intervals of "Configuration" count here as well             | none of them is read                                                   |
+
+The command itself decides about the key, the address and who gets in. `HOST`, `PUBLIC_URL`,
+`TANDEM_CREATE_KEY`, `TANDEM_OPEN_CREATE`, `EDITOR_URL`, `EDITOR_DIST`, `SITE_DIST`, `CORS_ORIGIN` and
+`TRUST_PROXY` have no effect on it.
+
+| Option                | Meaning                                                                                                        |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `--port <number>`     | The port on this computer. It is part of the address the editor knows this server by, so keep to one.          |
+| `--data <folder>`     | Where the projects are kept.                                                                                   |
+| `--editor <address>`  | Address of a hosted editor to use. In a clone, `own` is the clone's.                                           |
+| `--tunnel cloudflare` | The default: a quick tunnel of Cloudflare. No account, and another address after each start.                   |
+| `--tunnel tailscale`  | Tailscale Funnel. The address stays the same; whoever shares needs an account there and the program installed. |
+| `--tunnel none`       | No way in from outside. Links work on this computer only.                                                      |
+| `--url <address>`     | An https address of one's own that leads to this port. Starts no tunnel.                                       |
+| `--behind-proxy`      | With `--url`: the proxy adds each visitor's address to `X-Forwarded-For` (`TRUST_PROXY`).                      |
+| `--new-key`           | Makes a new create key. Connect links from before stop working.                                                |
+| `--no-open`           | Does not open the browser, only shows the link.                                                                |
+| `--yes`, `-y`         | Downloads what is needed without asking.                                                                       |
+| `--version`, `--help` | Also `-v` and `-h`.                                                                                            |
+
+`pnpm share --port 9000` hands an option on, and so does `pnpm share -- --port 9000`.
+
+**A start.** The command makes sure that nobody else is using the data directory or the port, and starts the
+server on `127.0.0.1` and `::1`, so that nobody gets in over the local network. New projects need the create
+key in `<data>/create-key`. Then it starts the tunnel and asks at the address it was given whether this very
+server answers there (`POST /api/identity`), so that an error page or somebody else's computer is never
+announced. When it does, the browser opens the **connect link**, which gives the editor the key. The form of
+that link is described in [`protocol.ts`](../../packages/core/src/protocol.ts). The browser is started with
+`http://localhost:<port>/open/<random>`, which leads to it once and within two minutes, because the
+arguments of a program can be read by everybody on the computer. The terminal shows the connect link too. It
+never shows the public address by itself, which is not what friends need: their link comes from Share in the
+editor.
+
+**An address of one's own** (`--url`) can work for everybody but the computer it leads to, since many
+routers do not lead back in to the address they have outside. It is asked for a minute. After that it
+stands, the connect link is shown, and the command says that the address could not be reached from here.
+
+**While it runs** the address is asked every 15 seconds. A tunnel is started again when it ends, when it has
+brought no address that leads here within a minute, or when its address fails eight times in a row while the
+computer is online. The waits before that grow from two seconds to two minutes. The time a computer slept
+does not count. When the address is another one than before, the command says so, because links from before
+then lead nowhere. An address of one's own is only reported when it goes silent and when it is back.
+
+**Programs from elsewhere.** `cloudflared` is taken from `PATH`. Where there is none, the command asks, gets
+the newest release from Cloudflare's repository on GitHub and compares it with the SHA-256 GitHub names for
+it. When GitHub does not say, that check is left out and the terminal says so. The first start after 60 days
+gets a newer one. Settings for other tunnels on the computer do not reach it: neither
+`~/.cloudflared/config.yml` nor the variables that begin with `TUNNEL_`, except the two about getting through
+the network (`TUNNEL_TRANSPORT_PROTOCOL`, `TUNNEL_EDGE_IP_VERSION`).
+
+**`~/.tandem`**, or the folder in `TANDEM_HOME`, is closed to other users and holds what the command needs
+besides the projects:
+
+```
+data/              the projects, for the build from the free site (see "Data layout")
+bin/               the downloaded cloudflared
+cloudflared.yml    an empty configuration for it
+address            the public address each server here had last, by server id
+tunnel.log         what the tunnel and the server said since the last start, at most 5 MB; keys are blanked out
+app/, node/        share.mjs, and a Node.js if the computer had none: put there by share.sh and share.ps1
+```
+
+Ctrl+C, `SIGTERM` and closing the window all end the tunnel, write every open document and exit with `0`.
+The exit code is `1` when the command could not start, when something could not be saved, and when it was
+told to stop a second time while it was still at it.
 
 ## Data layout
 
@@ -208,6 +296,10 @@ and the server does not start with one that is shorter or has others in it. To m
 ```sh
 node -p "crypto.randomBytes(32).toString('base64url')"
 ```
+
+An editor gets the key from a link. For the one this server serves that is
+`https://tandem.example.com/app/#/connect?k=<key>`: whoever opens it and presses Connect can share projects
+from that browser from then on. The share command makes its own key and hands it over in the same way.
 
 ## Identity
 
@@ -454,8 +546,45 @@ What it does **not** do — know this before exposing a server:
   no document and no version has referred to for `UNUSED_MEDIA_EXPIRY_HOURS`. Projects nobody opens
   any more, named versions and the record of deleted projects stay until someone deletes them.
 - **No encryption at rest**, and anyone who can read `DATA_DIR/secret` can mint any token.
-- With `TANDEM_OPEN_CREATE=true` anyone who can reach the server can create projects. With `false` nobody
-  can — create the projects you need first, then switch it off.
+- With `TANDEM_OPEN_CREATE=true` and no `TANDEM_CREATE_KEY` anyone who can reach the server can create
+  projects. With `false` nobody can — create the projects you need first, then switch it off.
+- **Health is public.** With the default `CORS_ORIGIN` any website can have a visitor's browser read
+  `GET /api/health`, the public address included, from a server that browser reaches.
+
+### When it runs on somebody's own computer
+
+The share command puts a computer at home on the internet for as long as its window is open. Everything
+above holds there as well, and this on top:
+
+- **What the connect link gives.** Whoever has it can store projects on that computer while it is sharing,
+  and with them fill its disk. It opens no project that is there. `--new-key` ends every connect link from
+  before. It is a key and not an invitation: friends get the link that Share in the editor makes. Somebody
+  else who is logged in on the same computer can get it too, by opening the address the browser is started
+  with before the browser does.
+- **Links stay in the browser's history**, the connect link and invite links alike. The editor takes the key
+  out of an invite link in the address bar and leaves the connect page when it is done, but the browser has
+  noted the address by then, and takes it to a person's other devices where it synchronises its history.
+- **The one line trusts the site, at every start.** `share.sh` and `share.ps1` fetch the newest `share.mjs`
+  each time, use the one from last time only when they cannot, and run it with the rights of the person who
+  pasted the line. The hash of Node.js comes from `nodejs.org` and is compared; `share.mjs` has none to
+  compare, only a last line that says it arrived whole. So whoever can publish the site decides what runs:
+  the GitHub account it belongs to, and the job that publishes it. In a clone, `pnpm share` runs what is in
+  the clone.
+- **The tunnel sees what passes through it.** Cloudflare ends the encryption of a quick tunnel at its own
+  servers, so what friends send each other is readable there. Whoever does not want that uses `--url` with a
+  proxy of their own.
+- **An address is not proof of a computer.** The name of a quick tunnel may be somebody else's after it
+  ends. An editor without a server of its own (`VITE_SERVER_URL=none`) hands over links and keys only after
+  the server has signed for its id. An editor that came from that address cannot do this, since it would
+  come from the new owner as well.
+- **Friends can only work offline on what stays at one address.** With the clone's own editor and a quick
+  tunnel, the friends' copies belong to the address of that day: after the next start the browser takes the
+  editor at the new address for another site, and what they changed while the computer was off stays behind
+  at the old one. An address that stays the same, or `--editor` with a hosted editor, has no such gap: a new
+  link takes their copy along.
+- **All project pages of a GitHub account share one origin**, and so one browser storage. Another page of
+  the account that publishes the hosted editor could read the links and keys the editor keeps there. Switch
+  Pages on for no other repository of that account, or give the site a domain of its own.
 
 ## HTTP details worth knowing
 

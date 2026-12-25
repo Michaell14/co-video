@@ -2,7 +2,7 @@
  * The hosted build by itself, with nobody sharing anything: the website and its links, the editor
  * below it, its worker, a deploy, and an address that is not there.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { cpSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { watch } from '../watch';
@@ -115,6 +115,92 @@ test('the website stands below its path, and every link on it leads somewhere', 
   await expect(page.locator('.home__hero')).toBeVisible();
   expect(page.url().replace(/#.*$/, '')).toBe(EDITOR);
   expect(problems).toEqual([]);
+});
+
+/** Whether all of a line that types itself is to be seen, and how long its typing takes at most. */
+const typed = (line: Locator): Promise<{ all: boolean; ms: number }> =>
+  line.evaluate((el) => {
+    // An `inset` whose second value, the right edge, takes nothing away.
+    const all = /^(none|inset\(0px (-|calc\(0% - ).*)$/.test(getComputedStyle(el).clipPath);
+    const ends = el.getAnimations().map((one) => Number(one.effect!.getComputedTiming().endTime));
+    return { all, ms: Math.max(0, ...ends) };
+  });
+
+test('the website’s button for friends leads to the line of the visitor’s system', async ({
+  page,
+  context,
+}) => {
+  const { problems } = await watch(context);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(SITE).origin });
+  // Whoever wants no motion sees the line at once, and is not taken there by a long scroll.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'Windows' } });
+  });
+  await page.goto(SITE);
+  // By the keyboard alone, and before the lower part of the page has been made.
+  await page.getByRole('link', { name: 'Edit with friends' }).focus();
+  await page.keyboard.press('Enter');
+  const block = page.getByRole('region', { name: 'Do it with a friend' });
+  await expect(block.getByRole('heading')).toBeInViewport();
+  const line = block.locator('.term__typed');
+  await expect(line).toHaveText(`irm ${SITE}share.ps1 | iex`);
+  await expect.poll(async () => (await typed(line)).all).toBe(true);
+  expect((await typed(line)).ms).toBeLessThan(1);
+  await expect(block).toContainText('type powershell, press Enter');
+
+  // On from there: the editor, then the systems, which are one stop with the arrows in it.
+  await page.keyboard.press('Tab');
+  await expect(block.getByRole('link', { name: 'Open the editor' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  const systems = block.getByRole('group', { name: 'Your computer' });
+  await expect(systems.getByRole('radio', { name: 'Windows' })).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(systems.getByRole('radio', { name: 'Mac' })).toBeChecked();
+  await expect(line).toHaveText(`curl -fsSL ${SITE}share.sh | sh`);
+  await expect(block).toContainText('type Terminal, press Return');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(block.getByRole('button', { name: 'Copied' })).toBeFocused();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`curl -fsSL ${SITE}share.sh | sh`);
+
+  // What the lines fetch is there.
+  for (const script of ['share.ps1', 'share.sh', 'share.mjs']) {
+    expect((await ask(page, SITE + script)).status, script).toBe(200);
+  }
+
+  // Where the clipboard is out of reach the line is selected, for the usual keys.
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error('not allowed'));
+  });
+  await expect(block.getByRole('button', { name: 'Copy' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(block.getByRole('button', { name: 'Selected' })).toBeVisible();
+  expect(await page.evaluate(() => getSelection()!.toString().trim())).toBe(
+    `curl -fsSL ${SITE}share.sh | sh`,
+  );
+  expect(problems).toEqual([]);
+});
+
+test('the website’s line types itself, and is all there when another system is chosen', async ({ page }) => {
+  await page.goto(`${SITE}#together`);
+  const line = page.locator('#together .term__typed');
+  await expect(line).toBeInViewport();
+  await expect.poll(async () => (await typed(line)).ms).toBeGreaterThan(1000);
+  await expect.poll(async () => (await typed(line)).all).toBe(true);
+  await page.locator('#together').getByText('Windows').click();
+  await expect(line).toHaveText(/^irm /);
+  expect(await typed(line)).toEqual({ all: true, ms: 0 });
+  // On the narrowest phones nothing is cut off, and nothing lies on anything else.
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const on of [page.locator('html'), page.locator('#together .term__body')]) {
+    expect(await on.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
+  const boxes = await Promise.all(
+    ['Linux', 'Copy'].map((text) => page.locator('#together .term__bar').getByText(text).boundingBox()),
+  );
+  const [linux, copy] = boxes.map((box) => box!);
+  expect(linux!.x + linux!.width <= copy!.x || linux!.y + linux!.height <= copy!.y).toBe(true);
 });
 
 test('the editor’s policy comes with the page and holds', async ({ page }) => {

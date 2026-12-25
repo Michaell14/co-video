@@ -154,13 +154,16 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       # From here on nothing happens while Pages is switched off. The notice on the run says what to
       # press.
-      - uses: pnpm/action-setup@v4
-        if: steps.site.outputs.address
+      #
+      # Only GitHub's own actions run in this job: whoever can change an action it uses can publish.
+      # So pnpm comes from Corepack here, which Node brings along (the last to do so is Node 24), in
+      # the version package.json names. And nothing is taken from the cache other jobs write.
       - uses: actions/setup-node@v4
         if: steps.site.outputs.address
         with:
           node-version: 22
-          cache: pnpm
+      - run: corepack enable
+        if: steps.site.outputs.address
       - run: pnpm install --frozen-lockfile
         if: steps.site.outputs.address
       - run: pnpm build:hosted --url "$ADDRESS"

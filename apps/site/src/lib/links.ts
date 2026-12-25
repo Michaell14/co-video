@@ -16,6 +16,8 @@ export const EDITOR_URL: string =
 export const GITHUB_URL = 'https://github.com/michaell14/co-video';
 /** `HEAD` follows the default branch, whatever it is called. */
 export const LICENSE_URL = `${GITHUB_URL}/blob/HEAD/LICENSE`;
+/** How everything is done, step by step and with pictures. */
+export const GUIDE_URL = `${GITHUB_URL}/blob/HEAD/docs/GUIDE.md`;
 export const ISSUES_URL = `${GITHUB_URL}/issues`;
 /**
  * The typefaces and libraries a build of the site contains, with their licences: a file of the

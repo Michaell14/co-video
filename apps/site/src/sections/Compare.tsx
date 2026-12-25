@@ -17,7 +17,13 @@ interface Row {
 const ROWS: Row[] = [
   { feature: 'Real-time co-editing', tandem: true, desktop: 'varies', web: 'varies' },
   { feature: 'Runs in the browser', tandem: true, desktop: false, web: true },
-  { feature: 'Nothing to install', tandem: true, desktop: false, web: true },
+  {
+    feature: 'Nothing to install',
+    note: 'In Tandem, to edit or to join. Whoever shares runs one command.',
+    tandem: true,
+    desktop: false,
+    web: true,
+  },
   { feature: 'Free and open source', tandem: true, desktop: 'varies', web: 'rarely' },
   { feature: 'Self-hostable', tandem: true, desktop: 'runs locally', web: 'rarely' },
   { feature: 'Float colour pipeline with scopes', tandem: true, desktop: true, web: 'rarely' },

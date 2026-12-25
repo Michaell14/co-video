@@ -4,7 +4,8 @@
  *
  *   1. starts the server on this computer alone, unless its port or its data are in use
  *   2. gets a web address for it (cloudflared.ts, tailscale.ts, or the person's own)
- *   3. once that address leads here, opens the editor with the key to this server
+ *   3. once that address leads here, opens the editor with the key to this server. The person's own
+ *      address is taken at its word after a minute
  *   4. keeps the address alive (keeper.ts), and says so when it becomes another one
  *
  * There are two builds of it. In a clone it serves the clone's own editor. The one the website
@@ -217,35 +218,41 @@ export class Share {
     }
     const tunnel = await this.makeTunnel(server.port);
     if (this.stopping) return;
-    say(texts.GETTING_ADDRESS);
+    say(args.url === null ? texts.GETTING_ADDRESS : texts.TRYING_ADDRESS);
 
     // Cloudflare makes a new name each time, which is not known everywhere at once.
     const lookup = args.url === null && args.tunnel === 'cloudflare' ? freshLookup() : undefined;
-    let announced: string | null = null;
+    let announced: { address: string; reached: boolean } | null = null;
     await new Promise<void>((ready) => {
+      /** `reached`: from this computer, and so for certain. */
+      const announce = (address: string, reached: boolean): void => {
+        const before = announced;
+        announced = { address, reached };
+        void swapLastAddress(home, server.id, address)
+          .catch((err: unknown) => {
+            log.write('could not note the address:', err);
+            return null;
+          })
+          .then(async (last) => {
+            if (this.stopping) return;
+            if (before === null) {
+              if (!reached) say(texts.ownAddressUnreached(server.port));
+              await welcome(address, last !== null && last !== address);
+              ready();
+            } else if (before.address !== address) {
+              say(texts.ADDRESS_CHANGED);
+            } else {
+              say(before.reached ? texts.ADDRESS_BACK : texts.ADDRESS_REACHED);
+            }
+          });
+      };
       this.keeper = new Keeper({
         tunnel,
         setPublicUrl: (address) => server.setPublicUrl(address),
         leadsHere: (address) => leadsTo(address, server.id, lookup),
         isOnline: () => isOnline(),
-        onReady: (address) => {
-          const before = announced;
-          announced = address;
-          void swapLastAddress(home, server.id, address)
-            .catch((err: unknown) => {
-              log.write('could not note the address:', err);
-              return null;
-            })
-            .then(async (last) => {
-              if (this.stopping) return;
-              if (before === null) {
-                await welcome(address, last !== null && last !== address);
-                ready();
-              } else {
-                say(before === address ? texts.ADDRESS_BACK : texts.ADDRESS_CHANGED);
-              }
-            });
-        },
+        onReady: (address) => announce(address, true),
+        onUnreached: (address) => announce(address, false),
         onTrouble: (kind) => {
           if (args.url !== null) say(texts.ownAddressSilent(server.port));
           else say(kind === 'none' ? texts.noAddressYet(log.path) : texts.addressLost(log.path));

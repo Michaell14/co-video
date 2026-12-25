@@ -522,6 +522,24 @@ entry, metered in size and rate, and one copy of the document at a time is on it
 Project creation is limited per address and hour (`MAX_CREATES_PER_HOUR`).
 [`apps/server/README.md`](../apps/server/README.md) has the numbers and the security model.
 
+**Who it is.** An address says little about a server that runs on somebody's own computer: a tunnel
+gives it another one after each start, and the old one may lead to somebody else then. So a server
+has a key pair that it keeps for good (`identity.ts`), and is known by 22 characters made from the
+public half, its id. `POST /api/identity` has it sign the address the client dialled together with a
+word the client made up. It signs only for addresses it knows to be its own, so a server in the
+middle that passes the question on gets nothing it can use. `checkIdentity` in
+`packages/core/src/protocol.ts` is the client's half, and "A server for each project" in section 4
+says what the editor makes of it.
+
+**Sharing from a computer.** The share command (`src/share`) is this server with a few things around
+it: it lets projects be stored only with a key, listens on the computer itself alone, gets a web
+address from a tunnel and watches over it (`keeper.ts`), and opens the editor with a link that hands
+over the key. The address is announced once the server with the right id has answered there; one of
+the person's own (`--url`) stands after a minute even if it cannot be reached from the inside. In a
+clone (`pnpm share`) the server serves the editor too. The one file the free site offers has the
+address of the hosted editor built in instead (`buildShare` in `apps/server/build.mjs`) and needs
+nothing beside it.
+
 **Deleting.** The owner's link deletes a project for everyone (`DELETE /api/projects/:id`). The
 server first records the id under `deleted/` and from that moment answers every request and
 connection for the project with `410`; then it closes the rooms without saving them (close code
@@ -1032,7 +1050,8 @@ when it starts.
 ## 4. The editor (`apps/editor`)
 
 - **Session** owns everything that exists while a project is open: documents, IndexedDB
-  persistence, the sync providers, presence, media storage and the player.
+  persistence, the sync providers, presence, media storage and the player. It also knows which server
+  the project is on (see "A server for each project" below).
 - **Local state** (selection, zoom, tool, panels, the drag preview, which compound clips are open)
   lives in a small Zustand store and is never synced.
 - **Commands** (`state/commands.ts`) are the single implementation behind the keyboard, menus,
@@ -1191,6 +1210,100 @@ closes its rooms, and the owner is not told by their own editor that its owner d
 session also follows the project list: when the copy on the device has gone as well, deleted in
 another tab, it stops writing and shows the project as not available, and never lists it again.
 
+**A server for each project.** There are two kinds of editor build. One belongs to a server, its
+home: the origin it was loaded from, or `VITE_SERVER_URL`. The other is the hosted editor
+(`VITE_SERVER_URL=none`, `isHosted`). It belongs to none, and each shared project names the server
+it is on. A build is one or the other and never both, so nothing in the first kind has to ask which
+server is meant. Every address of a server is made in `session/api.ts`, by a `Server` object. There
+is one such object for each address and id (`homeServer`, `serverAt`, `serverOf`), so that what one
+part of the editor finds out about a server holds for all of them. In the hosted editor a link
+carries the server's origin and its id (`s` and `v`, `session/links.ts`), and so does the project's
+entry in the list (`ProjectEntry` in `session/registry.ts`). Both come and go with the token they
+belong to.
+
+The servers the hosted editor meets are other people's computers, so none of them is told a token or
+a key before it has shown who it is (`Server.identify`). After that contact holds for as long as a
+connection to it is open, or for ten seconds without one. A request that gets no answer, an answer
+that is not in the server's own words and a connection that closes all end it (`Server.lose`), and
+the next request asks again. `Server.room` hands the sync provider a function in place of an
+address, because it has to ask before every connection. What such a server answers is read up to a
+limit and has to have the shape that was asked for. A player element cannot ask by itself, so it is
+given an address there only while contact holds (`SessionMeta.contact`). Whatever keeps the editor
+from a server has a name (`Trouble`), and none of these says anything about the link: that is judged
+by the right server or not at all. The home server is trusted as the page that came from it is, and
+nothing of this applies to it.
+
+**The own server.** A project can be shared from the home server, or in the hosted editor from the
+person's own, whose create key this browser holds (`session/ownServer.ts`). The key comes in the
+link the share command opens (`#/connect`), and is kept once the server has shown its id and has
+taken the key. `publishPlace` (`session/place.ts`) says where a project would go and, when it could
+not, what is missing (`PlaceState`). That server is mostly on the same computer, and browsers have
+begun to ask before a page from the internet may reach a program there. The editor looks up what the
+browser would do (`session/localNetwork.ts`) and never brings the question up by itself. Only a
+press does, and while the question is on the screen there is no time limit.
+
+**When a server moves.** `Session.chooseServer` tries the address the project list has and then the
+one the link names. Once the server with the same id has signed for the new address, everything that
+is on it moves in the list at once, links that were set aside included (`registry.moveServer`), and
+other tabs go there too (`Session.followServer`). A link with another id leads to another computer.
+That is said, and that computer is not told anything. An invite link is made with the address the
+server has at that moment (`Session.inviteLink`), and the list remembers which one that was
+(`sharedAt`), which tells a link that leads nowhere any more from one that still does.
+
+**A link to a project that is here already.** Someone can hold a project as their own copy and be
+sent a link to it: their link was refused once, say. In the hosted editor joining is a question
+then, because a merge cannot be taken back. With a yes the copy is first kept as a project of its
+own, comments and media included (`Session.keepCopy`), and when the device has no room for that
+nothing is joined.
+
+**Publishing.** A project made on the device has an id of its own, and the server gives it another.
+So publishing is a move (`Session.publish`). The project is made on the server, both documents are
+stored under the new id, merged with what other tabs have stored of them, and read back, since a
+full database does not say that it kept nothing. Should that fail, the project on the server is
+taken back and the local one is as it was. Then the new entry goes on the list, a note of where the
+project went is left (`session/moves.ts`), the old entry goes, and the media follow. This order
+means that whoever hears of the note finds the project it leads to, and whoever sees the old entry
+go finds the note.
+
+**Publishing with several tabs.** Other tabs may have the project open under its old id. Each of
+them hears of the note and goes after it (`Session.followMove`): it stops writing to the list,
+merges what it alone has into the new place, and opens the project there. Three Web Locks keep the
+tabs out of each other's way. `tandem.publish.<id>` lets one of them publish at a time, and one that
+had to wait finds the note and makes no second project. `tandem.move.<id>` lets one of them move the
+files. `tandem.open.<id>` is held by every session for as long as it has the project open, and the
+old copy is deleted by whoever gets that lock alone. That happens ten seconds after the move at the
+earliest (`deleteMoved`), because a browser can take a few seconds to put the new list on the disk.
+If the tab is closed before, the next start finishes the move (`sweepMoved`): it brings over what is
+there under the old id only, and leaves everything as it is when there is no room for it. On a page
+over plain HTTP there are no such locks. The old copy then goes after the ten seconds, and the note
+at a start an hour or more later.
+
+The project list is one value in local storage that every tab writes, so each change is made to the
+list as storage has it at that moment (`readNow` in `session/registry.ts`). A tab that has not heard
+of a move could still bring the old entry back, so an id with a note is left off as long as the
+project it leads to is on the list. And the tab that published puts the new entry back for two
+seconds should another tab's list lack it (`registry.insist`), because it holds the only link the
+owner has.
+
+**The hosted build.** `pnpm build:hosted --url <address>` (`scripts/build-hosted.mjs`) makes one
+folder that any host of plain files can serve: the website, the hosted editor under `app/`, the
+share command as a single file and the two scripts that fetch it. The address is built into all of
+them. On `main`, once the tests have passed, CI puts it on GitHub Pages. Three things are different
+on such a host.
+
+- It sends none of our headers. The page carries its Content-Security-Policy in a `<meta>` tag
+  instead (`apps/editor/hostedPage.ts`). Both ways of saying it start from one list
+  (`packages/core/src/pagePolicy.ts`). The hosted editor's also lets in every `https:` and `wss:`
+  address and `localhost`, because that is where the servers are. A tag cannot say who may frame the
+  page, and has no Permissions-Policy.
+- It knows no routes. Every screen of the editor stands behind the `#` of one address, which also
+  keeps tokens out of what the browser sends to the host.
+- All project pages of one GitHub account share an origin, and with it the cache storage. The name
+  of the service worker's cache holds the path it works for, and a worker reads and deletes only its
+  own. The host also has browsers keep every file for ten minutes, the page included, so the worker
+  asks for the page past the browser's cache, and keeps it for offline use only if it names files of
+  the worker's own build.
+
 **Not saving.** A connection can be open and the work still not reach the server: the document has
 reached the size the server allows, the server has no memory for more, or one change is more than
 it takes in a message. The server ends such a connection with close code `1009` and says why first.
@@ -1246,14 +1359,14 @@ bundle; the editor chunk is warmed in the background while you choose a project.
 
 ## 5. Testing strategy
 
-| Layer   | What is checked                                                                                                                                                                                                                                                                                                                                                                    | Where                                                                                                                                                                                            |
-| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Model   | timecode, keyframes, every edit operation, the clock of a speed ramp, compound clips (operations, frames, the sound plan, several people at once, random sessions from fixed seeds), CRDT convergence, per-user undo, hostile input                                                                                                                                                | `packages/core/test`                                                                                                                                                                             |
-| Server  | auth, roles, sync, persistence across restart and torn logs, resumable media, versions, connection limits, deleting projects and versions, the sweep of unused media, who is kept out by the layout number                                                                                                                                                                         | `apps/server/test`                                                                                                                                                                               |
-| Engine  | all shaders compile and draw, geometry and colour, frame accuracy, HDR code values, memory held, context loss, title wrapping, sound that will not decode, sound along a speed ramp and at kept pitch, compound clips against the clips they were made of, a project from before compound clips against its stored picture and schedule, exports inspected with ffprobe and ffmpeg | `e2e/engine*.spec.ts`, `packages/engine/test`                                                                                                                                                    |
-| Editor  | the parts that are plain functions: panel layout, layers and focus, access, the transfer queue, timing, shortcuts, the service worker, the title field's geometry, the typing history, the ramp graph's arithmetic, what the lanes draw where; and the uploader against a real server                                                                                              | `apps/editor/test`                                                                                                                                                                               |
-| Product | mouse-driven editing, reload persistence, panels and dialogs from the keyboard, export, multi-user sessions with roles, typing into titles, deleting, speed ramps, compound clips, pages of an older build                                                                                                                                                                         | `e2e/editor.spec.ts`, `e2e/collab.spec.ts`, `e2e/text-edit.spec.ts`, `e2e/delete.spec.ts`, `e2e/ramp*.spec.ts`, `e2e/compound*.spec.ts`, `e2e/schema-gate.spec.ts` and the other specs in `e2e/` |
-| Build   | the production build in a browser: the site, its menu and notices, the editor under `/app/`, security headers, service worker, no network                                                                                                                                                                                                                                          | `e2e/smoke` (`pnpm test:smoke`)                                                                                                                                                                  |
+| Layer   | What is checked                                                                                                                                                                                                                                                                                                                                                                    | Where                                                                                                                                                                                                                    |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Model   | timecode, keyframes, every edit operation, the clock of a speed ramp, compound clips (operations, frames, the sound plan, several people at once, random sessions from fixed seeds), CRDT convergence, per-user undo, hostile input                                                                                                                                                | `packages/core/test`                                                                                                                                                                                                     |
+| Server  | auth, roles, sync, persistence across restart and torn logs, resumable media, versions, connection limits, deleting projects and versions, the sweep of unused media, who is kept out by the layout number, identity and create key, one server to a data directory, the share command against stand-ins for the tunnel and the downloads                                          | `apps/server/test`                                                                                                                                                                                                       |
+| Engine  | all shaders compile and draw, geometry and colour, frame accuracy, HDR code values, memory held, context loss, title wrapping, sound that will not decode, sound along a speed ramp and at kept pitch, compound clips against the clips they were made of, a project from before compound clips against its stored picture and schedule, exports inspected with ffprobe and ffmpeg | `e2e/engine*.spec.ts`, `packages/engine/test`                                                                                                                                                                            |
+| Editor  | the parts that are plain functions: panel layout, layers and focus, access, the transfer queue, timing, shortcuts, the service worker, the title field's geometry, the typing history, the ramp graph's arithmetic, what the lanes draw where; the uploader against a real server; links, servers that are not who they say, connecting, moving to another id                      | `apps/editor/test`                                                                                                                                                                                                       |
+| Product | mouse-driven editing, reload persistence, panels and dialogs from the keyboard, export, multi-user sessions with roles, typing into titles, deleting, speed ramps, compound clips, pages of an older build, the hosted editor with servers that move, end or are somebody else's                                                                                                   | `e2e/editor.spec.ts`, `e2e/collab.spec.ts`, `e2e/text-edit.spec.ts`, `e2e/delete.spec.ts`, `e2e/ramp*.spec.ts`, `e2e/compound*.spec.ts`, `e2e/schema-gate.spec.ts`, `e2e/servers*.spec.ts` and the other specs in `e2e/` |
+| Build   | the production build in a browser: the site, its menu and notices, the editor under `/app/`, security headers, service worker, no network; the free site as GitHub Pages serves it                                                                                                                                                                                                 | `e2e/smoke` (`pnpm test:smoke`), `e2e/hosted` (`pnpm test:hosted`)                                                                                                                                                       |
 
 The engine tests run through a bare "lab" page (`apps/editor/lab.html`) that exposes the engine
 without the editor around it. WebGL runs on SwiftShader, so the suite needs no GPU.

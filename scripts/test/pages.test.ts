@@ -89,6 +89,10 @@ describe('the address of the site, asked of GitHub', () => {
 describe('the job that publishes the site', () => {
   const workflow = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8').replace(/\r\n/g, '\n');
   const job = /\n {2}pages:\n([\s\S]*?)(?=\n {2}\w+:\n|$)/.exec(workflow)![1]!;
+  const steps = job
+    .slice(job.indexOf('\n    steps:\n'))
+    .split(/\n {6}- /)
+    .slice(1);
 
   it('runs for what is on main and has passed the tests, and never for a pull request', () => {
     const condition = / {4}if: >-\n((?: {6}.*\n)+)/.exec(job)![1]!.replace(/\s+/g, ' ').trim();
@@ -110,11 +114,30 @@ describe('the job that publishes the site', () => {
     expect([...job.matchAll(/^\s+[\w-]+: write$/gm)]).toHaveLength(2);
   });
 
+  it('runs no action but GitHub’s own', () => {
+    const used = [...job.matchAll(/\buses:\s*(\S+)/g)].map((match) => match[1]!);
+    expect(used.length).toBeGreaterThan(3);
+    // An action of somebody else goes by a tag that they can move to other code at any time.
+    for (const action of used) expect(action).toMatch(/^actions\/[\w-]+@v\d+$/);
+  });
+
+  it('gets pnpm from Corepack, in the version the repository names', () => {
+    const { packageManager } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+      packageManager: string;
+    };
+    expect(packageManager).toMatch(/^pnpm@\d+\.\d+\.\d+(\+sha\d+\.\w+)?$/);
+    // Node 25 is the first without Corepack.
+    const node = Number(/^ {10}node-version: (\d+)$/m.exec(job)?.[1]);
+    expect(node).toBeGreaterThanOrEqual(20);
+    expect(node).toBeLessThan(25);
+    const at = (step: string): number => steps.findIndex((one) => one.startsWith(step));
+    const enabled = at('run: corepack enable\n');
+    expect(enabled).toBeGreaterThan(at('uses: actions/setup-node@'));
+    // Nothing needs pnpm before that, `cache: pnpm` of setup-node included.
+    expect(steps.findIndex((one) => /\bpnpm\b/.test(one.replace(/^\s*#.*$/gm, '')))).toBe(enabled + 1);
+  });
+
   it('does nothing after the question for the address while Pages is off, and so is not a failure', () => {
-    const steps = job
-      .slice(job.indexOf('\n    steps:\n'))
-      .split(/\n {6}- /)
-      .slice(1);
     const asks = steps.findIndex((step) => /^ {8}id: site$/m.test(step));
     expect(asks).toBeGreaterThan(-1);
     expect(steps.length - asks).toBeGreaterThan(4);
