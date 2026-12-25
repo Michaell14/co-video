@@ -26,7 +26,12 @@ export default defineConfig({
   reporter: REPORTERS,
   use: {
     baseURL: `http://localhost:${EDITOR_PORT}`,
-    storageState: onboarded(`http://localhost:${EDITOR_PORT}`, `http://localhost:${HOSTED_PORT}`),
+    storageState: onboarded(
+      `http://localhost:${EDITOR_PORT}`,
+      `http://localhost:${HOSTED_PORT}`,
+      // The hosted editor under a name that is not this computer's own: `WEBSITE` in e2e/own-servers.ts.
+      `http://editor.localhost:${HOSTED_PORT}`,
+    ),
     viewport: { width: 1440, height: 900 },
     acceptDownloads: true,
     // Every attempt is recorded and the recording is kept only when the attempt failed, so the

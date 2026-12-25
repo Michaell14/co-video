@@ -684,6 +684,44 @@ test.describe('the guide', () => {
     expect(errors.filter((e) => !e.includes('net::ERR_FAILED'))).toEqual([]);
   });
 
+  test('says what is in the way where nothing can be shared', async ({ page }) => {
+    await noReloads(page);
+    const answers = async (health: object | null): Promise<void> => {
+      await page.unroute('**/api/health');
+      await page.route('**/api/health', (route) =>
+        health
+          ? route.fulfill({ json: { ok: true, name: 'tandem', version: '1', ...health } })
+          : route.abort(),
+      );
+      await page.reload();
+      await page.getByRole('banner').getByRole('button', { name: 'Guide' }).click();
+      await guide(page).getByRole('tab', { name: 'Edit with friends' }).click();
+    };
+    await page.goto('/');
+    const text = guide(page).getByRole('tabpanel');
+    await answers({ create: 'closed' });
+    await expect(text).toHaveText('The server this editor belongs to does not take new projects.');
+    await answers({ create: 'key' });
+    await expect(text).toHaveText('To share from here, open the link the command window shows.');
+    // A copy of one's own whose server is not running is started with the steps.
+    await answers(null);
+    await expect(text.locator('.steps')).toContainText('pnpm share');
+    await expect(text).toContainText('Your computer has to be on');
+
+    // Under any other name it is somebody else's server.
+    const elsewhere = new URL(page.url());
+    elsewhere.hostname = 'friend.localhost';
+    await page.goto(elsewhere.href);
+    await answers(null);
+    await expect(text).toHaveText(
+      'The server this editor belongs to cannot be reached right now. Projects are shared from there.',
+    );
+    await answers({ create: 'key' });
+    await expect(text).toHaveText(
+      'Only the person who runs the server this editor belongs to can share new projects from it.',
+    );
+  });
+
   test('tells the truth about joining a project', async ({ page, browser }) => {
     await noReloads(page);
     await newProject(page);

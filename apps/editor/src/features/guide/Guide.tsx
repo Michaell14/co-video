@@ -154,16 +154,15 @@ function WithFriendsPage() {
       </>
     );
   if (place === null) return <p>One moment…</p>;
-  if (place !== 'ready')
-    return (
-      <p>
-        {place === 'away'
-          ? 'The server this editor belongs to cannot be reached right now. Projects are shared from there.'
-          : place === 'closed'
-            ? 'The server this editor belongs to does not take new projects.'
-            : 'Only the person who runs the server this editor belongs to can share new projects from it.'}
-      </p>
-    );
+  if (place !== 'ready') {
+    let why = 'Only the person who runs the server this editor belongs to can share new projects from it.';
+    if (place === 'away')
+      why = 'The server this editor belongs to cannot be reached right now. Projects are shared from there.';
+    else if (place === 'closed') why = 'The server this editor belongs to does not take new projects.';
+    // On the computer it runs on, that person is most likely the one who reads this.
+    else if (pageIsLocal()) why = 'To share from here, open the link the command window shows.';
+    return <p>{why}</p>;
+  }
   return (
     <>
       <SendTheLink />
