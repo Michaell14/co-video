@@ -1,5 +1,6 @@
 /** Projects that go on under another id: the note that says where to, and who still has the old one open. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
 import { standInPage, type FakePage } from './strangers';
 
 const KEY = 'tandem.moved.v1';
@@ -8,6 +9,49 @@ let page: FakePage;
 
 // What the list says to the person comes from the components, which need a document.
 vi.mock('../src/ui/core', () => ({ toast: () => {} }));
+
+/** What the databases of a device hold, by name, and whether the disk takes any more. */
+const disk = vi.hoisted(() => ({ databases: new Map<string, Uint8Array[]>(), full: false }));
+
+/** The documents on that disk. Like the real thing it says nothing of a write that found no room. */
+vi.mock('y-indexeddb', () => ({
+  IndexeddbPersistence: class {
+    synced = false;
+    readonly whenSynced: Promise<void>;
+    constructor(
+      private readonly name: string,
+      private readonly doc: Y.Doc,
+    ) {
+      this.whenSynced = Promise.resolve().then(() => {
+        for (const update of disk.databases.get(name) ?? []) Y.applyUpdate(doc, update, this);
+        this.write(Y.encodeStateAsUpdate(doc));
+        this.synced = true;
+        doc.on('update', this.write);
+      });
+    }
+    private readonly write = (update: Uint8Array): void => {
+      if (!disk.full) disk.databases.set(this.name, [...(disk.databases.get(this.name) ?? []), update]);
+    };
+    async destroy(): Promise<void> {
+      await this.whenSynced;
+      this.doc.off('update', this.write);
+    }
+  },
+}));
+
+/** A document with some words in it, going on from what is in `before`. */
+function saying(words: string[], before?: Uint8Array): Uint8Array {
+  const doc = new Y.Doc();
+  if (before) Y.applyUpdate(doc, before);
+  for (const word of words) doc.getMap('words').set(word, true);
+  return Y.encodeStateAsUpdate(doc);
+}
+/** The words that are stored for a project. */
+function words(id: string, kind = 'project'): string[] {
+  const doc = new Y.Doc();
+  for (const update of disk.databases.get(`tandem:${id}:${kind}`) ?? []) Y.applyUpdate(doc, update);
+  return Array.from(doc.getMap('words').keys()).sort();
+}
 
 /** The browser's locks, as far as they are used here: shared ones and one that waits for them to go. */
 class FakeLocks {
@@ -43,6 +87,8 @@ async function load(locks: unknown = new FakeLocks()) {
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
 
 afterEach(() => {
+  disk.databases.clear();
+  disk.full = false;
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -169,14 +215,15 @@ describe('deleting what is left of it', () => {
     vi.stubGlobal('indexedDB', {
       deleteDatabase(name: string) {
         databases.push(name);
+        disk.databases.delete(name);
         const request: { onsuccess?: () => void } = {};
         queueMicrotask(() => request.onsuccess?.());
         return request;
       },
     });
     const { registry } = await import('../src/session/registry');
-    const { deleteMoved, sweepMoved } = await import('../src/session/projects');
-    return { moves, holdOpen, databases, registry, deleteMoved, sweepMoved };
+    const { arrived, deleteMoved, mergeStored, sweepMoved } = await import('../src/session/projects');
+    return { moves, holdOpen, databases, registry, arrived, deleteMoved, mergeStored, sweepMoved };
   }
 
   it('keeps the note until every tab must have heard of it', async () => {
@@ -186,7 +233,7 @@ describe('deleting what is left of it', () => {
     const made = registry.upsert({ id: 'new', token: 't' });
     moves.leave('old', 'new');
     registry.remove('old');
-    const done = deleteMoved('old');
+    const done = deleteMoved('old', 'new');
     await vi.advanceTimersByTimeAsync(5000);
     expect(databases).toEqual(['tandem:old:project', 'tandem:old:review']);
     expect(moves.to('old')).toBe('new');
@@ -202,6 +249,10 @@ describe('deleting what is left of it', () => {
     const { moves, holdOpen, databases, registry, sweepMoved } = await loadProjects();
     const at = (ms: number) => ({ to: 'new', at: Date.now() - ms });
     page.storage.setItem(LIST, JSON.stringify([{ id: 'old' }]));
+    // It may be on its way to the list this very moment, from the tab that publishes it.
+    page.storage.setItem(KEY, JSON.stringify({ old: at(100) }));
+    await sweepMoved();
+    expect(moves.to('old')).toBe('new');
     page.storage.setItem(KEY, JSON.stringify({ old: at(60_000) }));
     await sweepMoved();
     expect(databases).toEqual([]);
@@ -218,6 +269,71 @@ describe('deleting what is left of it', () => {
       'tandem:young:project',
     ]);
     expect(moves.list().map(({ from }) => from)).toEqual(['young', 'open']);
+  });
+
+  /** Published by a tab that was closed right after it, with something still under the old id. */
+  async function leftBehind() {
+    const all = await loadProjects();
+    const copied = saying(['one']);
+    disk.databases.set('tandem:old:project', [saying(['late'], copied)]);
+    disk.databases.set('tandem:old:review', [saying(['a comment'])]);
+    disk.databases.set('tandem:new:project', [saying(['since'], copied)]);
+    page.storage.setItem(LIST, JSON.stringify([{ id: 'new' }]));
+    page.storage.setItem(KEY, JSON.stringify({ old: { to: 'new', at: Date.now() - 60_000 } }));
+    return all;
+  }
+
+  it('brings along first what a tab changed that was closed before it had heard of the move', async () => {
+    const { arrived, databases, moves, sweepMoved } = await leftBehind();
+    void sweepMoved();
+    // Whoever opens the project meanwhile waits for it.
+    await arrived('new');
+    expect(words('new')).toEqual(['late', 'one', 'since']);
+    expect(words('new', 'review')).toEqual(['a comment']);
+    expect(databases).toEqual(['tandem:old:project', 'tandem:old:review']);
+    expect(moves.list()).toEqual([]);
+  });
+
+  it('waits for another time when there is no room for that', async () => {
+    const { databases, moves, registry, sweepMoved } = await leftBehind();
+    disk.full = true;
+    await sweepMoved();
+    expect(databases).toEqual([]);
+    expect(words('old')).toEqual(['late', 'one']);
+    expect(moves.to('old')).toBe('new');
+    disk.full = false;
+    await sweepMoved();
+    expect(words('new')).toEqual(['late', 'one', 'since']);
+    expect(databases).toEqual(['tandem:old:project', 'tandem:old:review']);
+
+    // Deleted since, the project it went to gets nothing back.
+    page.otherTab(LIST, '[]');
+    page.storage.setItem(KEY, JSON.stringify({ gone: { to: 'new', at: 1 } }));
+    disk.databases.clear();
+    disk.databases.set('tandem:gone:project', [saying(['one'])]);
+    await sweepMoved();
+    expect(Array.from(disk.databases.keys())).toEqual([]);
+    expect(registry.list()).toEqual([]);
+  });
+
+  it('says so when a document found no room, and asks no more of one with a gap in it', async () => {
+    const { mergeStored } = await loadProjects();
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, saying(['one']));
+    disk.full = true;
+    await expect(mergeStored('new', 'project', doc)).rejects.toThrow('no room');
+    disk.full = false;
+    await mergeStored('new', 'project', doc);
+    expect(words('new')).toEqual(['one']);
+    // Part of what it was made of never arrived, which is no reason to keep the rest from being stored.
+    const steps: Uint8Array[] = [];
+    const source = new Y.Doc();
+    source.on('update', (update: Uint8Array) => steps.push(update));
+    for (const word of ['a', 'b', 'c']) source.getMap('words').set(word, true);
+    Y.applyUpdate(doc, steps[0]);
+    Y.applyUpdate(doc, steps[2]);
+    await mergeStored('new', 'project', doc);
+    expect(words('new')).toEqual(['a', 'one']);
   });
 
   it('cannot tell in a browser without locks', async () => {

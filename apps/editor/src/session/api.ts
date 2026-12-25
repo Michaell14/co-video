@@ -257,8 +257,11 @@ export class Server {
     for (let tries = 0; tries < 3; tries++) {
       const { era } = this;
       const answer = await whoAnswers(this.base, limit);
-      if ('trouble' in answer) return this.failed(answer.trouble);
-      if (answer.id !== this.serverId) return this.failed('other');
+      if ('trouble' in answer || answer.id !== this.serverId) {
+        // What is still on its way to an earlier question is about somebody who has gone since.
+        this.era++;
+        return this.failed('trouble' in answer ? answer.trouble : 'other');
+      }
       if (era !== this.era) continue;
       this.trouble = null;
       this.shown = true;

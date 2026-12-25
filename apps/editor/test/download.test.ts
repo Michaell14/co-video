@@ -1,6 +1,6 @@
 /** Files that come from somebody else's server: how they are asked for, and how much is let in. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FakeNetwork, Identity, standInPage, type Answer } from './strangers';
+import { FakeNetwork, Identity, json, standInPage, type Answer } from './strangers';
 
 const HERE = 'https://quiet-lake-1234.trycloudflare.com';
 const TOKEN = 'eyJwIjoieCJ9.c2VjcmV0';
@@ -16,11 +16,14 @@ async function rig(answer: Answer, identity = right) {
   vi.resetModules();
   standInPage('https://editor.example/', true);
   /** What was written to the device, and whether it was kept. */
-  const device = { bytes: 0, kept: false };
+  const device = { bytes: 0, kept: false, full: false };
   const file = {
     getFile: async () => new File([], 'a1'),
     createWritable: async () => ({
-      write: async (chunk: Uint8Array) => void (device.bytes += chunk.byteLength),
+      write: async (chunk: Uint8Array) => {
+        if (device.full) throw new DOMException('full', 'QuotaExceededError');
+        device.bytes += chunk.byteLength;
+      },
       close: async () => void (device.kept = true),
       abort: async () => {},
     }),
@@ -61,8 +64,30 @@ describe('a file on somebody else’s server', () => {
     };
     const flood = await rig(media(flooding));
     expect(await flood.store.download('a1', 3 * chunk)).toBe('failed');
-    expect(flood.device).toEqual({ bytes: 3 * chunk, kept: false });
+    expect(flood.device).toMatchObject({ bytes: 3 * chunk, kept: false });
     expect(flood.store.get('a1').transferError).toContain('larger than the project says');
+  });
+
+  it('costs contact with it when the connection breaks off, and not when it is this device or that file', async () => {
+    const pieces = (last: (c: ReadableStreamDefaultController) => void): (() => BodyInit) => {
+      let sent = 0;
+      return () => new ReadableStream({ pull: (c) => (++sent > 1 ? last(c) : c.enqueue(new Uint8Array(4))) });
+    };
+    const full = await rig(media(() => FILE));
+    full.device.full = true;
+    expect(await full.store.download('a1', FILE.length)).toBe('retry');
+    expect(full.server.inContact).toBe(true);
+
+    const sick = await rig(({ what }) =>
+      what.startsWith('GET ') ? json({ error: 'internal server error' }, 500) : undefined,
+    );
+    expect(await sick.store.download('a1', FILE.length)).toBe('retry');
+    expect(sick.server.inContact).toBe(true);
+
+    const gone = await rig(media(pieces((c) => c.error(new TypeError('network error')))));
+    expect(await gone.store.download('a1', FILE.length)).toBe('retry');
+    expect(gone.device.kept).toBe(false);
+    expect(gone.server.inContact).toBe(false);
   });
 
   it('is not asked for at the address of the server when another one is there', async () => {

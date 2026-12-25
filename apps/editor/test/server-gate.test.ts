@@ -203,6 +203,31 @@ describe('a server on somebody’s computer', () => {
     expect(answers).toBe(2);
   });
 
+  it('is not taken for the one by an answer that is older than the latest', async () => {
+    const { api } = await load();
+    const server = api.serverAt(HERE, right.id);
+    let go = (): void => {};
+    const held = new Promise<void>((resolve) => (go = resolve));
+    let asked = 0;
+    net.put(HERE, right, async ({ what, init }) => {
+      if (what !== IDENTITY || ++asked > 1) return undefined as never;
+      const { address, nonce } = JSON.parse(String(init.body));
+      await held;
+      return json(right.answer(address, nonce));
+    });
+    const early = server.identify();
+    await vi.waitFor(() => expect(asked).toBe(1));
+    // Somebody else has the address by now, and says so to whoever pressed for it.
+    net.put(HERE, wrong, well);
+    expect(await server.identify(new AbortController().signal)).toBe('other');
+    // What the first said before it went comes only now.
+    go();
+    expect(await early).toBe('other');
+    expect(server.inContact).toBe(false);
+    await expect(server.projectInfo('p1', TOKEN)).rejects.toBeInstanceOf(api.NotReached);
+    expect(net.told(HERE, TOKEN)).toBe(false);
+  });
+
   it('is said to be away, or another, and why', async () => {
     const { api } = await load();
     const trouble = async (answer: Answer | null, identity: Identity | null = null) => {

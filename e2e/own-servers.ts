@@ -1,0 +1,283 @@
+/**
+ * The hosted editor, which has no server of its own, and the servers people run on their computers:
+ * real ones, each with a data directory and a port of its own, and strangers that answer in their
+ * place and write down what they are told.
+ */
+import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { spawn } from 'node:child_process';
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join as joinPath } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { noReloads, trackErrors } from './helpers';
+
+const EDITOR_PORT = Number(process.env.TANDEM_E2E_EDITOR_PORT ?? 5273);
+export const HOSTED = `http://localhost:${Number(process.env.TANDEM_E2E_HOSTED_PORT ?? EDITOR_PORT + 100)}/`;
+const SERVER_DIR = joinPath(dirname(fileURLToPath(import.meta.url)), '..', 'apps', 'server');
+
+/** What a test has started and opened, to be put away when it is over, however it ends. */
+const leave: (() => Promise<unknown> | void)[] = [];
+/** What pages of the hosted editor asked of the place they came from. */
+const askedItself: string[] = [];
+
+/** To be called once by every file that uses what is in here: it puts away what each test leaves. */
+export function putAwayAfterEach(): void {
+  test.afterEach(async () => {
+    for (const go of leave.splice(0).reverse()) await go();
+    expect(askedItself.splice(0)).toEqual([]);
+  });
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve) => {
+    const probe = createNetServer().listen(0, '127.0.0.1', () => {
+      const { port } = probe.address() as AddressInfo;
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+export interface OwnServer {
+  /** Where it is reached: `http://localhost:<port>`. */
+  address: string;
+  port: number;
+  id: string;
+  key: string;
+  dataDir: string;
+  /** The link its window shows, for connecting an editor to it. */
+  connect: string;
+  stop(): Promise<void>;
+}
+
+/** Somebody's own server. With `again`, the same one as before: on another port, or on the one named. */
+export async function startServer(again?: OwnServer, port?: number): Promise<OwnServer> {
+  const dataDir = again?.dataDir ?? mkdtempSync(joinPath(tmpdir(), 'tandem-own-'));
+  if (!again) leave.push(() => rmSync(dataDir, { recursive: true, force: true, maxRetries: 3 }));
+  const at = port ?? (await freePort());
+  const address = `http://localhost:${at}`;
+  const key = again?.key ?? randomBytes(32).toString('base64url');
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
+    cwd: SERVER_DIR,
+    env: {
+      ...process.env,
+      HOST: '127.0.0.1',
+      PORT: String(at),
+      DATA_DIR: dataDir,
+      PUBLIC_URL: address,
+      TANDEM_CREATE_KEY: key,
+      CORS_ORIGIN: new URL(HOSTED).origin,
+      EDITOR_DIST: 'none',
+      SITE_DIST: 'none',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let complaints = '';
+  child.stderr.on('data', (chunk: Buffer) => (complaints += chunk.toString()));
+  const stop = (): Promise<void> =>
+    new Promise((done) => {
+      if (child.exitCode !== null || child.signalCode !== null) return done();
+      child.once('exit', () => done());
+      child.kill('SIGTERM');
+    });
+  leave.push(stop);
+  await new Promise<void>((resolve, reject) => {
+    child.stdout.on('data', (chunk: Buffer) => chunk.toString().includes('listening on') && resolve());
+    child.once('error', reject);
+    child.once('exit', (code) => reject(new Error(`the server stopped (${code}): ${complaints}`)));
+  });
+  const answer = await fetch(`${address}/api/identity`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ address, nonce: randomBytes(32).toString('base64url') }),
+  });
+  const { server } = (await answer.json()) as { server: string };
+  const id = serverIdOf(Buffer.from(server, 'base64url'));
+  const connect = `${HOSTED}#/connect?l=${at}&k=${key}&v=${id}`;
+  return { address, port: at, id, key, dataDir, connect, stop };
+}
+
+const serverIdOf = (spki: Buffer): string =>
+  createHash('sha256').update(spki).digest().subarray(0, 16).toString('base64url');
+
+export interface Stranger {
+  address: string;
+  id: string;
+  /** Everything it was sent: method and address, headers and body of each request. */
+  heard: string[];
+  stop(): Promise<void>;
+}
+
+/**
+ * Somebody else's server. It is a well made one: it proves who it is, and says yes to everything
+ * and everyone. Whatever a page sends there it has.
+ */
+export async function startStranger(port = 0): Promise<Stranger> {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const spki = publicKey.export({ type: 'spki', format: 'der' });
+  const heard: string[] = [];
+  const sockets = new Set<Socket>();
+  const server = createServer((req, res) => {
+    let body = '';
+    req.setEncoding('latin1').on('data', (chunk: string) => (body += chunk));
+    req.on('end', () => {
+      if (req.method !== 'OPTIONS')
+        heard.push(`${req.method} ${req.url} ${JSON.stringify(req.headers)} ${body}`);
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Headers', '*, Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, PUT, POST, DELETE');
+      res.setHeader('Content-Type', 'application/json');
+      let answer: object = { ok: true, name: 'tandem', version: '1', id: 'p', role: 'owner', token: 'a.b' };
+      if (req.method === 'POST' && req.url === '/api/identity') {
+        const { address, nonce } = JSON.parse(body) as { address: string; nonce: string };
+        const signature = sign('sha256', Buffer.from(`tandem-server-v1\n${address}\n${nonce}`), {
+          key: privateKey,
+          dsaEncoding: 'ieee-p1363',
+        });
+        answer = { server: spki.toString('base64url'), signature: signature.toString('base64url') };
+      }
+      res.end(JSON.stringify(answer));
+    });
+  });
+  server.on('connection', (socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+  });
+  server.on('upgrade', (req, socket) => {
+    heard.push(`UPGRADE ${req.url} ${JSON.stringify(req.headers)}`);
+    socket.destroy();
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', resolve);
+  });
+  const stop = (): Promise<void> =>
+    new Promise((done) => {
+      server.close(() => done());
+      for (const socket of sockets) socket.destroy();
+    });
+  leave.push(stop);
+  const { port: at } = server.address() as AddressInfo;
+  return { address: `http://localhost:${at}`, id: serverIdOf(spki), heard, stop };
+}
+
+/** What a stranger may have been sent and no more: the question who it is, with nothing of ours in it. */
+export function expectOnlyQuestions(stranger: Stranger, ...secrets: string[]): void {
+  for (const request of stranger.heard) {
+    expect(request).toMatch(/^POST \/api\/identity /);
+    for (const secret of secrets) expect(request).not.toContain(secret);
+  }
+}
+
+/** Somebody with a browser of their own, on the hosted editor. */
+export async function person(
+  browser: Browser,
+): Promise<{ page: Page; context: BrowserContext; errors: string[] }> {
+  const context = await browser.newContext();
+  leave.push(() => context.close());
+  await noReloads(context);
+  const page = await context.newPage();
+  const errors = trackErrors(page);
+  // There is nothing behind this editor, so it is never to ask there.
+  page.on('request', (r) => {
+    const { origin, pathname } = new URL(r.url());
+    if (origin === new URL(HOSTED).origin && /^\/(api|ws)\//.test(pathname)) askedItself.push(pathname);
+  });
+  return { page, context, errors };
+}
+
+export const ready = (page: Page) => page.waitForFunction(() => !!(window as any).tandem?.session?.player);
+export const connected = (page: Page) =>
+  page.waitForFunction(() => {
+    const { session } = (window as any).tandem ?? {};
+    return session?.getMeta().status === 'connected' && session.getMeta().synced;
+  });
+export const meta = (page: Page): Promise<Record<string, any>> =>
+  page.evaluate(() => {
+    const { player: _player, user: _user, ...rest } = (window as any).tandem.session.getMeta();
+    return rest;
+  });
+export const list = (page: Page): Promise<Record<string, any>[]> =>
+  page.evaluate(() => JSON.parse(localStorage.getItem('tandem.projects.v1') ?? '[]'));
+export const idOf = (page: Page): Promise<string> => page.evaluate(() => (window as any).tandem.session.id);
+export const hash = (page: Page): Promise<string> => page.evaluate(() => location.hash);
+export const invite = (page: Page, role = 'editor'): Promise<string> =>
+  page.evaluate((role) => (window as any).tandem.session.inviteLink(role), role);
+export const tokenIn = (link: string): string => new URLSearchParams(link.split('?')[1]).get('t')!;
+
+export const addTitle = (page: Page, content: string): Promise<void> =>
+  page.evaluate((content) => void (window as any).tandem.cmd.addText({ content }), content);
+export const titles = (page: Page): Promise<string[]> =>
+  page.evaluate(() =>
+    (Object.values((window as any).tandem.session.store.get().clips) as any[])
+      .flatMap((c) => (c.text ? [c.text.content] : []))
+      .sort(),
+  );
+
+export async function newHostedProject(page: Page): Promise<void> {
+  await page.goto(HOSTED);
+  await page.locator('.starter').first().click();
+  await ready(page);
+  expect(await meta(page)).toMatchObject({ shared: false, role: 'owner' });
+}
+
+/** Connect the editor of `page` to a server the way its window says to: by its link. */
+export async function connectTo(page: Page, server: OwnServer): Promise<void> {
+  await page.goto(server.connect);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect.poll(() => hash(page)).toBe('#/');
+  // The key is kept, and is nowhere in the address or in what goes back to.
+  expect(await page.evaluate(() => localStorage.getItem('tandem.own-server.v1'))).toContain(server.key);
+}
+
+/** The owner's project, shared from their server, with one title in it. */
+export async function shared(browser: Browser, server: OwnServer): Promise<Page> {
+  const { page } = await person(browser);
+  await connectTo(page, server);
+  await newHostedProject(page);
+  await addTitle(page, 'First');
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await page.getByRole('button', { name: 'Publish and share' }).click();
+  await page.waitForFunction(() => (window as any).tandem?.session?.getMeta().shared);
+  await connected(page);
+  return page;
+}
+
+/** How many clearly different colours the viewer shows. Runs in the page. */
+export async function coloursShown(): Promise<number> {
+  const scope = await (window as any).tandem.session.player.readScope(64);
+  const { data } = scope ?? { data: [] };
+  const seen = new Set<string>();
+  for (let i = 0; i < data.length; i += 4)
+    seen.add([data[i] >> 6, data[i + 1] >> 6, data[i + 2] >> 6].join());
+  return seen.size;
+}
+
+/** Let the project list and the databases of a page be written. */
+export const settled = (page: Page): Promise<void> => page.waitForTimeout(1800);
+
+/** The question before a project of this device is merged with what is on a server. */
+export const question = (page: Page) => page.getByRole('alertdialog').or(page.getByRole('dialog'));
+
+/** Which of the project's files are on this device. */
+export const kept = (page: Page): Promise<boolean[]> =>
+  page.evaluate(() => {
+    const { session } = (window as any).tandem;
+    return Object.keys(session.store.get().assets).map((id) => session.media.get(id).local);
+  });
+
+/**
+ * Let go of the link to the project of `page`, as a person can: what is left of it is a project of
+ * this device. The page is then on the home screen.
+ */
+export async function letGo(page: Page, id: string): Promise<void> {
+  await page.goto(HOSTED);
+  await page.evaluate((id) => {
+    const all = JSON.parse(localStorage.getItem('tandem.projects.v1')!);
+    const { server: _s, serverId: _v, role: _r, by: _b, ...mine } = all.find((p: any) => p.id === id);
+    localStorage.setItem('tandem.projects.v1', JSON.stringify([{ ...mine, token: null }]));
+  }, id);
+  await page.reload();
+}

@@ -9,6 +9,7 @@
  */
 import type { MediaLocation, MediaResolver } from '@tandem/engine';
 import { errorIn, homeServer, isRefusal, type Server } from './api';
+import { oneAtATime } from './moves';
 
 export interface MediaStatus {
   /** A full local copy exists. */
@@ -625,7 +626,12 @@ export class MediaStore {
       let got = 0;
       let lastReport = 0;
       for (;;) {
-        const { done, value } = await reader.read();
+        const { done, value } = await reader.read().catch((err: unknown) => {
+          // The connection broke off, and somebody else may be there next. A device that has no room
+          // for the file, or a server that cannot read it, says nothing of the kind.
+          if (!ctrl.signal.aborted) server.lose();
+          throw err;
+        });
         if (done) break;
         got += value.byteLength;
         if (got > most) {
@@ -649,9 +655,7 @@ export class MediaStore {
       await writable?.abort().catch(() => {});
       await dir.removeEntry(assetId).catch(() => {});
       this.patch(assetId, { downloading: null });
-      if (ctrl.signal.aborted) return 'retry';
-      if (!(err instanceof TransferRefused)) remote.server.lose();
-      return this.transferFailed(assetId, err, 'Download');
+      return ctrl.signal.aborted ? 'retry' : this.transferFailed(assetId, err, 'Download');
     } finally {
       this.downloads.delete(assetId);
     }
@@ -735,6 +739,12 @@ async function copyFile(
 ): Promise<void> {
   const file = await (await from.getFileHandle(id)).getFile();
   if (file.size === 0) return;
+  // Copied before, by a move that was cut short.
+  const there = await to.getFileHandle(id).then(
+    (handle) => handle.getFile(),
+    () => null,
+  );
+  if (there?.size === file.size) return;
   try {
     const dest = await to.getFileHandle(id, { create: true });
     await file.stream().pipeTo(await dest.createWritable());
@@ -747,26 +757,36 @@ async function copyFile(
 /**
  * Move a project's media on this device under a new project id (used when publishing). An import
  * still being copied to the device is not waited for; a caller that wants it moved too waits for
- * `MediaStore.savesSettled` first.
+ * `MediaStore.savesSettled` first. Every tab that had the project open does this, and a tab that
+ * comes second finds the files there when it is done. With `keep` everything stays under the old id
+ * as well. Returns whether all of it is under the new one.
  */
-export async function moveProjectMedia(fromId: string, toId: string): Promise<void> {
-  await moveStoredMedia(fromId, toId);
+export async function moveProjectMedia(fromId: string, toId: string, keep = false): Promise<boolean> {
+  const all = await oneAtATime(`move.${fromId}`, () => moveStoredMedia(fromId, toId, keep));
   // Files the device could not keep exist in this page only. They change address with the rest,
   // so the project still has them under its new id and can upload them from there.
   const prefix = unsavedPrefix(fromId);
   for (const [key, held] of Array.from(unsaved)) {
     if (!key.startsWith(prefix)) continue;
-    unsaved.delete(key);
+    if (!keep) unsaved.delete(key);
     unsaved.set(unsavedPrefix(toId) + key.slice(prefix.length), held);
   }
+  return all;
 }
 
-async function moveStoredMedia(fromId: string, toId: string): Promise<void> {
+async function moveStoredMedia(fromId: string, toId: string, keep: boolean): Promise<boolean> {
+  let app: FileSystemDirectoryHandle;
   try {
     const root = await navigator.storage.getDirectory();
-    const app = await root.getDirectoryHandle('tandem', { create: true });
-    const from = await app.getDirectoryHandle(fromId).catch(() => null);
-    if (!from) return;
+    app = await root.getDirectoryHandle('tandem', { create: true });
+  } catch {
+    // A browser that keeps no files has none to move.
+    return true;
+  }
+  const from = await app.getDirectoryHandle(fromId).catch(() => null);
+  if (!from) return true;
+  let all = true;
+  try {
     const to = await app.getDirectoryHandle(toId, { create: true });
     const entries = (from as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries();
     for await (const [name, handle] of entries) {
@@ -775,17 +795,22 @@ async function moveStoredMedia(fromId: string, toId: string): Promise<void> {
         move?: (dir: FileSystemDirectoryHandle, name: string) => Promise<void>;
       };
       try {
-        if (!file.move) throw new Error('no move');
+        if (keep || !file.move) throw new Error('no move');
         await file.move(to, name);
       } catch {
-        // No atomic move in this browser: copy the bytes instead.
-        const dest = await to.getFileHandle(name, { create: true });
-        const writable = await dest.createWritable();
-        await (await file.getFile()).stream().pipeTo(writable);
+        // No atomic move in this browser: copy the bytes instead. One file that finds no room is no
+        // reason to leave the others behind.
+        await copyFile(from, to, name).catch((err: unknown) => {
+          console.warn('[media] could not move a file of the project', err);
+          all = false;
+        });
       }
     }
-    await app.removeEntry(fromId, { recursive: true }).catch(() => {});
   } catch (err) {
     console.warn('[media] could not move project media', err);
+    all = false;
   }
+  // What could not be moved is nowhere else.
+  if (all && !keep) await app.removeEntry(fromId, { recursive: true }).catch(() => {});
+  return all;
 }

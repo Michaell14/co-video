@@ -57,12 +57,21 @@ import { retimeView, withFrameRate } from '../features/inspector/frameRate';
 import { TimelineMedia } from '../features/timeline/mediaCache';
 import { projectLink, type ProjectLink } from './links';
 import { copyAllProjectMedia, MediaStore, moveProjectMedia, type TransferResult } from './mediaStore';
-import { holdOpen, moves } from './moves';
+import { holdOpen, moves, oneAtATime } from './moves';
 import { ownServer } from './ownServer';
 import { answers, publishPlace, whereabouts, type PlaceState, type PublishPlace } from './place';
 import { fitPoster } from './poster';
 import { displayName, PeerList, published } from './presence';
-import { createProject, deleteLocalProject, deleteMoved, idbName, whenSynced } from './projects';
+import {
+  arrived,
+  createProject,
+  deleteLocalProject,
+  deleteMoved,
+  idbName,
+  mergeStored,
+  storedDoc,
+  whenSynced,
+} from './projects';
 import { getUser, isPoster, ownsProject, registry, setUser, typedName, type ProjectEntry } from './registry';
 import { availabilityOf, tooLargeNotice, turnedAwayNotice } from './saving';
 import { NEEDS_NEWER_VERSION, SyncProvider, type SyncStatus } from './sync';
@@ -175,6 +184,8 @@ const INCOMPLETE_LINK =
 const OTHER_COMPUTER =
   'This link leads to another computer than the one this project was shared from. Nothing was sent and nothing was changed.';
 const NO_ADDRESS = 'Your computer has no web address yet. Look at the window where sharing runs.';
+const NO_ROOM_TO_PUBLISH =
+  'This project could not be shared: for that this device has to store it a second time for a moment, and could not. Is there room left on it? Nothing was changed.';
 const NO_ROOM_TO_JOIN =
   'There is no room on this device for a copy of this project as it is now, so it was not joined. Nothing was changed.';
 
@@ -191,6 +202,8 @@ const NOT_PUBLISHED: Record<Exclude<PlaceState, 'ready'>, string> = {
 const LOOK_FOR_SERVER_MS = 3000;
 /** How long the first look at a server that let a request fail waits for the next; it grows from there. */
 const CHECK_AGAIN_MS = 1000;
+/** Contact that was regained this short a while ago and is lost again was not lost by chance. */
+const STEADY_MS = 10_000;
 
 /**
  * Mark every asset of a project document as not uploaded. A project that is about to be published
@@ -204,18 +217,6 @@ function forgetUploads(doc: Y.Doc): void {
   const edits: Edit[] = uploaded.map((a) => ({ op: 'updateAsset', id: a.id, patch: { uploaded: false } }));
   if (edits.length) store.commit(edits, { undoable: false });
   store.destroy();
-}
-
-/** Merge a document into the one this device has stored for a project, which may have none yet. */
-async function mergeStored(projectId: string, kind: DocKind, doc: Y.Doc): Promise<void> {
-  const there = new Y.Doc();
-  const idb = new IndexeddbPersistence(idbName(projectId, kind), there);
-  await whenSynced(idb);
-  Y.applyUpdate(there, Y.encodeStateAsUpdate(doc));
-  // Written the moment it changes, and closed once that is under way.
-  await new Promise((r) => setTimeout(r, 80));
-  await idb.destroy();
-  there.destroy();
 }
 
 function readProxyPref(): boolean {
@@ -251,8 +252,11 @@ export class Session {
 
   /** The token of the link this session was opened with, until the server has had its say on it. */
   private offered: string | null = null;
-  /** Where that link says the project is, until then. Only the hosted editor's links say it. */
-  private named: { server: string; serverId: string } | null = null;
+  /**
+   * Where that link says the project is, until then. Only the hosted editor's links say it. One
+   * that gives no address this page may go to says all the same which server its token is for.
+   */
+  private named: { server: string | null; serverId: string } | null = null;
   /** Who made the link, by what it says. */
   private by: string | null = null;
   /** The server the project is on, from when it has accepted a link of ours. */
@@ -264,12 +268,17 @@ export class Session {
   private joining = false;
   /** The rooms whose connection is open. */
   private readonly openRoom = new Set<DocKind>();
-  /** Contact with the server was lost while a room is open, and it is being asked who it is. */
-  private checking = false;
+  /** The server contact was lost with while a room is open, and that is being asked who it is. */
+  private checking: Server | null = null;
+  /** When that server last answered, and how long it was left alone before it was asked. */
+  private regainedAt = -Infinity;
+  private leftAlone = 0;
   /** Looking for the place to publish to is under way. */
   private lookingAtPlace = false;
   /** The id this project goes on under. From then on the project list is not written from here. */
   private moved: string | null = null;
+  /** It is being published. */
+  private publishing: Promise<string> | null = null;
   /** What this tab alone had of it is being taken there, until all of it is. */
   private carrying: Promise<void> | null = null;
   private carried = false;
@@ -401,9 +410,21 @@ export class Session {
     );
   }
 
-  /** Where exports and stills read media: always the originals. */
+  /**
+   * Where exports and stills read media: always the originals. An export waits for a server that is
+   * out of reach for a moment instead of leaving gaps where its files belong. So it is told of a file
+   * that is on one also while contact is lost, and asks for it through that server, which is sent
+   * nothing before it has shown who it is.
+   */
   exportResolver(): MediaResolver {
-    return this.media.resolver((assetId) => !!this.store.get().assets[assetId]?.uploaded);
+    const uploaded = (assetId: string): boolean => !!this.store.get().assets[assetId]?.uploaded;
+    const now = this.media.resolver(uploaded);
+    return async (assetId) => {
+      const found = await now(assetId);
+      const { token, at } = this;
+      if (found || !at?.explicit || !token || !uploaded(assetId)) return found;
+      return { url: at.mediaUrl(this.id, assetId, token), fetch: at.fetch };
+    };
   }
 
   // ─────────────────────────────────────────────────────────────── proxies ──
@@ -604,6 +625,8 @@ export class Session {
   }
 
   private async init(link: OfferedLink | null): Promise<void> {
+    await arrived(this.id);
+    if (this.destroyed) return;
     const pIdb = new IndexeddbPersistence(idbName(this.id, 'project'), this.doc);
     const rIdb = new IndexeddbPersistence(idbName(this.id, 'review'), this.reviewDoc);
     this.idb = [pIdb, rIdb];
@@ -619,8 +642,7 @@ export class Session {
     const stored = entry?.token ?? null;
     const urlToken = link?.token ?? null;
     this.offered = urlToken && urlToken !== stored ? urlToken : null;
-    if (urlToken && link?.server && link.serverId)
-      this.named = { server: link.server, serverId: link.serverId };
+    if (urlToken && link?.serverId) this.named = { server: link.server, serverId: link.serverId };
     this.by = link?.by ?? null;
     // In the hosted editor a copy that is here is not joined to anything before the person agrees.
     const mine = entry !== undefined || (isHosted() && !this.store.isEmpty());
@@ -782,6 +804,8 @@ export class Session {
       this.connecting = false;
       // What another tab wrote to the project list meanwhile.
       this.followList();
+      // The link has come to nothing, and what is here is a project of this device as before.
+      if (isHosted() && !this.hasLink) void this.lookAtPlace();
     }
   }
 
@@ -824,7 +848,7 @@ export class Session {
     let known = entry?.token ? serverOf(entry) : null;
     if (!entry?.token && aside && (!this.named || this.named.serverId === aside.serverId))
       known = serverOf(aside);
-    if (this.offered && !this.named && !known) {
+    if (this.offered && !this.named?.server && !known) {
       this.dropLink('incomplete-link', INCOMPLETE_LINK);
       return null;
     }
@@ -837,7 +861,7 @@ export class Session {
     if (known) {
       if ((await known.identify()) === 'same') return known;
       let trouble = known.trouble;
-      if (named && named.server !== known.base && !this.destroyed) {
+      if (named?.server && named.server !== known.base && !this.destroyed) {
         const moved = serverAt(named.server, named.serverId);
         if ((await moved.identify()) === 'same') {
           // The same server at another address, and it has shown that it is. Everything else that
@@ -852,7 +876,7 @@ export class Session {
       if (!this.destroyed) this.setMeta({ away: trouble });
       return null;
     }
-    if (!named) return null;
+    if (!named?.server) return null;
     const server = serverAt(named.server, named.serverId);
     if ((await server.identify()) !== 'same') {
       if (!this.destroyed) this.setMeta({ away: server.trouble });
@@ -896,6 +920,10 @@ export class Session {
       const here = Object.keys(copy.assets).filter((id) => this.media.get(id).local);
       if (here.some((id) => this.media.get(id).unsaved)) return false;
       copyId = await createProject(copy.settings, copy, true);
+      // A database that has no room left says nothing of it, and a list only that it is not kept.
+      const stored = new ProjectStore(await storedDoc(copyId, 'project'));
+      if (stored.isEmpty() || !registry.saved()) throw new Error('the copy was not stored');
+      stored.destroy();
       await mergeStored(copyId, 'review', this.reviewDoc);
       await copyAllProjectMedia(this.id, copyId, here);
       const { thumb, duration } = registry.get(this.id) ?? {};
@@ -942,6 +970,8 @@ export class Session {
     if (this.runsOn === before) return;
     this.media.cancelTransfers();
     if (this.providers.length) this.closeRooms();
+    // The link belongs to the server it came with, and nobody else is to be asked with it.
+    this.at = null;
     this.token = entry.token;
     this.refused = false;
     this.setMeta({ shared: true, refusedLink: null });
@@ -957,7 +987,9 @@ export class Session {
       if (this.destroyed || !this.providers.length) return;
       if (server.sure) {
         this.setMeta({ away: null });
-        if (!this.meta.contact) this.connectMedia(server);
+        if (this.meta.contact) return;
+        this.regainedAt = performance.now();
+        this.connectMedia(server);
         return;
       }
       if (server.trouble) this.setMeta({ away: server.trouble });
@@ -968,15 +1000,23 @@ export class Session {
 
   /**
    * A request failed while a connection is open. Its room will not ask who is there before it
-   * closes, so that is done here, until the server has answered or the room is gone.
+   * closes, so that is done here, until the server has answered or the room is gone. When the same
+   * goes wrong again and again (an error page in front of the server, for one file) it is asked at
+   * growing intervals: with every answer all that is on the server is asked for anew.
    */
   private async checkContact(server: Server): Promise<void> {
-    if (this.checking) return;
-    this.checking = true;
-    for (let wait = CHECK_AGAIN_MS; this.openRoom.size && !server.sure; wait = Math.min(15_000, wait * 2)) {
+    if (this.checking === server) return;
+    this.checking = server;
+    const again = performance.now() - this.regainedAt < STEADY_MS;
+    this.leftAlone = again ? Math.min(15_000, Math.max(CHECK_AGAIN_MS, this.leftAlone * 2)) : 0;
+    if (again) await new Promise((r) => setTimeout(r, this.leftAlone));
+    // The project may be on the server at another address by the time this one has answered.
+    const wanted = (): boolean =>
+      this.checking === server && this.at === server && this.openRoom.size > 0 && !server.sure;
+    for (let wait = CHECK_AGAIN_MS; wanted(); wait = Math.min(15_000, wait * 2)) {
       if ((await server.identify()) !== 'same') await new Promise((r) => setTimeout(r, wait));
     }
-    this.checking = false;
+    if (this.checking === server) this.checking = null;
   }
 
   /** From now on the engine and the transfers get what they need from the server. */
@@ -986,7 +1026,8 @@ export class Session {
     this.media.setRemote({ projectId: this.id, token: this.token, canWrite, server });
     if (!this.meta.contact) this.setMeta({ contact: true });
     this.refreshFar();
-    this.transfers.retryNow();
+    // What was stopped goes on when its turn comes, and what failed waits for longer each time. All
+    // of it is tried at once only when a room has been opened again (`onRoomSynced`).
     this.scheduleMediaSync();
   }
 
@@ -1108,6 +1149,11 @@ export class Session {
       this.offered ? this.ask(this.offered, server) : null,
     ]);
     if (this.destroyed) return 'unreachable';
+    // Another tab has stored a link to this project meanwhile, and it may be the better one: the two
+    // are judged side by side. On another server than this one, that is for the next attempt.
+    const now = registry.get(this.id);
+    if (now?.token && now.token !== entry?.token)
+      return !server.explicit || now.serverId === server.serverId ? this.settleAccess(server) : 'unreachable';
     if (kept === 'deleted' || link === 'deleted') {
       // Both links are to this one project, so what either was told holds for the other. Only a
       // genuine link is told, so what it says about its role is true.
@@ -1124,7 +1170,8 @@ export class Session {
     }
     const { granted, offered } = chooseAccess(kept, link);
     const asideBy = registry.linkAside(this.id)?.by;
-    this.judged();
+    // One that is about to be joined stays in the address until it is kept on this device.
+    if (!this.joining || !granted) this.judged();
     if (offered === 'refused' && (granted || !this.store.isEmpty())) {
       toast(
         granted
@@ -1143,13 +1190,16 @@ export class Session {
       return 'refused';
     }
     // Only now is it certain that there is something to join, and this copy is still as it was.
-    if (this.joining && !(await this.keepCopy())) {
+    if (this.joining) {
+      const whole = await this.keepCopy();
       this.joining = false;
-      if (!this.destroyed) toast(NO_ROOM_TO_JOIN, 'error');
-      return 'refused';
+      if (this.destroyed) return 'unreachable';
+      if (!whole) {
+        this.judged();
+        toast(NO_ROOM_TO_JOIN, 'error');
+        return 'refused';
+      }
     }
-    this.joining = false;
-    if (this.destroyed) return 'unreachable';
     this.token = granted.token;
     this.refused = false;
     const by = offered === 'adopted' ? this.by : granted.token === aside ? asideBy : entry?.by;
@@ -1160,6 +1210,7 @@ export class Session {
       by: by ?? undefined,
       ...(server.explicit && { server: server.base, serverId: server.serverId! }),
     });
+    this.judged();
     this.noteEntry();
     this.followContact(server);
     // The server takes the link it refused before: it is in use again, or one that allows more is.
@@ -1172,7 +1223,8 @@ export class Session {
     this.setMeta({ shared: true, denied: false, deniedBy: null, refusedLink: null });
     this.applyRole(granted.role);
     // What address it gives to others can have changed since this device last asked.
-    if (server.explicit) void server.health(true).then((health) => this.noteAddress(health?.publicUrl));
+    if (server.explicit)
+      void server.health(true).then((health) => this.at === server && this.noteAddress(health?.publicUrl));
     return granted;
   }
 
@@ -1323,13 +1375,8 @@ export class Session {
     this.setMeta({ movedTo: to });
     this.carrying = (async () => {
       await this.media.savesSettled();
-      for (const [kind, doc] of [
-        ['project', this.doc],
-        ['review', this.reviewDoc],
-      ] as const) {
-        // Of what the other tab took along nothing changes.
-        await mergeStored(to, kind, doc);
-      }
+      // Of what the other tab took along nothing changes.
+      await this.carryDocs(to);
       await moveProjectMedia(this.id, to);
     })()
       .catch((err: unknown) => console.warn('[session] not everything could follow the project', err))
@@ -1338,6 +1385,12 @@ export class Session {
         if (!this.destroyed) this.onMoved(to);
       });
     return true;
+  }
+
+  /** Merge both documents, as this session has them, into what is stored under another id. */
+  private async carryDocs(to: string): Promise<void> {
+    await mergeStored(to, 'project', this.doc);
+    await mergeStored(to, 'review', this.reviewDoc);
   }
 
   /** The id to go to, once everything this tab had of the project is there: see `onMoved`. */
@@ -1546,11 +1599,13 @@ export class Session {
    */
   private async whyRefused(kind: DocKind): Promise<void> {
     this.turnedDown.add(kind);
-    if (this.probing || this.destroyed || !this.token || !this.at) return;
+    const { token, at: server } = this;
+    if (this.probing || this.destroyed || !token || !server) return;
     this.probing = true;
-    const info = await this.inquire(this.token, this.at);
+    const info = await this.inquire(token, server);
     this.probing = false;
-    if (this.destroyed || !this.providers.length) return;
+    // What was said of a link that this session does not run on any more says nothing of the one it has.
+    if (this.destroyed || !this.providers.length || token !== this.token || server !== this.at) return;
     if (info === 'deleted') {
       this.closeRooms();
       this.projectDeleted(this.meta.role === 'owner');
@@ -1561,7 +1616,7 @@ export class Session {
     } else if (info === 'unreachable') {
       // A server that does not answer is not known to be keeping a place from us: `busy` is over
       // until it says so again.
-      if (this.at.explicit) this.setMeta({ online: false, away: this.at.trouble });
+      if (server.explicit) this.setMeta({ online: false, away: server.trouble });
       if (this.store.isEmpty()) this.setMeta({ denied: true, online: false, busy: false });
       else if (this.meta.busy) this.setMeta({ busy: false });
     } else {
@@ -1629,9 +1684,24 @@ export class Session {
    * hosted editor the person's own. The server assigns a new id, so the project (documents and
    * media) is moved under it. Returns the new id to navigate to. Other tabs that have the project
    * open go there by themselves, and what is under the old id is deleted once everyone has left it.
+   * Asked for again while it is under way, here or in another tab, it is still one project that
+   * comes of it.
    */
-  async publish(): Promise<string> {
+  publish(): Promise<string> {
+    if (this.publishing) return this.publishing;
+    // Until it is done nobody is to tidy up behind it, also when this session is closed meanwhile.
+    const letGo = holdOpen(this.id);
+    this.publishing = oneAtATime(`publish.${this.id}`, () => this.publishOnce()).finally(() => {
+      this.publishing = null;
+      letGo();
+    });
+    return this.publishing;
+  }
+
+  private async publishOnce(): Promise<string> {
     if (this.meta.shared) return this.id;
+    // Another tab may have done it while this one waited for its turn.
+    if (!this.destroyed) this.followMove();
     if (this.moved) return this.moved;
     const place = await publishPlace(true);
     if (!this.destroyed) this.notePlace(place);
@@ -1647,23 +1717,31 @@ export class Session {
     }
     const name = this.store.get().settings.name;
     const { id, token } = await server.createProject(name, place.key);
+    // Nothing is in it, and nobody else knows of it.
+    const takeBack = (): void => void server.deleteProject(id, token).catch(() => {});
     // Another tab was a moment quicker, and one project goes to one place.
-    if (this.moved) return this.moved;
-    for (const [kind, doc] of [
-      ['project', this.doc],
-      ['review', this.reviewDoc],
-    ] as const) {
-      const copy = new Y.Doc();
-      // Another tab may have stored changes that this one has not seen.
-      const stored = new IndexeddbPersistence(idbName(this.id, kind), copy);
-      await whenSynced(stored);
-      await stored.destroy();
-      Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
-      if (kind === 'project') forgetUploads(copy);
-      await mergeStored(id, kind, copy);
-      copy.destroy();
+    if (this.moved) {
+      takeBack();
+      return this.moved;
     }
-    await moveProjectMedia(this.id, id);
+    try {
+      for (const [kind, doc] of [
+        ['project', this.doc],
+        ['review', this.reviewDoc],
+      ] as const) {
+        // Another tab may have stored changes that this one has not seen.
+        const copy = await storedDoc(this.id, kind);
+        Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+        if (kind === 'project') forgetUploads(copy);
+        await mergeStored(id, kind, copy);
+        copy.destroy();
+      }
+    } catch (err) {
+      console.warn('[session] the project could not be stored under its new id', err);
+      await deleteLocalProject(id);
+      takeBack();
+      throw new Error(NO_ROOM_TO_PUBLISH);
+    }
     const s = this.store.get().settings;
     registry.upsert({
       id,
@@ -1677,11 +1755,19 @@ export class Session {
     });
     registry.insist(id);
     // In this order: whoever hears of the note finds the project it leads to on the list, and
-    // whoever sees the old one leave the list finds the note.
+    // whoever sees the old one leave the list finds the note. And whatever is not under the new id
+    // when this tab is closed from here on is brought there at the next start (`sweepMoved`).
     this.moved = id;
     moves.leave(this.id, id);
     registry.remove(this.id);
-    void deleteMoved(this.id);
+    // While the list is not stored, the old project is the one that is there after a reload, and it
+    // keeps its files.
+    await moveProjectMedia(this.id, id, !registry.saved());
+    // What was changed here since it was copied. If it finds no room, it stays where it is.
+    await this.carryDocs(id).catch((err: unknown) =>
+      console.warn('[session] a late change stays behind', err),
+    );
+    void deleteMoved(this.id, id);
     return id;
   }
 
@@ -1691,7 +1777,8 @@ export class Session {
    */
   async inviteLink(role: Role): Promise<string> {
     const { token, at: server } = this;
-    if (!token || !server) throw new Error('This project is not shared.');
+    if (!token) throw new Error('This project is not shared.');
+    if (!server) throw new NotReached();
     let page = location.href;
     let address: string | null = null;
     if (server.explicit || !server.base) {
@@ -1708,7 +1795,8 @@ export class Session {
       this.noteAddress(address);
     }
     const invite = await server.invite(this.id, token, role);
-    if (address) registry.upsert({ id: this.id, sharedAt: address });
+    // Taken off the device in another tab meanwhile, it is not to come back by this.
+    if (address && registry.get(this.id)) registry.upsert({ id: this.id, sharedAt: address });
     return projectLink(page, this.id, invite.token, {
       by: typedName(),
       ...(address && server.explicit && { server: address, serverId: server.serverId! }),

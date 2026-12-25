@@ -129,6 +129,12 @@ export async function onceClosed(id: string, fn: () => Promise<void>, now = fals
   });
 }
 
+/** Run `fn` while no other tab is running one under the same name. */
+export async function oneAtATime<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  if (typeof navigator === 'undefined' || !navigator.locks) return fn();
+  return navigator.locks.request(`tandem.${name}`, { mode: 'exclusive' }, fn);
+}
+
 let shareAt: string | null = null;
 
 /**

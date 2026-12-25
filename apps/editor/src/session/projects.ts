@@ -4,11 +4,11 @@
  */
 import { IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
-import { newProjectId, ProjectStore, type Project, type ProjectSettings } from '@tandem/core';
+import { newProjectId, ProjectStore, type DocKind, type Project, type ProjectSettings } from '@tandem/core';
 import { forgetLaneHeights } from '../state/ui';
 import { toast } from '../ui/core';
 import { isHosted } from './api';
-import { deleteProjectMedia } from './mediaStore';
+import { deleteProjectMedia, moveProjectMedia } from './mediaStore';
 import { moves, onceClosed } from './moves';
 import { publishPlace } from './place';
 import { registry } from './registry';
@@ -32,6 +32,48 @@ export function whenSynced(p: IndexeddbPersistence, timeoutMs = 4000): Promise<v
       resolve();
     });
   });
+}
+
+/**
+ * The document this device has stored for a project, as it is now. An empty one when there is none.
+ * It throws when it cannot be read, which must not be taken for nothing being there.
+ */
+export async function storedDoc(projectId: string, kind: DocKind): Promise<Y.Doc> {
+  const doc = new Y.Doc();
+  const idb = new IndexeddbPersistence(idbName(projectId, kind), doc);
+  await whenSynced(idb);
+  const read = idb.synced;
+  void idb.destroy().catch(() => {});
+  if (!read) throw new Error('What is stored of the project cannot be read.');
+  return doc;
+}
+
+/**
+ * Merge a document into the one this device has stored for a project, which may have none yet. It
+ * is read back afterwards, because a database that has no room left says nothing of it: when this
+ * returns the document is there, and when it is not this throws.
+ */
+export async function mergeStored(projectId: string, kind: DocKind, doc: Y.Doc): Promise<void> {
+  const update = Y.encodeStateAsUpdate(doc);
+  // What is there already changes nothing when it is applied again.
+  const isThere = async (): Promise<boolean> => {
+    const stored = await storedDoc(projectId, kind);
+    let more = false;
+    stored.on('update', () => (more = true));
+    Y.applyUpdate(stored, update);
+    stored.destroy();
+    return !more;
+  };
+  if (await isThere()) return;
+  const there = new Y.Doc();
+  const idb = new IndexeddbPersistence(idbName(projectId, kind), there);
+  await whenSynced(idb);
+  Y.applyUpdate(there, update);
+  // Written the moment it changes, and closed once that is under way.
+  await new Promise((r) => setTimeout(r, 80));
+  await idb.destroy();
+  there.destroy();
+  if (!(await isThere())) throw new Error('There is no room left on this device to store the project.');
 }
 
 /**
@@ -90,38 +132,88 @@ const ASLEEP_MS = 60 * 60_000;
 const SLOW_MS = 10_000;
 
 /**
+ * A project goes on under another id and nobody has it open under the old one any more. Bring over
+ * what is there still, and delete the rest: a tab that was closed before it had heard of the move
+ * may have changed something after the project was copied, and the tab that was moving its files may
+ * have been closed on the way. What cannot be brought over, for want of room, stays for another time.
+ * Returns whether the old project is gone.
+ */
+async function finishMove(from: string, to: string): Promise<boolean> {
+  // With the new project off the list there is nothing to bring anything to: it was deleted since.
+  if (registry.get(to)) {
+    try {
+      for (const kind of ['project', 'review'] as const) {
+        const left = await storedDoc(from, kind);
+        await mergeStored(to, kind, left);
+        left.destroy();
+      }
+      if (!(await moveProjectMedia(from, to))) return false;
+    } catch (err) {
+      console.warn('[project] what is left of a published project stays for now', err);
+      return false;
+    }
+  }
+  await deleteLocalProject(from);
+  return true;
+}
+
+/**
  * A project was published: delete the copy under the id it had before, once no tab has that open
  * any more. The note that sends them after it goes last.
  */
-export async function deleteMoved(from: string): Promise<void> {
+export async function deleteMoved(from: string, to: string): Promise<void> {
   // As long as the list is not stored, the old project is the one that is there after a reload.
   if (!registry.saved()) return;
-  if ((await onceClosed(from, () => deleteLocalProject(from))) === null) {
+  let gone = false;
+  const closed = await onceClosed(from, async () => {
+    gone = await finishMove(from, to);
+  });
+  if (closed === null) {
     await new Promise((r) => setTimeout(r, LEAVING_MS));
-    return deleteLocalProject(from);
+    await finishMove(from, to);
+    return;
   }
+  if (!gone) return;
   await new Promise((r) => setTimeout(r, SLOW_MS));
   // Off the list once more: a tab that had not heard of the move may have written it back.
   registry.remove(from);
   moves.forget(from);
 }
 
+/** The look at what published projects left behind, while it is under way: see `arrived`. */
+let sweeping: Promise<void> = Promise.resolve();
+
 /**
- * Delete what published projects left behind when the tab that was to do it was closed first.
- * Called as the editor starts; what is still open somewhere is left for another time.
+ * Finish the move of published projects whose tab was closed before it could. Called as the editor
+ * starts; what is still open somewhere is left for another time.
  */
-export async function sweepMoved(): Promise<void> {
+export function sweepMoved(): Promise<void> {
+  sweeping = sweep().catch((err: unknown) => console.warn('[project] could not tidy up', err));
+  return sweeping;
+}
+
+async function sweep(): Promise<void> {
   for (const { from, to, at } of moves.list()) {
-    // The list with the new project on it was never stored, and the old one is all there is.
+    const age = Math.abs(Date.now() - at);
     if (!registry.get(to) && registry.get(from)) {
-      moves.forget(from);
+      // The list with the new project on it was never stored, and the old one is all there is. Or
+      // it is just being stored, and this tab has not heard of it yet.
+      if (age > SLOW_MS) moves.forget(from);
       continue;
     }
-    const age = Math.abs(Date.now() - at);
-    const closed = await onceClosed(from, () => deleteLocalProject(from), true);
-    if (closed === null && age > ASLEEP_MS) await deleteLocalProject(from);
-    if (closed === null ? age > ASLEEP_MS : closed && age > SLOW_MS) moves.forget(from);
+    let gone = false;
+    const finish = async (): Promise<void> => {
+      gone = await finishMove(from, to);
+    };
+    const closed = await onceClosed(from, finish, true);
+    if (closed === null && age > ASLEEP_MS) await finish();
+    if (gone && age > SLOW_MS) moves.forget(from);
   }
+}
+
+/** Wait until what is being brought to a project from the id it had before is there. */
+export async function arrived(id: string): Promise<void> {
+  if (moves.list().some(({ to }) => to === id)) await sweeping;
 }
 
 /** Remove a project, its media and the preferences kept for it from this device. */
