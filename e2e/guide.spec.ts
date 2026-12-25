@@ -911,7 +911,7 @@ test.describe('the editor without a server of its own', () => {
     const gone = (p: Page): Promise<unknown> =>
       p.waitForFunction(() => (window as any).tandem?.session?.getMeta().status !== 'connected');
     await gone(friend);
-    says('To stop, close the window. The project stays in your browser and in your friends’.');
+    says('To stop, close the command window. The project stays in your browser and in your friends’.');
     for (const p of [page, friend]) {
       await p.reload();
       await p.waitForFunction(() => !!(window as any).tandem?.session?.player);
@@ -921,21 +921,28 @@ test.describe('the editor without a server of its own', () => {
     await settled(friend);
 
     says(
-      'Another day, paste the same line again. Then press Share and send your friends a new link: the old one has usually stopped working.',
+      'Another day, paste the same line again. Press Copy new link in the page that opens and send it to your friends: the old one has usually stopped working.',
     );
-    says('What they changed meanwhile comes with it.');
+    says('What they changed meanwhile arrives when they open it.');
     const project = await idOf(page);
     server = await startServer(server);
-    await connectTo(page, server);
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    // It is the program of the last time, with its key: there is nothing to press before this.
+    await page.goto(server.connect);
+    await page.getByRole('button', { name: 'Copy new link' }).click();
+    const link = (): Promise<string> => page.evaluate(() => navigator.clipboard.readText());
+    await expect.poll(link).toContain(encodeURIComponent(server.address));
+    await friend.goto(await link());
+    await connected(friend);
     await page.goto(`${HOSTED}#/p/${project}`);
     await connected(page);
-    await friend.goto(await invite(page));
-    await connected(friend);
     await expect.poll(() => titles(page)).toEqual(['Meanwhile']);
 
     // What is left is the same as in an editor with a server.
     says('Together in a project');
-    expect(errors).toEqual([]);
+    // The browser notes each request that got nowhere while there was no server, and the one that asks
+    // a server whether it takes the key, which is meant to be refused.
+    expect(errors.filter((e) => !e.includes('Failed to load resource'))).toEqual([]);
   });
 
   test('tells the truth about where projects are, and what they take up', async ({ browser }) => {

@@ -199,14 +199,14 @@ function FromHere() {
       <h3>Your computer has to be on</h3>
       <ul>
         <li>Keep the command window open and the computer awake. The project comes from there.</li>
-        <li>To stop, close the window. The project stays in your browser and in your friends’.</li>
+        <li>To stop, close the command window. The project stays in your browser and in your friends’.</li>
         <li>
-          Another day, paste the same line again. Then press <b>Share</b> and send your friends a new link:
-          the old one has usually stopped working.{' '}
+          Another day, paste the same line again. Press <b>Copy new link</b> in the page that opens and send
+          it to your friends: the old one has usually stopped working.{' '}
           {/* The free page finds its projects again at the new address. A copy that brings its own
               editor along is another website there, with nothing in it. */}
           {isHosted()
-            ? 'What they changed meanwhile comes with it.'
+            ? 'What they changed meanwhile arrives when they open it.'
             : 'What they changed meanwhile stays behind at the old one, so stop when everybody is done.'}
         </li>
       </ul>
