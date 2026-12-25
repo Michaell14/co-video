@@ -118,7 +118,7 @@ export class Keeper {
         if (this.stopped || said.ended) return giveUp(heldSince === null ? 'none' : 'lost');
         // While the person is asked for something, the time that takes is theirs.
         if (said.asked && said.address === null) since = Date.now();
-        if (Date.now() - since >= READY_MS) {
+        if (Date.now() - since > READY_MS) {
           // Starting it again is what helps a tunnel. The person's own address has nothing to start.
           if (tunnel.restartable || said.address === null)
             return giveUp(heldSince === null ? 'none' : 'lost');

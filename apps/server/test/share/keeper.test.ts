@@ -140,7 +140,8 @@ describe('an address of the person’s own that never leads here', () => {
     game.tunnel.address(FIRST);
     await seconds(59);
     expect(game.since()).toEqual(['start', `public ${FIRST}`]);
-    await seconds(1);
+    // An attempt every two seconds, and the first one after the minute ends the wait.
+    await seconds(4);
     expect(game.since()).toEqual([`unreached ${FIRST}`]);
     return game;
   }
