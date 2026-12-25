@@ -18,6 +18,7 @@ import { findProgram } from '../../src/share/programs';
 import { freshLookup, isOnline } from '../../src/share/reach';
 import { funnelAddress, tailscaleFunnel, tailscalePage } from '../../src/share/tailscale';
 import * as texts from '../../src/share/texts';
+import { startProgram } from '../../src/share/tunnel';
 import { removeTempDirs, tempDir } from '../helpers';
 import { tarWith } from './standin';
 
@@ -289,6 +290,27 @@ describe('programs', () => {
     // Without a screen nothing is tried.
     expect(await openBrowser('http://localhost:1/', { PATH: dir }, 'linux', log)).toBe(false);
     expect(await readFile(join(dir, 'opened'), 'utf8')).toBe("http://localhost:1/?a=1&b='$(id)\n".repeat(2));
+  });
+
+  it('that the system refuses to start are said to have ended, and break nothing', async () => {
+    const dir = await tempDir();
+    const log = new ShareLog(join(dir, 'log'));
+    // A NUL is refused with an exception, like a broken program on Windows; the other by an event.
+    for (const args of [['\0'], []]) {
+      const onLine = vi.fn();
+      await new Promise<void>((onEnd) => {
+        const file = join(dir, 'missing');
+        const program = startProgram({ file, args, env: {}, log, onLine, onEnd });
+        void program.stop();
+      });
+      expect(onLine).not.toHaveBeenCalled();
+    }
+    log.begin();
+    expect((await readFile(join(dir, 'log'), 'utf8')).match(/could not be started/g)).toHaveLength(2);
+    if (windows) return;
+    const env = { PATH: dir, DISPLAY: ':0' };
+    await writeFile(join(dir, 'xdg-open'), '#!/bin/sh\n', { mode: 0o755 });
+    expect(await openBrowser('http://localhost:1/\0', env, 'linux', log)).toBe(false);
   });
 
   it('come out of an archive as they were put in', () => {

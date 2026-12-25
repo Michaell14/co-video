@@ -1,12 +1,13 @@
-import { writeFile } from 'node:fs/promises';
+import { open, writeFile } from 'node:fs/promises';
 import { connect as netConnect, createServer as createSocketServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { optionsFromEnvironment } from '../src/environment';
 import { createTandemServer } from '../src/server';
-import { Api, rawGet, tempDir, useServers } from './helpers';
+import { Api, rawGet, tempDir, useServers, waitFor } from './helpers';
+import type { Project } from './helpers';
 
 const { start, connect } = useServers();
 const KEY = 'k'.repeat(20) + 'A_-9'.repeat(6);
@@ -188,6 +189,42 @@ describe('several addresses to listen on', () => {
     // An address from the range set aside for documentation: no computer has it.
     const starting = createTandemServer({ dataDir: await tempDir(), hosts: ['127.0.0.1', '192.0.2.1'] });
     await expect(starting).rejects.toMatchObject({ code: 'EADDRNOTAVAIL' });
+  });
+});
+
+describe('a disk that is full', () => {
+  it('is reported, and what was not written in the end is counted', async () => {
+    const onSaveFailed = vi.fn();
+    const { server, api, dataDir } = await start({ onSaveFailed, roomIdleMs: 20 });
+    const projects = [await api.createProject(), await api.createProject()];
+    const edit = async (project: Project) => {
+      const client = await connect(api, project, 'project').whenSynced();
+      client.map.set('title', 'A film');
+      return client;
+    };
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const handle = await open(join(dataDir, 'secret'));
+    const files = Object.getPrototypeOf(handle) as typeof handle;
+    await handle.close();
+    const full = Object.assign(new Error('no space left'), { code: 'ENOSPC' });
+    for (const write of ['appendFile', 'writeFile'] as const) vi.spyOn(files, write).mockRejectedValue(full);
+    try {
+      const editors = await Promise.all(projects.map(edit));
+      await waitFor(() => onSaveFailed.mock.calls.length >= 2, 'both to be reported');
+      expect(onSaveFailed).toHaveBeenCalledWith(full);
+      // Not lost yet: they are in memory, and it goes on trying.
+      expect(server.unsavedCount()).toBe(0);
+      await Promise.all(editors.map((client) => client.close()));
+      await waitFor(() => server.unsavedCount() === 2, 'both to be given up');
+    } finally {
+      vi.restoreAllMocks();
+    }
+    // One comes back with somebody who still has it, and the other one is not wanted any more.
+    await (await edit(projects[0])).close();
+    await waitFor(() => server.unsavedCount() === 1, 'one to be written');
+    const [, { id, token }] = projects;
+    expect((await api.fetch(`/api/projects/${id}`, { method: 'DELETE', token })).status).toBe(204);
+    expect(server.unsavedCount()).toBe(0);
   });
 });
 

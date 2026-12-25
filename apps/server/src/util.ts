@@ -111,7 +111,7 @@ export async function createWhole(path: string, data: string | Uint8Array, mode 
     try {
       await link(tmp, path);
     } catch (err) {
-      if (errorCode(err) === 'EEXIST') return false;
+      if (errorCode(err) === 'EEXIST') throw err;
       // A file system without hard links, such as that of most USB sticks. Copying is the next
       // best thing: it leaves nothing behind either when the disk is full.
       await copyFile(tmp, path, constants.COPYFILE_EXCL);

@@ -1278,9 +1278,13 @@ export class RoomManager {
 
   /** Write a room's last state, and remember whether that worked. */
   private async finish(key: string, room: Room): Promise<void> {
-    this.unsaved.add(key);
-    await room.destroy();
-    this.unsaved.delete(key);
+    try {
+      await room.destroy();
+      this.unsaved.delete(key);
+    } catch (err) {
+      this.unsaved.add(key);
+      throw err;
+    }
   }
 
   /** How many documents were given up although their last state could not be written. */

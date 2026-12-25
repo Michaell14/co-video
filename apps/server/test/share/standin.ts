@@ -24,8 +24,9 @@ export interface TunnelRun {
   endsAfter?: number;
   /** It does not end when it is asked to. */
   deaf?: boolean;
-  /** Further lines it prints. */
+  /** Further lines it prints before it has its address, and after. */
   says?: string[];
+  later?: string[];
 }
 
 /** A tar archive with one file in it, as cloudflared comes for macOS. */
@@ -62,6 +63,7 @@ if (run.name) {
   say('INF |  https://' + run.name + '.trycloudflare.com                                  |');
   say('INF +--------------------------------------------------------------------------+');
 }
+for (const line of run.later ?? []) say(line);
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
   process.on(signal, () => { if (!run.deaf) process.exit(0); });
 }
@@ -91,6 +93,8 @@ export interface Release {
   refused?: number;
   /** The program that is downloaded. By default the fake cloudflared. */
   program?: string;
+  /** Where the release says its files are. By default where they are. */
+  downloads?: string;
 }
 
 export class StandIn {
@@ -179,7 +183,7 @@ export class StandIn {
       }
       const assets = [...files].map(([name, content]) => ({
         name,
-        browser_download_url: `https://github.com${releases}/download/2026.1.0/${name}`,
+        browser_download_url: `${this.release.downloads ?? `https://github.com${releases}`}/download/2026.1.0/${name}`,
         digest:
           this.release.digest === undefined
             ? `sha256:${createHash('sha256').update(content).digest('hex')}`
