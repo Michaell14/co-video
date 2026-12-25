@@ -487,8 +487,8 @@ export function describeProblem(
       return `${name} could not be opened, so ${lost}.`;
     case 'unreachable':
       if (p.lost)
-        return `The connection to ${server} was lost for a stretch of the audio in ${within}, so the export is silent there.`;
-      return `${name} is not on this device and there is no connection to ${server}, so ${lost}.`;
+        return `The connection${server ? ` to ${server}` : ''} was lost for a stretch of the audio in ${within}, so the export is silent there.`;
+      return `${name} is not on this device${server ? ` and there is no connection to ${server}` : ''}, so ${lost}.`;
     case 'undecodable':
       if (p.part === 'lut') return `${name} cannot be read as a LUT, so ${lost}.`;
       if (p.part === 'image') return `${name} cannot be read as an image, so ${lost}.`;

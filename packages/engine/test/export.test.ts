@@ -204,6 +204,8 @@ describe('describeProblem', () => {
     expect(missing({ reason: 'unreachable', lost: 'stretch' }, 'Mia’s computer')).toContain(
       'The connection to Mia’s computer was lost',
     );
+    for (const lost of [undefined, 'stretch' as const])
+      expect(missing({ reason: 'unreachable', lost }, null)).not.toMatch(/null|server/);
   });
 
   it('still has a sentence for a file that has left the project', () => {
