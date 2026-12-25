@@ -35,7 +35,7 @@ export function openBrowser(
 ): Promise<boolean> {
   const opener = browserOpener(env, platform);
   if (!opener) return Promise.resolve(false);
-  return new Promise((done) => {
+  return new Promise<boolean>((done) => {
     const child = spawn(opener.file, [...opener.args, url], {
       env,
       stdio: 'ignore',
@@ -53,5 +53,9 @@ export function openBrowser(
     child.on('error', (err) => finish(false, `could not be started: ${err.message}`));
     child.on('exit', (code) => finish(code === 0, `ended with ${code}`));
     child.unref();
+  }).catch((err: unknown) => {
+    // Some of what can go wrong is not reported by an event, but thrown.
+    log.write(`${opener.file} could not be started:`, err);
+    return false;
   });
 }

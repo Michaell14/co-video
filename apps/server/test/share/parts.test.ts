@@ -1,5 +1,5 @@
 /** The parts of the share command by themselves, and what it does on systems other than this one. */
-import { createServer } from 'node:net';
+import { createServer, isIP } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -15,9 +15,10 @@ import { cloudflaredAsset, fileFromTar } from '../../src/share/download';
 import { loadCreateKey, openHome, swapLastAddress } from '../../src/share/home';
 import { LineReader, ShareLog, redact } from '../../src/share/log';
 import { findProgram } from '../../src/share/programs';
-import { freshLookup, isOnline } from '../../src/share/reach';
+import { LANDMARKS, freshLookup, isOnline } from '../../src/share/reach';
 import { funnelAddress, tailscaleFunnel, tailscalePage } from '../../src/share/tailscale';
 import * as texts from '../../src/share/texts';
+import { startProgram } from '../../src/share/tunnel';
 import { removeTempDirs, tempDir } from '../helpers';
 import { tarWith } from './standin';
 
@@ -128,7 +129,9 @@ describe('what the system refuses', () => {
 
   it('is said with what to do about it', () => {
     expect(texts.fileTrouble(refusal('ENOSPC'))).toMatch(/no room left on the disk.*start this again/i);
-    expect(texts.fileTrouble(refusal('EACCES', '/x/y'))).toMatch(/may not write to \/x\/y\n/);
+    for (const path of ['/x/y', '/x/y/create-key.0a1b.tmp']) {
+      expect(texts.fileTrouble(refusal('EACCES', path))).toMatch(/may not write to \/x\/y\n/);
+    }
     expect(texts.fileTrouble(refusal('EEXIST', '/x/y'))).toMatch(/needs a folder at \/x\/y\n/);
     // Not about a file, so not to be explained as one.
     for (const other of [refusal('EACCES'), refusal('ECONNRESET'), new Error('x'), null, 'text']) {
@@ -291,6 +294,27 @@ describe('programs', () => {
     expect(await readFile(join(dir, 'opened'), 'utf8')).toBe("http://localhost:1/?a=1&b='$(id)\n".repeat(2));
   });
 
+  it('that the system refuses to start are said to have ended, and break nothing', async () => {
+    const dir = await tempDir();
+    const log = new ShareLog(join(dir, 'log'));
+    // A NUL is refused with an exception, like a broken program on Windows; the other by an event.
+    for (const args of [['\0'], []]) {
+      const onLine = vi.fn();
+      await new Promise<void>((onEnd) => {
+        const file = join(dir, 'missing');
+        const program = startProgram({ file, args, env: {}, log, onLine, onEnd });
+        void program.stop();
+      });
+      expect(onLine).not.toHaveBeenCalled();
+    }
+    log.begin();
+    expect((await readFile(join(dir, 'log'), 'utf8')).match(/could not be started/g)).toHaveLength(2);
+    if (windows) return;
+    const env = { PATH: dir, DISPLAY: ':0' };
+    await writeFile(join(dir, 'xdg-open'), '#!/bin/sh\n', { mode: 0o755 });
+    expect(await openBrowser('http://localhost:1/\0', env, 'linux', log)).toBe(false);
+  });
+
   it('come out of an archive as they were put in', () => {
     const program = Buffer.from('#!/bin/sh\n'.repeat(100));
     const archive = tarWith('cloudflared', program);
@@ -443,5 +467,7 @@ describe('names and the way out', () => {
     expect(await isOnline(['127.0.0.2', '127.0.0.1'], port)).toBe(true);
     await new Promise((resolve) => server.close(resolve));
     expect(await isOnline(['127.0.0.1'], port)).toBe(false);
+    // A network may have either kind of address, and not the other.
+    expect(new Set(LANDMARKS.map(isIP))).toEqual(new Set([4, 6]));
   });
 });

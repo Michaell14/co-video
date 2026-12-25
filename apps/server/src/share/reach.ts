@@ -105,7 +105,7 @@ export async function leadsTo(address: string, serverId: string, lookup?: Lookup
 }
 
 /** Hosts that are always there, by number, so that asking for them needs no names. */
-const LANDMARKS = ['1.1.1.1', '8.8.8.8', '9.9.9.9'];
+export const LANDMARKS = ['1.1.1.1', '8.8.8.8', '9.9.9.9', '2606:4700:4700::1111'];
 
 /** Whether this computer is on the internet at all. */
 export async function isOnline(hosts: readonly string[] = LANDMARKS, port = 443): Promise<boolean> {

@@ -25,6 +25,14 @@ describe('the scripts', () => {
     expect(code.trim()).toMatch(/^\{\n[^]*\nmain "\$@"\nexit\n\n\}$/);
   });
 
+  it('share.sh gives up a download that stands still, so that nobody waits for ever', async () => {
+    const code = (await readScript('share.sh')).replace(/^\s*#.*\n/gm, '').replace(/\\\r?\n/g, ' ');
+    const downloads = code.match(/^\s*(curl|wget) .*$/gm);
+    expect(downloads).toHaveLength(2);
+    expect(downloads?.[0]).toMatch(/ --speed-limit 1 --speed-time 30 /);
+    expect(downloads?.[1]).toMatch(/ -T 30 /);
+  });
+
   it('share.ps1 has nothing in it that Windows PowerShell 5.1 or a default Windows refuses', async () => {
     const text = (await readScript('share.ps1')).replaceAll('\r\n', '\n');
     const code = text.replace(/^\s*#.*$/gm, '').replace(/'[^'\n]*'/g, "''");

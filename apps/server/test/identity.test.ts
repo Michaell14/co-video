@@ -1,5 +1,6 @@
 import { chmod, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
+import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { checkIdentity, newNonce, serverIdOf } from '@tandem/core';
@@ -14,18 +15,19 @@ const { start } = useServers();
 const PUBLIC = 'https://quiet-lake-1234.trycloudflare.com';
 
 /**
- * Ask a server who it is. The request goes to 127.0.0.1 with the headers given and nothing else
+ * Ask a server who it is. The request goes to `host` with the headers given and nothing else
  * (`fetch` insists on a `Host` of its own).
  */
 function ask(
   server: TandemServer,
   body: unknown,
   headers: Record<string, string> = {},
+  host = '127.0.0.1',
 ): Promise<{ status: number; body: unknown; headers: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
     const req = request(
       {
-        host: '127.0.0.1',
+        host,
         port: server.port,
         method: 'POST',
         path: '/api/identity',
@@ -98,6 +100,17 @@ describe('the identity of the server', () => {
     server.setPublicUrl(address);
     const relayed = await ask(server, { address, nonce }, { 'X-Forwarded-For': '203.0.113.9' });
     expect(relayed.status).toBe(421);
+  });
+
+  // The address this computer has on its network, as others there would dial it.
+  const outside = Object.values(networkInterfaces())
+    .flatMap((all) => all ?? [])
+    .find((one) => one.family === 'IPv4' && !one.internal)?.address;
+  it.skipIf(!outside)('is not signed for localhost when somebody on the network says that name', async () => {
+    const { server } = await start({ hosts: ['0.0.0.0'] });
+    const question = { address: `http://localhost:${server.port}`, nonce: newNonce() };
+    expect(await ask(server, question)).toMatchObject({ status: 200 });
+    expect(await ask(server, question, {}, outside)).toMatchObject({ status: 421 });
   });
 
   it('follows the public address while the server runs', async () => {

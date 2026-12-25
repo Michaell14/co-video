@@ -3,7 +3,8 @@
  * that what watches over a tunnel (keeper.ts) needs to know none of them.
  */
 import { spawn } from 'node:child_process';
-import type { ChildProcess } from 'node:child_process';
+import type { ChildProcess, ChildProcessByStdio } from 'node:child_process';
+import type { Readable } from 'node:stream';
 import type { ShareLog } from './log';
 import { LineReader } from './log';
 
@@ -67,7 +68,16 @@ export function startProgram({ file, args, env, log, onLine, onEnd }: ProgramOpt
   log.write(`starting ${file} ${args.join(' ')}`);
   // Left in our process group on purpose: when the window is closed or Ctrl+C is pressed, the
   // system tells it as well, even if this process has come to grief.
-  const child = spawn(file, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  let child: ChildProcessByStdio<null, Readable, Readable>;
+  try {
+    child = spawn(file, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  } catch (err) {
+    // Most of what can go wrong is reported by an event, but not all of it: a file that Windows
+    // does not take for a program is refused right here.
+    log.write(`${file} could not be started:`, err);
+    queueMicrotask(onEnd);
+    return { stop: () => Promise.resolve() };
+  }
   running.add(child);
   let over = false;
   const ended = new Promise<void>((resolve) => {

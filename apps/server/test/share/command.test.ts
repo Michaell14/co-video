@@ -6,6 +6,7 @@
 import { createServer as createHttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chmod, copyFile, mkdir, readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises';
+import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { checkIdentity, newNonce, readServerHealth } from '@tandem/core';
@@ -65,6 +66,29 @@ const create = (port: number, key?: string) =>
     method: 'POST',
     headers: key === undefined ? {} : { Authorization: `Bearer ${key}` },
   });
+
+/** Make a project as a visitor for whom a proxy says so: `address` is what it puts in the header. */
+const createFrom = (port: number, key: string, address: string) =>
+  fetch(`http://localhost:${port}/api/projects`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'X-Forwarded-For': address },
+  });
+
+/** Whoever comes counts as the same visitor, who may make `left` more projects. */
+async function expectOneLimitForAll(port: number, key: string, left: number): Promise<void> {
+  for (let i = 0; i < left; i++) {
+    expect((await createFrom(port, key, `203.0.113.${i}`)).status).toBe(200);
+  }
+  expect((await createFrom(port, key, '203.0.113.99')).status).toBe(429);
+}
+
+/** Nobody on the network of this computer gets through to `port`. */
+async function expectOnlyHere(port: number): Promise<void> {
+  const addresses = Object.values(networkInterfaces()).flatMap((all) => all ?? []);
+  for (const { address } of addresses.filter((one) => one.family === 'IPv4' && !one.internal)) {
+    await expect(fetch(`http://${address}:${port}/api/health`), address).rejects.toThrow();
+  }
+}
 
 describe('the bundle', () => {
   it('ends with the line the scripts look for, and begins with the notice', async () => {
@@ -348,7 +372,9 @@ describe('sharing from a clone', () => {
     await copyFile(join(bundles, 'clone.js'), join(dist, 'share.js'));
     await copyFile(join(bundles, 'server.js'), join(dist, 'server.js'));
     // As `pnpm share` runs it: from the root of the repository.
-    const env = { HOME: dir, TANDEM_HOME: home, PATH: '', PORT: String(port) };
+    // What is set for a server that is open to the network does not open this one.
+    const open = { HOST: '0.0.0.0', TRUST_PROXY: 'true', PUBLIC_URL: 'https://a.example' };
+    const env = { HOME: dir, TANDEM_HOME: home, PATH: '', PORT: String(port), ...open };
     const start = (args: string[]) =>
       run(process.execPath, [join(dist, 'share.js'), ...args], { env, cwd: dir });
     const args = ['--tunnel', 'none', '--no-open'];
@@ -371,15 +397,18 @@ describe('sharing from a clone', () => {
     expect((await rawGet(local, '/')).body).toBe('the site');
     expect((await fetch(`${local}/api/health`)).headers.get('access-control-allow-origin')).toBeNull();
     expect((await create(port, words.k)).status).toBe(200);
+    expect((await health(port))?.publicUrl).toBeNull();
+    await expectOnlyHere(port);
+    await expectOneLimitForAll(port, words.k, 29);
     const projects = join(dir, 'apps/server/data/projects');
-    expect(await readdir(projects)).toHaveLength(1);
+    expect(await readdir(projects)).toHaveLength(30);
     await program.end('SIGKILL');
 
     // The server without the command, from its own folder: the same projects at the same port.
     const server = run(process.execPath, [join(dist, 'server.js')], { env, cwd: join(dir, 'apps/server') });
     await server.says('listening');
     expect((await create(port)).status).toBe(200);
-    expect(await readdir(projects)).toHaveLength(2);
+    expect(await readdir(projects)).toHaveLength(31);
     const beside = start(args);
     expect(await beside.end()).toBe(1);
     expect(beside.output).toContain(`A Tandem server is running on this computer already (port ${port})`);
@@ -419,18 +448,12 @@ describe('an address of one’s own (--url)', () => {
     // The visitor's address is what the proxy says only with --behind-proxy. All 30 projects an
     // hour are those of the proxy itself here, whoever comes.
     const { k } = connectLink(program.output).words;
-    const from = (address: string) =>
-      fetch(`http://localhost:${port}/api/projects`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${k}`, 'X-Forwarded-For': address },
-      });
-    for (let i = 0; i < 30; i++) expect((await from(`203.0.113.${i}`)).status).toBe(200);
-    expect((await from('203.0.113.99')).status).toBe(429);
+    await expectOneLimitForAll(port, k, 30);
     await program.end('SIGKILL');
 
     const behind = share(['--url', own, '--behind-proxy', '--port', String(port)], env);
     await behind.says('To stop sharing');
-    for (let i = 0; i < 31; i++) expect((await from(`203.0.113.${i}`)).status).toBe(200);
+    for (let i = 0; i < 31; i++) expect((await createFrom(port, k, `203.0.113.${i}`)).status).toBe(200);
     await behind.end('SIGKILL');
   });
 });
@@ -448,6 +471,8 @@ describe.skipIf(windows)('sharing through cloudflared', { concurrent: true }, ()
           says: [
             'ERR Request failed dest=https://quiet-lake-1234.trycloudflare.com/ws/x/project?t=SECRET.TOKEN&schema=2',
           ],
+          // Nor does it turn into another one because of what somebody asked it for.
+          later: ['ERR Request failed error="https://not-this-one.trycloudflare.com"'],
         },
       ],
     });
@@ -479,6 +504,10 @@ describe.skipIf(windows)('sharing through cloudflared', { concurrent: true }, ()
     expect(words).toMatchObject({ s: address, l: String(port) });
     expect(program.output.replace(/^\S+#\/connect\?.*$/m, '')).not.toContain('trycloudflare');
     expect(await health(port)).toMatchObject({ publicUrl: address });
+    // Cloudflare says who each visitor is, so one of them does not use up what the others may do.
+    for (let i = 0; i < 31; i++) {
+      expect((await createFrom(port, words.k, `203.0.113.${i}`)).status).toBe(200);
+    }
 
     const [start, ...others] = await standIn.starts();
     expect(others).toEqual([]);
@@ -671,6 +700,17 @@ describe.skipIf(windows)('getting cloudflared', { concurrent: true }, () => {
     expect(program.output).toContain('is not the one Cloudflare has published');
     expect(await readdir(join(home, 'bin'))).toEqual([]);
     expect(await standIn.starts()).toEqual([]);
+  });
+
+  it('gets it from nowhere else, whatever the release says', async () => {
+    const { standIn, port } = await computer();
+    const env = await standIn.environment({ programs: ['xdg-open'] });
+    standIn.release = { downloads: 'https://github.com/cloudflare/cloudflared/releases.example' };
+    const program = share(['--port', String(port), '--yes'], env);
+    await program.says('To stop sharing');
+    expect(standIn.asked.join('\n')).not.toContain('releases.example');
+    expect(program.output).toContain('It could not be checked further this time.');
+    await program.end('SIGTERM');
   });
 
   it.each([

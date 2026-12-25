@@ -5,6 +5,7 @@
  * lines, no stack traces, and no more than is needed. The public address is never printed. It looks
  * like the thing to send to a friend, and it is not: the link comes from Share in the editor.
  */
+import { dirname } from 'node:path';
 
 const paragraph = (...lines: string[]): string => lines.join('\n');
 
@@ -46,9 +47,11 @@ export function fileTrouble(err: unknown): string | null {
   const { code, path } = (err ?? {}) as NodeJS.ErrnoException;
   if (isFull(code)) return 'There is no room left on the disk. Make some, and start this again.';
   if (!path) return null;
+  // A file on its way to its place has a name that means nothing to anybody.
+  const place = path.endsWith('.tmp') ? dirname(path) : path;
   if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
     return paragraph(
-      `Tandem may not write to ${path}`,
+      `Tandem may not write to ${place}`,
       'It may belong to another user of this computer, or lie on a disk that is only for reading.',
       'Change that, and start this again.',
     );

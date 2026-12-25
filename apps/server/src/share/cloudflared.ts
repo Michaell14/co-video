@@ -103,6 +103,7 @@ export function cloudflareTunnel(
     // Its name is not everywhere in the moment it is said.
     settleMs: 2000,
     start(events) {
+      let known = false;
       return startProgram({
         file,
         args: [
@@ -121,8 +122,12 @@ export function cloudflareTunnel(
         env: cloudflaredEnvironment(env),
         log,
         onLine(line) {
-          const address = quickTunnelAddress(line);
-          if (address) events.address(address);
+          // Only the first, as it keeps that one for as long as it runs. Its later lines are about
+          // requests, and what a visitor put into one must not become the address of this computer.
+          const address = known ? null : quickTunnelAddress(line);
+          if (!address) return;
+          known = true;
+          events.address(address);
         },
         onEnd: () => events.ended(),
       });
