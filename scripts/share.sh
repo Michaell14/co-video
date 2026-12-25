@@ -32,7 +32,10 @@ have() {
 }
 
 # download <address> <file> [bar]: the words of curl and wget help few people, so there are none.
-# With `bar` they show how far they are, for what takes longer.
+# With `bar` curl shows how far it is, for what takes longer, and then does say why it failed.
+#
+# It runs beside this shell, which waits for it. A shell that is busy with a program looks at a signal
+# only once that has ended, and `clean` has to be able to end it.
 download() {
   if have curl; then
     # An address with https must not lead to one without it.
@@ -40,10 +43,38 @@ download() {
     if [ "${3-}" = bar ] && [ -t 2 ]; then bar=-#; else bar=-s; fi
     # Given up when nothing arrives for half a minute, however long the whole of it takes.
     curl -fL "$bar" --proto "$schemes" --proto-redir "$schemes" \
-      --connect-timeout 20 --speed-limit 1 --speed-time 30 -o "$2" "$1" </dev/null
+      --connect-timeout 20 --speed-limit 1 --speed-time 30 -o "$2" "$1" </dev/null &
+    no_room=23
   else
-    wget -q -T 30 -O "$2" "$1" </dev/null
+    # By itself it tries twenty times, which can take ten minutes. And when the window is closed it goes
+    # on without one, and writes a log into whatever folder it was started from. It does not when it is
+    # told from the start not to listen to that.
+    (
+      trap '' HUP
+      exec wget -q -t 1 -T 30 -O "$2" "$1" </dev/null 2>/dev/null
+    ) &
+    no_room=3
   fi
+  loading=$!
+  wait "$loading"
+  code=$?
+  loading=
+  # The code that says that the file could not be written. Its folder was made a moment ago.
+  if [ "$code" = "$no_room" ]; then
+    fail 'There is no room left on the disk. Make some, and start this again.'
+  fi
+  return "$code"
+}
+
+# Leaves nothing half-made behind. A window that closes tells us so more than once, and people press
+# Ctrl+C more than once, neither of which may keep this from its work.
+clean() {
+  trap '' INT TERM HUP
+  if [ -n "$loading" ]; then
+    kill "$loading"
+    wait "$loading"
+  fi 2>/dev/null
+  if [ -n "$part" ]; then rm -rf "$part"; fi
 }
 
 # The SHA-256 of a file, with whichever program this system has for it.
@@ -144,7 +175,7 @@ ask() {
     printf '%s Press Enter for yes, or type n for no: ' "$question"
   } >/dev/tty
   # Not from the input of this script. That is the script itself.
-  IFS= read -r answer </dev/tty || answer=n
+  read -r answer </dev/tty || answer=n
   case $answer in
     '' | [Yy] | [Yy][Ee][Ss]) ;;
     *) fail '' 'Nothing was downloaded. You can install Node.js yourself (https://nodejs.org), and then' \
@@ -172,21 +203,28 @@ get_node() {
       'Try again in a moment. If it happens again, something on the way changes your downloads.'
   fi
   # Of all that is in there only the program itself, which is most of it, and its licence.
+  # `o`: root would otherwise give them to the user who has the number of their owner at nodejs.org,
+  # and in many a container there is none, so that it would fail.
   folder=${archive%.tar.gz}
-  tar -xzf "$part/$archive" -C "$part" "$folder/bin/node" "$folder/LICENSE" </dev/null ||
+  tar -xzof "$part/$archive" -C "$part" "$folder/bin/node" "$folder/LICENSE" </dev/null ||
     fail "Node.js could not be unpacked into $home. Is the disk full?"
   is_node "$part/$folder/bin/node" ||
     fail 'The Node.js from nodejs.org does not run on this computer. The system may be too old for it.' \
       'Install Node.js 20 or newer in another way, then start this again.'
-  rm -rf "$home/node"
-  mv "$part/$folder" "$home/node" || fail "Node.js could not be put into $home."
+  # Each file in one step, in the place of what may be there. Another start of this may be doing the
+  # same at the same time, or be about to run what is there.
+  mkdir -p "$home/node/bin" &&
+    mv -f "$part/$folder/LICENSE" "$home/node/LICENSE" &&
+    mv -f "$part/$folder/bin/node" "$home/node/bin/node" ||
+    fail "Node.js could not be put into $home."
 }
 
 # Puts the newest Tandem at $home/app/share.mjs, if it can be had.
 get_tandem() {
-  # The last line tells a whole file from half of one, and from the page of a hotel's Wi-Fi.
-  if download "$site/share.mjs" "$part/share.mjs" 2>/dev/null &&
-    [ "$(tail -n 1 "$part/share.mjs")" = '// tandem-share-end' ]; then
+  # The last line tells a whole file from half of one, and from the page of a hotel's Wi-Fi. When there
+  # is something else than text in it bash has a remark about that, which nobody needs.
+  if download "$site/share.mjs" "$part/share.mjs" &&
+    { [ "$(tail -n 1 "$part/share.mjs")" = '// tandem-share-end' ]; } 2>/dev/null; then
     mkdir -p "$home/app" && mv -f "$part/share.mjs" "$home/app/share.mjs" && return
   fi
   if [ -f "$home/app/share.mjs" ]; then
@@ -208,7 +246,8 @@ main() {
   home=${TANDEM_HOME:-$HOME/.tandem}
   have curl || have wget || fail 'This needs curl or wget. Install one of them, then start this again.'
   # How the command names itself where it tells somebody to start it with an option.
-  TANDEM_AGAIN="curl -fsSL $site/share.sh | sh -s --"
+  if have curl; then fetch='curl -fsSL'; else fetch='wget -qO-'; fi
+  TANDEM_AGAIN="$fetch $site/share.sh | sh -s --"
   export TANDEM_AGAIN
   # There is a terminal when it can be opened, whatever this script reads from and writes to.
   if (: </dev/tty >/dev/tty) 2>/dev/null; then terminal=yes; else terminal=no; fi
@@ -224,13 +263,16 @@ main() {
     ask "$@"
   fi
 
-  umask 077
-  { mkdir -p "$home" && chmod 700 "$home" && part=$(mktemp -d "$home/part.XXXXXX"); } 2>/dev/null ||
-    fail "Nothing can be written into $home."
-  trap 'rm -rf "$part"' EXIT
+  # Before there is anything to clean up, so that there is no moment in which it would be left.
+  part=
+  loading=
+  trap clean EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   trap 'exit 129' HUP
+  umask 077
+  { mkdir -p "$home" && chmod 700 "$home" && part=$(mktemp -d "$home/part.XXXXXX"); } 2>/dev/null ||
+    fail "Nothing can be written into $home."
 
   if [ "$get" = yes ]; then get_node; fi
   # A yes to both programs is not asked for a second time.

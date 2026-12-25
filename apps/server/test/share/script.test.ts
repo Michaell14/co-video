@@ -1,0 +1,894 @@
+/**
+ * share.sh, the script behind the one line for Mac and Linux, as people run it: by every shell this
+ * computer has, piped in and as a file, with and without a terminal.
+ *
+ * Nothing of it leaves this computer or the test's own folder. The site and nodejs.org are a server
+ * on 127.0.0.1, any other address leads to a proxy that is not there, the home folder is a temporary
+ * one, and the programs that remove and move things refuse to touch anything outside it. The
+ * Node.js that "arrives" is a few lines that start the one that runs the tests.
+ */
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { chmod, mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { Server, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SHARE_END, buildShare } from '../../build.mjs';
+import { findProgram } from '../../src/share/programs';
+import { removeTempDirs, tempDir, waitFor } from '../helpers';
+import { freePort, hasGone, usePrograms } from './processes';
+import type { Program } from './processes';
+import { tarWith } from './standin';
+
+/** Where systems keep their own programs. Not the `PATH` of whoever runs the tests. */
+const SYSTEM = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin' };
+const system = (name: string): string | null => findProgram(name, { env: SYSTEM });
+
+const SHELLS = [['dash'], ['bash'], ['bash', '--posix'], ['busybox', 'sh']]
+  .filter(([file]) => process.platform !== 'win32' && system(file))
+  .map(([file, ...options]) => ({ name: [file, ...options].join(' '), shell: [system(file)!, ...options] }));
+
+/** What the script may use besides the shell. Not `node`, and not `cloudflared`. */
+const TOOLS = 'curl uname getconf ldd sysctl awk sha256sum cut tail tar gzip cat sleep';
+/** These change what is on the disk, so they are let loose on the folder of the test only. */
+const CAREFUL = ['rm', 'mv', 'mkdir', 'mktemp', 'chmod'];
+
+const TARGET = `${process.platform}-${process.arch}`;
+const NAME = `node-v24.99.1-${TARGET}`;
+const SUMS = '/dist/latest-v24.x/SHASUMS256.txt';
+const ARCHIVE = `/dist/latest-v24.x/${NAME}.tar.gz`;
+const APP = '/site/share.mjs';
+
+const quoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
+const sha256 = (content: Buffer): string => createHash('sha256').update(content).digest('hex');
+
+/** Stands in for Tandem, and says how it was started. */
+const TANDEM = `console.log('started ' + JSON.stringify({
+  args: process.argv.slice(2),
+  node: process.env.WRAPPED ?? 'the one on PATH',
+  terminal: process.stdin.isTTY === true,
+  again: process.env.TANDEM_AGAIN,
+}));
+process.exitCode = Number(process.env.EXIT_CODE ?? 0);
+${SHARE_END}
+`;
+
+/** Starts the Node.js of the tests, and lets it know by which name it was called. */
+const NODE = `#!/bin/sh\nWRAPPED="$0" exec ${quoted(process.execPath)} "$@"\n`;
+/** The same for one that takes itself for another version. */
+const nodeOf = (version: string): string =>
+  `if [ "$1" = -e ]; then set -- -e "Object.defineProperty(process, 'versions', { value: { node: '${version}' } }); $2"; fi\n` +
+  `exec ${quoted(process.execPath)} "$@"`;
+
+/** Something that does not get smaller, and is the same in every archive. */
+const MUCH_ELSE = randomBytes(4000);
+
+/** What nodejs.org offers for one system: much more than is needed, and owned by somebody there. */
+function nodeArchive(program: string | Buffer = NODE): Buffer {
+  const files = [
+    ['bin/node', program],
+    ['lib/much-else.js', MUCH_ELSE],
+    ['LICENSE', 'text'],
+  ] as const;
+  // The end of each archive but the last is left out, which makes one of them.
+  const parts = files.map(([name, content]) =>
+    tarWith(`${NAME}/${name}`, typeof content === 'string' ? Buffer.from(content) : content, 4242),
+  );
+  return gzipSync(Buffer.concat([...parts.map((part) => part.subarray(0, -1024)), Buffer.alloc(1024)]));
+}
+
+const sumsFor = (archive: Buffer): string =>
+  `${'0'.repeat(64)}  node-v24.99.1.tar.gz\n${'1'.repeat(64)}  ${NAME}.tar.xz\n` +
+  `${sha256(archive)}  ${NAME}.tar.gz\n${'2'.repeat(64)}  node-v24.99.1-other-x64.tar.gz\n`;
+
+/** Answers as a system of this name does, on this kind of computer. */
+const unameOf = (name: string, kind: string): string =>
+  `case $1 in -s) echo ${name} ;; *) echo ${kind} ;; esac`;
+
+type Answer = string | Buffer | ((res: ServerResponse) => void);
+
+/** Half of it, and then the connection breaks. */
+const cutOff =
+  (content: Buffer) =>
+  (res: ServerResponse): void => {
+    res.writeHead(200, { 'Content-Length': content.length });
+    res.write(content.subarray(0, content.length / 2), () => res.destroy());
+  };
+/** Half of it, and then nothing more for as long as anybody waits. */
+const standsStill = (res: ServerResponse): void => {
+  res.writeHead(200, { 'Content-Length': 100_000 }).write('x'.repeat(50_000));
+};
+
+/**
+ * A window with a terminal in it, where one line is typed. Node has no terminals to offer, Python
+ * has. What arrives at its input is typed as well, and when it is killed the window is closed. The
+ * first line it prints is the number of the process, and so of the group, that runs in there. The
+ * shell that reads the line outlives Ctrl+C, as the one of a person does, and so has the exit code.
+ */
+const WINDOW = `
+import os, pty, select, sys
+pid, window = pty.fork()
+if pid == 0:
+    os.execv('/bin/sh', ['sh', '-c', 'trap : INT; ' + sys.argv[1]])
+os.write(1, b'%d\\n' % pid)
+inputs = [0, window]
+while True:
+    ready = select.select(inputs, [], [])[0]
+    if 0 in ready:
+        typed = os.read(0, 1024)
+        if typed:
+            os.write(window, typed)
+        else:
+            inputs.remove(0)
+    if window in ready:
+        try:
+            shown = os.read(window, 65536)
+        except OSError:
+            shown = b''
+        if not shown:
+            break
+        os.write(1, shown)
+status = os.waitpid(pid, 0)[1]
+os._exit(128 + os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status))
+`;
+const python = system('python3');
+
+const run = usePrograms();
+let script: string;
+const servers: Server[] = [];
+/** The groups of processes the tests have started. */
+const groups: number[] = [];
+/** Where the careful programs write down what they refused. */
+const strays: string[] = [];
+
+/** The real programs, by size and date: a test must not be what changes them, on anybody's computer. */
+const realPrograms = (): string[] =>
+  [...TOOLS.split(' '), ...CAREFUL, 'sh', 'dash', 'bash', 'busybox', 'wget', 'shasum', 'openssl', 'python3']
+    .map(system)
+    .filter((file) => file !== null)
+    .map((file) => `${file} ${statSync(file).size} ${statSync(file).mtimeMs}`);
+const before = realPrograms();
+
+beforeAll(async () => {
+  script = await readFile(fileURLToPath(new URL('../../../../scripts/share.sh', import.meta.url)), 'utf8');
+});
+afterAll(async () => {
+  for (const group of groups) {
+    try {
+      process.kill(-group, 'SIGKILL');
+    } catch {
+      // It has gone, as it should have.
+    }
+  }
+  await Promise.all(
+    servers.map((server) => {
+      server.closeAllConnections();
+      return new Promise((resolve) => server.close(resolve));
+    }),
+  );
+  const refused = strays.filter((file) => existsSync(file)).map((file) => readFileSync(file, 'utf8'));
+  await removeTempDirs();
+  // Everything goes into one folder, and nothing else on the computer changes.
+  expect(refused).toEqual([]);
+  expect(realPrograms()).toEqual(before);
+});
+
+interface Setup {
+  /** What is on the `PATH`. */
+  tools?: string;
+  /** The name of the home folder. */
+  user?: string;
+}
+
+/** A computer without Node.js for one test, and the internet as it sees it. */
+async function computer({ tools = TOOLS, user = "Zoë & Jan's 电脑 100%" }: Setup = {}) {
+  const dir = await tempDir();
+  const programs = join(dir, 'programs');
+  const userHome = join(dir, user);
+  await mkdir(programs);
+  await mkdir(userHome);
+  // Every program is a file of the test's own that starts the real one, and never a link to it: who
+  // writes a stand-in to the name of a link writes over the real one. For the same reason a stand-in
+  // is always a new file, which is then given the name.
+  let written = 0;
+  const program = async (name: string, text: string): Promise<void> => {
+    const fresh = join(dir, `program ${++written}`);
+    await writeFile(fresh, `#!/bin/sh\n${text}\n`, { flag: 'wx' });
+    await chmod(fresh, 0o755);
+    await rename(fresh, join(programs, name));
+  };
+  for (const name of tools.split(' ')) {
+    const file = system(name);
+    if (file) await program(name, `exec ${quoted(file)} "$@"`);
+  }
+  const strayed = join(dir, 'strayed');
+  strays.push(strayed);
+  /** One of the careful programs, with something that happens right before or after its work. */
+  const careful = (name: string, { before = '', after = '' } = {}): Promise<void> =>
+    program(
+      name,
+      `for word in "$@"; do
+  case $word in
+    */../* | */..) ;;
+    -* | 700 | ${quoted(userHome)}/*) continue ;;
+  esac
+  echo "${name} $*" >>${quoted(strayed)}
+  exit 1
+done
+${before}
+${quoted(system(name) ?? name)} "$@"
+code=$?
+${after}
+exit $code`,
+    );
+  for (const name of CAREFUL) await careful(name);
+
+  const archive = nodeArchive();
+  const internet = new Map<string, Answer>([
+    [APP, TANDEM],
+    [SUMS, sumsFor(archive)],
+    [ARCHIVE, archive],
+  ]);
+  const asked: string[] = [];
+  const server = createServer((req, res) => {
+    const path = req.url ?? '';
+    asked.push(path);
+    const answer = internet.get(path);
+    if (typeof answer === 'function') answer(res);
+    else res.writeHead(answer === undefined ? 404 : 200).end(answer ?? '<h1>Not found</h1>');
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const site = `${origin}/site`;
+  // As the build of the site does it.
+  internet.set('/site/share.sh', script.replaceAll('@TANDEM_SITE@', site));
+
+  const env: NodeJS.ProcessEnv = {
+    PATH: programs,
+    HOME: userHome,
+    TANDEM_HOME: join(userHome, 'the tandem'),
+    TANDEM_SITE: `${site}/`,
+    TANDEM_NODE_DIST: `${origin}/dist`,
+    // Whatever would go to a real address gets no further than this.
+    https_proxy: 'http://127.0.0.1:9',
+  };
+  const started = (program: Program): Program => {
+    groups.push(program.pid);
+    return program;
+  };
+  // In a session of its own, where there is no terminal, whatever the tests themselves run in.
+  const options = { env, cwd: dir, detached: true };
+
+  return {
+    dir,
+    userHome,
+    home: join(userHome, 'the tandem'),
+    env,
+    site,
+    internet,
+    asked,
+    program,
+    careful,
+    /** `sh <script`, which is what `curl … | sh` is for the shell. */
+    pipe(shell: string[], args: string[] = []): Program {
+      const [file, ...before] = [...shell, '-s', '--', ...args];
+      const piped = run(file, before, { ...options, stdio: ['pipe', 'pipe', 'pipe'] });
+      piped.child.stdin?.on('error', () => undefined).end(script);
+      return started(piped);
+    },
+    /** `sh share.sh`, for somebody who has downloaded it first. */
+    async file(shell: string[], args: string[] = []): Promise<Program> {
+      const path = join(dir, 'share.sh');
+      await writeFile(path, script);
+      const [file, ...before] = [...shell, path, ...args];
+      return started(run(file, before, options));
+    },
+    /** The line of the website, typed into a terminal. */
+    async type(shell: string[], args: string[] = [], fetch = 'curl -fsSL') {
+      delete env.TANDEM_HOME;
+      const line = `${fetch} ${site}/share.sh | ${[...shell, '-s', '--', ...args].map(quoted).join(' ')}`;
+      const window = run(python!, ['-I', '-c', WINDOW, line], {
+        ...options,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      window.child.stdin?.on('error', () => undefined);
+      await window.says('\n');
+      const group = Number.parseInt(window.output, 10);
+      groups.push(group);
+      return {
+        window,
+        group,
+        home: join(userHome, '.tandem'),
+        press: (keys: string) => void window.child.stdin?.write(keys),
+        /** What stood in the window, the number before it left out. */
+        shown: () => window.output.replace(/^\d+\n/, '').replaceAll('\r\n', '\n'),
+      };
+    },
+  };
+}
+
+/** The command itself, made in the folder of a test. */
+async function realTandem(dir: string): Promise<Buffer> {
+  const outfile = join(dir, 'share.mjs');
+  await buildShare({ outfile, hostedEditor: 'https://a.example/app/' });
+  return readFile(outfile);
+}
+
+/** How Tandem was started, or `null` when it was not. */
+const startOf = (output: string) =>
+  JSON.parse(/^started (.*?)\r?$/m.exec(output)?.[1] ?? 'null') as {
+    args: string[];
+    node: string;
+    terminal: boolean;
+    again: string;
+  } | null;
+
+const filesIn = async (folder: string): Promise<string[]> =>
+  (await readdir(folder, { recursive: true }).catch(() => [])).sort();
+const NODE_FILES = ['node', 'node/LICENSE', 'node/bin', 'node/bin/node'];
+const APP_FILES = ['app', 'app/share.mjs'];
+
+const modeOf = async (path: string): Promise<string> => ((await stat(path)).mode & 0o777).toString(8);
+
+it.skipIf(process.platform === 'win32')('there is a shell to try share.sh with', () => {
+  expect(SHELLS).not.toEqual([]);
+});
+
+describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
+  it('gets Node.js once it may, and Tandem, and runs it', async () => {
+    const { home, userHome, site, asked, pipe, file } = await computer();
+    const again = `curl -fsSL ${site}/share.sh | sh -s --`;
+    for (const refused of [pipe(shell, ['--port', '9000']), await file(shell, ['--port', '9000'])]) {
+      expect(await refused.end()).toBe(1);
+      expect(refused.output).toBe(
+        'Tandem needs Node.js, and there is nobody here to ask whether it may be downloaded.\n' +
+          `To allow it: ${again} --yes\n`,
+      );
+    }
+    expect(asked).toEqual([]);
+    expect(await readdir(userHome)).toEqual([]);
+
+    const first = pipe(shell, ['--yes', '--port', '9000', '--data', 'two  words']);
+    expect(await first.end()).toBe(0);
+    const { args, ...rest } = startOf(first.output)!;
+    expect(rest).toEqual({ node: join(home, 'node/bin/node'), terminal: false, again });
+    expect(args.slice(-5)).toEqual(['--yes', '--port', '9000', '--data', 'two  words']);
+    expect(first.output).toMatch(/^Downloading Node\.js\.\.\.\nstarted .*\n$/);
+    expect(asked).toEqual([SUMS, ARCHIVE, APP]);
+    expect(await filesIn(home)).toEqual([...APP_FILES, ...NODE_FILES]);
+    expect(await readdir(userHome)).toEqual(['the tandem']);
+
+    // Nobody else on this computer can look into it, nor put another program there.
+    const folders = ['', 'app', 'node', 'node/bin'];
+    expect(await Promise.all(folders.map((name) => modeOf(join(home, name))))).toEqual(
+      folders.map(() => '700'),
+    );
+    expect(await modeOf(join(home, 'app/share.mjs'))).toBe('600');
+    for (const name of await filesIn(home)) {
+      expect((await stat(join(home, name))).uid, name).toBe(process.getuid?.());
+    }
+
+    // From then on without a question, and with the newest Tandem each time.
+    asked.length = 0;
+    const next = await file(shell);
+    expect(await next.end()).toBe(0);
+    expect(startOf(next.output)).toMatchObject({ args: [], node: join(home, 'node/bin/node') });
+    expect(asked).toEqual([APP]);
+  });
+
+  it('hands on the arguments as they are, and the exit code', async () => {
+    const { env, program, pipe, file } = await computer();
+    await program('node', nodeOf(process.versions.node));
+    const words = ['--data', ' two  words ', '', `it's "$HOME" \`x\` \\ * ;`, 'Zoë\nand Jan', '--', '-n'];
+    env.EXIT_CODE = '7';
+    for (const started of [pipe(shell, words), await file(shell, words)]) {
+      expect(await started.end()).toBe(7);
+      expect(startOf(started.output)?.args).toEqual(words);
+    }
+    // `pnpm share -- --help`, as npm wants it, may have taught somebody to write two of them.
+    const dashes = pipe(shell, ['--', '--help']);
+    expect(await dashes.end()).toBe(7);
+    expect(startOf(dashes.output)?.args).toEqual(['--help']);
+  });
+
+  it('uses the Node.js that is there, if it is new enough', async () => {
+    const { home, asked, program, pipe } = await computer();
+    const nodeOn = async (): Promise<string | undefined> => {
+      const program = pipe(shell);
+      const code = await program.end();
+      if (code === 1) expect(program.output).toContain('there is nobody here to ask');
+      return startOf(program.output)?.node;
+    };
+    for (const version of ['18.20.4', '9.9.9']) {
+      await program('node', nodeOf(version));
+      expect(await nodeOn(), version).toBeUndefined();
+    }
+    // What a version manager leaves there when no version is chosen.
+    await program('node', 'echo "No version is set for command node"; exit 126');
+    expect(await nodeOn()).toBeUndefined();
+    expect(asked).toEqual([]);
+    for (const version of ['20.0.0', '100.1.0']) {
+      await program('node', nodeOf(version));
+      expect(await nodeOn(), version).toBe('the one on PATH');
+    }
+    expect(await filesIn(home)).toEqual(APP_FILES);
+
+    // Ours from last time is as good, but only if it still runs.
+    await program('node', nodeOf('18.20.4'));
+    expect(await pipe(shell, ['--yes']).end()).toBe(0);
+    expect(await nodeOn()).toBe(join(home, 'node/bin/node'));
+    await writeFile(join(home, 'node/bin/node'), 'half of it');
+    expect(await nodeOn()).toBeUndefined();
+    const repaired = pipe(shell, ['--yes']);
+    expect(await repaired.end()).toBe(0);
+    expect(startOf(repaired.output)?.node).toBe(join(home, 'node/bin/node'));
+    expect(await filesIn(home)).toEqual([...APP_FILES, ...NODE_FILES]);
+  });
+
+  it('keeps nothing of a Node.js that did not arrive as it should', async () => {
+    const { home, internet, pipe } = await computer();
+    const archive = nodeArchive();
+    const noArchive = Buffer.from('<h1>Come in</h1>');
+    const foreign = nodeArchive(Buffer.from('\x7fELF of another kind of computer'));
+    const cases: [string, Answer | undefined, Answer | undefined, string][] = [
+      ['no list', undefined, archive, 'Node.js could not be downloaded.\nTry again'],
+      ['no archive', sumsFor(archive), undefined, 'Node.js could not be downloaded.\nTry again'],
+      ['not for us', sumsFor(archive).replaceAll(TARGET, 'x'), archive, 'Node.js could not be downloaded.'],
+      ['cut off', sumsFor(archive), cutOff(archive), 'Node.js could not be downloaded.\nTry again'],
+      ['changed', sumsFor(archive), foreign, 'is not the one nodejs.org has published, so nothing'],
+      ['no archive at all', sumsFor(noArchive), noArchive, 'Node.js could not be unpacked into'],
+      ['does not run', sumsFor(foreign), foreign, 'does not run on this computer.'],
+    ];
+    for (const [name, sums, file, words] of cases) {
+      for (const [path, answer] of [[SUMS, sums] as const, [ARCHIVE, file] as const]) {
+        if (answer === undefined) internet.delete(path);
+        else internet.set(path, answer);
+      }
+      const program = pipe(shell, ['--yes']);
+      expect(await program.end(), name).toBe(1);
+      expect(program.output, name).toContain(words);
+      expect(startOf(program.output), name).toBeNull();
+      expect(await filesIn(home), name).toEqual([]);
+    }
+  });
+
+  it('starts the Tandem from last time when there is no whole new one', async () => {
+    const { home, internet, program, pipe } = await computer();
+    await program('node', nodeOf(process.versions.node));
+    const wrong: [string, Answer | undefined][] = [
+      ['half of it', TANDEM.slice(0, -5)],
+      ['broken off', cutOff(Buffer.from(TANDEM))],
+      ["a hotel's page", '<html>Please sign in to the Wi-Fi</html>\n'],
+      ['a page with zeros in it', Buffer.from('<html>\0\0</html>')],
+      ['nothing', ''],
+      ['no such file', undefined],
+    ];
+    const publish = (answer: Answer | undefined): void => {
+      if (answer === undefined) internet.delete(APP);
+      else internet.set(APP, answer);
+    };
+    for (const [name, answer] of wrong) {
+      publish(answer);
+      const first = pipe(shell);
+      expect(await first.end(), name).toBe(1);
+      expect(first.output, name).toMatch(
+        /^Tandem could not be fetched from \S+\/site\nIs this computer on the internet\? Try again in a moment\.\n$/,
+      );
+      expect(await filesIn(home), name).toEqual([]);
+    }
+    publish(TANDEM);
+    expect(await pipe(shell).end()).toBe(0);
+    for (const [name, answer] of wrong) {
+      publish(answer);
+      const later = pipe(shell);
+      expect(await later.end(), name).toBe(0);
+      expect(later.output, name).toMatch(
+        /^The newest Tandem could not be fetched\. This starts the one from last time\.\nstarted .*\n$/,
+      );
+      expect(await filesIn(home), name).toEqual(APP_FILES);
+    }
+    expect(await readFile(join(home, 'app/share.mjs'), 'utf8')).toBe(TANDEM);
+  });
+
+  it('does nothing at all when it was cut off itself', async () => {
+    const { dir, userHome, asked, program } = await computer();
+    const ran = join(dir, 'ran');
+    // The first thing the script does is to look for this one.
+    await program('node', `echo ran >>${quoted(ran)}\nexit 1`);
+    const cuts = join(dir, 'cuts');
+    await mkdir(cuts);
+    const lines = script.trimEnd().split('\n');
+    let end = 0;
+    for (const line of lines) {
+      for (const at of new Set([end + Math.floor(line.length / 2), end + line.length])) {
+        if (at < script.trimEnd().length) await writeFile(join(cuts, String(at)), script.slice(0, at));
+      }
+      end += line.length + 1;
+    }
+    const all = 'cd "$1"; shift; for cut in *; do "$@" <"$cut" 2>/dev/null; done; echo done';
+    const tried = async (): Promise<string> => {
+      const program = run('/bin/sh', ['-c', all, 'sh', cuts, ...shell], {
+        env: { PATH: join(dir, 'programs'), HOME: userHome, TANDEM_SITE: 'http://127.0.0.1:9' },
+        cwd: dir,
+        detached: true,
+      });
+      expect(await program.end()).toBe(0);
+      return program.output;
+    };
+    expect((await readdir(cuts)).length).toBeGreaterThan(lines.length);
+    expect(await tried()).toBe('done\n');
+    expect(existsSync(ran)).toBe(false);
+    // The whole of it would have been noticed.
+    await writeFile(join(cuts, 'whole'), script.trimEnd());
+    await tried();
+    expect(existsSync(ran)).toBe(true);
+    expect(asked).toEqual([]);
+    expect(await readdir(userHome)).toEqual([]);
+  });
+
+  it('says so when nodejs.org has nothing for this system', async () => {
+    const { userHome, asked, program, pipe } = await computer();
+    const says = async (words: string): Promise<void> => {
+      const refused = pipe(shell, ['--yes']);
+      expect(await refused.end()).toBe(1);
+      expect(refused.output).toContain(words);
+    };
+    const uname = (name: string, kind: string): Promise<void> => program('uname', unameOf(name, kind));
+    await uname('Linux', 'armv7l');
+    await says('no ready-made Node.js for this kind of computer (armv7l)');
+    await uname('FreeBSD', 'amd64');
+    await says('no ready-made Node.js for this system (FreeBSD)');
+    await uname('MINGW64_NT-10.0', 'x86_64');
+    await says('/site/share.ps1 | iex');
+    await uname('Linux', 'aarch64');
+    await program('getconf', 'echo 32');
+    await says('32-bit');
+    await program('getconf', 'echo 64');
+    await program('ldd', 'echo "musl libc (x86_64)" >&2; exit 1');
+    await says('apk add nodejs');
+    expect(asked).toEqual([]);
+    expect(await readdir(userHome)).toEqual([]);
+  });
+
+  it('asks nodejs.org for the file of this kind of computer', async () => {
+    const { internet, asked, program, pipe } = await computer();
+    const kinds = ['linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64'];
+    internet.set(SUMS, kinds.map((kind) => `${'0'.repeat(64)}  node-v24.99.1-${kind}.tar.gz\n`).join(''));
+    await program('getconf', 'echo 64');
+    await program('ldd', 'echo "ldd (GNU libc) 2.39"');
+    for (const [name, machine, translated, kind] of [
+      ['Linux', 'x86_64', '', 'linux-x64'],
+      ['Linux', 'aarch64', '', 'linux-arm64'],
+      ['Darwin', 'arm64', '0', 'darwin-arm64'],
+      ['Darwin', 'x86_64', '', 'darwin-x64'],
+      // A terminal made for Intel, on a Mac with a processor of Apple's.
+      ['Darwin', 'x86_64', '1', 'darwin-arm64'],
+    ]) {
+      asked.length = 0;
+      await program('uname', unameOf(name, machine));
+      await program('sysctl', translated ? `echo ${translated}` : 'exit 1');
+      expect(await pipe(shell, ['--yes']).end()).toBe(1);
+      expect(asked).toEqual([SUMS, `/dist/latest-v24.x/node-v24.99.1-${kind}.tar.gz`]);
+    }
+  });
+
+  it('says so when it cannot write', async () => {
+    const { home, env, asked, internet, program, pipe } = await computer();
+    await writeFile(home, 'a file in its place');
+    const nowhere = pipe(shell, ['--yes']);
+    expect(await nowhere.end()).toBe(1);
+    expect(nowhere.output).toBe(`Nothing can be written into ${home}.\n`);
+    expect(await readFile(home, 'utf8')).toBe('a file in its place');
+    expect(asked).toEqual([]);
+
+    delete env.TANDEM_HOME;
+    delete env.HOME;
+    const homeless = pipe(shell, ['--yes']);
+    expect(await homeless.end()).toBe(1);
+    expect(homeless.output).toBe('HOME is not set, so there is nowhere to put anything.\n');
+
+    // No file may grow past half a kilobyte here, which is what a full disk is like.
+    env.TANDEM_HOME = `${home} of another`;
+    internet.set(APP, `${'//\n'.repeat(1000)}${TANDEM}`);
+    const full = ['/bin/sh', '-c', `trap '' XFSZ; ulimit -f 1; exec "$@"`, 'sh', ...shell];
+    const noNode = pipe(full, ['--yes']);
+    expect(await noNode.end()).toBe(1);
+    expect(noNode.output).toContain('There is no room left on the disk.');
+    expect(await filesIn(env.TANDEM_HOME)).toEqual([]);
+    await program('node', nodeOf(process.versions.node));
+    const noTandem = pipe(full);
+    expect(await noTandem.end()).toBe(1);
+    expect(noTandem.output).toContain('There is no room left on the disk.');
+    expect(await filesIn(env.TANDEM_HOME)).toEqual([]);
+  });
+
+  it('is content with a home folder of any name', async () => {
+    for (const user of ['with  spaces', '-n $HOME `x` "y"', 'Ελένη:二 [a]*']) {
+      const { home, pipe } = await computer({ user });
+      const program = pipe(shell, ['--yes']);
+      expect(await program.end(), program.output).toBe(0);
+      expect(startOf(program.output)?.node).toBe(join(home, 'node/bin/node'));
+      expect(await filesIn(home), user).toEqual([...APP_FILES, ...NODE_FILES]);
+    }
+  });
+
+  it('is not troubled by another start at the same time', async () => {
+    const { home, asked, internet, careful, pipe } = await computer();
+    // Neither gets its archive before both have asked for it, and what then removes or moves
+    // something takes its time, so that each is in the way of the other as much as can be.
+    const archive = nodeArchive();
+    const waiting: ServerResponse[] = [];
+    internet.set(ARCHIVE, (res) => {
+      waiting.push(res);
+      if (waiting.length === 2) for (const one of waiting) one.writeHead(200).end(archive);
+    });
+    for (const name of ['rm', 'mv']) await careful(name, { after: 'sleep 0.2' });
+    const starts = [pipe(shell, ['--yes']), pipe(shell, ['--yes'])];
+    for (const start of starts) {
+      expect(await start.end(), start.output).toBe(0);
+      expect(startOf(start.output)?.node).toBe(join(home, 'node/bin/node'));
+    }
+    expect(asked.filter((path) => path === ARCHIVE)).toHaveLength(2);
+    expect(await filesIn(home)).toEqual([...APP_FILES, ...NODE_FILES]);
+  });
+
+  it.each(['curl', 'wget'].filter(system))('does with nothing but %s', async (only) => {
+    const { home, site, internet, pipe } = await computer({ tools: TOOLS.replace('curl', only) });
+    const refused = pipe(shell);
+    expect(await refused.end()).toBe(1);
+    // The line to start it again is one that works here.
+    const again = `${only === 'curl' ? 'curl -fsSL' : 'wget -qO-'} ${site}/share.sh | sh -s --`;
+    expect(refused.output).toContain(`To allow it: ${again} --yes\n`);
+
+    internet.set(ARCHIVE, cutOff(nodeArchive()));
+    const broken = pipe(shell, ['--yes']);
+    expect(await broken.end()).toBe(1);
+    expect(broken.output).toBe(
+      'Downloading Node.js...\nNode.js could not be downloaded.\n' +
+        'Try again in a moment. Or install Node.js yourself: https://nodejs.org\n',
+    );
+    expect(await filesIn(home)).toEqual([]);
+
+    internet.set(ARCHIVE, nodeArchive());
+    const program = pipe(shell, ['--yes']);
+    expect(await program.end()).toBe(0);
+    expect(startOf(program.output)).toMatchObject({ again });
+    internet.delete(APP);
+    const later = pipe(shell);
+    expect(await later.end()).toBe(0);
+    expect(later.output).toContain('This starts the one from last time.');
+    expect(await filesIn(home)).toEqual([...APP_FILES, ...NODE_FILES]);
+  });
+
+  it('needs one of the two', async () => {
+    const { userHome, pipe } = await computer({ tools: TOOLS.replace('curl', '') });
+    const program = pipe(shell, ['--yes']);
+    expect(await program.end()).toBe(1);
+    expect(program.output).toBe('This needs curl or wget. Install one of them, then start this again.\n');
+    expect(await readdir(userHome)).toEqual([]);
+  });
+
+  it('leaves nothing behind when it is stopped the moment it has made its folder', async () => {
+    const { home, careful, pipe } = await computer();
+    await careful('mktemp', { after: 'kill -TERM "$PPID"' });
+    const stopped = pipe(shell, ['--yes']);
+    const code = await stopped.end();
+    expect(await filesIn(home)).toEqual([]);
+    expect(code).toBe(143);
+  });
+
+  it.each(['shasum', 'openssl'].filter(system))('does with %s where there is no sha256sum', async (only) => {
+    const { home, pipe } = await computer({ tools: TOOLS.replace('sha256sum', only) });
+    const program = pipe(shell, ['--yes']);
+    expect(await program.end(), program.output).toBe(0);
+    expect(startOf(program.output)?.node).toBe(join(home, 'node/bin/node'));
+  });
+
+  it('has made way for the command, which ends in good order', async () => {
+    const { home, internet, program, pipe, dir } = await computer();
+    await program('node', nodeOf(process.versions.node));
+    internet.set(APP, await realTandem(dir));
+    const port = await freePort();
+    const sharing = pipe(shell, ['--tunnel', 'none', '--no-open', '--port', String(port)]);
+    await sharing.says('To stop sharing');
+    expect((await fetch(`http://localhost:${port}/api/health`)).status).toBe(200);
+    // To the one process there is: the shell is not in between any more.
+    expect(await sharing.end('SIGHUP')).toBe(0);
+    expect(sharing.output).toContain('Sharing has stopped. Everything is saved.');
+    expect(await hasGone(-sharing.pid)).toBe(true);
+    expect(await readdir(join(home, 'data'))).not.toContain('lock');
+  });
+});
+
+describe.concurrent.each(python ? SHELLS : [])('share.sh in a terminal, with $name', ({ shell }) => {
+  const FOR_BOTH = (folder: string): string => `
+Tandem needs two programs, once. Both are free and need no account:
+- Node.js, which runs it, from nodejs.org. About 50 MB.
+- cloudflared, from Cloudflare. It gives this computer a web address that your friends can
+  open. About 40 MB.
+While you share, what you and your friends send each other passes through Cloudflare, under
+its terms: https://www.cloudflare.com/website-terms/
+
+Everything goes into ${folder}, your projects as well.
+Nothing else on your computer changes. To remove it later, delete that folder.
+Download them? Press Enter for yes, or type n for no: `;
+  const FOR_ONE = (folder: string): string => `
+Tandem needs one more program, once: Node.js, which runs it. It is free, needs no account
+and comes from nodejs.org. About 50 MB.
+
+Everything goes into ${folder}, your projects as well.
+Nothing else on your computer changes. To remove it later, delete that folder.
+Download it? Press Enter for yes, or type n for no: `;
+
+  it.each([
+    ['Enter', '\n'],
+    ['y', 'y\n'],
+    ['Yes with a space', ' Yes \n'],
+  ])('takes %s for a yes, to both programs', async (_name, keys) => {
+    const { asked, type } = await computer();
+    const { window, home, press, shown } = await type(shell);
+    await window.says('type n for no: ');
+    expect(shown()).toBe(FOR_BOTH(home));
+    expect(asked).toEqual(['/site/share.sh']);
+    press(keys);
+    expect(await window.end()).toBe(0);
+    // The command does not ask about cloudflared again, and can ask about other things.
+    expect(startOf(shown())).toMatchObject({ args: ['--yes'], terminal: true });
+    expect(await filesIn(home)).toEqual([...APP_FILES, ...NODE_FILES]);
+  });
+
+  it.each([
+    ['n', 'n\n', 1],
+    ['nonsense', 'what?\n', 1],
+    ['Ctrl+D', '\x04', 1],
+    ['Ctrl+C', '\x03', 130],
+  ])('downloads nothing after %s', async (_name, keys, code) => {
+    const { userHome, asked, type } = await computer();
+    const { window, group, press, shown } = await type(shell);
+    await window.says('type n for no: ');
+    press(keys);
+    expect(await window.end()).toBe(code);
+    if (code === 1) {
+      expect(shown()).toContain(
+        '\nNothing was downloaded. You can install Node.js yourself (https://nodejs.org), and then\n' +
+          'start this again.\n',
+      );
+    }
+    expect(asked).toEqual(['/site/share.sh']);
+    expect(await readdir(userHome)).toEqual([]);
+    expect(await hasGone(-group)).toBe(true);
+  });
+
+  it('has done nothing when the window is closed at the question', async () => {
+    const { userHome, asked, type } = await computer();
+    const { window, group } = await type(shell);
+    await window.says('type n for no: ');
+    void window.end('SIGKILL');
+    expect(await hasGone(-group)).toBe(true);
+    expect(asked).toEqual(['/site/share.sh']);
+    expect(await readdir(userHome)).toEqual([]);
+  });
+
+  it('says it in its own words when a download with a bar fails', async () => {
+    const { internet, type } = await computer();
+    internet.set(ARCHIVE, cutOff(nodeArchive()));
+    const { window, home, shown } = await type(shell, ['--yes']);
+    expect(await window.end()).toBe(1);
+    expect(shown()).toMatch(/^Downloading Node\.js\.\.\.\n/);
+    expect(shown()).toMatch(
+      /\nNode\.js could not be downloaded\.\nTry again in a moment\. Or install Node\.js yourself: \S+\n$/,
+    );
+    expect(await filesIn(home)).toEqual([]);
+  });
+
+  it('leaves Ctrl+C to the command, which ends in good order', async () => {
+    const { dir, internet, program, type } = await computer();
+    await program('node', nodeOf(process.versions.node));
+    internet.set(APP, await realTandem(dir));
+    const port = await freePort();
+    const { window, group, home, press, shown } = await type(shell, [
+      '--tunnel',
+      'none',
+      '--no-open',
+      '--port',
+      String(port),
+    ]);
+    await window.says('To stop sharing');
+    press('\x03');
+    expect(await window.end()).toBe(0);
+    expect(shown()).toContain('Sharing has stopped. Everything is saved.');
+    expect(await hasGone(-group)).toBe(true);
+    expect(await readdir(join(home, 'data'))).not.toContain('lock');
+  });
+
+  it('speaks of cloudflared only when it is needed', async () => {
+    for (const args of [
+      ['--tunnel', 'none'],
+      ['--tunnel=tailscale'],
+      ['--url', 'https://a.example'],
+      ['--help'],
+    ]) {
+      const { type } = await computer();
+      const { window, home, press, shown } = await type(shell, args);
+      await window.says('type n for no: ');
+      expect(shown()).toBe(FOR_ONE(home));
+      press('\n');
+      expect(await window.end()).toBe(0);
+      expect(startOf(shown())?.args).toEqual(args);
+    }
+    for (const place of ['on the PATH', 'from last time']) {
+      const { userHome, program, type } = await computer();
+      if (place === 'on the PATH') await program('cloudflared', 'exit 0');
+      else {
+        await mkdir(join(userHome, '.tandem/bin'), { recursive: true });
+        await writeFile(join(userHome, '.tandem/bin/cloudflared'), '', { mode: 0o700 });
+      }
+      const { window, home, press, shown } = await type(shell, ['--tunnel', 'cloudflare']);
+      await window.says('type n for no: ');
+      expect(shown(), place).toBe(FOR_ONE(home));
+      press('n\n');
+      expect(await window.end()).toBe(1);
+    }
+  });
+
+  it('asks nothing with --yes, nor when there is a Node.js', async () => {
+    const { program, type } = await computer();
+    const allowed = await type(shell, ['--yes']);
+    expect(await allowed.window.end()).toBe(0);
+    expect(allowed.shown()).not.toContain('Press Enter');
+    expect(startOf(allowed.shown())).toMatchObject({ terminal: true });
+    await program('node', nodeOf(process.versions.node));
+    const there = await type(shell);
+    expect(await there.window.end()).toBe(0);
+    expect(there.shown()).toMatch(/^started .*\n$/);
+    expect(startOf(there.shown())).toMatchObject({ args: [], terminal: true });
+  });
+
+  it('clears up even when Ctrl+C is pressed again and again', async () => {
+    const { dir, internet, asked, careful, type } = await computer();
+    const clearing = join(dir, 'clearing');
+    await careful('rm', { before: `echo >${quoted(clearing)}\nsleep 0.3` });
+    internet.set(ARCHIVE, standsStill);
+    const { window, home, press } = await type(shell, ['--yes']);
+    await waitFor(() => asked.includes(ARCHIVE));
+    press('\x03');
+    await waitFor(() => existsSync(clearing));
+    press('\x03\x03');
+    expect(await window.end()).toBe(130);
+    expect(await filesIn(home)).toEqual([]);
+  });
+
+  for (const only of ['curl', 'wget'].filter(system)) {
+    it.each([
+      ['the list', SUMS],
+      ['Node.js', ARCHIVE],
+      ['Tandem', APP],
+    ])(`leaves nothing behind when it is stopped while ${only} gets %s`, async (_name, path) => {
+      for (const how of ['Ctrl+C', 'closed']) {
+        const { dir, userHome, internet, asked, type } = await computer({
+          tools: TOOLS.replace('curl', only),
+        });
+        internet.set(path, standsStill);
+        const fetch = only === 'curl' ? 'curl -fsSL' : 'wget -qO-';
+        const { window, group, home, press, shown } = await type(shell, ['--yes'], fetch);
+        await waitFor(() => asked.includes(path));
+        if (how === 'closed') void window.end('SIGKILL');
+        else {
+          press('\x03');
+          expect(await window.end()).toBe(130);
+          // Somebody who stops it does not want to hear that something did not work.
+          expect(shown()).not.toMatch(/could not|started|erminated|curl:|wget:|line \d/);
+        }
+        expect(await hasGone(-group), `${how}: something still runs`).toBe(true);
+        expect(await filesIn(home), how).toEqual(path === APP ? NODE_FILES : []);
+        expect(await readdir(userHome), how).toEqual(['.tandem']);
+        expect((await readdir(dir)).sort(), how).toEqual(['programs', "Zoë & Jan's 电脑 100%"].sort());
+      }
+    });
+  }
+});

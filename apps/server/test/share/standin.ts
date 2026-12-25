@@ -29,11 +29,12 @@ export interface TunnelRun {
   later?: string[];
 }
 
-/** A tar archive with one file in it, as cloudflared comes for macOS. */
-export function tarWith(name: string, content: Buffer): Buffer {
+/** A tar archive with one file in it, as cloudflared comes for macOS. `owner` is the number of a user. */
+export function tarWith(name: string, content: Buffer, owner = 0): Buffer {
   const header = Buffer.alloc(512);
   header.write(name, 0);
   header.write('0000755\0', 100);
+  for (const at of [108, 116]) header.write(`${owner.toString(8).padStart(7, '0')}\0`, at);
   header.write(`${content.length.toString(8).padStart(11, '0')}\0`, 124);
   header.write('        ', 148);
   header.write('0', 156);

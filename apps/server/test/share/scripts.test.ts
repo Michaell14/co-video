@@ -1,6 +1,7 @@
 /**
- * What can be told from the text of the two scripts behind the one line on the website. Neither is
- * run here: this only holds them to the rules that are easily broken by whoever changes them next.
+ * What can be told from the text of the two scripts behind the one line on the website. This only
+ * holds them to the rules that are easily broken by whoever changes them next: share.sh is run in
+ * script.test.ts, and share.ps1 on a Windows of the workflow (e2e/hosted/try-share.ts).
  */
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -27,10 +28,11 @@ describe('the scripts', () => {
 
   it('share.sh gives up a download that stands still, so that nobody waits for ever', async () => {
     const code = (await readScript('share.sh')).replace(/^\s*#.*\n/gm, '').replace(/\\\r?\n/g, ' ');
-    const downloads = code.match(/^\s*(curl|wget) .*$/gm);
+    const downloads = code.match(/^\s*(curl|exec wget) .*$/gm);
     expect(downloads).toHaveLength(2);
     expect(downloads?.[0]).toMatch(/ --speed-limit 1 --speed-time 30 /);
-    expect(downloads?.[1]).toMatch(/ -T 30 /);
+    // One try, where wget by itself has twenty.
+    expect(downloads?.[1]).toMatch(/ -t 1 -T 30 /);
   });
 
   it('share.ps1 has nothing in it that Windows PowerShell 5.1 or a default Windows refuses', async () => {
