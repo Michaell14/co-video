@@ -12,21 +12,24 @@
 import { open } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { canEdit, PROJECT_DELETED, WS_CLOSE_PROJECT_DELETED } from '@tandem/core';
-import type { ProjectInfo, Role } from '@tandem/core';
-import { extractToken, invitableRoles, isRole } from './auth';
+import { canEdit, isNonce, PROJECT_DELETED, WS_CLOSE_PROJECT_DELETED } from '@tandem/core';
+import type { CreatePolicy, ProjectInfo, Role, ServerHealth } from '@tandem/core';
+import { bearerToken, extractToken, invitableRoles, isRole, sameSecret } from './auth';
 import type { TokenAuthority } from './auth';
 import {
   HttpError,
   applyCorsHeaders,
   assertMethod,
   clientIp,
+  isDirectLocal,
+  localAddress,
   readJsonBody,
   sendEmpty,
   sendJson,
   sendThrown,
   streamFile,
 } from './http';
+import type { ServerIdentity } from './identity';
 import type { MediaStore } from './media';
 import type { ProjectMeta, ProjectStore } from './projects';
 import type { RateLimiter } from './rateLimit';
@@ -45,13 +48,20 @@ export interface ApiContext {
   rooms: RoomManager;
   versions: VersionStore;
   media: MediaStore;
+  identity: ServerIdentity;
   /** Reported by `/api/health`. */
   version: string;
-  corsOrigin: string;
+  /** Where the server is at the moment. The public address changes while it runs. */
+  address(): { publicUrl: string | null; port: number };
+  /** `null`: no CORS headers, so only pages of this server's own origin read its answers. */
+  corsOrigin: string | null;
   openCreate: boolean;
+  /** What `POST /api/projects` has to come with. `null`: nothing. */
+  createKey: string | null;
   trustProxy: boolean;
   createLimiter: RateLimiter;
   inviteLimiter: RateLimiter;
+  identityLimiter: RateLimiter;
   /** Deletions of projects and of versions, counted together per client address. */
   deleteLimiter: RateLimiter;
 }
@@ -88,7 +98,46 @@ function enforceRateLimit(limiter: RateLimiter, key: string): void {
   }
 }
 
+/** Whether `value` is an origin as `new URL(…).origin` writes it, which is the form that is signed. */
+function isOrigin(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > 300 || !/^https?:/.test(value)) return false;
+  try {
+    return new URL(value).origin === value;
+  } catch {
+    return false;
+  }
+}
+
 export function createApiHandler(ctx: ApiContext) {
+  const createPolicy: CreatePolicy = !ctx.openCreate ? 'closed' : ctx.createKey === null ? 'open' : 'key';
+
+  function sendHealth(res: ServerResponse): void {
+    const health: ServerHealth = {
+      ok: true,
+      name: 'tandem',
+      version: ctx.version,
+      publicUrl: ctx.address().publicUrl,
+      create: createPolicy,
+    };
+    sendJson(res, 200, health, { 'Cache-Control': 'no-store' });
+  }
+
+  /** Sign that this is the server at the address the client dialled, if that is one of its own. */
+  async function sendIdentity(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    enforceRateLimit(ctx.identityLimiter, clientIp(req, ctx.trustProxy));
+    const { address, nonce } = await readJsonBody(req);
+    if (!isOrigin(address)) {
+      throw new HttpError(400, '"address" must be the origin this server was dialled at');
+    }
+    if (!isNonce(nonce)) throw new HttpError(400, '"nonce" must be 22 to 86 characters of base64url');
+    const { publicUrl, port } = ctx.address();
+    // The public address is signed whatever `Host` says, because proxies rewrite that. The local
+    // one is asked about first: should somebody call it public, it still is not the same for all.
+    const own = address === localAddress(port) ? isDirectLocal(req, port) : address === publicUrl;
+    if (!own) throw new HttpError(421, 'this server does not know that it is reached at this address');
+    sendJson(res, 200, ctx.identity.answer(address, nonce), { 'Cache-Control': 'no-store' });
+  }
+
   /** The role a request has on a project by its token, or 401. Says nothing about the project. */
   function roleOf(req: IncomingMessage, query: URLSearchParams, projectId: string): Role {
     const payload = ctx.auth.verify(extractToken(req, query), projectId);
@@ -173,6 +222,17 @@ export function createApiHandler(ctx: ApiContext) {
 
   async function createProject(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!ctx.openCreate) throw new HttpError(403, 'project creation is disabled on this server');
+    // Before the request is counted, so that a stranger without the key does not use up what the
+    // person with it may do: behind some tunnels everybody comes from the same address.
+    if (ctx.createKey !== null) {
+      const key = bearerToken(req);
+      if (key === null) {
+        throw new HttpError(401, 'only its owner can store projects on this server', {
+          'WWW-Authenticate': 'Bearer',
+        });
+      }
+      if (!sameSecret(key, ctx.createKey)) throw new HttpError(403, 'this is not the key of this server');
+    }
     enforceRateLimit(ctx.createLimiter, clientIp(req, ctx.trustProxy));
     const body = await readJsonBody(req);
     const name = textField(body, 'name', MAX_NAME_LENGTH, DEFAULT_PROJECT_NAME);
@@ -252,7 +312,12 @@ export function createApiHandler(ctx: ApiContext) {
 
     if (segments.length === 1 && collection === 'health') {
       allowMethods(req, ['GET', 'HEAD']);
-      sendJson(res, 200, { ok: true, name: 'tandem', version: ctx.version }, { 'Cache-Control': 'no-store' });
+      sendHealth(res);
+      return;
+    }
+    if (segments.length === 1 && collection === 'identity') {
+      allowMethods(req, ['POST']);
+      await sendIdentity(req, res);
       return;
     }
     if (collection !== 'projects' || segments.length > 4) throw new HttpError(404, 'not found');
