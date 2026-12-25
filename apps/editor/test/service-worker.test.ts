@@ -61,11 +61,12 @@ function world(
     delete: async (name: string) => stored.delete(name),
   };
   const listeners: Record<string, (event: never) => void> = {};
+  const claims = { count: 0 };
   const self = {
     registration: { scope },
     addEventListener: (type: string, listener: (event: never) => void) => void (listeners[type] = listener),
     skipWaiting: async () => {},
-    clients: { claim: async () => {} },
+    clients: { claim: async () => void claims.count++ },
   };
   new Function('self', 'caches', 'fetch', serviceWorkerSource(build))(self, caches, fetch);
 
@@ -97,9 +98,12 @@ function world(
   };
   const kept = (name: string): string[] =>
     [...(stored.get(name)?.keys() ?? [])].map((url) => url.slice(SCOPE.length)).sort();
+  const tell = (data: unknown): void => listeners.message!({ data, waitUntil: () => {} } as never);
   return {
     fetched,
     stored,
+    claims,
+    tell,
     lifecycle,
     ask,
     kept,
@@ -265,6 +269,20 @@ describe('installing the worker', () => {
     );
     await expect(portal.lifecycle('install')).rejects.toThrow('the editor page could not be fetched');
     expect(portal.kept(cacheOf('one'))).not.toContain('');
+  });
+});
+
+describe('taking pages into its care', () => {
+  it('happens as the worker starts, and for a page that was missed then and asks', async () => {
+    const w = world(BUILD, site);
+    await w.lifecycle('install');
+    expect(w.claims.count).toBe(0);
+    await w.lifecycle('activate');
+    expect(w.claims.count).toBe(1);
+    w.tell('claim');
+    expect(w.claims.count).toBe(2);
+    w.tell('something else');
+    expect(w.claims.count).toBe(2);
   });
 });
 

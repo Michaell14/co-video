@@ -82,6 +82,11 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// A page that was being loaded at that moment asks for itself (src/main.tsx).
+self.addEventListener('message', (event) => {
+  if (event.data === 'claim') event.waitUntil(self.clients.claim());
+});
+
 const kept = (key) => caches.open(CACHE).then((cache) => cache.match(key));
 const remember = (key, response) => {
   const copy = response.clone();

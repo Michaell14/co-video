@@ -19,8 +19,15 @@ createRoot(document.getElementById('root')!).render(
 // a service worker in front of the dev server would fight hot reloading.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker
+    const { serviceWorker } = navigator;
+    serviceWorker
       .register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL })
+      .then(() => serviceWorker.ready)
+      .then(({ active }) => {
+        // The worker takes the open pages into its care as it starts, and misses one that is just
+        // being loaded: that page would be without it until the next visit.
+        if (!serviceWorker.controller) active?.postMessage('claim');
+      })
       .catch(() => {});
   });
 }
