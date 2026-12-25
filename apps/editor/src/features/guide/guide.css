@@ -212,8 +212,9 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin: 0 -20px 16px;
-  padding: 4px 20px 10px;
+  /* Up to the dialog's edge and not over it: that is a line drawn inside its box. */
+  margin: 0 -19px 16px;
+  padding: 4px 19px 10px;
   border-bottom: 1px solid var(--line-1);
   background: var(--bg-3);
 }
