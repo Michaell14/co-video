@@ -14,9 +14,14 @@ const EDITOR_CONFIG = 'apps/editor/vite.config.ts';
 const LINKS = 'apps/site/src/lib/links.ts';
 
 /** The link as a dev server (`DEV`) or a build of the site works it out, with or without the override. */
-async function editorUrl(env: { DEV: boolean; VITE_EDITOR_URL?: string }): Promise<string> {
+async function editorUrl(env: {
+  DEV: boolean;
+  BASE_URL?: string;
+  VITE_EDITOR_URL?: string;
+}): Promise<string> {
   vi.resetModules();
   vi.stubEnv('DEV', env.DEV);
+  vi.stubEnv('BASE_URL', env.BASE_URL ?? '/');
   vi.stubEnv('VITE_EDITOR_URL', env.VITE_EDITOR_URL);
   return (await import('../src/lib/links')).EDITOR_URL;
 }
@@ -45,6 +50,10 @@ describe('link to the editor', () => {
     )?.[1];
     expect(base, `the build base in ${EDITOR_CONFIG}`).toBeDefined();
     expect(await editorUrl({ DEV: false }), `the built EDITOR_URL in ${LINKS}`).toBe(base);
+  });
+
+  it('follows the site to wherever it is hosted: the editor is below it, at app/', async () => {
+    expect(await editorUrl({ DEV: false, BASE_URL: '/co-video/' })).toBe('/co-video/app/');
   });
 
   it('goes where VITE_EDITOR_URL says, in dev and in a build', async () => {
