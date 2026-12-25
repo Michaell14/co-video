@@ -54,6 +54,14 @@
     }
   }
 
+  # Whether this is all of Tandem. The last line tells a whole file from half of one, and from the
+  # page of a hotel's Wi-Fi.
+  function Test-Whole([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $lines = [System.IO.File]::ReadAllLines($Path)
+    return ($lines.Length -gt 0 -and $lines[$lines.Length - 1] -ceq '// tandem-share-end')
+  }
+
   # Whether the arguments leave the web address to cloudflared, and there is none yet.
   function Test-NeedsCloudflared([string[]]$Words, [string]$Folder) {
     $before = ''
@@ -168,6 +176,12 @@
       }
     }
 
+    # Closing the window ends this at once, with no chance to clean up. What a start before this one had
+    # half made then goes now, but nothing of today: another window may be busy with that.
+    Get-ChildItem -LiteralPath $folder -Filter 'part.*' -Directory -ErrorAction SilentlyContinue |
+      Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } |
+      Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
     $part = Join-Path $folder ('part.' + [System.Guid]::NewGuid().ToString('N'))
     [System.IO.Directory]::CreateDirectory($part) | Out-Null
 
@@ -203,24 +217,28 @@
         Write-Host 'Try again in a moment. If it happens again, something on the way changes your downloads.'
         return
       }
-      # Of the thousands of files in there only the program itself, and its licence. Right to their
-      # place: a virus scanner may keep hold of a program that is new, and it cannot be moved then.
-      # Should this be cut off, the next start finds that it does not run, and gets it again.
-      $place = Join-Path $folder 'node'
-      if (Test-Path -LiteralPath $place) { Remove-Item -LiteralPath $place -Recurse -Force }
-      [System.IO.Directory]::CreateDirectory($place) | Out-Null
-      Add-Type -AssemblyName System.IO.Compression
-      Add-Type -AssemblyName System.IO.Compression.FileSystem
-      $zip = [System.IO.Compression.ZipFile]::OpenRead($zipFile)
-      try {
-        foreach ($entry in $zip.Entries) {
-          if ($entry.FullName -match '^[^/\\]+[/\\](node\.exe|LICENSE)$') {
-            $to = Join-Path $place $Matches[1]
-            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $to, $true)
+      # Another window may have been quicker. Its Node.js is running by then, and Windows lets nobody
+      # remove a program that runs.
+      if (-not (Test-Node $ours)) {
+        # Of the thousands of files in there only the program itself, and its licence. Right to their
+        # place: a virus scanner may keep hold of a program that is new, and it cannot be moved then.
+        # Should this be cut off, the next start finds that it does not run, and gets it again.
+        $place = Join-Path $folder 'node'
+        if (Test-Path -LiteralPath $place) { Remove-Item -LiteralPath $place -Recurse -Force }
+        [System.IO.Directory]::CreateDirectory($place) | Out-Null
+        Add-Type -AssemblyName System.IO.Compression
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($zipFile)
+        try {
+          foreach ($entry in $zip.Entries) {
+            if ($entry.FullName -match '^[^/\\]+[/\\](node\.exe|LICENSE)$') {
+              $to = Join-Path $place $Matches[1]
+              [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $to, $true)
+            }
           }
+        } finally {
+          $zip.Dispose()
         }
-      } finally {
-        $zip.Dispose()
       }
       if (-not (Test-Node $ours)) {
         Write-Host 'The Node.js from nodejs.org does not run on this computer. The system may be too old for it.'
@@ -232,22 +250,26 @@
       if ($both) { $words = @('--yes') + $words }
     }
 
-    # The last line tells a whole file from half of one, and from the page of a hotel's Wi-Fi.
     $app = Join-Path $folder 'app\share.mjs'
     $fresh = Join-Path $part 'share.mjs'
     $whole = $false
+    $why = $null
     try {
       Invoke-WebRequest -UseBasicParsing -Uri "$site/share.mjs" -OutFile $fresh -TimeoutSec 60
-      $lines = [System.IO.File]::ReadAllLines($fresh)
-      $whole = $lines.Length -gt 0 -and $lines[$lines.Length - 1] -ceq '// tandem-share-end'
-    } catch { }
+      $whole = Test-Whole $fresh
+    } catch {
+      $why = $_.Exception.Message
+    }
     if ($whole) {
       [System.IO.Directory]::CreateDirectory((Join-Path $folder 'app')) | Out-Null
       [System.IO.File]::Copy($fresh, $app, $true)
-    } elseif (Test-Path -LiteralPath $app -PathType Leaf) {
+    } elseif (Test-Whole $app) {
+      # Only when it is whole as well: the copying above may have been cut off.
       Write-Host 'The newest Tandem could not be fetched. This starts the one from last time.'
     } else {
       Write-Host "Tandem could not be fetched from $site"
+      # It may be the disk that is full, and not the connection.
+      if ($why) { Write-Host $why }
       Write-Host 'Is this computer on the internet? Try again in a moment.'
       return
     }
