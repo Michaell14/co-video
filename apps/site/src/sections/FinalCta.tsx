@@ -69,7 +69,7 @@ export function FinalCta() {
           </h2>
         </Reveal>
         <Reveal delay={0.1} as="p" className="lead">
-          No download and no sign-up. Bring your footage, then bring your people.
+          Nothing to install to edit, and no sign-up. Bring your footage, then bring your people.
         </Reveal>
         <Reveal delay={0.18} className="cta__actions">
           <Button href={EDITOR_URL} size="lg">

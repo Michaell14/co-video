@@ -1,8 +1,7 @@
-import { ArrowRight, ArrowUpRight, Check } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, Users } from 'lucide-react';
 import { motion, useReducedMotion, useScroll, useSpring, useTransform } from 'motion/react';
 import { useRef } from 'react';
 import { Button } from '../components/Button';
-import { GithubMark } from '../components/GithubMark';
 import { useLoopActive } from '../lib/hooks';
 import { EDITOR_URL, GITHUB_URL } from '../lib/links';
 import { EditorMock } from './hero/EditorMock';
@@ -17,7 +16,7 @@ const HEADLINE = [
   { text: 'tandem.', em: true },
 ];
 
-const FACTS = ['Free forever', 'Open source', 'No install', 'No account'];
+const FACTS = ['Free forever', 'Open source', 'Nothing to install to edit', 'No account'];
 
 const rise = (delay: number) => ({
   initial: { opacity: 0, y: 18 },
@@ -88,9 +87,9 @@ export function Hero() {
             Open the editor
             <ArrowRight className="btn__arrow" size="1.1em" strokeWidth={2.4} aria-hidden="true" />
           </Button>
-          <Button href={GITHUB_URL} variant="ghost" size="lg" external>
-            <GithubMark />
-            Star on GitHub
+          <Button href="#together" variant="ghost" size="lg">
+            <Users size="1.1em" strokeWidth={2.2} aria-hidden="true" />
+            Edit with friends
           </Button>
         </motion.div>
 

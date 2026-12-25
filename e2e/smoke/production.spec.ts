@@ -41,6 +41,14 @@ test('the production build works in a browser: site, editor, a second person, ex
     await page.setViewportSize(size);
   });
 
+  await test.step('the website of a clone shows the command of the clone', async () => {
+    await page.getByRole('link', { name: 'Edit with friends' }).click();
+    const block = page.getByRole('region', { name: 'Do it with a friend' });
+    await expect(block.locator('.term__typed')).toHaveText('pnpm share');
+    // The scripts of the line for any computer are not here, so nothing is there to choose.
+    await expect(block.getByRole('radio')).toHaveCount(0);
+  });
+
   await test.step('the website carries its notices and leads to the editor', async () => {
     // The site lists what it is built from itself: it can be hosted without the editor.
     const link = page.locator('footer').getByRole('link', { name: 'Third-party notices' });
