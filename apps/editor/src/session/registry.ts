@@ -90,6 +90,8 @@ export const MAX_ENTRY_THUMB = 64 * 1024;
 type Listener = () => void;
 const listeners = new Set<Listener>();
 let cache: ProjectEntry[] | null = null;
+/** What storage held when `cache` was made of it, or written to it. */
+let raw: string | null = null;
 /** How long a tab may take to hear of what another one wrote. A busy one took a quarter of a second. */
 const HEARD_MS = 2000;
 /** Entries that no other tab's list may drop yet, and since when: see `insist`. */
@@ -105,7 +107,8 @@ const isEntry = (v: unknown): v is ProjectEntry =>
 function read(): ProjectEntry[] {
   if (cache) return cache;
   try {
-    const list: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]');
+    raw = localStorage.getItem(KEY);
+    const list: unknown = JSON.parse(raw ?? '[]');
     cache = Array.isArray(list) ? withoutMoved(list.filter(isEntry)) : [];
   } catch {
     cache = [];
@@ -134,12 +137,43 @@ function known(): ProjectEntry[] {
   return [...unsaved, ...more.filter(({ id }) => !unsaved.some((p) => p.id === id))];
 }
 
-function put(key: string, value: unknown): boolean {
+/**
+ * The list as storage has it at this moment. What another tab writes is there a moment before this
+ * tab is told of it, and a list written from what this tab knew until then would take it away
+ * again: a project, or the only link to one. A list that storage does not hold is this tab's own.
+ */
+function readNow(): ProjectEntry[] {
+  if (!cache || !saved) return read();
+  let now: string | null;
   try {
-    localStorage.setItem(key, JSON.stringify(value));
-    return true;
+    now = localStorage.getItem(KEY);
   } catch {
-    return false;
+    return cache;
+  }
+  // No tab takes the list out of storage, so where there is none it was cleared from outside.
+  if (now === raw || now === null) return cache;
+  reread();
+  return read();
+}
+
+/** Read the list anew, and return what is on it only because this tab knows it. */
+function reread(): ProjectEntry[] {
+  // This must not go with the old cache.
+  const kept = known();
+  cache = null;
+  const mine = kept.filter((p) => !read().some(({ id }) => id === p.id));
+  if (mine.length) cache = [...read(), ...mine];
+  return mine;
+}
+
+/** Keep a value in storage, and return the text it is kept as, or `null` when it is not. */
+function put(key: string, value: unknown): string | null {
+  try {
+    const text = JSON.stringify(value);
+    localStorage.setItem(key, text);
+    return text;
+  } catch {
+    return null;
   }
 }
 
@@ -153,13 +187,14 @@ function write(next: ProjectEntry[], link = false): void {
   const list = withoutMoved(next);
   cache = list;
   const kept =
-    put(KEY, list) ||
+    put(KEY, list) ??
     put(
       KEY,
       list.map((p) => ({ ...p, thumb: null })),
     );
-  const tell = !kept && (saved || link);
-  saved = kept;
+  const tell = kept === null && (saved || link);
+  saved = kept !== null;
+  if (saved) raw = kept;
   for (const fn of Array.from(listeners)) fn();
   if (tell) onUnsaved();
 }
@@ -187,8 +222,14 @@ function readAside(): Map<string, LinkAside> {
   return asideCache;
 }
 
+/** The links kept aside as storage has them at this moment, to be written with a change: see `readNow`. */
+function readAsideNow(): Map<string, LinkAside> {
+  asideCache = null;
+  return readAside();
+}
+
 function writeAside(all: Map<string, LinkAside>): boolean {
-  if (!put(ASIDE_KEY, Object.fromEntries(all))) return false;
+  if (put(ASIDE_KEY, Object.fromEntries(all)) === null) return false;
   asideCache = all;
   return true;
 }
@@ -209,9 +250,9 @@ export const registry = {
     read()
       .slice()
       .sort((a, b) => b.updatedAt - a.updatedAt),
-  get: (id: string): ProjectEntry | undefined => read().find((p) => p.id === id),
+  get: (id: string): ProjectEntry | undefined => readNow().find((p) => p.id === id),
   upsert(entry: Partial<ProjectEntry> & { id: string }): ProjectEntry {
-    const list = read().slice();
+    const list = readNow().slice();
     const i = list.findIndex((p) => p.id === entry.id);
     const now = Date.now();
     const base: ProjectEntry =
@@ -242,7 +283,7 @@ export const registry = {
   },
   remove(id: string): void {
     insisted.delete(id);
-    write(read().filter((p) => p.id !== id));
+    write(readNow().filter((p) => p.id !== id));
   },
   /**
    * For a moment, put an entry back that another tab's list lacks. Tabs write the list as they know
@@ -284,7 +325,7 @@ export const registry = {
     if (!before || !outranks(before.role, role)) {
       const { token, server, serverId, by } = entry;
       const link: LinkAside = { token, role, refusedAt: Date.now(), server, serverId, by };
-      if (!writeAside(new Map(readAside()).set(id, link))) return false;
+      if (!writeAside(new Map(readAsideNow()).set(id, link))) return false;
     }
     registry.unlink(id);
     return true;
@@ -300,9 +341,9 @@ export const registry = {
   moveServer(serverId: string, server: string): void {
     const moves = (at: { server?: string; serverId?: string }): boolean =>
       at.serverId === serverId && at.server !== server;
-    const list = read();
+    const list = readNow();
     if (list.some(moves)) write(list.map((p) => (moves(p) ? { ...p, server } : p)));
-    const aside = Array.from(readAside());
+    const aside = Array.from(readAsideNow());
     if (aside.some(([, link]) => moves(link)))
       writeAside(new Map(aside.map(([id, link]) => [id, moves(link) ? { ...link, server } : link])));
   },
@@ -318,9 +359,8 @@ export const registry = {
   /** Forget the link kept aside for a project, kept elsewhere or not: the person let go of it. */
   dropLinkAside(id: string): void {
     if (!readAside().has(id)) return;
-    const rest = new Map(readAside());
-    rest.delete(id);
-    writeAside(rest);
+    const rest = new Map(readAsideNow());
+    if (rest.delete(id)) writeAside(rest);
   },
 };
 
@@ -329,11 +369,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
     if (e.key === ASIDE_KEY) asideCache = null;
     if (e.key !== KEY) return;
-    // This must not go with the old cache.
-    const kept = known();
-    cache = null;
-    const mine = kept.filter((p) => !registry.get(p.id));
-    if (mine.length) write([...read(), ...mine]);
+    if (reread().length) write(read());
     else for (const fn of Array.from(listeners)) fn();
   });
 }

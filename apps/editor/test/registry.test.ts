@@ -169,6 +169,53 @@ describe('the project list', () => {
   });
 });
 
+describe('what another tab wrote a moment ago', () => {
+  const theirs = { id: 'c', name: 'Theirs', token: tokenFor('owner') };
+
+  it('is not written over by a tab that has not heard of it yet', async () => {
+    const { registry } = await load();
+    registry.upsert({ id: 'a', name: 'First' });
+    registry.upsert({ id: 'b', name: 'Second' });
+    const there = (): void => storage.setItem(KEY, JSON.stringify([...stored(), theirs]));
+    there();
+    expect(registry.get('c')).toMatchObject(theirs);
+    registry.remove('c');
+
+    there();
+    registry.upsert({ id: 'a', name: 'Renamed' });
+    expect(stored().map((p) => p.name)).toEqual(['Renamed', 'Second', 'Theirs']);
+    registry.remove('c');
+
+    there();
+    registry.remove('b');
+    expect(stored().map((p) => p.id)).toEqual(['a', 'c']);
+    expect(stored()[1].token).toBe(theirs.token);
+  });
+
+  it('is kept among the links set aside as well', async () => {
+    const { registry } = await load();
+    for (const id of ['a', 'b']) registry.upsert({ id, token: tokenFor('editor'), role: 'editor' });
+    expect(registry.linkAside('c')).toBeNull();
+    const aside = (): Record<string, { token: string }> => JSON.parse(storage.getItem(ASIDE_KEY)!);
+    storage.setItem(ASIDE_KEY, JSON.stringify({ c: { token: theirs.token, role: 'owner' } }));
+    registry.setLinkAside('a');
+    expect(Object.keys(aside()).sort()).toEqual(['a', 'c']);
+    storage.setItem(ASIDE_KEY, JSON.stringify({ ...aside(), d: { token: theirs.token, role: 'owner' } }));
+    registry.dropLinkAside('a');
+    expect(Object.keys(aside()).sort()).toEqual(['c', 'd']);
+  });
+
+  it('is not an empty list where the browser was told to forget everything', async () => {
+    const { registry } = await load();
+    registry.upsert({ id: 'a', name: 'First', token: tokenFor('owner') });
+    registry.upsert({ id: 'b', name: 'Second' });
+    storage.removeItem(KEY);
+    // The tab that has them open puts them back, as it always did.
+    registry.upsert({ id: 'b', name: 'Renamed' });
+    expect(stored().map((p) => p.name)).toEqual(['First', 'Renamed']);
+  });
+});
+
 describe('a link the server refused', () => {
   it('leaves the entry but not the device', async () => {
     const { registry } = await load();
