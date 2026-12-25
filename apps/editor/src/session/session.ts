@@ -1376,6 +1376,8 @@ export class Session {
       // Of what the other tab took along nothing changes.
       await this.carryDocs(to);
       await moveProjectMedia(this.id, to);
+      // And once more, for what was still under way in this tab when it heard of the move.
+      await this.carryDocs(to);
     })()
       .catch((err: unknown) => console.warn('[session] not everything could follow the project', err))
       .then(() => {
