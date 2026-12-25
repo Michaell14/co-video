@@ -7,6 +7,10 @@ on:
   # Run by hand from the Actions tab (or the API) on any branch.
   workflow_dispatch:
 
+# What a job may do on GitHub beyond reading the code, it says itself.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -62,9 +66,9 @@ jobs:
           retention-days: 7
 
   smoke:
-    name: Production build in a browser
+    name: Production builds in a browser
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -74,13 +78,106 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
+      # What a server serves, and the free site as GitHub Pages serves it.
       - run: pnpm test:smoke
+      - run: pnpm test:hosted
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: playwright-results-smoke
           path: test-results
           retention-days: 7
+
+  share:
+    # The one line people paste to share a project from their own computer, on the three systems they
+    # have. The macOS and Windows sides of it can be tried nowhere else.
+    name: Sharing from a computer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run apps/server/test/share
+      # Against a copy of the site on this machine, with no way in from outside: once with the Node
+      # that is here, once with none, so that the script fetches its own from nodejs.org.
+      - run: pnpm try:share
+
+  pages:
+    # The website, the editor that needs no server, and the scripts of the one line, on GitHub Pages.
+    #
+    # Whoever can publish here can change what every host's computer runs, so this happens only for
+    # what is on main, after the tests, and never for a pull request. It is a job of this workflow
+    # and not a workflow of its own that waits for this one: such a one goes by the name of the
+    # branch, and a fork can call its branch main as well.
+    #
+    # All project pages of one GitHub account share one origin, and so the storage of the browser:
+    # another page of this account could read the projects and the links the editor keeps there. As
+    # long as the site has no domain of its own, no other repository of the account should have
+    # Pages switched on.
+    name: Publish the free site
+    needs: [check, e2e, smoke]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      # How GitHub makes sure that the deployment comes from this workflow.
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    # A deployment that has begun is finished before the next one.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Ask GitHub for the address of the site
+        id: site
+        run: node scripts/pages-address.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      # From here on nothing happens while Pages is switched off. The notice on the run says what to
+      # press.
+      - uses: pnpm/action-setup@v4
+        if: steps.site.outputs.address
+      - uses: actions/setup-node@v4
+        if: steps.site.outputs.address
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        if: steps.site.outputs.address
+      - run: pnpm build:hosted --url "$ADDRESS"
+        if: steps.site.outputs.address
+        env:
+          ADDRESS: ${{ steps.site.outputs.address }}
+      # The name says which attempt it is: the deployment refuses to choose between two of the same
+      # name, and pressing "Re-run" would make a second one.
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.site.outputs.address
+        with:
+          name: github-pages-${{ github.run_attempt }}
+          path: dist-hosted
+      - uses: actions/deploy-pages@v4
+        id: deploy
+        if: steps.site.outputs.address
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
 
   docker:
     name: Docker image builds and serves

@@ -24,6 +24,7 @@
     "test:e2e": "playwright test",
     "test:smoke": "pnpm build && playwright test --config playwright.smoke.config.ts",
     "test:hosted": "playwright test --config playwright.hosted.config.ts",
+    "try:share": "pnpm --filter @tandem/server exec tsx ../../e2e/hosted/try-share.ts",
     "format": "prettier --write ."
   },
   "devDependencies": {
