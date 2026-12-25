@@ -272,7 +272,63 @@ describe('a link the server refused', () => {
   });
 });
 
+describe('the server a project is on', () => {
+  const at = { server: 'https://one.example', serverId: 'S'.repeat(22), by: 'Ada' };
+
+  it('comes and goes with the link', async () => {
+    const { registry } = await load();
+    const token = tokenFor('editor');
+    registry.upsert({ id: 'a', name: 'A', token, role: 'editor', ...at, sharedAt: at.server });
+    expect(registry.setLinkAside('a')).toBe(true);
+    // What is left is a project of this device, and says nothing of anybody's server.
+    const left = registry.get('a')!;
+    expect(left).toMatchObject({ name: 'A', token: null });
+    for (const field of ['role', 'server', 'serverId', 'by', 'sharedAt'] as const)
+      expect(left[field]).toBeUndefined();
+    expect(JSON.stringify(stored())).not.toContain('one.example');
+    // The link knows where it is good, also after a reload.
+    const later = await load();
+    expect(later.registry.linkAside('a')).toMatchObject({ token, ...at });
+
+    later.registry.upsert({ id: 'b', name: 'B', token, ...at });
+    later.registry.unlink('b', { name: 'C', deletedByOwner: true });
+    expect(stored().find((p) => p.id === 'b')).toMatchObject({
+      name: 'C',
+      token: null,
+      deletedByOwner: true,
+    });
+    expect(later.registry.get('b')!.server).toBeUndefined();
+  });
+
+  it('is followed to another address by everything that is on it, and by nothing else', async () => {
+    const { registry } = await load();
+    const other = { server: 'https://one.example', serverId: 'T'.repeat(22) };
+    registry.upsert({ id: 'a', token: tokenFor('editor'), ...at });
+    registry.upsert({ id: 'b', token: tokenFor('editor'), ...at });
+    registry.upsert({ id: 'c', token: tokenFor('editor'), ...other });
+    registry.upsert({ id: 'd' });
+    registry.setLinkAside('b');
+    registry.moveServer(at.serverId, 'https://two.example');
+    for (const { registry: list } of [{ registry }, await load()]) {
+      expect(list.get('a')!.server).toBe('https://two.example');
+      expect(list.linkAside('b')!.server).toBe('https://two.example');
+      expect(list.get('c')!.server).toBe('https://one.example');
+      expect(list.get('d')!.server).toBeUndefined();
+    }
+  });
+});
+
 describe('the stored profile', () => {
+  it('tells a name the person chose from one that was made up for them', async () => {
+    const { getUser, setUser, typedName } = await load();
+    const user = getUser();
+    expect(typedName()).toBeNull();
+    setUser({ ...user, name: 'Zoë' });
+    expect(typedName()).toBe('Zoë');
+    setUser({ ...user, name: 'Guest' });
+    expect(typedName()).toBeNull();
+  });
+
   it('is read like anyone else’s presence', async () => {
     storage.data.set('tandem.user.v1', JSON.stringify({ id: 'me1', name: 7, color: 'url(x)' }));
     const { getUser } = await load();

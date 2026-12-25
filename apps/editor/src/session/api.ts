@@ -401,7 +401,8 @@ export class Server {
 
   private async askHealth(): Promise<ServerHealth | null> {
     try {
-      if (this.explicit && (await heldBack(this.base))) return null;
+      // The address it names goes into links, so it is not taken from just anybody who answers.
+      if ((await this.identify()) !== 'same') return null;
       const signal = AbortSignal.timeout(this.explicit ? ANSWER_MS : HEALTH_MS);
       const res = await this.dial(`${this.base}/api/health`, { signal }, false);
       if (!res.ok) return null;

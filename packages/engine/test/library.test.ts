@@ -35,6 +35,21 @@ describe('MediaLibrary', () => {
     expect(calls).toBe(4);
   });
 
+  it('asks for a file on a server in the way its location says', async () => {
+    const plain = vi.fn(async () => new Response('pixels'));
+    vi.stubGlobal('fetch', plain);
+    const own = vi.fn(async () => new Response('pixels'));
+    const far = { url: 'https://server.example/a?t=key', fetch: own as typeof fetch };
+    for (const patience of [null, new Patience()]) {
+      const library = new MediaLibrary(async () => far, patience);
+      expect(await (await library.blob('a'))!.text()).toBe('pixels');
+      // Nor is it read by asking in another way: neither here, nor by a worker.
+      await library.get('a').catch(() => null);
+    }
+    expect(own).toHaveBeenCalled();
+    expect(plain).not.toHaveBeenCalled();
+  });
+
   it('shares one request between callers that ask at the same time', async () => {
     let calls = 0;
     let answer: (location: MediaLocation | null) => void = () => {};

@@ -5,11 +5,13 @@ import { CHROMIUM_ARGS, REPORTERS, dataDirectory } from './e2e/run';
  * End-to-end tests drive the real editor, the real collaboration server and the real render engine
  * in Chromium. WebGL runs on SwiftShader so the suite works on machines (and CI) without a GPU.
  *
- * Other ports give a run its own pair of servers beside ones that are already up, for example to
+ * Other ports give a run its own set of servers beside ones that are already up, for example to
  * test a changed server while a dev server keeps running.
  */
 const EDITOR_PORT = Number(process.env.TANDEM_E2E_EDITOR_PORT ?? 5273);
 const SERVER_PORT = Number(process.env.TANDEM_E2E_SERVER_PORT ?? 8797);
+/** The editor that has no server of its own: see e2e/servers.spec.ts, which starts the servers it meets. */
+const HOSTED_PORT = Number(process.env.TANDEM_E2E_HOSTED_PORT ?? EDITOR_PORT + 100);
 
 export default defineConfig({
   testDir: 'e2e',
@@ -49,6 +51,13 @@ export default defineConfig({
       command: `pnpm --filter @tandem/editor exec vite --port ${EDITOR_PORT} --strictPort`,
       env: { TANDEM_SERVER: `http://localhost:${SERVER_PORT}` },
       url: `http://localhost:${EDITOR_PORT}/lab.html`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+    },
+    {
+      command: `pnpm --filter @tandem/editor exec vite --port ${HOSTED_PORT} --strictPort`,
+      env: { VITE_SERVER_URL: 'none' },
+      url: `http://localhost:${HOSTED_PORT}/lab.html`,
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,
     },

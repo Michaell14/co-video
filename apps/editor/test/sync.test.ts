@@ -583,3 +583,86 @@ describe('SyncProvider and a project that needs a newer build', () => {
     expect(NEEDS_NEWER_VERSION).toBe('This project needs a newer version of Tandem. Reload the page.');
   });
 });
+
+describe('SyncProvider and a server that has to show who it is first', () => {
+  let doc: Y.Doc;
+  let provider: SyncProvider | undefined;
+  const status = vi.fn<(status: string) => void>();
+  const refused = vi.fn<() => void>();
+  /** What the next look for the server finds. */
+  let there: string | null | Error;
+  let looks = 0;
+  const look = async (): Promise<string | null> => {
+    looks++;
+    if (there instanceof Error) throw there;
+    return there;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    vi.stubGlobal('WebSocket', FakeSocket);
+    FakeSocket.made = 0;
+    looks = 0;
+    there = 'ws://test/ws/p/project?t=secret';
+    doc = new Y.Doc();
+  });
+
+  const begin = (): SyncProvider =>
+    (provider = new SyncProvider(look, doc, { onStatus: status, onRefused: refused }));
+
+  afterEach(() => {
+    provider?.destroy();
+    doc.destroy();
+    vi.clearAllMocks();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('opens a connection once it has the address, and asks for it afresh before the next', async () => {
+    begin();
+    expect(FakeSocket.made).toBe(0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(FakeSocket.made).toBe(1);
+    FakeSocket.last.open();
+    // Somebody else has the address by the time the connection is lost.
+    there = null;
+    FakeSocket.last.shut(1006);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(looks).toBeGreaterThan(1);
+    expect(FakeSocket.made).toBe(1);
+    there = 'ws://test/ws/p/project?t=secret';
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeSocket.made).toBe(2);
+  });
+
+  it('takes a look that finds nobody for a failed attempt', async () => {
+    there = null;
+    begin();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status.mock.calls.flat()).toEqual(['connecting', 'offline']);
+    there = new Error('no answer');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(FakeSocket.made).toBe(0);
+    expect(looks).toBeGreaterThan(3);
+    // Like any connection that keeps failing, it is a reason to ask why.
+    expect(refused).toHaveBeenCalled();
+  });
+
+  it('looks at once when told to, and never twice at a time', async () => {
+    there = null;
+    const provider = begin();
+    await vi.advanceTimersByTimeAsync(0);
+    const before = looks;
+    provider.tryNow();
+    provider.tryNow();
+    expect(looks).toBe(before + 1);
+    await vi.advanceTimersByTimeAsync(0);
+    provider.tryNow();
+    provider.destroy();
+    there = 'ws://test/ws/p/project?t=secret';
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeSocket.made).toBe(0);
+  });
+});

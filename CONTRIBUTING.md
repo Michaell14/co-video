@@ -46,10 +46,11 @@ that need a shared project skip themselves when there is no collaboration server
 CI neither excuse holds, so there a run in which any test skipped fails, and lists what skipped
 and why.
 
-`pnpm test:e2e` uses the servers it finds on its ports (API on 8797, editor dev server on 5273)
-and starts them itself when nothing is listening. To run beside servers you have open, or to
-test a change to the server, give the run a pair of ports of its own. It then starts both
-servers from your working tree and stops them when it is done:
+`pnpm test:e2e` uses the servers it finds on its ports (API on 8797, editor dev server on 5273, and
+one of an editor without a server, `VITE_SERVER_URL=none`, 100 above that) and starts them itself
+when nothing is listening. To run beside servers you have open, or to test a change to the
+server, give the run ports of its own. It then starts the servers from your working tree and stops
+them when it is done. `TANDEM_E2E_HOSTED_PORT` moves the third one elsewhere:
 
 ```bash
 TANDEM_E2E_SERVER_PORT=9697 TANDEM_E2E_EDITOR_PORT=9673 pnpm test:e2e e2e/collab.spec.ts

@@ -23,6 +23,9 @@ export default defineConfig(({ command }) => ({
   // In production the collaboration server hosts the editor under /app/.
   base: command === 'build' ? (process.env.TANDEM_BASE ?? '/app/') : '/',
   plugins: [react(), serviceWorker()],
+  // The editor without a server is another build of the same files. Its dev server can run beside
+  // the usual one, and the two would keep throwing out each other's bundled packages.
+  ...(process.env.VITE_SERVER_URL === 'none' && { cacheDir: 'node_modules/.vite-hosted' }),
   server: {
     port: 5173,
     // The website's dev server links to this port (apps/site/src/lib/links.ts). When it is taken,
