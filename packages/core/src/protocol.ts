@@ -2,7 +2,8 @@
  * Wire contract between the editor and the collaboration server.
  *
  * HTTP (JSON unless noted). `Authorization: Bearer <token>` or `?t=<token>`.
- *   GET    /api/health                              → { ok, name, version }
+ *   GET    /api/health                              → ServerHealth
+ *   POST   /api/identity        IdentityRequest     → IdentityAnswer         (no token)
  *   POST   /api/projects        { name? }           → { id, token }          (owner token)
  *   GET    /api/projects/:id                        → ProjectInfo
  *   DELETE /api/projects/:id                        → 204                    (owner)
@@ -18,6 +19,26 @@
  * A project its owner deleted is gone for good. From then on every request and every WebSocket
  * upgrade that comes with a genuine link to it is answered 410 and `{ error: PROJECT_DELETED }`,
  * whatever it asks for; only the owner's own DELETE, asked again, still gets its 204.
+ *
+ * Who may make projects is up to the server, and `create` in its health says which it is: `open`
+ * for anyone, `closed` for nobody (403), `key` for whoever holds the server's create key. That key
+ * goes into `Authorization: Bearer <key>` of `POST /api/projects` and nowhere else, never into an
+ * address: without one the answer is 401, with a wrong one 403.
+ *
+ * `POST /api/identity` lets a client make sure, before it hands over a token or a create key, that
+ * the server at an address is the one it means. The client sends the address it dialled and a word
+ * it has just made up (`newNonce`); the server signs both with a key of its own that it keeps for
+ * good, and `checkIdentity` says which server that was. A server signs only for the addresses it
+ * knows to be its own: its public address, and `http://localhost:<its port>` for a request that
+ * comes straight from the same computer. For any other it answers 421 `{ error }`, so a server in
+ * the middle that passes the question on gets no answer that fits the address the client dialled.
+ * 400 is a malformed request, 429 more than 600 of them a minute from one client address.
+ *
+ * The share command (apps/server/src/share) hands the create key to an editor in the hash of an
+ * address, the part a browser sends to nobody. An editor hosted elsewhere is opened at
+ * `#/connect?l=<port>&s=<public address>&k=<create key>&v=<server id>` (`l` is the port on
+ * localhost; `s` is left out while there is no public address), the editor a server serves itself
+ * at `#/connect?k=<create key>`.
  *
  * WebSocket: /ws/:projectId/:doc?t=<token>&schema=<n>  where doc ∈ { project, review }.
  * Messages are y-protocols frames: varUint type (0 = sync, 1 = awareness) followed by the payload.
@@ -93,6 +114,35 @@ export interface VersionInfo {
   auto: boolean;
 }
 
+/** Who may make projects on a server: anyone, whoever holds its create key, or nobody. */
+export type CreatePolicy = 'open' | 'key' | 'closed';
+
+/** What `GET /api/health` answers. Read it with `readServerHealth`, which knows older servers. */
+export interface ServerHealth {
+  ok: true;
+  name: string;
+  version: string;
+  /** The origin at which other people reach the server, or `null` when it has none or knows of none. */
+  publicUrl: string | null;
+  create: CreatePolicy;
+}
+
+/** What a client sends to `POST /api/identity`. */
+export interface IdentityRequest {
+  /** The origin the client dialled, as `new URL(…).origin` writes it. */
+  address: string;
+  /** 22 to 86 characters of base64url that the client has just made up: see `newNonce`. */
+  nonce: string;
+}
+
+/** What the server answers: judge it with `checkIdentity`. */
+export interface IdentityAnswer {
+  /** The server's public key: P-256, SPKI, base64url. */
+  server: string;
+  /** ECDSA with SHA-256 over `identityText(address, nonce)`: IEEE P1363 (64 bytes), base64url. */
+  signature: string;
+}
+
 export interface ControlMessage {
   type: 'hello' | 'error' | 'readonly';
   role?: Role;
@@ -150,4 +200,130 @@ export const SCHEMA_TOO_NEW_MESSAGE = 'this project needs a newer version of Tan
 export function canWriteDoc(role: Role, doc: DocKind): boolean {
   if (doc === 'project') return role === 'owner' || role === 'editor';
   return role !== 'viewer';
+}
+
+/** The first line of what a server signs, so that its signature means this and nothing else. */
+export const IDENTITY_LABEL = 'tandem-server-v1';
+
+/**
+ * The text a server signs. None of the three parts can hold a line break (the label is fixed, the
+ * address is an origin, the nonce is base64url), so no two pairs give the same text.
+ */
+export const identityText = (address: string, nonce: string): string =>
+  `${IDENTITY_LABEL}\n${address}\n${nonce}`;
+
+const NONCE_RE = /^[A-Za-z0-9_-]{22,86}$/;
+const SERVER_ID_RE = /^[A-Za-z0-9_-]{22}$/;
+const CREATE_KEY_RE = /^[A-Za-z0-9_-]{32,200}$/;
+
+export const isNonce = (value: unknown): value is string => typeof value === 'string' && NONCE_RE.test(value);
+
+/** Whether `value` has the shape of a server id: see `serverIdOf`. */
+export const isServerId = (value: unknown): value is string =>
+  typeof value === 'string' && SERVER_ID_RE.test(value);
+
+/** Whether `value` has the shape of a create key: 32 to 200 characters of base64url. */
+export const isCreateKey = (value: unknown): value is string =>
+  typeof value === 'string' && CREATE_KEY_RE.test(value);
+
+/**
+ * The origin of an address at which a server may be named in a link, in a list of projects or as a
+ * public address, or `null` for any other. Let in are `https://` origins and `http://localhost`
+ * with any port. `127.0.0.1` and `[::1]` are not: the content policy of the hosted editor cannot
+ * name them all, so one of them would be a link that only works for some.
+ *
+ * A path, a query, a user name or a hash make it another thing than an origin, and that is refused
+ * rather than cut off. A single slash at the end is how browsers write an origin, and is taken.
+ */
+export function serverOrigin(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 300) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.href !== `${url.origin}/`) return null;
+  const allowed = url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost');
+  return allowed ? url.origin : null;
+}
+
+/**
+ * The health answer of a server as its client should see it, or `null` when `body` is not one.
+ * A server from before `create` and `publicUrl` existed names neither: it lets anyone make
+ * projects, and knows of no public address.
+ */
+export function readServerHealth(body: unknown): ServerHealth | null {
+  if (typeof body !== 'object' || body === null) return null;
+  const { ok, name, version, publicUrl, create } = body as Record<string, unknown>;
+  if (ok !== true) return null;
+  return {
+    ok,
+    name: typeof name === 'string' ? name : '',
+    version: typeof version === 'string' ? version : '',
+    publicUrl: serverOrigin(publicUrl),
+    create: create === 'key' || create === 'closed' ? create : 'open',
+  };
+}
+
+/** Bytes as base64url without padding. `btoa` is there in every browser and in Node. */
+function toBase64Url(bytes: Uint8Array): string {
+  let text = '';
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return btoa(text).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+
+/** The bytes of a base64url text without padding, or `null` when it is not written that way. */
+function fromBase64Url(text: string): Uint8Array<ArrayBuffer> | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(text)) return null;
+  try {
+    return Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
+  } catch {
+    return null;
+  }
+}
+
+/** A word for one identity request: 32 random bytes. An answer fits the request it was made for. */
+export const newNonce = (): string => toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+
+/**
+ * The server id of a public key (SPKI, base64url, as in `IdentityAnswer.server`): 22 characters,
+ * the first 16 bytes of its SHA-256 as base64url. It names a server for good, whatever its address.
+ * `null` when the text is no base64url. Needs `crypto.subtle`, see `checkIdentity`.
+ */
+export async function serverIdOf(publicKey: string): Promise<string | null> {
+  const spki = fromBase64Url(publicKey);
+  if (!spki) return null;
+  const digest = await crypto.subtle.digest('SHA-256', spki);
+  return toBase64Url(new Uint8Array(digest, 0, 16));
+}
+
+/**
+ * Which server gave this answer to a request for `address` and `nonce`: its server id, or `null`
+ * when the answer is not one or its signature does not hold. What `address` must be is the address
+ * the client dialled, not one the answer names.
+ *
+ * It throws where there is no `crypto.subtle`, that is on a page that came over plain HTTP from
+ * another computer. There nothing can be said about a server, which is not the same as `null`.
+ */
+export async function checkIdentity(answer: unknown, address: string, nonce: string): Promise<string | null> {
+  if (!crypto.subtle) throw new Error('a server can only be recognised on a page that came over HTTPS');
+  if (typeof answer !== 'object' || answer === null) return null;
+  const { server, signature } = answer as Record<string, unknown>;
+  // A P-256 key takes 122 characters and a signature 86. Longer texts are not worth decoding.
+  if (typeof server !== 'string' || server.length > 200) return null;
+  if (typeof signature !== 'string' || signature.length > 200) return null;
+  const spki = fromBase64Url(server);
+  const signed = fromBase64Url(signature);
+  if (!spki || !signed) return null;
+  const algorithm = { name: 'ECDSA', namedCurve: 'P-256' };
+  try {
+    const key = await crypto.subtle.importKey('spki', spki, algorithm, false, ['verify']);
+    const text = new TextEncoder().encode(identityText(address, nonce));
+    const holds = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, signed, text);
+    return holds ? await serverIdOf(server) : null;
+  } catch {
+    // Not a public key of this kind.
+    return null;
+  }
 }
