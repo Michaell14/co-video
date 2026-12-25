@@ -87,6 +87,10 @@ export function randomUserName(): string {
   return `${a} ${b}`;
 }
 
+/** Whether a name is one that `randomUserName` makes up, and so not one a person has chosen. */
+export const isRandomUserName = (name: string): boolean =>
+  ADJECTIVES.some((a) => ANIMALS.some((b) => name === `${a} ${b}`));
+
 export function colorForId(id: string): string {
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;

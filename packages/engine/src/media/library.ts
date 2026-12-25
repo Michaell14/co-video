@@ -231,7 +231,7 @@ export class MediaLibrary {
       local: !!loc.blob,
       videoScale,
       proxyInput,
-      offPage: audio ? new OffPage(loc) : null,
+      offPage: audio && !loc.fetch ? new OffPage(loc) : null,
     };
   }
 
@@ -249,7 +249,9 @@ export class MediaLibrary {
   /** Ask the server for a file, or a part of it: just once, or with patience until it answers. */
   private async request(loc: MediaLocation, part?: { Range: string }): Promise<Response> {
     const { signal } = this.closing;
-    const ask = this.patience?.fetch ?? fetch;
+    const ask = loc.fetch
+      ? (this.patience?.through(loc.fetch) ?? loc.fetch)
+      : (this.patience?.fetch ?? fetch);
     for (;;) {
       try {
         return await ask(loc.url!, { headers: { ...loc.headers, ...part }, signal });

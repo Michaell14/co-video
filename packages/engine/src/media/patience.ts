@@ -51,18 +51,23 @@ export class Patience {
     this.lost = false;
   };
 
-  /** `fetch`, for the requests to this server: what comes of them is noted. */
-  readonly fetch: typeof fetch = async (input, init) => {
-    try {
-      const response = await fetch(input, init);
-      // Whatever it says: a file that is refused is an answer too.
-      this.heard();
-      return response;
-    } catch (err) {
-      if (!init?.signal?.aborted) this.failingSince ??= performance.now();
-      throw err;
-    }
-  };
+  /** `ask`, for the requests to this server: what comes of them is noted. */
+  through(ask: typeof fetch): typeof fetch {
+    return async (input, init) => {
+      try {
+        const response = await ask(input, init);
+        // Whatever it says: a file that is refused is an answer too.
+        this.heard();
+        return response;
+      } catch (err) {
+        if (!init?.signal?.aborted) this.failingSince ??= performance.now();
+        throw err;
+      }
+    };
+  }
+
+  /** `fetch`, for the requests to this server. */
+  readonly fetch: typeof fetch = this.through((input, init) => fetch(input, init));
 
   /**
    * What `work` comes to, or a `ConnectionLost` when the server cannot be reached for it. `asking`

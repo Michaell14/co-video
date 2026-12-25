@@ -6,6 +6,12 @@ export interface MediaLocation {
   blob?: Blob;
   url?: string;
   headers?: Record<string, string>;
+  /**
+   * How `url` is asked for, where that takes more than `fetch`: a server that may have been replaced
+   * by another at the same address is asked who it is before it is sent an address with a key in it.
+   * A function cannot be handed to a worker, so a file with one is read by the page alone.
+   */
+  fetch?: typeof fetch;
   /** A lower-resolution stand-in for the video track (see `media/proxy.ts`). Preview only. */
   proxy?: Blob;
 }
@@ -16,9 +22,11 @@ export interface MediaLocation {
  */
 export function inputFor(loc: MediaLocation, patience: Patience | null = null): Input {
   if (loc.blob) return new Input({ source: new BlobSource(loc.blob), formats: ALL_FORMATS });
+  const ask = loc.fetch && patience ? patience.through(loc.fetch) : (loc.fetch ?? patience?.fetch);
   const source = new UrlSource(loc.url!, {
     ...(loc.headers && { requestInit: { headers: loc.headers } }),
-    ...(patience && { fetchFn: patience.fetch, getRetryDelay: () => RETRY_SECONDS }),
+    ...(ask && { fetchFn: ask }),
+    ...(patience && { getRetryDelay: () => RETRY_SECONDS }),
   });
   if (patience) source.on('read', patience.heard);
   return new Input({ source, formats: ALL_FORMATS });
