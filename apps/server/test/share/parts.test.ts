@@ -211,6 +211,7 @@ describe('the folder of the command', () => {
     const data = join(home.dir, 'data');
     const key = await loadCreateKey(data, false);
     expect(key).toMatch(/^[\w-]{43}$/);
+    if (!windows) expect((await stat(data)).mode & 0o777).toBe(0o700);
     expect(await loadCreateKey(data, false)).toBe(key);
     const other = await loadCreateKey(data, true);
     expect(other).not.toBe(key);
