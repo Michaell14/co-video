@@ -7,14 +7,26 @@
  * sentence or the control finds out which one no longer fits.
  */
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chooserOnKey, clips, FIXTURES, importFixtures, newProject, noReloads, trackErrors } from './helpers';
 import { localProject } from './compound-stage';
-import { HOSTED } from './own-servers';
+import {
+  addTitle,
+  connectTo,
+  HOSTED,
+  idOf,
+  invite,
+  person,
+  putAwayAfterEach,
+  settled,
+  startServer,
+  titles,
+} from './own-servers';
 
 const NOBODY = { cookies: [], origins: [] };
 test.use({ storageState: NOBODY, viewport: { width: 1366, height: 650 } });
+putAwayAfterEach();
 
 const row = (page: Page): Locator => page.getByRole('region', { name: 'First edit' });
 const step = (page: Page, name: string): Locator =>
@@ -829,5 +841,154 @@ test.describe('the guide', () => {
       'BrowsersChrome, Edge and others made from the same parts, such as Brave, on a computer. Safari and Firefox are not tested.',
     );
     expect(says.left()).toBe('');
+  });
+});
+
+test.describe('the editor without a server of its own', () => {
+  test('tells the truth about sharing from one’s own computer, and the first steps go along', async ({
+    browser,
+  }) => {
+    test.setTimeout(150_000);
+    const { page, errors } = await person(browser);
+    await page.goto(HOSTED);
+    await expect(
+      page.getByText('Pick a shape to begin. It stays in this browser until you share it.'),
+    ).toBeVisible();
+    const panel = page.getByRole('region', { name: 'New here?' });
+    await expect(panel).toContainText(
+      'Your computer then runs a small free program while you work together.',
+    );
+    await panel.getByRole('button', { name: 'Show the steps' }).click();
+    const says = await read(page, 'Edit with friends');
+    // The steps are those of the Share dialog, and are tested with it.
+    const steps = guide(page).locator('.steps');
+    says((await steps.textContent())!.replace(/\s+/g, ' '));
+    await expect(steps.getByRole('status')).toHaveText(/^Waiting for your computer/);
+    await closeGuide(page);
+    await newProject(page, HOSTED);
+    await importFixtures(page, ['red.webm']);
+    await placeAll(page);
+    expect(await ticked(page)).toBe('xx....');
+    const alone = await idOf(page);
+    await settled(page);
+
+    // The program is started, and its page opens beside this one.
+    let server = await startServer();
+    const beside = await page.context().newPage();
+    await connectTo(beside, server);
+    await beside.close();
+    await openGuide(page);
+    await guide(page).getByRole('tab', { name: 'Edit with friends' }).click();
+    await expect(steps.getByRole('status')).toHaveText('Your computer is connected.');
+    await closeGuide(page);
+
+    says('When your computer is connected');
+    says('Open your project and press Share at the top right. Press Share this project.');
+    await page.locator('.topbar').getByRole('button', { name: 'Share', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Share this project' }).click();
+    says('Choose what your friends may do, press Copy link and send it to them.');
+    const copy = page.getByRole('dialog').getByRole('button', { name: 'Copy link' });
+    await expect(copy).toBeVisible();
+    await expect(page.getByRole('group', { name: 'People with the link' }).getByRole('button')).toHaveText([
+      'Can edit',
+      'Can comment',
+      'Can view',
+    ]);
+    await page.keyboard.press('Escape');
+    // It is another project from now on, and the first steps are the same.
+    expect(await idOf(page)).not.toBe(alone);
+    expect(await ticked(page)).toBe('xx....');
+    says('They open it on a computer, in Chrome or Edge. They install nothing and need no account.');
+    const { page: friend } = await person(browser);
+    await friend.goto(await invite(page));
+    await connected(friend);
+    await expect.poll(() => ticked(page)).toBe('xx...x');
+
+    says('Your computer has to be on');
+    says('Keep the command window open and the computer awake. The project comes from there.');
+    await settled(friend);
+    await server.stop();
+    const gone = (p: Page): Promise<unknown> =>
+      p.waitForFunction(() => (window as any).tandem?.session?.getMeta().status !== 'connected');
+    await gone(friend);
+    says('To stop, close the window. The project stays in your browser and in your friends’.');
+    for (const p of [page, friend]) {
+      await p.reload();
+      await p.waitForFunction(() => !!(window as any).tandem?.session?.player);
+      await expect.poll(() => clips(p)).toHaveLength(1);
+    }
+    await addTitle(friend, 'Meanwhile');
+    await settled(friend);
+
+    says(
+      'Another day, paste the same line again. Then press Share and send your friends a new link: the old one has usually stopped working.',
+    );
+    says('What they changed meanwhile comes with it.');
+    const project = await idOf(page);
+    server = await startServer(server);
+    await connectTo(page, server);
+    await page.goto(`${HOSTED}#/p/${project}`);
+    await connected(page);
+    await friend.goto(await invite(page));
+    await connected(friend);
+    await expect.poll(() => titles(page)).toEqual(['Meanwhile']);
+
+    // What is left is the same as in an editor with a server.
+    says('Together in a project');
+    expect(errors).toEqual([]);
+  });
+
+  test('tells the truth about where projects are, and what they take up', async ({ browser }) => {
+    const { page } = await person(browser);
+    await page.goto(HOSTED);
+    await page.getByRole('banner').getByRole('button', { name: 'Guide' }).click();
+    const says = await read(page, 'Good to know');
+    await closeGuide(page);
+    says('They are not in another browser or on another computer. If you clear');
+    says('When you share from your computer');
+    // What a guest may do without the server, and how it comes together, is in the page on joining.
+    says(
+      'When it sleeps, your friends lose the connection. Those who may change things can go on, and it all comes together when it is awake.',
+    );
+    says('None of it costs anything.');
+
+    const server = await startServer();
+    await connectTo(page, server);
+    await newProject(page, HOSTED);
+    await importFixtures(page, ['red.webm']);
+    await page.locator('.topbar').getByRole('button', { name: 'Share', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Share this project' }).click();
+    await page.waitForFunction(() => {
+      const { session } = (window as any).tandem ?? {};
+      return (
+        session?.getMeta().shared && Object.values(session.store.get().assets).every((a: any) => a.uploaded)
+      );
+    });
+    says(
+      'A second copy of every video in a shared project is kept in the folder .tandem in your home folder.',
+    );
+    const project = join(server.dataDir, 'projects', await idOf(page));
+    const media = (): string[] =>
+      existsSync(join(project, 'media')) ? readdirSync(join(project, 'media')) : [];
+    await expect.poll(media).not.toEqual([]);
+    says('Delete for everyone… removes it again.');
+    await page.goto(`${HOSTED}#/`);
+    await page
+      .getByRole('button', { name: /^Options for/ })
+      .first()
+      .click();
+    await page.getByRole('menuitem', { name: 'Delete for everyone…' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete for everyone' }).click();
+    await expect.poll(media).toEqual([]);
+  });
+
+  test('says on the page about joining that it is somebody’s computer', async ({ page }) => {
+    await page.goto(HOSTED);
+    await page.getByRole('banner').getByRole('button', { name: 'Guide' }).click();
+    const says = await read(page, 'Join a project');
+    // Followed in the first test of this group, and for all the rest in the editor with a server.
+    says(
+      'you can go on while the computer the project is on is off, and your changes arrive when you are connected again. You may be sent a new link for that: open it in this same browser.',
+    );
   });
 });
