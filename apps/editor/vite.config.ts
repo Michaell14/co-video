@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
+import { hostedPageTags } from './hostedPage.ts';
 import { serviceWorkerFiles, serviceWorkerSource } from './serviceWorker.ts';
 
 const server = process.env.TANDEM_SERVER ?? 'http://localhost:8787';
@@ -19,10 +20,28 @@ function serviceWorker(): Plugin {
   };
 }
 
+/**
+ * The page of a build without a home server (see `hostedPage.ts`). Only builds get it: the dev
+ * server puts an inline script into the page, which the policy is there to refuse.
+ */
+function hostedPage(): Plugin {
+  return {
+    name: 'tandem-hosted-page',
+    apply: 'build',
+    transformIndexHtml: {
+      // After every other plugin, so that nothing gets in before the policy.
+      order: 'post',
+      handler: () =>
+        process.env.VITE_SERVER_URL === 'none' ? hostedPageTags(process.env.VITE_SHARE_SITE) : [],
+    },
+  };
+}
+
 export default defineConfig(({ command }) => ({
-  // In production the collaboration server hosts the editor under /app/.
+  // In production the collaboration server hosts the editor under /app/. A build for GitHub Pages
+  // has the repository's name in front of that (scripts/build-hosted.mjs).
   base: command === 'build' ? (process.env.TANDEM_BASE ?? '/app/') : '/',
-  plugins: [react(), serviceWorker()],
+  plugins: [react(), serviceWorker(), hostedPage()],
   server: {
     port: 5173,
     // The website's dev server links to this port (apps/site/src/lib/links.ts). When it is taken,
