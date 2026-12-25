@@ -4,9 +4,11 @@
  * browser, is in e2e/hosted.
  */
 import type { IncomingMessage } from 'node:http';
-import { describe, expect, it } from 'vitest';
+import type { HtmlTagDescriptor, Plugin } from 'vite';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { documentSecurityHeaders } from '../../server/src/static';
 import { hostedPageTags, HOSTED_POLICY } from '../hostedPage';
+import config from '../vite.config';
 
 const SITE = 'https://someone.github.io/some-project/';
 
@@ -62,6 +64,23 @@ describe('the policy of the hosted editor', () => {
       injectTo: 'head-prepend',
     });
     expect(rest.filter((tag) => tag.injectTo === 'head-prepend')).toEqual([]);
+  });
+});
+
+describe('the page of an editor that belongs to a server', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const added = (server: string | undefined): HtmlTagDescriptor[] => {
+    vi.stubEnv('VITE_SERVER_URL', server);
+    const { plugins } = config({ command: 'build', mode: 'production' });
+    const plugin = (plugins!.flat() as Plugin[]).find(({ name }) => name === 'tandem-hosted-page')!;
+    return (plugin.transformIndexHtml as unknown as { handler(): HtmlTagDescriptor[] }).handler();
+  };
+
+  it('gets none of this: its server sends a stricter policy, and a link to it need not be an invitation', () => {
+    expect(added('none').length).toBeGreaterThan(0);
+    expect(added(undefined)).toEqual([]);
+    expect(added('https://tandem.example')).toEqual([]);
   });
 });
 

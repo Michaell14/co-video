@@ -85,7 +85,7 @@ describe.each([
       }
       // In the first thousand bytes, or a browser does not look for it there.
       expect(html.slice(0, 1000), page).toContain('<meta charset="UTF-8"');
-      expect(html.indexOf('Content-Security-Policy'), page).toBeLessThan(html.indexOf('<meta charset'));
+      expect(html, page).toMatch(/<head>\s*<meta http-equiv="Content-Security-Policy" content="default-src /);
       expect(html, page).not.toContain('%BASE_URL%');
     }
     for (const page of ['index.html', 'app/index.html']) {
