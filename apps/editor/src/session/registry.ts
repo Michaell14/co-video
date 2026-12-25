@@ -8,6 +8,7 @@ import {
   type Role,
 } from '@tandem/core';
 import { claimedRole, isRole, outranks } from './access';
+import { moves } from './moves';
 import { readUser, UNNAMED } from './presence';
 
 export interface ProjectEntry {
@@ -89,6 +90,10 @@ export const MAX_ENTRY_THUMB = 64 * 1024;
 type Listener = () => void;
 const listeners = new Set<Listener>();
 let cache: ProjectEntry[] | null = null;
+/** How long a tab may take to hear of what another one wrote. A busy one took a quarter of a second. */
+const HEARD_MS = 2000;
+/** Entries that no other tab's list may drop yet, and since when: see `insist`. */
+const insisted = new Map<string, { entry: ProjectEntry; since: number }>();
 let asideCache: Map<string, LinkAside> | null = null;
 /** Whether storage holds the list as this tab knows it. */
 let saved = true;
@@ -101,11 +106,32 @@ function read(): ProjectEntry[] {
   if (cache) return cache;
   try {
     const list: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]');
-    cache = Array.isArray(list) ? list.filter(isEntry) : [];
+    cache = Array.isArray(list) ? withoutMoved(list.filter(isEntry)) : [];
   } catch {
     cache = [];
   }
   return cache;
+}
+
+/**
+ * The list without the projects that go on under another id that is on it. Tabs write the list as
+ * they know it, so one that has not heard of the move yet can bring the old entry back.
+ */
+function withoutMoved(list: ProjectEntry[]): ProjectEntry[] {
+  const gone = ({ id }: ProjectEntry): boolean => {
+    const to = moves.to(id);
+    return to !== null && list.some((p) => p.id === to);
+  };
+  return list.some(gone) ? list.filter((p) => !gone(p)) : list;
+}
+
+/** What is to be on the list whatever another tab writes: what this tab could not save, or insists on. */
+function known(): ProjectEntry[] {
+  const now = Date.now();
+  for (const [id, { since }] of insisted) if (Math.abs(now - since) > HEARD_MS) insisted.delete(id);
+  const unsaved = saved ? [] : (cache ?? []);
+  const more = Array.from(insisted.values(), ({ entry }) => entry);
+  return [...unsaved, ...more.filter(({ id }) => !unsaved.some((p) => p.id === id))];
 }
 
 function put(key: string, value: unknown): boolean {
@@ -123,7 +149,8 @@ function put(key: string, value: unknown): boolean {
  * lives on in this tab only, and that is said: `link` marks a write that adds a link, which is
  * never allowed to go missing unnoticed.
  */
-function write(list: ProjectEntry[], link = false): void {
+function write(next: ProjectEntry[], link = false): void {
+  const list = withoutMoved(next);
   cache = list;
   const kept =
     put(KEY, list) ||
@@ -208,11 +235,23 @@ export const registry = {
     next.thumb = isPoster(next.thumb) ? next.thumb : null;
     if (i >= 0) list[i] = next;
     else list.push(next);
+    const held = insisted.get(next.id);
+    if (held) held.entry = next;
     write(list, !!entry.token && entry.token !== base.token);
     return next;
   },
   remove(id: string): void {
+    insisted.delete(id);
     write(read().filter((p) => p.id !== id));
+  },
+  /**
+   * For a moment, put an entry back that another tab's list lacks. Tabs write the list as they know
+   * it, and one that has not heard of the entry yet drops it. A project that was just published
+   * must not go that way: its entry holds the only link its owner has.
+   */
+  insist(id: string): void {
+    const entry = registry.get(id);
+    if (entry) insisted.set(id, { entry, since: Date.now() });
   },
   subscribe(fn: Listener): () => void {
     listeners.add(fn);
@@ -290,10 +329,10 @@ if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
     if (e.key === ASIDE_KEY) asideCache = null;
     if (e.key !== KEY) return;
-    // What this tab could not save is in no other tab's list: it must not go with the old cache.
-    const unsaved = saved ? [] : (cache ?? []);
+    // This must not go with the old cache.
+    const kept = known();
     cache = null;
-    const mine = unsaved.filter((p) => !registry.get(p.id));
+    const mine = kept.filter((p) => !registry.get(p.id));
     if (mine.length) write([...read(), ...mine]);
     else for (const fn of Array.from(listeners)) fn();
   });

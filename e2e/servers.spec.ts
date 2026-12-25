@@ -741,7 +741,7 @@ async function publishedInTwoTabs(page: Page, context: BrowserContext, home: str
     const late = (): void => {
       if (!localStorage.getItem('tandem.moved.v1')?.includes(old)) return;
       window.removeEventListener('storage', late, true);
-      (window as any).tandem.cmd.addText({ content: 'Three' });
+      (window as any).tandem.cmd.addText({ content: 'Two, late' });
     };
     window.addEventListener('storage', late, true);
   }, old);
@@ -756,7 +756,7 @@ async function publishedInTwoTabs(page: Page, context: BrowserContext, home: str
   await other.waitForFunction((id) => (window as any).tandem?.session?.id === id, id);
   await connected(other);
   expect(await hash(other)).toBe(`#/p/${id}`);
-  for (const tab of [page, other]) await expect.poll(() => titles(tab)).toEqual(['One', 'Two', 'Three']);
+  for (const tab of [page, other]) await expect.poll(() => titles(tab)).toEqual(['One', 'Two', 'Two, late']);
   // Of the old project nothing is left: not on the list, not on the device, and no note about it.
   const left = (): Promise<unknown> =>
     page.evaluate(async (old) => {
@@ -770,7 +770,8 @@ async function publishedInTwoTabs(page: Page, context: BrowserContext, home: str
         media: media.filter((name) => name === old),
       };
     }, old);
-  await expect.poll(left, { timeout: 15_000 }).toEqual({ list: [id], moved: null, databases: 0, media: [] });
+  // (The note stays for ten seconds, for tabs that are slow to hear of it.)
+  await expect.poll(left, { timeout: 30_000 }).toEqual({ list: [id], moved: null, databases: 0, media: [] });
   await page.waitForTimeout(2500);
   expect(await left()).toEqual({ list: [id], moved: null, databases: 0, media: [] });
 }

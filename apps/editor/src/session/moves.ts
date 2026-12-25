@@ -2,7 +2,8 @@
  * Projects that have gone to another id. Publishing gives a project the id its server made for it,
  * and other tabs may have it open under the old one. Each such project leaves a note here of where
  * it went, in step between tabs: whoever has the old project open goes after it, and the old copy
- * is deleted once nobody has it open any more. The note goes with it.
+ * is deleted once nobody has it open any more. The note stays a while longer: until every tab has
+ * heard of the move, one of them can write the old project back to the list (see `registry`).
  */
 const KEY = 'tandem.moved.v1';
 
@@ -14,13 +15,23 @@ interface Move {
 type Listener = () => void;
 const listeners = new Set<Listener>();
 const followers = new Set<(from: string, to: string) => void>();
-let cache: Map<string, Move> | null = null;
+let cache = new Map<string, Move>();
+/** What storage held when `cache` was made of it. */
+let raw: string | null = null;
 
+/** Looked up at every call: a note is in storage a moment before a tab is told of it. */
 function read(): Map<string, Move> {
-  if (cache) return cache;
+  let now: string | null;
+  try {
+    now = localStorage.getItem(KEY);
+  } catch {
+    return cache;
+  }
+  if (now === raw) return cache;
+  raw = now;
   cache = new Map();
   try {
-    const all: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+    const all: unknown = JSON.parse(now ?? '{}');
     if (typeof all === 'object' && all !== null && !Array.isArray(all)) {
       for (const [from, move] of Object.entries(all as Record<string, Partial<Move> | null>)) {
         if (typeof move?.to === 'string') cache.set(from, { to: move.to, at: Number(move.at) || 0 });
@@ -35,8 +46,10 @@ function read(): Map<string, Move> {
 function write(next: Map<string, Move>): void {
   cache = next;
   try {
-    if (next.size) localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(next)));
+    const kept = next.size ? JSON.stringify(Object.fromEntries(next)) : null;
+    if (kept) localStorage.setItem(KEY, kept);
     else localStorage.removeItem(KEY);
+    raw = kept;
   } catch {
     // Known to this tab, which is the one that has the old copy to delete.
   }
@@ -78,7 +91,6 @@ export const moves = {
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
     if (e.key !== KEY && e.key !== null) return;
-    cache = null;
     for (const fn of Array.from(listeners)) fn();
   });
 }

@@ -86,19 +86,24 @@ export async function createProject(
 const LEAVING_MS = 1500;
 /** And how long the tabs that were asleep at the time get to hear of it. */
 const ASLEEP_MS = 60 * 60_000;
+/** How long the note of a move outlives the old project, for a tab that is slow to hear of it. */
+const SLOW_MS = 10_000;
 
 /**
  * A project was published: delete the copy under the id it had before, once no tab has that open
- * any more. The note that sends them after it goes with it.
+ * any more. The note that sends them after it goes last.
  */
 export async function deleteMoved(from: string): Promise<void> {
-  const leave = async (): Promise<void> => {
-    await deleteLocalProject(from);
-    moves.forget(from);
-  };
-  if ((await onceClosed(from, leave)) !== null) return;
-  await new Promise((r) => setTimeout(r, LEAVING_MS));
-  await deleteLocalProject(from);
+  // As long as the list is not stored, the old project is the one that is there after a reload.
+  if (!registry.saved()) return;
+  if ((await onceClosed(from, () => deleteLocalProject(from))) === null) {
+    await new Promise((r) => setTimeout(r, LEAVING_MS));
+    return deleteLocalProject(from);
+  }
+  await new Promise((r) => setTimeout(r, SLOW_MS));
+  // Off the list once more: a tab that had not heard of the move may have written it back.
+  registry.remove(from);
+  moves.forget(from);
 }
 
 /**
@@ -106,13 +111,16 @@ export async function deleteMoved(from: string): Promise<void> {
  * Called as the editor starts; what is still open somewhere is left for another time.
  */
 export async function sweepMoved(): Promise<void> {
-  for (const { from, at } of moves.list()) {
-    const leave = async (): Promise<void> => {
-      await deleteLocalProject(from);
+  for (const { from, to, at } of moves.list()) {
+    // The list with the new project on it was never stored, and the old one is all there is.
+    if (!registry.get(to) && registry.get(from)) {
       moves.forget(from);
-    };
-    const done = await onceClosed(from, leave, true);
-    if (done === null && Math.abs(Date.now() - at) > ASLEEP_MS) await leave();
+      continue;
+    }
+    const age = Math.abs(Date.now() - at);
+    const closed = await onceClosed(from, () => deleteLocalProject(from), true);
+    if (closed === null && age > ASLEEP_MS) await deleteLocalProject(from);
+    if (closed === null ? age > ASLEEP_MS : closed && age > SLOW_MS) moves.forget(from);
   }
 }
 

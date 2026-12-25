@@ -1675,6 +1675,7 @@ export class Session {
       height: s.height,
       fps: s.fpsNum / s.fpsDen,
     });
+    registry.insist(id);
     // In this order: whoever hears of the note finds the project it leads to on the list, and
     // whoever sees the old one leave the list finds the note.
     this.moved = id;
@@ -2078,7 +2079,8 @@ export class Session {
     // A project reached through a link is listed once the server has accepted the link, not before.
     if (this.token && !registry.get(this.id)) return;
     // Published, it is on the list under the id it has now, and this one is never to come back.
-    if (this.moved) return;
+    // Another tab may have done that a moment ago, and this one is about to hear of it.
+    if (this.moved || moves.to(this.id)) return;
     // Deleted from the server by its owner and from this device in another tab, it is on no list.
     if (this.deleted && this.offDevice) return;
     const s = p.settings;
