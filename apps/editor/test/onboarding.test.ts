@@ -62,11 +62,12 @@ describe('the row of a first project', () => {
 
   it('is not for a project that is somebody else’s, and those do not count as edited before', async () => {
     const theirs = { token: 't', role: 'editor' };
-    const { onboarding } = await load({ theirs, deleted: { deletedByOwner: true }, mine: {} });
+    const { onboarding, registry } = await load({ theirs, deleted: { deletedByOwner: true } });
     for (const id of ['theirs', 'deleted', 'unknown']) {
       onboarding.opened(id, true);
       expect(onboarding.get().first, id).toBeNull();
     }
+    registry.upsert({ ...registry.get('deleted')!, id: 'mine', deletedByOwner: undefined });
     onboarding.opened('mine', true);
     expect(onboarding.get().first).toEqual({ project: 'mine', done: [] });
   });

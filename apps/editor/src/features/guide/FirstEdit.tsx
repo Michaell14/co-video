@@ -1,6 +1,6 @@
 /** The row that takes somebody through a first edit, for as long as their first project is new to them. */
 import { Check, Sparkles } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { clipEnd, sequenceEnd, type Asset, type Project } from '@tandem/core';
 import { usePlayer, useProject, useSession } from '../../session/hooks';
 import { cmd } from '../../state/commands';
@@ -49,44 +49,56 @@ function pointAt(selector: string): void {
   );
 }
 
-/** Follow the project and its player, and tick off what is done in them. Neither is looked at by the frame. */
-function useNoticing(): void {
+/**
+ * Follow the project and its player, and tick off what is done in them. A project changes with every
+ * movement of a drag, so what has been seen is not looked for again: once there is nothing left to
+ * see, nothing is followed. Neither the player nor the project is ever asked by the frame.
+ */
+function useNoticing(done: readonly Step[]): void {
   const session = useSession();
   const player = usePlayer();
+  const seen = useRef(done);
+  seen.current = done;
+  const edited = (['add', 'place', 'cut'] as const).every((step) => done.includes(step));
+  const played = done.includes('play');
+  const met = done.includes('friends');
 
   useEffect(() => {
+    if (edited) return;
     const { store, id } = session;
+    const note = (steps: Step[]): void => {
+      const news = steps.filter((step) => !seen.current.includes(step));
+      if (news.length) onboarding.did(id, ...news);
+    };
     let before = store.get();
-    onboarding.did(id, ...shownBy(before));
+    note(shownBy(before));
     return store.subscribe(() => {
       const now = store.get();
       if (now === before) return;
-      const { first } = onboarding.get();
-      const known = first && first !== 'over' ? first.done : [];
-      const cut = !known.includes('cut') && cutBetween(before, now);
+      const cut = !seen.current.includes('cut') && cutBetween(before, now);
       before = now;
-      onboarding.did(id, ...shownBy(now), ...(cut ? (['cut'] as const) : []));
+      note(cut ? [...shownBy(now), 'cut'] : shownBy(now));
     });
-  }, [session]);
+  }, [session, edited]);
 
-  useEffect(
-    () =>
-      player?.subscribe(() => {
-        if (player.getState().playing && sequenceEnd(player.getProject()) > 0)
-          onboarding.did(session.id, 'play');
-      }),
-    [session, player],
-  );
+  useEffect(() => {
+    if (played) return;
+    return player?.subscribe(() => {
+      if (player.getState().playing && sequenceEnd(player.getProject()) > 0)
+        onboarding.did(session.id, 'play');
+    });
+  }, [session, player, played]);
 
   // A link that was copied is not a friend yet. One who is here is.
   useEffect(() => {
+    if (met) return;
     const look = (): void => {
       const me = session.getMeta().user.id;
       if (session.peers.get().some((p) => p.user.id !== me)) onboarding.did(session.id, 'friends');
     };
     look();
     return session.peers.subscribe(look);
-  }, [session]);
+  }, [session, met]);
 }
 
 export function FirstEdit({ done }: { done: readonly Step[] }) {
@@ -97,7 +109,7 @@ export function FirstEdit({ done }: { done: readonly Step[] }) {
   const [chosen, setChosen] = useState<Step | null>(null);
   const [loading, setLoading] = useState(false);
   useEffect(() => setChosen(null), [done.length]);
-  useNoticing();
+  useNoticing(done);
 
   const next = STEPS.find((step) => !done.includes(step)) ?? null;
   const shown = chosen ?? next;
