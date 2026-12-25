@@ -1,0 +1,255 @@
+#!/bin/sh
+# Tandem: share video projects from this computer, on a Mac or on Linux.
+#
+#   curl -fsSL @TANDEM_SITE@/share.sh | sh
+#   curl -fsSL @TANDEM_SITE@/share.sh | sh -s -- --help
+#
+# What it does: finds Node.js, or asks and gets it from nodejs.org. Fetches Tandem, which is one
+# file. Runs that. Everything goes into ~/.tandem, and nothing is installed anywhere else.
+#
+# Written for any sh there is (dash, busybox, the old bash of macOS), so without the comforts of
+# bash. The build of the site puts its own address in place of the word between at signs.
+#
+#   TANDEM_HOME        another folder than ~/.tandem
+#   TANDEM_SITE        where Tandem itself comes from
+#   TANDEM_NODE_DIST   where Node.js comes from
+
+# The braces are for a download that was cut off: sh reads up to the last one before it runs any
+# of this, and does not run half of it.
+{
+
+say() {
+  printf '%s\n' "$@"
+}
+
+fail() {
+  say "$@" >&2
+  exit 1
+}
+
+have() {
+  command -v "$1" >/dev/null 2>&1
+}
+
+# download <address> <file> [bar]: the words of curl and wget help few people, so there are none.
+# With `bar` they show how far they are, for what takes longer.
+download() {
+  if have curl; then
+    # An address with https must not lead to one without it.
+    case $1 in https://*) schemes='=https' ;; *) schemes='=http,https' ;; esac
+    if [ "${3-}" = bar ] && [ -t 2 ]; then
+      curl -fL --proto "$schemes" --proto-redir "$schemes" --connect-timeout 20 -# -o "$2" "$1" </dev/null
+    else
+      curl -fsL --proto "$schemes" --proto-redir "$schemes" --connect-timeout 20 -o "$2" "$1" </dev/null
+    fi
+  else
+    wget -q -O "$2" "$1" </dev/null
+  fi
+}
+
+# The SHA-256 of a file, with whichever program this system has for it.
+sha256() {
+  if have sha256sum; then
+    sha256sum "$1" | cut -d ' ' -f 1
+  elif have shasum; then
+    shasum -a 256 "$1" | cut -d ' ' -f 1
+  else
+    openssl dgst -sha256 -r "$1" | cut -d ' ' -f 1
+  fi
+}
+
+# Whether there is a Node.js at this path that is new enough and runs here.
+is_node() {
+  "$1" -e 'process.exit(process.versions.node.split(".")[0] >= 20 ? 0 : 1)' </dev/null >/dev/null 2>&1
+}
+
+# Sets `target` to what nodejs.org calls this kind of computer, or says why there is nothing.
+find_target() {
+  own='Install Node.js 20 or newer yourself (https://nodejs.org), then start this again.'
+  system=$(uname -s)
+  machine=$(uname -m)
+  case $system in
+    Darwin) system=darwin ;;
+    Linux) system=linux ;;
+    MINGW* | MSYS* | CYGWIN*)
+      fail 'This is the line for Mac and Linux. On Windows, open PowerShell and enter this one:' \
+        "  irm $site/share.ps1 | iex"
+      ;;
+    *) fail "There is no ready-made Node.js for this system ($system)." "$own" ;;
+  esac
+  case $machine in
+    x86_64 | amd64) machine=x64 ;;
+    arm64 | aarch64) machine=arm64 ;;
+    *) fail "There is no ready-made Node.js for this kind of computer ($machine)." "$own" ;;
+  esac
+  if [ "$system" = darwin ]; then
+    # A terminal made for Intel, on a Mac that is not: it is told that this is an Intel Mac.
+    if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then machine=arm64; fi
+  else
+    if [ "$(getconf LONG_BIT 2>/dev/null)" = 32 ]; then
+      fail 'There is no ready-made Node.js for a 32-bit system.' "$own"
+    fi
+    # Alpine and its like. The programs from nodejs.org do not run on them.
+    case $(ldd --version 2>&1 </dev/null) in
+      *musl*) fail 'The Node.js from nodejs.org does not run on this system (musl).' \
+        'Install the one of your system, version 20 or newer, then start this again. On Alpine Linux:' \
+        '  apk add nodejs' ;;
+    esac
+  fi
+  target=$system-$machine
+}
+
+# Whether the arguments leave the web address to cloudflared, and there is none yet.
+needs_cloudflared() {
+  before=
+  for word in "$@"; do
+    case $word in
+      --url | --url=* | --help | -h | --version | -v) return 1 ;;
+      --tunnel=cloudflare) ;;
+      --tunnel=*) return 1 ;;
+    esac
+    if [ "$before" = --tunnel ] && [ "$word" != cloudflare ]; then return 1; fi
+    before=$word
+  done
+  ! have cloudflared && [ ! -x "$home/bin/cloudflared" ]
+}
+
+# Asks for everything that will have to be downloaded, in one question. Returns once it is a yes.
+ask() {
+  for word in "$@"; do
+    case $word in --yes | -y) return ;; esac
+  done
+  if [ "$terminal" = no ]; then
+    fail 'Tandem needs Node.js, and there is nobody here to ask whether it may be downloaded.' \
+      "To allow it: $TANDEM_AGAIN --yes"
+  fi
+  {
+    if [ "$both" = yes ]; then
+      say '' \
+        'Tandem needs two programs, once. Both are free and need no account:' \
+        '- Node.js, which runs it, from nodejs.org. About 50 MB.' \
+        '- cloudflared, from Cloudflare. It gives this computer a web address that your friends can' \
+        '  open. About 40 MB.' \
+        'While you share, what you and your friends send each other passes through Cloudflare, under' \
+        'its terms: https://www.cloudflare.com/website-terms/'
+      question='Download them?'
+    else
+      say '' \
+        'Tandem needs one more program, once: Node.js, which runs it. It is free, needs no account' \
+        'and comes from nodejs.org. About 50 MB.'
+      question='Download it?'
+    fi
+    say '' \
+      "Everything goes into $home, your projects as well." \
+      'Nothing else on your computer changes. To remove it later, delete that folder.'
+    printf '%s Press Enter for yes, or type n for no: ' "$question"
+  } >/dev/tty
+  # Not from the input of this script. That is the script itself.
+  IFS= read -r answer </dev/tty || answer=n
+  case $answer in
+    '' | [Yy] | [Yy][Ee][Ss]) ;;
+    *) fail '' 'Nothing was downloaded. You can install Node.js yourself (https://nodejs.org), and then' \
+      'start this again.' ;;
+  esac
+}
+
+# Puts a Node.js for `target` at $home/node.
+get_node() {
+  from=${TANDEM_NODE_DIST:-https://nodejs.org/dist}
+  from=${from%/}/latest-v24.x
+  again='Try again in a moment. Or install Node.js yourself: https://nodejs.org'
+  say 'Downloading Node.js...'
+  download "$from/SHASUMS256.txt" "$part/sums" || fail 'Node.js could not be downloaded.' "$again"
+  # The list has the name of the newest version as well as what each file must hash to.
+  found=$(awk -v end="-$target.tar.gz" '
+    $2 ~ /^node-v[0-9.]+-/ && substr($2, length($2) - length(end) + 1) == end { print $1, $2; exit }
+  ' "$part/sums")
+  published=${found%% *}
+  archive=${found#* }
+  [ -n "$found" ] || fail 'Node.js could not be downloaded.' "$again"
+  download "$from/$archive" "$part/$archive" bar || fail 'Node.js could not be downloaded.' "$again"
+  if [ "$(sha256 "$part/$archive")" != "$published" ]; then
+    fail 'The file that arrived is not the one nodejs.org has published, so nothing of it was kept.' \
+      'Try again in a moment. If it happens again, something on the way changes your downloads.'
+  fi
+  # Of all that is in there only the program itself, which is most of it, and its licence.
+  folder=${archive%.tar.gz}
+  tar -xzf "$part/$archive" -C "$part" "$folder/bin/node" "$folder/LICENSE" </dev/null ||
+    fail "Node.js could not be unpacked into $home. Is the disk full?"
+  is_node "$part/$folder/bin/node" ||
+    fail 'The Node.js from nodejs.org does not run on this computer. The system may be too old for it.' \
+      'Install Node.js 20 or newer in another way, then start this again.'
+  rm -rf "$home/node"
+  mv "$part/$folder" "$home/node" || fail "Node.js could not be put into $home."
+}
+
+# Puts the newest Tandem at $home/app/share.mjs, if it can be had.
+get_tandem() {
+  # The last line tells a whole file from half of one, and from the page of a hotel's Wi-Fi.
+  if download "$site/share.mjs" "$part/share.mjs" 2>/dev/null &&
+    [ "$(tail -n 1 "$part/share.mjs")" = '// tandem-share-end' ]; then
+    mkdir -p "$home/app" && mv -f "$part/share.mjs" "$home/app/share.mjs" && return
+  fi
+  if [ -f "$home/app/share.mjs" ]; then
+    say 'The newest Tandem could not be fetched. This starts the one from last time.'
+  else
+    fail "Tandem could not be fetched from $site" \
+      'Is this computer on the internet? Try again in a moment.'
+  fi
+}
+
+main() {
+  if [ "${1-}" = -- ]; then shift; fi
+  site=${TANDEM_SITE:-@TANDEM_SITE@}
+  site=${site%/}
+  case $site in
+    @*) fail 'This copy of the script does not know its site. Get it from there, or set TANDEM_SITE.' ;;
+  esac
+  if [ -z "${TANDEM_HOME:-${HOME-}}" ]; then fail 'HOME is not set, so there is nowhere to put anything.'; fi
+  home=${TANDEM_HOME:-$HOME/.tandem}
+  have curl || have wget || fail 'This needs curl or wget. Install one of them, then start this again.'
+  # How the command names itself where it tells somebody to start it with an option.
+  TANDEM_AGAIN="curl -fsSL $site/share.sh | sh -s --"
+  export TANDEM_AGAIN
+  # There is a terminal when it can be opened, whatever this script reads from and writes to.
+  if (: </dev/tty >/dev/tty) 2>/dev/null; then terminal=yes; else terminal=no; fi
+
+  node=$(command -v node 2>/dev/null)
+  if [ -z "$node" ] || ! is_node "$node"; then node=$home/node/bin/node; fi
+  get=no
+  both=no
+  if ! is_node "$node"; then
+    get=yes
+    find_target
+    if needs_cloudflared "$@"; then both=yes; fi
+    ask "$@"
+  fi
+
+  umask 077
+  { mkdir -p "$home" && chmod 700 "$home" && part=$(mktemp -d "$home/part.XXXXXX"); } 2>/dev/null ||
+    fail "Nothing can be written into $home."
+  trap 'rm -rf "$part"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+
+  if [ "$get" = yes ]; then get_node; fi
+  # A yes to both programs is not asked for a second time.
+  if [ "$both" = yes ]; then set -- --yes "$@"; fi
+  get_tandem
+
+  rm -rf "$part"
+  trap - EXIT INT TERM HUP
+  # In place of this shell, so that Ctrl+C and a closed window reach it directly. Its input is the
+  # terminal: ours is the script that was piped in, or nothing.
+  if [ "$terminal" = yes ]; then
+    exec "$node" "$home/app/share.mjs" "$@" </dev/tty
+  else
+    exec "$node" "$home/app/share.mjs" "$@" </dev/null
+  fi
+}
+
+main "$@"
+exit
+
+}
