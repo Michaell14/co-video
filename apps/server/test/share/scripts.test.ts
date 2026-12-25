@@ -1,0 +1,41 @@
+/**
+ * What can be told from the text of the two scripts behind the one line on the website. Neither is
+ * run here: this only holds them to the rules that are easily broken by whoever changes them next.
+ */
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { SHARE_END } from '../../build.mjs';
+
+const readScript = (name: string): Promise<string> =>
+  readFile(fileURLToPath(new URL(`../../../../scripts/${name}`, import.meta.url)), 'utf8');
+
+describe('the scripts', () => {
+  it.each(['share.sh', 'share.ps1'])('%s is made for the build of the site, and plain', async (name) => {
+    const text = (await readScript(name)).replaceAll('\r\n', '\n');
+    expect(text).toContain('@TANDEM_SITE@');
+    // The same words as the build puts at the end of share.mjs.
+    expect(text).toContain(`'${SHARE_END}'`);
+    // Windows PowerShell guesses the encoding of what it fetches.
+    expect(text).toMatch(/^[\n\x20-\x7e]*$/);
+  });
+
+  it('share.sh is one block, so that half of it does nothing', async () => {
+    const code = (await readScript('share.sh')).replaceAll('\r\n', '\n').replace(/^\s*#.*\n/gm, '');
+    expect(code.trim()).toMatch(/^\{\n[^]*\nmain "\$@"\nexit\n\n\}$/);
+  });
+
+  it('share.ps1 has nothing in it that Windows PowerShell 5.1 or a default Windows refuses', async () => {
+    const text = (await readScript('share.ps1')).replaceAll('\r\n', '\n');
+    const code = text.replace(/^\s*#.*$/gm, '').replace(/'[^'\n]*'/g, "''");
+    // Operators of PowerShell 7.
+    expect(code).not.toMatch(/\?\?|&&|\|\||\? .* : /);
+    // `exit` would close the person's window.
+    expect(code).not.toMatch(/\bexit\b/i);
+    // Script files themselves, which a default Windows does not run.
+    expect(code).not.toMatch(/Expand-Archive|Get-FileHash/);
+    // 5.1 makes errors of its own of what a program writes there.
+    expect(code).not.toMatch(/2>|\*>/);
+    expect(code.trim()).toMatch(/^& \{\n[^]*\n\} \$args$/);
+  });
+});

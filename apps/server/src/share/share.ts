@@ -1,0 +1,286 @@
+/**
+ * The share command: this computer serves its projects, and gets a web address for as long as the
+ * window is open. What it does, in this order:
+ *
+ *   1. starts the server on this computer alone, unless its port or its data are in use
+ *   2. gets a web address for it (cloudflared.ts, tailscale.ts, or the person's own)
+ *   3. once that address leads here, opens the editor with the key to this server
+ *   4. keeps the address alive (keeper.ts), and says so when it becomes another one
+ *
+ * There are two builds of it. In a clone it serves the clone's own editor. The one the website
+ * offers has the address of the hosted editor built in, and serves none: `hostedEditor`.
+ */
+import { stat } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { ServerHealth } from '@tandem/core';
+import { DEFAULT_PORT, optionsFromEnvironment } from '../environment';
+import { DataDirInUseError, startLocked, whoAnswers } from '../lock';
+import { SERVER_VERSION } from '../server';
+import type { TandemServer, TandemServerOptions } from '../server';
+import { errorCode } from '../util';
+import { PlainError, readArguments } from './arguments';
+import type { ShareArguments } from './arguments';
+import { askYes } from './ask';
+import { openBrowser } from './browser';
+import { cloudflareTunnel, prepareCloudflared, writeEmptyConfig } from './cloudflared';
+import { loadCreateKey, openHome, swapLastAddress } from './home';
+import type { Home } from './home';
+import { Keeper } from './keeper';
+import type { ShareLog } from './log';
+import { freshLookup, isOnline, leadsTo } from './reach';
+import { findTailscale, tailscaleFunnel } from './tailscale';
+import * as texts from './texts';
+import { ownAddress } from './tunnel';
+import type { Tunnel } from './tunnel';
+
+/** The port of the build from the website. Another one than a clone's, so that the two never meet. */
+const HOSTED_PORT = 8788;
+/** Where the server listens: this computer, by either of its numbers, and nowhere else. */
+const LOOPBACK = ['127.0.0.1', '::1'] as const;
+/** `apps/server` in a clone, as the bundle lies in its `dist/`. */
+const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+/** What the command is started with, besides its arguments. */
+export interface Surroundings {
+  /** The address of the hosted editor this build was made for, or `null` for one in a clone. */
+  hostedEditor: string | null;
+  env: NodeJS.ProcessEnv;
+  platform: NodeJS.Platform;
+  arch: string;
+}
+
+/** Print to the terminal. Not through `console`, which goes to the log while this runs. */
+export const say = (text: string): void => void process.stdout.write(`${text}\n`);
+
+/** What `port` and `data` mean when nobody says, and which editor is used. */
+interface Plan {
+  /** The hosted editor in use, or `null` for the one of this clone. */
+  editor: string | null;
+  port: number;
+  dataDir: string;
+  /** Limits and the like from the environment, for a clone: `pnpm start` obeys them as well. */
+  settings: Partial<TandemServerOptions>;
+}
+
+function makePlan(
+  args: Pick<ShareArguments, 'editor' | 'port' | 'data'>,
+  homeDir: string,
+  { hostedEditor, env }: Surroundings,
+): Plan {
+  if (args.editor === 'own' && hostedEditor !== null) throw new PlainError(texts.NO_OWN_EDITOR);
+  const editor = args.editor === null ? hostedEditor : args.editor === 'own' ? null : args.editor;
+  const data = args.data === null ? null : resolve(args.data);
+  if (hostedEditor !== null) {
+    return {
+      editor,
+      port: args.port ?? HOSTED_PORT,
+      dataDir: data ?? join(homeDir, 'data'),
+      settings: {},
+    };
+  }
+  // The same projects as `pnpm start` shows, at the same address: a browser tells the two apart by
+  // nothing, and would take the links from one for refused at the other.
+  let settings: ReturnType<typeof optionsFromEnvironment>;
+  try {
+    settings = optionsFromEnvironment(env, PACKAGE_DIR);
+  } catch (err) {
+    throw new PlainError(err instanceof Error ? err.message : String(err));
+  }
+  return {
+    editor,
+    port: args.port ?? (settings.port || DEFAULT_PORT),
+    dataDir: data ?? settings.dataDir,
+    settings,
+  };
+}
+
+/** Somebody else has the port, or our projects: which of the two, and what to do about it. */
+const taken = (health: ServerHealth, port: number): PlainError =>
+  // A server that asks for its key is what this command starts; `pnpm start` lets anybody in.
+  new PlainError(health.create === 'key' ? texts.runsAlready(port) : texts.serverRunsAlready(port));
+
+/** Throws a `PlainError` when somebody answers at `port`. */
+async function assertPortFree(port: number, again: texts.Again): Promise<void> {
+  // Asked, and not only tried: where a program has the port on one of the two numbers only, the
+  // system lets us have the other and says nothing. Browsers would then find that program.
+  const urls = LOOPBACK.map((host) => `http://${host.includes(':') ? `[${host}]` : host}:${port}`);
+  for (const answer of await Promise.all(urls.map((url) => whoAnswers(url)))) {
+    if (answer === 'other') throw new PlainError(texts.portTaken(port, again));
+    if (answer !== null) throw taken(answer, port);
+  }
+}
+
+export class Share {
+  private server: TandemServer | null = null;
+  private keeper: Keeper | null = null;
+  private stopping = false;
+
+  constructor(
+    private readonly args: ShareArguments,
+    private readonly home: Home,
+    private readonly log: ShareLog,
+    private readonly around: Surroundings,
+  ) {}
+
+  /** The line that starts this again with other options, as the person started it. */
+  private readonly again: texts.Again = (options) =>
+    `${this.around.env.TANDEM_AGAIN?.trim() || (this.around.hostedEditor ? 'node share.mjs' : 'pnpm share')} ${options}`;
+
+  /**
+   * Resolves once people can work together, or with `--tunnel none` the person alone. From then on
+   * it runs by itself, until `stop`. Rejects with a `PlainError` when it cannot be.
+   */
+  async start(): Promise<void> {
+    const { args, home, log, again } = this;
+    const { env } = this.around;
+    const plan = makePlan(args, home.dir, this.around);
+    const apps = resolve(PACKAGE_DIR, '..');
+    const editorDist = plan.editor === null ? join(apps, 'editor/dist') : null;
+    if (editorDist && !(await stat(join(editorDist, 'index.html')).catch(() => null))) {
+      throw new PlainError(texts.NO_EDITOR);
+    }
+
+    await assertPortFree(plan.port, again);
+    const createKey = await loadCreateKey(plan.dataDir, args.newKey);
+    let server: TandemServer;
+    try {
+      server = await startLocked({
+        ...plan.settings,
+        dataDir: plan.dataDir,
+        port: plan.port,
+        hosts: LOOPBACK,
+        publicUrl: null,
+        createKey,
+        openCreate: true,
+        editorDist,
+        siteDist: editorDist && join(apps, 'site/dist'),
+        editorUrl: plan.editor,
+        corsOrigin: plan.editor && new URL(plan.editor).origin,
+        // Only where something adds the visitor's address for certain. Elsewhere a visitor could
+        // write that header, and be somebody else to every limit with each request.
+        trustProxy: args.url === null ? args.tunnel !== 'none' : args.behindProxy,
+      });
+    } catch (err) {
+      if (err instanceof DataDirInUseError) {
+        const holder = await whoAnswers(err.holder.url);
+        if (holder !== null && holder !== 'other') throw taken(holder, err.holder.port);
+      }
+      if (errorCode(err) === 'EADDRINUSE') throw new PlainError(texts.portTaken(plan.port, again));
+      if (errorCode(err) === 'EACCES') throw new PlainError(texts.portForbidden(plan.port, again));
+      throw err;
+    }
+    this.server = server;
+    log.begin();
+    if (this.stopping) return;
+
+    const connectLink = (publicUrl: string | null): string => {
+      if (plan.editor === null) return `http://localhost:${server.port}/app/#/connect?k=${createKey}`;
+      const words = new URLSearchParams({ l: String(server.port) });
+      if (publicUrl !== null) words.set('s', publicUrl);
+      words.set('k', createKey);
+      words.set('v', server.id);
+      return `${plan.editor}#/connect?${words}`;
+    };
+    /** Open the editor and say what to do there. */
+    const welcome = async (publicUrl: string | null, changed: boolean): Promise<void> => {
+      const link = connectLink(publicUrl);
+      const opened = args.open && (await openBrowser(server.openOnce(link), env, this.around.platform, log));
+      if (this.stopping) return;
+      const ownEditor = plan.editor === null && args.url === null && args.tunnel === 'cloudflare';
+      say(texts.steps({ link, opened, changed, local: publicUrl === null, ownEditor }));
+    };
+
+    if (args.url === null && args.tunnel === 'none') {
+      await welcome(null, false);
+      return;
+    }
+    const tunnel = await this.makeTunnel(server.port);
+    if (this.stopping) return;
+    say(texts.GETTING_ADDRESS);
+
+    // Cloudflare makes a new name each time, which is not known everywhere at once.
+    const lookup = args.url === null && args.tunnel === 'cloudflare' ? freshLookup() : undefined;
+    let announced: string | null = null;
+    await new Promise<void>((ready) => {
+      this.keeper = new Keeper({
+        tunnel,
+        setPublicUrl: (address) => server.setPublicUrl(address),
+        leadsHere: (address) => leadsTo(address, server.id, lookup),
+        isOnline: () => isOnline(),
+        onReady: (address) => {
+          const before = announced;
+          announced = address;
+          void swapLastAddress(home, server.id, address)
+            .catch((err: unknown) => {
+              log.write('could not note the address:', err);
+              return null;
+            })
+            .then(async (last) => {
+              if (this.stopping) return;
+              if (before === null) {
+                await welcome(address, last !== null && last !== address);
+                ready();
+              } else {
+                say(before === address ? texts.ADDRESS_BACK : texts.ADDRESS_CHANGED);
+              }
+            });
+        },
+        onTrouble: (kind) => {
+          if (args.url !== null) say(texts.ownAddressSilent(server.port));
+          else say(kind === 'none' ? texts.noAddressYet(log.path) : texts.addressLost(log.path));
+        },
+        onAsks: say,
+      });
+      void this.keeper.run();
+    });
+  }
+
+  private async makeTunnel(port: number): Promise<Tunnel> {
+    const { args, home, log, again } = this;
+    const { env, platform, arch } = this.around;
+    if (args.url !== null) return ownAddress(args.url);
+    if (args.tunnel === 'tailscale') return tailscaleFunnel(findTailscale(env, platform), { port, env, log });
+    let shown = 0;
+    const file = await prepareCloudflared({
+      home,
+      log,
+      env,
+      platform,
+      arch,
+      again,
+      say,
+      agree: (question) => (args.yes ? Promise.resolve(true) : askYes(question)),
+      progress: (share) => {
+        // A line for each quarter: enough to see that something happens, on any kind of terminal.
+        const quarter = Math.floor(share * 4);
+        if (quarter > shown && quarter < 4) say(`${quarter * 25} %`);
+        shown = Math.max(shown, quarter);
+      },
+    });
+    await writeEmptyConfig(home);
+    return cloudflareTunnel(file, { port, home, env, log });
+  }
+
+  /** End the tunnel and the server. Rejects when something could not be saved. */
+  async stop(): Promise<void> {
+    this.stopping = true;
+    // Together: the tunnel stays up for the moment it takes the server to say goodbye to those who
+    // are connected through it, so that their editors know at once.
+    await Promise.all([this.keeper?.stop(), this.server?.close()]);
+  }
+}
+
+export const VERSION = SERVER_VERSION;
+
+/** The text of `--help`, with what the options mean when they are left out. */
+export async function helpText(around: Surroundings): Promise<string> {
+  const plan = makePlan({ editor: null, port: null, data: null }, '~/.tandem', around);
+  return texts.help({
+    port: plan.port,
+    data: around.hostedEditor === null ? plan.dataDir : '~/.tandem/data',
+    editor: plan.editor ?? 'own',
+  });
+}
+
+export { openHome, readArguments };

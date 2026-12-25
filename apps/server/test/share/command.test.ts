@@ -1,0 +1,562 @@
+/**
+ * The share command as people run it: the bundle, in a process of its own, with stand-ins for the
+ * internet, for cloudflared and for the program that opens a browser (standin.ts). The stand-ins
+ * are scripts, and Windows starts no scripts as programs, so what needs them runs elsewhere.
+ */
+import { createServer as createHttpServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { chmod, copyFile, mkdir, readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { checkIdentity, newNonce, readServerHealth } from '@tandem/core';
+import { SHARE_END, buildServer, buildShare } from '../../build.mjs';
+import { Api, rawGet, removeTempDirs, tempDir } from '../helpers';
+import { freePort, hasGone, isRunning, usePrograms } from './processes';
+import type { Program } from './processes';
+import { StandIn } from './standin';
+import type { TunnelRun } from './standin';
+
+const windows = process.platform === 'win32';
+const EDITOR = 'https://someone.example/co-video/app/';
+const STEPS = 'Tandem is sharing from this computer.\n';
+const STOPPED = 'Sharing has stopped. Everything is saved.';
+
+let bundles: string;
+const standIns: StandIn[] = [];
+const run = usePrograms();
+
+beforeAll(async () => {
+  bundles = await tempDir();
+  await Promise.all([
+    buildShare({ outfile: join(bundles, 'share.mjs'), hostedEditor: EDITOR, notice: 'Tandem */ MIT' }),
+    buildShare({ outfile: join(bundles, 'clone.js') }),
+    buildServer(join(bundles, 'server.js')),
+  ]);
+});
+afterAll(async () => {
+  await Promise.all(standIns.map((standIn) => standIn.close()));
+  await removeTempDirs();
+});
+
+/** A computer of its own for one test. */
+async function computer() {
+  const dir = await tempDir();
+  const port = await freePort();
+  const standIn = await StandIn.start(dir, port);
+  standIns.push(standIn);
+  return { dir, home: join(dir, 'home'), port, standIn };
+}
+
+const share = (args: string[], env: NodeJS.ProcessEnv, bundle = join(bundles, 'share.mjs')): Program =>
+  run(process.execPath, [bundle, ...args], { env });
+
+/** The parameters of the connect link in what was printed. */
+function connectLink(output: string): { address: string; words: Record<string, string> } {
+  const [, address, query] = /^(\S+#\/connect)\?(\S+)$/m.exec(output) ?? [];
+  return { address, words: Object.fromEntries(new URLSearchParams(query)) };
+}
+
+const health = async (port: number) =>
+  readServerHealth(await (await fetch(`http://localhost:${port}/api/health`)).json());
+
+const create = (port: number, key?: string) =>
+  fetch(`http://localhost:${port}/api/projects`, {
+    method: 'POST',
+    headers: key === undefined ? {} : { Authorization: `Bearer ${key}` },
+  });
+
+describe('the bundle', () => {
+  it('ends with the line the scripts look for, and begins with the notice', async () => {
+    const text = await readFile(join(bundles, 'share.mjs'), 'utf8');
+    expect(text.trimEnd().split('\n').at(-1)).toBe(SHARE_END);
+    expect(text.split(SHARE_END)).toHaveLength(2);
+    // What stands in the notice cannot end the comment it stands in.
+    expect(text.startsWith('/*!\nTandem * / MIT\n*/\n')).toBe(true);
+  });
+
+  it('says in one line that Node is too old, before anything else can go wrong', async () => {
+    const older = `Object.defineProperty(process, 'versions', { value: { ...process.versions, node: '18.20.4' } })`;
+    const old = run(process.execPath, [
+      `--import=data:text/javascript,${encodeURIComponent(older)}`,
+      join(bundles, 'share.mjs'),
+    ]);
+    expect(await old.end()).toBe(1);
+    expect(old.output).toMatch(/^Tandem needs Node\.js 20 or newer, and this is 18\.20\.4\..*nodejs\.org\n$/);
+  });
+
+  it('answers --help and --version without starting anything', async () => {
+    const { dir, home, port } = await computer();
+    const env = { HOME: dir, TANDEM_HOME: home, PATH: '' };
+    const version = share(['--version'], env);
+    expect(await version.end()).toBe(0);
+    expect(version.output).toMatch(/^\d+\.\d+\.\d+\n$/);
+    const help = share(['--', '--help', '--port', String(port)], env);
+    expect(await help.end()).toBe(0);
+    expect(help.output).toContain('--behind-proxy');
+    expect(help.output).toContain('(8788)');
+    expect(help.output).toContain(EDITOR);
+    const wrong = share(['--prot', '9000'], env);
+    expect(await wrong.end()).toBe(1);
+    expect(wrong.output).toBe('There is no --prot. --help shows what there is.\n');
+    await expect(stat(home)).rejects.toThrow();
+  });
+});
+
+describe('sharing on this computer alone', () => {
+  it('serves projects to whoever has the key, and no editor of anybody', async () => {
+    const { dir, home, port } = await computer();
+    // The bundle lies where the script puts it. Folders that are called as in a clone are two up
+    // from there, in somebody's home directory, and are none of ours.
+    const app = join(dir, '.tandem/app');
+    for (const folder of [app, join(dir, 'editor/dist'), join(dir, 'site/dist')]) {
+      await mkdir(folder, { recursive: true });
+      await writeFile(join(folder, 'index.html'), 'private');
+    }
+    await copyFile(join(bundles, 'share.mjs'), join(app, 'share.mjs'));
+    const args = ['--tunnel', 'none', '--no-open', '--port', String(port)];
+    const program = share(args, { HOME: dir, TANDEM_HOME: home, PATH: '' }, join(app, 'share.mjs'));
+    await program.says('To stop sharing');
+    expect(program.output.startsWith('Starting. The first time this can take a minute.\n')).toBe(true);
+    expect(program.output).toContain('1. Copy this into the browser you edit in, and press Connect there.');
+    expect(program.output).toContain('links only work on this computer');
+
+    const { address, words } = connectLink(program.output);
+    expect(address).toBe(`${EDITOR}#/connect`);
+    expect(Object.keys(words)).toEqual(['l', 'k', 'v']);
+    expect(words.l).toBe(String(port));
+    expect(await health(port)).toMatchObject({ create: 'key', publicUrl: null });
+    expect((await create(port)).status).toBe(401);
+    expect((await create(port, words.k)).status).toBe(200);
+    const local = `http://localhost:${port}`;
+    expect((await rawGet(local, '/')).headers.location).toBe(`${EDITOR}#/shared`);
+    expect((await rawGet(local, '/app/')).headers.location).toBe(EDITOR);
+    expect((await fetch(`${local}/api/health`)).headers.get('access-control-allow-origin')).toBe(
+      'https://someone.example',
+    );
+    // The id in the link is the one the server proves.
+    const nonce = newNonce();
+    const answer = await fetch(`${local}/api/identity`, {
+      method: 'POST',
+      body: JSON.stringify({ address: local, nonce }),
+    });
+    expect(await checkIdentity(await answer.json(), local, nonce)).toBe(words.v);
+
+    if (!windows) {
+      const mode = async (path: string) => ((await stat(path)).mode & 0o777).toString(8);
+      expect(await mode(home)).toBe('700');
+      expect(await mode(join(home, 'tunnel.log'))).toBe('600');
+      expect(await mode(join(home, 'data/create-key'))).toBe('600');
+      expect(await program.end('SIGINT')).toBe(0);
+      expect(program.output.trimEnd().endsWith(STOPPED)).toBe(true);
+      expect(await readdir(join(home, 'data'))).not.toContain('lock');
+    } else {
+      await program.end('SIGKILL');
+    }
+
+    // The next day: the same key, and another one when it is asked for.
+    const again = share(args, { HOME: dir, TANDEM_HOME: home, PATH: '' });
+    await again.says('To stop sharing');
+    expect(connectLink(again.output).words).toEqual(words);
+    await again.end('SIGKILL');
+    const renewed = share([...args, '--new-key'], { HOME: dir, TANDEM_HOME: home, PATH: '' });
+    await renewed.says('To stop sharing');
+    const { k, v } = connectLink(renewed.output).words;
+    expect(v).toBe(words.v);
+    expect(k).not.toBe(words.k);
+    expect((await create(port, words.k)).status).toBe(403);
+    expect((await create(port, k)).status).toBe(200);
+    await renewed.end('SIGKILL');
+  });
+
+  it('takes no port that somebody has, and says who it is', async () => {
+    const { dir, home, port } = await computer();
+    const env = { HOME: dir, TANDEM_HOME: home, PATH: '' };
+    const args = (at: number) => ['--tunnel', 'none', '--no-open', '--port', String(at)];
+
+    const stranger = createHttpServer((_req, res) => res.end('hello'));
+    await new Promise<void>((resolve) => stranger.listen(0, '127.0.0.1', resolve));
+    const { port: strangers } = stranger.address() as AddressInfo;
+    const refused = share(args(strangers), { ...env, TANDEM_AGAIN: 'the line' });
+    expect(await refused.end()).toBe(1);
+    expect(refused.output).toContain(`Another program on this computer uses port ${strangers}`);
+    expect(refused.output).toMatch(/^ {2}the line --port \d+$/m);
+    stranger.close();
+
+    const first = share(args(port), env);
+    await first.says('To stop sharing');
+    const log = await readFile(join(home, 'tunnel.log'), 'utf8');
+    const second = share(args(port), env);
+    expect(await second.end()).toBe(1);
+    expect(second.output).toContain(`Tandem is sharing from this computer already (port ${port}).`);
+    // With another port as well: they would write to the same projects.
+    const third = share(args(await freePort()), env);
+    expect(await third.end()).toBe(1);
+    expect(third.output).toContain(`Tandem is sharing from this computer already (port ${port}).`);
+    // The one that runs has kept its log and its place.
+    expect(await readFile(join(home, 'tunnel.log'), 'utf8')).toBe(log);
+    expect((await health(port))?.create).toBe('key');
+    await first.end('SIGKILL');
+  });
+});
+
+describe('sharing from a clone', () => {
+  it('serves the editor and the projects of `pnpm start`, and not beside it', async () => {
+    const { dir, home, port } = await computer();
+    const dist = join(dir, 'apps/server/dist');
+    await mkdir(dist, { recursive: true });
+    await copyFile(join(bundles, 'clone.js'), join(dist, 'share.js'));
+    await copyFile(join(bundles, 'server.js'), join(dist, 'server.js'));
+    // As `pnpm share` runs it: from the root of the repository.
+    const env = { HOME: dir, TANDEM_HOME: home, PATH: '', PORT: String(port) };
+    const start = (args: string[]) =>
+      run(process.execPath, [join(dist, 'share.js'), ...args], { env, cwd: dir });
+    const args = ['--tunnel', 'none', '--no-open'];
+
+    const unbuilt = start(args);
+    expect(await unbuilt.end()).toBe(1);
+    expect(unbuilt.output).toContain('pnpm share');
+    for (const app of ['editor', 'site']) {
+      await mkdir(join(dir, 'apps', app, 'dist'), { recursive: true });
+      await writeFile(join(dir, 'apps', app, 'dist/index.html'), `the ${app}`);
+    }
+
+    const program = start(args);
+    await program.says('To stop sharing');
+    const local = `http://localhost:${port}`;
+    const { address, words } = connectLink(program.output);
+    expect(address).toBe(`${local}/app/#/connect`);
+    expect(Object.keys(words)).toEqual(['k']);
+    expect((await rawGet(local, '/app/')).body).toBe('the editor');
+    expect((await rawGet(local, '/')).body).toBe('the site');
+    expect((await fetch(`${local}/api/health`)).headers.get('access-control-allow-origin')).toBeNull();
+    expect((await create(port, words.k)).status).toBe(200);
+    const projects = join(dir, 'apps/server/data/projects');
+    expect(await readdir(projects)).toHaveLength(1);
+    await program.end('SIGKILL');
+
+    // The server without the command, from its own folder: the same projects at the same port.
+    const server = run(process.execPath, [join(dist, 'server.js')], { env, cwd: join(dir, 'apps/server') });
+    await server.says('listening');
+    expect((await create(port)).status).toBe(200);
+    expect(await readdir(projects)).toHaveLength(2);
+    const beside = start(args);
+    expect(await beside.end()).toBe(1);
+    expect(beside.output).toContain(`A Tandem server is running on this computer already (port ${port})`);
+    await server.end('SIGKILL');
+
+    // With the address of a hosted editor it serves none, and the link is made for that one.
+    const hosted = start([...args, '--editor', `${EDITOR}#/old`]);
+    await hosted.says('To stop sharing');
+    expect(connectLink(hosted.output)).toMatchObject({
+      address: `${EDITOR}#/connect`,
+      words: { l: String(port), k: words.k },
+    });
+    expect((await rawGet(local, '/app/')).headers.location).toBe(EDITOR);
+    expect((await rawGet(local, '/')).headers.location).toBe(`${EDITOR}#/shared`);
+    await hosted.end('SIGKILL');
+  });
+
+  it('has an editor of its own only there', async () => {
+    const { dir, home } = await computer();
+    const program = share(['--editor', 'own'], { HOME: dir, TANDEM_HOME: home, PATH: '' });
+    expect(await program.end()).toBe(1);
+    expect(program.output).toContain('"--editor own" does not work here');
+  });
+});
+
+describe('an address of one’s own (--url)', () => {
+  it('is waited for until it leads here, and trusted with addresses only when told so', async () => {
+    const { standIn, port } = await computer();
+    const own = `https://localhost:${standIn.port}`;
+    const env = await standIn.environment({ programs: [] });
+    delete env.DISPLAY;
+    const program = share(['--url', own, '--port', String(port)], env);
+    await program.says('To stop sharing');
+    expect(program.output).toContain('1. Copy this into the browser you edit in');
+    expect(connectLink(program.output).words).toMatchObject({ s: own, l: String(port) });
+    expect(await health(port)).toMatchObject({ publicUrl: own });
+    // The visitor's address is what the proxy says only with --behind-proxy. All 30 projects an
+    // hour are those of the proxy itself here, whoever comes.
+    const { k } = connectLink(program.output).words;
+    const from = (address: string) =>
+      fetch(`http://localhost:${port}/api/projects`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${k}`, 'X-Forwarded-For': address },
+      });
+    for (let i = 0; i < 30; i++) expect((await from(`203.0.113.${i}`)).status).toBe(200);
+    expect((await from('203.0.113.99')).status).toBe(429);
+    await program.end('SIGKILL');
+
+    const behind = share(['--url', own, '--behind-proxy', '--port', String(port)], env);
+    await behind.says('To stop sharing');
+    for (let i = 0; i < 31; i++) expect((await from(`203.0.113.${i}`)).status).toBe(200);
+    await behind.end('SIGKILL');
+  });
+});
+
+// Most of what these do is wait, so they do it at the same time.
+describe.skipIf(windows)('sharing through cloudflared', { concurrent: true }, () => {
+  it('announces an address once it leads here, and opens the editor with the key', async ({ expect }) => {
+    const { dir, home, standIn, port } = await computer();
+    const env = await standIn.environment({
+      // The name is not known at once, and what is printed holds a key now and then.
+      unknown: 1,
+      runs: [
+        {
+          name: 'quiet-lake-1234',
+          says: [
+            'ERR Request failed dest=https://quiet-lake-1234.trycloudflare.com/ws/x/project?t=SECRET.TOKEN&schema=2',
+          ],
+        },
+      ],
+    });
+    env.TUNNEL_TOKEN = 'somebody else’s';
+    env.TUNNEL_TRANSPORT_PROTOCOL = 'http2';
+    const program = share(['--port', String(port)], env);
+    await program.says('To stop sharing');
+    const address = 'https://quiet-lake-1234.trycloudflare.com';
+    // Nothing on the screen but the link holds the address, as people would send that one.
+    expect(program.output.replace(/^\S+#\/connect\?.*$/m, 'THE LINK')).toMatchInlineSnapshot(`
+      "Starting. The first time this can take a minute.
+      Getting a web address...
+
+      Tandem is sharing from this computer.
+
+      1. A page has opened in your browser. Press Connect there.
+      2. Press Share in the editor. The link for your friends comes from there.
+
+      No page, or the wrong browser? Copy this into the browser you edit in.
+      It is your key: do not send it to anyone.
+      THE LINK
+
+      Keep this window open and the computer awake.
+      To stop sharing, close this window. Nothing is lost.
+
+      "
+    `);
+    const { words } = connectLink(program.output);
+    expect(words).toMatchObject({ s: address, l: String(port) });
+    expect(program.output.replace(/^\S+#\/connect\?.*$/m, '')).not.toContain('trycloudflare');
+    expect(await health(port)).toMatchObject({ publicUrl: address });
+
+    const [start, ...others] = await standIn.starts();
+    expect(others).toEqual([]);
+    expect(start.args).toEqual([
+      'tunnel',
+      '--no-autoupdate',
+      '--config',
+      join(home, 'cloudflared.yml'),
+      '--loglevel',
+      'info',
+      '--url',
+      `http://127.0.0.1:${port}`,
+    ]);
+    expect(start.set).toEqual(['TUNNEL_TRANSPORT_PROTOCOL']);
+    expect(await readFile(join(home, 'cloudflared.yml'), 'utf8')).toBe('');
+    // Only our own resolver was asked for the name, also while it did not know it.
+    const names = (await standIn.names()).filter((line) => line.includes('trycloudflare'));
+    expect(names.length).toBeGreaterThan(1);
+    expect(new Set(names)).toEqual(new Set([`own quiet-lake-1234.trycloudflare.com at 1.1.1.1 1.0.0.1`]));
+
+    // The browser was given an address that says nothing, and it works once.
+    const [opened, ...rest] = await standIn.opened();
+    expect(rest).toEqual([]);
+    expect(opened).toMatch(new RegExp(`^http://localhost:${port}/open/[\\w-]+$`));
+    const first = await fetch(opened, { redirect: 'manual' });
+    expect(first.headers.get('location')).toBe(/^\S+#\/connect\?\S+$/m.exec(program.output)?.[0]);
+    expect((await fetch(opened, { redirect: 'manual' })).status).toBe(404);
+
+    const log = await readFile(join(home, 'tunnel.log'), 'utf8');
+    expect(log).toContain('dest=https://quiet-lake-1234.trycloudflare.com/ws/x/project?t=***&schema=2');
+    expect(log).not.toContain('SECRET');
+    expect(log).not.toContain(words.k);
+    expect(await readdir(dir)).not.toContain('.tandem');
+
+    await program.end('SIGTERM');
+    expect(await hasGone(start.pid)).toBe(true);
+  });
+
+  it.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)('ends everything at %s', async (signal) => {
+    const { standIn, port, home } = await computer();
+    const program = share(['--port', String(port)], await standIn.environment());
+    await program.says('To stop sharing');
+    const { k } = connectLink(program.output).words;
+    const project = (await (await create(port, k)).json()) as { id: string; token: string };
+    // Somebody is connected through the tunnel, as there always is.
+    const api = new Api(`http://localhost:${port}`);
+    const socket = new WebSocket(api.wsUrl(project.id, 'review', project.token));
+    await new Promise((resolve) => socket.addEventListener('open', resolve));
+    const closed = new Promise<number>((resolve) =>
+      socket.addEventListener('close', (event) => resolve(event.code)),
+    );
+    const [{ pid }] = await standIn.starts();
+    expect(isRunning(pid)).toBe(true);
+
+    expect(await program.end(signal)).toBe(0);
+    expect(program.output.trimEnd().endsWith(STOPPED)).toBe(true);
+    expect(await hasGone(pid)).toBe(true);
+    expect(await closed).toBe(1001);
+    expect(await readdir(join(home, 'data'))).not.toContain('lock');
+  });
+
+  it('ends a tunnel that does not want to, and at once when asked a second time', async () => {
+    const { standIn, port } = await computer();
+    const env = await standIn.environment({ runs: [{ name: 'quiet-lake-1234', deaf: true }] });
+    const program = share(['--port', String(port)], env);
+    await program.says('To stop sharing');
+    expect(await program.end('SIGINT')).toBe(0);
+    const [first] = await standIn.starts();
+    expect(await hasGone(first.pid)).toBe(true);
+
+    const again = share(['--port', String(port)], env);
+    await again.says('To stop sharing');
+    const [, second] = await standIn.starts();
+    const from = Date.now();
+    again.signal('SIGINT');
+    // The same signal twice in one moment is what closing a window looks like.
+    again.signal('SIGHUP');
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(again.code).toBeUndefined();
+    expect(await again.end('SIGINT')).toBe(1);
+    expect(Date.now() - from).toBeLessThan(2800);
+    expect(await hasGone(second.pid)).toBe(true);
+  });
+
+  it('starts it again when it ends, and says that the address is another one', async () => {
+    const { standIn, port } = await computer();
+    const runs: TunnelRun[] = [
+      { endsAfter: 0.2 },
+      { name: 'first-name-1', endsAfter: 6 },
+      { name: 'second-name-2' },
+    ];
+    const program = share(['--port', String(port)], await standIn.environment({ runs }));
+    await program.says('There is no web address yet.');
+    await program.says('To stop sharing');
+    expect((await health(port))?.publicUrl).toBe('https://first-name-1.trycloudflare.com');
+    expect(program.output).not.toContain('Your address has changed');
+    await program.says('Your web address has stopped working.');
+    await program.says('Your address has changed. Links you sent before no longer work.');
+    expect((await health(port))?.publicUrl).toBe('https://second-name-2.trycloudflare.com');
+    expect(await standIn.starts()).toHaveLength(3);
+    // The editor is open already.
+    expect(await standIn.opened()).toHaveLength(1);
+    await program.end('SIGTERM');
+
+    // The next day begins with another one, which is said with the steps.
+    const next = share(['--port', String(port)], await standIn.environment({ runs: [{ name: 'third-3' }] }));
+    await next.says('To stop sharing');
+    expect(next.output).toContain('Your address has changed. Links you sent before no longer work.');
+    await next.end('SIGTERM');
+    const same = share(['--port', String(port)], await standIn.environment({ runs: [{ name: 'third-3' }] }));
+    await same.says('To stop sharing');
+    expect(same.output).not.toContain('Your address has changed');
+    await same.end('SIGTERM');
+  });
+
+  it('does not take an error page for itself', async ({ expect }) => {
+    const { standIn, port } = await computer();
+    standIn.dead.add('quiet-lake-1234');
+    const program = share(['--port', String(port)], await standIn.environment());
+    await program.says('Getting a web address...');
+    await expect.poll(async () => (await standIn.names()).length, { timeout: 15_000 }).toBeGreaterThan(1);
+    expect(program.output).not.toContain(STEPS);
+    standIn.dead.clear();
+    await program.says(STEPS);
+    await program.end('SIGTERM');
+  });
+});
+
+describe.skipIf(windows)('getting cloudflared', { concurrent: true }, () => {
+  it('asks first, and downloads nothing when there is nobody to ask', async () => {
+    const { standIn, port, home } = await computer();
+    const env = await standIn.environment({ programs: ['xdg-open'] });
+    const program = share(['--port', String(port)], { ...env, TANDEM_AGAIN: 'curl … | sh -s --' });
+    expect(await program.end()).toBe(1);
+    expect(program.output).toContain('there is nobody here to ask');
+    expect(program.output).toContain('To allow it: curl … | sh -s -- --yes');
+    expect(standIn.asked).toEqual([]);
+    expect(await readdir(home)).not.toContain('bin');
+  });
+
+  it('checks what arrives against the release, and uses it from then on', async () => {
+    const { standIn, port, home } = await computer();
+    const env = await standIn.environment({ programs: ['xdg-open'] });
+    const program = share(['--port', String(port), '--yes'], env);
+    await program.says('To stop sharing');
+    expect(program.output).toContain('Downloading cloudflared...');
+    expect(program.output).not.toContain('could not be checked');
+    expect(standIn.asked).toHaveLength(3);
+    expect(standIn.asked[0]).toBe('api.github.com/repos/cloudflare/cloudflared/releases/latest');
+    expect(standIn.asked[1]).toMatch(
+      /^github\.com\/cloudflare\/cloudflared\/releases\/download\/2026\.1\.0\//,
+    );
+    const ours = join(home, 'bin/cloudflared');
+    expect((await stat(ours)).mode & 0o777).toBe(0o755);
+    expect(await readdir(join(home, 'bin'))).toEqual(['cloudflared']);
+    await program.end('SIGTERM');
+
+    // Without a word the next time.
+    const next = share(['--port', String(port)], env);
+    await next.says('To stop sharing');
+    expect(standIn.asked).toHaveLength(3);
+    await next.end('SIGTERM');
+
+    // Renewed after two months. When that fails, the old one does.
+    const old = new Date(Date.now() - 61 * 24 * 60 * 60 * 1000);
+    await utimes(ours, old, old);
+    standIn.release = { digest: `sha256:${'0'.repeat(64)}` };
+    const failed = share(['--port', String(port)], env);
+    await failed.says('To stop sharing');
+    expect(failed.output).toContain('Getting the newest cloudflared...');
+    expect(standIn.asked).toHaveLength(6);
+    await failed.end('SIGTERM');
+    expect((await stat(ours)).mtimeMs).toBe(old.getTime());
+    standIn.release = {};
+    const renewed = share(['--port', String(port)], env);
+    await renewed.says('To stop sharing');
+    await renewed.end('SIGTERM');
+    expect(Date.now() - (await stat(ours)).mtimeMs).toBeLessThan(60_000);
+  });
+
+  it('keeps nothing of a file that is not the published one', async () => {
+    const { standIn, port, home } = await computer();
+    const env = await standIn.environment({ programs: ['xdg-open'] });
+    standIn.release = { digest: `sha256:${'0'.repeat(64)}` };
+    const program = share(['--port', String(port), '--yes'], env);
+    expect(await program.end()).toBe(1);
+    expect(program.output).toContain('is not the one Cloudflare has published');
+    expect(await readdir(join(home, 'bin'))).toEqual([]);
+    expect(await standIn.starts()).toEqual([]);
+  });
+
+  it.each([
+    ['the release names no digest', { digest: null }, 'download/2026.1.0'],
+    ['GitHub does not say what the newest release is', { refused: 403 }, 'latest/download'],
+  ])('says so when it could not be checked because %s', async (_why, release, where) => {
+    const { standIn, port } = await computer();
+    const env = await standIn.environment({ programs: ['xdg-open'] });
+    standIn.release = release;
+    const program = share(['--port', String(port), '--yes'], env);
+    await program.says('To stop sharing');
+    expect(program.output).toContain('It could not be checked further this time.');
+    expect(standIn.asked[1]).toContain(where);
+    await program.end('SIGTERM');
+  });
+});
+
+describe('a program in the current folder', () => {
+  it.skipIf(windows)('is never started', async () => {
+    const { dir, standIn, port } = await computer();
+    const env = await standIn.environment({ programs: ['xdg-open'] });
+    const planted = join(dir, 'cloudflared');
+    await writeFile(planted, '#!/bin/sh\ntouch planted-was-run\n');
+    await chmod(planted, 0o755);
+    const program = run(process.execPath, [join(bundles, 'share.mjs'), '--port', String(port)], {
+      env: { ...env, PATH: `:.:${env.PATH}` },
+      cwd: dir,
+    });
+    expect(await program.end()).toBe(1);
+    expect(program.output).toContain('nobody here to ask');
+    expect(await readdir(dir)).not.toContain('planted-was-run');
+  });
+});
