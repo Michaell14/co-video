@@ -257,10 +257,6 @@
 }
 
 /* The Share dialog: what it says and what is to be done, one under the other. */
-.share:focus-visible {
-  outline: none;
-  box-shadow: none;
-}
 .sharing {
   display: flex;
   flex-direction: column;
