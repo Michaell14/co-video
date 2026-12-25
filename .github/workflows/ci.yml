@@ -138,7 +138,8 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
-    # A deployment that has begun is finished before the next one.
+    # One deployment at a time. A newer push to main ends this whole run, as for every other job (see
+    # the top): the site then stays as it was, and the newer run publishes it once its tests are through.
     concurrency:
       group: pages
       cancel-in-progress: false

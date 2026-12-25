@@ -134,7 +134,8 @@ function processesLeft(): string[] {
   if (WINDOWS) windowsConsole(environment('here'), 'list', file);
   const list = WINDOWS
     ? readFileSync(file, 'utf8')
-    : execFileSync('ps', ['-axo', 'pid=,args='], { encoding: 'utf8' });
+    : // `ww`: otherwise the `ps` of macOS cuts lines off, and maybe before the name of the folder.
+      execFileSync('ps', ['-axwwo', 'pid=,args='], { encoding: 'utf8' });
   return list.split(/\r?\n/).filter((entry) => entry.includes(home));
 }
 
@@ -180,6 +181,8 @@ async function tryOnce(way: Way, how: End): Promise<string> {
     );
     const lock = join(home, 'data/lock');
     check(existsSync(lock), 'the data is marked as in use');
+    // Otherwise "no process is left" below would hold as well where nothing is ever found.
+    check(processesLeft().length > 0, 'its process is found');
 
     window.end(how);
     await until(`it ends by ${how === 'close' ? 'closing the window' : 'Ctrl+C'}`, 20, () => window.ended());
@@ -198,6 +201,26 @@ async function tryOnce(way: Way, how: End): Promise<string> {
   }
 }
 
+/**
+ * The line as people paste it on Windows, `irm … | iex`, has no options behind it, and without any it
+ * would open a way in from the internet. So the script is made to believe that it does not know its
+ * site, and goes no further than saying so. That it says so shows that it runs in this form as well.
+ */
+async function tryAsPasted(): Promise<void> {
+  const line = `irm ${SITE}/share.ps1 | iex`;
+  console.log(`\nAs people paste it:\n  ${line}`);
+  const window = open(line, { ...environment('here'), TANDEM_SITE: '@' });
+  try {
+    await until('it comes to its end', 60, () => window.ended());
+    check(window.output().includes('This copy of the script does not know its site.'), 'it ran');
+  } catch (err) {
+    console.log(`----- what it printed\n${window.output()}\n-----`);
+    throw err;
+  } finally {
+    if (!window.ended()) window.kill();
+  }
+}
+
 const asked = process.argv[2];
 if (asked !== undefined && asked !== 'here' && asked !== 'fetched') {
   throw new Error(`"${asked}" is neither "here" nor "fetched"`);
@@ -210,6 +233,8 @@ execFileSync(
 );
 const pages = await startPages({ dir: join(work, 'site'), port: SITE_PORT });
 try {
+  // On Unix the line below is the pasted one, with the options behind it.
+  if (WINDOWS) await tryAsPasted();
   const links: string[] = [];
   if (asked !== 'fetched') links.push(await tryOnce('here', 'interrupt'));
   if (asked !== 'here') links.push(await tryOnce('fetched', 'close'));

@@ -110,6 +110,28 @@ describe('the job that publishes the site', () => {
     expect([...job.matchAll(/^\s+[\w-]+: write$/gm)]).toHaveLength(2);
   });
 
+  it('does nothing after the question for the address while Pages is off, and so is not a failure', () => {
+    const steps = job
+      .slice(job.indexOf('\n    steps:\n'))
+      .split(/\n {6}- /)
+      .slice(1);
+    const asks = steps.findIndex((step) => /^ {8}id: site$/m.test(step));
+    expect(asks).toBeGreaterThan(-1);
+    expect(steps.length - asks).toBeGreaterThan(4);
+    for (const step of steps.slice(asks + 1)) {
+      expect(step).toMatch(/^ {8}if: steps\.site\.outputs\.address$/m);
+    }
+  });
+
+  it('publishes to the place GitHub keeps for it, one at a time', () => {
+    expect(job).toContain('\n      name: github-pages\n');
+    expect(job).toContain('\n    concurrency:\n      group: pages\n      cancel-in-progress: false\n');
+    // Both name the same one, also when only this job is run again.
+    const artifact = 'github-pages-${{ github.run_attempt }}';
+    expect(job).toContain(`\n          name: ${artifact}\n`);
+    expect(job).toContain(`\n          artifact_name: ${artifact}\n`);
+  });
+
   it('has the name the notice calls it by', () => {
     expect(job).toContain('\n    name: Publish the free site\n');
   });
