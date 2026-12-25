@@ -394,10 +394,15 @@ test.describe('an editor without a server of its own', () => {
     // them a role there is no such thing as.
     await friend.evaluate(() => {
       const { session } = (window as any).tandem;
+      (window as any).__before = session;
       session.onControl('project', { type: 'readonly', role: 'editor' });
       session.onControl('project', { type: 'role', role: 'admin' });
     });
-    await friend.waitForTimeout(500);
+    await friend.waitForTimeout(1500);
+    // Opened again from what the server has, it would look the same.
+    expect(await friend.evaluate(() => (window as any).tandem.session === (window as any).__before)).toBe(
+      true,
+    );
     expect(await meta(friend)).toMatchObject({ role: 'editor', status: 'connected' });
     expect(await titles(friend)).toEqual(['First']);
     const before = await list(friend);
@@ -580,8 +585,9 @@ test.describe('an editor without a server of its own', () => {
     const elsewhere = link.replace(/&s=.*$/, `&s=${encodeURIComponent(stranger.address)}&v=${stranger.id}`);
     await friend.goto(elsewhere);
     await expect(question).toContainText('merged with your copy');
-    // The question goes when the project does.
-    await friend.goto(HOSTED);
+    // The question goes when the project does. (Without a new page, which would take it along anyway.)
+    await friend.evaluate(() => (location.hash = '#/'));
+    await expect(friend.locator('.starter').first()).toBeAttached();
     await expect(question).toHaveCount(0);
     await friend.goto(elsewhere);
     await expect(question).toContainText('merged with your copy');
@@ -730,6 +736,15 @@ async function publishedInTwoTabs(page: Page, context: BrowserContext, home: str
   await ready(other);
   expect(await titles(other)).toEqual(['One']);
   await addTitle(other, 'Two');
+  // The last change is made when the project has been copied already, and before this tab hears of it.
+  await other.evaluate((old) => {
+    const late = (): void => {
+      if (!localStorage.getItem('tandem.moved.v1')?.includes(old)) return;
+      window.removeEventListener('storage', late, true);
+      (window as any).tandem.cmd.addText({ content: 'Three' });
+    };
+    window.addEventListener('storage', late, true);
+  }, old);
 
   await page.bringToFront();
   await page.getByRole('button', { name: 'Share', exact: true }).click();
@@ -741,7 +756,7 @@ async function publishedInTwoTabs(page: Page, context: BrowserContext, home: str
   await other.waitForFunction((id) => (window as any).tandem?.session?.id === id, id);
   await connected(other);
   expect(await hash(other)).toBe(`#/p/${id}`);
-  for (const tab of [page, other]) await expect.poll(() => titles(tab)).toEqual(['One', 'Two']);
+  for (const tab of [page, other]) await expect.poll(() => titles(tab)).toEqual(['One', 'Two', 'Three']);
   // Of the old project nothing is left: not on the list, not on the device, and no note about it.
   const left = (): Promise<unknown> =>
     page.evaluate(async (old) => {
