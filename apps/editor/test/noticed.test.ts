@@ -52,7 +52,7 @@ describe('what a project shows', () => {
   });
 
   it('is not a title, which needs no file', () => {
-    const title = makeClip('title', video.id, { start: 0, duration: 90 });
+    const title = makeClip('text', video.id, { start: 0, duration: 90 });
     expect(shownBy(after(base, { op: 'addClip', clip: title }))).toEqual(['add']);
   });
 });
@@ -111,7 +111,7 @@ describe('a cut', () => {
   });
 
   it('is not the length of a title', () => {
-    const title = makeClip('title', second.id, { start: 0, duration: 90 });
+    const title = makeClip('text', second.id, { start: 0, duration: 90 });
     const p = after(two, { op: 'addClip', clip: title });
     const longer = after(p, { op: 'updateClip', id: title.id, patch: { duration: 120 } });
     expect(cutBetween(p, longer)).toBe(false);

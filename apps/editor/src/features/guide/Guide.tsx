@@ -116,8 +116,8 @@ function FirstEditPage() {
           end of a clip to make it shorter.
         </li>
         <li>
-          <b>Write on it.</b> <Kbd keys="t" /> puts a title at the green line. Double-click it in the picture
-          to write.
+          <b>Write on it.</b> <Kbd keys="t" /> puts a title at the green line. Type your words and press{' '}
+          <Kbd keys="escape" />. Double-click it in the picture to change it.
         </li>
         <li>
           <b>Make the video.</b> Press <b>Export</b> at the top right, and <b>Export</b> again in the window
@@ -153,7 +153,7 @@ function WithFriendsPage() {
         )}
       </>
     );
-  if (place === null) return null;
+  if (place === null) return <p>One moment…</p>;
   if (place !== 'ready')
     return (
       <p>
@@ -220,8 +220,8 @@ function Together() {
       <h3>Together in a project</h3>
       <ul>
         <li>
-          Everybody sees every change at once, and the pointers of the others in the picture and on the
-          timeline, with their names.
+          Everybody sees every change at once. On the timeline a line with a name shows where each of the
+          others is.
         </li>
         <li>
           The round buttons at the top right are the people who are here. Press one to see what they are
