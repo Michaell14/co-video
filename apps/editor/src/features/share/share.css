@@ -215,6 +215,12 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+.sharing__heading {
+  margin: 0 0 8px;
+  color: var(--fg-2);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
 .sharing__projects ul {
   display: flex;
   flex-direction: column;

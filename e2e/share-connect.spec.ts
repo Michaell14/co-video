@@ -343,7 +343,7 @@ test.describe('a project that cannot be opened', () => {
   test('says that a link is not complete, not for this page, or about another computer', async ({
     browser,
   }) => {
-    const { link, guest } = await linkFrom(browser, 'Mia');
+    const { link, guest, way } = await linkFrom(browser, 'Mia');
     const { page } = guest;
     await page.goto(link.replace(/\?.*$/, ''));
     await expect(heading(page, 'This link is not complete')).toBeVisible();
@@ -366,10 +366,14 @@ test.describe('a project that cannot be opened', () => {
     await page.evaluate(async () => {
       for (const { name } of await indexedDB.databases()) indexedDB.deleteDatabase(name!);
     });
-    const elsewhere = changed(link, { s: stranger.address, v: stranger.id });
-    await page.goto(elsewhere);
-    await page.reload();
-    await expect(page.getByText('leads to another computer than the one').first()).toBeVisible();
+    // Mia's computer is off, or the project would simply open from there.
+    await way.stop();
+    await page.goto(changed(link, { s: stranger.address, v: stranger.id }));
+    await expect(heading(page, 'This project is not available')).toBeVisible({ timeout: 40_000 });
+    await expect(page.locator('.screen')).toContainText(
+      'This link leads to another computer than the one this project was shared from.',
+    );
+    await expect(button(page, 'Paste a new link')).toBeVisible();
     await look(page, 'gone-5-other-computer');
     expect(stranger.heard).toEqual([]);
   });
@@ -455,6 +459,8 @@ test.describe('a phone', () => {
     await look(page, 'phone-4-home');
     await join.tap();
     await expect(dialog(page, 'Join a project')).toBeVisible();
+    const field = page.getByLabel('Share link').locator('..');
+    expect((await field.boundingBox())!.height).toBeGreaterThanOrEqual(30);
     await look(page, 'phone-5-join');
     await button(page, 'Close').tap();
     await page.locator('.starter').first().tap();

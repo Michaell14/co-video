@@ -55,7 +55,8 @@ export function usePastedLink({
         autoFocus={autoFocus}
         onEnter={() => void go()}
         ariaLabel={label}
-        style={{ flex: 1, height: 32 }}
+        // Beside its button or in a column of its own: it takes the width, and keeps its height.
+        style={{ flex: '1 1 auto', height: 32 }}
         invalid={refused}
         describedBy={refused ? problem : undefined}
       />

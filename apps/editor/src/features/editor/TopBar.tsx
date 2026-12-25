@@ -426,7 +426,7 @@ export function TopBar() {
             <span>{statusLabel}</span>
           </div>
         )}
-        <AwayNews away={away} said={statusTip} />
+        <AwayNews away={away} said={statusTip} quiet={sharing} />
         <Presence />
         <IconButton
           label="Comments"
@@ -469,17 +469,21 @@ function useUploads(): 'done' | 'running' | 'stopped' {
 
 /**
  * Tells whoever listens that the computer the project is on has gone, and that it is back. Both
- * happen by themselves. A break that is over in a moment is not told of.
+ * happen by themselves. A break that is over in a moment is not told of, and what happens under the
+ * Share dialog (`quiet`) is said there.
  */
-function AwayNews({ away, said }: { away: boolean; said: string }) {
+function AwayNews({ away, said, quiet }: { away: boolean; said: string; quiet: boolean }) {
   const gone = useLasting(away, 3000);
   const was = useRef(false);
+  const [news, setNews] = useState('');
   useEffect(() => {
-    if (gone) was.current = true;
-  }, [gone]);
+    if (was.current === gone) return;
+    was.current = gone;
+    setNews(quiet ? '' : gone ? said : 'Connected again.');
+  }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <span className="sr-only" role="status">
-      {gone ? said : !away && was.current ? 'Connected again.' : ''}
+      {news}
     </span>
   );
 }

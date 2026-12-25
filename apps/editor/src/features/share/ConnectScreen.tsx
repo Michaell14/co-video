@@ -433,7 +433,7 @@ function Connected({ own }: { own: OwnServer }) {
 
 const Projects = ({ heading, children }: { heading: string; children: ReactNode }) => (
   <section className="sharing__projects">
-    <h2 className="share__heading">{heading}</h2>
+    <h2 className="sharing__heading">{heading}</h2>
     <ul>{children}</ul>
   </section>
 );
