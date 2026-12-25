@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 import { certificate, PORT, SITE } from './e2e/hosted/build';
 import { pagesBrowserArgs } from './e2e/hosted/pages';
-import { CHROMIUM_ARGS, REPORTERS } from './e2e/run';
+import { CHROMIUM_ARGS, REPORTERS, onboarded } from './e2e/run';
 
 /**
  * The free site in a browser: what `pnpm build:hosted` writes, met the way GitHub Pages serves it.
@@ -22,6 +22,7 @@ export default defineConfig({
   reporter: REPORTERS,
   use: {
     baseURL: SITE,
+    storageState: onboarded(new URL(SITE).origin),
     viewport: { width: 1440, height: 900 },
     acceptDownloads: true,
     trace: 'retain-on-failure',

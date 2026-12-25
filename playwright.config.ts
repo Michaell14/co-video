@@ -1,5 +1,5 @@
 import { defineConfig } from '@playwright/test';
-import { CHROMIUM_ARGS, REPORTERS, dataDirectory } from './e2e/run';
+import { CHROMIUM_ARGS, REPORTERS, dataDirectory, onboarded } from './e2e/run';
 
 /**
  * End-to-end tests drive the real editor, the real collaboration server and the real render engine
@@ -26,6 +26,7 @@ export default defineConfig({
   reporter: REPORTERS,
   use: {
     baseURL: `http://localhost:${EDITOR_PORT}`,
+    storageState: onboarded(`http://localhost:${EDITOR_PORT}`, `http://localhost:${HOSTED_PORT}`),
     viewport: { width: 1440, height: 900 },
     acceptDownloads: true,
     // Every attempt is recorded and the recording is kept only when the attempt failed, so the

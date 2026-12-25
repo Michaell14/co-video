@@ -36,6 +36,22 @@ export function dataDirectory(): string {
 }
 
 /**
+ * What the browser remembers of somebody who has been through the first steps, on the given
+ * origins: no panel on the home screen and no row above the panels of the editor. Every
+ * configuration starts its contexts with it, those a test makes for itself included, because the
+ * suites are about the editor of every day. e2e/guide.spec.ts starts without.
+ * apps/editor/test/onboarding.test.ts checks that the editor reads it so.
+ */
+export const ONBOARDED = {
+  name: 'tandem.guide.v1',
+  value: JSON.stringify({ visit: 'over', first: 'over', link: 'over' }),
+};
+export const onboarded = (...origins: string[]) => ({
+  cookies: [],
+  origins: origins.map((origin) => ({ origin, localStorage: [ONBOARDED] })),
+});
+
+/**
  * On CI every test has what it needs (a server that takes projects, `ffprobe`), so a test that
  * skips itself there is a failure nobody would otherwise see.
  */
