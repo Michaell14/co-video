@@ -54,18 +54,14 @@ download() {
     # of busybox does not, and does not know the word for it either.
     case $(wget --help 2>&1 </dev/null) in *hsts*) list=--no-hsts ;; *) list=-q ;; esac
     # By itself it tries twenty times, which can take ten minutes. And when the window is closed it goes
-    # on without one, and writes a log into whatever folder it was started from. It does not when it is
-    # told from the start not to listen to that.
-    (
-      trap '' HUP
-      exec wget -q "$list" -S -o "$2.log" -t 1 -T 30 -O "$2" "$1" </dev/null >/dev/null 2>&1
-    ) &
+    # on without one, until `clean` ends it. Had it no place for what it has to say, it would make one
+    # then, in whatever folder it was started from.
+    wget -q "$list" -S -o "$2.log" -t 1 -T 30 -O "$2" "$1" </dev/null >/dev/null 2>&1 &
     no_room=3
   fi
-  loading=$!
-  wait "$loading"
+  wait "$!"
   code=$?
-  loading=
+  ended=$!
   # The code that says that the file could not be written. Its folder was made a moment ago.
   if [ "$code" = "$no_room" ]; then
     fail 'What was downloaded could not be written to the disk. Is it full? Make some room, and start' \
@@ -83,13 +79,16 @@ download() {
 # Leaves nothing half-made behind. A window that closes tells us so more than once, and people press
 # Ctrl+C more than once, neither of which may keep this from its work. Whatever comes before its first
 # line has been run starts it over, and it does no harm to do it twice.
+#
+# The shell itself has the number of the last download from the moment it is there. Noted down by a
+# line of ours it could still be missing when a signal comes in between.
 clean() {
   trap '' INT TERM HUP
-  if [ -n "$loading" ]; then
-    kill "$loading"
-    wait "$loading"
+  if [ "$!" != "$ended" ]; then
+    kill "$!"
+    wait "$!"
   fi 2>/dev/null
-  loading=
+  ended=$!
   if [ -n "$part" ]; then rm -rf "$part"; fi
   part=
 }
@@ -283,6 +282,10 @@ main() {
   if [ -z "${TANDEM_HOME:-${HOME-}}" ]; then fail 'HOME is not set, so there is nowhere to put anything.'; fi
   home=${TANDEM_HOME:-$HOME/.tandem}
   case $home in /*) ;; *) home=$PWD/$home ;; esac
+  case $home in
+    *\\*) fail "Tandem cannot be started from a folder with a \\ in its name, such as $home." \
+      'Set TANDEM_HOME to another one.' ;;
+  esac
   if [ -n "${TANDEM_HOME-}" ] && ! is_ours; then
     fail "There are other things in $home already, and Tandem needs a folder of its own." \
       'Set TANDEM_HOME to one that is empty, or that does not exist yet.'
@@ -320,7 +323,7 @@ main() {
 
   # Before there is anything to clean up, so that there is no moment in which it would be left.
   part=
-  loading=
+  ended=$!
   # `exit` alone would do for a signal, but not for one that comes while the shell is on its way out:
   # it then leaves at once.
   trap clean EXIT

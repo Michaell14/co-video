@@ -52,6 +52,33 @@ const CAREFUL = ['rm', 'mv', 'mkdir', 'mktemp', 'chmod'];
 /** And these write where one of their options says. */
 const WRITING = ['curl', 'wget', 'tar'];
 
+/**
+ * The options the script may use: what the programs of macOS, of GNU and of busybox all know, and mean
+ * the same by. Most of them are not here to be tried, so whoever adds one has to look it up. `find` has
+ * those of the `rm` it starts, and `gzip` is started by tar.
+ */
+const KNOWN: Record<string, string> = {
+  awk: '-v',
+  curl: '-fsSL -fL -s -# --proto --proto-redir --connect-timeout --speed-limit --speed-time -o',
+  cut: '-d -f',
+  find: '-prune -type -mtime -exec -rf',
+  grep: '-qi',
+  gzip: '-d',
+  ldd: '--version',
+  mkdir: '-p',
+  mktemp: '-d',
+  mv: '-f',
+  openssl: '-sha256 -r',
+  rm: '-rf',
+  shasum: '-a',
+  sysctl: '-n',
+  tail: '-n',
+  tar: '-xzof -C',
+  uname: '-s -m',
+  // The line of the website is among them. `--no-hsts` is for the one of GNU alone, and is used where `--help` speaks of it.
+  wget: '-qO- --help --no-hsts -q -S -o -t -T -O',
+};
+
 const TARGET = `${process.platform}-${process.arch}`;
 const NAME = `node-v24.99.1-${TARGET}`;
 const SUMS = '/dist/latest-v24.x/SHASUMS256.txt';
@@ -174,6 +201,8 @@ async function allGone(group: number): Promise<boolean> {
 }
 /** Where the careful programs write down what they refused. */
 const strays: string[] = [];
+/** Where all of them write down with which options they were called. */
+const uses: string[] = [];
 
 /** The real programs, by size and date: a test must not be what changes them, on anybody's computer. */
 const realPrograms = (): string[] =>
@@ -200,11 +229,17 @@ afterAll(async () => {
       return new Promise((resolve) => server.close(resolve));
     }),
   );
-  const refused = strays.filter((file) => existsSync(file)).map((file) => readFileSync(file, 'utf8'));
+  const written = (files: string[]): string[] =>
+    files.filter((file) => existsSync(file)).map((file) => readFileSync(file, 'utf8'));
+  const refused = written(strays);
+  // The last line is empty, or half of one where the disk was full.
+  const options = new Set(written(uses).flatMap((text) => text.split('\n').slice(0, -1)));
   await removeTempDirs();
   // Everything goes into one folder, and nothing else on the computer changes.
   expect(refused).toEqual([]);
   expect(realPrograms()).toEqual(before);
+  const known = Object.entries(KNOWN).flatMap(([name, all]) => all.split(' ').map((one) => `${name} ${one}`));
+  expect([...options].filter((option) => !known.includes(option)).join('\n')).toBe('');
 });
 
 interface Setup {
@@ -212,10 +247,13 @@ interface Setup {
   tools?: string;
   /** The name of the home folder. */
   user?: string;
+  /** What to change in the script. */
+  change?: (script: string) => string;
 }
 
 /** A computer without Node.js for one test, and the internet as it sees it. */
-async function computer({ tools = TOOLS, user = "Zoë & Jan's 电脑 100%" }: Setup = {}) {
+async function computer({ tools = TOOLS, user = "Zoë & Jan's 电脑 100%", change }: Setup = {}) {
+  const text = change ? change(script) : script;
   const dir = await tempDir();
   const programs = join(dir, 'programs');
   const userHome = join(dir, user);
@@ -233,6 +271,11 @@ async function computer({ tools = TOOLS, user = "Zoë & Jan's 电脑 100%" }: Se
   };
   const strayed = join(dir, 'strayed');
   strays.push(strayed);
+  const used = join(programs, '.used');
+  uses.push(used);
+  /** Writes down the options a program is called with, unless the test has made the disk full. */
+  const noted = (name: string): string =>
+    `for word in "$@"; do case $word in -*) echo "${name} $word" 2>/dev/null >>${quoted(used)} ;; esac; done\n`;
   for (const name of tools.split(' ')) {
     const file = system(name);
     const writes = `last=
@@ -247,13 +290,14 @@ for word in "$@"; do
   exit 1
 done
 `;
-    if (file) await program(name, `${WRITING.includes(name) ? writes : ''}exec ${quoted(file)} "$@"`);
+    const first = noted(name) + (WRITING.includes(name) ? writes : '');
+    if (file) await program(name, `${first}exec ${quoted(file)} "$@"`);
   }
   /** One of the careful programs, with something that happens right before or after its work. */
   const careful = (name: string, { before = '', after = '' } = {}): Promise<void> =>
     program(
       name,
-      `for word in "$@"; do
+      `${noted(name)}for word in "$@"; do
   case $word in
     */../* | */..) ;;
     -* | 700 | ${quoted(userHome)}/*) continue ;;
@@ -293,7 +337,7 @@ exit $code`,
   const origin = `http://127.0.0.1:${await listen(server)}`;
   const site = `${origin}/site`;
   // As the build of the site does it.
-  internet.set('/site/share.sh', script.replaceAll('@TANDEM_SITE@', site));
+  internet.set('/site/share.sh', text.replaceAll('@TANDEM_SITE@', site));
 
   const env: NodeJS.ProcessEnv = {
     PATH: programs,
@@ -352,13 +396,13 @@ exit $code`,
     pipe(shell: string[], args: string[] = []): Program {
       const [file, ...before] = [...shell, '-s', '--', ...args];
       const piped = run(file, before, { ...options, stdio: ['pipe', 'pipe', 'pipe'] });
-      piped.child.stdin?.on('error', () => undefined).end(script);
+      piped.child.stdin?.on('error', () => undefined).end(text);
       return started(piped);
     },
     /** `sh share.sh`, for somebody who has downloaded it first. */
     async file(shell: string[], args: string[] = []): Promise<Program> {
       const path = join(dir, 'share.sh');
-      await writeFile(path, script);
+      await writeFile(path, text);
       const [file, ...before] = [...shell, path, ...args];
       return started(run(file, before, options));
     },
@@ -606,25 +650,33 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
   });
 
   it('says so when nodejs.org has nothing for this system', async () => {
-    const { userHome, asked, program, pipe } = await computer();
+    const { userHome, site, asked, program, pipe } = await computer();
     const says = async (words: string): Promise<void> => {
       const refused = pipe(shell, ['--yes']);
       expect(await refused.end()).toBe(1);
-      expect(refused.output).toContain(words);
+      expect(refused.output).toBe(words);
     };
+    const own = 'Install Node.js 20 or newer yourself (https://nodejs.org), then start this again.\n';
     const uname = (name: string, kind: string): Promise<void> => program('uname', unameOf(name, kind));
     await uname('Linux', 'armv7l');
-    await says('This script has no Node.js for this kind of computer (armv7l).');
+    await says(`This script has no Node.js for this kind of computer (armv7l).\n${own}`);
     await uname('FreeBSD', 'amd64');
-    await says('This script has no Node.js for this kind of system (FreeBSD).');
+    await says(`This script has no Node.js for this kind of system (FreeBSD).\n${own}`);
     await uname('MINGW64_NT-10.0', 'x86_64');
-    await says('/site/share.ps1 | iex');
+    await says(
+      'This is the line for Mac and Linux. On Windows, open PowerShell and enter this one:\n' +
+        `  irm ${site}/share.ps1 | iex\n`,
+    );
     await uname('Linux', 'aarch64');
     await program('getconf', 'echo 32');
-    await says('This script has no Node.js for a 32-bit system.');
+    await says(`This script has no Node.js for a 32-bit system.\n${own}`);
     await program('getconf', 'echo 64');
     await program('ldd', 'echo "musl libc (x86_64)" >&2; exit 1');
-    await says('apk add nodejs');
+    await says(
+      'The Node.js from nodejs.org does not run on this system (musl).\n' +
+        'Install the one of your system, version 20 or newer, then start this again. On Alpine Linux:\n' +
+        '  apk add nodejs\n',
+    );
     expect(asked).toEqual([]);
     expect(await readdir(userHome)).toEqual([]);
   });
@@ -835,8 +887,17 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     expect(await filesIn(join(userHome, 'really here/.tandem'))).toEqual(APP_FILES);
   });
 
-  it('is content with a home folder of any name', async () => {
-    for (const user of ['with  spaces', '-n $HOME `x` "y"', 'Ελένη:二 [a]*']) {
+  it('is content with a home folder of any name but one', async () => {
+    const { userHome, asked, pipe } = await computer({ user: 'back\\slash' });
+    const refused = pipe(shell, ['--yes']);
+    expect(await refused.end()).toBe(1);
+    expect(refused.output).toBe(
+      `Tandem cannot be started from a folder with a \\ in its name, such as ${userHome}/the tandem.\n` +
+        'Set TANDEM_HOME to another one.\n',
+    );
+    expect(asked).toEqual([]);
+    expect(await readdir(userHome)).toEqual([]);
+    for (const user of ['with  spaces', '-n $HOME `x` "y"', 'Ελένη:二 [a]*', '#1?a=%41&b']) {
       const { home, pipe } = await computer({ user });
       const program = pipe(shell, ['--yes']);
       expect(await program.end(), program.output).toBe(0);
@@ -927,6 +988,21 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     expect((await readdir(dir)).filter((name) => name.startsWith('wget'))).toEqual([]);
   });
 
+  it.skipIf(!system('wget'))('asks nothing of wget that the one of busybox does not know', async () => {
+    const { home, program, pipe } = await computer({ tools: TOOLS.replace('curl', 'wget') });
+    // It goes by the short options, and ends with what it knows where it does not know something.
+    await program(
+      'wget',
+      `for word in "$@"; do
+  case $word in --*) echo 'Usage: wget [-cqS] [-O FILE] [-o LOGFILE] [-T SEC] URL...' >&2; exit 1 ;; esac
+done
+exec ${quoted(system('wget')!)} "$@"`,
+    );
+    const started = pipe(shell, ['--yes']);
+    expect(await started.end(), started.output).toBe(0);
+    expect(await filesIn(home)).toEqual([...APP_FILES, ...NODE_FILES]);
+  });
+
   it('takes wget where curl came as a snap, which may not write there', async () => {
     const snap = async (tools: string) => {
       const here = await computer({ tools });
@@ -964,6 +1040,46 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     const code = await stopped.end();
     expect(await filesIn(home)).toEqual([]);
     expect(code).toBe(143);
+  });
+
+  it('ends a download that has only just begun', async () => {
+    // A computer that is busy with something else may pause at any place, and here it does.
+    const pause = (text: string): string => {
+      const paused = text.replaceAll(/ &$/gm, '$&\nsleep 0.5');
+      expect(paused.match(/^sleep 0\.5$/gm)).toHaveLength(2);
+      return paused;
+    };
+    for (const only of ['curl', 'wget'].filter(system)) {
+      const { home, internet, asked, pipe } = await computer({
+        tools: TOOLS.replace('curl', only),
+        change: pause,
+      });
+      internet.set(SUMS, standsStill);
+      const stopped = pipe(shell, ['--yes']);
+      await waitFor(() => asked.includes(SUMS));
+      // To the shell alone, as when somebody ends it by its number.
+      expect(await stopped.end('SIGTERM')).toBe(143);
+      expect(await allGone(stopped.pid), `${only} still runs`).toBe(true);
+      expect(await filesIn(home)).toEqual([]);
+    }
+  });
+
+  it('clears up only once the download has ended', async () => {
+    const { dir, home, program, pipe } = await computer();
+    const [begun, ended] = [join(dir, 'begun'), join(dir, 'ended')];
+    // One that takes its time, and would go on writing meanwhile.
+    await program(
+      'curl',
+      `trap 'sleep 0.5; echo x >${quoted(ended)}; exit 1' TERM\necho x >${quoted(begun)}\nwhile :; do sleep 0.05; done`,
+    );
+    const stopped = pipe(shell, ['--yes']);
+    await waitFor(() => existsSync(begun));
+    const last = new Promise<boolean>((done) => {
+      stopped.child.once('exit', () => done(existsSync(ended)));
+    });
+    expect(await stopped.end('SIGTERM')).toBe(143);
+    expect(await last).toBe(true);
+    expect(await filesIn(home)).toEqual([]);
   });
 
   it('clears up when signals come all at once, as from a window that closes', async () => {
@@ -1130,7 +1246,32 @@ Download it? Press Enter for yes, or type n for no: `;
     expect(await readdir(join(home, 'data'))).not.toContain('lock');
   });
 
+  it('goes by nothing that happens to be in the environment', async () => {
+    const { env, type } = await computer();
+    // Every name the script has a use for, but those that are meant to be set.
+    const names = [...script.matchAll(/^ *(?:.*(?:then|else|&&|\)) )?([a-z_]+)=/gm)].map((match) => match[1]);
+    expect(names).toEqual(
+      expect.arrayContaining(['part', 'ended', 'before', 'both', 'get', 'where', 'code']),
+    );
+    for (const name of names) env[name] = '--tunnel';
+    const { window, home, press, shown } = await type(shell, ['--port', '9000']);
+    await window.says('type n for no: ');
+    expect(shown()).toBe(FOR_BOTH(home));
+    press('\n');
+    expect(await window.end()).toBe(0);
+    expect(startOf(shown())?.args).toEqual(['--yes', '--port', '9000']);
+    expect(await filesIn(home)).toEqual([...APP_FILES, ...NODE_FILES]);
+  });
+
   it('speaks of cloudflared only when it is needed', async () => {
+    for (const args of [['--tunnel=cloudflare'], ['--tunnel', 'cloudflare']]) {
+      const { type } = await computer();
+      const { window, home, press, shown } = await type(shell, args);
+      await window.says('type n for no: ');
+      expect(shown()).toBe(FOR_BOTH(home));
+      press('n\n');
+      expect(await window.end()).toBe(1);
+    }
     for (const args of [
       ['--tunnel', 'none'],
       ['--tunnel=tailscale'],

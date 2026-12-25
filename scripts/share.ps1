@@ -10,7 +10,7 @@
 # Works with Windows PowerShell 5.1, which every Windows has, and with PowerShell 7. The build of
 # the site puts its own address in place of the word between at signs.
 #
-#   TANDEM_HOME        another folder than .tandem in the user folder
+#   TANDEM_HOME        another folder than .tandem in the user folder, which has to be new or empty
 #   TANDEM_SITE        where Tandem itself comes from
 #   TANDEM_NODE_DIST   where Node.js comes from
 #
@@ -62,6 +62,25 @@
     return ($lines.Length -gt 0 -and $lines[$lines.Length - 1] -ceq '// tandem-share-end')
   }
 
+  # Whether what is in this folder was put there by Tandem. TANDEM_HOME can name any folder there is, and
+  # in this one a whole folder called node is replaced, and people hear that they can delete it.
+  function Test-Ours([string]$Path) {
+    foreach ($file in 'app\share.mjs', 'tunnel.log') {
+      if (Test-Path -LiteralPath (Join-Path $Path $file) -PathType Leaf) { return $true }
+    }
+    # Or it is empty, or a start that did not get far has left something.
+    $names = @(Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.Name })
+    foreach ($inner in 'app', 'node') {
+      $names += @(Get-ChildItem -LiteralPath (Join-Path $Path $inner) -Force -ErrorAction SilentlyContinue |
+          ForEach-Object { $inner + '\' + $_.Name })
+    }
+    foreach ($name in $names) {
+      if ($name -notmatch '^(app|node|node\\(node\.exe|LICENSE)|part\..+|desktop\.ini)$') { return $false }
+    }
+    return $true
+  }
+
   # Whether the arguments leave the web address to cloudflared, and there is none yet.
   function Test-NeedsCloudflared([string[]]$Words, [string]$Folder) {
     $before = ''
@@ -96,6 +115,11 @@
   $folder = Join-Path $env:USERPROFILE '.tandem'
   if ($env:TANDEM_HOME) {
     $folder = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:TANDEM_HOME)
+    if (-not (Test-Ours $folder)) {
+      Write-Host "There are other things in $folder already, and Tandem needs a folder of its own."
+      Write-Host 'Set TANDEM_HOME to one that is empty, or that does not exist yet.'
+      return
+    }
   }
 
   # What was set before in this window is set again at the end.
@@ -155,7 +179,11 @@
           $question = 'Download it?'
         }
         Write-Host ''
-        Write-Host "Everything goes into $folder, your projects as well."
+        if ($words -match '^--data(=|$)') {
+          Write-Host "Everything but your projects goes into $folder."
+        } else {
+          Write-Host "Everything goes into $folder, your projects as well."
+        }
         Write-Host 'Nothing else on your computer changes. To remove it later, delete that folder.'
         $answer = $null
         try {
@@ -166,6 +194,7 @@
         if ($null -eq $answer) {
           Write-Host 'There is nobody here to ask. To allow it:'
           Write-Host "  $env:TANDEM_AGAIN --yes"
+          if ($words.Count -gt 0) { Write-Host 'The options you have given go behind that.' }
           return
         }
         if ($answer.Trim() -notmatch '^(y|yes)?$') {

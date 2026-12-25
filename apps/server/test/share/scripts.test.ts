@@ -28,11 +28,39 @@ describe('the scripts', () => {
 
   it('share.sh gives up a download that stands still, so that nobody waits for ever', async () => {
     const code = (await readScript('share.sh')).replace(/^\s*#.*\n/gm, '').replace(/\\\r?\n/g, ' ');
-    const downloads = code.match(/^\s*(curl|exec wget) .*$/gm);
+    const downloads = code.match(/^\s*(curl|wget) .*$/gm);
     expect(downloads).toHaveLength(2);
     expect(downloads?.[0]).toMatch(/ --speed-limit 1 --speed-time 30 /);
     // One try, where wget by itself has twenty.
     expect(downloads?.[1]).toMatch(/ -t 1 -T 30 /);
+  });
+
+  it('both say the same where they stop, or ask', async () => {
+    const [sh, ps1] = await Promise.all(
+      ['share.sh', 'share.ps1'].map(async (name) =>
+        (await readScript(name)).replaceAll('\r\n', '\n').replaceAll('$folder', '$home'),
+      ),
+    );
+    for (const words of [
+      'There are other things in $home already, and Tandem needs a folder of its own.',
+      'Set TANDEM_HOME to one that is empty, or that does not exist yet.',
+      'Everything goes into $home, your projects as well.',
+      'Everything but your projects goes into $home.',
+      'Nothing else on your computer changes. To remove it later, delete that folder.',
+      'The options you have given go behind that.',
+      'The newest Tandem could not be fetched. This starts the one from last time.',
+      'its terms: https://www.cloudflare.com/website-terms/',
+    ]) {
+      expect(sh).toContain(words);
+      expect(ps1).toContain(words);
+    }
+  });
+
+  it('share.ps1 has looked whose folder it is before it removes anything', async () => {
+    const code = (await readScript('share.ps1')).replace(/^\s*#.*$/gm, '');
+    const looks = code.indexOf('if (-not (Test-Ours $folder))');
+    expect(looks).toBeGreaterThan(code.indexOf('function Test-Ours'));
+    expect(code.search(/Remove-Item|CreateDirectory/)).toBeGreaterThan(looks);
   });
 
   it('share.ps1 has nothing in it that Windows PowerShell 5.1 or a default Windows refuses', async () => {
