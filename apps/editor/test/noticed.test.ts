@@ -104,6 +104,13 @@ describe('a cut', () => {
     expect(cutBetween(apart, moved)).toBe(false);
   });
 
+  it('is a trim beside a clip that lay on the same frames before', () => {
+    // Two people who each put a clip there at the same moment leave them like that.
+    const shared = after(two, { op: 'updateClip', id: b.id, patch: { start: 80 } });
+    const shorter = after(shared, { op: 'updateClip', id: a.id, patch: { duration: 90 } });
+    expect(cutBetween(shared, shorter)).toBe(true);
+  });
+
   it('is not another frame rate or another timeline', () => {
     const shorter = after(two, ...trimClips(two, [b.id], 'end', -30));
     expect(cutBetween(two, { ...shorter, settings: { ...two.settings, fpsNum: 24 } })).toBe(false);
