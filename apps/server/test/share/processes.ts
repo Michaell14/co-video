@@ -25,9 +25,10 @@ export function isRunning(pid: number): boolean {
 
 /**
  * Wait until a process has gone. One whose parent killed it with its own last breath is gone only
- * once the system has cleared it away, which takes a moment.
+ * once the first process of the system has cleared it away. In some containers that one looks every
+ * two seconds.
  */
-export async function hasGone(pid: number, timeoutMs = 2000): Promise<boolean> {
+export async function hasGone(pid: number, timeoutMs = 10_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (isRunning(pid)) {
     if (Date.now() > deadline) return false;

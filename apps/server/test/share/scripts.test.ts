@@ -26,6 +26,11 @@ describe('the scripts', () => {
     expect(code.trim()).toMatch(/^\{\n[^]*\nmain "\$@"\nexit\n\n\}$/);
   });
 
+  it('both get Node.js from nodejs.org by themselves, which no test here may try', async () => {
+    expect(await readScript('share.sh')).toContain('from=${TANDEM_NODE_DIST:-https://nodejs.org/dist}');
+    expect(await readScript('share.ps1')).toContain("$dist = 'https://nodejs.org/dist'");
+  });
+
   it('share.sh gives up a download that stands still, so that nobody waits for ever', async () => {
     const code = (await readScript('share.sh')).replace(/^\s*#.*\n/gm, '').replace(/\\\r?\n/g, ' ');
     const downloads = code.match(/^\s*(curl|wget) .*$/gm);

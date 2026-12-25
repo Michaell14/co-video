@@ -11,6 +11,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import {
   chmod,
+  chown,
   lutimes,
   mkdir,
   readFile,
@@ -195,7 +196,7 @@ const forgetIfGone = (group: number): void => {
 };
 /** Whether all of a group ends by itself in good time. */
 async function allGone(group: number): Promise<boolean> {
-  const gone = await hasGone(-group, 10_000);
+  const gone = await hasGone(-group);
   forgetIfGone(group);
   return gone;
 }
@@ -550,6 +551,8 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
 
   it('keeps nothing of a Node.js that did not arrive as it should', async () => {
     const { home, internet, pipe } = await computer();
+    // What is there for somebody who asks for no file in particular.
+    internet.set('/dist/latest-v24.x/', '<h1>Index</h1>');
     const archive = nodeArchive();
     const noArchive = Buffer.from('<h1>Come in</h1>');
     const foreign = nodeArchive(Buffer.from('\x7fELF of another kind of computer'));
@@ -718,6 +721,36 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     expect(await homeless.end()).toBe(1);
     expect(homeless.output).toBe('HOME is not set, so there is nowhere to put anything.\n');
   });
+
+  it.skipIf(process.getuid?.() !== 0 || !system('setpriv'))(
+    'does the same for somebody who is not root',
+    async () => {
+      const { dir, home, userHome, asked, pipe } = await computer();
+      const NOBODY = 65534;
+      const asNobody = [
+        system('setpriv')!,
+        `--reuid=${NOBODY}`,
+        `--regid=${NOBODY}`,
+        '--clear-groups',
+        ...shell,
+      ];
+      // The home folder of somebody else.
+      await chmod(dir, 0o755);
+      const locked = pipe(asNobody, ['--yes']);
+      expect(await locked.end()).toBe(1);
+      expect(locked.output).toBe(`Nothing can be written into ${home}.\n`);
+      expect(asked).toEqual([]);
+      expect(await readdir(userHome)).toEqual([]);
+      // And their own.
+      await chown(userHome, NOBODY, NOBODY);
+      const started = pipe(asNobody, ['--yes']);
+      expect(await started.end(), started.output).toBe(0);
+      expect(startOf(started.output)?.node).toBe(join(home, 'node/bin/node'));
+      expect(await filesIn(home)).toEqual([...APP_FILES, ...NODE_FILES]);
+      for (const name of await filesIn(home)) expect((await stat(join(home, name))).uid, name).toBe(NOBODY);
+      expect(await modeOf(home)).toBe('700');
+    },
+  );
 
   it.each(['curl', 'wget'].filter(system))('says so when the disk is full, with %s', async (only) => {
     const { home, internet, program, pipe } = await computer({ tools: TOOLS.replace('curl', only) });
@@ -1025,6 +1058,27 @@ exec ${quoted(system('wget')!)} "$@"`,
     expect(startOf(started.output)?.again).toBe(`wget -qO- ${site}/share.sh | sh -s --`);
   });
 
+  it('says so when Node.js cannot be put in its place', async () => {
+    const { home, careful, pipe } = await computer();
+    await careful('mv', { before: 'exit 1' });
+    const program = pipe(shell, ['--yes']);
+    expect(await program.end()).toBe(1);
+    expect(program.output).toBe(`Downloading Node.js...\nNode.js could not be put into ${home}.\n`);
+  });
+
+  it('goes nowhere when nobody has told it its site', async () => {
+    const { env, userHome, asked, pipe } = await computer();
+    // As it is in the repository.
+    env.TANDEM_SITE = '@TANDEM_SITE@';
+    const program = pipe(shell, ['--yes']);
+    expect(await program.end()).toBe(1);
+    expect(program.output).toBe(
+      'This copy of the script does not know its site. Get it from there, or set TANDEM_SITE.\n',
+    );
+    expect(asked).toEqual([]);
+    expect(await readdir(userHome)).toEqual([]);
+  });
+
   it('needs one of the two', async () => {
     const { userHome, pipe } = await computer({ tools: TOOLS.replace('curl', '') });
     const program = pipe(shell, ['--yes']);
@@ -1310,6 +1364,17 @@ Download it? Press Enter for yes, or type n for no: `;
       press('n\n');
       expect(await window.end()).toBe(1);
     }
+  });
+
+  it('knows its site from the build, as nobody sets it', async () => {
+    const { env, site, internet, type } = await computer();
+    // The one that is filled in is on this computer as well.
+    expect(site).toMatch(/^http:\/\/127\.0\.0\.1:/);
+    expect(internet.get('/site/share.sh')).not.toContain('@TANDEM_SITE@');
+    delete env.TANDEM_SITE;
+    const { window, shown } = await type(shell, ['--yes']);
+    expect(await window.end()).toBe(0);
+    expect(startOf(shown())?.again).toBe(`curl -fsSL ${site}/share.sh | sh -s --`);
   });
 
   it('asks nothing with --yes, nor when there is a Node.js', async () => {
