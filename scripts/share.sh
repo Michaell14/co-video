@@ -37,13 +37,12 @@ download() {
   if have curl; then
     # An address with https must not lead to one without it.
     case $1 in https://*) schemes='=https' ;; *) schemes='=http,https' ;; esac
-    if [ "${3-}" = bar ] && [ -t 2 ]; then
-      curl -fL --proto "$schemes" --proto-redir "$schemes" --connect-timeout 20 -# -o "$2" "$1" </dev/null
-    else
-      curl -fsL --proto "$schemes" --proto-redir "$schemes" --connect-timeout 20 -o "$2" "$1" </dev/null
-    fi
+    if [ "${3-}" = bar ] && [ -t 2 ]; then bar=-#; else bar=-s; fi
+    # Given up when nothing arrives for half a minute, however long the whole of it takes.
+    curl -fL "$bar" --proto "$schemes" --proto-redir "$schemes" \
+      --connect-timeout 20 --speed-limit 1 --speed-time 30 -o "$2" "$1" </dev/null
   else
-    wget -q -O "$2" "$1" </dev/null
+    wget -q -T 30 -O "$2" "$1" </dev/null
   fi
 }
 

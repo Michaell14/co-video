@@ -192,7 +192,10 @@ they still send is taken; uploads and downloads under way are cut off.
 
 Only one server process may use a data directory at a time. A second one refuses to start and names the
 first. It goes by `lock`: when the process in it is alive on this computer and a Tandem answers at its
-address, the directory is in use. Anything else is what a killed server left behind, and is ignored.
+address, the directory is in use. So it is when something there takes the connection and says nothing, as
+a server that was put to sleep with Ctrl+Z does. Anything else is what a killed server left behind, and
+is ignored. `secret`, `identity`, `create-key` and `lock` appear whole or not at all, so a start that is
+interrupted or finds the disk full leaves nothing that keeps the next one from working.
 
 ## Who may make projects
 
