@@ -10,7 +10,9 @@
     "packages/*/test",
     "apps/editor/test",
     "apps/site/test",
+    "scripts/test",
     "playwright.config.ts",
+    "playwright.hosted.config.ts",
     "playwright.smoke.config.ts",
     "vitest.config.ts",
     "apps/*/vite.config.ts"

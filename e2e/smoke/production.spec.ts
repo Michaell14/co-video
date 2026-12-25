@@ -1,47 +1,5 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-
-/**
- * Everything a page of the production build may not do: throw, log an error, ask its own server
- * for a file that is not there, or run into its Content-Security-Policy.
- */
-async function watch(
-  context: BrowserContext,
-): Promise<{ problems: string[]; offline: (off: boolean) => Promise<void> }> {
-  const problems: string[] = [];
-  let offline = false;
-  context.on('weberror', (error) => problems.push(`uncaught: ${error.error().message}`));
-  context.on('console', (message) => {
-    if (message.type() !== 'error') return;
-    const text = message.text();
-    const from = message.location().url;
-    // The API says 404 for media a collaborator has not finished uploading; the editor asks again.
-    if (text.startsWith('Failed to load resource') && new URL(from).pathname.startsWith('/api/')) return;
-    if (offline && /ERR_INTERNET_DISCONNECTED|WebSocket/.test(text)) return;
-    problems.push(`console: ${text} (${from})`);
-  });
-  // A path that is right on the dev server and wrong under /app/ shows up here.
-  context.on('response', (response) => {
-    const url = new URL(response.url());
-    if (response.status() >= 400 && !url.pathname.startsWith('/api/')) {
-      problems.push(`${response.status()} for ${url.pathname}`);
-    }
-  });
-  await context.exposeBinding('reportPolicyViolation', (_source, what: string) => {
-    problems.push(`Content-Security-Policy: ${what}`);
-  });
-  await context.addInitScript(() => {
-    document.addEventListener('securitypolicyviolation', (event) => {
-      void (window as any).reportPolicyViolation(`${event.violatedDirective} blocked ${event.blockedURI}`);
-    });
-  });
-  return {
-    problems,
-    offline: async (off) => {
-      offline = off;
-      await context.setOffline(off);
-    },
-  };
-}
+import { expect, test, type Page } from '@playwright/test';
+import { watch } from '../watch';
 
 const clipCount = (page: Page): Promise<number> =>
   page.evaluate(() => Object.keys((window as any).tandem?.session?.store.get().clips ?? {}).length);

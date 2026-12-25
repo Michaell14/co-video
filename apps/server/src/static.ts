@@ -12,6 +12,7 @@ import { open } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
+import { pagePolicy } from '@tandem/core';
 import { HttpError, assertMethod, sendEmpty, sendThrown, streamFile } from './http';
 import { errorCode } from './util';
 
@@ -94,9 +95,8 @@ async function openFile(path: string): Promise<OpenFile | null> {
 }
 
 /**
- * Headers for the HTML documents we serve. The pages load nothing from other origins, so the policy
- * can say so: even if markup were ever injected, it could not pull in a script, post a form
- * elsewhere, or be framed by another site.
+ * Headers for the HTML documents we serve. The policy is the one every build shares (`pagePolicy`
+ * in @tandem/core), with what only a header can say: that no other site may frame the page.
  */
 export function documentSecurityHeaders(req: IncomingMessage): Record<string, string> {
   // Older engines do not let 'self' cover WebSockets, so name our own host explicitly.
@@ -104,23 +104,9 @@ export function documentSecurityHeaders(req: IncomingMessage): Record<string, st
     typeof req.headers.host === 'string' && /^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(req.headers.host)
       ? req.headers.host
       : null;
-  const sockets = host ? ` ws://${host} wss://${host}` : '';
+  const connect = host ? [`ws://${host}`, `wss://${host}`] : [];
   return {
-    'Content-Security-Policy': [
-      "default-src 'self'",
-      // WebAssembly is allowed for codec fallbacks; inline and remote scripts are not.
-      "script-src 'self' 'wasm-unsafe-eval'",
-      "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob:",
-      "media-src 'self' data: blob:",
-      "font-src 'self' data:",
-      `connect-src 'self' data: blob:${sockets}`,
-      "worker-src 'self' blob:",
-      "object-src 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-      "frame-ancestors 'none'",
-    ].join('; '),
+    'Content-Security-Policy': [...pagePolicy({ connect }), "frame-ancestors 'none'"].join('; '),
     'X-Frame-Options': 'DENY',
     'Permissions-Policy': 'camera=(), geolocation=(), payment=(), usb=(), microphone=(self)',
   };

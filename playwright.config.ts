@@ -15,8 +15,9 @@ const HOSTED_PORT = Number(process.env.TANDEM_E2E_HOSTED_PORT ?? EDITOR_PORT + 1
 
 export default defineConfig({
   testDir: 'e2e',
-  // The production build has a configuration of its own: playwright.smoke.config.ts.
-  testIgnore: '**/smoke/**',
+  // The builds have configurations of their own: playwright.smoke.config.ts and
+  // playwright.hosted.config.ts.
+  testIgnore: ['**/smoke/**', '**/hosted/**'],
   timeout: 120_000,
   expect: { timeout: 20_000 },
   fullyParallel: false,

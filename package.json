@@ -15,6 +15,7 @@
     "dev:server": "pnpm --filter @tandem/server dev",
     "dev:site": "pnpm --filter @tandem/site dev",
     "build": "pnpm --filter @tandem/editor build && pnpm --filter @tandem/site build && pnpm --filter @tandem/server build",
+    "build:hosted": "node scripts/build-hosted.mjs",
     "start": "pnpm --filter @tandem/server start",
     "share": "pnpm build && node apps/server/dist/share.js",
     "typecheck": "pnpm -r typecheck && tsc --noEmit -p tsconfig.tests.json",
@@ -22,6 +23,8 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "test:smoke": "pnpm build && playwright test --config playwright.smoke.config.ts",
+    "test:hosted": "playwright test --config playwright.hosted.config.ts",
+    "try:share": "pnpm --filter @tandem/server exec tsx ../../e2e/hosted/try-share.ts",
     "format": "prettier --write ."
   },
   "devDependencies": {

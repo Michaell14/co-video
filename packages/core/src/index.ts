@@ -23,5 +23,6 @@ export * from './review';
 export * from './follow';
 export * from './srt';
 export * from './protocol';
+export * from './pagePolicy';
 export * from './loudness';
 export * from './edl';
