@@ -9,18 +9,31 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { chmod, mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  lutimes,
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { Server, ServerResponse } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SHARE_END, buildShare } from '../../build.mjs';
 import { findProgram } from '../../src/share/programs';
 import { removeTempDirs, tempDir, waitFor } from '../helpers';
-import { freePort, hasGone, usePrograms } from './processes';
+import { makeCertificate } from './certificate';
+import { freePort, hasGone, isRunning, usePrograms } from './processes';
 import type { Program } from './processes';
 import { tarWith } from './standin';
 
@@ -33,9 +46,11 @@ const SHELLS = [['dash'], ['bash'], ['bash', '--posix'], ['busybox', 'sh']]
   .map(([file, ...options]) => ({ name: [file, ...options].join(' '), shell: [system(file)!, ...options] }));
 
 /** What the script may use besides the shell. Not `node`, and not `cloudflared`. */
-const TOOLS = 'curl uname getconf ldd sysctl awk sha256sum cut tail tar gzip cat sleep';
+const TOOLS = 'curl uname getconf ldd sysctl awk sha256sum cut tail tar gzip cat sleep grep find';
 /** These change what is on the disk, so they are let loose on the folder of the test only. */
 const CAREFUL = ['rm', 'mv', 'mkdir', 'mktemp', 'chmod'];
+/** And these write where one of their options says. */
+const WRITING = ['curl', 'wget', 'tar'];
 
 const TARGET = `${process.platform}-${process.arch}`;
 const NAME = `node-v24.99.1-${TARGET}`;
@@ -143,8 +158,20 @@ const python = system('python3');
 const run = usePrograms();
 let script: string;
 const servers: Server[] = [];
-/** The groups of processes the tests have started. */
-const groups: number[] = [];
+/**
+ * The groups of processes the tests have started and that may still be there. One that has gone is
+ * taken out at once: its number is given to another program before long, which is not ours to end.
+ */
+const groups = new Set<number>();
+const forgetIfGone = (group: number): void => {
+  if (!isRunning(-group)) groups.delete(group);
+};
+/** Whether all of a group ends by itself in good time. */
+async function allGone(group: number): Promise<boolean> {
+  const gone = await hasGone(-group, 10_000);
+  forgetIfGone(group);
+  return gone;
+}
 /** Where the careful programs write down what they refused. */
 const strays: string[] = [];
 
@@ -204,12 +231,24 @@ async function computer({ tools = TOOLS, user = "Zoë & Jan's 电脑 100%" }: Se
     await chmod(fresh, 0o755);
     await rename(fresh, join(programs, name));
   };
-  for (const name of tools.split(' ')) {
-    const file = system(name);
-    if (file) await program(name, `exec ${quoted(file)} "$@"`);
-  }
   const strayed = join(dir, 'strayed');
   strays.push(strayed);
+  for (const name of tools.split(' ')) {
+    const file = system(name);
+    const writes = `last=
+for word in "$@"; do
+  case $last,$word in
+    -[oOC],*/../* | -[oOC],*/..) ;;
+    -[oOC],${quoted(userHome)}/*) last=; continue ;;
+    -[oOC],*) ;;
+    *) last=$word; continue ;;
+  esac
+  echo "${name} $*" >>${quoted(strayed)}
+  exit 1
+done
+`;
+    if (file) await program(name, `${WRITING.includes(name) ? writes : ''}exec ${quoted(file)} "$@"`);
+  }
   /** One of the careful programs, with something that happens right before or after its work. */
   const careful = (name: string, { before = '', after = '' } = {}): Promise<void> =>
     program(
@@ -236,17 +275,22 @@ exit $code`,
     [SUMS, sumsFor(archive)],
     [ARCHIVE, archive],
   ]);
+  const reply = (res: ServerResponse, answer: Answer | undefined): void => {
+    if (typeof answer === 'function') answer(res);
+    else res.writeHead(answer === undefined ? 404 : 200).end(answer ?? '<h1>Not found</h1>');
+  };
+  const listen = async (server: Server): Promise<number> => {
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    return (server.address() as AddressInfo).port;
+  };
   const asked: string[] = [];
   const server = createServer((req, res) => {
     const path = req.url ?? '';
     asked.push(path);
-    const answer = internet.get(path);
-    if (typeof answer === 'function') answer(res);
-    else res.writeHead(answer === undefined ? 404 : 200).end(answer ?? '<h1>Not found</h1>');
+    reply(res, internet.get(path));
   });
-  servers.push(server);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const origin = `http://127.0.0.1:${await listen(server)}`;
   const site = `${origin}/site`;
   // As the build of the site does it.
   internet.set('/site/share.sh', script.replaceAll('@TANDEM_SITE@', site));
@@ -260,9 +304,35 @@ exit $code`,
     // Whatever would go to a real address gets no further than this.
     https_proxy: 'http://127.0.0.1:9',
   };
-  const started = (program: Program): Program => {
-    groups.push(program.pid);
+  const started = (program: Program, group = program.pid): Program => {
+    groups.add(group);
+    if (program.code === undefined) program.child.once('exit', () => forgetIfGone(group));
+    else forgetIfGone(group);
     return program;
+  };
+  /** The same internet with https, except for what is in `answers`. Below /moved it is there again. */
+  const secure = async () => {
+    const certificate = makeCertificate(['localhost']);
+    const authority = join(dir, 'authority.pem');
+    await writeFile(authority, certificate.cert);
+    await writeFile(join(dir, 'settings of wget'), `ca_certificate = ${authority}\n`);
+    Object.assign(env, {
+      CURL_CA_BUNDLE: authority,
+      WGETRC: join(dir, 'settings of wget'),
+      no_proxy: 'localhost',
+    });
+    const answers = new Map<string, Answer>();
+    const server = createSecureServer(certificate, (req, res) => {
+      const path = req.url ?? '';
+      const moved = path.startsWith('/moved/');
+      // As GitHub Pages and nodejs.org do. curl would go by it at once, and the test is about the rest.
+      if (moved) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+      reply(
+        res,
+        moved ? internet.get(path.slice('/moved'.length)) : (answers.get(path) ?? internet.get(path)),
+      );
+    });
+    return { origin: `https://localhost:${await listen(server)}`, answers };
   };
   // In a session of its own, where there is no terminal, whatever the tests themselves run in.
   const options = { env, cwd: dir, detached: true };
@@ -277,6 +347,7 @@ exit $code`,
     asked,
     program,
     careful,
+    secure,
     /** `sh <script`, which is what `curl … | sh` is for the shell. */
     pipe(shell: string[], args: string[] = []): Program {
       const [file, ...before] = [...shell, '-s', '--', ...args];
@@ -302,7 +373,7 @@ exit $code`,
       window.child.stdin?.on('error', () => undefined);
       await window.says('\n');
       const group = Number.parseInt(window.output, 10);
-      groups.push(group);
+      started(window, group);
       return {
         window,
         group,
@@ -350,7 +421,7 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
       expect(await refused.end()).toBe(1);
       expect(refused.output).toBe(
         'Tandem needs Node.js, and there is nobody here to ask whether it may be downloaded.\n' +
-          `To allow it: ${again} --yes\n`,
+          `To allow it: ${again} --yes\nThe options you have given go behind that.\n`,
       );
     }
     expect(asked).toEqual([]);
@@ -543,14 +614,14 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     };
     const uname = (name: string, kind: string): Promise<void> => program('uname', unameOf(name, kind));
     await uname('Linux', 'armv7l');
-    await says('no ready-made Node.js for this kind of computer (armv7l)');
+    await says('This script has no Node.js for this kind of computer (armv7l).');
     await uname('FreeBSD', 'amd64');
-    await says('no ready-made Node.js for this system (FreeBSD)');
+    await says('This script has no Node.js for this kind of system (FreeBSD).');
     await uname('MINGW64_NT-10.0', 'x86_64');
     await says('/site/share.ps1 | iex');
     await uname('Linux', 'aarch64');
     await program('getconf', 'echo 32');
-    await says('32-bit');
+    await says('This script has no Node.js for a 32-bit system.');
     await program('getconf', 'echo 64');
     await program('ldd', 'echo "musl libc (x86_64)" >&2; exit 1');
     await says('apk add nodejs');
@@ -594,20 +665,174 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     const homeless = pipe(shell, ['--yes']);
     expect(await homeless.end()).toBe(1);
     expect(homeless.output).toBe('HOME is not set, so there is nowhere to put anything.\n');
+  });
 
+  it.each(['curl', 'wget'].filter(system))('says so when the disk is full, with %s', async (only) => {
+    const { home, internet, program, pipe } = await computer({ tools: TOOLS.replace('curl', only) });
     // No file may grow past half a kilobyte here, which is what a full disk is like.
-    env.TANDEM_HOME = `${home} of another`;
     internet.set(APP, `${'//\n'.repeat(1000)}${TANDEM}`);
     const full = ['/bin/sh', '-c', `trap '' XFSZ; ulimit -f 1; exec "$@"`, 'sh', ...shell];
+    const words =
+      'What was downloaded could not be written to the disk. Is it full? Make some room, and start\nthis again.\n';
     const noNode = pipe(full, ['--yes']);
     expect(await noNode.end()).toBe(1);
-    expect(noNode.output).toContain('There is no room left on the disk.');
-    expect(await filesIn(env.TANDEM_HOME)).toEqual([]);
+    expect(noNode.output).toBe(`Downloading Node.js...\n${words}`);
+    expect(await filesIn(home)).toEqual([]);
     await program('node', nodeOf(process.versions.node));
     const noTandem = pipe(full);
     expect(await noTandem.end()).toBe(1);
-    expect(noTandem.output).toContain('There is no room left on the disk.');
-    expect(await filesIn(env.TANDEM_HOME)).toEqual([]);
+    expect(noTandem.output).toBe(words);
+    expect(await filesIn(home)).toEqual([]);
+  });
+
+  it('is content with a folder that is empty, or that a start before this one has begun', async () => {
+    const { env, userHome, program, pipe } = await computer();
+    await program('node', nodeOf(process.versions.node));
+    const files = ['.DS_Store', 'node/LICENSE', 'node/bin/node', 'part.a1B2c3/sums'];
+    for (const there of [[], files, ['app/share.mjs', 'data/x'], ['tunnel.log', 'bin/cloudflared']]) {
+      const place = join(userHome, `place for ${there.join().replaceAll('/', ' ')}`);
+      await mkdir(place);
+      for (const name of there) {
+        await mkdir(dirname(join(place, name)), { recursive: true });
+        await writeFile(join(place, name), 'x');
+      }
+      for (const name of [place, `${place}/`]) {
+        env.TANDEM_HOME = name;
+        const program = pipe(shell);
+        expect(await program.end(), program.output).toBe(0);
+      }
+      expect(await filesIn(place)).toEqual(expect.arrayContaining([...there, ...APP_FILES]));
+      expect(await modeOf(place)).toBe('700');
+    }
+    // It may be a link to another disk, and need not say where it begins.
+    await mkdir(join(userHome, 'other disk'));
+    await symlink(join(userHome, 'other disk'), join(userHome, 'link'));
+    env.TANDEM_HOME = join(userHome, 'link');
+    expect(await pipe(shell).end()).toBe(0);
+    expect(await filesIn(join(userHome, 'other disk'))).toEqual(APP_FILES);
+    env.TANDEM_HOME = '-from here';
+    const inHome = ['/bin/sh', '-c', 'cd "$HOME" && exec "$@"', 'sh', ...shell];
+    const from = pipe(inHome);
+    expect(await from.end(), from.output).toBe(0);
+    expect(await filesIn(join(userHome, '-from here'))).toEqual(APP_FILES);
+  });
+
+  it('leaves a folder alone that is in use for something else', async () => {
+    const { env, dir, userHome, asked, program, pipe } = await computer();
+    const refuses = async (place: string, name = place): Promise<void> => {
+      env.TANDEM_HOME = place;
+      // Also where no names are filled in for a `*`.
+      for (const started of [pipe(shell, ['--yes']), pipe([...shell, '-f'], ['--yes'])]) {
+        expect(await started.end(), place).toBe(1);
+        expect(started.output).toBe(
+          `There are other things in ${name} already, and Tandem needs a folder of its own.\n` +
+            'Set TANDEM_HOME to one that is empty, or that does not exist yet.\n',
+        );
+      }
+    };
+    // Among them a Node.js that is too old for Tandem, which it would otherwise replace.
+    for (const there of ['a letter.txt', '.hidden', 'app/share.js', 'node/lib/x.js', 'bin/cloudflared']) {
+      const place = join(dir, there.replaceAll('/', ' in '));
+      await mkdir(dirname(join(place, there)), { recursive: true });
+      await writeFile(join(place, there), 'mine');
+      await mkdir(join(place, 'node/bin'), { recursive: true });
+      await writeFile(join(place, 'node/bin/node'), 'mine');
+      await chmod(place, 0o755);
+      const before = await filesIn(place);
+      await refuses(place);
+      await refuses(`${place}/`);
+      expect(await filesIn(place)).toEqual(before);
+      expect(await readFile(join(place, 'node/bin/node'), 'utf8')).toBe('mine');
+      expect(await modeOf(place)).toBe('755');
+      await symlink(place, `${place} linked`);
+      await refuses(`${place} linked`);
+    }
+    // A link to nowhere is something as well.
+    await mkdir(join(dir, 'links'));
+    await symlink('nowhere', join(dir, 'links/one'));
+    await refuses(join(dir, 'links'));
+    await writeFile(join(userHome, 'mine'), '');
+    await refuses(userHome);
+    await refuses('/');
+    expect(asked).toEqual([]);
+    expect(await readdir(userHome)).toEqual(['mine']);
+
+    // The usual place is Tandem's own, whatever a later version of it or a clone has put there.
+    delete env.TANDEM_HOME;
+    await program('node', nodeOf(process.versions.node));
+    await mkdir(join(userHome, '.tandem'));
+    await writeFile(join(userHome, '.tandem/something new'), '');
+    expect(await pipe(shell).end()).toBe(0);
+  });
+
+  it('clears away what a power cut has left, and nothing else', async () => {
+    const { home, userHome, program, pipe } = await computer();
+    await program('node', nodeOf(process.versions.node));
+    expect(await pipe(shell).end()).toBe(0);
+    const daysAgo = (days: number): Date => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+    for (const [name, days] of [
+      ['part.a1B2c3', 3],
+      ['part.today0', 0],
+      ['part.of mine', 3],
+      ['parts', 3],
+    ] as const) {
+      await mkdir(join(home, name));
+      await writeFile(join(home, name, 'sums'), 'x');
+      await utimes(join(home, name), daysAgo(days), daysAgo(days));
+    }
+    await mkdir(join(userHome, 'elsewhere'));
+    await writeFile(join(userHome, 'elsewhere/letter'), 'x');
+    await utimes(join(userHome, 'elsewhere'), daysAgo(3), daysAgo(3));
+    await symlink(join(userHome, 'elsewhere'), join(home, 'part.linked'));
+    await lutimes(join(home, 'part.linked'), daysAgo(3), daysAgo(3));
+    const later = pipe(shell);
+    expect(await later.end()).toBe(0);
+    expect(later.output).toMatch(/^started .*\n$/);
+    expect((await readdir(home)).sort()).toEqual([
+      'app',
+      'part.linked',
+      'part.of mine',
+      'part.today0',
+      'parts',
+    ]);
+    expect(await readdir(join(userHome, 'elsewhere'))).toEqual(['letter']);
+  });
+
+  it('does not mind what is switched on for every shell', async () => {
+    for (const options of ['-e', '-eu', '-euf', '-m']) {
+      const { home, internet, pipe } = await computer();
+      const first = pipe([...shell, options], ['--yes', '--port', '9000']);
+      expect(await first.end(), `${options}: ${first.output}`).toBe(0);
+      expect(startOf(first.output)?.node).toBe(join(home, 'node/bin/node'));
+      internet.delete(APP);
+      expect(await pipe([...shell, options]).end(), options).toBe(0);
+      expect(await filesIn(home)).toEqual([...APP_FILES, ...NODE_FILES]);
+    }
+  });
+
+  it('keeps its own files to the person, and leaves the rights of all others as they were', async () => {
+    const { internet, program, pipe } = await computer();
+    await program('node', nodeOf(process.versions.node));
+    internet.set(APP, `console.log(process.umask().toString(8));\n${SHARE_END}\n`);
+    for (const mask of ['22', '2', '77']) {
+      const started = pipe(['/bin/sh', '-c', `umask ${mask}; exec "$@"`, 'sh', ...shell]);
+      expect(await started.end()).toBe(0);
+      expect(started.output).toBe(`${mask}\n`);
+    }
+  });
+
+  it('starts from a home folder that is a link', async () => {
+    const { dir, env, userHome, internet, program, pipe } = await computer();
+    await program('node', nodeOf(process.versions.node));
+    internet.set(APP, await realTandem(dir));
+    delete env.TANDEM_HOME;
+    env.HOME = join(userHome, 'link');
+    await mkdir(join(userHome, 'really here'));
+    await symlink('really here', env.HOME);
+    const started = pipe(shell, ['--version']);
+    expect(await started.end()).toBe(0);
+    expect(started.output).toMatch(/^\d+\.\d+\.\d+\n$/);
+    expect(await filesIn(join(userHome, 'really here/.tandem'))).toEqual(APP_FILES);
   });
 
   it('is content with a home folder of any name', async () => {
@@ -646,6 +871,7 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     expect(await refused.end()).toBe(1);
     // The line to start it again is one that works here.
     const again = `${only === 'curl' ? 'curl -fsSL' : 'wget -qO-'} ${site}/share.sh | sh -s --`;
+    expect(refused.output).toMatch(/there is nobody here to ask .*\nTo allow it: .* --yes\n$/);
     expect(refused.output).toContain(`To allow it: ${again} --yes\n`);
 
     internet.set(ARCHIVE, cutOff(nodeArchive()));
@@ -666,6 +892,61 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     expect(await later.end()).toBe(0);
     expect(later.output).toContain('This starts the one from last time.');
     expect(await filesIn(home)).toEqual([...APP_FILES, ...NODE_FILES]);
+  });
+
+  it.each(['curl', 'wget'].filter(system))('never leaves https with %s', async (only) => {
+    const { env, dir, home, userHome, site, asked, secure, pipe } = await computer({
+      tools: TOOLS.replace('curl', only),
+    });
+    const { origin, answers } = await secure();
+    env.TANDEM_SITE = `${origin}/site`;
+    env.TANDEM_NODE_DIST = `${origin}/dist`;
+    const plain = new URL(site).origin;
+    const to =
+      (location: string): Answer =>
+      (res) =>
+        res.writeHead(302, { Location: location }).end();
+    for (const path of [SUMS, ARCHIVE, APP]) {
+      answers.set(path, to(`${plain}${path}`));
+      const led = pipe(shell, ['--yes']);
+      expect(await led.end(), path).toBe(1);
+      expect(led.output, path).toMatch(
+        /(Node\.js could not be downloaded\.|Is this computer on the internet\?)/,
+      );
+      expect(startOf(led.output)).toBeNull();
+      // curl does not even ask there.
+      if (only === 'curl') expect(asked).toEqual([]);
+      // From one address with https to another is as good as straight there.
+      answers.set(path, to(`${origin}/moved${path}`));
+    }
+    const program = pipe(shell, ['--yes']);
+    expect(await program.end(), program.output).toBe(0);
+    expect(startOf(program.output)?.node).toBe(join(home, 'node/bin/node'));
+    // Nothing else on the computer has changed: wget has a list of sites that it keeps by itself.
+    expect(await readdir(userHome)).toEqual(['the tandem']);
+    expect((await readdir(dir)).filter((name) => name.startsWith('wget'))).toEqual([]);
+  });
+
+  it('takes wget where curl came as a snap, which may not write there', async () => {
+    const snap = async (tools: string) => {
+      const here = await computer({ tools });
+      await mkdir(join(here.dir, 'snap/bin'), { recursive: true });
+      await here.program('../snap/bin/curl', 'exit 23');
+      here.env.PATH += `:${join(here.dir, 'snap/bin')}`;
+      const started = here.pipe(shell, ['--yes']);
+      return { ...here, started, code: await started.end() };
+    };
+    const alone = await snap(TOOLS.replace('curl', ''));
+    expect(alone.code).toBe(1);
+    expect(alone.started.output).toBe(
+      'The curl of this computer came as a snap, and may not write where Tandem is kept. Install\n' +
+        'another one (sudo apt install curl), then start this again.\n',
+    );
+    expect(await readdir(alone.userHome)).toEqual([]);
+    if (!system('wget')) return;
+    const { code, started, site } = await snap(TOOLS.replace('curl', 'wget'));
+    expect(code, started.output).toBe(0);
+    expect(startOf(started.output)?.again).toBe(`wget -qO- ${site}/share.sh | sh -s --`);
   });
 
   it('needs one of the two', async () => {
@@ -709,6 +990,26 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     expect(startOf(program.output)?.node).toBe(join(home, 'node/bin/node'));
   });
 
+  it('keeps nothing that it cannot check', async () => {
+    const { home, pipe } = await computer({ tools: TOOLS.replace('sha256sum', '') });
+    const program = pipe(shell, ['--yes']);
+    expect(await program.end()).toBe(1);
+    expect(program.output).toContain(
+      'Nothing here can check the file that arrived, so nothing of it was kept.\n',
+    );
+    expect(await filesIn(home)).toEqual([]);
+  });
+
+  it('gives no file here a name that is not one of a Node.js', async () => {
+    const { home, internet, asked, pipe } = await computer();
+    const archive = nodeArchive();
+    const wrong = [`node-v24.99.1-x/../../../a-${TARGET}.tar.gz`, `x${NAME}.tar.gz`, `${NAME}.tar.gz.asc`];
+    internet.set(SUMS, wrong.map((name) => `${sha256(archive)}  ${name}\n`).join('') + sumsFor(archive));
+    expect(await pipe(shell, ['--yes']).end()).toBe(0);
+    expect(asked).toEqual([SUMS, ARCHIVE, APP]);
+    expect(await filesIn(home)).toEqual([...APP_FILES, ...NODE_FILES]);
+  });
+
   it('has made way for the command, which ends in good order', async () => {
     const { home, internet, program, pipe, dir } = await computer();
     await program('node', nodeOf(process.versions.node));
@@ -720,7 +1021,7 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     // To the one process there is: the shell is not in between any more.
     expect(await sharing.end('SIGHUP')).toBe(0);
     expect(sharing.output).toContain('Sharing has stopped. Everything is saved.');
-    expect(await hasGone(-sharing.pid)).toBe(true);
+    expect(await allGone(sharing.pid)).toBe(true);
     expect(await readdir(join(home, 'data'))).not.toContain('lock');
   });
 });
@@ -737,11 +1038,14 @@ its terms: https://www.cloudflare.com/website-terms/
 Everything goes into ${folder}, your projects as well.
 Nothing else on your computer changes. To remove it later, delete that folder.
 Download them? Press Enter for yes, or type n for no: `;
-  const FOR_ONE = (folder: string): string => `
+  const FOR_ONE = (
+    folder: string,
+    where = `Everything goes into ${folder}, your projects as well.`,
+  ): string => `
 Tandem needs one more program, once: Node.js, which runs it. It is free, needs no account
 and comes from nodejs.org. About 50 MB.
 
-Everything goes into ${folder}, your projects as well.
+${where}
 Nothing else on your computer changes. To remove it later, delete that folder.
 Download it? Press Enter for yes, or type n for no: `;
 
@@ -781,7 +1085,7 @@ Download it? Press Enter for yes, or type n for no: `;
     }
     expect(asked).toEqual(['/site/share.sh']);
     expect(await readdir(userHome)).toEqual([]);
-    expect(await hasGone(-group, 10_000)).toBe(true);
+    expect(await allGone(group)).toBe(true);
   });
 
   it('has done nothing when the window is closed at the question', async () => {
@@ -789,7 +1093,7 @@ Download it? Press Enter for yes, or type n for no: `;
     const { window, group } = await type(shell);
     await window.says('type n for no: ');
     void window.end('SIGKILL');
-    expect(await hasGone(-group, 10_000)).toBe(true);
+    expect(await allGone(group)).toBe(true);
     expect(asked).toEqual(['/site/share.sh']);
     expect(await readdir(userHome)).toEqual([]);
   });
@@ -822,7 +1126,7 @@ Download it? Press Enter for yes, or type n for no: `;
     press('\x03');
     expect(await window.end()).toBe(0);
     expect(shown()).toContain('Sharing has stopped. Everything is saved.');
-    expect(await hasGone(-group, 10_000)).toBe(true);
+    expect(await allGone(group)).toBe(true);
     expect(await readdir(join(home, 'data'))).not.toContain('lock');
   });
 
@@ -851,6 +1155,17 @@ Download it? Press Enter for yes, or type n for no: `;
       const { window, home, press, shown } = await type(shell, ['--tunnel', 'cloudflare']);
       await window.says('type n for no: ');
       expect(shown(), place).toBe(FOR_ONE(home));
+      press('n\n');
+      expect(await window.end()).toBe(1);
+    }
+  });
+
+  it('does not say that the projects are in its folder when they are not', async () => {
+    for (const args of [['--data', '/a place'], ['--data=/a place']]) {
+      const { type } = await computer();
+      const { window, home, press, shown } = await type(shell, ['--tunnel', 'none', ...args]);
+      await window.says('type n for no: ');
+      expect(shown()).toBe(FOR_ONE(home, `Everything but your projects goes into ${home}.`));
       press('n\n');
       expect(await window.end()).toBe(1);
     }
@@ -906,7 +1221,7 @@ Download it? Press Enter for yes, or type n for no: `;
           // Somebody who stops it does not want to hear that something did not work.
           expect(shown()).not.toMatch(/could not|started|erminated|curl:|wget:|line \d/);
         }
-        expect(await hasGone(-group, 10_000), `${how}: something still runs`).toBe(true);
+        expect(await allGone(group), `${how}: something still runs`).toBe(true);
         expect(await filesIn(home), how).toEqual(path === APP ? NODE_FILES : []);
         expect(await readdir(userHome), how).toEqual(['.tandem']);
         expect((await readdir(dir)).sort(), how).toEqual(['programs', "Zoë & Jan's 电脑 100%"].sort());

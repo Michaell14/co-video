@@ -10,13 +10,17 @@
 # Written for any sh there is (dash, busybox, the old bash of macOS), so without the comforts of
 # bash. The build of the site puts its own address in place of the word between at signs.
 #
-#   TANDEM_HOME        another folder than ~/.tandem
+#   TANDEM_HOME        another folder than ~/.tandem, which has to be new or empty
 #   TANDEM_SITE        where Tandem itself comes from
 #   TANDEM_NODE_DIST   where Node.js comes from
 
 # The braces are for a download that was cut off: sh reads up to the last one before it runs any
 # of this, and does not run half of it.
 {
+
+# Somebody may have switched these on for every shell there is, or with `sh -eu`. With the first one
+# this would end without a word where it looks for a program that is not there.
+set +efu
 
 say() {
   printf '%s\n' "$@"
@@ -33,12 +37,12 @@ have() {
 
 # download <address> <file> [bar]: the words of curl and wget help few people, so there are none.
 # With `bar` curl shows how far it is, for what takes longer, and then does say why it failed.
+# An address with https never leads to one without it, where anybody on the way could change things.
 #
 # It runs beside this shell, which waits for it. A shell that is busy with a program looks at a signal
 # only once that has ended, and `clean` has to be able to end it.
 download() {
-  if have curl; then
-    # An address with https must not lead to one without it.
+  if [ "$loader" = curl ]; then
     case $1 in https://*) schemes='=https' ;; *) schemes='=http,https' ;; esac
     if [ "${3-}" = bar ] && [ -t 2 ]; then bar=-#; else bar=-s; fi
     # Given up when nothing arrives for half a minute, however long the whole of it takes.
@@ -46,12 +50,15 @@ download() {
       --connect-timeout 20 --speed-limit 1 --speed-time 30 -o "$2" "$1" </dev/null &
     no_room=23
   else
+    # The one of GNU keeps a list of sites in the home folder, where nothing else is to change. The one
+    # of busybox does not, and does not know the word for it either.
+    case $(wget --help 2>&1 </dev/null) in *hsts*) list=--no-hsts ;; *) list=-q ;; esac
     # By itself it tries twenty times, which can take ten minutes. And when the window is closed it goes
     # on without one, and writes a log into whatever folder it was started from. It does not when it is
     # told from the start not to listen to that.
     (
       trap '' HUP
-      exec wget -q -t 1 -T 30 -O "$2" "$1" </dev/null 2>/dev/null
+      exec wget -q "$list" -S -o "$2.log" -t 1 -T 30 -O "$2" "$1" </dev/null >/dev/null 2>&1
     ) &
     no_room=3
   fi
@@ -61,7 +68,14 @@ download() {
   loading=
   # The code that says that the file could not be written. Its folder was made a moment ago.
   if [ "$code" = "$no_room" ]; then
-    fail 'There is no room left on the disk. Make some, and start this again.'
+    fail 'What was downloaded could not be written to the disk. Is it full? Make some room, and start' \
+      'this again.'
+  fi
+  # wget cannot be told where not to go. But it has written down where it was sent.
+  if [ "$loader" = wget ]; then
+    case $1 in
+      https://*) if grep -qi '^ *location: *http:' "$2.log" 2>/dev/null; then return 1; fi ;;
+    esac
   fi
   return "$code"
 }
@@ -91,6 +105,19 @@ sha256() {
   fi
 }
 
+# Whether what is in $home was put there by Tandem. TANDEM_HOME can name any folder there is, and in this
+# one files take the place of others, nobody else may look, and people hear that they can delete it.
+is_ours() {
+  if [ -f "$home/app/share.mjs" ] || [ -f "$home/tunnel.log" ]; then return; fi
+  # Or it is empty, or a start that did not get far has left something. The Finder leaves the last one.
+  for thing in "$home"/* "$home"/.[!.]* "$home"/app/* "$home"/node/*; do
+    case ${thing#"$home"/} in
+      app | node | node/bin | node/LICENSE | part.* | .DS_Store) ;;
+      *) if [ -e "$thing" ] || [ -L "$thing" ]; then return 1; fi ;;
+    esac
+  done
+}
+
 # Whether there is a Node.js at this path that is new enough and runs here.
 is_node() {
   "$1" -e 'process.exit(process.versions.node.split(".")[0] >= 20 ? 0 : 1)' </dev/null >/dev/null 2>&1
@@ -108,19 +135,19 @@ find_target() {
       fail 'This is the line for Mac and Linux. On Windows, open PowerShell and enter this one:' \
         "  irm $site/share.ps1 | iex"
       ;;
-    *) fail "There is no ready-made Node.js for this system ($system)." "$own" ;;
+    *) fail "This script has no Node.js for this kind of system ($system)." "$own" ;;
   esac
   case $machine in
     x86_64 | amd64) machine=x64 ;;
     arm64 | aarch64) machine=arm64 ;;
-    *) fail "There is no ready-made Node.js for this kind of computer ($machine)." "$own" ;;
+    *) fail "This script has no Node.js for this kind of computer ($machine)." "$own" ;;
   esac
   if [ "$system" = darwin ]; then
     # A terminal made for Intel, on a Mac that is not: it is told that this is an Intel Mac.
     if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then machine=arm64; fi
   else
     if [ "$(getconf LONG_BIT 2>/dev/null)" = 32 ]; then
-      fail 'There is no ready-made Node.js for a 32-bit system.' "$own"
+      fail 'This script has no Node.js for a 32-bit system.' "$own"
     fi
     # Alpine and its like. The programs from nodejs.org do not run on them.
     case $(ldd --version 2>&1 </dev/null) in
@@ -149,12 +176,18 @@ needs_cloudflared() {
 
 # Asks for everything that will have to be downloaded, in one question. Returns once it is a yes.
 ask() {
+  where="Everything goes into $home, your projects as well."
   for word in "$@"; do
-    case $word in --yes | -y) return ;; esac
+    case $word in
+      --yes | -y) return ;;
+      --data | --data=*) where="Everything but your projects goes into $home." ;;
+    esac
   done
   if [ "$terminal" = no ]; then
-    fail 'Tandem needs Node.js, and there is nobody here to ask whether it may be downloaded.' \
-      "To allow it: $TANDEM_AGAIN --yes"
+    say 'Tandem needs Node.js, and there is nobody here to ask whether it may be downloaded.' \
+      "To allow it: $TANDEM_AGAIN --yes" >&2
+    if [ $# -gt 0 ]; then say 'The options you have given go behind that.' >&2; fi
+    exit 1
   fi
   {
     if [ "$both" = yes ]; then
@@ -172,8 +205,7 @@ ask() {
         'and comes from nodejs.org. About 50 MB.'
       question='Download it?'
     fi
-    say '' \
-      "Everything goes into $home, your projects as well." \
+    say '' "$where" \
       'Nothing else on your computer changes. To remove it later, delete that folder.'
     printf '%s Press Enter for yes, or type n for no: ' "$question"
   } >/dev/tty
@@ -194,14 +226,17 @@ get_node() {
   say 'Downloading Node.js...'
   download "$from/SHASUMS256.txt" "$part/sums" || fail 'Node.js could not be downloaded.' "$again"
   # The list has the name of the newest version as well as what each file must hash to.
-  found=$(awk -v end="-$target.tar.gz" '
-    $2 ~ /^node-v[0-9.]+-/ && substr($2, length($2) - length(end) + 1) == end { print $1, $2; exit }
+  # It becomes the name of a file here, so it has to look like one of theirs from end to end.
+  found=$(awk -v target="$target" '
+    $2 ~ ("^node-v[0-9.]+-" target "[.]tar[.]gz$") { print $1, $2; exit }
   ' "$part/sums")
   published=${found%% *}
   archive=${found#* }
   [ -n "$found" ] || fail 'Node.js could not be downloaded.' "$again"
   download "$from/$archive" "$part/$archive" bar || fail 'Node.js could not be downloaded.' "$again"
-  if [ "$(sha256 "$part/$archive")" != "$published" ]; then
+  arrived=$(sha256 "$part/$archive")
+  [ -n "$arrived" ] || fail 'Nothing here can check the file that arrived, so nothing of it was kept.' "$own"
+  if [ "$arrived" != "$published" ]; then
     fail 'The file that arrived is not the one nodejs.org has published, so nothing of it was kept.' \
       'Try again in a moment. If it happens again, something on the way changes your downloads.'
   fi
@@ -247,9 +282,26 @@ main() {
   esac
   if [ -z "${TANDEM_HOME:-${HOME-}}" ]; then fail 'HOME is not set, so there is nowhere to put anything.'; fi
   home=${TANDEM_HOME:-$HOME/.tandem}
-  have curl || have wget || fail 'This needs curl or wget. Install one of them, then start this again.'
+  case $home in /*) ;; *) home=$PWD/$home ;; esac
+  if [ -n "${TANDEM_HOME-}" ] && ! is_ours; then
+    fail "There are other things in $home already, and Tandem needs a folder of its own." \
+      'Set TANDEM_HOME to one that is empty, or that does not exist yet.'
+  fi
+  # Ubuntu offers a curl that comes as a snap first. That one may not write into a folder whose name
+  # begins with a dot, and what it says then is what it says about a full disk.
+  case $(command -v curl) in
+    '' | */snap/*) loader=wget ;;
+    *) loader=curl ;;
+  esac
+  if [ "$loader" = wget ] && ! have wget; then
+    if have curl; then
+      fail 'The curl of this computer came as a snap, and may not write where Tandem is kept. Install' \
+        'another one (sudo apt install curl), then start this again.'
+    fi
+    fail 'This needs curl or wget. Install one of them, then start this again.'
+  fi
   # How the command names itself where it tells somebody to start it with an option.
-  if have curl; then fetch='curl -fsSL'; else fetch='wget -qO-'; fi
+  if [ "$loader" = curl ]; then fetch='curl -fsSL'; else fetch='wget -qO-'; fi
   TANDEM_AGAIN="$fetch $site/share.sh | sh -s --"
   export TANDEM_AGAIN
   # There is a terminal when it can be opened, whatever this script reads from and writes to.
@@ -275,9 +327,14 @@ main() {
   trap 'clean; exit 130' INT
   trap 'clean; exit 143' TERM
   trap 'clean; exit 129' HUP
+  # Only for what is made here. The browser that Tandem opens would pass it on to all it saves.
+  mask=$(umask)
   umask 077
   { mkdir -p "$home" && chmod 700 "$home" && part=$(mktemp -d "$home/part.XXXXXX"); } 2>/dev/null ||
     fail "Nothing can be written into $home."
+  # A power cut leaves nobody to clear up. What is of today may belong to another window. With `+0` the
+  # find of macOS would take that as well: it counts a day that has only begun.
+  find "$home"/part.?????? -prune -type d -mtime +1 -exec rm -rf {} + 2>/dev/null
 
   if [ "$get" = yes ]; then get_node; fi
   # A yes to both programs is not asked for a second time.
@@ -285,6 +342,7 @@ main() {
   get_tandem
 
   rm -rf "$part"
+  umask "$mask"
   trap - EXIT INT TERM HUP
   # In place of this shell, so that Ctrl+C and a closed window reach it directly. Its input is the
   # terminal: ours is the script that was piped in, or nothing.
