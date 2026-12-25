@@ -502,7 +502,8 @@ describe.skipIf(windows)('getting cloudflared', { concurrent: true }, () => {
     await next.end('SIGTERM');
 
     // Renewed after two months. When that fails, the old one does.
-    const old = new Date(Date.now() - 61 * 24 * 60 * 60 * 1000);
+    // In whole seconds, as a fraction of one may come back from the file system a little different.
+    const old = new Date((Math.floor(Date.now() / 1000) - 61 * 24 * 60 * 60) * 1000);
     await utimes(ours, old, old);
     standIn.release = { digest: `sha256:${'0'.repeat(64)}` };
     const failed = share(['--port', String(port)], env);
