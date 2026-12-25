@@ -133,7 +133,8 @@ describe('making a link', () => {
     const { onlyOnThisComputer } = await load();
     expect(onlyOnThisComputer(`${HOSTED}#/p/p1?t=x&s=${SERVER}`)).toBe(false);
     expect(onlyOnThisComputer(`${HOSTED}#/p/p1?t=x&s=http%3A%2F%2Flocalhost%3A8787`)).toBe(true);
-    expect(onlyOnThisComputer('http://localhost:8787/app/#/p/p1?t=x')).toBe(true);
+    for (const host of ['localhost', '127.0.0.1', '[::1]'])
+      expect(onlyOnThisComputer(`http://${host}:8787/app/#/p/p1?t=x`), host).toBe(true);
   });
 });
 
@@ -147,6 +148,8 @@ describe('a pasted link', () => {
       expect(readPasted(text), text).toEqual({ here: hash });
     expect(readPasted(`${HOSTED}${hash.slice(0, 20)}\n  ${hash.slice(20)}`)).toEqual({ here: hash });
     expect(readPasted(`${HOSTED}#/connect?k=${KEY}`)).toEqual({ here: `#/connect?k=${KEY}` });
+    // Copied out of a chat, with who sent it.
+    expect(readPasted(`Mia, 10:32: ${HOSTED}${hash}`)).toEqual({ here: hash });
   });
 
   it('opens on its own page when that is another one', async () => {

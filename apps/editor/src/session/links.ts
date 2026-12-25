@@ -12,7 +12,7 @@
  */
 import { isCreateKey, isServerId, serverOrigin } from '@tandem/core';
 import { isHosted } from './api';
-import { isLocalAddress, pageIsLocal } from './localNetwork';
+import { isLocalAddress, isLocalHost, pageIsLocal } from './localNetwork';
 import { displayName, UNNAMED } from './presence';
 
 /** A link to a project, or its bare address. Whatever is missing or not written as it should is `null`. */
@@ -107,15 +107,15 @@ export function projectLink(
 }
 
 /**
- * Whether a link works on this computer and nowhere else, because it goes to `localhost`: the page
- * it opens, or the server it names.
+ * Whether a link works on this computer and nowhere else: the page it opens is on it, or the server
+ * it names.
  */
 export function onlyOnThisComputer(link: string): boolean {
   const url = readUrl(link);
   if (!url) return false;
   const params = new URLSearchParams(url.hash.split('?')[1] ?? '');
   const server = serverOrigin(params.get('s'));
-  return url.hostname === 'localhost' || (server !== null && isLocalAddress(server));
+  return isLocalHost(url.hostname) || (server !== null && isLocalAddress(server));
 }
 
 function readUrl(text: string): URL | null {
@@ -142,8 +142,9 @@ export type Pasted =
  * its server cannot: that is a link to the hosted editor.
  */
 export function readPasted(text: string, home: string | null = null): Pasted | null {
-  // A chat or a mail breaks a long link into lines. No link has white space in it.
-  const link = text.replace(/\s+/g, '');
+  // A chat or a mail breaks a long link into lines. No link has white space in it. What stands
+  // before it, such as who sent it, is not part of it.
+  const link = text.replace(/\s+/g, '').replace(/^[^#]*(?=https?:\/\/)/i, '');
   const at = link.indexOf('#/');
   if (at < 0) return null;
   const hash = link.slice(at);

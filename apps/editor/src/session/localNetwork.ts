@@ -29,8 +29,11 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 /** Whether `base` is the address of a program on this computer. */
 export const isLocalAddress = (base: string): boolean => /^http:\/\/localhost(:\d+)?$/.test(base);
 
+/** Whether a host name stands for this computer, whichever one it is read on. */
+export const isLocalHost = (hostname: string): boolean => LOCAL_HOSTS.has(hostname);
+
 /** Whether this page itself came from this computer: such a page may talk to its neighbours. */
-export const pageIsLocal = (): boolean => LOCAL_HOSTS.has(location.hostname);
+export const pageIsLocal = (): boolean => isLocalHost(location.hostname);
 
 function permissionStatus(): Promise<PermissionStatus | null> {
   // A browser that does not know the name throws, and so does one without the interface.

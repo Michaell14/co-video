@@ -721,9 +721,22 @@ function JoinDialog({ onClose }: { onClose: () => void }) {
   // Said at the field, where the person is looking, and until the link is changed.
   const [refused, setRefused] = useState(false);
   const problem = useId();
+  /** The press that waits for the server to say its address. */
+  const waiting = useRef<object | null>(null);
+  useEffect(() => () => void (waiting.current = null), []);
   const go = async () => {
-    const health = await homeServer()?.health();
-    const pasted = readPasted(link, health?.publicUrl);
+    if (waiting.current) return;
+    let pasted = readPasted(link);
+    const home = homeServer();
+    if (pasted && 'elsewhere' in pasted && home) {
+      // It may be another name of this editor's own server. By the time that is known the dialog
+      // may have been closed, and then nobody is taken anywhere.
+      const press = (waiting.current = {});
+      const health = await home.health();
+      if (waiting.current !== press) return;
+      waiting.current = null;
+      pasted = readPasted(link, health?.publicUrl);
+    }
     if (!pasted) setRefused(true);
     else if ('here' in pasted) location.hash = pasted.here;
     else {
