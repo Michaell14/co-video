@@ -52,9 +52,14 @@ describe('a file on somebody else’s server', () => {
     expect(whole.device).toMatchObject({ bytes: FILE.length, kept: true });
 
     const chunk = 64 * 1024;
-    const endless = (): ReadableStream<Uint8Array> =>
-      new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array(chunk)) });
-    const flood = await rig(media(endless));
+    // Far more than was said, and not without an end: a test of what is not stopped has to end, too.
+    const flooding = (): ReadableStream<Uint8Array> => {
+      let sent = 0;
+      return new ReadableStream({
+        pull: (c) => (++sent > 50 ? c.close() : c.enqueue(new Uint8Array(chunk))),
+      });
+    };
+    const flood = await rig(media(flooding));
     expect(await flood.store.download('a1', 3 * chunk)).toBe('failed');
     expect(flood.device).toEqual({ bytes: 3 * chunk, kept: false });
     expect(flood.store.get('a1').transferError).toContain('larger than the project says');
