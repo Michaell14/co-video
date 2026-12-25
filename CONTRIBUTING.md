@@ -20,6 +20,7 @@ pnpm typecheck    # every package, and the tests and configuration files with th
 pnpm test         # unit tests: model, edit operations, server, editor logic
 pnpm test:e2e     # Playwright: real editor + real server + real render engine
 pnpm test:smoke   # builds everything, then opens the production build in a browser
+pnpm test:hosted  # builds the free site, then opens it the way GitHub Pages serves it
 ```
 
 Two unit tests hold the engine's sound work to three budgets: stretching a second of stereo and the
@@ -85,6 +86,14 @@ second person joining by link, an export, a reload with no network. It fails on 
 on any request for a file the build does not have, and on anything the pages' security policy
 blocks.
 
+`pnpm test:hosted` does the same for the free site: the website, the editor that has no server
+behind it, and the scripts people share a project with, as one folder that any plain file host can
+serve. `pnpm build:hosted --url https://<name>.github.io/<repository>/` makes that folder
+(`dist-hosted`), and the job "Publish the free site" on CI puts it on GitHub Pages. The test builds
+it for an address of its own, port 8799 (`TANDEM_PAGES_PORT` changes it), and serves it from
+`e2e/hosted/pages.ts`, which does what Pages does: no headers of ours, a path in front, every file
+kept by the browser for ten minutes, a page of its own for what is not there.
+
 To see the editor as it is without HTTPS, build and start the server (`pnpm build`, then
 `pnpm start`) and open it under a name that is not `localhost`: a Chromium started with
 `--host-resolver-rules="MAP tandem.test 127.0.0.1"` finds it at `http://tandem.test:8787/app/`. The
@@ -135,6 +144,10 @@ The website can be hosted without the editor, so it carries a list of its own,
 `apps/site/public/THIRD_PARTY_NOTICES.txt`, which its footer links to. It names what the website is
 built from and nothing else: a package the website starts to use goes into both files, and one it
 stops using comes out of this one. `pnpm test` checks that as well.
+
+The command that shares a project from somebody's own computer is handed out as a single file, so its
+list, `apps/server/THIRD_PARTY_NOTICES.txt`, is put at the top of that file. It names what the
+bundler takes into it, and `pnpm test` compares the two.
 
 ## Ground rules
 
