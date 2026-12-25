@@ -17,6 +17,7 @@ export type Again = (options: string) => string;
 
 export const STARTING = 'Starting. The first time this can take a minute.';
 export const GETTING_ADDRESS = 'Getting a web address...';
+export const TRYING_ADDRESS = 'Looking whether your web address leads here. This can take a minute.';
 export const STOPPED = 'Sharing has stopped. Everything is saved.';
 export const DOWNLOADING = 'Downloading cloudflared...';
 export const RENEWING = 'Getting the newest cloudflared...';
@@ -25,6 +26,7 @@ export const UNCHECKED =
 export const ADDRESS_CHANGED =
   'Your address has changed. Links you sent before no longer work. Share gives you new ones.';
 export const ADDRESS_BACK = 'Your web address works again. The links you sent still work.';
+export const ADDRESS_REACHED = 'Your web address can now be reached from this computer as well.';
 
 export const stoppedBadly = (log: string): string =>
   paragraph(
@@ -148,6 +150,16 @@ export const addressLost = (log: string): string =>
   paragraph(
     'Your web address has stopped working. This goes on trying until there is one again.',
     `What the tunnel says is in ${log}`,
+  );
+
+/** Said once, above the steps: they are shown all the same. */
+export const ownAddressUnreached = (port: number): string =>
+  paragraph(
+    '',
+    'Your web address (--url) could not be reached from this computer. Your friends may still reach',
+    'it: many routers do not lead back in to their own address. Ask one of them to try.',
+    `If it does not open for them either: it has to pass everything on to http://127.0.0.1:${port},`,
+    'WebSockets included.',
   );
 
 export const ownAddressSilent = (port: number): string =>

@@ -43,6 +43,7 @@ function play({ restartable = true, settleMs = 0 }: Partial<Tunnel> = {}) {
     },
     isOnline: () => Promise.resolve(world.online),
     onReady: (address) => happened.push(`ready ${address}`),
+    onUnreached: (address) => happened.push(`unreached ${address}`),
     onTrouble: (kind) => happened.push(`trouble ${kind}`),
     onAsks: (text) => happened.push(`asks ${text}`),
   });
@@ -128,6 +129,40 @@ describe('an address', () => {
     game.tunnel.address(SECOND);
     await seconds(60);
     expect(game.since()).toEqual([]);
+  });
+});
+
+describe('an address of the person’s own that never leads here', () => {
+  /** After the minute it is given. */
+  async function unreached() {
+    const game = play({ restartable: false });
+    game.world.leadsHere = false;
+    game.tunnel.address(FIRST);
+    await seconds(59);
+    expect(game.since()).toEqual(['start', `public ${FIRST}`]);
+    await seconds(1);
+    expect(game.since()).toEqual([`unreached ${FIRST}`]);
+    return game;
+  }
+
+  it('stands after a minute, and that is said once', async () => {
+    const game = await unreached();
+    await seconds(3600);
+    expect(game.since()).toEqual([]);
+    expect(game.world.publicUrl).toBe(FIRST);
+  });
+
+  it('is asked all the same, and what comes after is as with any other', async () => {
+    const game = await unreached();
+    game.world.leadsHere = true;
+    await seconds(15);
+    expect(game.since()).toEqual([`ready ${FIRST}`]);
+    game.world.leadsHere = false;
+    await seconds(15 * 8);
+    expect(game.since()).toEqual(['trouble lost']);
+    game.world.leadsHere = true;
+    await seconds(15);
+    expect(game.since()).toEqual([`ready ${FIRST}`]);
   });
 });
 

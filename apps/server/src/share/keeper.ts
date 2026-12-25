@@ -5,6 +5,10 @@
  * The order at each address matters. The server signs who it is only for addresses it knows to be
  * its own, so it is told the address first and asked through it second. Only when that holds is the
  * address announced: until then a visitor would get an error page, or another computer.
+ *
+ * The person's own address (`--url`) is the exception. Many routers do not lead back in to the
+ * address they have outside, so from here it may never answer while everybody else gets through. The
+ * person has vouched for it, so after a minute it stands, and is said not to have been reached.
  */
 import type { RunningTunnel, Tunnel } from './tunnel';
 
@@ -30,8 +34,13 @@ export interface KeeperOptions {
   leadsHere(address: string): Promise<boolean>;
   /** Whether this computer is on the internet at all. Never rejects. */
   isOnline(): Promise<boolean>;
-  /** An address leads here: the first one, another one, or the same one again after some trouble. */
+  /**
+   * An address leads here: the first one, another one, or the same one again after some trouble or
+   * after `onUnreached`.
+   */
   onReady(address: string): void;
+  /** The person's own address did not lead here in time. It stands all the same. Said once. */
+  onUnreached(address: string): void;
   /** There is no address, or the one there was has stopped working. Said once, until it works again. */
   onTrouble(kind: 'none' | 'lost'): void;
   onAsks(text: string): void;
@@ -104,11 +113,19 @@ export class Keeper {
       // Until an address leads here.
       let since = Date.now();
       let address: string | null = null;
+      let reached = true;
       while (address === null) {
         if (this.stopped || said.ended) return giveUp(heldSince === null ? 'none' : 'lost');
         // While the person is asked for something, the time that takes is theirs.
         if (said.asked && said.address === null) since = Date.now();
-        if (Date.now() - since > READY_MS) return giveUp(heldSince === null ? 'none' : 'lost');
+        if (Date.now() - since >= READY_MS) {
+          // Starting it again is what helps a tunnel. The person's own address has nothing to start.
+          if (tunnel.restartable || said.address === null)
+            return giveUp(heldSince === null ? 'none' : 'lost');
+          address = said.address;
+          reached = false;
+          break;
+        }
         const settled = said.address !== null && Date.now() - said.at >= tunnel.settleMs;
         if (said.address !== null && settled) {
           const candidate = said.address;
@@ -119,7 +136,12 @@ export class Keeper {
       }
       if (this.stopped) return giveUp('lost');
       heldSince ??= Date.now();
-      this.announce(address);
+      if (reached) this.announce(address);
+      else {
+        // That says all there is to say about this trouble, until it is over.
+        this.complained = true;
+        this.options.onUnreached(address);
+      }
 
       // As long as it does.
       let misses = 0;
