@@ -2,9 +2,12 @@
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { PassThrough } from 'node:stream';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { PlainError, editorAddress, readArguments } from '../../src/share/arguments';
+import { askYes } from '../../src/share/ask';
 import { browserOpener, openBrowser } from '../../src/share/browser';
 import { cloudflaredEnvironment, prepareCloudflared, quickTunnelAddress } from '../../src/share/cloudflared';
 import type { PrepareOptions } from '../../src/share/cloudflared';
@@ -14,6 +17,7 @@ import { LineReader, ShareLog, redact } from '../../src/share/log';
 import { findProgram } from '../../src/share/programs';
 import { freshLookup, isOnline } from '../../src/share/reach';
 import { funnelAddress, tailscaleFunnel, tailscalePage } from '../../src/share/tailscale';
+import * as texts from '../../src/share/texts';
 import { removeTempDirs, tempDir } from '../helpers';
 import { tarWith } from './standin';
 
@@ -56,6 +60,10 @@ describe('arguments', () => {
       yes: true,
     });
     expect(readArguments(['--tunnel', 'none'])).toEqual({ ...none, tunnel: 'none' });
+    // No shell puts the home folder in here.
+    expect(readArguments(['--data=~/Films']).data).toBe(`${homedir()}/Films`);
+    expect(readArguments(['--data', '~']).data).toBe(homedir());
+    expect(readArguments(['--data', '~films/~/x']).data).toBe('~films/~/x');
     expect(readArguments(['--editor', 'https://a.example/x/app/?q#/old']).editor).toBe(
       'https://a.example/x/app/',
     );
@@ -88,6 +96,53 @@ describe('arguments', () => {
     expect(editorAddress('http://localhost:5173/app/')).toBe('http://localhost:5173/app/');
     expect(editorAddress('http://a.example/')).toBeNull();
     expect(editorAddress('https://user:word@a.example/')).toBeNull();
+  });
+});
+
+describe('the question', () => {
+  const answer = async (keys: string | null): Promise<boolean | null> => {
+    const terminal = Object.assign(new PassThrough(), { isTTY: true });
+    const written = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    try {
+      const asked = askYes('Shall I? ', terminal);
+      if (keys === null) terminal.end();
+      else terminal.write(keys);
+      const said = await asked;
+      expect(written).toHaveBeenCalledWith('Shall I? ');
+      return said;
+    } finally {
+      written.mockRestore();
+    }
+  };
+
+  it('is a yes with Enter, and a no with anything that is not clearly a yes', async () => {
+    for (const yes of ['\n', '\r\n', 'y\n', ' YES \n']) expect(await answer(yes), yes).toBe(true);
+    for (const no of ['n\n', 'no\n', 'what?\n', null]) expect(await answer(no), `${no}`).toBe(false);
+    // Nobody is there to answer when the input is no terminal.
+    expect(await askYes('Shall I? ', new PassThrough())).toBeNull();
+  });
+});
+
+describe('what the system refuses', () => {
+  const refusal = (code: string, path?: string) => Object.assign(new Error(`${code}: words`), { code, path });
+
+  it('is said with what to do about it', () => {
+    expect(texts.fileTrouble(refusal('ENOSPC'))).toMatch(/no room left on the disk.*start this again/i);
+    expect(texts.fileTrouble(refusal('EACCES', '/x/y'))).toMatch(/may not write to \/x\/y\n/);
+    expect(texts.fileTrouble(refusal('EEXIST', '/x/y'))).toMatch(/needs a folder at \/x\/y\n/);
+    // Not about a file, so not to be explained as one.
+    for (const other of [refusal('EACCES'), refusal('ECONNRESET'), new Error('x'), null, 'text']) {
+      expect(texts.fileTrouble(other)).toBeNull();
+    }
+    expect(texts.cannotSave(refusal('ENOSPC'))).toContain('The disk is full');
+    expect(texts.cannotSave(refusal('EIO'))).toContain('at the moment: EIO: words');
+  });
+
+  it('is a port now and then, and the one that is proposed is far from it', () => {
+    const line = (options: string) => `the line ${options}`;
+    expect(texts.portForbidden(80, line)).toContain('the line --port 8080');
+    expect(texts.portForbidden(8788, line)).toContain('the line --port 10788');
+    expect(texts.portForbidden(65_535, line)).toContain('the line --port 63535');
   });
 });
 

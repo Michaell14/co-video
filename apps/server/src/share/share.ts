@@ -15,7 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ServerHealth } from '@tandem/core';
 import { DEFAULT_PORT, optionsFromEnvironment } from '../environment';
-import { DataDirInUseError, startLocked, whoAnswers } from '../lock';
+import { DataDirInUseError, assertDataDirFree, startLocked, whoAnswers } from '../lock';
 import { SERVER_VERSION } from '../server';
 import type { TandemServer, TandemServerOptions } from '../server';
 import { errorCode } from '../util';
@@ -24,7 +24,7 @@ import type { ShareArguments } from './arguments';
 import { askYes } from './ask';
 import { openBrowser } from './browser';
 import { cloudflareTunnel, prepareCloudflared, writeEmptyConfig } from './cloudflared';
-import { loadCreateKey, openHome, swapLastAddress } from './home';
+import { homeOf, loadCreateKey, openHome, swapLastAddress } from './home';
 import type { Home } from './home';
 import { Keeper } from './keeper';
 import type { ShareLog } from './log';
@@ -38,6 +38,8 @@ import type { Tunnel } from './tunnel';
 const HOSTED_PORT = 8788;
 /** Where the server listens: this computer, by either of its numbers, and nowhere else. */
 const LOOPBACK = ['127.0.0.1', '::1'] as const;
+/** How long after a word about something that cannot be saved the next one comes. */
+const WARN_AGAIN_MS = 10 * 60_000;
 /** `apps/server` in a clone, as the bundle lies in its `dist/`. */
 const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -95,26 +97,30 @@ function makePlan(
   };
 }
 
-/** Somebody else has the port, or our projects: which of the two, and what to do about it. */
-const taken = (health: ServerHealth, port: number): PlainError =>
+/** A Tandem has the port or our projects already: which kind it is, and what to do about it. */
+function taken(answer: ServerHealth | 'silent', port: number): PlainError {
+  if (answer === 'silent') return new PlainError(texts.runsSilently(port));
   // A server that asks for its key is what this command starts; `pnpm start` lets anybody in.
-  new PlainError(health.create === 'key' ? texts.runsAlready(port) : texts.serverRunsAlready(port));
+  return new PlainError(answer.create === 'key' ? texts.runsAlready(port) : texts.serverRunsAlready(port));
+}
 
-/** Throws a `PlainError` when somebody answers at `port`. */
+/** Throws a `PlainError` when somebody listens at `port`. */
 async function assertPortFree(port: number, again: texts.Again): Promise<void> {
   // Asked, and not only tried: where a program has the port on one of the two numbers only, the
   // system lets us have the other and says nothing. Browsers would then find that program.
   const urls = LOOPBACK.map((host) => `http://${host.includes(':') ? `[${host}]` : host}:${port}`);
   for (const answer of await Promise.all(urls.map((url) => whoAnswers(url)))) {
-    if (answer === 'other') throw new PlainError(texts.portTaken(port, again));
+    if (answer === 'other' || answer === 'silent') throw new PlainError(texts.portTaken(port, again));
     if (answer !== null) throw taken(answer, port);
   }
 }
 
 export class Share {
-  private server: TandemServer | null = null;
+  /** The server, from the moment it begins to start. */
+  private server: Promise<TandemServer> | null = null;
   private keeper: Keeper | null = null;
   private stopping = false;
+  private warnedAt = -Infinity;
 
   constructor(
     private readonly args: ShareArguments,
@@ -135,17 +141,23 @@ export class Share {
     const { args, home, log, again } = this;
     const { env } = this.around;
     const plan = makePlan(args, home.dir, this.around);
+    await openHome(env);
     const apps = resolve(PACKAGE_DIR, '..');
     const editorDist = plan.editor === null ? join(apps, 'editor/dist') : null;
     if (editorDist && !(await stat(join(editorDist, 'index.html')).catch(() => null))) {
       throw new PlainError(texts.NO_EDITOR);
     }
 
-    await assertPortFree(plan.port, again);
-    const createKey = await loadCreateKey(plan.dataDir, args.newKey);
     let server: TandemServer;
-    try {
-      server = await startLocked({
+    let createKey: string;
+    const prepare = async (): Promise<TandemServer> => {
+      // The projects first. Who has them has a better answer than who has the port, which may be
+      // our own window that was put to sleep, and nothing here may be changed under a server that
+      // runs, such as its key.
+      await assertDataDirFree(plan.dataDir);
+      await assertPortFree(plan.port, again);
+      createKey = await loadCreateKey(plan.dataDir, args.newKey);
+      return startLocked({
         ...plan.settings,
         dataDir: plan.dataDir,
         port: plan.port,
@@ -160,17 +172,25 @@ export class Share {
         // Only where something adds the visitor's address for certain. Elsewhere a visitor could
         // write that header, and be somebody else to every limit with each request.
         trustProxy: args.url === null ? args.tunnel !== 'none' : args.behindProxy,
+        onSaveFailed: (err) => this.warnUnsaved(err),
       });
+    };
+    try {
+      this.server = prepare();
+      server = await this.server;
     } catch (err) {
-      if (err instanceof DataDirInUseError) {
-        const holder = await whoAnswers(err.holder.url);
-        if (holder !== null && holder !== 'other') throw taken(holder, err.holder.port);
+      if (err instanceof DataDirInUseError) throw taken(err.answer, err.holder.port);
+      if (errorCode(err) === 'EADDRINUSE') {
+        // Free a moment ago. Most likely this was started twice, and the other one was quicker.
+        await assertPortFree(plan.port, again);
+        throw new PlainError(texts.portTaken(plan.port, again));
       }
-      if (errorCode(err) === 'EADDRINUSE') throw new PlainError(texts.portTaken(plan.port, again));
-      if (errorCode(err) === 'EACCES') throw new PlainError(texts.portForbidden(plan.port, again));
+      // The same code as for a file that may not be written, and that one names the file.
+      if (errorCode(err) === 'EACCES' && (err as NodeJS.ErrnoException).syscall === 'listen') {
+        throw new PlainError(texts.portForbidden(plan.port, again));
+      }
       throw err;
     }
-    this.server = server;
     log.begin();
     if (this.stopping) return;
 
@@ -262,12 +282,24 @@ export class Share {
     return cloudflareTunnel(file, { port, home, env, log });
   }
 
+  /** Said once, and again when it still is so after some time: it is tried every few seconds. */
+  private warnUnsaved(err: unknown): void {
+    if (Date.now() - this.warnedAt < WARN_AGAIN_MS) return;
+    this.warnedAt = Date.now();
+    say(texts.cannotSave(err));
+  }
+
   /** End the tunnel and the server. Rejects when something could not be saved. */
   async stop(): Promise<void> {
     this.stopping = true;
+    // One that is still starting is waited for, so that it can end as it should. When it cannot
+    // start at all there is nothing to end, and `start` says why.
+    const server = await this.server?.catch(() => null);
     // Together: the tunnel stays up for the moment it takes the server to say goodbye to those who
     // are connected through it, so that their editors know at once.
-    await Promise.all([this.keeper?.stop(), this.server?.close()]);
+    await Promise.all([this.keeper?.stop(), server?.close()]);
+    const unsaved = server?.unsavedCount() ?? 0;
+    if (unsaved > 0) throw new Error(`${unsaved} document(s) could not be written`);
   }
 }
 
@@ -283,4 +315,4 @@ export async function helpText(around: Surroundings): Promise<string> {
   });
 }
 
-export { openHome, readArguments };
+export { homeOf, readArguments };

@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -57,6 +57,36 @@ describe('a data directory', () => {
     const third = serve(dataDir);
     await third.says('listening');
     await third.end('SIGTERM');
+  });
+
+  it('goes to one of two servers that are started in the same moment', async () => {
+    for (let i = 0; i < 4; i++) {
+      const dataDir = await tempDir();
+      const both = [serve(dataDir), serve(dataDir)];
+      expect(await Promise.race(both.map((server) => server.end()))).toBe(1);
+      const [winner, loser] = both[0].code === undefined ? both : [both[1], both[0]];
+      await winner.says('listening');
+      expect(loser.output).toContain(`another Tandem server (process ${winner.pid}, port `);
+      expect(await readNote(dataDir)).toMatchObject({ pid: winner.pid });
+      expect((await readdir(dataDir)).sort()).toEqual(['identity', 'lock', 'projects', 'secret']);
+      await winner.end('SIGKILL');
+    }
+  });
+
+  it('is not taken from a server that is there and does not answer', async () => {
+    const dataDir = await tempDir();
+    const silent = createServer(() => undefined);
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
+    const { port } = silent.address() as AddressInfo;
+    const holder = { pid: process.ppid, port, host: hostname(), url: `http://127.0.0.1:${port}` };
+    await writeFile(join(dataDir, 'lock'), JSON.stringify(holder));
+    try {
+      await expect(startLocked({ dataDir })).rejects.toMatchObject({ holder, answer: 'silent' });
+      expect(await readdir(dataDir)).toEqual(['lock']);
+    } finally {
+      silent.closeAllConnections();
+      silent.close();
+    }
   });
 
   it('is not kept by a server that was killed', async () => {
@@ -130,7 +160,7 @@ describe('who answers at an address', () => {
     const silent = createServer(() => undefined);
     await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
     const { port } = silent.address() as AddressInfo;
-    expect(await whoAnswers(`http://127.0.0.1:${port}`, 100)).toBe('other');
+    expect(await whoAnswers(`http://127.0.0.1:${port}`, 100)).toBe('silent');
     silent.closeAllConnections();
     await new Promise((resolve) => silent.close(resolve));
     expect(await whoAnswers(`http://127.0.0.1:${port}`)).toBeNull();

@@ -1,4 +1,5 @@
 /** The arguments of the share command. */
+import { homedir } from 'node:os';
 import { parseArgs } from 'node:util';
 import { serverOrigin } from '@tandem/core';
 import { errorCode } from '../util';
@@ -116,7 +117,9 @@ export function readArguments(argv: readonly string[]): ShareArguments {
 
   return {
     port,
-    data: values.data ?? null,
+    // A shell only knows `~` where a word begins with it. In `--data=~/Films`, and with Windows
+    // PowerShell anywhere, it arrives as it was typed, and would be a folder of that name.
+    data: values.data?.replace(/^~(?=$|[\\/])/, () => homedir()) ?? null,
     editor,
     url,
     behindProxy: values['behind-proxy'] ?? false,

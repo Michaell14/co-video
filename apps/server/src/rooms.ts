@@ -355,6 +355,8 @@ export interface RoomHooks {
    * loop the version was taken in.
    */
   saveAutoVersion(projectId: string, version: VersionContent): Promise<void>;
+  /** A document could not be written to the disk. It stays in memory, and is tried again. */
+  onSaveFailed(err: unknown): void;
 }
 
 export interface RoomManagerOptions extends RoomHooks {
@@ -416,6 +418,7 @@ export class Room {
     this.setWeight(loaded.bytes, weigh(doc));
     this.weighed = false; // the bytes are those of the files, which is more than the document
     this.store.onSnapshot = (bytes) => this.setWeight(bytes, weigh(this.doc));
+    this.store.onFailure = (err) => opts.onSaveFailed(err);
 
     this.presence = new RoomPresence(
       doc,
@@ -935,6 +938,7 @@ export class Room {
       } finally {
         this.doc.destroy(); // destroys the awareness instance (and its interval) as well
         this.store.onSnapshot = undefined;
+        this.store.onFailure = undefined;
         this.setWeight(0, 0);
       }
     })();
@@ -994,6 +998,8 @@ export class RoomManager {
    */
   private readonly tooLarge = new Map<string, string>();
   private readonly heartbeat: NodeJS.Timeout;
+  /** Documents that left memory without their last state having reached the disk. */
+  private readonly unsaved = new Set<string>();
   private closed = false;
   /** What all loaded documents weigh together. */
   readonly openDocs: { bytes: Budget; structs: Budget };
@@ -1252,6 +1258,7 @@ export class RoomManager {
         await room?.discard(code, reason);
         // A room that was unloading when the project went is still writing its last state.
         await this.closing.get(key);
+        this.unsaved.delete(key);
       }),
     );
   }
@@ -1261,13 +1268,24 @@ export class RoomManager {
     if (!room.idle || room.closed) return;
     const key = `${room.projectId}/${room.kind}`;
     this.rooms.delete(key);
-    const done = room
-      .destroy()
+    const done = this.finish(key, room)
       .catch((err: unknown) => console.error(`[tandem] could not persist ${key}:`, err))
       .finally(() => {
         if (this.closing.get(key) === done) this.closing.delete(key);
       });
     this.closing.set(key, done);
+  }
+
+  /** Write a room's last state, and remember whether that worked. */
+  private async finish(key: string, room: Room): Promise<void> {
+    this.unsaved.add(key);
+    await room.destroy();
+    this.unsaved.delete(key);
+  }
+
+  /** How many documents were given up although their last state could not be written. */
+  get unsavedCount(): number {
+    return this.unsaved.size;
   }
 
   /** Disconnect everyone and write every loaded document to disk. */
@@ -1285,7 +1303,11 @@ export class RoomManager {
     const loaded = await Promise.allSettled(this.rooms.values());
     this.rooms.clear();
     const results = await Promise.allSettled(
-      loaded.flatMap((result) => (result.status === 'fulfilled' ? [result.value.destroy()] : [])),
+      loaded.flatMap((result) =>
+        result.status === 'fulfilled'
+          ? [this.finish(`${result.value.projectId}/${result.value.kind}`, result.value)]
+          : [],
+      ),
     );
     for (const result of results) {
       if (result.status === 'rejected')

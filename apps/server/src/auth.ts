@@ -8,11 +8,11 @@
  * (deleting `<dataDir>/secret` invalidates all of them at once).
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmod, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 import type { Role, TokenPayload } from '@tandem/core';
-import { errorCode, isNotFound, isValidId } from './util';
+import { createWhole, isValidId, readFileIfExists } from './util';
 
 const SECRET_BYTES = 32;
 /** Real tokens are ~130 characters; anything much longer is not ours and not worth hashing. */
@@ -30,25 +30,15 @@ export function invitableRoles(role: Role): readonly Role[] {
 
 /**
  * Read a file only this server's user may read, creating it on first run (mode 0600) with what
- * `make` returns. `wx` makes creation exclusive, so two processes racing on first start cannot
- * each write one.
+ * `make` returns. Two processes racing on first start end up with the same content, and a first
+ * start that is interrupted leaves the whole file or none: with half a key no server would start
+ * again.
  */
 export async function loadOrCreatePrivateFile(path: string, make: () => Buffer): Promise<Buffer> {
-  try {
-    return await readFile(path);
-  } catch (err) {
-    if (!isNotFound(err)) throw err;
-  }
+  const found = await readFileIfExists(path);
+  if (found) return found;
   const fresh = make();
-  try {
-    await writeFile(path, fresh, { mode: 0o600, flag: 'wx' });
-  } catch (err) {
-    if (errorCode(err) !== 'EEXIST') throw err;
-    return readFile(path);
-  }
-  // The mode passed to open() is filtered by the umask; make sure it really is 0600.
-  await chmod(path, 0o600).catch(() => undefined);
-  return fresh;
+  return (await createWhole(path, fresh, 0o600)) ? fresh : readFile(path);
 }
 
 /** Read the signing secret, creating it on first run: 32 random bytes. */
