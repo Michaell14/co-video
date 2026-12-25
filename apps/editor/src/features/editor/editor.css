@@ -337,10 +337,12 @@
 }
 /* The work that seems to be shared is not reaching the server: said in the warning colour. */
 .conn[data-status='refused'],
+.conn[data-status='away'],
 .conn[data-status='unsaved'] {
   color: var(--amber);
 }
 .conn[data-status='refused'] i,
+.conn[data-status='away'] i,
 .conn[data-status='unsaved'] i {
   background: var(--amber);
 }

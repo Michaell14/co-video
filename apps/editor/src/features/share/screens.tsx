@@ -1,114 +1,180 @@
 /**
- * The screens around sharing from one's own computer that belong to no project: connecting the
- * hosted editor to the person's server, and what the address of a server itself shows.
+ * The screens that stand in the place of the editor or the home screen: on a phone, in a browser
+ * that cannot edit video, and at the address of somebody's computer without a link to a project.
  */
-import { useEffect, useRef, useState } from 'react';
-import { confirm } from '../../ui/confirm';
+import { TriangleAlert } from 'lucide-react';
+import { useState } from 'react';
+import { navigate } from '../../App';
+import type { Route } from '../../session/links';
 import { Button, toast } from '../../ui/core';
-import type { ConnectLink } from '../../session/links';
-import {
-  connectOwnServer,
-  connectsByItself,
-  mayGoOverInternet,
-  targetHere,
-  targetOverInternet,
-  type ConnectOutcome,
-  type ConnectTarget,
-} from '../../session/ownServer';
+import { copyText } from './copy';
+import { browserHere, canEditHere, isPhone } from './device';
+import { Screen } from './parts';
 
-const SAYS: Record<ConnectOutcome['step'], string> = {
-  connected: 'Your computer is connected.',
-  replaces: 'Another computer is connected already.',
-  refused: 'Your browser does not let this page reach programs on this computer.',
-  nobody: 'Nothing answers on this computer. Is the window with the sharing command still open?',
-  odd: 'Something else answers there, and not Tandem.',
-  other: 'Another Tandem server answers there than the one this link is for.',
-  unaddressed: 'The server there does not know this address.',
-  key: 'The server does not take the key in this link. Use the link its window shows now.',
-  insecure: 'This page has to come over HTTPS to connect to your computer.',
-  cancelled: 'Not connected.',
-};
-
-/** `#/connect`: hands this browser the key of the person's own server, once they press for it. */
-export function ConnectScreen({ link }: { link: ConnectLink }) {
-  const [outcome, setOutcome] = useState<ConnectOutcome | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [asking, setAsking] = useState(false);
-  const cancel = useRef<AbortController | null>(null);
-  const here = targetHere(link);
-  const away = targetOverInternet(link);
-
-  const connect = async (target: ConnectTarget, replace = false): Promise<void> => {
-    const giveUp = new AbortController();
-    cancel.current = giveUp;
-    setBusy(true);
-    let came = await connectOwnServer(target, { cancel: giveUp.signal, replace, onQuestion: setAsking });
-    if (giveUp.signal.aborted) return;
-    if (came.step === 'replaces') {
-      const sure = await confirm({
-        title: 'Replace the connected computer?',
-        message: `This editor shares from ${came.own.base} now. New projects would be shared from ${target.base} instead.`,
-        confirmLabel: 'Replace',
-        signal: giveUp.signal,
-      });
-      if (sure)
-        came = await connectOwnServer(target, {
-          cancel: giveUp.signal,
-          replace: true,
-          onQuestion: setAsking,
-        });
-      if (giveUp.signal.aborted) return;
-    }
-    setBusy(false);
-    setAsking(false);
-    setOutcome(came);
-    if (came.step === 'connected') {
-      toast(SAYS.connected, 'success');
-      // The key goes from the address once it is kept, and not before: a reload goes on from here.
-      location.replace('#/');
-    }
-  };
-
-  useEffect(() => {
-    let left = false;
-    if (here) void connectsByItself(here).then((may) => may && !left && void connect(here));
-    return () => {
-      left = true;
-      cancel.current?.abort();
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
+/** `#/shared`: somebody opened the address of a server itself, without a link to a project. */
+export function SharedScreen() {
   return (
-    <div className="splash" role="main">
-      <h1>Connect your computer</h1>
-      {!here && !away && <p>This link is not complete. Copy all of it from the window where sharing runs.</p>}
-      <p role="status">
-        {asking
-          ? 'Your browser asks whether this page may reach programs on this computer. Allow it.'
-          : outcome && SAYS[outcome.step]}
+    <Screen at="shared" title="Someone shares projects from here">
+      <p className="steps__text">
+        This is the address of someone’s computer, not a link to a project. Ask them for the link from Share.
       </p>
-      {here && (
-        <Button variant="primary" size="lg" busy={busy} onClick={() => void connect(here)}>
-          Connect
+      <div className="sharing__actions">
+        <Button size="lg" onClick={() => navigate(null)}>
+          Back to projects
         </Button>
-      )}
-      {away && (!here || (outcome && mayGoOverInternet(outcome))) && (
-        <Button size="lg" disabled={busy} onClick={() => void connect(away)}>
-          Connect over the internet instead ({new URL(away.base).host})
-        </Button>
-      )}
-      <Button onClick={() => (location.hash = '#/')}>To the projects</Button>
-    </div>
+      </div>
+    </Screen>
   );
 }
 
-/** `#/shared`: somebody opened the address of a server without a link to a project. */
-export function SharedScreen() {
+const copyLink = (): void => void copyText(location.href, 'Link copied');
+
+/** Hand an address on to another device of the same person: the phone knows how, or it is copied. */
+async function sendToMyself(url: string): Promise<void> {
+  if (!navigator.share) return void copyText(url, 'Link copied. Send it to yourself.');
+  try {
+    await navigator.share({ url });
+  } catch (err) {
+    // Closing the phone's own sheet is an answer too.
+    if (!(err instanceof DOMException && err.name === 'AbortError'))
+      toast('This phone could not pass the link on. Copy it instead.', 'error');
+  }
+}
+
+const LOOK_ANYWAY = 'tandem.look-anyway';
+
+/** Somebody has asked to see the editor all the same. It holds for this tab, and over a reload. */
+function useLookAnyway(): [boolean, () => void] {
+  const [anyway, setAnyway] = useState(() => {
+    try {
+      return sessionStorage.getItem(LOOK_ANYWAY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const look = (): void => {
+    setAnyway(true);
+    try {
+      sessionStorage.setItem(LOOK_ANYWAY, '1');
+    } catch {
+      /* it holds until the page is loaded anew */
+    }
+  };
+  return [anyway, look];
+}
+
+/**
+ * What stands in the way of the screen a route asks for on this device, or `null`. Nothing has been
+ * opened or asked for by then, and the address keeps its key: a link can be handed on as it came.
+ */
+export function useInTheWay(route: Route): React.ReactNode {
+  const [anyway, look] = useLookAnyway();
+  const [phone] = useState(isPhone);
+  const [able] = useState(canEditHere);
+  if (anyway || (!phone && able)) return null;
+  if (!phone)
+    return (
+      <Screen at="browser" title="This browser cannot edit video">
+        <p className="steps__text">
+          Tandem needs parts that this browser does not have. Chrome, Edge and Brave have them, in a recent
+          version.
+        </p>
+        <div className="sharing__actions">
+          <Button variant="primary" size="lg" onClick={copyLink}>
+            Copy the link
+          </Button>
+        </div>
+        <p className="screen__small">
+          <button type="button" className="link" onClick={look}>
+            Look at it here anyway
+          </button>
+        </p>
+      </Screen>
+    );
+  if (route.screen === 'project' && route.token)
+    return (
+      <Screen at="phone-project" title="Open this on a computer">
+        <p className="steps__text">
+          {route.by ?? 'Someone'} shared a video project with you. Tandem is made for a wide screen and a
+          mouse. On the computer there is nothing to install and no account.
+        </p>
+        <div className="sharing__actions sharing__actions--stacked">
+          <Button variant="primary" size="lg" onClick={() => void sendToMyself(location.href)}>
+            Send the link to myself
+          </Button>
+          <Button size="lg" onClick={copyLink}>
+            Copy the link
+          </Button>
+        </div>
+        <p className="screen__small">Open it in Chrome, Edge or Brave.</p>
+        <p className="screen__small">
+          <button type="button" className="link" onClick={look}>
+            Look at it here anyway
+          </button>
+        </p>
+      </Screen>
+    );
   return (
-    <div className="splash" role="main">
-      <h1>Someone shares projects from here</h1>
-      <p>To open one, use the link they sent you.</p>
-      <Button onClick={() => (location.hash = '#/')}>To the projects</Button>
+    <Screen at="phone" title="Tandem works on a computer">
+      <p className="steps__text">
+        It is a video editor for a wide screen and a mouse. It is free and runs in the browser.
+      </p>
+      <div className="sharing__actions sharing__actions--stacked">
+        {/* The address of the editor and nothing behind it: what stands there on a connect page is
+            the key to somebody's computer, and good on that computer only. */}
+        <Button
+          variant="primary"
+          size="lg"
+          onClick={() => void sendToMyself(location.origin + location.pathname)}
+        >
+          Send this page to myself
+        </Button>
+      </div>
+      <p className="screen__small">
+        <button type="button" className="link" onClick={look}>
+          Look around anyway
+        </button>
+      </p>
+    </Screen>
+  );
+}
+
+const BAR_CLOSED = 'tandem.browser-bar.v1';
+
+/** Said once, above every screen, in a browser that has the parts and that nobody has tried it in. */
+export function UntestedBrowser() {
+  const [open, setOpen] = useState(() => {
+    if (browserHere().kind === 'chromium' || isPhone() || !canEditHere() || !window.isSecureContext)
+      return false;
+    try {
+      return localStorage.getItem(BAR_CLOSED) !== '1';
+    } catch {
+      return true;
+    }
+  });
+  if (!open) return null;
+  const close = (): void => {
+    setOpen(false);
+    try {
+      localStorage.setItem(BAR_CLOSED, '1');
+    } catch {
+      /* it is said again at the next visit */
+    }
+  };
+  return (
+    <div className="callout callout--warn untested" role="region" aria-label="About this browser">
+      <TriangleAlert />
+      <span>
+        Tandem is tested in Chrome and Edge only. Some things may not work here.
+        {browserHere().kind === 'safari' &&
+          ' Safari also deletes what a website has stored after seven days without a visit: use Chrome or Edge for work you want to keep.'}
+      </span>
+      <Button size="sm" onClick={copyLink}>
+        Copy the link
+      </Button>
+      <Button size="sm" onClick={close}>
+        Go on here
+      </Button>
     </div>
   );
 }

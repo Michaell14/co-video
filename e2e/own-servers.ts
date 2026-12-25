@@ -3,7 +3,15 @@
  * real ones, each with a data directory and a port of its own, and strangers that answer in their
  * place and write down what they are told.
  */
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Browser,
+  type BrowserContext,
+  type BrowserContextOptions,
+  type Locator,
+  type Page,
+} from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -16,6 +24,12 @@ import { noReloads, trackErrors } from './helpers';
 
 const EDITOR_PORT = Number(process.env.TANDEM_E2E_EDITOR_PORT ?? 5273);
 export const HOSTED = `http://localhost:${Number(process.env.TANDEM_E2E_HOSTED_PORT ?? EDITOR_PORT + 100)}/`;
+/**
+ * The same editor under a name that is not this computer's, as far as the editor goes by it: there it
+ * minds what the browser says about programs on this computer, as on the website. To Chromium every
+ * name under `localhost` is this computer, so nothing is asked in earnest. See `localAnswer`.
+ */
+export const WEBSITE = HOSTED.replace('//localhost', '//editor.localhost');
 const SERVER_DIR = joinPath(dirname(fileURLToPath(import.meta.url)), '..', 'apps', 'server');
 
 /** What a test has started and opened, to be put away when it is over, however it ends. */
@@ -54,9 +68,15 @@ export interface OwnServer {
 
 /**
  * Somebody's own server. With `again`, the same one as before: on another port, or on the one named.
- * `outside` is the address other people reach it at, where that is not the one it has here.
+ * `outside` is the address other people reach it at, where that is not the one it has here, and
+ * `editor` the address of the editor it lets in.
  */
-export async function startServer(again?: OwnServer, port?: number, outside?: string): Promise<OwnServer> {
+export async function startServer(
+  again?: OwnServer,
+  port?: number,
+  outside?: string,
+  editor = HOSTED,
+): Promise<OwnServer> {
   const dataDir = again?.dataDir ?? mkdtempSync(joinPath(tmpdir(), 'tandem-own-'));
   if (!again) leave.push(() => rmSync(dataDir, { recursive: true, force: true, maxRetries: 3 }));
   const at = port ?? (await freePort());
@@ -71,7 +91,7 @@ export async function startServer(again?: OwnServer, port?: number, outside?: st
       DATA_DIR: dataDir,
       PUBLIC_URL: outside ?? address,
       TANDEM_CREATE_KEY: key,
-      CORS_ORIGIN: new URL(HOSTED).origin,
+      CORS_ORIGIN: new URL(editor).origin,
       EDITOR_DIST: 'none',
       SITE_DIST: 'none',
     },
@@ -98,7 +118,7 @@ export async function startServer(again?: OwnServer, port?: number, outside?: st
   });
   const { server } = (await answer.json()) as { server: string };
   const id = serverIdOf(Buffer.from(server, 'base64url'));
-  const link = `${HOSTED}#/connect?l=${at}&k=${key}&v=${id}`;
+  const link = `${editor}#/connect?l=${at}&k=${key}&v=${id}`;
   return { address, port: at, id, key, dataDir, connect: link, stop };
 }
 
@@ -210,8 +230,9 @@ export function expectOnlyQuestions(stranger: Stranger, ...secrets: string[]): v
 /** Somebody with a browser of their own, on the hosted editor. */
 export async function person(
   browser: Browser,
+  options?: BrowserContextOptions,
 ): Promise<{ page: Page; context: BrowserContext; errors: string[] }> {
-  const context = await browser.newContext();
+  const context = await browser.newContext(options);
   leave.push(() => context.close());
   await noReloads(context);
   const page = await context.newPage();
@@ -223,6 +244,96 @@ export async function person(
   });
   return { page, context, errors };
 }
+
+/**
+ * Have the browser say `state` when it is asked about programs on this computer, and go on to another
+ * answer with `answerLocal`. The question itself is part of the browser and not of a page: a
+ * test cannot see it, nor press Allow. Meanwhile requests to this computer wait, as they do for a
+ * real question, and after a no they fail.
+ */
+export async function localAnswer(page: Page, state: 'prompt' | 'granted' | 'denied'): Promise<void> {
+  await page.addInitScript((state) => {
+    const w = window as any;
+    const status = Object.assign(new EventTarget(), { state: state as string, onchange: null });
+    let answered: (() => void)[] = [];
+    w.__local = (next: string) => {
+      status.state = next;
+      status.dispatchEvent(new Event('change'));
+      for (const go of answered.splice(0)) go();
+    };
+    const query = navigator.permissions.query.bind(navigator.permissions);
+    navigator.permissions.query = ((what: { name: string }) =>
+      what.name === 'loopback-network' ? Promise.resolve(status) : query(what as any)) as any;
+    const real = window.fetch;
+    window.fetch = async (input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (/^http:\/\/localhost:/.test(url)) {
+        const signal = init?.signal;
+        while (status.state === 'prompt') {
+          w.__asked = true;
+          await new Promise<void>((resolve, reject) => {
+            answered.push(resolve);
+            signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+          });
+        }
+        if (status.state === 'denied') throw new TypeError('Failed to fetch');
+      }
+      return real(input, init);
+    };
+  }, state);
+}
+
+/** The person answers the browser's question, or changes the setting. */
+export const answerLocal = (page: Page, state: 'granted' | 'denied'): Promise<void> =>
+  page.evaluate((state) => (window as any).__local(state), state);
+
+const SHOTS = process.env.TANDEM_SHOTS;
+
+/**
+ * Take a picture of a screen, for whoever works on it, into the folder TANDEM_SHOTS names. Without
+ * that it does nothing. A window of a small laptop and one of an ordinary screen, or the phone it is.
+ */
+export async function look(page: Page, name: string): Promise<void> {
+  if (!SHOTS) return;
+  const before = page.viewportSize()!;
+  const sizes =
+    before.width < 500
+      ? [before]
+      : [
+          { width: 1366, height: 650 },
+          { width: 1440, height: 900 },
+        ];
+  for (const size of sizes) {
+    await page.setViewportSize(size);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${SHOTS}/${name}-${size.width}.png` });
+  }
+  await page.setViewportSize(before);
+}
+
+/** Somebody whose browser lets a page use the clipboard, which a headless one is not asked about. */
+export async function somebody(
+  browser: Browser,
+  options?: BrowserContextOptions,
+): Promise<{ page: Page; context: BrowserContext }> {
+  const { page, context } = await person(browser, options);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  return { page, context };
+}
+export const clipboard = (page: Page): Promise<string> => page.evaluate(() => navigator.clipboard.readText());
+
+export const heading = (page: Page, name: string | RegExp): Locator =>
+  page.getByRole('heading', { level: 1, name });
+export const dialog = (page: Page, name: string | RegExp): Locator => page.getByRole('dialog', { name });
+export const button = (within: Page | Locator, name: string | RegExp): Locator =>
+  within.getByRole('button', { name, exact: typeof name === 'string' });
+export const openShare = (page: Page): Promise<void> => button(page, 'Share').click();
+
+/** Give the person at `page` a name, as they can in their profile. */
+export const rename = (page: Page, name: string): Promise<void> =>
+  page.evaluate((name) => (window as any).tandem.session.renameUser(name), name);
+export const nameProject = (page: Page, name: string): Promise<void> =>
+  page.evaluate((name) => (window as any).tandem.cmd.renameProject(name), name);
 
 export const ready = (page: Page) => page.waitForFunction(() => !!(window as any).tandem?.session?.player);
 export const connected = (page: Page) =>
@@ -263,9 +374,18 @@ export async function newHostedProject(page: Page): Promise<void> {
 export async function connectTo(page: Page, server: OwnServer): Promise<void> {
   await page.goto(server.connect);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await expect.poll(() => hash(page)).toBe('#/');
+  await expect(page.getByRole('heading', { name: 'Your computer is connected' })).toBeVisible();
+  await expect.poll(() => hash(page)).toBe('#/connect');
   // The key is kept, and is nowhere in the address or in what goes back to.
   expect(await page.evaluate(() => localStorage.getItem('tandem.own-server.v1'))).toContain(server.key);
+}
+
+/** Share the open project, from the Share dialog of a connected editor. It is open again after that. */
+export async function shareThis(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Share this project' }).click();
+  await page.waitForFunction(() => (window as any).tandem?.session?.getMeta().shared);
+  await connected(page);
+  await expect(page.getByLabel('Share link')).toHaveValue(/#\/p\/[\w-]+\?t=/);
 }
 
 /** The owner's project, shared from their server, with one title in it. */
@@ -275,9 +395,8 @@ export async function shared(browser: Browser, server: OwnServer): Promise<Page>
   await newHostedProject(page);
   await addTitle(page, 'First');
   await page.getByRole('button', { name: 'Share', exact: true }).click();
-  await page.getByRole('button', { name: 'Publish and share' }).click();
-  await page.waitForFunction(() => (window as any).tandem?.session?.getMeta().shared);
-  await connected(page);
+  await shareThis(page);
+  await page.keyboard.press('Escape');
   return page;
 }
 

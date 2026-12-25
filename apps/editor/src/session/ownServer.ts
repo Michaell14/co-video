@@ -7,7 +7,7 @@
 import { isCreateKey, isServerId, serverOrigin } from '@tandem/core';
 import { homeServer, serverAt, whoAnswers, type Server, type Trouble } from './api';
 import type { ConnectLink } from './links';
-import { heldBack, isLocalAddress, limitForPress, localPermission } from './localNetwork';
+import { heldBack, isLocalAddress, limitForPress, localPermission, pageIsLocal } from './localNetwork';
 import { registry } from './registry';
 
 export interface OwnServer {
@@ -188,7 +188,7 @@ export async function connectsByItself(target: ConnectTarget): Promise<boolean> 
   const own = ownServer.get();
   if (!own || own.key !== target.key || (target.serverId !== null && own.serverId !== target.serverId))
     return false;
-  return !isLocalAddress(target.base) || (await localPermission()) === 'granted';
+  return !isLocalAddress(target.base) || pageIsLocal() || (await localPermission()) === 'granted';
 }
 
 /**

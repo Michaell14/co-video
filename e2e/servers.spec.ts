@@ -22,6 +22,7 @@ import {
   question,
   ready,
   settled,
+  shareThis,
   shared,
   startServer,
   startStranger,
@@ -54,15 +55,15 @@ test.describe('an editor without a server of its own', () => {
     await settled(owner.page);
     // There is nowhere to share it from yet.
     await owner.page.getByRole('button', { name: 'Share', exact: true }).click();
-    const dialog = owner.page.getByRole('dialog', { name: 'Share project' });
-    await expect(dialog).toContainText('No computer is connected');
+    await expect(owner.page.getByRole('dialog', { name: 'Edit this with friends' })).toContainText(
+      'Waiting for your computer.',
+    );
 
     await connectTo(owner.page, server);
     await owner.page.goto(`${HOSTED}#/p/${solo}`);
     await ready(owner.page);
     await owner.page.getByRole('button', { name: 'Share', exact: true }).click();
-    await owner.page.getByRole('button', { name: 'Publish and share' }).click();
-    await connected(owner.page);
+    await shareThis(owner.page);
     const id = await idOf(owner.page);
     expect(id).not.toBe(solo);
     expect(await list(owner.page)).toEqual([
@@ -232,8 +233,7 @@ test.describe('an editor without a server of its own', () => {
       cmd.addAsset(Object.values(session.store.get().assets)[0]);
     });
     await owner.getByRole('button', { name: 'Share', exact: true }).click();
-    await owner.getByRole('button', { name: 'Publish and share' }).click();
-    await connected(owner);
+    await shareThis(owner);
     await owner.waitForFunction(() =>
       (Object.values((window as any).tandem.session.store.get().assets) as any[]).every((a) => a.uploaded),
     );
@@ -291,8 +291,7 @@ test.describe('an editor without a server of its own', () => {
       cmd.addAsset(Object.values(session.store.get().assets)[0]);
     });
     await owner.getByRole('button', { name: 'Share', exact: true }).click();
-    await owner.getByRole('button', { name: 'Publish and share' }).click();
-    await connected(owner);
+    await shareThis(owner);
     await owner.waitForFunction(() =>
       (Object.values((window as any).tandem.session.store.get().assets) as any[]).every((a) => a.uploaded),
     );
@@ -532,7 +531,7 @@ async function publishedInTwoTabs(page: Page, context: BrowserContext, home: str
 
   await page.bringToFront();
   await page.getByRole('button', { name: 'Share', exact: true }).click();
-  await page.getByRole('button', { name: 'Publish and share' }).click();
+  await page.getByRole('button', { name: /^(Publish and share|Share this project)$/ }).click();
   await page.waitForFunction((old) => (window as any).tandem?.session?.id !== old, old);
   await connected(page);
   const id = await idOf(page);
