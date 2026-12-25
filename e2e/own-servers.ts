@@ -373,8 +373,10 @@ export async function newHostedProject(page: Page): Promise<void> {
 /** Connect the editor of `page` to a server the way its window says to: by its link. */
 export async function connectTo(page: Page, server: OwnServer): Promise<void> {
   await page.goto(server.connect);
-  await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Your computer is connected' })).toBeVisible();
+  // A server this browser has the key of already, at another address by now, takes no press.
+  const known = await page.evaluate(() => localStorage.getItem('tandem.own-server.v1'));
+  if (!known?.includes(server.id)) await button(page, 'Connect').click();
+  await expect(heading(page, 'Your computer is connected')).toBeVisible();
   await expect.poll(() => hash(page)).toBe('#/connect');
   // The key is kept, and is nowhere in the address or in what goes back to.
   expect(await page.evaluate(() => localStorage.getItem('tandem.own-server.v1'))).toContain(server.key);

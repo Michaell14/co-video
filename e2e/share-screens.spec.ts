@@ -151,6 +151,8 @@ test.describe('the Share dialog', () => {
     await look(owner, 'pill-host');
     await pill(owner).hover();
     await expect(owner.getByRole('tooltip')).toContainText('your friends cannot reach this project');
+    const news = owner.locator('.topbar [role="status"]');
+    await expect(news).toContainText('Sharing is not running');
     await pill(owner).click();
     const off = dialog(owner, 'Sharing is not running');
     await expect(off.locator('.line__text')).toHaveText('curl -fsSL https://tandem.example/share.sh | sh');
@@ -165,7 +167,9 @@ test.describe('the Share dialog', () => {
     const back = dialog(owner, 'Share project');
     await expect(back).toContainText('Your address has changed. Links you sent before no longer open.');
     await expect(button(back, 'Copy new link')).toBeFocused();
+    // Said once, and by the dialog that is open.
     await expect(back.getByRole('status').first()).toHaveText('This project is shared.');
+    await expect(news).toHaveText('');
     await look(owner, 'share-6-address-changed');
     await owner.keyboard.press('Enter');
     await expect(back).not.toContainText('Your address has changed');
@@ -281,6 +285,49 @@ test.describe('the Share dialog', () => {
     });
   }
 
+  test('speaks of the computer, and not of a server, when that turns a link down', async ({ browser }) => {
+    const server = await startServer();
+    const owner = await shared(browser, server);
+    const { page } = await friendOf(browser, owner);
+    await page.route(`${server.address}/api/projects/**`, (route) =>
+      route.request().method() === 'OPTIONS'
+        ? route.continue()
+        : route.fulfill({
+            status: 401,
+            json: { error: 'invalid token' },
+            headers: { 'Access-Control-Allow-Origin': '*' },
+          }),
+    );
+    await page.reload();
+    await ready(page);
+    await expect(pill(page)).toHaveText('Not syncing: link refused');
+    await expect(page.locator('.toast')).toContainText('Mia’s computer no longer accepts your link');
+    await pill(page).click();
+    const refused = dialog(page, 'Share project');
+    await expect(refused).toContainText('Mia’s computer did not accept this project’s link');
+    await expect(refused).not.toContainText(/server/i);
+    await look(page, 'share-10-refused-link');
+    await page.unroute(`${server.address}/api/projects/**`);
+    await button(refused, 'Try again').click();
+    await expect(page.locator('.toast', { hasText: 'Mia’s computer accepted the link' })).toBeVisible();
+    await expect(refused.getByLabel('Share link')).toBeVisible();
+    await connected(page);
+  });
+
+  test('says why a page that came over plain HTTP reaches nobody', async ({ browser }) => {
+    const server = await startServer();
+    const owner = await shared(browser, server);
+    const { page, context } = await friendOf(browser, owner);
+    await context.addInitScript(() => delete (Crypto.prototype as any).subtle);
+    await page.reload();
+    await ready(page);
+    await openShare(page);
+    await expect(dialog(page, 'Share project')).toContainText(
+      'only be reached from a page that came over HTTPS',
+    );
+    await look(page, 'share-11-insecure');
+  });
+
   test('takes a key that is out of date for what it is', async ({ browser }) => {
     const server = await startServer();
     const { page } = await somebody(browser);
@@ -356,6 +403,54 @@ test.describe('the Share dialog of an editor with a server of its own', () => {
     await openShare(away);
     await expect(dialog(away, 'Share project')).toContainText('No collaboration server found');
     await look(away, 'home-5-no-server');
+  });
+
+  test('tells whoever shares from it that it has stopped, and what is new when it is back', async ({
+    page,
+  }) => {
+    await noReloads(page);
+    // The rooms of the project go by a way that can be cut.
+    let cut = false;
+    const rooms: { close(): Promise<void> }[] = [];
+    await page.routeWebSocket(/\/ws\//, (room) => {
+      if (cut) return void room.close();
+      room.connectToServer();
+      rooms.push(room);
+    });
+    await newProject(page);
+    // This browser holds the key of the server, as after a press on Connect: its person runs it.
+    const keep = (): Promise<void> =>
+      page.evaluate(() =>
+        localStorage.setItem(
+          'tandem.own-server.v1',
+          JSON.stringify({ base: '', serverId: '', key: 'k'.repeat(43), publicUrl: null }),
+        ),
+      );
+    await keep();
+    let outside = 'https://first-lake.example';
+    await says(page, { create: 'key', publicUrl: outside });
+    await page.reload();
+    await connected(page);
+    await openShare(page);
+    await button(page, 'Copy link').click();
+    const field = page.getByLabel('Share link');
+    await expect(field).toHaveValue(/^https:\/\/first-lake\.example\/#\/p\//);
+    await expect(dialog(page, 'Share project')).toContainText('while the command window is open');
+    await expect(page.getByText('Your address has changed')).toHaveCount(0);
+
+    cut = true;
+    await says(page, null);
+    for (const room of rooms) await room.close();
+    const off = dialog(page, 'Sharing is not running');
+    await expect(off.locator('.line__text')).toHaveText('pnpm share', { timeout: 60_000 });
+    await look(page, 'home-6-not-running');
+    outside = 'https://second-lake.example';
+    await page.unroute('**/api/health');
+    await says(page, { create: 'key', publicUrl: outside });
+    cut = false;
+    await expect(page.getByText('Your address has changed.')).toBeVisible({ timeout: 60_000 });
+    await button(page, 'Copy new link').click();
+    await expect(field).toHaveValue(/^https:\/\/second-lake\.example\/#\/p\//);
   });
 
   test('never shows what a browser says of a request without an answer', async ({ page }) => {
