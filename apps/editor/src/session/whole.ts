@@ -29,8 +29,8 @@ export function notUploaded(project: Project): Project {
 }
 
 /** A copy of a project to make a new one of, under a name that tells the two apart. */
-export function copyOfProject(source: Project): Project {
+export function copyOfProject(source: Project, rename = (name: string) => `${name} copy`): Project {
   const whole = rootOf(source);
-  const name = `${whole.settings.name} copy`;
+  const name = rename(whole.settings.name);
   return notUploaded({ ...whole, settings: { ...whole.settings, name } });
 }

@@ -8,7 +8,7 @@
  *    their own OPFS in the background, so the first frame shows in a moment and scrubbing gets fast.
  */
 import type { MediaLocation, MediaResolver } from '@tandem/engine';
-import { api, isRefusal, serverBase } from './api';
+import { errorIn, homeServer, isRefusal, type Server } from './api';
 
 export interface MediaStatus {
   /** A full local copy exists. */
@@ -142,27 +142,23 @@ async function saveToDevice(
   }
 }
 
-/**
- * Whether a refusal is the collaboration server's own (`{ "error": … }`), and not the error page
- * of whatever stands in front of it, which knows nothing of what the server holds.
- */
-async function saidByServer(res: Response): Promise<boolean> {
-  const body: unknown = await res.json().catch(() => null);
-  return typeof (body as { error?: unknown } | null)?.error === 'string';
-}
-
 export interface RemoteAccess {
   projectId: string;
   token: string;
   canWrite: boolean;
+  /** The server that has the project. The home server when it is not said. */
+  server?: Server;
 }
+
+/** Whoever has the project states how large its files are. Without a word on it, this is the most. */
+const DOWNLOAD_MAX = 4 * 1024 ** 3;
 
 export class MediaStore {
   private readonly files = new Map<string, File>();
   private readonly status = new Map<string, MediaStatus>();
   private readonly listeners = new Set<Listener>();
   private dir: Promise<FileSystemDirectoryHandle | null> | null = null;
-  private remote: RemoteAccess | null = null;
+  private remote: (RemoteAccess & { server: Server }) | null = null;
   private readonly uploads = new Map<string, AbortController>();
   private readonly downloads = new Map<string, AbortController>();
   private readonly proxies = new Map<string, File>();
@@ -188,7 +184,8 @@ export class MediaStore {
   constructor(private readonly projectId: string) {}
 
   setRemote(remote: RemoteAccess | null): void {
-    this.remote = remote;
+    const server = remote && (remote.server ?? homeServer());
+    this.remote = remote && server && { ...remote, server };
   }
 
   // ───────────────────────────────────────────────────────────── status ──
@@ -482,7 +479,9 @@ export class MediaStore {
         return proxy ? { blob: local, proxy } : { blob: local };
       }
       if (this.remote && uploaded(assetId)) {
-        return { url: api.mediaUrl(this.remote.projectId, assetId, this.remote.token) };
+        const { server, projectId, token } = this.remote;
+        const url = server.mediaUrl(projectId, assetId, token);
+        return server.fetch ? { url, fetch: server.fetch } : { url };
       }
       return null;
     };
@@ -514,8 +513,7 @@ export class MediaStore {
     if (!file) return 'retry';
     const ctrl = new AbortController();
     this.uploads.set(assetId, ctrl);
-    const url = `${serverBase()}/api/projects/${remote.projectId}/media/${assetId}`;
-    const auth = { Authorization: `Bearer ${remote.token}` };
+    const { server, projectId, token } = remote;
     try {
       this.patch(assetId, { uploading: 0, transferError: null });
       // The upload stands where the server last said it does, and that is what the bar shows.
@@ -525,7 +523,7 @@ export class MediaStore {
         this.patch(assetId, { uploading: share });
         return state;
       };
-      const head = await fetch(`${url}?probe`, { method: 'HEAD', headers: auth, signal: ctrl.signal });
+      const head = await server.probeMedia(projectId, assetId, token, ctrl.signal);
       // A question that was not answered leaves the beginning to start from. If the server holds
       // something after all, it refuses the first request and names the place to go on from.
       let state: UploadState = head.ok ? heard(head) : { offset: 0, complete: false };
@@ -534,21 +532,17 @@ export class MediaStore {
       // server has completed it, so the upload goes on until the server says that it has.
       while (!state.complete) {
         const { offset } = state;
-        const res = await fetch(url, {
-          method: 'PUT',
-          headers: {
-            ...auth,
-            'Upload-Offset': String(offset),
-            'Upload-Length': String(file.size),
-            'Content-Type': mime || 'application/octet-stream',
-          },
+        const piece = {
+          offset,
+          total: file.size,
+          mime: mime || 'application/octet-stream',
           // Nothing is left to send when the server already holds every byte, and a request is
           // made all the same. A server that could not complete the asset when the last byte
           // came in (its disk was full, it was stopped) does so on a request that adds nothing.
           // An empty file is stored the same way.
           body: file.slice(offset, Math.min(file.size, offset + CHUNK)),
-          signal: ctrl.signal,
-        });
+        };
+        const res = await server.putMedia(projectId, assetId, token, piece, ctrl.signal);
         if (res.status === 409) {
           // The server has a different idea of where we are: follow it.
           if (++conflicts > 5) throw new Error('Upload kept desynchronising');
@@ -584,9 +578,7 @@ export class MediaStore {
     if (!remote || this.destroyed) return null;
     try {
       // The same question an upload starts with: answered for a file that is not there, too.
-      const url = `${serverBase()}/api/projects/${remote.projectId}/media/${assetId}?probe`;
-      const auth = { Authorization: `Bearer ${remote.token}` };
-      const res = await fetch(url, { method: 'HEAD', headers: auth, signal });
+      const res = await remote.server.probeMedia(remote.projectId, assetId, remote.token, signal);
       if (res.ok) return res.headers.get('Upload-Complete') === '1';
       return isRefusal(res.status) ? false : null;
     } catch {
@@ -596,8 +588,12 @@ export class MediaStore {
 
   // ─────────────────────────────────────────────────────────── download ──
 
-  /** Cache a server-hosted asset into OPFS. Safe to call repeatedly. */
-  async download(assetId: string): Promise<TransferResult> {
+  /**
+   * Cache a server-hosted asset into OPFS. Safe to call repeatedly. `size` is how large the project
+   * says the file is. A server that is not our own is held to it: what sends more than that is not
+   * sending the file, and could fill the disk.
+   */
+  async download(assetId: string, size = 0): Promise<TransferResult> {
     const remote = this.remote;
     if (!remote || this.downloads.has(assetId) || this.destroyed) return 'retry';
     if (await this.readLocal(assetId)) return 'done';
@@ -608,8 +604,10 @@ export class MediaStore {
     let writable: FileSystemWritableFileStream | null = null;
     try {
       this.patch(assetId, { downloading: 0, transferError: null });
-      const res = await fetch(api.mediaUrl(remote.projectId, assetId, remote.token), { signal: ctrl.signal });
-      if (res.status === 404 && (await saidByServer(res)) && this.onMissing(assetId)) {
+      const { server } = remote;
+      const res = await server.getMedia(remote.projectId, assetId, remote.token, ctrl.signal);
+      // Only the server itself knows what it holds, not the error page of what stands in front of it.
+      if (res.status === 404 && (await errorIn(res)) !== null && this.onMissing(assetId)) {
         this.patch(assetId, { downloading: null });
         return 'done';
       }
@@ -618,6 +616,7 @@ export class MediaStore {
         throw isRefusal(res.status) ? new TransferRefused(message) : new Error(message);
       }
       const total = Number(res.headers.get('Content-Length') ?? 0);
+      const most = server.explicit ? size || DOWNLOAD_MAX : Infinity;
       const handle = await dir.getFileHandle(assetId, { create: true });
       // Written in place: until the stream is closed the file reads as empty, which `readStored`
       // treats as absent, so a partial download is never mistaken for the asset.
@@ -628,8 +627,12 @@ export class MediaStore {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        await writable.write(value);
         got += value.byteLength;
+        if (got > most) {
+          void reader.cancel().catch(() => {});
+          throw new TransferRefused('Download failed (the file is larger than the project says)');
+        }
+        await writable.write(value);
         const now = performance.now();
         if (total && now - lastReport > 200) {
           lastReport = now;
@@ -646,7 +649,9 @@ export class MediaStore {
       await writable?.abort().catch(() => {});
       await dir.removeEntry(assetId).catch(() => {});
       this.patch(assetId, { downloading: null });
-      return ctrl.signal.aborted ? 'retry' : this.transferFailed(assetId, err, 'Download');
+      if (ctrl.signal.aborted) return 'retry';
+      if (!(err instanceof TransferRefused)) remote.server.lose();
+      return this.transferFailed(assetId, err, 'Download');
     } finally {
       this.downloads.delete(assetId);
     }
@@ -697,22 +702,45 @@ export async function deleteProjectMedia(projectId: string): Promise<void> {
  */
 export async function copyProjectMedia(fromId: string, toId: string, assetIds: string[]): Promise<void> {
   try {
-    const root = await navigator.storage.getDirectory();
-    const app = await root.getDirectoryHandle('tandem', { create: true });
-    const from = await app.getDirectoryHandle(fromId);
-    const to = await app.getDirectoryHandle(toId, { create: true });
-    for (const id of assetIds) {
-      try {
-        const file = await (await from.getFileHandle(id)).getFile();
-        if (file.size === 0) continue;
-        const dest = await to.getFileHandle(id, { create: true });
-        await file.stream().pipeTo(await dest.createWritable());
-      } catch {
-        await to.removeEntry(id).catch(() => {});
-      }
-    }
+    const { from, to } = await directories(fromId, toId);
+    for (const id of assetIds) await copyFile(from, to, id).catch(() => {});
   } catch (err) {
     console.warn('[media] could not copy project media', err);
+  }
+}
+
+/** The same for a copy that is worth nothing unless all of it is there: throws at the first file that fails. */
+export async function copyAllProjectMedia(fromId: string, toId: string, assetIds: string[]): Promise<void> {
+  if (!assetIds.length) return;
+  const { from, to } = await directories(fromId, toId);
+  for (const id of assetIds) await copyFile(from, to, id);
+}
+
+async function directories(
+  fromId: string,
+  toId: string,
+): Promise<{ from: FileSystemDirectoryHandle; to: FileSystemDirectoryHandle }> {
+  const root = await navigator.storage.getDirectory();
+  const app = await root.getDirectoryHandle('tandem', { create: true });
+  return {
+    from: await app.getDirectoryHandle(fromId),
+    to: await app.getDirectoryHandle(toId, { create: true }),
+  };
+}
+
+async function copyFile(
+  from: FileSystemDirectoryHandle,
+  to: FileSystemDirectoryHandle,
+  id: string,
+): Promise<void> {
+  const file = await (await from.getFileHandle(id)).getFile();
+  if (file.size === 0) return;
+  try {
+    const dest = await to.getFileHandle(id, { create: true });
+    await file.stream().pipeTo(await dest.createWritable());
+  } catch (err) {
+    await to.removeEntry(id).catch(() => {});
+    throw err;
   }
 }
 

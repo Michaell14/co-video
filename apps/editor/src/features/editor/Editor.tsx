@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { canEdit } from '@tandem/core';
 import { Splash, navigate } from '../../App';
+import { isHosted } from '../../session/api';
 import { SessionContext, setCurrentSession, useSession, useSessionMeta } from '../../session/hooks';
-import { Session } from '../../session/session';
+import type { ProjectLink } from '../../session/links';
+import { takeShareRequest } from '../../session/moves';
+import { Session, type DeniedBy } from '../../session/session';
 import { NEEDS_NEWER_VERSION } from '../../session/sync';
 import { NEWER_NOTICE } from '../../state/access';
 import { cmd } from '../../state/commands';
@@ -35,7 +38,11 @@ import { TopBar } from './TopBar';
 import { DragLayer } from '../../ui/dnd';
 import './editor.css';
 
-export function Editor({ projectId, token }: { projectId: string; token: string | null }) {
+export function Editor({ link }: { link: ProjectLink }) {
+  const { projectId, token, server, serverId, by } = link;
+  // In the hosted editor a link can lead to a question, and to a computer that is switched off. Whoever
+  // follows it a second time means it to be tried again.
+  const asked = isHosted() && token ? link : null;
   const [session, setSession] = useState<Session | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Bumped when the session asks to be opened afresh (it had to throw its local copy away).
@@ -46,7 +53,7 @@ export function Editor({ projectId, token }: { projectId: string; token: string 
     let opened: Session | null = null;
     // Aborting closes the session, whether it is open by then or still opening.
     const closing = new AbortController();
-    Session.open(projectId, token, closing.signal)
+    Session.open(projectId, { token, server, serverId, by }, closing.signal)
       .then((s) => {
         if (cancelled) return;
         opened = s;
@@ -61,6 +68,10 @@ export function Editor({ projectId, token }: { projectId: string; token: string 
         const hideToken = (): void => history.replaceState(null, '', `#/p/${projectId}`);
         if (s.linkPending) s.onLinkJudged = hideToken;
         else if (token) hideToken();
+        if (takeShareRequest(projectId)) useUI.getState().set({ dialog: 'share' });
+        // Published in another tab: this one goes to where the project is now.
+        s.onMoved = (to) => navigate(to);
+        if (s.movedTo) navigate(s.movedTo);
       })
       .catch((err) => {
         console.error(err);
@@ -89,7 +100,8 @@ export function Editor({ projectId, token }: { projectId: string; token: string 
       }
       closing.abort();
     };
-  }, [projectId, token, reloads]);
+    // The same link with another server in it is another way to the project, and is opened again.
+  }, [projectId, token, server, serverId, asked, reloads]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (error) {
     return (
@@ -106,6 +118,15 @@ export function Editor({ projectId, token }: { projectId: string; token: string 
     </SessionContext.Provider>
   );
 }
+
+/** Why a project is not opened, where it is the link or the page that is the matter. */
+const DENIED_BY: Record<DeniedBy, string> = {
+  'incomplete-link':
+    'This link is not complete: the part that says whose computer the project is on is missing. Ask for it again and copy all of it.',
+  'other-computer':
+    'This link leads to another computer than the one this project was shared from. Nothing was sent and nothing was changed.',
+  'needs-https': 'A shared project can only be opened on a page that came over HTTPS.',
+};
 
 /** How long a project may be on its way before the way back is offered beside the wait. */
 const ARRIVAL_PATIENCE_MS = 5000;
@@ -148,6 +169,9 @@ function Workspace() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // Published in another tab: this one is on its way there, and nothing more is to be done here.
+  if (meta.movedTo) return <Splash label="Opening project" steady />;
+
   if (meta.denied) {
     // On a project its owner deleted the server has said its last word: the screen says so, and
     // there is nothing to wait for and nothing to ask again.
@@ -165,7 +189,9 @@ function Workspace() {
               ? 'The collaboration server no longer accepts the link to it, and nothing of it is stored on this device.'
               : outdated
                 ? NEEDS_NEWER_VERSION
-                : 'It is not stored on this device, and the link either expired or the collaboration server cannot be reached.'}
+                : meta.deniedBy
+                  ? DENIED_BY[meta.deniedBy]
+                  : 'It is not stored on this device, and the link either expired or the collaboration server cannot be reached.'}
           {meta.unlisted && (
             <>
               <br />
@@ -173,7 +199,7 @@ function Workspace() {
             </>
           )}
         </p>
-        {!gone && !outdated && !meta.online && (
+        {!gone && !outdated && !meta.online && !meta.deniedBy && (
           <div className="splash__label">Still trying to reach the server…</div>
         )}
         <div className="splash__actions">

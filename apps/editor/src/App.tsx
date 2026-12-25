@@ -1,21 +1,14 @@
 import { TriangleAlert } from 'lucide-react';
 import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Home } from './features/home/Home';
+import { ConnectScreen, SharedScreen } from './features/share/screens';
+import { readRoute, type Route } from './session/links';
+import { sweepMoved } from './session/projects';
 import { ContextMenuLayer, ToastLayer, TooltipLayer } from './ui/core';
 
 const Editor = lazy(() => import('./features/editor/Editor').then((m) => ({ default: m.Editor })));
 
-export interface Route {
-  projectId: string | null;
-  token: string | null;
-}
-
-function parseHash(): Route {
-  const m = /^#\/p\/([A-Za-z0-9_-]+)(?:\?(.*))?$/.exec(location.hash);
-  if (!m) return { projectId: null, token: null };
-  const params = new URLSearchParams(m[2] ?? '');
-  return { projectId: m[1], token: params.get('t') };
-}
+const parseHash = (): Route => readRoute(location.hash);
 
 export function navigate(projectId: string | null): void {
   location.hash = projectId ? `#/p/${projectId}` : '#/';
@@ -27,6 +20,10 @@ export function App() {
     const onHash = () => setRoute(parseHash());
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  useEffect(() => {
+    void sweepMoved();
   }, []);
 
   useEffect(() => {
@@ -45,13 +42,16 @@ export function App() {
     };
   }, []);
 
-  const screen = route.projectId ? (
-    <Suspense fallback={<Splash label="Loading editor" />}>
-      <Editor key={route.projectId} projectId={route.projectId} token={route.token} />
-    </Suspense>
-  ) : (
-    <Home />
-  );
+  let screen: ReactNode;
+  if (route.screen === 'project') {
+    screen = (
+      <Suspense fallback={<Splash label="Loading editor" />}>
+        <Editor key={route.projectId} link={route} />
+      </Suspense>
+    );
+  } else if (route.screen === 'connect') screen = <ConnectScreen link={route} />;
+  else if (route.screen === 'shared') screen = <SharedScreen />;
+  else screen = <Home />;
   return (
     <ErrorBoundary>
       {window.isSecureContext ? (
@@ -111,7 +111,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
         </p>
         <code className="splash__detail">{this.state.error.message.split('\n')[0]}</code>
         <div className="splash__actions">
-          {parseHash().projectId && (
+          {parseHash().screen === 'project' && (
             // The way out when it is this project that fails, and reloading only fails again.
             <button
               className="btn btn--ghost btn--lg"

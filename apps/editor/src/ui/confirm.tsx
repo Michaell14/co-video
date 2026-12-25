@@ -14,6 +14,8 @@ export interface ConfirmOptions {
   cancelLabel?: string;
   /** The action destroys something: the safe button is the default one. */
   danger?: boolean;
+  /** Takes the question back, unanswered: what it was about is gone. That counts as a no. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -33,6 +35,8 @@ export function confirm(opts: ConfirmOptions): Promise<boolean> {
       host.remove();
       resolve(ok);
     };
+    if (opts.signal?.aborted) return answer(false);
+    opts.signal?.addEventListener('abort', () => answer(false), { once: true });
     root.render(<ConfirmDialog {...opts} onAnswer={answer} />);
   });
 }

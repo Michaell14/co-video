@@ -26,7 +26,10 @@ import {
   type ProjectSettings,
 } from '@tandem/core';
 import { Logo, navigate } from '../../App';
-import { serverAvailable } from '../../session/api';
+import { homeServer } from '../../session/api';
+import { readPasted } from '../../session/links';
+import { ownServer } from '../../session/ownServer';
+import { answers, publishPlace } from '../../session/place';
 import { getUser, registry, setUser, type ProjectEntry } from '../../session/registry';
 import { createProject, deleteLocalProject } from '../../session/projects';
 import { confirm } from '../../ui/confirm';
@@ -120,10 +123,13 @@ export function Home() {
 
   useEffect(() => {
     document.title = 'Tandem';
-    void serverAvailable(true).then(setOnline);
+    const look = () => void publishPlace(true).then((place) => setOnline(answers(place.state)));
+    look();
+    const forget = ownServer.subscribe(look);
     // Warm the editor bundle while the user decides what to open, so opening a project is instant.
     const idle = window.requestIdleCallback ?? ((fn: () => void) => setTimeout(fn, 600));
     idle(() => void import('../editor/Editor'));
+    return forget;
   }, []);
 
   const create = async (by: string, settings: Partial<ProjectSettings>) => {
@@ -715,13 +721,19 @@ function JoinDialog({ onClose }: { onClose: () => void }) {
   // Said at the field, where the person is looking, and until the link is changed.
   const [refused, setRefused] = useState(false);
   const problem = useId();
-  const go = () => {
-    const m = /#\/p\/([A-Za-z0-9_-]+)(\?.*)?$/.exec(link.trim());
-    if (!m) {
-      setRefused(true);
-      return;
+  const go = async () => {
+    const health = await homeServer()?.health();
+    const pasted = readPasted(link, health?.publicUrl);
+    if (!pasted) setRefused(true);
+    else if ('here' in pasted) location.hash = pasted.here;
+    else {
+      const { host, url } = pasted.elsewhere;
+      const sure = await confirm({
+        title: `This link opens at ${host}. Open it there?`,
+        confirmLabel: 'Open',
+      });
+      if (sure) location.assign(url);
     }
-    location.hash = `#/p/${m[1]}${m[2] ?? ''}`;
   };
   return (
     <Dialog
@@ -732,7 +744,7 @@ function JoinDialog({ onClose }: { onClose: () => void }) {
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={go} disabled={!link.trim()}>
+          <Button variant="primary" onClick={() => void go()} disabled={!link.trim()}>
             Join
           </Button>
         </>
@@ -751,7 +763,7 @@ function JoinDialog({ onClose }: { onClose: () => void }) {
           }}
           placeholder="https://…/app/#/p/…"
           autoFocus
-          onEnter={go}
+          onEnter={() => void go()}
           ariaLabel="Share link"
           style={{ height: 32 }}
           invalid={refused}

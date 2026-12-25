@@ -6,7 +6,7 @@
 import { IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
 import { parseProjectFile, ProjectStore, whyNotRead, type Project } from '@tandem/core';
-import { api } from '../../session/api';
+import { NotReached, serverOf } from '../../session/api';
 import { copyProjectMedia } from '../../session/mediaStore';
 import { createProject, deleteLocalProject, idbName, whenSynced } from '../../session/projects';
 import { registry, type ProjectEntry } from '../../session/registry';
@@ -92,7 +92,10 @@ export async function deleteFromServer(entry: ProjectEntry, keepCopy: boolean): 
     );
   }
   try {
-    await api.deleteProject(entry.id, entry.token, AbortSignal.timeout(DELETE_TIMEOUT_MS));
+    // The server the project is on, and no other: it is shown the owner's link.
+    const server = serverOf(entry);
+    if (!server) throw new NotReached();
+    await server.deleteProject(entry.id, entry.token, AbortSignal.timeout(DELETE_TIMEOUT_MS));
   } catch (err) {
     throw new Error(whyNotDeleted(err));
   }
@@ -106,5 +109,5 @@ export async function deleteFromServer(entry: ProjectEntry, keepCopy: boolean): 
 export async function afterDeletedFromServer(entry: ProjectEntry, keepCopy: boolean): Promise<void> {
   if (!keepCopy) return deleteLocalProject(entry.id);
   registry.dropLinkAside(entry.id);
-  registry.upsert({ id: entry.id, token: null, role: undefined });
+  registry.unlink(entry.id);
 }

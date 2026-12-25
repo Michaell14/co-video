@@ -1,7 +1,14 @@
 /** The list of projects this browser knows about, plus the local user's identity. */
-import { colorForId, newId, randomUserName, type PresenceUser, type Role } from '@tandem/core';
+import {
+  colorForId,
+  isRandomUserName,
+  newId,
+  randomUserName,
+  type PresenceUser,
+  type Role,
+} from '@tandem/core';
 import { claimedRole, isRole, outranks } from './access';
-import { readUser } from './presence';
+import { readUser, UNNAMED } from './presence';
 
 export interface ProjectEntry {
   id: string;
@@ -12,6 +19,19 @@ export interface ProjectEntry {
   token: string | null;
   /** What `token` allows, as the server last confirmed it. Absent in entries from before it was kept. */
   role?: Role;
+  /**
+   * Where `token` is good, in the hosted editor: the origin of the server and the id it is known by
+   * for good. Both come and go with the token. An editor with a server of its own has neither.
+   */
+  server?: string;
+  serverId?: string;
+  /** Who shared the project, by the name in the link it was joined with. Goes with the token. */
+  by?: string;
+  /**
+   * The public address the last link to the project was made with here. Links with another one
+   * than the server has now lead nowhere any more. Goes with the token.
+   */
+  sharedAt?: string;
   /**
    * The shared project this was a copy of was deleted from the server by its owner. What this
    * device holds of it is all there is: a local project from now on, and its card says why.
@@ -34,7 +54,21 @@ export interface LinkAside {
   token: string;
   role: Role;
   refusedAt: number;
+  /** The server that refused it, as in `ProjectEntry`. The link is shown to no other. */
+  server?: string;
+  serverId?: string;
+  by?: string;
 }
+
+/** What an entry without a link says of one: nothing. A link leaves with all that belongs to it. */
+const NO_LINK = {
+  token: null,
+  role: undefined,
+  server: undefined,
+  serverId: undefined,
+  by: undefined,
+  sharedAt: undefined,
+} satisfies Partial<ProjectEntry>;
 
 /**
  * Whether this device holds the owner's link to a shared project, as far as it can tell: the role
@@ -112,7 +146,12 @@ function readAside(): Map<string, LinkAside> {
       for (const [id, link] of Object.entries(all as Record<string, Partial<LinkAside> | null>)) {
         if (typeof link?.token !== 'string' || !link.token) continue;
         const role = isRole(link.role) ? link.role : (claimedRole(link.token) ?? 'viewer');
-        asideCache.set(id, { token: link.token, role, refusedAt: Number(link.refusedAt) || 0 });
+        const kept: LinkAside = { token: link.token, role, refusedAt: Number(link.refusedAt) || 0 };
+        for (const field of ['server', 'serverId', 'by'] as const) {
+          const value = link[field];
+          if (typeof value === 'string') kept[field] = value;
+        }
+        asideCache.set(id, kept);
       }
     }
   } catch {
@@ -204,11 +243,29 @@ export const registry = {
     const before = registry.linkAside(id);
     // Of two refused links, the one that allows more is the one worth trying again.
     if (!before || !outranks(before.role, role)) {
-      const link: LinkAside = { token: entry.token, role, refusedAt: Date.now() };
+      const { token, server, serverId, by } = entry;
+      const link: LinkAside = { token, role, refusedAt: Date.now(), server, serverId, by };
       if (!writeAside(new Map(readAside()).set(id, link))) return false;
     }
-    registry.upsert({ id, token: null, role: undefined });
+    registry.unlink(id);
     return true;
+  },
+  /** Take a project's link out of its entry, and what belongs to it: a local project from now on. */
+  unlink(id: string, more: Partial<ProjectEntry> = {}): void {
+    registry.upsert({ ...more, id, ...NO_LINK });
+  },
+  /**
+   * A server has another address than before: everything that is on it is there from now on, the
+   * links that were set aside included.
+   */
+  moveServer(serverId: string, server: string): void {
+    const moves = (at: { server?: string; serverId?: string }): boolean =>
+      at.serverId === serverId && at.server !== server;
+    const list = read();
+    if (list.some(moves)) write(list.map((p) => (moves(p) ? { ...p, server } : p)));
+    const aside = Array.from(readAside());
+    if (aside.some(([, link]) => moves(link)))
+      writeAside(new Map(aside.map(([id, link]) => [id, moves(link) ? { ...link, server } : link])));
   },
   /**
    * The way back: the server takes the link again and the project's entry carries one once more,
@@ -255,6 +312,12 @@ export function getUser(): PresenceUser {
   const user = { id, name: randomUserName(), color: colorForId(id) };
   setUser(user);
   return user;
+}
+
+/** The name this person has given themselves, or `null` while they go by the one made up for them. */
+export function typedName(): string | null {
+  const { name } = getUser();
+  return isRandomUserName(name) || name === UNNAMED ? null : name;
 }
 
 export function setUser(user: PresenceUser): void {

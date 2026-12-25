@@ -143,7 +143,8 @@ export class SyncProvider {
   private toldTooNew = false;
   /** The project is written in a layout this build does not read: see `onOutdated`. */
   outdated = false;
-  private readonly url: string;
+  /** Where to connect to is being found out: see `address`. */
+  private looking = false;
   /**
    * Trying again at once has no prospect: the server will not take what this client holds, or will
    * not load the document at all. Set by a close with code 1009, or from outside when the reason
@@ -152,11 +153,16 @@ export class SyncProvider {
   patient = false;
 
   constructor(
-    url: string,
+    /**
+     * The address of the room. A function is asked for it before every attempt, and gives `null`
+     * when there is nobody to connect to for now: then the attempt has failed, and no socket was
+     * opened. That is for a server that has to show who it is before it is sent an address with a
+     * link in it.
+     */
+    private readonly address: string | (() => Promise<string | null>),
     private readonly doc: Y.Doc,
     private readonly opts: Options = {},
   ) {
-    this.url = namingSchema(url);
     doc.on('update', this.onDocUpdate);
     opts.awareness?.on('update', this.onAwarenessUpdate);
     if (typeof window !== 'undefined') {
@@ -173,11 +179,30 @@ export class SyncProvider {
   }
 
   private connect(): void {
-    if (this.destroyed || this.over || this.ws) return;
+    if (this.destroyed || this.over || this.ws || this.looking) return;
     this.setStatus('connecting');
+    if (typeof this.address === 'string') this.open(this.address);
+    else void this.look(this.address);
+  }
+
+  private async look(address: () => Promise<string | null>): Promise<void> {
+    this.looking = true;
+    const url = await address().catch(() => null);
+    this.looking = false;
+    if (this.destroyed) return;
+    if (url !== null) {
+      this.open(url);
+      return;
+    }
+    this.setStatus('offline');
+    if (this.retry >= 2) this.opts.onRefused?.();
+    this.schedule();
+  }
+
+  private open(url: string): void {
     let ws: WebSocket;
     try {
-      ws = new WebSocket(this.url);
+      ws = new WebSocket(namingSchema(url));
     } catch {
       this.schedule();
       return;
@@ -346,13 +371,18 @@ export class SyncProvider {
   }
 
   private onOnline = (): void => {
+    this.retry = 0;
+    this.tryNow();
+  };
+
+  /** Make the next attempt now instead of when its turn comes, if one is due. */
+  tryNow(): void {
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    this.retry = 0;
     this.connect();
-  };
+  }
 
   private onPageHide = (): void => {
     const aw = this.opts.awareness;

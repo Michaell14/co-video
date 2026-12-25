@@ -12,9 +12,8 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { canEdit, initials, USER_COLORS, type Role, type VersionInfo } from '@tandem/core';
 import { navigate } from '../../App';
-import { api } from '../../session/api';
+import { isHosted } from '../../session/api';
 import { usePeers, useSession, useSessionMeta } from '../../session/hooks';
-import { deleteLocalProject } from '../../session/projects';
 import { projectOfVersion } from '../../session/whole';
 import { refuseEdit } from '../../state/access';
 import { confirm } from '../../ui/confirm';
@@ -83,14 +82,11 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
   const publish = async () => {
     setBusy(true);
     try {
-      const old = session.id;
       const id = await session.publish();
       toast('Project published — you can now invite people', 'success');
       keepKeyboardOnShare(id);
       onClose();
       navigate(id);
-      // The local-only copy has been moved; forget its old identity.
-      setTimeout(() => void deleteLocalProject(old), 1500);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not publish', 'error');
       setBusy(false);
@@ -160,6 +156,17 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     );
+  } else if (!meta.shared && isHosted() && meta.place !== 'ready') {
+    body = (
+      <div className="share__state">
+        <CloudOff />
+        <b>{meta.place === 'none' ? 'No computer is connected' : 'Your computer is not connected'}</b>
+        <p>
+          This project is on this device only. To share it, run the sharing command on your computer and open
+          the link it shows.
+        </p>
+      </div>
+    );
   } else if (!meta.online && !meta.shared) {
     body = (
       <div className="share__state">
@@ -169,6 +176,18 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
           Tandem is running in local mode: this project lives in your browser only. To edit with other people,
           run the bundled server (<code>pnpm start</code>) or host it somewhere everyone can reach, then
           reload.
+        </p>
+      </div>
+    );
+  } else if (!meta.shared && meta.place !== 'ready') {
+    body = (
+      <div className="share__state">
+        <CloudOff />
+        <b>This project is only on this device</b>
+        <p>
+          {meta.place === 'closed'
+            ? 'This server does not take new projects.'
+            : 'Only the person who runs this server can share new projects from it.'}
         </p>
       </div>
     );
@@ -282,20 +301,20 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
   const [deleting, setDeleting] = useState<string | null>(null);
   const nameRow = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const token = session.token;
+  const { token, server } = session;
 
   const load = () => {
-    if (!token || !meta.shared) return;
-    api.versions(session.id, token).then(setVersions, () => setVersions([]));
+    if (!token || !server || !meta.shared) return;
+    server.versions(session.id, token).then(setVersions, () => setVersions([]));
   };
-  useEffect(load, [token, meta.shared, session.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(load, [token, server, meta.shared, session.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async () => {
     // Enter in the name field asks as the button does, and has no button to be refused by.
-    if (!token || saving || restoring !== null || deleting !== null) return;
+    if (!token || !server || saving || restoring !== null || deleting !== null) return;
     setSaving(true);
     try {
-      await api.saveVersion(
+      await server.saveVersion(
         session.id,
         token,
         name.trim() || `Version ${savedAt(Date.now())}`,
@@ -312,7 +331,7 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
   };
 
   const restore = async (v: VersionInfo) => {
-    if (!token) return;
+    if (!token || !server) return;
     const go = await confirm({
       title: `Restore “${v.name}”?`,
       message: 'The current state of the project is replaced for everyone in it. You can undo it.',
@@ -321,7 +340,7 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
     if (!go) return;
     setRestoring(v.id);
     try {
-      const data = await api.versionData(session.id, token, v.id);
+      const data = await server.versionData(session.id, token, v.id);
       // The question stood and the version was fetched: the project may no longer take edits
       // from this person, and then nothing was restored.
       if (!session.canEdit) {
@@ -340,7 +359,7 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
   };
 
   const remove = async (v: VersionInfo, pressed: HTMLElement) => {
-    if (!token) return;
+    if (!token || !server) return;
     const go = await confirm({
       title: `Delete “${v.name}”?`,
       message:
@@ -360,7 +379,7 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
     });
     setDeleting(v.id);
     try {
-      await api.deleteVersion(session.id, token, v.id);
+      await server.deleteVersion(session.id, token, v.id);
       setVersions((all) => all?.filter((other) => other.id !== v.id) ?? null);
       toast(`Deleted “${v.name}”`, 'success');
     } catch (err) {

@@ -1063,9 +1063,16 @@ function SourceMonitor({ assetId }: { assetId: string }) {
     if (gone) closeSourceMonitor();
   }, [gone]);
 
+  // A player element asks for its file by itself, link and all. So it has the address of one that
+  // is on somebody's server only while contact with that server holds, and gets it back after.
+  // One from this device stays as it is.
+  const { contact, status } = useSessionMeta();
+  const known = contact && (status === 'connected' || !session.server?.explicit);
+  const reach = known || (url?.startsWith('blob:') ?? false);
   useEffect(() => {
     let revoke: string | null = null;
     let cancelled = false;
+    if (!reach) setUrl(null);
     void session.media
       .resolver((id) => !!session.store.get().assets[id]?.uploaded)(assetId)
       .then((loc) => {
@@ -1073,13 +1080,13 @@ function SourceMonitor({ assetId }: { assetId: string }) {
         if (loc.blob) {
           revoke = URL.createObjectURL(loc.blob);
           setUrl(revoke);
-        } else if (loc.url) setUrl(loc.url);
+        } else if (loc.url && reach) setUrl(loc.url);
       });
     return () => {
       cancelled = true;
       if (revoke) URL.revokeObjectURL(revoke);
     };
-  }, [assetId, session]);
+  }, [assetId, session, reach]);
 
   useEffect(() => () => transport.dispose(), [transport]);
 

@@ -45,7 +45,8 @@ export const MAX_NAME = 60;
 const MAX_ID = 64;
 /** The frame bound the project's own readers use. */
 const MAX_FRAME = 100_000_000;
-const UNNAMED = 'Guest';
+/** Who goes by no name at all. */
+export const UNNAMED = 'Guest';
 const PAGES: Record<Workspace, true> = { edit: true, color: true, audio: true };
 
 type Json = Record<string, unknown>;

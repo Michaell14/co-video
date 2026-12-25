@@ -7,8 +7,10 @@ import * as Y from 'yjs';
 import { newProjectId, ProjectStore, type Project, type ProjectSettings } from '@tandem/core';
 import { forgetLaneHeights } from '../state/ui';
 import { toast } from '../ui/core';
-import { api, serverAvailable } from './api';
+import { isHosted } from './api';
 import { deleteProjectMedia } from './mediaStore';
+import { moves, onceClosed } from './moves';
+import { publishPlace } from './place';
 import { registry } from './registry';
 
 export const idbName = (id: string, doc: string): string => `tandem:${id}:${doc}`;
@@ -33,15 +35,22 @@ export function whenSynced(p: IndexeddbPersistence, timeoutMs = 4000): Promise<v
 }
 
 /**
- * Create a brand-new project and return its id. Registers on the server when one is reachable.
- * With `content` (a project file being opened) the new project starts as a copy of it.
+ * Create a brand-new project and return its id. Registers on the home server when that is reachable
+ * and lets this browser make projects; the hosted editor has none, and a project made there is a
+ * local one until it is shared. With `content` (a project file being opened) the new project starts
+ * as a copy of it. `local` keeps it off any server.
  */
-export async function createProject(settings: Partial<ProjectSettings>, content?: Project): Promise<string> {
+export async function createProject(
+  settings: Partial<ProjectSettings>,
+  content?: Project,
+  local = isHosted(),
+): Promise<string> {
   let id = newProjectId();
   let token: string | null = null;
-  if (await serverAvailable()) {
+  const place = local ? null : await publishPlace();
+  if (place?.server && place.state === 'ready') {
     try {
-      const res = await api.createProject(settings.name ?? 'Untitled project');
+      const res = await place.server.createProject(settings.name ?? 'Untitled project', place.key);
       id = res.id;
       token = res.token;
     } catch (err) {
@@ -71,6 +80,40 @@ export async function createProject(settings: Partial<ProjectSettings>, content?
   store.destroy();
   doc.destroy();
   return id;
+}
+
+/** How long the tab that published a project gets to leave the old one, where no lock tells that it has. */
+const LEAVING_MS = 1500;
+/** And how long the tabs that were asleep at the time get to hear of it. */
+const ASLEEP_MS = 60 * 60_000;
+
+/**
+ * A project was published: delete the copy under the id it had before, once no tab has that open
+ * any more. The note that sends them after it goes with it.
+ */
+export async function deleteMoved(from: string): Promise<void> {
+  const leave = async (): Promise<void> => {
+    await deleteLocalProject(from);
+    moves.forget(from);
+  };
+  if ((await onceClosed(from, leave)) !== null) return;
+  await new Promise((r) => setTimeout(r, LEAVING_MS));
+  await deleteLocalProject(from);
+}
+
+/**
+ * Delete what published projects left behind when the tab that was to do it was closed first.
+ * Called as the editor starts; what is still open somewhere is left for another time.
+ */
+export async function sweepMoved(): Promise<void> {
+  for (const { from, at } of moves.list()) {
+    const leave = async (): Promise<void> => {
+      await deleteLocalProject(from);
+      moves.forget(from);
+    };
+    const done = await onceClosed(from, leave, true);
+    if (done === null && Math.abs(Date.now() - at) > ASLEEP_MS) await leave();
+  }
 }
 
 /** Remove a project, its media and the preferences kept for it from this device. */
