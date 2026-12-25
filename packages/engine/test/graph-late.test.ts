@@ -433,6 +433,51 @@ describe('a clip in a preview whose page takes longer over a turn than a packet 
     expect(stretches.at(-1)![1]).toBeGreaterThan(4.99);
   });
 
+  describe('and whose decoder gives nothing for many turns', () => {
+    beforeEach(() => {
+      // Some twenty turns of a page that takes this long over each frame, and two for the worker.
+      Object.assign(page, { turn: 400, start: 8000, workerStart: 800 });
+    });
+
+    it.each(WAYS)('is heard long before that has, played %s', async (_name, project, rate) => {
+      page.rate = rate ?? 48000;
+      const { stretches } = await play(preview(), project(), 6);
+      expect(page.asked.length).toBe(1);
+      expect(page.worker.length).toBe(1);
+      // To its end, which is six seconds in.
+      expect(stretches.length).toBe(1);
+      expect(stretches[0][0]).toBeLessThan(5.5);
+      expect(stretches[0][1]).toBeGreaterThan(5.9);
+    });
+
+    it('is waited for where its file is read from a server', async () => {
+      // That may be all it waits for, and a worker would ask for the file once more.
+      offPage.far = true;
+      const { open } = await play(preview(), sounding(), 7);
+      expect(page.worker).toEqual([]);
+      expect(open).toEqual([1, 0]);
+    });
+
+    it('is left to the page if that was busy only as the play began', async () => {
+      Object.assign(page, { turn: 50, start: 2000, packets: 10 });
+      inTurn(() => (page.turn = 4), 900);
+      const { stretches } = await play(preview(), sounding(), 5);
+      expect(page.worker).toEqual([]);
+      expect(page.asked.length).toBe(1);
+      expect(stretches.at(-1)![1]).toBeGreaterThan(4.99);
+    });
+
+    it('is left to the page if that stood still once', async () => {
+      // From just after it was first looked at until just before it is again.
+      const at = performance.now();
+      Object.assign(page, { turn: 4, start: 3000, packets: 10, still: [at + 210, at + 2390] });
+      const { stretches } = await play(preview(), sounding(), 5);
+      expect(page.worker).toEqual([]);
+      expect(page.asked.length).toBe(1);
+      expect(stretches.at(-1)![1]).toBeGreaterThan(4.99);
+    });
+  });
+
   describe('and whose file is read from a server', () => {
     beforeEach(() => {
       offPage.far = true;
