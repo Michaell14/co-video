@@ -81,7 +81,11 @@ describe('a data directory', () => {
     const holder = { pid: process.ppid, port, host: hostname(), url: `http://127.0.0.1:${port}` };
     await writeFile(join(dataDir, 'lock'), JSON.stringify(holder));
     try {
-      await expect(startLocked({ dataDir })).rejects.toMatchObject({ holder, answer: 'silent' });
+      await expect(startLocked({ dataDir })).rejects.toMatchObject({
+        holder,
+        answer: 'silent',
+        message: expect.stringContaining(' and does not answer; stop that one first') as string,
+      });
       expect(await readdir(dataDir)).toEqual(['lock']);
     } finally {
       silent.closeAllConnections();

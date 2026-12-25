@@ -347,6 +347,14 @@ describe.skipIf(windows)('bad luck', { concurrent: true }, () => {
     expect(await second.end()).toBe(1);
     expect(await readFile(join(home, 'data/create-key'), 'utf8')).toBe(k);
     await first.end('SIGKILL');
+    // Nor does it when it comes to nothing for the sake of the port.
+    const stranger = createHttpServer((_req, res) => void res.end('hello'));
+    await new Promise<void>((resolve) => stranger.listen(0, '127.0.0.1', resolve));
+    const third = alone(home, (stranger.address() as AddressInfo).port, '--new-key');
+    expect(await third.end()).toBe(1);
+    expect(third.output).toContain('Another program on this computer uses port');
+    stranger.close();
+    expect(await readFile(join(home, 'data/create-key'), 'utf8')).toBe(k);
   });
 
   it('with folders is said in words that help', async ({ expect }) => {

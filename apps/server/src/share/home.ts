@@ -44,7 +44,9 @@ const newCreateKey = (): Buffer => Buffer.from(randomBytes(32).toString('base64u
  * its links are signed with. `renew` makes another one, so that connect links from before end.
  */
 export async function loadCreateKey(dataDir: string, renew: boolean): Promise<string> {
-  await mkdir(dataDir, { recursive: true });
+  // With `--data` it may be where others on this computer can look in. Closed to them when it is
+  // made here; the rights of a folder that is there already are the person's own choice.
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const path = join(dataDir, 'create-key');
   if (renew) await atomicWrite(path, newCreateKey(), 0o600);
   const key = (await loadOrCreatePrivateFile(path, newCreateKey)).toString('utf8').trim();
