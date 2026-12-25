@@ -343,6 +343,20 @@ describe('a server that cannot be reached', () => {
     }
   });
 
+  it('is asked by the page alone where that takes more than an address, and by a worker otherwise', async () => {
+    const ask = vi.fn(async (_input: unknown, init?: RequestInit) => served(init));
+    vi.stubGlobal('fetch', ask);
+    const opened = async (more: Partial<MediaLocation>) => {
+      const library = new MediaLibrary(async (id) => ({ ...(await resolver(id)), ...more }));
+      const media = await library.get('a');
+      expect(media?.audio).toBeTruthy();
+      return media!.offPage;
+    };
+    expect(await opened({})).not.toBeNull();
+    // A function cannot be sent to a worker, which would go to the address by itself.
+    expect(await opened({ fetch: ask as typeof fetch })).toBeNull();
+  });
+
   it('is told from one that answers and has no such file', async () => {
     online(async () => new Response('no such file', { status: 404 }));
     const library = new MediaLibrary(resolver, new Patience());
