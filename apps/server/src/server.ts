@@ -167,6 +167,11 @@ export interface TandemServerOptions {
    * it took some of it. Default 30 s.
    */
   heartbeatMs?: number;
+  /**
+   * Told each time a document could not be written to the disk, for whoever has somebody to tell.
+   * It stays in memory and is tried again, so this may come many times for one full disk.
+   */
+  onSaveFailed?: (err: unknown) => void;
 }
 
 export interface TandemServer {
@@ -192,6 +197,8 @@ export interface TandemServer {
   sweepUnusedMedia(now?: number): Promise<number>;
   /** Stop accepting work, disconnect clients, write every document to disk. Idempotent. */
   close(): Promise<void>;
+  /** Asked after `close`: how many documents could not be written to the disk in the end. */
+  unsavedCount(): number;
 }
 
 /** Answer a WebSocket upgrade request with a plain HTTP error and close the socket. */
@@ -311,6 +318,7 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
         if (!projects.isDeleted(projectId)) throw err;
       }
     },
+    onSaveFailed: (err) => options.onSaveFailed?.(err),
   });
 
   /** The port that was bound. Nothing is answered before it is known. */
@@ -575,6 +583,7 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
     },
     openOnce: (location) => openings.offer(location, port),
     close,
+    unsavedCount: () => rooms.unsavedCount,
     sweepUnusedMedia: sweepNow,
   };
 }

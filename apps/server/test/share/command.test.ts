@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { checkIdentity, newNonce, readServerHealth } from '@tandem/core';
 import { SHARE_END, buildServer, buildShare } from '../../build.mjs';
-import { Api, rawGet, removeTempDirs, tempDir } from '../helpers';
+import { Api, TestClient, rawGet, removeTempDirs, tempDir } from '../helpers';
 import { freePort, hasGone, isRunning, usePrograms } from './processes';
 import type { Program } from './processes';
 import { StandIn } from './standin';
@@ -38,9 +38,10 @@ afterAll(async () => {
   await removeTempDirs();
 });
 
-/** A computer of its own for one test. */
+/** A computer of its own for one test, whose user has a name that a shell or a URL would trip over. */
 async function computer() {
-  const dir = await tempDir();
+  const dir = join(await tempDir(), "Zoë & Jan's 电脑 100%");
+  await mkdir(dir);
   const port = await freePort();
   const standIn = await StandIn.start(dir, port);
   standIns.push(standIn);
@@ -196,6 +197,146 @@ describe('sharing on this computer alone', () => {
     expect(await readFile(join(home, 'tunnel.log'), 'utf8')).toBe(log);
     expect((await health(port))?.create).toBe('key');
     await first.end('SIGKILL');
+  });
+});
+
+describe.skipIf(windows)('bad luck', { concurrent: true }, () => {
+  /** The command on a computer without the internet, where nothing but `--port` is of interest. */
+  const alone = (home: string, port: number, ...more: string[]) =>
+    share(['--tunnel', 'none', '--no-open', '--port', String(port), ...more], {
+      TANDEM_HOME: home,
+      PATH: '',
+    });
+  /** The same where no file may grow past so many blocks: what a full disk is like. */
+  const cramped = (blocks: number, home: string, port: number) =>
+    run(
+      '/bin/sh',
+      [
+        '-c',
+        `ulimit -f ${blocks}; exec "$@"`,
+        'sh',
+        ...[process.execPath, join(bundles, 'share.mjs')],
+        ...['--tunnel', 'none', '--no-open', '--port', String(port)],
+      ],
+      { env: { TANDEM_HOME: home, PATH: '' } },
+    );
+  const filesOf = (folder: string) => readdir(folder).catch(() => []);
+
+  it('at the very start leaves everything whole, whenever it is stopped', async ({ expect }) => {
+    const states = await Promise.all(
+      [0, 10, 20, 30, 40, 50, 60, 80].map(async (ms) => {
+        const { home, port } = await computer();
+        const program = alone(home, port);
+        await program.says('Starting.');
+        await new Promise((resolve) => setTimeout(resolve, ms));
+        expect(await program.end('SIGINT')).toBe(0);
+        expect(program.output.trimEnd().endsWith(STOPPED)).toBe(true);
+        const next = alone(home, port);
+        const files = (await filesOf(join(home, 'data'))).sort().join(' ');
+        await next.says('To stop sharing');
+        await next.end('SIGKILL');
+        return files;
+      }),
+    );
+    // All that a server makes, or nothing: no lock, no half of anything.
+    for (const files of states) expect(['', 'create-key identity projects secret']).toContain(files);
+  });
+
+  it('with the disk leaves no empty key behind that would keep the next start from working', async ({
+    expect,
+  }) => {
+    const { home, port } = await computer();
+    const full = cramped(0, home, port);
+    expect(await full.end()).toBe(1);
+    expect(full.output).toContain('Something went wrong: EFBIG');
+    expect(full.output).toContain('Start this again.');
+    expect(await filesOf(join(home, 'data'))).toEqual([]);
+    const next = alone(home, port);
+    await next.says('To stop sharing');
+    await next.end('SIGKILL');
+  });
+
+  it('with the disk is said while it lasts, and nothing is called saved that is not', async ({ expect }) => {
+    const { home, port } = await computer();
+    const program = cramped(16, home, port);
+    await program.says('To stop sharing');
+    const api = new Api(`http://localhost:${port}`);
+    const { k } = connectLink(program.output).words;
+    const project = (await (await create(port, k)).json()) as { id: string; token: string };
+    const client = await new TestClient(api.wsUrl(project.id, 'project', project.token)).whenSynced();
+    client.doc.getText('script').insert(0, 'A film. '.repeat(10_000));
+    await program.says('Changes to your projects cannot be saved on this computer at the moment: EFBIG');
+    // It is tried every few seconds, and said once.
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    expect(program.output.split('cannot be saved')).toHaveLength(2);
+    expect(await program.end('SIGINT')).toBe(1);
+    expect(program.output).toContain('Sharing has stopped, but the last changes could not be saved');
+    expect(program.output).not.toContain(STOPPED);
+    await client.close();
+
+    // The browser it was typed in still has it, and brings it back once there is room.
+    const next = alone(home, port);
+    await next.says('To stop sharing');
+    const again = new TestClient(api.wsUrl(project.id, 'project', project.token));
+    again.doc.getText('script').insert(0, 'A film. ');
+    await again.whenSynced();
+    await again.close();
+    expect(await next.end('SIGINT')).toBe(0);
+    expect(next.output.trimEnd().endsWith(STOPPED)).toBe(true);
+  });
+
+  it('of starting it twice at once leaves one, and the other says so', async ({ expect }) => {
+    for (let i = 0; i < 4; i++) {
+      const { home, port } = await computer();
+      const both = [alone(home, port), alone(home, port)];
+      const codes = both.map((program) => program.end());
+      expect(await Promise.race(codes)).toBe(1);
+      const [quick, late] = both[0].code === undefined ? both : [both[1], both[0]];
+      expect(late.output).toContain(`Tandem is sharing from this computer already (port ${port}).`);
+      await quick.says('To stop sharing');
+      await quick.end('SIGKILL');
+    }
+  });
+
+  it('of putting it to sleep with Ctrl+Z does not let another one at its projects', async ({ expect }) => {
+    const { home, port } = await computer();
+    const asleep = alone(home, port);
+    await asleep.says('To stop sharing');
+    asleep.signal('SIGSTOP');
+    for (const at of [port, await freePort()]) {
+      const other = alone(home, at);
+      expect(await other.end()).toBe(1);
+      expect(other.output).toContain(
+        `Tandem is running on this computer already (port ${port}), but it does not answer.`,
+      );
+    }
+    asleep.signal('SIGCONT');
+    expect(await asleep.end('SIGINT')).toBe(0);
+  });
+
+  it('of asking for a new key while another one runs changes nothing for that one', async ({ expect }) => {
+    const { home, port } = await computer();
+    const first = alone(home, port);
+    await first.says('To stop sharing');
+    const { k } = connectLink(first.output).words;
+    const second = alone(home, await freePort(), '--new-key');
+    expect(await second.end()).toBe(1);
+    expect(await readFile(join(home, 'data/create-key'), 'utf8')).toBe(k);
+    await first.end('SIGKILL');
+  });
+
+  it('with folders is said in words that help', async ({ expect }) => {
+    const { dir, home, port } = await computer();
+    const file = join(dir, 'a file');
+    await writeFile(file, '');
+    for (const program of [alone(file, port), alone(home, port, '--data', file)]) {
+      expect(await program.end()).toBe(1);
+      expect(program.output).toBe(
+        'Starting. The first time this can take a minute.\n' +
+          `Tandem needs a folder at ${file}\n` +
+          'There is a file in its place. Move that away, and start this again.\n',
+      );
+    }
   });
 });
 
@@ -512,9 +653,11 @@ describe.skipIf(windows)('getting cloudflared', { concurrent: true }, () => {
     expect(standIn.asked).toHaveLength(6);
     await failed.end('SIGTERM');
     expect((await stat(ours)).mtimeMs).toBe(old.getTime());
-    standIn.release = {};
+    // What could not be checked is said here as well.
+    standIn.release = { digest: null };
     const renewed = share(['--port', String(port)], env);
     await renewed.says('To stop sharing');
+    expect(renewed.output).toContain('It could not be checked further this time.');
     await renewed.end('SIGTERM');
     expect(Date.now() - (await stat(ours)).mtimeMs).toBeLessThan(60_000);
   });

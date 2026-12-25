@@ -1,7 +1,7 @@
 /** Process entry point of the share command: arguments, signals, the last line, the exit code. */
 import { PlainError } from './arguments';
 import { ShareLog } from './log';
-import { Share, VERSION, helpText, openHome, readArguments, say } from './share';
+import { Share, VERSION, helpText, homeOf, readArguments, say } from './share';
 import type { Surroundings } from './share';
 import * as texts from './texts';
 
@@ -28,8 +28,7 @@ async function main(): Promise<void> {
   if (args.help) return void say(await helpText(around));
   if (args.version) return void say(VERSION);
 
-  say(texts.STARTING);
-  const home = await openHome(process.env);
+  const home = homeOf(process.env);
   const log = new ShareLog(home.log);
   log.write(`Tandem ${VERSION}, Node ${process.version}, ${process.platform} ${process.arch}`);
   // The server reports to the console, for whoever runs one. Here that is somebody else.
@@ -57,7 +56,8 @@ async function main(): Promise<void> {
       },
     );
   };
-  // SIGHUP is the window being closed, on Windows as well. SIGBREAK is Ctrl+Break there.
+  // SIGHUP is the window being closed, on Windows as well. SIGBREAK is Ctrl+Break there. All of
+  // this before the first word: from then on somebody may change their mind.
   let first = 0;
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] as const) {
     process.on(signal, () => {
@@ -69,19 +69,20 @@ async function main(): Promise<void> {
     });
   }
   const breakDown = (err: unknown): void => {
-    const plain = err instanceof PlainError;
-    if (!plain) {
+    const plain = err instanceof PlainError ? err.message : null;
+    if (plain === null) {
       log.write('unexpected:', err);
       log.begin();
     }
     // What fails while everything is being ended is ended already, or `stop` reports it.
     if (ending) return;
-    say(plain ? err.message : texts.brokeDown(messageOf(err), log.path));
+    say(plain ?? texts.fileTrouble(err) ?? texts.brokeDown(messageOf(err), log.path));
     end(1);
   };
   process.on('uncaughtException', breakDown);
   process.on('unhandledRejection', breakDown);
 
+  say(texts.STARTING);
   try {
     await share.start();
   } catch (err) {
@@ -90,8 +91,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  // Before there is a log or anything to stop: an option that does not exist, a folder that cannot
-  // be made.
+  // Before there is a log or anything to stop: an option that does not exist.
   say(messageOf(err));
   process.exit(1);
 });

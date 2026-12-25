@@ -17,17 +17,24 @@ export interface Home {
   config: string;
 }
 
-export async function openHome(env: NodeJS.ProcessEnv): Promise<Home> {
+/** Where that folder is. Nothing is made yet: see `openHome`. */
+export function homeOf(env: NodeJS.ProcessEnv): Home {
   const dir = resolve(env.TANDEM_HOME?.trim() || join(homedir(), '.tandem'));
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  // Projects, keys and logs of one person: nobody else on this computer has business in here.
-  await chmod(dir, 0o700).catch(() => undefined);
   return {
     dir,
     bin: join(dir, 'bin'),
     log: join(dir, 'tunnel.log'),
     config: join(dir, 'cloudflared.yml'),
   };
+}
+
+/** Make the folder, unless it is there. */
+export async function openHome(env: NodeJS.ProcessEnv): Promise<Home> {
+  const home = homeOf(env);
+  await mkdir(home.dir, { recursive: true, mode: 0o700 });
+  // Projects, keys and logs of one person: nobody else on this computer has business in here.
+  await chmod(home.dir, 0o700).catch(() => undefined);
+  return home;
 }
 
 const newCreateKey = (): Buffer => Buffer.from(randomBytes(32).toString('base64url'), 'utf8');

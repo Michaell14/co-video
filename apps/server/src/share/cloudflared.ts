@@ -66,7 +66,7 @@ export async function prepareCloudflared(options: PrepareOptions): Promise<strin
     if (age > RENEW_AFTER_MS && asset) {
       say(texts.RENEWING);
       try {
-        await downloadCloudflared(ours, asset, log, progress);
+        if (!(await downloadCloudflared(ours, asset, log, progress))) say(texts.UNCHECKED);
       } catch (err) {
         // The old one has worked until now, and the next start tries again.
         log.write('could not renew cloudflared:', err);
@@ -85,7 +85,9 @@ export async function prepareCloudflared(options: PrepareOptions): Promise<strin
   } catch (err) {
     log.write('could not download cloudflared:', err);
     throw new PlainError(
-      err instanceof WrongFileError ? texts.WRONG_FILE : texts.noDownload(platform, again),
+      err instanceof WrongFileError
+        ? texts.WRONG_FILE
+        : (texts.fileTrouble(err) ?? texts.noDownload(platform, again)),
     );
   }
   return ours;

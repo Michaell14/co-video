@@ -154,6 +154,8 @@ export class DocStore {
   private pendingBytes = 0;
   /** Told the exact encoded size of the document each time a snapshot of it is taken. */
   onSnapshot: ((bytes: number) => void) | undefined;
+  /** Told each time updates could not be written. They are kept, and tried again before long. */
+  onFailure: ((err: unknown) => void) | undefined;
   private timer: NodeJS.Timeout | undefined;
   /** All disk work runs through this chain, one operation at a time. */
   private chain: Promise<void> = Promise.resolve();
@@ -329,6 +331,7 @@ export class DocStore {
         console.error(`[tandem] could not persist updates for ${this.snapshotPath}:`, err);
         // The updates are still queued (see appendPending); try again shortly.
         this.schedule(RETRY_DELAY_MS);
+        this.onFailure?.(err);
       });
     }, delayMs);
   }

@@ -1,6 +1,7 @@
 /** Small filesystem / concurrency helpers shared by the server modules. */
-import { closeSync, fdatasyncSync, fsyncSync, openSync, renameSync, writeFileSync } from 'node:fs';
-import { open, readFile, rename, stat } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { closeSync, constants, fdatasyncSync, fsyncSync, openSync, renameSync, writeFileSync } from 'node:fs';
+import { chmod, copyFile, link, open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import * as zlib from 'node:zlib';
 
@@ -86,6 +87,43 @@ export async function atomicWrite(path: string, data: string | Uint8Array, mode 
   }
   await rename(tmp, path);
   await syncDir(dirname(path));
+}
+
+/**
+ * Make `path` with this content, unless there is something at it already. Resolves to whether it
+ * was made. Of several that try at the same time one succeeds, and nobody ever finds an empty file
+ * or half of one there: neither the others, nor the next start after this one was interrupted or
+ * ran out of disk space.
+ */
+export async function createWhole(path: string, data: string | Uint8Array, mode = 0o644): Promise<boolean> {
+  // A name of its own for each attempt, as nobody else is to write into this one.
+  const tmp = `${path}.${randomBytes(6).toString('hex')}.tmp`;
+  try {
+    const handle = await open(tmp, 'wx', mode);
+    try {
+      await handle.writeFile(data);
+      await handle.datasync();
+    } finally {
+      await handle.close();
+    }
+    // The mode passed to open() is filtered by the umask; make sure it really is the one asked for.
+    await chmod(tmp, mode).catch(() => undefined);
+    try {
+      await link(tmp, path);
+    } catch (err) {
+      if (errorCode(err) === 'EEXIST') return false;
+      // A file system without hard links, such as that of most USB sticks. Copying is the next
+      // best thing: it leaves nothing behind either when the disk is full.
+      await copyFile(tmp, path, constants.COPYFILE_EXCL);
+    }
+    await syncDir(dirname(path));
+    return true;
+  } catch (err) {
+    if (errorCode(err) === 'EEXIST') return false;
+    throw err;
+  } finally {
+    await rm(tmp, { force: true });
+  }
 }
 
 /**

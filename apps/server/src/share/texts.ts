@@ -14,12 +14,6 @@ const paragraph = (...lines: string[]): string => lines.join('\n');
  */
 export type Again = (options: string) => string;
 
-/** A port is part of the address projects are shared at, so it is not to be another one each time. */
-const anotherPort = (port: number, again: Again): string[] => [
-  'Or start it with another port, and use the same one every time from then on:',
-  `  ${again(`--port ${port < 65000 ? port + 10 : port - 10}`)}`,
-];
-
 export const STARTING = 'Starting. The first time this can take a minute.';
 export const GETTING_ADDRESS = 'Getting a web address...';
 export const STOPPED = 'Sharing has stopped. Everything is saved.';
@@ -32,10 +26,54 @@ export const ADDRESS_CHANGED =
 export const ADDRESS_BACK = 'Your web address works again. The links you sent still work.';
 
 export const stoppedBadly = (log: string): string =>
-  `Sharing has stopped, but something could not be saved. What went wrong is in ${log}`;
+  paragraph(
+    'Sharing has stopped, but the last changes could not be saved on this computer.',
+    'The browsers they were made in still have them: start this again, and open the project there.',
+    `What went wrong is in ${log}`,
+  );
 
 export const brokeDown = (why: string, log: string): string =>
-  paragraph(`Something went wrong: ${why}`, `More about it is in ${log}`);
+  paragraph(
+    `Something went wrong: ${why}`,
+    `Start this again. If that does not help, more about it is in ${log}`,
+  );
+
+/**
+ * What the system says when it does not let us write a file, in words that say what to do about
+ * it. `null` for anything else.
+ */
+export function fileTrouble(err: unknown): string | null {
+  const { code, path } = (err ?? {}) as NodeJS.ErrnoException;
+  if (isFull(code)) return 'There is no room left on the disk. Make some, and start this again.';
+  if (!path) return null;
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+    return paragraph(
+      `Tandem may not write to ${path}`,
+      'It may belong to another user of this computer, or lie on a disk that is only for reading.',
+      'Change that, and start this again.',
+    );
+  }
+  if (code === 'EEXIST' || code === 'ENOTDIR') {
+    return paragraph(
+      `Tandem needs a folder at ${path}`,
+      'There is a file in its place. Move that away, and start this again.',
+    );
+  }
+  return null;
+}
+
+const isFull = (code: string | undefined): boolean => code === 'ENOSPC' || code === 'EDQUOT';
+
+export const cannotSave = (err: unknown): string => {
+  const { code, message } = (err ?? {}) as NodeJS.ErrnoException;
+  return paragraph(
+    '',
+    isFull(code)
+      ? 'The disk is full, so changes to your projects cannot be saved on this computer. Make some room.'
+      : `Changes to your projects cannot be saved on this computer at the moment: ${message}`,
+    'This goes on trying. Keep this window open until then.',
+  );
+};
 
 /** The steps, once everything runs. `opened`: a page with the connect link is open in a browser. */
 export function steps({
@@ -143,8 +181,10 @@ function ways(platform: string, again: Again): string[] {
       : platform === 'win32'
         ? 'winget install Cloudflare.cloudflared'
         : 'https://developers.cloudflare.com/tunnel/downloads/';
+  // A window of Windows that is open already does not hear of a program that was put in since.
+  const then = platform === 'win32' ? 'start this again in a new window' : 'start this again';
   return [
-    `- Install cloudflared yourself, then start this again: ${install}`,
+    `- Install cloudflared yourself, then ${then}: ${install}`,
     '- Use Tailscale, with an account there. The address then stays the same:',
     `    ${again('--tunnel tailscale')}`,
     '- Use a web address of your own that leads to this computer:',
@@ -187,6 +227,8 @@ export const tailscaleAsks = (page: string): string =>
   );
 
 // ---- The port and the projects ---------------------------------------------------------------
+//
+// A port is part of the address projects are shared at, so it is not to be another one each time.
 
 export const runsAlready = (port: number): string =>
   paragraph(
@@ -200,15 +242,29 @@ export const serverRunsAlready = (port: number): string =>
     'Stop that one and start this again.',
   );
 
+export const runsSilently = (port: number): string =>
+  paragraph(
+    `Tandem is running on this computer already (port ${port}), but it does not answer.`,
+    'Look for the window it runs in and close it, then start this again. If there is no such window,',
+    'restart the computer.',
+  );
+
 export const portTaken = (port: number, again: Again): string =>
   paragraph(
     `Another program on this computer uses port ${port}, which Tandem needs.`,
     'Close that program and start this again.',
-    ...anotherPort(port, again),
+    'Or start it with another port, and use the same one every time from then on:',
+    `  ${again(`--port ${port < 65_000 ? port + 10 : port - 10}`)}`,
   );
 
 export const portForbidden = (port: number, again: Again): string =>
-  paragraph(`This computer does not let Tandem use port ${port}.`, ...anotherPort(port, again));
+  paragraph(
+    `This computer does not let Tandem use port ${port}.`,
+    'Start this with another port, and use the same one every time from then on:',
+    // Far away from it: those below 1024 are all closed to ordinary users, and Windows keeps its
+    // own by the hundred.
+    `  ${again(`--port ${port < 1024 ? port + 8000 : port < 60_000 ? port + 2000 : port - 2000}`)}`,
+  );
 
 export const NO_EDITOR = 'The editor of this copy has not been built yet. Start this with: pnpm share';
 

@@ -1,9 +1,11 @@
-import { chmod, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { checkIdentity, newNonce, serverIdOf } from '@tandem/core';
 import type { IdentityAnswer } from '@tandem/core';
+import { loadOrCreateSecret } from '../src/auth';
+import { loadOrCreateIdentity } from '../src/identity';
 import { createTandemServer } from '../src/server';
 import type { TandemServer } from '../src/server';
 import { tempDir, useServers } from './helpers';
@@ -186,6 +188,19 @@ describe('the identity of the server', () => {
     const other = await createTandemServer({ ...options, dataDir: await tempDir() });
     expect(other.id).not.toBe(first.id);
     await other.close();
+  });
+
+  it('is one, however many start at the same time', async () => {
+    const dataDir = await tempDir();
+    const secrets = await Promise.all(Array.from({ length: 30 }, () => loadOrCreateSecret(dataDir)));
+    const ids = await Promise.all(
+      Array.from({ length: 30 }, async () => (await loadOrCreateIdentity(dataDir)).id),
+    );
+    expect(new Set(secrets.map((secret) => secret.toString('hex'))).size).toBe(1);
+    expect(secrets[0]).toHaveLength(32);
+    expect(new Set(ids).size).toBe(1);
+    // Nothing is left of the attempts that came too late.
+    expect((await readdir(dataDir)).sort()).toEqual(['identity', 'secret']);
   });
 
   it('is never replaced by a new one because its file cannot be read', async () => {
