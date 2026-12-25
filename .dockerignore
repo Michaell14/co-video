@@ -1,7 +1,7 @@
 node_modules
 **/node_modules
 **/dist
-dist-hosted
+dist-hosted*
 .git
 **/data
 test-results

@@ -58,4 +58,6 @@ export default defineConfig(({ command }) => ({
     chunkSizeWarningLimit: 1500,
   },
   worker: { format: 'es' },
+  // What a developer has in an .env file here is for the dev server, not for a public site.
+  envDir: process.env.VITE_SHARE_SITE ? false : undefined,
 }));

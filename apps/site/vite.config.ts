@@ -45,6 +45,8 @@ function published(site: string): Plugin {
 export default defineConfig({
   base: address ? new URL(address).pathname : '/',
   plugins: [react(), ...(address ? [published(address)] : [])],
+  // What a developer has in an .env file here is for the dev server, not for a public site.
+  envDir: address ? false : undefined,
   server: {
     port: 5174,
   },

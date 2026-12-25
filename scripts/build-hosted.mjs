@@ -13,8 +13,18 @@
  * `--url` is where the folder will be reached. It is built into the pages and into the scripts, so
  * a folder built for one address does not work at another.
  */
-import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -24,6 +34,12 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const USAGE = 'pnpm build:hosted --url https://<name>.github.io/<repository>/ [--out dist-hosted]';
 
 class Problem extends Error {}
+
+/** Ctrl+C, a closed terminal, and what a machine that is shut down sends. */
+const stop = new AbortController();
+for (const signal of ['SIGINT', 'SIGHUP', 'SIGTERM']) {
+  process.on(signal, () => stop.abort(new Problem('Stopped.')));
+}
 
 /**
  * The address with its slash at the end, or a reason why it will not do. It ends up inside a shell
@@ -45,7 +61,9 @@ function readUrl(text) {
         'Settings, Pages, Enforce HTTPS.',
     );
   }
-  if (url.search || url.hash || url.username || url.password || !/^[A-Za-z0-9._~/-]*$/.test(url.pathname)) {
+  // A host is not plain by itself: `new URL` lets quotation marks and dollar signs through in it.
+  const plain = /^[a-z0-9.-]+$/.test(url.hostname) && /^[A-Za-z0-9._~/-]*$/.test(url.pathname);
+  if (!plain || url.search || url.hash || url.username || url.password) {
     throw new Problem(`"${text}" has more in it than a host and a plain path.`);
   }
   return new URL(url.pathname.replace(/\/*$/, '/'), url.origin);
@@ -53,30 +71,32 @@ function readUrl(text) {
 
 /** The build takes the place of what is in its folder, so that has to be nothing, or an earlier build. */
 function checkFolder(out) {
-  if (!existsSync(out) || readdirSync(out).length === 0) return;
+  if (!existsSync(out)) return;
+  if (!statSync(out).isDirectory()) throw new Problem(`${out} is a file. Choose a folder with --out.`);
+  if (readdirSync(out).length === 0) return;
   if (existsSync(join(out, '.nojekyll')) && existsSync(join(out, 'share.mjs'))) return;
   throw new Problem(`${out} has other files in it. Choose an empty folder with --out.`);
 }
 
 /** Vite's own command, run by this Node: no shell and no `.cmd` file, so it is the same on Windows. */
-function vite(app, out, env) {
+async function vite(app, out, env) {
   const cwd = join(ROOT, 'apps', app);
   // What a developer has set for a dev server must not end up in a public site.
   const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith('VITE_'));
-  const run = spawnSync(
-    process.execPath,
-    [
-      join(cwd, 'node_modules/vite/bin/vite.js'),
-      'build',
-      '--outDir',
-      out,
-      '--emptyOutDir',
-      '--logLevel',
-      'warn',
-    ],
-    { cwd, stdio: 'inherit', env: { ...Object.fromEntries(inherited), NODE_ENV: 'production', ...env } },
-  );
-  if (run.status !== 0) throw new Problem(`The build of apps/${app} failed.`);
+  const args = ['build', '--outDir', out, '--emptyOutDir', '--logLevel', 'warn'];
+  stop.signal.throwIfAborted();
+  const run = spawn(process.execPath, [join(cwd, 'node_modules/vite/bin/vite.js'), ...args], {
+    cwd,
+    stdio: 'inherit',
+    env: { ...Object.fromEntries(inherited), NODE_ENV: 'production', ...env },
+  });
+  const end = () => run.kill();
+  stop.signal.addEventListener('abort', end);
+  // Not before it is gone: until then it may write into the folder that is removed when this ends.
+  const code = await new Promise((done, failed) => run.on('error', failed).on('close', done));
+  stop.signal.removeEventListener('abort', end);
+  stop.signal.throwIfAborted();
+  if (code !== 0) throw new Problem(`The build of apps/${app} failed.`);
 }
 
 /** The program of the one line, with the address of this site's editor built in. */
@@ -128,11 +148,13 @@ async function main() {
   const out = resolve(values.out);
   checkFolder(out);
   // Made next to its place and moved there when it is whole: a build that fails leaves the last one.
-  const made = `${out}.new`;
-  rmSync(made, { recursive: true, force: true });
+  // In a folder with a name nothing else has, since whatever is in it is removed at the end.
+  mkdirSync(dirname(out), { recursive: true });
+  const work = mkdtempSync(`${out}.new-`);
   try {
-    vite('site', made, { VITE_SHARE_SITE: site.href });
-    vite('editor', join(made, 'app'), {
+    const made = join(work, 'site');
+    await vite('site', made, { VITE_SHARE_SITE: site.href });
+    await vite('editor', join(made, 'app'), {
       TANDEM_BASE: new URL('app/', site).pathname,
       VITE_SERVER_URL: 'none',
       VITE_SHARE_SITE: site.href,
@@ -141,10 +163,11 @@ async function main() {
     copyScripts(made, site);
     // Without it a site that is published from a branch goes through Jekyll, which drops files.
     writeFileSync(join(made, '.nojekyll'), '');
+    stop.signal.throwIfAborted();
     rmSync(out, { recursive: true, force: true });
     renameSync(made, out);
   } finally {
-    rmSync(made, { recursive: true, force: true });
+    rmSync(work, { recursive: true, force: true });
   }
   console.log(`The site for ${site.href} is in ${out}`);
 }
