@@ -8,7 +8,6 @@ import {
   Copy,
   KeyRound,
   Link2,
-  MonitorCheck,
   MonitorOff,
   RotateCcw,
   ShieldCheck,
@@ -138,6 +137,13 @@ function stageOf({ meta, own, host, homeAway, connecting, looked }: Standing): S
   }
 }
 
+/**
+ * Where the keyboard goes in content that has changed: its first control or, where it has none, all
+ * of it. That is where a dialog puts it on opening.
+ */
+const firstStop = (content: HTMLElement): HTMLElement | null =>
+  focusables(content)[0] ?? content.closest<HTMLElement>('.dialog__body');
+
 export function ShareDialog({ onClose }: { onClose: () => void }) {
   const session = useSession();
   const meta = useSessionMeta();
@@ -188,13 +194,16 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
     if (shown.current !== 'shared') content.current?.querySelector<HTMLElement>('[data-first]')?.focus();
   }, []);
   useLayoutEffect(() => {
-    if (shown.current === stage) return;
+    const before = shown.current;
+    if (before === stage) return;
     shown.current = stage;
     setNews(stage === 'shared' ? 'This project is shared.' : `${titles[stage]}.`);
     const active = document.activeElement;
     const here = content.current;
     if (!here || (active && !active.contains(here))) return;
-    (here.querySelector<HTMLElement>('[data-first]') ?? focusables(here)[0] ?? here).focus();
+    // A link that is good again leads to the dialog as it is, and not to anything in it to be done.
+    const next = before === 'refused-link' ? null : here.querySelector<HTMLElement>('[data-first]');
+    (next ?? firstStop(here))?.focus();
   }, [stage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const press = (): void => {
@@ -322,7 +331,7 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
       <p className="sr-only" role="status">
         {news}
       </p>
-      <div ref={content} data-stage={stage} tabIndex={-1} className="share">
+      <div ref={content} data-stage={stage} className="share">
         {body}
       </div>
     </Dialog>
@@ -670,7 +679,7 @@ function RefusedLink({ content }: { content: RefObject<HTMLElement | null> }) {
   // was pressed for it. The keyboard goes on where it starts when a dialog opens: at the first
   // control of what stands there now, or at the content where that has none.
   const handOn = (pressed: HTMLElement) =>
-    handFocus(pressed, () => content.current && (focusables(content.current)[0] ?? content.current));
+    handFocus(pressed, () => content.current && firstStop(content.current));
 
   const retry = async (pressed: HTMLElement) => {
     handOn(pressed);
