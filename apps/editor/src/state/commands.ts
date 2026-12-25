@@ -97,6 +97,7 @@ import { keyframeTimes } from '../features/timeline/keyframes';
 import { selectedLayers } from '../features/viewer/selectedLayers';
 import { clipMarks, markedRange, rememberSource } from '../features/viewer/sourceMarks';
 import { currentSession } from '../session/hooks';
+import { placesOfFiles } from '../session/serverName';
 import { copyProjectMedia } from '../session/mediaStore';
 import { createProject } from '../session/projects';
 import type { Session } from '../session/session';
@@ -2474,7 +2475,7 @@ export const cmd = {
       s.replaceProject(withUploads(parsed, () => false));
       ui().clearSelection();
       toast(
-        `Replaced with “${parsed.settings.name}”. Media that is not on this device or the server shows as offline.`,
+        `Replaced with “${parsed.settings.name}”. Media that is not on ${placesOfFiles(s.serverName)} shows as offline.`,
         'success',
       );
     });

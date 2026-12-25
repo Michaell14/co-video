@@ -29,7 +29,8 @@ import {
   type ExportSettings,
   type ExportWarning,
 } from '@tandem/engine';
-import { usePlayerState, useProject, useSession } from '../../session/hooks';
+import { usePlayerState, useProject, useServerName, useSession } from '../../session/hooks';
+import { atStart } from '../../session/serverName';
 import { cmd, downloadBlob } from '../../state/commands';
 import { leaveSequence, rangeOfMain } from '../../state/sequences';
 import { useUI } from '../../state/ui';
@@ -237,6 +238,7 @@ function ProblemList({
 
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   const session = useSession();
+  const server = useServerName();
   // What is exported is the main timeline, with the range that is marked on it, whichever
   // compound clip is open: a range marked inside one is that timeline's own.
   const project = useProject(rootOf);
@@ -388,7 +390,12 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     if (!choosing) return;
     let cancelled = false;
     const look = async () => {
-      const found = await checkExportMedia(project, session.exportResolver(), latest.current).catch(() => []);
+      const found = await checkExportMedia(
+        project,
+        session.exportResolver(),
+        latest.current,
+        session.serverName.none ? null : session.serverName.short,
+      ).catch(() => []);
       if (cancelled) return;
       checked.current = { project, scope };
       setProblems(found);
@@ -429,7 +436,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     // prompt below as part of the press.)
     if (checked.current?.project !== now || checked.current.scope !== scope) {
       setChecking(true);
-      const found = await checkExportMedia(now, resolver, settings).catch(() => []);
+      const named = session.serverName.none ? null : session.serverName.short;
+      const found = await checkExportMedia(now, resolver, settings, named).catch(() => []);
       if (closed.current) return;
       setChecking(false);
       checked.current = { project: now, scope };
@@ -494,6 +502,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         writable,
         signal: ctrl.signal,
         withoutServer: known.some(isUnreachable),
+        serverName: session.serverName.none ? null : session.serverName.short,
         onProgress: (progress) => {
           const show = () => setPhase((prev) => (prev.kind === 'running' ? { ...prev, progress } : prev));
           // The engine goes on to put the file in place as soon as it has said so, and from then
@@ -797,7 +806,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               <b>Not everything can be exported.</b>
               <ProblemList warnings={problems} project={project} onShow={show} />
               Pick a timecode to go to that clip, or export anyway.
-              {problems.some(isUnreachable) && ' The server is asked again every few seconds.'}
+              {problems.some(isUnreachable) && ` ${atStart(server.short)} is asked again every few seconds.`}
             </div>
           </div>
         )}

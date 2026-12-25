@@ -7,7 +7,7 @@
 import { isCreateKey, isServerId, serverOrigin } from '@tandem/core';
 import { homeServer, serverAt, whoAnswers, type Server, type Trouble } from './api';
 import type { ConnectLink } from './links';
-import { isLocalAddress, limitForPress, localPermission } from './localNetwork';
+import { heldBack, isLocalAddress, limitForPress, localPermission } from './localNetwork';
 import { registry } from './registry';
 
 export interface OwnServer {
@@ -236,7 +236,7 @@ async function atAddress(
     if ((await server.identify(limit.signal)) !== 'same') {
       const step = STEP[server.trouble ?? 'silent'];
       // A request the browser holds back fails like one that nobody answers.
-      const denied = step === 'nobody' && isLocalAddress(base) && (await localPermission()) === 'denied';
+      const denied = step === 'nobody' && (await heldBack(base)) === 'refused';
       return { step: denied ? 'refused' : step };
     }
   } finally {

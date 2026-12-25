@@ -73,7 +73,8 @@ import {
 } from '@tandem/core';
 import { isNeutralGrade } from '@tandem/engine';
 import { FONTS, fontByFamily } from '../../fonts';
-import { currentSession, useSession, useSessionMeta } from '../../session/hooks';
+import { currentSession, useServerName, useSession, useSessionMeta } from '../../session/hooks';
+import { placesOfFiles } from '../../session/serverName';
 import { cmd, effectiveSelection } from '../../state/commands';
 import { mediaAvailable } from '../../state/media';
 import { beginGesture, commit, patchClips, setClipValues } from '../../state/props';
@@ -486,6 +487,7 @@ function SequenceName({ seq, name, editable }: { seq: ID; name: string; editable
  */
 function MediaTrouble({ assetId, clips }: { assetId: string; clips: Clip[] }) {
   const session = useSession();
+  const server = useServerName();
   const { shared } = useSessionMeta();
   const asset = useLiveSelect((p) => p.assets[assetId]);
   const offline = useSyncExternalStore(
@@ -518,7 +520,7 @@ function MediaTrouble({ assetId, clips }: { assetId: string; clips: Clip[] }) {
             {!asset
               ? 'Media offline: its file is no longer in the project'
               : offline
-                ? 'Media offline: not on this device or the server'
+                ? `Media offline: not on ${placesOfFiles(server)}`
                 : decodeNotice(asset, undecodable)}
             {!offline && undecodable.sound && fault?.cause && (
               <span className="insp__cause">
