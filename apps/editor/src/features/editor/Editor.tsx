@@ -18,6 +18,8 @@ import { Scopes } from '../color/Scopes';
 import { CommentsPanel } from '../collab/Comments';
 import { ShareDialog, VersionsDialog, ProfileDialog } from '../collab/Dialogs';
 import { ExportDialog } from '../export/ExportDialog';
+import { GuideRow } from '../guide/GuideRow';
+import { onboarding } from '../guide/onboarding';
 import { Inspector } from '../inspector/Inspector';
 import { ProjectSettingsDialog } from '../inspector/ProjectSettings';
 import { Library } from '../library/Library';
@@ -58,6 +60,8 @@ export function Editor({ link }: { link: ProjectLink }) {
         if (cancelled) return;
         opened = s;
         s.onReload = () => setReloads((n) => n + 1);
+        const { assets, clips } = s.store.root();
+        onboarding.opened(projectId, !Object.keys(assets).length && !Object.keys(clips).length);
         setCurrentSession(s);
         setSession(s);
         // A small console / automation hook: `tandem.session.store.get()`, `tandem.cmd.split()`, …
@@ -286,8 +290,9 @@ function Workspace() {
       <TopBar />
       <div className="work">
         {/* Said for as long as it holds, and only to someone whose access would let them edit:
-            every edit they try does nothing until then. */}
-        {meta.newer && canEdit(meta.role) && (
+            every edit they try does nothing until then. There is one row above the panels at most:
+            a warning takes the place of what helps with the first steps. */}
+        {meta.newer && canEdit(meta.role) ? (
           <p className="callout callout--warn work__notice" role="alert">
             <TriangleAlert />
             <span>{NEWER_NOTICE}</span>
@@ -295,6 +300,8 @@ function Workspace() {
               Reload
             </Button>
           </p>
+        ) : (
+          <GuideRow />
         )}
         <div
           className="work__top"

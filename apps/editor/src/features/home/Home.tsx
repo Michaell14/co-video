@@ -26,7 +26,7 @@ import {
   type ProjectSettings,
 } from '@tandem/core';
 import { Logo, navigate } from '../../App';
-import { homeServer } from '../../session/api';
+import { homeServer, isHosted } from '../../session/api';
 import { readPasted } from '../../session/links';
 import { ownServer } from '../../session/ownServer';
 import { answers, publishPlace } from '../../session/place';
@@ -51,6 +51,8 @@ import {
 } from '../../ui/core';
 import { COLOR_MODE_OPTIONS, describeResolution, describeSize } from '../../ui/labels';
 import { handFocus, usingKeyboard } from '../../ui/layers';
+import { FirstVisit, GuideButton } from '../guide/FirstVisit';
+import { useOnboarding } from '../guide/onboarding';
 import { askedToDelete, askToDeleteForEveryone, ownsProject } from './deletion';
 import {
   afterDeletedFromServer,
@@ -116,6 +118,8 @@ export function Home() {
   const [custom, setCustom] = useState(false);
   const [join, setJoin] = useState(false);
   const [name, setName] = useState(() => getUser().name);
+  // Somebody without a project is shown how to begin, until they put that away.
+  const newHere = useOnboarding().visit !== 'over' && sorted.length === 0;
   const fileInput = useRef<HTMLInputElement>(null);
   // What was chosen inside the editor on the way here has been asked by the project's card as it
   // appeared (see `ProjectCard`), or there is no such card: either way it is not asked later.
@@ -179,6 +183,7 @@ export function Home() {
               : 'Working offline — projects stay on this device'}
         </div>
         <div className="home__me">
+          <GuideButton />
           <span>You are</span>
           <TextField
             value={name}
@@ -201,8 +206,9 @@ export function Home() {
             Start cutting<span className="home__dot">.</span>
           </h1>
           <p>
-            Pick a canvas. Invite people when you are ready — everything syncs live, and exports render right
-            here in your browser.
+            {isHosted()
+              ? 'Pick a shape to begin. It stays in this browser until you share it.'
+              : 'Pick a shape. Invite people when you are ready — everything syncs live, and exports render right here in your browser.'}
           </p>
         </section>
 
@@ -247,7 +253,8 @@ export function Home() {
           </div>
         </section>
 
-        <section className="home__recent">
+        {newHere && <FirstVisit onJoin={() => setJoin(true)} />}
+        <section className="home__recent" hidden={newHere && listSaved}>
           <h2>Recent projects {sorted.length > 0 && <span className="badge">{sorted.length}</span>}</h2>
           {!listSaved && (
             <p className="callout callout--warn home__notice" role="alert">

@@ -37,6 +37,7 @@ import { Button, Dialog, NumberField, Segmented, Select, tip, toast } from '../.
 import { describeSize } from '../../ui/labels';
 import { spendKeys } from '../../ui/layers';
 import { inside } from '../collab/place';
+import { onboarding } from '../guide/onboarding';
 import { Row } from '../inspector/controls';
 import { askEncoder, encodingKey } from './encoder';
 import {
@@ -511,6 +512,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         seconds: result.seconds,
         ...result.timings,
       });
+      onboarding.did(session.id, 'export');
       setPhase({
         kind: 'done',
         blob: result.blob,
