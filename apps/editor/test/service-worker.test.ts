@@ -143,6 +143,20 @@ describe('the files of a build', () => {
     });
   });
 
+  it('have the two typefaces of the interface fetched at install, in the letters it is written in', () => {
+    const files = serviceWorkerFiles([
+      'assets/inter-latin-wght-normal-aaa.woff2',
+      'assets/inter-greek-wght-normal-bbb.woff2',
+      'assets/jetbrains-mono-latin-wght-normal-ccc.woff2',
+      'assets/pacifico-latin-400-normal-ddd.woff2',
+    ]);
+    expect(files.precache).toEqual([
+      'assets/inter-latin-wght-normal-aaa.woff2',
+      'assets/jetbrains-mono-latin-wght-normal-ccc.woff2',
+    ]);
+    expect(files.onUse).toHaveLength(2);
+  });
+
   it('survive a `$` in a name', () => {
     const source = serviceWorkerSource({
       version: 'v',

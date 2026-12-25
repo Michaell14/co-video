@@ -4,7 +4,8 @@
  *  - The page itself is network-first (a deploy reaches people at once) with the cached copy as the
  *    offline fallback. Only the editor's own page is ever kept as that copy: a link to some other
  *    file inside the worker's scope must not become what opens offline.
- *  - Code and styles are precached; everything else under `assets/` (fonts) is cached on first use.
+ *  - Code, styles and the two typefaces of the interface are precached; everything else under
+ *    `assets/` (the typefaces of titles, other alphabets) is cached on first use.
  *    Those files carry a hash of their content in their name, so cache-first is always correct, and
  *    a new version of the worker takes over what the one before it holds instead of downloading it
  *    again.
@@ -135,12 +136,20 @@ export function serviceWorkerSource(build: ServiceWorkerBuild): string {
 }
 
 /**
+ * The typefaces of the interface, as src/main.tsx loads them, in the letters it is written in. The
+ * page has loaded them before there was a worker to keep them, so on first use would be too late:
+ * whoever was here once would open the editor offline without them, as soon as the browser's own
+ * cache has let go of them (on GitHub Pages after ten minutes).
+ */
+const INTERFACE_FONT = /^assets\/(inter|jetbrains-mono)-latin-wght-normal-[^/]+\.woff2$/;
+
+/**
  * Sorts the files of a build (paths relative to the worker's scope) into what the worker fetches
  * when it is installed and what it keeps on first use. Source maps are neither: only developer
  * tools ask for them.
  */
 export function serviceWorkerFiles(files: readonly string[]): Pick<ServiceWorkerBuild, 'precache' | 'onUse'> {
   const hashed = files.filter((file) => file.startsWith('assets/') && !file.endsWith('.map')).sort();
-  const code = (file: string): boolean => /\.(js|css)$/.test(file);
-  return { precache: hashed.filter(code), onUse: hashed.filter((file) => !code(file)) };
+  const atOnce = (file: string): boolean => /\.(js|css)$/.test(file) || INTERFACE_FONT.test(file);
+  return { precache: hashed.filter(atOnce), onUse: hashed.filter((file) => !atOnce(file)) };
 }
