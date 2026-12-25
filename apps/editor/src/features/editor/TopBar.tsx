@@ -31,11 +31,14 @@ import {
   useComments,
   usePeers,
   useProject,
+  useServerName,
   useSession,
   useSessionMeta,
   useUndoState,
 } from '../../session/hooks';
+import { isHosted } from '../../session/api';
 import { registry } from '../../session/registry';
+import { atStart, type ServerName } from '../../session/serverName';
 import { NEEDS_NEWER_VERSION } from '../../session/sync';
 import { NEWER_NOTICE } from '../../state/access';
 import { cmd } from '../../state/commands';
@@ -47,6 +50,7 @@ import { usingKeyboard } from '../../ui/layers';
 import { inside, openedBy } from '../collab/place';
 import { openGuide } from '../guide/state';
 import { askToDeleteForEveryone, ownsProject } from '../home/deletion';
+import { useLasting } from '../share/useLasting';
 
 /** What a person in the project may do, as the Share dialog words the access a link gives. */
 const ACCESS: Record<Role, string> = {
@@ -57,19 +61,6 @@ const ACCESS: Record<Role, string> = {
 };
 
 /**
- * The project that was published from the keyboard a moment ago. Publishing closes the Share
- * dialog and opens the project afresh under the id the server gave it: the Share button the dialog
- * would hand the keyboard back to goes with the old top bar, so the new one takes the keyboard to
- * its own.
- */
-let publishedFromKeyboard: string | null = null;
-
-/** Call as a project has been published, with its new id, before it is opened under that id. */
-export function keepKeyboardOnShare(projectId: string): void {
-  publishedFromKeyboard = usingKeyboard() ? projectId : null;
-}
-
-/**
  * A menu entry for a command of the catalogue: it carries the name and the key the shortcut sheet
  * and the palette show for it.
  */
@@ -78,9 +69,23 @@ function command(id: string, more: { disabled?: boolean } = {}): MenuEntry {
   return c && { label: c.title, keys: c.keys?.[0], onSelect: c.run, ...more };
 }
 
+/** What the top bar says while the computer that a project is on is out of reach. */
+const awayLabel = (host: boolean, edits: boolean): string =>
+  host ? 'Not shared right now' : edits ? 'Not connected: changes kept here' : 'Not connected';
+
+const awayTip = (host: boolean, edits: boolean, { full }: ServerName): string =>
+  host
+    ? 'Sharing is not running, and your friends cannot reach this project. Open Share to start it again.'
+    : `${atStart(full)} is not reachable. ${
+        edits
+          ? 'Your changes are kept in this browser and sent when you are connected again.'
+          : 'You see the project as it was when you were last connected.'
+      }`;
+
 export function TopBar() {
   const session = useSession();
   const meta = useSessionMeta();
+  const server = useServerName();
   const settings = useProject((p) => p.settings);
   const { canUndo, canRedo } = useUndoState();
   const workspace = useUI((s) => s.workspace);
@@ -106,13 +111,18 @@ export function TopBar() {
   });
   const owned = meta.shared && ownersLink;
 
+  // Sharing a project opens it afresh, with the Share dialog up: the button that a dialog hands the
+  // keyboard back to went with the old top bar, so the new one takes it to its own.
+  const sharing = useUI((s) => s.dialog === 'share');
+  const wasSharing = useRef(false);
   useEffect(() => {
-    if (publishedFromKeyboard !== session.id) return;
-    publishedFromKeyboard = null;
-    // Only from where the old top bar left it: the keyboard may have gone elsewhere by now.
-    const active = document.activeElement;
-    if (!active || active === document.body) share.current?.focus();
-  }, [session.id]);
+    if (wasSharing.current && !sharing && usingKeyboard()) {
+      // Only from where the dialog left it: the keyboard may have gone elsewhere by now.
+      const active = document.activeElement;
+      if (!active || active === document.body) share.current?.focus();
+    }
+    wasSharing.current = sharing;
+  }, [sharing]);
 
   useEffect(() => {
     setName(settings.name);
@@ -126,64 +136,77 @@ export function TopBar() {
   // Someone whose own access would let them edit can be kept from it by the project alone, on this
   // device as on the server.
   const outdated = meta.newer && canEdit(meta.role);
+  // The project is on somebody's computer, and that is out of reach: a matter of its own, which the
+  // Share dialog has the way out of.
+  const away = isHosted() && meta.shared && meta.away !== null && meta.notSaving === null;
   const status = !meta.shared
     ? meta.refusedLink !== null
       ? 'refused'
       : outdated
         ? 'readonly'
         : 'local'
-    : meta.notSaving !== null
-      ? 'unsaved'
-      : !session.canEdit
-        ? 'readonly'
-        : meta.busy && meta.status !== 'connected'
-          ? 'waiting'
-          : meta.status;
+    : away
+      ? 'away'
+      : meta.notSaving !== null
+        ? 'unsaved'
+        : !session.canEdit
+          ? 'readonly'
+          : meta.busy && meta.status !== 'connected'
+            ? 'waiting'
+            : meta.status;
   // Edits reach the others at once, media only when its upload is through: say which it is.
   const media = useUploads();
   const uploads = status === 'connected' ? media : 'done';
   // A build that does not read the project as it is written is not only kept from saving to it: it
   // is sent nothing of it either, and waiting changes nothing. The sentence itself is the tooltip.
   const unsavedLabel =
-    meta.notSaving === NEEDS_NEWER_VERSION ? 'Needs a newer version of Tandem' : 'Not saving to the server';
+    meta.notSaving === NEEDS_NEWER_VERSION
+      ? 'Needs a newer version of Tandem'
+      : `Not saving to ${server.short}`;
   const statusLabel =
     status === 'local'
       ? 'Saved on this device'
-      : status === 'refused'
-        ? 'Not syncing: link refused'
-        : status === 'unsaved'
-          ? unsavedLabel
-          : status === 'readonly'
-            ? outdated
-              ? 'Newer version: view only'
-              : meta.role === 'commenter'
-                ? 'Comment-only access'
-                : 'View-only access'
-            : status === 'connected'
-              ? uploads === 'stopped'
-                ? 'Media not uploaded'
-                : uploads === 'running'
-                  ? 'Uploading media…'
-                  : 'All changes synced'
-              : status === 'waiting'
-                ? 'Waiting for the server — changes will sync'
-                : status === 'connecting'
-                  ? 'Reconnecting…'
-                  : 'Offline — changes will sync';
+      : status === 'away'
+        ? awayLabel(session.whereabouts?.whose === 'mine', canEdit(meta.role))
+        : status === 'refused'
+          ? 'Not syncing: link refused'
+          : status === 'unsaved'
+            ? unsavedLabel
+            : status === 'readonly'
+              ? outdated
+                ? 'Newer version: view only'
+                : meta.role === 'commenter'
+                  ? 'Comment-only access'
+                  : 'View-only access'
+              : status === 'connected'
+                ? uploads === 'stopped'
+                  ? 'Media not uploaded'
+                  : uploads === 'running'
+                    ? 'Uploading media…'
+                    : 'All changes synced'
+                : status === 'waiting'
+                  ? `Waiting for ${server.short} — changes will sync`
+                  : status === 'connecting'
+                    ? 'Reconnecting…'
+                    : isHosted()
+                      ? 'Connecting…'
+                      : 'Offline — changes will sync';
   const statusTip =
     status === 'refused'
-      ? 'The server did not accept this project’s link. Open Share to try it again.'
-      : status === 'readonly' && outdated
-        ? NEWER_NOTICE
-        : status === 'unsaved'
-          ? (meta.notSaving ?? statusLabel)
-          : status === 'waiting'
-            ? 'The collaboration server is busy: it answers, but has not let this project in yet. Your edits are kept on this device and sync as soon as it does.'
-            : uploads === 'stopped'
-              ? 'Your edits are synced, but some media has not reached the server. The media pool marks the files; click a mark to try again.'
-              : uploads === 'running'
-                ? 'Your edits are synced. Collaborators see the media as soon as its upload is through.'
-                : statusLabel;
+      ? `${atStart(server.short)} did not accept this project’s link. Open Share to try it again.`
+      : status === 'away'
+        ? awayTip(session.whereabouts?.whose === 'mine', canEdit(meta.role), server)
+        : status === 'readonly' && outdated
+          ? NEWER_NOTICE
+          : status === 'unsaved'
+            ? (meta.notSaving ?? statusLabel)
+            : status === 'waiting'
+              ? `${atStart(server.full)} is busy: it answers, but has not let this project in yet. Your edits are kept on this device and sync as soon as it does.`
+              : uploads === 'stopped'
+                ? `Your edits are synced, but some media has not reached ${server.short}. The media pool marks the files; click a mark to try again.`
+                : uploads === 'running'
+                  ? 'Your edits are synced. Collaborators see the media as soon as its upload is through.'
+                  : statusLabel;
 
   return (
     <header className="topbar">
@@ -390,7 +413,7 @@ export function TopBar() {
       </div>
 
       <div className="topbar__right">
-        {status === 'refused' ? (
+        {status === 'refused' || status === 'away' ? (
           <button
             className="conn"
             data-status={status}
@@ -406,6 +429,7 @@ export function TopBar() {
             <span>{statusLabel}</span>
           </div>
         )}
+        <AwayNews away={away} said={statusTip} />
         <Presence />
         <IconButton
           label="Comments"
@@ -444,6 +468,23 @@ function useUploads(): 'done' | 'running' | 'stopped' {
     }
     return state;
   });
+}
+
+/**
+ * Tells whoever listens that the computer the project is on has gone, and that it is back. Both
+ * happen by themselves. A break that is over in a moment is not told of.
+ */
+function AwayNews({ away, said }: { away: boolean; said: string }) {
+  const gone = useLasting(away, 3000);
+  const was = useRef(false);
+  useEffect(() => {
+    if (gone) was.current = true;
+  }, [gone]);
+  return (
+    <span className="sr-only" role="status">
+      {gone ? said : !away && was.current ? 'Connected again.' : ''}
+    </span>
+  );
 }
 
 function Presence() {

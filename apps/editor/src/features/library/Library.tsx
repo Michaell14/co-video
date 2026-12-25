@@ -56,9 +56,11 @@ import {
   useLostClips,
   useMediaStatus,
   useProject,
+  useServerName,
   useSession,
   useSessionMeta,
 } from '../../session/hooks';
+import { placesOfFiles } from '../../session/serverName';
 import { cmd, withMarkers } from '../../state/commands';
 import { mediaAvailable } from '../../state/media';
 import { commit } from '../../state/props';
@@ -794,6 +796,7 @@ function AssetCard({
   pool: Pool;
 }) {
   const session = useSession();
+  const server = useServerName();
   const meta = useSessionMeta();
   const status = useMediaStatus(asset.id);
   // Asked as a yes or no, a card is drawn again when its own answer changes, not with every edit.
@@ -1012,7 +1015,7 @@ function AssetCard({
                 <HardDriveDownload />
               </span>
             ) : !available ? (
-              <span {...tip('Media offline: not on this device or the server')}>
+              <span {...tip(`Media offline: not on ${placesOfFiles(server)}`)}>
                 <CloudOff style={{ color: 'var(--amber)' }} />
               </span>
             ) : null}

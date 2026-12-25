@@ -5,7 +5,9 @@ import {
   FileUp,
   Film,
   FolderOpen,
+  HardDrive,
   Link2Off,
+  MonitorCheck,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -26,11 +28,11 @@ import {
   type ProjectSettings,
 } from '@tandem/core';
 import { Logo, navigate } from '../../App';
-import { homeServer, isHosted } from '../../session/api';
-import { readPasted } from '../../session/links';
+import { isHosted } from '../../session/api';
 import { ownServer } from '../../session/ownServer';
-import { answers, publishPlace } from '../../session/place';
+import { answers, publishPlace, whereabouts, type PlaceState } from '../../session/place';
 import { getUser, registry, setUser, type ProjectEntry } from '../../session/registry';
+import { atStart, nameServer, type ServerName } from '../../session/serverName';
 import { createProject, deleteLocalProject } from '../../session/projects';
 import { confirm } from '../../ui/confirm';
 import {
@@ -53,6 +55,7 @@ import { COLOR_MODE_OPTIONS, describeResolution, describeSize } from '../../ui/l
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { FirstVisit, GuideButton } from '../guide/FirstVisit';
 import { useOnboarding } from '../guide/onboarding';
+import { JoinDialog } from '../share/JoinDialog';
 import { askedToDelete, askToDeleteForEveryone, ownsProject } from './deletion';
 import {
   afterDeletedFromServer,
@@ -79,11 +82,16 @@ const STARTERS: Starter[] = [
 ];
 
 /** What a card with a refused link says when asked: what happened, and where the way back is. */
-const REFUSED_LINK =
-  'The server did not accept this project’s link. Open the project and choose Share, then Try again.';
-/** What the card of a project says whose owner deleted it from the server: there is no way back. */
-const DELETED_BY_OWNER =
-  'Its owner deleted this project from the collaboration server. This copy stays on this device and is no longer shared.';
+const refusedLink = ({ short }: ServerName): string =>
+  `${atStart(short)} did not accept this project’s link. Open the project and choose Share, then Try again.`;
+/**
+ * What the card of a project says whose owner deleted it from the server: there is no way back. The
+ * link that knew whose computer it was on is gone.
+ */
+const deletedByOwner = (): string =>
+  isHosted()
+    ? 'Its owner deleted this project for everyone. This copy stays on this device and is no longer shared.'
+    : 'Its owner deleted this project from the collaboration server. This copy stays on this device and is no longer shared.';
 
 /**
  * Where the keyboard goes when a card leaves the list, worked out while the card is still there:
@@ -111,12 +119,19 @@ export function Home() {
   const projects = useSyncExternalStore(registry.subscribe, registry.snapshot);
   const listSaved = useSyncExternalStore(registry.subscribe, registry.saved);
   const sorted = useMemo(() => projects.slice().sort((a, b) => b.updatedAt - a.updatedAt), [projects]);
-  const [online, setOnline] = useState<boolean | null>(null);
+  const [place, setPlace] = useState<PlaceState | null>(null);
   // Which of the ways in is making a project, for as long as that takes: a starter by its label,
   // `custom` or `file`. That one is busy; the others are off until it is done.
   const [creating, setCreating] = useState<string | null>(null);
   const [custom, setCustom] = useState(false);
   const [join, setJoin] = useState(false);
+  // Whoever opens this on a small screen was most likely sent a link: there, joining comes first.
+  const narrow = useSyncExternalStore(onWidth, () => narrowWindow().matches);
+  const joinButton = (
+    <Button icon={<Users />} onClick={() => setJoin(true)}>
+      Join with a link…
+    </Button>
+  );
   const [name, setName] = useState(() => getUser().name);
   // Somebody without a project is shown how to begin, until they put that away.
   const newHere = useOnboarding().visit !== 'over' && sorted.length === 0;
@@ -127,7 +142,7 @@ export function Home() {
 
   useEffect(() => {
     document.title = 'Tandem';
-    const look = () => void publishPlace(true).then((place) => setOnline(answers(place.state)));
+    const look = () => void publishPlace(true).then((found) => setPlace(found.state));
     look();
     const forget = ownServer.subscribe(look);
     // Warm the editor bundle while the user decides what to open, so opening a project is instant.
@@ -174,14 +189,7 @@ export function Home() {
           <Logo size={26} />
           <span>Tandem</span>
         </div>
-        <div className="home__status" data-online={online === true}>
-          {online === null ? <span className="spinner" /> : online ? <Wifi /> : <WifiOff />}
-          {online === null
-            ? 'Checking server'
-            : online
-              ? 'Collaboration server connected'
-              : 'Working offline — projects stay on this device'}
-        </div>
+        {isHosted() ? <OwnComputer place={place} /> : <ServerStatus place={place} />}
         <div className="home__me">
           <GuideButton />
           <span>You are</span>
@@ -223,6 +231,7 @@ export function Home() {
             />
           ))}
           <div className="home__side">
+            {narrow && joinButton}
             <Button icon={<Film />} onClick={() => setCustom(true)} disabled={creating !== null}>
               Custom project…
             </Button>
@@ -234,9 +243,7 @@ export function Home() {
             >
               Open project file…
             </Button>
-            <Button icon={<Users />} onClick={() => setJoin(true)}>
-              Join with a link…
-            </Button>
+            {!narrow && joinButton}
             <input
               ref={fileInput}
               type="file"
@@ -287,6 +294,43 @@ export function Home() {
         />
       )}
       {join && <JoinDialog onClose={() => setJoin(false)} />}
+    </div>
+  );
+}
+
+/** A window in which the buttons stand under each other, as home.css has it. */
+const narrowWindow = (): MediaQueryList => matchMedia('(max-width: 640px)');
+const onWidth = (changed: () => void): (() => void) => {
+  const window = narrowWindow();
+  window.addEventListener('change', changed);
+  return () => window.removeEventListener('change', changed);
+};
+
+/** Whether the server this editor belongs to is there. */
+function ServerStatus({ place }: { place: PlaceState | null }) {
+  const online = place && answers(place);
+  return (
+    <div className="home__status" data-online={online === true}>
+      {online === null ? <span className="spinner" /> : online ? <Wifi /> : <WifiOff />}
+      {online === null
+        ? 'Checking server'
+        : online
+          ? 'Collaboration server connected'
+          : 'Working offline — projects stay on this device'}
+    </div>
+  );
+}
+
+/**
+ * The same in the hosted editor, which belongs to nobody: whether this person's own computer is
+ * connected. Where it is not, nothing is wrong, and it is not said as if something were.
+ */
+function OwnComputer({ place }: { place: PlaceState | null }) {
+  const connected = place === 'ready';
+  return (
+    <div className="home__status" data-online={connected}>
+      {connected ? <MonitorCheck /> : <HardDrive />}
+      {connected ? 'Your computer is connected' : 'Projects stay on this device'}
     </div>
   );
 }
@@ -360,7 +404,7 @@ function ProjectCard({ project: p, index }: { project: ProjectEntry; index: numb
     const sure = await confirm({
       title: `Delete “${p.name}” from this device?`,
       message: p.token
-        ? 'The project and the media stored for it on this device are deleted. The shared copy on the server stays, but this device forgets its link to it: you need a share link to open it again.'
+        ? `The project and the media stored for it on this device are deleted. The shared copy on ${server.short} stays, but this device forgets its link to it: you need a share link to open it again.`
         : 'The project and its media are deleted from this device. It exists nowhere else, so this cannot be undone.',
       confirmLabel: 'Delete project',
       danger: true,
@@ -378,7 +422,7 @@ function ProjectCard({ project: p, index }: { project: ProjectEntry; index: numb
     void afterDeletedFromServer(p, keepCopy);
     toast(
       keepCopy
-        ? `Deleted “${p.name}” from the server. The copy on this device is a local project now.`
+        ? `Deleted “${p.name}” from ${server.short}. The copy on this device is a local project now.`
         : `Deleted “${p.name}” for everyone.`,
       'success',
     );
@@ -388,10 +432,16 @@ function ProjectCard({ project: p, index }: { project: ProjectEntry; index: numb
   const mayRename = !p.token || !p.role || canEdit(p.role);
   // A project whose link the server turned down is a local one for now, and looks like one. The
   // card says what happened: the way back is inside the project, not here.
-  const refused = !p.token && registry.linkAside(p.id) !== null;
+  const aside = registry.linkAside(p.id);
+  const refused = !p.token && aside !== null;
   // So does one whose owner deleted it from the server, and for that one there is no way back.
   const unshared = !p.token && !refused && p.deletedByOwner === true;
-  const notice = refused ? REFUSED_LINK : unshared ? DELETED_BY_OWNER : null;
+  const server = nameServer(whereabouts(p));
+  const notice = refused
+    ? refusedLink(nameServer(aside && whereabouts(aside)))
+    : unshared
+      ? deletedByOwner()
+      : null;
   const whatNow = tip(notice);
   const noticeId = useId();
   const items: MenuEntry[] = [
@@ -537,9 +587,9 @@ function DeleteForEveryoneDialog({
     >
       <div className="form">
         <p className="dialog__message" id={what}>
-          The project is deleted from the collaboration server: the edit, its comments, every saved version
-          and every uploaded media file. Every link to it stops working, for you and for everyone you shared
-          it with. This cannot be undone.
+          The project is deleted from {nameServer(whereabouts(project)).full}: the edit, its comments, every
+          saved version and every uploaded media file. Every link to it stops working, for you and for
+          everyone you shared it with. This cannot be undone.
         </p>
         <p className="dialog__message">
           People who have it open keep what is already on their device, as a local project that is no longer
@@ -718,82 +768,6 @@ function CustomProjectDialog({
         <p className="form__hint">
           Everything is resolution independent, so you can change any of this later without redoing your edit.
         </p>
-      </div>
-    </Dialog>
-  );
-}
-
-function JoinDialog({ onClose }: { onClose: () => void }) {
-  const [link, setLink] = useState('');
-  // Said at the field, where the person is looking, and until the link is changed.
-  const [refused, setRefused] = useState(false);
-  const problem = useId();
-  /** The press that waits for the server to say its address. */
-  const waiting = useRef<object | null>(null);
-  useEffect(() => () => void (waiting.current = null), []);
-  const go = async () => {
-    if (waiting.current) return;
-    let pasted = readPasted(link);
-    const home = homeServer();
-    if (pasted && 'elsewhere' in pasted && home) {
-      // It may be another name of this editor's own server. By the time that is known the dialog
-      // may have been closed, and then nobody is taken anywhere.
-      const press = (waiting.current = {});
-      const health = await home.health();
-      if (waiting.current !== press) return;
-      waiting.current = null;
-      pasted = readPasted(link, health?.publicUrl);
-    }
-    if (!pasted) setRefused(true);
-    else if ('here' in pasted) location.hash = pasted.here;
-    else {
-      const { host, url } = pasted.elsewhere;
-      const sure = await confirm({
-        title: `This link opens at ${host}. Open it there?`,
-        confirmLabel: 'Open',
-      });
-      if (sure) location.assign(url);
-    }
-  };
-  return (
-    <Dialog
-      title="Join a project"
-      onClose={onClose}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" onClick={() => void go()} disabled={!link.trim()}>
-            Join
-          </Button>
-        </>
-      }
-    >
-      <div className="form">
-        <p className="form__hint" style={{ marginTop: 0 }}>
-          Paste the link someone shared with you. The link itself carries your access level — treat it like a
-          key.
-        </p>
-        <TextField
-          value={link}
-          onChange={(next) => {
-            setLink(next);
-            setRefused(false);
-          }}
-          placeholder="https://…/app/#/p/…"
-          autoFocus
-          onEnter={() => void go()}
-          ariaLabel="Share link"
-          style={{ height: 32 }}
-          invalid={refused}
-          describedBy={refused ? problem : undefined}
-        />
-        {refused && (
-          <p className="form__error" id={problem} role="alert">
-            That does not look like a Tandem share link.
-          </p>
-        )}
       </div>
     </Dialog>
   );

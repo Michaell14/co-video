@@ -481,3 +481,9 @@
     display: none;
   }
 }
+/* The buttons stand under each other in a narrow window (see `narrowWindow` in Home.tsx). */
+@media (max-width: 640px) {
+  .home__side {
+    flex-direction: column;
+  }
+}

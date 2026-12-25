@@ -26,6 +26,7 @@ export function CommandLine({ system = systemHere() }: { system?: System }) {
       <Button
         icon={<Copy />}
         aria-label="Copy the line"
+        data-first
         onClick={() => void copyText(line, 'Line copied. Paste it into the command window.', text.current)}
       >
         Copy
@@ -101,7 +102,12 @@ export function Steps({ inGuide }: { inGuide?: boolean }) {
           )}
         </li>
       </ol>
-      <p className="steps__live" role="status" data-connected={connected || undefined}>
+      {/* The Share dialog becomes another one then, and says so itself. */}
+      <p
+        className="steps__live"
+        role={inGuide ? 'status' : undefined}
+        data-connected={connected || undefined}
+      >
         {connected
           ? 'Your computer is connected.'
           : 'Waiting for your computer. This window changes by itself.'}

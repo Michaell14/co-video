@@ -12,6 +12,7 @@ import type { Player, PlayerState } from '@tandem/engine';
 import { useUI } from '../state/ui';
 import type { MediaStatus } from './mediaStore';
 import type { RemotePeer } from './presence';
+import type { ServerName } from './serverName';
 import type { Session, SessionMeta } from './session';
 
 export const SessionContext = createContext<Session | null>(null);
@@ -32,6 +33,12 @@ export const currentSession = (): Session | null => current;
 export function useSessionMeta(): SessionMeta {
   const s = useSession();
   return useSyncExternalStore(s.subscribe, s.getMeta);
+}
+
+/** What the project's server is called in a sentence. It changes with the link to the project. */
+export function useServerName(): ServerName {
+  useSessionMeta();
+  return useSession().serverName;
 }
 
 /** Select from the committed project. `select` should return a stable reference for unchanged data. */

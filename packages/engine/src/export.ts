@@ -439,6 +439,11 @@ export interface ExportHandle {
    * for frame by frame when the connection is lost on the way, which costs it less than the clip.
    */
   withoutServer?: boolean;
+  /**
+   * What the server is called in the sentences of the problems: "the server" where nothing else is
+   * said, and `null` where there is none.
+   */
+  serverName?: string | null;
   /** Called as soon as a problem is met, with the same objects that end up in `ExportResult.warnings`. */
   onWarning?: (w: ExportWarning) => void;
 }
@@ -464,7 +469,11 @@ const COMPOUND_SAID: Record<CompoundFault, string> = {
 const tooMany = (clipId: ID): ExportProblem => ({ clipId, assetId: '', part: 'compound', reason: 'many' });
 
 /** The sentence that tells the person exporting of a problem: what is wrong with which file, and what the export does about it. */
-export function describeProblem(project: Project, p: ExportProblem): string {
+export function describeProblem(
+  project: Project,
+  p: ExportProblem,
+  server: string | null = 'the server',
+): string {
   if (p.part === 'compound') return COMPOUND_SAID[p.reason as CompoundFault];
   const asset = project.assets[p.assetId];
   const name = asset ? `“${asset.name}”` : 'A file that is no longer in the project';
@@ -473,13 +482,13 @@ export function describeProblem(project: Project, p: ExportProblem): string {
   const lost = p.part === 'lut' ? 'its look is missing from the export' : 'it is missing from the export';
   switch (p.reason) {
     case 'missing':
-      return `${name} is not on this device or the server, so ${lost}.`;
+      return `${name} is not on this device${server ? ` or ${server}` : ''}, so ${lost}.`;
     case 'unreadable':
       return `${name} could not be opened, so ${lost}.`;
     case 'unreachable':
       if (p.lost)
-        return `The connection to the server was lost for a stretch of the audio in ${within}, so the export is silent there.`;
-      return `${name} is not on this device and there is no connection to the server, so ${lost}.`;
+        return `The connection to ${server} was lost for a stretch of the audio in ${within}, so the export is silent there.`;
+      return `${name} is not on this device and there is no connection to ${server}, so ${lost}.`;
     case 'undecodable':
       if (p.part === 'lut') return `${name} cannot be read as a LUT, so ${lost}.`;
       if (p.part === 'image') return `${name} cannot be read as an image, so ${lost}.`;
@@ -503,7 +512,7 @@ export function describeProblem(project: Project, p: ExportProblem): string {
  * for every file used inside it: each of those is told of once under it, however many clips in the
  * compound use the file and however often they are shown.
  */
-function warningLog(project: Project, onWarning?: (w: ExportWarning) => void) {
+function warningLog(project: Project, onWarning?: (w: ExportWarning) => void, server?: string | null) {
   const warnings: ExportWarning[] = [];
   const seen = new Set<string>();
   const add = (p: ExportProblem, frame: number): void => {
@@ -516,7 +525,7 @@ function warningLog(project: Project, onWarning?: (w: ExportWarning) => void) {
       part: p.part,
       reason: p.reason,
       frame,
-      message: describeProblem(project, p),
+      message: describeProblem(project, p, server),
     };
     if (p.lost) w.lost = p.lost;
     if (p.cause) w.cause = p.cause;
@@ -873,6 +882,8 @@ export async function checkExportMedia(
   given: Project,
   resolver: MediaResolver,
   settings: ExportSettings,
+  /** What the server is called in the sentences: see `ExportHandle.serverName`. */
+  server?: string | null,
 ): Promise<ExportWarning[]> {
   const project = rootOf(given);
   const uses = usesOf(project, exportScope(project, settings));
@@ -896,7 +907,7 @@ export async function checkExportMedia(
     return v;
   };
   try {
-    const log = warningLog(project);
+    const log = warningLog(project, undefined, server);
     // All at once: a server that cannot be reached is waited for once, not once for every file.
     for (const { assetId, part, fault } of uses) if (!fault) void judge(assetId, part);
     for (const { clip, assetId, part, at, fault } of uses) {
@@ -1003,7 +1014,7 @@ export async function exportProject(
   };
 
   const timings = { decode: 0, render: 0, encode: 0, audio: 0 };
-  const log = warningLog(project, handle.onWarning);
+  const log = warningLog(project, handle.onWarning, handle.serverName);
   const soundPlace = soundPlaces(project, startFrame, endFrame);
   // The compound clips that show nothing, each told of when the export comes to the place.
   const empty = usesOf(project, { ...scope, wantAudio: false })

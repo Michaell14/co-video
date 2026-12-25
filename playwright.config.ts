@@ -58,7 +58,8 @@ export default defineConfig({
     },
     {
       command: `pnpm --filter @tandem/editor exec vite --port ${HOSTED_PORT} --strictPort`,
-      env: { VITE_SERVER_URL: 'none' },
+      // The address of the website goes into the line that people paste. Nothing is fetched from it.
+      env: { VITE_SERVER_URL: 'none', VITE_SHARE_SITE: 'https://tandem.example/' },
       url: `http://localhost:${HOSTED_PORT}/lab.html`,
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,

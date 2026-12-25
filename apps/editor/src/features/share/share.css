@@ -147,3 +147,153 @@
 .link:hover {
   color: var(--accent-hover);
 }
+
+/* A screen that is about one thing: connecting, a link that leads nowhere, a phone. It reads from
+   the top, like a page, and scrolls when the window is small. */
+.screen {
+  height: 100%;
+  overflow: auto;
+  background: var(--bg-0);
+  user-select: text;
+}
+.screen__body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(520px, 100% - 40px);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 40px 0;
+  justify-content: center;
+  animation: fade-in var(--dur-3) ease;
+}
+.screen__title {
+  margin: 4px 0 0;
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+/* The keyboard is put on these to have them read out, not to press anything. */
+.screen__title:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+/* The mark has room around it, which would set it in from the text below. */
+.screen__body > svg {
+  margin-left: -9px;
+}
+.screen .steps__text,
+.screen .steps__list li {
+  font-size: var(--text-md);
+}
+.steps__text b {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+.screen__small {
+  margin: 0;
+  color: var(--fg-3);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+/* The address that everything goes to from here: it is to be read before anything is pressed. */
+.screen__host {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--fg-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
+.sharing__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sharing__projects ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sharing__project {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+}
+.sharing__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sharing__note {
+  padding-right: 8px;
+  color: var(--fg-3);
+  font-size: var(--text-sm);
+}
+.sharing__link {
+  flex: 1 0 100%;
+}
+
+/* The Share dialog: what it says and what is to be done, one under the other. */
+.share:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.sharing {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sharing__me {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+}
+.sharing__actions--stacked {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.share__state .line,
+.callout .line {
+  align-self: stretch;
+  margin-bottom: 0;
+  text-align: left;
+}
+/* What stands in a coloured box keeps the look it has elsewhere. */
+.callout .line svg {
+  margin: 0;
+  color: inherit;
+}
+.share__state .line__text {
+  padding: 0;
+  background: none;
+  color: var(--fg-1);
+}
+
+/* One line above everything, for browsers that nobody has tried the editor in. */
+.untested {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.untested span {
+  flex: 1 1 260px;
+}

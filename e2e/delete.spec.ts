@@ -313,6 +313,7 @@ test.describe('deleting a project for everyone', () => {
       const s = (window as any).tandem?.session;
       return s && s.id !== old && s.getMeta().shared && !!s.player;
     }, doomed.id);
+    await guest.getByRole('button', { name: 'Close' }).click();
     await guest.waitForFunction(() =>
       Object.values((window as any).tandem.session.store.get().assets).every((a: any) => a.uploaded),
     );
