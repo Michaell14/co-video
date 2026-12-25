@@ -510,7 +510,8 @@ describe.skipIf(windows)('getting cloudflared', { concurrent: true }, () => {
     expect(failed.output).toContain('Getting the newest cloudflared...');
     expect(standIn.asked).toHaveLength(6);
     await failed.end('SIGTERM');
-    expect((await stat(ours)).mtimeMs).toBe(old.getTime());
+    // A time that was set comes back up to a thousandth of a millisecond early, one time in two.
+    expect((await stat(ours)).mtimeMs).toBeCloseTo(old.getTime(), 1);
     standIn.release = {};
     const renewed = share(['--port', String(port)], env);
     await renewed.says('To stop sharing');
