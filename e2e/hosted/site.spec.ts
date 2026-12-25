@@ -54,6 +54,27 @@ const ask = (page: Page, url: string): Promise<{ status: number; type: string | 
 
 const caches = (page: Page): Promise<string[]> => page.evaluate(() => window.caches.keys());
 
+/**
+ * The build after this one, made in `dir`. All of its code has changed, so all of its files have
+ * other names, and the old names are gone from the host.
+ */
+function nextBuild(dir: string, version: string, nextVersion: string): string {
+  cpSync(builtSite(), dir, { recursive: true });
+  const assets = join(dir, 'app/assets');
+  const code = readdirSync(assets).filter((name) => name.endsWith('.js'));
+  const renamed = (text: string): string =>
+    code.reduce((done, name) => done.replaceAll(name, name.replace(/\.js$/, '-next.js')), text);
+  for (const name of code) {
+    writeFileSync(join(assets, renamed(name)), renamed(readFileSync(join(assets, name), 'utf8')));
+    rmSync(join(assets, name));
+  }
+  const html = join(dir, 'app/index.html');
+  writeFileSync(html, renamed(readFileSync(html, 'utf8')));
+  const worker = join(dir, 'app/sw.js');
+  writeFileSync(worker, renamed(readFileSync(worker, 'utf8')).replace(version, nextVersion));
+  return dir;
+}
+
 test('the website stands below its path, and every link on it leads somewhere', async ({ page, context }) => {
   const { problems } = await watch(context, notYet);
   await page.goto(SITE);
@@ -185,23 +206,8 @@ test('a deploy reaches somebody who was here a moment ago, and leaves other edit
     await other.put(new URL('/other/app/', editor).href, new Response('another editor'));
   }, EDITOR);
 
-  // The next build. All of its code has changed, so all of its files have other names, and the old
-  // names are gone from the host.
-  const next = info.outputPath('next');
-  cpSync(builtSite(), next, { recursive: true });
-  const assets = join(next, 'app/assets');
-  const code = readdirSync(assets).filter((name) => name.endsWith('.js'));
-  const renamed = (text: string): string =>
-    code.reduce((done, name) => done.replaceAll(name, name.replace(/\.js$/, '-next.js')), text);
-  for (const name of code) {
-    writeFileSync(join(assets, renamed(name)), renamed(readFileSync(join(assets, name), 'utf8')));
-    rmSync(join(assets, name));
-  }
-  const html = join(next, 'app/index.html');
-  writeFileSync(html, renamed(readFileSync(html, 'utf8')));
-  const worker = join(next, 'app/sw.js');
   const version = before!.slice(-12);
-  writeFileSync(worker, renamed(readFileSync(worker, 'utf8')).replace(version, '0123456789ab'));
+  const next = nextBuild(info.outputPath('next'), version, '0123456789ab');
   pages.publish(next);
 
   // Opened again within the ten minutes in which the browser may keep the page from before.
@@ -217,6 +223,31 @@ test('a deploy reaches somebody who was here a moment ago, and leaves other edit
   await page.reload();
   await expect(page.locator('.home__hero')).toBeVisible();
   expect(problems).toEqual([]);
+});
+
+test('a visit that breaks off right after a deploy leaves the copy for offline as it was', async ({
+  page,
+  context,
+}, info) => {
+  await page.goto(EDITOR);
+  await expect(page.locator('.home__hero')).toBeVisible();
+  await workerInCharge(page);
+  const [before] = await caches(page);
+
+  // The page of the next build arrives, and nothing after it: the network went away in between.
+  const next = nextBuild(info.outputPath('next'), before!.slice(-12), '0123456789ab');
+  rmSync(join(next, 'app/assets'), { recursive: true });
+  pages.publish(next);
+  await page.goto('about:blank');
+  const missed = page.waitForResponse((answer) => /-next\.js$/.test(answer.url()));
+  await page.goto(EDITOR);
+  expect((await missed).status()).toBe(404);
+  await expect(page.locator('.home__hero')).toHaveCount(0);
+
+  await (await context.newCDPSession(page)).send('Network.clearBrowserCache');
+  await context.setOffline(true);
+  await page.goto(EDITOR);
+  await expect(page.locator('.home__hero')).toBeVisible();
 });
 
 test('an address that is not there says so, and leads back', async ({ page }) => {

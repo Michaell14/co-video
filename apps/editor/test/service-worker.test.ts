@@ -18,7 +18,10 @@ interface FetchEvent {
   respondWith(answer: Promise<Response>): void;
 }
 
-const html = (body = '<!doctype html><div id="root"></div>'): Response =>
+/** The editor's page of a build, which names the script it starts with. */
+const page = (scope = SCOPE, script = 'assets/index-ccc.js'): string =>
+  `<!doctype html><script type="module" crossorigin src="${new URL(script, scope).pathname}"></script><div id="root"></div>`;
+const html = (body = page()): Response =>
   new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } });
 const file = (body: string, type: string): Response =>
   new Response(body, { headers: { 'content-type': type } });
@@ -243,7 +246,8 @@ describe('installing the worker', () => {
     const stored = new Map<string, Map<string, Response>>();
     const origin = 'https://tandem.example';
     const paths = ['/', '/app/', '/app/-old/', '/co-video/app/'];
-    const answer: Server = (url) => (url.endsWith('/') ? html(url) : file(`// ${url}`, 'text/javascript'));
+    const answer: Server = (url) =>
+      url.endsWith('/') ? html(page(url)) : file(`// ${url}`, 'text/javascript');
     for (const path of paths) await world(BUILD, answer, stored, origin + path).lifecycle('install');
     expect([...stored.keys()].sort()).toEqual(paths.map((path) => cacheOf('one', path)).sort());
 
@@ -269,6 +273,29 @@ describe('installing the worker', () => {
     );
     await expect(portal.lifecycle('install')).rejects.toThrow('the editor page could not be fetched');
     expect(portal.kept(cacheOf('one'))).not.toContain('');
+  });
+
+  it.each([
+    // Somebody has to sign in at a proxy first, which says so with a page of its own.
+    ['is not the editor’s', '<!doctype html><script src="/login/assets/form.js"></script><form></form>'],
+    // The cache of a host has let go of the worker after a deploy, and not yet of the page.
+    ['is of another build', page(SCOPE, 'assets/index-OLD.js')],
+  ])('fails when the page %s: with these files it would not open offline', async (_, body) => {
+    const w = world(BUILD, (url) => (url === SCOPE ? html(body) : site(url)));
+    await expect(w.lifecycle('install')).rejects.toThrow('the editor page could not be fetched');
+    expect(w.kept(cacheOf('one'))).not.toContain('');
+  });
+
+  it.each([
+    ['a whole address', `<script src="${at('assets/index-ccc.js')}"></script>`],
+    ['one that starts at the page', '<script src="./assets/index-ccc.js"></script>'],
+    ['no quotation marks around it', '<script src=/app/assets/index-ccc.js></script>'],
+    ['others beside it', `${page()}<img src="assets/inter-ddd.woff2"><script src="//x.example/assets/a.js">`],
+    ['what is no address', `${page()}<a href="http://">`],
+  ])('knows the page by the files it names, also with %s', async (_, body) => {
+    const w = world(BUILD, (url) => (url === SCOPE ? html(body) : site(url)));
+    await w.lifecycle('install');
+    expect(w.kept(cacheOf('one'))).toContain('');
   });
 });
 
@@ -343,6 +370,24 @@ describe('opening a page', () => {
     const odd = world(BUILD, () => file('{}', 'application/json'));
     await odd.navigate('');
     expect(odd.kept(cacheOf('one'))).toEqual([]);
+  });
+
+  it('shows the page of the next build and does not keep it: its files may never arrive', async () => {
+    const w = world(BUILD, site);
+    await w.lifecycle('install');
+    const next = world(
+      BUILD,
+      (url) => (url === SCOPE ? html(page(SCOPE, 'assets/index-NEXT.js')) : null),
+      w.stored,
+    );
+    expect(await (await next.navigate(''))!.text()).toContain('index-NEXT.js');
+    const gone = world(BUILD, offline, w.stored);
+    expect(await (await gone.navigate(''))!.text()).toBe(page());
+
+    // The same files under a page that says something else, such as another policy: that one counts.
+    const same = world(BUILD, () => html(`${page()}<title>New</title>`), w.stored);
+    await same.navigate('');
+    expect(await (await gone.navigate(''))!.text()).toContain('<title>New</title>');
   });
 
   it('is a network error offline when no page was ever kept', async () => {

@@ -2,8 +2,10 @@
  * The source of `sw.js`: a small service worker that lets the editor open with no network.
  *
  *  - The page itself is network-first (a deploy reaches people at once) with the cached copy as the
- *    offline fallback. Only the editor's own page is ever kept as that copy: a link to some other
- *    file inside the worker's scope must not become what opens offline.
+ *    offline fallback. Only the editor's own page is ever kept as that copy, and only the page of
+ *    the build whose files the worker has: the page of the next build names files that may never
+ *    arrive, and then nothing would open offline any more. A link to some other file inside the
+ *    worker's scope must not become what opens offline either.
  *  - Code, styles and the two typefaces of the interface are precached; everything else under
  *    `assets/` (the typefaces of titles, other alphabets) is cached on first use.
  *    Those files carry a hash of their content in their name, so cache-first is always correct, and
@@ -40,7 +42,26 @@ const olderCaches = async () => {
   return names.filter((_, i) => older[i]);
 };
 
-const isPage = (response) => response.ok && /^text\\/html\\b/i.test(response.headers.get('content-type') || '');
+// Whether an answer is the page of this worker's build: it names files of the editor, and none that
+// this worker does not have. The sign-in page of a proxy names none of them. The page of another
+// build names others: of the next one when there was a deploy a moment ago, and of the last one when
+// a host's own cache has let go of this script sooner than of the page.
+const fileOf = (address) => {
+  try {
+    const url = new URL(address, shell);
+    return url.href.startsWith(shell + 'assets/') ? url.origin + url.pathname : null;
+  } catch {
+    return null;
+  }
+};
+const isPage = async (response) => {
+  if (!response.ok || !/^text\\/html\\b/i.test(response.headers.get('content-type') || '')) return false;
+  const named = [...(await response.clone().text()).matchAll(/\\b(?:src|href)=["']?([^"'\\s>]+)/g)]
+    .map((found) => fileOf(found[1]))
+    .filter((url) => url !== null);
+  const ours = [...PRECACHE, ...ON_USE].map((path) => new URL(path, scope).href);
+  return named.length > 0 && named.every((url) => ours.includes(url));
+};
 
 // A file under assets/ is the same file wherever a copy of it comes from: the cache of the worker
 // this one replaces, or the browser's own cache, which has what the page loaded a moment ago. So a
@@ -64,7 +85,7 @@ const install = async () => {
   };
   const page = async () => {
     const response = await fetch(new Request(shell, { cache: 'reload' }));
-    if (!isPage(response)) throw new Error('the editor page could not be fetched');
+    if (!(await isPage(response))) throw new Error('the editor page could not be fetched');
     await cache.put(shell, response);
   };
   await Promise.all([page(), ...PRECACHE.map((path) => take(path, true)), ...ON_USE.map((path) => take(path, false))]);
@@ -93,6 +114,11 @@ const remember = (key, response) => {
   caches.open(CACHE).then((cache) => cache.put(key, copy)).catch(() => {});
   return response;
 };
+// The page may differ from the one that was installed although its files are the same.
+const rememberPage = (response) =>
+  isPage(response)
+    .then((ours) => (ours ? caches.open(CACHE).then((cache) => cache.put(shell, response)) : null))
+    .catch(() => {});
 
 // The editor is one page. The server answers with it for every path below the scope that names no
 // file, so those open the editor offline as well. A path that names a file is left to the network,
@@ -112,7 +138,10 @@ self.addEventListener('fetch', (event) => {
     // names files that are gone by now.
     event.respondWith(
       fetch(request, { cache: 'no-cache' })
-        .then((response) => (isShell(path) && isPage(response) ? remember(shell, response) : response))
+        .then((response) => {
+          if (isShell(path)) rememberPage(response.clone());
+          return response;
+        })
         .catch(() => kept(shell).then((hit) => hit || Response.error())),
     );
   } else if (path.startsWith('assets/')) {
