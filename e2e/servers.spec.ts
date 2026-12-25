@@ -241,6 +241,16 @@ async function shared(browser: Browser, server: OwnServer): Promise<Page> {
   return page;
 }
 
+/** How many clearly different colours the viewer shows. Runs in the page. */
+async function coloursShown(): Promise<number> {
+  const scope = await (window as any).tandem.session.player.readScope(64);
+  const { data } = scope ?? { data: [] };
+  const seen = new Set<string>();
+  for (let i = 0; i < data.length; i += 4)
+    seen.add([data[i] >> 6, data[i + 1] >> 6, data[i + 2] >> 6].join());
+  return seen.size;
+}
+
 /** Let the project list and the databases of a page be written. */
 const settled = (page: Page): Promise<void> => page.waitForTimeout(1800);
 
@@ -293,16 +303,7 @@ test.describe('an editor without a server of its own', () => {
       expect.objectContaining({ id, role: 'editor', server: server.address, serverId: server.id, by: 'Ada' }),
     ]);
     // The picture, and then the sound: what the meter shows while it plays.
-    const colours = (): Promise<number> =>
-      friend.page.evaluate(async () => {
-        const scope = await (window as any).tandem.session.player.readScope(64);
-        const { data } = scope ?? { data: [] };
-        const seen = new Set<string>();
-        for (let i = 0; i < data.length; i += 4)
-          seen.add([data[i] >> 6, data[i + 1] >> 6, data[i + 2] >> 6].join());
-        return seen.size;
-      });
-    await expect.poll(colours, { timeout: 30_000 }).toBeGreaterThan(4);
+    await expect.poll(() => friend.page.evaluate(coloursShown), { timeout: 30_000 }).toBeGreaterThan(4);
     const loudest = friend.page.evaluate(async () => {
       const { player } = (window as any).tandem.session;
       let level = 0;
@@ -487,6 +488,66 @@ test.describe('an editor without a server of its own', () => {
     await startServer(server, server.port);
     await friend.evaluate(() => window.dispatchEvent(new Event('online')));
     await connected(friend);
+  });
+
+  test('a file that is only on the server is out of reach as soon as somebody else could be there', async ({
+    browser,
+  }) => {
+    const server = await startServer();
+    const { page: owner } = await person(browser);
+    await connectTo(owner, server);
+    await newHostedProject(owner);
+    await importFixtures(owner, ['testsrc.mp4']);
+    await owner.evaluate(() => {
+      const { session, cmd } = (window as any).tandem;
+      cmd.addAsset(Object.values(session.store.get().assets)[0]);
+    });
+    await owner.getByRole('button', { name: 'Share', exact: true }).click();
+    await owner.getByRole('button', { name: 'Publish and share' }).click();
+    await connected(owner);
+    await owner.waitForFunction(() =>
+      (Object.values((window as any).tandem.session.store.get().assets) as any[]).every((a) => a.uploaded),
+    );
+
+    // A device that keeps no files: whatever is shown is read from the server, piece by piece.
+    const { page: friend, context } = await person(browser);
+    await context.addInitScript(() => {
+      StorageManager.prototype.getDirectory = () => Promise.reject(new DOMException('no', 'SecurityError'));
+    });
+    const link = await invite(owner);
+    await friend.goto(link);
+    await connected(friend);
+    await expect.poll(() => friend.evaluate(coloursShown), { timeout: 30_000 }).toBeGreaterThan(4);
+    await friend.evaluate(() => {
+      const { session, ui } = (window as any).tandem;
+      ui.setState({ sourceAsset: Object.keys(session.store.get().assets)[0] });
+    });
+    const player = friend.locator('.source video');
+    await expect(player).toHaveAttribute('src', new RegExp(`^${server.address}/.*\\?t=`));
+
+    await server.stop();
+    const stranger = await startStranger(server.port);
+    await expect(player).toHaveCount(0);
+    await friend.evaluate(() => {
+      const { session, ui } = (window as any).tandem;
+      window.dispatchEvent(new Event('online'));
+      for (const id of Object.keys(session.store.get().assets)) session.refreshMedia(id);
+      session.player.seek(20);
+      // Opened again, it has nothing to show, and no address to try.
+      const { sourceAsset } = ui.getState();
+      ui.setState({ sourceAsset: null });
+      setTimeout(() => ui.setState({ sourceAsset }), 200);
+    });
+    await expect.poll(() => stranger.heard.length).toBeGreaterThan(0);
+    await friend.waitForTimeout(3000);
+    expectOnlyQuestions(stranger, tokenIn(link));
+    await expect(player).toHaveCount(0);
+
+    await stranger.stop();
+    await startServer(server, server.port);
+    await friend.evaluate(() => window.dispatchEvent(new Event('online')));
+    await connected(friend);
+    await expect(player).toHaveAttribute('src', /\?t=/);
   });
 
   test('a project that is here and was never shared is joined only when the person agrees', async ({
