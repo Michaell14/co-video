@@ -226,7 +226,7 @@ describe('deleting what is left of it', () => {
     return { moves, holdOpen, databases, registry, arrived, deleteMoved, mergeStored, sweepMoved };
   }
 
-  it('keeps the note until every tab must have heard of it', async () => {
+  it('waits until every tab must have heard of it and the list must be on the disk', async () => {
     const { moves, databases, registry, deleteMoved } = await loadProjects();
     vi.useFakeTimers();
     const old = registry.upsert({ id: 'old' });
@@ -234,13 +234,14 @@ describe('deleting what is left of it', () => {
     moves.leave('old', 'new');
     registry.remove('old');
     const done = deleteMoved('old', 'new');
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(databases).toEqual(['tandem:old:project', 'tandem:old:review']);
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(databases).toEqual([]);
     expect(moves.to('old')).toBe('new');
-    // A tab that was slow to hear of it writes the old entry back after it was deleted.
+    // A tab that is slow to hear of it writes the old entry back.
     page.storage.setItem(LIST, JSON.stringify([old, made]));
-    await vi.advanceTimersByTimeAsync(6000);
+    await vi.advanceTimersByTimeAsync(2000);
     await done;
+    expect(databases).toEqual(['tandem:old:project', 'tandem:old:review']);
     expect(moves.to('old')).toBeNull();
     expect(listed()).toEqual(['new']);
   });

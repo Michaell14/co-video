@@ -1,9 +1,9 @@
 /**
  * Projects that have gone to another id. Publishing gives a project the id its server made for it,
  * and other tabs may have it open under the old one. Each such project leaves a note here of where
- * it went, in step between tabs: whoever has the old project open goes after it, and the old copy
- * is deleted once nobody has it open any more. The note stays a while longer: until every tab has
- * heard of the move, one of them can write the old project back to the list (see `registry`).
+ * it went, in step between tabs: whoever has the old project open goes after it. The old copy is
+ * deleted after a while, once nobody has it open any more, and the note stays as long: until every
+ * tab has heard of the move, one of them can write the old project back to the list (see `registry`).
  */
 const KEY = 'tandem.moved.v1';
 

@@ -124,12 +124,14 @@ export async function createProject(
   return id;
 }
 
-/** How long the tab that published a project gets to leave the old one, where no lock tells that it has. */
-const LEAVING_MS = 1500;
-/** And how long the tabs that were asleep at the time get to hear of it. */
-const ASLEEP_MS = 60 * 60_000;
-/** How long the note of a move outlives the old project, for a tab that is slow to hear of it. */
+/**
+ * How long the old copy of a published project stays at least, and the note of where it went. A tab
+ * may be slow to hear of the move. And browsers take a few seconds to put the list with the new
+ * project on the disk: if the computer stops before that, the old one is on it still.
+ */
 const SLOW_MS = 10_000;
+/** How long the tabs that were asleep at the time get to hear of it, where no lock tells that they have it open. */
+const ASLEEP_MS = 60 * 60_000;
 
 /**
  * A project goes on under another id and nobody has it open under the old one any more. Bring over
@@ -158,26 +160,19 @@ async function finishMove(from: string, to: string): Promise<boolean> {
 }
 
 /**
- * A project was published: delete the copy under the id it had before, once no tab has that open
- * any more. The note that sends them after it goes last.
+ * A project was published: delete the copy under the id it had before, after a while and once no tab
+ * has that open any more, and with it the note that sends them after it. When this tab is closed
+ * first, the next start does it (`sweepMoved`).
  */
 export async function deleteMoved(from: string, to: string): Promise<void> {
+  await new Promise((r) => setTimeout(r, SLOW_MS));
   // As long as the list is not stored, the old project is the one that is there after a reload.
   if (!registry.saved()) return;
-  let gone = false;
-  const closed = await onceClosed(from, async () => {
-    gone = await finishMove(from, to);
-  });
-  if (closed === null) {
-    await new Promise((r) => setTimeout(r, LEAVING_MS));
-    await finishMove(from, to);
-    return;
-  }
-  if (!gone) return;
-  await new Promise((r) => setTimeout(r, SLOW_MS));
-  // Off the list once more: a tab that had not heard of the move may have written it back.
-  registry.remove(from);
-  moves.forget(from);
+  const finish = async (): Promise<void> => {
+    if (await finishMove(from, to)) moves.forget(from);
+  };
+  // Without locks nobody can tell whether a tab has it open. The note waits for the next start then.
+  if ((await onceClosed(from, finish)) === null) await finishMove(from, to);
 }
 
 /** The look at what published projects left behind, while it is under way: see `arrived`. */
