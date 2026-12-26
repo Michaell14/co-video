@@ -218,8 +218,9 @@ with projects stored in your browser.
 
 ### Multiplayer
 
-- Real-time co-editing on a CRDT (Yjs): two people can move, trim and grade the same clip at once
-  and every field converges
+- Real-time co-editing on a CRDT (Yjs): two people can work on the same clip at once. One moves it
+  while the other trims it, one types a title while the other sets its size, one drags Exposure
+  while the other drags Contrast, and both keep what they did
 - Live cursors, playheads, selections and in-flight drags; follow someone's playhead with one
   click. People can work in different compound clips of a project at once. You see the cursor and
   the playhead of those who are on the timeline you have open, pointing at anyone in the top bar
@@ -521,7 +522,7 @@ Three ideas carry most of the weight:
    previews without writing any of the three.
 2. **The model is flat and mergeable.** Clips live in a map keyed by id with their track as a
    field, so concurrent edits by different people merge per field rather than fighting over a
-   nested list.
+   nested list. Inside a grade, a title or an effect they merge per setting.
 3. **One renderer.** Preview and export run the same compositor on the same resolved frame
    description; the only difference is whether it waits for exact frames.
 
@@ -747,6 +748,16 @@ Three ideas carry most of the weight:
   waits as clips that have lost their track, until Redo brings all of it back. Two people nesting at
   once can put a compound clip inside itself, or too deep: it shows nothing there and is marked
   “Loop” or “Too deep”, and pointing at the mark says what to do.
+- Two people who change the very same setting at the same moment do not both get it: the project ends
+  with what one of them set, the same for everyone. The words of a title are one setting in this, so
+  two people cannot type into the same title at once. One colour wheel, one curve, the keyframes of
+  one property and a transition are one setting each. Two looks put on a clip at the same moment
+  mix, because each of them brings the settings it changes. Undo takes yours away again.
+- Versions of Tandem from before settings were kept apart like that cannot work on a shared project
+  once somebody with a newer one has changed a setting of a grade, a title or an effect. A tab that
+  was opened before the server was updated says “This project needs a newer version of Tandem. Reload
+  the page.” Do not take a server back to such a version: its editor shows the project and lets
+  nobody change it.
 - Versions of Tandem from before compound clips cannot work on a shared project that has had one. A
   tab that was opened before the server was updated is shut out when the first is made: it says
   “Waiting for the server” until it is reloaded, and what is changed in it meanwhile stays on the
