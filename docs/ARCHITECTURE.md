@@ -1105,6 +1105,11 @@ sound has its first sample as in an export. The tracks of the timeline stay acro
 of compound clips go with what they play and are made anew, for at the next place they have other
 levels (`AudioGraph.leave`).
 
+Under every track and every voice of a preview runs a source of silence (`AudioGraph.silence`). A
+browser does no work for a node that nothing plays into, and a level that was written to it for that
+time never takes hold: music whose volume line came down between two clips came back as loud as
+before. An export has everything it plays connected before it begins, and needs none.
+
 What the graph is built from is a plan that core makes of the project (`audioPlan`, `mixdown.ts`):
 voices (clips that play a file), buses (tracks) and, for each compound clip, a send. A compound
 clip is not mixed first and then played. The clips inside it are voices of their own on the

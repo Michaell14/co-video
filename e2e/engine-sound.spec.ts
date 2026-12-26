@@ -526,6 +526,47 @@ test.describe('the master', () => {
     expect(errors).toEqual([]);
   });
 
+  test('has the level of the line again after a stretch without a sound', async ({ page }) => {
+    const errors = trackErrors(page);
+    await open(page);
+    // The line of the track comes down while nothing is on it, and longer than a preview schedules
+    // ahead: a browser leaves out what is written to a gain that nothing plays into.
+    const r = await page.evaluate(async () => {
+      const { lab, kit } = window as any;
+      const { engine } = lab;
+      const rate = 48000;
+      const assets = [await kit.add('A', [kit.hiss(rate, 8, 1, 0.1), kit.hiss(rate, 8, 2, 0.1)])];
+      const volumeKeys = [
+        { t: 0.5, v: 0, e: 'linear' },
+        { t: 2, v: -20, e: 'linear' },
+      ];
+      const p = kit.project(
+        assets,
+        [{ volumeKeys }],
+        [
+          { id: 'a', assetId: 'A', start: 0, duration: 30 },
+          { id: 'b', assetId: 'A', start: 132, duration: 90, sourceIn: 4 },
+        ],
+      );
+      const mix = await kit.render(p, 0, 6);
+      const player = new engine.Player(new OffscreenCanvas(160, 90), p, lab.resolver);
+      const fader = () => [...player.graph.tracks.values()][0].fader.gain.value;
+      player.play();
+      const began = performance.now();
+      while (player.frame < 155 && performance.now() - began < 30_000)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      const heard = fader();
+      player.pause();
+      player.dispose();
+      const loud = (from: number, to: number): number =>
+        kit.level(mix, Math.round(from * rate), Math.round(to * rate));
+      return { heard, file: 10 ** ((loud(4.6, 5.6) - loud(0, 0.5)) / 20) };
+    });
+    expect(r.file).toBeCloseTo(0.1, 2);
+    expect(r.heard).toBeCloseTo(0.1, 3);
+    expect(errors).toEqual([]);
+  });
+
   test('holds a file under the ceiling, as loud as it was measured to be', async ({ page }) => {
     const errors = trackErrors(page);
     await open(page);

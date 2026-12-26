@@ -679,6 +679,17 @@ export class AudioGraph {
   /** What a preview has behind that: the limiter, the meters and the volume at which somebody listens. */
   private readonly end: Master | null;
   /**
+   * A source of silence that a preview has under every track and every voice, null offline. A
+   * browser does no work for a node while nothing plays into it, the levels written to it for that
+   * time included. What was the last of them does not take hold afterwards either: the node stays,
+   * for good, at the level it had when the sound before it ended. So music whose line went down
+   * between two clips came back as loud as before, and a voice whose first samples were few stayed
+   * at the half of its opening. An export has all it plays connected before it begins.
+   */
+  private readonly silence: ConstantSourceNode | null;
+  /** What the silence plays into. */
+  private readonly awake = new Set<AudioNode>();
+  /**
    * What is known of where somebody speaks. Without it no track goes down. Set it before the mix is
    * started; when it has found out more, `listened` has the mix follow.
    */
@@ -741,6 +752,22 @@ export class AudioGraph {
     this.end = realtime ? new Master(ctx) : null;
     this.master = this.end?.input ?? ctx.createGain();
     if (!this.end) this.master.connect(ctx.destination);
+    this.silence = realtime ? ctx.createConstantSource() : null;
+    if (this.silence) {
+      this.silence.offset.value = 0;
+      this.silence.start();
+    }
+  }
+
+  /** Have the levels written to `node`, and to what it plays into, take hold with or without a sound. */
+  private keepAwake(node: AudioNode): void {
+    if (!this.silence || this.awake.has(node)) return;
+    this.awake.add(node);
+    this.silence.connect(node);
+  }
+
+  private letSleep(node: AudioNode): void {
+    if (this.awake.delete(node)) this.silence?.disconnect(node);
   }
 
   /** The volume at which somebody listens to a preview: the last gain before the speakers. */
@@ -826,6 +853,7 @@ export class AudioGraph {
           n.pan.connect(n.analyser);
         }
       }
+      this.keepAwake(n.input);
       this.tracks.set(key, n);
     }
     return n;
@@ -1049,6 +1077,7 @@ export class AudioGraph {
   }
 
   private dropTrack(key: string, n: TrackNodes): void {
+    this.letSleep(n.input);
     for (const node of nodesOf(n)) node.disconnect();
     this.tracks.delete(key);
     this.fed.delete(key);
@@ -1473,6 +1502,7 @@ export class AudioGraph {
     }
     gain.connect(pan);
     pan.connect(track.input);
+    this.keepAwake(door);
     return {
       key: entry.key,
       top: this.topOf(entry),
@@ -1532,6 +1562,7 @@ export class AudioGraph {
     }
     v.sources.clear();
     v.conversion = null;
+    this.letSleep(v.door);
     v.door.disconnect();
     v.gain.disconnect();
     v.pan.disconnect();
@@ -1608,7 +1639,10 @@ export class AudioGraph {
     this.leaving = this.leaving.filter(({ gone, voices, inner }) => {
       if (!everything && now <= gone) return true;
       for (const v of voices) this.killVoice(v);
-      for (const node of inner) node.disconnect();
+      for (const node of inner) {
+        this.letSleep(node);
+        node.disconnect();
+      }
       return false;
     });
   }
@@ -1638,6 +1672,8 @@ export class AudioGraph {
     node.onended = () => {
       v.sources.delete(node);
       node.disconnect();
+      // Nothing more of the voice is heard, so its levels may rest.
+      if (v.done && !v.sources.size) this.letSleep(v.door);
     };
   }
 
@@ -2414,6 +2450,9 @@ export class AudioGraph {
     this.session = null;
     this.master.disconnect();
     this.end?.dispose();
+    this.silence?.stop();
+    this.silence?.disconnect();
+    this.awake.clear();
     this.tracks.clear();
     this.sends.clear();
     this.fed.clear();

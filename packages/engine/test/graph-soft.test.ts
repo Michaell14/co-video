@@ -291,3 +291,38 @@ it('brings up a sound that comes too late for its beginning', async () => {
   expect([at(0), at(SOFT / 2), at(SOFT)]).toEqual([0, 0.5, 1].map((v) => expect.closeTo(v, 9)));
   m.graph.dispose();
 });
+
+describe('the levels of a preview', () => {
+  /** What the source of silence plays into. */
+  const awake = (m: Mix): Set<FakeNode> =>
+    new Set(m.ctx.made.filter((n) => n.kind === 'constant').flatMap((n) => [...n.outs]));
+
+  it('take hold while nothing plays: there is silence under every track and every voice', async () => {
+    const m = await new Mix(two()).play(1);
+    const [silence, ...more] = m.ctx.made.filter((n) => n.kind === 'constant');
+    expect(more).toEqual([]);
+    expect([silence.offset.value, silence.started !== null, silence.stopped]).toEqual([0, true, false]);
+    const { tracks } = m.graph as unknown as { tracks: Map<string, { input: FakeNode }> };
+    expect(tracks.size).toBeGreaterThan(1);
+    const under = awake(m);
+    for (const n of tracks.values()) expect(under.has(n.input)).toBe(true);
+    for (const v of m.kept.values()) expect(under.has(v.door)).toBe(true);
+    expect(under.size).toBe(tracks.size + m.kept.size);
+    // A voice that has been heard to its end has no more levels to keep.
+    const { voice } = m;
+    const last = [...voice.sources].at(-1)!;
+    for (const source of [...voice.sources]) {
+      expect(awake(m).has(voice.door)).toBe(true);
+      source.onended!();
+    }
+    expect(last.outs.size).toBe(0);
+    expect(awake(m).has(voice.door)).toBe(false);
+    m.graph.dispose();
+    expect([silence.stopped, silence.outs.size]).toEqual([true, 0]);
+  });
+
+  it('are left to the sound itself in a render', async () => {
+    const m = await new Mix(two(), false).play(1);
+    expect(m.ctx.made.some((n) => n.kind === 'constant')).toBe(false);
+  });
+});
