@@ -24,6 +24,7 @@ import {
   soundLossNotice,
   soundLossSpoken,
 } from '../src/features/library/fault';
+import { endTogether } from '../src/features/inspector/PictureTrouble';
 import { chipsOf, compoundFacts } from '../src/features/timeline/compoundChips';
 import { describeClip } from '../src/features/timeline/describe';
 import { FilmstripCache, TimelineMedia } from '../src/features/timeline/mediaCache';
@@ -376,6 +377,30 @@ describe('sound of a file that was cut off', () => {
     const later = { ...inside, id: 'later', start: 240, duration: 80, sourceIn: 0 };
     const two = applyEdits(p, [{ op: 'addClip', clip: later }]);
     expect(media().soundLost(two.clips[snd], two)).toMatchObject([{ frame: 260, to: 320 }]);
+  });
+});
+
+describe('a shot whose picture and sound end at one place', () => {
+  vi.stubGlobal('requestAnimationFrame', () => 0);
+
+  it('is spoken of once, unless the two are of two shots or of two files', () => {
+    const p = applyEdits(project({ linkId: 'shot' }, { videoEnds: 8, audioEnds: 8.2 }), []);
+    const { take } = p.clips;
+    const sound = { ...take, id: 'snd', type: 'audio' as const, trackId: 'a1' };
+    const media = new TimelineMedia(async () => null);
+    const together = (snd: Clip, asset: Partial<Asset> = {}) => {
+      const q = applyEdits(p, [
+        { op: 'updateAsset', id: 'file', patch: asset },
+        { op: 'addClip', clip: snd },
+      ]);
+      return [...endTogether(media, [q.clips.take, q.clips.snd], q)].sort();
+    };
+    expect(together(sound)).toEqual(['snd', 'take']);
+    expect(together({ ...sound, linkId: 'other' })).toEqual([]);
+    expect(together({ ...sound, linkId: null })).toEqual([]);
+    expect(together({ ...sound, assetId: 'music' })).toEqual([]);
+    // Its sound goes on to the end.
+    expect(together(sound, { audioEnds: undefined })).toEqual([]);
   });
 });
 

@@ -31,7 +31,7 @@ const avi = (name: string): Given =>
     'video/x-msvideo',
     Buffer.concat([Buffer.from('RIFF\x10\0\0\0AVI LIST', 'latin1'), Buffer.alloc(200)]),
   );
-/** A video of which the copying broke off: its index is in front, and claims all six seconds. */
+/** A video of which the copying broke off: its index is in front, and claims all four seconds. */
 const cutOff = (name: string): Given => {
   const whole = fixture('testsrc.mp4');
   return given(name, 'video/mp4', whole.subarray(0, Math.floor(whole.length * 0.55)));
@@ -107,6 +107,9 @@ test.describe('an import in which not all goes well', () => {
     const said = report(page);
     await expect(said).toHaveCount(1);
     await expect(said.getByRole('heading', { level: 2 })).toHaveText('2 of 10 files imported');
+    // Nothing is said a second time beside it. A notice would be gone by itself after a while.
+    await page.waitForTimeout(300);
+    expect(await page.locator('.toast').count()).toBe(0);
     expect(await names(page)).toEqual(['green.png', 'interview.mp4']);
     const group = (name: string) => said.locator('.report__group', { hasText: name });
     await expect(group('IMG_0003.HEIC')).toContainText('IMG_0003.HEIC, IMG_0004.HEIC');
@@ -124,8 +127,6 @@ test.describe('an import in which not all goes well', () => {
       'Not imported',
       'Imported, with a problem',
     ]);
-    // Nothing is said a second time beside it.
-    await expect(page.locator('.toast')).toHaveCount(0);
 
     // It is still there when any notice would have gone, and through whatever is done meanwhile.
     await page.evaluate(() => (window as any).tandem.cmd.undo());
@@ -143,6 +144,11 @@ test.describe('an import in which not all goes well', () => {
     await said.first().getByRole('button', { name: 'Close' }).click();
     await expect(said).toHaveCount(1);
     await expect(said).toContainText('second.avi');
+    // It was about this project, and says nothing in the next.
+    await page.getByRole('button', { name: 'All projects' }).click();
+    await page.locator('.starter').first().click();
+    await expect(page.locator('.tl')).toBeVisible();
+    await expect(said).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 

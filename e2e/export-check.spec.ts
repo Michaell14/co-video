@@ -470,6 +470,23 @@ test.describe('files that lack something', () => {
     );
   });
 
+  test('are named in the same words when the file has no index to go by', async ({ page }) => {
+    await newProject(page);
+    const whole = readFileSync(join(FIXTURES, 'testsrc.webm'));
+    await bring(page, 'talk.webm', whole.subarray(0, Math.floor(whole.length * 0.55)));
+    await openExport(page);
+    const said = [
+      '“talk.webm” is incomplete: its picture ends too early, so the export holds the last frame there is.',
+      '“talk.webm” is incomplete: its sound ends too early, so the export is silent from there.',
+    ];
+    const sentences = page.locator('.exp__problems li > span:first-child');
+    await expect(sentences).toHaveCount(2);
+    expect((await sentences.allInnerTexts()).sort()).toEqual(said);
+    await exported(page);
+    await expect(dialog(page)).toContainText('Exported with gaps');
+    expect((await sentences.allInnerTexts()).sort()).toEqual(said);
+  });
+
   test('are not left out of a film before that was said, however early Export is pressed', async ({
     page,
   }) => {
