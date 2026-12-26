@@ -1,6 +1,7 @@
 /**
  * What the viewer says when the picture under the playhead is black for want of its file, stands still
- * because a part of the file is damaged or not there, or is not whole because there are more compound clips in it than one frame may hold.
+ * because a part of the file is damaged or not there, or is not whole because there are more compound
+ * clips in it than one frame may hold.
  */
 import {
   clipLabel,
@@ -46,10 +47,10 @@ export interface PictureGaps {
 /**
  * What is not in the picture at `frame`: the topmost clip on screen whose picture cannot be shown,
  * if there is one, and whether the picture is whole. `faultOf` says what is wrong with a file at the
- * second of it that is shown, or null for one that is fine or still on its way. Both clips of a transition are on screen, the
- * incoming one on top. A clip whose file is no longer listed in the project at all is offline under
- * the name it took from that file. A compound clip has no file of its own: what it shows at that
- * frame is looked through in its place.
+ * second of it that is shown, or null for one that is fine or still on its way. Both clips of a
+ * transition are on screen, the incoming one on top. A clip whose file is no longer listed in the
+ * project at all is offline under the name it took from that file. A compound clip has no file of its
+ * own: what it shows at that frame is looked through in its place.
  */
 export function pictureGapsAt(project: Project, frame: number, faultOf: FaultOf): PictureGaps {
   const desc = resolveFrame(project, frame);
