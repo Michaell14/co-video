@@ -212,6 +212,26 @@ test.describe('an import in which not all goes well', () => {
     await expect(report(page).first()).toContainText('clip 2.avi');
   });
 
+  test('is not covered by what is said meanwhile at the lower edge of the window', async ({ page }) => {
+    await newProject(page);
+    await page.setViewportSize({ width: 1024, height: 650 });
+    await bring(page, [heic('IMG_0003.HEIC')]);
+    await expect(report(page)).toHaveCount(1);
+    await page.evaluate(() =>
+      (window as any).tandem.cmd.sayWithUndo(
+        '“The harbour in the early morning.mp4” and “The harbour in the evening.mp4” were replaced.',
+      ),
+    );
+    const notice = toast(page, 'were replaced');
+    await expect(notice.getByRole('button', { name: 'Undo' })).toBeInViewport();
+    const { x, width } = (await notice.boundingBox())!;
+    expect(x).toBeGreaterThanOrEqual(0);
+    expect(x + width).toBeLessThanOrEqual((await report(page).boundingBox())!.x);
+    // With the report closed the notices are in the middle again.
+    await report(page).getByRole('button', { name: 'Close' }).click();
+    await expect.poll(async () => (await notice.boundingBox())!.x + width / 2).toBeCloseTo(512, 0);
+  });
+
   test('is there until it is closed, also when the project moves to a server meanwhile', async ({ page }) => {
     await page.route('**/api/health', (route) => route.abort());
     await newProject(page);

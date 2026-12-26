@@ -15,6 +15,14 @@
   overflow-y: auto;
   pointer-events: none;
 }
+/* What comes and goes at the lower edge keeps to the middle of the room beside them: it would cover
+   what one is reading. A window without that room has them one over the other. */
+@media (min-width: 900px) {
+  body:has(.report) > .toasts {
+    left: calc((100vw - 432px) / 2);
+    max-width: calc(100vw - 432px - 16px);
+  }
+}
 .report {
   pointer-events: auto;
   display: flex;
