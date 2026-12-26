@@ -2133,7 +2133,18 @@ test.describe('shared project', () => {
       expect(dimmed[0]).toBeLessThan(1);
       await setUI(guest, { workspace: 'audio' });
       await expect(side.getByText('Read only')).toBeVisible();
-      expect(await outOfReach('.strip:not(.strip--master)')).toBe(true);
+      // Of a strip only the button that opens its drawer can be pressed, and what is in there is read.
+      const worked = (within: Locator): Promise<(string | null)[]> =>
+        within
+          .locator('button, input, [role="slider"]')
+          .evaluateAll((all) =>
+            all.filter((el) => !el.closest('[inert]')).map((el) => el.getAttribute('aria-label')),
+          );
+      const first = side.locator('.strip:not(.strip--master)').first();
+      expect(await worked(first)).toEqual(['EQ, compressor and ducking, A1']);
+      await first.getByRole('button', { name: 'EQ, compressor and ducking, A1' }).click();
+      expect(await worked(side.locator('.mixer__fx'))).toEqual(['Close']);
+      await side.locator('.mixer__fx').getByRole('button', { name: 'Close' }).click();
       await setUI(guest, { workspace: 'edit' });
       await expect(panel(guest, 'Library').locator('.asset__add')).toBeDisabled();
       expect(await toastsWith(guest, ' access to this project.')).toBe(3);
