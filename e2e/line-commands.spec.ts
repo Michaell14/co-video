@@ -427,6 +427,38 @@ test.describe('a gap', () => {
     await expect(clip(first)).toBeFocused();
   });
 
+  test('pressed with the pointer, it does not bring the keyboard back to the pool when a key comes next', async ({
+    page,
+  }) => {
+    await threeShots(page);
+    // The keyboard was at the button in the pool that the shots were added with.
+    const pool = page.locator('.asset__add');
+    await pool.first().focus();
+    const middle = [(await idsOf(page, 'video'))[1], (await idsOf(page, 'audio'))[1]];
+    await select(page, middle);
+    await page.evaluate(() => (window as any).tandem.cmd.delete(false));
+    // The notice takes a second to go, for the key to come while it does.
+    await page.evaluate(() => {
+      const real = window.setTimeout.bind(window) as typeof setTimeout;
+      window.setTimeout = ((fn: () => void, ms?: number) =>
+        real(fn, ms === 120 ? 1000 : ms)) as typeof setTimeout;
+    });
+    const offer = toast(page, 'That left a gap in the picture.');
+    await offer.getByRole('button', { name: 'Close gap' }).click();
+    expect(await row(page, 'V1')).toEqual(['testsrc@0+120', 'testsrc@120+120']);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    expect(await row(page, 'V1')).toEqual(THREE);
+    await expect(offer).toHaveCount(1);
+    await expect(offer).toHaveCount(0);
+    await expect(pool.first()).not.toBeFocused();
+    // Delete is still about the clips, and does not ask whether the file is to go.
+    await select(page, middle);
+    await page.keyboard.press('Delete');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(await row(page, 'V1')).toEqual(['testsrc@0+120', 'testsrc@240+120']);
+  });
+
   test('a second gap makes the offer once more, and not twice', async ({ page }) => {
     await threeShots(page);
     const offer = toast(page, 'That left a gap in the picture.');
