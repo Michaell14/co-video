@@ -509,6 +509,8 @@ test.describe('compound clips: the commands', () => {
     // Behind a dialog nothing of it runs.
     await inPage(page, (t) => t.ui.getState().set({ dialog: 'shortcuts' }));
     await expect(page.getByRole('dialog')).toBeVisible();
+    // On the list and not in the field over it, which would take the keys for itself.
+    await page.getByRole('dialog').locator('.dialog__body').focus();
     for (const key of ['u', 'Alt+g', 'Alt+Shift+g']) await page.keyboard.press(key);
     await expect(page.getByRole('dialog')).toBeVisible();
     // Enter there is the dialog's own.

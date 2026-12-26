@@ -298,6 +298,10 @@ test.describe('dialogs', () => {
     await sheet.evaluate((el) => Promise.all(el.getAnimations().map((entrance) => entrance.finished)));
 
     // From the field over it, which keeps the keyboard and stays in view.
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(top).toBeGreaterThan(0);
+    await page.keyboard.press('ArrowUp');
+    await expect.poll(top).toBe(0);
     await page.keyboard.press('PageDown');
     await expect.poll(top).toBeGreaterThan(100);
     await expect(field).toBeFocused();

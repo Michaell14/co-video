@@ -217,13 +217,12 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
             onKeyDown={(e) => {
               e.stopPropagation();
               if (e.key === 'Escape') setQuery('');
-              // The keys that would go through the list, if the field did not have the keyboard.
-              const list = e.currentTarget.closest('.dialog__body')!;
-              const page = list.clientHeight * 0.8;
-              const by = { ArrowDown: 48, ArrowUp: -48, PageDown: page, PageUp: -page }[e.key];
+              // The page keys go through the list from here by themselves. The arrows would only move
+              // the caret to an end of the line.
+              const by = { ArrowDown: 48, ArrowUp: -48 }[e.key];
               if (!by) return;
               e.preventDefault();
-              list.scrollBy({ top: by });
+              e.currentTarget.closest('.dialog__body')?.scrollBy({ top: by });
             }}
           />
         </div>
