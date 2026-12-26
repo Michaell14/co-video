@@ -304,6 +304,15 @@ export class Server {
     this.rooms++;
   }
 
+  /**
+   * An attempt at a connection came to nothing. The server may have no place for it, or may be gone
+   * since it showed who it is, and a page is not told which. So whoever is there shows it once more
+   * before anything else secret goes out, unless another connection is open.
+   */
+  roomFailed(): void {
+    this.shownAt = -Infinity;
+  }
+
   /** A connection to it has closed, whoever closed it. */
   roomClosed(): void {
     this.rooms--;

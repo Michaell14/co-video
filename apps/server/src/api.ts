@@ -53,6 +53,8 @@ export interface ApiContext {
   version: string;
   /** Where the server is at the moment. The public address changes while it runs. */
   address(): { publicUrl: string | null; port: number };
+  /** The server is shutting down, and answers what was asked before that. */
+  stopping(): boolean;
   /** `null`: no CORS headers, so only pages of this server's own origin read its answers. */
   corsOrigin: string | null;
   openCreate: boolean;
@@ -135,6 +137,9 @@ export function createApiHandler(ctx: ApiContext) {
     // one is asked about first: should somebody call it public, it still is not the same for all.
     const own = address === localAddress(port) ? isDirectLocal(req, port) : address === publicUrl;
     if (!own) throw new HttpError(421, 'this server does not know that it is reached at this address');
+    // Whoever hears who this is sends links and keys to the address for a while. In a moment the
+    // address is free, and they would go to whatever program takes it.
+    if (ctx.stopping()) throw new HttpError(503, 'this server is stopping');
     sendJson(res, 200, ctx.identity.answer(address, nonce), { 'Cache-Control': 'no-store' });
   }
 

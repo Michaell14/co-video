@@ -324,6 +324,8 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
   /** The port that was bound. Nothing is answered before it is known. */
   let port = 0;
 
+  /** Set as soon as the server begins to shut down. */
+  let closing: Promise<void> | undefined;
   const handleApi = createApiHandler({
     auth,
     projects,
@@ -331,6 +333,7 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
     versions,
     media,
     identity,
+    stopping: () => closing !== undefined,
     version: SERVER_VERSION,
     address: () => ({ publicUrl, port }),
     corsOrigin: options.corsOrigin === undefined ? '*' : options.corsOrigin,
@@ -545,7 +548,6 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
   else if (family === 'IPv6') reachableHost = `[${host}]`;
   const url = `http://${reachableHost}:${port}`;
 
-  let closing: Promise<void> | undefined;
   const close = (): Promise<void> => {
     closing ??= (async () => {
       // 1. No new connections; idle keep-alive connections are closed right away.

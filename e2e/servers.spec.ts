@@ -245,6 +245,10 @@ test.describe('an editor without a server of its own', () => {
 
     await server.stop();
     const stranger = await startStranger(server.port);
+    // An open connection is what says that the server is still there, and a page hears a moment late
+    // that it has closed. What is asked for in that moment nobody can hold back; see ARCHITECTURE.md.
+    for (const page of [owner, friend])
+      await expect.poll(async () => (await meta(page)).status, { intervals: [20] }).not.toBe('connected');
     // Everything that asks the server for something: the rooms, the transfers, the engine, the dialogs.
     for (const page of [owner, friend]) {
       await page.evaluate(() => {
@@ -276,6 +280,35 @@ test.describe('an editor without a server of its own', () => {
     await startServer(server, server.port);
     await friend.evaluate(() => window.dispatchEvent(new Event('online')));
     await connected(friend);
+  });
+
+  test('a server that takes no connection is asked who it is before every attempt', async ({ browser }) => {
+    const server = await startServer();
+    const { page } = await person(browser);
+    await connectTo(page, server);
+    await newHostedProject(page);
+    await page.getByRole('button', { name: 'Share', exact: true }).click();
+    await shareThis(page);
+    await connected(page);
+
+    // From now on it answers every request, and no connection opens: as on its last way out.
+    await page.evaluate(() => {
+      const Real = window.WebSocket;
+      window.WebSocket = class extends Real {
+        constructor() {
+          super('ws://localhost:9/');
+        }
+      } as typeof WebSocket;
+    });
+    await server.stop();
+    await startServer(server, server.port);
+    let questions = 0;
+    page.on('response', (res) => {
+      if (res.url().endsWith('/api/identity') && res.status() === 200) questions++;
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    // It would be believed for ten seconds after one answer.
+    await expect.poll(() => questions, { timeout: 9000 }).toBeGreaterThan(2);
   });
 
   test('a file that is only on the server is out of reach as soon as somebody else could be there', async ({

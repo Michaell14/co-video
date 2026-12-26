@@ -1225,13 +1225,16 @@ The servers the hosted editor meets are other people's computers, so none of the
 a key before it has shown who it is (`Server.identify`). After that contact holds for as long as a
 connection to it is open, or for ten seconds without one. A request that gets no answer, an answer
 that is not in the server's own words and a connection that closes all end it (`Server.lose`), and
-the next request asks again. `Server.room` hands the sync provider a function in place of an
-address, because it has to ask before every connection. What such a server answers is read up to a
-limit and has to have the shape that was asked for. A player element cannot ask by itself, so it is
-given an address there only while contact holds (`SessionMeta.contact`). Whatever keeps the editor
-from a server has a name (`Trouble`), and none of these says anything about the link: that is judged
-by the right server or not at all. The home server is trusted as the page that came from it is, and
-nothing of this applies to it.
+the next request asks again. So it does after an attempt at a connection that came to nothing
+(`Server.roomFailed`), and a server that is shutting down does not say any more who it is: its
+address is free in a moment. What remains is the moment between the end of a connection and the page
+hearing of it. A request made then goes to whoever has the address, with its token. `Server.room`
+hands the sync provider a function in place of an address, because it has to ask before every
+connection. What such a server answers is read up to a limit and has to have the shape that was
+asked for. A player element cannot ask by itself, so it is given an address there only while contact
+holds (`SessionMeta.contact`). Whatever keeps the editor from a server has a name (`Trouble`), and
+none of these says anything about the link: that is judged by the right server or not at all. The
+home server is trusted as the page that came from it is, and nothing of this applies to it.
 
 **The own server.** A project can be shared from the home server, or in the hosted editor from the
 person's own, whose create key this browser holds (`session/ownServer.ts`). The key comes in the

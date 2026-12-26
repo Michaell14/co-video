@@ -162,6 +162,28 @@ describe('a server on somebody’s computer', () => {
     expect(net.asked().slice(before)).toEqual([IDENTITY]);
   });
 
+  it('is asked again after a connection that did not come about, unless another one is open', async () => {
+    const { api } = await load();
+    net.put(HERE, right, well);
+    const server = api.serverAt(HERE, right.id);
+    const questions = (): number => net.asked().filter((what) => what === IDENTITY).length;
+    await server.projectInfo('p1', TOKEN);
+    server.roomOpened();
+    server.roomFailed();
+    await server.projectInfo('p1', TOKEN);
+    expect(questions()).toBe(1);
+    server.roomClosed();
+
+    // It says once more who it is on its way out, and takes no connections any more.
+    await server.projectInfo('p1', TOKEN);
+    expect(questions()).toBe(2);
+    server.roomFailed();
+    net.put(HERE, wrong, well);
+    const before = net.requests.length;
+    await expect(server.projectInfo('p1', TOKEN)).rejects.toBeInstanceOf(api.NotReached);
+    expect(net.asked().slice(before)).toEqual([IDENTITY]);
+  });
+
   it('has to show it anew after a request that got no answer, or one from something in front of it', async () => {
     const { api } = await load();
     const server = api.serverAt(HERE, right.id);
