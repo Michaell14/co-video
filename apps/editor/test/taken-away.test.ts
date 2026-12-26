@@ -284,16 +284,20 @@ describe('what somebody else takes away', () => {
     expect(said()).toEqual(['Ada removed “Scene”. You are back on the main timeline.']);
   });
 
-  it('is left to what says that a version was restored', () => {
-    const { ada, tell } = together();
-    ui().set({ selection: ['a'] });
-    tell({ id: 'v', kind: 'restored', name: 'Rough cut' });
-    ada.commit([{ op: 'removeClip', id: 'a' }]);
+  it('is left to what says that the whole project was replaced', () => {
+    const { ada } = together();
+    const empty = { ...ada.root(), clips: {}, assets: {} };
+    const hold = { ids: () => ['a'], letGo: vi.fn() };
+    const stop = lettingGo(hold);
+    ui().set({ selection: ['a'], sourceAsset: 'spare' });
+    ada.commit([{ op: 'removeClip', id: 'cap' }]);
+    ada.replaceAll(empty);
     vi.advanceTimersByTime(5000);
     expect(said()).toEqual([]);
+    expect(hold.letGo).toHaveBeenCalledOnce();
+    stop();
     ada.undo();
-    // That was then. What goes later goes by itself.
-    ada.redo();
+    ada.commit([{ op: 'removeClip', id: 'a' }]);
     settle();
     expect(said()).toEqual(['Ada removed “dusk.mp4”.']);
   });

@@ -23,6 +23,7 @@ import { takenBy } from '../session/news';
 import type { PeerList, RemotePeer } from '../session/presence';
 import { toast } from '../ui/core';
 import { lossIsTold } from '../ui/strayKeys';
+import { replacesAll } from './replaced';
 import { timelineName, type SequenceHost } from './sequences';
 import { showClips, type Notice } from './told';
 import { useUI } from './ui';
@@ -43,8 +44,6 @@ export const TOGETHER_MS = 250;
 export const TOGETHER_MOST_MS = 1000;
 /** How long the name of whoever did it is waited for, when the change arrives ahead of it. */
 export const NAME_WAIT_MS = 600;
-/** For how long after everything was replaced clips that are gone are gone because of that. */
-const SWEEP_MS = 1500;
 
 /** Something in this window that holds clips while a pointer is down, and can let go of them. */
 interface Hold {
@@ -143,20 +142,6 @@ export function goneNotice(host: SequenceHost, who: string, was: Project, gone: 
  */
 export function watchTaken(host: TakenHost): () => void {
   let before: { project: Project; held: ID[] } | null = null;
-  /** News that everything was replaced, and when it was last heard for the first time. */
-  const replaced = new Set<ID>();
-  let sweptAt = -Infinity;
-  const listen = (): void => {
-    for (const peer of host.peers.get())
-      for (const item of peer.news ?? [])
-        if ((item.kind === 'restored' || item.kind === 'replaced') && !replaced.has(item.id)) {
-          replaced.add(item.id);
-          sweptAt = performance.now();
-        }
-  };
-  /** Whether that was just now: it is told by itself, and not clip by clip. */
-  const swept = (): boolean => performance.now() - sweptAt < SWEEP_MS;
-
   /** What is still to be told of, and when the first and the last of it went. */
   let losses: Loss[] = [];
   let firstAt = 0;
@@ -167,7 +152,6 @@ export function watchTaken(host: TakenHost): () => void {
   const look = (): void => {
     if (timer) clearTimeout(timer);
     timer = null;
-    if (swept()) losses = [];
     if (!losses.length) return;
     const peers = host.peers.get();
     for (const loss of losses) loss.by ??= takenBy(peers, loss.id);
@@ -237,6 +221,11 @@ export function watchTaken(host: TakenHost): () => void {
     const gone = away ? [] : goneFrom(was, now, trackless, Array.from(new Set(held)));
     const ids = new Set(gone.map((g) => g.id));
     for (const hold of holds) if (hold.ids().some((id) => ids.has(id))) hold.letGo();
+    // Where everything was replaced that is what is said, and not clip by clip (`watchReplaced`).
+    if (replacesAll(tr, host.doc)) {
+      losses = [];
+      return;
+    }
 
     const { sourceAsset, poolSelection } = useUI.getState();
     if (!gone.length)
@@ -247,11 +236,7 @@ export function watchTaken(host: TakenHost): () => void {
     if (gone.length && !(gone.length === 1 && lossIsTold(document.activeElement))) note(was, gone);
   };
 
-  listen();
-  const deaf = host.peers.subscribe(() => {
-    listen();
-    look();
-  });
+  const deaf = host.peers.subscribe(look);
   host.doc.on('beforeTransaction', onBefore);
   host.doc.on('afterTransaction', onAfter);
   return () => {

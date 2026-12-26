@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import {
   addTitle,
@@ -126,6 +127,53 @@ test.describe('restoring a version with others in the project', () => {
     await ada.page.evaluate(() => (window as any).tandem.cmd.undo());
     expect(await titles(ada.page)).toEqual(['Later work', 'Opening', 'Still on its way']);
     await ada.leave();
+  });
+});
+
+test.describe('a version restored while somebody was not connected', () => {
+  test('is told to them when they are back, and what they had can be saved', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const ada = await owner(browser);
+    await addTitle(ada.page, 'Opening');
+    const bo = await joins(browser, ada.page, 'Bo');
+    await hasTitle(bo.page, 'Opening');
+    await openVersions(ada.page);
+    await ada.page.getByRole('textbox', { name: 'Version name' }).fill('Rough cut');
+    await ada.page.keyboard.press('Enter');
+    await expect(ada.page.locator('.version', { hasText: 'Rough cut' })).toBeVisible();
+    await ada.page.keyboard.press('Escape');
+    await addTitle(ada.page, 'Second', 200);
+    await hasTitle(bo.page, 'Second');
+
+    await cutWire(bo.page);
+    await bo.page.evaluate(() => {
+      const { store } = (window as any).tandem.session;
+      const clip = (Object.values(store.get().clips) as any[]).find((c) => c.text.content === 'Second');
+      store.commit([{ op: 'updateClip', id: clip.id, patch: { name: 'Made on a train' } }]);
+    });
+    await openVersions(ada.page);
+    await ada.page
+      .locator('.version', { hasText: 'Rough cut' })
+      .getByRole('button', { name: 'Restore' })
+      .click();
+    await ada.page.getByRole('button', { name: 'Restore version' }).click();
+    await expect.poll(() => titles(ada.page)).toEqual(['Opening']);
+    // Longer than Ada's own word of it lasts.
+    await ada.page.waitForTimeout(11_000);
+    await mendWire(bo.page);
+    const told = notice(
+      bo.page,
+      'Ada replaced the whole project while you were not connected. Changes you made offline may be missing.',
+    );
+    await expect(told).toBeVisible({ timeout: 45_000 });
+    expect(await titles(bo.page)).toEqual(['Opening']);
+    await shot(bo.page, 'restore-missed');
+    // Nobody has touched the window: it is still there when somebody comes back to it.
+    await bo.page.waitForTimeout(10_500);
+    const file = bo.page.waitForEvent('download');
+    await told.getByRole('button', { name: 'Save my copy' }).click();
+    expect((await file).suggestedFilename()).toMatch(/ \(my copy\)\.tandem$/);
+    expect(readFileSync(await (await file).path(), 'utf8')).toContain('Made on a train');
   });
 });
 

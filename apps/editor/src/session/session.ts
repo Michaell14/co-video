@@ -37,6 +37,7 @@ import {
   selectedElsewhere,
   showsTheSame,
 } from '../state/sequences';
+import { watchReplaced } from '../state/replaced';
 import { watchTaken } from '../state/takenAway';
 import { noticeOf, trackChanges } from '../state/told';
 import { useUI, type SeqLevel } from '../state/ui';
@@ -743,6 +744,7 @@ export class Session {
       // the main timeline, the player has the view the store fell back to.
       followSequences(this),
       watchTaken(this),
+      watchReplaced(this),
       this.media.subscribe(this.outgoing.look),
       useUI.subscribe((s, prev) => {
         if (s.preview !== prev.preview) this.pushProjectToPlayer();

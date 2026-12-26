@@ -426,7 +426,13 @@ removes, nests or takes apart says `took` with the ids **before** the change: `s
 does it after the transaction and ahead of the update, and presence goes out on the same socket. On
 the other side the same file watches what a person holds, has selected or is typing in. A gesture
 registers what it holds with `lettingGo` and is told to end. When the news has not come within
-`NAME_WAIT_MS` the notice says “Somebody”.
+`NAME_WAIT_MS` the notice says “Somebody”. What goes within a quarter of a second of what went before
+it is one notice with it.
+
+Somebody who was not connected while a version was restored misses that news, and the undo of a
+restored version tells none. `state/replaced.ts` sees it by the change: only `replaceAll` writes
+every setting and every track anew in one transaction. It says who, by the client that wrote the
+settings, and somebody who made something offline can save the project as they had it.
 
 `session/departed.ts` remembers who has gone for fifteen seconds: their face stays in the top bar
 and whoever follows them waits.

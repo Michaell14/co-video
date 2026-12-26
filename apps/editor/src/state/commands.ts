@@ -2392,14 +2392,14 @@ export const cmd = {
       from === 'everything' ? 'info' : 'success',
     );
   },
-  saveProjectFile(): void {
-    const s = session();
-    if (!s) return;
+  /** Save the open project as a file, or `project`, a state of it from before, as `name`. */
+  saveProjectFile(project?: Project, name?: string): void {
     // All of the project, from its main timeline, whichever timeline is open.
-    const p = s.store.root();
+    const p = project ?? session()?.store.root();
+    if (!p) return;
     downloadBlob(
       new Blob([serializeProject(p)], { type: 'application/json' }),
-      `${safeName(p.settings.name)}.tandem`,
+      `${safeName(name ?? p.settings.name)}.tandem`,
     );
   },
   /**

@@ -244,7 +244,8 @@ with projects stored in your browser.
 - Named versions plus automatic snapshots; restoring one is a single undoable step, and the owner
   and editors can delete a version in the version history. Before a version is restored the project
   as it is gets saved as one (“Before restoring …”); the question names who else is in the project,
-  and they are told who did it
+  and they are told who did it. Somebody who was not connected is told when they are back, and can
+  save the project as they had it as a file
 - Offline-first: the editor is an installable web app that opens with no network, projects and
   media live on your device, and changes merge when you reconnect
 - Media syncs itself — originals upload in resumable chunks and collaborators stream them
