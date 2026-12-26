@@ -9,12 +9,16 @@ import {
   clearTracks,
   clipEnd,
   clipsOnTrack,
+  framesToSeconds,
   linkedIds,
   trackLabel,
+  trackVolumeAt,
+  tracksOf,
   type Clip,
   type Edit,
   type ID,
   type Project,
+  type ProjectStore,
   type Span,
 } from '@tandem/core';
 
@@ -197,19 +201,63 @@ export function replacedNotice(p: Project, lost: readonly Lost[]): string | null
   return `${named[0].toUpperCase()}${named.slice(1)} ${were} replaced.`;
 }
 
+/** Two levels this close, in dB, sound the same. */
+const SAME_LEVEL = 0.5;
+
+/**
+ * What becomes of a sound that lies on another track than it did: a track has a fader, and points
+ * that move it, and the sound goes by those of the track it is on. Null when nothing is heard of it.
+ */
+function levelNow(p: Project, sound: Clip, from: ID): string | null {
+  const { audio } = tracksOf(p);
+  const soloed = audio.some((t) => t.solo);
+  const [was, is] = [from, sound.trackId].map((id) => audio.find((t) => t.id === id));
+  if (!was || !is) return null;
+  const heard = [was, is].map((t) => !t.muted && (!soloed || t.solo));
+  if (!heard[1]) return heard[0] ? 'is not heard' : null;
+  if (!heard[0]) return 'is heard';
+
+  const [start, end] = [sound.start, clipEnd(sound)].map((f) => framesToSeconds(f, p.settings));
+  const marks = [was, is]
+    .flatMap((t) => (t.volumeKeys ?? []).map((k) => k.t))
+    .filter((t) => t > start && t < end);
+  const at = [start, ...marks, end].sort((a, b) => a - b);
+  // Between two points as well: a line that holds its level goes over to the next one at once.
+  const by = at
+    .flatMap((t, i) => (i ? [(at[i - 1] + t) / 2, t] : [t]))
+    .map((t) => trackVolumeAt(is, t) - trackVolumeAt(was, t));
+  const louder = by.some((d) => d > SAME_LEVEL);
+  const quieter = by.some((d) => d < -SAME_LEVEL);
+  if (louder && quieter) return 'has a different volume';
+  return louder ? 'is louder' : quieter ? 'is quieter' : null;
+}
+
 /**
  * The sentence for clips that an undo or a redo brought back to frames that somebody else has put
- * something on since, or null when there are none. `p` is the project with them where they are now.
+ * something on since, or null when there are none, and what the other track makes of their sound.
+ * `p` is the project with them where they are now, and `from` the track that each was to be on.
  */
-export function gaveWayNotice(p: Project, ids: readonly ID[]): string | null {
+export function gaveWayNotice(p: Project, gone: ProjectStore['gaveWay']): string | null {
+  const there = gone.filter(({ id }) => Object.hasOwn(p.clips, id));
   const { shots, named } = shotsOf(
     p,
-    ids.flatMap((id) => (Object.hasOwn(p.clips, id) ? [p.clips[id]] : [])),
+    there.map(({ id }) => p.clips[id]),
   );
   if (!shots.length) return null;
-  const to =
-    shots.length === 1
-      ? `was, so it is on ${trackLabel(p, p.tracks[shots[0].trackId])} now.`
-      : 'were, so they are on other tracks now.';
-  return `There is something else where ${named} ${to}`;
+  const sounds = there.flatMap(({ id, from }) => {
+    const sound = p.clips[id];
+    const change = sound.type === 'audio' ? levelNow(p, sound, from) : null;
+    return change ? [{ sound, change }] : [];
+  });
+  const where = (clip: Clip): string => trackLabel(p, p.tracks[clip.trackId]);
+  if (shots.length > 1)
+    return (
+      `There is something else where ${named} were, so they are on other tracks now.` +
+      (sounds.length ? ' Some of them sound louder or quieter there.' : '')
+    );
+  const [shot] = shots;
+  const text = `There is something else where ${named} was, so it is on ${where(shot)} now.`;
+  if (!sounds.length) return text;
+  const [{ sound, change }] = sounds;
+  return `${text} ${sound === shot ? `It ${change} there.` : `Its sound ${change} on ${where(sound)}.`}`;
 }

@@ -853,7 +853,7 @@ describe('a clip that comes back onto frames someone else has taken', () => {
     a.commit(placeClips(a.get(), [{ id: clips[2].id, start: 130, trackId: v1.id }]));
 
     expect(b.undo()).toEqual(TAKEN);
-    expect(b.gaveWay).toEqual([clips[1].id]);
+    expect(b.gaveWay).toEqual([{ id: clips[1].id, from: v1.id }]);
     for (const s of [a, b]) {
       expect(s.get().clips[clips[1].id]).toEqual({ ...clips[1], trackId: v2.id });
       expect(s.get().clips[clips[2].id]).toEqual({ ...clips[2], start: 130 });

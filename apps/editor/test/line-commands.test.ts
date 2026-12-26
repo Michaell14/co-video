@@ -4,6 +4,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  addTrack,
   applyEdits,
   clipEnd,
   clipsOnTrack,
@@ -13,6 +14,7 @@ import {
   type ID,
   type ProjectStore,
   type Role,
+  type Track,
 } from '@tandem/core';
 import { landMove } from '../src/features/timeline/landing';
 import { cmd, LOCKED_TRACK } from '../src/state/commands';
@@ -708,6 +710,76 @@ describe('an undo that finds the place of a clip taken', () => {
     cmd.redo();
     expect(lane(store, 'V1')).toEqual(['shot 0-60', 'mute 60-120']);
     expect(said()).toHaveLength(1);
+  });
+
+  /** A sound that is shortened, the place taken by somebody else, and the undo of it: what is said. */
+  function backOnA2(a1: Partial<Track>, a2: Partial<Track>): string {
+    vi.mocked(toast).mockClear();
+    const store = empty();
+    open(store);
+    store.commit(addTrack(store.get(), 'audio').edits);
+    const { audio } = tracksOf(store.get());
+    store.commit([
+      { op: 'updateTrack', id: audio[0].id, patch: a1 },
+      { op: 'updateTrack', id: audio[1].id, patch: a2 },
+    ]);
+    cmd.addAsset(VOICE);
+    const [voice] = clipsOnTrack(store.get(), audio[0].id);
+    store.commit([{ op: 'updateClip', id: voice.id, patch: { duration: 20 } }]);
+    const other = { ...voice, id: 'other', assetId: SONG.id, start: 30, linkId: null };
+    store.commit([{ op: 'addClip', clip: other }], { undoable: false });
+    cmd.undo();
+    expect(lane(store, 'A2')).toEqual(['voice 0-60']);
+    return said().join('|');
+  }
+
+  it('says what the volume of the other track makes of a sound', () => {
+    const now = 'There is something else where “voice.ogg” was, so it is on A2 now.';
+    const points = (...volumeKeys: [t: number, v: number][]): Partial<Track> => ({
+      volumeKeys: volumeKeys.map(([t, v]) => ({ t, v, e: 'linear' })),
+    });
+    expect(backOnA2({}, {})).toBe(now);
+    expect(backOnA2({ volume: -6 }, { volume: -6.2 })).toBe(now);
+    expect(backOnA2({}, { volume: -6 })).toBe(`${now} It is quieter there.`);
+    // The points go before the fader, and those after the end of the sound are none of its business.
+    expect(backOnA2(points([0, -9], [2, -9]), { volume: -9 })).toBe(now);
+    expect(backOnA2({ volume: -3 }, points([0, -3], [2, -3], [5, -20]))).toBe(now);
+    expect(backOnA2(points([0, -9], [2, -9]), points([0, -9], [1, 0], [2, -9]))).toBe(
+      `${now} It is louder there.`,
+    );
+    expect(backOnA2(points([0, -9], [2, 0]), points([0, 0], [2, -9]))).toBe(
+      `${now} It has a different volume there.`,
+    );
+    expect(backOnA2({}, { muted: true })).toBe(`${now} It is not heard there.`);
+    expect(backOnA2({ muted: true }, {})).toBe(`${now} It is heard there.`);
+    expect(backOnA2({ muted: true }, { muted: true, volume: -9 })).toBe(now);
+  });
+
+  it('names the track of the sound where it is not that of the picture', () => {
+    const store = empty();
+    open(store);
+    const { trackId, edits } = addTrack(store.get(), 'audio');
+    store.commit([...edits, { op: 'updateTrack', id: trackId, patch: { volume: -12 } }]);
+    cmd.addAsset(SHOT);
+    cmd.addAsset(SHOT);
+    const shots = () => Object.values(store.get().clips);
+    store.commit(
+      shots()
+        .filter((c) => c.start === 0)
+        .map((c) => ({ op: 'updateClip', id: c.id, patch: { duration: 60 } })),
+    );
+    // Somebody else moves the next shot up to it, picture and sound.
+    store.commit(
+      shots()
+        .filter((c) => c.start === 120)
+        .map((c) => ({ op: 'updateClip', id: c.id, patch: { start: 60 } })),
+      { undoable: false },
+    );
+    cmd.undo();
+    expect([lane(store, 'V2'), lane(store, 'A2')]).toEqual([['shot 0-120'], ['shot 0-120']]);
+    expect(said()).toEqual([
+      'There is something else where “shot.mp4” was, so it is on V2 now. Its sound is quieter on A2.',
+    ]);
   });
 });
 
