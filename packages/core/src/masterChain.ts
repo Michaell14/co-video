@@ -53,8 +53,9 @@ function pointsBetween(): Float64Array[] {
 /**
  * How high the wave of one channel goes, sample by sample. It is worked out at four points from
  * each sample to the next, and where one of them is higher than those beside it, at the top of the
- * curve through the three. That lies within a tenth of a decibel for speech and music, and within
- * half a decibel for noise with all its power at the highest frequencies.
+ * curve through the three. That lies within a tenth of a decibel for speech and music. Of what is
+ * near half the sample rate it sees less: noise that goes all the way up there is up to 0.6 dB
+ * higher, and samples that jump from one end to the other at random, which no recording does, 1.5.
  */
 export class TruePeak {
   /** Samples by which the answer is late: `push` of sample `n` speaks of sample `n - late`. */

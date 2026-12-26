@@ -965,7 +965,7 @@ latency of its clock instead. A page without worklets, and one on which the scri
 within 1.5 s, plays without a limiter, and `Player.limits` says so. It is never put in while
 something plays. Two things to know when you test: `renderAudioChunk` gives the mix before the
 master, and Chromium lets go of a filter that has no more input at a moment that differs from one
-render to the next, some −78 dB down.
+render to the next, some −70 to −78 dB down.
 
 **How loud it is.** `WeightedEnergy` (`loudness.ts`) is the weighting of ITU-R BS.1770, and
 `integratedOf` its two gates, over energies of a tenth of a second. The chain hands those out while
