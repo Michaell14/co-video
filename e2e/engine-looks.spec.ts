@@ -109,7 +109,12 @@ test.describe('render engine: looks', () => {
       ])
         shots.push(await kit.shoot(kit.project([pic], [{ assetId: 'green', effects }])));
       const [first, ...others] = shots;
+      // An adjustment layer is drawn in the frame altogether, and keeps to the same order.
+      const over = await kit.shoot(
+        kit.project([pic], [{ assetId: 'green' }, { type: 'adjustment', effects: [bars, look] }]),
+      );
       return {
+        over: kit.at(over.px, 0.5, 0.02),
         others: others.map((o) => kit.apart(first.px, o.px).most),
         // The green is gone, which it is only if the key saw it as it was filmed, and the bars are
         // black, which this look would have made grey.
@@ -121,6 +126,7 @@ test.describe('render engine: looks', () => {
     expect(r.others).toEqual([0, 0, 0]);
     expect(r.ground).toEqual([0, 0, 0]);
     expect(r.bar).toEqual([0, 0, 0]);
+    expect(r.over).toEqual([0, 0, 0]);
     expect(Math.min(...r.face)).toBeGreaterThan(60);
   });
 
