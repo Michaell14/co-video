@@ -15,6 +15,7 @@ import {
 } from '@tandem/core';
 import {
   fileNotice,
+  lossInside,
   missingShare,
   pictureLossChip,
   pictureLossNotice,
@@ -358,11 +359,22 @@ describe('sound of a file that was cut off', () => {
   });
 
   it('is what a compound clip that plays it is without', () => {
-    const { store, snd } = staged();
+    const { store, snd, seq } = staged();
     const p = applyEdits(store.get(), [{ op: 'updateAsset', id: 'inner', patch: { audioEnds: 2 } }]);
     expect(media().soundLost(p.clips[snd], p)).toEqual([
       { lost: 'rest', frame: 260, to: 320, cause: '', cut: true },
     ]);
+    // Of a part of it, only what is heard there. And where two sounds inside end, the first of them.
+    const part = applyEdits(p, [
+      { op: 'updateClip', id: snd, patch: { sourceIn: p.clips[snd].sourceIn + 80 / 30, duration: 20 } },
+    ]);
+    expect(media().soundLost(part.clips[snd], part)).toEqual([
+      { lost: 'all', frame: 200, to: 220, cause: '', cut: true },
+    ]);
+    const inside = Object.values(viewOf(p, seq).clips).find((c) => c.type === 'audio')!;
+    const later = { ...inside, id: 'later', start: 240, duration: 80, sourceIn: 0 };
+    const two = applyEdits(p, [{ op: 'addClip', clip: later }]);
+    expect(media().soundLost(two.clips[snd], two)).toMatchObject([{ frame: 260, to: 320 }]);
   });
 });
 
@@ -584,6 +596,20 @@ describe('the words for it', () => {
     expect(soundLossSpoken('rest', '0:07.00', true)).toBe(
       'its file is incomplete, its sound ends at 0:07.00',
     );
+    expect(pictureLossNotice('stretch', null, true)).toBe(
+      'The file of this clip is incomplete: a stretch of its picture is missing.',
+    );
+    expect(pictureLossNotice('all', null, true)).toBe(
+      'The file of this clip is incomplete, and the part this clip shows is missing.',
+    );
+    expect(pictureLossSpoken('all', '0:07.00', false)).toBe('this part of its file is damaged, no picture');
+    expect(pictureLossSpoken('all', '0:07.00', false, true)).toBe('the file inside is damaged, no picture');
+    expect(lossInside('picture', 'take.mp4', true)).toBe(
+      '“take.mp4” inside is incomplete: a part of its picture is missing.',
+    );
+    expect(lossInside('sound', 'take.mp4', false)).toBe(
+      '“take.mp4” inside is damaged: a part of its sound is missing.',
+    );
   });
 
   it('say how much of a file is missing as one would say it', () => {
@@ -592,6 +618,11 @@ describe('the words for it', () => {
     expect(said(74)).toBe('about a quarter of it is missing, from 1:14 on');
     expect(said(97)).toBe('the end of it is missing, from 1:37 on');
     expect(said(0)).toBe('almost all of it is missing, from 0:00 on');
+    expect(said(25)).toBe('about three quarters of it is missing, from 0:25 on');
+    expect(said(68)).toBe('about a third of it is missing, from 1:08 on');
+    // To the second that is nearest.
+    expect(said(59.7)).toBe('about a third of it is missing, from 1:00 on');
+    expect(said(60.4)).toBe('about a third of it is missing, from 1:00 on');
     expect(fileNotice({ duration: 100 }, 40, true)).toBe(
       'Incomplete: about two thirds of it is missing, from 0:40 on',
     );

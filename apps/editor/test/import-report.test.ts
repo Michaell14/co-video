@@ -63,6 +63,77 @@ describe('reportOf', () => {
     expect(midi.what).toBe('A MIDI file, which holds notes and no sound.');
   });
 
+  it('says of each kind what it is and what to do, of one file and of several', () => {
+    const said = (kind: Refused['kind'], format: string | null = null) =>
+      [1, 2].flatMap((n) => {
+        const files = Array.from({ length: n }, (_, i): Refused => ({ file: `${i}`, kind, format }));
+        const [{ what, advice }, ...rest] = report({ total: n, refused: files })!.refused;
+        expect(rest).toEqual([]);
+        return [what, advice];
+      });
+    expect(said('damaged')).toEqual([
+      'Damaged, so it cannot be opened.',
+      'Copy it again from where it came from, then import the new copy.',
+      'Damaged, so they cannot be opened.',
+      'Copy them again from where they came from, then import the new copies.',
+    ]);
+    expect(said('cut')).toEqual([
+      'Incomplete: the end is missing, and it cannot be opened without it.',
+      'Copy it again from where it came from, then import the new copy.',
+      'Incomplete: the end is missing, and they cannot be opened without it.',
+      'Copy them again from where they came from, then import the new copies.',
+    ]);
+    expect(said('empty').filter((_, i) => i % 2 === 0)).toEqual([
+      'Empty: there is nothing in it.',
+      'Empty: there is nothing in them.',
+    ]);
+    expect(said('unread')).toEqual([
+      'Cannot be read: it was moved or deleted, or it is a folder.',
+      'Choose it again. Of a folder, choose the files in it.',
+      'Cannot be read: they were moved or deleted, or they are folders.',
+      'Choose them again. Of a folder, choose the files in it.',
+    ]);
+    expect(said('captions')).toEqual([
+      'No captions in it.',
+      'Captions work as SRT or VTT files.',
+      'No captions in them.',
+      'Captions work as SRT or VTT files.',
+    ]);
+    expect(said('look')).toEqual([
+      'No 3D look-up table in it.',
+      'Export the look as a 3D .cube file from the program it was made with.',
+      'No 3D look-up table in them.',
+      'Export the looks as 3D .cube files from the program they were made with.',
+    ]);
+    expect(said('bare')).toEqual([
+      'Neither a picture nor sound in it.',
+      null,
+      'Neither a picture nor sound in them.',
+      null,
+    ]);
+    expect(said('picture-format', 'camera raw')).toEqual([
+      'A camera raw photo, which most browsers cannot open.',
+      'Export it as a JPEG from your photo program first.',
+      'Camera raw photos, which most browsers cannot open.',
+      'Export them as JPEGs from your photo program first.',
+    ]);
+  });
+
+  it('keeps those apart of which something else is to be said', () => {
+    const failed = (file: string, why: string) => refusalOf(file, new Error(why));
+    const out = report({
+      total: 5,
+      refused: [
+        refused('a.tif', 'picture-format', 'TIFF'),
+        refused('b.heic', 'picture-format', 'HEIC'),
+        failed('c.mp4', 'Out of memory.'),
+        failed('d.mp4', 'Too many decoders'),
+        failed('e.mp4', 'Out of memory.'),
+      ],
+    })!;
+    expect(out.refused.map((g) => g.names.join())).toEqual(['a.tif', 'b.heic', 'c.mp4,e.mp4', 'd.mp4']);
+  });
+
   it('has a heading for each way an import can go', () => {
     const bad = refused('a.jpg', 'damaged');
     const short = flawed({ videoEnds: 10 });
@@ -74,6 +145,9 @@ describe('reportOf', () => {
     expect(title({ total: 3, flawed: [flawed({}), short, flawed({})] })).toBe(
       '3 files imported, 1 with a problem',
     );
+    const silent = flawed({}, { picture: false, sound: true });
+    expect(title({ total: 2, flawed: [silent, flawed({})] })).toBe('2 files imported, 1 with a problem');
+    expect(title({ total: 4, refused: [bad], flawed: [short] })).toBe('3 of 4 files imported');
     expect(title({ refused: [bad], replacing: 'scene.mp4' })).toBe('“scene.mp4” was not replaced');
     expect(title({ flawed: [short], replacing: 'scene.mp4' })).toBe(
       '“scene.mp4” was replaced, with a problem',
@@ -81,10 +155,28 @@ describe('reportOf', () => {
   });
 
   it('says of a file that was cut off how much of it is missing, by its picture or its sound', () => {
-    const [half] = report({ flawed: [flawed({ videoEnds: 10, audioEnds: 9.9 })] })!.flawed;
+    const [half] = report({ flawed: [flawed({ videoEnds: 12, audioEnds: 10.1 })] })!.flawed;
     expect(half.names).toEqual(['take.mp4']);
     expect(half.what).toBe('Incomplete: about half of it is missing, from 0:10 on.');
-    expect(half.advice).toContain('choose “Replace media…” from its menu in the media pool');
+    expect(half.advice).toBe(
+      'Clips are marked where it ends. If you have a better copy, choose “Replace media…” from its menu in the media pool.',
+    );
+    const [both, other] = report({
+      total: 3,
+      flawed: [
+        flawed({ name: 'a.mp4', videoEnds: 10 }),
+        flawed({ name: 'b.mp4', audioEnds: 10.2 }),
+        flawed({ name: 'c.mp4', audioEnds: 19 }),
+      ],
+    })!.flawed;
+    expect(both.names).toEqual(['a.mp4', 'b.mp4']);
+    expect(both.advice).toBe(
+      'Clips are marked where they end. If you have a better copy, choose “Replace media…” from the menu of the file in the media pool.',
+    );
+    expect([other.names, other.what]).toEqual([
+      ['c.mp4'],
+      'Incomplete: the end of it is missing, from 0:19 on.',
+    ]);
   });
 
   it('names a codec the way people do, once for the files of one camera, and says what to do', () => {
@@ -119,6 +211,10 @@ describe('reportOf', () => {
     const absent = report({ flawed: [both] }, { picture: 'absent', sound: 'absent' })!.flawed[0];
     expect(absent.what).not.toContain('H.264');
     expect(absent.advice).not.toContain('Convert');
+    // It can have a decoder for the picture and none for sound.
+    const silent = flawed({ audioCodec: 'opus' }, { picture: false, sound: true });
+    const [half] = report({ flawed: [silent] }, { picture: null, sound: 'absent' })!.flawed;
+    expect(half.advice).not.toContain('Convert');
   });
 
   it('says what went wrong where it was something nobody foresaw', () => {
@@ -142,6 +238,12 @@ describe('importReports', () => {
     expect(a.id).not.toBe(b.id);
     importReports.close(a.id);
     expect(importReports.get()).toEqual([b]);
+    // Another project is opened: what was said of the files of this one is over.
+    importReports.clear();
+    expect(importReports.get()).toEqual([]);
+    expect(told).toBe(4);
+    importReports.clear();
+    expect(told).toBe(4);
     off();
   });
 });

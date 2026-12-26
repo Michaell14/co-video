@@ -120,7 +120,9 @@ function wordsFor({ kind, format, cause }: Refused, one: boolean): Omit<ReportGr
     case 'look':
       return {
         what: `No 3D look-up table in ${them(one)}.`,
-        advice: `Export the look${one ? '' : 's'} as a 3D .cube file${one ? '' : 's'} from the program ${one ? 'it was' : 'they were'} made with.`,
+        advice: one
+          ? 'Export the look as a 3D .cube file from the program it was made with.'
+          : 'Export the looks as 3D .cube files from the program they were made with.',
       };
     case 'captions':
       return { what: `No captions in ${them(one)}.`, advice: 'Captions work as SRT or VTT files.' };
