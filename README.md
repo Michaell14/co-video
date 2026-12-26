@@ -114,8 +114,8 @@ at the same time.
 - Unlimited video and audio tracks; clips are **resolution independent**, so a project can switch
   between 1080p, 4K, 8K or vertical without redoing anything. A change of frame rate re-times the
   whole edit, and clips, keyframes, markers and comments keep their place in real time
-- Overwrite, insert, **ripple**, **roll**, **slip** and blade edits; magnetic snapping; linked
-  audio / video; in / out ranges; J-K-L shuttle; frame-accurate stepping
+- Overwrite, insert, **ripple**, **roll**, **slip**, **slide** and blade edits; magnetic snapping;
+  linked audio / video; in / out ranges; J-K-L shuttle; frame-accurate stepping
 - In and out points are yours alone and stay on their shots when you ripple the edit. They are kept
   on this device, so they are there after a reload; the export says how much of the film they cover
   and takes them by itself only when you have just marked both
@@ -141,6 +141,10 @@ at the same time.
   sync” or “Slip into sync” in its menu puts it right
 - A roll (`Ctrl`-drag on a cut) moves the cut of linked picture and sound together, and with linked
   selection switched off the cut of one of them, for a split edit
+- While you trim, the pointer says by how much, how long the clip is then, and when there is no more
+  of its file. Where two pictures matter, the viewer shows both side by side: the frames at the cut
+  you roll, the first and the last frame of the clip you slip (`Y`, then drag), or what comes before
+  and after the clip you slide between its neighbours (`Y`, then `Ctrl`-drag)
 - Markers with a note and a colour, and keys to step from one to the next. Markers and review
   comments move with ripple edits, so each stays on the shot it was put on, and return when the edit
   is undone; one switch, “Comments and markers follow ripple edits” in the timeline's toolbar, the
@@ -470,6 +474,8 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 | Paste · paste insert (what follows makes room)  | `Ctrl+V` · `Ctrl+Shift+V`                   |
 | Nudge the selection by a frame · by ten         | `,` `.` · `Shift+,` `Shift+.`               |
 | Move the selection up / down a track            | `Alt+↑` `Alt+↓`                             |
+| Slip the selected clips by a frame · by ten     | `Alt+,` `Alt+.` · with `Shift`              |
+| Slide them between their neighbours · by ten    | `Ctrl+Alt+,` `Ctrl+Alt+.` · with `Shift`    |
 | Make a compound clip · take one apart           | `Alt+G` · `Alt+Shift+G`                     |
 | Open the selected compound clip · go back out   | `Enter` · `U`                               |
 | Marker: add or remove · next · previous         | `M` · `Shift+M` · `Ctrl+Shift+M` or `Alt+M` |

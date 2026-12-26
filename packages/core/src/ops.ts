@@ -736,6 +736,104 @@ export function slipClips(p: Project, ids: ID[], delta: number): Edit[] {
   return edits;
 }
 
+/**
+ * How far `ids` can be slipped together, in the frames `slipClips` counts in: the least that any of
+ * them has left over on either side. `slipClips` stops each clip where its own file does, which takes
+ * the picture and the sound of one recording out of step as soon as one of the two stops first. A
+ * frozen frame and a clip without a file have nothing to slip and set no limit. With only such
+ * clips the range is nothing at all.
+ */
+export function slipRange(p: Project, ids: readonly ID[]): { min: number; max: number } {
+  const over = ids.flatMap((id) => {
+    const c = p.clips[id];
+    if (!c || !hasSourceTime(c.type) || c.freeze) return [];
+    // Of a file whose length is not known only the beginning holds the clip.
+    return [handles(c, mediaExtent(p, c) ?? { start: 0, end: Infinity }, p)];
+  });
+  if (!over.length) return { min: 0, max: 0 };
+  return {
+    // Never a negative zero, which nobody expects to be told apart from none.
+    min: Math.max(-1e9, ...over.map(({ head }) => -head)) || 0,
+    max: Math.min(1e9, ...over.map(({ tail }) => tail)),
+  };
+}
+
+/** What gives way to clips that are slid: which of its edges go along with them. */
+interface Giving {
+  clip: Clip;
+  start: boolean;
+  end: boolean;
+}
+
+/** The clips that touch `ids` and are not among them, each with the edges that go along. */
+function givingWay(p: Project, ids: readonly ID[]): Giving[] {
+  const own = new Set(ids);
+  const out = new Map<ID, Giving>();
+  const gives = (clip: Clip, edge: Edge): void => {
+    const was = out.get(clip.id) ?? { clip, start: false, end: false };
+    out.set(clip.id, { ...was, [edge]: true });
+  };
+  for (const id of own) {
+    const c = p.clips[id];
+    if (!c) continue;
+    const prev = adjacentPrev(p, c);
+    const next = adjacentNext(p, c);
+    if (prev && !own.has(prev.id)) gives(prev, 'end');
+    if (next && !own.has(next.id)) gives(next, 'start');
+  }
+  return [...out.values()];
+}
+
+/**
+ * How far `ids` can be slid between their neighbours, in frames. A neighbour that touches one of them
+ * gives and takes: it can become one frame long at the least, and no longer than its file has
+ * pictures for. Where nothing touches, a clip can go as far as the gap does, and behind the last clip
+ * of a track as far as one likes. The tightest limit holds for all of them, so that picture and sound
+ * stay together.
+ */
+export function slideRange(p: Project, ids: readonly ID[]): { min: number; max: number } {
+  const own = new Set(ids);
+  let min = -1e9;
+  let max = 1e9;
+  for (const id of own) {
+    const c = p.clips[id];
+    if (!c) continue;
+    const { prev, next } = neighbors(p, c);
+    if (!prev || (!own.has(prev.id) && clipEnd(prev) !== c.start))
+      min = Math.max(min, (prev ? clipEnd(prev) : 0) - c.start);
+    if (next && !own.has(next.id) && next.start !== clipEnd(c)) max = Math.min(max, next.start - clipEnd(c));
+  }
+  for (const { clip, start, end } of givingWay(p, ids)) {
+    const { head, tail } = handles(clip, mediaExtent(p, clip), p);
+    // A clip between two that are slid moves with both and keeps its length.
+    if (end) max = Math.min(max, tail);
+    if (start) min = Math.max(min, -head);
+    if (end && !start) min = Math.max(min, 1 - clip.duration);
+    if (start && !end) max = Math.min(max, clip.duration - 1);
+  }
+  return { min: min || 0, max: max || 0 };
+}
+
+/**
+ * Slide: move clips between their neighbours, by `delta` frames. What they show stays as it is, and
+ * so does everything else on the timeline: the clip in front ends later or sooner, and the one behind
+ * begins as much later or sooner.
+ */
+export function slideClips(p: Project, ids: readonly ID[], delta: number): Edit[] {
+  const { min, max } = slideRange(p, ids);
+  const d = min > max ? 0 : clamp(Math.round(delta), min, max);
+  if (!d) return [];
+  const slid = [...new Set(ids)].flatMap((id): Edit[] => {
+    const c = p.clips[id];
+    return c ? [{ op: 'updateClip', id, patch: { start: c.start + d } }] : [];
+  });
+  const given = givingWay(p, ids).map(({ clip, start, end }): Edit => {
+    const patch = retime(clip, clip.start + (start ? d : 0), clipEnd(clip) + (end ? d : 0), p);
+    return { op: 'updateClip', id: clip.id, patch };
+  });
+  return [...slid, ...given];
+}
+
 // ───────────────────────────────────────────────────────── split / delete ──
 
 /**

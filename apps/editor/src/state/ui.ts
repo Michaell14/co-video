@@ -145,6 +145,8 @@ export interface UIState {
   commentsOpen: boolean;
   /** Uncommitted result of a drag in progress; shown instead of the real project. */
   preview: Project | null;
+  /** What the two pictures in the viewer are called, while a cut is being trimmed (see `state/pair.ts`). */
+  pair: readonly [string, string] | null;
   /** Frame position of the active snap, for the indicator line. */
   snapLine: number | null;
   dialog: DialogId;
@@ -397,6 +399,7 @@ export const useUI = create<UIState>((set, get) => ({
   laneHeights: persisted.laneHeights,
   commentsOpen: false,
   preview: null,
+  pair: null,
   snapLine: null,
   dialog: null,
   showSafeAreas: false,

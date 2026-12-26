@@ -49,7 +49,7 @@ Every mutation is a list of atomic `Edit`s (`addClip`, `updateClip`, `removeClip
 - applied to a snapshot with `applyEdits` → a drag preview, without touching the document;
 - asserted on in a unit test, with no browser and no CRDT.
 
-Overwrite semantics, ripple, roll, slip, split, paste, speed changes, speed ramps and frame-rate
+Overwrite semantics, ripple, roll, slip, slide, split, paste, speed changes, speed ramps and frame-rate
 conforming are all implemented once, here, and covered by `packages/core/test`. The operations on
 compound clips are in `compound.ts`, and return edits like the others.
 
@@ -133,6 +133,12 @@ backwards); `slipClips` moves it along the stream, and `handles` counts on the s
 of frame rate counts frames and touches neither the in point nor the ramp. `start`, `duration` and
 `sourceIn` change and `ramp` does not, so every frame that is kept shows what it showed, and the
 pieces of a split go on playing the one ramp.
+
+**A limit is that of all clips together.** `slipRange` and `slideRange` say how far clips can be
+slipped or slid, and the drags and the keys stop there. `slipClips` would stop each clip by itself,
+and a picture whose sound has less of the file left would go out of step with it. In a slide the clips
+move and their neighbours give way: the cuts beside them are the ones that a roll moves, one on each
+side, so a neighbour keeps at least one frame and shows only what its file has.
 
 **A change of speed keeps the media and changes the length.** `setSpeed` and `setRamp` work out how
 long the stretch a clip plays takes on its new clock, to the frame, and move its keyframes to the
@@ -1551,7 +1557,9 @@ when it starts.
 - **A drag holds a clip, not a frame.** Somebody else may move, trim, lock or delete what is being
   dragged. Every gesture on the lanes counts from where its clip is in the project now, is planned
   again whenever the store changes, and ends as Escape ends it, with a sentence, when the clip is
-  gone, its track is locked or the person may no longer edit (`features/timeline/holding.ts`).
+  gone, its track is locked or the person may no longer edit (`features/timeline/holding.ts`). What it
+  says beside the pointer meanwhile is put into words in one place, `features/timeline/trimLabel.ts`,
+  and the keys that slip and slide have the same words read out.
 - **The lanes are drawn through the clip's map.** Which media a pixel of a lane's canvas shows is
   worked out apart from the drawing, in `features/timeline/laneTimes.ts`: `tileTime` is the second
   of its file a filmstrip tile shows, `tileStep` the spacing its thumbnail is asked in,
@@ -1900,6 +1908,17 @@ that do something else over a file are a table of their own (`MONITOR_KEYS`). As
 sounds it stops the other, and `Session.hush` stops both. The marks of a file are kept in seconds
 (`ui.sourceMarks`), because its frame rate can be corrected later; the monitor's player gets them as
 frames and never hands them back.
+
+**Two pictures while a cut is trimmed.** A roll, a slip and a slide show both sides of what they change
+(`state/pair.ts`), and one player and one canvas do it: `Player.showPair` makes the canvas twice as
+wide, and the compositor draws into its left half and then into its right one. Each side is a project
+of its own that holds one clip, without its fades and transitions and without what lies on the tracks
+above. The clip has another id there, because decoders go by the id: one decoder asked for the first
+and the last frame of a clip in turn would never have both. One `prepare` names the layers of both
+sides and those under the playhead as well. What is not named is let go of, and the timeline would
+have black places afterwards. The canvas changes its shape only when there is something to be seen on
+both sides, and `PlayerState.paired` tells the viewer of it at that moment, so nothing black is shown
+on the way there. The playhead stays where it is.
 
 The home screen deliberately does not import the engine, so it loads in a fraction of the editor's
 bundle; the editor chunk is warmed in the background while you choose a project.

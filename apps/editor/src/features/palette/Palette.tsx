@@ -289,6 +289,8 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
             ['Ripple trim', 'Alt + drag edge'],
             ['Roll edit', 'Ctrl / ⌘ + drag cut'],
             ['Split edit', 'Linked selection off, Ctrl / ⌘ + drag cut'],
+            ['Slip a clip', 'Slip tool, drag'],
+            ['Slide a clip between its neighbours', 'Slip tool, Ctrl / ⌘ + drag'],
             ['Duplicate clip', 'Alt + drop'],
             ['Insert between clips', 'Drop on the cut'],
             ['Insert elsewhere, overwrite on a cut', 'Ctrl / ⌘ + drop'],

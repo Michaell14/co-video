@@ -74,7 +74,18 @@ export interface PlayerState {
   /** A step and a drag of the playhead are heard. */
   stepSound: boolean;
   falseColor: boolean;
+  /** Two pictures are on the canvas side by side, which is twice as wide meanwhile (see `showPair`). */
+  paired: boolean;
 }
+
+/** One of two pictures that are shown side by side: a frame of a project, which need not be the one that is played. */
+export interface PairPicture {
+  project: Project;
+  frame: number;
+}
+
+/** The left picture and the right one. Null is a side with nothing to show, which is black. */
+export type PicturePair = readonly [PairPicture | null, PairPicture | null];
 
 export interface PlayerStats {
   /** Frames presented per second, measured. */
@@ -119,6 +130,7 @@ export class Player {
     scrubbing: false,
     stepSound: true,
     falseColor: false,
+    paired: false,
   };
   private frame = 0;
   /**
@@ -162,10 +174,12 @@ export class Player {
   private onView: { project: Project; desc: FrameDesc } | null = null;
   /** The look that is tried on. Kept here since the compositor goes with a lost graphics context. */
   private trial: LookTrial | null = null;
+  /** The two pictures that are asked for in place of the timeline (see `showPair`). */
+  private pair: PicturePair | null = null;
   /** Playhead at which the clips coming up were last looked for, or -1 when they have to be now. */
   private warmedAt = -1;
   private sweptAt = 0;
-  private viewport = { w: 1280, h: 720, dpr: 1 };
+  private viewport = { w: 1280, h: 720, dpr: 1, half: { w: 640, h: 360 } };
   private fpsWindow: number[] = [];
   /** Extra down-scale applied by `auto` quality while the display cannot keep up with playback. */
   private adaptive = 1;
@@ -401,9 +415,23 @@ export class Player {
 
   // ───────────────────────────────────────────────────────────── viewport ──
 
-  /** Tell the player how large the viewer is on screen so `auto` quality can match it. */
-  setViewport(cssWidth: number, cssHeight: number, dpr: number): void {
-    this.viewport = { w: Math.max(1, cssWidth), h: Math.max(1, cssHeight), dpr: Math.max(1, dpr) };
+  /**
+   * Tell the player how large the picture is on screen so `auto` quality can match it. `half` is how
+   * large each of two would be, side by side: it is known beforehand, so that the canvas need not be
+   * made another size, and be blank for a moment, once they are there.
+   */
+  setViewport(
+    cssWidth: number,
+    cssHeight: number,
+    dpr: number,
+    half: { w: number; h: number } = { w: cssWidth / 2, h: cssHeight / 2 },
+  ): void {
+    this.viewport = {
+      w: Math.max(1, cssWidth),
+      h: Math.max(1, cssHeight),
+      dpr: Math.max(1, dpr),
+      half: { w: Math.max(1, half.w), h: Math.max(1, half.h) },
+    };
     this.applySize();
   }
 
@@ -416,19 +444,19 @@ export class Player {
     const { width, height } = this.project.settings;
     const max = this.compositor.glx.caps.maxTextureSize;
     const even = (v: number): number => Math.max(2, Math.round(v / 2) * 2);
+    // Two pictures share the canvas, and each of them is drawn as a whole one is.
+    const { paired } = this.state;
+    const shown = paired ? this.viewport.half : this.viewport;
     let scale: number;
     if (this.state.quality === 'auto') {
-      const fit = Math.min(
-        (this.viewport.w * this.viewport.dpr) / width,
-        (this.viewport.h * this.viewport.dpr) / height,
-      );
+      const fit = Math.min((shown.w * this.viewport.dpr) / width, (shown.h * this.viewport.dpr) / height);
       // Never render more pixels than the project has; quantise so small layout jitters do not
       // reallocate every buffer.
       scale = Math.max(0.1, Math.min(1, Math.ceil(fit * 8) / 8));
     } else scale = this.state.quality;
-    scale = Math.min(scale, max / width, max / height);
+    scale = Math.min(scale, max / (paired ? 2 * width : width), max / height);
     // The canvas keeps its size while playback adapts; only the buffers behind it shrink.
-    const cw = even(width * scale);
+    const cw = even(width * scale) * (paired ? 2 : 1);
     const ch = even(height * scale);
     const render = this.state.quality === 'auto' ? Math.max(0.1, scale * this.adaptive) : scale;
     const w = even(width * render);
@@ -989,6 +1017,48 @@ export class Player {
   }
 
   /**
+   * Show two pictures side by side in place of the timeline, until null shows it again. The playhead
+   * stays where it is, and goes on when it is playing. The canvas is made twice as wide for it once
+   * both pictures are there (`PlayerState.paired`), and until then the one that was there stays: a
+   * drag would begin with a black half else. It is made narrow again where the timeline is drawn into
+   * it, because a canvas that is given another size is blank. Whoever lays it out does so by `paired`.
+   */
+  showPair(pair: PicturePair | null): void {
+    if (!pair && !this.pair) return;
+    this.pair = pair;
+    this.dirty = true;
+  }
+
+  /**
+   * Draw the two pictures, each into its half of the canvas. The layers under the playhead are named
+   * with theirs: what a frame does not name is let go of, and the timeline would have black places
+   * in it afterwards.
+   */
+  private drawPair(pair: PicturePair, playhead: number): void {
+    const descs = pair.map((one) => one && resolveFrame(one.project, one.frame));
+    const under = resolveFrame(this.project, pictureFrame(this.project, playhead));
+    const both = { ...under, layers: descs.flatMap((desc) => desc?.layers ?? []) };
+    void this.sources.prepare(this.project, { ...both, layers: [...both.layers, ...under.layers] }, false);
+    // More of a file arriving asks for a redraw by itself.
+    if (this.state.paired || this.sources.settled(both)) {
+      if (!this.state.paired) {
+        this.setState({ paired: true });
+        this.applySize();
+        // What the new size asks to have drawn is drawn now.
+        this.dirty = false;
+      }
+      for (const half of [0, 1] as const) {
+        const desc = descs[half];
+        if (desc)
+          this.compositor.render(pair[half]!.project, desc, this.sources, { ...this.renderOptions(), half });
+        else this.compositor.blank(half);
+      }
+    }
+    this.sources.collect();
+    this.sweptAt = performance.now();
+  }
+
+  /**
    * The frame that was drawn last, 192 pixels wide and as the viewer shows it, but with the clips
    * `bare` without their look: what a look that is chosen for them would be put over. Nothing of it
    * is seen. Null while that cannot be said: nothing has been drawn yet, a picture in the frame is
@@ -1059,9 +1129,22 @@ export class Player {
       if (skipped > 0 && Math.abs(this.state.rate) <= 1) this.stats.dropped += skipped;
     }
     this.lastDrawn = display;
+    if (!this.pair && this.state.paired) {
+      this.setState({ paired: false });
+      this.applySize();
+    }
     if (this.compositor.glx.contextLost) {
       // Nothing to draw on. The playhead and the sound carry on, and the picture catches up when
       // the context is back.
+      if (advanced) this.emitFrame();
+      return;
+    }
+    if (this.pair) {
+      // However far it plays meanwhile, the two pictures stay what they are.
+      if (this.dirty) {
+        this.dirty = false;
+        this.drawPair(this.pair, display);
+      }
       if (advanced) this.emitFrame();
       return;
     }

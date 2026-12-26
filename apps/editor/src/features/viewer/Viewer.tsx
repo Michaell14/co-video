@@ -38,6 +38,7 @@ import { boxOf, hides, shownAt, type Shown } from './picking';
 import { selectedLayers } from './selectedLayers';
 import { TitleEditor } from './TitleEditor';
 import { useFollowed } from './useFollowed';
+import { PairTitles, usePaired } from './Pair';
 import { ContextLost, MediaNotice } from './PictureNotice';
 import { SourceMonitor } from './SourceMonitor';
 import { Transport } from './Transport';
@@ -48,6 +49,8 @@ const ROTATE_STEM = 22;
 /** Space kept free around the frame when it is fitted to the panel. */
 const FIT_PAD_X = 20;
 const FIT_PAD_Y = ROTATE_STEM + 12;
+/** The same around two pictures. */
+const PAIR_PAD = 8;
 /** How far a press may travel, in CSS pixels, and still be a click where a click means something else. */
 const CLICK_SLOP = 3;
 
@@ -62,7 +65,8 @@ export function Viewer() {
   const sourceAsset = useUI((s) => s.sourceAsset);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ w: 640, h: 360, scale: 1 });
+  const [size, setSize] = useState({ w: 640, h: 360, scale: 1, half: { w: 320, h: 180 } });
+  const paired = usePaired(player, stageRef);
 
   // The canvas belongs to the session's Player for as long as this panel is mounted.
   useEffect(() => {
@@ -82,8 +86,15 @@ export function Viewer() {
       // Above and below there has to be room for the rotation handle, which stands clear of the frame.
       const aw = Math.max(40, stage.clientWidth - FIT_PAD_X * 2);
       const ah = Math.max(40, stage.clientHeight - FIT_PAD_Y * 2);
-      const scale = zoom === 'fit' ? Math.min(aw / settings.width, ah / settings.height) : zoom;
-      setSize({ w: settings.width * scale, h: settings.height * scale, scale });
+      const { width, height } = settings;
+      const scale = zoom === 'fit' ? Math.min(aw / width, ah / height) : zoom;
+      // Two pictures side by side have no handles, and are always seen whole, however far the one is zoomed.
+      const each = Math.min(
+        Math.max(40, stage.clientWidth - PAIR_PAD * 2) / (2 * width),
+        Math.max(40, stage.clientHeight - PAIR_PAD * 2) / height,
+      );
+      const half = { w: width * each, h: height * each };
+      setSize({ w: width * scale, h: height * scale, scale, half });
     };
     fit();
     const ro = new ResizeObserver(fit);
@@ -92,8 +103,8 @@ export function Viewer() {
   }, [settings.width, settings.height, zoom]);
 
   useEffect(() => {
-    player?.setViewport(size.w, size.h, window.devicePixelRatio || 1);
-  }, [player, size.w, size.h]);
+    player?.setViewport(size.w, size.h, window.devicePixelRatio || 1, size.half);
+  }, [player, size]);
 
   const onMove = (e: React.PointerEvent) => {
     const r = canvasRef.current!.getBoundingClientRect();
@@ -110,8 +121,14 @@ export function Viewer() {
         onPointerMove={onMove}
         onPointerLeave={() => session.setPresence({ cursor: null })}
       >
-        <div className="viewer__frame" style={{ width: size.w, height: size.h }}>
+        {/* What lies over the picture is about one picture: while there are two, it is left out (viewer.css). */}
+        <div
+          className="viewer__frame"
+          data-pair={paired || undefined}
+          style={paired ? { width: size.half.w * 2, height: size.half.h } : { width: size.w, height: size.h }}
+        >
           <canvas ref={canvasRef} className="viewer__canvas" />
+          {paired && <PairTitles />}
           {(showSafe || showGrid) && (
             <svg className="viewer__guides" viewBox="0 0 100 100" preserveAspectRatio="none">
               {showGrid && (

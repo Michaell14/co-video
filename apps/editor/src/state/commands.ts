@@ -56,6 +56,10 @@ import {
   setTransition,
   transitionRepeats,
   speedRefusal,
+  slideClips,
+  slideRange,
+  slipClips,
+  slipRange,
   splitClips,
   srtNotice,
   freezeFrame,
@@ -104,6 +108,7 @@ import { importReports, type Refused } from '../features/library/importReport';
 import { filesLoad, pictureEnd, placeAssets, sorted, soundAlone } from '../features/library/pool';
 import { keyframeTimes } from '../features/timeline/keyframes';
 import { landFiles, type Spot } from '../features/timeline/landing';
+import { slipOf, slippedClip, trimText, whyNoSlip } from '../features/timeline/trimLabel';
 import { selectedLayers } from '../features/viewer/selectedLayers';
 import { clipMarks, markFile, rememberSource } from '../features/viewer/sourceMarks';
 import { currentSession } from '../session/hooks';
@@ -152,6 +157,7 @@ import { gapBefore, gapsLeft, joinsRow } from './gaps';
 import { driftOf, syncEdits, type SyncHow } from './inSync';
 import { lookTargets } from './looks';
 import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
+import { endsPair, glanceAtPair, neighboursPair } from './pair';
 import { patchClips } from './props';
 import { say } from './said';
 import { openFile, seenPlayer, type OpenFile } from './seen';
@@ -244,6 +250,10 @@ function selectToGrade(): void {
   if (!shot) ui().clearSelection();
   else if (!ui().selection.includes(shot)) ui().select(effectiveSelection(p, [shot]));
 }
+
+/** Why there is no clip to slip or slide: none is selected, or all of them are on locked tracks. */
+const nothingToTrim = (p: Project, what: 'slip' | 'slide'): string =>
+  ui().selection.some((id) => p.clips[id]) ? LOCKED_TRACK : `Select a clip to ${what} it.`;
 
 /** What a mark is set on: the picture that is seen, or the timeline also when that is hidden. */
 type MarkedOn = 'seen' | 'line';
@@ -1471,6 +1481,54 @@ export const cmd = {
           ids.map((id) => ({ id, start: p.clips[id].start + d, trackId: p.clips[id].trackId })),
         ),
       );
+    });
+  },
+  /**
+   * Slip the selected clips by `delta` frames: they stay where they are and show another part of their
+   * files. Plus is to the right, as with the mouse: the picture goes to the right under the clip, and
+   * what comes earlier in the file comes into view. A frozen frame among them stays as it is.
+   */
+  slip(delta: number): void {
+    editing((s, p) => {
+      const ids = effectiveSelection(p);
+      const told = slippedClip(p, ids);
+      if (!told) {
+        toast(ids.length ? whyNoSlip(p, ids)! : nothingToTrim(p, 'slip'), 'info');
+        return;
+      }
+      const range = slipRange(p, ids);
+      const d = clamp(-delta, range.min, range.max) || 0;
+      if (!d) {
+        const of = isCompound(told) ? 'compound clip' : 'file';
+        toast(`There is no more of the ${of} on that side.`, 'info');
+        return;
+      }
+      s.store.commit(slipClips(p, ids, d));
+      glanceAtPair(endsPair(s.store.get(), ids));
+      say(trimText(slipOf(told), d, p.settings, d !== -delta));
+    });
+  },
+  /**
+   * Slide the selected clips between their neighbours, by `delta` frames, plus to the right. What they
+   * show stays as it is; the clip in front ends later or sooner and the one behind begins as much later
+   * or sooner.
+   */
+  slide(delta: number): void {
+    editing((s, p) => {
+      const ids = effectiveSelection(p);
+      if (!ids.length) {
+        toast(nothingToTrim(p, 'slide'), 'info');
+        return;
+      }
+      const range = slideRange(p, ids);
+      const d = clamp(delta, range.min, range.max) || 0;
+      if (!d) {
+        toast('It cannot slide any further that way.', 'info');
+        return;
+      }
+      s.store.commit(slideClips(p, ids, d));
+      glanceAtPair(neighboursPair(s.store.get(), ids));
+      say(trimText({ how: 'slide' }, d, p.settings, d !== delta));
     });
   },
   /**

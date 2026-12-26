@@ -386,6 +386,11 @@ class VideoCursor {
     return this.width > 0 && !this.blank;
   }
 
+  /** Whether it is known what is to be seen at `t`: a picture is there, or it is certain that none comes. */
+  settled(t: number): boolean {
+    return this.upload(t) || this.problem !== null || this.holeAt(t) !== null;
+  }
+
   /** How many decoded pictures of this size fit in this cursor's share of `bytes`. */
   private fits(bytes: number): number {
     // 4:2:0 at 8 bits; the high bit-depth path also holds a 16-bit copy of every plane.
@@ -1446,6 +1451,22 @@ export class SourceManager implements SourceProvider {
       default:
         return null;
     }
+  }
+
+  /**
+   * Whether there is something to be seen of every video and every still in `desc`, as far as there
+   * ever will be. A frame that is drawn sooner has black places in it. What `desc` needs has to have
+   * been asked for (`prepare`).
+   */
+  settled(desc: FrameDesc): boolean {
+    let all = true;
+    eachLayer(desc, (l) => {
+      const { type, assetId } = l.clip;
+      if (!assetId) return;
+      if (type === 'video') all = (this.cursors.get(l.key)?.settled(l.sourceTime) ?? false) && all;
+      else if (type === 'image') all = this.images.get(assetId)?.state !== 'loading' && all;
+    });
+    return all;
   }
 
   getLut(assetId: string): { tex: WebGLTexture; size: number } | null {

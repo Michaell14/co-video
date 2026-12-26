@@ -44,6 +44,54 @@
   stroke: color-mix(in srgb, var(--fg-1) 50%, transparent);
   stroke-width: 1;
 }
+/* Two pictures side by side, while a cut is trimmed. Guides, handles, notices and the pointers of the
+   others belong to the one picture of the timeline, which is not to be seen meanwhile. */
+.viewer__frame[data-pair] > :not(.viewer__canvas, .pair) {
+  display: none;
+}
+.pair {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  container: pair / inline-size;
+  pointer-events: none;
+}
+/* The line between them, also where both are of the same colour there. */
+.pair::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 1px);
+  width: 2px;
+  background: var(--bg-1);
+  content: '';
+}
+.pair__side {
+  min-width: 0;
+  padding: 6px 8px;
+}
+.pair__title {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 2px 7px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--bg-0) 78%, transparent);
+  color: var(--fg-1);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container pair (max-width: 360px) {
+  .pair__side {
+    padding: 4px;
+  }
+  .pair__more {
+    display: none;
+  }
+}
 /* Both of these lie over a picture that is redrawn on every frame of playback. A blurred backdrop
    would be blurred again each time, so they are plain scrims. */
 .viewer__stats {

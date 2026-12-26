@@ -1154,6 +1154,10 @@ button.crumb:hover {
   pointer-events: none;
   visibility: hidden;
 }
+/* A trim that goes no further: there is no more room, or no more of the file. */
+.drop-mode[data-limit] {
+  background: var(--amber);
+}
 /* Which key would do the other thing, for as long as it is not held down. */
 .drop-mode[data-or]::after {
   margin-left: 6px;

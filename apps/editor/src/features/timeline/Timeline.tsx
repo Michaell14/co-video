@@ -79,6 +79,7 @@ import {
   Button,
   cx,
   hideTip,
+  isMac,
 } from '../../ui/core';
 import { useDrag } from '../../ui/dnd';
 import { handFocus } from '../../ui/layers';
@@ -378,6 +379,7 @@ const Toolbar = memo(function Toolbar() {
         </IconButton>
         <IconButton
           label="Slip tool"
+          hint={`Slip tool: drag to show another part of the file. With ${isMac ? '⌘' : 'Ctrl'}: slide the clip between its neighbours.`}
           keys="y"
           tipPlace="top"
           active={tool === 'slip'}

@@ -111,6 +111,7 @@ const IDLE_STATE: PlayerState = {
   scrubbing: false,
   stepSound: true,
   falseColor: false,
+  paired: false,
 };
 
 /** What the timeline's player is doing, or that of the source monitor (see `useSeenPlayer`). */
