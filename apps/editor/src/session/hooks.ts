@@ -9,6 +9,7 @@ import {
 } from 'react';
 import type { Asset, Clip, Comment, ID, Project } from '@tandem/core';
 import type { Player, PlayerState } from '@tandem/engine';
+import { mayEdit } from '../state/access';
 import { useUI } from '../state/ui';
 import { offlineNotice } from '../state/media';
 import type { Arrival } from './arriving';
@@ -190,7 +191,8 @@ export function useMediaStatus(assetId: string): MediaStatus {
 /** Why a file that is not here and that nobody is sending cannot be had, in words. */
 export function useOfflineNotice(asset: Asset | undefined): string {
   const s = useSession();
-  const { shared, user } = useSessionMeta();
+  const meta = useSessionMeta();
+  const { shared, user } = meta;
   const places = placesOfFiles(useServerName());
   const unreadable = useSyncExternalStore(
     s.media.subscribe,
@@ -203,6 +205,7 @@ export function useOfflineNotice(asset: Asset | undefined): string {
       places,
       shared ? [user.name, ...s.peers.get().map((p) => p.user.name)] : null,
       unreadable,
+      mayEdit(meta),
     );
   });
 }

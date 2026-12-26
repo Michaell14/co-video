@@ -123,5 +123,9 @@ describe('what is said of a file that is not here', () => {
     const lost = 'Media offline: its file can no longer be read. Relink it in the media pool';
     for (const here of [null, ['Ada'], ['Bo']])
       expect(offlineNotice(asset({}), PLACES, here, true)).toBe(lost);
+    // Somebody who may only look on has nothing to relink.
+    expect(offlineNotice(asset({}), PLACES, null, true, false)).toBe(
+      'Media offline: its file can no longer be read',
+    );
   });
 });

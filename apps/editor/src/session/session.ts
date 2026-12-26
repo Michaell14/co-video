@@ -21,6 +21,7 @@ import {
   type ControlMessage,
   type DocKind,
   type Edit,
+  type ID,
   type OpenStep,
   type PresenceNews,
   type PresenceState,
@@ -79,7 +80,13 @@ import { importedAt, madeAt } from './imported';
 import { guardLeaving, type Stake } from './leaving';
 import type { ProjectLink } from './links';
 import { broughtBack, LostAssets } from './lostAssets';
-import { copyAllProjectMedia, MediaStore, moveProjectMedia, type TransferResult } from './mediaStore';
+import {
+  copyAllProjectMedia,
+  MediaStore,
+  moveProjectMedia,
+  type SaveResult,
+  type TransferResult,
+} from './mediaStore';
 import { holdOpen, moves, oneAtATime } from './moves';
 import { ownServer, serverOfOwn } from './ownServer';
 import {
@@ -103,6 +110,7 @@ import { COPIES_OF_OTHERS_MAX, withinRoom } from './roomHere';
 import { atStart, cannotReach, nameServer, type ServerName } from './serverName';
 import { NEEDS_NEWER_VERSION, SyncProvider, type SyncStatus } from './sync';
 import { keepUploads, repointEdits, soonestFirst, TransferQueue, type Transfer } from './transfers';
+import { Unstored } from './unstored';
 import { copyOfProject } from './whole';
 
 type Listener = () => void;
@@ -408,6 +416,12 @@ export class Session {
   private destroyed = false;
   /** The imports whose files are still being read. */
   private readonly importing = new Set<Promise<unknown>>();
+  /** What the person is told of imported files that this device did not take. */
+  private readonly unstored = new Unstored({
+    busy: () => this.importing.size > 0 || this.media.saving,
+    holds: (id, result) => this.lacksCopy(id, result),
+    say: (text) => toast(text, 'error'),
+  });
   /** Aborted when the session closes, so no request outlives it. */
   private readonly closing = new AbortController();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2525,9 +2539,13 @@ export class Session {
       refuseEdit(this.meta, 'error');
       return [];
     }
+    return this.whileRead(this.takeIn(files, options));
+  }
+
+  /** Files are being read until `taking` has ended: the project is not published or left without them. */
+  private async whileRead<T>(taking: Promise<T>): Promise<T> {
     // Until a file has been read, the device has nothing of it.
     const read = guardLeaving(() => 'import');
-    const taking = this.takeIn(files, options);
     this.importing.add(taking);
     try {
       return await taking;
@@ -2608,12 +2626,15 @@ export class Session {
     return null;
   }
 
-  /** Say what there is to say of an import. Of one that ends after the project was left, nobody asks. */
-  private say(outcome: ImportOutcome, step?: OpenStep): void {
-    if (!this.destroyed) importReports.tell(outcome, step);
+  /**
+   * Say what there is to say of an import, and return whether there was anything. Of one that ends
+   * after the project was left, nobody asks.
+   */
+  private say(outcome: ImportOutcome, step?: OpenStep): boolean {
+    return !this.destroyed && importReports.tell(outcome, step);
   }
 
-  /** Hand an imported file to the media store, and say so if the device cannot keep it. */
+  /** Hand an imported file to the media store. If the device cannot keep it, that is said (`Unstored`). */
   private keep(asset: Asset, file: File): void {
     // Said ahead of the file's card in the pool, which would show as offline until the upload begins.
     if (this.media.connected) {
@@ -2621,32 +2642,21 @@ export class Session {
       this.announcePending();
     }
     void this.media.import(asset.id, file).then((result) => {
-      if (result === 'saved' || !this.store.get().assets[asset.id]) return;
-      if (result === 'changed') {
-        toast(
-          `“${asset.name}” was changed while it was being imported, so its copy may be damaged. Choose “Replace media…” from its menu in the media pool.`,
-          'error',
-        );
-        return;
-      }
-      if (result === 'unreadable') {
-        toast(
-          `“${asset.name}” was changed or moved while it was being imported, so there is no copy of it. Choose “Relink media…” from its menu in the media pool.`,
-          'error',
-        );
-        return;
-      }
-      // The project is not kept here, or it is at another id by now, where the file goes along. The
-      // server gets it either way, and leaving the page asks until it has.
-      if (this.meta.leftDevice || this.meta.movedTo) return;
-      toast(
-        (result === 'no-space'
-          ? `There is no room on this device to keep “${asset.name}”.`
-          : `“${asset.name}” could not be saved on this device.`) +
-          ' Keep this page open: it stays usable here, and saving it is tried again.',
-        'error',
-      );
+      if (result !== 'saved') this.unstored.add(asset, result);
     });
+  }
+
+  /** Whether an imported file is still without a good copy on this device, and that is worth a word. */
+  private lacksCopy(id: ID, result: SaveResult): boolean {
+    const asset = this.store.root().assets[id];
+    if (!asset) return false;
+    if (result === 'changed') return true;
+    if (this.meta.shared && asset.uploaded) return false;
+    if (result === 'unreadable') return true;
+    // The project is not kept here, or it is at another id by now, where the file goes along. The
+    // server gets it either way, and leaving the page asks until it has.
+    if (this.meta.leftDevice || this.meta.movedTo) return false;
+    return this.media.get(id).unsaved === 'failed';
   }
 
   /**
@@ -2662,15 +2672,26 @@ export class Session {
       refuseEdit(this.meta, 'error');
       return null;
     }
+    return this.whileRead(this.exchange(old, file));
+  }
+
+  private async exchange(old: Asset, file: File): Promise<Asset | null> {
     try {
       const probe = await probeFile(file);
       if (probe.asset.kind !== old.kind) {
         toast(`"${file.name}" is ${probe.asset.kind}, but "${old.name}" is ${old.kind}.`, 'error');
         return null;
       }
+      const thumb = await fitPoster(probe.asset.thumb);
+      // Reading the file took a while, and the project has gone on meanwhile.
+      const over = this.endOfExchange(old);
+      if (over) {
+        toast(over, 'info');
+        return null;
+      }
       const asset: Asset = {
         ...probe.asset,
-        thumb: await fitPoster(probe.asset.thumb),
+        thumb,
         id: newId(),
         folderId: old.folderId,
         createdAt: Date.now(),
@@ -2682,15 +2703,16 @@ export class Session {
       // Every clip of the file, on the main timeline and inside every compound clip.
       this.store.commit([
         { op: 'addAsset', asset },
-        ...repointEdits(this.store.get(), assetId, asset.id),
-        { op: 'removeAsset', id: assetId },
+        ...repointEdits(this.store.get(), old.id, asset.id),
+        { op: 'removeAsset', id: old.id },
       ]);
-      this.say({
+      const told = this.say({
         total: 1,
         refused: [],
         flawed: [{ asset, undecodable: probe.undecodable }],
         replacing: old.name,
       });
+      if (!told) toast(`Replaced "${old.name}" with "${asset.name}".`);
       if (old.duration > 0 && asset.duration > 0 && asset.duration < old.duration - 0.05) {
         toast(
           'The new file is shorter than the old one; clips that run past its end will hold the last frame.',
@@ -2706,6 +2728,17 @@ export class Session {
       });
       return null;
     }
+  }
+
+  /** Why a file that was read to take the place of `old` does not take it any more, or null while it does. */
+  private endOfExchange(old: Asset): string | null {
+    const file = `“${old.name}”`;
+    if (this.destroyed)
+      return `${file} in “${this.store.root().settings.name}” was not replaced, because the project was closed.`;
+    if (!this.canEdit) return `${refusalNotice(this.meta)} ${file} was not replaced.`;
+    if (!this.store.root().assets[old.id])
+      return `${file} was taken out of the project meanwhile, so it was not replaced.`;
+    return null;
   }
 
   private scheduleMediaSync(): void {

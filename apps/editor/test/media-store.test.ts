@@ -308,6 +308,51 @@ describe('a file that goes away', () => {
   });
 });
 
+it('fetches a file whose copies go bad a few times and no more', async () => {
+  const device = await folder();
+  const store = new MediaStore('p1');
+  const getMedia = vi.fn(async () => new Response('picture'));
+  store.setRemote({ projectId: 'p1', token: 't', canWrite: true, server: { getMedia } as unknown as Server });
+  const rounds: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    rounds.push(await store.download('a', 7));
+    // The disk gives nothing of it back.
+    for (const stored of device.files.values()) stored.changed = true;
+    expect(await localBlob(store, 'a')).toBeNull();
+  }
+  expect(rounds).toEqual(['done', 'done', 'done', 'failed', 'failed', 'failed']);
+  expect(getMedia).toHaveBeenCalledTimes(3);
+  // That is no word against any other file.
+  expect(await store.download('b', 7)).toBe('done');
+});
+
+it('says how many files did not come along to a copy of the project', async () => {
+  const device = await folder();
+  const { copyProjectMedia } = await import('../src/session/mediaStore');
+  const copy = await (await root.getDirectoryHandle('tandem')).getDirectoryHandle('p2');
+  for (const name of ['a', 'b', 'c']) device.files.set(name, file(name));
+  // `d` was never on this device, which is nothing new to anybody.
+  expect(await copyProjectMedia('p1', 'p2', ['a', 'd'])).toBe(0);
+  expect([...copy.files.keys()]).toEqual(['a']);
+  copy.full = true;
+  expect(await copyProjectMedia('p1', 'p2', ['a', 'b', 'c', 'd'])).toBe(2);
+  expect([...copy.files.keys()]).toEqual(['a']);
+  // Nor does one that only the page has, for the same want of room.
+  device.full = true;
+  expect(await new MediaStore('p1').import('e', file('e.png'))).toBe('no-space');
+  expect(await copyProjectMedia('p1', 'p2', ['a', 'e'])).toBe(1);
+
+  // One that is still on its way to the device is waited for.
+  copy.full = device.full = false;
+  device.slow = true;
+  void new MediaStore('p1').import('f', file('f.png'));
+  const copied = copyProjectMedia('p1', 'p2', ['f']);
+  await settle();
+  device.held.get('f')!();
+  expect(await copied).toBe(0);
+  expect([...copy.files.keys()]).toEqual(['a', 'f']);
+});
+
 describe('tidying up as a project opens', () => {
   it('takes what nothing refers to, but nothing while another tab has the project open', async () => {
     const device = await folder();

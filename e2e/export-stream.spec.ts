@@ -342,9 +342,10 @@ test.describe('export to a file on disk', () => {
     await setPicker(page, { full: true });
 
     await exportButton(page).click();
-    await expect(page.locator('.exp__failed')).toContainText('Export failed. The disk is full.', {
-      timeout: 100_000,
-    });
+    await expect(page.locator('.exp__failed')).toContainText(
+      'Export failed. The disk you are saving to is full. Make room on it',
+      { timeout: 100_000 },
+    );
     await expect(page.getByText('Export complete')).toHaveCount(0);
     const { picks } = await picker(page);
     expect((await picked(page, picks[0])).size).toBe(0);

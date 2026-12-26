@@ -359,3 +359,58 @@ describe('an import in which not all goes well', () => {
     expect(said()).toEqual(['Imported 2 files']);
   });
 });
+
+describe('replacing a file', () => {
+  /** A project with a picture that has a clip, and the picture is about to be replaced by `new.png`. */
+  async function replacing() {
+    const all = open();
+    const done = cmd.importFiles(files('old.png'));
+    await read('old.png');
+    const [old] = await done;
+    vi.mocked(toast).mockClear();
+    return { ...all, old, replaced: all.session.replaceAsset(old.id, files('new.png')[0]) };
+  }
+
+  it('is under way until the new one has been read: the page asks, and publishing waits', async () => {
+    const { session, pool, replaced } = await replacing();
+    expect(atStake()).toEqual(['import']);
+    expect((session as unknown as { importing: Set<unknown> }).importing.size).toBe(1);
+    await read('new.png');
+    await replaced;
+    expect(atStake()).toEqual([]);
+    expect((session as unknown as { importing: Set<unknown> }).importing.size).toBe(0);
+    expect(pool()).toEqual(['new.png']);
+    expect(said()).toEqual(['Replaced "old.png" with "new.png".']);
+  });
+
+  it('comes to nothing where the project, the access or the file went meanwhile, and says so', async () => {
+    let it = await replacing();
+    it.session.destroyed = true;
+    await read('new.png');
+    expect(await it.replaced).toBeNull();
+    expect(it.pool()).toEqual(['old.png']);
+    expect(said()).toEqual(['“old.png” in “Trip” was not replaced, because the project was closed.']);
+
+    it = await replacing();
+    it.session.meta = { ...it.session.meta, role: 'viewer' };
+    await read('new.png');
+    expect(await it.replaced).toBeNull();
+    expect(it.pool()).toEqual(['old.png']);
+    expect(said()).toEqual(['You have view-only access to this project. “old.png” was not replaced.']);
+
+    it = await replacing();
+    it.store.commit([{ op: 'removeAsset', id: it.old.id }], { undoable: false });
+    await read('new.png');
+    expect(await it.replaced).toBeNull();
+    expect(it.pool()).toEqual([]);
+    expect(said()).toEqual(['“old.png” was taken out of the project meanwhile, so it was not replaced.']);
+  });
+
+  it('has one message where the new one is not as it should be either', async () => {
+    const { replaced } = await replacing();
+    await read('new.png', { kind: 'image', duration: 4, videoEnds: 1.5 });
+    await replaced;
+    expect(reported()).toEqual([['“old.png” was replaced, with a problem', ['new.png']]]);
+    expect(said()).toEqual([]);
+  });
+});
