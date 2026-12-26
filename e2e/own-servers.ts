@@ -249,17 +249,21 @@ export async function person(
  * Have the browser say `state` when it is asked about programs on this computer, and go on to another
  * answer with `answerLocal`. The question itself is part of the browser and not of a page: a
  * test cannot see it, nor press Allow. Meanwhile requests to this computer wait, as they do for a
- * real question, and after a no they fail.
+ * real question, and after a no they fail. They fail as well when it is closed without an answer
+ * (`closeQuestion`), and the browser has none to give then.
  */
 export async function localAnswer(page: Page, state: 'prompt' | 'granted' | 'denied'): Promise<void> {
   await page.addInitScript((state) => {
     const w = window as any;
     const status = Object.assign(new EventTarget(), { state: state as string, onchange: null });
-    let answered: (() => void)[] = [];
+    let waiting: { go: () => void; fail: (err: Error) => void }[] = [];
     w.__local = (next: string) => {
       status.state = next;
       status.dispatchEvent(new Event('change'));
-      for (const go of answered.splice(0)) go();
+      for (const { go } of waiting.splice(0)) go();
+    };
+    w.__close = () => {
+      for (const { fail } of waiting.splice(0)) fail(new TypeError('Failed to fetch'));
     };
     const query = navigator.permissions.query.bind(navigator.permissions);
     navigator.permissions.query = ((what: { name: string }) =>
@@ -272,7 +276,7 @@ export async function localAnswer(page: Page, state: 'prompt' | 'granted' | 'den
         while (status.state === 'prompt') {
           w.__asked = true;
           await new Promise<void>((resolve, reject) => {
-            answered.push(resolve);
+            waiting.push({ go: resolve, fail: reject });
             signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
           });
         }
@@ -286,6 +290,9 @@ export async function localAnswer(page: Page, state: 'prompt' | 'granted' | 'den
 /** The person answers the browser's question, or changes the setting. */
 export const answerLocal = (page: Page, state: 'granted' | 'denied'): Promise<void> =>
   page.evaluate((state) => (window as any).__local(state), state);
+
+/** The person closes the question and gives no answer. A program that is not there looks the same. */
+export const closeQuestion = (page: Page): Promise<void> => page.evaluate(() => (window as any).__close());
 
 const SHOTS = process.env.TANDEM_SHOTS;
 

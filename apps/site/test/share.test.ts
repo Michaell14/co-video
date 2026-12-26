@@ -6,11 +6,16 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as editor from '../../editor/src/features/share/command';
+import { GUIDE_URL } from '../src/lib/links';
 import * as site from '../src/lib/share';
 
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+
+it('leads to the same guide as the editor, which opens it where it says what can go wrong', () => {
+  expect(editor.GUIDE_URL).toBe(`${GUIDE_URL}#when-something-goes-wrong`);
 });
 
 describe('the line that starts sharing', () => {

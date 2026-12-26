@@ -56,6 +56,18 @@ export async function heldBack(base: string): Promise<'ask' | 'refused' | null> 
   return state === 'prompt' ? 'ask' : state === 'denied' ? 'refused' : null;
 }
 
+/**
+ * Wait until the person has given another answer to the browser's question than the one that holds
+ * now, or `cancel` has it that nobody is waiting any more. Where the browser cannot be asked it
+ * never ends.
+ */
+export async function answeredAnew(cancel: AbortSignal): Promise<void> {
+  const status = await permissionStatus();
+  await new Promise<void>((resolve) => {
+    status?.addEventListener('change', () => resolve(), { once: true, signal: cancel });
+  });
+}
+
 /** A time limit for one request, and the way to be done with it. */
 export interface Limit {
   signal: AbortSignal;

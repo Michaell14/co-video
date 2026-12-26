@@ -26,7 +26,7 @@ import { nameServer, whyFailed } from '../../session/serverName';
 import { Button, toast } from '../../ui/core';
 import { copyText, SELECTED_INSTEAD, toClipboard } from './copy';
 import { browserHere } from './device';
-import { Asking, HowToAllow, Screen } from './parts';
+import { Asking, BrowserFirst, HowToAllow, NOT_YET, NotYet, Screen, ToProjects } from './parts';
 import { CommandLine, Steps } from './Steps';
 import { useConnecting } from './useConnecting';
 import { useOpenElsewhere } from './useOpenElsewhere';
@@ -43,12 +43,6 @@ function addressOf({ base, serverId, key }: OwnServer): string {
   page.hash = `#/connect?${params}`;
   return page.href;
 }
-
-const ToProjects = () => (
-  <Button size="lg" onClick={() => navigate(null)}>
-    Back to projects
-  </Button>
-);
 
 const CopyAddress = ({ address }: { address: string }) => (
   <button
@@ -100,8 +94,7 @@ export function ConnectScreen({ link }: { link: ConnectLink }) {
     if (connected && location.hash !== '#/connect') location.replace('#/connect');
   }, [connected]);
 
-  if (connected) return <Connected own={state.own} />;
-  if (empty) return <WithoutLink />;
+  if (connected || empty) return <HowItStands connected={connected} />;
   if (!here && !away)
     return (
       <Screen at="incomplete" title="This address is not complete">
@@ -148,6 +141,16 @@ export function ConnectScreen({ link }: { link: ConnectLink }) {
               longer.
             </p>
           )}
+        </Screen>
+      );
+    case 'unanswered':
+      return (
+        <Screen at="unanswered" title={NOT_YET}>
+          <NotYet />
+          <div className="sharing__actions">
+            {again}
+            {internet}
+          </div>
         </Screen>
       );
     case 'nobody':
@@ -217,7 +220,8 @@ export function ConnectScreen({ link }: { link: ConnectLink }) {
         </p>
         <p className="screen__host">{host}</p>
         <p className="steps__text">
-          Projects you share will be stored there. Connect only if this is what your own command window shows.
+          Projects you share will be stored there. Connect only if this name is in the address that your own
+          command window shows.
         </p>
         <div className="sharing__actions">
           <Button variant="primary" size="lg" busy={busy} onClick={() => go(away)}>
@@ -261,9 +265,13 @@ const NotYours = () => (
   </p>
 );
 
-/** The screen without a link: how things stand with the computer this browser shares from. */
-function WithoutLink() {
-  const place = usePlace(true);
+/**
+ * How things stand with the computer this browser shares from. This is the page the sharing program
+ * opens, and it stays open for as long as somebody leaves it: it notices when sharing stops.
+ * `connected`: it answered a moment ago, and need not be looked for first.
+ */
+function HowItStands({ connected }: { connected: boolean }) {
+  const place = usePlace(true) ?? (connected ? 'ready' : null);
   const own = useSyncExternalStore(ownServer.subscribe, ownServer.get);
   const { state, connect, reset } = useConnecting();
 
@@ -274,37 +282,8 @@ function WithoutLink() {
       </Screen>
     );
   if (own && place === 'ready') return <Connected own={own} />;
-  if (own && (state.step === 'refused' || place === 'ask'))
-    return (
-      <Screen
-        at={state.step === 'refused' ? 'refused' : 'before'}
-        title={
-          state.step === 'refused'
-            ? 'The browser does not allow it yet'
-            : 'Connect this browser to your computer'
-        }
-      >
-        {state.step === 'refused' ? (
-          <HowToAllow />
-        ) : (
-          <p className="steps__text">
-            Your browser will ask if this site may <b>Access other apps and services on this device</b>. Press{' '}
-            <b>Allow</b>. It means the program that shares your projects.
-          </p>
-        )}
-        <div className="sharing__actions">
-          <Button
-            variant="primary"
-            size="lg"
-            busy={state.step === 'trying'}
-            onClick={() => void connect(own)}
-          >
-            {state.step === 'refused' ? 'Try again' : 'Connect'}
-          </Button>
-          <ToProjects />
-        </div>
-      </Screen>
-    );
+  if (own && (place === 'ask' || place === 'refused'))
+    return <BrowserFirst place={place} connecting={state.step} onConnect={() => void connect(own)} />;
   if (own && place === 'away')
     return (
       <Screen at="away" title="Sharing is not running">

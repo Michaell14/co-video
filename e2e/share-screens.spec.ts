@@ -4,6 +4,7 @@ import {
   answerLocal,
   button,
   clipboard,
+  closeQuestion,
   connected,
   connectTo,
   dialog,
@@ -76,15 +77,10 @@ test.describe('the Share dialog', () => {
     await button(steps, 'Connect').click();
     await expect(steps.getByRole('alert')).toContainText('It has #/connect in it.');
     await look(page, 'share-2-nothing-happened');
-    await button(steps, 'Open the guide').click();
-    const guide = await page.evaluate(async () => {
-      const at = '/src/features/guide/state.ts';
-      const { useGuide, closeGuide } = await import(/* @vite-ignore */ at);
-      const { page } = useGuide.getState();
-      closeGuide();
-      return page;
-    });
-    expect(guide).toBe('with-friends');
+    // The guide in the editor has these very steps, and no more on what can go wrong with them.
+    const more = steps.getByRole('link', { name: 'What can go wrong, and what to do' });
+    await expect(more).toHaveAttribute('href', /\/docs\/GUIDE\.md#when-something-goes-wrong$/);
+    await expect(more).toHaveAttribute('target', '_blank');
 
     // The page that opens is another tab, and connects there. This one hears of it by itself.
     await expect(steps.locator('.steps__live')).toHaveText(
@@ -224,6 +220,15 @@ test.describe('the Share dialog', () => {
     await page.keyboard.press('Enter');
     await expect(button(before, 'Connect')).toBeFocused();
 
+    // Closed without an answer, there are two things it can be. The first to do is to try again.
+    await page.keyboard.press('Enter');
+    await expect(asking).toBeVisible();
+    await closeQuestion(page);
+    const unanswered = dialog(page, 'Not connected yet');
+    await expect(unanswered.getByRole('listitem')).toHaveCount(2);
+    await expect(button(unanswered, 'Try again')).toBeFocused();
+    await look(page, 'share-12-unanswered');
+
     await page.keyboard.press('Enter');
     await expect(asking).toBeVisible();
     await answerLocal(page, 'denied');
@@ -284,6 +289,28 @@ test.describe('the Share dialog', () => {
       await expect(pill(page)).toHaveText(role === 'editor' ? 'All changes synced' : 'Comment-only access');
     });
   }
+
+  test('does not send the owner to somebody else for a link', async ({ browser }) => {
+    const [first, second] = [await startServer(), await startServer()];
+    const owner = await shared(browser, first);
+    await first.stop();
+    const other = await owner.context().newPage();
+    await other.goto(second.connect);
+    await button(other, 'Connect').click();
+    await button(other, 'Share from there').click();
+    await expect(other.getByRole('heading', { name: 'Your computer is connected' })).toBeVisible();
+    await other.close();
+    await openShare(owner);
+    const away = dialog(owner, 'The computer this project is on is not reachable');
+    await expect(away).toContainText('You shared it from another computer, or from another sharing program');
+    await expect(away).not.toContainText('ask for the new link');
+    await expect(button(away, 'Paste a new link')).toHaveCount(0);
+    await look(owner, 'share-13-owner-elsewhere');
+    // What the dialog says to do leads back.
+    const again = await startServer(first, first.port);
+    await expect(dialog(owner, 'Share project')).toBeVisible();
+    expect(again.id).toBe(first.id);
+  });
 
   test('speaks of the computer, and not of a server, when that turns a link down', async ({ browser }) => {
     const server = await startServer();

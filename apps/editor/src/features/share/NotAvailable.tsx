@@ -9,15 +9,9 @@ import { NEEDS_NEWER_VERSION } from '../../session/sync';
 import { Button } from '../../ui/core';
 import { copyText } from './copy';
 import { JoinDialog } from './JoinDialog';
-import { Asking, HowToAllow, Screen } from './parts';
+import { Asking, BrowserFirst, Screen, ToProjects } from './parts';
 import { CommandLine } from './Steps';
 import { useConnecting } from './useConnecting';
-
-const BackToProjects = () => (
-  <Button size="lg" onClick={() => navigate(null)}>
-    Back to projects
-  </Button>
-);
 
 /** A button that asks for another link, which is what most of these screens come down to. */
 function PasteALink({ children, primary }: { children: ReactNode; primary?: boolean }) {
@@ -60,7 +54,7 @@ export function NotAvailable() {
           </p>
           <div className="sharing__actions">
             <PasteALink primary>Paste a new link</PasteALink>
-            <BackToProjects />
+            <ToProjects />
           </div>
         </Screen>
       );
@@ -69,7 +63,7 @@ export function NotAvailable() {
         <Screen at="needs-https" title="This project is not available">
           <p className="steps__text">A shared project can only be opened on a page that came over HTTPS.</p>
           <div className="sharing__actions">
-            <BackToProjects />
+            <ToProjects />
           </div>
         </Screen>
       );
@@ -83,7 +77,7 @@ export function NotAvailable() {
           </p>
           <div className="sharing__actions">
             <PasteALink primary>Paste a link</PasteALink>
-            <BackToProjects />
+            <ToProjects />
           </div>
         </Screen>
       );
@@ -167,7 +161,7 @@ function HostAway() {
           {by ? `Copy a message for ${by}` : 'Copy a message'}
         </Button>
         <PasteALink>Paste a new link</PasteALink>
-        <BackToProjects />
+        <ToProjects />
       </div>
     </Screen>
   );
@@ -188,30 +182,8 @@ function OwnAway() {
         <Asking onCancel={reset} />
       </Screen>
     );
-  if (meta.away === 'ask' || meta.away === 'refused' || state.step === 'refused') {
-    const refused = meta.away === 'refused' || state.step === 'refused';
-    return (
-      <Screen
-        at={refused ? 'refused' : 'ask'}
-        title={refused ? 'The browser does not allow it yet' : 'Connect this browser to your computer'}
-      >
-        {refused ? (
-          <HowToAllow />
-        ) : (
-          <p className="steps__text">
-            Your browser will ask if this site may <b>Access other apps and services on this device</b>. Press{' '}
-            <b>Allow</b>. It means the program that shares your projects.
-          </p>
-        )}
-        <div className="sharing__actions">
-          <Button variant="primary" size="lg" busy={state.step === 'trying'} onClick={press}>
-            {refused ? 'Try again' : 'Connect'}
-          </Button>
-          <BackToProjects />
-        </div>
-      </Screen>
-    );
-  }
+  if (meta.away === 'ask' || meta.away === 'refused')
+    return <BrowserFirst place={meta.away} connecting={state.step} onConnect={press} />;
   return (
     <Screen at="own-away" title="Sharing is not running">
       <p className="steps__text">
@@ -221,7 +193,7 @@ function OwnAway() {
       <CommandLine />
       <p className="steps__live">Waiting for your computer.</p>
       <div className="sharing__actions">
-        <BackToProjects />
+        <ToProjects />
       </div>
     </Screen>
   );

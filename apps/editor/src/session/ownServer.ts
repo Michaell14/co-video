@@ -142,6 +142,8 @@ export function targetOverInternet(link: ConnectLink): ConnectTarget | null {
  *    changed; the person has to say that this one is to take its place (`replace`).
  *  - `refused`: the browser has been told not to let this page reach programs on this computer.
  *  - `nobody`: nothing answered there.
+ *  - `unanswered`: nothing came of it, and the browser has no answer to its question either. It was
+ *    closed, or it is still up because nothing answered: the page cannot tell one from the other.
  *  - `odd`: something answered that is not a Tandem server, or one that is in trouble.
  *  - `other`: another Tandem server is there than the one the link is for.
  *  - `unaddressed`: the server does not know that it is reached at this address.
@@ -153,7 +155,16 @@ export type ConnectOutcome =
   | { step: 'connected'; own: OwnServer }
   | { step: 'replaces'; own: OwnServer }
   | {
-      step: 'refused' | 'nobody' | 'odd' | 'other' | 'unaddressed' | 'key' | 'insecure' | 'cancelled';
+      step:
+        | 'refused'
+        | 'nobody'
+        | 'unanswered'
+        | 'odd'
+        | 'other'
+        | 'unaddressed'
+        | 'key'
+        | 'insecure'
+        | 'cancelled';
     };
 
 /**
@@ -162,7 +173,7 @@ export type ConnectOutcome =
  * projects sent to them.
  */
 export const mayGoOverInternet = (outcome: ConnectOutcome): boolean =>
-  outcome.step === 'refused' || outcome.step === 'nobody';
+  outcome.step === 'refused' || outcome.step === 'nobody' || outcome.step === 'unanswered';
 
 const STEP: Record<Trouble, Exclude<ConnectOutcome['step'], 'connected' | 'replaces'>> = {
   silent: 'nobody',
@@ -235,9 +246,10 @@ async function atAddress(
   try {
     if ((await server.identify(limit.signal)) !== 'same') {
       const step = STEP[server.trouble ?? 'silent'];
+      if (step !== 'nobody') return { step };
       // A request the browser holds back fails like one that nobody answers.
-      const denied = step === 'nobody' && (await heldBack(base)) === 'refused';
-      return { step: denied ? 'refused' : step };
+      const held = await heldBack(base);
+      return { step: held === 'refused' ? 'refused' : held === 'ask' ? 'unanswered' : 'nobody' };
     }
   } finally {
     limit.end();

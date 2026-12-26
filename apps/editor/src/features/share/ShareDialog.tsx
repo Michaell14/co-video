@@ -39,7 +39,7 @@ import { focusables, handFocus } from '../../ui/layers';
 import { ROLE_COPY, roleLabel, type LinkRole } from '../collab/roles';
 import { toClipboard } from './copy';
 import { JoinDialog } from './JoinDialog';
-import { Asking, HowToAllow } from './parts';
+import { Asking, HowToAllow, NOT_YET, NotYet } from './parts';
 import { CommandLine, Steps } from './Steps';
 import { useConnecting, type Connecting } from './useConnecting';
 import { useLasting } from './useLasting';
@@ -52,8 +52,8 @@ import '../collab/collab.css';
  *  - `looking`: whether the person's computer is there is being found out.
  *  - `steps`: there is no computer to share from yet, and this is how to begin.
  *  - `away`: there is one, and sharing does not run on it.
- *  - `ask`, `asking`, `refused`: it is this one, and the browser wants to be asked, is asking, or
- *    has been told no.
+ *  - `ask`, `asking`, `unanswered`, `refused`: it is this one, and the browser wants to be asked, is
+ *    asking, has had no answer, or has been told no.
  *  - `ready`: it is connected, and the project can be shared from it.
  *  - `publish`: the same in an editor that belongs to a server.
  *  - `key`, `closed`, `no-server`: that server wants its key first, takes no projects, or is not there.
@@ -68,6 +68,7 @@ type Stage =
   | 'away'
   | 'ask'
   | 'asking'
+  | 'unanswered'
   | 'refused'
   | 'ready'
   | 'publish'
@@ -84,6 +85,7 @@ const WAITS = new Set<Stage>([
   'steps',
   'away',
   'ask',
+  'unanswered',
   'refused',
   'key',
   'no-server',
@@ -109,7 +111,8 @@ function stageOf({ meta, own, host, homeAway, connecting, looked }: Standing): S
   // What stands between this browser and a computer of the person's own.
   const reaching = (trouble: 'ask' | 'refused' | 'away'): Stage => {
     if (connecting === 'asking') return 'asking';
-    if (connecting === 'refused') return 'refused';
+    // The browser may have been told otherwise since, and then it is no longer what is in the way.
+    if (trouble !== 'away' && (connecting === 'refused' || connecting === 'unanswered')) return connecting;
     if (connecting === 'before' || connecting === 'trying') return trouble;
     return connecting === 'connected' ? 'looking' : 'away';
   };
@@ -171,6 +174,7 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
     away: 'Sharing is not running',
     ask: 'Connect this browser to your computer',
     asking: 'Your browser is asking',
+    unanswered: NOT_YET,
     refused: 'The browser does not allow it yet',
     ready: 'Your computer is connected',
     publish: 'Share project',
@@ -258,12 +262,19 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
         </div>
       );
       break;
+    case 'unanswered':
     case 'refused':
       body = (
         <div className="sharing">
-          <HowToAllow />
+          {stage === 'refused' ? <HowToAllow /> : <NotYet />}
           <div className="sharing__actions">
-            <Button variant="primary" size="lg" busy={connecting.step === 'trying'} onClick={press}>
+            <Button
+              variant="primary"
+              size="lg"
+              data-first
+              busy={connecting.step === 'trying'}
+              onClick={press}
+            >
               Try again
             </Button>
           </div>
@@ -442,6 +453,7 @@ function GuestAway({ onClose }: { onClose: () => void }) {
   const session = useSession();
   const { role } = useSessionMeta();
   const by = session.whereabouts?.by;
+  const mine = role === 'owner';
   const [pasting, setPasting] = useState(false);
   return (
     <div className="sharing">
@@ -451,9 +463,11 @@ function GuestAway({ onClose }: { onClose: () => void }) {
             You can go on editing. Your changes are kept in this browser and sent when you are connected
             again.
           </p>
+          {/* The owner has nobody to ask: it is their own, from a program this browser has let go of. */}
           <p className="steps__text">
-            If {by ?? 'the person who shares'} has started sharing again since, ask for the new link and open
-            it here. Your changes come along.
+            {mine
+              ? 'You shared it from another computer, or from another sharing program than the one this browser is connected to. Start sharing there again and open the page that its command window shows.'
+              : `If ${by ?? 'the person who shares'} has started sharing again since, ask for the new link and open it here. Your changes come along.`}
           </p>
         </>
       ) : (
@@ -463,11 +477,13 @@ function GuestAway({ onClose }: { onClose: () => void }) {
         </p>
       )}
       <p className="steps__live">Still trying to connect.</p>
-      <div className="sharing__actions">
-        <Button variant="primary" size="lg" icon={<Link2 />} onClick={() => setPasting(true)}>
-          Paste a new link
-        </Button>
-      </div>
+      {!mine && (
+        <div className="sharing__actions">
+          <Button variant="primary" size="lg" icon={<Link2 />} onClick={() => setPasting(true)}>
+            Paste a new link
+          </Button>
+        </div>
+      )}
       {pasting && (
         <JoinDialog
           onClose={() => setPasting(false)}

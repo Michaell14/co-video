@@ -5,7 +5,7 @@ import {
   type ConnectOutcome,
   type ConnectTarget,
 } from '../../session/ownServer';
-import { isLocalAddress } from '../../session/localNetwork';
+import { answeredAnew, isLocalAddress } from '../../session/localNetwork';
 import { confirm } from '../../ui/confirm';
 
 /**
@@ -46,12 +46,26 @@ export function useConnecting(): {
     const giveUp = (under.current = new AbortController());
     const other = wouldReplace(target);
     if (other) {
+      const [now, next] = [placeAt(other.base), placeAt(target.base)];
       const sure = await confirm({
-        title: `Share from ${placeAt(target.base)} from now on?`,
-        message:
-          `This browser shares from ${placeAt(other.base)} now. New projects would be shared from ` +
-          `${placeAt(target.base)} instead. What you shared before stays where it is.`,
-        confirmLabel: 'Share from there',
+        // One that keeps its projects in another folder is another one, also where it is started on
+        // the same computer: the names of the two are one name then, and say nothing.
+        ...(now === next
+          ? {
+              title: 'Share from this program from now on?',
+              message:
+                'It is not the sharing program this browser was connected to: it keeps its projects in ' +
+                'another place. New projects would be shared from this one instead. What you shared ' +
+                'before stays where it is.',
+              confirmLabel: 'Share from this one',
+            }
+          : {
+              title: `Share from ${next} from now on?`,
+              message:
+                `This browser shares from ${now} now. New projects would be shared from ${next} ` +
+                'instead. What you shared before stays where it is.',
+              confirmLabel: 'Share from there',
+            }),
         signal: giveUp.signal,
       });
       if (!sure || giveUp.signal.aborted) return;
@@ -66,6 +80,10 @@ export function useConnecting(): {
     // Another tab has connected one meanwhile: that is a question again.
     if (outcome.step === 'replaces') return connect(target);
     setState(outcome);
+    if (outcome.step !== 'unanswered') return;
+    // The question may still be up. Whoever answers it now goes on from there without another press.
+    await answeredAnew(giveUp.signal);
+    if (!giveUp.signal.aborted) return connect(target);
   };
 
   return { state, connect, reset };

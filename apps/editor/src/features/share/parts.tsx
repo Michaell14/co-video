@@ -3,9 +3,11 @@
  * that say how connecting to the person's computer stands. The Share dialog shows the same pieces.
  */
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { Logo } from '../../App';
+import { Logo, navigate } from '../../App';
 import { Button } from '../../ui/core';
 import { localSetting } from './device';
+import { CommandLine } from './Steps';
+import type { Connecting } from './useConnecting';
 
 /** What the last of these screens said, if there has been one since the page was loaded. */
 let last: string | null = null;
@@ -39,6 +41,12 @@ export function Screen({ at, title, children }: { at: string; title: ReactNode; 
   );
 }
 
+export const ToProjects = () => (
+  <Button size="lg" onClick={() => navigate(null)}>
+    Back to projects
+  </Button>
+);
+
 /** While the browser's question is up, which is not part of the page and easily overlooked. */
 export function Asking({ onCancel }: { onCancel: () => void }) {
   return (
@@ -53,6 +61,28 @@ export function Asking({ onCancel }: { onCancel: () => void }) {
         </Button>
       </div>
     </>
+  );
+}
+
+/** The heading over `NotYet`. */
+export const NOT_YET = 'Not connected yet';
+
+/**
+ * Nothing came of connecting, and the browser has no answer to its question. Whether the question was
+ * closed or the program is not running cannot be told apart, so both are said.
+ */
+export function NotYet() {
+  return (
+    <ol className="steps__list">
+      <li>
+        Your browser asks if this site may <b>Access other apps and services on this device</b>. Press{' '}
+        <b>Allow</b>. If the question is gone, press <b>Try again</b>.
+      </li>
+      <li>
+        The command window has to be open. If it is not, start it with this line. It then opens a new page.
+        <CommandLine aside />
+      </li>
+    </ol>
   );
 }
 
@@ -71,5 +101,51 @@ export function HowToAllow() {
         </li>
       </ol>
     </>
+  );
+}
+
+/**
+ * The screen for when only the browser stands between this page and the person's computer: it has a
+ * question to ask first (`ask`), or has had a no for an answer (`refused`).
+ */
+export function BrowserFirst({
+  place,
+  connecting,
+  onConnect,
+}: {
+  place: 'ask' | 'refused';
+  connecting: Connecting['step'];
+  onConnect: () => void;
+}) {
+  const at =
+    place === 'refused' || connecting === 'refused'
+      ? 'refused'
+      : connecting === 'unanswered'
+        ? 'unanswered'
+        : 'before';
+  const title = {
+    refused: 'The browser does not allow it yet',
+    unanswered: NOT_YET,
+    before: 'Connect this browser to your computer',
+  }[at];
+  return (
+    <Screen at={at} title={title}>
+      {at === 'refused' ? (
+        <HowToAllow />
+      ) : at === 'unanswered' ? (
+        <NotYet />
+      ) : (
+        <p className="steps__text">
+          Your browser will ask if this site may <b>Access other apps and services on this device</b>. Press{' '}
+          <b>Allow</b>. It means the program that shares your projects.
+        </p>
+      )}
+      <div className="sharing__actions">
+        <Button variant="primary" size="lg" busy={connecting === 'trying'} onClick={onConnect}>
+          {at === 'before' ? 'Connect' : 'Try again'}
+        </Button>
+        <ToProjects />
+      </div>
+    </Screen>
   );
 }

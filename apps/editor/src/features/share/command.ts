@@ -20,6 +20,14 @@ const site = (): string | undefined => import.meta.env.VITE_SHARE_SITE as string
 /** Whether the line fetches what it runs, so that it can be pasted anywhere on any computer. */
 export const worksAnywhere = (): boolean => !!site();
 
+/**
+ * What can go wrong on the way, by the words that stand in the window then. It is a page of the
+ * repository and no part of the editor: most of it is about the systems the line is pasted on. The
+ * website has the same address in `lib/links.ts`.
+ */
+export const GUIDE_URL =
+  'https://github.com/michaell14/co-video/blob/HEAD/docs/GUIDE.md#when-something-goes-wrong';
+
 /** The line to paste. On Windows it is for PowerShell, on the others for whichever shell opens. */
 export function shareCommand(system: System): string {
   const from = site();

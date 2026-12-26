@@ -6,16 +6,18 @@
 import { ChevronRight, Copy } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import { Button, Segmented } from '../../ui/core';
-import { openGuide } from '../guide/state';
-import { shareCommand, SYSTEMS, systemHere, worksAnywhere, type System } from './command';
+import { GUIDE_URL, shareCommand, SYSTEMS, systemHere, worksAnywhere, type System } from './command';
 import { copyText } from './copy';
 import { isPhone } from './device';
 import { usePastedLink } from './usePastedLink';
 import { usePlace } from './usePlace';
 import './share.css';
 
-/** The line to paste, all of it to be seen, with its button. */
-export function CommandLine({ system = systemHere() }: { system?: System }) {
+/**
+ * The line to paste, all of it to be seen, with its button. `aside`: something else on the screen is
+ * to be tried first, and gets the keyboard.
+ */
+export function CommandLine({ system = systemHere(), aside }: { system?: System; aside?: boolean }) {
   const text = useRef<HTMLElement>(null);
   const line = shareCommand(system);
   return (
@@ -26,7 +28,7 @@ export function CommandLine({ system = systemHere() }: { system?: System }) {
       <Button
         icon={<Copy />}
         aria-label="Copy the line"
-        data-first
+        data-first={!aside || undefined}
         onClick={() => void copyText(line, 'Line copied. Paste it into the command window.', text.current)}
       >
         Copy
@@ -54,7 +56,7 @@ function OpenIt({ system }: { system: System }) {
 
 /**
  * The numbered steps, one system at a time. Below them stands whether this browser is connected yet,
- * which changes by itself. `inGuide` leaves out the way to the guide.
+ * which changes by itself. In the guide (`inGuide`) nobody else says so when it does.
  */
 export function Steps({ inGuide }: { inGuide?: boolean }) {
   const [system, setSystem] = useState(systemHere);
@@ -112,13 +114,13 @@ export function Steps({ inGuide }: { inGuide?: boolean }) {
           ? 'Your computer is connected.'
           : 'Waiting for your computer. This window changes by itself.'}
       </p>
-      <NothingHappened inGuide={inGuide} />
+      <NothingHappened />
     </div>
   );
 }
 
 /** What to do when the steps lead nowhere, folded away until somebody asks. */
-function NothingHappened({ inGuide }: { inGuide?: boolean }) {
+function NothingHappened() {
   const [open, setOpen] = useState(false);
   const content = useId();
   const pasted = usePastedLink({
@@ -147,14 +149,12 @@ function NothingHappened({ inGuide }: { inGuide?: boolean }) {
           </Button>
         </div>
         {pasted.problem}
-        {!inGuide && (
-          <p>
-            Something else:{' '}
-            <button type="button" className="link" onClick={() => openGuide('with-friends')}>
-              Open the guide
-            </button>
-          </p>
-        )}
+        <p>
+          Something else:{' '}
+          <a className="link" href={GUIDE_URL} target="_blank" rel="noreferrer noopener">
+            What can go wrong, and what to do
+          </a>
+        </p>
       </div>
     </div>
   );
