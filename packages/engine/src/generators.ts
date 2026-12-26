@@ -59,6 +59,26 @@ export function fontSpec(t: TextProps, px: number): string {
   return `${t.italic ? 'italic ' : ''}${t.weight} ${px}px ${fontStack(t)}`;
 }
 
+/**
+ * Wait for the typefaces of `texts`, which are fetched on first use: null when all of them are
+ * there, which is so nearly always, and else a promise that ends when they are or cannot be had.
+ * Whoever measures a title before its typeface is there measures another one.
+ */
+export function titleFonts(texts: Iterable<TextProps>): Promise<void> | null {
+  if (typeof document === 'undefined' || !document.fonts) return null;
+  const { fonts } = document;
+  const missing = new Map<string, string>();
+  for (const t of texts) {
+    // The size makes no difference to the file. The words do: a typeface may be in several.
+    const spec = fontSpec(t, 16);
+    const words = t.uppercase ? t.content.toUpperCase() : t.content;
+    if (!fonts.check(spec, words)) missing.set(spec, (missing.get(spec) ?? '') + words);
+  }
+  if (!missing.size) return null;
+  const loads = Array.from(missing, ([spec, words]) => fonts.load(spec, words).catch(() => []));
+  return Promise.all(loads).then(() => undefined);
+}
+
 function hexA(hex: string, alpha: number): string {
   let h = hex.replace('#', '');
   if (h.length === 3)
@@ -310,6 +330,37 @@ function setType(ctx: Ctx2D, layout: Pick<TextLayout, 'font' | 'spacing'>): void
   if ('textRendering' in ctx) ctx.textRendering = 'geometricPrecision';
 }
 
+/** The room around the lines of a title in its drawing, in pixels. */
+export interface TextMargin {
+  /** From the edges of the drawing to the area the lines are set in. */
+  x: number;
+  y: number;
+  /**
+   * How far a box or an outline is seen beyond that area. The rest of the margin is for what is not
+   * there yet or hardly to be seen: letters that hang over, and the shadow.
+   */
+  edgeX: number;
+  edgeY: number;
+}
+
+/** The margin of the title `t` in a frame that is `frameH` pixels high. */
+export function textMargin(t: TextProps, frameH: number): TextMargin {
+  const px = Math.max(1, t.size * frameH);
+  const strokePad = t.stroke.enabled ? t.stroke.width * px : 0;
+  const shadowPad = t.shadow.enabled
+    ? t.shadow.blur * px * 2 + Math.max(Math.abs(t.shadow.x), Math.abs(t.shadow.y)) * px
+    : 0;
+  const bgPadX = t.bg.enabled ? t.bg.padX * px : 0;
+  const bgPadY = t.bg.enabled ? t.bg.padY * px : 0;
+  const overhang = px * 0.25;
+  return {
+    x: Math.ceil(Math.max(strokePad + overhang, bgPadX) + shadowPad),
+    y: Math.ceil(Math.max(strokePad + overhang, bgPadY) + shadowPad),
+    edgeX: Math.max(strokePad, bgPadX),
+    edgeY: Math.max(strokePad, bgPadY),
+  };
+}
+
 /** Lay out the text of a title for a frame of the given size. Nothing is drawn. */
 export function layoutText(t: TextProps, frameW: number, frameH: number): TextLayout {
   const px = Math.max(1, t.size * frameH);
@@ -336,15 +387,7 @@ export function layoutText(t: TextProps, frameW: number, frameH: number): TextLa
   const lineH = px * t.lineHeight;
   const textH = Math.max(lineH, lines.length * lineH);
 
-  const strokePad = t.stroke.enabled ? t.stroke.width * px : 0;
-  const shadowPad = t.shadow.enabled
-    ? t.shadow.blur * px * 2 + Math.max(Math.abs(t.shadow.x), Math.abs(t.shadow.y)) * px
-    : 0;
-  const bgPadX = t.bg.enabled ? t.bg.padX * px : 0;
-  const bgPadY = t.bg.enabled ? t.bg.padY * px : 0;
-  const overhang = px * 0.25;
-  const padX = Math.ceil(Math.max(strokePad + overhang, bgPadX) + shadowPad);
-  const padY = Math.ceil(Math.max(strokePad + overhang, bgPadY) + shadowPad);
+  const { x: padX, y: padY } = textMargin(t, frameH);
 
   return {
     font,
@@ -542,12 +585,15 @@ export function rasterizeSolid(s: ShapeProps | null): Raster {
  * frame it is drawn in.
  */
 const written = new WeakMap<TextProps | ShapeProps, string>();
+/** What a title has that its drawing does not show. */
+const ELSEWHERE = new Set<string>(['animIn', 'animOut', 'grow', 'fitted'] satisfies (keyof TextProps)[]);
 
 function describe(props: TextProps | ShapeProps): string {
   let json = written.get(props);
   if (json === undefined) {
-    // How a title comes and goes changes where its pixels are put, not the pixels.
-    json = JSON.stringify(props, (k, v) => (k === 'animIn' || k === 'animOut' ? undefined : v));
+    // How a title comes and goes, what of it stands at its place and what it was in another frame
+    // change where its pixels are put at the most, not the pixels.
+    json = JSON.stringify(props, (k, v) => (ELSEWHERE.has(k) ? undefined : v));
     written.set(props, json);
   }
   return json;

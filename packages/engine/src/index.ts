@@ -4,6 +4,7 @@ export * from './gl/layout';
 export * from './gl/effectRunner';
 export * from './gl/grade';
 export * from './generators';
+export * from './titles';
 export * from './media/library';
 export * from './media/proxy';
 export * from './media/sources';
