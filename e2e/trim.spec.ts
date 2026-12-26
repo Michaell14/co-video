@@ -326,9 +326,9 @@ test.describe('trimming with the mouse', () => {
 
 test.describe('trimming beside others', () => {
   /** Another person, in a browser of their own, who came by an invitation. */
-  async function joined(page: Page, browser: Browser) {
+  async function joined(page: Page, browser: Browser, role: 'editor' | 'viewer') {
     await expect(page.locator('.conn')).toContainText('All changes synced');
-    const link: string = await page.evaluate(() => (window as any).tandem.session.inviteLink('editor'));
+    const link: string = await page.evaluate((role) => (window as any).tandem.session.inviteLink(role), role);
     const context = await browser.newContext();
     await noReloads(context);
     const other = await context.newPage();
@@ -339,18 +339,20 @@ test.describe('trimming beside others', () => {
     return { other, close: () => context.close() };
   }
 
+  const online = (page: Page): Promise<boolean> =>
+    page.evaluate(() => {
+      const { online, shared } = (window as any).tandem.session.getMeta();
+      return online && shared;
+    });
+
   test('a slide goes on beside what somebody else does, and ends when its clip is taken', async ({
     page,
     browser,
   }) => {
     await noReloads(page);
     await threeShots(page);
-    const online = await page.evaluate(() => {
-      const { online, shared } = (window as any).tandem.session.getMeta();
-      return online && shared;
-    });
-    test.skip(!online, 'no collaboration server, or it is not taking new projects');
-    const { other, close } = await joined(page, browser);
+    test.skip(!(await online(page)), 'no collaboration server, or it is not taking new projects');
+    const { other, close } = await joined(page, browser, 'editor');
     const [first, second] = await clipsOn(page, 'V1');
     const sounds = await clipsOn(page, 'A1');
     await tool(page, 'slip');
@@ -377,6 +379,41 @@ test.describe('trimming beside others', () => {
     await page.mouse.up();
     await page.keyboard.up('Control');
     expect(await row(page, 'V1')).toEqual(THREE.slice(1));
+    await close();
+  });
+
+  test('somebody who may only look trims nothing, and can still go to a shot to look at its colours', async ({
+    page,
+    browser,
+  }) => {
+    await noReloads(page);
+    await threeShots(page);
+    test.skip(!(await online(page)), 'no collaboration server, or it is not taking new projects');
+    const { other, close } = await joined(page, browser, 'viewer');
+    await other.evaluate(() => (window as any).tandem.ui.getState().set({ ppf: 4, scrollX: 0 }));
+    const [, , third] = await clipsOn(other, 'V1');
+    await tool(other, 'slip');
+    const { body } = await grips(other, third.id);
+    for (const key of ['', 'Control']) {
+      if (key) await other.keyboard.down(key);
+      await drag(other, body, -10);
+      expect(await titles(other)).toBeNull();
+      expect(await label(other)).toBeNull();
+      await other.mouse.up();
+      if (key) await other.keyboard.up(key);
+    }
+    await other.keyboard.press('Alt+,');
+    await expect(other.locator('.toast').last()).toBeVisible();
+    expect(await titles(other)).toBeNull();
+    expect(await row(other, 'V1')).toEqual(THREE);
+
+    await tool(other, 'select');
+    await other.evaluate(() => (window as any).tandem.ui.getState().set({ workspace: 'color' }));
+    const before = await playhead(other);
+    expect(before).toBeLessThan(third.start);
+    await other.mouse.click(...(await grips(other, third.id)).body);
+    await expect.poll(() => playhead(other)).toBeGreaterThanOrEqual(third.start);
+    expect(await playhead(page)).toBe(75);
     await close();
   });
 });
