@@ -10,7 +10,16 @@ import {
   type Edit,
   type Project,
 } from '@tandem/core';
-import { hasOthersForLook, lookEdits, lookForAll, lookTargets, sharedLook } from '../src/state/looks';
+import {
+  hasOthersForLook,
+  lookEdits,
+  lookForAll,
+  lookForAllNotice,
+  lookNotice,
+  lookSwitchEdits,
+  lookTargets,
+  sharedLook,
+} from '../src/state/looks';
 
 /**
  * From the top: a title over the first clip, a logo, an adjustment layer, two videos one after the
@@ -119,6 +128,39 @@ describe('putting a look on', () => {
   });
 });
 
+describe('switching a look off', () => {
+  it('leaves it and its strength on the clip, and writes only where something changes', () => {
+    const { p } = film();
+    const given = applyEdits(p, lookEdits(p, ['one', 'two'], 'winter'));
+    const off = applyEdits(given, lookSwitchEdits(given, ['one', 'title', 'gone'], false));
+    expect(looks(off)).toEqual(['winter', 'winter', null, null, null]);
+    expect([off.clips.one, off.clips.two].map((c) => lookOf(c)!.enabled)).toEqual([false, true]);
+    expect(lookSwitchEdits(off, ['one', 'title'], false)).toEqual([]);
+    expect(applyEdits(off, lookSwitchEdits(off, ['one', 'two'], true)).clips).toEqual(given.clips);
+    expect(lookSwitchEdits(off, ['one', 'two'], true)).toHaveLength(1);
+  });
+});
+
+describe('what is said of it', () => {
+  it('names the look, and counts more than one clip', () => {
+    expect(lookNotice('goldenHour', 1)).toBe('Golden Hour added');
+    expect(lookNotice('goldenHour', 4)).toBe('Golden Hour added to 4 clips');
+    expect(lookNotice(null, 1)).toBe('Look removed');
+    expect(lookNotice(null, 2)).toBe('Look removed from 2 clips');
+    expect(lookNotice('from-tomorrow', 1)).toBe('A newer look added');
+  });
+
+  it('says "all" only when none was left out', () => {
+    expect(lookForAllNotice('winter', { clips: 12, locked: 0 })).toBe('Winter is now on all 12 clips.');
+    expect(lookForAllNotice('winter', { clips: 3, locked: 1 })).toBe(
+      'Winter is now on 3 clips. 1 more is on a locked track and stays as it is.',
+    );
+    expect(lookForAllNotice('winter', { clips: 3, locked: 2 })).toBe(
+      'Winter is now on 3 clips. 2 more are on locked tracks and stay as they are.',
+    );
+  });
+});
+
 describe('one look for all clips', () => {
   it('goes on every other clip of the film, as strong as it is, and on nothing laid over it', () => {
     const { p } = film();
@@ -155,5 +197,10 @@ describe('one look for all clips', () => {
     const { p } = film();
     expect(lookForAll(p, 'one')).toEqual({ edits: [], clips: 0, locked: 0 });
     expect(lookForAll(p, 'gone').edits).toEqual([]);
+    // Nor from one whose look is switched off: the others would show what it does not.
+    const given = applyEdits(p, lookEdits(p, ['one'], 'winter'));
+    const off = applyEdits(given, lookSwitchEdits(given, ['one'], false));
+    expect(lookForAll(off, 'one')).toEqual({ edits: [], clips: 0, locked: 0 });
+    expect(hasOthersForLook(off, 'one')).toBe(false);
   });
 });

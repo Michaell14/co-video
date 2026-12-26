@@ -4,6 +4,7 @@
  */
 import {
   clipsOnTrack,
+  getLook,
   lookOf,
   tracksOf,
   withLook,
@@ -76,14 +77,24 @@ export function lookEdits(p: Project, ids: readonly ID[], look: string | null): 
   return patches(p, ids, (clip) => withLook(clip, look));
 }
 
+/** The edits that switch the look of clips on or off. It stays theirs, and as strong as it was. */
+export function lookSwitchEdits(p: Project, ids: readonly ID[], on: boolean): Edit[] {
+  return patches(p, ids, (clip) => {
+    const has = lookOf(clip);
+    if (!has || has.enabled === on) return {};
+    return { effects: clip.effects.map((e) => (e === has ? { ...e, enabled: on } : e)) };
+  });
+}
+
 /**
  * The edits that give every other video, picture and compound clip of the open timeline the look of
  * `clipId`, as strong as it is there. `clips` is how many have it then, `clipId` with them, and
- * `locked` how many are left as they are because their track is locked.
+ * `locked` how many are left as they are because their track is locked. A look that is switched off
+ * is nothing to give: the others would show what the clip itself does not.
  */
 export function lookForAll(p: Project, clipId: ID): { edits: Edit[]; clips: number; locked: number } {
   const from = p.clips[clipId];
-  if (!from || !lookOf(from)) return { edits: [], clips: 0, locked: 0 };
+  if (!from || !lookOf(from)?.enabled) return { edits: [], clips: 0, locked: 0 };
   const film = otherFilm(p, clipId);
   const free = film.filter((c) => !p.tracks[c.trackId]?.locked).map((c) => c.id);
   return {
@@ -109,4 +120,26 @@ function patches(p: Project, ids: readonly ID[], patch: (clip: Clip) => Partial<
     if (Object.keys(change).length) edits.push({ op: 'updateClip', id, patch: change });
   }
   return edits;
+}
+
+// ───────────────────────────────────────────────────────────── what is said ──
+
+/** What a look is called. One that came with a newer version of the editor has no name here. */
+export const lookName = (id: string): string => getLook(id)?.name ?? 'A newer look';
+
+/** What is told once `clips` clips were given the look `look`, or were freed of theirs with null. */
+export function lookNotice(look: string | null, clips: number): string {
+  const many = clips > 1;
+  if (look === null) return many ? `Look removed from ${clips} clips` : 'Look removed';
+  return many ? `${lookName(look)} added to ${clips} clips` : `${lookName(look)} added`;
+}
+
+/** What is told once a look went on the other clips, by what `lookForAll` answered. */
+export function lookForAllNotice(look: string, { clips, locked }: { clips: number; locked: number }): string {
+  if (!locked) return `${lookName(look)} is now on all ${clips} clips.`;
+  const stay =
+    locked === 1
+      ? '1 more is on a locked track and stays as it is.'
+      : `${locked} more are on locked tracks and stay as they are.`;
+  return `${lookName(look)} is now on ${clips} clips. ${stay}`;
 }
