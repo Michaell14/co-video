@@ -4,7 +4,7 @@
  * it, once for all that have the same. It stays until it is closed (see `ImportReports`), because
  * whoever has chosen two hundred files needs the names for longer than a notice is up.
  */
-import type { Asset, OpenStep } from '@tandem/core';
+import type { Asset, ID, OpenStep } from '@tandem/core';
 import { Refusal, type RefusalKind } from '@tandem/engine';
 import { decodeNotice, decoderGaps, missingShare, type DecoderGaps } from './fault';
 
@@ -275,6 +275,8 @@ class Reports {
   private readonly listeners = new Set<Listener>();
   /** The imports that had a message, by the step to undo that each of them is. */
   private readonly told = new WeakSet<OpenStep>();
+  /** The project whose files the messages are about. */
+  private project: ID | null = null;
 
   subscribe = (fn: Listener): (() => void) => {
     this.listeners.add(fn);
@@ -302,8 +304,16 @@ class Reports {
     this.set(this.list.filter((r) => r.id !== id));
   }
 
-  clear(): void {
+  /** A project is on the screen: what was said of the files of another is over. */
+  open(project: ID): void {
+    if (this.project === project) return;
+    this.project = project;
     if (this.list.length) this.set([]);
+  }
+
+  /** The project goes on under another id, and what is not closed yet goes along (see `moveDrafts`). */
+  move(from: ID, to: ID): void {
+    if (this.project === from) this.project = to;
   }
 }
 

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ASSET_DEFAULTS } from '@tandem/core';
 import { Refusal, type RefusalKind } from '@tandem/engine';
 import {
@@ -225,7 +225,9 @@ describe('reportOf', () => {
 });
 
 describe('importReports', () => {
-  afterEach(() => importReports.clear());
+  // Each begins in a project of its own.
+  let project = '';
+  beforeEach(() => importReports.open((project = `p${Math.random()}`)));
 
   it('keeps each message until it is closed', () => {
     let told = 0;
@@ -238,12 +240,26 @@ describe('importReports', () => {
     expect(a.id).not.toBe(b.id);
     importReports.close(a.id);
     expect(importReports.get()).toEqual([b]);
-    // Another project is opened: what was said of the files of this one is over.
-    importReports.clear();
+    // The project is opened anew, and then another: what was said of the files of this one is over.
+    importReports.open(project);
+    expect(importReports.get()).toEqual([b]);
+    importReports.open('another');
     expect(importReports.get()).toEqual([]);
     expect(told).toBe(4);
-    importReports.clear();
+    importReports.open('a third');
     expect(told).toBe(4);
     off();
+  });
+
+  it('keeps them for a project that goes on under another id', () => {
+    importReports.tell({ total: 1, refused: [refused('a.jpg', 'damaged')], flawed: [] });
+    const said = importReports.get();
+    // Some other project moves, and then this one.
+    importReports.move('elsewhere', 'new');
+    importReports.move(project, 'moved');
+    importReports.open('moved');
+    expect(importReports.get()).toBe(said);
+    importReports.open(project);
+    expect(importReports.get()).toEqual([]);
   });
 });

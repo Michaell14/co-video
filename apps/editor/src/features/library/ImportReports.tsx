@@ -1,5 +1,6 @@
 import { TriangleAlert, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { useSession } from '../../session/hooks';
 import { IconButton } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
 import { importReports, type ImportReport, type ReportGroup } from './importReport';
@@ -10,9 +11,10 @@ import './importReport.css';
  * in a corner of the window. They are up until they are closed, and work goes on beside them.
  */
 export function ImportReports() {
+  const { id: project } = useSession();
   const reports = useSyncExternalStore(importReports.subscribe, importReports.get);
-  // What is said is about the project that was open.
-  useEffect(() => () => importReports.clear(), []);
+  // Before anything is painted: the messages about another project are not to be seen in this one.
+  useLayoutEffect(() => importReports.open(project), [project]);
   // Where there are more than there is room for, the newest is the one that is seen.
   const box = useRef<HTMLDivElement>(null);
   const newest = reports.at(-1)?.id;

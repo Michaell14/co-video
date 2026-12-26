@@ -212,6 +212,24 @@ test.describe('an import in which not all goes well', () => {
     await expect(report(page).first()).toContainText('clip 2.avi');
   });
 
+  test('is there until it is closed, also when the project moves to a server meanwhile', async ({ page }) => {
+    await page.route('**/api/health', (route) => route.abort());
+    await newProject(page);
+    await bring(page, [green, heic('IMG_0003.HEIC')]);
+    await expect(report(page)).toContainText('1 of 2 files imported');
+    await page.unroute('**/api/health');
+    const here = page.url();
+    await page.evaluate(async () => {
+      location.hash = `#/p/${await (window as any).tandem.session.publish()}`;
+    });
+    await expect(page.locator('.conn')).toHaveText('All changes synced', { timeout: 40_000 });
+    expect(page.url()).not.toBe(here);
+    await expect(report(page)).toHaveCount(1);
+    await expect(report(page)).toContainText('IMG_0003.HEIC');
+    await report(page).getByRole('button', { name: 'Close' }).click();
+    await expect(report(page)).toHaveCount(0);
+  });
+
   test('leaves a file in its place that was to be replaced by one that is no use', async ({ page }) => {
     await newProject(page);
     await bring(page, [green]);

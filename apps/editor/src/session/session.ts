@@ -1661,10 +1661,11 @@ export class Session {
   /**
    * Merge both documents, as this session has them, into what is stored under another id. When this
    * device cannot store that, the session that opens the project there gets it from this page's
-   * memory, and has the server to give it to. Drafts go along.
+   * memory, and has the server to give it to. Drafts go along, and what was said of an import.
    */
   private async carryDocs(to: string): Promise<void> {
     moveDrafts(this.id, to);
+    importReports.move(this.id, to);
     try {
       await mergeStored(to, 'project', this.doc);
       await mergeStored(to, 'review', this.reviewDoc);

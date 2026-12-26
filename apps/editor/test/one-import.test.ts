@@ -97,7 +97,7 @@ function open() {
 
 afterEach(() => {
   vi.mocked(toast).mockClear();
-  importReports.clear();
+  for (const { id } of importReports.get()) importReports.close(id);
   reading.clear();
   setCurrentSession(null);
   useUI.getState().set({ selection: [], seqPath: [], revealAsset: null });
