@@ -564,6 +564,28 @@ describe('the waveform of a compound clip', () => {
     expect(Math.max(...soundColumns(fast, fast.clips.snd, columns, waveOf).peaks)).toBe(0);
   });
 
+  it('follows the volume points of the tracks inside, where they lie on this timeline', () => {
+    const { store, snd } = staged();
+    const made = store.get();
+    const c = made.clips[snd];
+    // Moved along by fifty frames, so that a second inside is another one than on this timeline.
+    const p = applyEdits(made, [{ op: 'updateClip', id: snd, patch: { start: c.start + 50 } }]);
+    const { trackId } = p.sequences[c.seqId!].clips.s;
+    // From nothing taken off to 20 dB less, over the four seconds that the compound clip shows.
+    const volumeKeys = [
+      { t: c.sourceIn, v: 0, e: 'linear' as const },
+      { t: c.sourceIn + 4, v: -20, e: 'linear' as const },
+    ];
+    const q = applyEdits(p, [{ op: 'updateTrack', id: trackId, patch: { volume: -60, volumeKeys } }]);
+    const columns = { x0: 0, from: 0, to: 100, ppf: 1 };
+    const even = () => ({ peaks: new Float32Array(2000).fill(0.5), perSecond: 100, loaded: 20, done: true });
+    const level = soundColumns(p, p.clips[snd], columns, even).peaks;
+    const found = soundColumns(q, q.clips[snd], columns, even).peaks;
+    expect(level[90]).toBeGreaterThan(0);
+    for (const x of [0, 30, 90])
+      expect(20 * Math.log10(found[x] / level[x])).toBeCloseTo((-20 * (x + 0.5)) / 120, 2);
+  });
+
   it('marks the columns whose file has not been read that far', () => {
     const { store, snd } = staged();
     const p = store.get();
