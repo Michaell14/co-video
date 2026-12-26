@@ -20,6 +20,8 @@ const AGAIN = 250;
 const DARK = 24;
 /** How long the tiles stay empty when the first frame is slow to come, before they show the sample. */
 const PATIENCE = 1000;
+/** How long they keep showing another frame while the one that is meant does not come: its file may be gone. */
+const LONGEST = 2000;
 
 let stage: { canvas: HTMLCanvasElement; compositor: Compositor } | null = null;
 
@@ -97,11 +99,18 @@ export function useLookPicture(bare: readonly ID[] | null): ImageData | null {
     let timer: ReturnType<typeof setTimeout> | undefined;
     /** How many frames had been drawn when the project last changed: the change is not in them. */
     let before = -1;
+    /** Runs out when the frame does not come: whose file is missing is not shown as another clip. */
+    let giving: ReturnType<typeof setTimeout> | undefined;
     const wait = (ms: number): void => {
       clearTimeout(timer);
       timer = setTimeout(() => void ask(), ms);
     };
     const rested = (): void => wait(REST);
+    const moved = (): void => {
+      clearTimeout(giving);
+      giving = undefined;
+      rested();
+    };
     const changed = (): void => {
       before = player.drawnFrames;
       rested();
@@ -119,12 +128,14 @@ export function useLookPicture(bare: readonly ID[] | null): ImageData | null {
       const next = await player.picture(key.split(' '));
       if (!here) return;
       if (next) {
+        clearTimeout(giving);
+        giving = undefined;
         const telling = dark(next) ? samplePicture() : next;
         kept.set(player, telling);
         show(telling);
-        return;
-      }
-      // A picture in it is still being fetched, and is drawn when it has come.
+      } else giving ??= setTimeout(() => show(samplePicture()), LONGEST);
+      // A picture in it can still be on its way, with nothing or the nearest there was in its place
+      // meanwhile. It is drawn when it has come, and nobody is told of that.
       const look = (): void => {
         if (player.drawnFrames !== drawn) void ask();
         else timer = setTimeout(look, AGAIN);
@@ -135,12 +146,13 @@ export function useLookPicture(bare: readonly ID[] | null): ImageData | null {
     // The first time there is nothing to wait for.
     wait(shown.current ? REST : 0);
     const patience = setTimeout(() => shown.current ?? show(samplePicture()), PATIENCE);
-    const offs = [player.onFrame(rested), player.subscribe(rested), session.store.subscribe(changed)];
+    const offs = [player.onFrame(moved), player.subscribe(rested), session.store.subscribe(changed)];
     document.addEventListener('visibilitychange', rested);
     return () => {
       here = false;
       clearTimeout(timer);
       clearTimeout(patience);
+      clearTimeout(giving);
       for (const off of offs) off();
       document.removeEventListener('visibilitychange', rested);
     };

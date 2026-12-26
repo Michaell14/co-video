@@ -341,6 +341,7 @@ test.describe('looks', () => {
       return shown(name);
     };
     const seek = (frame: number) => page.evaluate((f) => (window as any).tandem.cmd.seek(f), frame);
+    const at = await editor(page, ({ session }) => session.player.getFrame());
     const dusk = await settled('Original');
     expect(far(dusk, await settled('Silver'))).toBeGreaterThan(10);
     await look(page, 'Silver').click();
@@ -351,7 +352,24 @@ test.describe('looks', () => {
     await seek(0);
     await expect.poll(() => shown('Original').then((c) => far(c, dusk))).toBeGreaterThan(10);
     expect(Math.max(...(await settled('Original')))).toBeGreaterThan(40);
-    expect(far(await settled('Original'), await settled('Silver'))).toBeGreaterThan(10);
+    const landscape = await settled('Original');
+    expect(far(landscape, await settled('Silver'))).toBeGreaterThan(10);
+    // So it is for a clip whose file is not there, and not the clip that was looked at before.
+    await seek(at);
+    await expect.poll(() => settled('Original').then((c) => far(c, dusk))).toBeLessThan(3);
+    const gone = await page.evaluate(() => {
+      const { store } = (window as any).tandem.session;
+      const p = store.get();
+      const file = (Object.values(p.assets) as any[]).find((a) => a.name === 'fractal.mp4');
+      const clip = (Object.values(p.clips) as any[]).find((c) => c.assetId === file.id);
+      store.commit([
+        { op: 'addAsset', asset: { ...file, id: 'away', name: 'away.mp4', uploaded: false } },
+        { op: 'updateClip', id: clip.id, patch: { assetId: 'away' } },
+      ]);
+      return clip.start + 60;
+    });
+    await seek(gone);
+    await expect.poll(() => settled('Original').then((c) => far(c, landscape))).toBeLessThan(3);
     // A search begins at the top of what it finds, wherever somebody was in the list.
     const box = page.locator('.lib__scroll');
     await box.evaluate((el) => (el.scrollTop = el.scrollHeight));
