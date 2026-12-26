@@ -18,9 +18,10 @@ export class RateLimiter {
 
   /**
    * Count one request for `key`. Returns `0` if it is allowed, otherwise the number of seconds
-   * until the key's window resets (suitable for `Retry-After`).
+   * until the key's window resets (suitable for `Retry-After`). `now` is not the time of day, which
+   * can be put back: a key would be refused for as long as that takes to make up for.
    */
-  consume(key: string, now = Date.now()): number {
+  consume(key: string, now = performance.now()): number {
     if (now >= this.nextSweep) this.sweep(now);
     let entry = this.windows.get(key);
     if (!entry || now >= entry.resetAt) {

@@ -21,6 +21,7 @@ import { TokenAuthority, extractToken, loadOrCreateSecret } from './auth';
 import { HttpError, applySecurityHeaders, clientIp, parseRequestUrl, sendError } from './http';
 import { loadOrCreateIdentity } from './identity';
 import {
+  DEFAULT_MAX_INCOMING_BYTES,
   DEFAULT_MAX_PRESENCE_BYTES,
   DEFAULT_MAX_PROJECT_DOC_BYTES,
   DEFAULT_MAX_REVIEW_DOC_BYTES,
@@ -40,6 +41,7 @@ import {
   isDocKind,
 } from './rooms';
 import { clientSchema } from './schema';
+import { DiskSpace } from './space';
 import { createStaticHandler } from './static';
 import { sweepUnusedMedia } from './sweep';
 import { delay, errorCode, isValidId } from './util';
@@ -69,6 +71,8 @@ const INVITES_PER_HOUR = 120;
  * out a long version history by hand; a script that deletes whatever it is given runs into it.
  */
 export const DELETES_PER_HOUR = 600;
+/** Named versions of one project per hour, those of its owner counted apart. */
+export const VERSIONS_PER_HOUR = 120;
 /** Generous, as an editor asks each server again whenever it has lost contact with it. */
 export const IDENTITIES_PER_MINUTE = 600;
 /**
@@ -124,6 +128,11 @@ export interface TandemServerOptions {
   editorUrl?: string | null;
   /** Largest asset that may be uploaded. Default 20 GiB. */
   maxUploadBytes?: number;
+  /**
+   * Bytes of the disk to keep free: media and named versions that would use them are refused.
+   * Default: 2 GiB, or 5 % of a disk under 40 GiB. `0` lets them fill the disk.
+   */
+  keepFreeBytes?: number;
   /** Days after which the stored part of an unfinished upload is deleted. Default 7; `0` keeps them. */
   uploadExpiryDays?: number;
   /**
@@ -159,6 +168,8 @@ export interface TandemServerOptions {
   maxPresenceBytes?: number;
   /** Document copies that may be queued for clients which have not read them yet. Default 128 MiB. */
   maxSyncBacklogBytes?: number;
+  /** What may be held of messages that have not arrived completely, in all. Default 128 MiB. */
+  maxIncomingBytes?: number;
   /** How long a room without connections stays in memory. Default 30 s. */
   roomIdleMs?: number;
   /**
@@ -172,6 +183,8 @@ export interface TandemServerOptions {
    * It stays in memory and is tried again, so this may come many times for one full disk.
    */
   onSaveFailed?: (err: unknown) => void;
+  /** Told each time a file or a version was turned away because the disk has no room for it. */
+  onNoRoom?: () => void;
 }
 
 export interface TandemServer {
@@ -279,8 +292,9 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
   const identity = await loadOrCreateIdentity(dataDir);
   const projects = new ProjectStore(dataDir);
   await projects.open();
-  const versions = new VersionStore(projects);
-  const media = new MediaStore(projects, options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES);
+  const space = new DiskSpace(dataDir, options.keepFreeBytes, () => options.onNoRoom?.());
+  const versions = new VersionStore(projects, space);
+  const media = new MediaStore(projects, options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES, space);
   const maxOpenDocBytes = options.maxOpenDocBytes ?? defaultMaxOpenDocBytes();
   const rooms = new RoomManager({
     autoSnapshotMs,
@@ -295,6 +309,7 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
       maxOpenDocBytes,
       maxPresenceBytes: options.maxPresenceBytes ?? DEFAULT_MAX_PRESENCE_BYTES,
       maxSyncBacklogBytes: options.maxSyncBacklogBytes ?? DEFAULT_MAX_SYNC_BACKLOG_BYTES,
+      maxIncomingBytes: options.maxIncomingBytes ?? DEFAULT_MAX_INCOMING_BYTES,
     },
     projectDir: (projectId) => projects.dir(projectId),
     onDocChanged: (projectId) => projects.touch(projectId),
@@ -344,6 +359,7 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
     inviteLimiter: new RateLimiter(INVITES_PER_HOUR, HOUR_MS),
     deleteLimiter: new RateLimiter(DELETES_PER_HOUR, HOUR_MS),
     identityLimiter: new RateLimiter(IDENTITIES_PER_MINUTE, MINUTE_MS),
+    versionLimiter: new RateLimiter(VERSIONS_PER_HOUR, HOUR_MS),
   });
   const beside = (dist: string | null | undefined, usual: string): string | null =>
     dist === undefined ? resolve(PACKAGE_DIR, usual) : dist;

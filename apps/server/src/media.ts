@@ -21,11 +21,12 @@ import { canEdit, PROJECT_DELETED } from '@tandem/core';
 import type { Role } from '@tandem/core';
 import { HttpError, parseIntHeader, sendEmpty, streamFile } from './http';
 import type { ProjectStore } from './projects';
+import { LOOK_EVERY_BYTES, isFull } from './space';
+import type { DiskSpace } from './space';
 import {
   assertValidId,
   atomicWrite,
   atomicWriteSync,
-  errorCode,
   fileSize,
   isNotFound,
   isValidId,
@@ -118,6 +119,7 @@ export class MediaStore {
   constructor(
     private readonly projects: ProjectStore,
     private readonly maxUploadBytes: number,
+    private readonly space: DiskSpace,
   ) {}
 
   private paths(projectId: string, assetId: string): AssetPaths {
@@ -483,6 +485,9 @@ export class MediaStore {
       // Absent with chunked transfer encoding; then the guard below enforces the limit instead.
       const declared = parseIntHeader(req.headers['content-length']);
       if (declared !== null && declared > remaining) throw new HttpError(400, BODY_TOO_LARGE);
+      // The whole of it, not only what this request brings: a file that will not fit is better
+      // turned away before an hour of uploading than after it. One that is all here is completed.
+      if (remaining > 0) await this.space.assertRoomFor(remaining);
 
       await mkdir(paths.dir, { recursive: true });
       if (req.destroyed) {
@@ -492,6 +497,8 @@ export class MediaStore {
         return;
       }
       let received = 0;
+      let lookedAt = 0;
+      const { space } = this;
       const guard = new Transform({
         transform(chunk: Buffer, _encoding, callback) {
           received += chunk.length;
@@ -499,7 +506,13 @@ export class MediaStore {
             callback(new HttpError(400, BODY_TOO_LARGE));
             return;
           }
-          callback(null, chunk);
+          if (received - lookedAt < LOOK_EVERY_BYTES) {
+            callback(null, chunk);
+            return;
+          }
+          // Others are writing as well, each of whom there was room for by themselves.
+          lookedAt = received;
+          space.assertRoomFor(remaining - received).then(() => callback(null, chunk), callback);
         },
       });
       // `req.pipe()` rather than putting `req` into the pipeline: pipeline() destroys its source
@@ -518,10 +531,7 @@ export class MediaStore {
       } catch (err) {
         // Nothing of a rejected request is kept; the client's view of the offset stays correct.
         await truncate(paths.part, stored).catch(() => undefined);
-        if (errorCode(err) === 'ENOSPC' || errorCode(err) === 'EDQUOT') {
-          throw new HttpError(507, 'the server is out of disk space');
-        }
-        throw err;
+        throw isFull(err) ? this.space.noRoom() : err;
       } finally {
         req.off('close', onClose);
       }

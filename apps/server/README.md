@@ -49,6 +49,7 @@ await server.close();
 | `EDITOR_DIST`               | `../editor/dist`       | Built editor, served at `/app/`. The default counts from this package; `none` serves none.                   |
 | `SITE_DIST`                 | `../site/dist`         | Built site, served at `/`. `none` serves none.                                                               |
 | `MAX_UPLOAD_BYTES`          | `21474836480` (20 GiB) | Largest single asset.                                                                                        |
+| `KEEP_FREE_BYTES`           | 2 GiB, or 5 % if less  | What uploads and named versions leave of the disk. `0` lets them fill it.                                    |
 | `UPLOAD_EXPIRY_DAYS`        | `7`                    | Days after which the stored part of an upload that was never finished is deleted; `0` keeps them.            |
 | `UNUSED_MEDIA_EXPIRY_HOURS` | `24`                   | Hours after which media that neither a project nor one of its versions refers to is deleted; `0` keeps it.   |
 | `TANDEM_OPEN_CREATE`        | `true`                 | Whether anyone may `POST /api/projects`. With `false` the endpoint answers 403.                              |
@@ -62,6 +63,7 @@ await server.close();
 | `MAX_OPEN_DOC_BYTES`        | 1 % of the V8 heap     | Size of all documents held in memory at the same time. No document's limit is more than half of it.          |
 | `MAX_PRESENCE_BYTES`        | `262144` (256 KiB)     | Largest presence update (cursor, selection) that is relayed, and what one link may show in a room in all.    |
 | `MAX_SYNC_BACKLOG_BYTES`    | `134217728` (128 MiB)  | Document copies queued for clients that have not read them yet. Further copies wait for their turn.          |
+| `MAX_INCOMING_BYTES`        | `134217728` (128 MiB)  | What may be held of messages that have not arrived completely, across all connections (see "Limits").        |
 
 The server speaks plain HTTP, and **the editor only works over HTTPS** unless it is opened on
 `localhost`: browsers switch off WebCodecs, the private file system, service workers, the clipboard
@@ -317,8 +319,10 @@ A server signs only for its own addresses, so that nobody can pass a question on
 - `http://localhost:<port>`, but only for a request made on the same computer with nobody in between: from a
   loopback address, with that very `Host`, and without `X-Forwarded-For`, `Forwarded` or `CF-Connecting-IP`.
 
-For any other address it answers `421`. A malformed request is `400`, and more than 600 a minute from one
-client address `429`. No token is needed. `checkIdentity` in `packages/core` is the client's half.
+For any other address it answers `421`. A malformed request is `400`, one that is not sent as
+`application/json` `415`, and more than 600 a minute from one client address `429`. Direct requests from
+the same computer are counted by themselves, so that visitors who arrive through a tunnel cannot use up
+what the editor of its owner needs. No token is needed. `checkIdentity` in `packages/core` is the client's half.
 
 ## Editors of different builds
 
@@ -420,7 +424,16 @@ after 80,000 edits.
 
 **Messages.** A connection that may write a document can send messages as large as that document may
 be; every other connection 1 MiB, enough to ask for the document and to send presence. A larger
-message closes the connection with code `1009` before it is read.
+message closes the connection with code `1009` before it is read. What has arrived of messages that
+are not complete stays within `MAX_INCOMING_BYTES` for all connections together. When that is used up,
+the connection with the most of it is closed, which makes room for the others. So is one whose message
+has hardly gone on (under 1 KiB a second) from one heartbeat to the next.
+
+**The disk.** Uploads and named versions have no limit of their own, so they leave `KEEP_FREE_BYTES` of
+the disk alone: what does not fit is refused with `507` before any of it is stored. The rest of the disk
+is for the documents and their automatic versions, so that nobody can keep the edits of others from
+being saved. A project takes 120 named versions an hour from its owner, and as many from everybody else
+together. One is written at a time, and with three of them waiting the next request gets `429`.
 
 **Presence.** A connection publishes one presence entry, under the client id it announced first.
 Entries about other ids are not taken: not states (`a connection can announce one presence entry`,
@@ -528,7 +541,8 @@ What it does **not** do — know this before exposing a server:
   permissions from awareness; the role in the `hello` control message is the authoritative one.
 - **Editors are trusted with the document.** The server relays Yjs updates without understanding the
   project model, so an editor can write anything into the document, up to its size limit. Uploads have
-  no per-project quota, only the per-asset limit, so an editor can fill the disk.
+  no per-project quota, only the per-asset limit, so an editor can fill the disk as far as
+  `KEEP_FREE_BYTES` lets uploads go.
 - **Commenters are trusted with the review document, all of it.** "Write `review` doc" in the table
   above is meant literally: the server does not know whose comment is whose, so someone with a
   comment link and a raw client can rewrite or delete other people's comments and post under any name.
@@ -605,7 +619,7 @@ above holds there as well, and this on top:
   is `401`, as for any project.
 - `PUT …/media/:assetId` requires both `Upload-Offset` and `Upload-Length`; it answers `204` with
   `Upload-Offset` and `Upload-Complete: 1|0`. Also `400` (bad headers, more bytes than declared), `413`
-  (over the limit), `507` (disk full). `DELETE` is idempotent.
+  (over the limit), `507` (not enough room on the disk). `DELETE` is idempotent.
 - `GET …/media/:assetId` supports one byte range per request (`a-b`, `a-`, `-n`); a multi-range request
   gets the whole file with `200`.
 - A WebSocket upgrade that is refused is answered with a normal HTTP status: `401` / `404` when

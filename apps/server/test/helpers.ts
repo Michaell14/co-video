@@ -398,6 +398,18 @@ export class SilentPeer {
     this.socket.write(clientFrame(frame));
   }
 
+  /** Send a frame that says it is `size` long, and only the first `sent` bytes of it. */
+  begin(size: number, sent: number): void {
+    const length = Buffer.alloc(8);
+    length.writeBigUInt64BE(BigInt(size));
+    this.socket.write(Buffer.concat([Buffer.from([0x82, 0x80 | 127]), length, Buffer.alloc(4 + sent)]));
+  }
+
+  /** Send bytes as they are, such as more of a frame that has begun. */
+  write(bytes: Uint8Array): void {
+    this.socket.write(bytes);
+  }
+
   /** True once the server sent `text` (control frames carry their JSON as plain UTF-8). */
   heard(text: string): boolean {
     return this.received.includes(text);

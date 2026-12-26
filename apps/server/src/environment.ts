@@ -1,6 +1,7 @@
 /** The options of the server as they are given in the environment (README.md, "Configuration"). */
 import { resolve } from 'node:path';
 import {
+  DEFAULT_MAX_INCOMING_BYTES,
   DEFAULT_MAX_PRESENCE_BYTES,
   DEFAULT_MAX_PROJECT_DOC_BYTES,
   DEFAULT_MAX_REVIEW_DOC_BYTES,
@@ -39,6 +40,8 @@ export function optionsFromEnvironment(
     }
     return value;
   };
+  const size = (name: string): number | undefined =>
+    text(name) === undefined ? undefined : integer(name, 0);
   const flag = (name: string, fallback: boolean): boolean => {
     const raw = text(name)?.toLowerCase();
     if (raw === undefined) return fallback;
@@ -67,6 +70,7 @@ export function optionsFromEnvironment(
     siteDist: orNone('SITE_DIST'),
     editorUrl: text('EDITOR_URL') ?? null,
     maxUploadBytes: integer('MAX_UPLOAD_BYTES', 20 * 1024 ** 3, 1),
+    keepFreeBytes: size('KEEP_FREE_BYTES'),
     uploadExpiryDays: integer('UPLOAD_EXPIRY_DAYS', DEFAULT_UPLOAD_EXPIRY_DAYS),
     unusedMediaExpiryHours: integer('UNUSED_MEDIA_EXPIRY_HOURS', DEFAULT_UNUSED_MEDIA_EXPIRY_HOURS),
     openCreate: flag('TANDEM_OPEN_CREATE', true),
@@ -81,5 +85,6 @@ export function optionsFromEnvironment(
     maxOpenDocBytes: integer('MAX_OPEN_DOC_BYTES', defaultMaxOpenDocBytes(), 1),
     maxPresenceBytes: integer('MAX_PRESENCE_BYTES', DEFAULT_MAX_PRESENCE_BYTES, 1),
     maxSyncBacklogBytes: integer('MAX_SYNC_BACKLOG_BYTES', DEFAULT_MAX_SYNC_BACKLOG_BYTES, 1),
+    maxIncomingBytes: integer('MAX_INCOMING_BYTES', DEFAULT_MAX_INCOMING_BYTES, 1),
   };
 }

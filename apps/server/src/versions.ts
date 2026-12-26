@@ -9,13 +9,18 @@ import { mkdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { newId } from '@tandem/core';
 import type { VersionInfo } from '@tandem/core';
+import { HttpError } from './http';
 import type { ProjectStore } from './projects';
 import type { VersionContent } from './references';
+import { isFull } from './space';
+import type { DiskSpace } from './space';
 import { assertValidId, atomicWrite, isNotFound, isValidId, KeyedQueue, readFileIfExists } from './util';
 
 /** Automatic versions beyond this many are pruned, oldest first. Named versions are never pruned. */
 export const MAX_AUTO_VERSIONS = 50;
 export const AUTO_VERSION_NAME = 'Auto-save';
+/** Named versions of one project that may wait to be written. People save one at a time. */
+const MAX_WAITING = 3;
 
 /** A version as the index keeps it. `assets` is missing in entries from before it was recorded. */
 interface StoredVersion extends VersionInfo {
@@ -66,8 +71,13 @@ export class VersionStore {
   private readonly queue = new KeyedQueue();
   /** Answers of `references` that are still in use, by project, to be told of a new version. */
   private readonly answers = new Map<string, Set<Answer>>();
+  /** How many named versions of a project were asked for and are not written yet. */
+  private readonly waiting = new Map<string, number>();
 
-  constructor(private readonly projects: ProjectStore) {}
+  constructor(
+    private readonly projects: ProjectStore,
+    private readonly space: DiskSpace,
+  ) {}
 
   private indexPath(projectId: string): string {
     return join(this.projects.dir(projectId), 'versions.json');
@@ -98,17 +108,52 @@ export class VersionStore {
   }
 
   /**
-   * Store `content` as a new version and return its index entry. Call it in the same turn of the
-   * event loop the content was taken in: an answer of `references` that does not cover the new
-   * version is marked as out of date here and now, before the version is on disk.
+   * Store the project as `take` finds it as a named version, and return its index entry. It is
+   * taken when it is this version's turn to be written, and not before: a copy of the document is
+   * as large as the document, and of those that were asked for at the same time only one is to be
+   * in memory. Refused when several wait already, and while the disk has no room to spare: these
+   * versions stay until somebody deletes them. `take` has to stay possible until this resolves.
+   */
+  async save(
+    projectId: string,
+    input: { name: string; author: string },
+    take: () => VersionContent,
+  ): Promise<VersionInfo> {
+    const waiting = this.waiting.get(projectId) ?? 0;
+    if (waiting >= MAX_WAITING) {
+      throw new HttpError(429, 'other versions of this project are being saved, try again', {
+        'Retry-After': '1',
+      });
+    }
+    this.waiting.set(projectId, waiting + 1);
+    try {
+      return await this.create(projectId, { ...input, auto: false }, async () => {
+        await this.space.assertRoomFor(0);
+        return take();
+      });
+    } catch (err) {
+      throw isFull(err) ? this.space.noRoom() : err;
+    } finally {
+      const left = (this.waiting.get(projectId) ?? 1) - 1;
+      if (left > 0) this.waiting.set(projectId, left);
+      else this.waiting.delete(projectId);
+    }
+  }
+
+  /**
+   * Store a new version and return its index entry. Its content is given, or asked for when it is
+   * its turn. Content that is given has been taken in the same turn of the event loop: an answer of
+   * `references` that does not cover the new version is marked as out of date here and now, before
+   * the version is on disk.
    */
   create(
     projectId: string,
     input: { name: string; author: string; auto: boolean },
-    content: VersionContent,
+    given: VersionContent | (() => Promise<VersionContent>),
   ): Promise<VersionInfo> {
     for (const answer of this.answers.get(projectId) ?? []) answer.current = false;
     return this.queue.run(projectId, async () => {
+      const content = typeof given === 'function' ? await given() : given;
       const info: VersionInfo = {
         id: newId(),
         name: input.name,

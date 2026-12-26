@@ -64,6 +64,8 @@ export interface ApiContext {
   createLimiter: RateLimiter;
   inviteLimiter: RateLimiter;
   identityLimiter: RateLimiter;
+  /** Named versions, by project. The owner's are counted apart, so that nobody can use them up. */
+  versionLimiter: RateLimiter;
   /** Deletions of projects and of versions, counted together per client address. */
   deleteLimiter: RateLimiter;
 }
@@ -126,7 +128,15 @@ export function createApiHandler(ctx: ApiContext) {
 
   /** Sign that this is the server at the address the client dialled, if that is one of its own. */
   async function sendIdentity(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    enforceRateLimit(ctx.identityLimiter, clientIp(req, ctx.trustProxy));
+    // Before the question is counted. A page of any website can have a visitor's browser send
+    // requests here, but with this type only if it is let in (CORS).
+    if (!/^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '')) {
+      throw new HttpError(415, 'the body must be sent as application/json');
+    }
+    const direct = isDirectLocal(req, ctx.address().port);
+    // The person at this computer is counted apart. Behind a proxy that adds no addresses all
+    // visitors come from here as well, and one of them could use up what the host's editor needs.
+    enforceRateLimit(ctx.identityLimiter, direct ? 'this computer' : clientIp(req, ctx.trustProxy));
     const { address, nonce } = await readJsonBody(req);
     if (!isOrigin(address)) {
       throw new HttpError(400, '"address" must be the origin this server was dialled at');
@@ -135,7 +145,7 @@ export function createApiHandler(ctx: ApiContext) {
     const { publicUrl, port } = ctx.address();
     // The public address is signed whatever `Host` says, because proxies rewrite that. The local
     // one is asked about first: should somebody call it public, it still is not the same for all.
-    const own = address === localAddress(port) ? isDirectLocal(req, port) : address === publicUrl;
+    const own = address === localAddress(port) ? direct : address === publicUrl;
     if (!own) throw new HttpError(421, 'this server does not know that it is reached at this address');
     // Whoever hears who this is sends links and keys to the address for a while. In a moment the
     // address is free, and they would go to whatever program takes it.
@@ -270,14 +280,17 @@ export function createApiHandler(ctx: ApiContext) {
     const body = await readJsonBody(req);
     const name = textField(body, 'name', MAX_NAME_LENGTH, DEFAULT_VERSION_NAME);
     const author = textField(body, 'author', MAX_AUTHOR_LENGTH, '');
-    // Through the room, so the version reflects edits that have not reached the disk yet. And
-    // filed in the turn it is taken in: the sweep of unused media must hear of a version before
-    // anything can happen to the files it refers to.
-    const info = await ctx.rooms.withRoom(projectId, 'project', (room) =>
-      ctx.versions.create(projectId, { name, author, auto: false }, room.snapshotForVersion()),
-    );
-    ctx.projects.touch(projectId);
-    sendJson(res, 200, info);
+    enforceRateLimit(ctx.versionLimiter, `${projectId} ${caller.role === 'owner' ? 'owner' : 'others'}`);
+    // Through the room, so the version reflects edits that have not reached the disk yet. The room
+    // is held until the version is written, which may have to wait for others.
+    const room = await ctx.rooms.acquire(projectId, 'project');
+    try {
+      const info = await ctx.versions.save(projectId, { name, author }, () => room.snapshotForVersion());
+      ctx.projects.touch(projectId);
+      sendJson(res, 200, info);
+    } finally {
+      room.release();
+    }
   }
 
   async function sendVersion(res: ServerResponse, projectId: string, versionId: string): Promise<void> {

@@ -1096,11 +1096,12 @@ describe('automatic versions', () => {
 
   it('keeps at most 50 automatic versions and never prunes named ones', async () => {
     const { VersionStore, MAX_AUTO_VERSIONS } = await import('../src/versions');
+    const { DiskSpace } = await import('../src/space');
     const { ProjectStore } = await import('../src/projects');
     const dataDir = await tempDir();
     await mkdir(join(dataDir, 'projects'), { recursive: true });
     const projects = new ProjectStore(dataDir);
-    const versions = new VersionStore(projects);
+    const versions = new VersionStore(projects, new DiskSpace(dataDir, 0, () => undefined));
     const { id } = await projects.create('p');
 
     const empty = { state: new Uint8Array([0, 0]), assets: [] };

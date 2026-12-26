@@ -9,6 +9,7 @@
  *   presence    one entry per connection, bytes per update, updates and bytes per second, and
  *               what the connections made with one link, and a room, show taken together
  *   sending     document copies queued for clients that have not read them yet
+ *   receiving   messages that have begun to arrive and are not complete (incoming.ts)
  */
 import { getHeapStatistics } from 'node:v8';
 import type { DocKind } from '@tandem/core';
@@ -45,6 +46,8 @@ export const LOAD_HEADROOM = 2;
  */
 export const DEFAULT_MAX_PRESENCE_BYTES = 256 * 1024;
 export const DEFAULT_MAX_SYNC_BACKLOG_BYTES = 128 * MIB;
+/** Four people who each send a document of the largest size at the same time. */
+export const DEFAULT_MAX_INCOMING_BYTES = 128 * MIB;
 
 /**
  * At one struct per STRUCT_BYTES a document costs up to about forty times its size limit in heap
@@ -69,6 +72,8 @@ export interface Limits {
   maxPresenceBytes: number;
   /** Document copies queued for clients that have not read them yet, across all rooms. */
   maxSyncBacklogBytes: number;
+  /** What has arrived of messages that are not complete, across all connections. */
+  maxIncomingBytes: number;
 }
 
 /**

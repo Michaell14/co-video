@@ -31,7 +31,7 @@ function ask(
         port: server.port,
         method: 'POST',
         path: '/api/identity',
-        headers: { Host: `localhost:${server.port}`, ...headers },
+        headers: { Host: `localhost:${server.port}`, 'Content-Type': 'application/json', ...headers },
       },
       (res) => {
         let text = '';
@@ -53,7 +53,7 @@ describe('the identity of the server', () => {
     const answer = new Promise<{ status?: number; text: string }>((resolve, reject) => {
       const req = request(
         `http://127.0.0.1:${server.port}/api/identity`,
-        { method: 'POST', headers: { Host: `localhost:${server.port}` } },
+        { method: 'POST', headers: { Host: `localhost:${server.port}`, 'Content-Type': 'application/json' } },
         (res) => {
           let text = '';
           res.setEncoding('utf8').on('data', (chunk: string) => (text += chunk));
@@ -206,6 +206,27 @@ describe('the identity of the server', () => {
         [429, 2],
       ]),
     );
+  });
+
+  it('is asked for by the person at this computer as if nobody else had', async () => {
+    const { server } = await start({ publicUrl: PUBLIC });
+    // Through a tunnel that adds no address, every visitor comes from this computer.
+    const visitor = { Host: 'quiet-lake-1234.trycloudflare.com' };
+    // What a page of a website can have a visitor's browser send without being let in.
+    const page = { 'Content-Type': 'text/plain;charset=UTF-8', Origin: 'https://evil.example' };
+    const count = async (headers: Record<string, string>, expected: number): Promise<void> => {
+      for (let sent = 0; sent < 602; sent += 43) {
+        const batch = Array.from({ length: 43 }, () =>
+          ask(server, { address: PUBLIC, nonce: newNonce() }, headers),
+        );
+        for (const { status } of await Promise.all(batch)) expect([expected, 429]).toContain(status);
+      }
+    };
+    await count(page, 415);
+    await count(visitor, 200);
+    expect(await ask(server, { address: PUBLIC, nonce: newNonce() }, visitor)).toMatchObject({ status: 429 });
+    const address = `http://localhost:${server.port}`;
+    expect(await ask(server, { address, nonce: newNonce() })).toMatchObject({ status: 200 });
   });
 
   it('stays the same over a restart, in a file only its user may read', async () => {

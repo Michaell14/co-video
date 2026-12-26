@@ -2,13 +2,18 @@
  * What a connection and a room may make the server hold and send: each limit refuses what is over
  * it, says so, and leaves everyone else as they were.
  */
-import { stat } from 'node:fs/promises';
+import { existsSync, readdirSync } from 'node:fs';
+import { mkdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { ProjectStore, makeClip, newId } from '@tandem/core';
 import type { ProjectInfo, VersionInfo } from '@tandem/core';
-import { SilentPeer, awarenessFrame, sleep, upgradeStatus, useServers, waitFor } from './helpers';
+import { ProjectStore as ProjectFiles } from '../src/projects';
+import { VERSIONS_PER_HOUR } from '../src/server';
+import { DiskSpace } from '../src/space';
+import { VersionStore } from '../src/versions';
+import { SilentPeer, awarenessFrame, sleep, tempDir, upgradeStatus, useServers, waitFor } from './helpers';
 import type { Api, Project, TestClient } from './helpers';
 
 const { start, connect } = useServers();
@@ -975,6 +980,96 @@ describe('message size', () => {
   });
 });
 
+describe('messages that are not complete', () => {
+  /** Peers that may write, and are connected. */
+  async function writers(api: Api, count: number): Promise<SilentPeer[]> {
+    const project = await api.createProject();
+    const url = api.wsUrl(project.id, 'project', project.token);
+    const peers = Array.from({ length: count }, () => new SilentPeer(url, []));
+    await waitFor(() => peers.every((peer) => peer.joined), 'the peers to be connected');
+    return peers;
+  }
+
+  it('are held within one budget, and the largest goes first', async () => {
+    const complaints = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { api } = await start({
+      maxProjectDocBytes: 8 * MIB,
+      maxOpenDocBytes: 64 * MIB,
+      maxIncomingBytes: 16 * MIB,
+    });
+    const [small, large, last] = await writers(api, 3);
+    try {
+      small.begin(8 * MIB, 5 * MIB);
+      large.begin(8 * MIB, 7 * MIB);
+      await sleep(500);
+      expect([small.ended, large.ended]).toEqual([false, false]);
+
+      last.begin(8 * MIB, 6 * MIB);
+      await waitFor(() => large.ended, 'the largest to be closed');
+      expect([small.ended, last.ended]).toEqual([false, false]);
+      expect(complaints.mock.calls.flat().join('\n')).toContain('MAX_INCOMING_BYTES');
+
+      // There is room again for somebody with a document as large as they come.
+      const project = await api.createProject();
+      const owner = await connect(api, project, 'project').whenSynced();
+      owner.map.set('blob', blob(4 * MIB));
+      const peer = await connect(api, project, 'project').whenSynced();
+      await waitFor(() => peer.map.has('blob'), 'the change to arrive');
+      expect(owner.closed).toBe(false);
+    } finally {
+      complaints.mockRestore();
+      for (const peer of [small, large, last]) peer.destroy();
+    }
+  });
+
+  it('are given back once they are complete, and when their connection is gone', async () => {
+    const { api } = await start({
+      maxProjectDocBytes: 8 * MIB,
+      maxOpenDocBytes: 64 * MIB,
+      maxIncomingBytes: 16 * MIB,
+    });
+    const project = await api.createProject();
+    const owner = await connect(api, project, 'project').whenSynced();
+    const [open] = await writers(api, 1);
+    // Each message fits beside this one, and all of them together would not.
+    open.begin(8 * MIB, 2 * MIB);
+    const message = new Uint8Array(6 * MIB);
+    message[0] = 9; // of a kind the server does not know, and ignores
+    for (let turn = 0; turn < 4; turn++) owner.send(message);
+    owner.map.set('title', 'Still here');
+    const reader = await connect(api, project, 'project').whenSynced();
+    await waitFor(() => reader.map.has('title'), 'the change behind them to arrive');
+    expect(owner.closed).toBe(false);
+
+    for (let turn = 0; turn < 4; turn++) {
+      const [next] = await writers(api, 1);
+      next.begin(8 * MIB, 6 * MIB);
+      await sleep(200);
+      next.destroy();
+      await sleep(100);
+    }
+    expect([open.ended, owner.closed]).toEqual([false, false]);
+    open.destroy();
+  });
+
+  it('have to go on arriving', async () => {
+    const heartbeatMs = 500;
+    const { api } = await start({ heartbeatMs });
+    const [idle, steady] = await writers(api, 2);
+    idle.begin(4 * MIB, MIB);
+    steady.begin(4 * MIB, MIB);
+    // A byte now and then is a sign of life, and not enough to keep a megabyte here with.
+    for (let turn = 0; turn < 10; turn++) {
+      await sleep(heartbeatMs / 2);
+      idle.write(Buffer.alloc(1));
+      steady.write(Buffer.alloc(16 * KIB));
+    }
+    expect(idle.ended).toBe(true);
+    expect(steady.ended).toBe(false);
+    steady.destroy();
+  });
+});
+
 describe('versions', () => {
   it('still takes versions of a document that is full', async () => {
     const { api } = await start({ maxProjectDocBytes: 64 * KIB });
@@ -986,5 +1081,52 @@ describe('versions', () => {
     const res = await api.json(`/api/projects/${project.id}/versions`, { name: 'Full' }, project.token);
     expect(res.status).toBe(200);
     expect(((await res.json()) as VersionInfo).name).toBe('Full');
+  });
+
+  it('that are asked for at the same time are taken one after another, and only a few wait', async () => {
+    const dataDir = await tempDir();
+    await mkdir(join(dataDir, 'projects'));
+    const projects = new ProjectFiles(dataDir);
+    const { id } = await projects.create('p');
+    const versions = new VersionStore(projects, new DiskSpace(dataDir, 0, () => undefined));
+    // What each of them finds written when it is its turn: everything before it.
+    const found: number[] = [];
+    const save = (name: string) =>
+      versions.save(id, { name, author: '' }, () => {
+        found.push(existsSync(versionsDir) ? readdirSync(versionsDir).length : 0);
+        return { state: new Uint8Array([0, 0]), assets: [] };
+      });
+    const versionsDir = join(projects.dir(id), 'versions');
+    const three = [save('one'), save('two'), save('three')];
+    await expect(save('four')).rejects.toMatchObject({ status: 429, headers: { 'Retry-After': '1' } });
+    await Promise.all(three);
+    expect(found).toEqual([0, 1, 2]);
+    // Nothing is left behind of those that waited, nor of one that failed.
+    const failing = versions.save(id, { name: 'x', author: '' }, () => {
+      throw new Error('no document');
+    });
+    await expect(failing).rejects.toThrow('no document');
+    await Promise.all([save('four'), save('five'), save('six')]);
+    expect((await versions.list(id)).map((version) => version.name).sort()).toEqual([
+      'five',
+      'four',
+      'one',
+      'six',
+      'three',
+      'two',
+    ]);
+  });
+
+  it('with a name can be made so many times an hour, and never too many for the owner', async () => {
+    const { api } = await start();
+    const project = await api.createProject();
+    const friend = await api.invite(project, 'editor');
+    const save = async (token: string) =>
+      (await api.json(`/api/projects/${project.id}/versions`, { name: 'v' }, token)).status;
+    for (let made = 0; made < VERSIONS_PER_HOUR; made++) expect(await save(friend)).toBe(200);
+    expect(await save(friend)).toBe(429);
+    // Another link of the same project draws on the same number.
+    expect(await save(await api.invite(project, 'editor'))).toBe(429);
+    expect(await save(project.token)).toBe(200);
   });
 });

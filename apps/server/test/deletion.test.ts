@@ -778,10 +778,11 @@ describe('media that nothing refers to', () => {
   it('knows of a version from the moment it is asked for, before it is on disk', async () => {
     const { ProjectStore } = await import('../src/projects');
     const { VersionStore } = await import('../src/versions');
+    const { DiskSpace } = await import('../src/space');
     const dataDir = await tempDir();
     await mkdir(join(dataDir, 'projects'), { recursive: true });
     const projects = new ProjectStore(dataDir);
-    const versions = new VersionStore(projects);
+    const versions = new VersionStore(projects, new DiskSpace(dataDir, 0, () => undefined));
     const { id } = await projects.create('p');
     const other = await projects.create('q');
     const input = { name: 'v', author: '', auto: false };

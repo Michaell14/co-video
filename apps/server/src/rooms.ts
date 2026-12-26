@@ -43,6 +43,7 @@ import {
 } from '@tandem/core';
 import type { ControlMessage, DocAvailability, DocKind, Role } from '@tandem/core';
 import { HttpError } from './http';
+import { Incoming } from './incoming';
 import { Budget, LOAD_HEADROOM, STRUCT_BYTES } from './limits';
 import type { Limits } from './limits';
 import { DocStore, DocumentTooLargeError, storedDoc, tooLargeToOpen } from './persistence';
@@ -1005,14 +1006,17 @@ export class RoomManager {
   readonly openDocs: { bytes: Budget; structs: Budget };
   /** Document copies that are queued for clients and have not left for them yet. */
   readonly syncBacklog: Budget;
+  /** Messages that have begun to arrive. */
+  private readonly incoming: Incoming;
 
   constructor(private readonly opts: RoomManagerOptions) {
-    const { maxOpenDocBytes, maxSyncBacklogBytes } = opts.limits;
+    const { maxOpenDocBytes, maxSyncBacklogBytes, maxIncomingBytes } = opts.limits;
     this.openDocs = {
       bytes: new Budget(maxOpenDocBytes),
       structs: new Budget(Math.floor(maxOpenDocBytes / STRUCT_BYTES)),
     };
     this.syncBacklog = new Budget(maxSyncBacklogBytes);
+    this.incoming = new Incoming(maxIncomingBytes, (message) => this.complain('incoming messages', message));
     this.heartbeat = setInterval(() => this.checkConnections(), opts.heartbeatMs);
     this.heartbeat.unref();
   }
@@ -1023,6 +1027,7 @@ export class RoomManager {
     for (const conn of this.connections) {
       if (!conn.beat(now, grace)) conn.ws.terminate();
     }
+    this.incoming.check(this.opts.heartbeatMs);
   }
 
   /** Log `message`, unless the same thing was logged about `subject` a moment ago. */
@@ -1121,16 +1126,6 @@ export class RoomManager {
     }
   }
 
-  /** Run `fn` against a loaded room (used by HTTP handlers that need the live document). */
-  async withRoom<T>(projectId: string, kind: DocKind, fn: (room: Room) => T): Promise<T> {
-    const room = await this.acquire(projectId, kind);
-    try {
-      return fn(room);
-    } finally {
-      room.release();
-    }
-  }
-
   /**
    * The WebSocket server for connections of `role` to a `kind` document. Whoever may write the
    * document may send messages as large as it may get; everyone else only as much as reading
@@ -1184,6 +1179,7 @@ export class RoomManager {
       }
       // The callback runs synchronously inside handleUpgrade, i.e. before the pin is released.
       this.socketServer(kind, role).handleUpgrade(req, socket, head, (ws) => {
+        this.incoming.watch(ws, socket);
         try {
           room.connect(ws, socket, role, link, this.connections, client.reads);
         } catch (err) {
