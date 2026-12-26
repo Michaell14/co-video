@@ -56,6 +56,12 @@ export function decodeNotice(
   return (alike ? [failed] : failed.map((part) => [part])).map(said).join('. ');
 }
 
+/**
+ * A file that was on this device, that no server has, and whose bytes are not to be had any more: it
+ * was changed or moved while it was being imported, or the browser cleared its copy away.
+ */
+export const UNREADABLE = 'Media offline: its file can no longer be read. Relink it in the media pool';
+
 /** The same on the chip of a clip in the timeline, where there is room for a word or two. */
 export const faultChip = (gap: DecoderGap | null): string =>
   gap === 'insecure' ? 'Needs HTTPS' : gap === 'absent' ? 'No decoder' : 'Unsupported';

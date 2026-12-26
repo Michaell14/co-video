@@ -15,10 +15,10 @@ import { inside } from '../collab/place';
 import { undecodable } from '../library/fault';
 
 /**
- * Why a file has no picture to give: it is on neither this device nor the server, or this page
- * cannot decode it.
+ * Why a file has no picture to give: it is on neither this device nor the server, it was on this
+ * device and can no longer be read, or this page cannot decode it.
  */
-export type PictureFault = 'offline' | 'undecodable';
+export type PictureFault = 'offline' | 'unreadable' | 'undecodable';
 
 export interface MissingPicture {
   /** What the file is called. */
@@ -97,7 +97,9 @@ export const pictureNotice = (
   missing: Pick<MissingPicture, 'name' | 'why'>,
   gap: DecoderGap | null = decoderGap('video'),
 ): string =>
-  missing.why === 'offline' ? `Media offline: ${missing.name}` : undecodable(missing.name, 'video', gap);
+  missing.why === 'undecodable'
+    ? undecodable(missing.name, 'video', gap)
+    : `Media offline: ${missing.name}${missing.why === 'unreadable' ? ' can no longer be read' : ''}`;
 
 /** What is added to that line for a file inside a compound clip: which one it is in. */
 export const pictureWithin = (missing: Pick<MissingPicture, 'within'>): string => inside(missing.within);

@@ -71,7 +71,7 @@ import { Button, cx, hideTip, IconButton, openContextMenu, tip, toast } from '..
 import { beginDrag, useDrag, type DragPayload } from '../../ui/dnd';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { onTabListKey } from '../editor/tabs';
-import { decodeNotice } from './fault';
+import { decodeNotice, UNREADABLE } from './fault';
 import { FxThumb } from './fxPreview';
 import {
   assetUsed,
@@ -1015,7 +1015,9 @@ function AssetCard({
                 <HardDriveDownload />
               </span>
             ) : !available ? (
-              <span {...tip(`Media offline: not on ${placesOfFiles(server)}`)}>
+              <span
+                {...tip(status.unreadable ? UNREADABLE : `Media offline: not on ${placesOfFiles(server)}`)}
+              >
                 <CloudOff style={{ color: 'var(--amber)' }} />
               </span>
             ) : null}

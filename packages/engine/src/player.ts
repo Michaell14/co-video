@@ -129,6 +129,7 @@ export class Player {
   ) {
     this.project = project;
     this.library = new MediaLibrary(resolver);
+    this.library.onGone = (assetId) => this.refreshAsset(assetId);
     this.stage = this.buildStage();
     canvas.addEventListener('webglcontextlost', this.onContextLost);
     canvas.addEventListener('webglcontextrestored', this.onContextRestored);
@@ -530,7 +531,10 @@ export class Player {
       }
     }
     this.graph = new AudioGraph(this.audioCtx, this.library, true);
-    this.graph.onProblem = (problem) => this.onAudioProblem?.(problem);
+    this.graph.onProblem = (problem) => {
+      if (problem.reason === 'decode-error') this.library.doubt(problem.assetId);
+      this.onAudioProblem?.(problem);
+    };
   }
 
   private restartAudio(): void {

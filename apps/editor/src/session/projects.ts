@@ -2,16 +2,18 @@
  * Project lifecycle helpers that do not need the render engine. Kept separate from `session.ts` so
  * the home screen loads without pulling in the compositor, codecs and decoders.
  */
-import { IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
 import { newProjectId, ProjectStore, type DocKind, type Project, type ProjectSettings } from '@tandem/core';
 import { forgetLaneHeights } from '../state/ui';
 import { toast } from '../ui/core';
 import { isHosted } from './api';
-import { deleteProjectMedia, moveProjectMedia } from './mediaStore';
+import { deletions } from './deletions';
+import { DocStorage } from './docStorage';
+import { deleteProjectMedia, moveProjectMedia, stopSaving } from './mediaStore';
 import { moves, onceClosed } from './moves';
 import { publishPlace } from './place';
 import { registry } from './registry';
+import { tellTabs } from './tabs';
 
 export const idbName = (id: string, doc: string): string => `tandem:${id}:${doc}`;
 
@@ -24,14 +26,15 @@ registry.whenUnsaved(() =>
   ),
 );
 
-export function whenSynced(p: IndexeddbPersistence, timeoutMs = 4000): Promise<void> {
-  return new Promise((resolve) => {
-    const t = setTimeout(resolve, timeoutMs);
-    void p.whenSynced.then(() => {
-      clearTimeout(t);
-      resolve();
-    });
-  });
+/** Why a project could not be stored, for whoever was about to have one more. */
+export const NO_ROOM = 'This device could not store the project. Is there room left on it?';
+
+/** Open the document this device has stored for a project. Throws when it cannot be read. */
+async function openStored(projectId: string, kind: DocKind, doc: Y.Doc): Promise<DocStorage> {
+  const storage = new DocStorage(idbName(projectId, kind), doc);
+  if (await storage.whenRead()) return storage;
+  void storage.close();
+  throw new Error('This project could not be read from this device. Try again.');
 }
 
 /**
@@ -40,40 +43,40 @@ export function whenSynced(p: IndexeddbPersistence, timeoutMs = 4000): Promise<v
  */
 export async function storedDoc(projectId: string, kind: DocKind): Promise<Y.Doc> {
   const doc = new Y.Doc();
-  const idb = new IndexeddbPersistence(idbName(projectId, kind), doc);
-  await whenSynced(idb);
-  const read = idb.synced;
-  void idb.destroy().catch(() => {});
-  if (!read) throw new Error('What is stored of the project cannot be read.');
+  await (await openStored(projectId, kind, doc)).close();
   return doc;
 }
 
 /**
- * Merge a document into the one this device has stored for a project, which may have none yet. It
- * is read back afterwards, because a database that has no room left says nothing of it: when this
- * returns the document is there, and when it is not this throws.
+ * Change the document this device has stored for a project, which may have none yet, and tell the
+ * tabs that have it open. When this returns the change is on the device. When it finds no room there
+ * this throws, and nothing was changed.
  */
-export async function mergeStored(projectId: string, kind: DocKind, doc: Y.Doc): Promise<void> {
+export async function changeStored<T>(
+  projectId: string,
+  kind: DocKind,
+  change: (doc: Y.Doc) => T,
+): Promise<T> {
+  const doc = new Y.Doc();
+  const storage = await openStored(projectId, kind, doc);
+  let isNew = false;
+  doc.on('update', () => (isNew = true));
+  try {
+    const result = change(doc);
+    if (!(await storage.settled())) throw new Error(NO_ROOM);
+    if (isNew) tellTabs(projectId, kind);
+    return result;
+  } finally {
+    // Nothing is under way any more, unless the browser does not answer, which is not waited for.
+    void storage.close();
+    doc.destroy();
+  }
+}
+
+/** Merge a document into the one this device has stored for a project. As `changeStored`. */
+export function mergeStored(projectId: string, kind: DocKind, doc: Y.Doc): Promise<void> {
   const update = Y.encodeStateAsUpdate(doc);
-  // What is there already changes nothing when it is applied again.
-  const isThere = async (): Promise<boolean> => {
-    const stored = await storedDoc(projectId, kind);
-    let more = false;
-    stored.on('update', () => (more = true));
-    Y.applyUpdate(stored, update);
-    stored.destroy();
-    return !more;
-  };
-  if (await isThere()) return;
-  const there = new Y.Doc();
-  const idb = new IndexeddbPersistence(idbName(projectId, kind), there);
-  await whenSynced(idb);
-  Y.applyUpdate(there, update);
-  // Written the moment it changes, and closed once that is under way.
-  await new Promise((r) => setTimeout(r, 80));
-  await idb.destroy();
-  there.destroy();
-  if (!(await isThere())) throw new Error('There is no room left on this device to store the project.');
+  return changeStored(projectId, kind, (stored) => Y.applyUpdate(stored, update));
 }
 
 /**
@@ -103,11 +106,15 @@ export async function createProject(
   const store = new ProjectStore(doc);
   store.initIfEmpty(settings);
   if (content) store.replaceAll(content);
-  const idb = new IndexeddbPersistence(idbName(id, 'project'), doc);
-  await whenSynced(idb);
-  // y-indexeddb writes asynchronously; give the initial state a beat to land before navigating.
-  await new Promise((r) => setTimeout(r, 60));
-  await idb.destroy();
+  try {
+    await mergeStored(id, 'project', doc);
+  } catch (err) {
+    // It would open as an empty project, and what a file brought into it would be lost.
+    console.warn('[project] a new project could not be stored', err);
+    if (token) void place?.server?.deleteProject(id, token).catch(() => {});
+    void deleteLocalProject(id);
+    throw new Error(NO_ROOM);
+  }
   const s = store.get().settings;
   registry.upsert({
     id,
@@ -155,7 +162,9 @@ async function finishMove(from: string, to: string): Promise<boolean> {
       return false;
     }
   }
-  await deleteLocalProject(from);
+  // Nobody has it open, which is how this came to be called.
+  letGoOf(from);
+  await wipe(from);
   return true;
 }
 
@@ -175,19 +184,26 @@ export async function deleteMoved(from: string, to: string): Promise<void> {
   if ((await onceClosed(from, finish)) === null) await finishMove(from, to);
 }
 
-/** The look at what published projects left behind, while it is under way: see `arrived`. */
+/** The look at what other tabs left behind, while it is under way: see `arrived`. */
 let sweeping: Promise<void> = Promise.resolve();
 
 /**
- * Finish the move of published projects whose tab was closed before it could. Called as the editor
- * starts; what is still open somewhere is left for another time.
+ * Finish what tabs were closed before they could: the move of published projects, and the deletion
+ * of others. Called as the editor starts; what is still open somewhere is left for another time.
  */
-export function sweepMoved(): Promise<void> {
-  sweeping = sweep().catch((err: unknown) => console.warn('[project] could not tidy up', err));
+export function sweepLeftovers(): Promise<void> {
+  sweeping = Promise.all([sweepMoved(), sweepDeleted()]).then(
+    () => {},
+    (err: unknown) => console.warn('[project] could not tidy up', err),
+  );
   return sweeping;
 }
 
-async function sweep(): Promise<void> {
+async function sweepDeleted(): Promise<void> {
+  for (const id of deletions.list()) await wipeUnlessKept(id, true);
+}
+
+async function sweepMoved(): Promise<void> {
   for (const { from, to, at } of moves.list()) {
     const age = Math.abs(Date.now() - at);
     if (!registry.get(to) && registry.get(from)) {
@@ -206,22 +222,64 @@ async function sweep(): Promise<void> {
   }
 }
 
-/** Wait until what is being brought to a project from the id it had before is there. */
+/**
+ * Wait until what is being brought to a project from the id it had before is there, and until what is
+ * being deleted of it is gone.
+ */
 export async function arrived(id: string): Promise<void> {
-  if (moves.list().some(({ to }) => to === id)) await sweeping;
+  if (deletions.has(id) || moves.list().some(({ to }) => to === id)) await sweeping;
 }
 
-/** Remove a project, its media and the preferences kept for it from this device. */
+/**
+ * Remove a project, its media and the preferences kept for it from this device. It leaves the list
+ * at once. Where another tab has it open, its files stay until that tab has left it: until then they
+ * are in use, and the person may choose there to keep the project (`Session.keepOnDevice`).
+ */
 export async function deleteLocalProject(id: string): Promise<void> {
+  letGoOf(id);
+  deletions.note(id);
+  // A copy this tab is still making of an imported file is one it has the project open for.
+  await stopSaving(id);
+  if (!(await wipeUnlessKept(id, true))) void wipeUnlessKept(id);
+}
+
+/** Forget what is kept by a project's id beside its files. */
+function letGoOf(id: string): void {
   registry.remove(id);
   // Deleting a project is the person letting go of it, a link the server refused included.
   registry.dropLinkAside(id);
   forgetLaneHeights(id);
+}
+
+/**
+ * Delete the files of a project that was deleted, unless it is on the list again by then. With
+ * `now` that is given up when a tab has it open. Returns whether it is done with.
+ */
+async function wipeUnlessKept(id: string, now = false): Promise<boolean> {
+  const finish = async (): Promise<void> => {
+    if (!registry.get(id)) await wipe(id);
+    deletions.forget(id);
+  };
+  const done = await onceClosed(id, finish, now);
+  // Nobody can tell in this browser whether a tab has it open.
+  if (done === null) await finish();
+  return done !== false;
+}
+
+/** How long a browser gets to delete a database before what waits for that goes on. */
+const WIPE_MS = 4000;
+
+async function wipe(id: string): Promise<void> {
   await deleteProjectMedia(id);
   for (const name of ['project', 'review']) {
     await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, WIPE_MS);
+      const done = (): void => {
+        clearTimeout(timer);
+        resolve();
+      };
       const req = indexedDB.deleteDatabase(idbName(id, name));
-      req.onsuccess = req.onerror = req.onblocked = () => resolve();
+      req.onsuccess = req.onerror = req.onblocked = done;
     });
   }
 }

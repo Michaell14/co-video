@@ -9,8 +9,10 @@
  */
 import type { MediaLocation, MediaResolver } from '@tandem/engine';
 import { errorIn, homeServer, isRefusal, type Server } from './api';
-import { oneAtATime } from './moves';
+import { guardLeaving } from './leaving';
+import { oneAtATime, openInOtherTabs } from './moves';
 import { COPY_MAX, LOOK_EVERY_BYTES, hasRoomFor } from './roomHere';
+import type { TabNews } from './tabs';
 
 export interface MediaStatus {
   /** A full local copy exists. */
@@ -21,6 +23,11 @@ export interface MediaStatus {
    * is stored.
    */
   unsaved: 'saving' | 'failed' | null;
+  /**
+   * There was a local copy, and it can no longer be read: the file was changed or moved while it was
+   * being imported, or the browser cleared its copy away. `local` is false then.
+   */
+  unreadable: boolean;
   /** 0…1 while uploading, otherwise null. */
   uploading: number | null;
   /** 0…1 while downloading, otherwise null. */
@@ -38,6 +45,7 @@ export interface MediaStatus {
 const EMPTY: MediaStatus = {
   local: false,
   unsaved: null,
+  unreadable: false,
   uploading: null,
   downloading: null,
   proxy: false,
@@ -92,8 +100,13 @@ function uploadState(res: Response, size: number): UploadState {
   return { offset, complete: false };
 }
 
-/** How writing an imported file to the device ended. */
-export type SaveResult = 'saved' | 'no-space' | 'failed';
+/**
+ * How writing an imported file to the device ended. `unreadable`: it was not the device that failed,
+ * the file itself is gone or was changed, and nothing of it is left to use. `changed`: all of it was
+ * read and is stored, and somebody wrote to it meanwhile, so it may be neither the old file nor the new.
+ */
+export type SaveResult = 'saved' | 'changed' | 'no-space' | 'failed' | 'unreadable';
+const isSaved = (result: SaveResult): boolean => result === 'saved' || result === 'changed';
 
 /** An imported file that only this page has: the device holds no copy of it, or not yet. */
 interface Unsaved {
@@ -102,6 +115,12 @@ interface Unsaved {
   cancel: AbortController;
   /** The copy is still being written. Once it is not and the entry is still here, it failed. */
   saving: boolean;
+  /** How many bytes of it are written. */
+  written: number;
+  /** The file itself cannot be read any more, and the copy under way may still have got all of it. */
+  gone: boolean;
+  /** The project still lists the file, and no server has it: this page is all there is of it. */
+  atStake: boolean;
 }
 
 /**
@@ -111,18 +130,83 @@ interface Unsaved {
  * that could not be saved stays usable for as long as the page does.
  */
 const unsaved = new Map<string, Unsaved>();
-/** Copies are written one after the other; in parallel they only compete for the same disk. */
-let saveQueue: Promise<unknown> = Promise.resolve();
+
+/** How long after a file could not be saved that is tried again. */
+const SAVE_AGAIN_MS = 60_000;
+
+/** A copy that waits to be written, or is being written. */
+interface Save {
+  size: number;
+  write: () => Promise<void>;
+}
+/** The smallest first: a photograph is not to wait for an hour of film that came in with it. */
+const waiting: Save[] = [];
+const underWay = new Set<Save>();
+
+/**
+ * Copies are written one after the other; in parallel they only compete for the same disk. A file
+ * that comes in later and is smaller than the one being written is written beside it, though.
+ */
+function writeNext(): void {
+  const next = waiting[0];
+  const [large, ...more] = underWay;
+  if (!next || more.length || (large && next.size >= large.size)) return;
+  waiting.shift();
+  underWay.add(next);
+  void next.write().finally(() => {
+    underWay.delete(next);
+    writeNext();
+  });
+  writeNext();
+}
+
+function save(size: number, write: () => Promise<SaveResult>): Promise<SaveResult> {
+  return new Promise((resolve, reject) => {
+    waiting.push({ size, write: () => write().then(resolve, reject) });
+    waiting.sort((a, b) => a.size - b.size);
+    writeNext();
+  });
+}
 
 const unsavedPrefix = (projectId: string): string => `${projectId}/`;
 
-if (typeof window !== 'undefined') {
-  // Imports are in the pool before they are on the device. Until a copy is written this tab is all
-  // it has, so closing the tab asks first, whichever screen is showing by then. A copy that failed
-  // was reported when it did, and waiting would not bring it back.
-  window.addEventListener('beforeunload', (e) => {
-    for (const held of unsaved.values()) if (held.saving) e.preventDefault();
-  });
+// Imports are in the pool before they are on the device. Until a copy is written this page is all
+// it has of a file, and for one that could not be saved it stays so. So leaving the page asks first,
+// whichever screen is showing by then.
+guardLeaving(() => (Array.from(unsaved.values()).some((held) => held.atStake) ? 'import' : null));
+
+/** Whether the bytes of a file can still be had. It may have been moved, changed or deleted since. */
+async function isReadable(file: File): Promise<boolean> {
+  try {
+    await file.slice(0, 1).arrayBuffer();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether another program has written to a file since it was chosen. One that was deleted is not changed. */
+async function isChanged(file: File): Promise<boolean> {
+  return file
+    .slice(0, 1)
+    .arrayBuffer()
+    .then(
+      () => false,
+      (err: unknown) => (err as Error)?.name !== 'NotFoundError',
+    );
+}
+
+/**
+ * Take away the entry of a file that was never written to its end. It is empty until it is. One that
+ * is not is whole: another tab was quicker.
+ */
+async function dropUnfinished(dir: FileSystemDirectoryHandle, name: string): Promise<void> {
+  try {
+    const { size } = await (await dir.getFileHandle(name)).getFile();
+    if (size === 0) await dir.removeEntry(name);
+  } catch {
+    // There is none, or it is in use.
+  }
 }
 
 async function saveToDevice(
@@ -130,19 +214,33 @@ async function saveToDevice(
   assetId: string,
   file: File,
   signal: AbortSignal,
+  written: (bytes: number) => void,
 ): Promise<SaveResult> {
   const target = await dir;
-  if (!target || signal.aborted) return 'failed';
+  if (signal.aborted) return 'failed';
+  if (!target) return (await isReadable(file)) ? 'failed' : 'unreadable';
   try {
     const { quota, usage } = await navigator.storage.estimate();
     if (quota !== undefined && usage !== undefined && file.size > quota - usage) return 'no-space';
     const handle = await target.getFileHandle(assetId, { create: true });
     // The stream writes to a temporary file that replaces the real one on close, and piping
     // aborts it when anything goes wrong: a failed copy never leaves a truncated file behind.
-    await file.stream().pipeTo(await handle.createWritable(), { signal });
-    return 'saved';
+    const count = new TransformStream<Uint8Array, Uint8Array>({
+      transform(piece, out) {
+        written(piece.byteLength);
+        out.enqueue(piece);
+      },
+    });
+    await file
+      .stream()
+      .pipeThrough(count, { signal })
+      .pipeTo(await handle.createWritable(), { signal });
+    // The browser does not stop at a file that is written to while it is read: the copy can have the
+    // beginning of what it was and the end of what it is.
+    return (await isChanged(file)) ? 'changed' : 'saved';
   } catch (err) {
-    await target.removeEntry(assetId).catch(() => {});
+    await dropUnfinished(target, assetId);
+    if (!signal.aborted && !(await isReadable(file))) return 'unreadable';
     return (err as Error)?.name === 'QuotaExceededError' ? 'no-space' : 'failed';
   }
 }
@@ -167,11 +265,23 @@ export class MediaStore {
   private readonly proxyJobs = new Map<string, AbortController>();
   /** Proxy jobs run one at a time: each one already uses every core the encoder can get. */
   private proxyQueue: Promise<unknown> = Promise.resolve();
+  /** Files that another tab has imported and that are not on the device, and which tab that is. */
+  private readonly lent = new Map<string, { file: File; from: number; failed: boolean }>();
+  /** Of the copies that are being written since the last time none was: all their bytes, and those of the ones done. */
+  private batch = { bytes: 0, done: 0 };
+  private toldAt = 0;
+  private retry: ReturnType<typeof setTimeout> | null = null;
+  /** Nothing of the project is to be on this device any more: see `leaveDevice`. */
+  private left = false;
   private destroyed = false;
   private version = 0;
 
   /** Called when an asset becomes available locally (so decoders can switch to the fast path). */
   onLocal: (assetId: string) => void = () => {};
+  /** Called when the copy of an asset on this device turned out to be gone, and with it `local`. */
+  onLost: (assetId: string) => void = () => {};
+  /** Has something for the other tabs that have the project open. */
+  onNews: (news: TabNews) => void = () => {};
   /** Called when an upload completes. */
   onUploaded: (assetId: string) => void = () => {};
   /** Called when an asset's proxy appears or goes away. */
@@ -205,6 +315,10 @@ export class MediaStore {
 
   private patch(assetId: string, p: Partial<MediaStatus>): void {
     this.status.set(assetId, { ...this.get(assetId), ...p });
+    this.tell();
+  }
+
+  private tell(): void {
     this.version++;
     for (const fn of Array.from(this.listeners)) fn();
   }
@@ -242,14 +356,14 @@ export class MediaStore {
     const mem = this.files.get(assetId);
     if (mem) return mem;
     const held = unsaved.get(this.saveKey(assetId));
-    if (held) {
+    if (held && !held.gone) {
       this.follow(assetId, held);
       return held.file;
     }
     const file = await this.readStored(assetId);
     if (!file) return null;
     this.files.set(assetId, file);
-    if (!this.get(assetId).local) this.patch(assetId, { local: true });
+    if (!this.get(assetId).local) this.patch(assetId, { local: true, unreadable: false });
     return file;
   }
 
@@ -261,7 +375,15 @@ export class MediaStore {
   async init(assetIds: string[], prune = false): Promise<void> {
     await Promise.all(assetIds.flatMap((id) => [this.readLocal(id), this.readProxy(id)]));
     void navigator.storage?.persist?.().catch(() => false);
-    if (prune) void this.prune(new Set(assetIds));
+    if (prune && !(await this.isInUse())) void this.prune(new Set(assetIds));
+  }
+
+  /**
+   * Another tab has the project open, and may be reading what this one knows nothing of: a file it
+   * is importing, or one that somebody has just taken out of the project and may bring back.
+   */
+  private async isInUse(): Promise<boolean> {
+    return (await openInOtherTabs(this.projectId)) !== false;
   }
 
   private async prune(keep: ReadonlySet<string>): Promise<void> {
@@ -300,33 +422,99 @@ export class MediaStore {
    * that survives a reload is written in the background, and the promise tells how that went.
    */
   import(assetId: string, file: File): Promise<SaveResult> {
+    this.lent.delete(assetId);
+    return this.write(assetId, {
+      file,
+      done: Promise.resolve('failed'),
+      cancel: new AbortController(),
+      saving: true,
+      written: 0,
+      gone: false,
+      atStake: true,
+    });
+  }
+
+  /** Copy a file that only this page has to the device. */
+  private write(assetId: string, held: Unsaved): Promise<SaveResult> {
     const key = this.saveKey(assetId);
-    const cancel = new AbortController();
+    const { file, cancel } = held;
     const dir = this.directory();
-    const done = saveQueue.then(() => saveToDevice(dir, assetId, file, cancel.signal));
-    saveQueue = done;
-    const held: Unsaved = { file, done, cancel, saving: true };
+    const written = (bytes: number): void => {
+      held.written += bytes;
+      this.tellNowAndThen();
+    };
+    held.saving = true;
+    held.written = 0;
+    held.done = save(file.size, () => saveToDevice(dir, assetId, file, cancel.signal, written));
     unsaved.set(key, held);
-    void done.then((result) => {
+    void held.done.then((result) => {
       held.saving = false;
-      // A file the device could not take stays where a later visit to the project finds it.
-      if (result === 'saved' && unsaved.get(key) === held) unsaved.delete(key);
+      // A file the device could not take stays where a later visit to the project finds it. One that
+      // cannot be read any more is of no use to anyone.
+      const isOver = isSaved(result) || result === 'unreadable';
+      if (isOver && unsaved.get(key) === held) unsaved.delete(key);
     });
     this.follow(assetId, held);
-    return done;
+    this.onNews({ what: 'lent', assetId, file });
+    return held.done;
+  }
+
+  /** The device did not take a file. It may have room for it later, so it is asked again now and then. */
+  private tryAgainLater(): void {
+    if (this.retry || this.destroyed) return;
+    this.retry = setTimeout(() => {
+      this.retry = null;
+      if (!this.destroyed && !this.left) this.tryAgain();
+    }, SAVE_AGAIN_MS);
+  }
+
+  private tryAgain(): void {
+    for (const [assetId, held] of this.own()) if (!held.saving) void this.write(assetId, held);
+  }
+
+  /** The files of this project that only this page has, by asset. */
+  private own(): [string, Unsaved][] {
+    const prefix = unsavedPrefix(this.projectId);
+    return Array.from(unsaved).flatMap(([key, held]) =>
+      key.startsWith(prefix) ? [[key.slice(prefix.length), held]] : [],
+    );
+  }
+
+  /** What is written changes many times a second, and is drawn a few times. */
+  private tellNowAndThen(): void {
+    const now = performance.now();
+    if (now - this.toldAt < 250) return;
+    this.toldAt = now;
+    this.tell();
   }
 
   /** The copies of this project's imported files that are still being written to the device. */
   private writing(): Unsaved[] {
-    const prefix = unsavedPrefix(this.projectId);
-    return Array.from(unsaved)
-      .filter(([key, held]) => held.saving && key.startsWith(prefix))
-      .map(([, held]) => held);
+    return this.own().flatMap(([, held]) => (held.saving ? [held] : []));
   }
 
   /** An imported file of this project is still being written to the device. */
   get saving(): boolean {
     return this.writing().length > 0;
+  }
+
+  /**
+   * How far that is: the files that are still to be written, those that another tab writes among
+   * them, and which part (0…1) of all that came in together is there, or `null` when only another tab
+   * knows. `null` when nothing is.
+   */
+  savingProgress(): { files: number; share: number | null } | null {
+    const writing = this.writing();
+    const files = writing.length + Array.from(this.lent.values()).filter(({ failed }) => !failed).length;
+    if (!files) return null;
+    const done = this.batch.done + writing.reduce((sum, held) => sum + held.written, 0);
+    return { files, share: this.batch.bytes ? Math.min(1, done / this.batch.bytes) : null };
+  }
+
+  /** How many files of the project this device did not take, and no server has. */
+  get unkept(): number {
+    const failed = this.own().filter(([, held]) => !held.saving && held.atStake).length;
+    return failed + Array.from(this.lent.values()).filter((held) => held.failed).length;
   }
 
   /** Resolves once none is: every copy has by then landed on the device, or failed and said so. */
@@ -338,16 +526,171 @@ export class MediaStore {
   /** Serve an asset from a file only this page has, and note how its save ends if one is running. */
   private follow(assetId: string, held: Unsaved): void {
     this.files.set(assetId, held.file);
-    this.patch(assetId, { local: true, unsaved: held.saving ? 'saving' : 'failed' });
-    if (!held.saving) return;
+    if (held.saving) this.batch.bytes += held.file.size;
+    this.patch(assetId, { local: true, unsaved: held.saving ? 'saving' : 'failed', unreadable: false });
+    if (!held.saving) {
+      this.tryAgainLater();
+      return;
+    }
     void held.done.then(async (result) => {
+      this.batch.done += held.file.size;
+      if (!this.writing().length) this.batch = { bytes: 0, done: 0 };
       // Read back from the device so memory no longer pins the user's original file.
-      const stored = result === 'saved' ? await this.readStored(assetId) : null;
-      // Removed or replaced while the copy was being written: nothing left to report on.
-      if (this.files.get(assetId) !== held.file) return;
-      if (stored) this.files.set(assetId, stored);
+      const stored = isSaved(result) ? await this.readStored(assetId) : null;
+      // Removed or replaced while the copy was being written: nothing left to report on. But the
+      // file may only have gone from where it was, and the copy of it is whole.
+      if (this.files.get(assetId) !== held.file) {
+        if (stored && this.get(assetId).unreadable) void this.look(assetId);
+        this.tell();
+        return;
+      }
+      if (result === 'unreadable') {
+        this.lose(assetId);
+        return;
+      }
+      if (stored) {
+        this.files.set(assetId, stored);
+        this.onNews({ what: 'media', assetId });
+      } else {
+        this.onNews({ what: 'lent', assetId, file: held.file, failed: true });
+        this.tryAgainLater();
+      }
       this.patch(assetId, { unsaved: stored ? null : 'failed' });
+      // The picture and the sound were read from the original so far, and that may have been
+      // changed or deleted once it was copied.
+      if (stored && !(await isReadable(held.file))) this.onLocal(assetId);
     });
+  }
+
+  /** The copy of an asset that was here cannot be read any more. What the server has is used instead. */
+  private lose(assetId: string): void {
+    const held = unsaved.get(this.saveKey(assetId));
+    // What only this page had is of no use to anyone now, unless a copy of it is just being written.
+    if (held?.saving) held.gone = true;
+    else unsaved.delete(this.saveKey(assetId));
+    this.files.delete(assetId);
+    this.lent.delete(assetId);
+    // The folder may have gone with it, and is made anew then.
+    if (!this.left) this.dir = null;
+    this.patch(assetId, { local: false, unsaved: null, unreadable: true });
+    this.onLost(assetId);
+  }
+
+  /**
+   * The copy of an asset that is here, once it is certain that it can be read. A file is only an
+   * address: what it leads to may have gone, or may have been replaced by another tab.
+   */
+  private async readChecked(assetId: string): Promise<File | null> {
+    const file = await this.readLocal(assetId);
+    if (!file || (await isReadable(file))) return file;
+    if (this.files.get(assetId) !== file) return this.files.get(assetId) ?? null;
+    const stored = this.get(assetId).unsaved ? null : await this.readStored(assetId);
+    if (stored && (await isReadable(stored))) {
+      this.files.set(assetId, stored);
+      return stored;
+    }
+    if (this.files.get(assetId) === file) this.lose(assetId);
+    return null;
+  }
+
+  /**
+   * What the project says of its files now. Leaving the page asks about those that only the page
+   * has: not about one that was taken out of the project, or that has reached the server. A project
+   * that is not shared any more (`isShared`) has no server to have it from.
+   */
+  noteAssets(assets: Readonly<Record<string, { uploaded: boolean }>>, isShared = true): void {
+    let changed = false;
+    for (const [assetId, held] of this.own()) {
+      const asset = assets[assetId];
+      const atStake = !!asset && !(isShared && asset.uploaded);
+      changed ||= atStake !== held.atStake;
+      held.atStake = atStake;
+    }
+    if (changed) this.tell();
+  }
+
+  // ───────────────────────────────────────────────────────── other tabs ──
+
+  /** Another tab of this project says something of its media: see `TabNews`. */
+  hear(news: TabNews, from: number): void {
+    if (news.what === 'media') void this.look(news.assetId);
+    else if (news.what === 'lent') this.borrow(news.assetId, news.file, from, news.failed);
+    else if (news.what === 'hello') this.lend();
+    else if (news.what === 'bye') this.takeOver(from);
+  }
+
+  /** Offer a tab that has just come what the device does not have yet. */
+  private lend(): void {
+    for (const [assetId, { file, saving }] of this.own())
+      this.onNews({ what: 'lent', assetId, file, failed: !saving });
+  }
+
+  /** Use a file from memory that another tab has, and is still writing to the device or could not. */
+  private borrow(assetId: string, file: File, from: number, failed = false): void {
+    const known = this.lent.has(assetId);
+    if (!known && (this.files.has(assetId) || unsaved.has(this.saveKey(assetId)))) return;
+    this.lent.set(assetId, { file, from, failed });
+    this.files.set(assetId, file);
+    this.patch(assetId, { local: true, unsaved: failed ? 'failed' : 'saving', unreadable: false });
+    if (!known) this.onLocal(assetId);
+  }
+
+  /** That tab has gone, and what it had not brought to the device is for this one to bring there. */
+  private takeOver(from: number): void {
+    for (const [assetId, held] of Array.from(this.lent)) {
+      if (held.from !== from) continue;
+      this.lent.delete(assetId);
+      void this.readStored(assetId).then((stored) => {
+        if (stored) void this.look(assetId);
+        else if (this.files.get(assetId) === held.file) void this.import(assetId, held.file);
+      });
+    }
+  }
+
+  /** What is on the device of an asset has changed, by another tab's doing. */
+  private async look(assetId: string): Promise<void> {
+    if (unsaved.has(this.saveKey(assetId))) return;
+    const before = this.files.get(assetId);
+    const stored = await this.readStored(assetId);
+    this.lent.delete(assetId);
+    if (stored) {
+      this.files.set(assetId, stored);
+      this.patch(assetId, { local: true, unsaved: null, unreadable: false });
+      if (!before || !(await isReadable(before))) this.onLocal(assetId);
+    }
+    const had = this.proxies.delete(assetId);
+    if ((await this.readProxy(assetId)) || had) {
+      this.patch(assetId, { proxy: this.proxies.has(assetId) });
+      this.onProxy(assetId);
+    }
+  }
+
+  /**
+   * The project is being deleted from this device, and this session goes on without it: nothing is
+   * written there any more, and what it had there is asked of the server. Files that only this page
+   * has are left as they are.
+   */
+  leaveDevice(): void {
+    this.left = true;
+    this.dir = Promise.resolve(null);
+    for (const assetId of Array.from(this.files.keys())) {
+      if (this.get(assetId).unsaved) continue;
+      this.files.delete(assetId);
+      this.patch(assetId, { local: false });
+      this.onLocal(assetId);
+    }
+    for (const assetId of Array.from(this.proxies.keys())) {
+      this.proxies.delete(assetId);
+      this.patch(assetId, { proxy: false });
+    }
+  }
+
+  /** It is kept on this device after all, with whatever of its files is still there or in memory. */
+  returnToDevice(): void {
+    this.left = false;
+    this.dir = null;
+    this.tryAgain();
+    for (const assetId of Array.from(this.files.keys())) void this.readChecked(assetId);
   }
 
   async remove(assetId: string): Promise<void> {
@@ -429,10 +772,11 @@ export class MediaStore {
       this.proxies.set(assetId, await handle.getFile());
       this.patch(assetId, { proxying: null, proxy: true });
       this.onProxy(assetId);
+      this.onNews({ what: 'media', assetId });
       return true;
     } catch (err) {
       // What is left is the empty file the stream was opened on, unless an earlier proxy is still there.
-      if (!this.proxies.has(assetId)) await dir?.removeEntry(name).catch(() => {});
+      if (dir) await dropUnfinished(dir, name);
       if ((err as Error)?.name === 'ProxyCancelled' || ctrl.signal.aborted)
         this.patch(assetId, { proxying: null });
       else
@@ -458,6 +802,7 @@ export class MediaStore {
     this.onProxy(assetId);
     const dir = await this.directory();
     await dir?.removeEntry(assetId + PROXY_SUFFIX).catch(() => {});
+    this.onNews({ what: 'media', assetId });
   }
 
   /** Bytes used by this project's local media. */
@@ -475,7 +820,7 @@ export class MediaStore {
    */
   resolver(uploaded: (assetId: string) => boolean, useProxy?: (assetId: string) => boolean): MediaResolver {
     return async (assetId): Promise<MediaLocation | null> => {
-      const local = await this.readLocal(assetId);
+      const local = await this.readChecked(assetId);
       if (local) {
         const proxy = useProxy?.(assetId) ? await this.readProxy(assetId) : null;
         return proxy ? { blob: local, proxy } : { blob: local };
@@ -511,7 +856,7 @@ export class MediaStore {
   async upload(assetId: string, mime: string): Promise<TransferResult> {
     const remote = this.remote;
     if (!remote || !remote.canWrite || this.uploads.has(assetId) || this.destroyed) return 'retry';
-    const file = await this.readLocal(assetId);
+    const file = await this.readChecked(assetId);
     if (!file) return 'retry';
     const ctrl = new AbortController();
     this.uploads.set(assetId, ctrl);
@@ -600,7 +945,7 @@ export class MediaStore {
   async download(assetId: string, size = 0): Promise<TransferResult> {
     const remote = this.remote;
     if (!remote || this.downloads.has(assetId) || this.destroyed) return 'retry';
-    if (await this.readLocal(assetId)) return 'done';
+    if (await this.readChecked(assetId)) return 'done';
     const dir = await this.directory();
     if (!dir) return 'failed';
     const ctrl = new AbortController();
@@ -663,13 +1008,13 @@ export class MediaStore {
       }
       await writable.close();
       this.files.set(assetId, await handle.getFile());
-      this.patch(assetId, { downloading: null, local: true });
+      this.patch(assetId, { downloading: null, local: true, unreadable: false });
       this.onLocal(assetId);
       return 'done';
     } catch (err) {
       // Let go of the temporary file first; the entry cannot be removed while the stream holds it.
       await writable?.abort().catch(() => {});
-      await dir.removeEntry(assetId).catch(() => {});
+      await dropUnfinished(dir, assetId);
       this.patch(assetId, { downloading: null });
       return ctrl.signal.aborted ? 'retry' : this.transferFailed(assetId, err, 'Download');
     } finally {
@@ -685,6 +1030,7 @@ export class MediaStore {
 
   destroy(): void {
     this.destroyed = true;
+    if (this.retry) clearTimeout(this.retry);
     for (const c of this.uploads.values()) c.abort();
     for (const c of this.downloads.values()) c.abort();
     for (const c of this.proxyJobs.values()) c.abort();
@@ -692,11 +1038,11 @@ export class MediaStore {
   }
 }
 
-/** Delete all locally stored media for a project. */
-export async function deleteProjectMedia(projectId: string): Promise<void> {
-  // Files held for a later visit to the project have nothing left to be held for. A copy that is
-  // still being written is stopped and waited for: while a file in it is open for writing the
-  // directory cannot be removed, and would stay on the device with nothing left that knows of it.
+/**
+ * Let go of the imported files of a project that only this page has: they were held for a later visit
+ * to it, and there will be none. A copy that is still being written is stopped and waited for.
+ */
+export async function stopSaving(projectId: string): Promise<void> {
   const prefix = unsavedPrefix(projectId);
   const writing: Promise<SaveResult>[] = [];
   for (const [key, held] of Array.from(unsaved)) {
@@ -706,6 +1052,13 @@ export async function deleteProjectMedia(projectId: string): Promise<void> {
     if (held.saving) writing.push(held.done);
   }
   await Promise.all(writing);
+}
+
+/** Delete all locally stored media for a project. */
+export async function deleteProjectMedia(projectId: string): Promise<void> {
+  // While a file in it is open for writing the directory cannot be removed, and would stay on the
+  // device with nothing left that knows of it.
+  await stopSaving(projectId);
   try {
     const root = await navigator.storage.getDirectory();
     const app = await root.getDirectoryHandle('tandem', { create: true });

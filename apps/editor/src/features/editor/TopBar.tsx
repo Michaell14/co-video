@@ -40,6 +40,7 @@ import { isHosted } from '../../session/api';
 import { isOverInternet, ownServer } from '../../session/ownServer';
 import { registry } from '../../session/registry';
 import { atStart, type ServerName } from '../../session/serverName';
+import { isUnkept } from '../../session/session';
 import { NEEDS_NEWER_VERSION } from '../../session/sync';
 import { NEWER_NOTICE } from '../../state/access';
 import { cmd } from '../../state/commands';
@@ -52,6 +53,7 @@ import { inside, openedBy } from '../collab/place';
 import { openGuide } from '../guide/state';
 import { askToDeleteForEveryone, ownsProject } from '../home/deletion';
 import { useLasting } from '../share/useLasting';
+import { useOnDevice } from './onDevice';
 
 /** What a person in the project may do, as the Share dialog words the access a link gives. */
 const ACCESS: Record<Role, string> = {
@@ -140,7 +142,10 @@ export function TopBar() {
   // The project is on somebody's computer, and that is out of reach: a matter of its own, which the
   // Share dialog has the way out of.
   const away = isHosted() && meta.shared && meta.away !== null && meta.notSaving === null;
-  const status = !meta.shared
+  // Work that is stored nowhere is not on its way to the others either: what this device says of it
+  // comes before what the connection does, which would promise that it is kept here meanwhile.
+  const shared = meta.shared && !isUnkept(meta);
+  const status = !shared
     ? meta.refusedLink !== null
       ? 'refused'
       : outdated
@@ -158,6 +163,7 @@ export function TopBar() {
   // Edits reach the others at once, media only when its upload is through: say which it is.
   const media = useUploads();
   const uploads = status === 'connected' ? media : 'done';
+  const device = useOnDevice();
   // A build that does not read the project as it is written is not only kept from saving to it: it
   // is sent nothing of it either, and waiting changes nothing. The sentence itself is the tooltip.
   const unsavedLabel =
@@ -169,7 +175,7 @@ export function TopBar() {
   const stopped = session.whereabouts?.whose === 'mine' && !isOverInternet(ownServer.get());
   const statusLabel =
     status === 'local'
-      ? 'Saved on this device'
+      ? device.label
       : status === 'away'
         ? awayLabel(stopped, canEdit(meta.role))
         : status === 'refused'
@@ -210,7 +216,9 @@ export function TopBar() {
                 ? `Your edits are synced, but some media has not reached ${server.short}. The media pool marks the files; click a mark to try again.`
                 : uploads === 'running'
                   ? 'Your edits are synced. Collaborators see the media as soon as its upload is through.'
-                  : statusLabel;
+                  : status === 'local'
+                    ? device.tip
+                    : statusLabel;
 
   return (
     <header className="topbar">
@@ -428,7 +436,13 @@ export function TopBar() {
             <span>{statusLabel}</span>
           </button>
         ) : (
-          <div className="conn" data-status={status} data-uploads={uploads} {...tip(statusTip)}>
+          <div
+            className="conn"
+            data-status={status}
+            data-uploads={uploads}
+            data-device={status === 'local' ? device.state : undefined}
+            {...tip(statusTip)}
+          >
             <i />
             <span>{statusLabel}</span>
           </div>
