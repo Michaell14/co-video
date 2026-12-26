@@ -268,7 +268,7 @@ function Ducking({
     >
       <DrawerRow
         label="Amount"
-        name="How far it goes down"
+        name="Amount, how far it goes down"
         value={duck.amount}
         min={-40}
         max={0}
@@ -280,7 +280,7 @@ function Ducking({
       />
       <DrawerRow
         label="Fade down"
-        name="How long it takes to go down"
+        name="Fade down, how long it takes to go down"
         value={duck.down}
         min={0.05}
         max={3}
@@ -293,7 +293,7 @@ function Ducking({
       />
       <DrawerRow
         label="Fade up"
-        name="How long it takes to come back"
+        name="Fade up, how long it takes to come back"
         value={duck.up}
         min={0.05}
         max={5}

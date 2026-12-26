@@ -293,7 +293,8 @@ test.describe('the master', () => {
     await expect(drawer(page)).toContainText('Off: loud moments can crackle.');
     const ceiling = drawer(page).getByRole('group', { name: 'Limiter' });
     await expect(ceiling).toHaveAccessibleDescription('Switch it on first');
-    await page.keyboard.press('Tab');
+    // From the drawer itself: on a button with a tip the first Escape would only take the tip away.
+    await expect(drawer(page)).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(drawer(page)).toHaveCount(0);
     await expect(lufs).toBeFocused();

@@ -38,6 +38,7 @@ export function MixerDrawer({
       className="mixer__fx"
       role="group"
       aria-label={name}
+      tabIndex={-1}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || e.defaultPrevented) return;
         e.stopPropagation();

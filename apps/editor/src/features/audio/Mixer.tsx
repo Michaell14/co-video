@@ -1,5 +1,5 @@
 import { SlidersHorizontal, VolumeOff } from 'lucide-react';
-import { useCallback, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import {
   MAIN,
   missesSound,
@@ -15,6 +15,7 @@ import { ducks } from '../../state/ducking';
 import { beginGesture, commit } from '../../state/props';
 import { useUI, type MixerDrawer, type SeqLevel } from '../../state/ui';
 import { cx, Slider, tip } from '../../ui/core';
+import { usingKeyboard } from '../../ui/layers';
 import { heardInside } from '../timeline/compoundLook';
 import type { Levels } from '../timeline/levels';
 import { Meter } from './LevelMeter';
@@ -59,6 +60,18 @@ export function Mixer() {
   const fxTrack = drawer?.kind === 'track' ? audio.find((t) => t.id === drawer.id) : undefined;
   const strips = useRef<HTMLDivElement>(null);
   const show = (next: MixerDrawer | null) => useUI.getState().set({ mixerDrawer: next });
+  // Between the button of a strip and its drawer stand all the strips after it. Whoever opens one by
+  // key is taken into it, and has not to walk past them.
+  const enter = useRef(false);
+  const open = (next: MixerDrawer | null) => {
+    enter.current = !!next && usingKeyboard();
+    show(next);
+  };
+  useLayoutEffect(() => {
+    if (!enter.current) return;
+    enter.current = false;
+    strips.current?.parentElement?.querySelector<HTMLElement>('.mixer__fx')?.focus({ preventScroll: true });
+  }, [drawer]);
   // The keyboard goes back to the button that opened the drawer, and not off the page with it.
   const close = () => {
     const opens = drawer?.kind === 'track' ? drawer.id : 'master';
@@ -92,7 +105,7 @@ export function Mixer() {
               track={t}
               label={trackLabel(project, t)}
               fxOpen={t.id === fxTrack?.id}
-              onFx={() => show(t.id === fxTrack?.id ? null : { kind: 'track', id: t.id })}
+              onFx={() => open(t.id === fxTrack?.id ? null : { kind: 'track', id: t.id })}
               readOnly={readOnly}
             />
           ))}
@@ -107,7 +120,7 @@ export function Mixer() {
           )}
           <MasterStrip
             open={drawer?.kind === 'master'}
-            onOpen={() => show(drawer?.kind === 'master' ? null : { kind: 'master' })}
+            onOpen={() => open(drawer?.kind === 'master' ? null : { kind: 'master' })}
             readOnly={readOnly}
           />
         </div>

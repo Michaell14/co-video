@@ -98,3 +98,41 @@ test('a video that goes over with the limiter off is told by how much, before an
   await expect(drawer.getByText('Not needed right now.')).toBeVisible();
   expect(problems(errors)).toEqual([]);
 });
+
+test('the drawer of a track takes the keyboard in, and gives it back', async ({ page }) => {
+  await songs(page);
+  await inPage(page, (t) => {
+    t.session.store.commit([
+      { op: 'updateTrack', id: 'a1', patch: { duck: { enabled: true, amount: -12, down: 0.3, up: 0.6 } } },
+    ]);
+    t.cmd.addTrack('audio');
+    t.cmd.addTrack('audio');
+    t.ui.getState().set({ workspace: 'audio' });
+  });
+  const button = page.getByRole('button', { name: 'EQ, compressor and ducking, A1' });
+  const drawer = page.getByRole('group', { name: 'EQ, compressor and ducking for A1' });
+  await button.focus();
+  await page.keyboard.press('Enter');
+  // The strips of the other tracks and of the master stand between the two.
+  await expect(drawer).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(drawer.getByRole('button', { name: 'Close' })).toBeFocused();
+  // What stands beside a control is a part of what it is called: that is what is said to a computer.
+  for (const [label, name] of [
+    ['Amount', 'Amount, how far it goes down'],
+    ['Fade down', 'Fade down, how long it takes to go down'],
+    ['Fade up', 'Fade up, how long it takes to come back'],
+  ]) {
+    await expect(drawer.getByText(label, { exact: true })).toBeVisible();
+    await expect(drawer.getByRole('slider', { name, exact: true })).toHaveCount(1);
+  }
+  // Not from Close, which has a tip that the first Escape would take away.
+  await drawer.getByRole('slider').last().focus();
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+  await expect(button).toBeFocused();
+  // Opened with the pointer it leaves the keyboard where it was.
+  await button.click();
+  await expect(drawer).toBeVisible();
+  await expect(drawer).not.toBeFocused();
+});
