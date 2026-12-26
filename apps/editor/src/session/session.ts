@@ -21,6 +21,7 @@ import {
   type ControlMessage,
   type DocKind,
   type Edit,
+  type ID,
   type OpenStep,
   type PresenceNews,
   type PresenceState,
@@ -79,7 +80,13 @@ import { importedAt, madeAt } from './imported';
 import { guardLeaving, type Stake } from './leaving';
 import type { ProjectLink } from './links';
 import { broughtBack, LostAssets } from './lostAssets';
-import { copyAllProjectMedia, MediaStore, moveProjectMedia, type TransferResult } from './mediaStore';
+import {
+  copyAllProjectMedia,
+  MediaStore,
+  moveProjectMedia,
+  type SaveResult,
+  type TransferResult,
+} from './mediaStore';
 import { holdOpen, moves, oneAtATime } from './moves';
 import { ownServer, serverOfOwn } from './ownServer';
 import {
@@ -103,6 +110,7 @@ import { COPIES_OF_OTHERS_MAX, withinRoom } from './roomHere';
 import { atStart, cannotReach, nameServer, type ServerName } from './serverName';
 import { NEEDS_NEWER_VERSION, SyncProvider, type SyncStatus } from './sync';
 import { keepUploads, repointEdits, soonestFirst, TransferQueue, type Transfer } from './transfers';
+import { Unstored } from './unstored';
 import { copyOfProject } from './whole';
 
 type Listener = () => void;
@@ -408,6 +416,12 @@ export class Session {
   private destroyed = false;
   /** The imports whose files are still being read. */
   private readonly importing = new Set<Promise<unknown>>();
+  /** What the person is told of imported files that this device did not take. */
+  private readonly unstored = new Unstored({
+    busy: () => this.importing.size > 0 || this.media.saving,
+    holds: (id, result) => this.lacksCopy(id, result),
+    say: (text) => toast(text, 'error'),
+  });
   /** Aborted when the session closes, so no request outlives it. */
   private readonly closing = new AbortController();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2621,32 +2635,21 @@ export class Session {
       this.announcePending();
     }
     void this.media.import(asset.id, file).then((result) => {
-      if (result === 'saved' || !this.store.get().assets[asset.id]) return;
-      if (result === 'changed') {
-        toast(
-          `“${asset.name}” was changed while it was being imported, so its copy may be damaged. Choose “Replace media…” from its menu in the media pool.`,
-          'error',
-        );
-        return;
-      }
-      if (result === 'unreadable') {
-        toast(
-          `“${asset.name}” was changed or moved while it was being imported, so there is no copy of it. Choose “Relink media…” from its menu in the media pool.`,
-          'error',
-        );
-        return;
-      }
-      // The project is not kept here, or it is at another id by now, where the file goes along. The
-      // server gets it either way, and leaving the page asks until it has.
-      if (this.meta.leftDevice || this.meta.movedTo) return;
-      toast(
-        (result === 'no-space'
-          ? `There is no room on this device to keep “${asset.name}”.`
-          : `“${asset.name}” could not be saved on this device.`) +
-          ' Keep this page open: it stays usable here, and saving it is tried again.',
-        'error',
-      );
+      if (result !== 'saved') this.unstored.add(asset, result);
     });
+  }
+
+  /** Whether an imported file is still without a good copy on this device, and that is worth a word. */
+  private lacksCopy(id: ID, result: SaveResult): boolean {
+    const asset = this.store.root().assets[id];
+    if (!asset) return false;
+    if (result === 'changed') return true;
+    if (this.meta.shared && asset.uploaded) return false;
+    if (result === 'unreadable') return true;
+    // The project is not kept here, or it is at another id by now, where the file goes along. The
+    // server gets it either way, and leaving the page asks until it has.
+    if (this.meta.leftDevice || this.meta.movedTo) return false;
+    return this.media.get(id).unsaved === 'failed';
   }
 
   /**
