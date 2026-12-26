@@ -1,5 +1,6 @@
 /** The files of a project on this device: what is written first, what is said of it, and what goes away. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Server } from '../src/session/api';
 import type { MediaStore as Store } from '../src/session/mediaStore';
 import type { TabNews } from '../src/session/tabs';
 import { Folder, Loose } from './folders';
@@ -242,6 +243,28 @@ describe('a file that goes away', () => {
     }
     expect(results).toEqual(['changed', 'saved']);
     expect(leaving()).toBe(false);
+  });
+
+  it('while it is being uploaded is not said to be waiting for the connection', async () => {
+    const device = await folder();
+    const store = new MediaStore('p1');
+    const original = file('a.png');
+    expect(await store.import('a', original)).toBe('saved');
+    await settle();
+    // The browser ends a request whose file has gone as it ends one that lost its connection.
+    const server = {
+      probeMedia: () => Promise.resolve(new Response(null, { status: 404 })),
+      putMedia: () => {
+        for (const stored of device.files.values()) stored.gone = true;
+        return Promise.reject(new TypeError('Failed to fetch'));
+      },
+    } as unknown as Server;
+    store.setRemote({ projectId: 'p1', token: 't', canWrite: true, server });
+    expect(await store.upload('a', 'image/png')).toBe('retry');
+    expect(store.get('a').transferError).toBe('Upload interrupted');
+    // Tried again it turns out what it was, and that is all that is left to say.
+    expect(await store.upload('a', 'image/png')).toBe('retry');
+    expect(store.get('a')).toMatchObject({ local: false, unreadable: true, transferError: null });
   });
 
   it('that only the page had asks for nothing any more', async () => {

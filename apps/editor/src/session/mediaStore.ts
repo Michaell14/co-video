@@ -577,7 +577,8 @@ export class MediaStore {
     this.lent.delete(assetId);
     // The folder may have gone with it, and is made anew then.
     if (!this.left) this.dir = null;
-    this.patch(assetId, { local: false, unsaved: null, unreadable: true });
+    // An upload that broke off over this is not one to try again.
+    this.patch(assetId, { local: false, unsaved: null, unreadable: true, transferError: null });
     this.onLost(assetId);
   }
 
