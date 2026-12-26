@@ -502,6 +502,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       const result = await exportProject(session.store.root(), resolver, settings, {
         writable,
         signal: ctrl.signal,
+        speech: session.speech,
         withoutServer: known.some(isUnreachable),
         serverName: session.serverName.none ? null : session.serverName.short,
         onProgress: (progress) => {
