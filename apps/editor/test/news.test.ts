@@ -261,6 +261,10 @@ describe('asking before a version is restored', () => {
 
   it('keeps the name of the version it makes within what the server takes', () => {
     expect(beforeRestoring('Rough cut')).toBe('Before restoring “Rough cut”');
+    // There and back again.
+    const again = beforeRestoring(beforeRestoring('Rough cut'));
+    expect(again).toBe('Before restoring an earlier state');
+    expect(beforeRestoring(again)).toBe(again);
     expect(beforeRestoring('n'.repeat(200))).toHaveLength(200);
     expect(beforeRestoring('n'.repeat(200)).endsWith('n”')).toBe(true);
   });

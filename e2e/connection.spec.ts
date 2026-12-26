@@ -79,12 +79,13 @@ test.describe('a connection that goes', () => {
     await expect(status(ada.page)).toHaveText('All changes synced');
 
     for (const { page } of [vic, cleo]) await cutWire(page);
-    // A comment is on its way like any change, though it travels on a line of its own.
+    // A comment is on its way like any change, though it travels on a line of its own. It is said at
+    // once, and not only when the line of the project has been silent for a while.
     await cleo.page.evaluate(() => {
       const { review } = (window as any).tandem.session;
       review.add({ text: 'Louder', frame: 0, authorId: 'cleo', authorName: 'Cleo', authorColor: '#4dabf7' });
     });
-    await expect(status(cleo.page)).toHaveText('Syncing… · comment only');
+    await expect(status(cleo.page)).toHaveText('Syncing… · comment only', { timeout: 1500 });
     for (const { page } of [vic, cleo]) await saysOffline(page);
     await expect(status(vic.page)).toHaveText('Reconnecting… · view only', { timeout: 8000 });
     await expect(status(vic.page)).toHaveText('Offline, showing the last state · view only');

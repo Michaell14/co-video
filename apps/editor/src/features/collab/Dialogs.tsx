@@ -22,9 +22,13 @@ const SETTLE_MS = 8000;
 /** As long as the server lets the name of a version be. */
 const MAX_VERSION_NAME = 200;
 
-/** What the project is saved as before the version `name` takes its place. */
+/**
+ * What the project is saved as before the version `name` takes its place. Going back and forth
+ * restores what was itself saved like this, and does not make the name longer each time.
+ */
 export const beforeRestoring = (name: string): string => {
   const said = (what: string) => `Before restoring “${what}”`;
+  if (name.startsWith('Before restoring ')) return 'Before restoring an earlier state';
   return said(name.slice(0, MAX_VERSION_NAME - said('').length));
 };
 
@@ -124,10 +128,7 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
       if (refused()) return;
       // All of the version takes the place of all of the project, whichever timeline is open.
       session.replaceProject(project, v.name);
-      toast(
-        `Restored “${v.name}”. The project as it was is kept as “${beforeRestoring(v.name)}”.`,
-        'success',
-      );
+      toast(`Restored “${v.name}”. The project as it was before is kept as a version.`, 'success');
       onClose();
     } catch (err) {
       toast(whyFailed(err, where, 'Could not restore version'), 'error');
