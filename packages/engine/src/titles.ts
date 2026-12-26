@@ -193,9 +193,11 @@ export function placeTitles(titles: readonly TitleIn[], to: FrameShape): Map<ID,
   for (const group of groups.values()) {
     const { from, clip: one } = group[0];
     const ratio = Math.min(1, letterShare(to) / letterShare(from));
-    const were = group
-      .map(({ clip }) => ({ clip, at: moments(clip).filter((f) => inside(titleSeen(clip, from, f))) }))
-      .filter((g) => g.at.length > 0);
+    // The moments at which each of them was inside. One that never was asks for nothing.
+    const were = group.map(({ clip }) => ({
+      clip,
+      at: moments(clip).filter((f) => inside(titleSeen(clip, from, f))),
+    }));
     const sized = (clip: Clip, size: number): Clip => ({ ...clip, text: { ...clip.text!, size } });
     const lost = were.some(({ clip, at }) =>
       at.some((f) => {

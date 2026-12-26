@@ -612,15 +612,22 @@ test.describe('player: trying looks on', () => {
         const small = kit.at(new Uint8Array(picture!.data.buffer), x, y, 192);
         return Math.max(...kit.at(seen, x, y).map((v: number, i: number) => Math.abs(v - small[i])));
       });
-      const gone = kit.project([{ ...pic, id: 'gone' }], [{ assetId: 'gone' }]);
-      const before = player.drawnFrames;
-      player.setProject(gone);
-      while (player.drawnFrames === before) await new Promise((res) => setTimeout(res, 20));
-      const missing = await player.picture([]);
+      const next = async (project: any): Promise<ImageData | null> => {
+        const before = player.drawnFrames;
+        player.setProject(project);
+        while (player.drawnFrames === before) await new Promise((res) => setTimeout(res, 20));
+        return player.picture([]);
+      };
+      const shape = { ...lab.core.DEFAULT_SHAPE, fill: '#557799' };
+      const even = await next(kit.project([], [{ type: 'solid', shape }], { colorMode: 'hdr-pq' }));
+      const shades = new Set(new Uint32Array(even!.data.buffer)).size;
+      const missing = await next(kit.project([{ ...pic, id: 'gone' }], [{ assetId: 'gone' }]));
       player.dispose();
-      return { colours, missing };
+      return { colours, shades, missing };
     });
     for (const off of r.colours) expect(off).toBeLessThan(6);
+    // Without the fine noise the viewer hides steps with: a look with contrast would bring it out.
+    expect(r.shades).toBe(1);
     expect(r.missing).toBeNull();
   });
 });

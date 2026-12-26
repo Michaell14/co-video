@@ -93,6 +93,9 @@ describe('a title that grows upwards', () => {
     const seen = titleSeen(title({ ...two, grow: 'up' }, { y: 0.3 }), WIDE, 45);
     expect(seen.y1).toBeCloseTo(0.8);
     expect(seen.y0).toBeCloseTo(0.6);
+    // Also where it is made larger around another point than its middle.
+    const around = title({ ...two, grow: 'up' }, { y: 0.3, anchorY: 0.2, scaleX: 1.5, scaleY: 1.5 });
+    expect(titleSeen(around, WIDE, 45).y1).toBeCloseTo(0.8);
     const middle = titleSeen(title(two, { y: 0.3 }), WIDE, 45);
     expect([middle.y0, middle.y1].map((y) => Math.round(y * 1000))).toEqual([700, 900]);
   });
@@ -170,10 +173,31 @@ describe('titles in a frame of another shape', () => {
   it('are not moved along an axis that keyframes move them on', () => {
     const clip = title(
       { content: 'Name', size: 0.05 },
-      { y: 0.3, x: -0.42, keyframes: { x: [key(0, -1), key(30, -0.42)] } },
+      { y: 0.3, x: -0.45, keyframes: { x: [key(0, -1), key(30, -0.45)] } },
     );
     const { x, y } = place([clip], TALL).get(clip.id)!;
-    expect([x, y]).toEqual([-0.42, 0.3]);
+    expect([x, y]).toEqual([-0.45, 0.3]);
+    expect(place([{ ...clip, keyframes: {} }], TALL).get(clip.id)!.x).toBeGreaterThan(-0.4);
+  });
+
+  it('that take more lines than before get the smaller letters of the new frame', () => {
+    // Thirty letters at a twentieth are one line of 0.42 in the wide frame, and two in the tall one.
+    const said = title({ content: 'Nobody has said that to me yet', size: 0.05, boxWidth: 0.8 });
+    expect([WIDE, TALL].map((s) => titleSeen(said, s, 45).lines)).toEqual([1, 2]);
+    expect(fitsIn(said, TALL)).toBe(true);
+    expect(place([said], TALL).get(said.id)!.size).toBe(0.039);
+    // Letters are as large in a square frame as in a wide one, so there it is only wrapped.
+    const long = title({
+      content: 'Nobody has said that to me yet, and now it is too late',
+      size: 0.05,
+      boxWidth: 0.8,
+    });
+    expect([WIDE, SQUARE].map((s) => titleSeen(long, s, 45).lines)).toEqual([1, 2]);
+    expect(place([long], SQUARE).get(long.id)!.size).toBe(0.05);
+    // Also where a line of it goes nearly from edge to edge.
+    const broad = title({ content: `${'m'.repeat(38)} ${'m'.repeat(30)}`, size: 0.05, boxWidth: 1 });
+    expect([WIDE, SQUARE].map((s) => titleSeen(broad, s, 45).lines)).toEqual([1, 2]);
+    expect(place([broad], SQUARE).get(broad.id)!.size).toBe(0.05);
   });
 
   it('go to the safe edge of the new frame when they stood on that of the old one', () => {
