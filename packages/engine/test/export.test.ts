@@ -4,6 +4,7 @@ import {
   describeProblem,
   encoderAccepts,
   videoEncoding,
+  warningLog,
   type ExportProblem,
   type VideoEncodingSettings,
 } from '../src/export';
@@ -136,6 +137,30 @@ describe('encoderAccepts', () => {
     // H.264 has no odd sizes.
     expect(await encoderAccepts(settings({ width: 1919 }))).toBe(false);
     expect(asked).toHaveLength(0);
+  });
+});
+
+describe('warningLog', () => {
+  const picture = { clipId: 'c1', assetId: 'a1', part: 'video', reason: 'decode-error' } as const;
+
+  it('tells of a stretch once, and of one that turns out to be the rest as that', () => {
+    const told: string[] = [];
+    const { warnings, add } = warningLog(emptyProject(), (w) => told.push(`${w.lost} ${w.frame}`));
+    for (const frame of [40, 41, 42]) add({ ...picture, lost: 'stretch', from: 1.3 }, frame);
+    expect(warnings).toMatchObject([{ lost: 'stretch', frame: 40 }]);
+    for (const frame of [60, 61]) add({ ...picture, lost: 'rest', from: 1.3 }, frame);
+    // Said of the same place in the film, and in the words for it.
+    expect(warnings).toMatchObject([{ lost: 'rest', frame: 40 }]);
+    expect(warnings[0].message).toContain('stopped decoding');
+    expect(told).toEqual(['stretch 40']);
+  });
+
+  it('tells apart a stretch and, further on, a place from which there is nothing more', () => {
+    const { warnings, add } = warningLog(emptyProject());
+    add({ ...picture, lost: 'stretch', from: 1.3 }, 40);
+    add({ ...picture, lost: 'stretch', from: 2.3 }, 70);
+    add({ ...picture, lost: 'rest', from: 3.3 }, 100);
+    expect(warnings.map((w) => `${w.lost} ${w.frame}`)).toEqual(['stretch 40', 'rest 100']);
   });
 });
 

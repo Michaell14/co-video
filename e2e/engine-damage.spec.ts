@@ -472,6 +472,9 @@ test('the preview plays on past damage, knows where it is, and an export names i
     };
     const out = await lab.exportBase64(project, { ...settings, includeAudio: false });
     compositor.render = render;
+    // Of a part of the film that ends within the damage, all of the rest is without a picture.
+    const range = { in: 10, out: 50 };
+    const part = await lab.exportBase64(project, { ...settings, includeAudio: false, range });
 
     let starts = 0;
     const sink = engine.VideoSampleSink.prototype;
@@ -501,7 +504,16 @@ test('the preview plays on past damage, knows where it is, and an export names i
     player.dispose();
     canvas.remove();
     sink.samples = samples;
-    return { drawn, frames: out.frames, warnings: out.warnings, reported: out.reported, played, told, at };
+    return {
+      drawn,
+      frames: out.frames,
+      warnings: out.warnings,
+      reported: out.reported,
+      part,
+      played,
+      told,
+      at,
+    };
   }, EXPORT);
   expect(r.frames).toBe(FRAMES);
   expect(r.drawn.slice(60)).toEqual(whole(60));
@@ -518,6 +530,8 @@ test('the preview plays on past damage, knows where it is, and an export names i
   expect(r.reported).toHaveLength(1);
   expect(r.warnings[0].frame).toBeGreaterThan(35);
   expect(r.warnings[0].frame).toBeLessThan(42);
+  expect(r.part.frames).toBe(40);
+  expect(r.part.warnings).toMatchObject([{ part: 'video', lost: 'rest', frame: r.warnings[0].frame }]);
 
   expect(r.played.frame).toBeGreaterThanOrEqual(100);
   expect(r.played.losses).toMatchObject([{ cause: expect.any(String) }]);

@@ -524,7 +524,7 @@ export function describeProblem(
  * for every file used inside it: each of those is told of once under it, however many clips in the
  * compound use the file and however often they are shown.
  */
-function warningLog(project: Project, onWarning?: (w: ExportWarning) => void, server?: string | null) {
+export function warningLog(project: Project, onWarning?: (w: ExportWarning) => void, server?: string | null) {
   const warnings: ExportWarning[] = [];
   const seen = new Set<string>();
   /** The stretches of picture told of, by the clip and where in the file they begin. */

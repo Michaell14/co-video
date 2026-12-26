@@ -510,6 +510,8 @@ test.describe('a proxy of a video that is see-through in places', () => {
       page.getByRole('menuitem', { name: 'No proxy: it would lose the transparency' }),
     ).toBeDisabled();
     await expect(page.getByRole('menuitem', { name: 'Create proxy' })).toHaveCount(0);
+    // Nor is it tried over and over with the others.
+    expect(await page.evaluate(() => (window as any).tandem.session.createProxies())).toBe(0);
   });
 
   test('is made anew where an earlier one had lost it', async ({ page }) => {
