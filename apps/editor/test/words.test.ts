@@ -10,16 +10,6 @@ const phrases = (key: string): string[] => WORDS[key].split(',').map((p) => p.tr
 
 /** Commands whose words are here before they are. A command that has come has to leave this list. */
 const TO_COME = [
-  'import-captions',
-  'frame-vertical',
-  'frame-square',
-  'frame-portrait',
-  'frame-wide',
-  'fit-cover',
-  'fit-blur',
-  'fit-contain',
-  'fit-all-cover',
-  'fit-all-blur',
   'edit-size',
   'edit-rotation',
   'edit-opacity',

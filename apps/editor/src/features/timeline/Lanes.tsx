@@ -1770,7 +1770,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
     }
     const make = (on: Project, at: { frame: number; videoTrackId?: ID }): OpResult => {
       const o = { frame: at.frame, trackId: at.videoTrackId };
-      if (payload.kind === 'text') return addGenerator(on, 'text', { ...o, text: payload.text });
+      if (payload.kind === 'text')
+        return addGenerator(on, 'text', { ...o, text: payload.text, init: payload.init });
       if (payload.kind === 'shape') return addGenerator(on, 'shape', { ...o, shape: payload.shape });
       return addGenerator(on, payload.type, o);
     };
@@ -1851,6 +1852,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
       cmd.sayReplaced(before, plan.lost ?? []);
       if (payload.kind === 'text' && plan.select?.length) cmd.editText(plan.select[0]);
       else if (plan.select) cmd.selectAdded(before, plan.select);
+      cmd.offerShapeOf(before, plan.select ?? []);
     }
     return true;
   };

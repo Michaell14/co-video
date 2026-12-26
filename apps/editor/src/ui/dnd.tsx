@@ -6,7 +6,7 @@
 import { Ban, GripVertical } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { create } from 'zustand';
-import type { ShapeProps, TextProps } from '@tandem/core';
+import type { Clip, ShapeProps, TextProps } from '@tandem/core';
 import { isDoublePress, type Press } from './press';
 
 export type DragPayload =
@@ -24,7 +24,8 @@ export type DragPayload =
   | { kind: 'files'; files: File[]; types: string[] }
   | { kind: 'effect'; type: string }
   | { kind: 'transition'; type: string }
-  | { kind: 'text'; text: Partial<TextProps> }
+  /** A title, with where it stands and what else its clip begins with. */
+  | { kind: 'text'; text: Partial<TextProps>; init: Partial<Clip> }
   | { kind: 'shape'; shape: Partial<ShapeProps> }
   | { kind: 'generator'; type: 'solid' | 'adjustment' }
   /** A compound clip of the library, by the sequence it shows. */

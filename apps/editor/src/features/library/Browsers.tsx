@@ -1,6 +1,8 @@
 /** Titles, effects and transitions in the library. */
 import { Layers, Square } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  DEFAULT_TEXT,
   EFFECT_CATEGORIES,
   EFFECTS,
   TRANSITION_CATEGORIES,
@@ -8,6 +10,8 @@ import {
   type EffectDef,
   type TransitionDef,
 } from '@tandem/core';
+import { titleFonts, type FrameShape } from '@tandem/engine';
+import { useProject } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { useUI } from '../../state/ui';
 import { tip } from '../../ui/core';
@@ -16,12 +20,34 @@ import { asEffect, asGenerator, asShape, asTitle, asTransition, noMatch } from '
 import { FoundStatus, KindChips, LeadsOn, SearchBar, useBrowser } from './Browser';
 import { FxThumb } from './fxPreview';
 import { tile, TileGrid } from './TileGrid';
-import { GENERATORS, SHAPES, TEXT_PRESETS } from './titles';
+import { GENERATORS, shapeFor, SHAPES, TEXT_PRESETS, titleFor, type TextPreset } from './titles';
 
 // ──────────────────────────────────────────────────────────────── titles ──
 
+/** The titles of the library as they go into the frame of this project. */
+function useTitles(): { frame: FrameShape; ready: (preset: TextPreset) => ReturnType<typeof titleFor> } {
+  const width = useProject((p) => p.settings.width);
+  const height = useProject((p) => p.settings.height);
+  // They are measured, and what is measured before its typeface is there is another title.
+  const [fonts, setFonts] = useState(0);
+  useEffect(() => {
+    let here = true;
+    const texts = TEXT_PRESETS.map((t) => ({ ...DEFAULT_TEXT, ...t.text }));
+    void titleFonts(texts)?.then(() => here && setFonts(1));
+    return () => {
+      here = false;
+    };
+  }, []);
+  return useMemo(() => {
+    const frame = { width, height };
+    const made = new Map(TEXT_PRESETS.map((t) => [t, titleFor(t, frame)]));
+    return { frame, ready: (preset) => made.get(preset)! };
+  }, [width, height, fonts]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 export function Titles() {
   const query = useUI((s) => s.librarySearch);
+  const { frame, ready } = useTitles();
   const titles = find(TEXT_PRESETS, query, asTitle);
   const shapes = find(SHAPES, query, asShape);
   const generators = find(GENERATORS, query, asGenerator);
@@ -40,9 +66,7 @@ export function Titles() {
                   className="preset"
                   aria-label={p.name}
                   {...tip(`${p.name} — click to add, or drag to the timeline`)}
-                  {...tile({ kind: 'text', text: p.text }, p.name, () =>
-                    cmd.addTitle(p.text, p.y ? { y: p.y } : {}),
-                  )}
+                  {...tile({ kind: 'text', ...ready(p) }, p.name, () => cmd.addPreset(p))}
                 >
                   <span style={p.style}>{p.sample}</span>
                 </button>
@@ -55,14 +79,7 @@ export function Titles() {
             <div className="lib__heading">Shapes</div>
             <TileGrid className="shapes">
               {shapes.map((s) => {
-                const shape = {
-                  kind: s.kind,
-                  ...(s.kind === 'line' || s.kind === 'arrow'
-                    ? { w: 0.4, h: 0.08, strokeWidth: 0.008, stroke: '#ffffff' }
-                    : s.kind === 'rect'
-                      ? { w: 0.4, h: 0.3 }
-                      : { w: 0.25, h: 0.444 }),
-                };
+                const shape = shapeFor(s.kind, frame);
                 return (
                   <button
                     key={s.kind}

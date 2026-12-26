@@ -1558,10 +1558,13 @@ export function Switch({
   checked,
   onChange,
   label,
+  hint,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label?: string;
+  /** What it does, in a sentence for the tooltip and for whoever has it read out. */
+  hint?: string;
 }) {
   const name = useName(label);
   return (
@@ -1569,6 +1572,8 @@ export function Switch({
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-description={hint}
+      {...(hint && tip(hint))}
       {...name}
       className="switch"
       onClick={() => onChange(!checked)}
@@ -1838,19 +1843,31 @@ export function Dialog({
 
 // ───────────────────────────────────────────────────────────── toasts ──
 
+export interface ToastAction {
+  label: string;
+  run: () => void;
+  /** What the toast goes on with after that. Without it, or with null, the toast goes. */
+  next?: () => ToastNews | null;
+  /** One of a choice: whether it is the one that was chosen. */
+  pressed?: boolean;
+  tip?: string;
+  /**
+   * Watches whether there is anything left to offer, and calls `end` when there is not: the toast
+   * goes then. Returns how to stop watching, as an effect does.
+   */
+  watch?: (end: () => void) => () => void;
+  /** The other thing that is offered, beside this one. There is room for two. */
+  or?: Omit<ToastAction, 'or' | 'watch'>;
+}
+
+/** What a toast goes on with after one of its buttons: other words, and what can be pressed now. */
+export type ToastNews = Pick<Toast, 'text' | 'action'>;
+
 export interface Toast {
   id: number;
   kind: 'info' | 'success' | 'error';
   text: string;
-  action?: {
-    label: string;
-    run: () => void;
-    /**
-     * Watches whether there is anything left to offer, and calls `end` when there is not: the toast
-     * goes then. Returns how to stop watching, as an effect does.
-     */
-    watch?: (end: () => void) => () => void;
-  };
+  action?: ToastAction;
   /** It stays until this has come, and for its usual time from then on. */
   until?: Promise<void>;
 }
@@ -1885,10 +1902,13 @@ function ToastCard({
   toast: t,
   leaving,
   dismiss,
+  goOn,
 }: {
   toast: Toast;
   leaving: boolean;
   dismiss: (id: number) => void;
+  /** It stays, and says something else. */
+  goOn: (id: number, news: ToastNews) => void;
 }) {
   // Its time does not run while the pointer rests on it or the keyboard is on its button: it
   // must not go from under someone who is reading it or about to press.
@@ -1903,12 +1923,12 @@ function ToastCard({
       here = false;
     };
   }, [until]);
-  const button = useRef<HTMLButtonElement>(null);
-  /** Where the keyboard was before it came to the button. It goes back there when the toast goes. */
+  const card = useRef<HTMLDivElement>(null);
+  /** Where the keyboard was before it came to the buttons. It goes back there when the toast goes. */
   const from = useRef<Element | null>(null);
   const go = useCallback(() => {
-    const el = button.current;
-    if (el && el === document.activeElement) {
+    const el = document.activeElement;
+    if (el instanceof HTMLElement && card.current?.contains(el)) {
       handFocus(el, () =>
         from.current instanceof HTMLElement && from.current.isConnected ? from.current : null,
       );
@@ -1920,7 +1940,11 @@ function ToastCard({
   const watch = leaving ? undefined : t.action?.watch;
   useEffect(() => watch?.(go), [watch, go]);
   const held = hovered || focused || waiting;
-  const left = useRef(toastLife(t));
+  const left = useRef(0);
+  // What it says next has to be read as well.
+  useLayoutEffect(() => {
+    left.current = toastLife(t);
+  }, [t]);
   useEffect(() => {
     if (held) return;
     const since = performance.now();
@@ -1929,9 +1953,10 @@ function ToastCard({
       clearTimeout(timer);
       left.current -= performance.now() - since;
     };
-  }, [held, dismiss, t.id]);
+  }, [held, dismiss, t]);
   return (
     <div
+      ref={card}
       className="toast"
       data-kind={t.kind}
       data-leaving={leaving ? '' : undefined}
@@ -1957,18 +1982,30 @@ function ToastCard({
         )}
       </svg>
       <span>{t.text}</span>
-      {t.action && (
-        <button
-          ref={button}
-          className="toast__action"
-          onFocus={(e) => (from.current = e.relatedTarget)}
-          onClick={() => {
-            t.action!.run();
-            go();
-          }}
-        >
-          {t.action.label}
-        </button>
+      {[t.action, t.action?.or].map(
+        (a, i) =>
+          a && (
+            <button
+              key={i}
+              className="toast__action"
+              aria-pressed={a.pressed}
+              aria-description={a.tip}
+              onFocus={(e) => {
+                if (!card.current?.contains(e.relatedTarget)) from.current = e.relatedTarget;
+              }}
+              onClick={() => {
+                a.run();
+                const news = a.next?.();
+                // Shorter words must not pull the buttons from under the pointer.
+                if (news && card.current) card.current.style.minWidth = `${card.current.offsetWidth}px`;
+                if (news) goOn(t.id, news);
+                else go();
+              }}
+              {...(a.tip && tip(a.tip))}
+            >
+              {a.label}
+            </button>
+          ),
       )}
     </div>
   );
@@ -1979,6 +2016,9 @@ export function ToastLayer() {
   const dismiss = useCallback((id: number) => {
     setList((l) => l.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
     setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), TOAST_EXIT_MS);
+  }, []);
+  const goOn = useCallback((id: number, news: ToastNews) => {
+    setList((l) => l.map((t) => (t.id === id ? { ...t, action: undefined, ...news } : t)));
   }, []);
   useEffect(() => {
     // An offer that is made again takes the place of the earlier one: two buttons with the same
@@ -1995,7 +2035,7 @@ export function ToastLayer() {
   return createPortal(
     <div className="toasts" aria-live="polite">
       {list.map((t) => (
-        <ToastCard key={t.id} toast={t} leaving={!!t.leaving} dismiss={dismiss} />
+        <ToastCard key={t.id} toast={t} leaving={!!t.leaving} dismiss={dismiss} goOn={goOn} />
       ))}
     </div>,
     document.body,

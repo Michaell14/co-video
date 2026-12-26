@@ -30,6 +30,11 @@
   opacity: 0.4;
   pointer-events: none;
 }
+/* The one of a few that is chosen. */
+.btn[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
 .btn svg {
   width: 14px;
   height: 14px;
@@ -796,6 +801,9 @@
 .toast[data-kind='info'] svg {
   color: var(--blue);
 }
+.toast > span {
+  flex: 1;
+}
 .toast__action {
   flex: none;
   margin: -2px -4px -2px 0;
@@ -805,7 +813,8 @@
   font-weight: 600;
   transition: background var(--dur-1) ease;
 }
-.toast__action:hover {
+.toast__action:hover,
+.toast__action[aria-pressed='true'] {
   background: var(--accent-soft);
 }
 

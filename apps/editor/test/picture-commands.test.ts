@@ -1,0 +1,261 @@
+/** The commands about the shape of the picture and what lies over it: what they write, say and offer. */
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  applyEdits,
+  ASSET_DEFAULTS,
+  DEFAULT_TEXT,
+  emptyProject,
+  makeClip,
+  makeTrack,
+  type Asset,
+  type Clip,
+  type Edit,
+  type ID,
+  type Project,
+  type ProjectStore,
+} from '@tandem/core';
+import { captionEdge, letterShare } from '@tandem/engine';
+import { fakeType } from '../../../packages/engine/test/fake-type';
+import { TEXT_PRESETS } from '../src/features/library/titles';
+import { cmd, LOCKED_TRACK } from '../src/state/commands';
+import { useUI } from '../src/state/ui';
+import { toast, type ToastAction } from '../src/ui/core';
+import { staged, storeOf } from './compound-stage';
+import { open } from './session-stage';
+
+vi.mock('../src/ui/core', async (original) => ({
+  ...(await original<typeof import('../src/ui/core')>()),
+  toast: vi.fn(),
+}));
+
+const WIDE = { width: 1920, height: 1080 };
+const TALL = { width: 1080, height: 1920 };
+
+const file = (id: ID, width: number, height: number, more: Partial<Asset> = {}): Asset => ({
+  ...ASSET_DEFAULTS,
+  ...{ id, name: `${id}.mp4`, kind: 'video', duration: 4, width, height, hasVideo: true, ...more },
+});
+const FILES = [
+  file('wide', 3840, 2160),
+  file('tall', 2160, 3840),
+  file('song', 0, 0, { kind: 'audio', hasVideo: false, hasAudio: true }),
+];
+const TRACKS = ['v1', 'v2', 'v3'].map((id, i) => ({ ...makeTrack('video', i), id }));
+const project = (clips: Clip[] = [], frame = WIDE): Project =>
+  applyEdits(emptyProject(frame), [
+    ...TRACKS.map((track): Edit => ({ op: 'addTrack', track })),
+    ...FILES.map((asset): Edit => ({ op: 'addAsset', asset })),
+    ...clips.map((clip): Edit => ({ op: 'addClip', clip })),
+  ]);
+const shot = (id: ID, start = 0, more: Partial<Clip> = {}, track = 'v1'): Clip =>
+  makeClip('video', track, { id, assetId: 'wide', start, duration: 60, ...more });
+const title = (id: ID, content: string, size: number): Clip =>
+  makeClip('text', 'v2', { id, start: 0, duration: 60, text: { ...DEFAULT_TEXT, content, size } });
+
+const notices = () => vi.mocked(toast).mock.calls;
+const said = (): string[] => notices().map(([text]) => text);
+const offered = (): ToastAction => notices().findLast(([, , action]) => action)![2]!;
+const settled = () => vi.waitFor(() => expect(notices().length).toBeGreaterThan(0));
+const frame = (store: ProjectStore) => {
+  const { width, height } = store.get().settings;
+  return { width, height };
+};
+const fits = (store: ProjectStore): Record<string, string> =>
+  Object.fromEntries(
+    Object.values(store.get().clips)
+      .filter((c) => c.type === 'video')
+      .map((c) => [c.id, c.fit]),
+  );
+const select = (...selection: ID[]) => useUI.getState().set({ selection, selectedTransition: null });
+
+beforeAll(fakeType);
+beforeEach(() => {
+  vi.mocked(toast).mockClear();
+  select();
+});
+
+describe('giving the project another shape', () => {
+  it('tells what does not fill the new frame, and fills it with either of two buttons, in turn', async () => {
+    const store = storeOf(project([shot('one'), shot('two', 60), title('t', 'A weekend by the sea', 0.12)]));
+    open(store);
+    cmd.makeShape('vertical');
+    await settled();
+    expect(frame(store)).toEqual(TALL);
+    expect(said()).toEqual(['2 clips do not fill the new frame. 1 title was made to fit.']);
+    const { label, or } = offered();
+    expect([label, or!.label]).toEqual(['Fill the frame', 'Blurred copy']);
+    expect([offered().pressed, or!.pressed]).toEqual([false, false]);
+
+    or!.run();
+    expect(fits(store)).toEqual({ one: 'blur', two: 'blur' });
+    const next = or!.next!()!;
+    expect(next.text).toBe('2 clips are now on blurred copies of themselves.');
+    expect([next.action!.pressed, next.action!.or!.pressed]).toEqual([false, true]);
+    next.action!.run();
+    expect(fits(store)).toEqual({ one: 'cover', two: 'cover' });
+    expect(next.action!.next!()!.text).toBe('2 clips now fill the frame.');
+
+    // The shape and each way to fill it are a step of their own.
+    store.undo();
+    store.undo();
+    expect(fits(store)).toEqual({ one: 'contain', two: 'contain' });
+    expect(frame(store)).toEqual(TALL);
+    const end = vi.fn();
+    offered().watch!(end);
+    store.undo();
+    expect(frame(store)).toEqual(WIDE);
+    expect(store.get().clips.t.text!.size).toBe(0.12);
+    expect(end).toHaveBeenCalled();
+  });
+
+  it('says the new size when everything fits, and that there is nothing to do', async () => {
+    const store = storeOf(project([], { width: 3840, height: 2160 }));
+    open(store);
+    cmd.makeShape('vertical');
+    await settled();
+    expect(said()).toEqual(['The project is now 2160 × 3840.']);
+    expect(notices()[0][2]).toBeUndefined();
+    cmd.makeShape('vertical');
+    expect(said().at(-1)).toBe('The project has this shape already.');
+  });
+
+  it('is not for somebody who may only look', () => {
+    const store = storeOf(project([shot('one')]));
+    open(store, 0, 'viewer');
+    cmd.makeShape('square');
+    cmd.fitAll('blur');
+    expect(frame(store)).toEqual(WIDE);
+    expect(fits(store)).toEqual({ one: 'contain' });
+  });
+});
+
+describe('another way to fit', () => {
+  it('goes on the selected clips that are free, as one step', () => {
+    const locked = applyEdits(project([shot('one'), shot('two', 60), shot('kept', 0, {}, 'v3')], TALL), [
+      { op: 'updateTrack', id: 'v3', patch: { locked: true } },
+    ]);
+    const store = storeOf(locked);
+    open(store);
+    cmd.fitSelected('blur');
+    expect(said()).toEqual(['Select the clips first.']);
+    select('kept');
+    cmd.fitSelected('blur');
+    expect(said().at(-1)).toBe(LOCKED_TRACK);
+    select('one', 'two', 'kept');
+    cmd.fitSelected('blur');
+    expect(fits(store)).toEqual({ one: 'blur', two: 'blur', kept: 'contain' });
+    expect(said().at(-1)).toBe(
+      '2 clips are now on blurred copies of themselves. 1 more is on a locked track and stays as it is.',
+    );
+    store.undo();
+    expect(fits(store)).toEqual({ one: 'contain', two: 'contain', kept: 'contain' });
+    select('one');
+    cmd.fitSelected('cover');
+    cmd.fitSelected('contain');
+    expect(said().at(-1)).toBe('1 clip now fits inside the frame.');
+  });
+
+  it('leaves out compound clips, which have the size of the frame', () => {
+    const { store, pic } = staged();
+    open(store);
+    select(pic);
+    cmd.fitSelected('cover');
+    expect(said()).toEqual(['Select the clips first.']);
+  });
+
+  it('goes on all clips that leave bars, and is taken back by its button', () => {
+    const store = storeOf(project([shot('one'), shot('two', 60), shot('own', 120, { x: 0.2 })], TALL));
+    open(store);
+    cmd.fitAll('cover');
+    expect(fits(store)).toEqual({ one: 'cover', two: 'cover', own: 'contain' });
+    expect(said()).toEqual(['2 clips now fill the frame.']);
+    offered().run();
+    expect(fits(store)).toEqual({ one: 'contain', two: 'contain', own: 'contain' });
+    cmd.fitAll('blur');
+    cmd.fitAll('blur');
+    expect(said().at(-1)).toBe('All clips fill the frame already.');
+  });
+
+  it('is given on from one clip to all the others', () => {
+    const more = { fit: 'stretch' } as const;
+    const store = storeOf(
+      project([shot('one', 0, { fit: 'blur' }), shot('two', 60), shot('own', 120, more)], TALL),
+    );
+    open(store);
+    cmd.fitLike('own');
+    expect(said()).toEqual([]);
+    cmd.fitLike('one');
+    expect(fits(store)).toEqual({ one: 'blur', two: 'blur', own: 'stretch' });
+    cmd.fitLike('one');
+    expect(said().at(-1)).toBe('All clips fit this way already.');
+  });
+});
+
+describe('the first clip', () => {
+  it('that has another shape than the project offers its own, once', async () => {
+    const store = storeOf(project());
+    open(store);
+    const files = store.get().assets;
+    cmd.addAsset(files.song);
+    expect(said()).toEqual([]);
+    cmd.addAsset(files.tall);
+    expect(said()).toEqual(['This clip is upright (9:16), the project is wide (16:9).']);
+    expect(frame(store)).toEqual(WIDE);
+    offered().run();
+    await vi.waitFor(() => expect(frame(store)).toEqual(TALL));
+    expect(said().at(-1)).toBe('The project is now 1080 × 1920.');
+    cmd.addAssets([files.wide, files.tall]);
+    expect(notices()).toHaveLength(2);
+  });
+
+  it('is offered for the first of several as well', () => {
+    const store = storeOf(project());
+    open(store);
+    cmd.addAssets([store.get().assets.tall, store.get().assets.wide]);
+    expect(said()).toEqual(['This clip is upright (9:16), the project is wide (16:9).']);
+  });
+});
+
+describe('titles', () => {
+  const text = (store: ProjectStore) => Object.values(store.get().clips).find((c) => c.type === 'text')!;
+  const preset = (name: string) => TEXT_PRESETS.find((t) => t.name === name)!;
+
+  it('come from the library as large as suits the frame', () => {
+    const wide = storeOf(project());
+    open(wide);
+    cmd.addPreset(preset('Title'));
+    expect(text(wide).text).toMatchObject({ content: 'Your title', size: 0.12 });
+    const tall = storeOf(project([], TALL));
+    open(tall);
+    cmd.addPreset(preset('Caption'));
+    expect(text(tall)).toMatchObject({ y: captionEdge(TALL), text: { grow: 'up' } });
+    expect(text(tall).text!.size).toBeLessThan(0.045);
+  });
+
+  it('that are asked for without words suit it too, and those that say their size keep it', () => {
+    const store = storeOf(project([], TALL));
+    open(store);
+    cmd.addTitle();
+    const { size } = text(store).text!;
+    expect(size).toBeLessThan(DEFAULT_TEXT.size);
+    store.undo();
+    cmd.addText({ size: 0.2 });
+    expect(text(store).text!.size).toBe(0.2);
+  });
+
+  it('of a subtitle file stand on the edge for captions, and grow upwards from it', () => {
+    const store = storeOf(project([], TALL));
+    open(store);
+    cmd.importSubtitles('1\n00:00:00,000 --> 00:00:01,000\nHello\nthere\n');
+    expect(text(store)).toMatchObject({ y: captionEdge(TALL), text: { grow: 'up', boxWidth: 0.8 } });
+    expect(text(store).text!.size).toBeCloseTo(0.05 * letterShare(TALL));
+  });
+
+  it('and shapes: a star is as wide as it is high in any frame', () => {
+    const store = storeOf(project([], TALL));
+    open(store);
+    cmd.addShape({ kind: 'star' });
+    const { w, h } = Object.values(store.get().clips)[0].shape!;
+    expect(w * TALL.width).toBeCloseTo(h * TALL.height, 0);
+  });
+});

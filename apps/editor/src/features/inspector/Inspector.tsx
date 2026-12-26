@@ -7,6 +7,7 @@ import {
   CaseUpper,
   CloudOff,
   CloudUpload,
+  CopyCheck,
   CopyPlus,
   CornerRightDown,
   FileWarning,
@@ -73,7 +74,7 @@ import {
   type TextProps,
   type Transition,
 } from '@tandem/core';
-import { isNeutralGrade } from '@tandem/engine';
+import { isNeutralGrade, regrow, typed } from '@tandem/engine';
 import { FONTS, fontByFamily, type FontChoice } from '../../fonts';
 import {
   currentSession,
@@ -87,6 +88,7 @@ import { driftOf, driftSpoken } from '../../state/inSync';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { beginGesture, commit, patchClips, setClipValues, withParts, type Parts } from '../../state/props';
 import { onlyCompound, usesOf } from '../../state/sequences';
+import { frameOf } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
 import {
   rampGroups,
@@ -741,11 +743,18 @@ function TransformSection({ clips, settings }: { clips: Clip[]; settings: Projec
             options={[
               { value: 'contain', label: 'Fit inside frame' },
               { value: 'cover', label: 'Fill frame (crop)' },
+              { value: 'blur', label: 'Fit on a blurred copy' },
               { value: 'stretch', label: 'Stretch to frame' },
               { value: 'none', label: 'Original size' },
             ]}
             onChange={(fit) => patchClips(ids, { fit })}
           />
+          {/* One that is stretched or has its own size is so because of that one picture. */}
+          {first.fit !== 'stretch' && first.fit !== 'none' && (
+            <IconButton label="Use for all clips" onClick={() => cmd.fitLike(first.id)}>
+              <CopyCheck />
+            </IconButton>
+          )}
         </Row>
       )}
       <Row label="Flip">
@@ -1507,6 +1516,8 @@ const FONT_SEARCH: OptionSearch<string> = {
 
 function TextSection({ clip }: { clip: Clip }) {
   const t = clip.text!;
+  const session = useSession();
+  const shape = () => frameOf(session.store.root());
   const seq = useLiveSelect((p) => p.seq);
   const ids = [clip.id];
   const set = (parts: Parts<TextProps>, merge = false) =>
@@ -1548,7 +1559,13 @@ function TextSection({ clip }: { clip: Clip }) {
       <Section id="text" title="Text">
         <TextField
           value={t.content}
-          onChange={(content) => set({ content }, true)}
+          onChange={(content) =>
+            patchClips(
+              ids,
+              (c) => (c.text ? { text: { ...c.text, ...typed(c, content, shape()) } } : {}),
+              true,
+            )
+          }
           onFocus={beginGesture}
           multiline
           rows={3}
@@ -1635,6 +1652,14 @@ function TextSection({ clip }: { clip: Clip }) {
               suffix="%"
             />
           )}
+        </Row>
+        <Row label="Grow upwards">
+          <Switch
+            checked={t.grow === 'up'}
+            onChange={(up) => patchClips(ids, (c) => regrow(c, up ? 'up' : 'middle', shape()))}
+            label="Grow upwards"
+            hint="More lines push the text up. Its lower edge stays where it is."
+          />
         </Row>
       </Section>
       <Section id="text-style" title="Text style" defaultCollapsed>

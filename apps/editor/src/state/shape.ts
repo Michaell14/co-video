@@ -346,17 +346,21 @@ export function shapeNotice({ bars, titles }: ShapeNews): string | null {
   return said.join(' ') || null;
 }
 
-/** What is told once the clips of such a notice were given a way to fill the frame. */
-export function filledNotice(fit: Filling, clips: number, locked: number): string {
+/** What is told once clips were given a way to fit: those that have it now, and those a lock kept as they were. */
+export function filledNotice(fit: 'contain' | Filling, clips: number, locked: number): string {
   const one = clips === 1;
   const now =
-    fit === 'cover'
+    fit === 'contain'
       ? one
-        ? '1 clip now fills the frame.'
-        : `${clips} clips now fill the frame.`
-      : one
-        ? '1 clip is now on a blurred copy of itself.'
-        : `${clips} clips are now on blurred copies of themselves.`;
+        ? '1 clip now fits inside the frame.'
+        : `${clips} clips now fit inside the frame.`
+      : fit === 'cover'
+        ? one
+          ? '1 clip now fills the frame.'
+          : `${clips} clips now fill the frame.`
+        : one
+          ? '1 clip is now on a blurred copy of itself.'
+          : `${clips} clips are now on blurred copies of themselves.`;
   if (!locked) return now;
   const stay =
     locked === 1 ? 'on a locked track and stays as it is.' : 'on locked tracks and stay as they are.';

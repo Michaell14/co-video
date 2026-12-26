@@ -1,10 +1,21 @@
+import { useRef } from 'react';
 import { describeFps, FRAME_RATE_PRESETS, RESOLUTION_PRESETS, type ProjectSettings } from '@tandem/core';
 import { useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { beginGesture, commit } from '../../state/props';
-import { Button, ColorField, Dialog, NumberField, Select, TextField } from '../../ui/core';
+import { frameOf, reshaped, shapeName, SHAPES_TO_MAKE } from '../../state/shape';
+import { Button, ColorField, Dialog, NumberField, Segmented, Select, TextField } from '../../ui/core';
 import { COLOR_MODE_OPTIONS, describeResolution, describeSize } from '../../ui/labels';
 import { Row } from './controls';
 import { changeProjectFrameRate } from './frameRate';
+import { ShapeNotice, useReshape } from './ShapeNotice';
+
+/** The shapes a film is mostly wanted in. The sizes of each are in the list under them. */
+const SHAPES = [
+  { value: 'wide', label: '16:9', tip: 'Wide, for computers and televisions' },
+  { value: 'vertical', label: '9:16', tip: 'Upright, for phones' },
+  { value: 'square', label: '1:1', tip: 'Square' },
+  { value: 'portrait', label: '4:5', tip: 'A little higher than wide' },
+] as const satisfies { value: keyof typeof SHAPES_TO_MAKE; label: string; tip: string }[];
 
 /** Sequence settings. Everything here is non-destructive: clips are resolution independent. */
 export function ProjectSettingsForm({ full }: { full?: boolean }) {
@@ -16,6 +27,25 @@ export function ProjectSettingsForm({ full }: { full?: boolean }) {
   const preset = RESOLUTION_PRESETS.find((r) => r.width === s.width && r.height === s.height);
   const rate = FRAME_RATE_PRESETS.find((f) => f.fpsNum === s.fpsNum && f.fpsDen === s.fpsDen);
   const hdr = s.colorMode !== 'sdr';
+  const { reshape, notice } = useReshape();
+  // While a number is dragged only the size is written. The titles are made to fit at the end, for
+  // the shape the project had when it began, as part of the same step.
+  const from = useRef(frameOf(session.store.root()));
+  const side = (key: 'width' | 'height', prefix: string) => (
+    <NumberField
+      value={s[key]}
+      onChange={(v) => set({ [key]: Math.max(16, Math.round(v / 2) * 2) }, true)}
+      onStart={() => {
+        from.current = frameOf(session.store.root());
+        beginGesture();
+      }}
+      onEnd={() => reshape(frameOf(session.store.root()), { merge: true, from: from.current })}
+      min={16}
+      max={8192}
+      step={2}
+      prefix={prefix}
+    />
+  );
   return (
     <div className="form" style={{ gap: 8 }} inert={!session.canEdit}>
       {full && (
@@ -28,6 +58,18 @@ export function ProjectSettingsForm({ full }: { full?: boolean }) {
           />
         </Row>
       )}
+      <Row label="Shape" stack="auto">
+        <Segmented
+          block
+          value={SHAPES.find((x) => x.label === shapeName(s))?.value ?? 'other'}
+          options={SHAPES}
+          onChange={(shape) => {
+            if (shape === 'other') return;
+            const [w, h] = SHAPES_TO_MAKE[shape];
+            reshape(reshaped(s, w, h));
+          }}
+        />
+      </Row>
       <Row label="Resolution">
         <Select
           value={preset ? `${preset.width}x${preset.height}` : 'custom'}
@@ -41,30 +83,15 @@ export function ProjectSettingsForm({ full }: { full?: boolean }) {
           ]}
           onChange={(v) => {
             const r = RESOLUTION_PRESETS.find((x) => `${x.width}x${x.height}` === v);
-            if (r) set({ width: r.width, height: r.height });
+            if (r) reshape({ width: r.width, height: r.height });
           }}
         />
       </Row>
       <Row label="Size">
-        <NumberField
-          value={s.width}
-          onChange={(v) => set({ width: Math.max(16, Math.round(v / 2) * 2) }, true)}
-          onStart={beginGesture}
-          min={16}
-          max={8192}
-          step={2}
-          prefix="W"
-        />
-        <NumberField
-          value={s.height}
-          onChange={(v) => set({ height: Math.max(16, Math.round(v / 2) * 2) }, true)}
-          onStart={beginGesture}
-          min={16}
-          max={8192}
-          step={2}
-          prefix="H"
-        />
+        {side('width', 'W')}
+        {side('height', 'H')}
       </Row>
+      <ShapeNotice told={notice} />
       <Row label="Frame rate">
         <Select
           value={rate?.label ?? 'custom'}

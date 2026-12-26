@@ -146,7 +146,7 @@ export const RESOLUTION_PRESETS: { label: string; group: string; width: number; 
   { label: 'DCI 2K', group: 'Cinema', width: 2048, height: 1080 },
   { label: 'DCI 4K', group: 'Cinema', width: 4096, height: 2160 },
   { label: 'Scope 2.39:1 4K', group: 'Cinema', width: 4096, height: 1716 },
-  { label: 'Vertical 1080 × 1920', group: 'Social', width: 1080, height: 1920 },
+  { label: 'Vertical 1080p', group: 'Social', width: 1080, height: 1920 },
   { label: 'Vertical 4K', group: 'Social', width: 2160, height: 3840 },
   { label: 'Square 1080', group: 'Social', width: 1080, height: 1080 },
   { label: 'Portrait 4:5', group: 'Social', width: 1080, height: 1350 },

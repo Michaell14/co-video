@@ -92,11 +92,20 @@ import {
   RAMP_MIN,
   RAMP_POINTS,
 } from '@tandem/core';
-import { renderStill, Sound, soundEnd, VoiceRecorder } from '@tandem/engine';
+import {
+  captionEdge,
+  letterShare,
+  presetText,
+  renderStill,
+  Sound,
+  soundEnd,
+  VoiceRecorder,
+} from '@tandem/engine';
 import { navigate } from '../App';
 import { fitPanels, windowSize } from '../features/editor/layout';
 import { importReports, type Refused } from '../features/library/importReport';
 import { pictureEnd, placeAssets, sorted, soundAlone } from '../features/library/pool';
+import { shapeFor } from '../features/library/titles';
 import { keyframeTimes } from '../features/timeline/keyframes';
 import { landFiles, type Spot } from '../features/timeline/landing';
 import { selectedLayers } from '../features/viewer/selectedLayers';
@@ -145,6 +154,7 @@ import { commitEdits, withMarkers } from './follow';
 import { gapBefore, gapsLeft, joinsRow } from './gaps';
 import { driftOf, syncEdits, type SyncHow } from './inSync';
 import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
+import { pictureCommands } from './pictureCommands';
 import { patchClips } from './props';
 import {
   addPointChange,
@@ -177,6 +187,7 @@ import {
   timelineName,
   usesOf,
 } from './sequences';
+import { frameOf } from './shape';
 
 const ui = () => useUI.getState();
 
@@ -344,6 +355,7 @@ function layDown(s: Session, assets: Asset[], spot: Spot, into: OpenStep): numbe
   if (!landing.created.length) return 0;
   commitEdits(s, withMarkers(p, landing), { into, last: true });
   cmd.selectAdded(p, landing.created);
+  cmd.offerShapeOf(p, landing.created);
   return media.length;
 }
 
@@ -715,6 +727,12 @@ function pasteClipboard(insert: boolean): void {
   });
 }
 
+/** The words of a new title in letters that suit the frame of the project, unless their size is given. */
+const suited = (p: Project, text: Partial<TextProps>): Partial<TextProps> =>
+  text.size === undefined
+    ? { ...text, size: presetText({ ...DEFAULT_TEXT, ...text }, frameOf(p)).size }
+    : text;
+
 /** The clips an operation made, as it put them down. */
 const addedBy = (r: OpResult): Clip[] =>
   r.edits.flatMap((e) => (e.op === 'addClip' && r.created.includes(e.clip.id) ? [e.clip] : []));
@@ -830,6 +848,22 @@ function endTake(t: Take, finished: Promise<Blob | null>, broke: Error | null): 
 export const MEDIA_ACCEPT = 'video/*,audio/*,image/*,.mkv,.mov,.ts,.cube,.srt,.vtt';
 
 export const cmd = {
+  // The shape of the picture and what lies over it.
+  ...pictureCommands({
+    editing,
+    session,
+    frame,
+    uncover,
+    locked: LOCKED_TRACK,
+    sayWithUndo: (text) => {
+      cmd.sayWithUndo(text);
+    },
+    addTitle: (text, init) => {
+      cmd.addTitle(text, init);
+    },
+    pickFiles,
+    importFiles: (files): Promise<unknown> => cmd.importFiles(files),
+  }),
   // ───────────────────────────────────────────────────────────── history ──
   undo(): void {
     if (!bringBackComment(session()?.doc)) cmd.undoStep();
@@ -1648,6 +1682,7 @@ export const cmd = {
       if (!opts.keepSelection) ui().select(r.created);
       if (under) sayUnder([asset]);
       else if (opts.frame === undefined) cmd.seek(endOf(s.store.get(), r.created));
+      cmd.offerShapeOf(p, r.created);
     });
   },
   /**
@@ -1683,6 +1718,7 @@ export const cmd = {
       if (!r.created.length) return;
       s.store.commit(r.edits);
       cmd.selectAdded(p, r.created);
+      cmd.offerShapeOf(p, r.created);
       if (under) {
         sayUnder(files);
         return;
@@ -1705,7 +1741,7 @@ export const cmd = {
   },
   addText(text: Partial<TextProps> = {}, init: Partial<Clip> = {}): void {
     editing((s, p) => {
-      const r = addGenerator(p, 'text', { frame: frame(), text, init });
+      const r = addGenerator(p, 'text', { frame: frame(), text: suited(p, text), init });
       s.store.commit(r.edits);
       ui().select(r.created);
     });
@@ -1716,7 +1752,7 @@ export const cmd = {
    */
   addTitle(text: Partial<TextProps> = {}, init: Partial<Clip> = {}): void {
     editing((s, p) => {
-      const r = addGenerator(p, 'text', { frame: frame(), text, init });
+      const r = addGenerator(p, 'text', { frame: frame(), text: suited(p, text), init });
       s.store.commit(r.edits);
       cmd.editText(r.created[0]);
     });
@@ -1756,7 +1792,8 @@ export const cmd = {
   },
   addShape(shape: Partial<ShapeProps> = {}): void {
     editing((s, p) => {
-      const r = addGenerator(p, 'shape', { frame: frame(), shape });
+      const size = shape.kind && shape.w === undefined ? shapeFor(shape.kind, frameOf(p)) : {};
+      const r = addGenerator(p, 'shape', { frame: frame(), shape: { ...size, ...shape } });
       s.store.commit(r.edits);
       ui().select(r.created);
     });
@@ -2662,6 +2699,7 @@ export const cmd = {
         ...t.edits,
         { op: 'updateTrack', id: t.trackId, patch: { name: CAPTION_TRACK } },
       ];
+      const shape = frameOf(p);
       let working = applyPreview(p, edits);
       for (const cue of cues) {
         const start = secondsToFrame(cue.start, p.settings);
@@ -2672,12 +2710,14 @@ export const cmd = {
           text: {
             ...DEFAULT_TEXT,
             content: cue.text,
-            size: 0.05,
+            size: 0.05 * letterShare(shape),
             weight: 600,
             boxWidth: 0.8,
             bg: { ...DEFAULT_TEXT.bg, enabled: true },
+            // They stand on one edge: a second line goes up from it, and not out of the frame.
+            grow: 'up',
           },
-          init: { y: 0.36, name: cue.text.slice(0, 40) },
+          init: { y: captionEdge(shape), name: cue.text.slice(0, 40) },
         });
         edits.push(...r.edits);
         working = applyPreview(working, r.edits);

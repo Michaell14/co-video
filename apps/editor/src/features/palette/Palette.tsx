@@ -77,9 +77,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       ...TRANSITIONS.map((t) =>
         thing(asTransition(t), 'transition', 'Transitions', () => cmd.applyTransition(t.id)),
       ),
-      ...TEXT_PRESETS.map((t) =>
-        thing(asTitle(t), 'title', 'Titles', () => cmd.addTitle(t.text, t.y ? { y: t.y } : {})),
-      ),
+      ...TEXT_PRESETS.map((t) => thing(asTitle(t), 'title', 'Titles', () => cmd.addPreset(t))),
     ];
   }, [markers, settings]);
 

@@ -13,7 +13,8 @@ import { useUI } from './ui';
 export interface Command {
   id: string;
   title: string;
-  group: 'Playback' | 'Edit' | 'Timeline' | 'Tools' | 'View' | 'File' | 'Insert' | 'Markers';
+  group:
+    'Playback' | 'Edit' | 'Timeline' | 'Tools' | 'View' | 'File' | 'Insert' | 'Markers' | 'Picture' | 'Audio';
   /** One or more shortcuts, e.g. `mod+shift+z`. */
   keys?: string[];
   run: () => void;
@@ -55,6 +56,64 @@ const RAMP_COMMANDS: [id: string, shape: RampShape][] = [
   ['ramp-bullet', 'bullet'],
   ['ramp-flash-in', 'flashIn'],
   ['ramp-flash-out', 'flashOut'],
+];
+
+/** The shape of the picture, how clips fit into it, and what is done to a clip in the inspector. */
+const PICTURE_COMMANDS: Command[] = [
+  {
+    id: 'frame-vertical',
+    title: 'Make the project vertical (9:16)',
+    group: 'Picture',
+    run: () => cmd.makeShape('vertical'),
+  },
+  {
+    id: 'frame-square',
+    title: 'Make the project square (1:1)',
+    group: 'Picture',
+    run: () => cmd.makeShape('square'),
+  },
+  {
+    id: 'frame-portrait',
+    title: 'Make the project a tall 4:5',
+    group: 'Picture',
+    run: () => cmd.makeShape('portrait'),
+  },
+  {
+    id: 'frame-wide',
+    title: 'Make the project wide (16:9)',
+    group: 'Picture',
+    run: () => cmd.makeShape('wide'),
+  },
+  {
+    id: 'fit-cover',
+    title: 'Fill the frame with the selected clips',
+    group: 'Picture',
+    run: () => cmd.fitSelected('cover'),
+  },
+  {
+    id: 'fit-blur',
+    title: 'Put the selected clips on a blurred copy',
+    group: 'Picture',
+    run: () => cmd.fitSelected('blur'),
+  },
+  {
+    id: 'fit-contain',
+    title: 'Fit the selected clips inside the frame',
+    group: 'Picture',
+    run: () => cmd.fitSelected('contain'),
+  },
+  {
+    id: 'fit-all-cover',
+    title: 'Fill the frame with all clips',
+    group: 'Picture',
+    run: () => cmd.fitAll('cover'),
+  },
+  {
+    id: 'fit-all-blur',
+    title: 'Put all clips on a blurred copy',
+    group: 'Picture',
+    run: () => cmd.fitAll('blur'),
+  },
 ];
 
 export const COMMANDS: Command[] = [
@@ -719,6 +778,12 @@ export const COMMANDS: Command[] = [
   // File
   { id: 'import', title: 'Import media…', group: 'File', keys: ['mod+i'], run: () => void cmd.importMedia() },
   {
+    id: 'import-captions',
+    title: 'Import captions (.srt, .vtt)…',
+    group: 'File',
+    run: () => void cmd.importCaptions(),
+  },
+  {
     id: 'create-proxies',
     title: 'Create proxies for large media',
     group: 'File',
@@ -777,6 +842,8 @@ export const COMMANDS: Command[] = [
     group: 'File',
     run: () => ui().set({ dialog: 'project' }),
   },
+
+  ...PICTURE_COMMANDS,
 ];
 
 const index = new Map<string, Command>();

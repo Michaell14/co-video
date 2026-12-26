@@ -8,7 +8,15 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { DEFAULT_TEXT, findClip, type ID } from '@tandem/core';
-import { fontEpoch, fontStack, layerAtRest, layoutLayer, layoutText, onFontsLoaded } from '@tandem/engine';
+import {
+  fontEpoch,
+  fontStack,
+  layerAtRest,
+  layoutLayer,
+  layoutText,
+  onFontsLoaded,
+  typed as afterTyping,
+} from '@tandem/engine';
 import {
   useLiveProject,
   usePlayer,
@@ -20,6 +28,7 @@ import { cmd } from '../../state/commands';
 import { eventKeys } from '../../state/keys';
 import { beginGesture, commit, patchClips } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
+import { frameOf } from '../../state/shape';
 import { isTyping } from '../../state/shortcuts';
 import { whyTitleWent } from '../../state/titleLost';
 import { useUI } from '../../state/ui';
@@ -248,7 +257,13 @@ function TitleInput({
   }, [shown, session, clipId, said]);
 
   const write = (state: TextState) => {
-    patchClips([clipId], (c) => ({ text: { ...(c.text ?? DEFAULT_TEXT), content: state.text } }), true);
+    // A line that outgrows the frame is wrapped from then on.
+    const shape = frameOf(session.store.root());
+    patchClips(
+      [clipId],
+      (c) => (c.text ? { text: { ...c.text, ...afterTyping(c, state.text, shape) } } : {}),
+      true,
+    );
   };
 
   /** Put the field into a state of its history, and the title with it. */
