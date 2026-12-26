@@ -686,6 +686,31 @@ describe('inside a compound clip', () => {
   });
 });
 
+describe('an undo that finds the place of a clip taken', () => {
+  it('says where the clip is now, by its picture alone', () => {
+    const store = empty();
+    open(store);
+    cmd.addAsset(SHOT);
+    cmd.addAsset(MUTE);
+    const [shot] = clipsOnTrack(store.get(), tracksOf(store.get()).video[0].id);
+    // The shot is made shorter, and somebody else moves the next one up to it.
+    store.commit(
+      Object.values(store.get().clips)
+        .filter((c) => c.linkId === shot.linkId)
+        .map((c) => ({ op: 'updateClip', id: c.id, patch: { duration: 60 } })),
+    );
+    const next = Object.values(store.get().clips).find((c) => c.start === 120)!;
+    store.commit([{ op: 'updateClip', id: next.id, patch: { start: 60 } }], { undoable: false });
+    cmd.undo();
+    expect([lane(store, 'V1'), lane(store, 'V2')]).toEqual([['mute 60-120'], ['shot 0-120']]);
+    expect(said()).toEqual(['There is something else where “shot.mp4” was, so it is on V2 now.']);
+    // Made again it goes back to where it was, and there is nothing to say of that.
+    cmd.redo();
+    expect(lane(store, 'V1')).toEqual(['shot 0-60', 'mute 60-120']);
+    expect(said()).toHaveLength(1);
+  });
+});
+
 describe('a notice with a way back', () => {
   it('leaves another project alone that was opened meanwhile', () => {
     open(empty());

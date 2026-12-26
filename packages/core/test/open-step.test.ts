@@ -212,6 +212,7 @@ describe('a step that is written bit by bit', () => {
       (v1) => [{ op: 'addClip', clip: makeClip('video', v1, { assetId: 'a', start: 400, duration: 60 }) }],
       (_, track) => [{ op: 'addClip', clip: makeClip('text', track, { start: 0, duration: 60 }) }],
       () => [{ op: 'updateAsset', id: 'a', patch: { name: 'Opening' } }],
+      () => [{ op: 'removeAsset', id: 'a' }],
     ];
     for (const edits of made) {
       const { s, shots, v1 } = start();
@@ -344,8 +345,9 @@ describe('a step that is written bit by bit', () => {
       /** When it was made, or opened. */
       turn: number;
       open?: number;
-      /** The file that a clip was made of in it. */
+      /** The file that a clip was made of in it, or that was thrown out. */
       uses?: string;
+      without?: string;
     }
     for (let seed = 1; seed <= 300; seed++) {
       const rnd = random(seed);
@@ -385,7 +387,9 @@ describe('a step that is written bit by bit', () => {
           if (back) continue;
           let entry: Made = at < 0 ? { clips, files: [], turn: opens[open].turn, open } : history[at];
           if (last) {
-            const used = history.slice(at + 1).some((h) => h.uses && entry.files.includes(h.uses));
+            const used = history
+              .slice(at + 1)
+              .some((h) => entry.files.some((name) => name === h.uses || name === h.without));
             // What a later step goes by stays where it is, and the end of it is a step of its own.
             if (used) {
               delete entry.open;
@@ -402,16 +406,21 @@ describe('a step that is written bit by bit', () => {
           }
           entry.files.push(`f${i}`);
         } else {
-          const uses = rnd() < 0.3 ? files(s)[0] : undefined;
-          if (uses) {
+          const free = files(s).filter((name) => !Object.values(clips).some((c) => c.assetId === name));
+          const without = rnd() < 0.15 ? free.at(-1) : undefined;
+          const uses = !without && rnd() < 0.3 ? files(s)[0] : undefined;
+          if (without) s.commit([{ op: 'removeAsset', id: without }]);
+          else if (uses) {
             const clip = makeClip('video', v1, { assetId: uses, start: 1000 + i * 10, duration: 10 });
             s.commit([{ op: 'addClip', clip }]);
           } else mute(s, shots[pick(3)].id, rnd());
-          history.push({ clips, files: [], turn: ++turn, uses });
+          history.push({ clips, files: [], turn: ++turn, uses, without });
           undone = [];
         }
         const there = files(s);
-        expect(there, `seed ${seed}, move ${i}`).toEqual(history.flatMap((h) => h.files).sort());
+        const out = new Set(history.map((h) => h.without));
+        const left = history.flatMap((h) => h.files.filter((name) => !out.has(name)));
+        expect(there, `seed ${seed}, move ${i}`).toEqual(left.sort());
         for (const c of Object.values(s.get().clips)) if (c.assetId) expect(there).toContain(c.assetId);
         expect(s.undoManager.undoStack).toHaveLength(history.length);
         expect(s.undoManager.redoStack).toHaveLength(undone.length);
