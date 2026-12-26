@@ -22,7 +22,7 @@ const LABEL: Record<Step, string> = {
 
 const HOW: Record<Step, string> = {
   add: 'Choose videos, pictures or sound from this computer.',
-  place: 'Take a file on the left and drag it down to the timeline.',
+  place: 'Press the + on a file, or drag it to the beginning of the timeline.',
   play: 'Press Space, or the round button under the picture.',
   cut: 'Press S to cut at the green line, or drag either end of a clip.',
   export: 'Press Export at the top right. It makes a video file.',

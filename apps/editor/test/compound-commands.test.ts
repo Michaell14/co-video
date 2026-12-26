@@ -1260,6 +1260,15 @@ describe('the commands that were there before, on a compound clip', () => {
     expect(clipsOf(store, seq)).toHaveLength(4);
   });
 
+  it('says so when there is nothing under the green line to split', () => {
+    const { store } = staged();
+    open(store, { frame: 5000 });
+    const before = store.get();
+    cmd.split();
+    expect(said()).toEqual(['There is nothing to cut at the green line.']);
+    expect(store.get()).toBe(before);
+  });
+
   it('steps through no markers inside a compound clip', () => {
     const { store, seq } = staged();
     const { player } = open(store, { frame: 230 });

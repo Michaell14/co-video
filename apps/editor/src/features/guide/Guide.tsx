@@ -95,15 +95,18 @@ function FirstEditPage() {
       <ol className="steps__list">
         <li>
           <b>Begin a project.</b> On the first page press a shape: <b>Landscape</b> for a television or a
-          computer, <b>Vertical</b> for a phone, <b>Square</b>. You can change it later.
+          computer, <b>Vertical</b> for a phone, <b>Square</b>. You can change it later. To give the project a
+          name, click <b>Untitled project</b> at the top.
         </li>
         <li>
           <b>Add your videos.</b> Press <b>Import media</b> on the left, or drop files anywhere in the window.
           Pictures and sound work as well. None at hand? Press <b>Load a sample project</b> there.
         </li>
         <li>
-          <b>Drag them to the timeline,</b> the lower half of the window. It is played from left to right.
-          What is on a higher track covers what is below it.
+          <b>Put them on the timeline,</b> the lower half of the window. Point at a file and press the{' '}
+          <b>+</b> in its corner: it goes to the green line, and the next one behind it. Or drag it there, the
+          first one to the far left. The timeline is played from left to right. What is on a higher track
+          covers what is below it.
         </li>
         <li>
           <b>Watch it.</b> <Kbd keys="space" /> plays and stops, and so does the round button under the
@@ -112,8 +115,8 @@ function FirstEditPage() {
         </li>
         <li>
           <b>Cut.</b> Put the green line where you want the cut and press <Kbd keys="s" />. Press on the part
-          you do not want, then <Kbd keys="shift+delete" />: it goes, and the rest moves up. Or drag either
-          end of a clip to make it shorter.
+          you do not want, then <Kbd keys="shift+delete" />: it goes, and what comes after it closes the gap.
+          Or drag either end of a clip to make it shorter.
         </li>
         <li>
           <b>Write on it.</b> <Kbd keys="t" /> puts a title at the green line. Type your words and press{' '}
@@ -201,7 +204,9 @@ function FromHere() {
         <li>To stop, close the command window. The project stays in your browser and in your friends’.</li>
         <li>
           Another day, paste the same line again. Press <b>Copy new link</b> in the page that opens and send
-          it to your friends: the old one has usually stopped working.{' '}
+          it to your friends: the old one has usually stopped working. This link lets them change everything.
+          For somebody who should only comment or watch, open the project, press <b>Share</b> and choose
+          first.{' '}
           {/* The free page finds its projects again at the new address. A copy that brings its own
               editor along is another website there, with nothing in it. */}
           {isHosted()
@@ -292,6 +297,10 @@ function GoodToKnowPage() {
         {hosted ? 'on the computer they are shared from' : 'on the server'} as well. If you clear your
         browsing data, projects that are only here are gone, and for a shared one you need a link to it again.
       </p>
+      <p>
+        All of them are on the first page. To get there, press <b>Back to projects</b> in the menu at the top
+        left.
+      </p>
       <h3>Keep a copy</h3>
       <p>
         <b>Save project file</b> in the menu at the top left saves the edit as a file. The videos are not in
@@ -307,8 +316,9 @@ function GoodToKnowPage() {
       <h3>A link is a key</h3>
       <p>
         Whoever has it gets in, also when somebody passed it on. One link alone cannot be taken back. To shut
-        somebody out for good, go to the first page, open the menu of the project and press <b>Duplicate</b>.
-        Share the copy with the others, and press <b>Delete for everyone…</b> in the menu of the old one.
+        somebody out for good, go to the first page, press the three dots in the corner of the project and
+        then <b>Duplicate</b>. Share the copy with the others, and press <b>Delete for everyone…</b> in the
+        menu of the old one.
       </p>
       {hosted && (
         <>
@@ -319,8 +329,8 @@ function GoodToKnowPage() {
               all comes together when it is awake.
             </li>
             <li>
-              A second copy of every video in a shared project is kept in the folder <b>.tandem</b> in your
-              home folder. <b>Delete for everyone…</b> removes it again.
+              A second copy of every video in a shared project, also of those your friends add, is kept in the
+              folder <b>.tandem</b> in your home folder. <b>Delete for everyone…</b> removes it again.
             </li>
             <li>None of it costs anything.</li>
           </ul>

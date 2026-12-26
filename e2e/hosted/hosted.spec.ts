@@ -257,7 +257,9 @@ test('a project made alone is shared, edited together, and goes on at the addres
     await expect(steps.locator('.line__text')).toHaveText(`curl -fsSL ${SITE}share.sh | sh`);
     await expect(steps).toContainText('Waiting for your computer. This window changes by itself.');
     const sharing = await computer.share();
-    expect(sharing.program.output).toContain('1. A page has opened in your browser. Press Connect there.');
+    expect(sharing.program.output).toContain(
+      '1. A page has opened in your browser. Press Connect if it asks you to.',
+    );
     return sharing;
   });
 

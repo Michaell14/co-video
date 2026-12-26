@@ -139,7 +139,9 @@ test.describe('the row of a first project', () => {
     await expect(says(page)).toHaveText('Choose videos, pictures or sound from this computer.');
     expect(await ticked(page)).toBe('......');
     await importFixtures(page, ['testsrc.mp4']);
-    await expect(says(page)).toHaveText('Take a file on the left and drag it down to the timeline.');
+    await expect(says(page)).toHaveText(
+      'Press the + on a file, or drag it to the beginning of the timeline.',
+    );
     expect(await ticked(page)).toBe('x.....');
 
     const card = (await page.locator('.asset', { hasText: 'testsrc.mp4' }).boundingBox())!;
@@ -351,7 +353,12 @@ test.describe('somebody who comes through a link', () => {
       await expect(guide(theirs).getByRole('tab', { name: first, selected: true })).toBeVisible();
       await theirs.keyboard.press('Escape');
 
-      await joined(theirs).getByRole('textbox', { name: 'Your name' }).fill(`Ben ${role}`);
+      // The name that was made up for them is there as an example only, and in nobody's way.
+      const name = joined(theirs).getByRole('textbox', { name: 'Your name' });
+      await expect(name).toHaveValue('');
+      await expect(name).toHaveAttribute('placeholder', /^\w+ \w+$/);
+      await name.click();
+      await theirs.keyboard.type(`Ben ${role}`);
       await joined(theirs).getByRole('button', { name: 'Got it' }).click();
       await expect(joined(theirs)).toHaveCount(0);
       await expect(page.locator('.topbar').getByRole('button', { name: `Follow Ben ${role}` })).toBeVisible();
@@ -491,6 +498,14 @@ test.describe('the guide', () => {
     await page.waitForFunction(() => !!(window as any).tandem?.session?.player);
     says('You can change it later.');
     await expect(page.locator('[aria-label="Inspector"] .row', { hasText: 'Resolution' })).toBeVisible();
+    says('To give the project a name, click Untitled project at the top.');
+    const called = page.locator('.topbar').getByRole('textbox', { name: 'Project name' });
+    await expect(called).toHaveValue('Untitled project');
+    await called.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Holiday film');
+    await page.keyboard.press('Enter');
+    expect(await inPage(page, 'return t.session.store.get().settings.name;')).toBe('Holiday film');
 
     says('Add your videos. Press Import media on the left, or drop files anywhere in the window.');
     const left = page.locator('.panel', { has: page.getByRole('tablist', { name: 'Library' }) });
@@ -501,7 +516,7 @@ test.describe('the guide', () => {
     await dropOnWindow(page, ['red.webm', 'green.png', 'tone.ogg']);
     await expect(page.locator('.asset')).toHaveCount(3);
 
-    says('Drag them to the timeline, the lower half of the window. It is played from left to right.');
+    says('Put them on the timeline, the lower half of the window.');
     const timeline = (await page.locator('.panel--timeline').boundingBox())!;
     expect(timeline.y + timeline.height / 2).toBeGreaterThan(650 / 2);
     const lanes = (await page.locator('.tl__lanes').boundingBox())!;
@@ -519,8 +534,26 @@ test.describe('the guide', () => {
       await page.mouse.move(lanes.x + 3, await lane(track), { steps: 6 });
       await page.mouse.up();
     };
+    says(
+      'Point at a file and press the + in its corner: it goes to the green line, and the next one behind it.',
+    );
+    const add = async (name: string): Promise<void> => {
+      await page.locator('.asset', { hasText: name }).hover();
+      const plus = page.getByRole('button', { name: `Add ${name} to timeline` });
+      await expect(plus).toHaveCSS('opacity', '1');
+      await plus.click();
+    };
+    await add('red.webm');
+    await add('green.png');
+    const [next, first] = await clips(page);
+    expect(first).toMatch(/^video@0\+/);
+    expect(next).toBe(`image@${first.split('+')[1]}+150`);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    expect(await clips(page)).toEqual([]);
+    says('Or drag it there, the first one to the far left. The timeline is played from left to right.');
     await drag('red.webm', 'V1');
-    await expect.poll(() => clips(page)).toHaveLength(1);
+    await expect.poll(() => clips(page)).toEqual([first]);
     await expect.poll(() => middle(page)).toBe('red');
     says('What is on a higher track covers what is below it.');
     await drag('green.png', 'V2');
@@ -557,7 +590,9 @@ test.describe('the guide', () => {
     expect(stood).toBeLessThan(length);
     await page.keyboard.press('s');
     expect(await clips(page)).toEqual([`video@0+${stood}`, `video@${stood}+${length - stood}`]);
-    says('Press on the part you do not want, then ShiftDel: it goes, and the rest moves up.');
+    says(
+      'Press on the part you do not want, then ShiftDel: it goes, and what comes after it closes the gap.',
+    );
     await page.mouse.click(lanes.x + 20, await lane('V1'));
     await page.keyboard.press('Shift+Delete');
     expect(await clips(page)).toEqual([`video@0+${length - stood}`]);
@@ -863,7 +898,10 @@ test.describe('the guide', () => {
       'A link is a keyWhoever has it gets in, also when somebody passed it on. One link alone cannot be taken back.',
     );
     says(
-      'To shut somebody out for good, go to the first page, open the menu of the project and press Duplicate. Share the copy with the others, and press Delete for everyone… in the menu of the old one.',
+      'All of them are on the first page. To get there, press Back to projects in the menu at the top left.',
+    );
+    says(
+      'To shut somebody out for good, go to the first page, press the three dots in the corner of the project and then Duplicate. Share the copy with the others, and press Delete for everyone… in the menu of the old one.',
     );
     // What becomes of the others then is what delete.spec.ts is about.
     await page.locator('.topbar').getByRole('button', { name: 'Menu' }).click();
@@ -993,6 +1031,9 @@ test.describe('the editor without a server of its own', () => {
     says(
       'Another day, paste the same line again. Press Copy new link in the page that opens and send it to your friends: the old one has usually stopped working.',
     );
+    says(
+      'This link lets them change everything. For somebody who should only comment or watch, open the project, press Share and choose first.',
+    );
     says('What they changed meanwhile arrives when they open it.');
     const project = await idOf(page);
     server = await startServer(server);
@@ -1004,6 +1045,7 @@ test.describe('the editor without a server of its own', () => {
     await expect.poll(link).toContain(encodeURIComponent(server.address));
     await friend.goto(await link());
     await connected(friend);
+    expect(await inPage(friend, 'return t.session.getMeta().role;')).toBe('editor');
     await page.goto(`${HOSTED}#/p/${project}`);
     await connected(page);
     await expect.poll(() => titles(page)).toEqual(['Meanwhile']);
@@ -1013,6 +1055,30 @@ test.describe('the editor without a server of its own', () => {
     // The browser notes each request that got nowhere while there was no server, and the one that asks
     // a server whether it takes the key, which is meant to be refused.
     expect(errors.filter((e) => !e.includes('Failed to load resource'))).toEqual([]);
+  });
+
+  test('the row says whose computer a project comes from, also when it is one’s own', async ({ browser }) => {
+    const server = await startServer();
+    const { page: owner } = await person(browser);
+    await connectTo(owner, server);
+    await newProject(owner, HOSTED);
+    await owner.locator('.topbar').getByRole('button', { name: 'Share', exact: true }).click();
+    const dialog = owner.getByRole('dialog');
+    await dialog.getByLabel('Your name, as friends see it').fill('Mia');
+    await dialog.getByRole('button', { name: 'Share this project' }).click();
+    await connected(owner);
+    const link = await invite(owner);
+
+    const { page: friend } = await person(browser);
+    await friend.goto(link);
+    await expect(joined(friend)).toContainText('You are in Untitled project, shared by Mia. You can change');
+    // The host again, in a browser that has nothing yet but the way to their computer.
+    const { page: again } = await person(browser);
+    await connectTo(again, server);
+    await again.goto(link);
+    await expect(joined(again)).toContainText(
+      'You are in Untitled project, shared from your computer. You can change',
+    );
   });
 
   test('tells the truth about where projects are, and what they take up', async ({ browser }) => {
@@ -1044,7 +1110,7 @@ test.describe('the editor without a server of its own', () => {
       );
     });
     says(
-      'A second copy of every video in a shared project is kept in the folder .tandem in your home folder.',
+      'A second copy of every video in a shared project, also of those your friends add, is kept in the folder .tandem in your home folder.',
     );
     const project = join(server.dataDir, 'projects', await idOf(page));
     const media = (): string[] =>

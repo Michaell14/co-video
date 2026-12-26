@@ -34,7 +34,8 @@ You need a computer with **Chrome** or **Edge**. There is nothing to install and
 2. Press **Landscape**. It is the shape of a television. For a phone held upright, press
    **Vertical**.
 
-   The editor opens. The row at the top, “First edit”, always says what to do next.
+   The editor opens. The row at the top, “First edit”, always says what to do next. Above it stands
+   “Untitled project”: click that, write a name and press Enter. Your friends see the name too.
 
    ![The empty editor. On the left the button Import media, at the bottom the empty timeline](images/guide-editor.webp)
 
@@ -44,23 +45,28 @@ You need a computer with **Chrome** or **Edge**. There is nothing to install and
 
    Your files appear on the left. The sample project is already cut, so you can skip step 4 with it.
 
-4. Drag one of them down to the timeline, the wide area at the bottom.
+4. Point at one of them and press the **+** in its corner.
 
-   It becomes a **clip**, a coloured bar. The longer the bar, the longer the clip.
+   It goes to the beginning of the timeline, the wide area at the bottom, and the next one goes
+   behind it. There it is a **clip**, a coloured bar. The longer the bar, the longer the clip. You can
+   also drag a file down there. Let go of the first one at the far left, or your film begins with
+   black.
 
 5. Press the space bar, or the round button under the picture. Press it again to stop.
 
-   The video plays, and the green line moves along the timeline.
+   The video plays, and the green line moves along the timeline. To go to another place, click in the
+   row of times above the clips. The green line jumps there.
 
-6. Press <kbd>S</kbd> on your keyboard.
+6. Put the green line where you want a cut, and press <kbd>S</kbd> on your keyboard.
 
    The clips under the green line are cut in two. To take a piece out, click it and press
-   <kbd>Shift</kbd>+<kbd>Delete</kbd>: what follows moves up. To make a clip shorter or longer, drag
-   one of its ends.
+   <kbd>Shift</kbd>+<kbd>Delete</kbd>. What comes after it moves to the left and closes the gap. To
+   make a clip shorter or longer, drag one of its ends.
 
    ![The sample project, cut at the green line](images/guide-first-edit.webp)
 
-7. Press <kbd>T</kbd>, type something, and press <kbd>Esc</kbd>.
+7. Click in the row of times where your words should begin, so that the green line stands over a
+   clip. Press <kbd>T</kbd>, type something, and press <kbd>Esc</kbd>.
 
    Your words stand over the picture.
 
@@ -71,9 +77,11 @@ You need a computer with **Chrome** or **Edge**. There is nothing to install and
 
 Did something go wrong? <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back the last step, and the one before it
 when you press it again (<kbd>Cmd</kbd>+<kbd>Z</kbd> on a Mac). You never have to save. Everything
-you do is kept in this browser, and the project is on the first page when you come back.
+you do is kept in this browser.
 
 The menu at the top left has **Guide**, a short version of this page, and **Keyboard shortcuts**.
+**Back to projects** in that menu leads to the first page. All your projects are there. Press one to
+open it. The three dots in its corner are the menu of the project.
 
 ## Edit with friends
 
@@ -91,25 +99,13 @@ You need:
 
 1. Press **Share** at the top right of the editor.
 
-   You see “Edit this with friends” and three steps. Your system is chosen already. If it is the
+   You see “Edit this with friends” and four steps. Your system is chosen already. If it is the
    wrong one, press the right one.
 
    <img src="images/guide-share.webp" width="520" alt="The window Edit this with friends, with the
    steps for Windows" />
 
-2. Open the command window. That is a window you type or paste a line into.
-
-   | On      | Do this                                                              |
-   | ------- | -------------------------------------------------------------------- |
-   | Windows | Press the Windows key, type `powershell`, press Enter                |
-   | Mac     | Press <kbd>Cmd</kbd>+<kbd>Space</kbd>, type `Terminal`, press Return |
-   | Linux   | Open a terminal                                                      |
-
-   A window opens with a little text and a mark that waits for you.
-
-3. Go back to the editor and press **Copy** beside the line. Then paste it into the command window
-   and press Enter. (<kbd>Ctrl</kbd>+<kbd>V</kbd> pastes on Windows, <kbd>Cmd</kbd>+<kbd>V</kbd> on
-   a Mac, and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> in most windows on Linux.)
+2. Press **Copy** beside the line there.
 
    This is the line for Windows:
 
@@ -125,15 +121,29 @@ You need:
 
    [What the line does](#what-the-line-does) says exactly what this fetches and where it goes.
 
-4. The first time, the window asks whether it may download what it needs:
+3. Open the command window. That is a window you type or paste a line into.
+
+   | On      | Do this                                                              |
+   | ------- | -------------------------------------------------------------------- |
+   | Windows | Press the Windows key, type `powershell`, press Enter                |
+   | Mac     | Press <kbd>Cmd</kbd>+<kbd>Space</kbd>, type `Terminal`, press Return |
+   | Linux   | Open a terminal                                                      |
+
+   A window opens with a little text and a mark that waits for you.
+
+4. Paste the line into the command window and press Enter. (<kbd>Ctrl</kbd>+<kbd>V</kbd> pastes on
+   Windows, <kbd>Cmd</kbd>+<kbd>V</kbd> on a Mac, and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>
+   in most windows on Linux.)
+
+   The first time, the window asks whether it may download what it needs:
 
    ```
    Tandem needs two programs, once. Both are free and need no account:
    - Node.js, which runs it, from nodejs.org. About 50 MB.
-   - cloudflared, from Cloudflare. It gives this computer a web address that your friends can
-     open. About 40 MB.
-   While you share, what you and your friends send each other passes through Cloudflare, under
-   its terms: https://www.cloudflare.com/website-terms/
+   - cloudflared, from Cloudflare. It gives this computer a web address that your
+     friends can open. About 40 MB.
+   While you share, what you and your friends send each other passes through
+   Cloudflare, under its terms: https://www.cloudflare.com/website-terms/
 
    Everything goes into C:\Users\Mia\.tandem, your projects as well.
    Nothing else on your computer changes. To remove it later, delete that folder.
@@ -149,8 +159,8 @@ You need:
    ```
    Tandem is sharing from this computer.
 
-   1. A page has opened in your browser. Press Connect there.
-   2. Press Share in the editor. The link for your friends comes from there.
+   1. A page has opened in your browser. Press Connect if it asks you to.
+   2. In your project, press Share. The link for your friends comes from there.
    ```
 
    Leave this window open for as long as you work together. You can make it small.
@@ -197,10 +207,13 @@ sees every change at once.
    It asks nothing this time. A page opens in your browser and connects by itself.
 
 2. Press **Copy new link** beside your project. At the bottom you read that the link is copied. Send
-   it to your friends.
+   it to your friends. This link lets people change everything. For somebody who should only comment
+   or watch, open the project, press **Share** and choose first.
 
    <img src="images/guide-next-day.webp" width="600" alt="The page Your computer is connected, with
-   Copy new link beside the project" />
+   Copy new link and Open beside the project" />
+
+3. Press **Open** beside the project and go on editing.
 
 Why a new link? Your computer gets another web address each time you start this, so the link of
 yesterday leads nowhere. If you work together every day, use
@@ -217,7 +230,8 @@ they open the new link in the same browser.
   laptop mostly sleeps when you close the lid.
 - **Your friends get the videos from you.** How fast that goes depends on your upload. At 10 Mbit/s,
   one gigabyte takes about 13 minutes, and as long again for each further friend. They can begin
-  before everything has arrived.
+  before everything has arrived. A video on its way has a small cloud with an arrow in its corner,
+  which goes when it is there.
 - **You can go on without sharing.** Close the window, and edit alone as long as you like. Your
   changes reach your friends the next time you share.
 
@@ -248,8 +262,9 @@ There is nothing to install, and you need no account.
   may change things, your changes wait there, and the top of the window says “Not connected: changes
   kept here”. They are sent when you are connected again.
 - **Were you sent a new link?** Open it in the same browser as before. Your changes come along.
-- **To leave**, close the tab. To remove the copy from your computer, open the menu of the project
-  on the first page and press **Delete from this device…**.
+- **To leave**, close the tab. To remove the copy from your computer, press **Back to projects** in
+  the menu at the top left. Then press the three dots in the corner of the project and **Delete from
+  this device…**.
 
 ## Good to know
 
@@ -277,14 +292,24 @@ Projects do not move by themselves. There are two ways:
 
 - **With a project file**, as above. It works for every project. You choose each video once more.
 - **With a link**, for a project you share. While the old computer is sharing, open a link with
-  **Can edit** in the new browser, and wait until the videos have arrived. Then go to the first page
-  there, open the menu of the project and press **Duplicate**. The copy belongs to the new browser,
-  and you can share it from there.
+  **Can edit** in the new browser, and wait until the videos have arrived: until then each has a small
+  cloud with an arrow in its corner. Then go to the first page there, open the menu of the project
+  and press **Duplicate**. The copy belongs to the new browser, and you can share it from there.
 
-**What you have shared can move as a whole.** Stop sharing, copy the folder `.tandem` to the new
-computer, start sharing there and connect the browser. Then open a link you have sent for each
-project, an old one will do. You get in with what that link allows, so take one with **Can edit**.
-A new browser on the same computer works in the same way, without the copying.
+**What you have shared can move as a whole.**
+
+1. Stop sharing on the old computer.
+2. On the new computer, start sharing once and close the window again. That makes the folder
+   `.tandem` in your user folder ([how to find it](#where-it-goes)).
+3. Copy the folder `data` out of the old `.tandem` into the new one, in place of the `data` that is
+   there. Take nothing else along. The programs beside it belong to the old computer.
+4. Start sharing on the new computer and connect the browser.
+5. For each project, look for a link you have sent, press **Paste a link** and put it in. An old one
+   will do. You get in with what that link allows, so take one with **Can edit**.
+
+A new browser on the same computer needs only the last two steps. The row at the top then says that
+the project comes from your computer. You can change it and send links as before. Only **Delete for
+everyone…** stays with the browser that shared it first.
 
 **A computer that broke** takes its copies with it. But everybody who had the project open has a
 copy of the edit in their browser. One of them can press **Duplicate** and share that copy.
@@ -292,13 +317,14 @@ copy of the edit in their browser. One of them can press **Duplicate** and share
 ### A link is a key
 
 Whoever has the link gets in, also when somebody else passed it on. There are no passwords and no
-accounts that could stop them. So:
+accounts that could stop them. Whoever may change things can also add files, and those take up room
+on your disk. So:
 
 - **One link alone cannot be taken back.** Closing the command window shuts everybody out for the
   moment.
-- **To shut somebody out for good**, go to the first page, open the menu of the project and press
-  **Duplicate**. Share the copy with the others. Then press **Delete for everyone…** in the menu of
-  the old one, while you are sharing.
+- **To shut somebody out for good**, go to the first page, open the menu of the project (the three
+  dots in its corner) and press **Duplicate**. Share the copy with the others. Then press **Delete for
+  everyone…** in the menu of the old one, while you are sharing.
 - **What people have on their computer stays there.** Nobody can take back a copy.
 
 The address in the command window is another kind of key. It lets a browser store projects on your
@@ -307,9 +333,9 @@ with `--new-key` ([how to add an option](#options)): the old one then ends.
 
 ### Make room on the disk
 
-A shared project is on your disk twice: in the browser, and in `.tandem`. **Delete for everyone…**
-removes the second copy and asks whether to keep the project on this device. Do it while you are
-sharing.
+A shared project is on your disk twice: in the browser, and in `.tandem`. **Delete for everyone…** in
+the menu of the project removes the second copy and asks whether to keep the project on this device.
+Do it while you are sharing, in the browser you first shared it from.
 
 ## When something goes wrong
 
@@ -357,8 +383,9 @@ The download was changed or damaged on its way. Nothing of it was kept. Try agai
 again, try from another network.
 
 **There is no web address yet. This goes on trying until there is one.**<br />
-Leave the window open for a few minutes. If nothing changes, the network may not allow it. Networks
-of schools and companies often do not. Try from another one, such as your phone's.
+Leave the window open for a few minutes. Look whether your computer has the right date and time: with
+a wrong one no connection is possible. If nothing changes, the network may not allow it. Networks of
+schools and companies often do not. Try from another one, such as your phone's.
 
 **Your web address has stopped working. This goes on trying until there is one again.**<br />
 Wait. The window says when it works again, and whether the links you sent still do. If it says “Your
@@ -376,6 +403,11 @@ says. If you change the number, use the same one every time from then on.
 Make room. In the first case start it again. In the second leave the window open: it goes on trying,
 and what you have changed is still in your browser.
 
+**There is not enough room on your disk for new files and versions in your projects.**<br />
+Tandem keeps a part of your disk free, so that every change can still be saved. A file that you or a
+friend adds does not fit beside that. Make room, for instance with [Delete for
+everyone…](#make-room-on-the-disk). The file is then tried again by itself.
+
 **The Node.js from nodejs.org does not run on this computer**, or there is no **Node.js for this
 kind of computer**<br />
 The system may be too old, or have 32 bits. On Linux your package manager may have a Node.js for it,
@@ -389,9 +421,13 @@ in that file are blanked out, but look through it before you show it to anybody.
 ### In the browser
 
 **No page opened, or it opened in the wrong browser**<br />
-Your projects are in the browser you edit in, so that is the one to connect. The command window
-shows a long address with `#/connect` in it. Copy all of it, and open it in the browser with your
+Your projects are in the browser you edit in, so that is the one to connect. If the page did open in
+another browser, press **Copy this address** on it, and open that address in the browser with your
 project. You can also paste it into **Share** there, under “Nothing happened?”.
+
+If no page opened at all, the command window shows the same long address, with `#/connect` in it.
+Select all of it with the mouse and right-click it: in most windows that copies it, or offers to. Do
+not press <kbd>Ctrl</kbd>+<kbd>C</kbd> with nothing selected. That stops sharing.
 
 **The browser does not allow it yet**<br />
 Block was pressed, now or some time ago. Press the icon to the left of the address, switch on **Apps
@@ -423,11 +459,17 @@ one**.
 
 **There are no projects in this browser**<br />
 You have connected another browser than the one you edit in. Press **Copy this address**, and open
-it in the right one.
+it in the right one. If the browser is new, or its data was cleared, press **Paste a link** and put in
+a link you have sent to a friend. An old one will do. The project is then in this browser again.
 
 **Sharing is not running**, or **Not shared right now**<br />
-The command window is closed, or the computer was asleep. Paste the line again. You can go on
-editing meanwhile.
+The command window is closed. Paste the line again. If the window is still open, for instance after
+the computer was asleep, wait a moment: it connects by itself. You can go on editing meanwhile.
+
+**Your computer cannot be reached**<br />
+This browser is connected over the internet, and nobody answers at the address it knows. If the
+command window is open, copy the address that it shows now and open it in this browser. If not, paste
+the line again first.
 
 **This browser cannot edit video**<br />
 Use a recent Chrome, Edge or Brave.

@@ -955,8 +955,8 @@ export const cmd = {
       // With nothing selected under the playhead, cut straight through every unlocked track.
       const ids = sel.length ? sel : effectiveSelection(p, clipsUnderFrame(p, f));
       const r = splitClips(p, ids, f);
-      if (!r.edits.length) return;
-      s.store.commit(r.edits);
+      if (r.edits.length) s.store.commit(r.edits);
+      else toast('There is nothing to cut at the green line.', 'info');
     });
   },
   delete(ripple = false): void {
