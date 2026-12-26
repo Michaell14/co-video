@@ -74,6 +74,17 @@ so a ripple is committed as `commit(withMarkers(p, ripple))`, with anything else
 passed as its third argument. Markers and comments are the main timeline's. A ripple inside a
 compound clip moves time there and none outside, so nothing follows it.
 
+The volume points of an audio track (`Track.volumeKeys`) follow too, by a rule of their own
+(`trackKeyEdits`, `state/trackKeys.ts`), whatever the switch says and inside compound clips as well,
+because they belong to the sound they lie over. A point goes with the clip of its own track, and in
+a pause with time. What the edit took out leaves the sound to both sides of the join as loud as it
+was. The same goes for a song that stays where it is while the pause behind it closes: a point of the
+pause that would land on it or in front of it is dropped, and where one only comes closer the song
+keeps its levels. The line gets a point at the edge of a clip where it would otherwise be another.
+What does change is a line from a point on one clip to a point on the next: it becomes as short or as
+long as the time between them. The points are the one thing in the document that is kept in seconds of
+the timeline and not in frames, so a change of the frame rate does not touch them.
+
 ### Speed ramps
 
 Two fields of a clip carry speed that varies and what sound does at another speed. `ramp` is null
@@ -873,7 +884,8 @@ finalised; only the closing of a picked file, reported as the phase `saving`, is
 During playback, buffers are decoded and scheduled a couple of seconds ahead; gain envelopes
 (volume, keyframes, equal-power fades) are written as parameter automation. For export the mix is
 rendered offline in four-second chunks with a discarded pre-roll so filters and compressors have
-settled, and interleaved with the video as it is encoded.
+settled, and interleaved with the video as it is encoded. Every node with a memory is held at two
+channels: left to itself it changes to one when the last sound on it has ended, and begins anew.
 
 What the graph is built from is a plan that core makes of the project (`audioPlan`, `mixdown.ts`):
 voices (clips that play a file), buses (tracks) and, for each compound clip, a send. A compound
@@ -891,6 +903,19 @@ plays (`PIECES_WITHIN`), since an EQ and a compressor go on working on silence. 
 of a frame there is a bound on what compound clips add to a plan (`PLAN_LIMIT`), the same for
 everyone.
 
+**Crossfades.** A sound whose `transIn` is a crossfade shares the frames around its cut with the clip
+before it. `withCrossfades` (`crossfade.ts`) makes the clips that are played out of the clips of a
+track: each reaches over the cut by as many frames as its file still has there, and fades over all
+of the frames the two share, at equal power. The plan is made of these, so whoever reads the plan
+must know that a voice can begin before the clip of its id (`AudioVoice.from`), and `asWritten`
+gives the clip of the document back. Nothing else knows of crossfades: the mixer plays longer clips
+with fades. A file that has nothing beyond the cut fades in the frames it has, and where neither has
+any the one goes out in 10 ms and the other comes in in 10 (`BARE_CUT`). Two pieces of one take are the exception (`playsOn`):
+the same sound twice at equal power would be 3 dB louder in the middle, so nothing fades there and
+the sound goes on, and where the pieces have two levels or two places in the stereo picture the one
+glides to the other. A clip's own fade at such an edge is not heard (`heardFades` says so to whoever
+draws it), and a crossfade that no clip touches is not heard either.
+
 The sound of a compound clip plays at normal speed and forwards, or not at all (`onIdentityClock`).
 The operations refuse a change of speed that would reach it. Where a document has it otherwise all
 the same, the plan leaves that sound out and the clip says so.
@@ -899,6 +924,58 @@ The mix is rendered in chunks, but each clip's sound is decoded in one pass over
 (`AudioRuns` carries the decoders from chunk to chunk). A decoder does not always place sound after
 a seek exactly where the decode before it placed the same sound, and where two stretches placed
 differently meet there is a click.
+
+**Lines of a gain.** Two gains of a track follow a line rather than a clip: its fader where the track
+has volume points, and the gain that takes it down while somebody speaks. A line is a `Line`
+(`trackLine.ts`): its level at any second, and the seconds at which it bends. `Ways`
+(`audio/automation.ts`) cuts it into straight ways that hang on the line alone and not on where
+somebody begins to play, so the preview after a jump and every chunk of an export write the same
+values at the same places. An export writes all of a line, a preview a minute of it, and more once
+less than half a minute is left. When a line becomes another one while it plays, the gain glides to
+it within 30 ms. A line is told from another by its identity, so `trackLine` and `duckingOf` give the
+same object for as long as nothing about it has changed.
+
+**Music that goes down for a voice.** A track with `duck.enabled` goes down by `amount` wherever
+somebody speaks on another track. Nothing follows a level while it plays: where somebody speaks is
+found out beforehand, for each file as a whole, and the line is worked out from that and from the
+timeline. So it can go down before the first word, it is drawn as it will be heard, and it is the
+same from wherever playing begins. `VoiceMeter` and `speechIn` (`ducking.ts`) go by pitch and level,
+which takes most things that ring for a voice as well, a drum loop among them. That is why the
+finding alone never decides: only what is on a track marked as one somebody speaks on counts
+(`Track.speech`), and `duckPress` marks the likely ones when somebody switches it on. Of a voice
+inside a compound clip the innermost timeline on its way out that has any marks decides. `duckDips` carries the spans of the files through the clips to the
+timeline, leaves out what is quieter than −40 dB there with every fader on its way out, and joins
+what is close together. `SpeechFinder` (`audio/speech.ts`) listens to the files, one at a time and
+6 ms at a stretch, and only to those that somebody asks for. The session has one, which the player,
+whoever draws the line and an export ask. Until it knows, a preview plays the music at full level and
+follows as soon as it does; an export waits for it (`ExportProgress.listening`).
+
+**The master.** What the tracks add up to goes through the project's fader and through one
+`MasterChain` (`masterChain.ts`), which is a limiter and a measure in one. It looks 5 ms ahead for
+peaks, those between two samples included, and turns down before they come. Music and speech stay
+within a tenth of a decibel of the ceiling; noise that has all pitches in it, such as applause, can
+go over it by more than half a decibel between two samples, which is why the ceiling is 1 dB below
+full scale and not at it. The limiter is on in projects from before as well. A mix that stays under
+the ceiling comes out as it went in, to the bit, 253 samples later at 48 kHz. In a preview it runs in an audio worklet (`audio/master.ts`,
+`audio/master.worklet.ts`), a script of its own in the build, and the volume at which somebody
+listens lies behind it, so that it has no part in the limiting nor in the meters. An export passes
+each of its chunks through the same class (`Mastering`, `audio/mastered.ts`) and leaves out what the
+limiter holds back at the front, so sound and picture stay together; a preview counts it into the
+latency of its clock instead. A page without worklets, and one on which the script does not come
+within 1.5 s, plays without a limiter, and `Player.limits` says so. It is never put in while
+something plays. Two things to know when you test: `renderAudioChunk` gives the mix before the
+master, and Chromium lets go of a filter that has no more input at a moment that differs from one
+render to the next, some −78 dB down.
+
+**How loud it is.** `WeightedEnergy` (`loudness.ts`) is the weighting of ITU-R BS.1770, and
+`integratedOf` its two gates, over energies of a tenth of a second. The chain hands those out while
+it counts, which is while a preview plays forwards at normal speed, and `Player.loudness()` keeps the
+log of them. For the loudness of a whole video that nobody has played, `measureMix`
+(`audio/measure.ts`) renders the mix and keeps a `MixProfile`, the peak and the energy of each
+millisecond. `profileThrough` works out from it what any place of the fader and the ceiling would
+make of it, limiter and all: for an hour in about 40 ms the first time and 5 to 30 after that, more
+only where the limiter never rests. `faderFor` looks for where the fader has to be for a target, and
+`soundsTheSame` says whether a profile still holds after an edit.
 
 **Retimed sound.** A clip on a speed ramp, and a sound clip that keeps its pitch at a speed between
 10 % and 1000 % other than 100 %, is retimed. The mixer decides that once for each voice, when the
@@ -1104,7 +1181,8 @@ some of the file's sound decodes. Normalise loudness reads through `Sound` too, 
 plays. Of a clip on a ramp it reads the stretch of the file the clip covers (`sourceSpan`), as the
 file has it: it does not measure the stream.
 
-The player's master clock is the audio clock, offset by output latency, so picture follows sound.
+The player's master clock is the audio clock, offset by output latency and by what the limiter holds
+back, so picture follows sound.
 If the audio context is not running yet the player uses a monotonic clock and hands over cleanly
 when it starts.
 

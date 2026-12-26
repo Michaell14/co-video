@@ -265,6 +265,9 @@ at the same time.
   (the meter agrees with `ffmpeg -af ebur128` to the tenth of a LU); it measures the sound as it
   plays, through whichever decoder the file is on, and a stretch that would not decode does not
   count
+- Every project, one made before as well, ends in a limiter: where the sound would go over full
+  scale and distort, it is turned down for that moment to 1 dB below it, in the preview and in what
+  you export
 - **Voiceover recording** straight onto the timeline: the take lands on a free track where the
   playhead was, as an uncompressed, sample-accurate WAV
 - The same mixer graph renders the preview and the export, so what you hear is what you deliver
