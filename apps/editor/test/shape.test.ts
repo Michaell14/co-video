@@ -127,6 +127,27 @@ describe('the titles of a project whose frame gets another shape', () => {
       expect(findClip(store.root(), id)!.clip.text!.fitted).toBeNull();
   });
 
+  it('made in an upright frame are what they were after another one was tried, which nothing told of', () => {
+    // From edge to edge, and wrapped into three lines: short and in fewer lines in a wide frame.
+    const made = [
+      title('broad', 'A weekend by the sea', 0.054),
+      title('wrapped', 'A weekend by the sea with all of us', 0.06, { start: 60 }, { boxWidth: 0.7 }),
+      title('short', 'Hi', 0.05, { start: 120 }),
+    ];
+    for (const between of [WIDE, SQUARE, SCOPE]) {
+      const p = project(made, TALL);
+      const there = titleEdits(p, between);
+      expect(there.fitted).toBe(0);
+      const other = applyEdits(p, [{ op: 'settings', patch: between }, ...there.edits]);
+      expect(other.clips.broad.text!.size).toBe(0.054);
+      // Only those are written to that the way back would have changed.
+      expect(there.edits.map((e) => 'id' in e && e.id)).not.toContain('short');
+      const back = titleEdits(other, TALL);
+      expect(back.fitted).toBe(0);
+      expect(applyEdits(other, back.edits).clips).toEqual(p.clips);
+    }
+  });
+
   it('find back in the copy of somebody else, and out of a project file', () => {
     const store = storeOf(project(titled()));
     const first = places(store.root());

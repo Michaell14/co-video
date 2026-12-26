@@ -65,6 +65,29 @@ const titlesOf = (p: Project): Clip[] =>
     .filter((c) => c.type === 'text' && !!c.text);
 
 /**
+ * Those of the titles that are in `to` as they were made, and yet would be changed when the frame got
+ * back the shape they were made in: a line that goes from edge to edge of an upright frame is a short
+ * one in a square, and would be made to fit on the way back. `placed` is where they stand in `to`.
+ */
+function shyOfReturn(
+  titles: readonly TitleIn[],
+  placed: ReadonlyMap<ID, TitlePlace>,
+  to: FrameShape,
+): Set<ID> {
+  const out = new Set<ID>();
+  const kept = titles.filter(({ clip }) => same(placed.get(clip.id)!, placeOf(clip)));
+  const shapes = new Map(kept.map(({ from }) => [`${from.width}x${from.height}`, from]));
+  for (const made of shapes.values()) {
+    const here = kept
+      .filter(({ from }) => from.width === made.width && from.height === made.height)
+      .map(({ clip }): TitleIn => ({ clip, from: to }));
+    const back = placeTitles(here, made);
+    for (const { clip } of here) if (!same(back.get(clip.id)!, placeOf(clip))) out.add(clip.id);
+  }
+  return out;
+}
+
+/**
  * The edits that fit the titles of every timeline into a frame of the shape `to`, and how many of
  * them have another size or place there than they were made with. Those on locked tracks are among
  * them: a lock keeps people from moving things, and a title that hangs over the edge is not kept as
@@ -78,16 +101,20 @@ export function titleEdits(
   const clips = titlesOf(p);
   const titles = clips.map((c) => before(c, from));
   const placed = placeTitles(titles, to);
+  const shy = shyOfReturn(titles, placed, to);
   const edits: Edit[] = [];
   let fitted = 0;
   clips.forEach((c, i) => {
     const next = placed.get(c.id)!;
     const { clip: base, from: made } = titles[i];
     const was = placeOf(base);
-    const note = same(next, was)
-      ? null
-      : [made.width, made.height, was.size, was.x, was.y, next.size, next.x, next.y];
-    if (note) fitted++;
+    const other = !same(next, was);
+    // Also one that is as it was made is noted where the way back would change it.
+    const note =
+      other || shy.has(c.id)
+        ? [made.width, made.height, was.size, was.x, was.y, next.size, next.x, next.y]
+        : null;
+    if (other) fitted++;
     if (same(next, placeOf(c)) && !note && !c.text!.fitted) return;
     const text: TextProps = { ...c.text!, size: next.size, fitted: note };
     edits.push({
