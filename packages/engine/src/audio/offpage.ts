@@ -14,17 +14,45 @@
  * same decoder (`offpage.worker.ts`), so its buffers are those the page would have made, at the
  * same times. There is one worker for the page, started when it is first needed, and stopped when
  * the last file it has read is closed.
+ *
+ * A file with a `fetch` of its own (`MediaLocation`) the worker cannot ask for. It has the page
+ * do that, and is handed what comes. Each piece takes the page a turn, as a packet would, but there
+ * are seconds of sound in one.
  */
 import { InputDisposedError, type WrappedAudioBuffer } from 'mediabunny';
+import { describeCause } from '../media/cause';
 import type { MediaLocation } from '../media/input';
+
+/** Where the worker has a file from. With `byPage` it has the page ask for it: see `Errand`. */
+export type WorkerLocation = Pick<MediaLocation, 'blob' | 'url' | 'headers'> & { byPage?: boolean };
 
 /** What the page asks of the worker. Reads and files go by numbers the page gives them. */
 export type Ask =
-  | { ask: 'read'; read: number; file: number; at: MediaLocation; from?: number; to?: number }
+  | { ask: 'read'; read: number; file: number; at: WorkerLocation; from?: number; to?: number }
   /** An answer of that read has been taken: there is room for one more. */
   | { ask: 'more'; read: number }
   | { ask: 'stop'; read: number }
-  | { ask: 'close'; file: number };
+  | { ask: 'close'; file: number }
+  /** What has come of an errand is to be taken. */
+  | { ask: 'take'; errand: number; got: Got };
+
+/** The server's answer, a piece of the file (null: there are no more), or word that nothing comes. */
+export type Got =
+  | { status: number; headers: [string, string][] }
+  | { piece: Uint8Array<ArrayBuffer> | null }
+  | { failed: string };
+
+/**
+ * A request for a file that the worker has the page make, by a number of the worker's. The page
+ * hands over as many pieces as there is room for, counted from the first, and none once it is over.
+ */
+export type Errand =
+  | { errand: number; file: number; headers: [string, string][] }
+  | { errand: number; room: number }
+  | { errand: number; over: true };
+
+/** Room for so many pieces there is from the start. A browser gives a piece 64 kB at the most. */
+export const PIECES = 8;
 
 /** One decoded buffer on its way to the page: its samples, one array for each channel. */
 export interface Decoded {
@@ -66,12 +94,21 @@ let numbers = 0;
 /** The reads under way, each with what takes its answers; null for the last one when there is no worker. */
 const reads = new Map<number, (answer: Answer | null) => void>();
 /** The files the worker has open. */
-const files = new Set<number>();
+const files = new Map<number, OffPage>();
+/** The errands the page is on. */
+const errands = new Map<number, { room: number; wake: () => void; ctrl: AbortController }>();
+
+function stop(): void {
+  worker?.terminate();
+  worker = null;
+  // Nobody is left to say that they are over.
+  for (const { ctrl } of errands.values()) ctrl.abort();
+  errands.clear();
+}
 
 function lose(): void {
   lost = true;
-  worker?.terminate();
-  worker = null;
+  stop();
   for (const take of Array.from(reads.values())) take(null);
 }
 
@@ -86,12 +123,28 @@ function ask(message: Ask): void {
     }
     // The script did not load, or it broke: what is asked of it is not answered any more.
     worker.onerror = lose;
-    worker.onmessage = ({ data }: MessageEvent<Answer | Hello>) => {
+    worker.onmessage = ({ data }: MessageEvent<Answer | Hello | Errand>) => {
       if ('read' in data) reads.get(data.read)?.(data);
+      else if ('errand' in data) run(data);
       else if (!data.decodes) lose();
     };
   }
   worker.postMessage(message);
+}
+
+function run(message: Errand): void {
+  if ('file' in message) {
+    const { errand, file, headers } = message;
+    void files.get(file)?.fetchFor(errand, headers);
+    return;
+  }
+  const under = errands.get(message.errand);
+  if (!under) return;
+  if ('over' in message) under.ctrl.abort();
+  else {
+    under.room = message.room;
+    under.wake();
+  }
 }
 
 /** The sound of the file at `at`, as `AudioBufferSink` gives it for the file's primary audio track. */
@@ -132,10 +185,9 @@ export class OffPage {
     this.under.add(read);
     let over = false;
     try {
-      files.add(this.file);
-      const { blob, url, headers } = this.at;
-      // A worker takes an address to be relative to its own script.
-      const at = blob ? { blob } : { url: new URL(url!, location.href).href, headers };
+      files.set(this.file, this);
+      const { blob, headers } = this.at;
+      const at = blob ? { blob } : { url: this.url, headers, byPage: !!this.at.fetch };
       ask({ ask: 'read', read, file: this.file, at, from, to });
       while (!over) {
         while (!answers.length) await new Promise<void>((resolve) => (wake = resolve));
@@ -162,6 +214,43 @@ export class OffPage {
     }
   }
 
+  /** A worker takes an address to be relative to its own script. */
+  private get url(): string {
+    return new URL(this.at.url!, location.href).href;
+  }
+
+  /**
+   * Ask for the file for the worker, which has said in `headers` which part of it. It is not asked
+   * where: the page asks for no other address on its word.
+   */
+  async fetchFor(errand: number, headers: [string, string][]): Promise<void> {
+    const ctrl = new AbortController();
+    const { signal } = ctrl;
+    const under = { room: PIECES, wake: () => {}, ctrl };
+    errands.set(errand, under);
+    signal.addEventListener('abort', () => under.wake());
+    const tell = (got: Got): void => {
+      if (!signal.aborted) ask({ ask: 'take', errand, got });
+    };
+    try {
+      const res = await this.at.fetch!(this.url, { headers, signal });
+      if (!res.body) throw new TypeError(`The server answered ${res.status}, and nothing else`);
+      tell({ status: res.status, headers: Array.from(res.headers) });
+      const reader = res.body.getReader();
+      for (let given = 0; ; given++) {
+        while (given >= under.room && !signal.aborted) await new Promise<void>((wake) => (under.wake = wake));
+        const piece = signal.aborted ? null : ((await reader.read()).value ?? null);
+        tell({ piece });
+        if (!piece) break;
+      }
+    } catch (err) {
+      tell({ failed: describeCause(err) });
+    } finally {
+      // The next worker counts from the beginning again: by now the number may be of one of its own.
+      if (errands.get(errand) === under) errands.delete(errand);
+    }
+  }
+
   /** The file is not to be read any more: reads under way end as reads of a disposed `Input` do. */
   close(): void {
     this.closed = true;
@@ -170,10 +259,7 @@ export class OffPage {
       reads.get(read)?.({ read, sound: [], end: true, error: { name, message } });
     if (!files.delete(this.file)) return;
     if (files.size) ask({ ask: 'close', file: this.file });
-    else {
-      worker?.terminate();
-      worker = null;
-    }
+    else stop();
   }
 }
 

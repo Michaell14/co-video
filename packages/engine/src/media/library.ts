@@ -231,7 +231,7 @@ export class MediaLibrary {
       local: !!loc.blob,
       videoScale,
       proxyInput,
-      offPage: audio && !loc.fetch ? new OffPage(loc) : null,
+      offPage: audio ? new OffPage(loc) : null,
     };
   }
 
