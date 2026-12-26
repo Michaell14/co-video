@@ -1827,8 +1827,13 @@ export function ToastLayer() {
     setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), TOAST_EXIT_MS);
   }, []);
   useEffect(() => {
-    // Said again, a sentence takes the place of the earlier one: what it offers is about now.
-    pushToast = (t) => setList((l) => [...l.filter((other) => other.text !== t.text).slice(-3), t]);
+    // An offer that is made again takes the place of the earlier one: two buttons with the same
+    // words would leave a person guessing which of them is about now.
+    pushToast = (t) =>
+      setList((l) => [
+        ...l.filter((other) => !(other.action && t.action && other.text === t.text)).slice(-3),
+        t,
+      ]);
     return () => {
       pushToast = () => {};
     };

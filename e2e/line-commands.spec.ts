@@ -330,6 +330,31 @@ test.describe('a gap', () => {
     await expect(gap).toHaveCount(0);
   });
 
+  test('a second gap makes the offer once more, and not twice', async ({ page }) => {
+    await threeShots(page);
+    const offer = toast(page, 'That left a gap in the picture.');
+    await page.evaluate(() => {
+      const { cmd, ui } = (window as any).tandem;
+      ui.getState().clearSelection();
+      cmd.seek(300);
+      cmd.split();
+    });
+    const pictures = await idsOf(page, 'video');
+    const sounds = await idsOf(page, 'audio');
+    await select(page, [pictures[0], sounds[0]]);
+    await page.locator('.tl').focus();
+    await page.keyboard.press('Delete');
+    await expect(offer).toHaveCount(1);
+    await select(page, [pictures[2], sounds[2]]);
+    await page.keyboard.press('Delete');
+    expect(await row(page, 'V1')).toEqual(['testsrc@120+120', 'testsrc@300+60']);
+    // The gap of the first offer is still there, and the one button closes the later one.
+    await page.waitForTimeout(400);
+    await expect(offer).toHaveCount(1);
+    await offer.getByRole('button', { name: 'Close gap' }).click();
+    expect(await row(page, 'V1')).toEqual(['testsrc@120+120', 'testsrc@240+60']);
+  });
+
   test('a trim offers it too, and the ripple switch, which is remembered, leaves none', async ({ page }) => {
     await threeShots(page);
     // The left edge of the second shot, by hand.
