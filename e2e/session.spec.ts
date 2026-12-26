@@ -1778,7 +1778,9 @@ test.describe('projects, links and media', () => {
     await expect.poll(() => uploaded(b)).toEqual([true]);
     const restore = async () => {
       await b.evaluate(() => (window as any).tandem.ui.getState().set({ dialog: 'versions' }));
-      await b.locator('.version', { hasText: 'Mid-upload' }).getByRole('button', { name: 'Restore' }).click();
+      // The one of that name, and not what was kept before it was restored the last time.
+      const row = b.locator('.version', { has: b.getByText('Mid-upload', { exact: true }) });
+      await row.getByRole('button', { name: 'Restore' }).click();
       await b.getByRole('button', { name: 'Restore version' }).click();
       await expect(toast(b, 'Restored “Mid-upload”')).toBeVisible();
     };
