@@ -318,10 +318,25 @@ describe('clips that are moved', () => {
     expect(on(after, f.a2)).toEqual([]);
     expect(orphans(after)).toEqual([]);
     expect(r.mode).toBe('Overwrite');
+    // A copy of the pair does the same.
+    const copied = move({ ...f, p }, placements, { other: false, begins: 121, copy: true });
+    expect(on(copied.after, f.a1)).toEqual(['one@0-120', 'cutaway@120-240', 'three@240-390']);
+    expect(on(copied.after, f.a2)).toEqual(['cutaway@500-620']);
     // With linked selection off, picture and sound are two, and each goes where it was taken.
     const apart = move({ ...f, p }, placements, { other: true, linked: false });
     expect(on(apart.after, f.a1)).toEqual(on(p, f.a1));
     expect(on(apart.after, f.a2)).toEqual(['cutaway@120-240']);
+  });
+
+  it('leave their sound on its track when they stay on theirs', () => {
+    const f = cut();
+    // The sound of the second shot is on a track of its own.
+    const p = applyEdits(f.p, [{ op: 'updateClip', id: f.shots[1].sound.id, patch: { trackId: f.a2.id } }]);
+    const third = f.shots[2];
+    const { after } = move({ ...f, p }, dragged([third.picture, third.sound], -20));
+    expect(on(after, f.v1)).toEqual(['one@0-120', 'two@120-220', 'three@220-370']);
+    expect(on(after, f.a1)).toEqual(['one@0-120', 'three@220-370']);
+    expect(on(after, f.a2)).toEqual(['two@120-220']);
   });
 
   it('keep to their tracks when it is a sound that is held', () => {
@@ -460,6 +475,11 @@ describe('making way', () => {
     expect(lost(0, 90)).toBe('Most of “one” was replaced.');
     expect(lost(0, 240)).toBe('“one” and “two” were replaced.');
     expect(lost(0, 390)).toBe('“one” and 2 other clips were replaced.');
+    // The picture is still there, so it is not said to be gone.
+    const sound = (start: number, end: number) =>
+      replacedNotice(f.p, makeWay(f.p, [{ trackId: f.a1.id, start, end }], { linked: true }).lost);
+    expect(sound(120, 240)).toBe('The sound of “two” was replaced.');
+    expect(sound(0, 90)).toBe('Most of the sound of “one” was replaced.');
   });
 
   it('finds the track of the sound under a picture, unless something else is there', () => {

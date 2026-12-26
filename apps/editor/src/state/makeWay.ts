@@ -143,14 +143,19 @@ export function soundTrackUnder(
 
 /**
  * The sentence that says which clips are gone, or null when none are. A shot is named once, by its
- * picture, however many clips it is made of.
+ * picture, however many clips it is made of, and a sound whose picture is still there as its sound.
  */
 export function replacedNotice(p: Project, lost: readonly Lost[]): string | null {
   const pictures = new Set(lost.flatMap(({ clip }) => (clip.type !== 'audio' ? linkedIds(p, clip.id) : [])));
   const shots = lost.filter(({ clip }) => clip.type !== 'audio' || !pictures.has(clip.id));
   if (!shots.length) return null;
-  const names = shots.map(({ clip }) => `“${calledIn(p, clip)}”`);
+  const names = shots.map(({ clip }) => {
+    const name = `“${calledIn(p, clip)}”`;
+    const partners = clip.type === 'audio' ? linkedIds(p, clip.id) : [];
+    return partners.some((id) => p.clips[id].type !== 'audio') ? `the sound of ${name}` : name;
+  });
   const said = names.length < 3 ? names.join(' and ') : `${names[0]} and ${names.length - 1} other clips`;
   if (!shots.some(({ whole }) => whole)) return `Most of ${said} was replaced.`;
-  return `${said} ${names.length === 1 ? 'was' : 'were'} replaced.`;
+  const were = names.length === 1 ? 'was' : 'were';
+  return `${said[0].toUpperCase()}${said.slice(1)} ${were} replaced.`;
 }

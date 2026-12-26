@@ -100,8 +100,9 @@ const collide = (p: Project, placements: readonly Placement[]): boolean =>
   );
 
 /**
- * `placements` with every sound whose picture lands on another shot on the track of that shot's own
- * sound, so that it replaces that and does not leave it playing under a picture it is not of.
+ * `placements` with the sound of every picture that is taken to another track, and lands on a shot
+ * there, on the track of that shot's own sound: a pair takes the place of a pair. A picture that
+ * stays on its track leaves its sound on its own.
  */
 function soundUnderPicture(
   p: Project,
@@ -114,7 +115,7 @@ function soundUnderPicture(
     const over = placements.find(
       (x) => p.clips[x.id].linkId === sound.linkId && p.clips[x.id].type !== 'audio',
     );
-    if (!over) return m;
+    if (!over || over.trackId === p.clips[over.id].trackId) return m;
     const picture = { ...over, end: over.start + p.clips[over.id].duration };
     const trackId = soundTrackUnder(p, picture, [m.start, m.start + sound.duration], moving);
     return trackId ? { ...m, trackId } : m;
@@ -143,14 +144,16 @@ export function landMove(p: Project, placements: readonly Placement[], o: MoveOp
   const onCut = cutsOn(p, o.onto, moving).includes(o.begins);
   const between = goesBetween(o, onCut, free);
   const mode = modeOf(o, onCut, between, o.copy);
+  const asPairs = o.linked && o.byPicture && !between;
+  const placed = asPairs ? soundUnderPicture(p, placements, moving) : placements;
 
   if (o.copy) {
     const from = Math.min(...placements.map((m) => m.start));
     const at = between && onCut ? o.begins : from;
     const room = between ? roomAt(p, at, Math.max(...placements.map(end)) - from) : null;
     if (room?.refused) return { ...nothing, mode: NO_ROOM, refused: room.refused };
-    const way = room ? { edits: room.edits, lost: [] } : over(p, placements, moving, o.linked);
-    const copies = placements.map((m) => ({ ...p.clips[m.id], start: m.start, trackId: m.trackId }));
+    const way = room ? { edits: room.edits, lost: [] } : over(p, placed, moving, o.linked);
+    const copies = placed.map((m) => ({ ...p.clips[m.id], start: m.start, trackId: m.trackId }));
     const pasted = pasteClips(applyEdits(p, way.edits), copies, at);
     return {
       ...nothing,
@@ -173,7 +176,6 @@ export function landMove(p: Project, placements: readonly Placement[], o: MoveOp
       ? { ...nothing, mode: NO_ROOM, refused }
       : { ...nothing, edits, spans, at: landed, mode: edits.length ? mode : null };
   }
-  const placed = o.linked && o.byPicture ? soundUnderPicture(p, placements, moving) : placements;
   const way = over(p, placed, moving, o.linked);
   const edits = [...way.edits, ...placeClips(applyEdits(p, way.edits), [...placed])];
   return { ...nothing, edits, lost: way.lost, mode: edits.length ? mode : null };
