@@ -2170,6 +2170,50 @@ test.describe('home and profile', () => {
     await expect.poll(() => rings(chosen)).toBe(2);
   });
 
+  test('a name that was made up is an example, and one that was typed is a name', async ({ page }) => {
+    await page.route('**/api/health', (route) => route.abort());
+    await page.goto('/');
+    const name = page.getByRole('textbox', { name: 'Display name' });
+    await expect(name).toHaveValue('');
+    const madeUp = (await name.getAttribute('placeholder'))!;
+    expect(madeUp).toMatch(/^\w+ \w+$/);
+    await name.click();
+    await name.blur();
+    await page.locator('.starter').first().click();
+    await page.waitForFunction(() => !!(window as any).tandem?.session?.player);
+    const isCalled = (): Promise<string> =>
+      page.evaluate(() => (window as any).tandem.session.getMeta().user.name);
+    expect(await isCalled()).toBe(madeUp);
+
+    const profile = page.getByRole('dialog', { name: 'Your profile' });
+    const inProfile = profile.getByRole('textbox', { name: 'Display name' });
+    const open = (): Promise<void> =>
+      page.evaluate(() => (window as any).tandem.ui.getState().set({ dialog: 'profile' }));
+    await open();
+    await expect(inProfile).toHaveValue('');
+    await expect(inProfile).toHaveAttribute('placeholder', madeUp);
+    // Saved without a name it is still the one that was made up.
+    await page.keyboard.press('Enter');
+    await expect(profile).toHaveCount(0);
+    expect(await isCalled()).toBe(madeUp);
+    await open();
+    await page.keyboard.type('Jon');
+    await page.keyboard.press('Enter');
+    await expect(profile).toHaveCount(0);
+    expect(await isCalled()).toBe('Jon');
+    await open();
+    await expect(inProfile).toHaveValue('Jon');
+    await page.goto('/');
+    await expect(name).toHaveValue('Jon');
+    // Emptied by mistake, it comes back.
+    await name.fill('');
+    await name.blur();
+    await expect(name).toHaveValue('Jon');
+    // The menu of a project is there to be seen, without a mouse over it.
+    await page.mouse.move(0, 0);
+    await expect(page.locator('.pcard__menu').first()).toHaveCSS('opacity', '1');
+  });
+
   test('the way in that was pressed keeps the keyboard while its project is made, and is not pressed twice', async ({
     page,
   }) => {

@@ -4,6 +4,7 @@ import { canEdit, initials, USER_COLORS, type VersionInfo } from '@tandem/core';
 
 import { isHosted } from '../../session/api';
 import { useServerName, useSession, useSessionMeta } from '../../session/hooks';
+import { typedName } from '../../session/registry';
 import { cannotReach, whyFailed } from '../../session/serverName';
 import { projectOfVersion } from '../../session/whole';
 import { refuseEdit } from '../../state/access';
@@ -223,8 +224,13 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
 export function ProfileDialog({ onClose }: { onClose: () => void }) {
   const session = useSession();
   const meta = useSessionMeta();
-  const [name, setName] = useState(meta.user.name);
+  // A name that was made up for them stands in the field as an example, and goes as they type.
+  const [name, setName] = useState(() => typedName() ?? '');
   const [color, setColor] = useState(meta.user.color);
+  const save = (): void => {
+    session.renameUser(name, color);
+    onClose();
+  };
   return (
     <Dialog
       title="Your profile"
@@ -235,13 +241,7 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            variant="primary"
-            onClick={() => {
-              session.renameUser(name, color);
-              onClose();
-            }}
-          >
+          <Button variant="primary" onClick={save}>
             Save
           </Button>
         </>
@@ -250,11 +250,13 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
       <div className="vstack" style={{ gap: 14 }}>
         <div className="hstack" style={{ gap: 12 }}>
           <span className="avatar avatar--lg" style={{ background: color }}>
-            {initials(name || '?')}
+            {initials(name.trim() || meta.user.name)}
           </span>
           <TextField
             value={name}
             onChange={setName}
+            placeholder={meta.user.name}
+            onEnter={save}
             autoFocus
             ariaLabel="Display name"
             style={{ flex: 1, height: 32 }}

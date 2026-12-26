@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { isRandomUserName, type Role } from '@tandem/core';
 import { usePeers, useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { UNNAMED } from '../../session/presence';
+import { typedName } from '../../session/registry';
 import { Button, TextField } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
 import { onboarding } from './onboarding';
@@ -38,12 +39,15 @@ export function Joined({ role }: { role: Exclude<Role, 'owner'> }) {
   const { user } = useSessionMeta();
   const project = useProject((p) => p.settings.name);
   const by = useSharedBy();
-  const [name, setName] = useState(user.name);
+  // The host, with another browser than the one the project was shared from.
+  const mine = session.whereabouts?.whose === 'mine';
+  // A name that was made up for them stands in the field as an example, and goes as they type.
+  const [name, setName] = useState(() => typedName() ?? '');
   // It can be changed in the profile while the row is there.
-  useEffect(() => setName(user.name), [user.name]);
+  useEffect(() => setName(typedName() ?? ''), [user.name]);
   const rename = (): void => {
     if (name.trim() && name.trim() !== user.name) session.renameUser(name);
-    else setName(user.name);
+    else setName(typedName() ?? '');
   };
   const end = (row: Element): void => {
     rename();
@@ -55,13 +59,14 @@ export function Joined({ role }: { role: Exclude<Role, 'owner'> }) {
     <section className="guiderow" aria-label="About this project">
       <p className="guiderow__text">
         You are in <b>{project}</b>
-        {by && <>, shared by {by}</>}. {MAY[role]}
+        {mine ? ', shared from your computer' : by && <>, shared by {by}</>}. {MAY[role]}
       </p>
       <label className="guiderow__name">
         <span>Your name:</span>
         <TextField
           value={name}
           onChange={setName}
+          placeholder={user.name}
           onBlur={rename}
           onEnter={rename}
           ariaLabel="Your name"

@@ -31,7 +31,7 @@ import { Logo, navigate } from '../../App';
 import { isHosted } from '../../session/api';
 import { ownServer } from '../../session/ownServer';
 import { answers, publishPlace, whereabouts, type PlaceState } from '../../session/place';
-import { getUser, registry, setUser, type ProjectEntry } from '../../session/registry';
+import { getUser, registry, setUser, typedName, type ProjectEntry } from '../../session/registry';
 import { atStart, nameServer, type ServerName } from '../../session/serverName';
 import { createProject, deleteLocalProject } from '../../session/projects';
 import { confirm } from '../../ui/confirm';
@@ -132,7 +132,8 @@ export function Home() {
       Join with a link…
     </Button>
   );
-  const [name, setName] = useState(() => getUser().name);
+  // A name that was made up for them stands in the field as an example, and goes as they type.
+  const [name, setName] = useState(() => typedName() ?? '');
   // Somebody without a project is shown how to begin, until they put that away.
   const newHere = useOnboarding().visit !== 'over' && sorted.length === 0;
   const fileInput = useRef<HTMLInputElement>(null);
@@ -197,11 +198,11 @@ export function Home() {
             value={name}
             onChange={setName}
             ariaLabel="Display name"
+            placeholder={getUser().name}
             onBlur={() => {
               const u = getUser();
-              const next = name.trim() || u.name;
-              setUser({ ...u, name: next });
-              setName(next);
+              setUser({ ...u, name: name.trim() || u.name });
+              setName(typedName() ?? '');
             }}
             style={{ width: 150 }}
           />

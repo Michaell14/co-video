@@ -387,13 +387,6 @@
   background: rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(8px);
   color: var(--fg-1);
-  opacity: 0;
-  transition: opacity var(--dur-hover) ease;
-}
-.pcard:hover .pcard__menu,
-.pcard__menu[data-active='true'],
-.pcard__menu:focus-visible {
-  opacity: 1;
 }
 
 .form {
