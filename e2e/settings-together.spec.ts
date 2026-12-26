@@ -263,4 +263,114 @@ test.describe('a control that is used before its panel has been drawn again', ()
     expect(after.zones.mid).toBeGreaterThan(0);
     expect(errors).toEqual([]);
   });
+
+  test('is true of every slider of the Inspector and the colour page', async ({ page }) => {
+    await noReloads(page);
+    const errors = trackErrors(page);
+    await newProject(page);
+    /**
+     * Moves each slider inside `root` by a key, right after every other number in the nested values
+     * of the clip has been changed. Says which sliders moved nothing, and which numbers were set back.
+     */
+    const pressAll = (root: string) =>
+      page.evaluate(async (root) => {
+        const { store } = (window as any).tandem.session;
+        const clip = () => Object.values(store.get().clips)[0] as any;
+        const numbers = (v: any, at = '', out = new Map<string, number>()) => {
+          if (typeof v === 'number') out.set(at, v);
+          else if (v && typeof v === 'object')
+            for (const k of Object.keys(v)) numbers(v[k], `${at}.${k}`, out);
+          return out;
+        };
+        const changed = (v: any): any => {
+          if (typeof v === 'number') return Math.abs(v) < 0.02 ? 0.02 : v * 0.97;
+          if (Array.isArray(v)) return v.map(changed);
+          if (!v || typeof v !== 'object') return v;
+          return Object.fromEntries(Object.entries(v).map(([k, inner]) => [k, changed(inner)]));
+        };
+        const idle: string[] = [];
+        const setBack: string[] = [];
+        const sliders = document.querySelectorAll<HTMLElement>(`${root} [role="slider"]`);
+        for (const slider of sliders) {
+          const { text, mask, shape, grade, effects } = clip();
+          const was = numbers(clip());
+          const patch = changed({ text, mask, shape, grade, effects });
+          store.commit([{ op: 'updateClip', id: clip().id, patch }], { undoable: false });
+          const now = numbers(clip());
+          const atEnd = slider.getAttribute('aria-valuenow') === slider.getAttribute('aria-valuemax');
+          const key = atEnd ? 'ArrowLeft' : 'ArrowRight';
+          slider.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+          const after = numbers(clip());
+          const name =
+            slider.getAttribute('aria-label') ??
+            document.getElementById(slider.getAttribute('aria-labelledby') ?? '')?.textContent ??
+            '';
+          if (![...now].some(([at, v]) => after.get(at) !== v)) idle.push(name);
+          for (const [at, v] of now) {
+            if (was.get(at) !== v && after.get(at) === was.get(at)) setBack.push(`${name}: ${at}`);
+          }
+          await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+        }
+        return { sliders: sliders.length, idle, setBack };
+      }, root);
+    const none = { sliders: expect.any(Number), idle: [], setBack: [] };
+
+    // A title with everything there is switched on, a mask and two effects, and then a shape.
+    for (const type of ['text', 'shape']) {
+      await page.evaluate(async (type) => {
+        const { cmd, session, ui } = (window as any).tandem;
+        const { store } = session;
+        store.commit(Object.keys(store.get().clips).map((id) => ({ op: 'removeClip', id })));
+        cmd.seek(0);
+        if (type === 'text') cmd.addText({ content: 'Title' });
+        else cmd.addShape('rect');
+        const [c] = Object.values(store.get().clips) as any[];
+        const on = (v: any) =>
+          v &&
+          Object.fromEntries(
+            Object.entries(v).map(([k, part]: [string, any]) => [
+              k,
+              typeof part?.enabled === 'boolean' ? { ...part, enabled: true } : part,
+            ]),
+          );
+        const mask = { type: 'rect', x: 0.4, y: 0.5, w: 0.5, h: 0.5, rotation: 9, feather: 0.1, radius: 0.1 };
+        const patch = { text: on(c.text), shape: on(c.shape), mask: { ...mask, invert: false } };
+        store.commit([{ op: 'updateClip', id: c.id, patch }]);
+        cmd.applyEffect('gaussianBlur', [c.id]);
+        cmd.applyEffect('glow', [c.id]);
+        ui.getState().set({ workspace: 'edit' });
+        ui.getState().select([c.id]);
+      }, type);
+      const inspector = page.locator('[aria-label="Inspector"]');
+      await expect(inspector.getByRole('button', { name: 'Mask' })).toBeVisible();
+      const closed = inspector.locator('[aria-expanded="false"]:not([aria-haspopup]):not([role="combobox"])');
+      while (await closed.count()) await closed.first().click();
+      const done = await pressAll('[aria-label="Inspector"]');
+      expect(done).toEqual(none);
+      expect(done.sliders).toBeGreaterThan(type === 'text' ? 20 : 10);
+    }
+
+    // The points of a curve are left out: a curve is one value.
+    await page.evaluate(() => (window as any).tandem.ui.getState().set({ workspace: 'color' }));
+    await page.getByRole('slider', { name: 'Exposure', exact: true }).press('ArrowRight');
+    // A wheel that is moved away from the middle can have a colour at nought by itself.
+    await page.evaluate(() => {
+      const { store } = (window as any).tandem.session;
+      const [c] = Object.values(store.get().clips) as any[];
+      const wheel = [0.1, 0.1, 0.1, 0.1];
+      const grade = { ...c.grade, lift: wheel, gamma: wheel, gain: wheel, offset: wheel };
+      store.commit([{ op: 'updateClip', id: c.id, patch: { grade } }]);
+    });
+    for (const [tab, least] of [
+      ['Wheels', 19],
+      ['HDR', 6],
+    ] as const) {
+      await page.getByRole('tab', { name: tab }).click();
+      await expect(page.getByRole('slider', { name: tab === 'HDR' ? 'Mid zone' : 'Contrast' })).toBeVisible();
+      const done = await pressAll('[role="tabpanel"]');
+      expect(done).toEqual(none);
+      expect(done.sliders).toBeGreaterThanOrEqual(least);
+    }
+    expect(errors).toEqual([]);
+  });
 });

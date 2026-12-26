@@ -194,6 +194,16 @@ describe('two people at one clip', () => {
     });
   });
 
+  it('gives everybody the same project file, whoever has set what first', () => {
+    two({ effects: [blur()] }, (a, b) => {
+      change(a, { keyframes: { y: line(0) }, effects: [{ ...blur(), params: { radius: 5, two: 2 } }] });
+      change(b, { keyframes: { x: line(1) }, effects: [{ ...blur(), params: { radius: 5, one: 1 } }] });
+      sync(a, b);
+      expect(Object.keys(clipOf(a).keyframes).sort()).toEqual(['x', 'y']);
+      expect(serializeProject(b.get())).toBe(serializeProject(a.get()));
+    });
+  });
+
   it('keeps settings of a track apart as well', () => {
     const root = withClip();
     const [a, b] = [fork(root, 20), fork(root, 30)];
@@ -352,6 +362,8 @@ describe('the order of effects', () => {
       const map = mapOf(s, 'clips').get(CLIP)!;
       s.doc.transact(() => {
         map.set('fx.A.at', at);
+        // One that is in the list has its place from there all the same.
+        map.set('fx.B', { ...blur(5, 'B'), at });
         map.set('fx.C', { ...blur(5, 'C'), at });
         map.set('fx.D', { ...blur(5, 'D'), at: 1000000 });
       }, 'remote');
@@ -541,6 +553,10 @@ describe('the keys of the settings', () => {
     expect(flat(s)['mask.x']).toBe(DEFAULT_MASK.x);
     expect(ownKeys(s)).not.toContain('kf.y');
     expect(clipOf(s)).toMatchObject({ mask: mask(), keyframes: {} });
+    // Of an effect that is removed nothing stays but that it is gone, and that only if the list has it.
+    change(s, { effects: [] });
+    expect(ownKeys(s).filter((key) => key.startsWith('fx.'))).toEqual(['fx.E']);
+    expect(flat(s)['fx.E']).toBeNull();
   });
   const line2: Grade['curves']['r'] = [
     [0, 0.2],
@@ -587,6 +603,7 @@ describe('the keys of the settings', () => {
       'transIn.duration': 4,
       'text.content': 'Nobody made a title here',
       'mask.x': 0.1,
+      'shape.w': 0.1,
       'unknown.key': 1,
       '.': 1,
     };
@@ -600,12 +617,14 @@ describe('the keys of the settings', () => {
     expect(c.keyframes).toEqual({ x: line(0), opacity: line(0.5) });
     expect(Object.getPrototypeOf(c.keyframes)).toBe(Object.prototype);
     expect(c.effects).toEqual([{ ...blur(), params: { more: 2 } }]);
-    expect(c).toMatchObject({ text: null, mask: null, transIn: null });
+    expect(c).toMatchObject({ text: null, mask: null, shape: null, transIn: null });
     expect(({} as { a?: number }).a).toBeUndefined();
     // They can be set over like any other.
     change(s, { grade: grade({ exposure: 0.2 }), effects: [blur(9)] });
     expect(clipOf(s).grade).toEqual(grade({ exposure: 0.2 }));
     expect(clipOf(s).effects).toEqual([blur(9)]);
+    // What nobody can read is not taken away for that.
+    expect(flat(s)).toMatchObject({ 'fx.Q': 7, 'fx.R': { type: 3, at: 'x' } });
     expect(clipOf(open(5, Y.encodeStateAsUpdate(s.doc)))).toEqual(clipOf(s));
   });
 
@@ -613,11 +632,19 @@ describe('the keys of the settings', () => {
     const s = withClip({ effects: [blur()] });
     change(s, { effects: [blur(9)] });
     expect(ownKeys(s)).toEqual(['fx.E.params.radius']);
-    for (const effects of [[blur(9), blur(2, 'a.b')], [blur(3, 'a.b')], [blur(3), blur(4)], [blur(3, '')]]) {
+    const odd = [[blur(9), blur(2, 'a.b')], [blur(3, 'a.b')], [blur(3), blur(4)], [blur(3, '')]];
+    const setWhole = (effects: EffectInstance[]): void => {
       change(s, { effects });
       expect(clipOf(s).effects).toEqual(effects);
       expect(flat(s).effects).toEqual(effects);
       expect(ownKeys(s)).toEqual([]);
+    };
+    for (const effects of odd) setWhole(effects);
+    // Also out of a list that has no such effect, and back to it.
+    for (const effects of odd) {
+      change(s, { effects: [blur()] });
+      expect(clipOf(s).effects).toEqual([blur()]);
+      setWhole(effects);
     }
   });
 
