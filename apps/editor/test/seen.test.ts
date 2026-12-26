@@ -171,7 +171,10 @@ describe('the picture that is seen', () => {
     cmd.closeSource();
     line.told.length = 0;
     cmd.scrub(20);
-    expect(line.told).toEqual(['scrub 20']);
+    // Whoever does not ask to be heard is not: a press on the ruler goes somewhere to look.
+    cmd.seek(30);
+    cmd.seek(40, false, true);
+    expect(line.told).toEqual(['scrub 20', 'seek 30', 'seek 40 heard']);
   });
 
   it('is where the person has put it once they take it somewhere, and nobody is followed any longer', () => {
@@ -206,6 +209,8 @@ describe('the picture that is seen', () => {
       return useUI.getState().scrollX > 0;
     };
     const keys = [() => cmd.step(1), () => cmd.creep(1), () => cmd.goToRange('out')];
+    expect(scrolled(() => cmd.seek(2000))).toBe(true);
+    expect(scrolled(() => cmd.seek(2000, false))).toBe(false);
     line.range = { in: 1900, out: 2001 };
     expect(keys.map(scrolled)).toEqual([true, true, true]);
     openIt(FILE);
@@ -287,6 +292,23 @@ describe('marks', () => {
     monitor.range = { in: 10, out: 20 };
     cmd.playRange();
     expect(monitor.told).toEqual(['playRange']);
+  });
+});
+
+describe('playing the timeline from its own menu', () => {
+  it('closes the file that lies over it: what is played is what is seen', () => {
+    line.range = { in: 10, out: 20 };
+    for (const [play, told] of [
+      [() => cmd.playRange('line'), 'playRange'],
+      [() => cmd.playAround('line'), 'playAround'],
+    ] as const) {
+      line.told.length = 0;
+      openIt(FILE);
+      play();
+      expect(useUI.getState().sourceAsset).toBeNull();
+      expect(line.told).toEqual([told]);
+    }
+    expect(monitor.told).toEqual([]);
   });
 });
 

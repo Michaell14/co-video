@@ -164,6 +164,10 @@ describe('Overwrite from the source monitor', () => {
     player.range = source(SHOT, [null, null], { in: 400, out: 550 });
     cmd.addFromSource('over');
     expect(said().at(-1)).toBe('The file is 1 s too short for the marked range.');
+    // One mark in the file is enough to be the reason.
+    player.range = source(SHOT, [3, null], { in: 600, out: 750 });
+    cmd.addFromSource('over');
+    expect(said().at(-1)).toBe('What is marked in the file is 4 s too short for the marked range.');
     player.range = source(MUTE, [null, null], { in: null, out: 90 });
     cmd.addFromSource('over');
     expect(said().at(-1)).toContain(
