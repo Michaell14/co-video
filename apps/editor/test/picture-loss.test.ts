@@ -355,8 +355,8 @@ describe('what is known to be missing in a stretch of the timeline', () => {
   });
 });
 
-/** What the fake decoder is asked for, and the seconds at which it breaks. */
-const film = { asked: [] as number[], breaks: [] as number[], opened: 0 };
+/** What the fake decoder is asked for, and the seconds at which it breaks, and at which it gives nothing. */
+const film = { asked: [] as number[], breaks: [] as number[], blank: [] as number[], opened: 0 };
 
 vi.mock('@tandem/engine', async (original) => {
   const real = await original<typeof import('@tandem/engine')>();
@@ -368,7 +368,7 @@ vi.mock('@tandem/engine', async (original) => {
       for (const t of times) {
         film.asked.push(t);
         if (film.breaks.some((b) => Math.abs(b - t) < 0.01)) throw new Error('Decoding error.');
-        yield { canvas: { t } };
+        yield film.blank.includes(t) ? null : { canvas: { t } };
       }
     }
   }
@@ -381,7 +381,7 @@ describe('the filmstrip of a file that is not perfect', () => {
   const strip = (shownAt?: (id: string, t: number) => number | null) => {
     vi.stubGlobal('requestAnimationFrame', () => 0);
     vi.stubGlobal('createImageBitmap', async (c: { t: number }) => ({ t: c.t, close() {} }));
-    Object.assign(film, { asked: [], breaks: [], opened: 0 });
+    Object.assign(film, { asked: [], breaks: [], blank: [], opened: 0 });
     const library = { get: async () => ({ video: {}, videoDecodable: true, videoStart: 0 }) };
     return new FilmstripCache(library as never, undefined, shownAt);
   };
@@ -405,6 +405,18 @@ describe('the filmstrip of a file that is not perfect', () => {
     at(f, 3);
     await settled();
     expect(at(f, 3)).toBe(3);
+  });
+
+  it('does not ask again and again for one of which the decoder says nothing', async () => {
+    const f = strip();
+    film.blank = [0, 1];
+    for (let paint = 0; paint < 4; paint++) {
+      for (let t = 0; t < 3; t++) at(f, t);
+      await settled();
+    }
+    expect(film.asked).toEqual([0, 1, 2]);
+    expect(at(f, 0)).toBeUndefined();
+    expect(at(f, 2)).toBe(2);
   });
 
   it('shows the last good picture where the file is known to have none, as the viewer does', async () => {

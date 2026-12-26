@@ -206,7 +206,12 @@ export class FilmstripCache extends Emitter {
       for await (const wrapped of sink.canvasesAtTimestamps(at.map((time) => time + start))) {
         const p = batch[i];
         const standsIn = at[i++] !== p.time;
-        if (!wrapped || this.disposed) continue;
+        if (this.disposed) continue;
+        if (!wrapped) {
+          // There is no picture there, and none the next time it is asked for.
+          this.note(this.broken, p);
+          continue;
+        }
         const bmp = await createImageBitmap(wrapped.canvas);
         this.thumbs.set(FilmstripCache.key(assetId, p.time), { bmp, used: this.tick });
         if (standsIn) this.note(this.standIns, p);
