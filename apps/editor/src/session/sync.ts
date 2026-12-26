@@ -26,7 +26,7 @@ import {
   WS_SCHEMA_PARAM,
   type ControlMessage,
 } from '@tandem/core';
-import { Pulse } from './pulse';
+import { LOST_SOON_MS, Pulse } from './pulse';
 
 export type SyncStatus = 'offline' | 'connecting' | 'connected';
 
@@ -97,7 +97,10 @@ export const TAKEN_AFTER_MS = 5000;
  * while the network was away goes on in ever longer steps after it is back.
  */
 export const OPEN_MS = 20_000;
-/** An attempt younger than this is left to go on when the network comes back. */
+/**
+ * An attempt younger than this is left to go on when the network comes back, for as long as an open
+ * connection has to answer then: it may have begun just before, on a line that led nowhere.
+ */
 const FRESH_MS = 1000;
 /** The code of a connection that ended without a word (RFC 6455, section 7.4.1). */
 const CLOSED_WITHOUT_A_WORD = 1006;
@@ -247,7 +250,7 @@ export class SyncProvider {
     this.said = null;
     this.toldTooNew = false;
     this.began = Date.now();
-    this.openTimer = setTimeout(() => this.giveUp(), OPEN_MS);
+    this.opensWithin(OPEN_MS);
 
     ws.onopen = () => {
       this.opened = true;
@@ -320,6 +323,12 @@ export class SyncProvider {
     ws.onerror = () => {
       /* onclose follows */
     };
+  }
+
+  /** Give the attempt that is under way this long from now. */
+  private opensWithin(ms: number): void {
+    this.stopOpening();
+    this.openTimer = setTimeout(() => this.giveUp(), ms);
   }
 
   private stopOpening(): void {
@@ -448,7 +457,10 @@ export class SyncProvider {
   private onOnline = (): void => {
     this.retry = 0;
     // An attempt from before the network was back is not worth waiting for.
-    if (this.ws && !this.opened && Date.now() - this.began > FRESH_MS) this.giveUp();
+    if (this.ws && !this.opened) {
+      if (Date.now() - this.began > FRESH_MS) this.giveUp();
+      else this.opensWithin(LOST_SOON_MS);
+    }
     // The connection may have outlived the gap, or have gone with it unnoticed.
     this.pulse.probe();
     this.tryNow();

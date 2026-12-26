@@ -847,9 +847,15 @@ describe('SyncProvider and a connection nothing comes through any more', () => {
     vi.advanceTimersByTime(1500);
     browser.dispatchEvent(new Event('online'));
     expect(FakeSocket.made).toBe(4);
-    // One that has only just begun is.
+    // One that has only just begun is, but not for long: it may have begun while nobody was there.
+    const young = FakeSocket.last;
     browser.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(LOST_SOON_MS - 1);
     expect(FakeSocket.made).toBe(4);
+    vi.advanceTimersByTime(1);
+    expect(young.readyState).toBe(3);
+    vi.advanceTimersByTime(1000);
+    expect(FakeSocket.made).toBe(5);
   });
 
   it('says that everything is with the server once the server has answered after the last change', () => {
