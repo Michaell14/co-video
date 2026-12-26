@@ -87,10 +87,13 @@ test.describe('the shape of the picture', () => {
     expect(await titleSize(page)).toBeLessThan(size);
 
     // The buttons come next for the keyboard, and are a choice that can be changed.
-    await panel.getByRole('textbox', { name: 'Size H' }).focus();
-    await page.keyboard.press('Tab');
     const fill = panel.getByRole('button', { name: 'Fill the frame' });
     const copy = panel.getByRole('button', { name: 'Blurred copy' });
+    // In this low window they come in under the edge of the panel, which shows them.
+    await expect(fill).toBeInViewport({ ratio: 1 });
+    await expect(fill).toHaveAccessibleDescription(/^Makes the clips larger/);
+    await panel.getByRole('textbox', { name: 'Size H' }).focus();
+    await page.keyboard.press('Tab');
     await expect(fill).toBeFocused();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
@@ -109,6 +112,14 @@ test.describe('the shape of the picture', () => {
     await undo(page);
     await expect(notice).toBeEmpty();
     expect([await frame(page), await titleSize(page)]).toEqual(['1920x1080', size]);
+
+    // What was pressed is about that shape. In the next one everything is full already.
+    await panel.getByRole('button', { name: '9:16', exact: true }).click();
+    await fill.click();
+    await expect(notice).toHaveText('3 clips now fill the frame.');
+    await panel.getByRole('button', { name: '4:5', exact: true }).click();
+    await expect(notice).toHaveText('1 title was made to fit.');
+    await expect(fill).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
