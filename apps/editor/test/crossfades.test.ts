@@ -229,6 +229,46 @@ describe('the commands', () => {
     expect(said()).toEqual([NOTHING_BEYOND]);
   });
 
+  it('says at how many of several cuts it only softens', () => {
+    // Beyond the cut at 60 neither file has any more; beyond the one at 120 the one before it has.
+    const bare = (p: Project): Project =>
+      apply(p, set('s1', { assetId: 'short', sourceIn: 0 }), set('s2', { sourceIn: 0 }));
+    stage(bare(film()));
+    ui().set({ selection: ['s2', 's3'] });
+    cmd.addCrossfade();
+    expect(said()).toEqual([
+      'Crossfade added to 2 cuts. At 1 of them there is no sound beyond the cut, so it only softens it.',
+    ]);
+    vi.mocked(toast).mockClear();
+    stage(apply(bare(film()), set('s2', { assetId: 'short', sourceIn: 0 })));
+    cmd.addCrossfade();
+    expect(said()).toEqual([
+      'Crossfade added to 2 cuts. There is no sound beyond the cut, so it only softens it.',
+    ]);
+  });
+
+  it('is taken off without a word about a lock where somebody else was quicker', () => {
+    const { store } = stage(apply(film(), set('m2', { transIn: fade(18) })));
+    store.commit([set('m2', { transIn: null })]);
+    cmd.removeCrossfades(['m2']);
+    expect(said()).toEqual([]);
+  });
+
+  it('is not selected any more once it is off, and another one stays selected', () => {
+    const p = apply(film(), set('m2', { transIn: fade(18) }), set('s3', { transIn: fade(18) }));
+    stage(p);
+    const held = { clipId: 'm2', side: 'in' as const };
+    ui().set({ selectedTransition: held });
+    cmd.removeCrossfades(['s3']);
+    expect(ui().selectedTransition).toEqual(held);
+    cmd.removeCrossfades(['m2']);
+    expect(ui().selectedTransition).toBeNull();
+    stage(p);
+    ui().set({ selectedTransition: held });
+    expect(cmd.removeTransition('m2', 'in')).toBe(true);
+    expect(ui().selectedTransition).toBeNull();
+  });
+
   it('says why there is none: no cut, a lock, no clip at all', () => {
     const { store } = stage();
     ui().set({ selection: ['m3'] });
@@ -285,6 +325,12 @@ describe('the commands', () => {
     expect(lengths(store.get()).s3).toBe(15);
     store.commit([set('v2', { transIn: fade(18) })]);
     cmd.rememberCrossfade('s2');
+    expect(ui().crossfadeSeconds).toBe(0.5);
+    // Nor that of a transition between two pictures, whether or not a sound goes with it.
+    store.commit([set('v3', { transIn: fade(24) })]);
+    ui().set({ linkedSelection: false });
+    cmd.rememberCrossfade('v3');
+    cmd.rememberCrossfade('m3');
     expect(ui().crossfadeSeconds).toBe(0.5);
   });
 });

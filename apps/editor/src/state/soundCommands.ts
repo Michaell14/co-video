@@ -98,7 +98,9 @@ export function removeCrossfades(ids: readonly ID[]): void {
   editing((s, p) => {
     const free = unlocked(p, ids).filter((id) => p.clips[id].type === 'audio' && p.clips[id].transIn);
     if (!free.length) {
-      if (ids.some((id) => p.clips[id])) toast(LOCKED_TRACK, 'info');
+      // Where somebody else has just taken the crossfade off, it is gone as was asked.
+      const here = ids.filter((id) => p.clips[id]);
+      if (here.length && !unlocked(p, here).length) toast(LOCKED_TRACK, 'info');
       return;
     }
     s.store.commit(free.flatMap((id) => withoutTransition(p, id, 'in', false)));
