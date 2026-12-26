@@ -290,6 +290,66 @@ describe('the volume points of a track under a ripple', () => {
     expect(Math.min(seen.stayed, seen.moved)).toBeGreaterThan(400);
   });
 
+  it('go on along their way where that came by a level at which the line would wait', () => {
+    // At 30 s, on its way from 0 to -20, the line is where the point at 5 s has it wait.
+    const p = film([...shots(5), ...song], { M: points([5, -10, 'hold'], [22, 0], [38, -20]) });
+    const after = rippled(p, rippleDeleteClips(p, ['s2', 'two']));
+    sameLine(over(after, 'one').slice(0, -1), over(p, 'one').slice(0, -1));
+    sameLine(over(after, 'three'), over(p, 'three'));
+  });
+
+  it('are none too many on a track that did not lie where time was taken out', () => {
+    const p = film(
+      [
+        ['a', 'V', 14.4, 16.5],
+        ['b', 'V', 31.9, 33.8],
+        ['song', 'M', 4.6, 28.8],
+        ['jingle', 'M', 33.1, 44.3],
+      ],
+      { M: points([9.6, -30, 'hold'], [12.8, -23, 'hold'], [30.2, 3, 'hold'], [42.4, -10]) },
+    );
+    const after = rippled(p, rippleDeleteClips(p, ['a', 'b']));
+    expect([after.clips.song.start, after.clips.jingle.start]).toEqual([4.6 * FPS, 31 * FPS]);
+    sameLine(over(after, 'song'), over(p, 'song'));
+    sameLine(over(after, 'jingle'), over(p, 'jingle'));
+    expect(keysOf(after)).toEqual([
+      [9.6, -30],
+      [12.8, -23],
+      [31, 3],
+      [40.3, -10],
+    ]);
+  });
+
+  it('do not go with a clip to another track, nor over the clip that comes to lie on their place', () => {
+    const p = film([...song, ['four', 'M', 60, 70]], { M: points([5, -6], [25, -30], [55, -20], [65, 0]) });
+    const moves = (id: ID, to: number, trackId = 'M'): Edit => ({
+      op: 'updateClip',
+      id,
+      patch: { start: to * FPS, trackId },
+    });
+    // Time closes from 20 s to 30 s, and the clip that lay there has gone to the other track.
+    const gone: Rippled = {
+      edits: [moves('two', 30, 'A'), moves('three', 20), moves('four', 50)],
+      spans: [{ from: 20 * FPS, by: -10 * FPS }],
+    };
+    const after = rippled(p, gone);
+    expect(keysOf(after).map(([t]) => t)).not.toContain(35);
+    for (const id of ['one', 'three', 'four']) sameLine(over(after, id), over(p, id));
+    // The last clip comes closer than time does: it would lie under the point of the pause before it.
+    const near: Rippled = { edits: [moves('four', 51)], spans: [{ from: 50 * FPS, by: -3 * FPS }] };
+    const closer = rippled(p, near);
+    expect(keysOf(closer).map(([t]) => t)).not.toContain(52);
+    for (const id of ['three', 'four']) sameLine(over(closer, id), over(p, id));
+  });
+
+  it('stay on their frame to the last digit', () => {
+    const p = film([...shots(5), ...song], { M: points([5, -6], [31 + 4e-15, 0], [35.01, -20]) });
+    expect(p.tracks.M.volumeKeys![1].t).not.toBe(31);
+    const [, on, beside] = rippled(p, rippleDeleteClips(p, ['s2', 'two'])).tracks.M.volumeKeys!.slice(-3);
+    expect(on.t).toBe(21);
+    expect(beside.t).toBeCloseTo(25.01, 9);
+  });
+
   it('do not move on a track that has not moved', () => {
     const keys = points([5, -6], [13, 0], [18, -12]);
     const p = film([...shots(3), ['late', 'M', 20, 28]], { M: keys });
@@ -436,5 +496,26 @@ describe('the volume points of a track under other edits', () => {
     p = applyEdits(p, [{ op: 'updateTrack', id: 'M', patch: { volumeKeys: more } }]);
     step(2);
     expect(p.tracks.M.volumeKeys!.map((k) => +k.t.toFixed(6))).toContain(8);
+  });
+
+  it('stay from the moment on that somebody locks the track, in the middle of a change of speed', () => {
+    let p = film([...shots(3), ['late', 'M', 20, 30]], { M: points([22, -6], [25, -20]) });
+    let g = speedGesture(null, p, ['s0'], { ripple: true, markers: false });
+    const step = (speed: number): void => {
+      g = speedGesture(g, p, ['s0'], { ripple: true, markers: false });
+      p = applyEdits(p, speedEdits(g, p, speed));
+      g = speedStepped(g, p, speed);
+    };
+    step(2);
+    expect(keysOf(p)).toEqual([
+      [17, -6],
+      [20, -20],
+    ]);
+    const then = p.tracks.M.volumeKeys;
+    p = applyEdits(p, [{ op: 'updateTrack', id: 'M', patch: { locked: true } }]);
+    // Also in the step that is planned on what the gesture had found.
+    expect(speedEdits(g, p, 4).filter((e) => e.op === 'updateTrack')).toEqual([]);
+    step(4);
+    expect(p.tracks.M.volumeKeys).toBe(then);
   });
 });

@@ -116,6 +116,11 @@ describe('a compound clip made of a sound that crossfades with one beside it', (
     expect(snd!.trackId).not.toBe('a1');
     expect(notes).toEqual([]);
     expect(differsAt(p, q)).toBeNull();
+    // Nor on a track with a level of its own, which the sound takes along to another.
+    const low = setTrack(p, 'a1', { volume: -9 });
+    const other = make(low, ['v', 'a']);
+    expect(other.snd!.trackId).not.toBe('a1');
+    expect(differsAt(low, other.q)).toBeNull();
     // Without the crossfade there is no reason to leave the track.
     expect(make(patch(p, 'x', { transIn: null }), ['v', 'a']).snd!.trackId).toBe('a1');
   });
@@ -158,6 +163,30 @@ describe('a compound clip taken apart that has a crossfade at its edge', () => {
     const edge = patch(q, snd!.id, { start: 60, duration: 60, sourceIn: 2 });
     const r = apart(edge, snd!.id);
     expect(r.created.map((id) => r.q.clips[id])).toMatchObject([{ transIn: null, fadeIn: 0, fadeOut: 0 }]);
+  });
+
+  it('says nothing of a long fade that it cuts, where the crossfade had covered that', () => {
+    const { q, snd } = make(patch(row(), 'b', { fadeIn: 25 }), ['a', 'b', 'c']);
+    const from = (frame: number): string[] =>
+      apart(patch(q, snd!.id, { start: frame, duration: 180 - frame, sourceIn: frame / 30 }), snd!.id).notes;
+    expect(from(75)).toEqual([]);
+    const open = make(patch(row(), 'b', { fadeIn: 25, transIn: null }), ['a', 'b', 'c']);
+    const cut = { start: 75, duration: 105, sourceIn: 2.5 };
+    expect(apart(patch(open.q, open.snd!.id, cut), open.snd!.id).notes).toEqual([NOTE_EDGES]);
+  });
+
+  it('says nothing where one take goes on, with a crossfade that nobody hears', () => {
+    const { p, ids } = take();
+    const m = make(p, [ids[1]]);
+    const inner = Object.keys(viewOf(m.q, m.seq).clips)[0];
+    const q = patch(m.q, inner, { transIn: fade(10) });
+    const r = apart(q, m.snd!.id);
+    expect(r.created.map((id) => r.q.clips[id].transIn)).toEqual([fade(10)]);
+    expect(r.notes).toEqual([]);
+    expect(differsAt(q, r.q)).toBeNull();
+    // Turned down, it does fade over, and that is said.
+    const low = patch(q, inner, { volume: -9 });
+    expect(apart(low, m.snd!.id).notes).toHaveLength(1);
   });
 
   it('names the clips that begin to crossfade by it, and the one that has nobody to crossfade with', () => {
@@ -242,6 +271,64 @@ describe('the settings of tracks that go into a compound clip', () => {
         make(setTrack(p, 'a3', { volumeKeys: null, duck: null, speech: false }), ['a', 'b']).snd!.trackId,
       ).toBe('a3');
     }
+  });
+
+  it('have the music go down once: outside for a voice out there, inside for one that went along', () => {
+    const duck = { ...DEFAULT_DUCK, enabled: true };
+    const p = put(
+      stage({ a1: { duck, volume: -3 }, a2: { duck, volume: -6 }, a3: { kind: 'audio', order: 2 } }),
+      clip('a', 'audio', 'a1', 30, 120, { sourceIn: 20 }),
+      clip('b', 'audio', 'a2', 30, 120, { sourceIn: 100 }),
+      clip('c', 'audio', 'a3', 0, 300, { sourceIn: 60 }),
+    );
+    // Neither of the two tracks is plain, so there is a new one, which goes down as they did.
+    const music = make(p, ['a', 'b']);
+    expect(p.tracks[music.snd!.trackId]).toBeUndefined();
+    expect(music.q.tracks[music.snd!.trackId]).toMatchObject({ duck, speech: false });
+    // Somebody speaks on one of the two: the other goes down for that inside, and not once more out here.
+    const both = make(setTrack(p, 'a1', { speech: true }), ['a', 'b']);
+    expect(both.q.tracks[both.snd!.trackId].duck).toBeNull();
+    expect(tracksOf(viewOf(both.q, both.seq)).audio).toMatchObject([{ duck, speech: true }, { duck }]);
+  });
+
+  it('come out with their ducking and their mark for speech, onto tracks that have the same or are new', () => {
+    const duck = { ...DEFAULT_DUCK, enabled: true };
+    const two = (...tracks: Partial<Track>[]): Project =>
+      put(
+        stage(Object.fromEntries(tracks.map((t, i) => [`a${i + 1}`, t]))),
+        clip('a', 'audio', 'a1', 30, 120, { sourceIn: 20 }),
+        clip('b', 'audio', 'a2', 30, 120, { sourceIn: 100 }),
+      );
+    /** The track each of the two lies on once they are out again, by the second of the file it plays from. */
+    const out = (p: Project, half: Clip) => {
+      const r = apart(p, half.id);
+      const on = (sec: number): Track =>
+        r.q.tracks[r.created.map((id) => r.q.clips[id]).find((c) => c.sourceIn === sec)!.trackId];
+      return { voice: on(20), music: on(100), notes: r.notes };
+    };
+    const m = make(two({ speech: true }, { duck }), ['a', 'b']);
+    const plain = out(m.q, m.snd!);
+    expect(plain.voice).toMatchObject({ speech: true, duck: null });
+    expect(plain.music).toMatchObject({ speech: false, duck });
+    expect(plain.notes).toEqual([]);
+    // Nothing is marked inside, and all of it counted as speech by the track it was on.
+    const none = make(two({}, {}), ['a', 'b']);
+    const said = out(setTrack(none.q, none.snd!.trackId, { speech: true }), none.snd!);
+    expect([said.voice.speech, said.music.speech]).toEqual([true, true]);
+    // With a mark inside only that one is, also where the track of the compound clip is marked.
+    const quiet = make(two({ speech: true, volume: -3 }, {}), ['a', 'b']);
+    const marked = out(setTrack(quiet.q, quiet.snd!.trackId, { speech: true }), quiet.snd!);
+    expect([marked.voice.speech, marked.music.speech]).toEqual([true, false]);
+    // A track goes down as it did, and a track that did so for all of them has nothing left to say.
+    const alike = make(two({ duck }, { duck }), ['a', 'b']);
+    const down = out(setTrack(alike.q, alike.snd!.trackId, { duck }), alike.snd!);
+    expect([down.voice.duck, down.music.duck]).toEqual([duck, duck]);
+    expect(down.notes).toEqual([]);
+    // Nor does one that goes down come out onto one that does not.
+    const one = make(two({ duck }, {}), ['a', 'b']);
+    expect(one.q.tracks[one.snd!.trackId].duck).toBeNull();
+    const apiece = out(one.q, one.snd!);
+    expect([apiece.voice.duck, apiece.music.duck]).toEqual([duck, null]);
   });
 
   it('leave the clips of other tracks alone', () => {
