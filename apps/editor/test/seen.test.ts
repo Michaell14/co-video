@@ -265,7 +265,8 @@ describe('the keys of the monitor', () => {
     openIt(FILE);
     expect(press(',', { code: 'Comma' })).toBe(true);
     expect(press('.', { code: 'Period' })).toBe(true);
-    expect(add.mock.calls).toEqual([[true], [false]]);
+    expect(press('>', { code: 'Period', shiftKey: true })).toBe(true);
+    expect(add.mock.calls).toEqual([['insert'], ['over'], ['free']]);
     add.mockRestore();
     const nudge = vi.spyOn(cmd, 'nudge').mockImplementation(() => {});
     expect(press('<', { code: 'Comma', shiftKey: true })).toBe(true);

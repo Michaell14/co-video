@@ -220,10 +220,12 @@ at the same time.
 - SVG drawings are drawn as large as they are seen, and stay sharp when they are enlarged
 - A source monitor that shows and sounds a file exactly as the timeline will, frame by frame at the
   file's own rate, with a line to drag through it and in / out marks. The keys and the buttons under
-  the picture are those of the timeline. What is marked is inserted at the playhead, added there on a
-  free track, or dragged to the timeline by the file's name; **match frame** opens the monitor on the
-  very frame under the playhead. It stays open from one select to the next, and remembers the marks
-  and the position of every file it has shown
+  the picture are those of the timeline. What is marked is inserted, put over what is there, added on
+  a free track, or dragged to the timeline by the file's name; **match frame** opens the monitor on
+  the very frame under the playhead. It stays open from one select to the next, and remembers the
+  marks and the position of every file it has shown
+- Three-point editing: marks on the timeline say where a piece from the source monitor goes and how
+  long it is. Each button says beforehand which track it writes on and from where
 - The media pool lists the newest import first and the files of one import in the order they were
   chosen in. It can be sorted by name, by length and by the date the file has, and several selected
   files go on the timeline in the order shown
@@ -453,7 +455,7 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 | Play in to out · play around the playhead       | `P` · `Shift+P`                             |
 | Previous / next keyframe of the selected clips  | `[` `]`                                     |
 | Match frame                                     | `F`                                         |
-| Source monitor: insert · add on a free track    | `F9` or `,` · `F10` or `.`                  |
+| Source monitor: insert · overwrite · add on top | `F9` or `,` · `F10` or `.` · `Shift+.`      |
 | Select the clip under the playhead              | `Shift+V`                                   |
 | Select the next / previous clip · add it        | `Ctrl+↓` `Ctrl+↑` · with `Shift`            |
 | Select everything right / left of the playhead  | `Shift+End` · `Shift+Home`                  |
@@ -501,10 +503,17 @@ While the source monitor is open, the keys that play, step and mark work on the 
 `Shift+O`, `P`, and `Alt+X` to clear the marks. Every press is one frame of the file, and the frame
 you see when you press `O` is included. `↑` and `↓` still go from edit to edit on the timeline. `,`
 and `.` do not nudge then: like `F9` and `F10` they put what is marked (the whole file when nothing
-is) on the timeline at the playhead. `,` inserts it: every unlocked track is cut at the playhead and
-what follows moves later to make room. `.` adds it on a free track and leaves every other clip where
-it is. The monitor stays open after either, and `Esc` closes it. Your marks in each file are kept on
-this device.
+is) on the timeline. `,` inserts it: every unlocked track is cut there and what follows moves later
+to make room. `.` overwrites, on the track of the shot you have selected or else on the lowest one;
+titles, music and what is on locked or hidden tracks are left alone. `Shift+.` adds it on a free track
+and replaces nothing. The monitor stays open after each of them, and `Esc` closes it. Your marks in each
+file are kept on this device.
+
+All three go to the in point of the timeline if you have marked one, or else to the playhead. With in
+and out both marked on the timeline, the piece is made exactly as long as that; with an out point
+alone it ends there, and an insert goes to the playhead. The speed of a shot is never changed to make
+it fit: a notice says what was cut off or is left open. `X` marks a shot, so that `F10` replaces it.
+A shot without sound that is laid into the middle of another one leaves that one's sound as it is.
 
 `Space` plays past the in and out points: they are for editing and for the export. `Ctrl+L` goes
 round between them, `P` plays them once. An end you have not marked is the start or the end of the

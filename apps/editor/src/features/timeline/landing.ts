@@ -23,7 +23,7 @@ import {
   type Span,
 } from '@tandem/core';
 import { copyNotes, cutsOn, roomAt, type RippleSpan } from '../../state/edits';
-import { makeWay, soundTrackUnder, type Lost, type Stretch } from '../../state/makeWay';
+import { makeWay, soundTrackUnder, type Lost, type Shortened, type Stretch } from '../../state/makeWay';
 import { placeAssets } from '../library/pool';
 import { closesUp, insertMove } from './moves';
 
@@ -35,6 +35,11 @@ export interface DropRules {
   other: boolean;
   /** Linked selection is on: a picture and its sound are one. */
   linked: boolean;
+  /**
+   * Whether it goes in between, where that is asked for by name and not by where it is dropped: a cut
+   * says nothing then. Only `landNew` goes by it.
+   */
+  between?: boolean;
 }
 
 export interface Landing {
@@ -43,6 +48,8 @@ export interface Landing {
   created: ID[];
   /** Clips that are gone, or most of which is, because something was put on them. */
   lost: Lost[];
+  /** Clips that lost less than that. */
+  shortened: Shortened[];
   /** What it does to time, for the markers that follow. */
   spans: RippleSpan[];
   /** The frame it goes in at, when it goes in between: that need not be where it is held. */
@@ -61,6 +68,7 @@ const nothing: Landing = {
   edits: [],
   created: [],
   lost: [],
+  shortened: [],
   spans: [],
   at: null,
   mode: null,
@@ -272,11 +280,12 @@ export function landNew(p: Project, load: Load, o: NewOptions): Landing {
   const span: Span = [frame, frame + load.first];
   const free = !onto || isRegionFree(p, onto, frame, frame + load.length);
   const onCut = !!onto && cutsOn(p, onto).includes(frame);
-  const between = goesBetween(o, onCut, free);
+  const between = o.between ?? goesBetween(o, onCut, free);
   const mode = modeOf(o, onCut, between, false);
   let audioTrackId = o.audioTrackId;
   let before: Edit[];
   let lost: Lost[] = [];
+  let shortened: Shortened[] = [];
   let spans: RippleSpan[] = [];
   if (between) {
     const room = roomAt(p, frame, load.length);
@@ -294,7 +303,7 @@ export function landNew(p: Project, load: Load, o: NewOptions): Landing {
       { linked: o.linked },
     );
     before = way.edits;
-    lost = way.lost;
+    ({ lost, shortened } = way);
   }
   const placed = load.place(applyEdits(p, before), {
     frame,
@@ -306,6 +315,7 @@ export function landNew(p: Project, load: Load, o: NewOptions): Landing {
     edits: placed.created.length ? [...before, ...placed.edits] : [],
     created: placed.created,
     lost: placed.created.length ? lost : [],
+    shortened: placed.created.length ? shortened : [],
     spans: placed.created.length ? spans : [],
     mode,
     orReplaces: between && !o.other,

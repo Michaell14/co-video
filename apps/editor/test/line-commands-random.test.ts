@@ -36,6 +36,7 @@ import { compoundFit } from '../src/features/timeline/compoundDrop';
 import { filesLoad } from '../src/features/library/pool';
 import { landFiles, landMove, landNew, type Landing, type Load } from '../src/features/timeline/landing';
 import { laneShift } from '../src/features/timeline/moves';
+import { currentSession } from '../src/session/hooks';
 import { cmd, effectiveSelection, withMarkers } from '../src/state/commands';
 import { cutsOn } from '../src/state/edits';
 import { useUI } from '../src/state/ui';
@@ -291,12 +292,25 @@ function dropped(dice: Dice, store: ProjectStore, step: Step): void {
   lay(store, landing);
 }
 
+/** Put a file from the source monitor on the timeline, with marks in either, both or none. */
+function fromSource(dice: Dice, store: ProjectStore, step: Step): void {
+  const asset = store.get().assets[dice.one(['new', 'mute', 'still', 'song'])];
+  const how = dice.one(['insert', 'over', 'free'] as const);
+  const some = (from: number, to: number): number | null => (dice.chance(0.5) ? dice.whole(from, to) : null);
+  const marks = { in: some(0, 1), out: some(2, 4), at: null };
+  const range = { in: some(0, 300), out: some(301, 600) };
+  ui().set({ sourceAsset: asset.id, sourceMarks: { [asset.id]: marks } });
+  currentSession()?.player?.setRange(range.in === null && range.out === null ? null : range);
+  step.what += ` ${asset.id} ${how} ${marks.in}-${marks.out} at ${range.in}-${range.out}`;
+  cmd.addFromSource(how);
+  ui().set({ sourceAsset: null, sourceMarks: {} });
+  currentSession()?.player?.setRange(null);
+}
+
 const COMMANDS: Record<string, (dice: Dice, store: ProjectStore, step: Step) => void> = {
   split: () => cmd.split(),
-  insert: (dice, store) => {
-    const asset = store.get().assets[dice.one(['new', 'mute', 'still', 'song'])];
-    cmd.addAsset(asset, { insert: true, here: true });
-  },
+  insert: fromSource,
+  overwrite: fromSource,
   paste: (dice, store) => {
     ui().select(effectiveSelection(store.get(), [dice.one(Object.keys(store.get().clips))]));
     cmd.copy();

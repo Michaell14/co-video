@@ -235,6 +235,10 @@ export const WORDS: Record<string, string> = {
   'cmd:make-independent': 'of compound clip, own copy, separate',
   'cmd:back-to-parent': 'main timeline, parent timeline, leave compound clip',
   'cmd:edit-volume': 'louder, quieter, sound, level, mute, silence, too quiet, too loud, gain, audio',
+  'cmd:source-insert': 'three point edit, put in, use what is marked, make room, ripple insert, source edit',
+  'cmd:source-over':
+    'three point edit, replace shot, swap shot, b-roll, cover, use what is marked, overlay, source edit',
+  'cmd:source-free': 'add on top, b-roll, overlay, layer, picture in picture, use what is marked',
   'cmd:source-close': 'leave source monitor, back to timeline, hide source, viewer',
   'cmd:loop': 'repeat, again, play over and over',
   'cmd:undo': 'back, revert, mistake, take back',

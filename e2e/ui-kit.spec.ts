@@ -2020,7 +2020,8 @@ test.describe('shortcut sheet and empty states', () => {
     // Comma and period do something else while the monitor is open.
     expect(await rows('Source monitor')).toEqual([
       ['Insert', ','],
-      ['Add on top', '.'],
+      ['Overwrite', '.'],
+      ['Add on top', 'Shift .'],
       ['Close', 'Esc'],
     ]);
     const mouse = new Map(await rows('Mouse'));

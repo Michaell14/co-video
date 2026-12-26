@@ -101,11 +101,11 @@ import { renderStill, Sound, soundEnd, VoiceRecorder, type Player } from '@tande
 import { navigate } from '../App';
 import { fitPanels, windowSize } from '../features/editor/layout';
 import { importReports, type Refused } from '../features/library/importReport';
-import { pictureEnd, placeAssets, sorted, soundAlone } from '../features/library/pool';
+import { filesLoad, pictureEnd, placeAssets, sorted, soundAlone } from '../features/library/pool';
 import { keyframeTimes } from '../features/timeline/keyframes';
 import { landFiles, type Spot } from '../features/timeline/landing';
 import { selectedLayers } from '../features/viewer/selectedLayers';
-import { clipMarks, markedRange, markFile, rememberSource } from '../features/viewer/sourceMarks';
+import { clipMarks, markFile, rememberSource } from '../features/viewer/sourceMarks';
 import { currentSession } from '../session/hooks';
 import { guardLeaving } from '../session/leaving';
 import { placesOfFiles } from '../session/serverName';
@@ -172,6 +172,7 @@ import {
   type CutShort,
   type Retime,
 } from './timing';
+import { placedNotice, placeFromSource, pointsOf, threePoints, type PlacingHow } from './threePoints';
 import { ATTRIBUTE_PARTS, FIRST_TRANSITION, useUI, type AttributePart, type Tool } from './ui';
 import { fitView, getTimelineWidth, revealedScroll, setTimelineWidth, stillFits, zoomView } from './view';
 import {
@@ -1753,10 +1754,6 @@ export const cmd = {
       insert?: boolean;
       /** Only the picture, or only the sound, of a video that has both. */
       only?: 'video' | 'audio';
-      /** Leave the selection as it is instead of selecting what was added. */
-      keepSelection?: boolean;
-      /** At the playhead, also a sound with the playhead at the end of the picture (see `goesUnder`). */
-      here?: boolean;
     } = {},
   ): void {
     editing((s, p) => {
@@ -1764,7 +1761,7 @@ export const cmd = {
         cmd.applyLut(asset.id);
         return;
       }
-      const under = opts.frame === undefined && !opts.here && soundAlone(asset, opts.only) && goesUnder(p);
+      const under = opts.frame === undefined && soundAlone(asset, opts.only) && goesUnder(p);
       const at = opts.frame ?? (under ? timelineStart(p) : frame());
       let room: ReturnType<typeof roomAt> | null = null;
       if (opts.insert) {
@@ -1782,19 +1779,21 @@ export const cmd = {
       const working = room ? applyPreview(p, room.edits) : p;
       const r = addAssetToTimeline(working, asset, { frame: at, ...opts });
       commitEdits(s, room ? withMarkers(p, room, r.edits) : r.edits);
-      if (!opts.keepSelection) ui().select(r.created);
+      ui().select(r.created);
       if (under) sayUnder([asset]);
       else if (opts.frame === undefined) cmd.seek(endOf(s.store.get(), r.created));
     });
   },
   /**
-   * Three-point editing: put what is marked of the file in the source monitor on the timeline at
-   * the playhead, which then stands after it, ready for the next piece. With `insert` what is
-   * there makes way. The monitor stays open and keeps the keys for its file, so the selection is
-   * left alone: a clip the user did not select is not what Delete should go on to remove.
+   * Three-point editing: put what is marked of the file in the source monitor on the timeline, where
+   * the marks there say or else at the playhead (see `threePoints`). With `insert` what is there makes
+   * way, with `over` it is replaced, and with `free` it goes on a track that has room. The playhead then
+   * stands after it, ready for the next piece. The monitor stays open and keeps the keys for its file, so
+   * the selection is left alone: a clip the user did not select is not what Delete should go on to
+   * remove. Only where the selected clip was replaced is it the new one, which stands in its place.
    */
-  addFromSource(insert: boolean): void {
-    editing((_s, p) => {
+  addFromSource(how: PlacingHow): void {
+    editing((s, p) => {
       const asset = p.assets[ui().sourceAsset ?? ''];
       if (!asset) {
         toast(
@@ -1803,8 +1802,32 @@ export const cmd = {
         );
         return;
       }
-      const marked = markedRange(ui().sourceMarks[asset.id], asset.duration);
-      cmd.addAsset(asset, { ...marked, insert, keepSelection: true, here: true });
+      const { selection, sourceMarks, linkedSelection } = ui();
+      const range = s.player?.getState().range ?? null;
+      const src = pointsOf(asset, sourceMarks[asset.id]);
+      const points = threePoints(src, range, frame(), timelineStart(p), p.settings, how === 'insert');
+      const landing = placeFromSource(p, {
+        load: (sourceIn, sourceOut) => filesLoad(p, asset, [], { sourceIn, sourceOut }),
+        points,
+        how,
+        selection,
+        range,
+        linked: linkedSelection,
+      });
+      if (landing.refused) {
+        toast(landing.refused, 'info');
+        return;
+      }
+      if (!landing.edits.length) return;
+      commitEdits(s, withMarkers(p, landing));
+      const after = s.store.get();
+      // The marks of the timeline have done what they were set for. Laid on top, a piece is only added
+      // to what they stand around, and they stay for the next one.
+      if (points.marked && how !== 'free') keeperOf(s).used();
+      const text = placedNotice(p, landing, points, src);
+      if (text) cmd.sayWithUndo(text);
+      if (selection.some((id) => p.clips[id] && !after.clips[id])) ui().select(landing.created);
+      cmd.seek(endOf(after, landing.created));
     });
   },
   /**

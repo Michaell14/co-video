@@ -6,6 +6,7 @@
  */
 import {
   ArrowDownToLine,
+  ArrowUpToLine,
   CircleAlert,
   CloudUpload,
   CornerDownRight,
@@ -15,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -36,7 +38,8 @@ import { useArriving, useOfflineNotice, useProject, useSession, useSessionMeta }
 import { cmd } from '../../state/commands';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { useOpenFile } from '../../state/seen';
-import { shortcutOf } from '../../state/shortcuts';
+import { monitorKeyOf, shortcutOf } from '../../state/shortcuts';
+import { ADD_HINT, insertHint, overwriteHint, type PlacingHow } from '../../state/threePoints';
 import { useUI } from '../../state/ui';
 import { Button, hideTip, IconButton, tip, toast } from '../../ui/core';
 import { beginDrag } from '../../ui/dnd';
@@ -73,7 +76,6 @@ export function SourceMonitor() {
 /** The monitor for one file. Another one gets a monitor of its own around the same player. */
 function OpenMonitor({ asset, file }: { asset: Asset; file: Project }) {
   const session = useSession();
-  const editable = useCanEdit();
   const { shared, monitor: player } = useSessionMeta();
   const marks = useUI((s) => s.sourceMarks[asset.id]);
   const cue = useUI((s) => (s.sourceCue?.assetId === asset.id ? s.sourceCue : null));
@@ -200,30 +202,49 @@ function OpenMonitor({ asset, file }: { asset: Asset; file: Project }) {
       {timed && player && <Scrubber player={player} asset={asset} file={file} range={range} />}
       <div className="source__foot">
         {timed && <Marks file={file} range={range} />}
-        <div className="source__add">
-          <Button
-            size="sm"
-            className="source__top"
-            icon={<ArrowDownToLine />}
-            aria-label="Add on top"
-            disabled={!editable}
-            onClick={() => cmd.addFromSource(false)}
-            {...tip('Add on a free track. Nothing is replaced.', shortcutOf('source-add'), 'top')}
-          >
-            <span>Add on top</span>
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            icon={<CornerDownRight />}
-            disabled={!editable}
-            onClick={() => cmd.addFromSource(true)}
-            {...tip('Insert at the playhead. What follows moves along.', shortcutOf('source-insert'), 'top')}
-          >
-            Insert
-          </Button>
-        </div>
+        <Placing asset={asset} />
       </div>
+    </div>
+  );
+}
+
+/**
+ * The three ways to the timeline. What each of them would do now follows from the selection and from
+ * the marks of the timeline, and is said before it is pressed. The accent is on the one that nothing
+ * is lost by.
+ */
+function Placing({ asset }: { asset: Asset }) {
+  const editable = useCanEdit();
+  const { player } = useSessionMeta();
+  const selection = useUI((s) => s.selection);
+  const range = useSyncExternalStore(
+    useCallback((changed) => player?.subscribe(changed) ?? (() => {}), [player]),
+    () => player?.getState().range ?? null,
+  );
+  const over = useProject((p) => overwriteHint(p, asset, selection, range));
+  const button = (how: PlacingHow, hint: string) => ({
+    size: 'sm' as const,
+    disabled: !editable,
+    'aria-description': hint,
+    onClick: () => cmd.addFromSource(how),
+    ...tip(hint, monitorKeyOf(`source-${how}`), 'top'),
+  });
+  return (
+    <div className="source__add">
+      <Button
+        {...button('free', ADD_HINT)}
+        className="source__top"
+        aria-label="Add on top"
+        icon={<ArrowUpToLine />}
+      >
+        <span>Add on top</span>
+      </Button>
+      <Button {...button('insert', insertHint(range))} variant="primary" icon={<CornerDownRight />}>
+        Insert
+      </Button>
+      <Button {...button('over', over)} icon={<ArrowDownToLine />}>
+        Overwrite
+      </Button>
     </div>
   );
 }
@@ -399,7 +420,13 @@ function MarkButton({
         <span>Mark </span>
         {end}
       </span>
-      {at && <span className="mono">{at}</span>}
+      {at && (
+        <span className="mono">
+          {/* No hour that has not begun, where there is little room. */}
+          {at.startsWith('00:') && <span className="source__hours">00:</span>}
+          {at.replace(/^00:/, '')}
+        </span>
+      )}
     </Button>
   );
 }

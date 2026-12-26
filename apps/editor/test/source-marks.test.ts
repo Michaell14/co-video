@@ -149,7 +149,7 @@ describe('source monitor commands', () => {
   it('have keys of their own that work wherever the keyboard is', () => {
     const keysOf = (id: string) => COMMANDS.find((c) => c.id === id)?.keys;
     expect(keysOf('source-insert')).toEqual(['f9']);
-    expect(keysOf('source-add')).toEqual(['f10']);
+    expect(keysOf('source-over')).toEqual(['f10']);
     // Comma and period stay the nudge keys in the catalogue: the open monitor takes them itself.
     expect(keysOf('nudge-left')).toEqual(['comma']);
     expect(keysOf('nudge-right')).toEqual(['period']);

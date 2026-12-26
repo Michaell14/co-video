@@ -2647,7 +2647,7 @@ test.describe('timeline: keyboard, drops and marks', () => {
     // not edit.
     await guest.locator('.asset', { hasText: 'dusk.mp4' }).dblclick();
     await expect(guest.locator('.source__name')).toHaveText('dusk.mp4');
-    for (const name of ['Insert', 'Add on top']) {
+    for (const name of ['Insert', 'Overwrite', 'Add on top']) {
       await expect(guest.locator('.source__foot button', { hasText: name })).toBeDisabled();
     }
     await expect(guest.locator('.source__grip')).not.toHaveAttribute('data-live');

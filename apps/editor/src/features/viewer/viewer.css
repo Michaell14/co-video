@@ -897,7 +897,9 @@ textarea.title-edit::selection {
   }
 }
 @container source (max-width: 460px) {
-  .source__mark span {
+  .source__mark span,
+  .source__hours,
+  .source__add .btn:not(.source__top) svg {
     display: none;
   }
   .source__foot {

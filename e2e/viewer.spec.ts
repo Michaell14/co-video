@@ -254,7 +254,7 @@ test.describe('source monitor', () => {
     await expect.poll(async () => (await cut(page)).length).toBe(4);
     expect(await state(page)).toMatchObject({ open: 'testsrc.mp4' });
 
-    // F9 inserts and F10 adds, as the buttons do: at the playhead, which is put on the cut here.
+    // F9 inserts and F10 overwrites, as the buttons do: at the playhead, which is put on the cut here.
     await page.evaluate(() => (window as any).tandem.cmd.seek(30));
     await page.keyboard.press('F9');
     await expect
@@ -340,8 +340,8 @@ test.describe('source monitor', () => {
     const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
     const keysOf = (title: string) =>
       sheet.locator('.shortcut', { has: page.getByText(title, { exact: true }) }).locator('.kbd');
-    await expect(keysOf('Insert from source monitor at playhead')).toHaveText(['F9']);
-    await expect(keysOf('Add from source monitor at playhead')).toHaveText(['F10']);
+    await expect(keysOf('Insert from the source monitor')).toHaveText(['F9']);
+    await expect(keysOf('Overwrite from the source monitor')).toHaveText(['F10']);
     await page.keyboard.press('Escape');
 
     // A file that leaves the project takes what was kept of it along.
@@ -466,12 +466,77 @@ test.describe('source monitor', () => {
         };
       });
     const narrow = await inside();
-    expect(narrow.buttons).toEqual([true, true, true, true, true]);
+    expect(narrow.buttons).toEqual([true, true, true, true, true, true]);
     expect(narrow.overlap).toBeLessThan(0.5);
     expect(narrow.picture).toBeGreaterThan(100);
-    await expect(page.locator('.source__foot button', { hasText: 'Add on top' })).toBeInViewport({
-      ratio: 1,
+    await expect(page.locator('.source__foot button', { hasText: 'Overwrite' })).toBeInViewport({ ratio: 1 });
+    // With both marks set, all of it still has its place in a window of 1024 by 600.
+    await page.setViewportSize({ width: 1024, height: 600 });
+    await page.keyboard.press('i');
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('o');
+    await expect(page.locator('.source__foot button')).toHaveCount(6);
+    expect((await inside()).buttons).toEqual([true, true, true, true, true, true]);
+  });
+
+  test('a marked shot is replaced from a file, by keys alone, and the button says before what it does', async ({
+    page,
+  }) => {
+    await newProject(page);
+    await importFixtures(page, ['testsrc.mp4']);
+    await page.evaluate(() => {
+      const { cmd, session } = (window as any).tandem;
+      const [asset] = Object.values(session.store.get().assets) as any[];
+      for (const frame of [0, 60, 120]) cmd.addAsset(asset, { frame, sourceIn: 0, sourceOut: 2 });
+      (window as any).tandem.ui.getState().clearSelection();
+      cmd.seek(90);
     });
+    const shots = (await cut(page)).length;
+    expect(shots).toBe(6);
+    const button = page.locator('.source__foot button', { hasText: 'Overwrite' });
+
+    // Two and a half seconds of the file, from its first second on.
+    await open(page, 'testsrc.mp4');
+    await page.keyboard.press('k');
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('i');
+    for (let i = 0; i < 2; i++) await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('o');
+    await expect(button).toHaveAccessibleDescription('Overwrite on V1 from the playhead.');
+    await page.keyboard.press('Escape');
+
+    // X marks the shot in the middle, and the file goes exactly there.
+    await page.keyboard.press('x');
+    await open(page, 'testsrc.mp4');
+    await page.keyboard.press('k');
+    await expect(button).toHaveAccessibleDescription('Overwrite on V1 between in and out.');
+    const insert = page.locator('.source__foot button', { hasText: 'Insert' });
+    await expect(insert).toHaveAccessibleDescription('Insert at the in point. What follows moves along.');
+    await page.keyboard.press('F10');
+    await expect
+      .poll(() => cut(page))
+      .toEqual([
+        'A1:audio@0+60<0',
+        'A1:audio@120+60<0',
+        'A1:audio@60+60<30',
+        'V1:video@0+60<0',
+        'V1:video@120+60<0',
+        'V1:video@60+60<30',
+      ]);
+    await expect(toast(page, '“testsrc.mp4” was replaced.')).toBeVisible();
+    await expect(toast(page, '1 frame was left off at the end to fit the marked range.')).toBeVisible();
+    // The marks of the timeline are used up, and those of the file are still there.
+    await expect(button).toHaveAccessibleDescription('Overwrite on V1 from the playhead.');
+    await expect(markIn(page)).toContainText('00:00:01:00');
+    await toast(page, 'was replaced.').getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(async () => (await cut(page)).filter((c) => c.endsWith('<30'))).toEqual([]);
+    await expect(button).toHaveAccessibleDescription('Overwrite on V1 between in and out.');
+
+    // With Shift the key adds on a free track, and nothing is replaced.
+    await page.keyboard.press('Shift+Period');
+    await expect.poll(async () => (await cut(page)).length).toBe(shots + 2);
+    expect((await cut(page)).filter((c) => /^(A1|V1)/.test(c))).toHaveLength(6);
   });
 
   test('with the monitor open, the nudge keys leave the clips behind it where they are', async ({ page }) => {
@@ -488,7 +553,7 @@ test.describe('source monitor', () => {
     await open(page, 'testsrc.mp4');
     await page.keyboard.press('k');
     expect(await state(page)).toMatchObject({ selection: 2, open: 'testsrc.mp4' });
-    for (const key of ['Shift+Comma', 'Shift+Period', 'Shift+Period']) await page.keyboard.press(key);
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+Comma');
     expect(await cut(page)).toEqual(placed);
     // With the monitor closed the same keys are the nudge by ten frames again.
     await page.keyboard.press('Escape');

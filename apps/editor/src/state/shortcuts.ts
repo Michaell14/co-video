@@ -749,17 +749,25 @@ export const COMMANDS: Command[] = [
   { id: 'add-adjustment', title: 'Add adjustment layer', group: 'Insert', run: () => cmd.addAdjustment() },
   {
     id: 'source-insert',
-    title: 'Insert from source monitor at playhead',
+    title: 'Insert from the source monitor',
     group: 'Insert',
     keys: ['f9'],
-    run: () => cmd.addFromSource(true),
+    run: () => cmd.addFromSource('insert'),
   },
   {
-    id: 'source-add',
-    title: 'Add from source monitor at playhead',
+    id: 'source-over',
+    title: 'Overwrite from the source monitor',
+    also: 'three point edit replace',
     group: 'Insert',
     keys: ['f10'],
-    run: () => cmd.addFromSource(false),
+    run: () => cmd.addFromSource('over'),
+  },
+  {
+    id: 'source-free',
+    title: 'Add from the source monitor on a free track',
+    also: 'add on top b-roll layer',
+    group: 'Insert',
+    run: () => cmd.addFromSource('free'),
   },
   {
     id: 'source-close',
@@ -942,11 +950,15 @@ export function spaceOperates(target: EventTarget | null, byKeyboard = focusedBy
  */
 export const MONITOR_KEYS: Readonly<Record<string, { id: string; title: string } | null>> = {
   comma: { id: 'source-insert', title: 'Insert' },
-  period: { id: 'source-add', title: 'Add on top' },
+  period: { id: 'source-over', title: 'Overwrite' },
+  'shift+period': { id: 'source-free', title: 'Add on top' },
   escape: { id: 'source-close', title: 'Close' },
   'shift+comma': null,
-  'shift+period': null,
 };
+
+/** The key that runs the command `id` while the source monitor is open, for the tooltips there. */
+export const monitorKeyOf = (id: string): string | undefined =>
+  Object.keys(MONITOR_KEYS).find((keys) => MONITOR_KEYS[keys]?.id === id);
 
 /** Global key handler. Returns true when the event was consumed. */
 export function handleKey(e: KeyboardEvent): boolean {

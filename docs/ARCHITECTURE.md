@@ -1530,8 +1530,12 @@ when it starts.
   gone, with an Undo that takes back that step or nothing. Files from the computer have no length
   while they are held (the browser tells only their types), so their place is kept as a `Spot` and
   judged again once they are imported. They replace nothing, and their clips are part of the import's
-  step (`openStep`). Paste, “+” and the source monitor clear the way through the same `makeWay` and
-  name what is gone the same way.
+  step (`openStep`). Paste and “+” clear the way through the same `makeWay` and name what is gone the
+  same way. The source monitor goes through `landNew`: `state/threePoints.ts` works out the place, the
+  piece and the track from the marks and the selection, and asks for an insert or an overwrite by
+  name (`between`), since a place between two marks is nearly always a cut. A picture without sound
+  that it lays into a shot leaves the sound of that shot alone. The sound would then be linked to two
+  pictures, so it is cut where the second one begins, and each picture has the sound it starts.
 - **A playhead at rest may stand past the end**, up to `playheadLimit` (`packages/core/src/query.ts`),
   and nothing may take `frame <= sequenceEnd` for granted. The end itself is the frame after the last
   one; whoever draws or looks up a picture there goes through `pictureFrame`, which gives the last

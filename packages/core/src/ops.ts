@@ -474,7 +474,7 @@ export interface AddAssetOptions {
   /** Explicit targets overwrite; omitted targets pick a free track (creating one if needed). */
   videoTrackId?: ID | null;
   audioTrackId?: ID | null;
-  /** Source in / out, seconds. */
+  /** Source in / out, seconds. A still that is given an out is as long as from the one to the other. */
   sourceIn?: number;
   sourceOut?: number;
   /** Skip the audio (or video) half of a video asset. */
@@ -488,9 +488,8 @@ export function addAssetToTimeline(p: Project, asset: Asset, opts: AddAssetOptio
   const srcIn = Math.max(0, opts.sourceIn ?? 0);
   const srcOut = Math.min(asset.duration || Infinity, opts.sourceOut ?? asset.duration);
   const timed = asset.kind === 'video' || asset.kind === 'audio';
-  const duration = timed
-    ? Math.max(1, secondsToFrame(Math.max(0, srcOut - srcIn), s))
-    : Math.max(1, secondsToFrame(DEFAULT_STILL_SECONDS, s));
+  const seconds = timed || opts.sourceOut ? srcOut - srcIn : DEFAULT_STILL_SECONDS;
+  const duration = Math.max(1, secondsToFrame(Math.max(0, seconds), s));
   const end = start + duration;
 
   const wantVideo =

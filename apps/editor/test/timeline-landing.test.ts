@@ -157,6 +157,20 @@ describe('something new on the timeline', () => {
     expect(r.mode).toBe('Overwrite');
   });
 
+  it('does what it is asked for by name, whatever the place is', () => {
+    const f = cut();
+    const over = drop(f, { frame: 120, between: false });
+    expect(on(over.after, f.v1)).toEqual(['one@0-120', 'new.mp4@120-180', 'two@180-240', 'three@240-390']);
+    const into = drop(f, { frame: 60, between: true });
+    expect(on(into.after, f.v1).slice(0, 3)).toEqual(['one@0-60', 'new.mp4@60-120', 'one@120-180']);
+    // Clips that lose a piece, but not most of it, are told apart from those that are lost.
+    expect(over.r.lost).toEqual([]);
+    expect(over.r.shortened.map(({ clip, frames }) => `${clip.type} ${clip.name} ${frames}`).sort()).toEqual([
+      'audio two 60',
+      'video two 60',
+    ]);
+  });
+
   it('goes before the first shot at the very start, and behind the last one at the end', () => {
     const f = cut();
     const { after, r } = drop(f, { frame: 0 });
