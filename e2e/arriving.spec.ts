@@ -152,6 +152,52 @@ test.describe('a file somebody has just brought', () => {
     }
   });
 
+  test('is waited for by an export that then begins by itself, or that goes on without it', async ({
+    browser,
+  }) => {
+    const ada = await owner(browser);
+    const bo = await joins(browser, ada.page, 'Bo');
+    const upload = await slowly(ada, 1);
+    await brings(ada.page, 'dusk.mp4');
+    await expect(bo.page.locator('.clip [data-chip="arriving"]').first()).toContainText('25%');
+    await bo.page.evaluate(() => (window as any).tandem.ui.getState().set({ dialog: 'export' }));
+    const set = bo.page.getByRole('dialog', { name: 'Export', exact: true });
+    const wait = set.getByRole('button', { name: 'Wait, then export' });
+    const waiting = bo.page.getByRole('dialog', { name: 'Waiting to export' });
+    await wait.click();
+    await expect(waiting).toContainText('Ada is uploading “dusk.mp4” (25%).');
+    await shot(bo.page, 'arriving-export-waits');
+    // Cancelled, the settings are there again, and nothing was exported.
+    await waiting.getByRole('button', { name: 'Cancel export' }).click();
+    await expect(wait).toBeEnabled();
+
+    // Without the file, which the result says.
+    await wait.click();
+    const [bare] = await Promise.all([
+      bo.page.waitForEvent('download'),
+      waiting.getByRole('button', { name: 'Export without it' }).click(),
+    ]);
+    expect(bare.suggestedFilename()).toMatch(/\.mp4$/);
+    const gaps = bo.page.getByRole('dialog', { name: 'Exported with gaps' });
+    await expect(gaps).toContainText('Ada was still uploading “dusk.mp4”');
+    await gaps.getByRole('button', { name: 'Done' }).click();
+
+    // Nobody presses anything when the file has come.
+    await bo.page.evaluate(() => (window as any).tandem.ui.getState().set({ dialog: 'export' }));
+    await wait.click();
+    await expect(waiting).toBeVisible();
+    const file = bo.page.waitForEvent('download');
+    upload.goOn();
+    await file;
+    const done = bo.page.getByRole('dialog', { name: 'Export complete' });
+    await expect(done).toBeVisible();
+    await expect(done.locator('.callout--warn')).toHaveCount(0);
+    for (const one of [ada, bo]) {
+      expect(one.errors).toEqual([]);
+      await one.leave();
+    }
+  });
+
   test('is said so of a compound clip that has it inside', async ({ browser }) => {
     const ada = await owner(browser);
     const bo = await joins(browser, ada.page, 'Bo');

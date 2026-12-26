@@ -11,6 +11,7 @@ import {
   FRAME_RATE_PRESETS,
   sequenceEnd,
   type Fps,
+  type ID,
   type Project,
 } from '@tandem/core';
 import {
@@ -48,6 +49,7 @@ import { findBlack, type Black } from './black';
 import { BlackNotice } from './BlackNotice';
 import { askEncoder, encodingKey } from './encoder';
 import {
+  awaitedNotice,
   comingNotice,
   compoundAt,
   groupProblems,
@@ -74,6 +76,8 @@ import './export.css';
 
 type Phase =
   | { kind: 'idle' }
+  /** Everything is chosen, and the export begins by itself when these files have come. */
+  | { kind: 'waiting'; files: ID[] }
   | { kind: 'running'; progress: ExportProgress; warnings: ExportWarning[] }
   | {
       kind: 'done';
@@ -336,7 +340,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   // Look for media the export cannot get at while the settings are still on screen, so the gaps
   // are known before a long render and not after it. Only the range and whether there is a
   // picture decide which clips count.
-  const choosing = phase.kind === 'idle' || phase.kind === 'error';
+  const choosing = phase.kind === 'idle' || phase.kind === 'error' || phase.kind === 'waiting';
   const scope = `${audioOnly}|${span.in}|${span.out}`;
   /** What the list in `problems` was made for. */
   const checked = useRef<{ project: Project; scope: string } | null>(null);
@@ -386,6 +390,17 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     [project, session, span.in, span.out, audioOnly, problems, faults],
   );
   const coming = comingNotice(project, arriving);
+  /** The files that can be waited for: somebody is sending them at this moment. */
+  const expected = [...new Set((gaps ?? []).filter((w) => coming(w)).map((w) => w.assetId))];
+  /** Ends the wait of an export that is held back: to go on with it, or not. */
+  const goOn = useRef<(yes: boolean) => void>(() => {});
+  useEffect(() => {
+    if (phase.kind !== 'waiting' || !problems) return;
+    // That a file has come is written into the project, and the look at the media is taken anew then.
+    if (checked.current?.project !== project || checked.current.scope !== scope) return;
+    const away = (w: ExportWarning) => w.reason === 'missing' || isUnreachable(w);
+    if (!problems.some((w) => away(w) && phase.files.includes(w.assetId))) goOn.current(true);
+  }, [phase, problems, project, scope]);
   const blacks = useMemo(
     () => (audioOnly ? [] : findBlack(project, span.in, span.out)),
     [project, span.in, span.out, audioOnly],
@@ -406,8 +421,28 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
+  /**
+   * Hold an export back until these files have come, or until the person goes on without them. False
+   * when it is not to begin at all. The place it goes to has been asked for by then: a browser opens
+   * that prompt only for a press, and nobody need be there when the wait is over.
+   */
+  const waitFor = async (files: ID[]): Promise<boolean> => {
+    const ctrl = new AbortController();
+    abort.current = ctrl;
+    const letSleep = keepAwake(() => {});
+    setPhase({ kind: 'waiting', files });
+    const yes = await new Promise<boolean>((resolve) => {
+      goOn.current = resolve;
+      ctrl.signal.addEventListener('abort', () => resolve(false));
+    });
+    letSleep();
+    abort.current = null;
+    if (!yes) setPhase({ kind: 'idle' });
+    return yes;
+  };
+
   /** One export, from the press of the button to the file or to whatever stopped it. */
-  const run = async () => {
+  const run = async (awaited: ID[]) => {
     // Settings the encoder refuses are not started: the dialog says what to change. When its
     // answer is in, nothing is awaited for it.
     if (encoding && !(verdict ?? (await askEncoder(encoding))).accepted) return;
@@ -475,6 +510,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       }
     }
 
+    if (awaited.length && !(await waitFor(awaited))) {
+      await writable?.abort().catch(() => {});
+      return;
+    }
+
     session.player?.pause();
     setLate(session.arriving.get());
     const ctrl = new AbortController();
@@ -536,11 +576,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   // and again between the save prompt and the render. An export started then would run beside
   // the first, where Cancel stops only the later of the two.
   const exporting = useRef(false);
-  const start = async () => {
+  const start = async (awaited: ID[] = []) => {
     if (exporting.current) return;
     exporting.current = true;
     try {
-      await run();
+      await run(awaited);
     } finally {
       exporting.current = false;
     }
@@ -587,6 +627,38 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       label: `${describeSize(at.width, at.height)}${h === s.height ? ' · project' : ''}`,
     };
   });
+
+  if (phase.kind === 'waiting') {
+    const one = phase.files.length === 1;
+    return (
+      <Dialog
+        solid
+        title="Waiting to export"
+        onClose={() => {}}
+        icon={<Film size={18} style={{ color: 'var(--accent)' }} />}
+        footer={
+          <>
+            <Button key="cancel" onClick={() => abort.current?.abort()}>
+              Cancel export
+            </Button>
+            <Button key="without" onClick={() => goOn.current(true)}>
+              Export without {one ? 'it' : 'them'}
+            </Button>
+          </>
+        }
+      >
+        <div className="exp__run" ref={content}>
+          {phase.files.map((id) => (
+            <div key={id}>{awaitedNotice(project, arriving, id)}</div>
+          ))}
+          <p className="form__hint">
+            The export begins by itself when {one ? 'the file has' : 'the files have'} come. Keep this tab
+            open and the computer awake.
+          </p>
+        </div>
+      </Dialog>
+    );
+  }
 
   if (phase.kind === 'running') {
     const p = phase.progress;
@@ -765,7 +837,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             Cancel
           </Button>
           <Button
-            variant="primary"
+            variant={expected.length ? 'default' : 'primary'}
             icon={<Download />}
             busy={checking}
             disabled={nothing || noVideoEncoder || support === null || refused !== null}
@@ -773,6 +845,15 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           >
             {checking ? 'Checking media…' : gaps?.length ? 'Export anyway' : 'Export'}
           </Button>
+          {expected.length > 0 && (
+            <Button
+              variant="primary"
+              disabled={checking || nothing || noVideoEncoder || support === null || refused !== null}
+              onClick={() => void start(expected)}
+            >
+              Wait, then export
+            </Button>
+          )}
         </>
       }
     >

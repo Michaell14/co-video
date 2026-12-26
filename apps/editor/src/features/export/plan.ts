@@ -54,6 +54,15 @@ export const comingNotice =
       : `${from.who} is uploading “${asset.name}” (${from.percent}%). Wait for it, or export without it.`;
   };
 
+/** What is said of a file that an export waits for: how far it is, or that nobody is sending it now. */
+export function awaitedNotice(project: Project, arriving: ReadonlyMap<ID, Arrival>, id: ID): string {
+  const name = `“${project.assets[id]?.name ?? 'A file'}”`;
+  const from = arriving.get(id);
+  return from
+    ? `${from.who} is uploading ${name} (${from.percent}%).`
+    : `${name} is not here yet, and nobody is sending it at the moment.`;
+}
+
 /**
  * Export problems with the clips that share a file and a fault gathered under one sentence. `coming`
  * has the sentence for a file that is on its way (see `comingNotice`), picture and sound in one.

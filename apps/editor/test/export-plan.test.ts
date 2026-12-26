@@ -11,6 +11,7 @@ import {
 import type { ExportWarning } from '@tandem/engine';
 import type { MissingPart } from '../src/features/timeline/missingParts';
 import {
+  awaitedNotice,
   comingNotice,
   describeBitrate,
   groupProblems,
@@ -259,6 +260,13 @@ describe('a file that somebody is sending', () => {
     // The other one nobody is sending: that one is nowhere.
     expect(lost.message).toBe(found[2].message);
     expect(lost.coming).toBeUndefined();
+  });
+
+  it('is said how far it is while an export waits for it, and when nobody sends it any more', () => {
+    expect(awaitedNotice(project, arriving, 'dusk')).toBe('Ada is uploading “dusk.mp4” (35%).');
+    expect(awaitedNotice(project, new Map(), 'dusk')).toBe(
+      '“dusk.mp4” is not here yet, and nobody is sending it at the moment.',
+    );
   });
 
   it('is named as what an export was without, and not as lost', () => {
