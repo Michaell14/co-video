@@ -794,8 +794,15 @@ export function Lanes({ lanes, height, width, live }: Props) {
       landing,
       // The lane of a new track shows for as long as the pointer is out there.
       preview: extra ? [...extra.edits, ...landing.edits] : landing.edits,
-      // The track is only created if something actually landed on it.
-      commit: used ? [...used.edits, ...landing.edits] : extra ? land(base).edits : landing.edits,
+      // The track is only created if something actually landed on it, and a drop that finds no room
+      // leaves nothing behind.
+      commit: landing.refused
+        ? []
+        : used
+          ? [...used.edits, ...landing.edits]
+          : extra
+            ? land(base).edits
+            : landing.edits,
       line: landing.refused ? null : landing.at !== null ? landing.at : s.line,
       placements: placements.map((m) => ({ ...m, start: m.start + by })),
       opened: used ? used.trackId : null,

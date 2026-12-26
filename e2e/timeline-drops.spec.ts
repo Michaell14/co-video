@@ -357,6 +357,37 @@ test.describe('what the hand does on the timeline', () => {
     expect((await clipsOn(page, 'V1'))[2].id).toBe(first.id);
     await call(page, 'undo');
     expect(await row(page, 'V1')).toEqual(THREE);
+
+    // Two pictures go up a track, one of them to a new one, and the other finds no room because the
+    // sound of what would have to move is locked: nothing is changed, and no empty track is left.
+    const [above, over] = await page.evaluate((from) => {
+      const { session } = (window as any).tandem;
+      const p = session.store.get();
+      const v2 = (Object.values(p.tracks) as any[]).find((t) => t.kind === 'video' && t.order === 1);
+      const copies = [0, 240].map((start) => ({
+        ...p.clips[from],
+        id: `above-${start}`,
+        trackId: v2.id,
+        linkId: null,
+        start,
+      }));
+      session.store.commit(copies.map((clip) => ({ op: 'addClip', clip })));
+      return copies.map((c) => c.id);
+    }, first.id);
+    await page.getByRole('button', { name: 'Lock track' }).nth(2).click();
+    await select(page, [first.id, over]);
+    const upper = await boxOf(page, over);
+    const lanes = await box(page, '.lanes');
+    await dragTo(page, [upper.x + 60, upper.y + 8], [upper.x + 60, lanes.y - 20]);
+    await expect.poll(() => mode(page)).toBe('No room to insert');
+    await page.mouse.up();
+    await expect(toast(page, 'Unlock A1 to insert here')).toBeVisible();
+    const tracks = await page.evaluate(
+      () => Object.keys((window as any).tandem.session.store.get().tracks).length,
+    );
+    expect(tracks).toBe(4);
+    expect(await row(page, 'V1')).toEqual(THREE);
+    expect((await clipsOn(page, 'V2')).map((c) => c.id)).toEqual([above, over]);
   });
 
   test('several files go in one after another, in one step, and show all of it before', async ({ page }) => {
