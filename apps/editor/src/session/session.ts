@@ -734,13 +734,15 @@ export class Session {
       if (!this.canEdit) return;
       const back = this.lostAssets.bringBack();
       if (back.length) toast(broughtBack(back));
-      // Only those who are here can move a clip, so the choice is made among them: this session, the
-      // other tabs that have the project open and everyone presence shows with a role that edits.
+      // Only those who are here can move a clip, so the choice is made among them: this session and
+      // everyone presence shows with a role that edits. Without a server it is the other tabs of
+      // this browser that have the project open. With one, a tab that has lost its connection hears
+      // of nothing, and is not waited for.
       const editors = this.peers.get().filter((peer) => canEdit(peer.role));
       const was = this.store.get();
       const moved = this.store.resolveOverlaps([
         this.doc.clientID,
-        ...(this.device?.tabs.others ?? []),
+        ...(this.meta.shared ? [] : (this.device?.tabs.others ?? [])),
         ...editors.map((peer) => peer.clientId),
       ]);
       // One session moves them, and everybody who edits is told: it may be the clip of any of them.

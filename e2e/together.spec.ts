@@ -206,4 +206,54 @@ test.describe('two clips that landed on one another', () => {
     await expect(page.locator('.clip[data-selected="true"]')).toBeInViewport();
     for (const one of [ada, bo, vic]) await one.leave();
   });
+
+  test('come apart as well when it falls to a tab that has lost its connection', async ({ browser }) => {
+    const ada = await owner(browser);
+    const second = await ada.page.context().newPage();
+    await second.goto(ada.page.url());
+    await second.waitForFunction(() => (window as any).tandem?.session?.getMeta().synced);
+    const bo = await joins(browser, ada.page, 'Bo');
+    const client = (page: Page): Promise<number> =>
+      page.evaluate(() => (window as any).tandem.session.doc.clientID);
+    // Of two who have placed a clip it is moved by the one with the greater number, if that one is here.
+    const [here, away] =
+      (await client(ada.page)) < (await client(second)) ? [ada.page, second] : [second, ada.page];
+    const place = (page: Page, op: 'addClip' | 'updateClip', id: string, start: number): Promise<void> =>
+      page.evaluate(
+        ({ op, id, start }) => {
+          const { store } = (window as any).tandem.session;
+          const [other] = Object.values(store.get().clips) as any[];
+          store.commit([
+            op === 'addClip' ? { op, clip: { ...other, id, start } } : { op, id, patch: { start } },
+          ]);
+        },
+        { op, id, start },
+      );
+    const starts = (page: Page): Promise<number[]> =>
+      page.evaluate(() =>
+        (Object.values((window as any).tandem.session.store.get().clips) as any[]).map((c) => c.start).sort(),
+      );
+    await addTitle(here, 'Ada was here');
+    await place(here, 'addClip', 'zzz', 300);
+    await expect.poll(() => starts(away)).toEqual([0, 300]);
+    await place(away, 'updateClip', 'zzz', 600);
+    await expect.poll(() => starts(bo.page)).toEqual([0, 600]);
+
+    await cutWire(away);
+    await expect
+      .poll(
+        async () => {
+          const gone = await client(away);
+          return bo.page.evaluate(
+            (gone) => (window as any).tandem.session.peers.get().some((p: any) => p.clientId === gone),
+            gone,
+          );
+        },
+        { timeout: 60_000 },
+      )
+      .toBe(false);
+    await place(bo.page, 'addClip', 'aaa', 630);
+    await expect(notice(here, /landed on another clip and was moved to V\d\./)).toBeVisible();
+    for (const one of [ada, bo]) await one.leave();
+  });
 });
