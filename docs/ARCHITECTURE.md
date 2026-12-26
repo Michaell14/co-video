@@ -764,6 +764,22 @@ decoder start and no decode from the keyframe before, in the preview and in an e
 same goes for what is inside a compound clip that was cut. A cursor whose decoder broke on a
 damaged spot is never handed on.
 
+**Damaged and incomplete files.** A picture that stops decoding is started again at the next key
+frame, further on each time, in playing, seeking, playing backwards and exporting alike; the last
+good frame is held in between. What was found missing is kept for the file and not for the clip
+(`PictureLosses`, `media/losses.ts`), in seconds of the file, and is taken back when a frame of it
+decodes after all. The player and the timeline's thumbnails write into the same one. A file that was
+cut off can go on claiming its full length: an MP4 has its index in front, or none. `media/cutoff.ts`
+finds the last packet whose bytes are in the file. The import puts that on the asset (`videoEnds`,
+`audioEnds`, seconds, absent for a whole file), so that everybody in the project knows it before
+their copy is here, and the resolver hands it to the media library (`MediaLocation.ends`).
+
+In the editor, `features/timeline/pictureLoss.ts` turns the losses of a file into frames of a clip,
+through its speed, its ramp and its direction, and for a compound clip through what is inside.
+`missingParts` (`features/timeline/missingParts.ts`) lists everything that is known to be missing in
+a stretch of the timeline, picture and sound. It can only know of damage that a preview or a
+thumbnail has come upon: nothing reads files through to look for it.
+
 Decoders are a scarce thing, so the ones no clip in the picture uses are not kept for long: for
 four seconds at most, the three used last while paused (stepping back over a cut should not seek)
 and none while playing. A viewer at rest is swept once a second.
@@ -783,6 +799,14 @@ A file has one time origin: its first video frame, or its first audio sample whe
 picture. Picture and sound are both counted from it, so sound that begins a little before or after
 the picture keeps its place against it, and files that do not start at zero (transport streams,
 camera recordings) behave like the rest.
+
+What a file is, `media/refusal.ts` tells by its first bytes, which count for more than its name.
+`probeFile` throws a `Refusal` for one that is no use, with the reason as a word (`kind`) and the
+format by its name. `features/library/importReport.ts` makes the sentences of all refusals of one
+import, and `ImportReports` shows them until they are closed.
+
+A browser gives no pixels of an SVG, so `media/stills.ts` draws it through an image element, at the
+size it is seen at.
 
 Stills are decoded at the resolution the frame can show — up to twice the texels the picture
 covers, so a zoom or an effect that enlarges it has detail to work with — and the least recently
@@ -805,7 +829,11 @@ one does not stall.
 decodes video from the proxy and audio from the original, and reports the proxy's frames at the
 original's dimensions, so layout, crops and effects cannot tell the difference. Only the preview
 resolver ever offers a proxy; the export resolver does not know they exist. HDR sources are never
-proxied, because their whole point is the bit depth an 8-bit proxy would discard.
+proxied, because their whole point is the bit depth an 8-bit proxy would discard. A file that can be
+see-through (`canBeTransparent`) gets a WebM proxy, whose codecs have transparency; H.264 has none,
+and one made of such a file before is not used and made again. The colours of such a video are not
+taken down by its transparency in the file. The upload to the texture does that, and what makes the
+proxy sees to it that they are whole when they are written.
 
 The compositor is synchronous and draws whatever is ready. The exporter calls `prepare(exact)`
 first, which resolves only when every layer has precisely the right frame — so the export is
@@ -817,7 +845,8 @@ Media that is missing or will not decode does not stop an export, and never pass
 `checkExportMedia` finds the clips whose media cannot be had before a frame is rendered. During the
 export each problem is reported once per clip, file and kind as it is met (`onWarning`), and all of
 them are in `ExportResult.warnings`: which clip, which file, what was wrong, from which frame; for
-media that would not decode, `lost` and `cause` say how much and why. An export is always of the
+media that would not decode, `lost` and `cause` say how much and why, and `cut` that the file breaks
+off there. An export is always of the
 main timeline, whichever is open, so a file used inside a compound clip is told of under the clip of
 the main timeline that shows it. A compound clip that draws nothing is a problem of the same kind
 and is found beforehand as well. A frame with more in it than `FRAME_LIMIT` allows is met only while
@@ -1458,14 +1487,14 @@ bundle; the editor chunk is warmed in the background while you choose a project.
 
 ## 5. Testing strategy
 
-| Layer   | What is checked                                                                                                                                                                                                                                                                                                                                                                    | Where                                                                                                                                                                                                                    |
-| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Model   | timecode, keyframes, every edit operation, the clock of a speed ramp, compound clips (operations, frames, the sound plan, several people at once, random sessions from fixed seeds), CRDT convergence, per-user undo, hostile input                                                                                                                                                | `packages/core/test`                                                                                                                                                                                                     |
-| Server  | auth, roles, sync, persistence across restart and torn logs, resumable media, versions, connection limits, deleting projects and versions, the sweep of unused media, who is kept out by the layout number, identity and create key, one server to a data directory, the share command against stand-ins for the tunnel and the downloads                                          | `apps/server/test`                                                                                                                                                                                                       |
-| Engine  | all shaders compile and draw, geometry and colour, frame accuracy, HDR code values, memory held, context loss, title wrapping, sound that will not decode, sound along a speed ramp and at kept pitch, compound clips against the clips they were made of, a project from before compound clips against its stored picture and schedule, exports inspected with ffprobe and ffmpeg | `e2e/engine*.spec.ts`, `packages/engine/test`                                                                                                                                                                            |
-| Editor  | the parts that are plain functions: panel layout, layers and focus, access, the transfer queue, timing, shortcuts, the service worker, the title field's geometry, the typing history, the ramp graph's arithmetic, what the lanes draw where; the uploader against a real server; links, servers that are not who they say, connecting, moving to another id                      | `apps/editor/test`                                                                                                                                                                                                       |
-| Product | mouse-driven editing, reload persistence, panels and dialogs from the keyboard, export, multi-user sessions with roles, typing into titles, deleting, speed ramps, compound clips, pages of an older build, the hosted editor with servers that move, end or are somebody else's                                                                                                   | `e2e/editor.spec.ts`, `e2e/collab.spec.ts`, `e2e/text-edit.spec.ts`, `e2e/delete.spec.ts`, `e2e/ramp*.spec.ts`, `e2e/compound*.spec.ts`, `e2e/schema-gate.spec.ts`, `e2e/servers*.spec.ts` and the other specs in `e2e/` |
-| Build   | the production build in a browser: the site, its menu and notices, the editor under `/app/`, security headers, service worker, no network; the free site as GitHub Pages serves it, and on it sharing from start to finish with the real command, through a stand-in for Cloudflare                                                                                                | `e2e/smoke` (`pnpm test:smoke`), `e2e/hosted` (`pnpm test:hosted`)                                                                                                                                                       |
+| Layer   | What is checked                                                                                                                                                                                                                                                                                                                                                                    | Where                                                                                                                                                                                                                                             |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Model   | timecode, keyframes, every edit operation, the clock of a speed ramp, compound clips (operations, frames, the sound plan, several people at once, random sessions from fixed seeds), CRDT convergence, per-user undo, hostile input                                                                                                                                                | `packages/core/test`                                                                                                                                                                                                                              |
+| Server  | auth, roles, sync, persistence across restart and torn logs, resumable media, versions, connection limits, deleting projects and versions, the sweep of unused media, who is kept out by the layout number, identity and create key, one server to a data directory, the share command against stand-ins for the tunnel and the downloads                                          | `apps/server/test`                                                                                                                                                                                                                                |
+| Engine  | all shaders compile and draw, geometry and colour, frame accuracy, HDR code values, memory held, context loss, title wrapping, sound that will not decode, sound along a speed ramp and at kept pitch, compound clips against the clips they were made of, a project from before compound clips against its stored picture and schedule, exports inspected with ffprobe and ffmpeg | `e2e/engine*.spec.ts`, `packages/engine/test`                                                                                                                                                                                                     |
+| Editor  | the parts that are plain functions: panel layout, layers and focus, access, the transfer queue, timing, shortcuts, the service worker, the title field's geometry, the typing history, the ramp graph's arithmetic, what the lanes draw where; the uploader against a real server; links, servers that are not who they say, connecting, moving to another id                      | `apps/editor/test`                                                                                                                                                                                                                                |
+| Product | mouse-driven editing, reload persistence, panels and dialogs from the keyboard, files that are damaged, cut off or refused, export, multi-user sessions with roles, typing into titles, deleting, speed ramps, compound clips, pages of an older build, the hosted editor with servers that move, end or are somebody else's                                                       | `e2e/editor.spec.ts`, `e2e/collab.spec.ts`, `e2e/text-edit.spec.ts`, `e2e/delete.spec.ts`, `e2e/odd-files.spec.ts`, `e2e/ramp*.spec.ts`, `e2e/compound*.spec.ts`, `e2e/schema-gate.spec.ts`, `e2e/servers*.spec.ts` and the other specs in `e2e/` |
+| Build   | the production build in a browser: the site, its menu and notices, the editor under `/app/`, security headers, service worker, no network; the free site as GitHub Pages serves it, and on it sharing from start to finish with the real command, through a stand-in for Cloudflare                                                                                                | `e2e/smoke` (`pnpm test:smoke`), `e2e/hosted` (`pnpm test:hosted`)                                                                                                                                                                                |
 
 The engine tests run through a bare "lab" page (`apps/editor/lab.html`) that exposes the engine
 without the editor around it. WebGL runs on SwiftShader, so the suite needs no GPU.

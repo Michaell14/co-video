@@ -432,6 +432,16 @@ editing meanwhile.
 **This browser cannot edit video**<br />
 Use a recent Chrome, Edge or Brave.
 
+**Not imported**<br />
+The message names the files that cannot be opened and says what to do with each. Photos from an iPhone
+are often in the format HEIC. Send them to the computer as JPEG. For new photos, choose on the phone
+Settings, Camera, Formats, Most Compatible.
+
+**Incomplete**, under the name of a file<br />
+The copy broke off, so the end of the file is missing. The clip is striped from there on. Copy the
+file again from where it came from, then choose **Replace media…** from its menu on the left. Your
+cuts stay as they are.
+
 ### At your friends'
 
 **Mia’s computer is not reachable**<br />
