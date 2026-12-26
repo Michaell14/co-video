@@ -172,10 +172,15 @@ export class VoiceRecorder {
 
   /**
    * Stop and return the finished WAV. Rejects when nothing was recorded or it could not be written.
-   * A take that broke off is handed over by `onError`, and rejects here with the error given there.
+   * A take that broke off is handed over by `onError` and comes back here as well, for whoever stops
+   * it before they have heard of that. With nothing in it, the error given there is the one here.
    */
   async stop(): Promise<Blob> {
-    if (this.failure) throw this.failure;
+    if (this.failure) {
+      const take = await this.ending;
+      if (!take) throw this.failure;
+      return take;
+    }
     if (this.done) throw new Error('The recording has already ended.');
     const take = await (this.ending = this.finish());
     if (!take) throw new Error('Nothing was recorded.');

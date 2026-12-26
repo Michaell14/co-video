@@ -99,6 +99,16 @@ describe('a voiceover that nobody stopped', () => {
     await cmd.keepVoiceover();
   });
 
+  it('is there once when it is stopped in the moment the microphone goes away', async () => {
+    const { store } = open();
+    await cmd.toggleVoiceover();
+    const stopped = cmd.toggleVoiceover();
+    recorder.onError!(new Error('The microphone was disconnected.'), wav);
+    await stopped;
+    expect(takes(store)).toEqual([230]);
+    expect(said()).toEqual(['Voiceover added to the timeline.']);
+  });
+
   it('says so when there was nothing in it yet', async () => {
     const { store } = open();
     await cmd.toggleVoiceover();

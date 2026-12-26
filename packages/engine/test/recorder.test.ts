@@ -227,7 +227,7 @@ describe('a voiceover take', () => {
     expect(microphone.stopped).toBe(true);
     expect(stage.running).toBe(0);
     expect(Piece.open).toBe(10);
-    await expect(recorder.stop()).rejects.toBe(told[0].err);
+    expect(await recorder.stop()).toBe(told[0].take);
   });
 
   it('has all that was handed over when the worker breaks while it is being stopped', async () => {
@@ -256,7 +256,7 @@ describe('a voiceover take', () => {
     expect(await pieces(told[0].take!)).toEqual(range(0, 50));
     expect(microphone.stopped).toBe(true);
     expect(stage.running).toBe(0);
-    await expect(recorder.stop()).rejects.toBe(told[0].err);
+    expect(await recorder.stop()).toBe(told[0].take);
   });
 
   it('is handed over whole when the microphone goes away', async () => {
@@ -272,12 +272,25 @@ describe('a voiceover take', () => {
     expect(Piece.open).toBe(0);
   });
 
+  it('is given to whoever stops it in the moment the microphone goes away', async () => {
+    const recorder = await heard(VoiceRecorder.start());
+    const told = ends(recorder);
+    await microphone.gives(47);
+    // What there is of it is still being finished, and nobody has heard that it broke off.
+    microphone.dispatchEvent(new Event('ended'));
+    expect(told).toEqual([]);
+    const file = await heard(recorder.stop());
+    expect(await pieces(file)).toEqual(range(0, 47));
+    expect(told.map(({ take }) => take)).toEqual([file]);
+  });
+
   it('is said to have nothing in it when the microphone goes away before a sound came', async () => {
     const recorder = await heard(VoiceRecorder.start());
     const told = ends(recorder);
     microphone.dispatchEvent(new Event('ended'));
     await turns();
     expect(told).toEqual([{ err: new Error('The microphone was disconnected.'), take: null }]);
+    await expect(recorder.stop()).rejects.toBe(told[0].err);
     expect(stage.running).toBe(0);
   });
 
