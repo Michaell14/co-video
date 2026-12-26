@@ -1765,7 +1765,18 @@ test.describe('export', () => {
     await expect(done).toContainText('Exported with gaps', { timeout: 100_000 });
     await expect(done.locator('.exp__problems')).toContainText('“holiday.mp4” is not on this device');
     await expect(done.locator('.exp__place')).toHaveText(['00:00:12:00', '00:00:13:00']);
-    await done.getByRole('button', { name: 'Done' }).click();
+    // Somebody deletes the clip while the list is still there: its place is shown, and nothing is selected.
+    await page.evaluate(() =>
+      (window as any).tandem.session.store.commit([{ op: 'removeClip', id: 'lost2' }], { undoable: false }),
+    );
+    await done.locator('.exp__place').nth(1).click();
+    await expect(done).toHaveCount(0);
+    expect(
+      await page.evaluate(() => {
+        const { session, ui } = (window as any).tandem;
+        return { selection: ui.getState().selection, frame: session.player.getFrame() };
+      }),
+    ).toEqual({ selection: [], frame: 390 });
 
     // A range that needs nothing but what is there exports without a warning.
     await page.evaluate(() => (window as any).tandem.session.player.setRange({ in: 100, out: 110 }));

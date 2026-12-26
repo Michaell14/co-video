@@ -18,6 +18,7 @@ import {
   knownLosses,
   refusalNotice,
   usableCodec,
+  whyExportFailed,
 } from '../src/features/export/plan';
 
 const warning = (clipId: string, assetId: string, frame: number, init: Partial<ExportWarning> = {}) =>
@@ -307,5 +308,16 @@ describe('what the dialog says about settings the encoder refuses', () => {
     expect(refusalNotice({ accepted: false, limit: null, acceleration: false }, asked)).toBe(
       'This browser’s H.264 (AVC) encoder does not take 320×180 at 400 Mbps. Choose another codec, size or frame rate.',
     );
+  });
+});
+
+describe('an export that ended without a file', () => {
+  it('says what to do about a full disk, and otherwise what the browser said', () => {
+    expect(whyExportFailed(new DOMException('Quota.', 'QuotaExceededError'))).toBe(
+      'The disk you are saving to is full. Make room on it or choose another one, then export again.',
+    );
+    expect(whyExportFailed(new Error('The encoder stopped.'))).toBe('The encoder stopped.');
+    for (const nothing of [new Error(), null, 'oops'])
+      expect(whyExportFailed(nothing)).toBe('The browser gave no reason.');
   });
 });

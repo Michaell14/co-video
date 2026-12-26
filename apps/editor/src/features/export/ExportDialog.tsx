@@ -54,6 +54,7 @@ import {
   knownLosses,
   refusalNotice,
   usableCodec,
+  whyExportFailed,
   type EncoderVerdict,
   type ProblemPlace,
 } from './plan';
@@ -511,7 +512,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       if (err instanceof ExportCancelled) setPhase({ kind: 'idle' });
       else {
         console.error(err);
-        setPhase({ kind: 'error', message: err instanceof Error ? err.message : 'Export failed' });
+        setPhase({ kind: 'error', message: whyExportFailed(err) });
       }
     } finally {
       letSleep();
@@ -543,7 +544,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     close();
     // A problem is that of a clip on the main timeline, and is shown there.
     leaveSequence(session, useUI.getState().seqPath.length);
-    useUI.getState().select([place.clipId]);
+    // Somebody may have deleted the clip since. Its place is shown all the same.
+    useUI.getState().select(session.store.root().clips[place.clipId] ? [place.clipId] : []);
     cmd.seek(place.frame);
   };
 
