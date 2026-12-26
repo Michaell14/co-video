@@ -333,6 +333,66 @@ test('a damaged stretch is marked where it is, once the preview has met it', asy
   expect(errors).toEqual([]);
 });
 
+test('a whole copy in the place of a file that was cut off is all it takes, and undo brings back what was', async ({
+  page,
+}) => {
+  const errors = trackErrors(page);
+  await newProject(page);
+  await bring(page, [cutOff('interview.mp4')]);
+  await layOut(page, ['interview.mp4']);
+  await page.keyboard.press('Shift+z');
+  const chip = page.locator('.clip[data-type="video"] [data-chip="lost"]');
+  const notice = page.locator('.viewer__media');
+  const badge = page.locator('.asset', { hasText: 'interview' }).getByLabel(/^Incomplete/);
+  await page.evaluate(() => (window as any).tandem.cmd.seek(100));
+  await expect(chip).toHaveText('Picture stops');
+  await expect(notice).toContainText('is incomplete');
+
+  // Just as the message says it: from the menu of the file, in the media pool.
+  await page.getByRole('gridcell', { name: /interview/ }).click({ button: 'right' });
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('menuitem', { name: 'Replace media…' }).click(),
+  ]);
+  await chooser.setFiles(given('interview.mp4', 'video/mp4', fixture('testsrc.mp4')));
+  await expect(chip).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
+  await expect(badge).toHaveCount(0);
+  await expect(page.locator('.clip[data-type="video"]')).toHaveCount(1);
+
+  await page.locator('.report__close').click();
+  await page.keyboard.press('Control+z');
+  await expect(chip).toHaveText('Picture stops');
+  await expect(notice).toContainText('is incomplete');
+  await expect(badge).toBeVisible();
+  await page.keyboard.press('Control+Shift+z');
+  await expect(chip).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('a damaged stretch is marked at the other end of a clip that plays backwards', async ({ page }) => {
+  await newProject(page);
+  await bring(page, [given('tape.mp4', 'video/mp4', await damaged('testsrc.mp4', [[1.2, 1.3]]))]);
+  await layOut(page, ['tape.mp4']);
+  const notice = page.locator('.viewer__media');
+  // Forwards it lies in the second second of the four, backwards in the third.
+  await page.evaluate(() => (window as any).tandem.cmd.seek(39));
+  await expect(notice).toContainText('is damaged here', { timeout: 15_000 });
+  const last: number = await page.evaluate(() => {
+    const { session, cmd } = (window as any).tandem;
+    const clips = Object.values(session.store.get().clips) as any[];
+    cmd.selectAll();
+    cmd.setReverse(true);
+    return clips[0].duration - 1;
+  });
+  await page.evaluate((f) => (window as any).tandem.cmd.seek(f), last - 39);
+  await expect(notice).toContainText('is damaged here');
+  await expect(page.locator('.clip[data-type="video"] [data-chip="lost"]')).toHaveText('Picture gap');
+  await page.evaluate(() => (window as any).tandem.cmd.seek(5));
+  await expect(notice).toHaveCount(0);
+});
+
 test.describe('a proxy of a video that is see-through in places', () => {
   /** A green picture with the overlay on the track above: clear, half red and red, a third each. */
   async function over(page: Page): Promise<void> {
