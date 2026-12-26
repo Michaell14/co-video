@@ -313,6 +313,44 @@ describe('deleting what is left of it', () => {
     expect(words('new')).toEqual(['a', 'one']);
   });
 
+  it('leaves the files of a deleted project to the tab that has it open, and to whoever keeps it there', async () => {
+    const { holdOpen, databases, registry, deleteLocalProject, sweepLeftovers } = await loadProjects();
+    const NOTE = 'tandem.deleted.v1';
+    registry.upsert({ id: 'p' });
+    const release = holdOpen('p');
+    await settle();
+    await deleteLocalProject('p');
+    expect(listed()).toEqual([]);
+    expect(databases).toEqual([]);
+    expect(page.storage.getItem(NOTE)).toBe('["p"]');
+    // Somebody opens the editor in one more tab.
+    await sweepLeftovers();
+    expect(databases).toEqual([]);
+    // Kept there: it is on the list again when that tab lets go of it.
+    registry.upsert({ id: 'p' });
+    release();
+    await settle();
+    expect(databases).toEqual([]);
+    expect(page.storage.getItem(NOTE)).toBeNull();
+
+    // Not kept, the files go as soon as nobody has it open.
+    const again = holdOpen('p');
+    await settle();
+    await deleteLocalProject('p');
+    again();
+    await settle();
+    expect(databases).toEqual(['tandem:p:project', 'tandem:p:review']);
+    expect(page.storage.getItem(NOTE)).toBeNull();
+  });
+
+  it('deletes at the next start what no tab was left to delete', async () => {
+    const { databases, sweepLeftovers } = await loadProjects();
+    page.storage.setItem('tandem.deleted.v1', '["p", 7]');
+    await sweepLeftovers();
+    expect(databases).toEqual(['tandem:p:project', 'tandem:p:review']);
+    expect(page.storage.getItem('tandem.deleted.v1')).toBeNull();
+  });
+
   it('cannot tell in a browser without locks', async () => {
     const { holdOpen, onceClosed } = await load(null);
     holdOpen('old')();

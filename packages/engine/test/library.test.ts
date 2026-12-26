@@ -186,6 +186,42 @@ describe('MediaLibrary', () => {
   });
 });
 
+describe('a file of this device that is open', () => {
+  const clip = readFileSync(new URL('../../../e2e/fixtures/testsrc.mp4', import.meta.url));
+
+  it('is only said to be gone when it is doubted and cannot be read any more', async () => {
+    const file = new File([clip], 'a.mp4');
+    let lost = false;
+    const slice = file.slice.bind(file);
+    vi.spyOn(file, 'slice').mockImplementation((...args) => {
+      const part = slice(...args);
+      if (lost) part.arrayBuffer = () => Promise.reject(new DOMException('gone', 'NotReadableError'));
+      return part;
+    });
+    const library = new MediaLibrary(async () => ({ blob: file }));
+    const gone = vi.fn();
+    library.onGone = gone;
+    const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
+    // What is not open is not looked at.
+    library.doubt('a');
+    expect(await library.get('a')).not.toBeNull();
+    // A decoder that stumbles over a file which is there has another reason.
+    library.doubt('a');
+    await settle();
+    expect(gone).not.toHaveBeenCalled();
+    lost = true;
+    library.doubt('a');
+    await settle();
+    expect(gone.mock.calls).toEqual([['a']]);
+    // Opened anew meanwhile, from another copy: that one is not in doubt.
+    library.doubt('a');
+    library.invalidate('a');
+    await settle();
+    expect(gone).toHaveBeenCalledOnce();
+    library.dispose();
+  });
+});
+
 describe('a server that cannot be reached', () => {
   const tone = readFileSync(new URL('../../../e2e/fixtures/tone.ogg', import.meta.url));
   const resolver = async (id: string): Promise<MediaLocation> => ({
