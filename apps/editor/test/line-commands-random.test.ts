@@ -24,11 +24,13 @@ import {
   sequenceEnd,
   sourceTimeAt,
   tracksOf,
+  trackVolumeAt,
   type Asset,
   type Clip,
   type ID,
   type Project,
   type ProjectStore,
+  type TrackKey,
 } from '@tandem/core';
 import { compoundFit } from '../src/features/timeline/compoundDrop';
 import { filesLoad } from '../src/features/library/pool';
@@ -59,6 +61,12 @@ class Dice {
   chance = (share: number): boolean => this.next() < share;
   one = <T>(of: readonly T[]): T => of[this.whole(0, of.length - 1)];
 }
+
+/** Volume points of a track, somewhere on the timeline. */
+const line = (dice: Dice): TrackKey[] =>
+  [...new Set(Array.from({ length: 5 }, () => dice.whole(0, 700)))]
+    .sort((a, b) => a - b)
+    .map((f) => ({ t: f / 30, v: -dice.whole(0, 30), e: dice.chance(0.3) ? 'hold' : 'linear' }));
 
 const film = (id: ID, seconds: number, more: Partial<Asset> = {}): Asset => ({
   ...ASSET_DEFAULTS,
@@ -122,6 +130,7 @@ function stage(dice: Dice, locks: boolean): ProjectStore {
         track('a1', 'audio', 0),
         track('a2', 'audio', 1),
       ].map((track) => ({ op: 'addTrack', track }) as const),
+      ...['a1', 'a2'].map((id) => ({ op: 'updateTrack', id, patch: { volumeKeys: line(dice) } }) as const),
       ...clips.map((clip) => ({ op: 'addClip', clip }) as const),
     ]),
   );
@@ -153,6 +162,24 @@ const outOfSync = (p: Project): string[] =>
     })
     .map(([pair]) => pair);
 
+/**
+ * The sounds that are still where they were in their own row, whole and as long as they were, and
+ * are not as loud all along as they were: the volume points of their track have gone elsewhere.
+ */
+const otherwiseLoud = (before: Project, after: Project, left: readonly ID[]): string[] =>
+  Object.values(before.clips).flatMap((was) => {
+    const now = after.clips[was.id];
+    if (was.type !== 'audio' || !now || left.includes(was.id)) return [];
+    if (now.trackId !== was.trackId || now.duration !== was.duration) return [];
+    const level = (p: Project, c: Clip, f: number) => trackVolumeAt(p.tracks[c.trackId], (c.start + f) / 30);
+    const off = Array.from({ length: was.duration }, (_, f) => f).find(
+      (f) => Math.abs(level(before, was, f) - level(after, now, f)) > 0.011,
+    );
+    return off === undefined
+      ? []
+      : [`${was.id} is at ${level(after, now, off)} dB in frame ${off}, not at ${level(before, was, off)}`];
+  });
+
 /** The pairs of which neither half lies over any of the other. */
 const farApart = (p: Project): string[] =>
   Array.from(pairs(p))
@@ -166,6 +193,8 @@ interface Step {
   what: string;
   /** The clips that were taken somewhere else by hand. */
   moved: ID[];
+  /** Those of them that did not go in between others, and so left the volume points of their track behind. */
+  left: ID[];
   /** How many frames there have to be more afterwards, where nothing may be lost. */
   adds: number | null;
 }
@@ -220,9 +249,10 @@ function dragged(dice: Dice, store: ProjectStore, step: Step): void {
     },
   );
   step.what += ` ${[...moving].join('+')} to ${onto}@${leads + by}: ${landing.mode}`;
+  const inserts = landing.mode?.startsWith('Insert');
   if (!copy) step.moved = [...moving];
-  if (landing.mode?.startsWith('Insert'))
-    step.adds = copy ? clips.reduce((sum, c) => sum + c.duration, 0) : 0;
+  if (!copy && !inserts) step.left = step.moved;
+  if (inserts) step.adds = copy ? clips.reduce((sum, c) => sum + c.duration, 0) : 0;
   lay(store, landing);
 }
 
@@ -285,7 +315,7 @@ const COMMANDS: Record<string, (dice: Dice, store: ProjectStore, step: Step) => 
 };
 
 /** What is wrong after a step that made `after` out of `before`. */
-function wrong(before: Project, after: Project, { moved, adds }: Step): string[] {
+function wrong(before: Project, after: Project, { moved, left, adds }: Step): string[] {
   const found: string[] = [];
   for (const id of overlappingClips(after).keys()) found.push(`${id} lies on another clip`);
   for (const c of Object.values(after.clips))
@@ -293,6 +323,7 @@ function wrong(before: Project, after: Project, { moved, adds }: Step): string[]
       found.push(`${c.id} begins at ${c.start} and lasts ${c.duration}`);
   if (adds !== null && frames(after) !== frames(before) + adds)
     found.push(`${frames(before)} frames became ${frames(after)}`);
+  for (const it of otherwiseLoud(before, after, left)) found.push(it);
   // A partner on a locked track is left out when its clip is dragged, as the number on both says.
   // What is out of sync then stays so in every piece of it.
   const parted = moved.filter((id) =>
@@ -329,7 +360,7 @@ function run(seed: number, steps: number, locks: boolean, done: Map<string, numb
     ui().set({ rippleMode: dice.chance(0.3) });
     ui().select(dice.chance(0.6) ? effectiveSelection(before, [dice.one(ids)]) : []);
     const name = dice.one(Object.keys(COMMANDS));
-    const step: Step = { what: name, moved: [], adds: null };
+    const step: Step = { what: name, moved: [], left: [], adds: null };
     const depth = store.undoManager.undoStack.length;
     COMMANDS[name](dice, store, step);
     const after = store.get();
