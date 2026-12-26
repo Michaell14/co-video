@@ -387,6 +387,34 @@ test.describe('render engine: looks', () => {
     expect(r).toEqual({ other: 0, bare: 0, both: 0, nobody: 0, first: 0, after: 0 });
   });
 
+  test('the curves of a look are worked out once, also with another look in the same frame', async ({
+    page,
+  }) => {
+    await openKit(page);
+    const uploads = await page.evaluate(async () => {
+      const { lab, kit } = window as any;
+      const solid = (id: string, more: object = {}) => ({ type: 'solid', effects: [kit.look(id)], ...more });
+      const p = kit.project([], [solid('winter'), solid('fadedFilm', { cropL: 0.5 })]);
+      const { gl } = lab.compositor;
+      let count = 0;
+      const upload = gl.texImage2D.bind(gl);
+      gl.texImage2D = (...args: any[]) => {
+        count++;
+        upload(...args);
+      };
+      const out = [];
+      for (const frame of [0, 1, 2]) {
+        count = 0;
+        await kit.shoot(p, frame);
+        out.push(count);
+      }
+      delete gl.texImage2D;
+      return out;
+    });
+    expect(uploads[0]).toBeGreaterThanOrEqual(2);
+    expect(uploads.slice(1)).toEqual([0, 0]);
+  });
+
   test('a tile shows a picture with a look over it as the look is on a clip', async ({ page }) => {
     await openKit(page);
     const r = await page.evaluate(async () => {
