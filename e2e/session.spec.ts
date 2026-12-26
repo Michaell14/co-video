@@ -323,7 +323,8 @@ test.describe('editing commands', () => {
       ui.getState().select([first.id]);
     });
     await page.keyboard.press('Control+d');
-    // Picture and sound are copied together; the second pair moved along, nothing was lost.
+    // Picture and sound are copied together; the second pair moved along, nothing was lost. The title
+    // lies across the place on a track of its own and is linked to nothing: it stays as it is.
     expect(await layout(page)).toEqual([
       'A1:0+120',
       'A1:120+120',
@@ -331,8 +332,7 @@ test.describe('editing commands', () => {
       'V1:0+120',
       'V1:120+120',
       'V1:240+120',
-      'V2:0+120',
-      'V2:240+30',
+      'V2:0+150',
     ]);
     // One undo step.
     await page.keyboard.press('Control+z');
