@@ -134,6 +134,8 @@ export function Viewer() {
     return () => session.detachCanvas();
   }, [session]);
   useEffect(() => keepMarks(session), [session]);
+  const stepSound = useUI((s) => s.stepSound);
+  useEffect(() => player?.setStepSound(stepSound), [player, stepSound]);
 
   useLayoutEffect(() => {
     const stage = stageRef.current!;
@@ -832,6 +834,9 @@ function Timecode() {
   );
 }
 
+/** How fast it plays, as a sign beside the timecode. */
+const speedOf = (rate: number): string => `${rate < 0 ? '−' : ''}${Math.abs(rate)}×`;
+
 function Transport() {
   const session = useSession();
   const meta = useSessionMeta();
@@ -844,7 +849,8 @@ function Transport() {
   const showGrid = useUI((s) => s.showGrid);
   const showStats = useUI((s) => s.showStats);
   const set = useUI((s) => s.set);
-  const rate = state.playing && state.rate !== 1 ? `${state.rate}×` : null;
+  const stepSound = useUI((s) => s.stepSound);
+  const rate = state.playing && state.rate !== 1 ? speedOf(state.rate) : null;
   const bar = useRef<HTMLDivElement>(null);
   const [tight, setTight] = useState(false);
 
@@ -997,6 +1003,13 @@ function Transport() {
               icon: <Gauge />,
               checked: showStats,
               onSelect: () => set({ showStats: !showStats }),
+            },
+            'separator',
+            {
+              label: 'Sound while stepping and dragging',
+              icon: <Volume2 />,
+              checked: stepSound,
+              onSelect: () => set({ stepSound: !stepSound }),
             },
           ]}
         >

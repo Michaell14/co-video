@@ -1136,6 +1136,15 @@ for chunks that follow each other and would decode everything between two places
 come within 300 ms is left out of the block, and that block is drawn again when it is there. An edit
 that is to be heard drops the blocks, and what goes on without a gap begins anew where it is.
 
+The player decides which of the two is heard: the graph from half speed to double, the pieces for
+everything else (`restartAudio`), and one stops the other. Backwards and slowly the pieces go without
+a gap; beyond double speed a voice would be too high to follow, and pieces of 80 ms at their own pitch
+are taken from wherever the playhead has got to. `seek` is silent unless it is told that the frame is
+to be heard, which is for keys and buttons that go somewhere: a gesture, an undo and a playhead that
+follows somebody else's make no sound. While the playhead is dragged (`scrub`) what played waits.
+Nothing is drawn for nobody: not while the preview is muted or its volume is at nothing. None of it is
+measured for the loudness of the film, and `soundUntil` says until when some has been handed over.
+
 What the graph is built from is a plan that core makes of the project (`audioPlan`, `mixdown.ts`):
 voices (clips that play a file), buses (tracks) and, for each compound clip, a send. A compound
 clip is not mixed first and then played. The clips inside it are voices of their own on the

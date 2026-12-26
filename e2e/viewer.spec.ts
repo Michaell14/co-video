@@ -79,6 +79,137 @@ const markOut = (page: Page) => page.locator('.source__foot button', { hasText: 
 const clearMarks = (page: Page) => page.getByRole('button', { name: 'Clear in and out' });
 const toast = (page: Page, text: string) => page.locator('.toast', { hasText: text });
 
+/** The loudest that has come out of the preview since this was last asked, from the next call on. */
+const loudest = (page: Page): Promise<number> =>
+  page.evaluate(() => {
+    const w = window as any;
+    const was = w.loudest ?? 0;
+    w.loudest = 0;
+    if (w.loudest === was && w.ear) return was;
+    w.ear ??= (() => {
+      const { graph, audioCtx } = w.tandem.session.player;
+      const ear = audioCtx.createScriptProcessor(1024, 2, 1);
+      ear.onaudioprocess = (e: AudioProcessingEvent) => {
+        for (const ch of [0, 1])
+          for (const v of e.inputBuffer.getChannelData(ch)) w.loudest = Math.max(w.loudest, Math.abs(v));
+      };
+      graph.monitor.connect(ear);
+      ear.connect(audioCtx.destination);
+      return ear;
+    })();
+    return was;
+  });
+const playhead = (page: Page): Promise<number> =>
+  page.evaluate(() => (window as any).tandem.session.player.getFrame());
+const playing = (page: Page): Promise<{ playing: boolean; rate: number }> =>
+  page.evaluate(() => {
+    const { playing, rate } = (window as any).tandem.session.player.getState();
+    return { playing, rate };
+  });
+
+test.describe('the sound of a playhead that does not just play', () => {
+  /** A tone of some seconds on the timeline, the playhead in it, and an ear at the preview's sound. */
+  async function tone(page: Page): Promise<void> {
+    await newProject(page);
+    await importFixtures(page, ['tone.ogg']);
+    await page.locator('.asset', { hasText: 'tone.ogg' }).press('Enter');
+    await page.keyboard.press('Period');
+    await page.keyboard.press('Escape');
+    await expect.poll(async () => (await cut(page)).length).toBe(1);
+    await page.evaluate(() => (window as any).tandem.cmd.seek(60));
+    // The first sound of all makes the audio context, and with it something to listen to.
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => (window as any).tandem.session.player.graph?.isReady);
+    await loudest(page);
+    await expect(page.locator('.tc')).toHaveValue('00:00:02:01');
+  }
+
+  test('a step is heard, and backwards at every speed, and the switch is for steps alone', async ({
+    page,
+  }) => {
+    await tone(page);
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => loudest(page)).toBeGreaterThan(0.05);
+    // A single frame, and then it is over.
+    await expect.poll(() => loudest(page)).toBe(0);
+    for (const presses of [1, 3]) {
+      for (let i = 0; i < presses; i++) await page.keyboard.press('j');
+      expect((await playing(page)).playing).toBe(true);
+      await expect.poll(() => loudest(page)).toBeGreaterThan(0.05);
+      await page.keyboard.press('k');
+      await page.evaluate(() => (window as any).tandem.cmd.seek(75));
+      await expect.poll(() => loudest(page)).toBe(0);
+    }
+    // Under the picture there is a switch for it, and it is there again after a reload.
+    await page.getByRole('button', { name: 'View options' }).click();
+    const entry = page.getByRole('menuitem', { name: 'Sound while stepping and dragging' });
+    await expect(entry.locator('.menu-item__check svg')).toHaveCount(1);
+    await entry.click();
+    const drawn = () => page.evaluate(() => (window as any).tandem.session.player.pieces.renders as number);
+    const before = await drawn();
+    await page.evaluate(() => (window as any).tandem.cmd.seek(5));
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+    await expect.poll(() => playhead(page)).toBe(8);
+    expect(await drawn()).toBe(before);
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('tandem.ui.v1') ?? '{}').stepSound))
+      .toBe(false);
+  });
+
+  test('K held with L or J creeps, and a tap of it is one frame', async ({ page }) => {
+    await tone(page);
+    const from = await playhead(page);
+    await page.keyboard.down('k');
+    await page.keyboard.press('l');
+    await page.keyboard.press('l');
+    await page.keyboard.press('j');
+    expect(await playhead(page)).toBe(from + 1);
+    await page.keyboard.down('l');
+    await expect.poll(() => playing(page)).toEqual({ playing: true, rate: 0.25 });
+    await expect(page.locator('.transport__left .badge')).toHaveText('0.25×');
+    await expect.poll(() => playhead(page)).toBeGreaterThan(from + 5);
+    await expect.poll(() => loudest(page)).toBeGreaterThan(0.05);
+    await page.keyboard.up('l');
+    expect((await playing(page)).playing).toBe(false);
+    const stood = await playhead(page);
+    expect(stood).toBe(Math.floor(stood));
+    await page.keyboard.down('j');
+    await expect(page.locator('.transport__left .badge')).toHaveText('−0.25×');
+    await page.keyboard.up('k');
+    expect((await playing(page)).playing).toBe(false);
+    await page.keyboard.up('j');
+    // L by itself is what it always was.
+    await page.keyboard.press('l');
+    expect(await playing(page)).toEqual({ playing: true, rate: 1 });
+    await page.keyboard.press('k');
+  });
+
+  test('dragging the playhead is heard, holds what plays, and lets it go on', async ({ page }) => {
+    await tone(page);
+    const ruler = (await page.locator('.ruler').boundingBox())!;
+    const y = ruler.y + ruler.height - 6;
+    const x = (frame: number) =>
+      page.evaluate((f) => {
+        const { ppf, scrollX } = (window as any).tandem.ui.getState();
+        return f * ppf - scrollX;
+      }, frame);
+    // A click is silent, as it always was.
+    await expect.poll(() => loudest(page)).toBe(0);
+    await page.mouse.click(ruler.x + (await x(30)), y);
+    await expect.poll(async () => Math.abs((await playhead(page)) - 30)).toBeLessThanOrEqual(1);
+    expect((await playing(page)).playing).toBe(false);
+    await page.mouse.move(ruler.x + (await x(30)), y);
+    await page.mouse.down();
+    for (let f = 32; f <= 70; f += 2) await page.mouse.move(ruler.x + (await x(f)), y);
+    expect(await page.evaluate(() => (window as any).tandem.session.player.getState().scrubbing)).toBe(true);
+    await expect.poll(() => loudest(page)).toBeGreaterThan(0.05);
+    // The hand rests, and it is quiet.
+    await expect.poll(() => loudest(page)).toBe(0);
+    await page.mouse.up();
+    expect(await page.evaluate(() => (window as any).tandem.session.player.getState().scrubbing)).toBe(false);
+  });
+});
+
 test.describe('source monitor', () => {
   test('selects are pulled from one file without leaving the keyboard or the monitor', async ({ page }) => {
     await newProject(page);
@@ -186,7 +317,7 @@ test.describe('source monitor', () => {
     await expect(markIn(page)).toContainText('0:03.00');
     expect((await state(page)).kept).toEqual({
       'testsrc.mp4': { in: 3, out: null, at: 3 },
-      'tone.ogg': { in: 0, out: 1, at: 1 },
+      'tone.ogg': { in: null, out: 1, at: 1 },
     });
 
     // With nothing in the monitor the keys say so, and comma and period are the nudge keys again.

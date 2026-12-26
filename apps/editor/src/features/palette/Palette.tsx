@@ -226,6 +226,13 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
                 </span>
               </div>
             ))}
+            {/* No command: it lasts as long as the keys are held. */}
+            {group === 'Playback' && (
+              <div className="shortcut">
+                <span>Creep at a quarter of the speed</span>
+                <span className="shortcut__keys muted">Hold K, then J or L</span>
+              </div>
+            )}
           </section>
         ))}
         {/* While the source monitor is open these keys are its own. The list above cannot say so:

@@ -108,6 +108,8 @@ const IDLE_STATE: PlayerState = {
   quality: 'auto',
   muted: false,
   volume: 1,
+  scrubbing: false,
+  stepSound: true,
   falseColor: false,
 };
 

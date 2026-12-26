@@ -222,6 +222,9 @@ export { withMarkers };
 // The timeline tells how wide it is through here, where it always has.
 export { getTimelineWidth, setTimelineWidth };
 
+/** Take the playhead somewhere the way a key does: what is there is heard as well as seen. */
+const goTo = (f: number): void => cmd.seek(f, true, true);
+
 /** Scroll the timeline so `f` is visible, with a little breathing room. */
 export function revealFrame(f: number): void {
   const scrollX = revealedScroll(ui(), f, getTimelineWidth());
@@ -954,13 +957,32 @@ export const cmd = {
   shuttle(dir: -1 | 0 | 1): void {
     session()?.player?.shuttle(dir);
   },
-  seek(f: number, reveal = true): void {
+  /** Put the playhead somewhere. With `heard` it is heard there as well (see `goTo`). */
+  seek(f: number, reveal = true, heard = false): void {
     const s = session();
     if (!s?.player) return;
-    s.player.seek(f);
+    s.player.seek(f, { heard });
     notePlaced();
     if (reveal) revealFrame(s.player.getFrame());
     if (ui().following !== null) ui().set({ following: null });
+  },
+  /** The playhead is being dragged along the ruler, and is heard. Null: it is let go of. */
+  scrub(f: number | null): void {
+    const player = session()?.player;
+    if (!player) return;
+    player.scrub(f);
+    if (f === null) return;
+    notePlaced();
+    if (ui().following !== null) ui().set({ following: null });
+  },
+  /** One frame on, and slowly on from there until it is called with 0: for a key that is held. */
+  creep(dir: -1 | 0 | 1): void {
+    const player = session()?.player;
+    if (!player) return;
+    player.creep(dir);
+    if (dir === 0) return;
+    notePlaced();
+    revealFrame(player.getFrame());
   },
   /**
    * Go to a moment of the main timeline, which is where comments and markers are: out of whatever
@@ -982,11 +1004,11 @@ export const cmd = {
   /** Go to where the open timeline begins: inside a compound clip that is where its contents do. */
   goStart(): void {
     const s = session();
-    if (s) cmd.seek(timelineStart(s.store.get()));
+    if (s) goTo(timelineStart(s.store.get()));
   },
   goEnd(): void {
     const s = session();
-    if (s) cmd.seek(sequenceEnd(s.store.get()));
+    if (s) goTo(sequenceEnd(s.store.get()));
   },
   /** Go to the last edit before the playhead, or to where the timeline begins when there is none. */
   prevEdit(): void {
@@ -996,7 +1018,7 @@ export const cmd = {
     const f = frame();
     const start = timelineStart(p);
     const pts = editPoints(p).filter((at) => at < f && at >= start);
-    cmd.seek(pts.length ? pts[pts.length - 1] : start);
+    goTo(pts.length ? pts[pts.length - 1] : start);
   },
   nextEdit(): void {
     const s = session();
@@ -1004,7 +1026,7 @@ export const cmd = {
     const f = frame();
     const next = editPoints(s.store.get()).find((p) => p > f);
     // A playhead that was put past the end has no edit after it, and is not taken back to one.
-    cmd.seek(next ?? Math.max(f, sequenceEnd(s.store.get())));
+    goTo(next ?? Math.max(f, sequenceEnd(s.store.get())));
   },
   /** Move the playhead to the nearest keyframe of the selected clips after (`1`) or before (`-1`) it. */
   goToKeyframe(dir: 1 | -1): void {
@@ -1021,7 +1043,7 @@ export const cmd = {
         if (to === null || (dir === 1 ? at < to : at > to)) to = at;
       }
     }
-    if (to !== null) cmd.seek(to);
+    if (to !== null) goTo(to);
     else if (!ui().selection.length) toast('Select a clip to step through its keyframes.', 'info');
   },
   toggleLoop(): void {
@@ -1060,8 +1082,8 @@ export const cmd = {
     const s = session();
     const range = s?.player?.getState().range;
     if (!range) toast(NO_RANGE, 'info');
-    else if (end === 'in') cmd.seek(range.in ?? timelineStart(s!.store.get()));
-    else cmd.seek((range.out ?? sequenceEnd(s!.store.get())) - 1);
+    else if (end === 'in') goTo(range.in ?? timelineStart(s!.store.get()));
+    else goTo((range.out ?? sequenceEnd(s!.store.get())) - 1);
   },
   /** Play what is marked, once, from its beginning. */
   playRange(): void {
@@ -1849,10 +1871,17 @@ export const cmd = {
       return;
     }
     const to = markerBeside(p, frame(), dir);
-    if (to !== null) cmd.seek(to);
+    if (to !== null) goTo(to);
     else if (!Object.keys(p.markers).length) toast('There are no markers yet. Press M to add one.', 'info');
   },
 
+  /** Switch whether a step of the playhead and dragging it are heard. */
+  toggleStepSound(): void {
+    const stepSound = !ui().stepSound;
+    ui().set({ stepSound });
+    // As below: from the palette there is no switch to look at.
+    toast(`Stepping and dragging the playhead ${stepSound ? 'makes a sound' : 'is silent'}.`);
+  },
   /**
    * Switch whether review comments and markers move with the shots they stand on when a ripple
    * edit moves those.

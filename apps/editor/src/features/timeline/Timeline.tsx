@@ -595,7 +595,8 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
   const [shownFrom, shownTo] = useShownThrough(width) ?? [0, width];
   const [editing, setEditing] = useState<{ marker: Marker; rect: DOMRect } | null>(null);
   const scrub = useRef<
-    | { kind: 'seek' }
+    // `at` is where it was pressed. Until it has left that frame it is a click, and is not heard.
+    | { kind: 'seek'; at: number; moved: boolean }
     | { kind: 'marker'; id: string; x0: number; moved: boolean }
     | { kind: 'range'; edge: 'in' | 'out' }
     | null
@@ -624,7 +625,13 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
       ),
     [session],
   );
-  useEffect(() => () => scroller.stop(), [scroller]);
+  useEffect(
+    () => () => {
+      scroller.stop();
+      if (scrub.current?.kind === 'seek') cmd.scrub(null);
+    },
+    [scroller],
+  );
   // A marker is of the main timeline: its editor does not stay open over the inside of a compound clip.
   useEffect(() => {
     if (inside) setEditing(null);
@@ -691,8 +698,11 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
   const scrubTo = (at: { clientX: number; shiftKey: boolean }) => {
     const s = scrub.current;
     if (!s) return;
-    if (s.kind === 'seek') cmd.seek(frameAt(at.clientX, !at.shiftKey), false);
-    else if (s.kind === 'marker' && session.canEdit) {
+    if (s.kind === 'seek') {
+      const f = frameAt(at.clientX, !at.shiftKey);
+      s.moved ||= f !== s.at;
+      if (s.moved) cmd.scrub(f);
+    } else if (s.kind === 'marker' && session.canEdit) {
       // A press that barely moves is a click (or half a double-click), not a drag.
       if (!s.moved && Math.abs(at.clientX - s.x0) < 3) return;
       const m = session.store.get().markers[s.id];
@@ -718,6 +728,7 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
   };
   const endScrub = (e: React.PointerEvent) => {
     e.currentTarget.releasePointerCapture(e.pointerId);
+    if (scrub.current?.kind === 'seek') cmd.scrub(null);
     scrub.current = null;
     pointer.current = null;
     scroller.stop();
@@ -753,9 +764,10 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
           cmd.seek(markerMap[mk].frame, false);
         } else if (edge) scrub.current = { kind: 'range', edge };
         else {
-          scrub.current = { kind: 'seek' };
+          const at = frameAt(e.clientX, !e.shiftKey);
+          scrub.current = { kind: 'seek', at, moved: false };
           if (player?.getState().playing) player.pause();
-          cmd.seek(frameAt(e.clientX, !e.shiftKey), false);
+          cmd.seek(at, false);
         }
       }}
       onPointerMove={(e) => {

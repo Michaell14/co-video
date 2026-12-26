@@ -6,6 +6,7 @@ import { toast } from '../ui/core';
 import { layerOpen } from '../ui/layers';
 import { refuseEdit } from './access';
 import { cmd } from './commands';
+import { holdKey } from './held';
 import { eventKeys } from './keys';
 import { useUI } from './ui';
 
@@ -158,6 +159,13 @@ export const COMMANDS: Command[] = [
     group: 'Playback',
     keys: ['shift+p', 'shift+k', 'slash'],
     run: () => cmd.playAround(),
+  },
+  {
+    id: 'step-sound',
+    title: 'Toggle sound while stepping and dragging',
+    also: 'scrub scrubbing audio frame by frame',
+    group: 'Playback',
+    run: () => cmd.toggleStepSound(),
   },
   {
     id: 'match-frame',
@@ -933,6 +941,7 @@ export function handleKey(e: KeyboardEvent): boolean {
   if (currentSession()?.store.isEmpty()) return false;
   const keys = eventKeys(e);
   if (keys === 'space' && spaceOperates(e.target)) return false;
+  if (holdKey(e, keys)) return true;
   const c = index.get(keys);
   if (!c) return false;
   if (e.repeat && !c.repeat) {

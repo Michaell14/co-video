@@ -39,6 +39,7 @@ import {
 import { AudioGraph, type AudioProblem } from './audio/graph';
 import { LoudnessLog, type LoudnessNow } from './audio/loudnessLog';
 import { fetchMaster } from './audio/master';
+import { SoundPieces } from './audio/pieces';
 import { SpeechFinder } from './audio/speech';
 import { Compositor, type LookTrial, type RenderOptions } from './gl/compositor';
 import { warmNext } from './gl/effectRunner';
@@ -50,6 +51,9 @@ import { SourceManager, type UpcomingClip } from './media/sources';
 const IDLE_SWEEP_MS = 1000;
 /** How wide `Player.picture` is: the width of the tiles it is for on a screen of two pixels a point. */
 const PICTURE_WIDTH = 192;
+/** How fast it goes with a key that is held to creep, and how long that key is held first. */
+const CREEP = 0.25;
+const CREEP_AFTER_MS = 250;
 
 export type PreviewQuality = 'auto' | 1 | 0.5 | 0.25;
 
@@ -65,6 +69,10 @@ export interface PlayerState {
   quality: PreviewQuality;
   muted: boolean;
   volume: number;
+  /** The playhead is being dragged (see `scrub`). */
+  scrubbing: boolean;
+  /** A step and a drag of the playhead are heard. */
+  stepSound: boolean;
   falseColor: boolean;
 }
 
@@ -100,6 +108,8 @@ export class Player {
     quality: 'auto',
     muted: false,
     volume: 1,
+    scrubbing: false,
+    stepSound: true,
     falseColor: false,
   };
   private frame = 0;
@@ -119,7 +129,15 @@ export class Player {
 
   private audioCtx: AudioContext | null = null;
   private graph: AudioGraph | null = null;
+  /** What is heard of single frames, of a playhead that is dragged, and backwards. */
+  private pieces: SoundPieces | null = null;
   private pumpTimer: ReturnType<typeof setInterval> | null = null;
+  /** Runs while a key to creep with is held and has made only its one step. */
+  private creepTimer: ReturnType<typeof setTimeout> | null = null;
+  /** It was playing when the playhead was taken hold of, and goes on from where it is let go of. */
+  private resumes = false;
+  /** Something was played while the playhead was held: what is left of the drag is not heard. */
+  private outplayed = false;
   private readonly log = new LoudnessLog();
   /** Who knows where somebody speaks: one that was given, or one of the player's own (see `speech`). */
   private finder: SpeechFinder | null = null;
@@ -297,6 +315,7 @@ export class Player {
     if (this.state.playing && this.graph) {
       if (this.graph.update(project)) this.restartAudio();
     }
+    this.pieces?.setProject(project);
     if (!this.state.playing) {
       const kept = keptPlayhead(prev, project, this.frame);
       if (kept !== this.frame) this.seek(kept);
@@ -366,6 +385,7 @@ export class Player {
   refreshAsset(assetId: string): void {
     this.sources.resetAsset(assetId);
     this.graph?.forget(assetId);
+    this.pieces?.forget();
     this.finder?.forget(assetId);
     if (this.state.playing) this.restartAudio();
   }
@@ -484,6 +504,7 @@ export class Player {
   }
 
   private playWithin(within: 'range' | 'around', passage: NonNullable<Player['passage']>): void {
+    this.endDrag();
     this.passage = passage;
     this.frame = passage.start;
     this.begin(1, within);
@@ -492,6 +513,7 @@ export class Player {
 
   play(rate = 1): void {
     if (this.disposed) return;
+    this.endDrag();
     this.dropPassage();
     this.begin(rate);
   }
@@ -515,6 +537,8 @@ export class Player {
   pause(): void {
     if (!this.state.playing) return;
     this.syncFrameToClock();
+    // Slowed down, a frame is looked at before it is stopped on: that one, not the one that is due.
+    if (Math.abs(this.state.rate) < 1 && this.lastDrawn >= 0) this.frame = this.lastDrawn;
     this.silence();
     // Whoever has looked at a cut is back at it, however the look at it ended.
     const { back = false, rest = Infinity } = this.passage ?? {};
@@ -534,6 +558,7 @@ export class Player {
   /** J / K / L style shuttle. */
   shuttle(dir: -1 | 0 | 1): void {
     if (dir === 0) return this.pause();
+    this.endDrag();
     this.dropPassage();
     const cur = this.state.playing ? this.state.rate : 0;
     let next: number;
@@ -549,10 +574,71 @@ export class Player {
   }
 
   /**
+   * One frame on in a direction, and after a moment on from there at a quarter of the speed, until
+   * it is called with 0: for a key that is held. A short press is one frame exactly.
+   */
+  creep(dir: -1 | 0 | 1): void {
+    if (this.creepTimer) clearTimeout(this.creepTimer);
+    this.creepTimer = null;
+    if (dir === 0) {
+      if (this.state.playing && Math.abs(this.state.rate) === CREEP) this.pause();
+      return;
+    }
+    if (this.disposed) return;
+    this.step(dir);
+    this.creepTimer = setTimeout(() => {
+      this.creepTimer = null;
+      const { start, end } = this.bounds();
+      // Not round to the other end, as playing from an end would.
+      if (dir > 0 ? this.frame + 1 < end : this.frame > start) this.play(dir * CREEP);
+    }, CREEP_AFTER_MS);
+  }
+
+  /**
+   * The playhead is being dragged and is on `frame`: the picture follows, and pieces of the sound
+   * from there. What was playing waits. With null it is let go of, and what was playing goes on.
+   */
+  scrub(frame: number | null): void {
+    if (this.disposed) return;
+    if (frame === null) {
+      const { resumes } = this;
+      this.endDrag();
+      this.outplayed = false;
+      if (resumes) this.play(1);
+      return;
+    }
+    const begins = !this.state.scrubbing && !this.outplayed;
+    if (begins) {
+      const { playing } = this.state;
+      this.pause();
+      this.resumes = playing;
+      this.setState({ scrubbing: true });
+    }
+    this.seek(frame);
+    if (!begins) return;
+    this.ensureAudio();
+    if (!this.pieces) return;
+    void this.audioCtx?.resume().catch(() => {});
+    this.pieces.chase(() => (this.hearsSteps() ? this.seconds(this.frame) : null), false);
+  }
+
+  /** The drag of the playhead is over, as far as it is heard, and nothing begins to creep. */
+  private endDrag(): void {
+    if (this.creepTimer) clearTimeout(this.creepTimer);
+    this.creepTimer = null;
+    if (!this.state.scrubbing) return;
+    this.pieces?.stop();
+    this.resumes = false;
+    this.outplayed = true;
+    this.setState({ scrubbing: false });
+  }
+
+  /**
    * Put the playhead on `frame`. At rest it can stand some minutes past the end of the timeline,
    * where something is to be put; while playing it stays within, since playing stops at the end.
+   * With `heard` the frame arrived at is heard as well: for whoever goes there step by step.
    */
-  seek(frame: number): void {
+  seek(frame: number, { heard = false } = {}): void {
     const last = this.state.playing ? sequenceEnd(this.project) : playheadLimit(this.project);
     const f = Math.max(0, Math.min(Math.round(frame), last));
     this.dropPassage();
@@ -564,13 +650,57 @@ export class Player {
     if (this.state.playing) {
       this.reanchor();
       this.restartAudio();
-    }
+    } else if (heard && !this.state.scrubbing) this.hearFrame();
     this.emitFrame();
   }
 
   step(delta: number): void {
     if (this.state.playing) this.pause();
-    this.seek(this.frame + delta);
+    this.seek(this.frame + delta, { heard: true });
+  }
+
+  /** One frame of sound, that of the picture on view. */
+  private hearFrame(): void {
+    if (!this.hearsSteps()) return;
+    this.ensureAudio();
+    const { graph, pieces } = this;
+    if (!graph || !pieces) return;
+    void this.audioCtx?.resume().catch(() => {});
+    const at = pictureFrame(this.project, this.frame);
+    const hear = (): void => pieces.once(this.seconds(at), this.seconds(1));
+    if (graph.isReady) hear();
+    // The first time, it is not known yet what lies behind the mix. Until then it is mute.
+    else
+      void graph.ready.then(() => {
+        if (!this.disposed && !this.state.playing && pictureFrame(this.project, this.frame) === at) hear();
+      });
+  }
+
+  /** Whether anything is heard of a playhead that is stepped or dragged. */
+  private hearsSteps(): boolean {
+    return this.state.stepSound && this.isHeard();
+  }
+
+  /** Whether somebody listens at all: for nobody, nothing is drawn. */
+  private isHeard(): boolean {
+    return !this.state.muted && this.state.volume > 0;
+  }
+
+  private seconds(frames: number): number {
+    return framesToSeconds(frames, this.project.settings);
+  }
+
+  /** Whether steps and drags of the playhead are heard. Playing is, in whatever direction. */
+  setStepSound(stepSound: boolean): void {
+    if (stepSound !== this.state.stepSound) this.setState({ stepSound });
+  }
+
+  /**
+   * When the last piece of sound ends that has been handed over, on the clock of the audio context,
+   * or 0. Whoever puts the context to sleep waits for it.
+   */
+  soundUntil(): number {
+    return this.pieces?.until ?? 0;
   }
 
   setLoop(loop: boolean): void {
@@ -583,13 +713,19 @@ export class Player {
   }
 
   setMuted(muted: boolean): void {
-    this.setState({ muted });
-    this.applyVolume();
+    this.listenWith({ muted });
   }
 
   setVolume(volume: number): void {
-    this.setState({ volume: Math.max(0, Math.min(1.5, volume)) });
+    this.listenWith({ volume: Math.max(0, Math.min(1.5, volume)) });
+  }
+
+  private listenWith(patch: Pick<PlayerState, 'muted'> | Pick<PlayerState, 'volume'>): void {
+    const before = this.isHeard();
+    this.setState(patch);
     this.applyVolume();
+    // Backwards there is a mix to be drawn, or none any more.
+    if (this.isHeard() !== before && !this.isLive()) this.restartAudio();
   }
 
   setFalseColor(on: boolean): void {
@@ -600,8 +736,8 @@ export class Player {
   /** How loud somebody listens. It lies behind the meters, and no export hears of it. */
   private applyVolume(): void {
     if (!this.graph || !this.audioCtx) return;
-    const silent = this.state.muted || Math.abs(this.state.rate) > 2 || this.state.rate < 0;
-    this.graph.monitor?.gain.setTargetAtTime(silent ? 0 : this.state.volume, this.audioCtx.currentTime, 0.01);
+    const { muted, volume } = this.state;
+    this.graph.monitor?.gain.setTargetAtTime(muted ? 0 : volume, this.audioCtx.currentTime, 0.01);
   }
 
   private reanchor(): void {
@@ -649,11 +785,16 @@ export class Player {
       this.onAudioProblem?.(problem);
     };
     this.graph.onReading = (reading) => this.log.push(reading);
+    void this.graph.ready.then(() => this.applyVolume());
+    this.pieces = new SoundPieces(this.audioCtx, this.library, this.graph.master);
+    this.pieces.hearing = this.speech;
+    this.pieces.setProject(this.project);
   }
 
   /** No sound from here on, and none of what still comes out is measured. */
   private silence(): void {
     this.graph?.stop();
+    this.pieces?.stop();
     this.measure(false);
   }
 
@@ -679,10 +820,15 @@ export class Player {
     this.finder = finder;
     this.unlisten = finder.subscribe(() => {
       if (this.state.playing) this.graph?.listened();
+      this.pieces?.listened();
     });
     if (this.graph) {
       this.graph.hearing = finder;
       if (this.state.playing) this.graph.listened();
+    }
+    if (this.pieces) {
+      this.pieces.hearing = finder;
+      this.pieces.listened();
     }
     if (finder !== this.ownFinder) {
       this.ownFinder?.dispose();
@@ -711,27 +857,48 @@ export class Player {
     return this.graph?.isReady ? this.graph.limits : null;
   }
 
+  /** Whether the mixer can play it: forwards, and neither much slower nor much faster than it is. */
+  private isLive(): boolean {
+    return this.state.rate > 0.5 && this.state.rate <= 2;
+  }
+
+  /** Backwards, slowly or fast, in pieces of the mix, from where the clock was anchored. */
+  private playPieces(): void {
+    const { pieces, anchorTime } = this;
+    const { rate } = this.state;
+    if (!pieces) return;
+    this.graph?.stop();
+    this.measure(false);
+    if (!this.isHeard()) return pieces.stop();
+    const from = this.seconds(this.anchorFrame);
+    const { start, end } = this.bounds();
+    if (Math.abs(rate) <= 2) pieces.run(from, anchorTime, rate, this.seconds(rate < 0 ? start : end));
+    // Faster than that, voices would be too high to follow: short pieces at their own pitch.
+    else pieces.chase((time) => from + (time - anchorTime) * rate, rate < 0);
+  }
+
   private restartAudio(): void {
     const { graph, audioCtx } = this;
     if (!graph || !audioCtx || !this.state.playing) return;
     const rate = this.state.rate;
-    if (rate <= 0 || rate > 2 || this.anchorKind !== 'audio') {
-      // No sound when shuttling fast or backwards, or until the audio clock is actually running.
-      this.silence();
+    if (this.anchorKind !== 'audio' || !this.isLive()) {
+      // No sound until the audio clock is actually running.
+      if (this.anchorKind === 'audio') this.playPieces();
+      else this.silence();
       this.applyVolume();
       return;
     }
-    const s = this.project.settings;
     const { end } = this.bounds();
+    this.pieces?.stop();
     graph.hearing = this.speech;
     this.measure(rate === 1);
     // `anchorTime` is on the latency-compensated clock, so scheduling against it directly makes
     // sound emerge exactly when its frame is on screen.
     graph.start(this.project, {
-      startSec: framesToSeconds(this.anchorFrame, s),
+      startSec: this.seconds(this.anchorFrame),
       t0: this.anchorTime,
       rate,
-      endSec: framesToSeconds(end, s),
+      endSec: this.seconds(end),
     });
     this.applyVolume();
     void graph.pump();
@@ -742,10 +909,13 @@ export class Player {
     }
   }
 
-  /** Peak meters: master [L, R] and one value per audio track id. */
+  /**
+   * Peak meters: master [L, R] and one value per audio track id. What is heard backwards or of a
+   * dragged playhead is the mix, and shows on the master alone.
+   */
   levels(): { master: [number, number]; tracks: Record<string, number> } {
     const tracks: Record<string, number> = {};
-    if (!this.graph || !this.state.playing) return { master: [0, 0], tracks };
+    if (!this.graph || !(this.state.playing || this.state.scrubbing)) return { master: [0, 0], tracks };
     for (const t of tracksOf(this.project).audio) tracks[t.id] = this.graph.trackLevel(t.id);
     return { master: this.graph.masterLevels(), tracks };
   }
@@ -988,9 +1158,11 @@ export class Player {
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     if (this.pumpTimer) clearInterval(this.pumpTimer);
     if (this.warmTimer) clearTimeout(this.warmTimer);
+    if (this.creepTimer) clearTimeout(this.creepTimer);
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility);
     this.unlisten?.();
     this.ownFinder?.dispose();
+    this.pieces?.dispose();
     this.graph?.dispose();
     void this.audioCtx?.close().catch(() => {});
     this.sources.dispose();

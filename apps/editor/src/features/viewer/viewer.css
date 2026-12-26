@@ -468,6 +468,12 @@ textarea.title-edit::selection {
 .transport__right {
   justify-content: flex-end;
 }
+/* How fast it goes is said in the place of the length where there is no room for both. */
+@container (max-width: 760px) {
+  .transport__left:has(.badge) .transport__dur {
+    display: none;
+  }
+}
 @container (max-width: 640px) {
   .transport__dur,
   .transport .vol {

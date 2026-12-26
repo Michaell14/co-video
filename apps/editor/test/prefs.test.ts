@@ -16,6 +16,7 @@ const FIRST_VISIT = {
   timelineHeight: 320,
   laneHeights: {},
   scopes: { waveform: true, parade: true, vectorscope: true, histogram: false },
+  stepSound: true,
 };
 
 describe('stored interface preferences', () => {
@@ -40,6 +41,7 @@ describe('stored interface preferences', () => {
       timelineHeight: 512,
       laneHeights: { q7Yb2mXw0eRt5uIo9pLk: { a1B2c3D4e5F6: 96, g7H8i9J0k1L2: 26 }, second: { v1: 220 } },
       scopes: { waveform: false, parade: true, vectorscope: false, histogram: true },
+      stepSound: false,
     };
     expect(readPrefs(JSON.stringify(written))).toEqual(written);
   });
@@ -55,7 +57,7 @@ describe('stored interface preferences', () => {
   it('replace a switch that is not true or false, also inside the scopes', () => {
     for (const bad of ['null', '0', '1', '"false"', '{}', '[]']) {
       const prefs = readPrefs(
-        `{"snapping": ${bad}, "linkedSelection": ${bad}, "markersFollow": ${bad}, "rippleMode": ${bad}, "compoundsFolded": ${bad}, "scopes": {"waveform": ${bad}, "histogram": ${bad}}}`,
+        `{"snapping": ${bad}, "linkedSelection": ${bad}, "markersFollow": ${bad}, "rippleMode": ${bad}, "compoundsFolded": ${bad}, "stepSound": ${bad}, "scopes": {"waveform": ${bad}, "histogram": ${bad}}}`,
       );
       expect(prefs, bad).toEqual(FIRST_VISIT);
     }

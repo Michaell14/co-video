@@ -15,6 +15,7 @@ import { takeShareRequest } from '../../session/moves';
 import { isShown, Session } from '../../session/session';
 import { NEWER_NOTICE } from '../../state/access';
 import { cmd } from '../../state/commands';
+import { handleKeyUp, releaseKeys } from '../../state/held';
 import { handleKey } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
 import { Button, cx } from '../../ui/core';
@@ -183,7 +184,17 @@ function Workspace() {
       if (isShown(session.getMeta())) handleKey(e);
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    // Keys that are held together: let go of, or left behind with the window.
+    window.addEventListener('keyup', handleKeyUp, true);
+    window.addEventListener('blur', releaseKeys);
+    document.addEventListener('visibilitychange', releaseKeys);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', handleKeyUp, true);
+      window.removeEventListener('blur', releaseKeys);
+      document.removeEventListener('visibilitychange', releaseKeys);
+      releaseKeys();
+    };
   }, [session]);
 
   // Published in another tab: this one is on its way there, and nothing more is to be done here.

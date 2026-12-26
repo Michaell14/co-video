@@ -151,6 +151,8 @@ export interface UIState {
   showSafeAreas: boolean;
   showGrid: boolean;
   showStats: boolean;
+  /** Steps of the playhead and dragging it are heard. */
+  stepSound: boolean;
   viewerZoom: 'fit' | number;
   /** Awareness client id of the collaborator whose playhead we mirror. */
   following: number | null;
@@ -213,6 +215,7 @@ export type Prefs = Pick<
   | 'timelineHeight'
   | 'laneHeights'
   | 'scopes'
+  | 'stepSound'
 >;
 
 /** The transition `Add default transition` starts out with. */
@@ -338,6 +341,7 @@ export function readPrefs(stored: string | null): Prefs {
     rightWidth: size(raw.rightWidth, 316),
     timelineHeight: size(raw.timelineHeight, 320),
     laneHeights: readLaneHeights(raw.laneHeights),
+    stepSound: flag(raw.stepSound, true),
     scopes: {
       waveform: flag(scopes.waveform, true),
       parade: flag(scopes.parade, true),
@@ -398,6 +402,7 @@ export const useUI = create<UIState>((set, get) => ({
   showSafeAreas: false,
   showGrid: false,
   showStats: false,
+  stepSound: persisted.stepSound,
   viewerZoom: 'fit',
   following: null,
   clipboard: [],
@@ -463,6 +468,7 @@ useUI.subscribe((s) => {
           timelineHeight: s.timelineHeight,
           laneHeights: laneHeightsToStore(knownHeights, s.laneHeights, stored),
           scopes: s.scopes,
+          stepSound: s.stepSound,
         }),
       );
       knownHeights = s.laneHeights;

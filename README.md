@@ -444,6 +444,7 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 |                                                 |                                             |
 | ----------------------------------------------- | ------------------------------------------- |
 | Play / pause · shuttle back, stop, forwards     | `Space` · `J` `K` `L`                       |
+| Creep at a quarter of the speed                 | hold `K`, then `J` or `L`                   |
 | Step a frame · a second                         | `←` `→` · `Shift+←` `Shift+→`               |
 | Previous / next edit · start / end              | `↑` `↓` · `Home` `End`                      |
 | Mark in / out · mark the clip · clear the range | `I` `O` · `X` · `Alt+X`                     |
@@ -506,6 +507,10 @@ closes it.
 round between them, `P` plays them once. An end you have not marked is the start or the end of the
 timeline. “Play around the playhead” begins two seconds before it, ends two seconds after it and
 puts it back, which is how a cut is judged.
+
+You hear the frame you step to, pieces of the sound while you drag the playhead along the ruler, and
+the film backwards with `J`. “Sound while stepping and dragging”, in the eye menu under the picture,
+switches the first two off.
 
 The points of a speed ramp, in the graph of the inspector's Speed section, are stops for `Tab`. On
 a point, and with the pointer in the graph:
