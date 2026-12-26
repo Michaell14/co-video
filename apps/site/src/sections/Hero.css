@@ -232,7 +232,7 @@
     flex: 1 1 14rem;
   }
 }
-@media (max-width: 360px) {
+@media (max-width: 480px) {
   .hero__facts {
     grid-template-columns: auto;
   }
