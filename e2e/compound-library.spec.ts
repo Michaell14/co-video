@@ -379,8 +379,11 @@ test.describe('compound clips in the media pool', () => {
     // The next visit finds them as they were left.
     await fold.press('Enter');
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    // Preferences are written down a moment after the last change: until then there may be none.
     await expect
-      .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('tandem.ui.v1')!).compoundsFolded))
+      .poll(() =>
+        page.evaluate(() => JSON.parse(localStorage.getItem('tandem.ui.v1') ?? '{}').compoundsFolded),
+      )
       .toBe(true);
     await page.reload();
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
