@@ -40,6 +40,8 @@ export class Folder {
   /** Writing waits to be told to go on. */
   slow = false;
   full = false;
+  /** Called with everything read, before the file is there. */
+  finishing: (name: string) => Promise<void> = async () => {};
 
   getDirectoryHandle = async (name: string): Promise<Folder> => {
     let folder = this.folders.get(name);
@@ -63,7 +65,10 @@ export class Folder {
             if (this.full) throw new DOMException('No room.', 'QuotaExceededError');
             pieces.push(piece);
           },
-          close: () => void this.files.set(name, new Loose(pieces, name)),
+          close: async () => {
+            await this.finishing(name);
+            this.files.set(name, new Loose(pieces, name));
+          },
         });
       },
     };

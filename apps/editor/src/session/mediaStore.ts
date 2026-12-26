@@ -111,6 +111,8 @@ interface Unsaved {
   saving: boolean;
   /** How many bytes of it are written. */
   written: number;
+  /** The file itself cannot be read any more, and the copy under way may still have got all of it. */
+  gone: boolean;
   /** The project still lists the file, and no server has it: this page is all there is of it. */
   atStake: boolean;
 }
@@ -338,7 +340,7 @@ export class MediaStore {
     const mem = this.files.get(assetId);
     if (mem) return mem;
     const held = unsaved.get(this.saveKey(assetId));
-    if (held) {
+    if (held && !held.gone) {
       this.follow(assetId, held);
       return held.file;
     }
@@ -411,6 +413,7 @@ export class MediaStore {
       cancel: new AbortController(),
       saving: true,
       written: 0,
+      gone: false,
       atStake: true,
     });
   }
@@ -432,7 +435,8 @@ export class MediaStore {
       held.saving = false;
       // A file the device could not take stays where a later visit to the project finds it. One that
       // cannot be read any more is of no use to anyone.
-      if ((result === 'saved' || result === 'unreadable') && unsaved.get(key) === held) unsaved.delete(key);
+      const isOver = result === 'saved' || result === 'unreadable' || held.gone;
+      if (isOver && unsaved.get(key) === held) unsaved.delete(key);
     });
     this.follow(assetId, held);
     this.onNews({ what: 'lent', assetId, file });
@@ -513,8 +517,13 @@ export class MediaStore {
       if (!this.writing().length) this.batch = { bytes: 0, done: 0 };
       // Read back from the device so memory no longer pins the user's original file.
       const stored = result === 'saved' ? await this.readStored(assetId) : null;
-      // Removed or replaced while the copy was being written: nothing left to report on.
-      if (this.files.get(assetId) !== held.file) return;
+      // Removed or replaced while the copy was being written: nothing left to report on. But the
+      // file may only have gone from where it was, and the copy of it is whole.
+      if (this.files.get(assetId) !== held.file) {
+        if (stored && this.get(assetId).unreadable) void this.look(assetId);
+        this.tell();
+        return;
+      }
       if (result === 'unreadable') {
         this.lose(assetId);
         return;
@@ -535,6 +544,10 @@ export class MediaStore {
 
   /** The copy of an asset that was here cannot be read any more. What the server has is used instead. */
   private lose(assetId: string): void {
+    const held = unsaved.get(this.saveKey(assetId));
+    // What only this page had is of no use to anyone now, unless a copy of it is just being written.
+    if (held?.saving) held.gone = true;
+    else unsaved.delete(this.saveKey(assetId));
     this.files.delete(assetId);
     this.lent.delete(assetId);
     // The folder may have gone with it, and is made anew then.
@@ -647,10 +660,11 @@ export class MediaStore {
     }
   }
 
-  /** It is kept on this device after all. */
+  /** It is kept on this device after all, with whatever of its files is still there. */
   returnToDevice(): void {
     this.left = false;
     this.dir = null;
+    for (const assetId of Array.from(this.files.keys())) void this.readChecked(assetId);
   }
 
   async remove(assetId: string): Promise<void> {

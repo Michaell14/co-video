@@ -173,6 +173,47 @@ describe('a file that goes away', () => {
     expect(local).toEqual(['b']);
   });
 
+  it('from where it was, while the last of its copy is written, is there again with the copy', async () => {
+    const device = await folder();
+    let finish = (): void => {};
+    device.finishing = () => new Promise((resolve) => (finish = resolve));
+    const store = new MediaStore('p1');
+    const local: string[] = [];
+    store.onLocal = (id) => local.push(id);
+    const original = file('a.png');
+    const saved = store.import('a', original);
+    await settle();
+    // All of it has been read by then, and the viewer asks for it.
+    original.gone = true;
+    const following = vi.spyOn(store as unknown as { follow(): void }, 'follow');
+    for (let i = 0; i < 3; i++) expect(await localBlob(store, 'a')).toBeNull();
+    expect(following).not.toHaveBeenCalled();
+    expect(store.get('a')).toMatchObject({ local: false, unreadable: true });
+    finish();
+    expect(await saved).toBe('saved');
+    let progress: unknown = 'not told';
+    store.subscribe(() => (progress = store.savingProgress()));
+    await settle();
+    expect(store.get('a')).toMatchObject({ local: true, unsaved: null, unreadable: false });
+    expect(local).toEqual(['a']);
+    expect(progress).toBeNull();
+    expect(await localBlob(store, 'a')).toBe('xxxxxxxxxx');
+  });
+
+  it('that only the page had asks for nothing any more', async () => {
+    const device = await folder();
+    device.full = true;
+    const store = new MediaStore('p1');
+    const original = file('a.png');
+    expect(await store.import('a', original)).toBe('no-space');
+    await settle();
+    expect([store.unkept, leaving()]).toEqual([1, true]);
+    original.gone = true;
+    expect(await localBlob(store, 'a')).toBeNull();
+    expect([store.unkept, leaving()]).toEqual([0, false]);
+    expect(store.get('a')).toMatchObject({ local: false, unsaved: null, unreadable: true });
+  });
+
   it('from the device is looked for once more there, and then given up for what the server has', async () => {
     const device = await folder();
     const store = new MediaStore('p1');
