@@ -355,10 +355,11 @@ the step still means:
 - A step of which nothing is left, because someone else has since replaced or removed every value
   it wrote, is dropped: the call goes on to the step before it, and `StepOutcome.dropped` counts
   what was passed over so that the editor can say so.
-- The settings that had keys of their own go when their whole value is written anew: a mask that is
-  made again, an effect of another type. Undoing that brings them back only while what the step wrote
-  still stands. Once someone else has put another mask there, they would lie over theirs
-  (`replacedSince`).
+- The settings that had keys of their own go when what they are settings of is removed or written
+  anew: a grade that is reset, a mask that is made again, an effect of another type. Undoing that
+  brings them back only while what the step wrote still stands. Once someone else has put another
+  mask there, they would lie over theirs (`replacedSince`). What was set under such a key since and
+  taken back again is nobody's any more and is not in the way (`takenBackSince`).
 - A marker or a folder that someone else deleted stays deleted. Undoing your earlier change to it
   does not bring it back; that is theirs to undo.
 - A clip that returns onto frames another clip has taken since moves to a free track of its kind,

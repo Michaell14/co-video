@@ -241,6 +241,168 @@ describe('two people at one clip', () => {
   });
 });
 
+describe('what went with a grade, an effect or keyframes that somebody has removed', () => {
+  const own = { exposure: 0.4, contrast: 0.3 };
+  /** Sets `patch`, takes that back, and does the same with something else: of the first no step knows any more. */
+  const tried = (s: ProjectStore, patch: Partial<Clip>): void => {
+    for (const p of [patch, { name: 'Another' }]) {
+      change(s, p);
+      s.undo();
+    }
+  };
+  /** Each with a setting under a key of its own, how it is removed, and another try at the same setting. */
+  const removals: [init: Partial<Clip>, set: Partial<Clip>, gone: Partial<Clip>, again: Partial<Clip>][] = [
+    [{}, { grade: grade(own) }, { grade: null }, { grade: grade({ exposure: 0.9 }) }],
+    [{ effects: [blur()] }, { effects: [blur(9)] }, { effects: [] }, { effects: [blur(2)] }],
+    [{}, { effects: [blur(9)] }, { effects: [] }, { effects: [blur(2)] }],
+    [{}, { keyframes: { x: line(0.2) } }, { keyframes: {} }, { keyframes: { x: line(0.7) } }],
+    [
+      { keyframes: { x: line(0) } },
+      { keyframes: { x: line(2) } },
+      { keyframes: {} },
+      { keyframes: { x: [] } },
+    ],
+  ];
+
+  it('comes back when that is taken back, whatever was tried in between', () => {
+    for (const [init, set, gone, again] of removals) {
+      const s = withClip(init);
+      change(s, set);
+      const had = clipOf(s);
+      change(s, gone);
+      const without = clipOf(s);
+      tried(s, again);
+      expect(clipOf(s)).toEqual(without);
+      expect(s.undo()).toEqual({ changed: true, dropped: 0 });
+      expect(clipOf(s)).toEqual(had);
+      s.redo();
+      expect(clipOf(s)).toEqual(without);
+      s.undo();
+      s.undo();
+      expect(clipOf(s)).toMatchObject(init);
+      expect(s.canUndo).toBe(false);
+    }
+  });
+
+  it('comes back also when the clip was deleted and is there again', () => {
+    for (const [init, set, gone] of removals) {
+      const s = withClip(init);
+      change(s, set);
+      const had = clipOf(s);
+      change(s, gone);
+      const without = clipOf(s);
+      s.commit([{ op: 'removeClip', id: CLIP }]);
+      s.undo();
+      s.undo();
+      expect(clipOf(s)).toEqual(had);
+      s.redo();
+      expect(clipOf(s)).toEqual(without);
+    }
+  });
+
+  it('comes back also when the clip was deleted twice, and something tried before and in between', () => {
+    for (const [init, set, gone, again] of removals) {
+      const s = withClip(init);
+      const back = (): void => {
+        s.commit([{ op: 'removeClip', id: CLIP }]);
+        s.undo();
+      };
+      change(s, set);
+      const had = clipOf(s);
+      change(s, gone);
+      change(s, again);
+      back();
+      s.undo();
+      tried(s, { name: 'Other' });
+      tried(s, again);
+      back();
+      s.undo();
+      expect(clipOf(s)).toEqual(had);
+    }
+  });
+
+  it('comes back also when somebody else has tried something and taken it back', () => {
+    two({}, (a, b) => {
+      change(a, { grade: grade(own) });
+      change(a, { grade: null });
+      sync(a, b);
+      tried(b, { grade: grade({ exposure: 0.9 }) });
+      sync(a, b);
+      a.undo();
+      sync(a, b);
+      expect(clipOf(b).grade).toEqual(grade(own));
+    });
+  });
+
+  it('leaves alone what somebody else has set since, also in a clip that has come back', () => {
+    for (const back of [false, true]) {
+      two({}, (a, b) => {
+        change(a, { grade: grade(own) });
+        change(a, { grade: null });
+        if (back) {
+          a.commit([{ op: 'removeClip', id: CLIP }]);
+          a.undo();
+        }
+        sync(a, b);
+        change(b, { grade: grade({ exposure: 0.9 }) });
+        sync(a, b);
+        a.undo();
+        sync(a, b);
+        expect(clipOf(b).grade).toEqual(grade({ ...own, exposure: 0.9 }));
+        expect(clipOf(a)).toEqual(clipOf(b));
+      });
+    }
+  });
+
+  it('stays away when somebody else has set keyframes there since and removed them again', () => {
+    two({}, (a, b) => {
+      change(a, { keyframes: { x: line(0.2) } });
+      change(a, { keyframes: {} });
+      sync(a, b);
+      change(b, { keyframes: { x: line(0.7) } });
+      change(b, { keyframes: {} });
+      sync(a, b);
+      a.undo();
+      sync(a, b);
+      expect(clipOf(b).keyframes).toEqual({});
+    });
+  });
+
+  it('comes back as somebody else had it when they set it while it was being removed', () => {
+    two({}, (a, b) => {
+      change(a, { grade: grade(own) });
+      sync(a, b);
+      // One gesture of the first removes the grade twice, and the other has set something in between.
+      a.commit([{ op: 'updateClip', id: CLIP, patch: { grade: null } }]);
+      sync(a, b);
+      change(b, { grade: grade({ exposure: 0.9 }) });
+      sync(a, b);
+      a.commit([{ op: 'updateClip', id: CLIP, patch: { grade: null } }], { merge: true });
+      expect(clipOf(a).grade).toBeNull();
+      a.undo();
+      sync(a, b);
+      expect(clipOf(b).grade?.exposure).toBe(0.9);
+    });
+  });
+});
+
+describe('a mask that two people have made anew alike', () => {
+  it('leaves the one from before with all its settings, for the one who takes both back', () => {
+    two({ mask: mask() }, (a, b) => {
+      change(a, { mask: mask({ x: 0.1 }) });
+      change(a, { mask: null });
+      sync(a, b);
+      change(a, { mask: mask({ w: 0.3 }) });
+      change(b, { mask: mask({ w: 0.3 }) });
+      sync(a, b);
+      a.undo();
+      a.undo();
+      sync(a, b);
+      expect(clipOf(b).mask).toEqual(mask({ x: 0.1 }));
+    });
+  });
+});
+
 describe('an effect that two people have to do with', () => {
   it('comes back with what the other has set on it since', () => {
     two({}, (a, b) => {
@@ -345,6 +507,14 @@ describe('the order of effects', () => {
     expect(ownKeys(s)).toEqual(['fx.A.at']);
     arrange(s, 'ABCDEF');
     expect(ownKeys(s)).toEqual(['fx.A.at']);
+    // Two that came to the same place at the same moment are in order, and are left where they are.
+    two({ effects: list('AB') }, (a, b) => {
+      arrange(a, 'ABX');
+      arrange(b, 'ABY');
+      sync(a, b);
+      arrange(a, 'ABXYZ');
+      expect(ownKeys(a)).toEqual(['fx.X', 'fx.Y', 'fx.Z']);
+    });
   });
 
   it('is kept when there is no number left between two neighbours', () => {
@@ -834,13 +1004,17 @@ describe('copies of a clip whose settings have keys of their own', () => {
 });
 
 describe('settings at another frame rate', () => {
-  it('are at the rate of the project whoever set them, also those that another lies over', () => {
+  it.each([
+    ['', 1],
+    [', and once only when the change speaks of the clip twice', 2],
+  ])('are at the rate of the project whoever set them, also those that another lies over%s', (_, times) => {
     two({ text: text(), keyframes: { x: line(0) } }, (a, b) => {
       const animIn = (duration: number) => ({ ...DEFAULT_TEXT.animIn, duration });
       change(a, { text: { ...clipOf(a).text!, animIn: animIn(20) } });
       change(a, { keyframes: { x: line(5, 1, 20) } });
       sync(a, b);
-      b.commit(changeFrameRate(b.get(), 60, 1));
+      const edits = changeFrameRate(b.get(), 60, 1);
+      b.commit(times === 1 ? edits : [...edits, ...edits.filter((e) => e.op === 'updateClip')]);
       sync(a, b);
       expect(clipOf(a).text!.animIn.duration).toBe(40);
       expect(clipOf(a).keyframes.x[1].t).toBe(40);

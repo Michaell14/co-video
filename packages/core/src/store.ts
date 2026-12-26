@@ -816,10 +816,10 @@ function standsFor(now: Y.Item, was: Y.Item): void {
 }
 
 /**
- * Whether an own key of `map`, the map of a clip or a track, was a setting of something that is not
- * there any more: whether a step that wrote what the key hangs on, the whole value or the effect,
- * finds something else in its place now. `written` has the values of the step by their keys, and
- * `stands` those of them that still stand.
+ * Whether an own key of `map`, the map of a clip or a track as the document has it now, was a
+ * setting of something that is not there any more: whether a step that wrote what the key hangs on,
+ * the whole value or the effect, finds something else in its place now. `written` has the values of
+ * the step by their keys, and `stands` those of them that still stand.
  */
 function replacedSince(
   map: ValueMap,
@@ -1090,6 +1090,8 @@ export class ProjectStore {
    * deleted since.
    */
   private retired: UndoStep['insertions'] = Y.createDeleteSet();
+  /** Every value that an undo or a redo of this session has taken away, also of steps long forgotten. */
+  private withdrawn: UndoStep['insertions'] = Y.createDeleteSet();
   private readonly ySettings: Y.Map<unknown>;
   private readonly yAssets: Y.Map<Y.Map<unknown>>;
   private readonly yTracks: Y.Map<Y.Map<unknown>>;
@@ -1856,6 +1858,11 @@ export class ProjectStore {
    *   the step deletes these. Once somebody else has put another value there, they are settings of
    *   something that is gone: brought back, they would lie over what that person has made
    *   (`replacedSince`).
+   * - Where a step has deleted a key there is no value of its own for the undo manager to go by. It
+   *   takes whatever was written under the key after that for somebody else's, also what has been
+   *   taken back since and is in no stack any more, and leaves the key empty. Such values are
+   *   counted among the step's own (`takenBackSince`). And in a clip that was deleted and has come
+   *   back it finds nothing written at all, and would put the old value over somebody else's.
    */
   private prepare(step: UndoStep, type: 'undo' | 'redo'): void {
     const values = step.meta.get(STEP_VALUES) as StepValues | undefined;
@@ -1868,6 +1875,12 @@ export class ProjectStore {
     /** The values that are the step's own, or stand in for one that was. */
     const stands = new Set<Y.Item>();
     const retired = Y.createDeleteSet();
+    /** Counts the first `len` values of `item` among those the step made and removed itself. */
+    const count = ({ id: { client, clock } }: Y.Item, len: number): void => {
+      const ranges = retired.clients.get(client) ?? [];
+      ranges.push({ clock, len });
+      retired.clients.set(client, ranges);
+    };
     let newLayout = false;
     this.doc.transact((tr) => {
       eachValue(tr, step.insertions, (mine) => {
@@ -1912,17 +1925,47 @@ export class ProjectStore {
         newLayout ||= holder
           ? was.content.getContent().some((value) => this.needsNewLayout(holder, key, value))
           : map === this.ySequences || map === this.ySeqTracks;
-        if (!gone.get(map)?.has(key) && !(holder && replacedSince(map, key, values?.get(map), stands)))
-          return;
+        // A clip that was deleted and has come back is another map, and what stands is in that one.
+        const now = holder && isOwnKey(key) ? this.mapNow(tr, was) : null;
+        const head = now?._map.get(key);
+        const taken = now !== map && !!head && !head.deleted && !stands.has(head);
+        if (!gone.get(map)?.has(key) && !taken) {
+          if (!now) return;
+          const written = values?.get(map);
+          if (!replacedSince(now, key, written, stands)) {
+            for (const item of this.takenBackSince(tr, was, written?.has(holderOf(key)) ?? false))
+              // What the step itself has removed is to come back.
+              if (!Y.isDeleted(step.deletions, item.id)) count(item, item.length);
+            return;
+          }
+        }
         if (!(was.content instanceof Y.ContentAny) || Y.isDeleted(step.insertions, was.id)) return;
-        const ranges = retired.clients.get(was.id.client) ?? [];
-        ranges.push({ clock: was.id.clock, len: 1 });
-        retired.clients.set(was.id.client, ranges);
+        count(was, 1);
       });
       if (newLayout) this.sayLayout();
     });
     if (retired.clients.size) step.insertions = Y.mergeDeleteSets([step.insertions, retired]);
     this.retired = retired;
+  }
+
+  /**
+   * The values that have been written under the key of `was` after it and taken back again. Of what
+   * this session has taken back it knows. Of what somebody else has deleted it does not know
+   * whether they took it back or did not want it there. But `below` says that the step has also
+   * written what the setting is one of, that there is no grade for one, and that this still stands.
+   * Then they took it back: a single setting of a grade cannot be removed in any other way.
+   */
+  private takenBackSince(tr: Y.Transaction, was: Y.Item, below: boolean): Y.Item[] {
+    const out: Y.Item[] = [];
+    // As the undo manager looks: from a value that was made again on from its copy, which is in
+    // another map when the clip has been deleted and come back in between.
+    for (let at = was.right; at !== null; at = at.right) {
+      const last = this.latest(tr, at);
+      if (!last) break;
+      at = last;
+      if (at.deleted && (below || Y.isDeleted(this.withdrawn, at.id))) out.push(at);
+    }
+    return out;
   }
 
   /** Whether the step wrote the frame rate. */
@@ -2130,6 +2173,7 @@ export class ProjectStore {
       filed.deletions = Y.mergeDeleteSets([filed.deletions, extra.deletions]);
       this.noteValues(filed);
     }
+    this.withdrawn = Y.mergeDeleteSets([this.withdrawn, filed.deletions]);
   }
 
   /** What stands for `item` now: undo and redo put a copy in the place of a value they restore. */

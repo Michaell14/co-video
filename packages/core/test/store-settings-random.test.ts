@@ -114,9 +114,11 @@ const TO_CLIP: Record<string, (r: Rnd, c: Clip) => Partial<Clip>> = {
       effects: c.effects.map((e) => (e.id === id ? { ...e, params: { ...e.params, [name]: num(r) } } : e)),
     };
   },
+  // Always of the other type: whoever makes one anew has touched it, and that is where it shows.
   'an effect made another': (r, c) => {
     const id = pick(r, c.effects)?.id;
-    return { effects: c.effects.map((e) => (e.id === id ? { ...effect(r), id } : e)) };
+    const other = (e: EffectInstance) => (e.type === 'levels' ? 'gaussianBlur' : 'levels');
+    return { effects: c.effects.map((e) => (e.id === id ? { ...effect(r), id, type: other(e) } : e)) };
   },
   keyframes: (r, c) => {
     const path = pick(r, ['opacity', 'x', 'y', ...c.effects.map((e) => `fx:${e.id}:amount`)]);
@@ -256,10 +258,9 @@ describe('several people changing settings of one clip apart from each other', (
       const [mover] = movers;
       if (movers.size === 1) seen.order++;
       if (movers.size < 2) {
-        const common = among(firstOrder, effectsOf(merged)).split(' ');
-        expect(among(effectsOf(merged), common), `session ${seed}: order`).toBe(
-          among(mover === undefined ? firstOrder : orders[mover], common),
-        );
+        const known = mover === undefined ? firstOrder : orders[mover];
+        const common = firstOrder.filter((id) => known.includes(id) && effectsOf(merged).includes(id));
+        expect(among(effectsOf(merged), common), `session ${seed}: order`).toBe(among(known, common));
       }
       const [undoer] = people;
       while (undoer.canUndo) seen.undone += Number(undoer.undo().changed);
@@ -377,6 +378,47 @@ describe('several people changing settings of one clip apart from each other', (
       b.undo();
       sync(a, b);
       expect(clipOf(b), `session ${seed}: made again, and the rate taken back`).toEqual(edited.clip);
+    }
+  });
+});
+
+describe('one person alone', () => {
+  it('has with every undo exactly what was there before, and with every redo what was there after', () => {
+    // A few settings, set again and again: what one key has held before is what an undo looks through.
+    const deeds = [
+      'exposure',
+      'the grade gone',
+      'an effect less',
+      'a parameter',
+      'keyframes',
+      'keyframes gone',
+    ];
+    for (let seed = FROM; seed < FROM + SEEDS; seed++) {
+      const r = seeded(seed * 15485863);
+      made = 0;
+      const s = fork(begin(r), 9);
+      const snapshots = [s.get()];
+      let at = 0;
+      for (let i = 0; i < 40; i++) {
+        const when = `session ${seed}, step ${i}`;
+        const what = r();
+        if (what < 0.4 && at > 0) {
+          expect(s.undo(), when).toEqual({ changed: true, dropped: 0 });
+          at--;
+        } else if (what < 0.55 && at < snapshots.length - 1) {
+          expect(s.redo(), when).toEqual({ changed: true, dropped: 0 });
+          at++;
+        } else {
+          const was = s.get();
+          // Without the clip there is nothing to set, and the only way on is to have it back.
+          const gone = !was.clips[CLIP];
+          if (gone) s.undo();
+          else s.commit(what > 0.95 ? [{ op: 'removeClip', id: CLIP }] : deed(r, subject(s), deeds));
+          if (gone) at--;
+          else if (s.get() !== was) snapshots.splice(++at, snapshots.length, s.get());
+        }
+        expect(s.get(), when).toEqual(snapshots[at]);
+      }
     }
   });
 });
