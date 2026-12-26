@@ -343,11 +343,23 @@ For the address it uses `cloudflared`, and asks before it downloads that. It end
   240 fps. The dialog asks the encoder about the chosen codec, size and bitrate before anything is
   rendered, in 10 bits for an HDR export, and says what it would take instead of failing after the
   file has been named
+- Presets for what is wanted most: the project as it is, the web, a 4K master, a small file to share
+  (720p, H.264 in MP4) and the sound alone. A size counts by the shorter side, so that an upright
+  film in 1080p is 1080 wide. Two presets that would give the same file are shown as one. Where the
+  browser cannot write AAC or H.264, the dialog says what the file gets instead, and which browser
+  to use for one that plays everywhere
 - Deterministic, frame-by-frame rendering — a slow machine takes longer but produces the same file
-- Media that is missing or will not decode is listed before the export starts. You can export
+- Before the export the dialog lists where the picture is black: gaps, also inside compound clips,
+  clips that are disabled, tracks that are hidden, and music that runs on after the last picture.
+  Each has its button: close the gap, open the compound clip, end the sound with the picture, or
+  export up to there. A fade, a short pause beside one and a title on black are not listed
+- Media that is missing or will not decode is listed before the export starts, with what a file that
+  was cut off lacks and the damage that a preview has come upon. You can export
   anyway; the result then names every clip that left a gap. For sound or picture that would not
   decode it says how much is missing (a stretch, the rest, all of it), from which timecode, and
   under the sentence what the decoder said, as text that can be copied
+- The screen stays on while an export runs, where the browser allows it. Where it does not, the
+  dialog asks you to keep the computer awake
 - Streams straight to disk, so file size is not limited by memory. “Cancel export” works until the
   file is finished: only the last step, saving it where you chose, cannot be stopped. Leaving the
   project ends a running export, and asks first
@@ -491,7 +503,9 @@ Tandem is built on WebCodecs, WebGL2 float render targets and the Origin Private
 
 Which codecs you can import and export depends on the browser and your GPU. Tandem asks the
 browser what it can really encode at the chosen size and only offers those options. HEVC and
-hardware-accelerated paths in particular vary by platform.
+hardware-accelerated paths in particular vary by platform. So does AAC, the sound of nearly every
+MP4: where the browser has no encoder for it, an MP4 gets Opus, which some phones do not play, and
+the export dialog says so.
 
 ## Self-hosting
 

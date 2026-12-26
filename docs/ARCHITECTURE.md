@@ -852,6 +852,23 @@ the main timeline that shows it. A compound clip that draws nothing is a problem
 and is found beforehand as well. A frame with more in it than `FRAME_LIMIT` allows is met only while
 rendering.
 
+What the export dialog says beforehand is three lists, made in `apps/editor/src/features/export`.
+`checkExportMedia` has the first. `knownLosses` (`plan.ts`) adds what `missingParts` knows of files
+that open: the end of one that was cut off, and damage that a preview has come upon, in the words the
+export uses for the same afterwards. `findBlack` (`black.ts`) has the third: the stretches in which no
+layer of the main timeline shows a picture, looked for in compound clips too, each with its cause (a
+gap, a clip that is disabled, a track that is hidden, a hole inside a compound clip). It goes by the
+clips and draws nothing, so a clip that is black in itself is not found. It leaves out what looks
+meant: fades, titles on black, and a pause of up to two seconds beside either. What the buttons do is
+in `blackRepairs.ts`, as edits of the document like any other, one step to undo each. `closeBlack`
+rests on `rippleCloseStretch` in the core, which closes a time on every track at once, where
+`rippleCloseGap` closes the gap of one.
+
+The presets are in `presets.ts`. One is a set of settings and nothing more: its card is lit when the
+dialog stands as it would set it, and presets that set the same are merged. While the export runs, `awake.ts`
+holds a screen wake lock. The browser takes it away whenever the tab is hidden, so it is asked for
+again when the tab is back.
+
 A file on the server is read with Mediabunny's `UrlSource`, which goes on trying for as long as the
 connection is down. Playback wants just that. `checkExportMedia` has someone waiting for its answer,
 so its media library is given `Patience` (`media/patience.ts`), which ends the waiting and not the
