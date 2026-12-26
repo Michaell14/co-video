@@ -1324,6 +1324,33 @@ test.describe('library', () => {
     await expect(page.getByRole('button', { name: 'Import media' })).toBeFocused();
   });
 
+  test('the first import from the empty pool leads the keyboard to the file, and not to the page', async ({
+    page,
+  }) => {
+    await page.context().routeWebSocket(/\/\?token=/, () => {});
+    await localProject(page);
+    const button = page.getByRole('button', { name: 'Import media' });
+    const cards = page.locator('[data-asset]');
+    // A key is quicker than the word to the browser that its file dialog is to be waited for.
+    page.on('filechooser', () => {});
+    const choose = async (name: string): Promise<void> => {
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
+      await chooser.setFiles(join(FIXTURES, name));
+    };
+    await page.keyboard.press('Tab');
+    await button.focus();
+    // Captions become titles and have no card: the button stays, and the keyboard on it.
+    await choose('captions.srt');
+    await expect(button).toBeFocused();
+    await expect(cards).toHaveCount(0);
+    await choose('green.png');
+    await expect(cards).toHaveCount(1);
+    await expect(cards.first()).toBeFocused();
+    // It is worked from there: Space selects it.
+    await page.keyboard.press('Space');
+    await expect(cards.first()).toHaveAttribute('aria-selected', 'true');
+  });
+
   test('effects and transitions are found by either spelling of their names', async ({ page }) => {
     await page.context().routeWebSocket(/\/\?token=/, () => {});
     await localProject(page);

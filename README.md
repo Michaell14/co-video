@@ -552,7 +552,8 @@ The rest of the editor is within reach of the keyboard as well:
 - A button that is at work on what it was pressed for (a link being made, a version saved or
   restored, a project published, the media looked at before an export) keeps the keyboard and
   takes no second press, and a key held down on it presses it once. Where the answer puts
-  something else in its place, the keyboard goes on from what stands there
+  something else in its place, the keyboard goes on from what stands there. From “Import media” in the
+  empty media pool it goes on to the first file that comes in
 
 ## Browser support
 

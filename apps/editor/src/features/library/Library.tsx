@@ -568,7 +568,12 @@ function MediaPool() {
 
   if (total === 0) {
     return (
-      <div className="empty">
+      <div
+        className="empty"
+        // The first file takes the place of these buttons. Whoever is on one of them goes on at that file.
+        // Asked for on focus and not on the press: that comes again when the browser's file dialog closes.
+        onFocus={(e) => handFocus(e.target, () => pool.current && tilesIn(pool.current)[0])}
+      >
         <FolderInput />
         <b>No media yet</b>
         Drop files anywhere in the window, or
