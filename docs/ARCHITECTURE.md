@@ -877,6 +877,14 @@ their own: it fills the tile, and of a tall frame shows the part where faces are
 that picture is about to offer the looks, so from then on the shaders of all of them are made ready
 in idle moments.
 
+In the editor `state/looks.ts` says which clips a look goes on (`lookTargets`): the selected ones, or
+the film under the playhead and not the title that lies over it. The library, the palette, the
+inspector and a drop all go by it. `features/library/lookTiles.ts` asks for the picture once the
+playhead has rested, and hands the tiles the same one as long as its pixels are the same, so that
+nothing is drawn twice. `features/library/trying.ts` says when a look is being tried on: a pointer or
+the keyboard that rests on a tile begins it, and a selection, a drag, another timeline or `Esc` ends
+it.
+
 ### Titles and the shape of the frame
 
 The size of a title counts from the height of the frame, and a line is as wide as its letters make
@@ -1537,6 +1545,10 @@ when it starts.
   stride, and allows for a slip of the hand only where nothing was found as typed.
   `apps/editor/test/words.test.ts` fails when something new has no words, or words are left of
   something that is gone.
+- **A row of the inspector has a name** (`state/rows.ts`), so the palette can lead to it: “volume”
+  selects what is meant, unfolds the section and puts the keyboard into the number (`cmd.showRow`).
+  A numeric row is marked with the property it sets (`data-row`), and needs no more than an entry
+  there to be asked for.
 - **Tiles with a picture to draw are drawn by one queue** (`features/library/drawQueue.ts`): when
   they are on the screen or nearly, one in each animation frame, the ones in the middle first, and
   not again until what they show has changed. `useDrawnTile` is all a tile needs.

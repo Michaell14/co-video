@@ -132,8 +132,8 @@ at the same time.
   in the picture says so and offers “Close gap”; with ripple editing on none is left. The switch is
   remembered
 - **Paste attributes** (`Ctrl+Alt+C`, `Ctrl+Alt+V`) puts the look and the sound of a clip onto others:
-  grade, effects, transform with crop, flip, fit and anchor, mask, volume, pan and fades, and their
-  keyframes. “Choose which…” (`Ctrl+Alt+Shift+V`) pastes some of it, and the choice is remembered
+  grade, look, effects, transform with crop, flip, fit and anchor, mask, volume, pan and fades, and
+  their keyframes. “Choose which…” (`Ctrl+Alt+Shift+V`) pastes some of it, and the choice is remembered
 - A clip that is out of sync with its picture or its sound says by how many frames, and “Move into
   sync” or “Slip into sync” in its menu puts it right
 - A roll (`Ctrl`-drag on a cut) moves the cut of linked picture and sound together, and with linked
@@ -144,6 +144,11 @@ at the same time.
   edit commands menu and the palette, keeps both where they are instead
 - A drag that reaches the edge of the timeline scrolls it, and the timeline's menus act where you
   click: “Add marker here”, “Close gap here”
+- **Any shape of picture**: “Make the project vertical (9:16)” in the palette, or the shapes in the
+  project settings, and the film is upright. What no longer fills the frame is named, and one press
+  makes it do so: the clips cut to fill it, or each whole on a soft, larger copy of itself. Titles
+  that would hang over the edge are made to fit, and go back to what they were with the frame. The
+  first clip of a project offers its own shape
 - **Keyframes on every numeric property** — transform, opacity, crop, volume, pan and every effect
   parameter — with linear, hold, ease-in, ease-out or ease-in-out interpolation chosen per keyframe.
   The keyframes of a selected clip are marked on it in the timeline, where they can be dragged, and
@@ -180,7 +185,8 @@ at the same time.
   between 10 % and 1000 %. The first change of a sound clip's speed or ramp made from now on
   switches it on; sound in projects made before, and sound nobody retimes, plays as it did
 - Titles with 13 bundled open-source typefaces, outlines, shadows, gradients, backgrounds and
-  animated in / out presets; shapes, solids and **adjustment layers**
+  animated in / out presets; shapes, solids and **adjustment layers**. A title of the library comes
+  as large as suits the frame, and a line that grows too long for it while you type is wrapped
 - A title is typed into where it stands in the picture: double-click it in the viewer and the caret
   is in its text at that place, in its own type, turned and scaled as it is drawn. A new title
   starts out that way, with its placeholder selected. `Esc`, `Ctrl+Enter` or a press anywhere else
@@ -188,7 +194,8 @@ at the same time.
   browser: at spaces, after a hyphen or a dash, never at a no-break space, and a word that ends at
   the edge stays on the line wherever the browser keeps it
 - Subtitles: import `.srt` / `.vtt` as editable captions, export `.srt` (captions only: titles and
-  lower thirds are not subtitles)
+  lower thirds are not subtitles). Captions stand where a phone leaves room for them, and one of two
+  lines grows upwards
 - 18 blend modes, rectangular and elliptical masks with feathering, on-canvas transform handles
 - **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
   the selected clips, with what is linked to them, into one clip: a picture, a sound, or the two
@@ -264,12 +271,18 @@ at the same time.
 - The home screen renames, duplicates and deletes the projects on your device. The owner of a
   shared project can also delete it for everyone there: the server then holds nothing of it and
   every link to it stops working
+- Search by the words you have: “slow motion”, “black bars”, “brighter” or “blur face” find what
+  does it, in the library, the command palette, the shortcuts and the typefaces, with a slip of the
+  hand in them too
 - Per-user undo and redo, a command palette, and a complete keyboard workflow. Undo takes back your
   last edit wherever it was, inside a compound clip or out, and says so when that is not on the
   timeline you have open
 
-### Effects
+### Looks and effects
 
+- **20 looks** — finished styles from everyday to vintage and black and white, shown on your own
+  picture, with one strength. Rest on one to try it on in the viewer, press to keep it, and give it
+  to all clips with one press more. It lies over your grade and leaves that as it is
 - **50 GPU effects** — blurs, glow, sharpen, clarity, chroma and luma keys, film grain, VHS, CRT,
   glitch, halftone, lens distortion, kaleidoscope, drop shadow, outline and more
 - **25 transitions** — dissolves, wipes, pushes, cross zoom, whip pan, film burn, glitch… Where a
@@ -277,7 +290,7 @@ at the same time.
   hatches that part, and a notice says so when the transition is set
 - Effects and transitions are plain data (a parameter schema plus GLSL), so adding one to the
   editor is a single entry in a file. The website and this list name and count them too, and a
-  test says what else to edit ([`CONTRIBUTING.md`](CONTRIBUTING.md#adding-an-effect-or-a-transition))
+  test says what else to edit ([`CONTRIBUTING.md`](CONTRIBUTING.md#adding-an-effect-a-transition-or-a-look))
 
 ### Colour
 

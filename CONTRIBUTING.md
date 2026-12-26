@@ -159,7 +159,7 @@ documents, the editor and the website. The guide's pictures, `docs/images/guide-
 of the free site in Chromium at two pixels to one, with the sample project and with made-up
 names. Take new ones when those screens change.
 
-## Adding an effect or a transition
+## Adding an effect, a transition or a look
 
 Effects and transitions are data. Append an entry to `packages/core/src/effects.ts` (or
 `transitions.ts`): a parameter schema and one or more GLSL passes. The engine's generic runner
@@ -173,16 +173,18 @@ What people look for has other names than ours. Give the new one a line in
 `apps/editor/src/features/search/words.ts`: what else it is called, without what its name says
 already. `pnpm test` fails until it has one.
 
-A look (`packages/core/src/looks.ts`) is never changed once it has been released, because it would
-change finished films. Add a better one under an id of its own, and write its values into
-`packages/core/test/fixtures/looks.json`.
+A look (`packages/core/src/looks.ts`) is a grade and up to three effects under one name. Add it to
+the end of its group in `LOOKS`, with a value for every parameter of its effects. It is never changed
+once it has been released, because that would change finished films: add a better one under an id of
+its own, and write its values into `packages/core/test/fixtures/looks.json`. It needs a line in
+`words.ts` as well.
 
 The website keeps its own copy of the catalogue's names and counts, because it is not built from
 the editor's packages. Add an effect's name to `CATALOGUE` in `apps/site/src/sections/Effects.tsx`,
 in the place it has in `effects.ts`; for a transition, raise the number in that file's
 "transitions" heading. `pnpm test` fails, and says which of the two it wants, until the website
-agrees with the catalogue. The feature list in `README.md` gives both counts as well, and the same
-test fails until they are the catalogue's.
+agrees with the catalogue. The feature list in `README.md` gives both counts as well, and that of
+the looks, and the same test fails until they are the catalogue's.
 
 For the same reason it has a copy of the line that starts sharing: `apps/site/src/lib/share.ts`
 and `apps/editor/src/features/share/command.ts` have to give the same one for each system, and

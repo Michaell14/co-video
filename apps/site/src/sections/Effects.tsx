@@ -310,7 +310,7 @@ export function Effects() {
               {CATALOGUE.length} effects. <em>None of them</em> wait for a render.
             </>
           }
-          lead="Every effect and transition is a shader running on your GPU, stacked and keyframed on the clip or on an adjustment layer. What you scrub through is the finished frame."
+          lead="Every effect and transition is a shader running on your GPU, stacked and keyframed on the clip or on an adjustment layer. Looks bring a grade and effects under one name, tried on your own picture before you choose. What you scrub through is the finished frame."
         />
 
         <div className="fx-grid">
