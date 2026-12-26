@@ -885,6 +885,72 @@ test.describe('files from the computer', () => {
     await page.mouse.up();
   });
 
+  test('are one step with their clips, whatever is done and by whom while they are read', async ({
+    page,
+    browser,
+  }) => {
+    await threeShots(page);
+    test.skip(!(await online(page)), 'no collaboration server, or it is not taking new projects');
+    const { other, close } = await joined(page, browser, 'editor');
+    // A picture is read when the test says so.
+    await page.evaluate(() => {
+      const read = window.createImageBitmap.bind(window);
+      const waiting: (() => void)[] = ((window as any).__waiting = []);
+      window.createImageBitmap = (async (...args: Parameters<typeof read>) => {
+        if (args[0] instanceof File) await new Promise<void>((go) => waiting.push(go));
+        return read(...args);
+      }) as typeof window.createImageBitmap;
+    });
+    const readOn = async () => {
+      await page.waitForFunction(() => (window as any).__waiting.length === 1);
+      await page.evaluate(() => (window as any).__waiting.pop()());
+    };
+    const pool = await assets(page);
+    const files = await fromComputer(page, ['tone.ogg', 'green.png']);
+    const end = await at(page, 361, 'V1');
+    const drop = async () => {
+      await carry(page, 'dragenter', files, end);
+      await carry(page, 'dragover', files, end);
+      await carry(page, 'drop', files, end);
+      await expect.poll(async () => (await assets(page)).length).toBe(pool.length + 1);
+    };
+    await drop();
+
+    // The sound is there and the picture is being read: a shot is dragged on, and somebody else
+    // makes another one fainter. The files come in while it is still held.
+    const [first, , third] = await clipsOn(page, 'V1');
+    await setUi(page, { snapping: false });
+    const held = await boxOf(page, third.id);
+    await dragTo(page, [held.x + 30, held.y + 8], [held.x + 30 + 60 * (await ppfOf(page)), held.y + 8]);
+    await commit(other, [{ op: 'updateClip', id: first.id, patch: { opacity: 0.5 } }]);
+    const faint = async () => (await clipsOn(page, 'V1')).find((c) => c.id === first.id).opacity;
+    await expect.poll(faint).toBe(0.5);
+    await readOn();
+    await expect(toast(page, 'Added 2 files to the timeline')).toBeVisible();
+    await page.mouse.up();
+    const moved = [...THREE.slice(0, 2), 'testsrc.mp4@300+120'];
+    const shots = async () => (await row(page, 'V1')).filter((c) => c.startsWith('testsrc'));
+    expect(await shots()).toEqual(moved);
+
+    // First the shot goes back, then the files with their clips, and nothing else with either.
+    await call(page, 'undo');
+    expect(await shots()).toEqual(THREE);
+    expect(await assets(page)).toEqual([...pool, 'tone.ogg', 'green.png'].sort());
+    await call(page, 'undo');
+    expect([await row(page, 'V1'), await row(page, 'A1'), await assets(page)]).toEqual([THREE, THREE, pool]);
+    expect(await faint()).toBe(0.5);
+
+    // Undone while a file is still being read, the import is over, and says so.
+    await drop();
+    await call(page, 'undo');
+    await readOn();
+    await expect(toast(page, 'The import was undone, so 1 more file was not imported.')).toBeVisible();
+    expect([await row(page, 'V1'), await assets(page)]).toEqual([THREE, pool]);
+    await expect.poll(() => row(other, 'V1')).toEqual(THREE);
+    expect(await assets(other)).toEqual(pool);
+    await close();
+  });
+
   test('go into the compound clip that is open, and into the library when another timeline is open by then', async ({
     page,
   }) => {

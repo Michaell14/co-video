@@ -72,6 +72,7 @@ import {
   type Clip,
   type Edit,
   type ID,
+  type OpenStep,
   type OpResult,
   type Project,
   type RampPoint,
@@ -325,10 +326,10 @@ function revealImported(assets: readonly Asset[]): void {
 
 /**
  * Lay files down on the timeline where they were dropped, now that they have been taken into the
- * project: with `merge` as part of that step. Returns how many there are to see there; the others
- * are in the pool, with a word when it is not plain why.
+ * project, as part of the step of their import. Returns how many there are to see there; the
+ * others are in the pool, with a word when it is not plain why.
  */
-function layDown(s: Session, assets: Asset[], spot: Spot, merge: boolean): number {
+function layDown(s: Session, assets: Asset[], spot: Spot, into: OpenStep): number {
   const media = assets.filter((a) => a.kind !== 'lut');
   if (!media.length || !mayEdit(s.getMeta())) return 0;
   // As with a recording: the frame is one of the timeline that was open then.
@@ -340,7 +341,7 @@ function layDown(s: Session, assets: Asset[], spot: Spot, merge: boolean): numbe
   const landing = landFiles(p, media, spot);
   if (landing.refused) toast(landing.refused);
   if (!landing.created.length) return 0;
-  commitEdits(s, withMarkers(p, landing), { merge });
+  commitEdits(s, withMarkers(p, landing), { into, last: true });
   cmd.selectAdded(p, landing.created);
   return media.length;
 }
@@ -2481,14 +2482,19 @@ export const cmd = {
     if (!s) return [];
     const subs = files.filter((f) => /\.(srt|vtt)$/i.test(f.name));
     const media = files.filter((f) => !/\.(srt|vtt)$/i.test(f.name));
-    for (const f of subs) cmd.importSubtitles(await f.text());
+    // All that comes of the files is one step to undo, whatever else is done while they are read.
+    const step = s.store.openStep();
+    for (const f of subs) {
+      const text = await f.text();
+      if (session() !== s || s.store.takenBack(step)) return [];
+      cmd.importSubtitles(text, step);
+    }
     if (!media.length) return [];
-    const steps = s.store.undoManager.undoStack.length;
-    const assets = await s.importFiles(media);
+    const assets = await s.importFiles(media, { step });
+    // The project was left meanwhile: what it got is not for the page that is open now.
+    if (session() !== s) return assets;
     revealImported(assets);
-    // One step with the import, unless something else was done while the files were being read.
-    const alone = s.store.undoManager.undoStack.length === steps + 1;
-    const placed = spot ? layDown(s, assets, spot, alone) : 0;
+    const placed = spot ? layDown(s, assets, spot, step) : 0;
     if (placed === assets.length && placed) {
       toast(placed > 1 ? `Added ${placed} files to the timeline` : 'Added to the timeline', 'success');
     } else if (assets.length) {
@@ -2617,9 +2623,9 @@ export const cmd = {
   /**
    * Captions from a subtitle file, as titles on a track of their own. They are the programme's, and
    * their times are its times: they go onto the main timeline, whichever timeline is open, which is
-   * also where exporting captions takes them from.
+   * also where exporting captions takes them from. `step` is that of the import they come with.
    */
-  importSubtitles(text: string): void {
+  importSubtitles(text: string, step?: OpenStep): void {
     editing((s) => {
       const p = s.store.root();
       const inside = s.store.get().seq !== MAIN;
@@ -2654,7 +2660,7 @@ export const cmd = {
         edits.push(...r.edits);
         working = applyPreview(working, r.edits);
       }
-      s.store.commit(edits);
+      s.store.commit(edits, { into: step, last: true });
       toast(`Added ${cues.length} captions${inside ? ' to the main timeline' : ''}`, 'success');
     });
   },

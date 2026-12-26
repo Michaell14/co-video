@@ -1,0 +1,237 @@
+/** One import is one step to undo, whatever goes on in the project while its files are read. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ASSET_DEFAULTS, ProjectStore, ReviewStore, type Role } from '@tandem/core';
+import { probeFile } from '@tandem/engine';
+import { setCurrentSession } from '../src/session/hooks';
+import { atStake } from '../src/session/leaving';
+import { Session } from '../src/session/session';
+import { cmd } from '../src/state/commands';
+import { useUI } from '../src/state/ui';
+import { toast } from '../src/ui/core';
+
+vi.mock('../src/ui/core', async (original) => ({
+  ...(await original<typeof import('../src/ui/core')>()),
+  toast: vi.fn(),
+}));
+vi.mock('@tandem/engine', async (original) => ({
+  ...(await original<typeof import('@tandem/engine')>()),
+  probeFile: vi.fn(),
+}));
+
+const said = (): string[] => vi.mocked(toast).mock.calls.map(([text]) => String(text));
+
+/** The files that are being read, by name: each is read once the test says so. */
+const reading = new Map<string, () => void>();
+beforeEach(() => {
+  vi.mocked(probeFile).mockImplementation(
+    (file) =>
+      new Promise((resolve) =>
+        reading.set(file.name, () =>
+          resolve({
+            asset: {
+              ...ASSET_DEFAULTS,
+              name: file.name,
+              kind: 'image',
+              width: 640,
+              height: 360,
+            },
+            warnings: [],
+          }),
+        ),
+      ),
+  );
+});
+/** Have the file called `name` read, and everything done that follows from it. */
+async function read(name: string): Promise<void> {
+  await vi.waitFor(() => expect([...reading.keys()]).toContain(name));
+  reading.get(name)!();
+  reading.delete(name);
+  await new Promise((resolve) => setTimeout(resolve));
+}
+const files = (...names: string[]): File[] => names.map((name) => new File([name], name));
+
+/** A session that has a project with a title on V1, and what is needed to import into it. */
+function open() {
+  const store = new ProjectStore();
+  store.initIfEmpty({ name: 'Trip' });
+  const meta: { role: Role; user: { name: string } } = { role: 'owner', user: { name: 'Ada' } };
+  const player = { getFrame: () => 0, getState: () => ({ range: null }), seek: () => {}, pause: () => {} };
+  const state = { meta: { ...meta, player }, destroyed: false };
+  const session = Object.assign(Object.create(Session.prototype) as Session, state, {
+    store,
+    review: new ReviewStore(),
+    media: { connected: false, import: async () => 'saved', get: () => ({}) },
+    getMeta: () => session.meta,
+    canProxy: () => false,
+  }) as unknown as Omit<Session, 'meta'> & typeof state;
+  setCurrentSession(session as unknown as Session);
+  cmd.addText({ content: 'Hello' });
+  const title = Object.keys(store.get().clips)[0];
+  const type = (opacity: number): void => store.commit([{ op: 'updateClip', id: title, patch: { opacity } }]);
+  const pool = (): string[] =>
+    Object.values(store.get().assets)
+      .map((a) => a.name)
+      .sort();
+  /** The files on the timeline, in order. */
+  const laid = (): string[] => {
+    const { clips, assets } = store.get();
+    return Object.values(clips)
+      .filter((c) => c.assetId !== null)
+      .sort((a, b) => a.start - b.start)
+      .map((c) => assets[c.assetId!]?.name ?? 'a file that is gone');
+  };
+  return { store, session, title, type, pool, laid, opacity: () => store.get().clips[title]?.opacity };
+}
+
+afterEach(() => {
+  vi.mocked(toast).mockClear();
+  reading.clear();
+  setCurrentSession(null);
+  useUI.getState().set({ selection: [], seqPath: [], revealAsset: null });
+});
+
+describe('importing several files', () => {
+  it('is one step, and the edits made while they are read are steps of their own', async () => {
+    const { store, type, pool, opacity } = open();
+    const done = cmd.importFiles(files('a.png', 'b.png', 'c.png'));
+    await read('a.png');
+    type(0.5);
+    await read('b.png');
+    type(0.4);
+    await read('c.png');
+    expect(await done).toHaveLength(3);
+    expect(said()).toEqual(['Imported 3 files']);
+
+    store.undo();
+    expect([pool(), opacity()]).toEqual([['a.png', 'b.png', 'c.png'], 0.5]);
+    store.undo();
+    expect([pool(), opacity()]).toEqual([['a.png', 'b.png', 'c.png'], 1]);
+    store.undo();
+    expect([pool(), opacity()]).toEqual([[], 1]);
+  });
+
+  it('comes to its end when it is undone, and says how much is missing', async () => {
+    const { store, title, pool } = open();
+    const done = cmd.importFiles(files('a.png', 'b.png', 'c.png', 'd.png'));
+    await read('a.png');
+    store.undo();
+    expect(pool()).toEqual([]);
+    await read('b.png');
+    expect(await done).toEqual([]);
+    expect(said()).toEqual(['The import was undone, so 3 more files were not imported.']);
+    expect(pool()).toEqual([]);
+    // The step before it is still there, whole, and the import can be made again.
+    store.redo();
+    expect(pool()).toEqual(['a.png']);
+    store.undo();
+    store.undo();
+    expect(store.get().clips[title]).toBeUndefined();
+  });
+
+  it('counts and hands on only what is there at the end', async () => {
+    const { store, pool } = open();
+    const done = cmd.importFiles(files('a.png', 'b.png'));
+    await read('a.png');
+    const [first] = Object.keys(store.get().assets);
+    // Somebody else throws it out again.
+    store.commit([{ op: 'removeAsset', id: first }], { undoable: false });
+    await read('b.png');
+    expect((await done).map((a) => a.name)).toEqual(['b.png']);
+    expect(said()).toEqual(['Imported 1 file']);
+    expect(pool()).toEqual(['b.png']);
+  });
+
+  it('goes no further once this person may not edit any more, or has left the project', async () => {
+    const one = open();
+    let done = cmd.importFiles(files('a.png', 'b.png'));
+    await read('a.png');
+    one.session.meta = { ...one.session.meta, role: 'viewer' };
+    await read('b.png');
+    await done;
+    expect(one.pool()).toEqual(['a.png']);
+    expect(said()[0]).toBe('You have view-only access to this project. 1 more file was not imported.');
+
+    vi.mocked(toast).mockClear();
+    const two = open();
+    done = cmd.importFiles(files('a.png', 'b.png'));
+    await read('a.png');
+    two.session.destroyed = true;
+    setCurrentSession(null);
+    await read('b.png');
+    await done;
+    expect(two.pool()).toEqual(['a.png']);
+    expect(said()).toEqual(['1 more file for “Trip” was not imported, because the project was closed.']);
+  });
+
+  it('is asked about when the page is closed before the last one has been read', async () => {
+    open();
+    const done = cmd.importFiles(files('a.png', 'b.png'));
+    await read('a.png');
+    expect(atStake()).toEqual(['import']);
+    await read('b.png');
+    await done;
+    expect(atStake()).toEqual([]);
+  });
+});
+
+describe('files dropped on the timeline', () => {
+  const spot = (store: ProjectStore) => {
+    const track = Object.values(store.get().tracks).find((t) => t.kind === 'video' && t.order === 1)!;
+    return { seq: store.looking(), trackId: track.id, frame: 40, ripple: false, linked: true, other: false };
+  };
+
+  it('are one step with their clips, and what was edited meanwhile is not in it', async () => {
+    const { store, type, pool, laid, opacity } = open();
+    const done = cmd.importFiles(files('a.png', 'b.png'), spot(store));
+    await read('a.png');
+    type(0.5);
+    store.commit([{ op: 'setMarker', marker: { id: 'm', frame: 9, name: 'x', color: '#fff', note: '' } }]);
+    const { clips } = store.get();
+    await read('b.png');
+    await done;
+    expect(said()).toEqual(['Added 2 files to the timeline']);
+    expect(Object.keys(store.get().clips)).toHaveLength(3);
+    // The clips went by what was there at the end, so they are the first to go, with their files.
+    store.undo();
+    expect(store.get().clips).toEqual(clips);
+    expect([pool(), opacity(), Object.keys(store.get().markers)]).toEqual([[], 0.5, ['m']]);
+    store.undo();
+    store.undo();
+    expect(opacity()).toBe(1);
+    store.redo();
+    store.redo();
+    store.redo();
+    expect(pool()).toEqual(['a.png', 'b.png']);
+    expect(laid()).toEqual(['a.png', 'b.png']);
+  });
+
+  it('are not laid down when the import was undone, nor where a file is gone again', async () => {
+    const { store, title, laid } = open();
+    let done = cmd.importFiles(files('a.png', 'b.png'), spot(store));
+    await read('a.png');
+    store.undo();
+    await read('b.png');
+    await done;
+    expect(Object.keys(store.get().clips)).toEqual([title]);
+
+    done = cmd.importFiles(files('a.png', 'b.png'), spot(store));
+    await read('a.png');
+    const [first] = Object.keys(store.get().assets);
+    store.commit([{ op: 'removeAsset', id: first }], { undoable: false });
+    await read('b.png');
+    await done;
+    expect(laid()).toEqual(['b.png']);
+  });
+
+  it('are one step with the captions that were dropped along with them', async () => {
+    const { store, title, pool } = open();
+    const srt = new File(['1\n00:00:01,000 --> 00:00:02,000\nHi there\n'], 'x.srt');
+    const done = cmd.importFiles([srt, ...files('a.png')], spot(store));
+    await read('a.png');
+    await done;
+    expect(Object.keys(store.get().clips)).toHaveLength(3);
+    store.undo();
+    expect(pool()).toEqual([]);
+    expect(Object.keys(store.get().clips)).toEqual([title]);
+  });
+});

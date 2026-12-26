@@ -220,9 +220,10 @@ at the same time.
   files go on the timeline in the order shown
 - The media pool has a selection like a file manager's (click, `Shift`, `Ctrl`, `Ctrl+A`, `Space`
   from the keyboard). A drag or the `+` takes the selected files to the timeline end to end. Files
-  dropped from the computer onto the timeline are imported and laid down there in one step, and
-  `Delete` removes them, after asking when there are several or one is in use. “Remove unused
-  media…” clears the pool of every file no clip uses, in one undoable step
+  dropped from the computer onto the timeline are imported and laid down there in one step, whatever
+  is edited while they are being read, and undoing that step before the last of them has been read
+  ends the import. `Delete` removes files, after asking when there are several or one is in use.
+  “Remove unused media…” clears the pool of every file no clip uses, in one undoable step
 - Replace or relink the file behind any asset; every clip follows, in one undo step. A file dropped
   on a clip with `Alt` held takes the place of that one clip's media and keeps everything that was
   done to the clip, as does “Replace selected clip with this” in the file's menu. “Reveal in media

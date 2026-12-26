@@ -21,6 +21,7 @@ import {
   type ControlMessage,
   type DocKind,
   type Edit,
+  type OpenStep,
   type PresenceNews,
   type PresenceState,
   type PresenceUser,
@@ -29,7 +30,7 @@ import {
   type Role,
 } from '@tandem/core';
 import { Player, probeFile, proxySize, type MediaResolver } from '@tandem/engine';
-import { ACCESS_NAME, mayEdit, refuseEdit } from '../state/access';
+import { ACCESS_NAME, mayEdit, refusalNotice, refuseEdit } from '../state/access';
 import {
   followSequences,
   goToPeer,
@@ -2482,22 +2483,47 @@ export class Session {
 
   // ─────────────────────────────────────────────────────────────── media ──
 
-  /** Import files into the media pool. Returns the created assets. */
-  async importFiles(files: File[], folderId: string | null = null): Promise<Asset[]> {
+  /**
+   * Import files into the media pool. They are one step to undo, whatever else is done while they
+   * are read: `step`, which more can be put into that belongs to the import. Returns the assets that
+   * are in the project at the end. When the step is taken back meanwhile, that is the end of the
+   * import, and there are none.
+   */
+  async importFiles(
+    files: File[],
+    { folderId = null, step = this.store.openStep() }: { folderId?: string | null; step?: OpenStep } = {},
+  ): Promise<Asset[]> {
     if (!this.canEdit) {
       refuseEdit(this.meta, 'error');
       return [];
     }
+    // Until a file has been read, the device has nothing of it.
+    const read = guardLeaving(() => 'import');
+    try {
+      return await this.takeIn(files, folderId, step);
+    } finally {
+      read();
+    }
+  }
+
+  private async takeIn(files: File[], folderId: string | null, step: OpenStep): Promise<Asset[]> {
     const created: Asset[] = [];
     // The pool has the newest import on top, and below each other the files of one in the order
     // they were chosen in: each counts as a moment older than the one chosen before it.
     const came = importedAt(Object.values(this.store.get().assets), files.length, Date.now());
-    for (const file of files) {
+    for (const [i, file] of files.entries()) {
       try {
         const probe = await probeFile(file);
+        const thumb = await fitPoster(probe.asset.thumb);
+        // Reading the file took a while, and the project has gone on meanwhile.
+        const over = this.endOfImport(step, files.length - i);
+        if (over) {
+          toast(over, 'info');
+          break;
+        }
         const asset: Asset = {
           ...probe.asset,
-          thumb: await fitPoster(probe.asset.thumb),
+          thumb,
           id: newId(),
           folderId,
           createdAt: came - created.length,
@@ -2508,14 +2534,26 @@ export class Session {
         // The file serves the asset from memory at once, so it joins the pool now instead of
         // after every file of the batch has been copied to the device. One undo step for the batch.
         this.keep(asset, file);
-        this.store.commit([{ op: 'addAsset', asset }], { merge: created.length > 0 });
+        this.store.commit([{ op: 'addAsset', asset }], { into: step });
         created.push(asset);
         for (const w of probe.warnings) toast(w, 'error');
       } catch (err) {
         toast(err instanceof Error ? err.message : `Could not import ${file.name}`, 'error');
       }
     }
-    return created;
+    // Somebody can have taken out one of the first while the last were read.
+    const { assets } = this.store.root();
+    return created.filter((a) => assets[a.id]);
+  }
+
+  /** Why the `left` files of an import that are still to come do not come any more, or null while they do. */
+  private endOfImport(step: OpenStep, left: number): string | null {
+    const [more, were] = left === 1 ? ['1 more file', 'was'] : [`${left} more files`, 'were'];
+    if (this.destroyed)
+      return `${more} for “${this.store.root().settings.name}” ${were} not imported, because the project was closed.`;
+    if (!this.canEdit) return `${refusalNotice(this.meta)} ${more} ${were} not imported.`;
+    if (this.store.takenBack(step)) return `The import was undone, so ${more} ${were} not imported.`;
+    return null;
   }
 
   /** Hand an imported file to the media store, and say so if the device cannot keep it. */

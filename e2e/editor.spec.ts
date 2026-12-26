@@ -941,24 +941,25 @@ test.describe('editing from the keyboard', () => {
     expect(halfway.steps).toBe(before.steps + 1);
 
     // A file that was on its way in arrives while the button is still down. It is a step of its
-    // own to undo, and the rest of the drag is recorded with it.
+    // own to undo, and so is the rest of the drag.
     await importFixtures(page, ['green.png']);
     await expect.poll(async () => (await state()).assets).toBe(before.assets + 1);
     await dragTo(5);
     await dragTo(7);
     await page.mouse.up();
     const after = await state();
-    expect(after).toMatchObject({ into: 10, steps: before.steps + 2, assets: before.assets + 1 });
+    expect(after).toMatchObject({ into: 10, steps: before.steps + 3, assets: before.assets + 1 });
     expect(after.start).toBeLessThan(halfway.start);
 
-    // Each of the two steps takes back its part of the drag, and the note goes with the shot.
+    // Each step takes back its part of the drag, or the file, and the note goes with the shot.
+    await page.evaluate(() => (window as any).tandem.cmd.undo());
+    expect(await state()).toEqual({ ...halfway, steps: before.steps + 2, assets: before.assets + 1 });
     await page.evaluate(() => (window as any).tandem.cmd.undo());
     expect(await state()).toEqual(halfway);
     await page.evaluate(() => (window as any).tandem.cmd.undo());
     expect(await state()).toEqual(before);
     expect(await notes(page)).toEqual({ 'Hold this a beat longer': 250 });
-    await page.evaluate(() => (window as any).tandem.cmd.redo());
-    await page.evaluate(() => (window as any).tandem.cmd.redo());
+    for (let i = 0; i < 3; i++) await page.evaluate(() => (window as any).tandem.cmd.redo());
     expect(await state()).toEqual(after);
   });
 

@@ -351,6 +351,13 @@ each compound clip is gone through like the main timeline, whether anyone has it
 else's alone. Continuous gestures (dragging a slider) commit with `merge: true` and collapse into
 one step; `beginGesture()` starts the next.
 
+What is written bit by bit while the person goes on working, as an import is whose files come in one
+after the other, is committed `into` a step of its own (`openStep()`). That step stays where it is
+among the others, none of which becomes part of it, and what has been undone meanwhile can still be
+made again. With `last` it is the last step from then on: for edits that go by what the project is
+by now, such as the clips of files that were dropped on the timeline. Once it has been taken back
+nothing more is written into it, and whoever still has something for it asks `takenBack` and stops.
+
 `ProjectStore.undo()` and `redo()` take back, or make again, one of your steps per call, and say
 what came of it (`StepOutcome`). There is one history for all timelines of the project, whichever
 is open. Between your step and its undo other people have been editing, and the store decides what
@@ -1229,8 +1236,9 @@ when it starts.
   replaced: the sound of a picture that goes is cleared with it, and `cmd.sayReplaced` names what is
   gone, with an Undo that takes back that step or nothing. Files from the computer have no length
   while they are held (the browser tells only their types), so their place is kept as a `Spot` and
-  judged again once they are imported. They replace nothing. Paste, “+” and the source monitor clear
-  the way through the same `makeWay` and name what is gone the same way.
+  judged again once they are imported. They replace nothing, and their clips are part of the import's
+  step (`openStep`). Paste, “+” and the source monitor clear the way through the same `makeWay` and
+  name what is gone the same way.
 - **A playhead at rest may stand past the end**, up to `playheadLimit` (`packages/core/src/query.ts`),
   and nothing may take `frame <= sequenceEnd` for granted. The end itself is the frame after the last
   one; whoever draws or looks up a picture there goes through `pictureFrame`, which gives the last
