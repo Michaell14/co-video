@@ -2335,8 +2335,13 @@ export class Session {
         refused.push(refusalOf(file.name, err));
       }
     }
-    if (!this.destroyed) importReports.tell({ total: files.length + beside.total, refused, flawed });
+    this.say({ total: files.length + beside.total, refused, flawed });
     return created;
+  }
+
+  /** Say what there is to say of an import. Of one that ends after the project was left, nobody asks. */
+  private say(outcome: ImportOutcome): void {
+    if (!this.destroyed) importReports.tell(outcome);
   }
 
   /** Hand an imported file to the media store, and say so if the device cannot keep it. */
@@ -2405,7 +2410,7 @@ export class Session {
         ...repointEdits(this.store.get(), assetId, asset.id),
         { op: 'removeAsset', id: assetId },
       ]);
-      importReports.tell({
+      this.say({
         total: 1,
         refused: [],
         flawed: [{ asset, undecodable: probe.undecodable }],
@@ -2418,7 +2423,7 @@ export class Session {
       }
       return asset;
     } catch (err) {
-      importReports.tell({
+      this.say({
         total: 1,
         refused: [refusalOf(file.name, err)],
         flawed: [],

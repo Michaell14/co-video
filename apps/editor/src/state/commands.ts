@@ -92,7 +92,7 @@ import {
 import { renderStill, Sound, soundEnd, VoiceRecorder } from '@tandem/engine';
 import { navigate } from '../App';
 import { fitPanels, windowSize } from '../features/editor/layout';
-import type { Refused } from '../features/library/importReport';
+import { importReports, type Refused } from '../features/library/importReport';
 import { placeAssets } from '../features/library/pool';
 import { keyframeTimes } from '../features/timeline/keyframes';
 import { selectedLayers } from '../features/viewer/selectedLayers';
@@ -2201,10 +2201,11 @@ export const cmd = {
       else refused.push({ file: f.name, kind: text === null ? 'unread' : 'captions', format: null });
     }
     if (!media.length && !refused.length) return [];
+    const said = importReports.get();
     const assets = await s.importFiles(media, null, { total: subs.length, refused });
     revealImported(assets);
-    // Of an import in which some were refused, the message about them says how many came in.
-    if (assets.length && assets.length === media.length)
+    // Where there was something to say of a file, the message about that says how many came in.
+    if (assets.length && importReports.get() === said)
       toast(`Imported ${assets.length} file${assets.length > 1 ? 's' : ''}`, 'success');
     // Footage beyond 1080p is where proxies start to pay off: offer, never impose.
     if (assets.some((a) => s.canProxy(a) && Math.min(a.width, a.height) > 1100)) {

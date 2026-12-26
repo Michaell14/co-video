@@ -259,6 +259,8 @@ test('a file that was cut off says so in the pool, on the clip, in the viewer an
   await newProject(page);
   await bring(page, [cutOff('interview.mp4')]);
   await expect(report(page)).toContainText('File imported, with a problem');
+  // Said once: the notice of an import in which all went well is left out.
+  await expect(page.locator('.toast')).toHaveCount(0);
   await expect(report(page)).toContainText('Replace media…');
   await layOut(page, ['interview.mp4']);
   await page.keyboard.press('Shift+z');
