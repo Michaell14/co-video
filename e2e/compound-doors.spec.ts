@@ -12,6 +12,7 @@ import {
   makeClip,
   makeCompound,
   parseProjectFile,
+  playheadLimit,
   sequenceEnd,
   tracksOf,
   viewOf,
@@ -233,7 +234,7 @@ test.describe('compound clips: going in and out', () => {
     await page.evaluate(() => (window as any).tandem.cmd.goEnd());
     expect((await where(page)).frame).toBe(180);
     await page.evaluate(() => (window as any).tandem.cmd.seek(100_000));
-    expect((await where(page)).frame).toBe(sequenceEnd(within));
+    expect((await where(page)).frame).toBe(playheadLimit(within));
     expect(sequenceEnd(within)).toBe(180);
 
     // The viewer shows the inside alone: the blue solid at 150, which the main timeline has

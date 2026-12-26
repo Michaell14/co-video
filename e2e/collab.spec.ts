@@ -345,7 +345,14 @@ test.describe('collaboration', () => {
     await setRate(page, '24 fps');
     await expect
       .poll(() => view(b))
-      .toEqual({ fps: 24, frame: 232, range: { in: 24, out: 120 }, ppf: zoom / (24 / 30), comments: [72] });
+      .toEqual({
+        fps: 24,
+        frame: 232,
+        range: { in: 24, out: 120 },
+        // The way there goes over another rate, and rounds on it.
+        ppf: expect.closeTo(zoom / (24 / 30), 9),
+        comments: [72],
+      });
 
     await ctxB.close();
   });
