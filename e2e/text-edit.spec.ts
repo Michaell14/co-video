@@ -1149,7 +1149,8 @@ test.describe('typing into a title is one step, seen by everyone', () => {
     await page.keyboard.type('x');
     await write(guest, [{ op: 'removeClip', id }]);
     await expect(field(page)).toHaveCount(0);
-    await expect(toast(page, 'This title was removed.')).toBeVisible();
+    // By name, once the other has heard what is held here.
+    await expect(toast(page, /This title was removed\.|removed this title\./)).toBeVisible();
     expect(await typing(page)).toBeNull();
     expect(await editor(page)).toMatchObject({ clips: 0 });
     // A letter typed on is nobody's. From Escape on the keys are the editor's again, and nothing

@@ -1,6 +1,6 @@
 /** What is said of a title that went away from under someone who was typing into it. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { MAIN, deleteSequence, type ProjectStore, type Role } from '@tandem/core';
+import { MAIN, deleteSequence, type PresenceNews, type ProjectStore, type Role } from '@tandem/core';
 import { setCurrentSession } from '../src/session/hooks';
 import type { Session } from '../src/session/session';
 import { LOCKED_TRACK } from '../src/state/commands';
@@ -9,12 +9,12 @@ import { useUI } from '../src/state/ui';
 import { compound, staged } from './compound-stage';
 
 /** As much of a session as is asked: the project, what this person may do, and who else is there. */
-function open(store: ProjectStore, role: Role = 'owner', newer = false) {
+function open(store: ProjectStore, role: Role = 'owner', newer = false, news?: PresenceNews[]) {
   const session = {
     store,
     canEdit: (role === 'owner' || role === 'editor') && !newer,
     getMeta: () => ({ role, newer }),
-    peers: { get: () => [{ clientId: 7, user: { name: 'Ann' }, playhead: 0 }] },
+    peers: { get: () => [{ clientId: 7, user: { name: 'Ann' }, role: 'editor', playhead: 0, news }] },
   };
   setCurrentSession(session as unknown as Session);
 }
@@ -53,6 +53,23 @@ describe('why a title went', () => {
     expect(whyTitleWent('cap', MAIN)).toBe('This title is now inside “Words”.');
     // One that was typed into inside “Scene”, and is on the main timeline now.
     expect(whyTitleWent('a', seq)).toBe('This title is now on the main timeline.');
+  });
+
+  it('names whoever says that it was them', () => {
+    const { store, seq } = staged();
+    open(store, 'owner', false, [{ id: 'n', kind: 'took', ids: ['a', 'cap'] }]);
+    compound(store, ['cap'], 'Words');
+    expect(whyTitleWent('cap', MAIN)).toBe('Ann put this title inside “Words”.');
+    expect(whyTitleWent('a', seq)).toBe('Ann put this title on the main timeline.');
+    store.undo();
+    store.commit([{ op: 'removeTrack', id: 'v1' }]);
+    expect(whyTitleWent('cap', MAIN)).toBe('Ann removed the track of this title.');
+    store.undo();
+    store.commit([{ op: 'removeClip', id: 'cap' }]);
+    expect(whyTitleWent('cap', MAIN)).toBe('Ann removed this title.');
+    // Another title, and nobody has said a word about it.
+    store.commit([{ op: 'removeClip', id: 'b' }]);
+    expect(whyTitleWent('b', MAIN)).toBe('This title was removed.');
   });
 
   it('is left to what says that its compound clip was removed', () => {

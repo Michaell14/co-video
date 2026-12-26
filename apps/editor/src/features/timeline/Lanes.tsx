@@ -85,6 +85,7 @@ import { mediaAvailable } from '../../state/media';
 import { commit } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { shortcutOf, spaceOperates } from '../../state/shortcuts';
+import { lettingGo } from '../../state/takenAway';
 import { useUI } from '../../state/ui';
 import { cx, openContextMenu, tip, toast, type MenuEntry } from '../../ui/core';
 import { insideRect, onDrop, refuseDrop, useDrag, type DragPayload } from '../../ui/dnd';
@@ -1182,6 +1183,16 @@ export function Lanes({ lanes, height, width, live }: Props) {
     endDrop();
     hover();
   };
+  // What is dragged can be taken away by somebody else meanwhile. Who did is said by the watch.
+  useEffect(() =>
+    lettingGo({
+      ids: () => {
+        const d = drag.current;
+        return d ? ('ids' in d ? d.ids : 'id' in d ? [d.id] : []) : [];
+      },
+      letGo: () => finish(null, true),
+    }),
+  );
   const shown = useRef(live.seq);
   useLayoutEffect(() => {
     if (shown.current === live.seq) return;

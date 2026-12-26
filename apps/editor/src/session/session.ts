@@ -37,6 +37,7 @@ import {
   selectedElsewhere,
   showsTheSame,
 } from '../state/sequences';
+import { watchTaken } from '../state/takenAway';
 import { noticeOf, trackChanges } from '../state/told';
 import { useUI, type SeqLevel } from '../state/ui';
 import { confirm } from '../ui/confirm';
@@ -729,6 +730,7 @@ export class Session {
       // After the session's own: by the time a compound clip that went takes the person back to
       // the main timeline, the player has the view the store fell back to.
       followSequences(this),
+      watchTaken(this),
       useUI.subscribe((s, prev) => {
         if (s.preview !== prev.preview) this.pushProjectToPlayer();
         if (s.selection !== prev.selection) {
@@ -1987,6 +1989,16 @@ export class Session {
   /** Let everybody in the project know of something this person did, once, and this person too. */
   private tell(item: Item): void {
     this.showNews(null, this.news.tell(item));
+  }
+
+  /** Tell whoever has `ids` in hand that this person took them away: see `watchTaken`. */
+  took(ids: string[]): void {
+    this.news.tell({ kind: 'took', ids });
+  }
+
+  /** This person, as the others know them: by the same id in every tab. */
+  get self(): PresenceUser {
+    return this.meta.user;
   }
 
   private showNews(who: string | null, item: PresenceNews): void {
