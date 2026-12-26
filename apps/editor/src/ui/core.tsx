@@ -1778,7 +1778,9 @@ function ToastCard({
     }
     dismiss(t.id);
   }, [dismiss, t.id]);
-  const watch = t.action?.watch;
+  // One that is leaving has been pressed, and the keyboard was dealt with then. A key that comes
+  // after a press with the pointer would bring it back to where nobody is any more.
+  const watch = leaving ? undefined : t.action?.watch;
   useEffect(() => watch?.(go), [watch, go]);
   const held = hovered || focused || waiting;
   const left = useRef(toastLife(t));
