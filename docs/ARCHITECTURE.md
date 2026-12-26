@@ -671,7 +671,9 @@ for each layer, bottom to top
     source texture
       → input transform + grade        (one pass; skipped when neutral)
       → layer-space effects            (at the source's on-screen size)
-      → transform into the frame       (anti-aliased quad, crop, mask)
+      → look                           (a grade and effects under one name, mixed in by its strength)
+      → transform into the frame       (anti-aliased quad, crop, mask), over a blurred copy of the
+                                        picture where the clip is on one
       → frame-space effects            (shadows, outlines: may paint outside the source)
       → blend onto the accumulator     (fixed-function for Normal, shader for 17 other modes)
 accumulator → output transform → canvas   or   → packed 10-bit Y'CbCr for HDR encode
@@ -708,6 +710,18 @@ untouched compound clip on a timeline, so what a person sees inside is what ever
 Plain clips made into a compound clip look as they did, to the pixel; `e2e/engine-compound.spec.ts`
 compares the two.
 
+**A clip on a blurred copy of itself** (`fit: 'blur'`) is laid out as one that is shown whole. Under
+it the compositor puts its picture once more, as it is after its look: filling the frame, blurred by
+8 % of the shorter side and at three quarters of its light, drawn at a quarter of the frame's size
+(`drawBackdrop`). Both go onto a target of their own first, so they fade, blend and come through a
+transition as one, and frame effects are done to the clip alone: its shadow falls on the copy. The
+copy is what the clip lies on, so it stands still. It is mirrored, turned by quarters and cropped as
+the clip is, and does not go along with keyframes, a zoom or a tilt. It costs about one full frame
+more, and nothing where the clip fills the frame (`hasBackdrop`). A clip somebody can see through in
+places does not count as one that does, however large it is: one with a mask or a crop, one with an
+effect that can leave clear places (`clears` in its definition, held to what is drawn by
+`engine-render.spec.ts`), and every picture that is not a JPEG.
+
 Internal buffers store row 0 at the top of the picture and are never flipped; only the final blit
 to the canvas flips. `readPixels` therefore returns rows in image order.
 
@@ -738,7 +752,74 @@ remembered per context, so a shader that could not be built on a context that wa
 tried again on the next one.
 
 Because definitions are data, the inspector builds its controls from the schema, the library
-renders its thumbnails with the real shader, and the test suite compiles and draws every entry.
+renders its thumbnails with the real shader, and the test suite compiles and draws every entry. Two
+flags say what cannot be read from a schema, and that suite holds both to what is drawn: `neutral`,
+an effect that changes nothing until one of its controls is moved, and `clears`.
+
+### Looks
+
+A look is a grade and up to three effects under one name (`LOOKS` in `packages/core/src/looks.ts`).
+A clip holds only which one it has and how strong it is, so **the values of a look that has been
+released are never changed**: finished films would change with them. A better version of one gets an
+id of its own. `packages/core/test/fixtures/looks.json` holds what was released, and every parameter
+is given, so that a new default of an effect changes no look either.
+
+In the document a look is an entry among the effects of its clip, always under the id `look`. That
+makes one look to a clip a property of the document and not a promise of the editor: two people who
+give a clip a look at the same moment write the same keys. Everything that is done with effects is
+done with it (copying, splitting, keyframes, undo, files). What it costs is that a few places have
+to know it:
+
+- lists and counts of effects have to leave it out (`effectsOf`);
+- an effect that is copied to another clip gets a new id there, and a look keeps its own;
+- keyframes of its strength can be left behind, where one person takes the look off while another
+  animates it, and would take hold of the next one. So `withLook` removes them when it gives a look
+  to a clip that has none. Always write looks through `withLook` and `withLookOf`.
+
+An entry of type `look` under any other id is not drawn. A look the build does not know is kept, and
+not drawn. A project with a look in it has layout 4.
+
+The compositor draws it after the last effect of the clip that is not a frame effect, wherever it
+stands in the list: a key still finds the green that was filmed, and black bars stay black. The
+grade of the person is never touched, the look lies over it. Below full strength the result is mixed
+with the picture as it was (`lookPass`), so half is half for the eye with every look, and 0 is the
+very picture without one. The curves of a look act from black to diffuse white on an HDR timeline
+too.
+
+**Trying one on** writes nothing. `Player.tryLook` hands the compositor clips and a look with each
+frame, and it draws them as if `withLook` had been written; `endTry` ends it. The player keeps it,
+and not the compositor, so it outlasts a lost context. An export has a compositor of its own and
+never sees it. `Player.picture` renders the last frame once more, small, and with the looks of some
+clips left out: the canvas and the scopes keep theirs, and no frame counts as drawn. That is the
+picture the tiles of the library put each look over, with `Compositor.showLook` on a compositor of
+their own.
+
+### Titles and the shape of the frame
+
+The size of a title counts from the height of the frame, and a line is as wide as its letters make
+it, so a frame of another shape can cut it off. `packages/engine/src/titles.ts` decides about that,
+by the same measures a title is drawn by, and the typefaces have to be there first (`titleFonts`):
+
+- `presetText`: how large a title of the library is in a frame. In a wide one it is what the table
+  says.
+- `typed`: a line without a wrap width that outgrows the frame while it is typed gets one.
+- `placeTitles`: where the titles of a film go when the frame gets another shape. Only those are
+  touched that were inside and would not be any more, and captions on the safe edge (`captionEdge`),
+  which go to that of the new frame. A size only ever gets smaller, titles of one track that look
+  alike keep one size, and keyframes are not written.
+
+What a title was before is kept in it (`text.fitted`: the frame it was made for, its size and place
+there, and as they were left). The next change of shape starts from that, so going from wide to
+upright and back gives back what was there, a day later and for somebody else too. It counts only
+while the title stands as it was left and would have fitted the old frame.
+`apps/editor/src/state/shape.ts` puts this into edits: whatever changes the size of the frame has to
+do it through `setFrame` there.
+
+A caption can grow upwards (`text.grow`): then its `y` is where the lower edge of its last line
+stands, and `layoutLayer` moves the drawing up by what lies below it (`growthOf`). Everything that
+asks for the box of a layer follows by itself. What asks for the middle of a title has to take the
+middle of its box, and not the clip's `y`. `regrow` turns it on and off without anything moving on
+the screen.
 
 ### Colour
 
@@ -1196,6 +1277,14 @@ when it starts.
   `cmd.setRampPoints` as a step of its own. A drag finds its point again by its place in the ramp
   at every move, so a point somebody else removes meanwhile stays removed and a drag whose own
   point is gone simply ends.
+- **One search** (`features/search/find.ts`) finds things by their name, by what else people call
+  them (`words.ts`, one line to a thing) and by their description, in that order. It takes either
+  spelling, plurals and words that say nothing in its stride, and allows for a slip of the hand only
+  where nothing was found as typed. `apps/editor/test/words.test.ts` fails when something new has no
+  words, or words are left of something that is gone.
+- **Tiles with a picture to draw are drawn by one queue** (`features/library/drawQueue.ts`): when
+  they are on the screen or nearly, one in each animation frame, the ones in the middle first, and
+  not again until what they show has changed. `useDrawnTile` is all a tile needs.
 - **Media** is stored in the Origin Private File System. Thumbnails and waveform peaks are
   generated lazily by priority — what is on screen now is always computed before what you have
   scrolled past.
@@ -1433,3 +1522,5 @@ bundle; the editor chunk is warmed in the background while you choose a project.
 
 The engine tests run through a bare "lab" page (`apps/editor/lab.html`) that exposes the engine
 without the editor around it. WebGL runs on SwiftShader, so the suite needs no GPU.
+`e2e/picture-kit.ts` paints the pictures the tests of looks, fits and titles need, and measures what
+was drawn of them.
