@@ -1559,6 +1559,7 @@ export class Session {
     }
     // What the session shows as its connection is that of the project; comments ride along.
     if (kind !== 'project') return;
+    if (connected) this.store.connectedAnew();
     // An open socket settles what the failed attempts before it left in doubt.
     const settled = connected
       ? { online: true, away: null, busy: false, denied: false, deniedBy: null }
