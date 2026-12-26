@@ -1080,6 +1080,26 @@ export async function exportProject(
       timings.audio += (performance.now() - a0) / 1000;
     }
   };
+  /**
+   * A file of this device can go while it is exported: the stick it was on is pulled out, or the browser
+   * clears its copy away. Of those that `problems` are about it is let go here, so that it is asked for
+   * anew: there may be another copy, on the device or on the server. True when one has gone, and what was
+   * made without it is to be made again.
+   */
+  const letGo = async (problems: readonly { assetId: string; reason: string }[]): Promise<boolean> => {
+    const broken = problems.filter((p) => p.reason === 'decode-error' || p.reason === 'undecodable');
+    let gone = false;
+    for (const id of new Set(broken.map((p) => p.assetId))) {
+      if (!(await library.hasGone(id))) continue;
+      if (sources) sources.resetAsset(id);
+      else library.invalidate(id);
+      gone = true;
+    }
+    // They read from what was closed just now, or are ahead of the sound that is to be made again.
+    if (gone) audioRuns.dispose();
+    check();
+    return gone;
+  };
   const pumpAudioInner = async (upToSec: number, flush: boolean) => {
     if (!audioSource) return;
     while (audioRenderedTo < durationSec && (flush || audioRenderedTo + AUDIO_CHUNK_SECONDS <= upToSec)) {
@@ -1088,24 +1108,30 @@ export async function exportProject(
       if (audioOnly) report('rendering', Math.round(audioRenderedTo * outFps));
       const len = Math.min(AUDIO_CHUNK_SECONDS, durationSec - audioRenderedTo);
       const chunkFrame = startFrame + Math.round(audioRenderedTo * projFps);
-      const buf = await renderAudioChunk(
-        project,
-        library,
-        startSec + audioRenderedTo,
-        len,
-        project.settings.sampleRate,
-        undefined,
-        (p) => {
-          const frame = soundPlace(p, chunkFrame);
-          if (frame !== null) log.add({ ...p, part: 'audio' }, frame);
-        },
-        audioRuns,
-        signal,
-        speech,
-      ).catch((err: unknown) => {
-        check();
-        throw err;
-      });
+      let problems: AudioProblem[];
+      let buf: AudioBuffer;
+      do {
+        problems = [];
+        buf = await renderAudioChunk(
+          project,
+          library,
+          startSec + audioRenderedTo,
+          len,
+          project.settings.sampleRate,
+          undefined,
+          (p) => problems.push(p),
+          audioRuns,
+          signal,
+          speech,
+        ).catch((err: unknown) => {
+          check();
+          throw err;
+        });
+      } while (await letGo(problems));
+      for (const p of problems) {
+        const frame = soundPlace(p, chunkFrame);
+        if (frame !== null) log.add({ ...p, part: 'audio' }, frame);
+      }
       audioRenderedTo += len;
       const mastered = mastering.pass(buf, audioRenderedTo >= durationSec);
       if (mastered) await audioSource.add(mastered);
@@ -1118,7 +1144,17 @@ export async function exportProject(
     if (files.every((id) => speech.known(id))) return;
     const off = speech.subscribe(() => report('preparing', 0, speech.progress()));
     try {
-      await speech.ready(files, signal);
+      for (let ids = files; ids.length;) {
+        await speech.ready(ids, signal);
+        // One that has gone meanwhile was listened to for as long as it was there: once more, then.
+        const gone: string[] = [];
+        for (const id of ids) if (await library.hasGone(id)) gone.push(id);
+        for (const id of gone) {
+          library.invalidate(id);
+          speech.forget(id);
+        }
+        ids = gone;
+      }
     } finally {
       off();
       check();
@@ -1140,7 +1176,9 @@ export async function exportProject(
         const frame = startFrame + Math.min(endFrame - startFrame - 1, Math.floor(t * projFps + 1e-6));
         const desc = resolveFrame(project, frame);
         const p0 = performance.now();
-        const problems = await sources.prepare(project, desc, true, settings.width, settings.height);
+        let problems: SourceProblem[];
+        do problems = await sources.prepare(project, desc, true, settings.width, settings.height);
+        while (await letGo(problems));
         // What the picture does not come back from before the last frame is the rest of it.
         const last = i === totalFrames - 1;
         for (const p of problems) log.add(last && p.lost ? { ...p, lost: 'rest' } : p, frame);

@@ -625,6 +625,101 @@ test('a part of a file that cannot be read costs that part, as damage does', asy
   expect(r.gone).toEqual([]);
 });
 
+test('an export looks for another copy of a file that goes from the device meanwhile', async ({ page }) => {
+  await openWith(page, 'testsrc.mp4', readFileSync(join(FIXTURES, 'testsrc.mp4')));
+  const r = await page.evaluate(async (settings) => {
+    const { lab, kit } = window as any;
+    const { engine } = lab;
+    const project = kit.project('bad');
+    const whole: Blob = lab.files.get('bad');
+    /** A file on a stick that is pulled out when `out` is set. */
+    class OnStick extends Blob {
+      constructor(
+        readonly file: Blob,
+        readonly stick: { out: boolean },
+      ) {
+        super([file], { type: file.type });
+      }
+      private there(): void {
+        if (this.stick.out) throw new DOMException('It is not there any more.', 'NotFoundError');
+      }
+      override slice(from?: number, to?: number) {
+        return new OnStick(this.file.slice(from, to), this.stick) as Blob;
+      }
+      override async arrayBuffer() {
+        this.there();
+        return this.file.arrayBuffer();
+      }
+      override stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
+        const { file } = this;
+        let pos = 0;
+        return new ReadableStream({
+          pull: async (out) => {
+            if (pos >= file.size) return out.close();
+            this.there();
+            const next = Math.min(file.size, pos + 20_000);
+            out.enqueue(new Uint8Array(await file.slice(pos, next).arrayBuffer()));
+            pos = next;
+          },
+        });
+      }
+    }
+    /** The film exported while its file goes in the first frame: `then` is what there is of it afterwards. */
+    const run = async (then: (() => unknown) | null, patch = {}) => {
+      const stick = { out: false };
+      const first = new OnStick(whole, stick);
+      let asked = 0;
+      const drawn: number[] = [];
+      const compositor = engine.Compositor.prototype;
+      const { render } = compositor;
+      compositor.render = function (...args: unknown[]) {
+        const stats = render.apply(this, args);
+        drawn.push(kit.which(this.readPixels()));
+        if (then) stick.out = true;
+        return stats;
+      };
+      try {
+        const out = await engine.exportProject(
+          project,
+          async () => (asked++, stick.out ? then!() : { blob: first }),
+          { ...settings, ...patch },
+          {},
+        );
+        const sound = await new AudioContext({ sampleRate: 48000 }).decodeAudioData(
+          await out.blob.arrayBuffer(),
+        );
+        const samples = sound.getChannelData(0);
+        // How loud each half second of it is.
+        const loud = Array.from({ length: 8 }, (_, i) => {
+          const part = samples.slice(i * 24000, (i + 1) * 24000);
+          return Math.sqrt(part.reduce((sum, v) => sum + v * v, 0) / part.length);
+        });
+        const said = out.warnings.map((w: any) => `${w.part} ${w.reason} ${w.frame}`);
+        return { drawn, loud, said, asked };
+      } finally {
+        compositor.render = render;
+      }
+    };
+    return {
+      stays: await run(null),
+      other: await run(() => ({ blob: whole })),
+      server: await run(() => ({ url: URL.createObjectURL(whole) })),
+      none: await run(() => null),
+    };
+  }, EXPORT);
+  expect(r.stays.drawn).toEqual(whole());
+  expect(r.stays.loud.every((l: number) => l > 0.01)).toBe(true);
+  // From another copy on this device or from the server: nothing of it is to be seen or heard.
+  for (const way of [r.other, r.server]) {
+    expect(way.drawn).toEqual(whole());
+    expect(way.said).toEqual([]);
+    way.loud.forEach((l: number, i: number) => expect(l, `half second ${i}`).toBeCloseTo(r.stays.loud[i], 2));
+    expect(way.asked).toBe(2);
+  }
+  // And when there is none, that is what is said of it.
+  expect(r.none.said).toEqual([expect.stringMatching(/^video missing [1-9]\d*$/), 'audio missing 0']);
+});
+
 test('a file that was cut off says where it ends, in the picture and in the sound', async ({ page }) => {
   const file = readFileSync(join(FIXTURES, 'testsrc.mp4'));
   const packets = await packetsOf(file);

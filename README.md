@@ -413,7 +413,9 @@ at the same time.
   was cut off lacks and the damage that a preview has come upon. You can export
   anyway; the result then names every clip that left a gap. For sound or picture that would not
   decode it says how much is missing (a stretch, the rest, all of it), from which timecode, and
-  under the sentence what the decoder said, as text that can be copied
+  under the sentence what the decoder said, as text that can be copied. A file that goes from the
+  device while the export runs is taken from another copy, on the device or on the server, where
+  there is one
 - The screen stays on while an export runs, where the browser allows it. Where it does not, the
   dialog asks you to keep the computer awake
 - Streams straight to disk, so file size is not limited by memory. “Cancel export” works until the

@@ -289,10 +289,17 @@ export class MediaLibrary {
    */
   doubt(assetId: string): void {
     const opened = this.opened.get(assetId);
-    void opened?.then(async (media) => {
-      if (typeof media === 'string' || !media.file || (await isReadable(media.file))) return;
-      if (!this.disposed && this.opened.get(assetId) === opened) this.onGone?.(assetId);
+    if (!opened) return;
+    void this.hasGone(assetId).then((gone) => {
+      if (gone && !this.disposed && this.opened.get(assetId) === opened) this.onGone?.(assetId);
     });
+  }
+
+  /** The same for whoever waits for the answer: whether a file that was opened or read here has gone since. */
+  async hasGone(assetId: string): Promise<boolean> {
+    const [media, bytes] = await Promise.all([this.opened.get(assetId), this.blobs.get(assetId)]);
+    const file = (media && found(media)?.file) ?? (bytes && found(bytes));
+    return !!file && !(await isReadable(file));
   }
 
   /** Whole-file bytes for small assets (images, LUTs), or why they cannot be had, as for `open`. */

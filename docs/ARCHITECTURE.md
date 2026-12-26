@@ -1060,7 +1060,9 @@ Media that is missing or will not decode does not stop an export, and never pass
 export each problem is reported once per clip, file and kind as it is met (`onWarning`), and all of
 them are in `ExportResult.warnings`: which clip, which file, what was wrong, from which frame; for
 media that would not decode, `lost` and `cause` say how much and why, and `cut` that the file breaks
-off there. An export is always of the
+off there. A file of this device can go while it is exported. When something of it cannot be had,
+`MediaLibrary.hasGone` is asked first; if it has, it is let go of, the resolver is asked for another
+copy, and the frame or the piece of sound is made again (`letGo`). An export is always of the
 main timeline, whichever is open, so a file used inside a compound clip is told of under the clip of
 the main timeline that shows it. A compound clip that draws nothing is a problem of the same kind
 and is found beforehand as well. A frame with more in it than `FRAME_LIMIT` allows is met only while
