@@ -216,7 +216,10 @@ describe('the loudness of what has been played', () => {
     expect(now.peak).toBeCloseTo(-6.02, 2);
     log.push({ energies: [energyOf(-20)], peaks: [0.1, 0.1], least: 0.5 });
     expect(log.now().reduction).toBeCloseTo(6.02, 2);
+    // The highest of all of it, and not of the last reading.
+    expect(log.now().peak).toBeCloseTo(-6.02, 2);
     log.reset();
+    expect(log.now().peak).toBe(-Infinity);
     expect(log.now().integrated).toBeNull();
     expect(log.now().seconds).toBe(0);
   });
@@ -249,6 +252,13 @@ describe('the loudness of what has been played', () => {
     expect(log.now().integrated).toBe(first);
     log.push(steps(1, -10));
     expect(log.now().integrated).toBeGreaterThan(first! + 1);
+    // Of two minutes, the first is still in it.
+    const long = new LoudnessLog();
+    for (let i = 0; i < 120; i++) long.push(steps(10, i < 60 ? -14 : -20));
+    expect(long.now().integrated).toBeCloseTo(
+      -0.691 + 10 * Math.log10((energyOf(-14) + energyOf(-20)) / 2),
+      1,
+    );
     // An hour of it.
     log.push(steps(36_000, -10));
     expect(log.now().integrated).toBeCloseTo(-10, 1);
