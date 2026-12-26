@@ -275,6 +275,15 @@ describe('the one press', () => {
     expect(said().at(-1)).toMatch(/^The music and the voice are on one track\./);
   });
 
+  it('is about the track of the crossfade that is selected in place of its clips', () => {
+    const { tracks } = stage(project(['Voice', 'Song', 'Hum'], [mark('a1', SPEAKS)]));
+    useUI.getState().set({ selection: [], selectedTransition: { clipId: 's2', side: 'in' } });
+    cmd.toggleDucking();
+    expect(said()).toEqual(['Song goes down while somebody speaks on Voice.']);
+    expect([tracks().a2.duck?.enabled, tracks().a3.duck]).toEqual([true, null]);
+    useUI.getState().set({ selectedTransition: null });
+  });
+
   it('is not for somebody who may only look', () => {
     const { tracks } = stage(project(['Voice', 'Music'], [mark('a1', SPEAKS)]), undefined, 'viewer');
     cmd.toggleDucking(['a2']);

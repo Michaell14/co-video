@@ -147,11 +147,15 @@ export function showMixer(drawer: MixerDrawer): void {
 
 /**
  * Lower the music while somebody speaks, or let it be at its level again: on the audio tracks `ids`,
- * else on those of the selected sounds, else on the one that can only be meant (see `duckSwitch`).
+ * else on those of the selected sounds or the selected crossfade, else on the one that can only be
+ * meant (see `duckSwitch`).
  */
 export function toggleDucking(ids?: readonly ID[]): void {
   editing((s, p) => {
-    const pointed = (ids ?? soundTracksOf(p, ui().selection)).filter((id) => p.tracks[id]?.kind === 'audio');
+    // A crossfade that was just made is selected in place of its clips.
+    const { selection, selectedTransition } = ui();
+    const picked = selection.length || !selectedTransition ? selection : [selectedTransition.clipId];
+    const pointed = (ids ?? soundTracksOf(p, picked)).filter((id) => p.tracks[id]?.kind === 'audio');
     const meant = pointed.length ? pointed : musicMeant(p);
     if (!meant.length) {
       const any = soundTracks(p).length > 0;
