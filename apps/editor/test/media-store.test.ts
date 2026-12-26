@@ -189,6 +189,7 @@ describe('a file that goes away', () => {
     for (let i = 0; i < 3; i++) expect(await localBlob(store, 'a')).toBeNull();
     expect(following).not.toHaveBeenCalled();
     expect(store.get('a')).toMatchObject({ local: false, unreadable: true });
+    expect(leaving()).toBe(true);
     finish();
     expect(await saved).toBe('saved');
     let progress: unknown = 'not told';
@@ -198,6 +199,24 @@ describe('a file that goes away', () => {
     expect(local).toEqual(['a']);
     expect(progress).toBeNull();
     expect(await localBlob(store, 'a')).toBe('xxxxxxxxxx');
+  });
+
+  it('from where it was, and the last of its copy fails, is gone', async () => {
+    const device = await folder();
+    let fail = (): void => {};
+    device.finishing = () => new Promise((_, reject) => (fail = () => reject(new Error('Pulled out.'))));
+    const store = new MediaStore('p1');
+    const original = file('a.png');
+    void store.import('a', original);
+    await settle();
+    original.gone = true;
+    expect(await localBlob(store, 'a')).toBeNull();
+    let progress: unknown = 'not told';
+    store.subscribe(() => (progress = store.savingProgress()));
+    fail();
+    await settle();
+    expect(store.get('a')).toMatchObject({ local: false, unsaved: null, unreadable: true });
+    expect([progress, store.unkept, leaving()]).toEqual([null, 0, false]);
   });
 
   it('or is written to while it is copied is told from one that was only moved', async () => {
@@ -354,4 +373,9 @@ it('leaves a device that the project was deleted from, and comes back to it when
   store.returnToDevice();
   await store.init(['a']);
   expect(store.get('a').local).toBe(true);
+  // Somebody deleted them before the person had decided to keep the project.
+  await device.removeEntry('a');
+  store.returnToDevice();
+  await settle();
+  expect(store.get('a')).toMatchObject({ local: false, unreadable: true });
 });

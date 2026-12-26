@@ -293,12 +293,13 @@ with projects stored in your browser.
   again by itself, and “Save project file” gives you a copy meanwhile
 - Imported files are usable at once and are copied to the device in the background, the smallest
   first, with the progress in the top bar. One that finds no room is marked and tried again. One that
-  is moved or changed before it is copied is said to be, and can be relinked
+  is moved or changed before it is copied is said to be, and can be relinked. One that another program
+  writes to while it is copied is said to be as well, as its copy may be damaged
 - Closing or reloading the page asks first while something is not saved, or is being imported,
   recorded, exported or uploaded for others
 - The same project open in two tabs of one browser is one project: each tab shows what the other
   does, media included, and undoes only its own steps. Deleted in one tab, it can still be kept in the
-  other
+  other. A shared project goes on there from its server, and a notice says so when that is out of reach
 - A project that the browser does not hand over is never shown as an empty one: a screen says so and
   opens it as soon as it is there
 

@@ -450,7 +450,7 @@ export class MediaStore {
       held.saving = false;
       // A file the device could not take stays where a later visit to the project finds it. One that
       // cannot be read any more is of no use to anyone.
-      const isOver = isSaved(result) || result === 'unreadable' || held.gone;
+      const isOver = isSaved(result) || result === 'unreadable';
       if (isOver && unsaved.get(key) === held) unsaved.delete(key);
     });
     this.follow(assetId, held);

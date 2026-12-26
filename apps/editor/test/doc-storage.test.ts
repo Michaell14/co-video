@@ -272,6 +272,19 @@ describe('a database that is not read', () => {
     expect(stored()).toEqual(['meanwhile']);
   });
 
+  it('is not taken for an empty one either when none of its records can be read', async () => {
+    const before = new Y.Doc();
+    say(before, 'here');
+    const good = Y.encodeStateAsUpdate(before);
+    disk.set(NAME, [new Uint8Array([255, 255, 255])]);
+    const { storage } = await open();
+    expect([storage.isRead, storage.kept]).toEqual([false, 'failed']);
+    // One that is damaged among others costs only itself.
+    disk.set(NAME, [good, new Uint8Array([255, 255, 255])]);
+    const next = await open();
+    expect([next.storage.isRead, saidIn(next.doc)]).toEqual([true, ['here']]);
+  });
+
   it('is tried again when it did not open', async () => {
     const before = new Y.Doc();
     say(before, 'here all along');
@@ -299,12 +312,14 @@ describe('a document that is left', () => {
     disk.quick = new Promise((resolve) => (answer = resolve));
     const { doc, storage } = await open();
     say(doc, 'at the last moment');
-    const finished = storage.finish();
+    const finished = vi.fn();
+    void storage.finish().then(finished);
     doc.destroy();
     await tick(1000);
+    expect(finished).not.toHaveBeenCalled();
     answer();
     await tick();
-    expect(await finished).toBe(true);
+    expect(finished).toHaveBeenCalledWith(true);
     await storage.close();
     expect(stored()).toEqual(['at the last moment']);
   });
@@ -314,9 +329,10 @@ describe('a document that is left', () => {
     const { doc, storage } = await open();
     expect(await storage.finish()).toBe(true);
     say(doc, 'lost');
-    const finished = storage.finish();
+    const finished = vi.fn();
+    void storage.finish().then(finished);
     await tick(4000);
-    expect(await finished).toBe(false);
+    expect(finished).toHaveBeenCalledWith(false);
   });
 });
 
