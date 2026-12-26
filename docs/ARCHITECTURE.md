@@ -1019,7 +1019,8 @@ camera recordings) behave like the rest.
 What a file is, `media/refusal.ts` tells by its first bytes, which count for more than its name.
 `probeFile` throws a `Refusal` for one that is no use, with the reason as a word (`kind`) and the
 format by its name. `features/library/importReport.ts` makes the sentences of all refusals of one
-import, and `ImportReports` shows them until they are closed.
+import, and `ImportReports` shows them until they are closed: beside the editor, and on the other
+screens those of an import whose project was left before it had come to its end (`ImportOutcome.left`).
 
 A browser gives no pixels of an SVG, so `media/stills.ts` draws it through an image element, at the
 size it is seen at.

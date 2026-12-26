@@ -2640,10 +2640,11 @@ export class Session {
 
   /**
    * Say what there is to say of an import, and return whether there was anything. Of one that ends
-   * after the project was left, nobody asks.
+   * after the project was left it is said wherever the person is by then, with the project's name.
    */
   private say(outcome: ImportOutcome, step?: OpenStep): boolean {
-    return !this.destroyed && importReports.tell(outcome, step);
+    const left = this.destroyed ? this.store.root().settings.name : undefined;
+    return importReports.tell({ ...outcome, left }, step);
   }
 
   /** Hand an imported file to the media store. If the device cannot keep it, that is said (`Unstored`). */

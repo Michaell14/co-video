@@ -216,7 +216,8 @@ at the same time.
 - Import says in one message what did not go well, however many files there were: how many came in,
   the name of every other file, what is the matter with it and what to do about it. Photos in
   Apple's HEIC format, camera raw, AVI, Windows Media and the like are called what they are. The
-  message stays until you close it
+  message stays until you close it. When you leave the project while files are still read, it comes on the
+  page you are on by then, and names the project
 - SVG drawings are drawn as large as they are seen, and stay sharp when they are enlarged
 - A source monitor with in / out marking, driven by the same transport keys as the timeline. What
   is marked is inserted at the playhead, added there on a free track, or dragged to the timeline by

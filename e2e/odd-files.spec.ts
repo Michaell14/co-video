@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { damaged } from './damage';
 import { FIXTURES, importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import { shot } from './people';
 
 /**
  * Files that are not as they should be, as people meet them: photos from a phone, videos of another
@@ -149,6 +150,47 @@ test.describe('an import in which not all goes well', () => {
     await page.locator('.starter').first().click();
     await expect(page.locator('.tl')).toBeVisible();
     await expect(said).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('is told of where the person goes when the project is left while files are read', async ({ page }) => {
+    const errors = trackErrors(page);
+    await newProject(page);
+    const project = await page.evaluate(() => (window as any).tandem.session.store.root().settings.name);
+    // A picture is read when the test says so.
+    await page.evaluate(() => {
+      const read = window.createImageBitmap.bind(window);
+      window.createImageBitmap = (async (...args: Parameters<typeof read>) => {
+        if (args[0] instanceof File) await new Promise<void>((go) => ((window as any).__readOn = go));
+        return read(...args);
+      }) as typeof window.createImageBitmap;
+    });
+    await bring(page, [avi('holiday.avi'), green, avi('second.avi')]);
+    await page.waitForFunction(() => (window as any).__readOn);
+    await page.getByRole('button', { name: 'All projects' }).click();
+    await expect(page.locator('.home__hero')).toBeVisible();
+    await expect(report(page)).toHaveCount(0);
+    await page.evaluate(() => (window as any).__readOn());
+
+    const said = report(page);
+    await expect(said.getByRole('heading', { level: 2 })).toHaveText(
+      `The file was not imported into “${project}”`,
+    );
+    await expect(said).toContainText('holiday.avi');
+    await expect(said).toContainText('Convert it to MP4 first');
+    await expect(toast(page, `2 more files for “${project}” were not imported`)).toBeVisible();
+    await shot(page, 'left-import');
+    // It is still there in the next project, until it is closed.
+    await page.locator('.starter').first().click();
+    await expect(page.locator('.tl')).toBeVisible();
+    await expect(said).toHaveCount(1);
+    await page.getByRole('button', { name: 'All projects' }).click();
+    await expect(page.locator('.home__hero')).toBeVisible();
+    const close = said.getByRole('button', { name: 'Close' });
+    await close.focus();
+    await page.keyboard.press('Enter');
+    await expect(said).toHaveCount(0);
+    await expect(page.locator('.starter').first()).toBeFocused();
     expect(errors).toEqual([]);
   });
 

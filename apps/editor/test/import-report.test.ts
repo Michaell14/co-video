@@ -152,6 +152,22 @@ describe('reportOf', () => {
     expect(title({ flawed: [short], replacing: 'scene.mp4' })).toBe(
       '“scene.mp4” was replaced, with a problem',
     );
+    // Read to the end after the project was left, it names that: the person is somewhere else.
+    const left = 'Trip';
+    expect(report({ total: 1, refused: [bad] })!.left).toBe(false);
+    expect(report({ total: 1, refused: [bad], left })!.left).toBe(true);
+    expect(title({ total: 1, refused: [bad], left })).toBe('The file was not imported into “Trip”');
+    expect(title({ total: 2, refused: [bad, bad], left })).toBe(
+      'None of the 2 files was imported into “Trip”',
+    );
+    expect(title({ total: 4, refused: [bad], flawed: [short], left })).toBe(
+      '3 of 4 files imported into “Trip”',
+    );
+    expect(title({ total: 1, flawed: [short], left })).toBe('File imported into “Trip”, with a problem');
+    expect(title({ total: 2, flawed: [short], left })).toBe('2 files imported into “Trip”, 1 with a problem');
+    expect(title({ refused: [bad], replacing: 'scene.mp4', left })).toBe(
+      '“scene.mp4” in “Trip” was not replaced',
+    );
   });
 
   it('says of a file that was cut off how much of it is missing, by its picture or its sound', () => {
@@ -249,6 +265,16 @@ describe('importReports', () => {
     importReports.open('a third');
     expect(told).toBe(4);
     off();
+  });
+
+  it('takes one that came after its project was left into the next, until it is closed', () => {
+    importReports.tell({ total: 1, refused: [refused('c.jpg', 'empty')], flawed: [], left: 'Trip' });
+    importReports.tell({ total: 1, refused: [refused('d.jpg', 'empty')], flawed: [] });
+    const [late] = importReports.get();
+    importReports.open('another');
+    expect(importReports.get()).toEqual([late]);
+    importReports.close(late.id);
+    expect(importReports.get()).toEqual([]);
   });
 
   it('keeps them for a project that goes on under another id', () => {

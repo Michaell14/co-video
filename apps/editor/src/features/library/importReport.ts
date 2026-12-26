@@ -36,6 +36,8 @@ export interface ImportOutcome {
   flawed: readonly Flawed[];
   /** The file that this one was to take the place of, by its name: see “Replace media…”. */
   replacing?: string;
+  /** The project the files were for, by its name, when it was left before the import came to its end. */
+  left?: string;
 }
 
 /** Files that have the same the matter with them. */
@@ -54,6 +56,8 @@ export interface ImportReport {
   refused: ReportGroup[];
   /** Of files that are in the project all the same. */
   flawed: ReportGroup[];
+  /** The project has been left: the message goes where the person goes, and names the project. */
+  left: boolean;
 }
 
 export function refusalOf(file: string, err: unknown): Refused {
@@ -218,14 +222,17 @@ let reports = 0;
 const files = (n: number): string => (n === 1 ? '1 file' : `${n} files`);
 
 /** The heading: how many of how many came in. */
-function titleOf({ total, refused, flawed, replacing }: ImportOutcome): string {
-  if (replacing !== undefined)
-    return refused.length ? `“${replacing}” was not replaced` : `“${replacing}” was replaced, with a problem`;
+function titleOf({ total, refused, flawed, replacing, left }: ImportOutcome): string {
+  if (replacing !== undefined) {
+    const file = `“${replacing}”${left === undefined ? '' : ` in “${left}”`}`;
+    return refused.length ? `${file} was not replaced` : `${file} was replaced, with a problem`;
+  }
+  const imported = left === undefined ? 'imported' : `imported into “${left}”`;
   if (refused.length === total)
-    return total === 1 ? 'The file was not imported' : `None of the ${total} files was imported`;
-  if (refused.length) return `${total - refused.length} of ${total} files imported`;
-  if (total === 1) return 'File imported, with a problem';
-  return `${files(total)} imported, ${flawed.length} with a problem`;
+    return total === 1 ? `The file was not ${imported}` : `None of the ${total} files was ${imported}`;
+  if (refused.length) return `${total - refused.length} of ${total} files ${imported}`;
+  if (total === 1) return `File ${imported}, with a problem`;
+  return `${files(total)} ${imported}, ${flawed.length} with a problem`;
 }
 
 /** The message about an import, or null for one in which there is nothing to say about any file. */
@@ -241,6 +248,7 @@ export function reportOf(outcome: ImportOutcome, gaps: DecoderGaps = decoderGaps
       flawed: flawed.filter((f) => incomplete.includes(f) || undecoded.includes(f)),
     }),
     partly: refused.length < outcome.total,
+    left: outcome.left !== undefined,
     refused: gathered(
       refused,
       ({ kind, format, cause }) => `${kind} ${format} ${cause}`,
@@ -305,11 +313,14 @@ class Reports {
     this.set(this.list.filter((r) => r.id !== id));
   }
 
-  /** A project is on the screen: what was said of the files of another is over. */
+  /**
+   * A project is on the screen: what was said of the files of another is over. What came only after
+   * that one had been left has not been read there, and stays until it is closed.
+   */
   open(project: ID): void {
     if (this.project === project) return;
     this.project = project;
-    if (this.list.length) this.set([]);
+    if (this.list.length) this.set(this.list.filter((r) => r.left));
   }
 
   /** The project goes on under another id, and what is not closed yet goes along (see `moveDrafts`). */

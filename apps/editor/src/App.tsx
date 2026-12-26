@@ -12,6 +12,9 @@ import { sweepLeftovers } from './session/projects';
 import { ContextMenuLayer, ToastLayer, TooltipLayer } from './ui/core';
 
 const Editor = lazy(() => import('./features/editor/Editor').then((m) => ({ default: m.Editor })));
+const ImportReports = lazy(() =>
+  import('./features/library/ImportReports').then((m) => ({ default: m.ImportReports })),
+);
 
 const parseHash = (): Route => readRoute(location.hash);
 
@@ -81,6 +84,10 @@ export function App() {
     };
   }, []);
 
+  // Files can still be read for a project that was left. What there is to say of them comes with the
+  // editor, which has been loaded then: the first page does not ask for it.
+  const [wasOpen, setWasOpen] = useState(false);
+  if (route.screen === 'project' && !wasOpen) setWasOpen(true);
   const inTheWay = useInTheWay(route);
   let screen: ReactNode;
   if (inTheWay) screen = inTheWay;
@@ -100,6 +107,11 @@ export function App() {
         <UntestedBrowser />
         <div className="shell__screen">{screen}</div>
       </div>
+      {wasOpen && route.screen !== 'project' && (
+        <Suspense fallback={null}>
+          <ImportReports project={null} />
+        </Suspense>
+      )}
       <GuideLayer />
       <TooltipLayer />
       <ContextMenuLayer />

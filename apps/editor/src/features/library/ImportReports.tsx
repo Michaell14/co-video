@@ -1,6 +1,6 @@
+import type { ID } from '@tandem/core';
 import { TriangleAlert, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { useSession } from '../../session/hooks';
 import { IconButton } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
 import { importReports, type ImportReport, type ReportGroup } from './importReport';
@@ -8,13 +8,16 @@ import './importReport.css';
 
 /**
  * The messages about imports in which not all went well (see `reportOf`), one card for each import,
- * in a corner of the window. They are up until they are closed, and work goes on beside them.
+ * in a corner of the window. They are up until they are closed, and work goes on beside them. Without
+ * a `project` on the screen there are those about one that was left while its files were still read.
  */
-export function ImportReports() {
-  const { id: project } = useSession();
-  const reports = useSyncExternalStore(importReports.subscribe, importReports.get);
+export function ImportReports({ project }: { project: ID | null }) {
+  const all = useSyncExternalStore(importReports.subscribe, importReports.get);
+  const reports = project === null ? all.filter((report) => report.left) : all;
   // Before anything is painted: the messages about another project are not to be seen in this one.
-  useLayoutEffect(() => importReports.open(project), [project]);
+  useLayoutEffect(() => {
+    if (project !== null) importReports.open(project);
+  }, [project]);
   // Where there are more than there is room for, the newest is the one that is seen.
   const box = useRef<HTMLDivElement>(null);
   const newest = reports.at(-1)?.id;
@@ -35,10 +38,13 @@ const SCROLLS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', '
 
 function Report({ report }: { report: ImportReport }) {
   const { id, title, partly, refused, flawed } = report;
-  /** Close it, and leave the keyboard on the next one or where files are added. */
+  /** Close it, and leave the keyboard on the next one, or where files are added or a project begun. */
   const close = (from: Element) => {
     const find = (what: string) => document.querySelector<HTMLElement>(what);
-    handFocus(from, () => find('.report__close') ?? find('[aria-label="Import media"], .empty .btn'));
+    handFocus(
+      from,
+      () => find('.report__close') ?? find('[aria-label="Import media"], .empty .btn') ?? find('.starter'),
+    );
     importReports.close(id);
   };
   return (

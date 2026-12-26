@@ -380,6 +380,31 @@ describe('an import in which not all goes well', () => {
     expect(said()).toEqual(['The import was undone, so 2 more files were not imported.']);
   });
 
+  it('is told of as far as it came when the project is left, by the name of that', async () => {
+    let it = open();
+    let done = cmd.importFiles(files('a.png', 'b.png', 'c.png', 'd.png'));
+    await read('a.png');
+    await refuse('b.png');
+    it.session.destroyed = true;
+    setCurrentSession(null);
+    await read('c.png');
+    await done;
+    expect(reported()).toEqual([['1 of 2 files imported into “Trip”', ['b.png']]]);
+    expect(said()).toEqual(['2 more files for “Trip” were not imported, because the project was closed.']);
+
+    // The last of them is refused after the project was left: there is nothing more to come.
+    importReports.close(importReports.get()[0].id);
+    vi.mocked(toast).mockClear();
+    it = open();
+    done = cmd.importFiles(files('a.png'));
+    it.session.destroyed = true;
+    setCurrentSession(null);
+    await refuse('a.png');
+    await done;
+    expect(reported()).toEqual([['The file was not imported into “Trip”', ['a.png']]]);
+    expect(said()).toEqual([]);
+  });
+
   it('has one message, whatever becomes of the messages about others meanwhile', async () => {
     open();
     let done = cmd.importFiles(files('a.png'));

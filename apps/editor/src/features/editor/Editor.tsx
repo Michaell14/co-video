@@ -279,7 +279,7 @@ function Workspace() {
             </section>
           )}
           {/* In a corner of the window. The keyboard gets to it from where files are imported. */}
-          <ImportReports />
+          <ImportReports project={session.id} />
           {!onlyPicture && (
             <Resizer
               axis="x"
