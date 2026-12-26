@@ -131,6 +131,17 @@ export async function onceClosed(id: string, fn: () => Promise<void>, now = fals
 }
 
 /**
+ * Whether another tab has a project open that this one has open too, or `null` where a browser cannot
+ * tell. What this tab has only just left counts as well: something of it is still being written.
+ */
+export async function openInOtherTabs(id: string): Promise<boolean | null> {
+  if (typeof navigator === 'undefined' || !navigator.locks) return null;
+  const { held = [], pending = [] } = await navigator.locks.query().catch(() => ({ held: [], pending: [] }));
+  const all: LockInfo[] = [...held, ...pending];
+  return all.filter((lock) => lock.name === lockOf(id) && lock.mode === 'shared').length > 1;
+}
+
+/**
  * The projects that tabs of this browser have open, for a screen that has none open itself. A
  * browser that keeps no locks says of none that it is open.
  */

@@ -30,6 +30,7 @@ import {
   type ExportWarning,
 } from '@tandem/engine';
 import { usePlayerState, useProject, useServerName, useSession } from '../../session/hooks';
+import { guardLeaving } from '../../session/leaving';
 import { atStart } from '../../session/serverName';
 import { cmd, downloadBlob } from '../../state/commands';
 import { leaveSequence, rangeOfMain } from '../../state/sequences';
@@ -412,11 +413,16 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   }, [session, project, choosing, scope]);
   useEffect(() => {
     closed.current = false;
+    const off = guardLeaving(() => (abort.current ? 'export' : null));
     return () => {
+      off();
       closed.current = true;
       // The dialog goes with the editor when the project is left. An export has nobody then to
-      // show its progress to, to cancel it or to hand its file to, and ends there.
-      abort.current?.abort();
+      // show its progress to, to cancel it or to hand its file to, and ends there. The person was
+      // asked before, unless the project went by itself: another tab has moved or deleted it.
+      if (!abort.current) return;
+      abort.current.abort();
+      toast('The export was stopped.', 'info');
     };
   }, []);
 

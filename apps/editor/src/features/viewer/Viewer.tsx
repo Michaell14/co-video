@@ -539,12 +539,11 @@ function MediaNotice() {
 
   useEffect(() => {
     if (!player) return;
-    const faultOf = (asset: Asset): PictureFault | null =>
-      !mediaAvailable(asset, session.media.get(asset.id), shared)
-        ? 'offline'
-        : session.thumbs.fault(asset.id)?.picture
-          ? 'undecodable'
-          : null;
+    const faultOf = (asset: Asset): PictureFault | null => {
+      const held = session.media.get(asset.id);
+      if (!mediaAvailable(asset, held, shared)) return held.unreadable ? 'unreadable' : 'offline';
+      return session.thumbs.fault(asset.id)?.picture ? 'undecodable' : null;
+    };
     const look = () => {
       const now = pictureGapsAt(session.store.get(), Math.floor(player.getFrame()), faultOf);
       setGaps((before) =>
@@ -585,7 +584,7 @@ function MediaNotice() {
   if (!missing) return null;
   return (
     <div className="viewer__media" role="status">
-      {missing.why === 'offline' ? <CircleAlert /> : <FileWarning />}
+      {missing.why === 'undecodable' ? <FileWarning /> : <CircleAlert />}
       <span>{pictureNotice(missing)}</span>
       {missing.within && <span className="viewer__media-in">{pictureWithin(missing)}</span>}
     </div>

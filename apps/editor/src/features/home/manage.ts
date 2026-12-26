@@ -3,12 +3,10 @@
  * make one from a project file, or delete it from the server for everyone. All but the last work
  * on the copy this device keeps, so they need neither the render engine nor a connection.
  */
-import { IndexeddbPersistence } from 'y-indexeddb';
-import * as Y from 'yjs';
 import { parseProjectFile, ProjectStore, whyNotRead, type Project } from '@tandem/core';
 import { NotReached, serverOf } from '../../session/api';
 import { copyProjectMedia } from '../../session/mediaStore';
-import { createProject, deleteLocalProject, idbName, whenSynced } from '../../session/projects';
+import { changeStored, createProject, deleteLocalProject, storedDoc } from '../../session/projects';
 import { whereabouts } from '../../session/place';
 import { registry, type ProjectEntry } from '../../session/registry';
 import { nameServer } from '../../session/serverName';
@@ -16,17 +14,13 @@ import { copyOfProject, notUploaded } from '../../session/whole';
 import { NEWER_NOTICE } from '../../state/access';
 import { whyNotDeleted } from './deletion';
 
-/** Run `fn` on the stored copy of a project. Whatever it commits is on the device when this resolves. */
-async function withStored<T>(id: string, fn: (store: ProjectStore) => T): Promise<T> {
-  const doc = new Y.Doc();
+/** Look something up in the stored copy of a project. */
+async function lookUp<T>(id: string, fn: (store: ProjectStore) => T): Promise<T> {
+  const doc = await storedDoc(id, 'project');
   const store = new ProjectStore(doc);
-  const idb = new IndexeddbPersistence(idbName(id, 'project'), doc);
-  await whenSynced(idb);
   try {
     return fn(store);
   } finally {
-    // Closing the database waits for the writes already under way.
-    await idb.destroy();
     store.destroy();
     doc.destroy();
   }
@@ -41,12 +35,17 @@ const NEVER_OPENED = 'Open this project once on this device first: nothing of it
 export async function renameProject(entry: ProjectEntry, name: string): Promise<void> {
   const next = name.trim();
   if (!next || next === entry.name) return;
-  const renamed = await withStored(entry.id, (store) => {
-    if (store.isEmpty()) return false;
-    // Nothing is written to a project of a newer layout, its name included.
-    if (store.newer) throw new Error(NEWER_NOTICE);
-    store.commit([{ op: 'settings', patch: { name: next } }], { undoable: false });
-    return true;
+  const renamed = await changeStored(entry.id, 'project', (doc) => {
+    const store = new ProjectStore(doc);
+    try {
+      if (store.isEmpty()) return false;
+      // Nothing is written to a project of a newer layout, its name included.
+      if (store.newer) throw new Error(NEWER_NOTICE);
+      store.commit([{ op: 'settings', patch: { name: next } }], { undoable: false });
+      return true;
+    } finally {
+      store.destroy();
+    }
   });
   if (!renamed) throw new Error(NEVER_OPENED);
   registry.upsert({ id: entry.id, name: next, updatedAt: Date.now() });
@@ -58,7 +57,7 @@ export async function renameProject(entry: ProjectEntry, name: string): Promise<
  */
 export async function duplicateProject(entry: ProjectEntry): Promise<string> {
   // All of it: the main timeline and the inside of every compound clip.
-  const source = await withStored(entry.id, (store) => (store.isEmpty() ? null : store.root()));
+  const source = await lookUp(entry.id, (store) => (store.isEmpty() ? null : store.root()));
   if (!source) throw new Error(NEVER_OPENED);
   const copy = copyOfProject(source);
   const id = await createProject(copy.settings, copy);
@@ -88,7 +87,7 @@ const DELETE_TIMEOUT_MS = 20_000;
  */
 export async function deleteFromServer(entry: ProjectEntry, keepCopy: boolean): Promise<void> {
   if (!entry.token) throw new Error('This project is not shared: nothing of it is on a server.');
-  if (keepCopy && !(await withStored(entry.id, (store) => !store.isEmpty()))) {
+  if (keepCopy && !(await lookUp(entry.id, (store) => !store.isEmpty()))) {
     throw new Error(
       'Nothing of this project is stored on this device, so there is no copy to keep. Open it once first, or delete it without keeping a copy.',
     );

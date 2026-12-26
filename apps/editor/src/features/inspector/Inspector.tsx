@@ -111,7 +111,7 @@ import {
 } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { usesText } from '../library/compounds';
-import { decodeNotice, soundLossNotice } from '../library/fault';
+import { decodeNotice, soundLossNotice, UNREADABLE } from '../library/fault';
 import { clipName } from '../timeline/describe';
 import { compoundTrouble, speedGates, TROUBLE_SAID, troubleInside } from './compound';
 import {
@@ -494,6 +494,10 @@ function MediaTrouble({ assetId, clips }: { assetId: string; clips: Clip[] }) {
     session.media.subscribe,
     () => !asset || !mediaAvailable(asset, session.media.get(assetId), shared),
   );
+  const unreadable = useSyncExternalStore(
+    session.media.subscribe,
+    () => session.media.get(assetId).unreadable,
+  );
   const fault = useSyncExternalStore(session.thumbs.subscribeFaults, () => session.thumbs.fault(assetId));
   // What the preview has found out about the sound of clips comes as the same news.
   useSyncExternalStore(session.thumbs.subscribeFaults, session.thumbs.getFaultsVersion);
@@ -520,7 +524,9 @@ function MediaTrouble({ assetId, clips }: { assetId: string; clips: Clip[] }) {
             {!asset
               ? 'Media offline: its file is no longer in the project'
               : offline
-                ? `Media offline: not on ${placesOfFiles(server)}`
+                ? unreadable
+                  ? UNREADABLE
+                  : `Media offline: not on ${placesOfFiles(server)}`
                 : decodeNotice(asset, undecodable)}
             {!offline && undecodable.sound && fault?.cause && (
               <span className="insp__cause">

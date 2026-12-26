@@ -1,11 +1,12 @@
 import { TriangleAlert } from 'lucide-react';
 import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { mayLeave } from './features/editor/leaveProject';
 import { GuideLayer } from './features/guide/Guide';
 import { Home } from './features/home/Home';
 import { ConnectScreen } from './features/share/ConnectScreen';
 import { SharedScreen, UntestedBrowser, useInTheWay } from './features/share/screens';
 import { readRoute, type Route } from './session/links';
-import { sweepMoved } from './session/projects';
+import { sweepLeftovers } from './session/projects';
 import { ContextMenuLayer, ToastLayer, TooltipLayer } from './ui/core';
 
 const Editor = lazy(() => import('./features/editor/Editor').then((m) => ({ default: m.Editor })));
@@ -19,13 +20,42 @@ export function navigate(projectId: string | null): void {
 export function App() {
   const [route, setRoute] = useState<Route>(parseHash);
   useEffect(() => {
-    const onHash = () => setRoute(parseHash());
+    /** The question whether the project that is open may be left. */
+    let asking: AbortController | null = null;
+    const onHash = (e: HashChangeEvent): void => {
+      asking?.abort();
+      asking = null;
+      const here = new URL(e.oldURL || location.href).hash;
+      const from = readRoute(here);
+      const to = parseHash();
+      const stays = to.screen === 'project' && from.screen === 'project' && to.projectId === from.projectId;
+      const ask = new AbortController();
+      const answer = from.screen === 'project' && !stays ? mayLeave(ask.signal) : true;
+      if (answer === true) {
+        setRoute(to);
+        return;
+      }
+      // The project is still the one that is open until the person has answered, for the address as
+      // well: a reload has to find it there.
+      asking = ask;
+      const there = location.hash;
+      history.pushState(null, '', here);
+      void answer.then((leave) => {
+        if (asking === ask) asking = null;
+        if (!leave || ask.signal.aborted) return;
+        history.pushState(null, '', there || '#/');
+        setRoute(to);
+      });
+    };
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    return () => {
+      asking?.abort();
+      window.removeEventListener('hashchange', onHash);
+    };
   }, []);
 
   useEffect(() => {
-    void sweepMoved();
+    void sweepLeftovers();
   }, []);
 
   useEffect(() => {

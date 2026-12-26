@@ -97,6 +97,7 @@ import { keyframeTimes } from '../features/timeline/keyframes';
 import { selectedLayers } from '../features/viewer/selectedLayers';
 import { clipMarks, markedRange, rememberSource } from '../features/viewer/sourceMarks';
 import { currentSession } from '../session/hooks';
+import { guardLeaving } from '../session/leaving';
 import { placesOfFiles } from '../session/serverName';
 import { copyProjectMedia } from '../session/mediaStore';
 import { createProject } from '../session/projects';
@@ -104,7 +105,7 @@ import type { Session } from '../session/session';
 import { confirm } from '../ui/confirm';
 import { toast } from '../ui/core';
 import { spendKeys } from '../ui/layers';
-import { mayEdit, refuseEdit } from './access';
+import { mayEdit, refusalNotice, refuseEdit } from './access';
 import {
   attributePatch,
   CAPTION_TRACK,
@@ -656,14 +657,87 @@ function pastedSpan(r: OpResult): number {
   return Math.max(...added.map(clipEnd)) - Math.min(...added.map((c) => c.start));
 }
 
-let recorder: VoiceRecorder | null = null;
+/** A voiceover in progress: what records it, and where it belongs. */
+interface Take {
+  recorder: VoiceRecorder;
+  session: Session;
+  /** The timeline it was begun on, and the frame of it. */
+  seq: ID;
+  start: number;
+  /** The project is not on the screen any more. */
+  left: boolean;
+}
+let take: Take | null = null;
+/** The end of the last take: from when it is stopped until it is in its project. */
+let endingTake: Promise<void> | null = null;
 let recorderBusy = false;
-/** The timeline the take in progress was begun on. */
-let recordedOn: ID = MAIN;
+
+// Leaving the page takes a recording with it: only a page that goes on can finish one.
+guardLeaving(() => (take || endingTake ? 'recording' : null));
 
 /** What ending a voiceover says when another timeline is open than the one it was begun on. */
 export const VOICEOVER_ELSEWHERE =
   'Voiceover saved to the library. It was recorded on another timeline, so it was not placed.';
+
+/** What keeping a take came to, in words. `broke` is why it ended when nobody stopped it. */
+function sayTake({ session: s, left }: Take, placed: boolean, broke: Error | null): void {
+  const where = placed ? 'on the timeline' : 'in the library';
+  if (left) {
+    const why = broke?.message ?? 'The recording was stopped, as you left the project.';
+    toast(`${why} It is ${where} of “${s.store.root().settings.name}”.`, broke ? 'error' : 'info');
+  } else if (broke) toast(`${broke.message} What was recorded until then is ${where}.`, 'error');
+  else if (placed) toast('Voiceover added to the timeline.', 'success');
+  else toast(VOICEOVER_ELSEWHERE);
+}
+
+/** Put a finished recording into the project it was made for. */
+async function keepTake(t: Take, blob: Blob, broke: Error | null): Promise<void> {
+  const { session: s } = t;
+  const taken = new Set(Object.values(s.store.root().assets).map((a) => a.name));
+  let n = 1;
+  while (taken.has(`Voiceover ${n}.wav`)) n++;
+  const file = new File([blob], `Voiceover ${n}.wav`, { type: 'audio/wav' });
+  if (!s.canEdit) {
+    // Their access changed while they were speaking. What they said is still theirs.
+    downloadBlob(file, file.name);
+    toast(`${refusalNotice(s.getMeta())} Your recording was downloaded instead.`, 'error');
+    return;
+  }
+  const [asset] = await s.importFiles([file]);
+  if (!asset) return;
+  // The frame the take began at is a frame of the timeline that was open then. With another
+  // one open by now it names a different moment, so the take is left for the person to place.
+  const placed = s.store.looking() === t.seq;
+  if (placed) {
+    // Start the clip where recording began; skip the input latency so speech lines up with picture.
+    const r = addAssetToTimeline(s.store.get(), asset, { frame: t.start, sourceIn: t.recorder.latency });
+    s.store.commit(r.edits);
+    if (!t.left) ui().select(r.created);
+  }
+  sayTake(t, placed, broke);
+}
+
+/**
+ * End a take and keep it. `finished` is the recording: it comes to null when there is nothing in
+ * it, and rejects when it could not be had, `broke` is why it ended when nobody stopped it.
+ */
+function endTake(t: Take, finished: Promise<Blob | null>, broke: Error | null): Promise<void> {
+  if (take === t) take = null;
+  ui().set({ recording: null });
+  t.session.getMeta().player?.pause();
+  const ending = (async () => {
+    try {
+      const blob = await finished;
+      if (blob) await keepTake(t, blob, broke);
+      else toast(`${broke?.message ?? 'The recording ended.'} Nothing was recorded until then.`, 'error');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'The recording could not be saved.', 'error');
+    }
+  })().finally(() => {
+    if (endingTake === ending) endingTake = null;
+  });
+  return (endingTake = ending);
+}
 
 export const MEDIA_ACCEPT = 'video/*,audio/*,image/*,.mkv,.mov,.ts,.cube,.srt,.vtt';
 
@@ -1956,91 +2030,64 @@ export const cmd = {
    */
   async toggleVoiceover(): Promise<void> {
     const s = session();
-    if (!s || recorderBusy) return;
-    if (!recorder) {
-      if (!s.canEdit) {
-        refuseEdit(s.getMeta(), 'error');
-        return;
-      }
-      recorderBusy = true;
-      try {
-        const rec = await VoiceRecorder.start();
-        // A capture that breaks ends the take there and then. Left recording, the take would only
-        // turn out to be lost when it is stopped, however long the person went on talking.
-        rec.onError = (err) => {
-          if (recorder !== rec) return;
-          recorder = null;
-          ui().set({ recording: null });
-          s.getMeta().player?.pause();
-          toast(`The recording stopped. ${err.message}`, 'error');
-        };
-        recorder = rec;
-      } catch (err) {
-        const name = (err as Error)?.name;
-        toast(
-          name === 'NotAllowedError'
-            ? 'Microphone access was blocked. Allow it for this site to record a voiceover.'
-            : name === 'NotFoundError'
-              ? 'No microphone was found.'
-              : err instanceof Error
-                ? err.message
-                : 'Could not start recording.',
-          'error',
-        );
-        return;
-      } finally {
-        recorderBusy = false;
-      }
-      recordedOn = s.store.looking();
-      ui().set({ recording: { startFrame: frame(), startedAt: performance.now() } });
-      s.getMeta().player?.play();
+    if (!s || recorderBusy || endingTake) return;
+    if (take) {
+      await endTake(take, take.recorder.stop(), null);
       return;
     }
-    const rec = recorder;
-    const info = ui().recording;
-    recorder = null;
+    if (!s.canEdit) {
+      refuseEdit(s.getMeta(), 'error');
+      return;
+    }
+    let recorder: VoiceRecorder;
     recorderBusy = true;
-    ui().set({ recording: null });
-    s.getMeta().player?.pause();
     try {
-      const blob = await rec.stop();
-      const taken = new Set(Object.values(s.store.get().assets).map((a) => a.name));
-      let n = 1;
-      while (taken.has(`Voiceover ${n}.wav`)) n++;
-      const [asset] = await s.importFiles([new File([blob], `Voiceover ${n}.wav`, { type: 'audio/wav' })]);
-      if (!asset) return;
-      // The frame the take began at is a frame of the timeline that was open then. With another
-      // one open by now it names a different moment, so the take is left for the person to place.
-      if (s.store.looking() !== recordedOn) {
-        toast(VOICEOVER_ELSEWHERE);
-        return;
-      }
-      // Start the clip where recording began; skip the input latency so speech lines up with picture.
-      const r = addAssetToTimeline(s.store.get(), asset, {
-        frame: info?.startFrame ?? 0,
-        sourceIn: rec.latency,
-      });
-      s.store.commit(r.edits);
-      ui().select(r.created);
-      toast('Voiceover added to the timeline.', 'success');
+      recorder = await VoiceRecorder.start();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'The recording could not be saved.', 'error');
+      const name = (err as Error)?.name;
+      toast(
+        name === 'NotAllowedError'
+          ? 'Microphone access was blocked. Allow it for this site to record a voiceover.'
+          : name === 'NotFoundError'
+            ? 'No microphone was found.'
+            : err instanceof Error
+              ? err.message
+              : 'Could not start recording.',
+        'error',
+      );
+      return;
     } finally {
       recorderBusy = false;
     }
+    // The project was left while the browser asked for the microphone.
+    if (session() !== s) {
+      void recorder.cancel();
+      return;
+    }
+    const start = frame();
+    const begun: Take = { recorder, session: s, seq: s.store.looking(), start, left: false };
+    // A capture that breaks ends the take there and then, with what there is of it by that time.
+    recorder.onError = (err, blob) => {
+      if (take === begun) void endTake(begun, Promise.resolve(blob), err);
+    };
+    take = begun;
+    ui().set({ recording: { startFrame: start, startedAt: performance.now() } });
+    s.getMeta().player?.play();
   },
 
-  /** Throw away a recording in progress (the project is closing). */
-  cancelVoiceover(): void {
-    const rec = recorder;
-    recorder = null;
-    if (ui().recording) ui().set({ recording: null });
-    void rec?.cancel();
+  /**
+   * The project is being left: a recording in progress ends here, and goes to where it would have
+   * gone. Null when there is none, and otherwise done once the project has it.
+   */
+  keepVoiceover(): Promise<void> | null {
+    if (!take) return endingTake;
+    take.left = true;
+    return endTake(take, take.recorder.stop(), null);
   },
 
   /** Microphone peak, 0…1, while recording. */
   voiceoverLevel(): number {
-    return recorder?.level() ?? 0;
+    return take?.recorder.level() ?? 0;
   },
 
   /**

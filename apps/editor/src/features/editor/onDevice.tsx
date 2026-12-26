@@ -1,0 +1,122 @@
+/**
+ * What the editor says of a project's copy on this device: in the top bar whether what was done is
+ * stored, above the panels for as long as it is not, and in place of the panels when there is no
+ * copy to show or none any more.
+ */
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { TriangleAlert } from 'lucide-react';
+import { navigate } from '../../App';
+import { useSession, useSessionMeta } from '../../session/hooks';
+import { isUnkept } from '../../session/session';
+import { cmd } from '../../state/commands';
+import { Button, toast } from '../../ui/core';
+
+/** What the top bar says of a project that only this device has. */
+export function useOnDevice(): { state: 'saved' | 'saving' | 'failed'; label: string; tip: string } {
+  const { media } = useSession();
+  const { kept, noRoom } = useSessionMeta();
+  useSyncExternalStore(media.subscribe, media.getVersion);
+  const saving = media.savingProgress();
+  if (kept === 'failed')
+    return {
+      state: 'failed',
+      label: 'Not saved on this device',
+      tip: noRoom ? 'There is no room left on this device.' : 'The browser does not take your changes.',
+    };
+  if (saving)
+    return {
+      state: 'saving',
+      label: `Saving ${saving.files} ${saving.files === 1 ? 'file' : 'files'}… ${Math.floor(saving.share * 100)}%`,
+      tip: 'Your media is being copied to this device. You can go on editing, but keep this page open.',
+    };
+  if (kept === 'saving')
+    return { state: 'saving', label: 'Saving…', tip: 'Your changes are being saved on this device.' };
+  return { state: 'saved', label: 'Saved on this device', tip: 'Saved on this device' };
+}
+
+/** Changes that are stored nowhere: said for as long as that is so, and that it is over. */
+export function UnkeptNotice() {
+  const session = useSession();
+  const meta = useSessionMeta();
+  return (
+    <p className="callout callout--warn work__notice" role="alert">
+      <TriangleAlert />
+      <span>
+        {meta.noRoom
+          ? 'There is no room left on this device, so your changes are not saved. Free some space and keep this page open: they are saved as soon as there is room.'
+          : 'Your changes cannot be saved on this device at the moment. Keep this page open: they are saved as soon as it works again.'}
+      </span>
+      {session.canEdit && (
+        <Button size="sm" onClick={() => cmd.saveProjectFile()}>
+          Save project file
+        </Button>
+      )}
+    </p>
+  );
+}
+
+/** Whether `UnkeptNotice` is due. Tells the person when what it was about is over. */
+export function useUnkept(): boolean {
+  const meta = useSessionMeta();
+  const unkept = isUnkept(meta) && !meta.offDevice;
+  const was = useRef(false);
+  useEffect(() => {
+    if (was.current && meta.kept === 'saved' && !meta.offDevice)
+      toast('Your changes are saved on this device again.', 'success');
+    was.current = unkept;
+  }, [unkept]); // eslint-disable-line react-hooks/exhaustive-deps
+  return unkept;
+}
+
+/** What this device has of the project could not be had: see `SessionMeta.unread`. */
+export function Unread() {
+  const session = useSession();
+  const { unread } = useSessionMeta();
+  const empty = unread === 'empty';
+  return (
+    <div className="splash" role="alert">
+      <div className="splash__title">
+        {empty
+          ? 'Nothing of this project is stored on this device'
+          : 'This project could not be read from this device'}
+      </div>
+      <p className="splash__text">
+        {empty
+          ? 'It is on your list of projects, but the browser has nothing of it. That is so after the data of this site was cleared. If you saved a project file, you can open it from the projects page.'
+          : 'The browser has it, but did not hand it over. Nothing of it was changed. Closing other tabs of Tandem can help.'}
+      </p>
+      {!empty && (
+        <div className="splash__label">
+          <span className="spinner" />
+          Still trying
+        </div>
+      )}
+      <div className="splash__actions">
+        <Button variant="primary" onClick={() => session.onReload()}>
+          Try again
+        </Button>
+        <Button onClick={() => navigate(null)}>Back to projects</Button>
+      </div>
+    </div>
+  );
+}
+
+/** Another tab deleted the project, and this one has the last copy: see `SessionMeta.offDevice`. */
+export function OffDevice() {
+  const session = useSession();
+  return (
+    <div className="splash" role="alert">
+      <div className="splash__title">This project was deleted from this device</div>
+      <p className="splash__text">
+        You deleted it in another tab. This tab still has all of it, until you leave it.
+      </p>
+      <div className="splash__actions">
+        <Button variant="primary" onClick={() => session.keepOnDevice()}>
+          Keep it
+        </Button>
+        <Button onClick={() => cmd.saveProjectFile()}>Save project file</Button>
+        <Button onClick={() => navigate(null)}>Back to projects</Button>
+      </div>
+    </div>
+  );
+}

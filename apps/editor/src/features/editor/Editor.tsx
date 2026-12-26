@@ -45,6 +45,7 @@ import {
   type Splitter,
   type Viewport,
 } from './layout';
+import { OffDevice, UnkeptNotice, Unread, useUnkept } from './onDevice';
 import { TopBar } from './TopBar';
 import { DragLayer } from '../../ui/dnd';
 import './editor.css';
@@ -69,8 +70,10 @@ export function Editor({ link }: { link: ProjectLink }) {
         if (cancelled) return;
         opened = s;
         s.onReload = () => setReloads((n) => n + 1);
+        s.finishTake = () => cmd.keepVoiceover();
         const { assets, clips } = s.store.root();
-        onboarding.opened(projectId, !Object.keys(assets).length && !Object.keys(clips).length);
+        if (!s.getMeta().unread)
+          onboarding.opened(projectId, !Object.keys(assets).length && !Object.keys(clips).length);
         setCurrentSession(s);
         setSession(s);
         // A small console / automation hook: `tandem.session.store.get()`, `tandem.cmd.split()`, …
@@ -93,7 +96,7 @@ export function Editor({ link }: { link: ProjectLink }) {
       });
     return () => {
       cancelled = true;
-      cmd.cancelVoiceover();
+      const take = cmd.keepVoiceover();
       useUI.getState().set({
         selection: [],
         selectedTransition: null,
@@ -112,7 +115,9 @@ export function Editor({ link }: { link: ProjectLink }) {
         setCurrentSession(null);
         setSession(null);
       }
-      closing.abort();
+      // A voiceover that was being recorded is still brought into the project it was made for.
+      if (take) void take.finally(() => closing.abort());
+      else closing.abort();
     };
     // The same link with another server in it is another way to the project, and is opened again.
   }, [projectId, token, server, serverId, asked, reloads]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -166,17 +171,25 @@ function Workspace() {
   const comments = useUI((s) => s.commentsOpen);
   const set = useUI((s) => s.set);
   const { viewport, resizing } = useViewport();
+  const unkept = useUnkept();
   const [dropping, setDropping] = useState(false);
   const dragDepth = useRef(0);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => handleKey(e);
+    // While a question about the project stands in its place, no key changes what is not shown.
+    const onKey = (e: KeyboardEvent) => {
+      if (!session.getMeta().offDevice) handleKey(e);
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [session]);
 
   // Published in another tab: this one is on its way there, and nothing more is to be done here.
   if (meta.movedTo) return <Splash label="Opening project" steady />;
+
+  if (meta.offDevice) return <OffDevice />;
+
+  if (meta.unread) return <Unread />;
 
   if (meta.denied) return <NotAvailable />;
 
@@ -248,8 +261,11 @@ function Workspace() {
       <div className="work">
         {/* Said for as long as it holds, and only to someone whose access would let them edit:
             every edit they try does nothing until then. There is one row above the panels at most:
-            a warning takes the place of what helps with the first steps. */}
-        {meta.newer && canEdit(meta.role) ? (
+            a warning takes the place of what helps with the first steps, and the one about work
+            that is about to be lost comes first. */}
+        {unkept ? (
+          <UnkeptNotice />
+        ) : meta.newer && canEdit(meta.role) ? (
           <p className="callout callout--warn work__notice" role="alert">
             <TriangleAlert />
             <span>{NEWER_NOTICE}</span>

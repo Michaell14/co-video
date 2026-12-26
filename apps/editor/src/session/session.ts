@@ -2,13 +2,13 @@
  * Session: everything that exists while one project is open — the CRDT documents, their local
  * persistence, the network connection, presence, media storage and the player.
  */
-import { IndexeddbPersistence } from 'y-indexeddb';
 import { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import {
   canComment,
   canEdit,
   canWriteDoc,
+  everyClip,
   fpsOf,
   framesToSeconds,
   MAIN,
@@ -53,9 +53,14 @@ import {
   type Server,
   type Trouble,
 } from './api';
+import { DeviceCopy } from './deviceCopy';
+import type { Kept } from './docStorage';
 import { retimeView, withFrameRate } from '../features/inspector/frameRate';
+import { assetsUsedBy } from '../features/library/pool';
 import { TimelineMedia } from '../features/timeline/mediaCache';
+import { guardLeaving, type Stake } from './leaving';
 import type { ProjectLink } from './links';
+import { broughtBack, LostAssets } from './lostAssets';
 import { copyAllProjectMedia, MediaStore, moveProjectMedia, type TransferResult } from './mediaStore';
 import { holdOpen, moves, oneAtATime } from './moves';
 import { ownServer } from './ownServer';
@@ -69,16 +74,7 @@ import {
 } from './place';
 import { fitPoster } from './poster';
 import { displayName, PeerList, published } from './presence';
-import {
-  arrived,
-  createProject,
-  deleteLocalProject,
-  deleteMoved,
-  idbName,
-  mergeStored,
-  storedDoc,
-  whenSynced,
-} from './projects';
+import { arrived, createProject, deleteLocalProject, deleteMoved, mergeStored, storedDoc } from './projects';
 import { getUser, isPoster, ownsProject, registry, setUser, type ProjectEntry } from './registry';
 import { availabilityOf, tooLargeNotice, turnedAwayNotice } from './saving';
 import { makeInvite } from './invite';
@@ -155,6 +151,24 @@ export interface SessionMeta {
    * allows, for example. Null while saving works.
    */
   notSaving: string | null;
+  /**
+   * Whether what was done is stored on this device. `failed` holds until all of it is, and is tried
+   * again all the while; `noRoom` says that it failed because the device is full.
+   */
+  kept: Kept;
+  noRoom: boolean;
+  /**
+   * What is stored of the project on this device was not handed over (`unread`), or the browser has
+   * nothing of it any more although it is on the project list (`empty`). There is nowhere else to
+   * have it from, so there is nothing to show, and an empty project would look like one that lost
+   * everything.
+   */
+  unread: 'unread' | 'empty' | null;
+  /**
+   * The project was deleted from this device in another tab, and is not on a server either. This
+   * tab holds what there was of it until the person has said what is to become of that.
+   */
+  offDevice: boolean;
   /** Preview from proxy media where it exists (a per-device preference). */
   proxies: boolean;
   /**
@@ -163,6 +177,14 @@ export interface SessionMeta {
    */
   newer: boolean;
 }
+
+/** Everything done here is with the project's server as well, for everyone in it to have. */
+const isWithServer = (m: SessionMeta): boolean =>
+  m.shared && m.synced && m.status === 'connected' && m.notSaving === null;
+
+/** What this person did is stored nowhere: this device does not take it, and no server has it. */
+export const isUnkept = (m: SessionMeta): boolean =>
+  m.kept === 'failed' && !m.unread && !m.offDevice && canComment(m.role) && !isWithServer(m);
 
 const PROXY_PREF = 'tandem.proxies';
 /** How long the server gets to say what a token is worth before the attempt counts as failed. */
@@ -256,6 +278,11 @@ export class Session {
    * everything this tab had of it is there as well.
    */
   onMoved: (to: string) => void = () => {};
+  /**
+   * End a voiceover that is being recorded into the project and put it there: asked before the
+   * project goes to another place or is no longer shown. Null when there is none.
+   */
+  finishTake: () => Promise<void> | null = () => null;
 
   /** The token of the link this session was opened with, until the server has had its say on it. */
   private offered: string | null = null;
@@ -292,10 +319,10 @@ export class Session {
   /** Everything there is on this device has been read, and the server may be asked for the rest. */
   private opened = false;
   /** Says to other tabs that this one has the project open. */
-  private readonly letGo: () => void;
+  private letGo: () => void;
   private meta: SessionMeta;
   private listeners = new Set<Listener>();
-  private idb: IndexeddbPersistence[] = [];
+  private device: DeviceCopy | null = null;
   private providers: SyncProvider[] = [];
   private unsubs: (() => void)[] = [];
   private registryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -314,6 +341,7 @@ export class Session {
   private readonly closing = new AbortController();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private overlapsTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly lostAssets: LostAssets;
   private reconnectDelay = 2000;
   private connecting = false;
   private probing = false;
@@ -329,10 +357,13 @@ export class Session {
   private listed = false;
   /**
    * The project left the project list while this session had it open: another tab deleted it
-   * from this device. Its databases and its media went with the entry, and what this session
-   * holds of it is in this tab's memory and nowhere else.
+   * from this device. Its databases and its media go once this session lets go of them, and it
+   * writes nothing to either any more. A shared project goes on without them; see `meta.offDevice`
+   * for one that is not.
    */
   private offDevice = false;
+  /** This session has said that whoever deletes the project's files may. */
+  private hasLetGo = false;
   /** The person asked for the link that is kept aside to be tried again. */
   private retrying = false;
   /** The server's latest answer about this project: among other things, how its documents stand. */
@@ -362,6 +393,7 @@ export class Session {
     this.letGo = holdOpen(id);
     this.store = new ProjectStore(this.doc);
     this.review = new ReviewStore(this.reviewDoc);
+    this.lostAssets = new LostAssets(this.store);
     this.awareness = new Awareness(this.doc);
     this.peers = new PeerList(this.awareness);
     this.media = new MediaStore(id);
@@ -393,9 +425,17 @@ export class Session {
       refusedLink: null,
       busy: false,
       notSaving: null,
+      kept: 'saved',
+      noRoom: false,
+      unread: null,
+      offDevice: false,
       proxies: readProxyPref(),
       newer: this.store.newer,
     };
+    this.unsubs.push(
+      guardLeaving(() => this.unsavedHere()),
+      guardLeaving(() => this.uploading()),
+    );
     this.presence = {
       user: this.meta.user,
       role: this.meta.role,
@@ -504,6 +544,8 @@ export class Session {
       this.uploaded.add(a.id);
       if (!first && !this.media.get(a.id).local) this.refreshMedia(a.id);
     }
+    this.media.noteAssets(assets);
+    if (this.offDevice && this.meta.shared) this.leaveDeviceOnceUploaded();
   }
 
   /**
@@ -596,7 +638,7 @@ export class Session {
    */
   private watchOverlaps(): void {
     const onUpdate = (_update: Uint8Array, origin: unknown): void => {
-      if (origin instanceof SyncProvider) this.scheduleOverlaps();
+      if (origin instanceof SyncProvider || this.device?.isFrom(origin)) this.scheduleOverlaps();
     };
     this.doc.on('update', onUpdate);
     this.unsubs.push(() => this.doc.off('update', onUpdate));
@@ -608,10 +650,16 @@ export class Session {
     this.overlapsTimer = setTimeout(() => {
       this.overlapsTimer = null;
       if (!this.canEdit) return;
-      // Only those who are here can move a clip, so the choice is made among them: this session
-      // and everyone presence shows with a role that edits.
+      const back = this.lostAssets.bringBack();
+      if (back.length) toast(broughtBack(back));
+      // Only those who are here can move a clip, so the choice is made among them: this session, the
+      // other tabs that have the project open and everyone presence shows with a role that edits.
       const editors = this.peers.get().filter((peer) => canEdit(peer.role));
-      const moved = this.store.resolveOverlaps([this.doc.clientID, ...editors.map((peer) => peer.clientId)]);
+      const moved = this.store.resolveOverlaps([
+        this.doc.clientID,
+        ...(this.device?.tabs.others ?? []),
+        ...editors.map((peer) => peer.clientId),
+      ]);
       if (moved === 1) toast('A clip that landed on another clip was moved to a free track.');
       else if (moved > 1) toast(`${moved} clips that landed on other clips were moved to free tracks.`);
     }, OVERLAPS_SETTLE_MS);
@@ -634,10 +682,8 @@ export class Session {
   private async init(link: OfferedLink | null): Promise<void> {
     await arrived(this.id);
     if (this.destroyed) return;
-    const pIdb = new IndexeddbPersistence(idbName(this.id, 'project'), this.doc);
-    const rIdb = new IndexeddbPersistence(idbName(this.id, 'review'), this.reviewDoc);
-    this.idb = [pIdb, rIdb];
-    await Promise.all([whenSynced(pIdb), whenSynced(rIdb)]);
+    const device = this.openDevice();
+    const isRead = await device.whenRead();
     if (this.destroyed) return;
 
     // A link is a claim until the server confirms it. Until then the session runs on what this
@@ -666,9 +712,15 @@ export class Session {
       refusedLink: stored ? null : (registry.linkAside(this.id)?.role ?? null),
       newer: this.store.newer,
     };
+    // Nothing else than this device has it, and it does not say what it has.
+    if (!this.hasLink && this.store.isEmpty() && (!isRead || entry)) {
+      this.setMeta({ unread: isRead ? 'empty' : 'unread' });
+      return;
+    }
+    device.follow(!this.meta.shared);
 
     // Only a document we know (loaded from this device, with content) may decide what is orphaned.
-    await this.media.init(Object.keys(this.store.get().assets), !this.store.isEmpty());
+    await this.media.init(this.mediaInUse(), isRead && !this.store.isEmpty());
     if (this.destroyed) return;
     this.media.onUploaded = (assetId) => {
       if (this.store.get().assets[assetId]) {
@@ -678,11 +730,16 @@ export class Session {
       }
     };
     this.media.onLocal = (assetId) => this.refreshMedia(assetId);
+    this.media.onLost = (assetId) => {
+      this.refreshMedia(assetId);
+      this.scheduleMediaSync();
+    };
     this.media.onMissing = (assetId) => this.serverLacks(assetId);
     this.media.onProxy = (assetId) => {
       if (this.meta.proxies) this.refreshMedia(assetId);
     };
     this.noteUploads();
+    this.lostAssets.note();
 
     this.presence = { ...this.presence, role: this.meta.role };
     this.announce();
@@ -695,6 +752,7 @@ export class Session {
         this.pushProjectToPlayer();
         this.thumbs.follow(this.store.root());
         this.noteUploads();
+        this.lostAssets.note();
         this.keepSelectionUnlocked();
         this.announceSequence();
         this.scheduleRegistry();
@@ -734,6 +792,8 @@ export class Session {
     // Opened with no network (or a server that was down): keep knocking.
     if ((this.token || this.linkToRetry()) && !this.meta.online && this.store.isEmpty())
       this.setMeta({ denied: true });
+    // What this device has of it was slow to come.
+    if (this.meta.denied && !this.refused && !this.store.isEmpty()) this.setMeta({ denied: false });
     this.scheduleReconnect();
     this.unsubs.push(ownServer.subscribe(() => void this.lookAtPlace()));
     const onNetwork = (): void => {
@@ -955,10 +1015,8 @@ export class Session {
       const here = Object.keys(copy.assets).filter((id) => this.media.get(id).local);
       if (here.some((id) => this.media.get(id).unsaved)) return false;
       copyId = await createProject(copy.settings, copy, true);
-      // A database that has no room left says nothing of it, and a list only that it is not kept.
-      const stored = new ProjectStore(await storedDoc(copyId, 'project'));
-      if (stored.isEmpty() || !registry.saved()) throw new Error('the copy was not stored');
-      stored.destroy();
+      // A list that has no room left says only that it is not kept.
+      if (!registry.saved()) throw new Error('the copy was not stored');
       await mergeStored(copyId, 'review', this.reviewDoc);
       await copyAllProjectMedia(this.id, copyId, here);
       const { thumb, duration } = registry.get(this.id) ?? {};
@@ -1278,7 +1336,7 @@ export class Session {
     let fate = entry?.token
       ? entryFate(
           stored,
-          { loaded: this.idb[0]?.synced === true, empty: this.store.isEmpty() },
+          { loaded: this.device?.isRead === true, empty: this.store.isEmpty() },
           (entry.role ?? claimedRole(entry.token)) === 'owner',
         )
       : 'keep';
@@ -1292,10 +1350,12 @@ export class Session {
       this.setMeta({ shared: false, refusedLink: aside?.role ?? null });
       this.applyRole('owner');
       toast(
-        `${server} no longer accepts your link to this project. Your copy stays on this device and does not sync.` +
+        `${server} no longer accepts your link to this project.` +
+          (this.offDevice ? '' : ' Your copy stays on this device and does not sync.') +
           (aside ? ' The link is kept, and you can try it again under Share.' : ''),
         'error',
       );
+      if (this.offDevice) this.askWhetherToKeep();
       if (isHosted()) void this.lookAtPlace();
     }
   }
@@ -1396,11 +1456,15 @@ export class Session {
     this.listed = entry !== undefined;
     if (this.destroyed || this.followMove()) return;
     if (!taken) {
+      // Kept in another tab that had it open, it is kept in this one as well.
+      if (entry && this.meta.offDevice) this.keepOnDevice();
       this.followServer(entry);
       return;
     }
     this.offDevice = true;
     if (this.deleted) this.nothingLeft();
+    else if (this.meta.shared) this.leaveDeviceOnceUploaded();
+    else this.askWhetherToKeep();
   }
 
   /**
@@ -1418,6 +1482,7 @@ export class Session {
     this.moved = to;
     this.setMeta({ movedTo: to });
     this.carrying = (async () => {
+      await this.finishTake();
       await this.media.savesSettled();
       // Of what the other tab took along nothing changes.
       await this.carryDocs(to);
@@ -1450,9 +1515,113 @@ export class Session {
    * afresh would: that it is not available. The project list is left as the other tab made it.
    */
   private nothingLeft(): void {
-    for (const stored of this.idb) void stored.destroy();
+    this.leaveDevice();
     this.meta.player?.pause();
     this.setMeta({ shared: false, refusedLink: null, denied: true, unlisted: true, deleted: true });
+  }
+
+  // ─────────────────────────────────────────────────────── on this device ──
+
+  /** Have the documents stored on this device, and follow what becomes of that. */
+  private openDevice(): DeviceCopy {
+    const device = new DeviceCopy(this.id, { project: this.doc, review: this.reviewDoc });
+    this.device = device;
+    device.onChange = () => {
+      if (this.destroyed || this.device !== device) return;
+      // What this device has stored came after all: now there is something to open.
+      const { unread, denied } = this.meta;
+      if (device.isRead && (unread === 'unread' || (denied && !this.store.isEmpty()))) this.onReload();
+      const { kept, noRoom } = device.state;
+      if (kept !== this.meta.kept || noRoom !== this.meta.noRoom) this.setMeta({ kept, noRoom });
+    };
+    device.onMediaNews = (news, from) => {
+      if (!this.meta.shared) this.media.hear(news, from);
+    };
+    this.media.onNews = (news) => device.tabs.say(news);
+    return device;
+  }
+
+  /** The media that something in the project refers to: its list of files, and every clip there is. */
+  private mediaInUse(): string[] {
+    const p = this.store.root();
+    const clips = [...everyClip(p), ...this.store.hiddenClips()];
+    return Array.from(new Set([...Object.keys(p.assets), ...assetsUsedBy(clips)]));
+  }
+
+  /**
+   * Another tab deleted this project from this device, and there is no other copy of it: all of
+   * it is in this tab. It is not edited any more, but it is still whole, and its files stay where
+   * they are for as long as this tab holds on to them.
+   */
+  private askWhetherToKeep(): void {
+    void this.device?.rest();
+    void this.finishTake();
+    this.meta.player?.pause();
+    this.setMeta({ offDevice: true });
+  }
+
+  /**
+   * The person keeps a project that another tab deleted from this device: it is stored again as it
+   * is here, and goes back on the project list.
+   */
+  keepOnDevice(): void {
+    if (!this.meta.offDevice) return;
+    this.offDevice = false;
+    // On the list first: whoever is waiting to delete its files leaves them alone then.
+    this.listed = true;
+    this.flushRegistry();
+    if (this.hasLetGo) this.letGo = holdOpen(this.id);
+    this.hasLetGo = false;
+    this.device?.leave();
+    this.openDevice();
+    this.setMeta({ offDevice: false, kept: 'saved', noRoom: false });
+    this.media.returnToDevice();
+    this.followTabs(true);
+  }
+
+  /** From now on nothing of the project is written to this device, and whoever deletes it there may. */
+  private leaveDevice(): void {
+    this.hasLetGo = true;
+    void this.device?.rest().then(() => this.letGo());
+  }
+
+  /**
+   * Another tab deleted a shared project from this device. It goes on here from the server, once
+   * that has the files which only this device has.
+   */
+  private leaveDeviceOnceUploaded(): void {
+    void this.device?.rest();
+    const assets = Object.values(this.store.root().assets);
+    if (this.canEdit && assets.some((a) => !a.uploaded && this.media.get(a.id).local)) return;
+    this.media.leaveDevice();
+    this.leaveDevice();
+  }
+
+  /**
+   * Keep in step with the other tabs that have the project open, by what they store on this device.
+   * A shared project does not: its server keeps everybody in step, and its files are there.
+   */
+  private followTabs(on: boolean): void {
+    this.device?.follow(on);
+    if (!on || this.offDevice) return;
+    this.device?.tabs.say({ what: 'hello' });
+    void this.media.init(this.mediaInUse());
+  }
+
+  /** What was done here and is not on this device yet, or could not be stored: see `guardLeaving`. */
+  private unsavedHere(): Stake | null {
+    if (isUnkept(this.meta)) return 'unsaved';
+    return this.meta.kept === 'saving' && !isWithServer(this.meta) ? 'saving' : null;
+  }
+
+  /** Others wait for a file that only this device has, and it is on its way to them. */
+  private uploading(): Stake | null {
+    if (!this.media.connected || !this.canEdit) return null;
+    const isOnItsWay = (a: Asset): boolean => {
+      const { local, transferError } = this.media.get(a.id);
+      return local && !a.uploaded && transferError === null;
+    };
+    return Object.values(this.store.root().assets).some(isOnItsWay) ? 'upload' : null;
   }
 
   /**
@@ -1722,8 +1891,7 @@ export class Session {
     this.closeRooms();
     // Another tab holding the same database open delays the deletion; do not wait on it for ever.
     // (Reopening queues behind the deletion either way, so the stale copy is never read back.)
-    const idb = this.idb[kind === 'project' ? 0 : 1];
-    await Promise.race([idb.clearData(), new Promise((r) => setTimeout(r, 2000))]);
+    await Promise.race([this.device?.clear(kind), new Promise((r) => setTimeout(r, 2000))]);
     if (!this.destroyed) this.onReload();
   }
 
@@ -1757,6 +1925,7 @@ export class Session {
       throw place.state === 'ready' || place.state === 'away'
         ? new NotReached(cannotReach(nameServer(null)))
         : new Error(NOT_PUBLISHED[place.state]);
+    await this.finishTake();
     // An import still being copied to the device is written under the id this project is about to
     // leave. Let it land first, so that it moves along with everything else.
     if (this.media.saving) {
@@ -1851,8 +2020,13 @@ export class Session {
     for (const p of this.providers) p.destroy();
     this.peers.destroy();
     this.awareness.destroy();
-    // The old copy of a published project is deleted once nobody has its databases open.
-    void Promise.allSettled([this.carrying, ...this.idb.map((i) => i.destroy())]).then(() => this.letGo());
+    // What is under way comes to its end. Until then the files of the project are in use, and other
+    // tabs hear of what becomes of it.
+    const { device } = this;
+    void Promise.allSettled([this.carrying, device?.rest(), this.media.savesSettled()]).then(() => {
+      device?.leave();
+      this.letGo();
+    });
     this.media.destroy();
     this.thumbs.dispose();
     this.store.destroy();
@@ -1872,7 +2046,9 @@ export class Session {
   };
 
   private setMeta(patch: Partial<SessionMeta>): void {
+    const { shared } = this.meta;
     this.meta = { ...this.meta, ...patch };
+    if (shared !== this.meta.shared) this.followTabs(shared);
     for (const fn of Array.from(this.listeners)) fn();
   }
 
@@ -2045,6 +2221,13 @@ export class Session {
   private keep(asset: Asset, file: File): void {
     void this.media.import(asset.id, file).then((result) => {
       if (result === 'saved' || !this.store.get().assets[asset.id]) return;
+      if (result === 'unreadable') {
+        toast(
+          `“${asset.name}” was changed or moved while it was being imported, so there is no copy of it. Choose “Relink media…” from its menu in the media pool.`,
+          'error',
+        );
+        return;
+      }
       toast(
         (result === 'no-space'
           ? `There is no room on this device to keep “${asset.name}”.`
@@ -2199,8 +2382,8 @@ export class Session {
     // Published, it is on the list under the id it has now, and this one is never to come back.
     // Another tab may have done that a moment ago, and this one is about to hear of it.
     if (this.moved || moves.to(this.id)) return;
-    // Deleted from the server by its owner and from this device in another tab, it is on no list.
-    if (this.deleted && this.offDevice) return;
+    // Deleted from this device in another tab, it is on no list until the person keeps it there.
+    if (this.offDevice) return;
     const s = p.settings;
     const firstThumb = Object.values(p.assets).find((a) => isPoster(a.thumb))?.thumb ?? null;
     const entry = {
