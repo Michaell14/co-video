@@ -292,6 +292,15 @@ test.describe('black in the picture', () => {
     });
     // The compound clip is as long as it was, and has the second that was saved at its end.
     await expect(rows(page)).toHaveText([/^1 s inside “.+” at the end, without a sound$/]);
+    // That is left out of the film from in here as well: it is the film's range that is marked.
+    await black(page).getByRole('button', { name: 'Export up to there' }).click();
+    await expect(rows(page)).toHaveCount(0);
+    await expect(page.locator('.exp__est')).toContainText('0:05.0');
+    expect(await marked(page)).toBeNull();
+    await page.keyboard.press('Escape');
+    await page.locator('.crumbs').getByRole('button').first().click();
+    await expect(page.locator('.crumbs')).toHaveCount(0);
+    expect(await marked(page)).toEqual({ in: 0, out: 150 });
   });
 });
 
