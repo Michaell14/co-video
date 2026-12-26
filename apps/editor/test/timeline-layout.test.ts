@@ -101,10 +101,24 @@ describe('clipAt', () => {
     expect(at(120 * ppf, top + 10)).toBeNull();
   });
 
-  it('gives the pixel between two clips, and the gap between two lanes, to neither', () => {
-    expect(at(80 * ppf - 1.5, top + 10)).toBe(shot.id);
-    expect(at(80 * ppf - 0.5, top + 10)).toBeNull();
-    expect(at(80 * ppf, top + 10)).toBe(next.id);
+  it('leaves nothing between two clips that meet, so that what is dropped on the cut finds one', () => {
+    const cut = 80 * ppf;
+    for (const x of [cut - 1.5, cut - 1, cut - 0.5, cut - 0.01])
+      expect(at(x, top + 10), `${x}`).toBe(shot.id);
+    for (const x of [cut, cut + 0.5, cut + 1]) expect(at(x, top + 10), `${x}`).toBe(next.id);
+    // Where no clip follows, the clip ends where it ends.
+    expect(at(110 * ppf - 0.5, top + 10)).toBe(next.id);
+    expect(at(110 * ppf, top + 10)).toBeNull();
+  });
+
+  it('gives a clip that is shorter than a pixel the two it is drawn at', () => {
+    const sliver = makeClip('video', v1.id, { start: 200, duration: 1 });
+    const p = applyEdits(project, [{ op: 'addClip', clip: sliver }]);
+    expect(clipAt(p, lanes, 200 * 0.1 + 1.5, top + 10, 0.1)?.id).toBe(sliver.id);
+    expect(clipAt(p, lanes, 200 * 0.1 + 2, top + 10, 0.1)).toBeNull();
+  });
+
+  it('gives the gap between two lanes to neither', () => {
     expect(at(65 * ppf, top + v1.height)).toBeNull();
     expect(at(65 * ppf, top - 1)).toBeNull();
   });
