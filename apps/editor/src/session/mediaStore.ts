@@ -69,6 +69,13 @@ class TransferRefused extends Error {}
 /** Said of a file that is not copied to this device. It plays all the same. */
 const NO_ROOM_HERE = 'No room on this device for a copy, so it plays from where it is';
 
+/**
+ * How often one file is fetched from the server while a project is open. A copy that cannot be read
+ * is fetched anew. On a disk where that happens to every copy it would go on for ever, and take the
+ * upload of whoever shares the project with it. The file then plays from the server.
+ */
+const FETCHES_MAX = 3;
+
 /** Where an upload stands on the server. */
 interface UploadState {
   /** How many bytes of the file the server holds, counted from the first: all, once it is complete. */
@@ -267,6 +274,8 @@ export class MediaStore {
   private readonly uploads = new Map<string, AbortController>();
   private readonly downloads = new Map<string, AbortController>();
   private readonly proxies = new Map<string, File>();
+  /** How often the file of each asset has been fetched from the server since the project was opened. */
+  private readonly fetched = new Map<string, number>();
   private readonly proxyJobs = new Map<string, AbortController>();
   /** Proxy jobs run one at a time: each one already uses every core the encoder can get. */
   private proxyQueue: Promise<unknown> = Promise.resolve();
@@ -973,6 +982,7 @@ export class MediaStore {
     const remote = this.remote;
     if (!remote || this.downloads.has(assetId) || this.destroyed) return 'retry';
     if (await this.readChecked(assetId)) return 'done';
+    if ((this.fetched.get(assetId) ?? 0) >= FETCHES_MAX) return 'failed';
     const dir = await this.directory();
     if (!dir) return 'failed';
     const ctrl = new AbortController();
@@ -1034,6 +1044,7 @@ export class MediaStore {
         }
       }
       await writable.close();
+      this.fetched.set(assetId, (this.fetched.get(assetId) ?? 0) + 1);
       this.files.set(assetId, await handle.getFile());
       this.patch(assetId, { downloading: null, local: true, unreadable: false });
       this.onLocal(assetId);

@@ -308,6 +308,24 @@ describe('a file that goes away', () => {
   });
 });
 
+it('fetches a file whose copies go bad a few times and no more', async () => {
+  const device = await folder();
+  const store = new MediaStore('p1');
+  const getMedia = vi.fn(async () => new Response('picture'));
+  store.setRemote({ projectId: 'p1', token: 't', canWrite: true, server: { getMedia } as unknown as Server });
+  const rounds: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    rounds.push(await store.download('a', 7));
+    // The disk gives nothing of it back.
+    for (const stored of device.files.values()) stored.changed = true;
+    expect(await localBlob(store, 'a')).toBeNull();
+  }
+  expect(rounds).toEqual(['done', 'done', 'done', 'failed', 'failed', 'failed']);
+  expect(getMedia).toHaveBeenCalledTimes(3);
+  // That is no word against any other file.
+  expect(await store.download('b', 7)).toBe('done');
+});
+
 describe('tidying up as a project opens', () => {
   it('takes what nothing refers to, but nothing while another tab has the project open', async () => {
     const device = await folder();
