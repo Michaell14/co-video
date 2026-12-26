@@ -1,5 +1,7 @@
 /** What a session knows of the address at which others reach the server of its project. */
+import { ProjectStore } from '@tandem/core';
 import { describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
 import { Session } from '../src/session/session';
 import type { SyncStatus } from '../src/session/sync';
 
@@ -9,6 +11,7 @@ const YESTERDAY = 'https://quiet-lake.example';
 function open(status: SyncStatus) {
   const session = Object.assign(Object.create(Session.prototype) as object, {
     meta: { status, synced: status === 'connected', publicUrl: YESTERDAY },
+    store: new ProjectStore(new Y.Doc()),
     listeners: new Set(),
     turnedDown: new Set(),
     waiting: new Set(),
