@@ -113,7 +113,8 @@ export function retime(clip: Clip, newStart: number, newEnd: number, p: Project)
   return patch;
 }
 
-type Span = [number, number];
+/** A stretch of the timeline: its first frame, and the first one after it. */
+export type Span = [number, number];
 
 function mergeSpans(spans: Span[]): Span[] {
   const sorted = spans.filter((s) => s[1] > s[0]).sort((a, b) => a[0] - b[0]);
@@ -302,7 +303,11 @@ function carve(p: Project, clip: Clip, regions: Span[], cuts: Cuts): Edit[] {
  * Make room on several tracks at once: everything overlapping a track's regions (except `exclude`)
  * is overwritten. What is left of linked clips stays linked where it belongs together.
  */
-function clearTracks(p: Project, regions: Map<ID, Span[]>, exclude: ReadonlySet<ID> = new Set()): Edit[] {
+export function clearTracks(
+  p: Project,
+  regions: ReadonlyMap<ID, Span[]>,
+  exclude: ReadonlySet<ID> = new Set(),
+): Edit[] {
   const cuts = noCuts();
   const edits: Edit[] = [];
   for (const [trackId, spans] of regions) {

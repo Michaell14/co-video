@@ -61,7 +61,7 @@ import {
   useSessionMeta,
 } from '../../session/hooks';
 import { placesOfFiles } from '../../session/serverName';
-import { cmd, withMarkers } from '../../state/commands';
+import { cmd } from '../../state/commands';
 import { mediaAvailable } from '../../state/media';
 import { commit } from '../../state/props';
 import { shownBy } from '../../state/sequences';
@@ -79,7 +79,6 @@ import {
   removalEdits,
   removalNotice,
   replaceTarget,
-  restOfDrop,
   unusedAssets,
   type PickMode,
 } from './pool';
@@ -401,36 +400,6 @@ async function removeUnusedMedia(pressed: HTMLElement): Promise<void> {
   const panel = pressed.closest<HTMLElement>('.lib');
   handFocus(pressed, () => panel?.querySelector<HTMLElement>('input, button:not(:disabled)'));
   removeAssets(ids);
-}
-
-/**
- * A drag takes one file to the timeline, which places it where it is dropped. When the card is
- * one of several selected ones, the drag carries the first of them and the others follow it: once
- * the timeline has placed that one, they are laid out after it in the order they were picked, as
- * part of the same undo step. They stay on its tracks where those have room for them, and replace
- * nothing: the lanes showed the person what the first file would cover, and no more than that.
- * Call it right after `beginDrag`, for the same press.
- */
-function followDrop(carried: ID[]): void {
-  const session = currentSession();
-  if (!session || carried.length < 2) return;
-  let before: Project | null = null;
-  // Heard ahead of the drop, which is handled as the event comes back up to the window.
-  const note = () => {
-    before = session.store.get();
-  };
-  const follow = (e: PointerEvent) => {
-    const after = session.store.get();
-    if (!before || after === before) return;
-    const rest = carried.slice(1).flatMap((id) => (after.assets[id] ? [after.assets[id]] : []));
-    // Ctrl or ⌘ held at the drop made room for the first file; the others get theirs the same way.
-    const placed = restOfDrop(before, after, carried[0], rest, e.ctrlKey || e.metaKey);
-    if (!placed?.edits.length) return;
-    commit(placed.spans.length ? withMarkers(after, placed) : placed.edits, true);
-    useUI.getState().select([...placed.dropped, ...placed.created]);
-  };
-  window.addEventListener('pointerup', note, { capture: true, once: true });
-  window.addEventListener('pointerup', follow, { once: true });
 }
 
 /** What a card needs to know about the pool it stands in. */
@@ -858,17 +827,16 @@ function AssetCard({
         // selects the card alone only if it stays a click.
         if (how !== 'only' || !selected) pool.pick(asset.id, how);
         // A LUT is dragged onto a clip, by itself. Any other card takes the selected files that
-        // become clips, and the first of those is the one the timeline places.
-        const carried = asset.kind === 'lut' ? [asset.id] : pool.placed(asset.id);
+        // become clips, and the timeline lays them down one after another.
+        const [first, ...rest] = asset.kind === 'lut' ? [asset.id] : pool.placed(asset.id);
         beginDrag(
           e,
-          { kind: 'asset', assetId: carried[0] },
-          carried.length > 1 ? `${carried.length} files` : asset.name,
+          { kind: 'asset', assetId: first, rest },
+          rest.length ? `${rest.length + 1} files` : asset.name,
           () => {
             if (how === 'only' && selected) pool.pick(asset.id, 'only');
           },
         );
-        followDrop(carried);
       }}
       onDoubleClick={(e) => {
         if (!(e.target as HTMLElement).closest('button')) open();

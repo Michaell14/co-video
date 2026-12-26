@@ -349,7 +349,12 @@ describe('the compound clips in the media pool', () => {
 describe('a compound clip that is dropped on the timeline', () => {
   it('is as long there as what is inside, and is refused where it would come round to itself', () => {
     const { store, seq, pic, snd } = staged();
-    expect(compoundFit(store.get(), seq)).toEqual({ refused: null, frames: 120 });
+    expect(compoundFit(store.get(), seq)).toEqual({
+      refused: null,
+      frames: 120,
+      picture: true,
+      sound: true,
+    });
     // Asked once for a project, however far the pointer goes.
     expect(compoundFit(store.get(), seq)).toBe(compoundFit(store.get(), seq));
     const inside = viewOf(store.get(), seq);

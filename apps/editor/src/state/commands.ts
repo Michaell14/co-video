@@ -136,6 +136,7 @@ import {
   type AttributeMode,
 } from './edits';
 import { commitEdits, withMarkers } from './follow';
+import { replacedNotice, type Lost } from './makeWay';
 import { patchClips } from './props';
 import {
   addPointChange,
@@ -675,6 +676,26 @@ export const cmd = {
       const out = s.store.undo();
       saySteps(out, 'undo', 'undone');
       if (out.changed) sayElsewhere(before, s.store.get(), open, 'undo');
+    });
+  },
+  /**
+   * Say which clips an edit has just taken the place of, whole or for the most part, with a way
+   * back. `before` is the project the edit was made on and `lost` what `makeWay` found there. The
+   * notice stays for a while, and takes back this edit or nothing: not another one made since.
+   */
+  sayReplaced(before: Project, lost: readonly Lost[]): void {
+    const s = session();
+    const text = replacedNotice(before, lost);
+    if (!s || !text) return;
+    const steps = () => s.store.undoManager.undoStack;
+    const step = steps().at(-1);
+    toast(text, 'info', {
+      label: 'Undo',
+      run: () => {
+        if (!step || !steps().includes(step)) toast('That is undone already.');
+        else if (steps().at(-1) === step) cmd.undo();
+        else toast('Something was changed after that. Undo it first.');
+      },
     });
   },
   redo(): void {

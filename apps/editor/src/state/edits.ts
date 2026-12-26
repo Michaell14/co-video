@@ -377,6 +377,33 @@ export function openGapAt(p: Project, frame: number, length: number): { edits: E
 }
 
 /**
+ * The room an insert needs, as `openGapAt` makes it, or why it cannot be made: a clip on a locked
+ * track is linked to one that would have to move, and would be left behind.
+ */
+export function roomAt(p: Project, frame: number, length: number): Rippled {
+  const after = Object.values(p.clips).filter((c) => c.linkId && clipEnd(c) > frame);
+  const moving = new Set(after.filter((c) => !p.tracks[c.trackId]?.locked).map((c) => c.linkId));
+  const held = after.find((c) => p.tracks[c.trackId]?.locked && moving.has(c.linkId));
+  if (held) return { ...NOT_RIPPLED, refused: lockedInsert(p, held.trackId) };
+  return { ...openGapAt(p, frame, length), refused: null };
+}
+
+/** Why nothing can be inserted while a track is locked. */
+export function lockedInsert(p: Project, trackId: ID): string {
+  const track = p.tracks[trackId];
+  return `Unlock ${track.name || trackLabel(p, track)} to insert here: its clips have to move too.`;
+}
+
+/**
+ * The frames at which one clip of a track ends and another begins, in order. The clips in `without`
+ * are not counted: those that are being moved are not there to be put something between.
+ */
+export function cutsOn(p: Project, trackId: ID, without?: ReadonlySet<ID>): number[] {
+  const clips = clipsOnTrack(p, trackId).filter((c) => !without?.has(c.id));
+  return clips.filter((c, i) => i > 0 && clipEnd(clips[i - 1]) === c.start).map((c) => c.start);
+}
+
+/**
  * Where a transition dropped on one side of a clip belongs. A clip's own `out` transition fades it
  * to nothing, so on a cut, where the next clip follows without a gap, the transition is the next
  * clip's `in`: the form that mixes the two.

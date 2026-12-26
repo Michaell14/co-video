@@ -13,7 +13,7 @@ import {
   type Track,
 } from '@tandem/core';
 import { markerEdits } from '../src/state/edits';
-import { insertMove } from '../src/features/timeline/moves';
+import { closesUp, insertMove } from '../src/features/timeline/moves';
 
 interface Cut {
   p: Project;
@@ -132,13 +132,44 @@ describe('a move that inserts', () => {
     expect(on(after, f.a1)).toEqual(['0+150', '150+120', '270+120']);
   });
 
-  it('is refused when a clip that is not being moved lies alongside, and when a track is locked', () => {
+  it('goes in at the cut that is named, and cuts what lies across it on a linked track', () => {
+    const f = cut();
+    const first = f.shots[0];
+    const last = insertMove(f.p, dragged([first.picture, first.sound], 240), 240);
+    expect(last.at).toBe(120);
+    const after = applyEdits(f.p, last.edits);
+    expect(after.clips[f.shots[1].picture.id].start).toBe(0);
+    expect(after.clips[first.picture.id].start).toBe(120);
+    expect(on(after, f.a1)).toEqual(['0+120', '120+120', '240+150']);
+    // A split edit: the sound of the second shot begins 20 frames before its picture, at 100.
+    const split = applyEdits(f.p, [
+      { op: 'updateClip', id: first.sound.id, patch: { duration: 100 } },
+      { op: 'updateClip', id: f.shots[1].sound.id, patch: { start: 100, duration: 140 } },
+    ]);
+    const third = f.shots[2];
+    const between = insertMove(split, dragged([third.picture, third.sound], -120), 120);
+    expect(between.at).toBe(120);
+    const apart = applyEdits(split, between.edits);
+    expect(on(apart, f.v1)).toEqual(['0+120', '120+150', '270+120']);
+    expect(on(apart, f.a1)).toEqual(['0+100', '100+20', '120+150', '270+120']);
+    expect(overlappingClips(apart).size).toBe(0);
+  });
+
+  it('leaves the place open that clips came from when something else lies alongside', () => {
     const f = cut();
     const third = f.shots[2];
-    // The picture alone: its own sound would be left where the others have to close up.
-    const alone = insertMove(f.p, dragged([third.picture], -240));
-    expect(alone.edits).toEqual([]);
-    expect(alone.refused).toMatch(/^A clip on A1 lies alongside/);
+    // The picture alone: its own sound stands where the others would have to close up.
+    const r = insertMove(f.p, dragged([third.picture], -240));
+    expect(r.refused).toBeNull();
+    expect(r.spans).toEqual([{ from: 0, by: 150 }]);
+    const after = applyEdits(f.p, r.edits);
+    expect(on(after, f.v1)).toEqual(['0+150', '150+120', '270+120']);
+    expect(on(after, f.a1)).toEqual(['150+120', '270+120', '390+150']);
+  });
+
+  it('is refused when a track that would have to move is locked', () => {
+    const f = cut();
+    const third = f.shots[2];
     const locked = applyEdits(f.p, [{ op: 'updateTrack', id: f.a1.id, patch: { locked: true } }]);
     const unlinked = applyEdits(locked, [
       { op: 'updateClip', id: third.picture.id, patch: { linkId: null } },
@@ -181,5 +212,33 @@ describe('a move that inserts', () => {
     const after = applyEdits(p, [...r.edits, ...markerEdits(p, r.edits, r.spans)]);
     expect(after.markers.m1.frame).toBe(180);
     expect(after.markers.m3.frame).toBe(60);
+  });
+});
+
+describe('the place that moved clips came from', () => {
+  it('closes when they stood in a row, and not when nothing follows them there', () => {
+    const f = cut();
+    const [first, , third] = f.shots;
+    const away = (clips: Clip[], delta: number) => closesUp(f.p, dragged(clips, delta));
+    expect(away([first.picture, first.sound], 600)).toBe(true);
+    // The last of the row: there is nothing behind it that could move up.
+    expect(away([third.picture, third.sound], 600)).toBe(false);
+    // Nudged a little it has not left its place, and a picture that leaves its sound there cannot.
+    expect(away([first.picture, first.sound], 40)).toBe(false);
+    expect(away([first.picture], 600)).toBe(false);
+    expect(closesUp(f.p, [])).toBe(false);
+  });
+
+  it('stays open under a title, and on a locked track', () => {
+    const f = cut();
+    const title = makeClip('text', f.v2.id, { start: 10, duration: 60 });
+    const next = makeClip('text', f.v2.id, { start: 200, duration: 60 });
+    const p = applyEdits(f.p, [
+      { op: 'addClip', clip: title },
+      { op: 'addClip', clip: next },
+    ]);
+    expect(closesUp(p, dragged([title], 300))).toBe(false);
+    const locked = applyEdits(f.p, [{ op: 'updateTrack', id: f.a1.id, patch: { locked: true } }]);
+    expect(closesUp(locked, dragged([f.shots[0].picture], 600))).toBe(false);
   });
 });

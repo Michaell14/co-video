@@ -12,9 +12,15 @@ import { isDoublePress, type Press } from './press';
 export type DragPayload =
   /**
    * A file of the project. With `sourceIn` and `sourceOut`, in seconds, it is that stretch of the
-   * file and not all of it: what is marked in the source monitor.
+   * file and not all of it: what is marked in the source monitor. `rest` are the other files that
+   * are dragged with it, in the order they are to follow it.
    */
-  | { kind: 'asset'; assetId: string; sourceIn?: number; sourceOut?: number }
+  | { kind: 'asset'; assetId: string; sourceIn?: number; sourceOut?: number; rest?: string[] }
+  /**
+   * Files from the computer. What they are the browser says once they are dropped: while they are
+   * only held over the page there are none here.
+   */
+  | { kind: 'files'; files: File[] }
   | { kind: 'effect'; type: string }
   | { kind: 'transition'; type: string }
   | { kind: 'text'; text: Partial<TextProps> }

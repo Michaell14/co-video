@@ -20,6 +20,7 @@ import {
   type TrackKind,
 } from '@tandem/core';
 import { openGapAt, type RippleSpan } from '../../state/edits';
+import type { Load } from '../timeline/landing';
 import { namesTold, timelineName } from '../../state/sequences';
 
 /**
@@ -205,31 +206,46 @@ export function placeAssets(p: Project, assets: Asset[], target: AddAssetOptions
   return { edits: [...edits, ...placed.edits], created: placed.created, spans: room.spans };
 }
 
+/** How many frames of the timeline what an operation has placed takes. */
+export function lengthOf({ edits }: OpResult): number {
+  const clips = edits.flatMap((e) => (e.op === 'addClip' ? [e.clip] : []));
+  return Math.max(1, Math.max(...clips.map(clipEnd)) - Math.min(...clips.map((c) => c.start)));
+}
+
 /**
- * What follows the first file of a selection that was dragged to the timeline. The timeline places
- * the file the drag carries; `before` and `after` are the project around that drop. The clips it
- * made of `first` say where the rest go: straight after them, and on their tracks where those have
- * room for all that follows (see `placeAssets`). Null when the drop made no clip (it missed the
- * timeline, was called off, or replaced a clip's media).
+ * What a drag from the pool takes to the timeline: `first`, or the stretch of it that `marked`
+ * names, and after it the other files the card carried, `rest`, one after another in the order they
+ * were picked. They stay on the tracks of the first where those have room for them, and replace
+ * nothing (see `placeAssets`): what is dropped takes the place of what is under it, and that is no
+ * more than the first file covers.
  */
-export function restOfDrop(
-  before: Project,
-  after: Project,
-  first: ID,
+export function filesLoad(
+  p: Project,
+  first: Asset,
   rest: Asset[],
-  insert: boolean,
-): (Placed & { dropped: ID[] }) | null {
-  const made = Object.values(after.clips).filter((c) => !before.clips[c.id] && c.assetId === first);
-  if (!made.length) return null;
-  const placed = placeAssets(
-    after,
-    rest,
-    {
-      frame: Math.max(...made.map(clipEnd)),
-      videoTrackId: made.find((c) => c.type !== 'audio')?.trackId,
-      audioTrackId: made.find((c) => c.type === 'audio')?.trackId,
-    },
-    insert,
-  );
-  return { ...placed, dropped: made.map((c) => c.id) };
+  marked: Pick<AddAssetOptions, 'sourceIn' | 'sourceOut'> = {},
+): Load {
+  const { sourceIn, sourceOut } = marked;
+  const place: Load['place'] = (on, at) => {
+    const head = addAssetToTimeline(on, first, { ...at, sourceIn, sourceOut });
+    if (!rest.length) return head;
+    const made = applyEdits(on, head.edits);
+    const clips = head.created.map((id) => made.clips[id]);
+    const tail = placeAssets(made, rest, {
+      frame: Math.max(at.frame, ...clips.map(clipEnd)),
+      videoTrackId: clips.find((c) => c.type !== 'audio')?.trackId,
+      audioTrackId: clips.find((c) => c.type === 'audio')?.trackId,
+    });
+    return { edits: [...head.edits, ...tail.edits], created: [...head.created, ...tail.created] };
+  };
+  const nowhere = { frame: 0, videoTrackId: null, audioTrackId: null };
+  const head = lengthOf(addAssetToTimeline(p, first, { ...nowhere, sourceIn, sourceOut }));
+  const tail = rest.length ? endToEnd(p, rest, nowhere).clips : [];
+  return {
+    first: head,
+    length: head + Math.max(0, ...tail.map(clipEnd)),
+    picture: first.kind === 'image' || (first.kind === 'video' && first.hasVideo),
+    sound: first.kind === 'audio' || (first.kind === 'video' && first.hasAudio),
+    place,
+  };
 }

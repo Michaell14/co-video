@@ -1,0 +1,156 @@
+/**
+ * What goes when something is put over clips that are there, and what is said about it. Picture and
+ * sound that are linked are one shot to the person: a picture that is replaced takes its sound
+ * along, so that none is left playing under a picture it has nothing to do with. Pure functions of
+ * the project, for every edit that overwrites: a drop, a paste, an insert.
+ */
+import {
+  calledIn,
+  clearTracks,
+  clipEnd,
+  clipsOnTrack,
+  linkedIds,
+  type Clip,
+  type Edit,
+  type ID,
+  type Project,
+  type Span,
+} from '@tandem/core';
+
+/** A stretch of a track that something is about to be put on. */
+export interface Stretch {
+  trackId: ID;
+  start: number;
+  end: number;
+}
+
+/** A clip that most of was taken away from, or all of it. */
+export interface Lost {
+  clip: Clip;
+  whole: boolean;
+}
+
+export interface MadeWay {
+  edits: Edit[];
+  lost: Lost[];
+}
+
+const NONE: ReadonlySet<ID> = new Set();
+
+const overlap = (c: Clip, [from, to]: Span): number => Math.min(clipEnd(c), to) - Math.max(c.start, from);
+const meets = (a: Span, b: Span): boolean => a[0] < b[1] && b[0] < a[1];
+
+/** What is left of a clip once `spans` have been taken out of the track it is on. */
+function leftOf(c: Clip, spans: readonly Span[]): Span[] {
+  const pieces: Span[] = [];
+  let cursor = c.start;
+  for (const [from, to] of [...spans].sort((a, b) => a[0] - b[0])) {
+    if (to <= cursor) continue;
+    if (from >= clipEnd(c)) break;
+    if (from > cursor) pieces.push([cursor, from]);
+    cursor = Math.max(cursor, to);
+  }
+  if (cursor < clipEnd(c)) pieces.push([cursor, clipEnd(c)]);
+  return pieces;
+}
+
+/** The sounds linked to a clip that an edit may touch: not on a locked track, and not `moving` themselves. */
+const soundsOf = (p: Project, c: Clip, moving: ReadonlySet<ID>): Clip[] =>
+  linkedIds(p, c.id)
+    .map((id) => p.clips[id])
+    .filter((s) => s.id !== c.id && s.type === 'audio' && !moving.has(s.id) && !p.tracks[s.trackId]?.locked);
+
+/**
+ * Clear the stretches `onto` of what lies on them, except for the clips in `moving`, which are the
+ * ones being put there. With `linked`, a picture that is cut into or replaced takes its own sound
+ * with it: over the same frames, and what would be left of that sound under none of the picture.
+ */
+export function makeWay(
+  p: Project,
+  onto: readonly Stretch[],
+  { linked, moving = NONE }: { linked: boolean; moving?: ReadonlySet<ID> },
+): MadeWay {
+  const regions = new Map<ID, Span[]>();
+  const clear = (trackId: ID, span: Span): void => {
+    regions.set(trackId, [...(regions.get(trackId) ?? []), span]);
+  };
+  for (const { trackId, start, end } of onto) if (end > start) clear(trackId, [start, end]);
+
+  if (linked) {
+    const given = new Map(regions);
+    for (const [trackId, spans] of given) {
+      if (p.tracks[trackId]?.kind !== 'video') continue;
+      for (const picture of clipsOnTrack(p, trackId)) {
+        if (moving.has(picture.id) || !spans.some((span) => overlap(picture, span) > 0)) continue;
+        // Whatever is left of the shot in the picture, on this track or on another.
+        const pieces = linkedIds(p, picture.id)
+          .map((id) => p.clips[id])
+          .filter((c) => c.type !== 'audio')
+          .flatMap((c) => leftOf(c, given.get(c.trackId) ?? []));
+        for (const sound of soundsOf(p, picture, moving)) {
+          for (const [from, to] of spans) {
+            if (overlap(sound, [from, to]) > 0)
+              clear(sound.trackId, [Math.max(from, sound.start), Math.min(to, clipEnd(sound))]);
+          }
+          for (const rest of leftOf(sound, spans)) {
+            if (!pieces.some((piece) => meets(piece, rest))) clear(sound.trackId, rest);
+          }
+        }
+      }
+    }
+  }
+
+  const lost: Lost[] = [];
+  for (const [trackId, spans] of regions) {
+    for (const clip of clipsOnTrack(p, trackId)) {
+      if (moving.has(clip.id)) continue;
+      const kept = leftOf(clip, spans).reduce((sum, [from, to]) => sum + to - from, 0);
+      if (kept * 2 < clip.duration) lost.push({ clip, whole: kept === 0 });
+    }
+  }
+  lost.sort((a, b) => a.clip.start - b.clip.start);
+  return { edits: clearTracks(p, regions, moving), lost };
+}
+
+/**
+ * The sound track that a shot goes to with its sound when its picture is laid on `picture`: the one
+ * the sound of the shot it covers there is on. Null when it covers none with sound of its own, and
+ * when something else is on that track in the stretch `sound` that would be overwritten with it.
+ */
+export function soundTrackUnder(
+  p: Project,
+  picture: Stretch,
+  sound: Span = [picture.start, picture.end],
+  moving: ReadonlySet<ID> = NONE,
+): ID | null {
+  const under = new Set<ID>();
+  const frames = new Map<ID, number>();
+  for (const c of clipsOnTrack(p, picture.trackId)) {
+    const covered = overlap(c, [picture.start, picture.end]);
+    if (moving.has(c.id) || covered <= 0) continue;
+    for (const s of soundsOf(p, c, moving)) {
+      under.add(s.id);
+      frames.set(s.trackId, (frames.get(s.trackId) ?? 0) + covered);
+    }
+  }
+  const [best] = Array.from(frames).sort((a, b) => b[1] - a[1]);
+  if (!best) return null;
+  const inTheWay = clipsOnTrack(p, best[0]).some(
+    (c) => !under.has(c.id) && !moving.has(c.id) && overlap(c, sound) > 0,
+  );
+  return inTheWay ? null : best[0];
+}
+
+/**
+ * The sentence that says which clips are gone, or null when none are. A shot is named once, by its
+ * picture, however many clips it is made of.
+ */
+export function replacedNotice(p: Project, lost: readonly Lost[]): string | null {
+  const pictures = new Set(lost.flatMap(({ clip }) => (clip.type !== 'audio' ? linkedIds(p, clip.id) : [])));
+  const shots = lost.filter(({ clip }) => clip.type !== 'audio' || !pictures.has(clip.id));
+  if (!shots.length) return null;
+  const names = shots.map(({ clip }) => `“${calledIn(p, clip)}”`);
+  const said = names.length < 3 ? names.join(' and ') : `${names[0]} and ${names.length - 1} other clips`;
+  if (!shots.some(({ whole }) => whole)) return `Most of ${said} was replaced.`;
+  return `${said} ${names.length === 1 ? 'was' : 'were'} replaced.`;
+}

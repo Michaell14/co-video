@@ -13,7 +13,7 @@ import {
   type Track,
 } from '@tandem/core';
 import { decodeNotice, faultChip, type DecoderGaps } from '../src/features/library/fault';
-import { picked, placeAssets, replaceTarget, restOfDrop, unusedAssets } from '../src/features/library/pool';
+import { picked, placeAssets, replaceTarget, filesLoad, unusedAssets } from '../src/features/library/pool';
 import { foldSpelling, search } from '../src/features/library/search';
 import { tabToward } from '../src/features/editor/tabs';
 
@@ -209,37 +209,30 @@ describe('placing several files on the timeline', () => {
   });
 });
 
-describe('the rest of a selection dragged to the timeline', () => {
-  it('follows the file the drop placed, on its tracks', () => {
+describe('a selection dragged to the timeline', () => {
+  it('lies one file after another, on the tracks of the first', () => {
     const { p, v1, a1 } = fixture();
-    const first = addAssetToTimeline(p, p.assets.one, {
-      frame: 30,
-      videoTrackId: v1.id,
-      audioTrackId: a1.id,
-    });
-    const dropped = applyEdits(p, first.edits);
-    const rest = restOfDrop(p, dropped, 'one', [p.assets.two, p.assets.song], false);
-    const after = applyEdits(dropped, rest!.edits);
+    const load = filesLoad(p, p.assets.one, [p.assets.two, p.assets.song]);
+    expect(load).toMatchObject({ first: 60, length: 180, picture: true, sound: true });
+    const placed = load.place(p, { frame: 30, videoTrackId: v1.id, audioTrackId: a1.id });
+    const after = applyEdits(p, placed.edits);
     expect(lane(after, v1)).toEqual(['one.mp4@30-90', 'two.mp4@90-120']);
     expect(lane(after, a1)).toEqual(['one.mp4@30-90', 'two.mp4@90-120', 'song.ogg@120-210']);
-    expect(rest!.dropped.sort()).toEqual([...first.created].sort());
+    expect(placed.created).toHaveLength(5);
   });
 
-  it('replaces nothing with the files that follow', () => {
+  it('replaces nothing with the files that follow the first', () => {
     const { p, v1, a1 } = fixture();
-    // The sound of the first file went to a track that was free for its length; further along
-    // that track there is music, where the sound of the second would come.
+    // The sound of the first file goes to a track that is free for its length; further along that
+    // track there is music, where the sound of the second would come.
     const cut = applyEdits(p, [
       {
         op: 'addClip',
         clip: makeClip('audio', a1.id, { name: 'music', assetId: 'song', start: 100, duration: 90 }),
       },
     ]);
-    const first = addAssetToTimeline(cut, cut.assets.one, { frame: 30, videoTrackId: v1.id });
-    const dropped = applyEdits(cut, first.edits);
-    expect(lane(dropped, a1)).toEqual(['one.mp4@30-90', 'music@100-190']);
-    const rest = restOfDrop(cut, dropped, 'one', [cut.assets.two, cut.assets.mute], false);
-    const after = applyEdits(dropped, rest!.edits);
+    const load = filesLoad(cut, cut.assets.one, [cut.assets.two, cut.assets.mute]);
+    const after = applyEdits(cut, load.place(cut, { frame: 30, videoTrackId: v1.id }).edits);
     expect(lane(after, v1)).toEqual(['one.mp4@30-90', 'two.mp4@90-120', 'mute.mp4@120-240']);
     expect(lane(after, a1)).toEqual(['one.mp4@30-90', 'music@100-190']);
     const made = Object.values(after.tracks).filter((t) => !cut.tracks[t.id]);
@@ -247,14 +240,16 @@ describe('the rest of a selection dragged to the timeline', () => {
     expect(lane(after, made[0])).toEqual(['two.mp4@90-120']);
   });
 
-  it('is nothing when the drop made no clip of that file', () => {
+  it('knows what the first file is made of, and takes only the stretch that is marked', () => {
     const { p, v1 } = fixture();
-    expect(restOfDrop(p, p, 'one', [p.assets.two], false)).toBeNull();
-    // A clip of the file that was there before the drop is not what the drop made.
-    const had = applyEdits(p, [
-      { op: 'addClip', clip: makeClip('video', v1.id, { assetId: 'one', start: 0, duration: 10 }) },
-    ]);
-    expect(restOfDrop(had, had, 'one', [p.assets.two], false)).toBeNull();
+    expect(filesLoad(p, p.assets.song, [p.assets.one])).toMatchObject({ picture: false, sound: true });
+    expect(filesLoad(p, p.assets.mute, [])).toMatchObject({ picture: true, sound: false });
+    const still = filesLoad(p, p.assets.still, []);
+    expect(still).toMatchObject({ first: 150, length: 150, picture: true, sound: false });
+    const marked = filesLoad(p, p.assets.one, [], { sourceIn: 0.5, sourceOut: 1 });
+    expect(marked).toMatchObject({ first: 15, length: 15 });
+    const after = applyEdits(p, marked.place(p, { frame: 10, videoTrackId: v1.id }).edits);
+    expect(lane(after, v1)).toEqual(['one.mp4@10-25']);
   });
 });
 
