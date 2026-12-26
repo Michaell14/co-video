@@ -119,6 +119,27 @@ describe('picture a clip is without', () => {
     // The preview finds the same, and it is not said twice.
     known.files.lose('file', { from: 7, to: Infinity, cut: true });
     expect(gaps(known, p)).toEqual(['rest 210-300 cut']);
+    expect(known.ofFile(p.assets.file)).toHaveLength(1);
+  });
+
+  it('is the end of the file where that is damaged, for a clip that holds its last frame', () => {
+    const known = marks();
+    // What is damaged there ends with a frame that lasts a little longer than the file says it does.
+    known.files.lose('file', { from: 19, to: 20.02 });
+    expect(gaps(known, project({ sourceIn: 25 }))).toEqual(['all 60-300']);
+    expect(gaps(known, project({ sourceIn: 17 }))).toEqual(['rest 120-300']);
+  });
+
+  it('is worked out anew when the file or the frames of the project are others', () => {
+    const known = marks();
+    const p = project({}, { videoEnds: 7 });
+    expect(gaps(known, p)).toEqual(['rest 210-300 cut']);
+    const slower = applyEdits(p, [{ op: 'settings', patch: { fpsNum: 24 } }]);
+    expect(slower.clips.take).toBe(p.clips.take);
+    expect(gaps(known, slower)).toEqual(['rest 180-300 cut']);
+    const other = applyEdits(slower, [{ op: 'updateAsset', id: 'file', patch: { videoEnds: 8 } }]);
+    expect(other.clips.take).toBe(p.clips.take);
+    expect(gaps(known, other)).toEqual(['rest 204-300 cut']);
   });
 
   it('is told of as it changes, and taken back when the picture turns out to be there', () => {
@@ -195,6 +216,55 @@ describe('picture a compound clip is without', () => {
     expect(gaps(m, p, pic)).toEqual(['stretch 215-230']);
   });
 
+  it('is that of what lies inside now', () => {
+    const m = known();
+    expect(gaps(m, p, pic)).toEqual(['stretch 215-230']);
+    const inside = viewOf(p, seq);
+    const moved = applyEdits(inside, [{ op: 'updateClip', id: 'b', patch: { sourceIn: 0.2 } }]);
+    const outside = viewOf(moved, 'main');
+    expect(outside.clips[pic]).toBe(p.clips[pic]);
+    expect(gaps(m, outside, pic)).toEqual(['stretch 209-224']);
+  });
+
+  it('is nothing where the compound clip shows nothing: it lies in itself', () => {
+    const inside = viewOf(p, seq);
+    const track = inside.clips.b.trackId;
+    const itself = makeClip('video', track, {
+      id: 'round',
+      start: 320,
+      duration: 60,
+      sourceIn: 200 / 30,
+      seqId: seq,
+    });
+    const round = viewOf(applyEdits(inside, [{ op: 'addClip', clip: itself }]), 'main');
+    const longer = change(pic, { duration: 260 }, round);
+    expect(gaps(known(), longer, pic)).toEqual(['stretch 215-230']);
+  });
+
+  it('is not looked for without end in one of very many clips', () => {
+    const many = (id: ID, within: Partial<Clip>, on: Project): Project => {
+      const track = { ...makeTrack('video', 0), id: `${id}-v`, seq: id };
+      const clips = Array.from({ length: 200 }, (_, i) =>
+        makeClip('video', track.id, { id: `${id}-${i}`, start: i, duration: 1, ...within }),
+      );
+      return applyEdits(on, [
+        { op: 'addSequence', sequence: { ...on.sequences[seq], id, name: id } },
+        { op: 'addTrack', track },
+        ...clips.map((clip): Edit => ({ op: 'addClip', clip })),
+      ]);
+    };
+    // Two hundred that each show two hundred, one on the other.
+    const both = many(
+      'outer',
+      { seqId: 'inner' },
+      many('inner', { assetId: 'inner', sourceIn: 0.6, start: 0 }, p),
+    );
+    const m = known();
+    const asked = vi.spyOn(m.files, 'of');
+    expect(gaps(m, change(pic, { seqId: 'outer', sourceIn: 0, duration: 200 }, both), pic)).toHaveLength(1);
+    expect(asked.mock.calls.length).toBeLessThan(25_000);
+  });
+
   it('is known of a file that was cut off, whose asset alone says so', () => {
     const cut = applyEdits(p, [{ op: 'updateAsset', id: 'inner', patch: { videoEnds: 1 } }]);
     // `b` stops after a second, and all of `c` lies behind that.
@@ -267,6 +337,24 @@ describe('sound of a file that was cut off', () => {
     const q = heard({});
     other.heard(problem, q);
     expect(other.soundLost(q.clips.snd, q)).toEqual([{ lost: 'rest', frame: 210, cause: '', cut: true }]);
+  });
+
+  it('is found out when the file is opened, by a project that does not say so, and forgotten with the file', () => {
+    const m = media();
+    const p = heard({});
+    const told = vi.fn();
+    m.subscribeFaults(told);
+    const opened = { video: {}, videoDecodable: true, audio: {}, audioDecodable: true };
+    // What the filmstrip and the waveform do with each file they open.
+    m['noteFault']('file', { ...opened, videoEnds: 8, audioEnds: 7 } as never);
+    expect(told).toHaveBeenCalled();
+    expect(m.endOf(p.assets.file)).toBe(7);
+    expect(m.soundLost(p.clips.snd, p)).toMatchObject([{ lost: 'rest', frame: 210, cut: true }]);
+    expect(m.pictureLost(p.clips.take, p)).toMatchObject([{ lost: 'rest', from: 240, cut: true }]);
+    m.refresh('file');
+    expect(m.endOf(p.assets.file)).toBeNull();
+    expect(m.soundLost(p.clips.snd, p)).toEqual([]);
+    expect(m.pictureLost(p.clips.take, p)).toEqual([]);
   });
 
   it('is what a compound clip that plays it is without', () => {
@@ -355,8 +443,17 @@ describe('what is known to be missing in a stretch of the timeline', () => {
   });
 });
 
-/** What the fake decoder is asked for, and the seconds at which it breaks, and at which it gives nothing. */
-const film = { asked: [] as number[], breaks: [] as number[], blank: [] as number[], opened: 0 };
+/**
+ * What the fake decoder is asked for, and the seconds at which it breaks, at which it gives nothing, and
+ * at which the file is taken from it.
+ */
+const film = {
+  asked: [] as number[],
+  breaks: [] as number[],
+  blank: [] as number[],
+  gone: [] as number[],
+  opened: 0,
+};
 
 vi.mock('@tandem/engine', async (original) => {
   const real = await original<typeof import('@tandem/engine')>();
@@ -367,6 +464,8 @@ vi.mock('@tandem/engine', async (original) => {
     async *canvasesAtTimestamps(times: number[]) {
       for (const t of times) {
         film.asked.push(t);
+        if (film.gone.includes(t))
+          throw Object.assign(new Error('Input has been disposed.'), { name: 'InputDisposedError' });
         if (film.breaks.some((b) => Math.abs(b - t) < 0.01)) throw new Error('Decoding error.');
         yield film.blank.includes(t) ? null : { canvas: { t } };
       }
@@ -381,7 +480,7 @@ describe('the filmstrip of a file that is not perfect', () => {
   const strip = (shownAt?: (id: string, t: number) => number | null) => {
     vi.stubGlobal('requestAnimationFrame', () => 0);
     vi.stubGlobal('createImageBitmap', async (c: { t: number }) => ({ t: c.t, close() {} }));
-    Object.assign(film, { asked: [], breaks: [], blank: [], opened: 0 });
+    Object.assign(film, { asked: [], breaks: [], blank: [], gone: [], opened: 0 });
     const library = { get: async () => ({ video: {}, videoDecodable: true, videoStart: 0 }) };
     return new FilmstripCache(library as never, undefined, shownAt);
   };
@@ -405,6 +504,20 @@ describe('the filmstrip of a file that is not perfect', () => {
     at(f, 3);
     await settled();
     expect(at(f, 3)).toBe(3);
+  });
+
+  it('asks again for those that were not made because the file was closed meanwhile', async () => {
+    const f = strip();
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    warned.mockClear();
+    film.gone = [1];
+    for (let t = 0; t < 3; t++) at(f, t);
+    await settled();
+    film.gone = [];
+    for (let t = 0; t < 3; t++) at(f, t);
+    await settled();
+    expect([0, 1, 2].map((t) => at(f, t))).toEqual([0, 1, 2]);
+    expect(warned).not.toHaveBeenCalled();
   });
 
   it('does not ask again and again for one of which the decoder says nothing', async () => {

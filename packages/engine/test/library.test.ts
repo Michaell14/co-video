@@ -44,6 +44,38 @@ describe('MediaLibrary', () => {
     expect(plain).not.toHaveBeenCalled();
   });
 
+  const fixture = (name: string, part = 1): Blob => {
+    const file = readFileSync(new URL(`../../../e2e/fixtures/${name}`, import.meta.url));
+    return new Blob([new Uint8Array(file.subarray(0, file.length * part))]);
+  };
+
+  it('knows where a file ends that was cut off: from the file, or from whoever says where it is', async () => {
+    const opened = async (location: MediaLocation) =>
+      (await new MediaLibrary(async () => location).get('a'))!;
+    expect(await opened({ blob: fixture('testsrc.mp4') })).toMatchObject({
+      videoEnds: null,
+      audioEnds: null,
+    });
+    // One with an index says it itself, and better than what was once noted of it.
+    const half = await opened({ blob: fixture('testsrc.mp4', 0.5), ends: { video: 9, audio: 9 } });
+    expect(half.videoEnds).toBeCloseTo(2, 0);
+    expect(half.audioEnds).toBeCloseTo(2, 0);
+    const webm = { blob: fixture('testsrc.webm', 0.5), ends: { video: 1.9, audio: 2.1 } };
+    expect(await opened(webm)).toMatchObject({ videoEnds: 1.9, audioEnds: 2.1 });
+  });
+
+  it('does without a proxy that is black where the video is see-through, and says so', async () => {
+    const onUselessProxy = vi.fn();
+    const opened = async (blob: Blob, proxy: Blob) =>
+      (await new MediaLibrary(async () => ({ blob, proxy, onUselessProxy })).get('a'))!;
+    const media = await opened(fixture('overlay.webm'), fixture('red.webm'));
+    expect(media.proxyInput).toBeNull();
+    expect(onUselessProxy).toHaveBeenCalledTimes(1);
+    await opened(fixture('overlay.webm'), fixture('overlay.webm'));
+    await opened(fixture('red.webm'), fixture('red.webm'));
+    expect(onUselessProxy).toHaveBeenCalledTimes(1);
+  });
+
   it('shares one request between callers that ask at the same time', async () => {
     let calls = 0;
     let answer: (location: MediaLocation | null) => void = () => {};

@@ -33,6 +33,7 @@ describe('sniff', () => {
     // Its sibling, which browsers do open, can say that it is of the same family.
     expect(await said('a.avif', ftyp('avif', 'mif1', 'miaf'))).toBe('image');
     expect(await said('b.avif', ftyp('mif1', 'avif', 'mif1'))).not.toBe(heic);
+    expect(await said('c.avif', ftyp('avif', 'heic'))).toBe('image');
   });
 
   it('knows formats that browsers do not open, under whatever name', async () => {
@@ -44,10 +45,12 @@ describe('sniff', () => {
     const asf = bytes([0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11]);
     expect(await said('clip.wmv', asf)).toBe('video-format: Windows Media');
     expect(await said('disc.vob', bytes([0, 0, 1, 0xba]))).toBe('video-format: MPEG');
-    expect(await said('song.aif', bytes('FORM', [0, 0, 0, 0], 'AIFF'))).toBe('sound-format: AIFF');
+    expect(await said('song.aif', 'cut off')).toBe('sound-format: AIFF');
+    expect(await said('song', bytes('FORM', [0, 0, 0, 0], 'AIFC'))).toBe('sound-format: AIFF');
     const tiff = bytes([0x49, 0x49, 0x2a, 0]);
     expect(await said('scan.tif', tiff)).toBe('picture-format: TIFF');
     expect(await said('DSC_0042.NEF', tiff)).toBe('picture-format: camera raw');
+    expect(await said('IMG_0042', ftyp('crx ', 'crx ', 'isom'))).toBe('picture-format: camera raw');
     // What a camera calls a transport stream is no matter: it opens.
     expect(await said('tv.mpg', fixture('offset.mpegts'))).toBe('video');
   });
@@ -66,7 +69,8 @@ describe('sniff', () => {
     for (const size of [0, 10]) {
       const gone = new File([new Uint8Array(size)], 'folder');
       const refuse = () => Promise.reject(new DOMException('gone', 'NotFoundError'));
-      gone.slice = () => Object.assign(new Blob(), { arrayBuffer: refuse });
+      // The first bytes of a folder are none, and that is no error.
+      if (size) gone.slice = () => Object.assign(new Blob(), { arrayBuffer: refuse });
       gone.arrayBuffer = refuse;
       await expect(sniff(gone)).rejects.toMatchObject({ kind: 'unread' });
     }
@@ -102,6 +106,12 @@ describe('probeFile', () => {
     expect(await refused('take.mp4', large.slice(0, large.length / 2))).toBe(
       '“take.mp4” is incomplete, and cannot be opened without the end of it.',
     );
+    // Nor is one of any use that has its index in front and nothing of what is in it.
+    const film = fixture('testsrc.mp4');
+    const pictures = Buffer.from(film).indexOf('mdat') + 4;
+    expect(await refused('copy.mp4', film.slice(0, pictures + 100))).toBe(
+      '“copy.mp4” is incomplete, and cannot be opened without the end of it.',
+    );
   });
 
   it('notes on the asset where the picture and the sound of a file end that was cut off', async () => {
@@ -135,7 +145,7 @@ describe('a look', () => {
 describe('the size of a drawing', () => {
   it('is the one it gives, in any unit', () => {
     expect(svgSize('200', '100px', null)).toEqual({ width: 200, height: 100 });
-    expect(svgSize('1in', '2.54cm', '0 0 5 5')).toEqual({ width: 96, height: 96 });
+    expect(svgSize('1in', '2.54cm', '0 0 5 9')).toEqual({ width: 96, height: 96 });
   });
   it('is that of its box where it gives none, or one that depends on the page', () => {
     expect(svgSize(null, null, '0 0 24 12')).toEqual({ width: 24, height: 12 });
