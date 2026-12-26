@@ -8,6 +8,7 @@ import { voice } from '../../core/test/signals';
 import { SpeechFinder } from '../src/audio/speech';
 import { Sound } from '../src/audio/sound';
 import type { MediaLibrary } from '../src/media/library';
+import { ConnectionLost } from '../src/media/patience';
 import { FakeBuffer } from './fake-audio';
 
 const RATE = 16000;
@@ -244,5 +245,46 @@ describe('listening for somebody who speaks', () => {
     await finder.ready(['a', 'b']);
     expect(finder.of('a')).toEqual([]);
     expectSpans(finder.of('b'), [[0.2, 0.8]]);
+  });
+
+  it('gives up on a server that does not answer where the library does, and on nothing that lies here', async () => {
+    files.a = { parts: [{ at: 0, x: talk(1, [[0.2, 0.8]]) }] };
+    const during = vi.fn(async () => {
+      throw new ConnectionLost();
+    });
+    const { open } = library;
+    const strict = (local: boolean): MediaLibrary =>
+      ({
+        patience: { during },
+        open: async (id: string) => ({ ...((await open(id)) as object), local }),
+      }) as unknown as MediaLibrary;
+    const here = new SpeechFinder(strict(true));
+    await here.ready(['a']);
+    expectSpans(here.of('a'), [[0.2, 0.8]]);
+    expect(during).not.toHaveBeenCalled();
+    const far = new SpeechFinder(strict(false));
+    await far.ready(['a']);
+    expect(far.of('a')).toEqual([]);
+    // It may answer again later.
+    expect(far.known('a')).toBeNull();
+  });
+
+  it('lets the page draw while it listens, and says how far it is', async () => {
+    files.a = { parts: [{ at: 0, x: talk(10, [[1, 9]]) }] };
+    // As on a slow machine: every look at the clock is five milliseconds after the last.
+    let clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 5));
+    const finder = new SpeechFinder(library);
+    const far: number[] = [];
+    let drawn = 0;
+    const page = setInterval(() => {
+      drawn++;
+      far.push(finder.progress());
+    }, 0);
+    await finder.ready(['a']);
+    clearInterval(page);
+    expect(drawn).toBeGreaterThan(3);
+    expect(far.some((x) => x > 0.2 && x < 0.9)).toBe(true);
+    expect(far).toEqual(far.toSorted((a, b) => a - b));
   });
 });

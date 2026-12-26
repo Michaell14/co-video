@@ -207,6 +207,23 @@ describe('a track that goes down while somebody speaks', () => {
     graph.dispose();
   });
 
+  it('goes on from where it is when it is told something else in the middle of gliding', () => {
+    const p = talk();
+    const { ctx, graph } = preview(p, 0, new Knows(SPANS));
+    const { gain } = nodes(graph, 'a2').duck!;
+    ctx.currentTime = 6;
+    graph.update(patch(p, 'a2', { duck: { ...DUCK, enabled: false } }));
+    const before = curveOf(gain)(6.015);
+    expect(before).toBeCloseTo((1 + dbToGain(-12)) / 2, 6);
+    ctx.currentTime = 6.015;
+    graph.update(patch(p, 'a2', { duck: DUCK }));
+    const at = curveOf(gain);
+    expect(at(6.015)).toBeCloseTo(before, 6);
+    expect(at(6.03)).toBeCloseTo((before + dbToGain(-12)) / 2, 6);
+    expect(at(6.045)).toBeCloseTo(dbToGain(-12), 6);
+    graph.dispose();
+  });
+
   it('has no gain in the way any more once the mix is begun anew without it', () => {
     const p = talk();
     const { graph } = preview(p, 0, new Knows(SPANS));
@@ -276,6 +293,22 @@ describe('a track with volume points', () => {
     ctx.currentTime = 3;
     graph.update(patch(p, 'a1', { muted: true }));
     expect(curveOf(gain)(3.03)).toBe(0);
+    graph.dispose();
+  });
+
+  it('has them written a minute ahead in a preview, and on from there as it plays', () => {
+    const far = Array.from({ length: 24 }, (_, i) => ({
+      t: i * 4,
+      v: i % 2 ? -20 : 0,
+      e: 'linear' as const,
+    }));
+    const p = patch(put(stage(), clip('m', 'audio', 'a1', 0, 3000)), 'a1', { volumeKeys: far });
+    const { ctx, graph } = preview(p, 0, null);
+    const { gain } = nodes(graph, 'a1').fader;
+    expect(Math.max(...gain.events.map((e) => (e[0] === 'cancel' ? 0 : e[2])))).toBeLessThan(66);
+    ctx.currentTime = 40;
+    void graph.pump();
+    expectAlong(gain, (sec) => dbToGain(trackVolumeAt(p.tracks.a1, sec)), 0, 99);
     graph.dispose();
   });
 

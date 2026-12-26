@@ -116,16 +116,28 @@ describe('the master of a preview', () => {
     await vi.advanceTimersByTimeAsync(200);
     expect(graph.isReady).toBe(true);
     expect(graph.limits).toBe(false);
-    graph.start(song(), session);
+    graph.start(song({ limiter: false, ceiling: -2 }), session);
     answer();
     await vi.advanceTimersByTimeAsync(10);
     // Not in the middle of what plays: that would be heard.
-    graph.update(song({ masterVolume: -1 }));
+    graph.update(song({ masterVolume: -1, limiter: false, ceiling: -2 }));
     expect(worklet(ctx)).toBeUndefined();
-    graph.start(song({ masterVolume: -1 }), session);
+    graph.start(song({ masterVolume: -1, ceiling: -4 }), session);
+    // It begins as the project last had it, and is told what has changed since.
+    expect(worklet(ctx)!.options!.processorOptions).toEqual({ limiter: false, ceilingDb: -2 });
+    expect(worklet(ctx)!.told).toEqual([{ limiter: true, ceilingDb: -4 }]);
     expect(graph.limits).toBe(true);
     expect(kinds(wayOut(node(graph.master)))).toBe('gain > worklet > gain > destination');
     graph.dispose();
+  });
+
+  it('makes no limiter for a player that has gone by the time its file comes', async () => {
+    let answer = (): void => {};
+    const { ctx, graph } = preview(() => new Promise((resolve) => (answer = resolve)));
+    graph.dispose();
+    answer();
+    await graph.ready;
+    expect(worklet(ctx)).toBeUndefined();
   });
 
   it('takes a limiter out that has broken, for it would give silence from then on', async () => {

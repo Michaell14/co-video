@@ -15,6 +15,8 @@ beforeEach(() => {
     'AudioBuffer',
     class extends FakeBuffer {
       constructor(o: AudioBufferOptions) {
+        // As a browser does.
+        if (!o.length) throw new Error('NotSupportedError');
         super(o.numberOfChannels!, o.length, o.sampleRate);
       }
     },
@@ -184,9 +186,15 @@ describe('the worklet of a preview', () => {
     expect(node.port.postMessage.mock.calls.length).toBeGreaterThanOrEqual(9);
     node.port.onmessage({ data: { counting: false } });
     through(node, [new Float32Array(0), new Float32Array(0)], RATE * 4);
+    // Once nothing is left of the last sound, silence is let past and costs nothing.
+    const chain = (await import('@tandem/core')).MasterChain;
+    const worked = vi.spyOn(chain.prototype, 'process');
+    through(node, [new Float32Array(0), new Float32Array(0)], RATE);
+    expect(worked).not.toHaveBeenCalled();
     const planes = mix(0.64, 0.3);
     const { latency } = new MasterChain(RATE);
     const played = through(node, planes, planes[0].length + 512);
+    expect(worked).toHaveBeenCalled();
     expect(apart(played[0].subarray(latency, latency + planes[0].length), planes[0])).toBe(0);
   });
 

@@ -184,8 +184,9 @@ describe('the sound of a player', () => {
     p.play();
     await settled();
     await on(0.1);
-    const own = p.speech;
     const graph = graphOf(p) as unknown as { hearing: unknown; listened: () => void };
+    expect(graph.hearing).toBeInstanceOf(SpeechFinder);
+    const own = p.speech;
     expect(graph.hearing).toBe(own);
     const listened = vi.spyOn(graph, 'listened');
     p.speech = finder;
@@ -204,6 +205,17 @@ describe('the sound of a player', () => {
     const calls = listened.mock.calls.length;
     await finder.ready(['a']);
     expect(listened).toHaveBeenCalledTimes(calls);
+    p.dispose();
+  });
+
+  it('asks one that it was given before it first played', async () => {
+    const p = player();
+    const finder = new SpeechFinder(p.library);
+    p.speech = finder;
+    p.play();
+    await settled();
+    await on(0.1);
+    expect((graphOf(p) as unknown as { hearing: unknown }).hearing).toBe(finder);
     p.dispose();
   });
 });
