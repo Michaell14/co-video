@@ -7,6 +7,7 @@
  * one, and the programs that remove and move things refuse to touch anything outside it. The
  * Node.js that "arrives" is a few lines that start the one that runs the tests.
  */
+import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import {
@@ -60,7 +61,7 @@ const WRITING = ['curl', 'wget', 'tar'];
  */
 const KNOWN: Record<string, string> = {
   awk: '-v',
-  curl: '-fsSL -fL -s -# --proto --proto-redir --connect-timeout --speed-limit --speed-time -o',
+  curl: '-fsSL -fL -s -# --proto --connect-timeout --speed-limit --speed-time -o',
   cut: '-d -f',
   find: '-prune -type -mtime -exec -rf',
   grep: '-qi',
@@ -93,10 +94,13 @@ const quoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
 const sha256 = (content: Buffer): string => createHash('sha256').update(content).digest('hex');
 
 /** Stands in for Tandem, and says how it was started. */
-const TANDEM = `console.log('started ' + JSON.stringify({
+const TANDEM = `import { fstatSync } from 'node:fs';
+console.log('started ' + JSON.stringify({
   args: process.argv.slice(2),
   node: process.env.WRAPPED ?? 'the one on PATH',
   terminal: process.stdin.isTTY === true,
+  // The terminal or /dev/null, and not what the script itself came through.
+  input: fstatSync(0).isCharacterDevice() ? 'device' : 'other',
   again: process.env.TANDEM_AGAIN,
 }));
 process.exitCode = Number(process.env.EXIT_CODE ?? 0);
@@ -200,6 +204,21 @@ async function allGone(group: number): Promise<boolean> {
   forgetIfGone(group);
   return gone;
 }
+/**
+ * The exit code of a program that is to end by itself now. If it does not, this says what is left of
+ * it: once in thousands of runs bash did not end, for a reason nobody could look at any more.
+ */
+async function endsNow(program: Program): Promise<number | null> {
+  let deadline: NodeJS.Timeout | undefined;
+  const late = new Promise<'late'>((resolve) => (deadline = setTimeout(resolve, 45_000, 'late')));
+  const code = await Promise.race([program.end(), late]);
+  clearTimeout(deadline);
+  if (code !== 'late') return code;
+  const all = spawnSync('ps', ['-axwwo', 'pgid=,pid=,ppid=,stat=,args='], { encoding: 'utf8' }).stdout;
+  const left = all.split('\n').filter((line) => Number.parseInt(line, 10) === program.pid);
+  throw new Error(`it has not ended:\n${left.join('\n')}\nand has said:\n${program.output}`);
+}
+
 /** Where the careful programs write down what they refused. */
 const strays: string[] = [];
 /** Where all of them write down with which options they were called. */
@@ -345,7 +364,7 @@ exit $code`,
     HOME: userHome,
     TANDEM_HOME: join(userHome, 'the tandem'),
     TANDEM_SITE: `${site}/`,
-    TANDEM_NODE_DIST: `${origin}/dist`,
+    TANDEM_NODE_DIST: `${origin}/dist/`,
     // Whatever would go to a real address gets no further than this.
     https_proxy: 'http://127.0.0.1:9',
   };
@@ -444,6 +463,7 @@ const startOf = (output: string) =>
     args: string[];
     node: string;
     terminal: boolean;
+    input: string;
     again: string;
   } | null;
 
@@ -475,7 +495,7 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     const first = pipe(shell, ['--yes', '--port', '9000', '--data', 'two  words']);
     expect(await first.end()).toBe(0);
     const { args, ...rest } = startOf(first.output)!;
-    expect(rest).toEqual({ node: join(home, 'node/bin/node'), terminal: false, again });
+    expect(rest).toEqual({ node: join(home, 'node/bin/node'), terminal: false, input: 'device', again });
     expect(args.slice(-5)).toEqual(['--yes', '--port', '9000', '--data', 'two  words']);
     expect(first.output).toMatch(/^Downloading Node\.js\.\.\.\nstarted .*\n$/);
     expect(asked).toEqual([SUMS, ARCHIVE, APP]);
@@ -1118,6 +1138,42 @@ exec ${quoted(system('wget')!)} "$@"`,
     }
   });
 
+  it('neither gets nor removes anything because of what is in the environment', async () => {
+    const { env, home, userHome, asked, program, careful, pipe } = await computer();
+    await program('node', nodeOf(process.versions.node));
+    const theirs = join(userHome, 'theirs');
+    await mkdir(theirs);
+    Object.assign(env, { get: 'yes', both: 'yes', part: theirs, ended: '1' });
+    const started = pipe(shell);
+    expect(await started.end()).toBe(0);
+    expect(startOf(started.output)?.args).toEqual([]);
+    expect(asked).toEqual([APP]);
+    // Before it has made a folder of its own.
+    await careful('mkdir', { after: 'kill -TERM "$PPID"' });
+    expect(await pipe(shell).end()).toBe(143);
+    expect((await readdir(userHome)).sort()).toEqual(['the tandem', 'theirs']);
+    expect(await filesIn(home)).toEqual(APP_FILES);
+  });
+
+  it('ends a download once, and none that is over: its number may be another program by then', async () => {
+    // The shell has a `kill` of its own, so it is watched from inside. It is started in the folder of the test.
+    const { dir, home, internet, asked, program, pipe } = await computer({
+      change: (text) => text.replace(/^set \+efu$/m, '$&\nkill() { echo x >>killed; command kill "$@"; }'),
+    });
+    const killed = join(dir, 'killed');
+    await program('tar', 'kill -TERM "$PPID"\nsleep 0.2');
+    expect(await pipe(shell, ['--yes']).end()).toBe(143);
+    expect(asked).toEqual([SUMS, ARCHIVE]);
+    expect(existsSync(killed)).toBe(false);
+    asked.length = 0;
+    internet.set(SUMS, standsStill);
+    const stopped = pipe(shell, ['--yes']);
+    await waitFor(() => asked.includes(SUMS));
+    expect(await stopped.end('SIGTERM')).toBe(143);
+    expect(await readFile(killed, 'utf8')).toBe('x\n');
+    expect(await filesIn(home)).toEqual([]);
+  });
+
   it('clears up only once the download has ended', async () => {
     const { dir, home, program, pipe } = await computer();
     const [begun, ended] = [join(dir, 'begun'), join(dir, 'ended')];
@@ -1148,7 +1204,7 @@ exec ${quoted(system('wget')!)} "$@"`,
         // A moment that is another one each time.
         for (const until = performance.now() + round / 20; performance.now() < until;);
       }
-      expect([129, 130, 143]).toContain(await stopped.end());
+      expect([129, 130, 143]).toContain(await endsNow(stopped));
       expect(await filesIn(home), `round ${round}`).toEqual([]);
     }
   });
@@ -1239,6 +1295,7 @@ Download it? Press Enter for yes, or type n for no: `;
   it.each([
     ['n', 'n\n', 1],
     ['nonsense', 'what?\n', 1],
+    ['a backslash', '\\\n', 1],
     ['Ctrl+D', '\x04', 1],
     ['Ctrl+C', '\x03', 130],
   ])('downloads nothing after %s', async (_name, keys, code) => {
@@ -1330,7 +1387,11 @@ Download it? Press Enter for yes, or type n for no: `;
       ['--tunnel', 'none'],
       ['--tunnel=tailscale'],
       ['--url', 'https://a.example'],
+      ['--url=https://a.example'],
       ['--help'],
+      ['-h'],
+      ['--version'],
+      ['-v'],
     ]) {
       const { type } = await computer();
       const { window, home, press, shown } = await type(shell, args);
@@ -1379,10 +1440,13 @@ Download it? Press Enter for yes, or type n for no: `;
 
   it('asks nothing with --yes, nor when there is a Node.js', async () => {
     const { program, type } = await computer();
-    const allowed = await type(shell, ['--yes']);
-    expect(await allowed.window.end()).toBe(0);
-    expect(allowed.shown()).not.toContain('Press Enter');
-    expect(startOf(allowed.shown())).toMatchObject({ terminal: true });
+    for (const yes of ['--yes', '-y']) {
+      const { type } = await computer();
+      const allowed = await type(shell, [yes]);
+      expect(await allowed.window.end()).toBe(0);
+      expect(allowed.shown()).not.toContain('Press Enter');
+      expect(startOf(allowed.shown())).toMatchObject({ terminal: true });
+    }
     await program('node', nodeOf(process.versions.node));
     const there = await type(shell);
     expect(await there.window.end()).toBe(0);

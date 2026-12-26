@@ -43,11 +43,12 @@ have() {
 # only once that has ended, and `clean` has to be able to end it.
 download() {
   if [ "$loader" = curl ]; then
+    # This holds for where an address leads as well.
     case $1 in https://*) schemes='=https' ;; *) schemes='=http,https' ;; esac
     if [ "${3-}" = bar ] && [ -t 2 ]; then bar=-#; else bar=-s; fi
     # Given up when nothing arrives for half a minute, however long the whole of it takes.
-    curl -fL "$bar" --proto "$schemes" --proto-redir "$schemes" \
-      --connect-timeout 20 --speed-limit 1 --speed-time 30 -o "$2" "$1" </dev/null &
+    curl -fL "$bar" --proto "$schemes" --connect-timeout 20 --speed-limit 1 --speed-time 30 \
+      -o "$2" "$1" &
     no_room=23
   else
     # The one of GNU keeps a list of sites in the home folder, where nothing else is to change. The one
@@ -56,7 +57,7 @@ download() {
     # By itself it tries twenty times, which can take ten minutes. And when the window is closed it goes
     # on without one, until `clean` ends it. Had it no place for what it has to say, it would make one
     # then, in whatever folder it was started from.
-    wget -q "$list" -S -o "$2.log" -t 1 -T 30 -O "$2" "$1" </dev/null >/dev/null 2>&1 &
+    wget -q "$list" -S -o "$2.log" -t 1 -T 30 -O "$2" "$1" >/dev/null 2>&1 &
     no_room=3
   fi
   wait "$!"
@@ -137,7 +138,7 @@ find_target() {
     *) fail "This script has no Node.js for this kind of system ($system)." "$own" ;;
   esac
   case $machine in
-    x86_64 | amd64) machine=x64 ;;
+    x86_64) machine=x64 ;;
     arm64 | aarch64) machine=arm64 ;;
     *) fail "This script has no Node.js for this kind of computer ($machine)." "$own" ;;
   esac
@@ -311,7 +312,7 @@ main() {
   if (: </dev/tty >/dev/tty) 2>/dev/null; then terminal=yes; else terminal=no; fi
 
   node=$(command -v node 2>/dev/null)
-  if [ -z "$node" ] || ! is_node "$node"; then node=$home/node/bin/node; fi
+  is_node "$node" || node=$home/node/bin/node
   get=no
   both=no
   if ! is_node "$node"; then
@@ -346,7 +347,6 @@ main() {
 
   rm -rf "$part"
   umask "$mask"
-  trap - EXIT INT TERM HUP
   # In place of this shell, so that Ctrl+C and a closed window reach it directly. Its input is the
   # terminal: ours is the script that was piped in, or nothing.
   if [ "$terminal" = yes ]; then
