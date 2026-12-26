@@ -2,6 +2,7 @@ import { expect, test, type Browser, type JSHandle, type Page } from '@playwrigh
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FIXTURES, importFixtures, newProject, noReloads } from './helpers';
+import { shot } from './people';
 
 /**
  * What the hand does on the timeline: where a drop goes in between the clips and where it replaces
@@ -263,6 +264,120 @@ test.describe('what the hand does on the timeline', () => {
     await page.mouse.up();
     await page.keyboard.up('Shift');
     expect(await row(page, 'V1')).toEqual(THREE);
+  });
+
+  test('music and a title across the place stay whole, in the preview and for everybody', async ({
+    page,
+    browser,
+  }) => {
+    await threeShots(page, ['tone.ogg']);
+    // Both lie across the first cut, on tracks of their own, and are linked to nothing.
+    await page.evaluate(() => {
+      const { session, cmd } = (window as any).tandem;
+      const of = (kind: string) =>
+        (Object.values(session.store.get().tracks) as any[]).find((t) => t.kind === kind && t.order === 1).id;
+      const music = (Object.values(session.store.get().assets) as any[]).find((a) => a.name === 'tone.ogg');
+      cmd.addAsset(music, { frame: 75, trackId: of('audio') });
+      cmd.seek(90);
+      cmd.addText({ content: 'Across' });
+      const title = (Object.values(session.store.get().clips) as any[]).find((c) => c.text);
+      session.store.commit([
+        { op: 'updateClip', id: title.id, patch: { trackId: of('video'), start: 90, duration: 100 } },
+      ]);
+      cmd.seek(60);
+    });
+    const music = ['tone.ogg@75+90'];
+    const title = await row(page, 'V2');
+    expect(await row(page, 'A2')).toEqual(music);
+    expect(title).toHaveLength(1);
+    expect(title[0]).toMatch(/@90\+100$/);
+    const second = (await online(page)) ? await joined(page, browser, 'editor') : null;
+    const everybody = second ? [page, second.other] : [page];
+
+    // One of the shots is brought to the cut.
+    const [, , third] = await clipsOn(page, 'V1');
+    const from = await boxOf(page, third.id);
+    const x = from.x + 30 - 120 * (await ppfOf(page));
+    await dragTo(page, [from.x + 30, from.y + 8], [x + 3, from.y + 8]);
+    expect(await mode(page)).toBe('Insert');
+    const between = ['testsrc.mp4@0+120', 'testsrc.mp4@120+120', 'testsrc.webm@240+120'];
+    expect(await shown(page, 'V1')).toEqual(between);
+    expect([await shown(page, 'A2'), await shown(page, 'V2')]).toEqual([music, title]);
+    await shot(page, 'music-stays-held');
+    await page.mouse.up();
+    for (const person of everybody) {
+      await expect.poll(() => row(person, 'V1')).toEqual(between);
+      expect(await row(person, 'A1')).toEqual(between);
+      expect([await row(person, 'A2'), await row(person, 'V2')]).toEqual([music, title]);
+      await shot(person, `music-stays-${person === page ? 'dropped' : 'at-the-other'}`);
+    }
+    await call(page, 'undo');
+    expect([await row(page, 'V1'), await row(page, 'A2')]).toEqual([THREE, music]);
+
+    // A file from the pool, by the hand and by the key.
+    const opened = [THREE[0], 'testsrc.webm@120+120', 'testsrc.webm@240+120', 'testsrc.mp4@360+120'];
+    const cut = await at(page, 121, 'V1');
+    await dragTo(page, await card(page, 'testsrc.webm'), cut, 14);
+    expect(await mode(page)).toBe('Insert');
+    expect(await shown(page, 'V1')).toEqual(opened);
+    expect([await shown(page, 'A2'), await shown(page, 'V2')]).toEqual([music, title]);
+    await page.mouse.up();
+    expect(await row(page, 'V1')).toEqual(opened);
+    expect([await row(page, 'A2'), await row(page, 'V2')]).toEqual([music, title]);
+    await call(page, 'undo');
+    await page.locator('.asset[aria-label="testsrc.webm"]').dblclick();
+    await expect(page.locator('.source')).toBeVisible();
+    await call(page, 'seek', 120);
+    await page.keyboard.press('F9');
+    for (const person of everybody) {
+      await expect.poll(() => row(person, 'V1')).toEqual(opened);
+      expect(await row(person, 'A1')).toEqual(opened);
+      expect([await row(person, 'A2'), await row(person, 'V2')]).toEqual([music, title]);
+    }
+    await second?.close();
+  });
+
+  test('a drop that begins where a shot does makes room, also behind a gap, and one that ends there fills that', async ({
+    page,
+  }) => {
+    await threeShots(page);
+    // A gap of six seconds in front of the second shot.
+    await page.evaluate(() => {
+      const { store } = (window as any).tandem.session;
+      const late = (Object.values(store.get().clips) as any[]).filter((c) => c.start >= 120);
+      store.commit(late.map((c) => ({ op: 'updateClip', id: c.id, patch: { start: c.start + 180 } })));
+      (window as any).tandem.cmd.zoomFit();
+    });
+    const gap = ['testsrc.mp4@0+120', 'testsrc.webm@300+120', 'testsrc.mp4@420+120'];
+    await expect.poll(() => row(page, 'V1')).toEqual(gap);
+    const film = await card(page, 'testsrc.webm');
+
+    // It begins where the shot behind the gap does: that one makes room, and the gap stays.
+    const edge = await at(page, 301, 'V1');
+    await dragTo(page, film, edge, 14);
+    expect(await mode(page)).toBe('Insert');
+    const room = [gap[0], 'testsrc.webm@300+120', 'testsrc.webm@420+120', 'testsrc.mp4@540+120'];
+    expect(await shown(page, 'V1')).toEqual(room);
+    await shot(page, 'room-behind-a-gap');
+    await page.keyboard.down('Control');
+    await expect.poll(() => mode(page)).toBe('Overwrite');
+    expect(await shown(page, 'V1')).toEqual(gap);
+    await page.keyboard.up('Control');
+    await expect.poll(() => mode(page)).toBe('Insert');
+    await page.mouse.up();
+    expect(await row(page, 'V1')).toEqual(room);
+    expect(await row(page, 'A1')).toEqual(room);
+    await call(page, 'undo');
+    expect(await row(page, 'V1')).toEqual(gap);
+
+    // It ends where that shot begins: it fills some of the gap, and nothing moves.
+    await dragTo(page, film, await at(page, 181, 'V1'), 14);
+    expect(await mode(page)).toBeNull();
+    await shot(page, 'fills-the-gap');
+    await page.mouse.up();
+    const filled = [gap[0], 'testsrc.webm@180+120', ...gap.slice(1)];
+    expect(await row(page, 'V1')).toEqual(filled);
+    expect(await row(page, 'A1')).toEqual(filled);
   });
 
   test('shots change places from one end of the film to the other, and none is lost', async ({ page }) => {
