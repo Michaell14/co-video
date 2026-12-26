@@ -2505,6 +2505,11 @@ export const cmd = {
   async importFiles(files: File[], spot?: Spot): Promise<Asset[]> {
     const s = session();
     if (!s) return [];
+    // Said once of all of them, whatever they are: captions and media are taken in by two ways.
+    if (!mayEdit(s.getMeta())) {
+      refuseEdit(s.getMeta(), 'error');
+      return [];
+    }
     const subs = files.filter((f) => /\.(srt|vtt)$/i.test(f.name));
     const media = files.filter((f) => !/\.(srt|vtt)$/i.test(f.name));
     // All that comes of the files is one step to undo, whatever else is done while they are read.

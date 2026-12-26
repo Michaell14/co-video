@@ -130,7 +130,7 @@ const setUi = (page: Page, patch: object): Promise<void> =>
   page.evaluate((patch) => (window as any).tandem.ui.getState().set(patch), patch);
 
 /** The other person, in a browser of their own, who came by an invitation for `role`. */
-async function joined(page: Page, browser: Browser, role: 'editor' | 'viewer') {
+async function joined(page: Page, browser: Browser, role: 'editor' | 'commenter' | 'viewer') {
   await expect(page.locator('.conn')).toContainText('All changes synced');
   const link: string = await page.evaluate(
     (role) => (window as any).tandem.session.inviteLink(role),
@@ -1007,6 +1007,29 @@ test.describe('files from the computer', () => {
     await expect(toast(other, 'You have view-only access to this project.')).toBeVisible();
     expect(await assets(other)).toHaveLength(2);
     expect(await row(other, 'V1')).toEqual(THREE);
+    await close();
+  });
+
+  test('are turned down once, in the words that were on the cover, whatever is among them', async ({
+    page,
+    browser,
+  }) => {
+    await threeShots(page);
+    test.skip(!(await online(page)), 'no collaboration server, or it is not taking new projects');
+    const { other, close } = await joined(page, browser, 'commenter');
+    const files = await fromComputer(other, ['captions.srt', 'green.png', 'captions.srt']);
+    const pool = (await other.locator('.lib').boundingBox())!;
+    const over: [number, number] = [pool.x + pool.width / 2, pool.y + pool.height / 2];
+    await carry(other, 'dragenter', files, over);
+    const said = await other.locator('.dropzone__card > div').last().innerText();
+    expect(said).toBe('You have comment-only access to this project.');
+    await carry(other, 'drop', files, over);
+    await expect(other.locator('.dropzone')).toHaveCount(0);
+    await expect(toast(other, said).first()).toBeVisible();
+    // Captions are read before anything is said of them, which takes a moment.
+    await other.waitForTimeout(500);
+    expect(await toast(other, '').allInnerTexts()).toEqual([said]);
+    expect(await assets(other)).toHaveLength(2);
     await close();
   });
 });
