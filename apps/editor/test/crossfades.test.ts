@@ -304,8 +304,16 @@ describe('the handle of a fade taken over the cut', () => {
     expect(past.crossfade).toBe(12);
     const over = applyEdits(p, past.edits);
     expect(over.clips.s2).toMatchObject({ fadeIn: 0, transIn: { type: 'crossfade', duration: 12 } });
-    const back = applyEdits(over, fadeTakenTo(over, over.clips.s2, 'in', 4, held).edits);
+    const back = applyEdits(over, fadeTakenTo(over, over.clips.s2, 'in', 4, held, true).edits);
     expect(back.clips.s2).toMatchObject({ fadeIn: 4, transIn: null });
+  });
+
+  it('leaves the crossfade alone that somebody else puts on the cut meanwhile', () => {
+    const held = fadeHeld(p, p.clips.s1, 'out');
+    const theirs = apply(p, set('s2', { transIn: fade(24) }));
+    const mine = applyEdits(theirs, fadeTakenTo(theirs, theirs.clips.s1, 'out', 5, held).edits);
+    expect(mine.clips.s1.fadeOut).toBe(5);
+    expect(mine.clips.s2.transIn).toEqual(fade(24));
   });
 
   it('from the clip before the cut as well', () => {

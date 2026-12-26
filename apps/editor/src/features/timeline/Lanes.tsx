@@ -1278,7 +1278,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
         }
         const df = toFrame(e.clientX) - endOf(c, d.side) - d.f0;
         const length = d.side === 'in' ? d.from + df : d.from - df;
-        const { edits, crossfade } = fadeTakenTo(p, c, d.side, length, d.cut);
+        const { edits, crossfade } = fadeTakenTo(p, c, d.side, length, d.cut, !!d.crossed);
         commit(edits, true);
         d.crossed = crossfade === null ? null : d.cut.later;
         const v = clamp(Math.round(length), 0, c.duration);

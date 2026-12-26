@@ -187,7 +187,9 @@ export function fadeHeld(p: Project, clip: Clip, side: 'in' | 'out'): FadeHeld {
  * The handle of the fade on one side of `clip` taken to `length` frames into it. Less than none is
  * past the edge, and where another clip touches that edge the fade then becomes a crossfade with
  * it, which reaches as far to the other side of the cut. Brought back, it is a fade again and the cut is as
- * it was found. `crossfade` is the length of the one it is at, in frames, while it is at one.
+ * it was found: `over` says that this drag has been past the edge, and only then is there anything of its
+ * own to take back. What somebody else puts on the cut meanwhile is theirs. `crossfade` is the length of
+ * the one it is at, in frames, while it is at one.
  */
 export function fadeTakenTo(
   p: Project,
@@ -195,6 +197,7 @@ export function fadeTakenTo(
   side: 'in' | 'out',
   length: number,
   held: FadeHeld,
+  over = false,
 ): { edits: Edit[]; crossfade: number | null } {
   const later = held.later ? p.clips[held.later] : undefined;
   const key = side === 'in' ? 'fadeIn' : 'fadeOut';
@@ -214,8 +217,7 @@ export function fadeTakenTo(
     };
   }
   const edits: Edit[] = [{ op: 'updateClip', id: clip.id, patch: { [key]: fade } }];
-  if (later && later.transIn !== held.transIn)
-    edits.push({ op: 'updateClip', id: later.id, patch: { transIn: held.transIn } });
+  if (over && later) edits.push({ op: 'updateClip', id: later.id, patch: { transIn: held.transIn } });
   return { edits, crossfade: null };
 }
 
