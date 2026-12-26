@@ -312,6 +312,32 @@ test.describe('what the hand does on the timeline', () => {
     await expect(toast(page, 'That left a gap')).toHaveCount(0);
   });
 
+  test('in a narrow window the words beside the pointer and the notice after it fit', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 664 });
+    await threeShots(page);
+    const [first, , third] = await clipsOn(page, 'V1');
+    // A copy of the last shot, held by its end and before the shot itself: the pointer is at the edge.
+    const last = await boxOf(page, third.id);
+    const grip: [number, number] = [last.x + last.width - 14, last.y + 8];
+    const lanes = await box(page, '.lanes');
+    expect(lanes.x + lanes.width - grip[0]).toBeLessThan(120);
+    await page.keyboard.down('Alt');
+    await dragTo(page, grip, [grip[0] + 6, grip[1]]);
+    await expect.poll(() => mode(page)).toBe('Insert a copy');
+    const tip = await box(page, '.drop-mode');
+    expect(tip.x + tip.width).toBeLessThanOrEqual(lanes.x + lanes.width);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await page.keyboard.up('Alt');
+
+    await select(page, [first.id]);
+    await call(page, 'delete', false);
+    const notice = toast(page, 'That left a gap in the picture.');
+    await expect(notice).toBeVisible();
+    // It is one line, and not three in half of the window.
+    expect((await notice.locator('span').boundingBox())!.height).toBeLessThan(20);
+  });
+
   test('a shot that is replaced is named, with a way back, and leaves no sound behind', async ({ page }) => {
     await threeShots(page);
     const [, second, third] = await clipsOn(page, 'V1');

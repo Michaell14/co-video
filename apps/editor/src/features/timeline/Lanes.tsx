@@ -690,7 +690,9 @@ export function Lanes({ lanes, height, width, live }: Props) {
     el.textContent = text;
     if (orReplaces) el.dataset.or = `${isMac ? '⌘' : 'Ctrl'} overwrites`;
     else delete el.dataset.or;
-    el.style.transform = `translate3d(${at.clientX - r.left + 14}px, ${at.clientY - r.top + 18}px, 0)`;
+    // To the right of the pointer, for as long as there is room for all of it.
+    const x = Math.min(at.clientX - r.left + 14, r.width - el.offsetWidth - 4);
+    el.style.transform = `translate3d(${x}px, ${at.clientY - r.top + 18}px, 0)`;
     el.style.visibility = 'visible';
   };
 

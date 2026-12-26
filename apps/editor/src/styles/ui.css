@@ -727,6 +727,8 @@
   flex-direction: column;
   align-items: center;
   gap: 8px;
+  /* As wide as the notices are: from the middle on there would only be half of the window for them. */
+  width: max-content;
   transform: translateX(-50%);
   pointer-events: none;
 }
