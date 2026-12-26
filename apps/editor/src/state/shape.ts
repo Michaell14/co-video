@@ -1,8 +1,8 @@
 /**
  * What happens when the frame of the project gets another shape: the titles are made to fit, a logo
- * keeps its corner (see `overlays.ts`), and whoever changed it is told of the clips that leave part of the frame free. All ways to change the
- * size of the frame go through `setFrame`. The rest are functions of the project, which plan and
- * write nothing.
+ * keeps its corner (see `overlays.ts`), and whoever changed it is told of the clips that leave part
+ * of the frame free. All ways to change the size of the frame go through `setFrame`. The rest are
+ * functions of the project, which plan and write nothing.
  */
 import {
   clipEnd,

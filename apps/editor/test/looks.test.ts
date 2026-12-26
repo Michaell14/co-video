@@ -8,6 +8,7 @@ import {
   withLook,
   type Clip,
   type Edit,
+  type Keyframe,
   type Project,
 } from '@tandem/core';
 import {
@@ -49,6 +50,7 @@ function film() {
   return { p, below, layer, above, top, sound };
 }
 
+const key = (t: number, v: number): Keyframe => ({ t, v, e: 'linear' });
 const change = (p: Project, id: string, patch: Partial<Clip>): Project =>
   applyEdits(p, [{ op: 'updateClip', id, patch }]);
 const looks = (p: Project): (unknown | null)[] =>
@@ -203,6 +205,26 @@ describe('one look for all clips', () => {
     expect(hasOthersForLook(from, 'one')).toBe(true);
     expect(lookForAll(all, 'one').edits).toEqual([]);
     expect(hasOthersForLook(all, 'one')).toBe(false);
+  });
+
+  it('leaves the colours of a logo alone, and not somebody who is seen in a corner', () => {
+    const { p, above } = film();
+    const small = { scaleX: 0.3, scaleY: 0.3 };
+    const face = makeClip('video', above.id, { id: 'face', start: 80, duration: 20, ...small });
+    const corner = applyEdits(change(p, 'logo', small), [
+      { op: 'addClip', clip: face },
+      ...lookEdits(p, ['one'], 'winter'),
+    ]);
+    const { edits, clips } = lookForAll(corner, 'one');
+    expect(clips).toBe(3);
+    const all = applyEdits(corner, edits);
+    expect(looks(all)).toEqual(['winter', 'winter', null, null, null]);
+    expect(lookOf(all.clips.face)).toBeDefined();
+    // One that grows to the whole frame is a picture of the film, wherever it begins.
+    const grows = change(corner, 'logo', {
+      keyframes: { scaleX: [key(0, 0.1), key(19, 1)], scaleY: [key(0, 0.1), key(19, 1)] },
+    });
+    expect(lookForAll(grows, 'one').clips).toBe(4);
   });
 
   it('leaves locked tracks as they are, and says how many clips that were', () => {

@@ -91,7 +91,7 @@ export function lookSwitched(clip: Clip, on: boolean): Partial<Clip> {
 
 /**
  * The edits that give every other video, picture and compound clip of the open timeline the look of
- * `clipId`, as strong as it is there. `clips` is how many have it then, `clipId` with them, and
+ * `clipId`, as strong as it is there, but for a logo in a corner. `clips` is how many have it then, `clipId` with them, and
  * `locked` how many are left as they are because their track is locked. A look that is switched off
  * is nothing to give: the others would show what the clip itself does not.
  */
@@ -110,10 +110,17 @@ export function lookForAll(p: Project, clipId: ID): { edits: Edit[]; clips: numb
 /** Whether `lookForAll` has anywhere to go from this clip: what decides whether it is offered. */
 export const hasOthersForLook = (p: Project, clipId: ID): boolean => lookForAll(p, clipId).edits.length > 0;
 
+/**
+ * A picture that is small from its beginning to its end is a logo, whose colours are its own. A small
+ * video is somebody in the corner, and part of the film.
+ */
+const isLogo = (p: Project, c: Clip): boolean =>
+  c.type === 'image' && [0, 0.5, 1].every((t) => isSmall(p, c, c.start + Math.round((c.duration - 1) * t)));
+
 const otherFilm = (p: Project, clipId: ID): Clip[] =>
   tracksOf(p)
     .video.flatMap((t) => clipsOnTrack(p, t.id))
-    .filter((c) => c.id !== clipId && isFilm(c));
+    .filter((c) => c.id !== clipId && isFilm(c) && !isLogo(p, c));
 
 function patches(p: Project, ids: readonly ID[], patch: (clip: Clip) => Partial<Clip>): Edit[] {
   const edits: Edit[] = [];

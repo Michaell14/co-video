@@ -18,7 +18,7 @@ import {
   type Project,
   type ProjectStore,
 } from '@tandem/core';
-import { captionEdge, letterShare } from '@tandem/engine';
+import { captionEdge, letterShare, titleFonts } from '@tandem/engine';
 import { fakeType } from '../../../packages/engine/test/fake-type';
 import { TEXT_PRESETS } from '../src/features/library/titles';
 import { cmd, LOCKED_TRACK } from '../src/state/commands';
@@ -33,6 +33,11 @@ vi.mock('../src/ui/core', async (original) => ({
   ...(await original<typeof import('../src/ui/core')>()),
   toast: vi.fn(),
 }));
+
+vi.mock('@tandem/engine', async (original) => {
+  const engine = await original<typeof import('@tandem/engine')>();
+  return { ...engine, titleFonts: vi.fn(engine.titleFonts) };
+});
 
 const WIDE = { width: 1920, height: 1080 };
 const TALL = { width: 1080, height: 1920 };
@@ -125,6 +130,28 @@ describe('giving the project another shape', () => {
     expect(said().at(-1)).toBe('The project has this shape already.');
   });
 
+  it('says only what came of the last of two that were asked for one after the other', async () => {
+    const store = storeOf(project());
+    open(store);
+    cmd.makeShape('vertical');
+    cmd.makeShape('square');
+    await settled();
+    await Promise.resolve();
+    expect(said()).toEqual(['The project is now 1080 × 1080.']);
+  });
+
+  it('fills nothing from a notice that has outlived its project', async () => {
+    const store = storeOf(project([shot('one')]));
+    open(store);
+    cmd.makeShape('vertical');
+    await settled();
+    open(storeOf(project()));
+    offered().run();
+    expect(fits(store)).toEqual({ one: 'contain' });
+    // It has nothing to say of it either, and goes.
+    expect(offered().next!()).toBeNull();
+  });
+
   it('is not for somebody who may only look', () => {
     const store = storeOf(project([shot('one')]));
     open(store, 0, 'viewer');
@@ -182,6 +209,14 @@ describe('another way to fit', () => {
     expect(said().at(-1)).toBe('All clips fill the frame already.');
   });
 
+  it('says so when a lock is all that keeps a clip from it', () => {
+    const lock: Edit = { op: 'updateTrack', id: 'v1', patch: { locked: true } };
+    const store = storeOf(applyEdits(project([shot('one')], TALL), [lock]));
+    open(store);
+    cmd.fitAll('cover');
+    expect(said()).toEqual(['1 clip is on a locked track and stays as it is.']);
+  });
+
   it('is given on from one clip to all the others', () => {
     const more = { fit: 'stretch' } as const;
     const store = storeOf(
@@ -214,6 +249,21 @@ describe('the first clip', () => {
     expect(notices()).toHaveLength(2);
   });
 
+  it('offers it for as long as the project is open and has the shape it had', () => {
+    const store = storeOf(project());
+    open(store);
+    cmd.addAsset(store.get().assets.tall);
+    const end = vi.fn();
+    offered().watch!(end);
+    store.commit([{ op: 'settings', patch: { name: 'Beach' } }]);
+    expect(end).not.toHaveBeenCalled();
+    store.commit([{ op: 'settings', patch: { width: 1080 } }]);
+    expect(end).toHaveBeenCalled();
+    open(storeOf(project()));
+    offered().run();
+    expect(frame(store)).toEqual({ width: 1080, height: 1080 });
+  });
+
   it('is offered for the first of several as well', () => {
     const store = storeOf(project());
     open(store);
@@ -236,6 +286,31 @@ describe('titles', () => {
     cmd.addPreset(preset('Caption'));
     expect(text(tall)).toMatchObject({ y: captionEdge(TALL), text: { grow: 'up' } });
     expect(text(tall).text!.size).toBeLessThan(0.045);
+  });
+
+  it('wait for a typeface that is still to come, a second at the most, and for no other project', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = storeOf(project());
+      open(store);
+      const never = new Promise<void>(() => {});
+      vi.mocked(titleFonts).mockReturnValueOnce(never);
+      cmd.addPreset(preset('Title'));
+      await vi.advanceTimersByTimeAsync(900);
+      expect(text(store)).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(text(store)).toBeDefined();
+
+      vi.mocked(titleFonts).mockReturnValueOnce(never);
+      cmd.addPreset(preset('Title'));
+      const next = storeOf(project());
+      open(next);
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(text(next)).toBeUndefined();
+      expect(Object.values(store.get().clips)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('that are asked for without words suit it too, and those that say their size keep it', () => {
@@ -337,6 +412,63 @@ describe('looks', () => {
     expect(notices().at(-1)!.slice(0, 3)).toEqual(['Silver added to 2 clips', 'success', undefined]);
   });
 
+  it('are not offered to all clips where there is nobody to give them to, or no longer anything to give', () => {
+    const alone = storeOf(project([shot('one')]));
+    open(alone);
+    cmd.applyLook('winter');
+    // The notice of the next look takes its place.
+    expect(notices()[0].slice(2)).toEqual([undefined, undefined, 'look']);
+
+    const store = film();
+    open(store);
+    for (const patch of [{ effects: [] }, null, 'off'] as const) {
+      cmd.applyLook('winter', ['two']);
+      const end = vi.fn();
+      const stop = offered().watch!(end);
+      const { effects } = store.get().clips.two;
+      store.commit([
+        patch === null
+          ? { op: 'removeClip', id: 'two' }
+          : {
+              op: 'updateClip',
+              id: 'two',
+              patch: patch === 'off' ? { effects: effects.map((e) => ({ ...e, enabled: false })) } : patch,
+            },
+      ]);
+      expect(end).toHaveBeenCalled();
+      stop();
+      store.undo();
+      store.undo();
+    }
+
+    // Another project may have a clip of the same name, as a copy of the first does.
+    cmd.applyLook('winter', ['one']);
+    const copy = storeOf(store.get());
+    open(copy);
+    const before = copy.get();
+    offered().run();
+    expect(copy.get()).toBe(before);
+  });
+
+  it('say why when there is nothing to give to the others', () => {
+    const lock = (id: ID): Edit => ({ op: 'updateTrack', id, patch: { locked: true } });
+    const store = storeOf(applyEdits(project([shot('one'), shot('two', 0, {}, 'v2')]), [lock('v2')]));
+    open(store);
+    cmd.applyLook('winter', ['one']);
+    cmd.lookForAll('one');
+    expect(said().at(-1)).toBe(LOCKED_TRACK);
+    store.commit([{ op: 'updateTrack', id: 'v2', patch: { locked: false } }]);
+    cmd.lookForAll('one');
+    cmd.lookForAll('one');
+    expect(said().at(-1)).toBe('All clips have this look already.');
+    // Switched off a moment ago by somebody else, it is nothing to give, and there is nothing to say.
+    const effects = store.get().clips.one.effects.map((e) => ({ ...e, enabled: false }));
+    store.commit([{ op: 'updateClip', id: 'one', patch: { effects } }]);
+    const before = said().length;
+    cmd.lookForAll('one');
+    expect(said()).toHaveLength(before);
+  });
+
   it('go on nothing that is locked or sound, and not at all for somebody who may only look', () => {
     const store = film();
     open(store, 500);
@@ -364,8 +496,10 @@ describe('looks', () => {
     cmd.openLibrary('looks');
     expect(useUI.getState()).toMatchObject({ workspace: 'edit', librarySearch: '', libraryTab: 'looks' });
     useUI.getState().set({ workspace: 'audio' });
+    // In a small window the comments stand where the library is asked for.
+    useUI.getState().set({ commentsOpen: true });
     cmd.openLibrary('effects');
-    expect(useUI.getState().workspace).toBe('audio');
+    expect(useUI.getState()).toMatchObject({ workspace: 'audio', commentsOpen: false });
   });
 });
 
@@ -456,8 +590,54 @@ describe('a row of the inspector that is asked for by name', () => {
     select('t');
     cmd.showRow('cropL');
     expect(said()).toEqual(['Select a video or a picture to crop it.']);
+    // The inspector shows the transition that is selected and not the clip, and gives way to comments.
+    const between = { clipId: 'one', side: 'in' } as const;
+    useUI.getState().set({ selection: ['one'], selectedTransition: between, commentsOpen: true });
+    cmd.showRow('cropL');
+    expect(useUI.getState()).toMatchObject({
+      selection: ['one'],
+      selectedTransition: null,
+      commentsOpen: false,
+    });
+    const locked = film([{ op: 'updateTrack', id: 'v1', patch: { locked: true } }]);
+    open(storeOf(locked), 10);
+    select();
+    cmd.showRow('speed');
+    expect(said().at(-1)).toBe(LOCKED_TRACK);
+    useUI.getState().set({ revealRow: null });
     open(storeOf(film()), 10, 'viewer');
     cmd.showRow('opacity');
     expect(useUI.getState().revealRow).toBeNull();
+  });
+});
+
+describe('captions out of a file', () => {
+  it('go into the project they were chosen for, and are not asked for where nothing may be added', async () => {
+    const files = [new File([''], 'captions.srt')];
+    const input = { files, style: {}, onchange: () => {}, addEventListener() {}, click() {}, remove() {} };
+    vi.stubGlobal('document', { createElement: () => input, body: { appendChild() {} } });
+    const added = vi.spyOn(cmd, 'importFiles').mockResolvedValue([]);
+    try {
+      open(storeOf(project()));
+      const left = cmd.importCaptions();
+      open(storeOf(project()));
+      input.onchange();
+      await left;
+      expect(added).not.toHaveBeenCalled();
+      const here = cmd.importCaptions();
+      input.onchange();
+      await here;
+      expect(added).toHaveBeenCalledExactlyOnceWith(files);
+
+      open(storeOf(project()), 0, 'viewer');
+      const asked = vi.fn();
+      input.click = asked;
+      await Promise.race([cmd.importCaptions(), Promise.resolve()]);
+      expect(asked).not.toHaveBeenCalled();
+    } finally {
+      added.mockRestore();
+      vi.unstubAllGlobals();
+      fakeType();
+    }
   });
 });

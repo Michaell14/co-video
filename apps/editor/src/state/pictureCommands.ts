@@ -303,11 +303,12 @@ export function pictureCommands(shared: Shared) {
                 run: () => {
                   if (session() === s) this.lookForAll(clip);
                 },
-                // Undone, or another look is on it by now: there is nothing left to pass on.
+                // Undone, switched off, or another look is on it by now: there is nothing left to pass on.
                 watch: (end) =>
                   s.store.subscribe(() => {
                     const now = s.store.get().clips[clip];
-                    if (!now || lookOf(now)?.params.look !== look) end();
+                    const has = now && lookOf(now);
+                    if (!has?.enabled || has.params.look !== look) end();
                   }),
               }
             : undefined,
