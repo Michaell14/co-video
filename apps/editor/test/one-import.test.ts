@@ -123,6 +123,24 @@ describe('importing several files', () => {
     expect([pool(), opacity()]).toEqual([[], 1]);
   });
 
+  it('leaves a slider that is held while the first file comes one step', async () => {
+    const { store, title, pool, opacity } = open();
+    const slide = (value: number): void =>
+      store.commit([{ op: 'updateClip', id: title, patch: { opacity: value } }], { merge: true });
+    const done = cmd.importFiles(files('a.png', 'b.png'));
+    store.beginGesture();
+    slide(0.9);
+    await read('a.png');
+    slide(0.6);
+    await read('b.png');
+    slide(0.3);
+    await done;
+    store.undo();
+    expect([pool(), opacity()]).toEqual([['a.png', 'b.png'], 1]);
+    store.undo();
+    expect([pool(), opacity()]).toEqual([[], 1]);
+  });
+
   it('comes to its end when it is undone, and says how much is missing', async () => {
     const { store, title, pool } = open();
     const done = cmd.importFiles(files('a.png', 'b.png', 'c.png', 'd.png'));
@@ -216,6 +234,26 @@ describe('files dropped on the timeline', () => {
     store.redo();
     expect(pool()).toEqual(['a.png', 'b.png']);
     expect(laid()).toEqual(['a.png', 'b.png']);
+  });
+
+  it('leave a clip its file that was made of it while the others were read', async () => {
+    const { store, pool, laid } = open();
+    const done = cmd.importFiles(files('a.png', 'b.png'), spot(store));
+    await read('a.png');
+    cmd.addAsset(Object.values(store.get().assets)[0]);
+    const byHand = store.get().clips;
+    expect(laid()).toEqual(['a.png']);
+    await read('b.png');
+    await done;
+    expect(laid()).toHaveLength(3);
+    // First the clips go that came last, then the one that was made by hand, and then the files.
+    store.undo();
+    expect(store.get().clips).toEqual(byHand);
+    expect([pool(), laid()]).toEqual([['a.png', 'b.png'], ['a.png']]);
+    store.undo();
+    expect([pool(), laid()]).toEqual([['a.png', 'b.png'], []]);
+    store.undo();
+    expect(pool()).toEqual([]);
   });
 
   it('are not laid down when the import was undone, nor where a file is gone again', async () => {

@@ -7,10 +7,11 @@ import {
   ReviewStore,
   changeFrameRate,
   makeClip,
+  makeTrack,
   rippleDelete,
   tracksOf,
 } from '../src';
-import type { Asset, Clip, Edit, Project } from '../src';
+import type { Asset, Clip, Edit, OpenStep, Project } from '../src';
 import { connect, random } from './helpers';
 
 const file = (id: string): Asset => ({
@@ -78,6 +79,50 @@ describe('a step that is written bit by bit', () => {
     expect(files(s)).toEqual(['a', 'g0', 'g1', 'g2']);
     s.redo();
     expect(seen(s, shots[0])).toBe(0.7);
+  });
+
+  it('leaves a gesture one step that has begun before the first file comes', () => {
+    const { s, shots } = start();
+    mute(s, shots[1].id, 0.5);
+    const step = s.openStep();
+    s.beginGesture();
+    mute(s, shots[0].id, 0.9, true);
+    const tops: unknown[] = [];
+    const stop = s.subscribeUndo(() => tops.push(s.undoManager.undoStack.at(-1)));
+    const top = s.undoManager.undoStack.at(-1);
+    s.commit(joins('a'), { into: step });
+    stop();
+    // Whoever shows what can be undone is told, and never of the file as if it had come last.
+    expect(tops).toEqual([top]);
+    mute(s, shots[0].id, 0.8, true);
+    s.commit(joins('b'), { into: step });
+    mute(s, shots[0].id, 0.7, true);
+    expect(s.undoManager.undoStack).toHaveLength(3);
+
+    s.undo();
+    expect([files(s), seen(s, shots[0]), seen(s, shots[1])]).toEqual([['a', 'b'], 1, 0.5]);
+    s.undo();
+    expect([files(s), seen(s, shots[1])]).toEqual([[], 0.5]);
+    s.redo();
+    s.redo();
+    expect([files(s), seen(s, shots[0])]).toEqual([['a', 'b'], 0.7]);
+  });
+
+  it('has its place where it was opened, whichever of two gets something first', () => {
+    const { s, shots } = start();
+    const [one, two] = [s.openStep(), s.openStep()];
+    mute(s, shots[0].id, 0.5);
+    s.undo();
+    s.commit(joins('b'), { into: two });
+    s.commit(joins('a'), { into: one });
+    expect(s.canRedo).toBe(true);
+    s.redo();
+    expect([files(s), seen(s, shots[0])]).toEqual([['a', 'b'], 0.5]);
+    s.undo();
+    s.undo();
+    expect(files(s)).toEqual(['a']);
+    s.undo();
+    expect(files(s)).toEqual([]);
   });
 
   it('begins beside a gesture that is going on, which goes on in a step of its own', () => {
@@ -159,6 +204,33 @@ describe('a step that is written bit by bit', () => {
     s.undo();
     expect(Object.keys(s.get().clips).sort()).toEqual(shots.map((c) => c.id).sort());
     expect(s.get().clips[shots[2].id].start).toBe(200);
+  });
+
+  it('is not taken back before a step that goes by something in it', () => {
+    /** What the person makes of the file, and of the track, while the rest is still on its way. */
+    const made: ((v1: string, track: string) => Edit[])[] = [
+      (v1) => [{ op: 'addClip', clip: makeClip('video', v1, { assetId: 'a', start: 400, duration: 60 }) }],
+      (_, track) => [{ op: 'addClip', clip: makeClip('text', track, { start: 0, duration: 60 }) }],
+      () => [{ op: 'updateAsset', id: 'a', patch: { name: 'Opening' } }],
+    ];
+    for (const edits of made) {
+      const { s, shots, v1 } = start();
+      const before = s.get();
+      const step = s.openStep();
+      const track = makeTrack('video', 7);
+      s.commit([...joins('a'), { op: 'addTrack', track }], { into: step });
+      s.commit(edits(v1, track.id));
+      const byHand = s.get();
+      s.commit([{ op: 'updateClip', id: shots[0].id, patch: { opacity: 0.5 } }], { into: step, last: true });
+      s.undo();
+      expect(s.takenBack(step)).toBe(true);
+      expect(s.get()).toEqual(byHand);
+      s.undo();
+      expect(files(s)).toEqual(['a']);
+      expect(s.get().clips).toEqual(before.clips);
+      s.undo();
+      expect(s.get()).toEqual(before);
+    }
   });
 
   it('gives a clip back where it was when the frame rate was changed while it was open', () => {
@@ -269,13 +341,18 @@ describe('a step that is written bit by bit', () => {
       /** What was on the timeline without it. */
       clips: Project['clips'];
       files: string[];
+      /** When it was made, or opened. */
+      turn: number;
       open?: number;
+      /** The file that a clip was made of in it. */
+      uses?: string;
     }
-    for (let seed = 1; seed <= 200; seed++) {
+    for (let seed = 1; seed <= 300; seed++) {
       const rnd = random(seed);
       const pick = (n: number): number => Math.floor(rnd() * n);
-      const { s, shots } = start();
-      const opens = [s.openStep(), s.openStep(), s.openStep()];
+      const { s, shots, v1 } = start();
+      let turn = 0;
+      const opens: { step: OpenStep; turn: number }[] = [];
       const laid = new Set<number>();
       const history: Made[] = [];
       let undone: Made[] = [];
@@ -285,16 +362,17 @@ describe('a step that is written bit by bit', () => {
         undone.push(step);
         expect(s.get().clips, `seed ${seed}, back to ${history.length}`).toEqual(step.clips);
       };
-      for (let i = 0; i < 30; i++) {
+      for (let i = 0; i < 40; i++) {
         const { clips } = s.get();
-        const what = pick(6);
+        const what = pick(8);
         if (what === 0 && history.length) takeBack();
         else if (what === 1 && undone.length) {
           history.push(undone.pop()!);
           s.redo();
-        } else if (what <= 3) {
+        } else if (what === 2) opens.push({ step: s.openStep(), turn: ++turn });
+        else if (what <= 5 && opens.length) {
           const open = pick(opens.length);
-          const step = opens[open];
+          const { step } = opens[open];
           const at = history.findIndex((h) => h.open === open);
           const back = s.takenBack(step);
           expect(back, `seed ${seed}, move ${i}`).toBe(step.begun && at < 0);
@@ -305,22 +383,36 @@ describe('a step that is written bit by bit', () => {
           if (last) edits.push({ op: 'updateClip', id: shots[pick(3)].id, patch: { opacity: rnd() } });
           s.commit(edits, { into: step, last });
           if (back) continue;
-          const entry = at < 0 ? { clips, files: [], open } : history[at];
-          entry.files.push(`f${i}`);
+          let entry: Made = at < 0 ? { clips, files: [], turn: opens[open].turn, open } : history[at];
           if (last) {
+            const used = history.slice(at + 1).some((h) => h.uses && entry.files.includes(h.uses));
+            // What a later step goes by stays where it is, and the end of it is a step of its own.
+            if (used) {
+              delete entry.open;
+              entry = { clips, files: [], turn, open };
+            } else if (at >= 0) history.splice(at, 1);
             entry.clips = clips;
-            if (at >= 0) history.splice(at, 1);
-          }
-          if (last || at < 0) {
+            entry.turn = opens[open].turn = ++turn;
             history.push(entry);
             undone = [];
+          } else if (at < 0) {
+            const place = history.findLastIndex((h) => h.turn < entry.turn) + 1;
+            if (place < history.length) entry.clips = history[place].clips;
+            history.splice(place, 0, entry);
           }
+          entry.files.push(`f${i}`);
         } else {
-          mute(s, shots[pick(3)].id, rnd());
-          history.push({ clips, files: [] });
+          const uses = rnd() < 0.3 ? files(s)[0] : undefined;
+          if (uses) {
+            const clip = makeClip('video', v1, { assetId: uses, start: 1000 + i * 10, duration: 10 });
+            s.commit([{ op: 'addClip', clip }]);
+          } else mute(s, shots[pick(3)].id, rnd());
+          history.push({ clips, files: [], turn: ++turn, uses });
           undone = [];
         }
-        expect(files(s), `seed ${seed}, move ${i}`).toEqual(history.flatMap((h) => h.files).sort());
+        const there = files(s);
+        expect(there, `seed ${seed}, move ${i}`).toEqual(history.flatMap((h) => h.files).sort());
+        for (const c of Object.values(s.get().clips)) if (c.assetId) expect(there).toContain(c.assetId);
         expect(s.undoManager.undoStack).toHaveLength(history.length);
         expect(s.undoManager.redoStack).toHaveLength(undone.length);
       }

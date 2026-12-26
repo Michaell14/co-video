@@ -748,6 +748,11 @@ const STEP_SHARED = 'tandem.shared';
 const STEP_PITCH = 'tandem.pitch';
 /** Where an undo step keeps which `OpenStep` it is, for as long as there is more to come for it. */
 const STEP_OPEN = 'tandem.open';
+/** Where an undo step keeps when it was made: one that was made, or opened, later has a greater number. */
+const STEP_TURN = 'tandem.turn';
+
+/** When an undo step was made, as a number that grows from one to the next. */
+const stepTurn = (step: UndoStep): number => step.meta.get(STEP_TURN) as number;
 
 type UndoStep = Y.UndoManager['undoStack'][number];
 /** A map that holds single values: the settings, the markers, the folders, or one asset, track or clip. */
@@ -1017,20 +1022,25 @@ function heldAtRate(key: string, value: unknown, k: number): { now: unknown; the
 export interface OpenStep {
   /** Whether anything has been recorded in it yet. */
   begun: boolean;
+  /** When it was opened, or was last made the last step: this is its place among the others. */
+  turn: number;
 }
 
 export interface CommitOptions {
   /** Merge into the previous undo step (use for continuous gestures such as slider drags). */
   merge?: boolean;
   /**
-   * Make the edits part of this step. It stays where it is among the steps, which is right for what
-   * has nothing to do with any other edit, as a file has that joins the media pool. Nothing is
-   * written once the step has been taken back (see `takenBack`).
+   * Make the edits part of this step. Its place among the steps is the one it was opened at, also
+   * when others have been made before the first edit comes: right for what has nothing to do with
+   * any other edit, as a file has that joins the media pool. Nothing is written once the step has
+   * been taken back (see `takenBack`).
    */
   into?: OpenStep;
   /**
    * With `into`, for edits that go by what the project is by now, as clips do that are laid down
-   * between others: the step is the last one from here on, and the first to be taken back.
+   * between others: the step is the last one from here on, and the first to be taken back. Where
+   * a step made since goes by something in this one, the edits are a step of their own instead: a
+   * file is not taken back before the clip that somebody has made of it meanwhile.
    */
   last?: boolean;
   /** Set false for bookkeeping writes that should never appear in undo history. */
@@ -1104,8 +1114,13 @@ export class ProjectStore {
   private before: Project;
   /** The open step that the commit in progress begins. */
   private opening: OpenStep | null = null;
-  /** The step that the commit in progress adds to, while others have been made since (see `bringUp`). */
-  private joining: { step: UndoStep; put?: () => void } | null = null;
+  /**
+   * The step that the commit in progress adds to or begins, while others have been made since, and
+   * its place among them (see `bringUp`).
+   */
+  private joining: { step?: UndoStep; at: number; put?: () => void } | null = null;
+  /** How many times a step has been made or opened. */
+  private turns = 0;
   /** Whether the step the undo manager took last changed anything. */
   private stepStood = false;
   /** Set while `step` has the undo stacks rearranged: nobody is told of them in that state. */
@@ -1204,6 +1219,7 @@ export class ProjectStore {
     );
     doc.on('afterTransaction', this.putBack);
     this.undoManager.on('stack-item-added', ({ stackItem, origin }) => {
+      if (origin === this.origin) stackItem.meta.set(STEP_TURN, this.opening?.turn ?? ++this.turns);
       if (this.opening && origin === this.origin) {
         stackItem.meta.set(STEP_OPEN, this.opening);
         this.opening.begun = true;
@@ -1213,7 +1229,8 @@ export class ProjectStore {
       stackItem.meta.set(STEP_SHARED, sharedFrames(this.before));
       this.noteValues(stackItem);
       if (origin === this.undoManager) this.filed = stackItem;
-      this.emitMeta();
+      // One that is not in its place yet is told of once it is (see `putBack`).
+      if (!this.joining) this.emitMeta();
     });
     this.undoManager.on('stack-item-updated', ({ stackItem }) => this.noteValues(stackItem));
     this.undoManager.on('stack-item-popped', ({ stackItem, type }) => {
@@ -1357,7 +1374,7 @@ export class ProjectStore {
 
   /** A step to undo that further edits can be committed `into` later. It is nowhere until the first are. */
   openStep(): OpenStep {
-    return { begun: false };
+    return { begun: false, turn: ++this.turns };
   }
 
   /**
@@ -1376,63 +1393,103 @@ export class ProjectStore {
     if (this.takenBack(open)) return;
     const um = this.undoManager;
     const step = this.stepOf(open);
-    if (!step || (last && !this.canBeLast(step))) {
-      step?.meta.delete(STEP_OPEN);
-      um.stopCapturing();
-      this.opening = open;
+    if (!last) {
+      const at = step
+        ? um.undoStack.indexOf(step)
+        : um.undoStack.findLastIndex((other) => stepTurn(other) < open.turn) + 1;
+      if (!step) this.opening = open;
+      this.joining = { step, at };
       this.write(edits, this.origin);
+      this.joining = null;
       this.opening = null;
-    } else if (last) {
+      return;
+    }
+    if (step && this.canBeLast(step)) {
       um.undoStack.push(...um.undoStack.splice(um.undoStack.indexOf(step), 1));
+      open.turn = ++this.turns;
+      step.meta.set(STEP_TURN, open.turn);
       step.meta.set(STEP_RATE, this.rate);
       step.meta.set(STEP_SHARED, sharedFrames(this.project));
       um.lastChange = Date.now();
       this.write(edits, this.origin);
     } else {
-      this.joining = { step };
+      step?.meta.delete(STEP_OPEN);
+      um.stopCapturing();
+      open.turn = ++this.turns;
+      this.opening = open;
       this.write(edits, this.origin);
-      this.joining = null;
-      return;
+      this.opening = null;
     }
     // A gesture that is going on goes on in a step of its own.
     um.stopCapturing();
   }
 
   /**
-   * Whether a step can go on as the last one. A step is recorded at one frame rate: where the rate
-   * has been changed since, one that has something in frames in it already cannot.
+   * Whether a step can go on as the last one: not while a step made since goes by something in it.
+   * And a step is recorded at one frame rate: where the rate has been changed since, one that has
+   * something in frames in it already cannot.
    */
   private canBeLast(step: UndoStep): boolean {
+    if (this.builtOn(step)) return false;
     if (sameRate(fpsOf(this.rate) / fpsOf(stepRate(step)))) return true;
     const written = Array.from((step.meta.get(STEP_VALUES) as StepValues | undefined)?.keys() ?? []);
     return !written.some((map) => map === this.yMarkers || map._item?.parent === this.yClips);
   }
 
   /**
+   * Whether a step made after this one has written into something this one has written, or names
+   * it: a clip that plays the file, a clip on the track, the folder a file was put in. Taken back
+   * before that step, this one would leave it with something that is not there.
+   */
+  private builtOn(step: UndoStep): boolean {
+    const { undoStack } = this.undoManager;
+    const valuesOf = (of: UndoStep) => (of.meta.get(STEP_VALUES) as StepValues | undefined) ?? [];
+    const maps = new Set<ValueMap>();
+    const names = new Set<unknown>();
+    for (const [map, values] of valuesOf(step)) {
+      if (map._item) {
+        maps.add(map);
+        names.add(map._item.parentSub);
+      } else if (map !== this.ySettings) for (const id of values.keys()) names.add(id);
+    }
+    return undoStack
+      .slice(undoStack.indexOf(step) + 1)
+      .some((later) =>
+        Array.from(valuesOf(later)).some(
+          ([map, values]) => maps.has(map) || Array.from(values.values()).some((value) => names.has(value)),
+        ),
+      );
+  }
+
+  /**
    * The undo manager adds a transaction to its last step or makes a new one of it. For one that
-   * belongs to an earlier step, that step is the last one for as long as the undo manager looks, and
+   * belongs further down, its step is the last one for as long as the undo manager looks, and
    * nobody else sees it there. The step that is really the last stays open for a gesture that is
    * going on in it, and what has been undone can still be made again.
    */
   private bringUp = (tr: Y.Transaction): void => {
     const { joining, undoManager: um } = this;
     if (!joining || joining.put || tr.origin !== this.origin) return;
-    const at = um.undoStack.indexOf(joining.step);
+    const { step, at } = joining;
     const { lastChange, redoStack } = um;
-    um.undoStack.push(...um.undoStack.splice(at, 1));
-    um.lastChange = Date.now();
+    const others = um.undoStack.length - (step ? 1 : 0);
+    if (step) um.undoStack.push(...um.undoStack.splice(at, 1));
+    um.lastChange = step ? Date.now() : 0;
     um.redoStack = [];
     joining.put = () => {
-      um.undoStack.splice(at, 0, ...um.undoStack.splice(-1));
-      um.lastChange = lastChange;
+      if (um.undoStack.length > others) um.undoStack.splice(at, 0, ...um.undoStack.splice(-1));
+      // A new step at the end is not for a gesture to go on in that was there before it.
+      um.lastChange = step || at < others ? lastChange : 0;
       um.redoStack = redoStack;
     };
   };
 
   private putBack = (): void => {
     if (!this.joining?.put) return;
-    this.joining.put();
+    const { step, put } = this.joining;
+    put();
     this.joining = null;
+    if (!step) this.emitMeta();
   };
 
   /**
@@ -2269,6 +2326,7 @@ export class ProjectStore {
     if (!filed) return;
     const open = step.meta.get(STEP_OPEN) as OpenStep | undefined;
     if (open) filed.meta.set(STEP_OPEN, open);
+    filed.meta.set(STEP_TURN, stepTurn(step));
     this.stepStood = true;
     const found = this.before;
     const stack = type === 'undo' ? this.undoManager.redoStack : this.undoManager.undoStack;

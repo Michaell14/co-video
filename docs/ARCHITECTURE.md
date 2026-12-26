@@ -352,11 +352,14 @@ else's alone. Continuous gestures (dragging a slider) commit with `merge: true` 
 one step; `beginGesture()` starts the next.
 
 What is written bit by bit while the person goes on working, as an import is whose files come in one
-after the other, is committed `into` a step of its own (`openStep()`). That step stays where it is
-among the others, none of which becomes part of it, and what has been undone meanwhile can still be
-made again. With `last` it is the last step from then on: for edits that go by what the project is
-by now, such as the clips of files that were dropped on the timeline. Once it has been taken back
-nothing more is written into it, and whoever still has something for it asks `takenBack` and stops.
+after the other, is committed `into` a step of its own (`openStep()`). That step has its place among
+the others where it was opened, however late the first file comes. So none of the others becomes part
+of it, a slider that is held meanwhile stays one step, and what has been undone can still be made
+again. With `last` it is the last step from then on: for edits that go by what the project is by now,
+such as the clips of files that were dropped on the timeline. If somebody has built on the step since,
+by putting one of its files on the timeline for one, those edits are a step of their own, so that no
+file is taken back before a clip of it. Once it has been taken back nothing more is written into it,
+and whoever still has something for it asks `takenBack` and stops.
 
 `ProjectStore.undo()` and `redo()` take back, or make again, one of your steps per call, and say
 what came of it (`StepOutcome`). There is one history for all timelines of the project, whichever
