@@ -16,7 +16,7 @@ import {
 import type { DecoderGap } from '@tandem/engine';
 import type { Arrival } from '../../session/arriving';
 import { faultSpoken, pictureLossSpoken, soundLossSpoken } from '../library/fault';
-import { crossfadeOf, crossfadeSpoken } from '../../state/crossfades';
+import { crossfadeOf, crossfadeSpoken, secondsSpoken } from '../../state/crossfades';
 import { ducks } from '../../state/ducking';
 import type { Gap } from '../../state/gaps';
 import { driftOf, driftSpoken } from '../../state/inSync';
@@ -145,6 +145,22 @@ export function describeGap(p: Project, gap: Gap): string {
   const on = track ? ` on ${trackLabel(p, track)}` : '';
   const from = spokenTime(gap.start, p.settings);
   return `Gap${on}, ${from} to ${spokenTime(gap.end, p.settings)}. Delete closes it.`;
+}
+
+/**
+ * The transition or crossfade that was just selected, in words, with what can be done about it. No
+ * clip is selected then, and saying only that would hide what has just been made. Null once it is gone.
+ */
+export function describeTransition(p: Project, { clipId, side }: { clipId: ID; side: 'in' | 'out' }) {
+  const clip = p.clips[clipId];
+  const t = clip && (side === 'in' ? clip.transIn : clip.transOut);
+  if (!t) return null;
+  const track = p.tracks[clip.trackId];
+  const crossfade = clip.type === 'audio' ? crossfadeOf(p, clipId) : null;
+  const what = crossfade
+    ? crossfadeSpoken(crossfade, p.settings)
+    : `transition of ${secondsSpoken(t.duration, p.settings)} at its ${side === 'in' ? 'start' : 'end'}`;
+  return `Selected on ${clipName(clip)}, ${track ? trackLabel(p, track) : ''}: ${what}. Delete removes it.`;
 }
 
 /**

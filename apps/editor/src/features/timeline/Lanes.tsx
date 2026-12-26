@@ -139,7 +139,14 @@ import {
 } from './compoundChips';
 import { compoundFit, compoundRefusal } from './compoundDrop';
 import { arrivalFor, filesOf, lacksFile, sameInside } from './compoundLook';
-import { describeClip, describeGap, describePlace, describeSelection, rampSpeeds } from './describe';
+import {
+  describeClip,
+  describeGap,
+  describePlace,
+  describeSelection,
+  describeTransition,
+  rampSpeeds,
+} from './describe';
 import { EdgeScroller, laneAxis, timeAxis } from './edgeScroll';
 import { slipFrom, stands, whyLost } from './holding';
 import { keyframeRange, keyframeTimes, moveKeyframes, removeKeyframes } from './keyframes';
@@ -1853,6 +1860,19 @@ export function Lanes({ lanes, height, width, live }: Props) {
     const onClip = !!active?.dataset.clip && selectedSet.has(active.dataset.clip);
     setSaid(usingKeyboard() && !onClip ? describeSelection(store(), selection) : '');
   }, [selection, live.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A transition or a crossfade that a key has made is selected in place of its clips.
+  const heldTransition = useRef(selectedTransition);
+  useEffect(() => {
+    const before = heldTransition.current;
+    heldTransition.current = selectedTransition;
+    if (before === selectedTransition || !usingKeyboard()) return;
+    const p = store();
+    const said = describeTransition(p, selectedTransition ?? before!);
+    if (selectedTransition) setSaid(said ?? '');
+    else if (!said && !selection.length)
+      setSaid(p.clips[before!.clipId]?.type === 'audio' ? 'Crossfade removed' : 'Transition removed');
+  }, [selectedTransition]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A gap is selected by the pointer, and what can be done with it is not to be seen on it when it
   // is narrow.

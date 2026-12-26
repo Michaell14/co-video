@@ -55,6 +55,25 @@ test('the length of a crossfade between two songs can be set with the slider, an
   expect(problems(errors)).toEqual([]);
 });
 
+test('a crossfade that is made and taken off by key is read out', async ({ page }) => {
+  const errors = trackErrors(page);
+  await songs(page);
+  const said = page.locator('.lanes > .sr-only[role="status"]');
+  await inPage(page, (t) => t.cmd.seek(1190));
+  await page.keyboard.press('Shift+d');
+  await expect(said).toHaveText(
+    'Selected on Two.wav, A1: crossfade of 0.2 seconds from the clip before. Delete removes it.',
+  );
+  await page.keyboard.press('Delete');
+  await expect(said).toHaveText('Crossfade removed');
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Shift+d');
+  await expect(said).toHaveText(/^Selected on Two\.wav/);
+  await page.keyboard.press('Escape');
+  await expect(said).toHaveText('No clip selected');
+  expect(problems(errors)).toEqual([]);
+});
+
 test('a video that goes over with the limiter off is told by how much, before anybody exports it', async ({
   page,
 }) => {

@@ -296,6 +296,12 @@ export function secondsSaid(frames: number, s: ProjectSettings): string {
   return `${Number(seconds.toFixed(seconds < 0.095 ? 2 : 1))} s`;
 }
 
+/** The same as it is read out: `0.4 seconds`. */
+export function secondsSpoken(frames: number, s: ProjectSettings): string {
+  const seconds = secondsSaid(frames, s).replace(/ s$/, '');
+  return `${seconds} ${seconds === '1' ? 'second' : 'seconds'}`;
+}
+
 /** A length of time as it stands beside the pointer that changes it: always as wide, so that it does not jump. */
 export const secondsShown = (frames: number, s: ProjectSettings): string =>
   `${framesToSeconds(frames, s).toFixed(2)} s`;
@@ -329,8 +335,7 @@ export function crossfadeSpoken(
 ): string {
   if (c.state === 'alone') return 'its crossfade is not heard, because no clip touches it';
   if (c.state === 'bare') return 'soft cut from the clip before';
-  const seconds = secondsSaid(c.before + c.after, s).replace(/ s$/, '');
-  return `crossfade of ${seconds} ${seconds === '1' ? 'second' : 'seconds'} from the clip before`;
+  return `crossfade of ${secondsSpoken(c.before + c.after, s)} from the clip before`;
 }
 
 /** What a pointer that rests on the bar of a crossfade is told, where not all of it is heard. */
