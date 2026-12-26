@@ -9,11 +9,16 @@ test.beforeEach(async ({ page }) => {
 
 const tab = (page: Page, name: string): Locator => page.getByRole('tab', { name, exact: true });
 
-/** How many tiles of the library have been drawn so far. */
+/**
+ * How many tiles of the library have been drawn so far. The very module that draws them is asked: a
+ * server that saw the file change hands it out at another address, where a second copy has drawn none.
+ */
 const drawn = (page: Page): Promise<number> =>
-  page.evaluate(async () =>
-    (await import('/src/features/library/drawQueue.ts' as string)).tilesDrawn(),
-  ) as Promise<number>;
+  page.evaluate(async () => {
+    const text = await (await fetch('/src/features/library/Looks.tsx')).text();
+    const queue = await import(/* the address it is imported by */ /"([^"]*drawQueue[^"]*)"/.exec(text)![1]);
+    return queue.tilesDrawn() as number;
+  });
 
 /** The same once nothing has been drawn for a while. */
 async function allDrawn(page: Page): Promise<number> {
