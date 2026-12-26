@@ -77,6 +77,10 @@ export interface EffectDef {
    * to be dialled in: the thumbnail should still show what the effect does.
    */
   preview?: Record<string, ParamValue>;
+  /** It changes nothing until one of its controls is moved, which whoever has added it has to be told. */
+  neutral?: true;
+  /** It can leave parts of a picture clear, so that what lies below the clip is seen in them. */
+  clears?: true;
 }
 
 export const EFFECT_CATEGORIES: { id: EffectCategory; label: string }[] = [
@@ -257,6 +261,7 @@ export const EFFECTS: EffectDef[] = [
     category: 'color',
     description: 'Lift or lower overall brightness and stretch contrast around mid-grey.',
     params: [f('brightness', 'Brightness', -1, 1, 0), f('contrast', 'Contrast', -1, 1, 0)],
+    neutral: true,
     preview: { brightness: 0.1, contrast: 0.45 },
     passes: colorFx(`c.rgb += u_brightness;
   float k = u_contrast >= 0.0 ? 1.0 + u_contrast * 2.0 : 1.0 + u_contrast;
@@ -268,6 +273,7 @@ export const EFFECTS: EffectDef[] = [
     category: 'color',
     description: 'Photographic exposure in stops, computed in linear light.',
     params: [f('exposure', 'Exposure', -5, 5, 0, 0.01, 'EV'), f('gamma', 'Gamma', 0.2, 3, 1)],
+    neutral: true,
     preview: { exposure: 1 },
     passes: colorFx(`vec3 l = toLinear(c.rgb) * exp2(u_exposure);
   c.rgb = fromLinear(l);
@@ -283,6 +289,7 @@ export const EFFECTS: EffectDef[] = [
       f('saturation', 'Saturation', -1, 1, 0),
       f('lightness', 'Lightness', -1, 1, 0),
     ],
+    neutral: true,
     preview: { hue: 120, saturation: 0.25 },
     passes: colorFx(`vec3 h = rgb2hsv(max(c.rgb, 0.0));
   h.x = fract(h.x + u_hue / 6.28318530718);
@@ -307,6 +314,7 @@ export const EFFECTS: EffectDef[] = [
     category: 'color',
     description: 'Warm or cool the image and correct green / magenta casts.',
     params: [f('temperature', 'Warmth', -1, 1, 0), f('tint', 'Tint', -1, 1, 0)],
+    neutral: true,
     preview: { temperature: -0.8 },
     passes:
       colorFx(`vec3 gain = vec3(1.0 + 0.35 * u_temperature, 1.0 - 0.3 * u_tint, 1.0 - 0.35 * u_temperature);
@@ -325,6 +333,7 @@ export const EFFECTS: EffectDef[] = [
       f('outBlack', 'Out black', 0, 1, 0),
       f('outWhite', 'Out white', 0, 1, 1),
     ],
+    neutral: true,
     preview: { inBlack: 0.25, inWhite: 0.7 },
     passes: colorFx(`vec3 v = (c.rgb - u_inBlack) / max(u_inWhite - u_inBlack, 1e-4);
   v = sign(v) * pow(abs(v), vec3(1.0 / u_gamma));
@@ -867,6 +876,7 @@ vec4 effect(vec2 uv) {
     category: 'stylize',
     description: 'Clip the layer to a rounded rectangle.',
     params: [f('radius', 'Radius', 0, 1, 0.12), f('feather', 'Feather', 0, 0.2, 0)],
+    clears: true,
     passes: [
       {
         glsl: `vec4 effect(vec2 uv) {
@@ -940,6 +950,7 @@ vec4 effect(vec2 uv) {
       f('scanlines', 'Scanlines', 0, 1, 0.4),
       f('mask', 'Phosphors', 0, 1, 0.3),
     ],
+    clears: true,
     passes: [
       {
         glsl: `vec4 effect(vec2 uv) {
@@ -1083,6 +1094,7 @@ vec4 effect(vec2 uv) {
     category: 'distort',
     description: 'Barrel or pincushion warp, like a fisheye or a long lens.',
     params: [f('amount', 'Amount', -1, 1, 0.3), f('zoom', 'Zoom', 0.5, 2, 1)],
+    clears: true,
     passes: [
       {
         glsl: `vec4 effect(vec2 uv) {
@@ -1107,6 +1119,7 @@ vec4 effect(vec2 uv) {
       f('speed', 'Speed', -10, 10, 2, 0.1),
       { key: 'vertical', label: 'Vertical', type: 'bool', default: false },
     ],
+    clears: true,
     passes: [
       {
         glsl: `vec4 effect(vec2 uv) {
@@ -1129,6 +1142,7 @@ vec4 effect(vec2 uv) {
       f('radius', 'Radius', 0.05, 1.5, 0.5),
       { key: 'center', label: 'Centre', type: 'point', default: [0.5, 0.5] },
     ],
+    clears: true,
     passes: [
       {
         glsl: `vec4 effect(vec2 uv) {
@@ -1227,6 +1241,7 @@ vec4 effect(vec2 uv) {
       f('smoothness', 'Softness', 0, 1, 0.1),
       f('spill', 'Despill', 0, 1, 0.5),
     ],
+    clears: true,
     preview: { color: '#e0568a', similarity: 0.35 },
     passes: [
       {
@@ -1260,6 +1275,7 @@ vec4 effect(vec2 uv) {
       f('softness', 'Softness', 0, 0.5, 0.1),
       { key: 'invert', label: 'Invert', type: 'bool', default: false },
     ],
+    clears: true,
     passes:
       colorFx(`float a = smoothstep(u_threshold - u_softness, u_threshold + u_softness + 1e-4, luma(c.rgb));
   a = mix(a, 1.0 - a, u_invert);

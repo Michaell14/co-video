@@ -271,17 +271,27 @@ compound clip, and `seqTracks` the tracks inside, each with the sequence it is i
 every timeline are in the one map `clips`, and a clip is in the sequence of its track. The first
 compound clip raises the layout number, `meta.schema`, from 1 to 3, and undoing it does not lower it
 again: a build from before would take the clips inside for clips that have lost their track (see
-“Editors of different builds” below). The first setting with a key of its own raises it as well,
-because a build from before would not show it, nor copy it with its clip. There is one number for
-both, since of two that are said at the same moment the lower could be the one that stays. By the
-same rule a store that reads a number above its own `SCHEMA_VERSION` shows what it can and writes
-nothing, no undo and no tidying up either (`ProjectStore.newer`).
+“Editors of different builds” below). The first setting with a key of its own raises it to 3 as well,
+because a build from before would not show it, nor copy it with its clip. Layout 4 is for what a
+build that reads 3 would show or play as something else, such as a clip on a blurred copy of itself
+(`fit: 'blur'`), where that build shows black bars and copies the clip that way.
+
+Which layout a value takes is worked out in one place, `layoutOf` in `packages/core/src/schema.ts`,
+from a small table: whatever is new and would be misread gets an entry there. The store asks it for
+everything it writes, a patch, a pasted clip, the settings of the project, what an undo puts back,
+an opened file or a version, and says the number that is needed and no higher one. So an edit that
+takes 3 says 3, and whoever has a build that reads 3 stays in the project. By the same rule a store
+that reads a number above its own `SCHEMA_VERSION` shows what it can and writes nothing, no undo and
+no tidying up either (`ProjectStore.newer`).
 
 A project file says what it is in one word, `tandem-project`. An older build goes by that word
 alone, and would open a file with compound clips, show them empty and not say why. Such a file
 therefore says `tandem-project-2`, which that build refuses. A project without compound clips is
-written as the text it always was. A file has a number of its own for its layout (`FILE_SCHEMA`),
-which settings with keys of their own do not raise: it holds every value whole.
+written as the text it always was. A file also says its layout in a number, which every build since
+then goes by: 1, 2 with compound clips, and from 4 on that of the document (`fileSchema`). A setting
+with a key of its own does not raise it, since a file holds every value whole. A file that says 4 is
+one that an older build would open with something missing or shown as something else, and save like
+that. That build turns it away instead, with the sentence it has for a file made by a newer version.
 
 A `ramp` is one whole value, and more hangs on it than on most: a clip's length and in point were
 worked out from it. It is written like any other field all the same. `setRamp` puts `ramp`,
@@ -635,7 +645,7 @@ before compound clips reads the project document without them: it would show the
 write it back wrongly. The same goes for settings that have keys of their own. So a connection names
 the newest layout of the project document its build reads (`?schema=`, `WS_SCHEMA_PARAM`; none means
 1), the document says which layout it is written in (`meta.schema`, which the store raises with the
-first compound clip or the first such setting, in the same transaction), and the server keeps the
+first thing that takes a higher one, in the same transaction), and the server keeps the
 project document from every client that reads less (`apps/server/src/schema.ts`, `Room.isBeyond`).
 At connect such a client gets a control message with the code `SCHEMA_TOO_NEW` and close code `4426`
 (`WS_CLOSE_SCHEMA_TOO_NEW`), and nothing of the document. While it is connected, `Room.leaveBehind`
@@ -651,17 +661,26 @@ writes `meta.schema` before anything that needs it in the same transaction (`say
 that brings such a thing back included. Where the number is there already, each session that writes
 such a thing first writes one value that builds on it and leaves it standing (`standBehind`):
 writing the number once more would delete the one that is there, and what a waiting change deletes
-is gone at once. So nothing that needs the number gets into the document ahead of it, and the number
-stays.
+is gone at once. It does so again before the first thing that takes a higher number than the one it
+has seen to. So nothing that needs a number gets into the document ahead of it, and the number stays.
+
+Two things no editor can see to, and the server does (`lostSchema`, `Room.keepSchema`). Of two people
+who have not heard of each other the one can say 3 and the other 4, and the document, which has what
+both have written, keeps one of the numbers. Where that is the 3, the server puts the 4 back, and
+whoever does not read 4 leaves before either change is passed on. And a change that raises 3 to 4
+and has to wait for another takes the 3 away while it waits: the server puts it back. A lower number
+written by somebody who had the higher one is left as it is.
 
 The number shuts people out, so a wrong one would do harm: a client that wrote a number no build
 reads would lock everyone out of the project. No editor does that, since none writes into a document
 newer than it knows. When a change raises the number above the newest layout the server knows, the
-server puts it back to that one (`Room.keepSchemaKnown`), by a change that is kept and sent on like
-any other. It is the one thing the server writes into a project document. A server from before a
+server puts it back to that one (`Room.keepSchema`), by a change that is kept and sent on like any
+other. This number is the one thing the server writes into a project document. A server from before a
 layout does the same to an editor that is newer than it, which somebody can have who works with
-several servers. That editor says its number once more, and from then on it writes settings whole,
-the way the builds that this server lets in read them. When it connects anew it tries again
+several servers. That editor says its number once more and then no more. If the server is from before
+settings had keys of their own, the editor writes them whole from then on, the way the builds that
+this server lets in read them. What those builds cannot read in any way, such as a blurred copy
+behind a clip, is written as it is, and they show something else. When it connects anew it tries again
 (`ProjectStore.connectedAnew`), for the server may be another one by then. The review document and
 presence are not part of any of this. The README of the server has the details, and
 `apps/server/test/schema.test.ts` holds the cases.
@@ -716,7 +735,9 @@ for each layer, bottom to top
     source texture
       → input transform + grade        (one pass; skipped when neutral)
       → layer-space effects            (at the source's on-screen size)
-      → transform into the frame       (anti-aliased quad, crop, mask)
+      → look                           (a grade and effects under one name, mixed in by its strength)
+      → transform into the frame       (anti-aliased quad, crop, mask), over a blurred copy of the
+                                        picture where the clip is on one
       → frame-space effects            (shadows, outlines: may paint outside the source)
       → blend onto the accumulator     (fixed-function for Normal, shader for 17 other modes)
 accumulator → output transform → canvas   or   → packed 10-bit Y'CbCr for HDR encode
@@ -753,6 +774,19 @@ untouched compound clip on a timeline, so what a person sees inside is what ever
 Plain clips made into a compound clip look as they did, to the pixel; `e2e/engine-compound.spec.ts`
 compares the two.
 
+**A clip on a blurred copy of itself** (`fit: 'blur'`) is laid out as one that is shown whole. Under
+it the compositor puts its picture once more, as it is after its look: filling the frame, blurred by
+8 % of the shorter side and at three quarters of its light, drawn at a quarter of the frame's size
+(`drawBackdrop`). It is taken down to that size in steps: sampled once, a striped shirt would come
+out as broad bands. Both go onto a target of their own first, so they fade, blend and come through a
+transition as one, and frame effects are done to the clip alone: its shadow falls on the copy. The
+copy is what the clip lies on, so it stands still. It is mirrored, turned by quarters and cropped as
+the clip is, and does not go along with keyframes, a zoom or a tilt. It costs about one full frame
+more, and nothing where the clip fills the frame (`hasBackdrop`). A clip somebody can see through in
+places does not count as one that does, however large it is: one with a mask or a crop, one with an
+effect that can leave clear places (`clears` in its definition, held to what is drawn by
+`engine-render.spec.ts`), and every picture that is not a JPEG.
+
 Internal buffers store row 0 at the top of the picture and are never flipped; only the final blit
 to the canvas flips. `readPixels` therefore returns rows in image order.
 
@@ -783,7 +817,79 @@ remembered per context, so a shader that could not be built on a context that wa
 tried again on the next one.
 
 Because definitions are data, the inspector builds its controls from the schema, the library
-renders its thumbnails with the real shader, and the test suite compiles and draws every entry.
+renders its thumbnails with the real shader, and the test suite compiles and draws every entry. Two
+flags say what cannot be read from a schema, and that suite holds both to what is drawn: `neutral`,
+an effect that changes nothing until one of its controls is moved, and `clears`.
+
+### Looks
+
+A look is a grade and up to three effects under one name (`LOOKS` in `packages/core/src/looks.ts`).
+A clip holds only which one it has and how strong it is, so **the values of a look that has been
+released are never changed**: finished films would change with them. A better version of one gets an
+id of its own. `packages/core/test/fixtures/looks.json` holds what was released, and every parameter
+is given, so that a new default of an effect changes no look either.
+
+In the document a look is an entry among the effects of its clip, always under the id `look`. That
+makes one look to a clip a property of the document and not a promise of the editor: two people who
+give a clip a look at the same moment write the same keys. Everything that is done with effects is
+done with it (copying, splitting, keyframes, undo, files). What it costs is that a few places have
+to know it:
+
+- lists and counts of effects have to leave it out (`effectsOf`);
+- an effect that is copied to another clip gets a new id there, and a look keeps its own;
+- keyframes of its strength can be left behind, where one person takes the look off while another
+  animates it, and would take hold of the next one. So `withLook` removes them when it gives a look
+  to a clip that has none. Always write looks through `withLook` and `withLookOf`.
+
+An entry of type `look` under any other id is not drawn. A look the build does not know is kept, and
+not drawn. A project with a look in it has layout 4.
+
+The compositor draws it after the last effect of the clip that is not a frame effect, wherever it
+stands in the list: a key still finds the green that was filmed, and black bars stay black. The
+grade of the person is never touched, the look lies over it. Below full strength the result is mixed
+with the picture as it was (`lookPass`), so half is half for the eye with every look, and 0 is the
+very picture without one. The curves of a look act from black to diffuse white on an HDR timeline
+too.
+
+**Trying one on** writes nothing. `Player.tryLook` hands the compositor clips and a look with each
+frame, and it draws them as if `withLook` had been written; `endTry` ends it. The player keeps it,
+and not the compositor, so it outlasts a lost context. An export has a compositor of its own and
+never sees it. `Player.picture` renders the last frame once more, small, and with the looks of some
+clips left out: the canvas and the scopes keep theirs, and no frame counts as drawn. That is the
+picture the tiles of the library put each look over, with `Compositor.showLook` on a compositor of
+their own: it fills the tile, and of a tall frame shows the part where faces are. Whoever asks for
+that picture is about to offer the looks, so from then on the shaders of all of them are made ready
+in idle moments.
+
+### Titles and the shape of the frame
+
+The size of a title counts from the height of the frame, and a line is as wide as its letters make
+it, so a frame of another shape can cut it off. `packages/engine/src/titles.ts` decides about that,
+by the same measures a title is drawn by, and the typefaces have to be there first (`titleFonts`):
+
+- `presetText`: how large a title of the library is in a frame. In a wide one it is what the table
+  says.
+- `typed`: a line without a wrap width that outgrows the frame while it is typed gets one.
+- `placeTitles`: where the titles of a film go when the frame gets another shape. Only those are
+  touched that were inside and would not be any more, and captions on the safe edge (`captionEdge`),
+  which go to that of the new frame. A size only ever gets smaller, titles of one track that look
+  alike keep one size, and keyframes are not written.
+
+What a title was before is kept in it (`text.fitted`: the frame it was made for, its size and place
+there, and as they were left). The next change of shape starts from that, so going from wide to
+upright and back gives back what was there, a day later and for somebody else too. A title that stays
+as it is gets the note too where the way back would change it: a line from edge to edge of an upright
+frame is a short one in a wide frame. The note counts only while the title stands as it was left and
+would have fitted the old frame. So one that hung over the edge from the beginning, and was inside
+in a shape between, is made to fit like any other.
+`apps/editor/src/state/shape.ts` puts this into edits: whatever changes the size of the frame has to
+do it through `setFrame` there.
+
+A caption can grow upwards (`text.grow`): then its `y` is where the lower edge of its last line
+stands, and `layoutLayer` moves the drawing up by what lies below it (`growthOf`). Everything that
+asks for the box of a layer follows by itself. What asks for the middle of a title has to take the
+middle of its box, and not the clip's `y`. `regrow` turns it on and off without anything moving on
+the screen.
 
 ### Colour
 
@@ -1333,6 +1439,15 @@ when it starts.
   `cmd.setRampPoints` as a step of its own. A drag finds its point again by its place in the ramp
   at every move, so a point somebody else removes meanwhile stays removed and a drag whose own
   point is gone simply ends.
+- **One search** (`features/search/find.ts`) finds things by their name, by what else people call
+  them (`words.ts`, one line to a thing) and by their description, in that order. It takes either
+  spelling, plurals, words that say nothing and those nearly everything is about ("cut clip") in its
+  stride, and allows for a slip of the hand only where nothing was found as typed.
+  `apps/editor/test/words.test.ts` fails when something new has no words, or words are left of
+  something that is gone.
+- **Tiles with a picture to draw are drawn by one queue** (`features/library/drawQueue.ts`): when
+  they are on the screen or nearly, one in each animation frame, the ones in the middle first, and
+  not again until what they show has changed. `useDrawnTile` is all a tile needs.
 - **Media** is stored in the Origin Private File System. Thumbnails and waveform peaks are
   generated lazily by priority — what is on screen now is always computed before what you have
   scrolled past.
@@ -1641,3 +1756,5 @@ bundle; the editor chunk is warmed in the background while you choose a project.
 
 The engine tests run through a bare "lab" page (`apps/editor/lab.html`) that exposes the engine
 without the editor around it. WebGL runs on SwiftShader, so the suite needs no GPU.
+`e2e/picture-kit.ts` paints the pictures the tests of looks, fits and titles need, and measures what
+was drawn of them.

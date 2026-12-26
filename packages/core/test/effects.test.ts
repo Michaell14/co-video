@@ -7,6 +7,8 @@ import {
   DEFAULT_TEXT,
   defaultParams,
   EFFECT_CATEGORIES,
+  LOOKS,
+  LOOK_GROUPS,
   EFFECTS,
   getEffectDef,
   hexColor,
@@ -135,11 +137,19 @@ describe('effect previews', () => {
   });
 
   it('exist for the adjustments that do nothing until they are dialled in', () => {
-    for (const id of ['brightnessContrast', 'exposure', 'hueSaturation', 'temperature', 'levels']) {
-      const def = getEffectDef(id)!;
+    // Which these are is held to their pictures by `engine-render.spec.ts`.
+    const idle = EFFECTS.filter((e) => e.neutral);
+    expect(idle.map((e) => e.id).sort()).toEqual([
+      'brightnessContrast',
+      'exposure',
+      'hueSaturation',
+      'levels',
+      'temperature',
+    ]);
+    for (const def of idle) {
       const neutral = resolveParams(def.params, defaultParams(def.params));
       const shown = resolveParams(def.params, previewParams(def));
-      expect(shown, id).not.toEqual(neutral);
+      expect(shown, def.id).not.toEqual(neutral);
     }
   });
 });
@@ -155,6 +165,8 @@ describe('names and labels people read', () => {
       ...EFFECTS.flatMap((e) => [e.name, e.description, ...labels(e.params)]),
       ...TRANSITIONS.flatMap((t) => [t.name, t.description, ...labels(t.params)]),
       ...TEXT_ANIMATIONS.map((a) => a.name),
+      ...LOOK_GROUPS.map((g) => g.label),
+      ...LOOKS.flatMap((l) => [l.name, l.description]),
     ];
     expect(visible.length).toBeGreaterThan(300);
     // "Size" is the one word here that ends like an American "-ize".

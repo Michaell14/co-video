@@ -3,9 +3,12 @@ import {
   applyEdits,
   DEFAULT_GRADE,
   emptyProject,
+  LOOK_AMOUNT_PATH,
+  lookOf,
   makeClip,
   makeEffect,
   makeTrack,
+  withLook,
   type Clip,
   type Mask,
   type Project,
@@ -96,6 +99,20 @@ describe('copied attributes', () => {
     expect(all.volume).toBeUndefined();
   });
 
+  it('pastes a look as the one look of the clip, and takes it off where the copied clip has none', () => {
+    const plain = picture({ effects: [makeEffect('filmGrain')] });
+    const golden = { ...plain, ...withLook(plain, 'goldenHour') };
+    const target = { ...plain, ...withLook(plain, 'winter') };
+    const { effects } = patchOf(target, copiedAttributes([golden], 30)!, ['effects'])!;
+    const pasted = { ...target, effects: effects! };
+    expect(lookOf(pasted)).toEqual(lookOf(golden));
+    expect(effects!.filter((e) => e.type === 'look')).toHaveLength(1);
+    // The others are effects of their own on the clip they are pasted on.
+    expect(effects![0].id).not.toBe(plain.effects[0].id);
+    const none = patchOf(pasted, copiedAttributes([plain], 30)!, ['effects'])!;
+    expect(lookOf({ ...pasted, effects: none.effects! })).toBeUndefined();
+  });
+
   it('takes flip, fit, anchor and mask along, and a clip that had a mask loses it to one without', () => {
     expect(patchOf(picture())).toMatchObject({
       flipH: true,
@@ -169,6 +186,19 @@ describe('the keyframes of pasted attributes', () => {
     expect(Object.keys(patchOf(picture(), moving(), ['transform', 'keyframes'])!.keyframes!)).toEqual([
       'scaleX',
     ]);
+  });
+
+  it('come along on the strength of a look, whose name is the same on every clip', () => {
+    const amount = key([0, 0], [30, 0.8]);
+    const plain = picture();
+    const golden = {
+      ...plain,
+      ...withLook(plain, 'goldenHour'),
+      keyframes: { [LOOK_AMOUNT_PATH]: amount },
+    };
+    const patch = patchOf(picture(), copiedAttributes([golden], 30)!)!;
+    expect(patch.effects).toEqual(golden.effects);
+    expect(patch.keyframes).toEqual({ [LOOK_AMOUNT_PATH]: amount });
   });
 
   it('are at the same time from the start of the clip at another frame rate', () => {

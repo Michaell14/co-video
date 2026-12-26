@@ -1,0 +1,224 @@
+/**
+ * Which layout of the document a value takes to be read rightly: too low a number, and somebody with
+ * an older build loses the value or sees something else; too high a one, and they are out of a
+ * project they could work in.
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  BASE_SCHEMA,
+  DEFAULT_COMPRESSOR,
+  DEFAULT_EQ,
+  DEFAULT_GRADE,
+  DEFAULT_MASK,
+  DEFAULT_SETTINGS,
+  DEFAULT_SHAPE,
+  DEFAULT_TEXT,
+  FILE_SCHEMA,
+  MAIN,
+  SCHEMA_VERSION,
+  SETTINGS_SCHEMA,
+  fileSchema,
+  layoutOf,
+  layoutOfProject,
+  makeClip,
+  makeEffect,
+  makeTrack,
+  makeTransition,
+  parseProjectFile,
+  serializeProject,
+  whyNotRead,
+} from '../src';
+import type { Clip, ClipType, Edit, LayoutMap, Project } from '../src';
+import { randomProject, seeded } from './compound-random';
+import { compound, scene } from './store-sequences-helpers';
+
+/** The layout `value` takes in an entry that has the fields `entry` besides. */
+const asks = (map: LayoutMap, key: string, value: unknown, entry: object = {}): number =>
+  layoutOf(map, key, value, {
+    field: (name) => (entry as Record<string, unknown>)[name],
+    inside: (id) => id === 'inner',
+  });
+
+/** The highest layout any field of `entry` takes. */
+const asksWhole = (map: LayoutMap, entry: object): number =>
+  Math.max(...Object.entries(entry).map(([key, value]) => asks(map, key, value, entry)));
+
+const LOOK = { id: 'look', type: 'look', enabled: true, params: { look: 'goldenHour', amount: 1 } };
+
+describe('the layout a value takes', () => {
+  it('is the first for everything a project could hold from the start', () => {
+    const types: ClipType[] = ['video', 'audio', 'image', 'text', 'shape'];
+    for (const type of types) {
+      expect(asksWhole('clips', makeClip(type, 'outer')), type).toBe(BASE_SCHEMA);
+    }
+    const full: Clip = makeClip('video', 'outer', {
+      assetId: 'file',
+      grade: { ...DEFAULT_GRADE, exposure: 1 },
+      mask: DEFAULT_MASK,
+      text: DEFAULT_TEXT,
+      shape: DEFAULT_SHAPE,
+      effects: [makeEffect('gaussianBlur')!],
+      keyframes: { opacity: [{ t: 0, v: 1, e: 'linear' }] },
+      transIn: makeTransition('dissolve', 6),
+      transOut: makeTransition('dissolve', 6),
+    });
+    expect(asksWhole('clips', full)).toBe(BASE_SCHEMA);
+    for (const fit of ['contain', 'cover', 'stretch', 'none']) {
+      expect(asks('clips', 'fit', fit)).toBe(BASE_SCHEMA);
+    }
+    for (const kind of ['video', 'audio'] as const) {
+      const track = { ...makeTrack(kind, 0), eq: DEFAULT_EQ, compressor: DEFAULT_COMPRESSOR };
+      expect(asksWhole('tracks', track)).toBe(BASE_SCHEMA);
+    }
+    expect(asksWhole('settings', DEFAULT_SETTINGS)).toBe(BASE_SCHEMA);
+  });
+
+  it('is 3 for a setting with a key of its own, and for anything of a compound clip', () => {
+    for (const [map, key, value] of [
+      ['clips', 'grade.exposure', 0.5],
+      ['clips', 'text.stroke.width', 2],
+      ['clips', 'kf.opacity', null],
+      ['clips', 'fx.a', makeEffect('gaussianBlur')],
+      ['clips', 'fx.a', null],
+      ['clips', 'fx.a.params.radius', 5],
+      ['tracks', 'eq.low', 3],
+      ['clips', 'seqId', 'X'],
+      ['clips', 'trackId', 'inner'],
+      ['sequences', 'name', 'Opening'],
+      ['seqTracks', 'name', 'V1'],
+      ['seqTracks', 'eq.low', 3],
+    ] as const) {
+      expect(asks(map, key, value), `${map} ${key}`).toBe(SETTINGS_SCHEMA);
+    }
+    expect(SETTINGS_SCHEMA).toBe(3);
+    expect(asks('clips', 'seqId', null)).toBe(BASE_SCHEMA);
+    expect(asks('clips', 'trackId', 'outer')).toBe(BASE_SCHEMA);
+  });
+
+  it('is 4 for a clip on a blurred copy of itself', () => {
+    expect(asks('clips', 'fit', 'blur')).toBe(4);
+    expect(SCHEMA_VERSION).toBe(4);
+  });
+
+  it('is 4 for a look, whether it is written with the list it is in or on its own, and not for what else is in there', () => {
+    const blur = makeEffect('gaussianBlur')!;
+    expect(asks('clips', 'effects', [blur, LOOK])).toBe(4);
+    expect(asks('clips', 'fx.look', LOOK)).toBe(4);
+    // Taking it off takes no more than any setting does, nor does another effect beside it.
+    expect(asks('clips', 'fx.look', null)).toBe(3);
+    expect(asks('clips', `fx.${blur.id}.enabled`, false, { effects: [LOOK] })).toBe(3);
+    expect(asks('clips', 'effects', [blur])).toBe(1);
+  });
+
+  it('is 4 for a title that grows upwards and for one that was fitted, whole or under a key of its own', () => {
+    const fitted = [1920, 1080, 0.09, 0, 0, 0.05, 0, 0];
+    expect(asks('clips', 'text', { ...DEFAULT_TEXT, grow: 'up' })).toBe(4);
+    expect(asks('clips', 'text', { ...DEFAULT_TEXT, fitted })).toBe(4);
+    expect(asks('clips', 'text.grow', 'up')).toBe(4);
+    expect(asks('clips', 'text.fitted', fitted)).toBe(4);
+    // As every title was before, and the words of one that does grow upwards.
+    expect(asks('clips', 'text', DEFAULT_TEXT)).toBe(1);
+    expect(asks('clips', 'text.grow', 'middle')).toBe(3);
+    expect(asks('clips', 'text.fitted', null)).toBe(3);
+    expect(asks('clips', 'text.content', 'Hello', { text: { ...DEFAULT_TEXT, grow: 'up' } })).toBe(3);
+  });
+
+  it('is 4 for a transition on a sound, and not for one on a picture or for none', () => {
+    const fade = makeTransition('dissolve', 6);
+    for (const key of ['transIn', 'transOut']) {
+      expect(asks('clips', key, fade, { type: 'audio' })).toBe(4);
+      expect(asks('clips', key, null, { type: 'audio' })).toBe(1);
+      expect(asks('clips', key, fade, { type: 'video' })).toBe(1);
+      expect(asks('clips', key, fade)).toBe(1);
+    }
+  });
+
+  it('is found for anything that can stand in a document', () => {
+    const odd = [undefined, null, 0, NaN, '', 'blur', true, [], [null], [LOOK, 7], {}, { type: 'look' }];
+    const keys = [
+      'fit',
+      'effects',
+      'text',
+      'text.grow',
+      'text.fitted',
+      'fx.look',
+      'fx.',
+      'fx.a.params.',
+      'transIn',
+      'seqId',
+      'trackId',
+      'eq',
+    ];
+    keys.push('__proto__', 'constructor', 'toString', 'constructor.name', '__proto__.x', '.', '', 'nobody.x');
+    for (const map of ['settings', 'assets', 'tracks', 'clips', 'sequences', 'seqTracks'] as const) {
+      for (const key of keys) {
+        for (const value of odd) {
+          expect([1, 3, 4], `${map} ${key} ${JSON.stringify(value)}`).toContain(asks(map, key, value));
+        }
+      }
+    }
+  });
+});
+
+/** The project of the scene after `edits`, showing its main timeline. */
+function after(...edits: Edit[]): Project {
+  const { s } = scene();
+  s.commit(edits);
+  return s.root();
+}
+
+const blurred: Edit = { op: 'updateClip', id: 'v1a', patch: { fit: 'blur' } };
+
+describe('the layout a project takes', () => {
+  it('is that of what is in it, on every timeline, whichever is shown', () => {
+    const plain = after();
+    expect([layoutOfProject(plain), fileSchema(plain)]).toEqual([1, 1]);
+    const { s } = scene();
+    s.commit(compound(s.get(), ['v1a', 'v1b'], 'X'));
+    // A file with compound clips has the number it always had.
+    expect([layoutOfProject(s.root()), fileSchema(s.root())]).toEqual([3, 2]);
+    s.commit([blurred]);
+    expect(s.root().clips.v1a).toBeUndefined();
+    expect([layoutOfProject(s.root()), fileSchema(s.root())]).toEqual([4, 4]);
+    s.look('X');
+    expect([layoutOfProject(s.get()), fileSchema(s.get())]).toEqual([4, 4]);
+    // A clip that shows a compound clip that is gone, with none left.
+    const { s: other, v2 } = scene();
+    const shows = makeClip('video', v2.id, { id: 'shows', start: 300, duration: 9, seqId: 'gone' });
+    other.commit([{ op: 'addClip', clip: shows }]);
+    expect(Object.keys(other.root().sequences)).toEqual([MAIN]);
+    expect([layoutOfProject(other.root()), fileSchema(other.root())]).toEqual([3, 2]);
+  });
+
+  it('is told by a file: what an older build would lose or show wrongly is turned away by it', () => {
+    /** What a build that reads files up to `reads` makes of a text (`parseProjectFile` of each of them). */
+    const opens = (text: string, reads: number): boolean => {
+      const { format, schema } = JSON.parse(text);
+      return format === 'tandem-project' || (format === 'tandem-project-2' && reads > 1 && schema <= reads);
+    };
+    const plain = serializeProject(after());
+    const { s } = scene();
+    s.commit(compound(s.get(), ['v1a', 'v1b'], 'X'));
+    const inside = serializeProject(s.root());
+    const blur = after(blurred);
+    const text = serializeProject(blur);
+    expect([1, 2, 4].map((reads) => opens(plain, reads))).toEqual([true, true, true]);
+    expect([1, 2, 4].map((reads) => opens(inside, reads))).toEqual([false, true, true]);
+    expect([1, 2, 4].map((reads) => opens(text, reads))).toEqual([false, false, true]);
+    expect(text).toMatch(/^\{"format":"tandem-project-2","schema":4,"project":\{/);
+    expect(parseProjectFile(text)).toEqual(blur);
+    expect(parseProjectFile(text)!.clips.v1a.fit).toBe('blur');
+    // And this build does the same with what comes after it.
+    const later = text.replace('"schema":4', `"schema":${FILE_SCHEMA + 1}`);
+    expect(parseProjectFile(later)).toBeNull();
+    expect(whyNotRead(later)).toContain('newer version of Tandem');
+  });
+
+  it('is the first for projects made up of everything there was before', () => {
+    for (let seed = 1; seed <= 200; seed++) {
+      const p = randomProject(seeded(seed * 7919));
+      expect(layoutOfProject(p), `project ${seed}`).toBe(1);
+      expect(serializeProject(p).startsWith('{"format":"tandem-project","schema":1,')).toBe(true);
+    }
+  });
+});

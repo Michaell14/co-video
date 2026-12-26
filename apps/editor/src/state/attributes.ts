@@ -7,6 +7,8 @@ import {
   evalKeyframes,
   fpsOf,
   isCompound,
+  isLook,
+  LOOK_ID,
   newId,
   sameRate,
   scaleKeyframes,
@@ -170,7 +172,8 @@ export function attributePatch(
     }
     if (wants('effects')) {
       // An effect is one of its clip: the copy gets an id of its own, and its keyframes go by that.
-      const ids = new Map(look.effects.map((e) => [e.id, newId(8)]));
+      // The look of a clip goes by the same id on every clip, so that there is never a second one.
+      const ids = new Map(look.effects.map((e) => [e.id, isLook(e) ? LOOK_ID : newId(8)]));
       patch.effects = look.effects.map((e) => ({ ...e, id: ids.get(e.id)! }));
       const moving: Keyframes = {};
       for (const [path, keys] of Object.entries(pathsOf(look.keyframes, isFxPath))) {

@@ -9,6 +9,7 @@ import {
   resolveFrame,
   DEFAULT_TEXT,
   type ClipLayer,
+  type FitMode,
   type Layer,
   type Project,
 } from '@tandem/core';
@@ -63,6 +64,21 @@ describe('a layer at rest', () => {
     const { p, first } = fixture();
     const settled = find(resolveFrame(p, 45).layers, first);
     expect(layerAtRest(settled)).toBe(settled);
+  });
+});
+
+describe('the fit of a picture', () => {
+  it('stands inside the frame as it is for a clip on a blurred copy of itself', () => {
+    const { p, first } = fixture();
+    const layer = find(resolveFrame(p, 45).layers, first);
+    const box = (fit: FitMode): number[] => {
+      const clip = makeClip('video', layer.clip.trackId, { fit });
+      const { boxW, boxH } = layoutLayer({ ...layer, clip }, 400, 100, 1920, 1080, 1);
+      return [boxW, boxH];
+    };
+    expect(box('blur')).toEqual([1920, 480]);
+    expect(box('blur')).toEqual(box('contain'));
+    expect(box('blur')).not.toEqual(box('cover'));
   });
 });
 

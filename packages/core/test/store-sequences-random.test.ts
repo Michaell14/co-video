@@ -7,9 +7,10 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
+  FILE_SCHEMA,
   MAIN,
   ProjectStore,
-  SCHEMA_VERSION,
+  SETTINGS_SCHEMA,
   applyEdits,
   changeFrameRate,
   clipAtRate,
@@ -264,7 +265,7 @@ function sound(s: ProjectStore, when: string): void {
   // In the document the tracks of the main timeline are written as they always were, without
   // the sequence they are in; and a document that has a compound clip says so in its layout.
   s.doc.getMap('tracks').forEach((track) => expect((track as Y.Map<unknown>).has('seq'), when).toBe(false));
-  if (compound) expect(s.doc.getMap('meta').get('schema'), when).toBe(SCHEMA_VERSION);
+  if (compound) expect(s.doc.getMap('meta').get('schema'), when).toBe(SETTINGS_SCHEMA);
 }
 
 /** The tracks inside compound clips that the document has and no sequence shows. */
@@ -746,7 +747,7 @@ describe('a project file that someone wrote by hand, at random', () => {
       expect(s.root().sequences, when).toEqual(read!.sequences);
       expect(s.hiddenClips(), when).toEqual([]);
       s.destroy();
-      for (const newer of ['3', '2.5', '99', '1e999'])
+      for (const newer of [`${FILE_SCHEMA + 1}`, `${FILE_SCHEMA}.5`, '99', '1e999'])
         expect(parseProjectFile(text.replace(/"schema":[^,]*,/, `"schema":${newer},`)), when).toBe(null);
     }
   });

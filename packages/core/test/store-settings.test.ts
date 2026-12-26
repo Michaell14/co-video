@@ -11,7 +11,7 @@ import {
   FLAT_CURVE,
   IDENTITY_CURVE,
   ProjectStore,
-  SCHEMA_VERSION,
+  SETTINGS_SCHEMA,
   changeFrameRate,
   makeCompound,
   parseProjectFile,
@@ -666,7 +666,7 @@ describe('the keys of the settings', () => {
     expect(keys('text', DEFAULT_TEXT)).toEqual(
       under(
         'text',
-        'content font size weight italic uppercase color align lineHeight letterSpacing boxWidth ' +
+        'content font size weight italic uppercase color align lineHeight letterSpacing grow boxWidth fitted ' +
           'gradient.enabled gradient.from gradient.to gradient.angle ' +
           'stroke.enabled stroke.color stroke.width ' +
           'shadow.enabled shadow.color shadow.blur shadow.x shadow.y shadow.opacity ' +
@@ -1028,7 +1028,7 @@ describe('settings at another frame rate', () => {
       sync(a, b);
       expect(clipOf(a).text!.animIn.duration).toBe(15);
       expect(clipOf(a).keyframes.x).toEqual(line(0));
-      expect(schemaOf(a)).toBe(SCHEMA_VERSION);
+      expect(schemaOf(a)).toBe(SETTINGS_SCHEMA);
     });
   });
 });
@@ -1040,6 +1040,8 @@ describe('a project from before settings had keys of their own', () => {
     readFileSync(new URL('./fixtures/before-settings.json', import.meta.url), 'utf8'),
   ) as { start: string; work: string; project: { clips: Record<ID, Clip>; tracks: Record<ID, Track> } };
   const bytes = (text: string): Uint8Array => new Uint8Array(Buffer.from(text, 'base64'));
+  // What a title says of itself only now, as it is for one that does not say it.
+  for (const c of Object.values(BEFORE.project.clips)) if (c.text) c.text = { ...DEFAULT_TEXT, ...c.text };
 
   it('reads as it did, and is not written to for being opened', () => {
     const s = open(9);
@@ -1055,7 +1057,7 @@ describe('a project from before settings had keys of their own', () => {
     const before = flat(s);
     change(s, { grade: { ...clipOf(s).grade!, tint: 0.7 } });
     expect(flat(s)).toEqual({ ...before, 'grade.tint': 0.7 });
-    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(s)).toBe(SETTINGS_SCHEMA);
   });
 
   it('takes in what somebody has done with that code meanwhile, under what has been set since', () => {
@@ -1083,7 +1085,7 @@ describe('a project from before settings had keys of their own', () => {
       };
       expect(clipOf(s)).toMatchObject(both);
       expect(clipOf(open(9, Y.encodeStateAsUpdate(s.doc)))).toEqual(clipOf(s));
-      expect(schemaOf(s)).toBe(SCHEMA_VERSION);
+      expect(schemaOf(s)).toBe(SETTINGS_SCHEMA);
       // Taken back, it is what they have.
       while (s.canUndo) expect(s.undo().changed).toBe(true);
       expect(clipOf(s)).toMatchObject({

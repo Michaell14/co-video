@@ -3,7 +3,7 @@
  * by the editor's on-canvas transform handles (to hit-test and drag), so the two can never disagree.
  */
 import { IDENTITY_ANIM, type Clip, type ClipLayer, type ID, type Layer, type Project } from '@tandem/core';
-import { fontEpoch, generatorKey, layoutText, rasterizeGenerator } from '../generators';
+import { fontEpoch, generatorKey, layoutText, rasterizeGenerator, textMargin } from '../generators';
 
 export interface LayerBox {
   /** Un-scaled layout box in frame pixels. */
@@ -23,13 +23,28 @@ export interface LayerBox {
 
 const DEG = Math.PI / 180;
 
+/** What of a layer decides where it lands. */
+export type PlacedLayer = Pick<ClipLayer, 'clip' | 'v' | 'anim'>;
+
+/**
+ * How much higher than its middle a title stands whose lower edge is what is at its `y`
+ * (`TextProps.grow`), in pixels of a frame `H` pixels high; 0 for every other clip. `boxH` is the
+ * height of its drawing. More lines move the middle up by half of what they add, and the lower edge
+ * of the last one, without the box or the outline around it, stays where it is.
+ */
+export function growthOf(clip: Clip, boxH: number, scaleY: number, H: number): number {
+  if (clip.type !== 'text' || clip.text?.grow !== 'up') return 0;
+  const below = (1 - clip.anchorY) * boxH - textMargin(clip.text, H).y;
+  return (clip.anchorY - 0.5) * boxH + below * scaleY;
+}
+
 /**
  * @param srcW / srcH  upright source size in its own pixels
  * @param W / H        frame size being laid out into
  * @param nativeScale  frame pixels per sequence pixel (render height ÷ project height)
  */
 export function layoutLayer(
-  L: ClipLayer,
+  L: PlacedLayer,
   srcW: number,
   srcH: number,
   W: number,
@@ -68,7 +83,7 @@ export function layoutLayer(
     sx: L.v.scaleX * L.anim.scale,
     sy: L.v.scaleY * L.anim.scale,
     px: W / 2 + (L.v.x + L.anim.dx) * W + (clip.anchorX - 0.5) * boxW,
-    py: H / 2 + (L.v.y + L.anim.dy) * H + (clip.anchorY - 0.5) * boxH,
+    py: H / 2 + (L.v.y + L.anim.dy) * H + (clip.anchorY - 0.5) * boxH - growthOf(clip, boxH, L.v.scaleY, H),
     rotation: (L.v.rotation + L.anim.rotation) * DEG,
     anchorX: clip.anchorX,
     anchorY: clip.anchorY,

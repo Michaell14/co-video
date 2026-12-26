@@ -2,7 +2,8 @@
  * The compositor: draws one resolved frame.
  *
  *   for each layer (bottom → top)
- *     source texture ─► [input transform + grade] ─► [layer-space effects] ─► transform into frame
+ *     source texture ─► [input transform + grade] ─► [layer-space effects] ─► [look]
+ *                    ─► transform into frame, over a blurred copy of itself where the clip has one
  *                    ─► [frame-space effects] ─► blend onto the accumulator
  *   accumulator ─► output transform ─► canvas (or packed YUV for HDR encode)
  *
@@ -15,16 +16,22 @@
  */
 import {
   animated,
+  defaultParams,
   findClip,
   fxPath,
   gamutMatrix,
   getEffectDef,
+  getLook,
   getTransitionDef,
   hasKeyframes,
   INPUT_COLOR_SPACES,
   isHdrMode,
   isHdrSpace,
   isLogSpace,
+  isLook,
+  LOOK_AMOUNT_PATH,
+  lookOf,
+  lookStrength,
   lumaWeights,
   MAIN,
   resolveInputSpace,
@@ -34,12 +41,15 @@ import {
   workingPrimaries,
   hexToRgb,
   linearToSrgb,
+  withLook,
+  type Clip,
   type ClipLayer,
   type EffectDef,
   type FrameDesc,
   type Grade,
   type ID,
   type Layer,
+  type LookDef,
   type Primaries,
   type Project,
   type ResolvedParams,
@@ -50,12 +60,14 @@ import { Glx, PRESENT_VS, type Program, type RenderTarget } from './glx';
 import { layerMatrix, layoutLayer, withClipAtRest, type LayerBox } from './layout';
 import { bakeCurves, gradeUniforms, hasHueCurves, hasRgbCurves, isNeutralGrade } from './grade';
 import {
+  BACKDROP_FS,
   BLEND_FS,
   BLEND_MODE_IDS,
   COPY_FS,
   GRADE_FS,
   LAYER_FS,
   LAYER_VS,
+  MIX_FS,
   OUTPUT_FS,
   REDUCE_FS,
   TONEMAP_IDS,
@@ -102,6 +114,14 @@ export interface SourceProvider {
 
 export type OutputMode = 'display' | 'pq' | 'hlg';
 
+/** A look that is tried on: seen on these clips, and in nobody's document. */
+export interface LookTrial {
+  /** The clips it is seen on. They are clips of the timeline that is drawn. */
+  clips: ReadonlySet<ID>;
+  /** The id of a look, or null to see the clips without theirs. */
+  look: string | null;
+}
+
 export interface RenderOptions {
   /** `display`: SDR picture for the screen / 8-bit encode. `pq` / `hlg`: HDR code values. */
   output?: OutputMode;
@@ -114,6 +134,8 @@ export interface RenderOptions {
    * per frame at the price of some shimmer in fine detail; the player uses it while playing.
    */
   fast?: boolean;
+  /** A look to draw some clips with as if they had been given it. */
+  trial?: LookTrial | null;
 }
 
 export interface RenderStats {
@@ -123,14 +145,34 @@ export interface RenderStats {
   missing: number;
 }
 
-interface Step {
-  kind: 'grade' | 'fx';
-  def?: EffectDef;
-  params?: ResolvedParams;
-  seed?: number;
+interface LookStep {
+  kind: 'look';
+  look: LookDef;
+  amount: number;
+  seed: number;
 }
 
+/** One thing done to the picture of a layer. */
+type Step =
+  { kind: 'grade' } | LookStep | { kind: 'fx'; def: EffectDef; params: ResolvedParams; seed: number };
+
 type Img = { tex: WebGLTexture; width: number; height: number };
+
+/** The picture of a layer, ready to be put into the frame. */
+interface Prepared {
+  L: ClipLayer;
+  img: Img;
+  /** The target `img` is, where it is one. Whoever draws the layer gives it back. */
+  owned: RenderTarget | null;
+  box: LayerBox;
+  matrix: Float32Array;
+  boxPx: [number, number];
+  /** The picture is drawn texel for texel (see `drawQuad`). */
+  exact: boolean;
+  frameSteps: Step[];
+}
+
+type Uniforms = Record<string, number | number[] | Float32Array | WebGLTexture>;
 
 const DEG = Math.PI / 180;
 
@@ -162,6 +204,17 @@ const LAYER_SIZE_STEPS = 8;
  * that out costs nothing; cutting it short does (see `readScope`), so the limit is a generous one.
  */
 const SCOPE_FENCE_WAIT_MS = 2000;
+/**
+ * The blurred copy a clip can lie on: how far it is blurred, as a share of the shorter side of the
+ * frame, and how much of its light it keeps. With less blur the copy competes with the picture and
+ * with more it is one flat colour; as light as the picture, it takes the edge off a bright one.
+ */
+const BACKDROP_BLUR = 0.08;
+const BACKDROP_LIGHT = 0.75;
+/** The copy is drawn at this fraction of the frame. Nothing finer than that is left of it. */
+const BACKDROP_SCALE = 1 / 4;
+/** How far down a picture is the middle of what a tile shows of it, where it cannot show all. */
+const TILE_MIDDLE = 0.4;
 
 export class Compositor {
   readonly glx: Glx;
@@ -180,6 +233,8 @@ export class Compositor {
   private readonly blendProgram: Program;
   private readonly copyProgram: Program;
   private readonly reduceProgram: Program;
+  private readonly mixProgram: Program;
+  private readonly backdropProgram: Program;
   private readonly gradeProgram: Program;
   private readonly outputProgram: Program;
   private readonly presentProgram: Program;
@@ -204,6 +259,9 @@ export class Compositor {
   private project: Project | null = null;
   private provider: SourceProvider | null = null;
   private fast = false;
+  private trial: LookTrial | null = null;
+  /** What `showLook` has uploaded, and the picture it is. */
+  private shown: { tex: WebGLTexture; picture: ImageData } | null = null;
   /** Per source texture: whether it samples through mipmaps, and the pixels they were built from. */
   private readonly mips = new WeakMap<WebGLTexture, { on: boolean; version: number | undefined }>();
   private fps = 30;
@@ -249,6 +307,8 @@ export class Compositor {
     this.blendProgram = this.glx.program('blend', BLEND_FS);
     this.copyProgram = this.glx.program('copy', COPY_FS);
     this.reduceProgram = this.glx.program('reduce', REDUCE_FS);
+    this.mixProgram = this.glx.program('mix', MIX_FS);
+    this.backdropProgram = this.glx.program('backdrop', BACKDROP_FS);
     this.gradeProgram = this.glx.program('grade', GRADE_FS);
     this.outputProgram = this.glx.program('output', OUTPUT_FS);
     this.presentProgram = this.glx.program('present', OUTPUT_FS, PRESENT_VS);
@@ -322,6 +382,7 @@ export class Compositor {
     this.project = project;
     this.provider = provider;
     this.fast = !!opts.fast;
+    this.trial = opts.trial ?? null;
     this.fps = project.settings.fpsNum / project.settings.fpsDen;
     const primaries = workingPrimaries(project.settings.colorMode);
     if (primaries !== this.lumaOf) {
@@ -436,6 +497,18 @@ export class Compositor {
       return acc;
     }
     const blend = BLEND_MODE_IDS[L.clip.blend] ?? 0;
+    if (this.hasBackdrop(prepared)) {
+      if (prepared.frameSteps.length === 0 && blend === 0 && opacity >= 1) {
+        this.drawBackdrop(prepared, acc);
+        this.drawLayer(prepared, acc, 1, true);
+        this.glx.release(prepared.owned);
+        return acc;
+      }
+      const both = this.withBackdrop(prepared);
+      const out = this.blend(acc, both, blend, opacity);
+      this.glx.release(both);
+      return out;
+    }
     if (prepared.frameSteps.length === 0 && blend === 0) {
       // Fast path: draw straight onto the accumulator with fixed-function blending.
       this.drawLayer(prepared, acc, opacity, true);
@@ -476,10 +549,158 @@ export class Compositor {
       this.stats.missing++;
       return rt;
     }
+    if (this.hasBackdrop(prepared)) {
+      const both = this.withBackdrop(prepared);
+      if (opacity >= 1) {
+        glx.release(rt);
+        return both;
+      }
+      glx.pass(this.copyProgram, rt, { u_tex: both.tex, u_opacity: opacity });
+      this.stats.passes++;
+      glx.release(both);
+      return rt;
+    }
     this.drawLayer(prepared, rt, opacity, false);
     glx.release(prepared.owned);
     rt = this.runSteps(rt, prepared.frameSteps, L, this.framePx());
     return rt;
+  }
+
+  // ───────────────────────────────────────────────────────── blurred copy ──
+
+  /**
+   * Whether a layer is to lie on a blurred copy of itself and anything would be seen of it. A
+   * picture that fills the frame has none: it would be drawn for nothing.
+   */
+  private hasBackdrop({ L, box }: Prepared): boolean {
+    const { clip, v } = L;
+    if (clip.fit !== 'blur' || (clip.type !== 'video' && clip.type !== 'image')) return false;
+    if (clip.mask || v.cropL || v.cropT || v.cropR || v.cropB || this.mayBeClear(clip)) return true;
+    const w = box.boxW * box.sx;
+    const h = box.boxH * box.sy;
+    if (!w || !h) return true;
+    // Each corner of the frame, in the clip's own picture: is any of them outside, by more than half
+    // a pixel?
+    const c = Math.cos(box.rotation);
+    const s = Math.sin(box.rotation);
+    const slackX = 0.5 / Math.abs(w);
+    const slackY = 0.5 / Math.abs(h);
+    for (const x of [-box.px, this.width - box.px]) {
+      for (const y of [-box.py, this.height - box.py]) {
+        const u = (c * x + s * y) / w + box.anchorX;
+        const q = (c * y - s * x) / h + box.anchorY;
+        if (u < -slackX || u > 1 + slackX || q < -slackY || q > 1 + slackY) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether one may see through the picture of a clip in places: a logo on nothing, or a picture
+   * whose background or corners an effect takes away. Only of a JPEG is it known that one does not.
+   */
+  private mayBeClear(clip: Clip): boolean {
+    if (clip.effects.some((e) => e.enabled && getEffectDef(e.type)?.clears)) return true;
+    const asset = clip.assetId ? this.project!.assets[clip.assetId] : undefined;
+    return clip.type === 'image' && asset?.mime !== 'image/jpeg';
+  }
+
+  /**
+   * A layer on its blurred copy, both together on a target of their own, which the caller releases.
+   * The layer is given back. What is done in the frame is done to the clip alone: its shadow falls
+   * on the copy.
+   */
+  private withBackdrop(p: Prepared): RenderTarget {
+    const { glx } = this;
+    const both = glx.acquire(this.width, this.height);
+    glx.clear(both);
+    this.drawBackdrop(p, both);
+    if (p.frameSteps.length === 0) {
+      this.drawLayer(p, both, 1, true);
+      glx.release(p.owned);
+      return both;
+    }
+    let front = glx.acquire(this.width, this.height);
+    glx.clear(front);
+    this.drawLayer(p, front, 1, false);
+    glx.release(p.owned);
+    front = this.runSteps(front, p.frameSteps, p.L, this.framePx());
+    this.blend(both, front, 0, 1);
+    glx.release(front);
+    return both;
+  }
+
+  /**
+   * Draw the blurred copy of a layer over `target`: its picture as it is after its grade, its
+   * effects and its look, filling the frame. It is what the clip lies on, so it stands still: it is
+   * mirrored as the clip is, turned by the quarter the clip was turned by and cut by its crop, and
+   * where the clip moves, grows or turns, by keyframes or by hand, it does not go along.
+   */
+  private drawBackdrop(p: Prepared, target: RenderTarget): void {
+    const { glx } = this;
+    const { clip, v } = p.L;
+    const w = Math.max(2, Math.round(this.width * BACKDROP_SCALE));
+    const h = Math.max(2, Math.round(this.height * BACKDROP_SCALE));
+    // The part of the picture that is seen. A crop that moves is not followed: the copy would pump.
+    const moving = (['cropL', 'cropT', 'cropR', 'cropB'] as const).some((side) => hasKeyframes(clip, side));
+    const [l, t, r, b] = moving
+      ? [0, 0, 0, 0]
+      : [clampCrop(v.cropL), clampCrop(v.cropT), clampCrop(v.cropR), clampCrop(v.cropB)];
+    const partW = Math.max(0.05, 1 - l - r);
+    const partH = Math.max(0.05, 1 - t - b);
+    const turns = Math.round(clip.rotation / 90);
+    const [across, down] =
+      turns % 2 ? [p.box.boxH * partH, p.box.boxW * partW] : [p.box.boxW * partW, p.box.boxH * partH];
+    const k = Math.max(w / across, h / down);
+    // The picture is several times the size of its copy. Sampled once, a fine pattern in it, a
+    // striped shirt or a wall of bricks, would come out as broad bands that no blur takes away
+    // again. So it is drawn larger, by a power of two, and taken down in steps: no larger than the
+    // frame, where it is as fine as the clip itself. A texture with mipmaps needs none of this.
+    const shrink = Math.max(p.img.width / (p.box.boxW * k), p.img.height / (p.box.boxH * k));
+    let over = 1;
+    if (p.owned || !this.mips.get(p.img.tex)?.on)
+      while (shrink / over > MIP_SHRINK && over < 1 / BACKDROP_SCALE) over *= 2;
+    const drawnW = w * over;
+    const drawnH = h * over;
+    const box: LayerBox = {
+      boxW: p.box.boxW * k * over,
+      boxH: p.box.boxH * k * over,
+      sx: 1,
+      sy: 1,
+      px: drawnW / 2,
+      py: drawnH / 2,
+      rotation: (turns * Math.PI) / 2,
+      anchorX: l + partW / 2,
+      anchorY: t + partH / 2,
+    };
+    const mirrored = (flip: boolean, scale: 'scaleX' | 'scaleY'): number =>
+      flip !== (clip[scale] < 0 && !hasKeyframes(clip, scale)) ? 1 : 0;
+    const large = glx.acquire(drawnW, drawnH);
+    glx.clear(large);
+    const matrix = layerMatrix(box, drawnW, drawnH);
+    this.drawQuad(large, p.img, matrix, [box.boxW, box.boxH], null, 1, false, false, [
+      mirrored(clip.flipH, 'scaleX'),
+      mirrored(clip.flipV, 'scaleY'),
+    ]);
+    const small = this.reduced(large, w, h);
+    const blur = getEffectDef('gaussianBlur')!;
+    const params = {
+      ...resolveParams(blur.params, defaultParams(blur.params)),
+      // Twice the sigma, in pixels of the copy.
+      radius: 2 * BACKDROP_BLUR * Math.min(w, h),
+    };
+    const soft = runEffect(
+      glx,
+      blur,
+      params,
+      small,
+      { px: 1, time: 0, frame: 0, seed: 0, lumaW: this.lumaW },
+      this.stats,
+    );
+    glx.pass(this.backdropProgram, target, { u_tex: (soft ?? small).tex, u_light: BACKDROP_LIGHT }, true);
+    this.stats.passes++;
+    glx.release(soft);
+    glx.release(small);
   }
 
   private compositeTransition(
@@ -591,8 +812,11 @@ export class Compositor {
     const steps: Step[] = [];
     // Grade first. Media clips grade in layer space, generators / adjustments in frame space.
     if (frameSpace === generator && !isNeutralGrade(clip.grade)) steps.push({ kind: 'grade' });
+    // The look lies over all of these, wherever it stands in the list: a key still finds the green
+    // that was filmed. What is done to the clip in the frame comes after it, so black bars stay black.
+    let lookAt = steps.length;
     for (const inst of clip.effects) {
-      if (!inst.enabled) continue;
+      if (!inst.enabled || isLook(inst)) continue;
       const def = getEffectDef(inst.type);
       if (!def) continue;
       const inFrame = generator || def.space === 'frame';
@@ -601,12 +825,28 @@ export class Compositor {
         animated(clip, fxPath(inst.id, key), L.localFrame, base),
       );
       steps.push({ kind: 'fx', def, params, seed: seedOf(inst.id) });
+      if (def.space !== 'frame') lookAt = steps.length;
     }
+    const look = frameSpace === generator ? this.lookStep(L) : null;
+    if (look) steps.splice(lookAt, 0, look);
     if (frameSpace && L.anim.blur > 0.01) {
       const blur = getEffectDef('gaussianBlur');
       if (blur) steps.push({ kind: 'fx', def: blur, params: { radius: L.anim.blur }, seed: 0 });
     }
     return steps;
+  }
+
+  /** The look of a layer at this frame, the one that is tried on first, or null when none is to be seen. */
+  private lookStep({ clip, localFrame }: ClipLayer): LookStep | null {
+    const { trial } = this;
+    // What is tried on is what pressing the look would give, down to its strength.
+    const as = trial?.clips.has(clip.id) ? { ...clip, ...withLook(clip, trial.look) } : clip;
+    const inst = lookOf(as);
+    const look = inst?.enabled ? getLook(inst.params.look) : undefined;
+    // A look that came with a newer build is kept in the document, and not drawn.
+    if (!inst || !look) return null;
+    const amount = Math.min(1, animated(as, LOOK_AMOUNT_PATH, localFrame, lookStrength(inst)));
+    return amount > 0 ? { kind: 'look', look, amount, seed: seedOf(clip.id) } : null;
   }
 
   private fxContext(L: ClipLayer, px: number, seed: number): FxContext {
@@ -622,8 +862,12 @@ export class Compositor {
       if (step.kind === 'grade') {
         next = glx.acquire(cur.width, cur.height);
         this.gradePass(cur, next, L, false);
-      } else if (step.def && step.params) {
-        next = runEffect(glx, step.def, step.params, cur, this.fxContext(L, px, step.seed ?? 0), this.stats);
+      } else {
+        const fx = this.fxContext(L, px, step.seed);
+        next =
+          step.kind === 'look'
+            ? this.lookPass(cur, step.look, step.amount, fx)
+            : runEffect(glx, step.def, step.params, cur, fx, this.stats);
       }
       if (next) {
         glx.release(cur);
@@ -633,16 +877,99 @@ export class Compositor {
     return cur;
   }
 
-  private prepare(L: ClipLayer): {
-    img: Img;
-    owned: RenderTarget | null;
-    matrix: Float32Array;
-    boxPx: [number, number];
-    /** The picture is drawn texel for texel (see `drawQuad`). */
-    exact: boolean;
-    frameSteps: Step[];
-    L: ClipLayer;
-  } | null {
+  /**
+   * `from` with `look` over it, on a target of its own, or null when there is nothing to draw. The
+   * grade of the look comes first and its effects after it, and below its full strength the result
+   * is mixed with the picture as it was: halfway there is halfway for the eye, for every look.
+   */
+  private lookPass(from: Img, look: LookDef, amount: number, fx: FxContext): RenderTarget | null {
+    const { glx } = this;
+    let cur: RenderTarget | null = null;
+    const take = (next: RenderTarget): void => {
+      glx.release(cur);
+      cur = next;
+    };
+    if (!isNeutralGrade(look.grade)) {
+      const graded = glx.acquire(from.width, from.height);
+      const u = this.gradeUniformsFor(from);
+      // Its curves act from black to diffuse white in an HDR project too, exactly as in any other,
+      // and what is brighter is carried on above them.
+      this.setGrade(u, look.grade, `look:${look.id}`, 1);
+      glx.pass(this.gradeProgram, graded, u);
+      this.stats.passes++;
+      take(graded);
+    }
+    for (const { type, params } of look.effects) {
+      const def = getEffectDef(type);
+      const next = def && runEffect(glx, def, resolveParams(def.params, params), cur ?? from, fx, this.stats);
+      if (next) take(next);
+    }
+    const whole = cur as RenderTarget | null;
+    if (whole && amount < 1) {
+      const mixed = glx.acquire(from.width, from.height);
+      glx.pass(this.mixProgram, mixed, { u_from: from.tex, u_to: whole.tex, u_amount: amount });
+      this.stats.passes++;
+      take(mixed);
+    }
+    return cur;
+  }
+
+  /**
+   * Draw `picture` with `look` at its full strength over it onto the canvas of this compositor, or
+   * the picture as it is with null: for the tiles the looks are chosen from. `picture` is what a
+   * viewer shows (see `Player.picture`), and is uploaded once however many looks are drawn over it.
+   * It fills the canvas. What does not fit is cut off: at both sides alike, and of a taller picture
+   * more below than above, for that is where faces are. False when the graphics context is lost.
+   *
+   * For a compositor that draws nothing else.
+   */
+  showLook(picture: ImageData, look: LookDef | null): boolean {
+    const { glx, gl } = this;
+    if (glx.contextLost) return false;
+    this.stats = { layers: 0, passes: 0, missing: 0 };
+    this.shown ??= { tex: glx.createTexture(), picture: new ImageData(1, 1) };
+    const { shown } = this;
+    if (shown.picture !== picture) {
+      gl.bindTexture(gl.TEXTURE_2D, shown.tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+      shown.picture = picture;
+    }
+    const { width, height } = this;
+    let from: Img = { tex: shown.tex, width, height };
+    const fill = Math.max(width / picture.width, height / picture.height);
+    const boxW = picture.width * fill;
+    const boxH = picture.height * fill;
+    let part: RenderTarget | null = null;
+    // Up to a pixel over is a picture of this shape, whose sides were rounded.
+    if (boxW > width + 1 || boxH > height + 1) {
+      const half = height / 2 / boxH;
+      const box: LayerBox = {
+        ...{ boxW, boxH, sx: 1, sy: 1, px: width / 2, py: height / 2, rotation: 0 },
+        ...{ anchorX: 0.5, anchorY: Math.min(1 - half, Math.max(half, TILE_MIDDLE)) },
+      };
+      part = glx.acquire(width, height);
+      this.drawQuad(part, from, layerMatrix(box, width, height), [boxW, boxH], null, 1, false);
+      from = part;
+    }
+    // One moment for all tiles: grain and tape lines are there, and hold still.
+    const fx: FxContext = { px: this.framePx(), time: 0, frame: 0, seed: 0.37, lumaW: this.lumaW };
+    const out = look && this.lookPass(from, look, 1, fx);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    glx.pass(this.showProgram(), null, { u_tex: (out ?? from).tex, u_opacity: 1 });
+    this.stats.passes++;
+    glx.release(out);
+    glx.release(part);
+    glx.endFrame();
+    return !glx.contextLost;
+  }
+
+  /** Puts a picture on the canvas as it is. */
+  private showProgram(): Program {
+    return this.glx.program('show', COPY_FS, PRESENT_VS);
+  }
+
+  private prepare(L: ClipLayer): Prepared | null {
     const project = this.project!;
     const W = this.width;
     const H = this.height;
@@ -729,8 +1056,10 @@ export class Compositor {
     }
 
     return {
+      L,
       img,
       owned,
+      box,
       matrix: layerMatrix(box, W, H),
       boxPx: [drawnW, drawnH],
       // By the texels of the target that is drawn: the size a compound clip's frame counts as
@@ -738,7 +1067,6 @@ export class Compositor {
       // size but the project's own.
       exact: !!nested && !!owned && texelForTexel(box, owned.width, owned.height),
       frameSteps: this.stepsFor(L, true),
-      L,
     };
   }
 
@@ -853,12 +1181,7 @@ export class Compositor {
     return new Float32Array([2, 0, 0, 0, 2, 0, -1, -1, 1]);
   }
 
-  private drawLayer(
-    p: { img: Img; matrix: Float32Array; boxPx: [number, number]; exact: boolean; L: ClipLayer },
-    target: RenderTarget,
-    opacity: number,
-    blend: boolean,
-  ): void {
+  private drawLayer(p: Prepared, target: RenderTarget, opacity: number, blend: boolean): void {
     this.drawQuad(target, p.img, p.matrix, p.boxPx, p.L, opacity, blend, p.exact);
   }
 
@@ -871,6 +1194,8 @@ export class Compositor {
    * out, and a trace of the texel next to it comes along; the frame of a compound clip, which has
    * been drawn once already, would gather a second trace that the clips in it do not have when
    * they lie on the timeline itself.
+   *
+   * `flip` mirrors a picture drawn without a layer.
    */
   private drawQuad(
     target: RenderTarget,
@@ -881,6 +1206,7 @@ export class Compositor {
     opacity: number,
     blend: boolean,
     exact = false,
+    flip = [0, 0],
   ): void {
     const { gl, glx } = this;
     const clip = L?.clip;
@@ -896,7 +1222,7 @@ export class Compositor {
       u_crop: v
         ? [clampCrop(v.cropL), clampCrop(v.cropT), clampCrop(v.cropR), clampCrop(v.cropB)]
         : [0, 0, 0, 0],
-      u_flip: [clip?.flipH ? 1 : 0, clip?.flipV ? 1 : 0],
+      u_flip: clip ? [clip.flipH ? 1 : 0, clip.flipV ? 1 : 0] : flip,
       u_opacity: opacity,
       u_maskType: mask ? (mask.type === 'rect' ? 1 : 2) : 0,
       u_maskRect: mask ? [mask.x, mask.y, mask.w, mask.h] : [0.5, 0.5, 1, 1],
@@ -929,10 +1255,11 @@ export class Compositor {
 
   // ──────────────────────────────────────────────────────── grade / input ──
 
-  private curveTexture(clipId: string, g: Grade): WebGLTexture {
+  /** The curves of a grade as a texture. `key` says whose they are: the id of a clip, or `look:` and that of a look. */
+  private curveTexture(key: string, g: Grade): WebGLTexture {
     // Curve arrays are replaced (never mutated) when edited, so identity is a cheap dirty check.
     const gl = this.gl;
-    let entry = this.curveCache.get(clipId);
+    let entry = this.curveCache.get(key);
     if (
       entry &&
       entry.curves === g.curves &&
@@ -959,7 +1286,7 @@ export class Compositor {
         hueHue: g.hueHue,
         lumSat: g.lumSat,
       };
-      this.curveCache.set(clipId, entry);
+      this.curveCache.set(key, entry);
     }
     entry.curves = g.curves;
     entry.hueSat = g.hueSat;
@@ -987,23 +1314,7 @@ export class Compositor {
     const s = project.settings;
     const clip = L.clip;
     const hdrProject = isHdrMode(s.colorMode);
-    const u: Record<string, number | number[] | Float32Array | WebGLTexture> = {
-      u_src: src.tex,
-      u_lumaW: this.lumaW,
-      u_uvRot: rot / 90,
-      u_inEnabled: 0,
-      u_yuvEnabled: 0,
-      u_texY: this.dummy2d,
-      u_texU: this.dummy2d,
-      u_texV: this.dummy2d,
-      u_gradeEnabled: 0,
-      u_curves: this.dummy2d,
-      u_lut: this.dummy3d,
-      u_curvesEnabled: 0,
-      u_hueCurvesEnabled: 0,
-      u_lutEnabled: 0,
-      u_encPeak: 1,
-    };
+    const u = this.gradeUniformsFor(src, rot);
 
     if (input) {
       const asset = clip.assetId ? project.assets[clip.assetId] : undefined;
@@ -1042,29 +1353,59 @@ export class Compositor {
 
     const g = clip.grade;
     if (grade && g && !isNeutralGrade(g)) {
-      u.u_gradeEnabled = 1;
-      Object.assign(u, gradeUniforms(g, this.lumaW));
       // In HDR projects the curves / wheels span the whole range up to mastering peak.
-      u.u_encPeak = hdrProject ? linearToSrgb(Math.max(1, s.peakNits / s.refWhiteNits)) : 1;
-      const rgb = hasRgbCurves(g);
-      const hue = hasHueCurves(g);
-      if (rgb || hue) {
-        u.u_curves = this.curveTexture(clip.id, g);
-        u.u_curvesEnabled = rgb ? 1 : 0;
-        u.u_hueCurvesEnabled = hue ? 1 : 0;
-      }
-      if (g.lutId) {
-        const lut = this.provider!.getLut(g.lutId);
-        if (lut) {
-          u.u_lut = lut.tex;
-          u.u_lutSize = lut.size;
-          u.u_lutIntensity = g.lutIntensity;
-          u.u_lutEnabled = 1;
-        }
-      }
+      const peak = hdrProject ? linearToSrgb(Math.max(1, s.peakNits / s.refWhiteNits)) : 1;
+      this.setGrade(u, g, clip.id, peak);
     }
     glx.pass(this.gradeProgram, dst, u);
     this.stats.passes++;
+  }
+
+  /** The uniforms with which the grade shader hands on `src` as it is. */
+  private gradeUniformsFor(src: TextureSource | Img, rot = 0): Uniforms {
+    return {
+      u_src: src.tex,
+      u_lumaW: this.lumaW,
+      u_uvRot: rot / 90,
+      u_inEnabled: 0,
+      u_yuvEnabled: 0,
+      u_texY: this.dummy2d,
+      u_texU: this.dummy2d,
+      u_texV: this.dummy2d,
+      u_gradeEnabled: 0,
+      u_curves: this.dummy2d,
+      u_lut: this.dummy3d,
+      u_curvesEnabled: 0,
+      u_hueCurvesEnabled: 0,
+      u_lutEnabled: 0,
+      u_encPeak: 1,
+    };
+  }
+
+  /**
+   * Let the grade shader apply `g`, whose curves span the working encoding up to `peak` (1 is
+   * diffuse white). `key` as in `curveTexture`.
+   */
+  private setGrade(u: Uniforms, g: Grade, key: string, peak: number): void {
+    u.u_gradeEnabled = 1;
+    Object.assign(u, gradeUniforms(g, this.lumaW));
+    u.u_encPeak = peak;
+    const rgb = hasRgbCurves(g);
+    const hue = hasHueCurves(g);
+    if (rgb || hue) {
+      u.u_curves = this.curveTexture(key, g);
+      u.u_curvesEnabled = rgb ? 1 : 0;
+      u.u_hueCurvesEnabled = hue ? 1 : 0;
+    }
+    if (g.lutId) {
+      const lut = this.provider!.getLut(g.lutId);
+      if (lut) {
+        u.u_lut = lut.tex;
+        u.u_lutSize = lut.size;
+        u.u_lutIntensity = g.lutIntensity;
+        u.u_lutEnabled = 1;
+      }
+    }
   }
 
   // ───────────────────────────────────────────────────────────── read-back ──
@@ -1177,30 +1518,103 @@ export class Compositor {
       u_dither: 0,
     });
     if (!this.scopePbo) this.scopePbo = gl.createBuffer();
-    const size = w * h * 4;
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.scopePbo);
+    this.scopeBusy = true;
+    try {
+      const data = await this.fetchPixels(this.scopeTarget, this.scopePbo);
+      return data && { data, width: w, height: h, pq: hdr };
+    } finally {
+      this.scopeBusy = false;
+    }
+  }
+
+  /**
+   * What a viewer would show of a frame, `maxWidth` pixels wide at the most, without showing it: the
+   * canvas keeps its picture, and so do the scopes. Null when the graphics context is lost, while
+   * the picture of a clip in the frame is still missing, when there is nothing in the frame, and
+   * when the graphics card is too busy to hand it over (see `readScope`).
+   */
+  async picture(
+    project: Project,
+    desc: FrameDesc,
+    provider: SourceProvider,
+    opts: Pick<RenderOptions, 'fast' | 'trial'>,
+    maxWidth: number,
+  ): Promise<ImageData | null> {
+    const { gl, glx } = this;
+    if (glx.contextLost) return null;
+    const { last, lastOutput } = this;
+    this.last = null;
+    let whole = false;
+    let drawn: RenderTarget | null;
+    try {
+      const { layers, missing } = this.render(project, desc, provider, { ...opts, skipPresent: true });
+      whole = layers > 0 && missing === 0;
+    } finally {
+      // Whatever comes of it, the frame on the canvas is still the last one that was shown.
+      drawn = this.last as RenderTarget | null;
+      this.last = last;
+      this.lastOutput = lastOutput;
+    }
+    if (!drawn || !whole) {
+      glx.release(drawn);
+      return null;
+    }
+    const w = Math.max(2, Math.min(maxWidth, this.width));
+    const h = Math.max(2, Math.round((w * this.height) / this.width));
+    const wasFloat = glx.useFloat;
+    glx.useFloat = false;
+    const small = glx.acquire(w, h);
+    glx.useFloat = wasFloat;
+    // A frame is ten times this size: sampled once, fine detail in it would turn to noise.
+    const near = this.reduced(drawn, w, h);
+    glx.pass(this.outputProgram, small, {
+      u_tex: near.tex,
+      ...this.outputUniforms('display', false),
+      u_dither: 0,
+    });
+    glx.release(near);
+    const pbo = gl.createBuffer();
+    const reading = this.fetchPixels(small, pbo);
+    // The pixels are on their way: nothing drawn into the target from here on changes them.
+    glx.release(small);
+    const data = await reading;
+    if (!glx.contextLost) gl.deleteBuffer(pbo);
+    return data && new ImageData(new Uint8ClampedArray(data.buffer), w, h);
+  }
+
+  /**
+   * The pixels of an 8-bit target, by way of the buffer `pbo` and once a fence says that they are
+   * there. They are asked for before this first waits. Null as `readScope` describes it.
+   */
+  private async fetchPixels(
+    from: RenderTarget,
+    pbo: WebGLBuffer | null,
+  ): Promise<Uint8Array<ArrayBuffer> | null> {
+    const { gl, glx } = this;
+    const { width, height } = from;
+    const size = width * height * 4;
+    glx.bind(from);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
     gl.bufferData(gl.PIXEL_PACK_BUFFER, size, gl.STREAM_READ);
-    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, 0);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     if (!sync) return null;
     gl.flush();
-    this.scopeBusy = true;
     const asked = this.rendered;
     try {
       const gone = (): boolean => this.disposed || glx.contextLost;
       const wait = await waitForFence(gl, sync, SCOPE_FENCE_WAIT_MS, gone);
       if (wait === 'abandoned' || (wait === 'overdue' && this.rendered !== asked)) return null;
       const data = new Uint8Array(size);
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.scopePbo);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
       gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, data);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       // A context that is lost while it is being read hands back nothing, and does not say so.
-      return glx.contextLost ? null : { data, width: w, height: h, pq: hdr };
+      return glx.contextLost ? null : data;
     } finally {
       // What was made on a lost context went with it, and must not be named to the one that follows.
       if (!glx.contextLost) gl.deleteSync(sync);
-      this.scopeBusy = false;
     }
   }
 
@@ -1214,6 +1628,8 @@ export class Compositor {
     this.scopeTarget = null;
     this.gl.deleteBuffer(this.scopePbo);
     this.scopePbo = null;
+    if (this.shown) this.gl.deleteTexture(this.shown.tex);
+    this.shown = null;
     this.glx.dispose();
     // Off-screen contexts are ours alone, so drop them now to return GPU memory promptly. An
     // on-screen canvas may be handed to a new Compositor (it would get this same context back),

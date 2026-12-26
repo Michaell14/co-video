@@ -181,7 +181,8 @@ export type BlendMode =
   | 'color'
   | 'luminosity';
 
-export type FitMode = 'contain' | 'cover' | 'stretch' | 'none';
+/** `blur` is `contain` on a blurred copy of the picture that fills the frame. */
+export type FitMode = 'contain' | 'cover' | 'stretch' | 'none' | 'blur';
 
 export type ParamValue = number | boolean | string | number[];
 
@@ -288,8 +289,19 @@ export interface TextProps {
   lineHeight: number;
   /** In em. */
   letterSpacing: number;
+  /**
+   * What of the text stands at the clip's `y`: its middle, or the lower edge of its last line, so
+   * that more lines grow upwards.
+   */
+  grow: 'middle' | 'up';
   /** Wrap width as a fraction of the frame width. `null` sizes to content. */
   boxWidth: number | null;
+  /**
+   * What a change of the frame's shape has made of the title, so that the next change can start from
+   * what it was: the width and height of the frame it was made for, its size, `x` and `y` there, and
+   * the same three as they were left. `null` when none has. See `titles.ts` of the engine.
+   */
+  fitted: number[] | null;
   gradient: { enabled: boolean; from: string; to: string; angle: number };
   stroke: { enabled: boolean; color: string; width: number };
   shadow: { enabled: boolean; color: string; blur: number; x: number; y: number; opacity: number };

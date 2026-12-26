@@ -166,7 +166,16 @@ Effects and transitions are data. Append an entry to `packages/core/src/effects.
 compiles it, the inspector builds its controls from the schema, the library shows a live thumbnail,
 and the end-to-end suite automatically compiles and renders it. See the conventions at the top of
 `packages/core/src/glsl.ts` (premultiplied alpha, working encoding, top-left UVs, the `u_px`
-reference-pixel scale).
+reference-pixel scale). Two flags are checked against what is drawn: set `neutral` on an effect that
+changes nothing at its defaults, and `clears` on one that can leave parts of a picture clear.
+
+What people look for has other names than ours. Give the new one a line in
+`apps/editor/src/features/search/words.ts`: what else it is called, without what its name says
+already. `pnpm test` fails until it has one.
+
+A look (`packages/core/src/looks.ts`) is never changed once it has been released, because it would
+change finished films. Add a better one under an id of its own, and write its values into
+`packages/core/test/fixtures/looks.json`.
 
 The website keeps its own copy of the catalogue's names and counts, because it is not built from
 the editor's packages. Add an effect's name to `CATALOGUE` in `apps/site/src/sections/Effects.tsx`,

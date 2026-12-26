@@ -328,10 +328,11 @@ what the editor of its owner needs. No token is needed. `checkIdentity` in `pack
 
 A page that is open keeps running the build it was loaded with, so the people in one project can be
 on different builds for hours. The project document says which layout it is written in (`schema` in
-its `meta` map: 1, and 3 from the first compound clip on, or from the first setting that gets a key
-of its own; the editor never lowers it), and an editor says which is the newest layout it reads when
-it connects: `/ws/:projectId/project?t=…&schema=3`. One that says nothing reads layout 1: every build
-from before the parameter existed.
+its `meta` map: 1, 3 from the first compound clip on or from the first setting that gets a key of its
+own, and 4 from the first thing that a build which reads 3 would show or play as something else; the
+editor never lowers it), and an editor says which is the newest layout it reads when it connects:
+`/ws/:projectId/project?t=…&schema=4`. One that says nothing reads layout 1: every build from before
+the parameter existed.
 
 The server never hands the project document to a client that reads less than the document is
 written in, and takes nothing from it. A build that does not know what a compound clip is would
@@ -359,8 +360,12 @@ The server compares with the lower of what the document says and the newest layo
 and a document that claims a layout nobody has heard of shuts out nobody who reads the newest one.
 When a change raises the number above that, the server puts it back to the newest it knows with a
 change of its own, because an editor lets nobody edit a document that claims a newer layout than its
-own. It goes by the document as it stands, not by what it once said. The parameter is read leniently
-and never refused as such: only a plain decimal number counts, a fraction is cut off, anything else
+own. It goes by the document as it stands, not by what it once said: a lower number that somebody
+writes in the place of a higher one they have is left there. A number that gets lost is put back,
+though, by a change of the server's own as well. That is the higher one of two that were written by
+people who had not heard of each other, when the document keeps the lower, and the one that a change
+takes away which is not part of the document yet (see below). The parameter is read leniently and
+never refused as such: only a plain decimal number counts, a fraction is cut off, anything else
 (empty, negative, not a number) reads as 1, and of a parameter given several times the lowest
 reading counts.
 
@@ -370,8 +375,7 @@ can be the very change that moves the document on, of which the document says no
 in. So a client that reads less than the server knows is handed the project document without what
 is set aside. Once that is placed it is passed on to the client like any change, unless the
 document has moved on with it. Where Yjs can place the beginning of such a change and not the rest,
-the beginning says so: the editor writes `schema` before anything of a compound clip, and before a
-setting that has a key of its own.
+the beginning says so: the editor writes `schema` before anything that takes the layout it names.
 
 The review document and presence are the same in every layout: `/ws/:projectId/review` is open to
 every build, so comments keep arriving in a page that is kept from the project document. The gate
