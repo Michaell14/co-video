@@ -77,13 +77,13 @@ compound clip moves time there and none outside, so nothing follows it.
 The volume points of an audio track (`Track.volumeKeys`) follow too, by a rule of their own
 (`trackKeyEdits`, `state/trackKeys.ts`), whatever the switch says and inside compound clips as well,
 because they belong to the sound they lie over. A point goes with the clip of its own track, and in
-a pause with time. What the edit took out leaves the sound to both sides of the join as loud as it
-was. The same goes for a song that stays where it is while the pause behind it closes: a point of the
-pause that would land on it or in front of it is dropped, and where one only comes closer the song
-keeps its levels. The line gets a point at the edge of a clip where it would otherwise be another.
-What does change is a line from a point on one clip to a point on the next: it becomes as short or as
-long as the time between them. The points are the one thing in the document that is kept in seconds of
-the timeline and not in frames, so a change of the frame rate does not touch them.
+a pause with time. One in time that was taken out is dropped, and so is one of a pause that would
+land on a clip that did not go with time, or beyond it. A clip that kept its length is as loud as it
+was all along, whether it moved or stayed: where the line would be another, because it ran across the
+place where time went or came, it gets a point on each side of that place. Inside an eased way that
+makes two eased ways of one, and only its ends are what they were. The points are the one thing in the
+document that is kept in seconds of the timeline and not in frames, so a change of the frame rate does
+not touch them.
 
 ### Speed ramps
 

@@ -94,15 +94,30 @@ describe('the volume points of a track under a ripple', () => {
   ];
 
   it('stay before the edit and come up after it', () => {
-    const p = film([...shots(5), ...song], { M: points([5, -6], [12, 0], [35, -20], [42.01, 0]) });
+    const p = film([...shots(5), ...song], { M: points([5, -6], [12, 0], [30, 0], [35, -20], [42.01, 0]) });
     const after = rippled(p, rippleDeleteClips(p, ['s2', 'two']));
     expect(after.clips.three.start).toBe(20 * FPS);
     expect(keysOf(after)).toEqual([
       [5, -6],
       [12, 0],
+      [20, 0],
       [25, -20],
       // A point keeps its fraction of a frame.
       [32.01, 0],
+    ]);
+  });
+
+  it('leave both sides of a cut as loud as they were where the line runs across it', () => {
+    const p = film([...shots(5), ...song], { M: points([12, 0], [36, -24]) });
+    const after = rippled(p, rippleDeleteClips(p, ['s2', 'two']));
+    sameLine(over(after, 'one'), over(p, 'one'));
+    sameLine(over(after, 'three'), over(p, 'three'));
+    // The last frame before the cut and the first behind it, and no more than those.
+    expect(keysOf(after)).toEqual([
+      [12, 0],
+      [+(20 - 1 / FPS).toFixed(6), +(-8 + 1 / FPS).toFixed(3)],
+      [20, -18],
+      [26, -24],
     ]);
   });
 
@@ -139,10 +154,24 @@ describe('the volume points of a track under a ripple', () => {
   it('move behind time that is put in', () => {
     const p = film([...shots(5), ...song], { M: points([5, -6], [20, 0], [25, -12]) });
     const after = rippled(p, openGapAt(p, 20 * FPS, 90));
+    sameLine(over(after, 'one'), over(p, 'one'));
+    sameLine(over(after, 'two'), over(p, 'two'));
     expect(keysOf(after)).toEqual([
       [5, -6],
+      // The way up ends where it ended, and not at the end of the time that was put in.
+      [20, 0],
       [23, 0],
       [28, -12],
+    ]);
+  });
+
+  it('put none where time is put in under a line that stands still', () => {
+    const p = film([...shots(5), ...song], { M: points([5, -6], [12, 0], [30, 0], [35, -20]) });
+    expect(keysOf(rippled(p, openGapAt(p, 20 * FPS, 90)))).toEqual([
+      [5, -6],
+      [12, 0],
+      [33, 0],
+      [38, -20],
     ]);
   });
 
@@ -224,6 +253,43 @@ describe('the volume points of a track under a ripple', () => {
     expect(looked).toBeGreaterThan(300);
   });
 
+  it('never change how loud a clip is that keeps its length, wherever they lie', () => {
+    const random = seeded(11);
+    const whole = (from: number, to: number): number => from + Math.floor(random() * (to - from));
+    const seen = { stayed: 0, moved: 0 };
+    for (let n = 0; n < 600; n++) {
+      const sound: Placing[] = [];
+      for (let at = whole(0, 9), i = 0; i < 5; i++) {
+        const to = at + whole(1, 16);
+        sound.push([`m${i}`, 'M', at, to]);
+        at = to + (random() < 0.5 ? 0 : whole(1, 8));
+      }
+      const times = [...new Set(Array.from({ length: 7 }, () => whole(0, 700)))].sort((a, b) => a - b);
+      const keys = times.map((t): [number, number, TrackKey['e']] => [
+        t / 10,
+        -whole(0, 30),
+        random() < 0.3 ? 'hold' : 'linear',
+      ]);
+      const p = film([...shots(6), ...sound], { M: points(...keys) });
+      const at = whole(1, 60) * FPS;
+      const r: Rippled = [
+        () => rippleDeleteClips(p, [`s${whole(0, 6)}`]),
+        () => rippleDeleteClips(p, [`m${whole(0, 5)}`]),
+        () => rippleDeleteRange(p, at, at + whole(1, 90)),
+        () => openGapAt(p, at, whole(1, 200)),
+      ][n % 4]();
+      if (r.refused || !r.edits.length) continue;
+      const after = rippled(p, r);
+      for (const [id] of sound) {
+        if (after.clips[id]?.duration !== p.clips[id].duration) continue;
+        seen[after.clips[id].start === p.clips[id].start ? 'stayed' : 'moved']++;
+        const [now, then] = [over(after, id), over(p, id)];
+        expect(Math.max(...now.map((v, i) => Math.abs(v - then[i]))), `${n} ${id}`).toBeLessThan(0.011);
+      }
+    }
+    expect(Math.min(seen.stayed, seen.moved)).toBeGreaterThan(400);
+  });
+
   it('do not move on a track that has not moved', () => {
     const keys = points([5, -6], [13, 0], [18, -12]);
     const p = film([...shots(3), ['late', 'M', 20, 28]], { M: keys });
@@ -271,7 +337,7 @@ describe('the volume points of a track under a ripple', () => {
   });
 
   it('follow a ripple inside a compound clip', () => {
-    const p = film([...shots(5), ...song, ['say', 'A', 0, 5]], { M: points([5, -6], [35, -20]) });
+    const p = film([...shots(5), ...song, ['say', 'A', 0, 5]], { M: points([5, -6], [30, -6], [35, -20]) });
     const made = makeCompound(p, Object.keys(p.clips), { now: 0, name: 'Scene' });
     if ('refused' in made) throw new Error(made.refused);
     const outside = applyEdits(p, made.edits);
@@ -283,6 +349,7 @@ describe('the volume points of a track under a ripple', () => {
     const after = rippled(inside, rippleDeleteClips(inside, [named(V.id, 20), named(M.id, 20)]));
     expect(keysOf(after, M.id)).toEqual([
       [5, -6],
+      [20, -6],
       [25, -20],
     ]);
   });
@@ -337,7 +404,7 @@ describe('the volume points of a track under other edits', () => {
         ['one', 'M', 0, 10],
         ['two', 'M', 10, 20],
       ],
-      { M: points([5, -6], [12, 0], [15.01, -12]) },
+      { M: points([5, -6], [8, -6], [10, -6], [12, 0], [15.01, -12]) },
     );
     const was = p0.tracks.M.volumeKeys;
     let p = p0;
@@ -356,8 +423,8 @@ describe('the volume points of a track under other edits', () => {
     ]);
     step(0.5);
     expect(p.clips.two.start).toBe(20 * FPS);
-    expect(keysOf(p)).toEqual([
-      [5, -6],
+    expect(keysOf(p).slice(-3)).toEqual([
+      [20, -6],
       [22, 0],
       [25.01, -12],
     ]);
