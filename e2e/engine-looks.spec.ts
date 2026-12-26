@@ -604,7 +604,8 @@ test.describe('player: trying looks on', () => {
         ...{ id, type: 'solid', shape: { ...core.DEFAULT_SHAPE, fill: '#c02020' } },
         ...{ effects: [kit.look('classicMono')], ...more },
       });
-      const p = kit.project([], [solid('left'), solid('right', { cropL: 0.5 })]);
+      const late = solid('late', { start: 60, duration: 20 });
+      const p = kit.project([], [solid('left'), solid('right', { cropL: 0.5 }), late]);
       const player = new engine.Player(canvas, p, lab.resolver);
       player.setViewport(320, 180, 1);
       const early = await player.picture(['left']);
@@ -651,15 +652,20 @@ test.describe('player: trying looks on', () => {
       // A look somebody is trying on just then is not in it.
       player.tryLook(['left', 'right'], 'silver');
       const trying = red((await player.picture(['left', 'right'])).data, 192, 108);
-      // Past the last clip there is nothing to put a look over.
-      player.seek(40);
-      const before = player.drawnFrames;
-      await until('the empty frame', () => player.drawnFrames > before);
-      const empty = await player.picture([]);
+      const at = async (frame: number, bare: string[]) => {
+        const before = player.drawnFrames;
+        player.seek(frame);
+        await until(`frame ${frame}`, () => player.drawnFrames > before);
+        return player.picture(bare);
+      };
+      // Between two clips there is nothing to put a look over.
+      const empty = await at(50, []);
+      // At the very end the viewer goes on showing the last picture, and this is the one.
+      const last = red((await at(80, ['late'])).data, 192, 108);
       player.dispose();
       const gone = await player.picture([]);
       canvas.remove();
-      return { ...out, trying, empty, gone };
+      return { ...out, trying, empty, last, gone };
     });
     expect(r).toEqual({
       early: null,
@@ -673,6 +679,7 @@ test.describe('player: trying looks on', () => {
       drawn: 0,
       trying: [true, true],
       empty: null,
+      last: [true, true],
       gone: null,
     });
   });
