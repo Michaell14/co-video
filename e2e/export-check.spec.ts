@@ -461,6 +461,37 @@ test.describe('files that lack something', () => {
     );
   });
 
+  test('are not left out of a film before that was said, however early Export is pressed', async ({
+    page,
+  }) => {
+    await newProject(page);
+    const whole = readFileSync(join(FIXTURES, 'testsrc.mp4'));
+    await bring(page, 'interview.mp4', whole.subarray(0, Math.floor(whole.length * 0.55)));
+    let downloads = 0;
+    page.on('download', () => downloads++);
+    // The look at the media is held back, so that Export is pressed before it has said anything.
+    await page.evaluate(() => {
+      const { session } = (window as any).tandem;
+      const real = session.exportResolver.bind(session);
+      const gate = new Promise<void>((go) => ((window as any).letGo = go));
+      session.exportResolver = () => {
+        const resolve = real();
+        return async (id: string) => {
+          await gate;
+          return resolve(id);
+        };
+      };
+    });
+    await openExport(page);
+    await exportButton(page).click();
+    await expect(exportButton(page)).toHaveText('Checking media…');
+    await page.evaluate(() => (window as any).letGo());
+    await expect(exportButton(page)).toHaveText('Export anyway');
+    await expect(warning(page)).toContainText('is incomplete');
+    await expect(page.locator('.exp__run')).toHaveCount(0);
+    expect(downloads).toBe(0);
+  });
+
   test('are named before the export where the preview has come upon damage', async ({ page }) => {
     await newProject(page);
     await bring(page, 'tape.mp4', await damaged('testsrc.mp4', [[1.2, 1.3]]));

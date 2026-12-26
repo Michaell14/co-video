@@ -199,11 +199,11 @@ export function BlackNotice({
               <li key={`${black.start} ${black.end}`}>
                 <button
                   type="button"
-                  className="exp__place mono"
+                  className="exp__place"
                   onClick={() => onShow(black.from)}
                   {...tip('Go there on the timeline')}
                 >
-                  {formatTimecode(black.from, project.settings)}
+                  <span className="mono">{formatTimecode(black.from, project.settings)}</span>
                 </button>
                 <span className="exp__blackwhat" id={`${rows}${i}`}>
                   {describeBlack(project, black, heard)}

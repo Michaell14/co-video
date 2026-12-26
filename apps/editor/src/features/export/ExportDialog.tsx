@@ -356,20 +356,24 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   // What is known to be missing of files that are here and open: a stretch the preview has come upon,
   // the end of a file that was cut off. The export would tell of it afterwards.
   const faults = useSyncExternalStore(session.thumbs.subscribeFaults, session.thumbs.getFaultsVersion);
-  const losses = useMemo(
-    () =>
-      knownLosses(
-        project,
-        missingParts(project, session.thumbs, span.in, span.out).filter(
-          (m) => m.part === 'sound' || !audioOnly,
-        ),
-        problems ?? [],
+  /** Everything a file of `p` will be without, given what a look at its media has `found`. */
+  const lacking = (p: Project, found: readonly ExportWarning[]): ExportWarning[] => {
+    const parts = missingParts(p, session.thumbs, span.in, span.out);
+    return [
+      ...found,
+      ...knownLosses(
+        p,
+        parts.filter((m) => m.part === 'sound' || !audioOnly),
+        found,
       ),
+    ];
+  };
+  /** That of the project as it is on screen. Null until the first look has finished. */
+  const gaps = useMemo(
+    () => problems && lacking(project, problems),
     // `faults` says that the thumbnails have news of the files.
     [project, session, span.in, span.out, audioOnly, problems, faults],
   );
-  /** Everything the file will be without. Null until the first look at the media has finished. */
-  const gaps = problems && [...problems, ...losses];
   const blacks = useMemo(
     () => (audioOnly ? [] : findBlack(project, span.in, span.out)),
     [project, span.in, span.out, audioOnly],
@@ -398,7 +402,6 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     if (closed.current) return;
     const resolver = session.exportResolver();
     const now = session.store.root();
-    /** What the person has been shown when the export starts. */
     let known = problems ?? [];
     // The list on screen stands for what is being exported unless the project or the range has
     // changed under it, or it has not arrived yet. Then the look is taken now, and whatever the
@@ -412,7 +415,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       if (closed.current) return;
       setChecking(false);
       checked.current = { project: now, scope };
-      const unseen = hasUnseen(found, known);
+      const unseen = hasUnseen(lacking(now, found), gaps ?? []);
       setProblems((known = found));
       if (unseen) return;
     }
@@ -662,7 +665,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               : `Rendering happens on this machine, frame by frame, at full quality. ${
                   awake === false
                     ? 'Keep this tab visible and the computer awake: the export stands still while it sleeps.'
-                    : 'The screen stays on until it is done. Keep this tab visible and the lid open.'
+                    : 'The screen stays on until it is done. Keep this tab visible, and leave a laptop open.'
                 }`}
           </p>
         </div>
