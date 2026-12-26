@@ -9,6 +9,7 @@ import * as Y from 'yjs';
 import {
   MAIN,
   ProjectStore,
+  SCHEMA_VERSION,
   applyEdits,
   changeFrameRate,
   clipAtRate,
@@ -263,7 +264,7 @@ function sound(s: ProjectStore, when: string): void {
   // In the document the tracks of the main timeline are written as they always were, without
   // the sequence they are in; and a document that has a compound clip says so in its layout.
   s.doc.getMap('tracks').forEach((track) => expect((track as Y.Map<unknown>).has('seq'), when).toBe(false));
-  if (compound) expect(s.doc.getMap('meta').get('schema'), when).toBe(2);
+  if (compound) expect(s.doc.getMap('meta').get('schema'), when).toBe(SCHEMA_VERSION);
 }
 
 /** The tracks inside compound clips that the document has and no sequence shows. */

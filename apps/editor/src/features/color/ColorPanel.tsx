@@ -42,7 +42,7 @@ import {
 import { sampleCurve } from '@tandem/engine';
 import { usePlayer, useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { cmd } from '../../state/commands';
-import { beginGesture, commit, patchClips } from '../../state/props';
+import { beginGesture, commit, patchClips, withParts, type Parts } from '../../state/props';
 import { useUI } from '../../state/ui';
 import { Button, IconButton, Select, Slider, tip, toast } from '../../ui/core';
 import { usingKeyboard } from '../../ui/layers';
@@ -138,9 +138,16 @@ export function ColorPanel() {
   }, [tab]);
 
   const grade = clip?.grade ?? DEFAULT_GRADE;
-  const set = (patch: Partial<Grade>, merge = true) => {
+  const set: SetGrade = (parts, merge = true) => {
     if (!clip) return;
-    patchClips([clip.id], (c) => ({ grade: { ...(c.grade ?? DEFAULT_GRADE), ...patch } }), merge);
+    patchClips(
+      [clip.id],
+      ({ grade: now }) => {
+        const was = now ?? DEFAULT_GRADE;
+        return { grade: withParts(was, typeof parts === 'function' ? parts(was) : parts) };
+      },
+      merge,
+    );
   };
   const frozen = readOnly || locked;
 
@@ -259,7 +266,8 @@ interface TabProps {
   frozen: boolean;
 }
 
-type SetGrade = (patch: Partial<Grade>, merge?: boolean) => void;
+/** Sets parts of the grade the clip has now, which may be ahead of the one that is shown. */
+type SetGrade = (parts: Parts<Grade> | ((now: Grade) => Parts<Grade>), merge?: boolean) => void;
 
 // ──────────────────────────────────────────────────────────────── wheels ──
 
@@ -346,7 +354,8 @@ function ColorWheel({
 }: {
   label: string;
   value: Wheel;
-  onChange: (w: Wheel, merge: boolean) => void;
+  /** The puck and the slider under it are parts of one value: each leaves the other as it is now. */
+  onChange: (to: (now: Wheel) => Wheel, merge: boolean) => void;
   hint: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -357,7 +366,7 @@ function ColorWheel({
   const neutral = value.every((v) => v === 0);
   const move = (x: number, y: number) => {
     const r = Math.max(1, Math.hypot(x, y));
-    onChange(puckToWheel(x / r, y / r, value[3]), true);
+    onChange((now) => puckToWheel(x / r, y / r, now[3]), true);
   };
   return (
     <div className="wheel" data-active={active}>
@@ -365,7 +374,7 @@ function ColorWheel({
         <span {...tip(hint)}>{label}</span>
         <button
           className="wheel__reset"
-          onClick={() => onChange([0, 0, 0, 0], false)}
+          onClick={() => onChange(() => [0, 0, 0, 0], false)}
           disabled={neutral}
           aria-label={`Reset ${label}`}
         >
@@ -396,7 +405,7 @@ function ColorWheel({
           drag.current = null;
           setActive(false);
         }}
-        onDoubleClick={() => onChange([0, 0, 0, value[3]], false)}
+        onDoubleClick={() => onChange((now) => [0, 0, 0, now[3]], false)}
       >
         <div className="wheel__cross" />
         {/* The puck is the wheel for the keyboard and for assistive technology. The pointer works
@@ -432,7 +441,7 @@ function ColorWheel({
           origin={0}
           defaultValue={0}
           onStart={beginGesture}
-          onChange={(m) => onChange([value[0], value[1], value[2], Math.round(m * 1000) / 1000], true)}
+          onChange={(m) => onChange(([r, g, b]) => [r, g, b, Math.round(m * 1000) / 1000], true)}
           ariaLabel={`${label} master`}
           valueText={(m) => m.toFixed(2)}
         />
@@ -510,25 +519,25 @@ function WheelsTab({ grade, set, frozen }: TabProps) {
           label="Lift"
           hint="Shadows: raises or tints the darkest tones"
           value={grade.lift}
-          onChange={(lift, m) => set({ lift }, m)}
+          onChange={(to, m) => set((now) => ({ lift: to(now.lift) }), m)}
         />
         <ColorWheel
           label="Gamma"
           hint="Mid-tones"
           value={grade.gamma}
-          onChange={(gamma, m) => set({ gamma }, m)}
+          onChange={(to, m) => set((now) => ({ gamma: to(now.gamma) }), m)}
         />
         <ColorWheel
           label="Gain"
           hint="Highlights: scales the brightest tones"
           value={grade.gain}
-          onChange={(gain, m) => set({ gain }, m)}
+          onChange={(to, m) => set((now) => ({ gain: to(now.gain) }), m)}
         />
         <ColorWheel
           label="Offset"
           hint="Shifts the whole image"
           value={grade.offset}
-          onChange={(offset, m) => set({ offset }, m)}
+          onChange={(to, m) => set((now) => ({ offset: to(now.offset) }), m)}
         />
       </div>
       <div className="gsliders">
@@ -715,8 +724,8 @@ function CurvesTab({ grade, set, frozen }: TabProps) {
   const points = getCurve(grade, id);
   const neutral = def.group === 'tone' ? IDENTITY_CURVE : FLAT_CURVE;
   const write = (pts: CurvePoint[], merge = true) => {
-    if (id === 'hueSat' || id === 'hueHue' || id === 'lumSat') set({ [id]: pts } as Partial<Grade>, merge);
-    else set({ curves: { ...grade.curves, [id]: pts } }, merge);
+    if (id === 'hueSat' || id === 'hueHue' || id === 'lumSat') set({ [id]: pts }, merge);
+    else set({ curves: { [id]: pts } }, merge);
   };
   // The point the keyboard has just added, to hand it the keyboard once it is drawn.
   const [added, setAdded] = useState<{ index: number } | null>(null);
@@ -1012,7 +1021,7 @@ function HdrTab({ grade, set, frozen }: TabProps) {
               value={grade.zones[z.key]}
               min={-4}
               max={4}
-              onChange={(v) => set({ zones: { ...grade.zones, [z.key]: Math.round(v * 100) / 100 } })}
+              onChange={(v) => set({ zones: { [z.key]: Math.round(v * 100) / 100 } })}
             />
             <div className="zone__label">{z.label}</div>
             <div className="zone__stops mono">{z.stops}</div>

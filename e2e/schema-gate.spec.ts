@@ -274,7 +274,7 @@ test.describe('a page that writes a layout nobody knows into a shared project', 
     }
     await guest.evaluate(() => (window as any).tandem.session.store.doc.getMap('meta').set('schema', 999));
     for (const p of [page, guest]) {
-      await expect.poll(() => p.evaluate(() => (window as any).__schemas)).toEqual([999, 2]);
+      await expect.poll(() => p.evaluate(() => (window as any).__schemas)).toEqual([999, 3]);
       await expect.poll(() => p.evaluate(() => (window as any).tandem.session.canEdit)).toBe(true);
       await expect(p.locator('.work__notice')).toHaveCount(0);
       await expect(status(p)).toHaveText('All changes synced');

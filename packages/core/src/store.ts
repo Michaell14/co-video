@@ -3,7 +3,7 @@
  * snapshot that the rest of the app reads.
  *
  * Document layout (all top-level Y.Maps):
- *   meta       { schema }                       ← the layout it is written in (see `sayCompound`)
+ *   meta       { schema }                       ← the layout it is written in (see `sayLayout`)
  *   settings   flat ProjectSettings fields
  *   assets     id → Y.Map(flat Asset fields)
  *   tracks     id → Y.Map(flat Track fields)      ← the tracks of the main timeline
@@ -14,7 +14,11 @@
  *   seqTracks  id → Y.Map(flat Track fields, seq) ← the tracks inside compound clips
  *
  * Clips are stored flat and keyed by id with a `trackId` field, so two people can move, trim and
- * grade the same clip concurrently and every field converges independently.
+ * grade the same clip concurrently and every field converges independently. So does every setting
+ * inside a grade, a title, a list of effects or anything else that is a value of values: a setting
+ * that is changed is written under a key of its own beside the field, `grade.exposure`, and laid
+ * over it when it is read (see `settings.ts`). Map and key are all that undo goes by, which is why
+ * they are keys of the same flat map and not maps of their own.
  *
  * A project is one main timeline and any number of other sequences, each the contents of a compound
  * clip (see `sequences.ts`). `tracks` and `markers` are those of the main timeline, and a track's
@@ -37,6 +41,7 @@ import {
   DEFAULT_SHAPE,
   DEFAULT_TEXT,
   DEFAULT_TRACK_HEIGHT,
+  FILE_SCHEMA,
   MAIN,
   MARKER_COLORS,
   RAMP_MEDIA,
@@ -68,6 +73,17 @@ import {
   sourceInAtFps,
   viewOf,
 } from './sequences';
+import {
+  type Writes,
+  composed,
+  fieldOf,
+  holderOf,
+  isNested,
+  isOwnKey,
+  keepNested,
+  settingWrites,
+  settingsOf,
+} from './settings';
 import { type Fps, clipAtRate, fpsOf, framesToSeconds, sameRate } from './time';
 import { getTransitionDef } from './transitions';
 import type {
@@ -524,6 +540,9 @@ const TRACK_READERS: Readers<TrackFields> = {
   ),
 };
 
+/** The readers of the fields of a clip and of a track. A field that both have has the same one in both. */
+const FIELD_READERS: Readonly<Record<string, Reader | undefined>> = { ...CLIP_READERS, ...TRACK_READERS };
+
 /**
  * A track of the map of the main timeline's tracks: one of the main timeline, whatever its map may
  * say. `seq` is given for a track that was kept somewhere that says which sequence it is in.
@@ -738,6 +757,13 @@ const KEEP_PITCH = 'keepPitch';
 /** The fields that give a clip another speed. */
 const RETIMES = ['speed', 'ramp'] as const;
 
+/** A change of frame rate that is being written: to how many times the rate there was. */
+interface Retiming {
+  k: number;
+  /** The nested values that have been taken across already, each by its clip and its field. */
+  across: Set<string>;
+}
+
 /** One name for two clips, whichever comes first. */
 const pairOf = (a: Clip, b: Clip): string => (a.id < b.id ? `${a.id} ${b.id}` : `${b.id} ${a.id}`);
 
@@ -787,6 +813,26 @@ function standsFor(now: Y.Item, was: Y.Item): void {
   for (let item: Y.Item | null = now; item !== null && !item.keep; item = (item.parent as ValueMap)._item) {
     item.keep = true;
   }
+}
+
+/**
+ * Whether an own key of `map`, the map of a clip or a track as the document has it now, was a
+ * setting of something that is not there any more: whether a step that wrote what the key hangs on,
+ * the whole value or the effect, finds something else in its place now. `written` has the values of
+ * the step by their keys, and `stands` those of them that still stand.
+ */
+function replacedSince(
+  map: ValueMap,
+  key: string,
+  written: ReadonlyMap<string, unknown> | undefined,
+  stands: ReadonlySet<Y.Item>,
+): boolean {
+  for (let over = key; isOwnKey(over);) {
+    over = holderOf(over);
+    const head = map._map.get(over);
+    if (written?.has(over) && head && !stands.has(head)) return true;
+  }
+  return false;
 }
 
 /** The fields that say where a clip is. A change of frame rate writes them whether they change or not. */
@@ -906,9 +952,14 @@ const noWrites = (): StepWrites => ({ clips: new Map(), markers: new Set() });
  * `at` is `clipAtRate(c, k)`, or what `clipAtFps` gives for the same change of rate: that also says
  * where a compound clip begins in its sequence, when the frame its seconds read as is no longer
  * the one the clips inside were rounded to.
+ *
+ * Keyframes and titles are not in it. Each of their settings may be at a rate of its own, and is
+ * taken across under the key it stands under (`nestedAtRate`).
  */
 function retimed(c: Clip, k: number, at: Partial<Clip>, stale: (key: string) => boolean): Partial<Clip> {
-  const patch = Object.fromEntries(Object.entries(at).filter(([key]) => stale(key)));
+  const patch: Partial<Clip> = Object.fromEntries(
+    Object.entries(at).filter(([key]) => !isNested(key) && stale(key)),
+  );
   if ('duration' in patch && !('start' in patch)) patch.duration = Math.max(1, Math.round(c.duration * k));
   return patch;
 }
@@ -929,6 +980,28 @@ function atStepRate(c: Clip, restored: ReadonlySet<string>, left: Place | undefi
   if (!left || restored.has('start') === restored.has('duration')) return null;
   const other = restored.has('start') ? 'duration' : 'start';
   return clipAtRate({ ...c, ...left }, k)[other] === c[other] ? { ...c, [other]: left[other] } : null;
+}
+
+/** The fields of a clip that have something in them that is counted in frames. */
+const IN_FRAMES: ReadonlySet<string> = new Set(
+  Object.keys(clipAtRate({ ...CLIP_DEFAULTS, id: '', trackId: '', type: 'text' }, 1)),
+);
+
+/**
+ * What `value`, under the key `key` of the map of a clip, reads as, and what it reads as at a frame
+ * rate `k` times the one it is at. Null for a key under which nothing is counted in frames.
+ */
+function heldAtRate(key: string, value: unknown, k: number): { now: unknown; then: unknown } | null {
+  const field = fieldOf(key);
+  if (!IN_FRAMES.has(field)) return null;
+  // One setting is read as part of a value that has nothing else in it.
+  const clip = readClip('', composed({ trackId: '', type: 'video', [field]: {}, [key]: value }));
+  if (!clip) return null;
+  const under = (c: Partial<Clip>): unknown => {
+    const whole = c[field as keyof Clip];
+    return key === field ? whole : settingsOf(field, whole).get(key);
+  };
+  return { now: under(clip), then: under(clipAtRate(clip, k)) };
 }
 
 export interface CommitOptions {
@@ -981,8 +1054,10 @@ export class ProjectStore {
   private readonly clipSeq = new Map<ID, ID>();
   /** Whether the document says it was written by code newer than this (see `newer`). */
   private isNewer: boolean;
-  /** The client id under which this store last saw to it that the document says so (see `sayCompound`). */
-  private saidBy: number | null = null;
+  /** The value with which this store last saw to it that the document names its layout (see `sayLayout`). */
+  private said: Y.ID | null = null;
+  /** The clients that have put a lower number in the place of the one this store had said. */
+  private readonly unheard = new Set<number>();
   private listeners = new Set<Listener>();
   private metaListeners = new Set<Listener>();
   /** Bumps whenever the undo / redo stacks change. */
@@ -1015,6 +1090,8 @@ export class ProjectStore {
    * deleted since.
    */
   private retired: UndoStep['insertions'] = Y.createDeleteSet();
+  /** Every value that an undo or a redo of this session has taken away, also of steps long forgotten. */
+  private withdrawn: UndoStep['insertions'] = Y.createDeleteSet();
   private readonly ySettings: Y.Map<unknown>;
   private readonly yAssets: Y.Map<Y.Map<unknown>>;
   private readonly yTracks: Y.Map<Y.Map<unknown>>;
@@ -1048,10 +1125,13 @@ export class ProjectStore {
     this.observeEntities(this.yAssets, readAsset, (changes) => {
       this.show({ assets: patched(this.project.assets, changes) });
     });
-    this.observeEntities(this.yTracks, readTrack, (main) => this.regroup({ main }));
-    this.observeEntities(this.ySeqTracks, readInnerTrack, (inner) => this.regroup({ inner }));
+    const mainTrack = (id: ID): Track | undefined => own(this.project.sequences[MAIN].tracks, id);
+    this.observeEntities(this.yTracks, readTrack, (main) => this.regroup({ main }), mainTrack);
+    const innerTrack = (id: ID): Track | undefined => this.innerTracks.get(id);
+    this.observeEntities(this.ySeqTracks, readInnerTrack, (inner) => this.regroup({ inner }), innerTrack);
     this.observeEntities(this.ySequences, readSequence, (infos) => this.regroup({ infos }));
-    this.observeEntities(this.yClips, readClip, (clips) => this.regroup({ clips }));
+    const clip = (id: ID): Clip | undefined => this.allClips.get(id);
+    this.observeEntities(this.yClips, readClip, (clips) => this.regroup({ clips }), clip);
     this.yFolders.observe((event) => {
       const changes = new Map<ID, Folder | null>();
       for (const id of event.keysChanged) changes.set(id, readFolder(id, this.yFolders.get(id)));
@@ -1224,12 +1304,22 @@ export class ProjectStore {
     this.doc.transact(
       () => {
         const to = this.rateAfter(edits);
-        const retiming = !sameRate(fpsOf(to) / fpsOf(this.project.settings));
+        const k = fpsOf(to) / fpsOf(this.project.settings);
+        const retiming = sameRate(k) ? null : { k, across: new Set<string>() };
         for (const e of edits) this.apply(e, retiming);
-        if (retiming) this.retimeTheRest(to, edits);
+        if (retiming) this.retimeTheRest(to, edits, retiming);
       },
       undoable ? this.origin : this.systemOrigin,
     );
+  }
+
+  /**
+   * Say that the document is connected to a server anew, which may be another than before: whoever
+   * did not know the layout this code writes may know it now (see `sayLayout`).
+   */
+  connectedAnew(): void {
+    this.said = null;
+    this.unheard.clear();
   }
 
   /** Force the next commit to start a new undo step even if it is flagged `merge`. */
@@ -1313,7 +1403,7 @@ export class ProjectStore {
     const inside = Object.entries(everySequence(project)).filter(([id]) => id !== MAIN);
     this.undoManager.stopCapturing();
     this.doc.transact(() => {
-      if (holdsCompound(project)) this.sayCompound();
+      if (holdsCompound(project)) this.sayLayout();
       for (const m of [
         this.ySettings,
         this.yAssets,
@@ -1400,7 +1490,7 @@ export class ProjectStore {
       const out = new Map<ID, T>();
       map.forEach((value, id) => {
         if (!(value instanceof Y.Map)) return;
-        const e = reader(id, value.toJSON());
+        const e = reader(id, composed(value.toJSON()));
         if (e) out.set(id, e);
       });
       return out;
@@ -1572,11 +1662,15 @@ export class ProjectStore {
     if (all) this.show({ sequences: all });
   }
 
-  /** Re-read the entities a transaction touched and hand them to `apply` (null = gone or malformed). */
-  private observeEntities<T>(
+  /**
+   * Re-read the entities a transaction touched and hand them to `apply` (null = gone or malformed).
+   * `before` gives an entity as it was last read, for what of it has not changed to stay what it is.
+   */
+  private observeEntities<T extends object>(
     map: Y.Map<Y.Map<unknown>>,
     reader: (id: ID, json: unknown) => T | null,
     apply: (changes: Map<ID, T | null>) => void,
+    before?: (id: ID) => T | undefined,
   ): void {
     map.observeDeep((events) => {
       const touched = new Set<ID>();
@@ -1591,11 +1685,12 @@ export class ProjectStore {
       const changes = new Map<ID, T | null>();
       for (const id of touched) {
         const value = map.get(id);
-        changes.set(id, value instanceof Y.Map ? reader(id, value.toJSON()) : null);
+        const now = value instanceof Y.Map ? reader(id, composed(value.toJSON())) : null;
+        changes.set(id, now && keepNested(before?.(id), now));
       }
-      const before = this.project;
+      const was = this.project;
       apply(changes);
-      if (this.project !== before) this.dirty = true;
+      if (this.project !== was) this.dirty = true;
     });
   }
 
@@ -1734,10 +1829,10 @@ export class ProjectStore {
   }
 
   /**
-   * The undo manager takes a step back by looking at what stands under each key now, and four
+   * The undo manager takes a step back by looking at what stands under each key now, and five
    * things mislead it. They are put right before it looks. And what it puts back is written by this
-   * client, whoever wrote it before: when something of a compound clip is among it, the document
-   * says first that it holds one (`sayCompound`).
+   * client, whoever wrote it before: when something is among it that takes the newest layout to
+   * read, the document says first that it is of that layout (`sayLayout`).
    *
    * - A value the step wrote may since have been written again by someone else without being
    *   changed: a change of frame rate writes the place of every clip, moved or not, and what it
@@ -1759,6 +1854,15 @@ export class ProjectStore {
    * - Keep pitch that the step switched on is the step's own value still when someone else has
    *   set the clip's speed or its ramp since, because their change found it on and wrote nothing.
    *   An undo leaves it standing then (`leavePitch`).
+   * - A value that is written whole takes the place of the settings that had keys of their own, and
+   *   the step deletes these. Once somebody else has put another value there, they are settings of
+   *   something that is gone: brought back, they would lie over what that person has made
+   *   (`replacedSince`).
+   * - Where a step has deleted a key there is no value of its own for the undo manager to go by. It
+   *   takes whatever was written under the key after that for somebody else's, also what has been
+   *   taken back since and is in no stack any more, and leaves the key empty. Such values are
+   *   counted among the step's own (`takenBackSince`). And in a clip that was deleted and has come
+   *   back it finds nothing written at all, and would put the old value over somebody else's.
    */
   private prepare(step: UndoStep, type: 'undo' | 'redo'): void {
     const values = step.meta.get(STEP_VALUES) as StepValues | undefined;
@@ -1768,18 +1872,29 @@ export class ProjectStore {
      * come in its place, or it is one the step leaves standing (`leavePitch`).
      */
     const gone = new Map<ValueMap, Set<string>>();
+    /** The values that are the step's own, or stand in for one that was. */
+    const stands = new Set<Y.Item>();
     const retired = Y.createDeleteSet();
-    let compound = false;
+    /** Counts the first `len` values of `item` among those the step made and removed itself. */
+    const count = ({ id: { client, clock } }: Y.Item, len: number): void => {
+      const ranges = retired.clients.get(client) ?? [];
+      ranges.push({ clock, len });
+      retired.clients.set(client, ranges);
+    };
+    let newLayout = false;
     this.doc.transact((tr) => {
       eachValue(tr, step.insertions, (mine) => {
-        if (!mine.deleted || Y.isDeleted(step.deletions, mine.id)) return;
+        if (Y.isDeleted(step.deletions, mine.id)) return;
         const map = mine.parent as ValueMap;
         const key = mine.parentSub as string;
         // Where the undo manager looks for the step's value: at the last copy it was restored as.
         const last = this.latest(tr, mine);
-        if (!last?.deleted) return;
+        if (last && !last.deleted) stands.add(last);
+        if (!mine.deleted || !last?.deleted) return;
         const own = values?.get(map);
-        const same = (is: unknown): boolean => this.sameValue(step, map, key, own?.get(key), is);
+        // That there is no grade is never written again but by somebody who says so themselves.
+        const same = (is: unknown): boolean =>
+          !(is === null && isNested(key)) && this.sameValue(step, map, key, own?.get(key), is);
         // On from there to the value that stands now, for as long as each one on the way reads as
         // the step's own. There can be several: what stands in for a length is written again when
         // an undo of this session puts the clip somewhere else (`atStepRate`).
@@ -1797,25 +1912,60 @@ export class ProjectStore {
           now = copy;
         }
         standsFor(now, last);
+        stands.add(now);
         if (last !== mine) this.lent.push(last);
       });
       if (type === 'undo') this.leavePitch(tr, step, gone);
       eachValue(tr, step.deletions, (was) => {
         this.unlinkCollected(was);
-        const map = ((was.parent as ValueMap)._item?.parent ?? was.parent) as Y.Map<Y.Map<unknown>>;
-        compound ||= was.content
-          .getContent()
-          .some((value) => this.isOfCompound(map, was.parentSub as string, value));
-        if (!gone.get(was.parent as ValueMap)?.has(was.parentSub as string)) return;
+        const map = was.parent as ValueMap;
+        const key = was.parentSub as string;
+        // What is put back whole is an entry under its id, and that says nothing of what is in it.
+        const holder = map._item?.parent as Y.Map<Y.Map<unknown>> | undefined;
+        newLayout ||= holder
+          ? was.content.getContent().some((value) => this.needsNewLayout(holder, key, value))
+          : map === this.ySequences || map === this.ySeqTracks;
+        // A clip that was deleted and has come back is another map, and what stands is in that one.
+        const now = holder && isOwnKey(key) ? this.mapNow(tr, was) : null;
+        const head = now?._map.get(key);
+        const taken = now !== map && !!head && !head.deleted && !stands.has(head);
+        if (!gone.get(map)?.has(key) && !taken) {
+          if (!now) return;
+          const written = values?.get(map);
+          if (!replacedSince(now, key, written, stands)) {
+            for (const item of this.takenBackSince(tr, was, written?.has(holderOf(key)) ?? false))
+              // What the step itself has removed is to come back.
+              if (!Y.isDeleted(step.deletions, item.id)) count(item, item.length);
+            return;
+          }
+        }
         if (!(was.content instanceof Y.ContentAny) || Y.isDeleted(step.insertions, was.id)) return;
-        const ranges = retired.clients.get(was.id.client) ?? [];
-        ranges.push({ clock: was.id.clock, len: 1 });
-        retired.clients.set(was.id.client, ranges);
+        count(was, 1);
       });
-      if (compound) this.sayCompound();
+      if (newLayout) this.sayLayout();
     });
     if (retired.clients.size) step.insertions = Y.mergeDeleteSets([step.insertions, retired]);
     this.retired = retired;
+  }
+
+  /**
+   * The values that have been written under the key of `was` after it and taken back again. Of what
+   * this session has taken back it knows. Of what somebody else has deleted it does not know
+   * whether they took it back or did not want it there. But `below` says that the step has also
+   * written what the setting is one of, that there is no grade for one, and that this still stands.
+   * Then they took it back: a single setting of a grade cannot be removed in any other way.
+   */
+  private takenBackSince(tr: Y.Transaction, was: Y.Item, below: boolean): Y.Item[] {
+    const out: Y.Item[] = [];
+    // As the undo manager looks: from a value that was made again on from its copy, which is in
+    // another map when the clip has been deleted and come back in between.
+    for (let at = was.right; at !== null; at = at.right) {
+      const last = this.latest(tr, at);
+      if (!last) break;
+      at = last;
+      if (at.deleted && (below || Y.isDeleted(this.withdrawn, at.id))) out.push(at);
+    }
+    return out;
   }
 
   /** Whether the step wrote the frame rate. */
@@ -1863,6 +2013,10 @@ export class ProjectStore {
       );
     }
     if (map._item?.parent !== this.yClips) return false;
+    if (isNested(fieldOf(key))) {
+      const taken = heldAtRate(key, was, k);
+      return taken !== null && deepEqual(taken.then, heldAtRate(key, is, 1)?.now);
+    }
     const holding = (value: unknown): Clip | null =>
       readClip('', { trackId: '', type: 'video', [key]: value });
     const before = holding(was);
@@ -1935,9 +2089,9 @@ export class ProjectStore {
    * Each clip is re-timed by itself (`clipAtFps`): a compound clip among them begins on the frame
    * of its sequence that the clips inside are rounded to. `to` is the rate the edits set.
    */
-  private retimeTheRest(to: Fps, edits: Edit[]): void {
+  private retimeTheRest(to: Fps, edits: Edit[], retiming: Retiming): void {
     const from = this.project.settings;
-    const k = fpsOf(to) / fpsOf(from);
+    const { k } = retiming;
     const placed = new Set<ID>();
     const marked = new Set<ID>();
     for (const e of edits) {
@@ -1956,7 +2110,7 @@ export class ProjectStore {
     for (const c of this.allClips.values()) {
       const seq = this.clipSeq.get(c.id);
       if (seq !== undefined && (covered.has(seq) || placed.has(c.id))) continue;
-      this.patchEntity(this.yClips, c.id, clipAtFps(c, from, to), CLIP_DEFAULTS, PLACEMENT);
+      this.patchEntity(this.yClips, c.id, clipAtFps(c, from, to), CLIP_DEFAULTS, PLACEMENT, retiming);
     }
     if (covered.has(MAIN)) return;
     for (const m of Object.values(this.project.sequences[MAIN].markers)) {
@@ -2019,6 +2173,7 @@ export class ProjectStore {
       filed.deletions = Y.mergeDeleteSets([filed.deletions, extra.deletions]);
       this.noteValues(filed);
     }
+    this.withdrawn = Y.mergeDeleteSets([this.withdrawn, filed.deletions]);
   }
 
   /** What stands for `item` now: undo and redo put a copy in the place of a value they restore. */
@@ -2219,6 +2374,7 @@ export class ProjectStore {
         const stale = (key: string): boolean =>
           fields === true || fields.has(key) || (!!placed && PLACEMENT.has(key));
         const at = clipAtFps(placed ?? c, was, now);
+        writes.push(() => this.nestedAtRate(id, back, (key) => fields === true || fields.has(key)));
         give(id, retimed(placed ?? c, back, at, stale));
         // The clip as the step gave it back, at the step's rate: what it did not put back stands
         // for what it had left there. Where somebody has set that since, the two of them have made
@@ -2262,6 +2418,13 @@ export class ProjectStore {
         const fields = written.clips.get(c.id);
         if (fields === true) continue;
         const unmoved: Partial<Clip> = clipAtRate(c, 1 / rest);
+        writes.push(() =>
+          this.nestedAtRate(c.id, rest, (key, value) => {
+            if (fields?.has(key)) return false;
+            const before = heldAtRate(key, value, 1 / rest);
+            return before !== null && !deepEqual(before.now, before.then);
+          }),
+        );
         const patch = retimed(
           c,
           rest,
@@ -2402,7 +2565,7 @@ export class ProjectStore {
     }
     if (!edits.length) return;
     this.doc.transact(() => {
-      for (const e of edits) this.apply(e, false);
+      for (const e of edits) this.apply(e, null);
     }, this.origin);
   }
 
@@ -2415,21 +2578,22 @@ export class ProjectStore {
     for (const [k, v] of Object.entries(entity)) {
       if (k === 'id' || v === undefined) continue;
       if (skipDefaults && k in skipDefaults && deepEqual(skipDefaults[k], v)) continue;
-      if (this.isOfCompound(map, k, v)) this.sayCompound();
+      if (this.needsNewLayout(map, k, v)) this.sayLayout();
       m.set(k, v);
     }
-    // Only now is anything of it in the document, behind what `sayCompound` has written.
+    // Only now is anything of it in the document, behind what `sayLayout` has written.
     map.set(entity.id as string, m);
   }
 
   /**
-   * Whether `value`, under the field `key` of an entity of `map`, is something only code that knows
-   * compound clips can read: anything of the entry of one or of a track inside one, that a clip
-   * shows one (whether there is such a sequence or not), or that a clip is on a track inside one,
-   * or on one that was: whoever has not heard that the track is gone has the clip in there still.
+   * Whether it takes code that knows the newest layout to read `value`, under the key `key` of an
+   * entity of `map`. That is so of every setting that has a key of its own, and of anything of a
+   * compound clip: of the entry of one or of a track inside one, that a clip shows one (whether
+   * there is such a sequence or not), or that a clip is on a track inside one, or on one that was:
+   * whoever has not heard that the track is gone has the clip in there still.
    */
-  private isOfCompound(map: Y.Map<Y.Map<unknown>>, key: string, value: unknown): boolean {
-    if (map === this.ySequences || map === this.ySeqTracks) return true;
+  private needsNewLayout(map: Y.Map<Y.Map<unknown>>, key: string, value: unknown): boolean {
+    if (map === this.ySequences || map === this.ySeqTracks || isOwnKey(key)) return true;
     if (map !== this.yClips) return false;
     if (key === 'seqId') return value !== null;
     // The shared map keeps the key of an entry that has been deleted.
@@ -2437,28 +2601,51 @@ export class ProjectStore {
   }
 
   /**
-   * Have the document say that it holds a compound clip. Code from before there were any is then
-   * kept from editing what it would take apart: the tracks inside, which it knows nothing of, and
-   * the clips on them, which it takes for lost. What says so is no part of the undo step it is
-   * written in, and stays when the step is undone. It is never lowered.
+   * Have the document say that it is written in the newest layout this code knows, before something
+   * is written that takes it to read (`needsNewLayout`). Code from before that is then kept from the
+   * document. It would take compound clips apart: the tracks inside, which it knows nothing of, and
+   * the clips on them, which it takes for lost. And it would show and copy a clip without the
+   * settings that have keys of their own, and write settings that nobody sees.
+   *
+   * There is one number for both. With two, one person could say the lower for a compound clip at
+   * the moment another says the higher for a setting, and the lower could be what remains.
+   *
+   * What says so is no part of the undo step it is written in, and stays when the step is undone. It
+   * is never lowered.
    *
    * It is written before the thing it speaks of, in the same transaction. Whoever receives a
    * document change by change, the server among them, may be missing an earlier one, and then places
    * what it can: of one client's changes everything up to the first that builds on what is missing,
-   * and nothing after it. So nothing this client writes of a compound clip is ever placed ahead of
+   * and nothing after it. So nothing this client writes of the newest layout is ever placed ahead of
    * the number.
    *
    * Where the document says so already, every session that writes such a thing puts one value under
    * the number that builds on it (`standBehind`). What the session writes after that is only placed
    * by a receiver that has the number, too.
+   *
+   * Returns whether the document says so now. It does not when somebody who knew of the number has
+   * put a lower one in its place: a server from before this layout does that every time
+   * (`keepSchemaKnown` there), and would go on for as long as it is answered. It also lets code from
+   * before the layout write to the document, so a setting is then written in a way that such code
+   * reads (`patchNested`). Whoever had not heard of the number when they wrote a lower one, as two
+   * people do at the same moment, is answered.
    */
-  private sayCompound(): void {
+  private sayLayout(): boolean {
+    const { clientID } = this.doc;
     const schema = this.yMeta.get('schema');
-    const said = typeof schema === 'number' && schema >= SCHEMA_VERSION;
-    if (said && this.saidBy === this.doc.clientID) return;
-    if (said) this.standBehind(this.yMeta, 'schema');
-    else this.yMeta.set('schema', SCHEMA_VERSION);
-    this.saidBy = this.doc.clientID;
+    if (typeof schema === 'number' && schema >= SCHEMA_VERSION) {
+      if (this.said?.client !== clientID) this.said = this.standBehind(this.yMeta, 'schema');
+      return true;
+    }
+    // What comes right after a value and builds on it was written in its place by somebody who had it.
+    const mine = this.said && Y.getItem(this.doc.store, this.said);
+    const next = mine instanceof Y.Item ? mine.right : null;
+    if (next && Y.compareIDs(next.origin, this.said)) this.unheard.add(next.id.client);
+    const lower = this.yMeta._map.get('schema');
+    if (lower && this.unheard.has(lower.id.client)) return false;
+    this.yMeta.set('schema', SCHEMA_VERSION);
+    this.said = (this.yMeta._map.get('schema') as Y.Item).id;
+    return true;
   }
 
   /**
@@ -2469,17 +2656,19 @@ export class ProjectStore {
    * place yet, what it takes away goes at once: the receiver would be left with no value at all.
    * So the value is written in front of the one that stands, as when somebody else had written it at
    * the same moment and lost to it: it is deleted as it is placed, and nothing else is changed.
+   * Returns the id it was written under.
    */
-  private standBehind(map: Y.Map<unknown>, key: string): void {
+  private standBehind(map: Y.Map<unknown>, key: string): Y.ID | null {
     const now = map._map.get(key);
-    if (!now) return;
+    if (!now) return null;
+    const { clientID, store } = this.doc;
+    const id = Y.createID(clientID, Y.getState(store, clientID));
     this.doc.transact((tr) => {
-      const { clientID, store } = this.doc;
-      const id = Y.createID(clientID, Y.getState(store, clientID));
       const { left } = now;
       const again = new Y.ContentAny([map.get(key)]);
       new Y.Item(id, left, left && left.lastId, now, now.id, map, key, again).integrate(tr, 0);
     });
+    return id;
   }
 
   /**
@@ -2500,7 +2689,7 @@ export class ProjectStore {
 
   /**
    * Write the entry of a compound clip. One that is there keeps its map, and with it everything
-   * that hangs on it. The document says first that it holds one (`sayCompound`).
+   * that hangs on it. The document says first that it is of the layout that has them (`sayLayout`).
    */
   private writeSequence({ id, name, createdAt }: SequenceInfo): void {
     // The main timeline is not a sequence anyone adds.
@@ -2530,13 +2719,17 @@ export class ProjectStore {
     return seq !== MAIN && isSafeId(seq) && this.ySequences.get(seq) instanceof Y.Map;
   }
 
-  /** Write the fields of `patch` that differ from what the entity holds, and those in `always`. */
+  /**
+   * Write the fields of `patch` that differ from what the entity holds, and those in `always`. Of a
+   * nested value only the settings that differ are written.
+   */
   private patchEntity(
     map: Y.Map<Y.Map<unknown>>,
     id: ID,
     patch: Record<string, unknown>,
     defaults?: Record<string, unknown>,
     always?: ReadonlySet<string>,
+    retiming: Retiming | null = null,
   ): void {
     const m = map.get(id);
     // What is under the id may be anything, written by hand: only an entity has fields to patch.
@@ -2545,20 +2738,73 @@ export class ProjectStore {
     // single transaction compose correctly.
     for (const [k, v] of Object.entries(patch)) {
       if (k === 'id' || v === undefined) continue;
+      if (isNested(k)) {
+        if (retiming && map === this.yClips) this.takeAcross(id, k, retiming);
+        this.patchNested(map, m, k, v);
+        continue;
+      }
       const cur = m.has(k) ? m.get(k) : defaults?.[k];
       if (!always?.has(k) && deepEqual(cur, v)) continue;
-      if (this.isOfCompound(map, k, v)) this.sayCompound();
+      if (this.needsNewLayout(map, k, v)) this.sayLayout();
       m.set(k, v);
     }
   }
 
   /**
-   * `retiming` says that the commit changes the frame rate. Where its clips are is then written
+   * Have the nested value `field` of `m`, the map of an entity of `map`, read as `value`: write the
+   * settings that differ, each under its own key. What it holds is taken from the document as it
+   * stands in the middle of an edit, for the same reason as in `patchEntity`.
+   */
+  private patchNested(map: Y.Map<Y.Map<unknown>>, m: ValueMap, field: string, value: unknown): void {
+    const flat = m.toJSON();
+    const read = FIELD_READERS[field] as Reader;
+    const needs = ({ set }: Writes): boolean =>
+      Array.from(set).some(([key, v]) => this.needsNewLayout(map, key, v));
+    let writes = settingWrites(flat, field, value, read);
+    // Code from before there were own keys may be writing here too, and must not miss any of it.
+    if (needs(writes) && !this.sayLayout()) writes = settingWrites(flat, field, value, read, true);
+    for (const key of writes.drop) m.delete(key);
+    for (const [key, v] of writes.set) m.set(key, v);
+  }
+
+  /**
+   * Before an edit that comes with a new frame rate has its say on a nested value of a clip, what
+   * the document holds of it is taken to that rate, each value under the key it stands under. The
+   * edit has all of it at the new rate and finds nothing left to write then, unless it changes
+   * something besides. Were only that written which reads differently, a value that another lies over
+   * would be left at the old rate: whoever takes back the length they gave the animation of a title
+   * would get the one from before as a number of frames that was meant for other frames.
+   */
+  private takeAcross(id: ID, field: string, { k, across }: Retiming): void {
+    const name = `${field} ${id}`;
+    if (across.has(name)) return;
+    across.add(name);
+    this.nestedAtRate(id, k, (key) => fieldOf(key) === field);
+  }
+
+  /**
+   * Take what the map of a clip holds inside nested values to a frame rate `k` times the one it is
+   * at, each value under the key it stands under, also one that another lies over. `pick` says which.
+   */
+  private nestedAtRate(id: ID, k: number, pick: (key: string, value: unknown) => boolean): void {
+    const m = this.yClips.get(id);
+    if (!(m instanceof Y.Map)) return;
+    for (const [key, value] of Object.entries(m.toJSON())) {
+      if (value === null || !isNested(fieldOf(key)) || !pick(key, value)) continue;
+      const held = heldAtRate(key, value, k);
+      if (!held || deepEqual(held.now, held.then)) continue;
+      if (isOwnKey(key)) this.sayLayout();
+      m.set(key, held.then);
+    }
+  }
+
+  /**
+   * `retiming` is there when the commit changes the frame rate. Where its clips are is then written
    * whether the numbers change or not. Two people who change the rate at the same moment both
    * write every clip, and one of them wins each clip whole; and the undo step holds the place of
    * every clip, so taking the change back never has to guess which numbers it had left alone.
    */
-  private apply(e: Edit, retiming: boolean): void {
+  private apply(e: Edit, retiming: Retiming | null): void {
     switch (e.op) {
       case 'settings': {
         const { fpsNum, fpsDen, ...rest } = e.patch;
@@ -2626,7 +2872,14 @@ export class ProjectStore {
         this.writeEntity(this.yClips, e.clip as unknown as Record<string, unknown>, CLIP_DEFAULTS);
         break;
       case 'updateClip':
-        this.patchEntity(this.yClips, e.id, e.patch, CLIP_DEFAULTS, retiming ? PLACEMENT : undefined);
+        this.patchEntity(
+          this.yClips,
+          e.id,
+          e.patch,
+          CLIP_DEFAULTS,
+          retiming ? PLACEMENT : undefined,
+          retiming,
+        );
         break;
       case 'removeClip':
         this.yClips.delete(e.id);
@@ -2897,7 +3150,7 @@ export function serializeProject(project: Project): string {
   const { clips, shows } = clipsInFile(main.clips);
   const inside = Object.entries(everySequence(project)).filter(([id]) => id !== MAIN);
   if (!inside.length) {
-    const [format, schema] = shows ? [COMPOUND_FILE_FORMAT, SCHEMA_VERSION] : [FILE_FORMAT, BASE_SCHEMA];
+    const [format, schema] = shows ? [COMPOUND_FILE_FORMAT, FILE_SCHEMA] : [FILE_FORMAT, BASE_SCHEMA];
     return JSON.stringify({ format, schema, project: { ...main, tracks, clips } }, null, 0);
   }
   const sequences = Object.fromEntries(
@@ -2914,7 +3167,7 @@ export function serializeProject(project: Project): string {
   // In one order of keys, whichever sequence the project shows and however it was put together.
   const { settings, assets, folders, markers } = main;
   const file = { settings, assets, tracks, clips, folders, markers, sequences };
-  return JSON.stringify({ format: COMPOUND_FILE_FORMAT, schema: SCHEMA_VERSION, project: file }, null, 0);
+  return JSON.stringify({ format: COMPOUND_FILE_FORMAT, schema: FILE_SCHEMA, project: file }, null, 0);
 }
 
 /**
@@ -2953,7 +3206,7 @@ function mapRecord<T>(record: Readonly<Record<ID, T>>, f: (entity: T) => object)
 
 /** Whether a file says that it is of a layout newer than this code knows. */
 const isNewerFile = (data: Record<string, unknown>): boolean =>
-  typeof data.schema === 'number' && data.schema > SCHEMA_VERSION;
+  typeof data.schema === 'number' && data.schema > FILE_SCHEMA;
 
 /**
  * Read a project file, of the layout from before there were compound clips or of the one with

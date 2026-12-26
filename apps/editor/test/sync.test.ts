@@ -449,13 +449,13 @@ describe('SyncProvider and a project that needs a newer build', () => {
   });
 
   it('names the newest layout this build reads in the address of every connection', () => {
-    expect(SCHEMA_VERSION).toBe(2);
-    expect(FakeSocket.last.url).toBe('ws://test/ws/p/project?t=token&schema=2');
+    expect(SCHEMA_VERSION).toBe(3);
+    expect(FakeSocket.last.url).toBe('ws://test/ws/p/project?t=token&schema=3');
     // The next attempt says it again, and says it once.
     connected().shut(1006);
     vi.advanceTimersByTime(1000);
     expect(FakeSocket.made).toBe(2);
-    expect(FakeSocket.last.url).toBe('ws://test/ws/p/project?t=token&schema=2');
+    expect(FakeSocket.last.url).toBe('ws://test/ws/p/project?t=token&schema=3');
 
     expect(namingSchema('wss://host/ws/p/review')).toBe(`wss://host/ws/p/review?schema=${SCHEMA_VERSION}`);
     expect(namingSchema('/ws/p/project?t=a%26b')).toBe(`/ws/p/project?t=a%26b&schema=${SCHEMA_VERSION}`);

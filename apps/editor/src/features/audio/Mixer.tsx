@@ -17,7 +17,7 @@ import {
   type TrackEQ,
 } from '@tandem/core';
 import { usePlayer, useProject, useSession, useSessionMeta } from '../../session/hooks';
-import { beginGesture, commit } from '../../state/props';
+import { beginGesture, commit, patchTrack, withParts } from '../../state/props';
 import { useUI, type SeqLevel } from '../../state/ui';
 import { cx, IconButton, NumberField, Slider, Switch, tip } from '../../ui/core';
 import { isDoublePress, type Press } from '../../ui/press';
@@ -339,13 +339,16 @@ function TrackFx({
   onClose: () => void;
   readOnly: boolean;
 }) {
-  const update = (patch: Partial<Track>, merge: boolean) =>
-    commit([{ op: 'updateTrack', id: t.id, patch }], merge);
   const eq = t.eq ?? DEFAULT_EQ;
   const comp = t.compressor ?? DEFAULT_COMPRESSOR;
-  const setEq = (patch: Partial<TrackEQ>, merge = true) => update({ eq: { ...eq, ...patch } }, merge);
-  const setComp = (patch: Partial<TrackCompressor>, merge = true) =>
-    update({ compressor: { ...comp, ...patch } }, merge);
+  const setEq = (parts: Partial<TrackEQ>, merge = true) =>
+    patchTrack(t.id, (now) => ({ eq: withParts(now.eq ?? DEFAULT_EQ, parts) }), merge);
+  const setComp = (parts: Partial<TrackCompressor>, merge = true) =>
+    patchTrack(
+      t.id,
+      (now) => ({ compressor: withParts(now.compressor ?? DEFAULT_COMPRESSOR, parts) }),
+      merge,
+    );
   const ref = useRef<HTMLDivElement>(null);
   // In a short panel the drawer opens below the fold: bring it into view, so that pressing FX
   // visibly does something.

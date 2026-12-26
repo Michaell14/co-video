@@ -1,5 +1,5 @@
 /** Helpers for writing clip properties from UI controls (keyframe-aware, gesture-aware). */
-import { clamp, writeProp, type Clip, type Edit, type ID, type Project } from '@tandem/core';
+import { clamp, writeProp, type Clip, type Edit, type ID, type Project, type Track } from '@tandem/core';
 import { currentSession } from '../session/hooks';
 import { toast } from '../ui/core';
 import { refuseEdit } from './access';
@@ -22,6 +22,33 @@ export function writeProps(clip: Clip, values: Record<string, number>, localFram
     working = { ...working, ...p };
   }
   return patch;
+}
+
+/** The parts of a value that are to change, however deep in it they are. A list is one part. */
+export type Parts<T> = {
+  [K in keyof T]?: T[K] extends readonly unknown[] | null | undefined
+    ? T[K]
+    : T[K] extends object
+      ? Parts<T[K]>
+      : T[K];
+};
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * `value` with `parts` laid over it. A control hands over the one setting it is for, and `value` is
+ * what the project holds at that moment. Put together from what the panel shows, a grade or a title
+ * would have settings in it that somebody else has changed since the panel was drawn, and writing
+ * it would set them back.
+ */
+export function withParts<T extends object>(value: T, parts: Parts<T>): T {
+  const out = { ...value } as Record<string, unknown>;
+  for (const [key, part] of Object.entries(parts)) {
+    const was = out[key];
+    out[key] = isRecord(part) && isRecord(was) ? withParts(was, part) : part;
+  }
+  return out as T;
 }
 
 let warned = 0;
@@ -88,6 +115,13 @@ export function patchClips(
     if (Object.keys(next).length) edits.push({ op: 'updateClip', id, patch: next });
   }
   if (edits.length) s.store.commit(edits, { merge });
+}
+
+/** Patch fields of a track, from what it is in the project now. */
+export function patchTrack(id: ID, patch: (t: Track) => Partial<Track>, merge = false): void {
+  const s = guard();
+  const track = s?.store.get().tracks[id];
+  if (s && track) s.store.commit([{ op: 'updateTrack', id, patch: patch(track) }], { merge });
 }
 
 /**

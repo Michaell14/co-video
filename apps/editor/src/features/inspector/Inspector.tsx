@@ -77,7 +77,7 @@ import { currentSession, useServerName, useSession, useSessionMeta } from '../..
 import { placesOfFiles } from '../../session/serverName';
 import { cmd, effectiveSelection } from '../../state/commands';
 import { mediaAvailable } from '../../state/media';
-import { beginGesture, commit, patchClips, setClipValues } from '../../state/props';
+import { beginGesture, commit, patchClips, setClipValues, withParts, type Parts } from '../../state/props';
 import { onlyCompound, usesOf } from '../../state/sequences';
 import { shortcutOf } from '../../state/shortcuts';
 import {
@@ -1285,13 +1285,15 @@ function EffectsSection({ clip }: { clip: Clip }) {
     el.scrollIntoView({ block: 'nearest' });
     useUI.getState().set({ revealEffects: [] });
   }, []);
-  const move = (i: number, dir: -1 | 1) => {
-    const list = clip.effects.slice();
-    const j = i + dir;
-    if (j < 0 || j >= list.length) return;
-    [list[i], list[j]] = [list[j], list[i]];
-    patchClips(ids, { effects: list });
-  };
+  const move = (id: ID, dir: -1 | 1) =>
+    patchClips(ids, (c) => {
+      const list = c.effects.slice();
+      const i = list.findIndex((fx) => fx.id === id);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= list.length) return {};
+      [list[i], list[j]] = [list[j], list[i]];
+      return { effects: list };
+    });
   return (
     <Section
       id="effects"
@@ -1349,14 +1351,14 @@ function EffectsSection({ clip }: { clip: Clip }) {
                 label={`Enable ${def?.name ?? fx.type}`}
               />
               <span className="fxitem__name">{def?.name ?? fx.type}</span>
-              <IconButton small label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
+              <IconButton small label="Move up" disabled={i === 0} onClick={() => move(fx.id, -1)}>
                 <ArrowUp />
               </IconButton>
               <IconButton
                 small
                 label="Move down"
                 disabled={i === clip.effects.length - 1}
-                onClick={() => move(i, 1)}
+                onClick={() => move(fx.id, 1)}
               >
                 <ArrowDown />
               </IconButton>
@@ -1423,13 +1425,13 @@ function TextSection({ clip }: { clip: Clip }) {
   const t = clip.text!;
   const seq = useLiveSelect((p) => p.seq);
   const ids = [clip.id];
-  const set = (patch: Partial<TextProps>, merge = false) =>
-    patchClips(ids, (c) => ({ text: { ...(c.text ?? DEFAULT_TEXT), ...patch } }), merge);
+  const set = (parts: Parts<TextProps>, merge = false) =>
+    patchClips(ids, (c) => ({ text: withParts(c.text ?? DEFAULT_TEXT, parts) }), merge);
   const font = fontByFamily(t.font) ?? FONTS[0];
   const num = (
     label: ReactNode,
     value: number,
-    apply: (v: number) => Partial<TextProps>,
+    apply: (v: number) => Parts<TextProps>,
     min: number,
     max: number,
     opts: { scale?: number; suffix?: string; precision?: number; def?: number } = {},
@@ -1481,11 +1483,11 @@ function TextSection({ clip }: { clip: Clip }) {
             }))}
             onChange={(family) => {
               const next = fontByFamily(family)!;
+              const nearest = (a: number, b: number) =>
+                Math.abs(b - t.weight) < Math.abs(a - t.weight) ? b : a;
               set({
                 font: family,
-                weight: next.weights.includes(t.weight)
-                  ? t.weight
-                  : next.weights.reduce((a, b) => (Math.abs(b - t.weight) < Math.abs(a - t.weight) ? b : a)),
+                ...(!next.weights.includes(t.weight) && { weight: next.weights.reduce(nearest) }),
               });
             }}
           />
@@ -1559,7 +1561,7 @@ function TextSection({ clip }: { clip: Clip }) {
         <Row label="Gradient">
           <Switch
             checked={t.gradient.enabled}
-            onChange={(enabled) => set({ gradient: { ...t.gradient, enabled } })}
+            onChange={(enabled) => set({ gradient: { enabled } })}
             label="Gradient fill"
           />
         </Row>
@@ -1568,34 +1570,27 @@ function TextSection({ clip }: { clip: Clip }) {
             <Row label={part('Gradient', 'From')}>
               <ColorField
                 value={t.gradient.from}
-                onChange={(from) => set({ gradient: { ...t.gradient, from } }, true)}
+                onChange={(from) => set({ gradient: { from } }, true)}
                 onStart={beginGesture}
               />
             </Row>
             <Row label={part('Gradient', 'To')}>
               <ColorField
                 value={t.gradient.to}
-                onChange={(to) => set({ gradient: { ...t.gradient, to } }, true)}
+                onChange={(to) => set({ gradient: { to } }, true)}
                 onStart={beginGesture}
               />
             </Row>
-            {num(
-              part('Gradient', 'Angle'),
-              t.gradient.angle,
-              (angle) => ({ gradient: { ...t.gradient, angle } }),
-              0,
-              360,
-              {
-                precision: 0,
-                suffix: '°',
-              },
-            )}
+            {num(part('Gradient', 'Angle'), t.gradient.angle, (angle) => ({ gradient: { angle } }), 0, 360, {
+              precision: 0,
+              suffix: '°',
+            })}
           </div>
         )}
         <Row label="Outline">
           <Switch
             checked={t.stroke.enabled}
-            onChange={(enabled) => set({ stroke: { ...t.stroke, enabled } })}
+            onChange={(enabled) => set({ stroke: { enabled } })}
             label="Outline"
           />
         </Row>
@@ -1604,27 +1599,20 @@ function TextSection({ clip }: { clip: Clip }) {
             <Row label={part('Outline', 'Colour')}>
               <ColorField
                 value={t.stroke.color}
-                onChange={(color) => set({ stroke: { ...t.stroke, color } }, true)}
+                onChange={(color) => set({ stroke: { color } }, true)}
                 onStart={beginGesture}
               />
             </Row>
-            {num(
-              part('Outline', 'Width'),
-              t.stroke.width,
-              (width) => ({ stroke: { ...t.stroke, width } }),
-              0,
-              0.3,
-              {
-                scale: 100,
-                precision: 1,
-              },
-            )}
+            {num(part('Outline', 'Width'), t.stroke.width, (width) => ({ stroke: { width } }), 0, 0.3, {
+              scale: 100,
+              precision: 1,
+            })}
           </div>
         )}
         <Row label="Shadow">
           <Switch
             checked={t.shadow.enabled}
-            onChange={(enabled) => set({ shadow: { ...t.shadow, enabled } })}
+            onChange={(enabled) => set({ shadow: { enabled } })}
             label="Shadow"
           />
         </Row>
@@ -1633,31 +1621,24 @@ function TextSection({ clip }: { clip: Clip }) {
             <Row label={part('Shadow', 'Colour')}>
               <ColorField
                 value={t.shadow.color}
-                onChange={(color) => set({ shadow: { ...t.shadow, color } }, true)}
+                onChange={(color) => set({ shadow: { color } }, true)}
                 onStart={beginGesture}
               />
             </Row>
-            {num(
-              part('Shadow', 'Opacity'),
-              t.shadow.opacity,
-              (opacity) => ({ shadow: { ...t.shadow, opacity } }),
-              0,
-              1,
-              {
-                scale: 100,
-                precision: 0,
-                suffix: '%',
-              },
-            )}
-            {num(part('Shadow', 'Blur'), t.shadow.blur, (blur) => ({ shadow: { ...t.shadow, blur } }), 0, 1, {
+            {num(part('Shadow', 'Opacity'), t.shadow.opacity, (opacity) => ({ shadow: { opacity } }), 0, 1, {
+              scale: 100,
+              precision: 0,
+              suffix: '%',
+            })}
+            {num(part('Shadow', 'Blur'), t.shadow.blur, (blur) => ({ shadow: { blur } }), 0, 1, {
               scale: 100,
               precision: 0,
             })}
-            {num(part('Shadow', 'Offset X'), t.shadow.x, (x) => ({ shadow: { ...t.shadow, x } }), -0.5, 0.5, {
+            {num(part('Shadow', 'Offset X'), t.shadow.x, (x) => ({ shadow: { x } }), -0.5, 0.5, {
               scale: 100,
               precision: 0,
             })}
-            {num(part('Shadow', 'Offset Y'), t.shadow.y, (y) => ({ shadow: { ...t.shadow, y } }), -0.5, 0.5, {
+            {num(part('Shadow', 'Offset Y'), t.shadow.y, (y) => ({ shadow: { y } }), -0.5, 0.5, {
               scale: 100,
               precision: 0,
             })}
@@ -1666,7 +1647,7 @@ function TextSection({ clip }: { clip: Clip }) {
         <Row label="Background">
           <Switch
             checked={t.bg.enabled}
-            onChange={(enabled) => set({ bg: { ...t.bg, enabled } })}
+            onChange={(enabled) => set({ bg: { enabled } })}
             label="Background box"
           />
         </Row>
@@ -1675,41 +1656,27 @@ function TextSection({ clip }: { clip: Clip }) {
             <Row label={part('Background', 'Colour')}>
               <ColorField
                 value={t.bg.color}
-                onChange={(color) => set({ bg: { ...t.bg, color } }, true)}
+                onChange={(color) => set({ bg: { color } }, true)}
                 onStart={beginGesture}
               />
             </Row>
-            {num(
-              part('Background', 'Opacity'),
-              t.bg.opacity,
-              (opacity) => ({ bg: { ...t.bg, opacity } }),
-              0,
-              1,
-              {
-                scale: 100,
-                precision: 0,
-                suffix: '%',
-              },
-            )}
-            {num(part('Background', 'Padding X'), t.bg.padX, (padX) => ({ bg: { ...t.bg, padX } }), 0, 2, {
+            {num(part('Background', 'Opacity'), t.bg.opacity, (opacity) => ({ bg: { opacity } }), 0, 1, {
+              scale: 100,
+              precision: 0,
+              suffix: '%',
+            })}
+            {num(part('Background', 'Padding X'), t.bg.padX, (padX) => ({ bg: { padX } }), 0, 2, {
               scale: 100,
               precision: 0,
             })}
-            {num(part('Background', 'Padding Y'), t.bg.padY, (padY) => ({ bg: { ...t.bg, padY } }), 0, 2, {
+            {num(part('Background', 'Padding Y'), t.bg.padY, (padY) => ({ bg: { padY } }), 0, 2, {
               scale: 100,
               precision: 0,
             })}
-            {num(
-              part('Background', 'Corners'),
-              t.bg.radius,
-              (radius) => ({ bg: { ...t.bg, radius } }),
-              0,
-              1.5,
-              {
-                scale: 100,
-                precision: 0,
-              },
-            )}
+            {num(part('Background', 'Corners'), t.bg.radius, (radius) => ({ bg: { radius } }), 0, 1.5, {
+              scale: 100,
+              precision: 0,
+            })}
           </div>
         )}
       </Section>
@@ -1718,11 +1685,11 @@ function TextSection({ clip }: { clip: Clip }) {
           <Select
             value={t.animIn.type}
             options={TEXT_ANIMATIONS.map((a) => ({ value: a.id, label: a.name }))}
-            onChange={(type) => set({ animIn: { ...t.animIn, type } })}
+            onChange={(type) => set({ animIn: { type } })}
           />
           <NumberField
             value={t.animIn.duration}
-            onChange={(d) => set({ animIn: { ...t.animIn, duration: Math.round(d) } }, true)}
+            onChange={(d) => set({ animIn: { duration: Math.round(d) } }, true)}
             onStart={beginGesture}
             min={1}
             max={clip.duration}
@@ -1735,11 +1702,11 @@ function TextSection({ clip }: { clip: Clip }) {
           <Select
             value={t.animOut.type}
             options={TEXT_ANIMATIONS.map((a) => ({ value: a.id, label: a.name }))}
-            onChange={(type) => set({ animOut: { ...t.animOut, type } })}
+            onChange={(type) => set({ animOut: { type } })}
           />
           <NumberField
             value={t.animOut.duration}
-            onChange={(d) => set({ animOut: { ...t.animOut, duration: Math.round(d) } }, true)}
+            onChange={(d) => set({ animOut: { duration: Math.round(d) } }, true)}
             onStart={beginGesture}
             min={1}
             max={clip.duration}
@@ -1766,8 +1733,8 @@ const WEIGHT_NAMES: Record<number, string> = {
 function ShapeSection({ clip }: { clip: Clip }) {
   const sh = clip.shape!;
   const ids = [clip.id];
-  const set = (patch: Partial<ShapeProps>, merge = false) =>
-    patchClips(ids, (c) => ({ shape: { ...(c.shape ?? DEFAULT_SHAPE), ...patch } }), merge);
+  const set = (parts: Parts<ShapeProps>, merge = false) =>
+    patchClips(ids, (c) => ({ shape: withParts(c.shape ?? DEFAULT_SHAPE, parts) }), merge);
   const open = sh.kind === 'line' || sh.kind === 'arrow';
   const num = (
     label: string,
@@ -1827,7 +1794,7 @@ function ShapeSection({ clip }: { clip: Clip }) {
           <Row label="Gradient">
             <Switch
               checked={sh.gradient.enabled}
-              onChange={(enabled) => set({ gradient: { ...sh.gradient, enabled } })}
+              onChange={(enabled) => set({ gradient: { enabled } })}
               label="Gradient fill"
             />
           </Row>
@@ -1836,14 +1803,14 @@ function ShapeSection({ clip }: { clip: Clip }) {
               <Row label={part('Gradient', 'From')}>
                 <ColorField
                   value={sh.gradient.from}
-                  onChange={(from) => set({ gradient: { ...sh.gradient, from } }, true)}
+                  onChange={(from) => set({ gradient: { from } }, true)}
                   onStart={beginGesture}
                 />
               </Row>
               <Row label={part('Gradient', 'To')}>
                 <ColorField
                   value={sh.gradient.to}
-                  onChange={(to) => set({ gradient: { ...sh.gradient, to } }, true)}
+                  onChange={(to) => set({ gradient: { to } }, true)}
                   onStart={beginGesture}
                 />
               </Row>
@@ -1864,8 +1831,8 @@ function ShapeSection({ clip }: { clip: Clip }) {
 function SolidSection({ clip }: { clip: Clip }) {
   const sh = clip.shape ?? DEFAULT_SHAPE;
   const ids = [clip.id];
-  const set = (patch: Partial<ShapeProps>, merge = false) =>
-    patchClips(ids, (c) => ({ shape: { ...(c.shape ?? DEFAULT_SHAPE), ...patch } }), merge);
+  const set = (parts: Parts<ShapeProps>, merge = false) =>
+    patchClips(ids, (c) => ({ shape: withParts(c.shape ?? DEFAULT_SHAPE, parts) }), merge);
   return (
     <Section id="solid" title="Solid">
       <Row label="Colour">
@@ -1874,7 +1841,7 @@ function SolidSection({ clip }: { clip: Clip }) {
       <Row label="Gradient">
         <Switch
           checked={sh.gradient.enabled}
-          onChange={(enabled) => set({ gradient: { ...sh.gradient, enabled } })}
+          onChange={(enabled) => set({ gradient: { enabled } })}
           label="Gradient"
         />
       </Row>
@@ -1883,14 +1850,14 @@ function SolidSection({ clip }: { clip: Clip }) {
           <Row label={part('Gradient', 'From')}>
             <ColorField
               value={sh.gradient.from}
-              onChange={(from) => set({ gradient: { ...sh.gradient, from } }, true)}
+              onChange={(from) => set({ gradient: { from } }, true)}
               onStart={beginGesture}
             />
           </Row>
           <Row label={part('Gradient', 'To')}>
             <ColorField
               value={sh.gradient.to}
-              onChange={(to) => set({ gradient: { ...sh.gradient, to } }, true)}
+              onChange={(to) => set({ gradient: { to } }, true)}
               onStart={beginGesture}
             />
           </Row>
@@ -1899,7 +1866,7 @@ function SolidSection({ clip }: { clip: Clip }) {
               value={sh.gradient.angle}
               min={0}
               max={360}
-              onChange={(angle) => set({ gradient: { ...sh.gradient, angle } }, true)}
+              onChange={(angle) => set({ gradient: { angle } }, true)}
               onStart={beginGesture}
             />
           </Row>
@@ -1928,8 +1895,14 @@ function TransitionInspector({
   }
   const def = getTransitionDef(t.type);
   const fps = settings.fpsNum / settings.fpsDen;
-  const write = (next: Transition, merge = false) =>
-    patchClips([clip.id], side === 'in' ? { transIn: next } : { transOut: next }, merge);
+  const field = side === 'in' ? 'transIn' : 'transOut';
+  /** What the settings of a transition mean hangs on its type: they are set on the one shown, or not at all. */
+  const set = (parts: Parts<Transition>, merge = false) =>
+    patchClips(
+      [clip.id],
+      ({ [field]: now }) => (now?.type === t.type ? { [field]: withParts(now, parts) } : {}),
+      merge,
+    );
   return (
     <div className="rows">
       <Section id="transition" title={def?.name ?? t.type}>
@@ -1946,7 +1919,9 @@ function TransitionInspector({
               const params: Transition['params'] = {};
               for (const p of nd?.params ?? [])
                 params[p.key] = Array.isArray(p.default) ? [...p.default] : p.default;
-              write({ type, duration: t.duration, params });
+              patchClips([clip.id], ({ [field]: now }) =>
+                now ? { [field]: { type, duration: now.duration, params } } : {},
+              );
             }}
           />
         </Row>
@@ -1956,12 +1931,12 @@ function TransitionInspector({
             min={1}
             max={max}
             step={1}
-            onChange={(d) => write({ ...t, duration: Math.round(d) }, true)}
+            onChange={(d) => set({ duration: Math.round(d) }, true)}
             onStart={beginGesture}
           />
           <NumberField
             value={t.duration / fps}
-            onChange={(s) => write({ ...t, duration: Math.min(max, Math.max(1, Math.round(s * fps))) }, true)}
+            onChange={(s) => set({ duration: Math.min(max, Math.max(1, Math.round(s * fps))) }, true)}
             onStart={beginGesture}
             min={1 / fps}
             max={max / fps}
@@ -1975,15 +1950,15 @@ function TransitionInspector({
             key={p.key}
             def={p}
             value={t.params[p.key]}
-            onNumber={(v) => write({ ...t, params: { ...t.params, [p.key]: v } }, true)}
-            onValue={(v, merge) => write({ ...t, params: { ...t.params, [p.key]: v } }, merge)}
+            onNumber={(v) => set({ params: { [p.key]: v } }, true)}
+            onValue={(v, merge) => set({ params: { [p.key]: v } }, merge)}
           />
         ))}
         <Button
           variant="danger"
           icon={<Trash2 />}
           onClick={() => {
-            patchClips([clip.id], side === 'in' ? { transIn: null } : { transOut: null });
+            patchClips([clip.id], { [field]: null });
             useUI.getState().set({ selectedTransition: null, selection: [clip.id] });
           }}
         >
