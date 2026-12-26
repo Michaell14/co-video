@@ -16,6 +16,7 @@ import {
   type Project,
 } from '@tandem/core';
 import { clipsAtFrame } from './edits';
+import { isSmall } from './overlays';
 
 /** Whether a clip has a picture a look can lie over. */
 export const hasPicture = (c: Clip): boolean => c.type !== 'audio';
@@ -36,8 +37,9 @@ export interface LookTargets {
  * The clips a look that is chosen now goes on: the selected ones that have a picture. With none
  * selected it is the topmost video, picture or compound clip that is seen with the playhead at
  * `frame` (at the very end of the film that is the last frame, see `pictureFrame`), because whoever
- * wants a look means the film and not the title that happens to lie over it; only where there is no
- * such clip is it the topmost title, shape or adjustment layer. Locked tracks are left out.
+ * wants a look means the film and not the title that happens to lie over it, nor the logo in its
+ * corner; only where there is no such clip is it the topmost title, shape or adjustment layer. Locked
+ * tracks are left out.
  */
 export function lookTargets(p: Project, selection: readonly ID[], frame: number): LookTargets {
   const free = (c: Clip): boolean => !p.tracks[c.trackId]?.locked;
@@ -46,11 +48,12 @@ export function lookTargets(p: Project, selection: readonly ID[], frame: number)
     const clips = chosen.filter(free).map((c) => c.id);
     return { clips, found: false, locked: !clips.length };
   }
-  const seen = clipsAtFrame(p, pictureFrame(p, frame)).filter(
-    (c) => hasPicture(c) && c.enabled && !p.tracks[c.trackId]?.hidden,
-  );
-  // Where the film is there and its tracks are locked, the title over it is still not what is meant.
-  const meant = seen.some(isFilm) ? seen.filter(isFilm) : seen;
+  const at = pictureFrame(p, frame);
+  const seen = clipsAtFrame(p, at).filter((c) => hasPicture(c) && c.enabled && !p.tracks[c.trackId]?.hidden);
+  // Where the film is there and its tracks are locked, what lies over it is still not what is meant.
+  const film = seen.filter(isFilm);
+  const large = film.filter((c) => !isSmall(p, c, at));
+  const meant = [large, film, seen].find((some) => some.length) ?? [];
   const clip = meant.find(free);
   return { clips: clip ? [clip.id] : [], found: true, locked: !clip && seen.length > 0 };
 }

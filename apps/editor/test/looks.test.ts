@@ -70,6 +70,17 @@ describe('the clips a look goes on', () => {
     expect(lookTargets(p, ['sound'], 150)).toEqual({ clips: ['two'], found: true, locked: false });
   });
 
+  it('with none selected are not the logo in its corner, nor when the film under it is locked', () => {
+    const { p, below } = film();
+    const corner = change(p, 'logo', { scaleX: 0.2, scaleY: 0.2, x: 0.38, y: -0.38 });
+    expect(lookTargets(corner, [], 60).clips).toEqual(['one']);
+    expect(lookTargets(corner, ['logo'], 60).clips).toEqual(['logo']);
+    const locked = applyEdits(corner, [{ op: 'updateTrack', id: below.id, patch: { locked: true } }]);
+    expect(lookTargets(locked, [], 60)).toEqual({ clips: [], found: true, locked: true });
+    // With nothing else of the film there it is what is meant.
+    expect(lookTargets(change(corner, 'one', { enabled: false }), [], 60).clips).toEqual(['logo']);
+  });
+
   it('are the last ones of the film with the playhead at its very end, where the last picture stays', () => {
     const { p } = film();
     expect(lookTargets(change(p, 'layer', { duration: 200 }), [], 200).clips).toEqual(['two']);
