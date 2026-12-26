@@ -115,8 +115,14 @@ test.describe('restoring a version with others in the project', () => {
     await ada.page.unroute('**/versions');
     await cutWire(ada.page);
     await addTitle(ada.page, 'Still on its way', 400);
+    await ada.page.getByRole('textbox', { name: 'Version name' }).fill('Not all of it');
+    await ada.page.keyboard.press('Enter');
+    await expect(notice(ada.page, 'No version was saved')).toContainText('have not reached the server yet');
+    await expect(ada.page.locator('.version', { hasText: 'Not all of it' })).toHaveCount(0);
     await restore();
-    await expect(notice(ada.page, 'your last changes have not reached the server yet')).toBeVisible();
+    await expect(
+      notice(ada.page, 'Nothing was restored: your last changes have not reached the server yet'),
+    ).toBeVisible();
     expect(await titles(ada.page)).toEqual(['Later work', 'Opening', 'Still on its way']);
     await mendWire(ada.page);
     await expect(status(ada.page)).toHaveText('All changes synced', { timeout: 40_000 });

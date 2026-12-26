@@ -1503,7 +1503,8 @@ top bar reads “Newer version: view only”.
 through `Session.replaceProject`, the one place that swaps everything a project holds: it keeps
 what is known about uploads, follows a change of frame rate (comments, playhead and range move
 with it) and files the whole thing as one undo step. Restoring a version of a shared project first
-has the server save the present state as one, and does nothing when that fails.
+has the server save the present state as one, and does nothing when that fails. What the server saves
+is its own copy, so both saving and restoring wait until it has the last changes (`whenSettled`).
 
 **Upload flags.** `uploaded` on an asset is what tells everyone else that the file can be fetched,
 and the document can be behind the server: a version from before an upload finished brings the

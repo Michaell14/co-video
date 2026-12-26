@@ -18,7 +18,7 @@ import './collab.css';
 const savedAt = (time: number): string =>
   new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-/** How long restoring waits for the server to have the last changes of this person. */
+/** How long a version waits for the server to have the last changes of this person. */
 const SETTLE_MS = 8000;
 /** As long as the server lets the name of a version be. */
 const MAX_VERSION_NAME = 200;
@@ -57,6 +57,7 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
   const list = useRef<HTMLDivElement>(null);
   const { token, server } = session;
   const where = useServerName();
+  const late = `your last changes have not reached ${where.short} yet. Try again.`;
 
   const load = () => {
     if (!token || !server || !meta.shared) return;
@@ -77,6 +78,12 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
     if (!token || !server || saving || restoring !== null || deleting !== null) return;
     setSaving(true);
     try {
+      // It is the server's copy that is saved, and a line that has died without a word leaves the
+      // way to ask for it open.
+      if (!(await session.whenSettled(SETTLE_MS))) {
+        toast(`No version was saved: ${late}`, 'error');
+        return;
+      }
       await server.saveVersion(
         session.id,
         token,
@@ -116,7 +123,7 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
       // What is replaced is saved first, and it is the server's copy that is saved: what was made
       // here a moment ago has to be in it. Without that nothing is replaced.
       if (!(await session.whenSettled(SETTLE_MS))) {
-        toast('Nothing was restored: your last changes have not reached the server yet. Try again.', 'error');
+        toast(`Nothing was restored: ${late}`, 'error');
         return;
       }
       try {
