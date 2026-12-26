@@ -685,7 +685,7 @@ test.describe('projects, links and media', () => {
     await v.reload();
     await editorReady(v);
     expect(await meta(v)).toMatchObject({ role: 'viewer', shared: true, online: false });
-    await expect(v.locator('.conn')).toContainText('View-only access');
+    await expect(v.locator('.conn')).toHaveText('Offline, showing the last state · view only');
     await v.evaluate(() => (window as any).tandem.cmd.addText({ content: 'Not allowed' }));
     await v.keyboard.press('Control+a');
     await v.keyboard.press('Delete');
@@ -824,7 +824,7 @@ test.describe('projects, links and media', () => {
     expect(await toastCount(b, 'The collaboration server is busy. Still trying to connect…')).toBe(1);
     await chip.hover();
     await expect(b.getByRole('tooltip')).toHaveText(
-      'The collaboration server is busy: it answers, but has not let this project in yet. Your edits are kept on this device and sync as soon as it does.',
+      'The collaboration server is busy: it answers, but has not let this project in yet. Your changes are kept on this device and sync as soon as it does.',
     );
     await b.mouse.move(720, 450);
 

@@ -162,6 +162,12 @@ export function usePeers(): RemotePeer[] {
   return useSyncExternalStore(s.peers.subscribe, s.peers.get);
 }
 
+/** Those of them who left a moment ago. */
+export function useDeparted(): RemotePeer[] {
+  const s = useSession();
+  return useSyncExternalStore(s.departed.subscribe, s.departed.get);
+}
+
 export function useComments(): Comment[] {
   const s = useSession();
   return useSyncExternalStore(s.review.subscribe, s.review.get);

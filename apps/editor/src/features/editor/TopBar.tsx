@@ -25,10 +25,11 @@ import {
   Undo2,
 } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { canEdit, describeSettings, initials, type Role } from '@tandem/core';
+import { canEdit, describeSettings, initials, type PresenceUser, type Role } from '@tandem/core';
 import { Logo, navigate } from '../../App';
 import {
   useComments,
+  useDeparted,
   usePeers,
   useProject,
   useServerName,
@@ -50,7 +51,7 @@ import { usingKeyboard } from '../../ui/layers';
 import { inside, openedBy } from '../collab/place';
 import { openGuide } from '../guide/state';
 import { askToDeleteForEveryone, ownsProject } from '../home/deletion';
-import { useLasting } from '../share/useLasting';
+import { lineLabel, lineTip, roleBehind, useConnection, useConnectionNews } from './connection';
 
 /** What a person in the project may do, as the Share dialog words the access a link gives. */
 const ACCESS: Record<Role, string> = {
@@ -139,6 +140,8 @@ export function TopBar() {
   // The project is on somebody's computer, and that is out of reach: a matter of its own, which the
   // Share dialog has the way out of.
   const away = isHosted() && meta.shared && meta.away !== null && meta.notSaving === null;
+  const connection = useConnection();
+  const { line } = connection;
   const status = !meta.shared
     ? meta.refusedLink !== null
       ? 'refused'
@@ -149,11 +152,9 @@ export function TopBar() {
       ? 'away'
       : meta.notSaving !== null
         ? 'unsaved'
-        : !session.canEdit
+        : outdated || (!session.canEdit && line === 'connected')
           ? 'readonly'
-          : meta.busy && meta.status !== 'connected'
-            ? 'waiting'
-            : meta.status;
+          : line;
   // Edits reach the others at once, media only when its upload is through: say which it is.
   const media = useUploads();
   const uploads = status === 'connected' ? media : 'done';
@@ -167,30 +168,18 @@ export function TopBar() {
     status === 'local'
       ? 'Saved on this device'
       : status === 'away'
-        ? awayLabel(session.whereabouts?.whose === 'mine', canEdit(meta.role))
+        ? awayLabel(session.whereabouts?.whose === 'mine', canEdit(meta.role)) + roleBehind(meta.role)
         : status === 'refused'
           ? 'Not syncing: link refused'
           : status === 'unsaved'
             ? unsavedLabel
-            : status === 'readonly'
-              ? outdated
-                ? 'Newer version: view only'
-                : meta.role === 'commenter'
-                  ? 'Comment-only access'
-                  : 'View-only access'
-              : status === 'connected'
-                ? uploads === 'stopped'
-                  ? 'Media not uploaded'
-                  : uploads === 'running'
-                    ? 'Uploading media…'
-                    : 'All changes synced'
-                : status === 'waiting'
-                  ? `Waiting for ${server.short} — changes will sync`
-                  : status === 'connecting'
-                    ? 'Reconnecting…'
-                    : isHosted()
-                      ? 'Connecting…'
-                      : 'Offline — changes will sync';
+            : status === 'readonly' && outdated
+              ? 'Newer version: view only'
+              : uploads === 'stopped'
+                ? 'Media not uploaded'
+                : uploads === 'running'
+                  ? 'Uploading media…'
+                  : lineLabel(connection, meta.role, server);
   const statusTip =
     status === 'refused'
       ? `${atStart(server.short)} did not accept this project’s link. Open Share to try it again.`
@@ -200,13 +189,12 @@ export function TopBar() {
           ? NEWER_NOTICE
           : status === 'unsaved'
             ? (meta.notSaving ?? statusLabel)
-            : status === 'waiting'
-              ? `${atStart(server.full)} is busy: it answers, but has not let this project in yet. Your edits are kept on this device and sync as soon as it does.`
-              : uploads === 'stopped'
-                ? `Your edits are synced, but some media has not reached ${server.short}. The media pool marks the files; click a mark to try again.`
-                : uploads === 'running'
-                  ? 'Your edits are synced. Collaborators see the media as soon as its upload is through.'
-                  : statusLabel;
+            : uploads === 'stopped'
+              ? `Your edits are synced, but some media has not reached ${server.short}. The media pool marks the files; click a mark to try again.`
+              : uploads === 'running'
+                ? 'Collaborators see the media as soon as its upload is through. Your edits reach them at once.'
+                : (lineTip(connection, meta.role, server) ?? statusLabel);
+  useConnectionNews(connection, away ? statusTip : null, sharing);
 
   return (
     <header className="topbar">
@@ -421,15 +409,21 @@ export function TopBar() {
             {...tip(statusTip)}
           >
             <i />
-            <span>{statusLabel}</span>
+            <StatusText>{statusLabel}</StatusText>
           </button>
         ) : (
-          <div className="conn" data-status={status} data-uploads={uploads} {...tip(statusTip)}>
+          <div
+            className="conn"
+            data-status={status}
+            data-uploads={uploads}
+            data-newer={status === 'readonly' && outdated}
+            data-syncing={status === 'connected' && !connection.settled}
+            {...tip(statusTip)}
+          >
             <i />
-            <span>{statusLabel}</span>
+            <StatusText>{statusLabel}</StatusText>
           </div>
         )}
-        <AwayNews away={away} said={statusTip} quiet={sharing} />
         <Presence />
         <IconButton
           label="Comments"
@@ -471,25 +465,14 @@ function useUploads(): 'done' | 'running' | 'stopped' {
 }
 
 /**
- * Tells whoever listens that the computer the project is on has gone, and that it is back. Both
- * happen by themselves. A break that is over in a moment is not told of, and what happens under the
- * Share dialog (`quiet`) is said there.
+ * The words of the status, which are there to be found and are not read out as they change: they do
+ * so with every edit. What is worth a word of its own, a notice says, and that is read out.
  */
-function AwayNews({ away, said, quiet }: { away: boolean; said: string; quiet: boolean }) {
-  const gone = useLasting(away, 3000);
-  const was = useRef(false);
-  const [news, setNews] = useState('');
-  useEffect(() => {
-    if (was.current === gone) return;
-    was.current = gone;
-    setNews(quiet ? '' : gone ? said : 'Connected again.');
-  }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <span className="sr-only" role="status">
-      {news}
-    </span>
-  );
-}
+const StatusText = ({ children }: { children: string }) => (
+  <span role="status" aria-live="off">
+    {children}
+  </span>
+);
 
 function Presence() {
   const session = useSession();
@@ -503,9 +486,13 @@ function Presence() {
   // One avatar per person even if they have several tabs open.
   const seen = new Set<string>();
   const unique = peers.filter((p) => (seen.has(p.user.id) ? false : (seen.add(p.user.id), true)));
+  // Somebody who stumbles over their network keeps their place in the row until they are back.
+  const left = useDeparted();
+  const row = [...unique, ...left].sort((a, b) => a.clientId - b.clientId);
   return (
     <div className="avatars" aria-label="People in this project">
-      {unique.slice(0, 6).map((p) => {
+      {row.slice(0, 6).map((p) => {
+        if (left.includes(p)) return <Left key={p.clientId} user={p.user} />;
         const place = inside(openedBy(project, p));
         return (
           <button
@@ -528,9 +515,9 @@ function Presence() {
           </button>
         );
       })}
-      {unique.length > 6 && (
+      {row.length > 6 && (
         <span className="avatar" style={{ background: 'var(--bg-6)', color: 'var(--fg-1)' }}>
-          +{unique.length - 6}
+          +{row.length - 6}
         </span>
       )}
       <button
@@ -544,3 +531,17 @@ function Presence() {
     </div>
   );
 }
+
+/** The face of somebody who left a moment ago: there is nobody to follow, and they may be back. */
+const Left = ({ user }: { user: PresenceUser }) => (
+  <span
+    className="avatar"
+    role="img"
+    aria-label={`${user.name} is not connected right now`}
+    data-left
+    style={{ background: user.color }}
+    {...tip(`${user.name} is not connected right now`)}
+  >
+    {initials(user.name)}
+  </span>
+);

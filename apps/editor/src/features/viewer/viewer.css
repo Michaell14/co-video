@@ -253,6 +253,14 @@ textarea.title-edit::selection {
   box-shadow: var(--shadow-2);
   animation: pop-in var(--dur-2) var(--ease-out);
 }
+/* Whoever is followed is away for a moment, and waited for. */
+.following[data-waiting='true'] {
+  background: color-mix(in srgb, var(--c) 45%, var(--bg-4));
+  color: var(--fg-1);
+}
+.following[data-waiting='true'] button {
+  background: color-mix(in srgb, var(--fg-1) 16%, transparent);
+}
 .following__who,
 .following__place {
   min-width: 0;

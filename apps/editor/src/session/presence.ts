@@ -12,7 +12,9 @@ import {
   colorForId,
   hexColor,
   MAIN,
+  type ID,
   type PresenceCursor,
+  type PresenceNews,
   type PresenceState,
   type PresenceUser,
   type Role,
@@ -40,6 +42,10 @@ export const MAX_SELECTION = 100;
 export const MAX_DRAGGING = 50;
 /** A display name is a label on a cursor and a tooltip on an avatar. */
 export const MAX_NAME = 60;
+/** News somebody has at one time. Each is said for some seconds, and is one notice on every screen. */
+export const MAX_NEWS = 8;
+/** Files somebody says they are sending. A few are at a time, and the others wait at 0. */
+export const MAX_UPLOADS = 100;
 
 /** Longer than any id the editor makes; anything beyond it is not an id. */
 const MAX_ID = 64;
@@ -58,15 +64,21 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 const frame = (v: number): number => Math.min(Math.max(v, 0), MAX_FRAME);
 const unit = (v: number): number => Math.min(Math.max(v, 0), 1);
 
+/** One line of a person's own words: a name of theirs, or of something of theirs. */
+const line = (v: string, max: number): string =>
+  // Cut first: the pattern must not be run over megabytes that are thrown away anyway.
+  Array.from(
+    v
+      .slice(0, 4 * max)
+      .replace(/\s+/g, ' ')
+      .trim(),
+  )
+    .slice(0, max)
+    .join('');
+
 /** A display name: one line of bounded length, or the stand-in when there is none to show. */
 export function displayName(v: unknown): string {
-  if (typeof v !== 'string') return UNNAMED;
-  // Cut first: the pattern must not be run over megabytes that are thrown away anyway.
-  const name = v
-    .slice(0, 4 * MAX_NAME)
-    .replace(/\s+/g, ' ')
-    .trim();
-  return Array.from(name).slice(0, MAX_NAME).join('') || UNNAMED;
+  return typeof v === 'string' ? line(v, MAX_NAME) || UNNAMED : UNNAMED;
 }
 
 /** Who a state, or this browser's stored profile, says it is. Null without an id to tell people apart by. */
@@ -88,6 +100,29 @@ function readDrag(v: unknown): Drag | null {
   return { id: v.id, trackId: v.trackId, start: frame(v.start), duration: frame(v.duration) };
 }
 
+function readNews(v: unknown): PresenceNews | null {
+  if (!isObj(v) || !isId(v.id)) return null;
+  const { id, kind } = v;
+  if (kind === 'moved' || kind === 'took') {
+    const ids = readList(v.ids, MAX_SELECTION, (one) => (isId(one) ? one : null));
+    return ids.length ? { id, kind, ids } : null;
+  }
+  if (kind !== 'restored' && kind !== 'replaced') return null;
+  return typeof v.name === 'string' ? { id, kind, name: line(v.name, 2 * MAX_NAME) } : null;
+}
+
+/** How far each file is that somebody is sending, or null when they are sending none. */
+function readUploads(v: unknown): Record<ID, number> | null {
+  if (!isObj(v)) return null;
+  const out: [ID, number][] = [];
+  for (const id in v) {
+    if (out.length === MAX_UPLOADS) break;
+    const part = v[id];
+    if (isId(id) && isNum(part)) out.push([id, unit(part)]);
+  }
+  return out.length ? Object.fromEntries(out) : null;
+}
+
 /** The first `max` entries of a list that `read` can make something of. Anything else is no list. */
 function readList<T>(v: unknown, max: number, read: (item: unknown) => T | null): T[] {
   const out: T[] = [];
@@ -106,6 +141,8 @@ export function readPresence(raw: unknown): PresenceState | null {
   const user = readUser(raw.user);
   if (!user) return null;
   const role: Role = isRole(raw.role) ? raw.role : 'viewer';
+  const news = readList(raw.news, MAX_NEWS, readNews);
+  const uploads = readUploads(raw.uploads);
   return {
     user,
     role,
@@ -119,6 +156,8 @@ export function readPresence(raw: unknown): PresenceState | null {
     // Someone who does not say which compound clip they have open is on the main timeline: a
     // client from before compound clips never says, and anything that is not an id says nothing.
     ...(isId(raw.seq) && raw.seq !== MAIN ? { seq: raw.seq } : {}),
+    ...(news.length ? { news } : {}),
+    ...(uploads ? { uploads } : {}),
   };
 }
 
@@ -189,11 +228,16 @@ export class PeerList {
  * playhead included, so the lists in it stay short: peers only draw outlines and ghosts from them.
  */
 export function published(state: PresenceState): PresenceState {
-  const { selection, dragging } = state;
-  if (selection.length <= MAX_SELECTION && (dragging?.length ?? 0) <= MAX_DRAGGING) return state;
+  const { selection, dragging, news } = state;
+  const long = (clips: readonly unknown[]): boolean => clips.length > MAX_SELECTION;
+  const many = news?.some((item) => 'ids' in item && long(item.ids));
+  if (!long(selection) && (dragging?.length ?? 0) <= MAX_DRAGGING && !many) return state;
   return {
     ...state,
     selection: selection.slice(0, MAX_SELECTION),
     dragging: dragging && dragging.slice(0, MAX_DRAGGING),
+    ...(many && {
+      news: news?.map((item) => ('ids' in item ? { ...item, ids: item.ids.slice(0, MAX_SELECTION) } : item)),
+    }),
   };
 }

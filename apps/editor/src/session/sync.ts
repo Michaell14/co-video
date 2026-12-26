@@ -1,6 +1,7 @@
 /**
  * WebSocket sync provider speaking the y-websocket wire protocol, with capability-token auth,
- * automatic reconnection and awareness (presence) relay.
+ * automatic reconnection and awareness (presence) relay. Whether the server is still there, and
+ * has what it was sent, is asked of it now and then: see `Pulse`.
  *
  * Every connection names the newest layout of the project document this build reads. A server
  * whose document is written in a newer one keeps the document from it (close code 4426), and
@@ -25,6 +26,7 @@ import {
   WS_SCHEMA_PARAM,
   type ControlMessage,
 } from '@tandem/core';
+import { Pulse } from './pulse';
 
 export type SyncStatus = 'offline' | 'connecting' | 'connected';
 
@@ -33,6 +35,11 @@ interface Options {
   onStatus?: (status: SyncStatus) => void;
   onControl?: (msg: ControlMessage) => void;
   onSynced?: () => void;
+  /**
+   * Called when `settled` changes: whether the server is known to have every change of this client,
+   * and to be there. It stops being so with every change, until the server has answered after it.
+   */
+  onSettled?: (settled: boolean) => void;
   /**
    * Called each time the socket fails to open once it has failed a few times in a row. The server
    * is turning the connection away, and a browser is not told why: the token may be bad or the
@@ -85,6 +92,15 @@ export const PATIENT_RETRY_MS = 60_000;
  * as taken. The server refuses within one round trip of the message that is too much for it.
  */
 export const TAKEN_AFTER_MS = 5000;
+/**
+ * How long a socket may take to open. A browser waits for minutes, and one that began to knock
+ * while the network was away goes on in ever longer steps after it is back.
+ */
+export const OPEN_MS = 20_000;
+/** An attempt younger than this is left to go on when the network comes back. */
+const FRESH_MS = 1000;
+/** The code of a connection that ended without a word (RFC 6455, section 7.4.1). */
+const CLOSED_WITHOUT_A_WORD = 1006;
 
 /** What an awareness update said about one client: at which clock, and whether it said "gone". */
 export interface Claim {
@@ -145,6 +161,12 @@ export class SyncProvider {
   outdated = false;
   /** Where to connect to is being found out: see `address`. */
   private looking = false;
+  /** Ends an attempt that takes too long to open. */
+  private openTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When the attempt that is under way began. */
+  private began = 0;
+  /** Whether the server is there, and has what it was sent. */
+  private readonly pulse: Pulse;
   /**
    * Trying again at once has no prospect: the server will not take what this client holds, or will
    * not load the document at all. Set by a close with code 1009, or from outside when the reason
@@ -163,13 +185,25 @@ export class SyncProvider {
     private readonly doc: Y.Doc,
     private readonly opts: Options = {},
   ) {
+    this.pulse = new Pulse({
+      ask: () => this.askForMore(),
+      waiting: () => this.ws?.bufferedAmount ?? 0,
+      onLost: () => this.giveUp(),
+      onChange: () => opts.onSettled?.(this.settled),
+    });
     doc.on('update', this.onDocUpdate);
     opts.awareness?.on('update', this.onAwarenessUpdate);
     if (typeof window !== 'undefined') {
       window.addEventListener('online', this.onOnline);
+      window.addEventListener('offline', this.onOffline);
       window.addEventListener('pagehide', this.onPageHide);
     }
     this.connect();
+  }
+
+  /** Whether the server is known to be there and to have every change of this client. */
+  get settled(): boolean {
+    return this.pulse.settled;
   }
 
   private setStatus(s: SyncStatus): void {
@@ -212,15 +246,15 @@ export class SyncProvider {
     this.opened = false;
     this.said = null;
     this.toldTooNew = false;
+    this.began = Date.now();
+    this.openTimer = setTimeout(() => this.giveUp(), OPEN_MS);
 
     ws.onopen = () => {
       this.opened = true;
+      this.stopOpening();
       this.retry = 0;
       this.setStatus('connected');
-      const enc = encoding.createEncoder();
-      encoding.writeVarUint(enc, WS_MSG_SYNC);
-      syncProtocol.writeSyncStep1(enc, this.doc);
-      ws.send(encoding.toUint8Array(enc));
+      this.pulse.start();
       const aw = this.opts.awareness;
       if (aw && aw.getLocalState() !== null) {
         // Bump our awareness clock: peers discard a state they have already seen at this clock,
@@ -234,6 +268,8 @@ export class SyncProvider {
     };
 
     ws.onmessage = (ev) => {
+      if (this.ws !== ws) return;
+      this.pulse.heard();
       if (!(ev.data instanceof ArrayBuffer)) return;
       try {
         this.handle(new Uint8Array(ev.data));
@@ -246,10 +282,16 @@ export class SyncProvider {
       if (this.ws !== ws) return;
       this.ws = null;
       this.synced = false;
+      this.stopOpening();
+      this.pulse.stop();
       const aw = this.opts.awareness;
       if (aw) {
         const others = Array.from(aw.getStates().keys()).filter((id) => id !== aw.clientID);
         awarenessProtocol.removeAwarenessStates(aw, others, this);
+        // Who is still there says so again at the clock they were at, for nothing has changed for
+        // them. With the old clocks kept, that would be news already heard, and everybody who sits
+        // still would be missing until they next moved.
+        for (const id of others) aw.meta.delete(id);
       }
       this.setStatus('offline');
       if (this.takenTimer) clearTimeout(this.takenTimer);
@@ -280,6 +322,33 @@ export class SyncProvider {
     };
   }
 
+  private stopOpening(): void {
+    if (this.openTimer) clearTimeout(this.openTimer);
+    this.openTimer = null;
+  }
+
+  /**
+   * End a connection nothing comes through any more, or an attempt that leads nowhere. The browser
+   * would tell of it when it has given up itself, which can take minutes, so it is not waited for.
+   */
+  private giveUp(): void {
+    const { ws } = this;
+    if (!ws) return;
+    const ended = ws.onclose as ((ev: { code: number }) => void) | null;
+    ws.onopen = ws.onmessage = ws.onclose = null;
+    ws.close();
+    ended?.({ code: CLOSED_WITHOUT_A_WORD });
+  }
+
+  /** Ask the server for what of the document is not here. Its answer also proves it is there. */
+  private askForMore(): void {
+    if (this.ws?.readyState !== WebSocket.OPEN) return;
+    const enc = encoding.createEncoder();
+    encoding.writeVarUint(enc, WS_MSG_SYNC);
+    syncProtocol.writeSyncStep1(enc, this.doc);
+    this.ws.send(encoding.toUint8Array(enc));
+  }
+
   private handle(data: Uint8Array): void {
     const dec = decoding.createDecoder(data);
     const type = decoding.readVarUint(dec);
@@ -287,8 +356,14 @@ export class SyncProvider {
       const enc = encoding.createEncoder();
       encoding.writeVarUint(enc, WS_MSG_SYNC);
       const msgType = syncProtocol.readSyncMessage(dec, enc, this.doc, this);
-      if (encoding.length(enc) > 1) this.ws?.send(encoding.toUint8Array(enc));
-      if (msgType === syncProtocol.messageYjsSyncStep2 && !this.synced) {
+      if (encoding.length(enc) > 1) {
+        // The server has asked what it lacks. What was made here while it was away goes with this.
+        this.ws?.send(encoding.toUint8Array(enc));
+        this.pulse.sent();
+      }
+      if (msgType === syncProtocol.messageYjsSyncStep2) {
+        this.pulse.answered();
+        if (this.synced) return;
         this.synced = true;
         this.opts.onSynced?.();
         if (this.patient) this.watchTaken();
@@ -372,8 +447,14 @@ export class SyncProvider {
 
   private onOnline = (): void => {
     this.retry = 0;
+    // An attempt from before the network was back is not worth waiting for.
+    if (this.ws && !this.opened && Date.now() - this.began > FRESH_MS) this.giveUp();
+    // The connection may have outlived the gap, or have gone with it unnoticed.
+    this.pulse.probe();
     this.tryNow();
   };
+
+  private onOffline = (): void => this.pulse.probe();
 
   /** Make the next attempt now instead of when its turn comes, if one is due. */
   tryNow(): void {
@@ -395,6 +476,7 @@ export class SyncProvider {
     encoding.writeVarUint(enc, WS_MSG_SYNC);
     syncProtocol.writeUpdate(enc, update);
     this.ws.send(encoding.toUint8Array(enc));
+    this.pulse.sent();
   };
 
   private onAwarenessUpdate = (
@@ -413,10 +495,13 @@ export class SyncProvider {
     this.destroyed = true;
     if (this.timer) clearTimeout(this.timer);
     if (this.takenTimer) clearTimeout(this.takenTimer);
+    this.stopOpening();
+    this.pulse.stop();
     this.doc.off('update', this.onDocUpdate);
     this.opts.awareness?.off('update', this.onAwarenessUpdate);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', this.onOnline);
+      window.removeEventListener('offline', this.onOffline);
       window.removeEventListener('pagehide', this.onPageHide);
     }
     const ws = this.ws;

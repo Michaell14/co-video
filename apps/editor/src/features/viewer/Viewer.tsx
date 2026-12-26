@@ -93,6 +93,7 @@ import {
 } from './sourceMarks';
 import { SourceTransport } from './sourceTransport';
 import { TitleEditor } from './TitleEditor';
+import { useFollowed } from './useFollowed';
 import './viewer.css';
 
 /** How far the rotation handle stands off the edge of the box, in CSS pixels. */
@@ -644,12 +645,8 @@ function PeerCursors() {
 function FollowSync() {
   const session = useSession();
   const player = usePlayer();
-  const peers = usePeers();
-  const following = useUI((s) => s.following);
-  const peer = following === null ? null : peers.find((p) => p.clientId === following);
-  useEffect(() => {
-    if (following !== null && !peer) useUI.getState().set({ following: null });
-  }, [following, peer]);
+  const followed = useFollowed();
+  const peer = followed?.here ? followed.peer : null;
   // Word of where someone is can be here before the compound clip they have made and opened is:
   // they are gone to once it has arrived, also if they stay where they are.
   const known = useProject((p) => peer?.seq === undefined || sequenceOf(p, peer.seq) !== null);
@@ -657,10 +654,17 @@ function FollowSync() {
     if (peer && player) goToPeer(session, peer);
   }, [session, peer, peer?.playhead, peer?.seq, known, player]);
   const place = useProject((p) => (peer ? openedBy(p, peer) : null));
-  if (!peer) return null;
+  if (!followed) return null;
+  const { user } = followed.peer;
   return (
-    <div className="following" style={{ ['--c' as string]: peer.user.color }}>
-      <span className="following__who">Following {peer.user.name}</span>
+    <div className="following" data-waiting={!peer} style={{ ['--c' as string]: user.color }}>
+      <span className="following__who" role={peer ? undefined : 'status'}>
+        {peer
+          ? `Following ${user.name}`
+          : followed.offline
+            ? `Following ${user.name} once you are connected`
+            : `${user.name} is reconnecting…`}
+      </span>
       {place && <span className="following__place">{inside(place)}</span>}
       <button onClick={() => useUI.getState().set({ following: null })} aria-label="Stop following">
         <X size={12} />

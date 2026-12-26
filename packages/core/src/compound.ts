@@ -98,7 +98,7 @@ const TITLE_SAID = 32;
  * What a clip is called in a sentence about it. A title is known by the words it shows, which is
  * what the timeline has on it: all titles that nobody named are called “Text”. Long ones are cut.
  */
-function calledIn(p: Project, c: Clip): string {
+export function calledIn(p: Project, c: Clip): string {
   const words = c.type === 'text' ? [...(c.text?.content ?? '').replace(/\s+/g, ' ').trim()] : [];
   if (!words.length) return clipLabel(p, c);
   return words.length > TITLE_SAID ? `${words.slice(0, TITLE_SAID).join('').trimEnd()}…` : words.join('');

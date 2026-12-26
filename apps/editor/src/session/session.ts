@@ -21,6 +21,7 @@ import {
   type ControlMessage,
   type DocKind,
   type Edit,
+  type PresenceNews,
   type PresenceState,
   type PresenceUser,
   type Project,
@@ -36,6 +37,7 @@ import {
   selectedElsewhere,
   showsTheSame,
 } from '../state/sequences';
+import { noticeOf, trackChanges } from '../state/told';
 import { useUI, type SeqLevel } from '../state/ui';
 import { confirm } from '../ui/confirm';
 import { toast } from '../ui/core';
@@ -55,6 +57,7 @@ import {
 } from './api';
 import { retimeView, withFrameRate } from '../features/inspector/frameRate';
 import { TimelineMedia } from '../features/timeline/mediaCache';
+import { Departed } from './departed';
 import type { ProjectLink } from './links';
 import { copyAllProjectMedia, MediaStore, moveProjectMedia, type TransferResult } from './mediaStore';
 import { holdOpen, moves, oneAtATime } from './moves';
@@ -68,6 +71,7 @@ import {
   type Whereabouts,
 } from './place';
 import { fitPoster } from './poster';
+import { News, type Item } from './news';
 import { displayName, PeerList, published } from './presence';
 import {
   arrived,
@@ -82,6 +86,7 @@ import {
 import { getUser, isPoster, ownsProject, registry, setUser, type ProjectEntry } from './registry';
 import { availabilityOf, tooLargeNotice, turnedAwayNotice } from './saving';
 import { makeInvite } from './invite';
+import { Live } from './live';
 import { atStart, cannotReach, nameServer, type ServerName } from './serverName';
 import { NEEDS_NEWER_VERSION, SyncProvider, type SyncStatus } from './sync';
 import { keepUploads, repointEdits, soonestFirst, TransferQueue, type Transfer } from './transfers';
@@ -242,9 +247,15 @@ export class Session {
   readonly awareness: Awareness;
   /** The other people in the project. */
   readonly peers: PeerList;
+  /** Those of them who left a moment ago, and may be back in another. */
+  readonly departed: Departed;
+  /** What each of them did to the project that the others are to know. */
+  private readonly news: News;
   readonly media: MediaStore;
   /** Filmstrip and waveform caches for the timeline. */
   readonly thumbs: TimelineMedia;
+  /** Whether the server has said that it has everything this client made, of the project and its comments. */
+  readonly settled = new Live(false);
   /** The token this session talks to the server with. */
   token: string | null = null;
   /** Called when the local copy was thrown away and the project has to be opened afresh. */
@@ -364,6 +375,16 @@ export class Session {
     this.review = new ReviewStore(this.reviewDoc);
     this.awareness = new Awareness(this.doc);
     this.peers = new PeerList(this.awareness);
+    this.departed = new Departed(this.peers);
+    this.news = new News(
+      this.peers,
+      (news) => {
+        this.setPresence({ news });
+        // Not with the rest a moment later: it is to be there before what it is about.
+        this.announcePending();
+      },
+      (who, item) => this.showNews(who, item),
+    );
     this.media = new MediaStore(id);
     this.thumbs = new TimelineMedia(this.previewResolver());
     this.transfers = new TransferQueue((t) =>
@@ -611,9 +632,10 @@ export class Session {
       // Only those who are here can move a clip, so the choice is made among them: this session
       // and everyone presence shows with a role that edits.
       const editors = this.peers.get().filter((peer) => canEdit(peer.role));
+      const was = this.store.get();
       const moved = this.store.resolveOverlaps([this.doc.clientID, ...editors.map((peer) => peer.clientId)]);
-      if (moved === 1) toast('A clip that landed on another clip was moved to a free track.');
-      else if (moved > 1) toast(`${moved} clips that landed on other clips were moved to free tracks.`);
+      // One session moves them, and everybody who edits is told: it may be the clip of any of them.
+      if (moved) this.tell({ kind: 'moved', ids: trackChanges(was, this.store.get()) });
     }, OVERLAPS_SETTLE_MS);
   }
 
@@ -1501,6 +1523,7 @@ export class Session {
           this.onRoomStatus(kind, status);
         },
         onSynced: () => this.onRoomSynced(kind),
+        onSettled: () => this.settled.set(!!this.providers.length && this.providers.every((p) => p.settled)),
         onControl: (msg) => this.onControl(kind, msg),
         onRefused: () => void this.whyRefused(kind),
         onDisplaced: () => this.waitFor(kind, DISPLACED),
@@ -1539,6 +1562,7 @@ export class Session {
     const rooms = this.providers;
     this.providers = [];
     for (const p of rooms) p.destroy();
+    this.settled.set(false);
     this.media.setRemote(null);
     if (isHosted()) this.setMeta({ contact: false });
     this.turnedDown.clear();
@@ -1849,6 +1873,8 @@ export class Session {
     this.stopFollowingServer();
     this.meta.player?.dispose();
     for (const p of this.providers) p.destroy();
+    this.departed.destroy();
+    this.news.destroy();
     this.peers.destroy();
     this.awareness.destroy();
     // The old copy of a published project is deleted once nobody has its databases open.
@@ -1919,11 +1945,48 @@ export class Session {
    * loaded over it. Every such replacement goes through here, because more than the document has
    * to come out right. It is one undo step; where the frame rate changes with it, comments and
    * this device's view follow, as they do for a rate set in the project settings; and media the
-   * server already holds stays known as uploaded, whatever the incoming project remembers.
+   * server already holds stays known as uploaded, whatever the incoming project remembers. Everybody
+   * else in the project is told who did it: with the version of this name, or with a project file.
    */
-  replaceProject(next: Project): void {
+  replaceProject(next: Project, version?: string): void {
     const project = keepUploads(next, this.store.get());
+    // Told first: whoever misses a clip after that knows what it went with (`watchTaken`).
+    this.tell(
+      version === undefined
+        ? { kind: 'replaced', name: next.settings.name }
+        : { kind: 'restored', name: version },
+    );
     withFrameRate(this, () => this.store.replaceAll(project));
+  }
+
+  /**
+   * Resolves true once the server has everything this person made, and false when it has not said
+   * so within `ms`, or the project is closed before that.
+   */
+  whenSettled(ms: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const done = (): void => {
+        const settled = this.settled.get();
+        clearTimeout(timer);
+        stop();
+        this.closing.signal.removeEventListener('abort', done);
+        resolve(settled);
+      };
+      const timer = setTimeout(done, ms);
+      const stop = this.settled.subscribe(done);
+      this.closing.signal.addEventListener('abort', done);
+      if (this.settled.get() || this.destroyed) done();
+    });
+  }
+
+  /** Let everybody in the project know of something this person did, once, and this person too. */
+  private tell(item: Item): void {
+    this.showNews(null, this.news.tell(item));
+  }
+
+  private showNews(who: string | null, item: PresenceNews): void {
+    const notice = noticeOf(this, who, item);
+    if (notice) toast(notice.text, 'info', notice.action);
   }
 
   // ────────────────────────────────────────────────────────────── player ──
@@ -1979,16 +2042,19 @@ export class Session {
   setPresence(patch: Partial<PresenceState>): void {
     Object.assign(this.pendingPresence, patch);
     if (this.presenceTimer || this.destroyed) return;
-    this.presenceTimer = setTimeout(() => {
-      this.presenceTimer = null;
-      // Someone on the main timeline says nothing about it, as a client from before there were
-      // compound clips does not.
-      const { seq, ...rest } = { ...this.presence, ...this.pendingPresence };
-      this.presence = seq === undefined ? rest : { ...rest, seq };
-      this.pendingPresence = {};
-      this.announce();
-    }, 80);
+    this.presenceTimer = setTimeout(this.announcePending, 80);
   }
+
+  private announcePending = (): void => {
+    if (this.presenceTimer) clearTimeout(this.presenceTimer);
+    this.presenceTimer = null;
+    // Someone on the main timeline says nothing about it, as a client from before there were
+    // compound clips does not.
+    const { seq, ...rest } = { ...this.presence, ...this.pendingPresence };
+    this.presence = seq === undefined ? rest : { ...rest, seq };
+    this.pendingPresence = {};
+    this.announce();
+  };
 
   private announce(): void {
     if (!this.destroyed) this.awareness.setLocalState(published(this.presence));
