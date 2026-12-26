@@ -203,6 +203,19 @@ describe('a drag of the volume line', () => {
     expect(read(drag(track(null, { volume: -4 }), 45, [], false, true).made.patch)).toEqual(['45: -4']);
   });
 
+  it('goes by the point on the frame that was pressed, where a wide timeline puts it out of reach', () => {
+    const wide = { ppf: 40, fps: FPS };
+    const hit = lineHit(t, 60.4, levelY(volumeAt(t, 60.4, FPS), BODY), BODY, wide)!;
+    expect(hit).toEqual({ key: null, frame: 60 });
+    expect(lineHeld(t, hit, FPS, true)).toMatchObject({
+      keys: [t.volumeKeys![1]],
+      point: true,
+      added: false,
+    });
+    // Without a point to be made it is the way from there to the next one that is held.
+    expect(lineHeld(t, hit, FPS, false).keys).toEqual(t.volumeKeys!.slice(1));
+  });
+
   it('is over when somebody else took the point away, locked the track or removed it', () => {
     const { hold } = drag(t, 60, [[0, 20]]);
     const p = (now: Track | null): Project => ({
