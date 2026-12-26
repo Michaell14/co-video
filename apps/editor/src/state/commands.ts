@@ -139,6 +139,8 @@ import {
   trimReference,
   unlocked,
 } from './edits';
+import { CROSSFADE, meansCrossfade } from './crossfades';
+import * as sound from './soundCommands';
 import { attributePatch, copiedAttributes, partsFor, partsInWords, pastedNotice } from './attributes';
 import { bringBackComment } from './deletedComment';
 import { commitEdits, withMarkers } from './follow';
@@ -185,7 +187,7 @@ function session(): Session | null {
 }
 
 /** Run `fn` only when the user may edit; otherwise explain why nothing happened. */
-function editing(fn: (s: Session, p: Project) => void): void {
+export function editing(fn: (s: Session, p: Project) => void): void {
   const s = session();
   if (!s) return;
   if (!mayEdit(s.getMeta())) {
@@ -195,7 +197,8 @@ function editing(fn: (s: Session, p: Project) => void): void {
   fn(s, s.store.get());
 }
 
-function frame(): number {
+/** The frame of the open timeline that the playhead is on. */
+export function frame(): number {
   return Math.floor(session()?.player?.getFrame() ?? 0);
 }
 
@@ -1224,8 +1227,7 @@ export const cmd = {
     editing((s, p) => {
       const tr = ui().selectedTransition;
       if (tr) {
-        s.store.commit(setTransition(p, tr.clipId, tr.side, null));
-        ui().set({ selectedTransition: null });
+        cmd.removeTransition(tr.clipId, tr.side);
         return;
       }
       const held = ui().selectedGap;
@@ -2140,9 +2142,14 @@ export const cmd = {
   /**
    * Put a transition on one side of `clipId`. Without a clip it goes on the cuts of the selection,
    * else on the cut nearest the playhead (see `transitionTargets`), and becomes the transition
-   * `Add default transition` applies from then on.
+   * `Add default transition` applies from then on. Between two sounds it is a crossfade, which is
+   * asked for by a type of its own and is not kept.
    */
   applyTransition(type: string, clipId?: ID, side: 'in' | 'out' = 'in'): void {
+    if (type === CROSSFADE) {
+      cmd.addCrossfade(clipId);
+      return;
+    }
     editing((s, p) => {
       const def = getTransitionDef(type);
       if (!def) return;
@@ -2178,8 +2185,16 @@ export const cmd = {
       ui().set({ defaultTransition: type });
     });
   },
-  /** Put the transition last chosen (a cross dissolve to begin with) on the selected cuts. */
+  /**
+   * Put the transition last chosen (a cross dissolve to begin with) on the selected cuts, and with
+   * nothing but sounds selected a crossfade on theirs.
+   */
   addDefaultTransition(): void {
+    const s = session();
+    if (s && meansCrossfade(s.store.get(), ui().selection, frame())) {
+      cmd.addCrossfade();
+      return;
+    }
     const last = ui().defaultTransition;
     cmd.applyTransition(getTransitionDef(last) ? last : FIRST_TRANSITION);
   },
@@ -2395,6 +2410,13 @@ export const cmd = {
   voiceoverLevel(): number {
     return take?.recorder.level() ?? 0;
   },
+
+  // ──────────────────────────────────────────────────────────────── sound ──
+  // What these do is in `soundCommands.ts`.
+  addCrossfade: (clipId?: ID): void => sound.addCrossfade(clipId),
+  removeCrossfades: (ids: readonly ID[]): void => sound.removeCrossfades(ids),
+  removeTransition: (clipId: ID, side: 'in' | 'out'): boolean => sound.removeTransition(clipId, side),
+  rememberCrossfade: (clipId: ID): void => sound.rememberCrossfade(clipId),
 
   /**
    * Loudness normalisation: measure each selected audio clip (ITU-R BS.1770 integrated loudness of

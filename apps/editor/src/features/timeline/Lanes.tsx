@@ -85,6 +85,22 @@ import {
   type Cut,
   type RippleSpan,
 } from '../../state/edits';
+import {
+  asHeard,
+  CROSSFADE,
+  crossedAt,
+  crossfadeDrop,
+  crossfadeSpoken,
+  crossfadeState,
+  fadeHeld,
+  fadeTakenTo,
+  NO_CUT_TO_FADE,
+  secondsShown,
+  transitionLength,
+  type CrossfadeState,
+  type FadeHeld,
+} from '../../state/crossfades';
+import { CrossfadeBar } from './CrossfadeBar';
 import type { Arrival } from '../../session/arriving';
 import { gapAt, gapBefore } from '../../state/gaps';
 import { driftOf, driftSpoken, driftText } from '../../state/inSync';
@@ -273,9 +289,16 @@ type Drag =
        */
       from: number;
       moved: boolean;
+      /** The cut at that end as it was, for a fade that is taken over it and becomes a crossfade. */
+      cut: FadeHeld;
+      /** The clip that has the crossfade this drag has made, while it has made one. */
+      crossed: ID | null;
     }
-  /** `f0` counts from the end of the clip the transition is at, as it does for a fade. */
-  | { kind: 'trans'; id: ID; side: 'in' | 'out'; f0: number; base: number }
+  /**
+   * `f0` counts from the end of the clip the transition is at, as it does for a fade. `base` is how
+   * long it was, and `to` how long the drag has made it.
+   */
+  | { kind: 'trans'; id: ID; side: 'in' | 'out'; f0: number; base: number; to: number }
   | {
       kind: 'keyframe';
       id: ID;
@@ -726,7 +749,9 @@ export function Lanes({ lanes, height, width, live }: Props) {
     const lane = clip && lanes.find((l) => l.track.id === clip.trackId);
     if (!clip || !lane || lane.track.locked || !selectedSet.has(clip.id)) return null;
     const body = clipBody(lane.height);
-    const hit = levelHit(clip, toFrame(e.clientX) - clip.start, toY(e.clientY) - lane.top, body, ui().ppf);
+    const row = clipsOnTrack(store(), clip.trackId);
+    const heard = asHeard(row, row.indexOf(clip));
+    const hit = levelHit(heard, toFrame(e.clientX) - clip.start, toY(e.clientY) - lane.top, body, ui().ppf);
     return hit && { id: clip.id, hit, body };
   };
 
@@ -896,7 +921,14 @@ export function Lanes({ lanes, height, width, live }: Props) {
         const t = side === 'in' ? clip.transIn : clip.transOut;
         if (editable && t && target.closest('[data-trans-edge]')) {
           session.store.beginGesture();
-          drag.current = { kind: 'trans', id: clip.id, side, f0: f - endOf(clip, side), base: t.duration };
+          drag.current = {
+            kind: 'trans',
+            id: clip.id,
+            side,
+            f0: f - endOf(clip, side),
+            base: t.duration,
+            to: t.duration,
+          };
         }
         return;
       }
@@ -926,6 +958,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
           x0: e.clientX,
           from: Math.max(side === 'in' ? clip.fadeIn : clip.fadeOut, FADE_INSET / ui().ppf),
           moved: false,
+          cut: fadeHeld(p, clip, side),
+          crossed: null,
         };
         setFading({ id: clip.id, side, moved: false });
         return;
@@ -1133,10 +1167,16 @@ export function Lanes({ lanes, height, width, live }: Props) {
           setFading({ id: d.id, side: d.side, moved: true });
         }
         const df = toFrame(e.clientX) - endOf(c, d.side) - d.f0;
-        const v = clamp(Math.round(d.side === 'in' ? d.from + df : d.from - df), 0, c.duration);
-        commit(
-          [{ op: 'updateClip', id: d.id, patch: d.side === 'in' ? { fadeIn: v } : { fadeOut: v } }],
-          true,
+        const length = d.side === 'in' ? d.from + df : d.from - df;
+        const { edits, crossfade } = fadeTakenTo(p, c, d.side, length, d.cut);
+        commit(edits, true);
+        d.crossed = crossfade === null ? null : d.cut.later;
+        const v = clamp(Math.round(length), 0, c.duration);
+        showMode(
+          crossfade === null
+            ? `Fade ${secondsShown(v, p.settings)}`
+            : `Crossfade ${secondsShown(crossfade, p.settings)}`,
+          e,
         );
         return 'time';
       }
@@ -1180,17 +1220,10 @@ export function Lanes({ lanes, height, width, live }: Props) {
         const df = Math.round(toFrame(e.clientX) - endOf(c, d.side) - d.f0);
         const twoSided = d.side === 'in' && !!adjacentPrev(p, c);
         const raw = d.side === 'in' ? d.base + df * (twoSided ? 2 : 1) : d.base - df;
-        const duration = clamp(raw, 1, maxTransitionDuration(p, c, d.side));
-        commit(
-          [
-            {
-              op: 'updateClip',
-              id: d.id,
-              patch: d.side === 'in' ? { transIn: { ...t, duration } } : { transOut: { ...t, duration } },
-            },
-          ],
-          true,
-        );
+        d.to = clamp(raw, 1, maxTransitionDuration(p, c, d.side));
+        // With linked selection on, what goes over together stays together, as with every edge.
+        commit(transitionLength(p, d.id, d.side, d.to, ui().linkedSelection), true);
+        showMode(secondsShown(d.to, p.settings), e);
         return 'time';
       }
       case 'marquee': {
@@ -1345,6 +1378,16 @@ export function Lanes({ lanes, height, width, live }: Props) {
       case 'slip':
         if (!cancelled) commit(slipClips(slipFrom(p, d.from), d.ids, d.delta));
         if (!elsewhere) session.player?.seek(d.restore);
+        break;
+      case 'fade':
+        // The fade has become a crossfade: that is what there is to adjust now.
+        if (d.crossed && p.clips[d.crossed]?.transIn) {
+          cmd.rememberCrossfade(d.crossed);
+          ui().set({ selectedTransition: { clipId: d.crossed, side: 'in' }, selection: [] });
+        }
+        break;
+      case 'trans':
+        if (d.to !== d.base) cmd.rememberCrossfade(d.id);
         break;
       case 'keyframe':
         if (!d.moved && !cancelled && p.clips[d.id]) cmd.seek(p.clips[d.id].start + d.t, false);
@@ -1667,9 +1710,13 @@ export function Lanes({ lanes, height, width, live }: Props) {
       return { ...none, hint: { clipId: over.id, side: 'all' } };
     }
     if (payload.kind === 'transition') {
-      if (!over || over.type === 'audio') return none;
+      // A crossfade goes between two sounds, and every other transition between two pictures.
+      if (!over || (over.type === 'audio') !== (payload.type === CROSSFADE)) return none;
       const mid = (over.start + over.duration / 2) * ui().ppf - ui().scrollX + view.left;
-      return { ...none, hint: transitionTarget(p, over.id, x < mid ? 'in' : 'out') };
+      const side = x < mid ? 'in' : 'out';
+      if (payload.type !== CROSSFADE) return { ...none, hint: transitionTarget(p, over.id, side) };
+      const onto = crossfadeDrop(p, over.id, side);
+      return onto ? { ...none, hint: { clipId: onto, side: 'in' } } : { ...none, refused: NO_CUT_TO_FADE };
     }
     const placed = (place: (on: Project) => OpResult, line: number | null): DropPlan => {
       // Where the plan needs a new track it takes the one this drag opened before. Making a fresh
@@ -2060,6 +2107,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
                 const prev = i > 0 && clipEnd(clips[i - 1]) === c.start ? clips[i - 1] : null;
                 const win = prev && c.transIn ? cutTransitionWindow(prev, c) : null;
                 const still = win && transitionRepeats(live, c);
+                const cross = c.type === 'audio' ? crossfadeState(live, clips, i) : null;
                 const peer = peerSel.get(c.id);
                 const compound = compoundFacts(live, c);
                 const fault = c.assetId ? session.thumbs.fault(c.assetId) : null;
@@ -2086,8 +2134,21 @@ export function Lanes({ lanes, height, width, live }: Props) {
                     focused={focus?.id === c.id && focus.keyboard}
                     selected={selectedSet.has(c.id)}
                     transSel={selectedTransition?.clipId === c.id ? selectedTransition.side : null}
-                    transBefore={win ? win.before : 0}
-                    transLen={win ? win.duration : c.transIn ? Math.min(c.transIn.duration, c.duration) : 0}
+                    transBefore={cross ? cross.wanted.before : win ? win.before : 0}
+                    transLen={
+                      cross
+                        ? cross.wanted.before + cross.wanted.after
+                        : win
+                          ? win.duration
+                          : c.transIn
+                            ? Math.min(c.transIn.duration, c.duration)
+                            : 0
+                    }
+                    cross={cross?.state ?? null}
+                    crossBefore={cross?.before ?? 0}
+                    crossAfter={cross?.after ?? 0}
+                    crossedIn={crossedAt(clips, i, 'in')}
+                    crossedOut={crossedAt(clips, i, 'out')}
                     peerColor={peer?.color ?? null}
                     peerName={peer?.name ?? null}
                     hint={dropHint?.clipId === c.id ? dropHint.side : null}
@@ -2456,6 +2517,20 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
         keys: shortcutOf('default-transition'),
         onSelect: cmd.addDefaultTransition,
       }),
+    // For the selected sounds alone, whatever is linked to them: the key goes by the pictures when
+    // there are any among what is selected.
+    !picture &&
+      !c.transIn &&
+      edit({
+        label: 'Add crossfade',
+        keys: ui.selection.some((other) => p.clips[other] && p.clips[other].type !== 'audio')
+          ? undefined
+          : shortcutOf('default-transition'),
+        onSelect: () => cmd.addCrossfade(),
+      }),
+    !picture &&
+      !!c.transIn &&
+      edit({ label: 'Remove crossfade', onSelect: () => cmd.removeCrossfades([...ui.selection, c.id]) }),
     edit({ label: 'Extend edit to playhead', keys: shortcutOf('extend-edit'), onSelect: cmd.extendEdit }),
     // Kept a step away, so that the menu stays short enough to take in at a glance.
     further('In and out…', at, range),
@@ -2602,6 +2677,16 @@ interface ClipViewProps {
   /** Frames of the incoming transition that sit before this clip's start (two-sided cuts). */
   transBefore: number;
   transLen: number;
+  /**
+   * What is heard of the crossfade at the head of a sound (see `CrossfadeState`), and in how many
+   * frames either side of the cut. Null without one.
+   */
+  cross: CrossfadeState['state'] | null;
+  crossBefore: number;
+  crossAfter: number;
+  /** A crossfade is at that edge of a sound: the fade there is not heard, and has no handle. */
+  crossedIn: boolean;
+  crossedOut: boolean;
   peerColor: string | null;
   peerName: string | null;
   hint: 'in' | 'out' | 'all' | null;
@@ -2656,6 +2741,11 @@ const ClipView = memo(function ClipView({
   transSel,
   transBefore,
   transLen,
+  cross,
+  crossBefore,
+  crossAfter,
+  crossedIn,
+  crossedOut,
   peerColor,
   peerName,
   hint,
@@ -2681,6 +2771,12 @@ const ClipView = memo(function ClipView({
   part,
 }: ClipViewProps) {
   const w = clipWidth(clip.duration, ppf);
+  const heard: CrossfadeState | null = cross && {
+    state: cross,
+    before: crossBefore,
+    after: crossAfter,
+    wanted: { before: transBefore, after: transLen - transBefore },
+  };
   const compound: CompoundFacts | null =
     compoundName === null ? null : { name: compoundName, state: compoundState, uses, silent, unheard, part };
   const Icon = compound ? SquareStack : ICONS[clip.type];
@@ -2721,6 +2817,7 @@ const ClipView = memo(function ClipView({
           repeats: repeatsHead + repeatsTail > 0,
         },
         compound,
+        { crossfade: heard && crossfadeSpoken(heard, settings) },
       )}
       aria-selected={selected}
       aria-disabled={locked || undefined}
@@ -2844,7 +2941,10 @@ const ClipView = memo(function ClipView({
           )}
         </div>
       )}
-      {clip.transIn && transLen > 0 && (
+      {heard && (
+        <CrossfadeBar heard={heard} ppf={ppf} grip={grip} selected={transSel === 'in'} settings={settings} />
+      )}
+      {!heard && clip.transIn && transLen > 0 && (
         <div
           className="clip__trans clip__trans--in"
           data-handle="trans-in"
@@ -2867,21 +2967,21 @@ const ClipView = memo(function ClipView({
           <i data-trans-edge />
         </div>
       )}
-      {clip.type === 'audio' && roomy && (
-        <>
-          <div
-            className="clip__fade clip__fade--in"
-            data-handle="fade-in"
-            data-held={fading === 'in'}
-            style={{ left: fadeHandleAt(clip.fadeIn * ppf, fading === 'in' && fadeMoved) }}
-          />
-          <div
-            className="clip__fade clip__fade--out"
-            data-handle="fade-out"
-            data-held={fading === 'out'}
-            style={{ right: fadeHandleAt(clip.fadeOut * ppf, fading === 'out' && fadeMoved) }}
-          />
-        </>
+      {clip.type === 'audio' && roomy && !crossedIn && (
+        <div
+          className="clip__fade clip__fade--in"
+          data-handle="fade-in"
+          data-held={fading === 'in'}
+          style={{ left: fadeHandleAt(clip.fadeIn * ppf, fading === 'in' && fadeMoved) }}
+        />
+      )}
+      {clip.type === 'audio' && roomy && !crossedOut && (
+        <div
+          className="clip__fade clip__fade--out"
+          data-handle="fade-out"
+          data-held={fading === 'out'}
+          style={{ right: fadeHandleAt(clip.fadeOut * ppf, fading === 'out' && fadeMoved) }}
+        />
       )}
       <div className="clip__trim clip__trim--l" data-handle="start" />
       <div className="clip__trim clip__trim--r" data-handle="end" />

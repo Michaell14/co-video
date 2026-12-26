@@ -123,6 +123,8 @@ export interface UIState {
   compoundsFolded: boolean;
   /** The transition the `Add default transition` command applies: the last one the user chose. */
   defaultTransition: string;
+  /** Seconds a crossfade between two sounds is made with: what the last one was given by hand. */
+  crossfadeSeconds: number;
   /** Timeline zoom: pixels per frame. */
   ppf: number;
   /**
@@ -205,6 +207,7 @@ export type Prefs = Pick<
   | 'markersFollow'
   | 'compoundsFolded'
   | 'defaultTransition'
+  | 'crossfadeSeconds'
   | 'pasteParts'
   | 'poolSort'
   | 'leftWidth'
@@ -216,6 +219,12 @@ export type Prefs = Pick<
 
 /** The transition `Add default transition` starts out with. */
 export const FIRST_TRANSITION = 'crossDissolve';
+
+/**
+ * Seconds a crossfade has when none has been given a length by hand yet: enough for a cut between two
+ * sounds not to be heard, and too short to bring back a word that was cut out.
+ */
+export const FIRST_CROSSFADE = 0.2;
 
 /** A size a splitter can have left behind, in pixels: the layout fits it to the window later. */
 const PANEL_SIZE = { min: 1, max: 10_000 };
@@ -315,6 +324,8 @@ export function readPrefs(stored: string | null): Prefs {
   const flag = (value: unknown, initial: boolean): boolean => (typeof value === 'boolean' ? value : initial);
   const size = (value: unknown, initial: number): number =>
     typeof value === 'number' && value >= PANEL_SIZE.min && value <= PANEL_SIZE.max ? value : initial;
+  const seconds = (value: unknown, initial: number): number =>
+    typeof value === 'number' && value > 0 && value <= 60 ? value : initial;
   // The name of a transition; whether there still is one by that name is checked where it is used.
   const name = (value: unknown, initial: string): string =>
     typeof value === 'string' && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(value) ? value : initial;
@@ -331,6 +342,7 @@ export function readPrefs(stored: string | null): Prefs {
     markersFollow: flag(raw.markersFollow, true),
     compoundsFolded: flag(raw.compoundsFolded, false),
     defaultTransition: name(raw.defaultTransition, FIRST_TRANSITION),
+    crossfadeSeconds: seconds(raw.crossfadeSeconds, FIRST_CROSSFADE),
     pasteParts: parts(raw.pasteParts),
     poolSort: POOL_SORTS.find((by) => by === raw.poolSort) ?? 'added',
     leftWidth: size(raw.leftWidth, 320),
@@ -381,6 +393,7 @@ export const useUI = create<UIState>((set, get) => ({
   markersFollow: persisted.markersFollow,
   compoundsFolded: persisted.compoundsFolded,
   defaultTransition: persisted.defaultTransition,
+  crossfadeSeconds: persisted.crossfadeSeconds,
   ppf: 4,
   fitted: true,
   scrollX: 0,
@@ -455,6 +468,7 @@ useUI.subscribe((s) => {
           markersFollow: s.markersFollow,
           compoundsFolded: s.compoundsFolded,
           defaultTransition: s.defaultTransition,
+          crossfadeSeconds: s.crossfadeSeconds,
           pasteParts: s.pasteParts,
           poolSort: s.poolSort,
           leftWidth: s.leftWidth,

@@ -11,6 +11,7 @@ const FIRST_VISIT = {
   poolSort: 'added',
   compoundsFolded: false,
   defaultTransition: 'crossDissolve',
+  crossfadeSeconds: 0.2,
   leftWidth: 320,
   rightWidth: 316,
   timelineHeight: 320,
@@ -35,6 +36,7 @@ describe('stored interface preferences', () => {
       poolSort: 'length',
       compoundsFolded: true,
       defaultTransition: 'dipToBlack',
+      crossfadeSeconds: 1.5,
       leftWidth: 412.5,
       rightWidth: 280,
       timelineHeight: 512,
@@ -74,6 +76,11 @@ describe('stored interface preferences', () => {
       'grade',
       'keyframes',
     ]);
+  });
+
+  it('replace a length of crossfade that is none, or longer than anybody makes one', () => {
+    for (const bad of ['null', '"1"', '0', '-1', '61', '1e999', '{}'])
+      expect(readPrefs(`{"crossfadeSeconds": ${bad}}`).crossfadeSeconds, bad).toBe(0.2);
   });
 
   it('replace a default transition that is not the name of one', () => {

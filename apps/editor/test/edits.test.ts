@@ -25,7 +25,6 @@ import {
   clipsBeside,
   closeGapAt,
   closeGapOn,
-  CUT_FADE,
   duplicateClips,
   edgeCuts,
   edgeRange,
@@ -948,21 +947,24 @@ describe('transitions on cuts', () => {
     expect(transitionTargets(f.p, [], 0)).toEqual([]);
   });
 
-  it('fades the linked sound either side of the cut, keeping a longer fade', () => {
+  it('takes the linked sound along: a crossfade as long, and no fade of its own', () => {
     const f = fixture();
     const v1 = add(f.p, f.v1, 0, 60, { linkId: 'A' });
     const a1 = add(v1.p, f.a1, 0, 60, { linkId: 'A', fadeOut: 12 });
     const v2 = add(a1.p, f.v1, 60, 60, { linkId: 'B' });
     const a2 = add(v2.p, f.a1, 60, 60, { linkId: 'B' });
-    const v3 = add(a2.p, f.v1, 120, 60, { linkId: 'C' });
+    const v3 = add(a2.p, f.v1, 120, 10, { linkId: 'C' });
     const a3 = add(v3.p, f.a1, 120, 60, { linkId: 'C' });
     const edits = transitionEdits(a3.p, [v2.clip.id, v3.clip.id], 'in', makeTransition('crossDissolve', 18));
     const p = applyEdits(a3.p, edits);
     expect(p.clips[v2.clip.id].transIn).toMatchObject({ type: 'crossDissolve', duration: 18 });
-    expect(p.clips[v3.clip.id].transIn?.duration).toBe(18);
-    expect(p.clips[a1.clip.id]).toMatchObject({ fadeIn: 0, fadeOut: 12 });
-    expect(p.clips[a2.clip.id]).toMatchObject({ fadeIn: CUT_FADE, fadeOut: CUT_FADE });
-    expect(p.clips[a3.clip.id]).toMatchObject({ fadeIn: CUT_FADE, fadeOut: 0 });
+    expect(p.clips[a2.clip.id].transIn).toMatchObject({ type: 'crossfade', duration: 18 });
+    // The third shot is only 10 frames long. Its sound goes over in as many, though it is longer.
+    expect(p.clips[v3.clip.id].transIn?.duration).toBe(10);
+    expect(p.clips[a3.clip.id].transIn?.duration).toBe(10);
+    // Nobody's fades are touched: a crossfade covers them.
+    expect(p.clips[a1.clip.id]).toMatchObject({ fadeIn: 0, fadeOut: 12, transIn: null });
+    expect(p.clips[a2.clip.id]).toMatchObject({ fadeIn: 0, fadeOut: 0 });
   });
 
   it('leaves sound alone where its cut is elsewhere, on a locked track, or the clip is at no cut', () => {
@@ -979,9 +981,18 @@ describe('transitions on cuts', () => {
       { op: 'updateClip', id: a1.clip.id, patch: { duration: 60 } },
       { op: 'updateClip', id: a2.clip.id, patch: { start: 60, duration: 60 } },
     ]);
-    expect(transitionEdits(straight, [v2.clip.id], 'in', t)).toHaveLength(3);
+    expect(transitionEdits(straight, [v2.clip.id], 'in', t)).toHaveLength(2);
     expect(transitionEdits(straight, [v2.clip.id], 'out', t)).toHaveLength(1);
     expect(transitionEdits(lock(straight, f.a1), [v2.clip.id], 'in', t)).toHaveLength(1);
+    // One that has a crossfade keeps it, with the length somebody gave it.
+    const has = applyEdits(straight, [
+      {
+        op: 'updateClip',
+        id: a2.clip.id,
+        patch: { transIn: { type: 'crossfade', duration: 5, params: {} } },
+      },
+    ]);
+    expect(transitionEdits(has, [v2.clip.id], 'in', t)).toHaveLength(1);
   });
 });
 

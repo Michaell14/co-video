@@ -16,6 +16,7 @@ import {
 import type { DecoderGap } from '@tandem/engine';
 import type { Arrival } from '../../session/arriving';
 import { faultSpoken, pictureLossSpoken, soundLossSpoken } from '../library/fault';
+import { crossfadeOf, crossfadeSpoken } from '../../state/crossfades';
 import type { Gap } from '../../state/gaps';
 import { driftOf, driftSpoken } from '../../state/inSync';
 import { compoundFacts, STATE_SPOKEN, type CompoundFacts } from './compoundChips';
@@ -72,6 +73,12 @@ export interface ClipTrouble {
   repeats?: boolean;
 }
 
+/** What is said of the sound of a clip besides what is wrong with it. */
+export interface ClipSound {
+  /** The crossfade at its head, in the words of `crossfadeSpoken`. */
+  crossfade?: string | null;
+}
+
 /**
  * A clip in words: its name, its track and the time it takes up, the ramp its speed is on, and
  * anything wrong with it. Of a compound clip (`compound`) also that it is one, and what there is
@@ -83,6 +90,7 @@ export function describeClip(
   settings: Project['settings'],
   trouble: ClipTrouble = {},
   compound: CompoundFacts | null = null,
+  sound: ClipSound = {},
 ): string {
   const parts = [
     ...(compound ? [compound.name, 'compound clip'] : [clipName(clip)]),
@@ -90,6 +98,7 @@ export function describeClip(
     `${spokenTime(clip.start, settings)} to ${spokenTime(clipEnd(clip), settings)}`,
   ];
   if (clip.ramp && !clip.freeze) parts.push(`speed ramp ${rampSpeeds(clip, settings)}`);
+  if (sound.crossfade) parts.push(sound.crossfade);
   if (!clip.enabled) parts.push('disabled');
   if (compound && compound.state !== 'ok') parts.push(STATE_SPOKEN[compound.state]);
   if (compound?.part) parts.push(`part of it is not ${clip.type === 'audio' ? 'heard' : 'shown'}`);
@@ -150,12 +159,14 @@ export function describeSelection(p: Project, ids: readonly ID[]): string {
   const group = first.linkId !== null && clips.every((c) => c.linkId === first.linkId);
   if (clips.length > 1 && !group) return `${clips.length} clips selected`;
   const track = p.tracks[first.trackId];
+  const crossfade = crossfadeOf(p, first.id);
   const said = describeClip(
     first,
     track ? trackLabel(p, track) : '',
     p.settings,
     { drift: driftOf(p, first)?.frames },
     compoundFacts(p, first),
+    { crossfade: crossfade && crossfadeSpoken(crossfade, p.settings) },
   );
   const linked = clips.length - 1;
   return linked ? `${said}, with ${linked === 1 ? 'its linked clip' : `${linked} linked clips`}` : said;

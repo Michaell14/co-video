@@ -1,0 +1,25 @@
+/* The crossfade between two sounds. It lies on the waveform, below the label strip, as the transition
+   of a picture lies below that of its clip. */
+.clip:is([data-type='audio'])[data-compact='false'] .clip__trans[data-sound] {
+  top: var(--tl-label-h);
+}
+.clip__trans[data-sound] {
+  background: color-mix(in srgb, var(--bg-0) 34%, transparent);
+  color: color-mix(in srgb, var(--fg-1) 88%, transparent);
+}
+.clip__trans[data-sound='alone'] {
+  background: none;
+}
+.clip__curves {
+  position: absolute;
+  top: 3px;
+  height: calc(100% - 6px);
+  overflow: visible;
+  pointer-events: none;
+}
+.clip__curves path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
+  vector-effect: non-scaling-stroke;
+}

@@ -424,6 +424,12 @@ export const COMMANDS: Command[] = [
     run: () => cmd.addDefaultTransition(),
   },
   {
+    id: 'crossfade',
+    title: 'Add crossfade between sounds',
+    group: 'Timeline',
+    run: () => cmd.addCrossfade(),
+  },
+  {
     id: 'close-gap',
     title: 'Close gap at playhead',
     group: 'Timeline',
