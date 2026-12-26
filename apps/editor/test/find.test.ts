@@ -56,6 +56,95 @@ describe('finding things by what someone types', () => {
     expect(names(all, 'undo')[0]).toBe('Undo');
   });
 
+  it('has what people really type among the first', () => {
+    const all = [...later, ...palette, ...shapes, ...generators].map(bare);
+    const places = { all, looks, effects, transitions, titles: [...titles, ...shapes, ...generators], fonts };
+    /** How many of the first it has to be among, and what. */
+    const asked: [keyof typeof places, string, number, ...string[]][] = [
+      ['all', 'cut clip', 2, 'Split at playhead'],
+      ['all', 'split video', 1, 'Split at playhead'],
+      ['all', 'delete clip', 1, 'Delete'],
+      ['all', 'remove gap', 1, 'Close gap at playhead'],
+      ['all', 'speed up', 1, 'Change the speed of the selected clips'],
+      ['all', 'slow mo', 1, 'Change the speed of the selected clips'],
+      ['all', 'slowmo', 1, 'Change the speed of the selected clips'],
+      ['all', 'reverse', 1, 'Change the speed of the selected clips'],
+      ['all', 'crop video', 1, 'Crop the selected clips'],
+      ['all', 'vertical video', 1, 'Make the project vertical (9:16)'],
+      ['all', 'stories', 1, 'Make the project vertical (9:16)'],
+      ['all', '9:16', 1, 'Make the project vertical (9:16)'],
+      ['all', '9 16', 1, 'Make the project vertical (9:16)'],
+      ['all', 'volume', 1, 'Change the volume of the selected clips'],
+      ['all', 'mute', 1, 'Change the volume of the selected clips'],
+      ['all', 'louder', 4, 'Change the volume of the selected clips'],
+      ['all', 'add music', 1, 'Import media…'],
+      ['all', 'logo', 1, 'Import media…'],
+      ['all', 'save video', 1, 'Export…'],
+      ['all', 'download', 1, 'Export…'],
+      ['all', 'invite friends', 1, 'Share…'],
+      ['all', 'screenshot', 1, 'Export current frame as PNG'],
+      ['all', 'help', 1, 'Guide'],
+      ['all', 'record voice', 1, 'Record voiceover (start / stop)'],
+      ['all', 'join clips', 2, 'Make compound clip', 'Link clips'],
+      ['all', 'animation', 2, 'Go to next keyframe of the selection'],
+      ['all', 'blur', 1, 'Gaussian Blur'],
+      ['all', 'blur face', 1, 'Pixelate'],
+      ['all', 'contrast', 1, 'Brightness & Contrast'],
+      ['all', 'saturation', 1, 'Hue & Saturation'],
+      ['all', 'too dark', 2, 'Brightness & Contrast', 'Exposure'],
+      ['all', 'remove background', 1, 'Chroma Key'],
+      ['all', 'add text', 1, 'Add text'],
+      ['all', 'subtitles', 3, 'Export captions (.srt)', 'Caption'],
+      ['all', 'exposre', 1, 'Exposure'],
+      ['looks', 'warm', 3, 'Golden Hour', 'Candlelight', 'Autumn'],
+      ['looks', 'cold', 3, 'Winter', 'Cool Morning', 'Moonlight'],
+      ['looks', 'bright', 2, 'Bright & Airy', 'Vivid'],
+      ['looks', 'vibrant', 1, 'Vivid'],
+      ['looks', 'sunset', 1, 'Golden Hour'],
+      ['looks', 'wedding', 2, 'Dreamy', 'Bright & Airy'],
+      ['looks', 'cinematic', 4, 'Teal & Orange', 'Quiet Drama'],
+      ['looks', 'old movie', 5, 'Faded Film', 'Old Photograph'],
+      ['looks', 'horror', 2, 'Moonlight', 'Silver'],
+      ['looks', 'sad', 2, 'Cool Morning', 'Quiet Drama'],
+      ['looks', 'birthday', 1, 'Party Snapshot'],
+      ['looks', '80s', 2, 'Neon Night', 'Home Video'],
+      ['looks', 'sepia', 1, 'Old Photograph'],
+      ['looks', 'noir', 1, 'Bold Black & White'],
+      ['effects', 'old tv', 2, 'CRT Monitor', 'Scanlines'],
+      ['effects', 'blurry', 1, 'Gaussian Blur'],
+      ['effects', 'bokeh', 1, 'Gaussian Blur'],
+      ['effects', 'flip', 1, 'Mirror'],
+      ['effects', 'censor', 1, 'Pixelate'],
+      ['effects', 'rounded corners', 1, 'Round Corners'],
+      ['effects', 'lens flare', 1, 'Light Leak'],
+      ['effects', 'vingette', 1, 'Vignette'],
+      ['transitions', 'fade', 3, 'Cross Dissolve', 'Dip to Black'],
+      ['transitions', 'swipe', 4, 'Slide', 'Push'],
+      ['titles', 'name', 2, 'Lower third'],
+      ['titles', 'end credits', 1, 'Subtitle'],
+      ['titles', 'box', 1, 'Rectangle'],
+      ['fonts', 'serif', 2, 'Playfair Display', 'DM Serif Display'],
+      ['fonts', 'sans-serif', 3, 'Inter', 'Montserrat', 'Space Grotesk'],
+      ['fonts', 'handwritten', 3, 'Caveat', 'Pacifico', 'Permanent Marker'],
+    ];
+    const wrong = asked.flatMap(([place, query, among, ...want]) => {
+      const first = names(places[place], query).slice(0, among);
+      return want.every((name) => first.includes(name)) ? [] : [`${query}: ${first.join(', ')}`];
+    });
+    expect(wrong).toEqual([]);
+  });
+
+  it('needs no word that nearly everything is about, and heeds it where it stands', () => {
+    const items: Findable[] = [
+      { key: 'x:1', name: 'Turn' },
+      { key: 'x:2', name: 'Turn the clip' },
+      { key: 'x:3', name: 'Another clip' },
+    ];
+    expect(names(items, 'turn clip')).toEqual(['Turn the clip', 'Turn']);
+    expect(names(items, 'clip video')).toEqual(['Turn the clip', 'Another clip']);
+    expect(names(items.slice(1), 'the clip')).toEqual(['Turn the clip', 'Another clip']);
+  });
+
   it('puts the name before the other words, and those before the description', () => {
     const items: Findable[] = [
       { key: 'x:1', name: 'Something', description: 'A soft focus' },

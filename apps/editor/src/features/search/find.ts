@@ -12,8 +12,14 @@ export interface Findable {
 
 /** Words that say nothing about what is looked for. Left out of a query unless it has no others. */
 const EMPTY = new Set(
-  'a an the and or of to in on for with my i do can how make add put get it is'.split(' '),
+  'a an the and or of to in on at for with my i do can how make add put get it is'.split(' '),
 );
+
+/**
+ * What nearly everything here is about: "cut clip" and "vertical video" ask for a cut and for an
+ * upright frame. Next to a word that says more, one of these need not be there.
+ */
+const WEAK = new Set(['clip', 'clips', 'video', 'videos', 'selected']);
 
 /** Text as it is compared: small letters, no accents, `&` for and, one spelling where British and American differ. */
 export function fold(text: string): string {
@@ -27,6 +33,7 @@ export function fold(text: string): string {
     .replace(/centre/g, 'center')
     .replace(/grey/g, 'gray')
     .replace(/analogue/g, 'analog')
+    .replace(/sans[\s-]serif/g, 'sansserif')
     .replace(/is(e|ed|er|ing|ation)\b/g, 'iz$1')
     .replace(/[^\p{L}\p{N}:]+/gu, ' ')
     .trim();
@@ -43,8 +50,10 @@ const said = (all: string[]): string[] => {
 const phrase = (text: string): string => said(words(text)).join(' ');
 
 /** A word without the ending of its plural. */
-const single = (w: string): string =>
-  w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w;
+const single = (w: string): string => {
+  if (w.length > 4 && w.endsWith('ies')) return `${w.slice(0, -3)}y`;
+  return w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w;
+};
 
 /** Whether `a` becomes `b` with at most `most` letters left out, added, changed or swapped with the next. */
 export function near(a: string, b: string, most: number): boolean {
@@ -111,9 +120,11 @@ const best = (q: string, list: string[], typos: boolean): number =>
   list.reduce((m, w) => Math.max(m, match(q, w, typos)), 0);
 
 function score(e: Entry, asked: string[], typos: boolean): number {
-  const whole = asked.join(' ');
+  // The words that must be met. One that is only expected here counts for a little where it is.
+  const strong = asked.filter((q) => !WEAK.has(q));
+  const must = strong.length ? strong : asked.slice(0, 1);
   let sum = 0;
-  for (const q of asked) {
+  for (const q of must) {
     const s = Math.max(
       100 * best(q, e.nameWords, typos),
       80 * best(q, e.also, typos),
@@ -122,11 +133,22 @@ function score(e: Entry, asked: string[], typos: boolean): number {
     if (s === 0) return 0;
     sum += s;
   }
-  sum /= asked.length;
-  if (e.name === whole) sum += 100;
-  else if (e.name.startsWith(whole)) sum += 40;
-  if (e.phrases.includes(whole)) sum += 50;
-  return sum;
+  sum /= must.length;
+  for (const q of asked)
+    if (!must.includes(q)) sum += 15 * Math.max(best(q, e.nameWords, false), best(q, e.also, false));
+  return sum + Math.max(bonus(e, asked.join(' ')), bonus(e, must.join(' ')));
+}
+
+/** What a thing gains when the words are together in its name, or are one of the things it is called. */
+function bonus(e: Entry, whole: string): number {
+  if (e.name === whole) return 100;
+  if (e.phrases.includes(whole)) return 50;
+  // Wherever in the name: "blur" is a Gaussian Blur as much as it is a Blur Dissolve, and more than
+  // it is something that is only looked for by that word. Of two such names, the one that says less
+  // besides.
+  if (e.name.startsWith(whole) || ` ${e.name} `.includes(` ${whole} `))
+    return 40 + 5 / e.name.split(' ').length;
+  return e.phrases.some((p) => p.startsWith(whole)) ? 20 : 0;
 }
 
 /** The items a person may mean by `query`, the likeliest first. Everything, as it came, for an empty one. */
