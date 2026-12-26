@@ -388,6 +388,24 @@ describe('looks', () => {
     expect(looks(store)[0]).toBe('goldenHour 1');
   });
 
+  it('go on the title that is selected, and say that it is the title', () => {
+    const store = film();
+    open(store, 10);
+    select('t');
+    cmd.applyLook('goldenHour');
+    expect(looks(store)).toEqual([null, null, null, 'goldenHour 1']);
+    expect(said()).toEqual(['Golden Hour added to “The sea”']);
+    select('one', 't');
+    cmd.applyLook('winter');
+    expect(said().at(-1)).toBe('Winter added to 2 clips');
+    select('one');
+    cmd.applyLook('silver');
+    expect(said().at(-1)).toBe('Silver added');
+    select('t');
+    cmd.applyEffect('invert');
+    expect(said().at(-1)).toBe('Invert added to “The sea”');
+  });
+
   it('offer to go on all clips after one has it, for as long as it has it', () => {
     const store = film();
     open(store);

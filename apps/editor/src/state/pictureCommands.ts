@@ -5,7 +5,7 @@
  * file imports nothing of `commands.ts`.
  */
 import {
-  clipLabel,
+  calledIn,
   DEFAULT_TEXT,
   getLook,
   isCompound,
@@ -90,6 +90,16 @@ export function fillWith(s: Session, bars: readonly ID[], fit: Filling): string 
   return filledNotice(fit, r.clips, r.locked);
 }
 
+/**
+ * What to call the clip a look or an effect went on, where it may not be the one that was meant.
+ * Nobody pointed at one that was found under the playhead. And a title that was just added is still
+ * selected when somebody goes on to the looks and thinks of the film.
+ */
+export function doubtful(p: Project, [id, ...more]: readonly ID[], found: boolean): string | undefined {
+  const c = p.clips[id];
+  return more.length === 0 && (found || !isFilm(c)) ? calledIn(p, c) : undefined;
+}
+
 /** The sentence for a look that has nothing to go on. */
 export const NO_CLIP_FOR_LOOK = 'Select a clip, or move the playhead onto one, to give it a look.';
 /** The same for an effect. */
@@ -97,17 +107,17 @@ export const NO_CLIP_FOR_EFFECT = 'Select a clip, or move the playhead onto one,
 
 /**
  * What is told once an effect was added to `ids`. One that changes nothing before a slider is moved
- * says so, and where the sliders are: the inspector has them for the one clip that is selected. The
- * clip that was not selected but found under the playhead is named, by `found`.
+ * says so, and where the sliders are: the inspector has them for the one clip that is selected. One
+ * clip that may not be the one that was meant is called by its name, `named`.
  */
 export function effectNotice(
   p: Project,
   { name, neutral }: EffectDef,
   ids: readonly ID[],
   selection: readonly ID[],
-  found?: string,
+  named?: string,
 ): string {
-  const added = found ? `${name} added to “${found}”` : `${name} added`;
+  const added = named ? `${name} added to “${named}”` : `${name} added`;
   if (!neutral) return added;
   if (ids.length > 1)
     return `${name} added to ${ids.length} clips. Select one at a time and move its sliders to see a change.`;
@@ -300,7 +310,7 @@ export function pictureCommands(shared: Shared) {
         const [clip] = clips;
         const more = look !== null && clips.length === 1 && hasOthersForLook(s.store.get(), clip);
         toast(
-          lookNotice(look, edits.length, found ? clipLabel(p, p.clips[clip]) : undefined),
+          lookNotice(look, edits.length, doubtful(p, clips, found)),
           'success',
           more
             ? {

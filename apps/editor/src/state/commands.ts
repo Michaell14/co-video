@@ -155,7 +155,7 @@ import { gapBefore, gapsLeft, joinsRow } from './gaps';
 import { driftOf, syncEdits, type SyncHow } from './inSync';
 import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
 import { lookTargets } from './looks';
-import { effectNotice, NO_CLIP_FOR_EFFECT, pictureCommands } from './pictureCommands';
+import { doubtful, effectNotice, NO_CLIP_FOR_EFFECT, pictureCommands } from './pictureCommands';
 import { patchClips } from './props';
 import {
   addPointChange,
@@ -2180,8 +2180,8 @@ export const cmd = {
       ui().set({ revealEffects: added.map(({ effect }) => effect.id) });
       // Dropped on a clip it is seen at once, unless there is nothing to see yet.
       if (!clipIds || def.neutral) {
-        const found = under ? clipLabel(p, p.clips[ids[0]]) : undefined;
-        toast(effectNotice(p, def, ids, ui().selection, found), 'success');
+        const named = doubtful(p, ids, !!under);
+        toast(effectNotice(p, def, ids, ui().selection, named), 'success');
       }
     });
   },

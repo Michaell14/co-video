@@ -139,10 +139,10 @@ export const lookName = (id: string): string => getLook(id)?.name ?? 'A newer lo
 
 /**
  * What is told once `clips` clips were given the look `look`, or were freed of theirs with null. The
- * one clip that was not selected but found under the playhead is named, by `found`.
+ * one clip that may not be the one that was meant is called by its name, `named`.
  */
-export function lookNotice(look: string | null, clips: number, found?: string): string {
-  const which = clips > 1 ? `${clips} clips` : found && `“${found}”`;
+export function lookNotice(look: string | null, clips: number, named?: string): string {
+  const which = clips > 1 ? `${clips} clips` : named && `“${named}”`;
   if (look === null) return which ? `Look removed from ${which}` : 'Look removed';
   return which ? `${lookName(look)} added to ${which}` : `${lookName(look)} added`;
 }
