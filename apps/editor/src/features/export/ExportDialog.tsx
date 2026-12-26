@@ -1,5 +1,5 @@
 import { CircleAlert, CircleCheck, Download, Film, Info, TriangleAlert } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import {
   describeFps,
@@ -19,6 +19,7 @@ import {
   CONTAINER_LABELS,
   exportProject,
   ExportCancelled,
+  hasAudibleAudio,
   probeEncoders,
   suggestBitrate,
   VIDEO_CODEC_LABELS,
@@ -33,7 +34,7 @@ import { usePlayerState, useProject, useServerName, useSession } from '../../ses
 import { guardLeaving } from '../../session/leaving';
 import { atStart } from '../../session/serverName';
 import { cmd, downloadBlob } from '../../state/commands';
-import { leaveSequence, rangeOfMain } from '../../state/sequences';
+import { enterSequence, leaveSequence, markMain, rangeOfMain } from '../../state/sequences';
 import { useUI } from '../../state/ui';
 import { Button, Dialog, NumberField, Segmented, Select, tip, toast } from '../../ui/core';
 import { describeSize } from '../../ui/labels';
@@ -41,119 +42,33 @@ import { spendKeys } from '../../ui/layers';
 import { inside } from '../collab/place';
 import { onboarding } from '../guide/onboarding';
 import { Row } from '../inspector/controls';
+import { missingParts } from '../timeline/missingParts';
+import { keepAwake } from './awake';
+import { findBlack, type Black } from './black';
+import { BlackNotice } from './BlackNotice';
 import { askEncoder, encodingKey } from './encoder';
 import {
   compoundAt,
   groupProblems,
   hasUnseen,
+  knownLosses,
   refusalNotice,
   usableCodec,
   type EncoderVerdict,
   type ProblemPlace,
 } from './plan';
+import {
+  gives,
+  heightsFor,
+  playsLess,
+  presetsFor,
+  sizeAt,
+  type AudioCodec,
+  type Draft,
+  type Quality,
+  type VideoCodec,
+} from './presets';
 import './export.css';
-
-type Quality = 'low' | 'medium' | 'high' | 'max';
-type VideoCodec = ExportSettings['videoCodec'];
-type AudioCodec = ExportSettings['audioCodec'];
-
-interface Preset {
-  id: string;
-  label: string;
-  hint: string;
-  /**
-   * `native` is the dynamic range of the project itself. Every preset with a picture names its
-   * dynamic range, so that it gives the same export whichever preset was chosen before it.
-   */
-  apply: (project: { width: number; height: number }, native: ExportDynamicRange) => Partial<Draft>;
-}
-
-interface Draft {
-  container: ExportContainer;
-  videoCodec: VideoCodec;
-  audioCodec: AudioCodec;
-  /** Output height; width follows the project aspect unless `customWidth` is set. */
-  height: number;
-  fps: string;
-  quality: Quality;
-  customMbps: number | null;
-  audioKbps: number;
-  range: 'all' | 'inout';
-  dynamicRange: ExportDynamicRange;
-  hardware: ExportSettings['hardwareAcceleration'];
-}
-
-const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
-
-const PRESETS: Preset[] = [
-  {
-    id: 'match',
-    label: 'Match project',
-    hint: 'Project size and frame rate',
-    apply: (p, native) => ({
-      container: 'mp4',
-      videoCodec: 'avc',
-      height: p.height,
-      fps: 'project',
-      quality: 'high',
-      dynamicRange: native,
-    }),
-  },
-  {
-    id: 'web',
-    label: 'Web 1080p',
-    hint: 'H.264 MP4, plays everywhere',
-    // What plays everywhere is 8-bit SDR, so an HDR timeline is tone-mapped for this one.
-    apply: (p) => ({
-      container: 'mp4',
-      videoCodec: 'avc',
-      height: Math.min(p.height, p.width >= p.height ? 1080 : 1920),
-      fps: 'project',
-      quality: 'high',
-      dynamicRange: 'sdr',
-    }),
-  },
-  {
-    id: '4k',
-    label: '4K master',
-    hint: 'High bitrate for archive / upload',
-    apply: (p, native) => ({
-      container: 'mp4',
-      videoCodec: 'avc',
-      height: p.width >= p.height ? 2160 : 3840,
-      fps: 'project',
-      quality: 'max',
-      dynamicRange: native,
-    }),
-  },
-  {
-    id: 'small',
-    label: 'Small file',
-    hint: 'AV1 / VP9 for sharing',
-    apply: (p, native) => ({
-      container: 'webm',
-      videoCodec: 'av1',
-      height: Math.min(p.height, 1080),
-      fps: 'project',
-      quality: 'medium',
-      dynamicRange: native,
-    }),
-  },
-  {
-    id: 'hdr',
-    label: 'HDR10',
-    hint: '10-bit Rec.2100 PQ',
-    apply: (p) => ({
-      container: 'mp4',
-      videoCodec: 'hevc',
-      height: p.height,
-      fps: 'project',
-      quality: 'max',
-      dynamicRange: 'pq',
-    }),
-  },
-  { id: 'audio', label: 'Audio only', hint: 'Uncompressed WAV', apply: () => ({ container: 'wav' }) },
-];
 
 type Phase =
   | { kind: 'idle' }
@@ -249,8 +164,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const s = project.settings;
   const hdrProject = s.colorMode !== 'sdr';
   const native: ExportDynamicRange = hdrProject ? (s.colorMode === 'hdr-hlg' ? 'hlg' : 'pq') : 'sdr';
-  const [preset, setPreset] = useState('match');
-  const [draft, setDraft] = useState<Draft>({
+  const subject = { width: s.width, height: s.height, native };
+  const [draft, setDraft] = useState<Draft>(() => ({
     container: 'mp4',
     videoCodec: 'avc',
     audioCodec: 'aac',
@@ -259,15 +174,19 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     quality: 'high',
     customMbps: null,
     audioKbps: 192,
-    range: range ? 'inout' : 'all',
     dynamicRange: native,
+    // The first card, which is the project as it is.
+    ...presetsFor(subject)[0].sets,
+    range: range ? 'inout' : 'all',
     hardware: 'no-preference',
-  });
+  }));
   const [probed, setProbed] = useState<{ key: string; support: CodecSupport } | null>(null);
   /** Problems found before exporting; null until the first look has finished. */
   const [problems, setProblems] = useState<ExportWarning[] | null>(null);
   const [checking, setChecking] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
+  /** Whether the browser keeps the screen on while the export runs. Null while it has not said. */
+  const [awake, setAwake] = useState<boolean | null>(null);
   const abort = useRef<AbortController | null>(null);
   const closed = useRef(false);
   const update = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
@@ -302,8 +221,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
   const audioOnly = draft.container === 'wav';
   const hdr = hdrProject && draft.dynamicRange !== 'sdr' && !audioOnly;
-  const width = even((draft.height * s.width) / s.height);
-  const height = even(draft.height);
+  const { width, height } = sizeAt(s, draft.height);
   const rate =
     draft.fps === 'project'
       ? { fpsNum: s.fpsNum, fpsDen: s.fpsDen }
@@ -323,6 +241,18 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     };
   }, [probeKey, draft.container, width, height, hdr]);
   const support = probed?.key === probeKey ? probed.support : null;
+  // What the cards promise is an MP4 in a size for the web, whatever is chosen below them now.
+  const [usual, setUsual] = useState<CodecSupport | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void probeEncoders('mp4', 1280, 720, false).then((sup) => {
+      if (!cancelled) setUsual(sup);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const presets = presetsFor(subject, usual);
   // A preset or an earlier choice can name a codec this browser cannot encode here (H.264 for a
   // 10-bit HDR export, for one). What is shown, sized and exported is the codec that will be used.
   const videoCodec = usableCodec(draft.videoCodec, support?.video ?? null);
@@ -338,6 +268,17 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     ? Math.round(draft.customMbps * 1e6)
     : suggestBitrate(width, height, fps, videoCodec ?? draft.videoCodec, draft.quality, hdr);
   const estBytes = audioOnly ? seconds * 48000 * 4 : (seconds * (videoBitrate + draft.audioKbps * 1000)) / 8;
+  const sounds = useMemo(() => hasAudibleAudio(project), [project]);
+  const less = playsLess(
+    {
+      container: draft.container,
+      hdr,
+      video: videoCodec && (VIDEO_CODEC_LABELS[videoCodec] ?? videoCodec),
+      audio: sounds ? (AUDIO_CODEC_LABELS[audioCodec] ?? audioCodec) : null,
+    },
+    support,
+    usual,
+  );
   const noVideoEncoder = !audioOnly && support !== null && videoCodec === null;
   const pixels = width * height;
 
@@ -411,6 +352,29 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       clearTimeout(timer);
     };
   }, [session, project, choosing, scope]);
+
+  // What is known to be missing of files that are here and open: a stretch the preview has come upon,
+  // the end of a file that was cut off. The export would tell of it afterwards.
+  const faults = useSyncExternalStore(session.thumbs.subscribeFaults, session.thumbs.getFaultsVersion);
+  const losses = useMemo(
+    () =>
+      knownLosses(
+        project,
+        missingParts(project, session.thumbs, span.in, span.out).filter(
+          (m) => m.part === 'sound' || !audioOnly,
+        ),
+        problems ?? [],
+      ),
+    // `faults` says that the thumbnails have news of the files.
+    [project, session, span.in, span.out, audioOnly, problems, faults],
+  );
+  /** Everything the file will be without. Null until the first look at the media has finished. */
+  const gaps = problems && [...problems, ...losses];
+  const blacks = useMemo(
+    () => (audioOnly ? [] : findBlack(project, span.in, span.out)),
+    [project, span.in, span.out, audioOnly],
+  );
+
   useEffect(() => {
     closed.current = false;
     const off = guardLeaving(() => (abort.current ? 'export' : null));
@@ -504,6 +468,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       progress: { phase: 'preparing', frame: 0, totalFrames: 1, speed: 0, etaSeconds: 0, elapsedSeconds: 0 },
       warnings: [],
     });
+    setAwake(null);
+    const letSleep = keepAwake(setAwake);
     try {
       const result = await exportProject(session.store.root(), resolver, settings, {
         writable,
@@ -543,6 +509,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         setPhase({ kind: 'error', message: err instanceof Error ? err.message : 'Export failed' });
       }
     } finally {
+      letSleep();
       abort.current = null;
     }
   };
@@ -575,14 +542,33 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     cmd.seek(place.frame);
   };
 
-  const heights = useMemo(() => {
-    const base = s.width >= s.height ? [480, 720, 1080, 1440, 2160, 4320] : [854, 1280, 1920, 2560, 3840];
-    const list = Array.from(new Set([s.height, ...base])).sort((a, b) => a - b);
-    return list.map((h) => ({
+  /** Go to a frame of the main timeline that is black, or into the compound clip that is. */
+  const showBlack = (frame: number) => {
+    close();
+    cmd.seekMain(frame);
+  };
+  const openBlack = ({ cause, from }: Black) => {
+    if (cause.kind !== 'inside') return;
+    showBlack(from);
+    enterSequence(session, cause.seq, cause.clipId);
+  };
+  const exportUpTo = (frame: number) => {
+    const before = draft.range;
+    markMain(session, { in: span.in, out: frame });
+    update({ range: 'inout' });
+    return () => {
+      markMain(session, range);
+      update({ range: before });
+    };
+  };
+
+  const heights = heightsFor(s, draft.height).map((h) => {
+    const at = sizeAt(s, h);
+    return {
       value: h,
-      label: `${describeSize(even((h * s.width) / s.height), even(h))}${h === s.height ? ' · project' : ''}`,
-    }));
-  }, [s.width, s.height]);
+      label: `${describeSize(at.width, at.height)}${h === s.height ? ' · project' : ''}`,
+    };
+  });
 
   if (phase.kind === 'running') {
     const p = phase.progress;
@@ -611,7 +597,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         solid
         title="Exporting…"
         onClose={() => {}}
-        icon={<span className="spinner" />}
+        // Nothing turns here: the bar below says that it goes on, and how far it is.
+        icon={<Film size={18} style={{ color: 'var(--accent)' }} />}
         footer={
           <Button
             key="cancel"
@@ -672,7 +659,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           <p className="form__hint">
             {saving
               ? 'The file is finished and is being saved to the location you chose. This last step cannot be cancelled.'
-              : 'Rendering happens on this machine, frame by frame, at full quality. Keep this tab visible — browsers slow down background tabs.'}
+              : `Rendering happens on this machine, frame by frame, at full quality. ${
+                  awake === false
+                    ? 'Keep this tab visible and the computer awake: the export stands still while it sleeps.'
+                    : 'The screen stays on until it is done. Keep this tab visible and the lid open.'
+                }`}
           </p>
         </div>
       </Dialog>
@@ -753,32 +744,30 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             disabled={end === 0 || noVideoEncoder || support === null || refused !== null}
             onClick={() => void start()}
           >
-            {checking ? 'Checking media…' : problems?.length ? 'Export anyway' : 'Export'}
+            {checking ? 'Checking media…' : gaps?.length ? 'Export anyway' : 'Export'}
           </Button>
         </>
       }
     >
       <div className="exp" ref={content}>
         <div className="exp__presets">
-          {PRESETS.filter((p) => p.id !== 'hdr' || hdrProject).map((p) => (
+          {presets.map((p) => (
             <button
               key={p.id}
               className="exp__preset"
-              aria-pressed={preset === p.id}
-              onClick={() => {
-                setPreset(p.id);
-                update({
-                  customMbps: null,
-                  dynamicRange: hdrProject ? draft.dynamicRange : 'sdr',
-                  ...p.apply(s, native),
-                });
-              }}
+              aria-pressed={gives(p, draft)}
+              onClick={() => update(p.sets)}
             >
               <b>{p.label}</b>
               <span>{p.hint}</span>
             </button>
           ))}
         </div>
+        {less && (
+          <p className="exp__less">
+            <TriangleAlert /> {less}
+          </p>
+        )}
 
         {phase.kind === 'error' && (
           <div className="callout exp__failed" role="alert">
@@ -807,17 +796,28 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             </div>
           </div>
         )}
-        {!!problems?.length && (
+        {!!gaps?.length && (
           <div className="callout callout--warn" role="alert">
             <TriangleAlert />
             <div>
               <b>Not everything can be exported.</b>
-              <ProblemList warnings={problems} project={project} onShow={show} />
+              <ProblemList warnings={gaps} project={project} onShow={show} />
               Pick a timecode to go to that clip, or export anyway.
-              {problems.some(isUnreachable) && ` ${atStart(server.short)} is asked again every few seconds.`}
+              {gaps.some(isUnreachable) && ` ${atStart(server.short)} is asked again every few seconds.`}
             </div>
           </div>
         )}
+
+        <BlackNotice
+          project={project}
+          blacks={blacks}
+          span={span}
+          range={range}
+          onShow={showBlack}
+          onOpen={openBlack}
+          onUpTo={exportUpTo}
+          onSoundOnly={() => update({ container: 'wav' })}
+        />
 
         <div className="exp__cols">
           <div className="form">
@@ -829,10 +829,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                   value: c,
                   label: CONTAINER_LABELS[c],
                 }))}
-                onChange={(container) => {
-                  setPreset('');
-                  update({ container });
-                }}
+                onChange={(container) => update({ container })}
               />
             </Row>
             {!audioOnly && (
@@ -846,10 +843,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                     <Select<VideoCodec>
                       value={videoCodec}
                       options={support.video.map((c) => ({ value: c, label: VIDEO_CODEC_LABELS[c] ?? c }))}
-                      onChange={(videoCodec) => {
-                        setPreset('');
-                        update({ videoCodec });
-                      }}
+                      onChange={(videoCodec) => update({ videoCodec })}
                     />
                   ) : (
                     <span style={{ color: 'var(--red)', fontSize: 12 }}>
@@ -858,14 +852,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                   )}
                 </Row>
                 <Row label="Resolution">
-                  <Select
-                    value={draft.height}
-                    options={heights}
-                    onChange={(h) => {
-                      setPreset('');
-                      update({ height: h });
-                    }}
-                  />
+                  <Select value={draft.height} options={heights} onChange={(h) => update({ height: h })} />
                 </Row>
                 <Row label="Frame rate">
                   <Select
@@ -874,10 +861,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                       { value: 'project', label: `${describeFps(s)} fps · project` },
                       ...FRAME_RATE_PRESETS.map((f) => ({ value: f.label, label: `${f.label} fps` })),
                     ]}
-                    onChange={(v) => {
-                      setPreset('');
-                      update({ fps: v });
-                    }}
+                    onChange={(v) => update({ fps: v })}
                   />
                 </Row>
                 <Row label="Quality">
@@ -918,10 +902,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                         { value: 'hlg', label: 'HLG — Rec.2100, 10-bit' },
                         { value: 'sdr', label: 'SDR — tone-mapped Rec.709' },
                       ]}
-                      onChange={(dynamicRange) => {
-                        setPreset('');
-                        update({ dynamicRange });
-                      }}
+                      onChange={(dynamicRange) => update({ dynamicRange })}
                     />
                   </Row>
                 )}
