@@ -124,6 +124,16 @@ describe('the one press', () => {
       workspace: 'audio',
       mixerDrawer: { kind: 'track', id: 'a2', at: 'ducking' },
     });
+    // The offer to change it stands while the track goes down, whatever else is done.
+    const over = vi.fn();
+    const leave = action!.watch!(over);
+    store.commit([{ op: 'updateTrack', id: 'a1', patch: { volume: -3 } }]);
+    expect(over).not.toHaveBeenCalled();
+    store.undoManager.undo();
+    store.undoManager.undo();
+    expect(over).toHaveBeenCalled();
+    leave?.();
+    store.undoManager.redo();
 
     cmd.toggleDucking();
     expect(tracks().a2.duck).toEqual(DEFAULT_DUCK);
@@ -306,6 +316,39 @@ describe('the one press', () => {
   });
 });
 
+describe('the listening that takes a while', () => {
+  /** Somebody who has not heard anything until `heard` is called. */
+  function later() {
+    let heard = (): void => {};
+    const come = new Promise<void>((resolve) => (heard = resolve));
+    const speech = listener({ 'f-s1': [] });
+    return { speech: { ...speech, ready: () => come } as unknown as SpeechFinder, heard: () => heard() };
+  }
+  const p = () => project(['', 'Music'], [mark('a1', SPEAKS)]);
+  const turn = () => new Promise((resolve) => setTimeout(resolve));
+
+  it('is waited for before it is said that there was nobody', async () => {
+    const { speech, heard } = later();
+    stage(p(), speech);
+    cmd.toggleDucking(['a2']);
+    await turn();
+    expect(said()).toHaveLength(1);
+    heard();
+    await turn();
+    expect(said()).toHaveLength(2);
+  });
+
+  it('says nothing into another project that was opened meanwhile', async () => {
+    const { speech, heard } = later();
+    stage(p(), speech);
+    cmd.toggleDucking(['a2']);
+    stage(emptyProject());
+    heard();
+    await turn();
+    expect(said()).toHaveLength(1);
+  });
+});
+
 describe('the switch in the drawer', () => {
   it('is about its own track, whoever speaks on it', () => {
     const { tracks } = stage(project(['Voice', 'Music'], [mark('a1', SPEAKS), mark('a2', SPEAKS)]));
@@ -328,6 +371,16 @@ describe('the switch in the drawer', () => {
     cmd.setDucking('a2', true);
     expect(tracks().a2.duck).toBeNull();
     expect(useUI.getState().mixerDrawer).toMatchObject({ id: 'a2', asks: true });
+    expect(said()).toEqual(['Tick the tracks somebody speaks on.']);
+  });
+
+  it('does nothing on a track that somebody else has just deleted', () => {
+    const { store, steps } = stage(project(['Voice', 'Music'], [mark('a1', SPEAKS)]));
+    store.commit([{ op: 'removeTrack', id: 'a2' }]);
+    const before = steps();
+    cmd.setDucking('a2', true);
+    cmd.setSpeaking('a2', true, 'a1');
+    expect([steps(), said()]).toEqual([before, []]);
   });
 });
 
