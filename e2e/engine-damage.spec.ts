@@ -745,11 +745,19 @@ test('a file that was cut off says where it ends, in the picture and in the soun
       const player = new engine.Player(canvas, project, lab.resolver);
       const heard: any[] = [];
       player.onAudioProblem = (p: any) => heard.push({ lost: p.lost, at: p.at, cut: p.cut });
-      player.seek(60);
-      player.play();
-      const until = performance.now() + 15_000;
-      while (performance.now() < until && player.getFrame() < 110)
-        await new Promise((res) => requestAnimationFrame(res));
+      // From before the place where the sound ends, and from behind it, where a machine that is late
+      // begins in the first case as well.
+      for (const [from, to] of [
+        [60, 110],
+        [80, 110],
+      ]) {
+        player.seek(from);
+        player.play();
+        const until = performance.now() + 15_000;
+        while (performance.now() < until && player.getFrame() < to)
+          await new Promise((res) => requestAnimationFrame(res));
+        player.pause();
+      }
       const losses = player.pictureLosses.of('bad');
       player.dispose();
       return {
@@ -801,7 +809,8 @@ test('a file that was cut off says where it ends, in the picture and in the soun
   expect(video.frame).toBe(frames);
   expect(audio.frame).toBeCloseTo(r.ends.audio * 30, -0.5);
 
-  expect(r.heard).toEqual([{ lost: 'rest', at: expect.closeTo(r.ends.audio, 1), cut: true }]);
+  const end = { lost: 'rest', at: expect.closeTo(r.ends.audio, 2), cut: true };
+  expect(r.heard).toEqual([end, end]);
   expect(r.losses).toMatchObject([{ cut: true }]);
 });
 

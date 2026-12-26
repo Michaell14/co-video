@@ -2165,7 +2165,11 @@ export class AudioGraph {
         // Where a clip that plays forwards falls silent. Backwards, what is lost is heard up to
         // that place, not from it, and where it begins is not known here.
         const heard = clipStartSec + (source - opened.start - clip.sourceIn) / per;
-        const at = clip.reverse ? undefined : Math.min(Math.max(heard, fromTl), toTl);
+        // Where a file ends that was cut off is known, and the preview says that also when it was
+        // begun behind it: else it would name whatever place it happened to have come to. What is
+        // rendered from there on lacks its sound from its beginning.
+        const least = ended && this.realtime ? Math.max(clipStartSec, v.winFrom) : fromTl;
+        const at = clip.reverse ? undefined : Math.min(Math.max(heard, least), toTl);
         // Backwards, what a decoder that stopped could not give is played first, and what it had
         // given by then follows in its place: a stretch of the clip is silent, not the rest of it.
         const lost = clip.reverse && said === 'rest' ? 'stretch' : said;
