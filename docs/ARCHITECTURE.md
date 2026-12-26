@@ -1532,6 +1532,26 @@ when it starts.
   drawn by the arithmetic the canvas had before there were ramps, expression for expression:
   `apps/editor/test/lane-times.test.ts` holds a copy of it and compares with `Object.is`, so a
   project without ramps paints the pixels it painted.
+- **What is drawn of a sound is what is heard.** `state/crossfades.ts` reads crossfades from the core
+  for whoever shows them: `crossfadeState` is what the bar on a cut (`CrossfadeBar.tsx`) draws and
+  says, and `asHeard` the clip without the fades a crossfade covers, from which the lane shades and
+  the handles are placed. `Shift+D`, the tile, the menu and a fade handle taken over the cut end in
+  the same `crossfadeEdits`. The shading where music goes down is `duckingOnTrack`'s own line,
+  carried in the picture of a lane (`laneCanvas.ts`) and compared by identity there.
+- **One press decides who speaks, or asks.** `duckSwitch` (`state/ducking.ts`) makes one step of what
+  `duckPress` of the core knows: which tracks go down, and which are ticked for it. Where that cannot
+  tell, nothing changes, and the drawer of the track opens at the question (`ui.mixerDrawer` with
+  `asks`); the tick that answers it is the step.
+- **The fader of a track with volume points moves without a render.** `useTrackVolume`
+  (`features/audio/TrackVolume.tsx`) follows `player.onFrame` and moves the fader and its number by
+  hand. A hand on the fader holds the frame it took hold on, so that it makes one point and no trail.
+  The line across a lane (`features/timeline/VolumeLine.tsx`, its arithmetic in `trackLine.ts`) is an
+  element above the canvas, as it changes with every drag and the picture of the lane does not.
+  Points stand in seconds (`volumeKeys`), and a drag of one is a preview until it is let go of.
+- **How loud the video is stays true to the project it was measured on.** `session.loudness`
+  (`state/loudness.ts`) keeps one `MixProfile` and the plan it was made from. `isFresh` asks the core
+  whether the project still sounds the same, and a number for which it does not is greyed. The fader
+  and the limiter lie behind what is measured, so moving them needs no second measuring.
 - **The ramp graph says what the points should be, and the planner plans.** The graph in the
   inspector's Speed section (`features/inspector/RampGraph.tsx`, with its arithmetic in
   `rampPoints.ts`) writes nothing: a drag of a point or a run of keys on one enters the planner
