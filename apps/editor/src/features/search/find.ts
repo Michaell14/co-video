@@ -33,7 +33,6 @@ export function fold(text: string): string {
     .replace(/centre/g, 'center')
     .replace(/grey/g, 'gray')
     .replace(/analogue/g, 'analog')
-    .replace(/sans[\s-]serif/g, 'sansserif')
     .replace(/is(e|ed|er|ing|ation)\b/g, 'iz$1')
     .replace(/[^\p{L}\p{N}:]+/gu, ' ')
     .trim();
@@ -148,7 +147,7 @@ function bonus(e: Entry, whole: string): number {
   // besides.
   if (e.name.startsWith(whole) || ` ${e.name} `.includes(` ${whole} `))
     return 40 + 5 / e.name.split(' ').length;
-  return e.phrases.some((p) => p.startsWith(whole)) ? 20 : 0;
+  return 0;
 }
 
 /** The items a person may mean by `query`, the likeliest first. Everything, as it came, for an empty one. */

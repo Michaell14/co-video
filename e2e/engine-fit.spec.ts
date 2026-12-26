@@ -61,7 +61,8 @@ test.describe('render engine: a clip on a blurred copy of itself', () => {
     expect(r.fine[1]).toBeLessThan(r.fine[0] / 4);
     expect(r.light[1] / r.light[0]).toBeGreaterThan(0.6);
     expect(r.light[1] / r.light[0]).toBeLessThan(0.9);
-    expect(r.cost).toBeLessThanOrEqual(8);
+    // Its picture has mipmaps here: it is not taken down in steps as well.
+    expect(r.cost).toBeLessThanOrEqual(4);
     expect(r.filled).toEqual([0, 0]);
     expect(errors).toEqual([]);
   });

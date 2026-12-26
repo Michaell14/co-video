@@ -153,6 +153,9 @@ describe('finding things by what someone types', () => {
       { key: 'x:3', name: 'Focus' },
     ];
     expect(names(items, 'focus')).toEqual(['Focus', 'Focus Puller', 'Gaussian Blur', 'Something']);
+    // Of two names with the word in them, the one that says less besides.
+    const volume = ['Paste: volume, pan and fades', 'Change the volume'].map((name) => ({ key: name, name }));
+    expect(names(volume, 'volume')).toEqual(['Change the volume', 'Paste: volume, pan and fades']);
   });
 
   it('asks for every word that says something, and not for the others', () => {
