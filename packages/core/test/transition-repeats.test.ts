@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyEdits,
   clipEnd,
+  crossfadeInto,
   makeTransition,
   resolveFrame,
   transitionRepeats,
@@ -79,6 +80,15 @@ describe('a transition on a cut', () => {
     expect(at(12, {})).toEqual({ head: 0, tail: 9 });
     // Backwards it is the clip behind the cut that comes from there: it goes up to second 23.
     expect(at(23.1, {}, { reverse: true })).toEqual({ head: 6, tail: 0 });
+  });
+
+  it('repeats nothing of a sound, which crossfades with what its file has', () => {
+    const f = fixture();
+    const a = addClip(f.p, f.a1.id, 0, 90, { type: 'audio', sourceIn: 57 });
+    const transIn = makeTransition('crossfade', 18);
+    const b = addClip(a.p, f.a1.id, 90, 90, { type: 'audio', sourceIn: 0, transIn });
+    expect(crossfadeInto(b.p, b.clip)).toMatchObject({ fade: { wanted: { before: 9, after: 9 } } });
+    expect(transitionRepeats(b.p, b.clip)).toBeNull();
   });
 
   it('has nothing to say of a still, of an open side, or of a clip that is switched off', () => {

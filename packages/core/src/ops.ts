@@ -2049,10 +2049,11 @@ function pictured(p: Project, c: Clip): MediaExtent | undefined {
  * show. Both clips run on past the cut for the length of the transition: the one after it begins
  * `head` frames too late for that and holds its first frame until then, and the one before it ends
  * `tail` frames too soon and holds its last. Null when both have enough, and when there is no such
- * transition; one at the open end of a clip needs nothing beyond it.
+ * transition; one at the open end of a clip needs nothing beyond it. A crossfade of two sounds holds
+ * no frame: it takes what the files have (`crossfadeAt`).
  */
 export function transitionRepeats(p: Project, clip: Clip): { head: number; tail: number } | null {
-  const prev = clip.transIn && adjacentPrev(p, clip);
+  const prev = clip.type !== 'audio' && clip.transIn && adjacentPrev(p, clip);
   const window = prev && prev.enabled && clip.enabled ? cutTransitionWindow(prev, clip) : null;
   if (!prev || !window) return null;
   const { duration, before } = window;
