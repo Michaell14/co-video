@@ -12,6 +12,7 @@ import {
   type Clip,
   type ID,
   type ProjectStore,
+  type Role,
 } from '@tandem/core';
 import { landMove } from '../src/features/timeline/landing';
 import { cmd, LOCKED_TRACK } from '../src/state/commands';
@@ -141,7 +142,7 @@ describe('adding files at the playhead', () => {
     const store = empty();
     const player = open(store);
     cmd.addAsset(SHOT);
-    ui().set({ sourceAsset: SONG.id, sourceMarks: { [SONG.id]: { in: 1, out: 3 } } });
+    ui().set({ sourceAsset: SONG.id, sourceMarks: { [SONG.id]: { in: 1, out: 3, at: null } } });
     cmd.addFromSource(false);
     expect(lane(store, 'A1')).toEqual(['shot 0-120', 'song 120-180']);
     expect(player.frame).toBe(180);
