@@ -1,6 +1,7 @@
 /**
  * What a ripple takes along besides the clips: the markers and the review comments, which stand at
- * frames of the sequence without being clips. Both go by one rule (`rippleFollower`) and one
+ * frames of the sequence without being clips, and the volume points of the audio tracks, which have
+ * a rule of their own (`trackKeys.ts`). Markers and comments go by one rule (`rippleFollower`) and one
  * switch. The markers are in the project and follow as edits of their own. The comments are in a
  * document of their own: the edits of a ripple are marked with where it takes whatever stands at
  * a frame (`asRipple`), and committing them moves the comments by that, as part of the same undo
@@ -17,6 +18,7 @@ import {
   type ReviewStore,
 } from '@tandem/core';
 import { markerEdits, rippleFollower, type RippleSpan } from './edits';
+import { trackKeyEdits } from './trackKeys';
 import { useUI } from './ui';
 
 interface Ripple {
@@ -41,19 +43,21 @@ export function asRipple(edits: Edit[], follow: Follow, gesture?: GestureStep): 
  * The edits of a ripple together with those that take the markers along (see `markerEdits`), to
  * be committed as one step. The list is marked, so that committing it with `commitEdits` or with
  * `commit` moves the review comments by the same rule. `then` is more for the same step that is
- * not the ripple's own: what goes into the room an insert made. Just the edits while
- * `Comments and markers follow ripple edits` is switched off, and for a ripple that moved no time.
+ * not the ripple's own: what goes into the room an insert made. The volume points of the audio
+ * tracks always go along (see `trackKeyEdits`), the markers and the comments not while `Comments
+ * and markers follow ripple edits` is switched off. For a ripple that moved no time just the edits.
  */
 export function withMarkers(
   p: Project,
   r: { edits: Edit[]; spans: RippleSpan[] },
   then: Edit[] = [],
 ): Edit[] {
+  const points = trackKeyEdits(p, r.edits, r.spans);
   if (!useUI.getState().markersFollow || !r.spans.length) {
-    return then.length ? [...r.edits, ...then] : r.edits;
+    return points.length || then.length ? [...r.edits, ...points, ...then] : r.edits;
   }
   return asRipple(
-    [...r.edits, ...markerEdits(p, r.edits, r.spans), ...then],
+    [...r.edits, ...markerEdits(p, r.edits, r.spans), ...points, ...then],
     rippleFollower(p, r.edits, r.spans),
   );
 }

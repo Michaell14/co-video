@@ -28,6 +28,7 @@ import {
   streamSpeed,
   tidyRamp,
   trackLabel,
+  tracksWithKeys,
   trimClips,
   withLinked,
   type Clip,
@@ -41,8 +42,10 @@ import {
   type RampChange,
   type RampPoint,
   type RampShape,
+  type TrackKey,
 } from '@tandem/core';
 import { markerEdits, rippleFollower, trimSpans, type Rippled, type RippleSpan } from './edits';
+import { trackKeyEdits } from './trackKeys';
 import { asRipple } from './follow';
 
 /** What a change of speed can alter on a clip. */
@@ -681,11 +684,14 @@ interface Placed {
   clips: Frames;
   /** Null when comments and markers do not follow ripple edits. */
   markers: Frames | null;
+  /** The volume points of the audio tracks that have some. */
+  points: Record<ID, TrackKey[]>;
 }
 
 const placedIn = (p: Project, markers: boolean): Placed => ({
   clips: startsOf(p.clips),
   markers: markers ? framesOf(p.markers) : null,
+  points: Object.fromEntries(tracksWithKeys(p).map((id) => [id, p.tracks[id].volumeKeys!])),
 });
 
 /**
@@ -719,7 +725,7 @@ export interface SpeedGesture {
   starts: { from: Frames; left: Frames } | null;
   /**
    * Set when the gesture ripples: every step moves what follows the clips, so the gesture also
-   * keeps where every clip (and marker) was when it began and after its last step, and each step
+   * keeps where every clip (and marker, and volume point) was when it began and after its last step, and each step
    * is planned on the timeline as it was found. `from` is one object through all the steps of a
    * gesture, and is what the gesture is known by where its steps are committed: where the review
    * comments were when it began is kept there (see `CommentMover`).
@@ -882,14 +888,19 @@ export function speedEdits(g: SpeedGesture, p: Project, step: number | Retime): 
   for (const [id, frame] of Object.entries(from.markers ?? {})) {
     if (markers[id]) markers[id] = { ...markers[id], frame };
   }
-  const found: Project = { ...p, clips, markers };
+  const tracks = { ...p.tracks };
+  for (const [id, volumeKeys] of Object.entries(from.points)) {
+    if (tracks[id]) tracks[id] = { ...tracks[id], volumeKeys };
+  }
+  const found: Project = { ...p, clips, markers, tracks };
   const planOf = (to: Retime): Rippled & { groups: GroupRipple[] } => {
     const planned = speedRipple(found, g.ids, to);
     return isWayBack(g, to) ? { ...planned, edits: unlessAsFound(found, planned.edits) } : planned;
   };
   const plan = planOf(change);
   const follow = from.markers ? markerEdits(found, plan.edits, plan.spans) : [];
-  const planned = applyEdits(found, [...plan.edits, ...follow]);
+  const points = trackKeyEdits(found, plan.edits, plan.spans);
+  const planned = applyEdits(found, [...plan.edits, ...follow, ...points]);
   // A clip that a change of ramp placed is written with its start, moved or not: its ramp, its
   // length, its in point and its place are one answer, and are written as one.
   const placed = new Set<ID>();
@@ -908,6 +919,11 @@ export function speedEdits(g: SpeedGesture, p: Project, step: number | Retime): 
   }
   for (const m of Object.values(planned.markers)) {
     if (p.markers[m.id].frame !== m.frame) edits.push({ op: 'setMarker', marker: m });
+  }
+  for (const id of Object.keys(from.points)) {
+    const { volumeKeys } = planned.tracks[id] ?? {};
+    if (volumeKeys && !p.tracks[id].locked && !deepEqual(p.tracks[id].volumeKeys, volumeKeys))
+      edits.push({ op: 'updateTrack', id, patch: { volumeKeys } });
   }
   if (!from.markers) return edits;
   // A step is told apart by the change it made: each is planned on the same timeline. Asked for
