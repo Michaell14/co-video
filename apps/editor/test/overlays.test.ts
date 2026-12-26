@@ -112,7 +112,7 @@ describe('a small picture over the film when the frame gets another shape', () =
   });
 
   it('is left alone in the middle, where it is animated, and where it is no small one', () => {
-    const key = (t: number, v: number): Keyframe => ({ t, v, ease: 'linear' }) as Keyframe;
+    const key = (t: number, v: number): Keyframe => ({ t, v, e: 'linear' });
     const small = { scaleX: 0.18, scaleY: 0.18, x: 0.42, y: 0 };
     const p = project(
       put('middle', 'round', { ...small, x: 0 }),
@@ -145,7 +145,7 @@ describe('a small picture over the film when the frame gets another shape', () =
 
 describe('what is small on the film', () => {
   it('is what takes little of the frame, at the moment it is looked at', () => {
-    const key = (t: number, v: number): Keyframe => ({ t, v, ease: 'linear' }) as Keyframe;
+    const key = (t: number, v: number): Keyframe => ({ t, v, e: 'linear' });
     const zoom = [key(0, 0.1), key(30, 1)];
     const p = project(
       put('logo', 'round', { scaleX: 0.18, scaleY: 0.18 }),

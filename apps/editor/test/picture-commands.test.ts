@@ -457,18 +457,18 @@ describe('looks', () => {
 
     const store = film();
     open(store);
-    for (const patch of [{ effects: [] }, null, 'off'] as const) {
+    for (const how of ['taken', 'deleted', 'off']) {
       cmd.applyLook('winter', ['two']);
       const end = vi.fn();
       const stop = offered().watch!(end);
       const { effects } = store.get().clips.two;
       store.commit([
-        patch === null
+        how === 'deleted'
           ? { op: 'removeClip', id: 'two' }
           : {
               op: 'updateClip',
               id: 'two',
-              patch: patch === 'off' ? { effects: effects.map((e) => ({ ...e, enabled: false })) } : patch,
+              patch: { effects: how === 'off' ? effects.map((e) => ({ ...e, enabled: false })) : [] },
             },
       ]);
       expect(end).toHaveBeenCalled();
