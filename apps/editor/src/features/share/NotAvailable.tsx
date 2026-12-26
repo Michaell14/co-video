@@ -19,7 +19,7 @@ function useWaiting(): void {
   useEffect(() => session.waitForServer(), [session]);
 }
 
-/** The project was not opened, and nothing of it is on this device. */
+/** The project was not opened, and nothing of it is on this device, or nothing that can be read. */
 export function NotAvailable() {
   const session = useSession();
   const meta = useSessionMeta();
@@ -81,7 +81,7 @@ export function NotAvailable() {
             ? `${atStart(server.full)} no longer accepts the link to it, and nothing of it is stored on this device.`
             : outdated
               ? NEEDS_NEWER_VERSION
-              : `It is not stored on this device, and the link either expired or ${server.full} cannot be reached.`}
+              : `${session.isUnread ? 'It could not be read from this device' : 'It is not stored on this device'}, and the link either expired or ${server.full} cannot be reached.`}
         {meta.unlisted && (
           <>
             <br />

@@ -817,6 +817,75 @@ test.describe('a device that does not do its part', () => {
     expect(await listed(page)).toEqual([id]);
   });
 
+  test('raises no alarm while a shared project is being opened, of which the server has all', async ({
+    browser,
+  }) => {
+    const ada = await owner(browser);
+    await addTitle(ada.page, 'One');
+    const bo = await joins(browser, ada.page, 'Bo');
+    const { page } = bo;
+    await unlucky(page);
+    await page.addInitScript(() => {
+      const said = ((window as any).__said = new Set<string>());
+      const look = () => {
+        said.add(document.querySelector('.topbar .conn')?.textContent ?? '');
+        said.add(document.querySelector('.work__notice')?.textContent ?? '');
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    for (const how of ['broken', 'full']) {
+      await page.evaluate((how) => sessionStorage.setItem('storage', how), how);
+      await page.goto('about:blank');
+      // Something to store as soon as the page is back.
+      await addTitle(ada.page, how);
+      await page.goBack();
+      await expect(conn(page)).toHaveText('All changes synced', { timeout: 15_000 });
+      await expect
+        .poll(() => page.evaluate(() => (window as any).tandem.session.getMeta().kept))
+        .toBe('failed');
+      const said: string[] = await page.evaluate(() => Array.from((window as any).__said));
+      expect(said.filter((text) => /not saved|cannot be saved|no room/i.test(text))).toEqual([]);
+    }
+    await ada.leave();
+    await bo.leave();
+  });
+
+  test('that cannot read a shared project does not say that it has nothing of it', async ({ browser }) => {
+    const ada = await owner(browser);
+    await addTitle(ada.page, 'Still there');
+    const bo = await joins(browser, ada.page, 'Bo');
+    const { page } = bo;
+    await expect.poll(() => titles(page)).toEqual(['Still there']);
+    await unlucky(page);
+    await page.evaluate(() => sessionStorage.setItem('storage', 'broken'));
+    await page.route('**/api/**', (route) => route.abort());
+    await page.reload();
+    const screen = page.locator('.splash');
+    await expect(screen).toContainText('It could not be read from this device, and the link', {
+      timeout: 15_000,
+    });
+    await ada.page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await ada.page.getByRole('menuitem', { name: 'Delete for everyone…' }).click();
+    await ada.page.getByRole('dialog').getByRole('button', { name: 'Delete for everyone' }).click();
+    await expect(ada.page.locator('.pcard')).toHaveCount(0);
+
+    // The server has nothing of it any more, and this device has not said yet that it has.
+    await page.unroute('**/api/**');
+    await page.reload();
+    await expect(toast(page, 'was deleted from the collaboration server by its owner.')).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(screen).toContainText('This project could not be read from this device');
+    expect(await listed(page)).toHaveLength(1);
+    await page.evaluate(() => sessionStorage.removeItem('storage'));
+    await expect(page.locator('.tl')).toBeVisible({ timeout: 30_000 });
+    expect(await titles(page)).toEqual(['Still there']);
+    await expect(conn(page)).toHaveText('Saved on this device');
+    await ada.leave();
+    await bo.leave();
+  });
+
   test('that has nothing of a project on the list any more does not show it as an empty one', async ({
     page,
   }) => {

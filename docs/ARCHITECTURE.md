@@ -1392,20 +1392,22 @@ owner has.
 
 **What is stored on this device.** Each document has a database of its own, and `DocStorage`
 (`session/docStorage.ts`) writes every change to it as one record. It is laid out as y-indexeddb
-lays it out, which wrote it before, so old projects open and an older build can still read new
-ones. The library was given up for three things that a project without a server depends on. A write
-that fails is known: `kept` is `failed` until the whole document has been stored after all, which
-is tried every few seconds. So is one that has not come to an end after ten seconds, or a database
-that has not opened after four while there is something to store. A database that does not answer
-is not an empty one: `isRead` stays false, the session shows a screen in place of the project
-(`SessionMeta.unread`), and what comes late opens it. And a tab can read what another one has added
-since (`readNew`). `DeviceCopy` holds the two documents of a project together. `isUnkept` says
-whether a failure matters to the person: it does not while a server has everything. That goes by
-what the server has confirmed (`SyncProvider.behind`) and not by the connection being open, for one
-that has died without a word stays open for a while. A change that has been on its way for less
-than five seconds is not spoken of, or the notice would come and go with every one. A project that
-is left gets its last changes stored first (`finish`), and a toast says so when that comes to
-nothing.
+lays it out, which wrote it before, so old projects open and an older build can still read new ones.
+The library was given up for three things that a project without a server depends on. A write that
+fails is known: `kept` is `failed` until the whole document has been stored after all, which is
+tried every few seconds. So is one that has not come to an end after ten seconds, or a database that
+has not opened after four while there is something to store. A database that does not answer is not
+an empty one: `isRead` stays false, the session shows a screen in place of the project
+(`SessionMeta.unread`), and what comes late opens it. A shared project is opened from its server
+meanwhile, and one that has been deleted there stays on the list until it can be read here. And a
+tab can read what another one has added since (`readNew`). `DeviceCopy` holds the two documents of a
+project together. `isUnkept` says whether a failure matters to the person: it does not while a
+server has everything. That goes by what the server has confirmed (`SyncProvider.behind`) and not by
+the connection being open, for one that has died without a word stays open for a while. A change
+that has been on its way for less than five seconds is not spoken of, or the notice would come and
+go with every one, and nor is a server that has yet to answer where nothing was done in this tab
+(`Session.owing`), or it would come with every opening. A project that is left gets its last changes
+stored first (`finish`), and a toast says so when that comes to nothing.
 
 **Media on this device.** An imported file is played from where it lies and copied into OPFS in the
 background (`MediaStore.import`). The queue is one for the page, the smallest file first, and a file

@@ -136,8 +136,9 @@ export interface SessionMeta {
   /** Remote state has been merged at least once since connecting. */
   synced: boolean;
   /**
-   * The server may be without something that was done here (`SyncProvider.behind`). An open
-   * connection says nothing about it: one that has died without a word stays open for a while.
+   * The server may be without something that was done here, though it has had the time to say that
+   * it has it (`SyncProvider.behind`). An open connection says nothing about it: one that has died
+   * without a word stays open for a while.
    */
   behind: boolean;
   player: Player | null;
@@ -204,13 +205,16 @@ export interface SessionMeta {
 const isRefusedHere = (m: SessionMeta): boolean =>
   (m.kept === 'failed' || m.leftDevice) && isShown(m) && canComment(m.role);
 
+/** There is a server that has what was done here, or has it in a moment as with every change. */
+const isWithServer = (m: SessionMeta): boolean =>
+  m.shared && m.status === 'connected' && m.notSaving === null && !m.behind;
+
 /**
  * What this person did is stored nowhere: this device does not take it, and no server has it. A
  * change that is on its way to the server for a moment does not count, or this would come and go
  * with every one. Whether the project can be left goes by the stricter `Session.isConfirmed`.
  */
-export const isUnkept = (m: SessionMeta): boolean =>
-  isRefusedHere(m) && !(m.shared && m.notSaving === null && !m.behind);
+export const isUnkept = (m: SessionMeta): boolean => isRefusedHere(m) && !isWithServer(m);
 
 /** The project is there to work on, and no screen stands in its place that has something to say of it. */
 export const isShown = (m: SessionMeta): boolean => !m.unread && !m.offDevice && !m.denied && !m.movedTo;
@@ -427,10 +431,11 @@ export class Session {
   /** Notices of that kind already shown: each is said once, not at every attempt to connect. */
   private readonly told = new Set<string>();
   /**
-   * Something was done here, or was stored on this device, and the server has not said that it has it.
-   * False goes on being true when the connection is lost: whoever has done nothing since loses nothing.
+   * What the server has not said yet that it has: something that is stored on this device, or
+   * something that was done in this tab and may be nowhere else. Losing the connection does not
+   * change it, for whoever has done nothing since loses nothing.
    */
-  private owing = true;
+  private owing: 'nothing' | 'stored' | 'done' = 'nothing';
   private readonly transfers: TransferQueue;
   /** What the others are told of the files this person sends. */
   private readonly outgoing = new Outgoing({
@@ -458,7 +463,9 @@ export class Session {
     this.review = new ReviewStore(this.reviewDoc);
     for (const doc of [this.doc, this.reviewDoc])
       doc.on('update', (_update: Uint8Array, origin: unknown) => {
-        if (!(origin instanceof SyncProvider)) this.owing = true;
+        if (origin instanceof SyncProvider || this.owing === 'done') return;
+        this.owing = this.device?.isFrom(origin) ? 'stored' : 'done';
+        this.noteBehind();
       });
     this.lostAssets = new LostAssets(this.store);
     this.awareness = new Awareness(this.doc);
@@ -495,7 +502,7 @@ export class Session {
       contact: !isHosted(),
       shared: false,
       synced: false,
-      behind: true,
+      behind: false,
       player: null,
       user: getUser(),
       denied: false,
@@ -518,7 +525,7 @@ export class Session {
       guardLeaving(
         () => this.unsavedHere(),
         // On a line that is well the server has it in a moment, and there is nothing to ask.
-        async () => void (this.meta.shared && !this.meta.behind && (await this.whenSettled(CONFIRM_MS))),
+        async () => void (isWithServer(this.meta) && (await this.whenSettled(CONFIRM_MS))),
       ),
       guardLeaving(() => (!this.canEdit && this.unsavedHere() === 'unsaved' ? 'comments' : null)),
       guardLeaving(() => this.uploading()),
@@ -1527,6 +1534,13 @@ export class Session {
       toast(said, 'error');
       return;
     }
+    if (this.isUnread) {
+      // It stays on the list for when the browser hands over what is stored here of it.
+      registry.unlink(this.id, owners ? {} : { deletedByOwner: true });
+      this.setMeta({ shared: false, refusedLink: null, denied: false, unread: 'unread', deleted: true });
+      toast(said, 'error');
+      return;
+    }
     if (this.store.isEmpty()) {
       if (entry) this.unlist();
       this.setMeta({
@@ -1645,6 +1659,11 @@ export class Session {
     Y.applyUpdate(this.reviewDoc, along.review);
   }
 
+  /** The project is on the list, and what this device has of it was not handed over: nothing is here. */
+  get isUnread(): boolean {
+    return this.listed && this.store.isEmpty() && this.device?.isRead === false;
+  }
+
   /** The id to go to, once everything this tab had of the project is there: see `onMoved`. */
   get movedTo(): string | null {
     return this.carried ? this.moved : null;
@@ -1655,7 +1674,7 @@ export class Session {
    * got to the server, this tab alone has that, and the person says what is to become of it.
    */
   private nothingMore(): void {
-    if (!this.owing || this.store.isEmpty()) {
+    if (this.owing === 'nothing' || this.store.isEmpty()) {
       this.nothingLeft();
       return;
     }
@@ -1758,6 +1777,9 @@ export class Session {
   private leaveDeviceOnceUploaded(): void {
     void this.device?.rest();
     if (!this.meta.leftDevice) this.setMeta({ leftDevice: true });
+    // What was stored here is not any more.
+    if (this.owing === 'stored') this.owing = 'done';
+    this.noteBehind();
     const assets = Object.values(this.store.root().assets);
     if (this.canEdit && assets.some((a) => !a.uploaded && this.media.get(a.id).local)) return;
     this.media.leaveDevice();
@@ -1777,7 +1799,7 @@ export class Session {
 
   /** The server has said that it has everything that was done here, for everyone in the project to have. */
   private get isConfirmed(): boolean {
-    return this.meta.shared && this.meta.notSaving === null && !this.owing;
+    return this.meta.shared && this.meta.notSaving === null && this.owing === 'nothing';
   }
 
   /** What was done here and is not on this device yet, or could not be stored: see `guardLeaving`. */
@@ -1885,12 +1907,21 @@ export class Session {
 
   /** What the server is known to have of what was done here has changed, in one of the rooms. */
   private noteSettled(): void {
-    const { providers: rooms } = this;
-    const behind = !rooms.length || rooms.some((p) => p.behind);
-    if (behind !== this.meta.behind) this.setMeta({ behind });
-    const settled = !!rooms.length && rooms.every((p) => p.settled);
-    if (settled) this.owing = false;
+    const settled = !!this.providers.length && this.providers.every((p) => p.settled);
+    if (settled) this.owing = 'nothing';
+    this.noteBehind();
     this.settled.set(settled);
+  }
+
+  /**
+   * Keep in `meta` whether the server is without something that this tab alone may have. Nothing
+   * is, however long the server takes to answer, where only this device has more than it, and where
+   * nobody has done anything: as a project is opened that is true of every one.
+   */
+  private noteBehind(): void {
+    const rooms = this.providers;
+    const behind = this.owing === 'done' && (!rooms.length || rooms.some((p) => p.behind));
+    if (behind !== this.meta.behind) this.setMeta({ behind });
   }
 
   private closeRooms(): void {
