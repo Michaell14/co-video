@@ -13,7 +13,9 @@ import {
   type ID,
   type ProjectStore,
 } from '@tandem/core';
+import { landMove } from '../src/features/timeline/landing';
 import { cmd, LOCKED_TRACK } from '../src/state/commands';
+import { cutsOn } from '../src/state/edits';
 import { ATTRIBUTE_PARTS, useUI } from '../src/state/ui';
 import { setTimelineWidth } from '../src/state/view';
 import { toast } from '../src/ui/core';
@@ -641,6 +643,44 @@ describe('inside a compound clip', () => {
     press();
     expect(store.looking()).toBe(inside);
     expect(lane(store, 'V1')).toEqual(['mute 0-60', 'mute 60-120']);
+  });
+
+  it('the very start, where something goes before the first shot, is where its contents begin', () => {
+    const store = empty();
+    open(store);
+    for (let i = 0; i < 3; i++) cmd.addAsset(SHOT);
+    const later = Object.values(store.get().clips).filter((c) => c.start >= 120);
+    const { created } = compound(
+      store,
+      later.map((c) => c.id),
+      'Scene',
+    );
+    cmd.openCompound(created[0]);
+    const p = store.get();
+    const { video, audio } = tracksOf(p);
+    expect(lane(store, 'V1')).toEqual(['shot 120-240', 'shot 240-360']);
+    expect(cutsOn(p, video[0].id)).toEqual([120, 240]);
+    expect(cutsOn(p, audio[0].id)).toEqual([240]);
+    // Not for the first shot itself: with it in the hand there is nothing it would go before.
+    const [first] = clipsOnTrack(p, video[0].id);
+    expect(cutsOn(p, video[0].id, new Set([first.id]))).toEqual([]);
+    // Taken there by its picture or by its sound, the second shot goes before the first.
+    const second = Object.values(p.clips).filter((c) => c.start === 240);
+    for (const held of second) {
+      const placements = second.map((c) => ({ id: c.id, trackId: c.trackId, start: 120 }));
+      const landing = landMove(p, placements, {
+        ripple: false,
+        other: false,
+        linked: true,
+        onto: held.trackId,
+        begins: 120,
+        copy: false,
+        byPicture: held.type !== 'audio',
+      });
+      expect(landing).toMatchObject({ mode: 'Insert', at: 120, lost: [] });
+      const after = applyEdits(p, landing.edits).clips;
+      expect([after[first.id].start, after[held.id].start]).toEqual([240, 120]);
+    }
   });
 });
 

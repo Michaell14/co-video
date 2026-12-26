@@ -12,6 +12,7 @@ import {
   newId,
   pasteClips,
   placeClips,
+  timelineStart,
   type Asset,
   type Clip,
   type Edit,
@@ -172,13 +173,14 @@ export interface MoveOptions extends DropRules {
  * come any nearer to the start than that.
  */
 function goesFirst(p: Project, placements: readonly Placement[], moving: ReadonlySet<ID>): boolean {
-  const leading = placements.filter((m) => m.start === 0).map((m) => p.clips[m.id]);
+  const begins = timelineStart(p);
+  const leading = placements.filter((m) => m.start === begins).map((m) => p.clips[m.id]);
   return placements.some(({ id, start, trackId }) => {
     const { type, linkId } = p.clips[id];
     if (type === 'audio' || !leading.some((c) => c.id === id || (linkId && c.linkId === linkId)))
       return false;
     const first = clipsOnTrack(p, trackId).find((c) => !moving.has(c.id));
-    return first?.start === 0 && start < clipEnd(first);
+    return first?.start === begins && start < clipEnd(first);
   });
 }
 
@@ -190,7 +192,7 @@ export function landMove(p: Project, placements: readonly Placement[], o: MoveOp
   const free = isFree(p, placements, moving);
   let cut: number | null = null;
   if (cutsOn(p, o.onto, moving).includes(o.begins)) cut = o.begins;
-  else if (goesFirst(p, placements, moving)) cut = 0;
+  else if (goesFirst(p, placements, moving)) cut = timelineStart(p);
   const onCut = cut !== null;
   const between = goesBetween(o, onCut, free);
   const mode = modeOf(o, onCut, between, o.copy);

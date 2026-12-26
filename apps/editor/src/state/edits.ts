@@ -40,6 +40,7 @@ import {
   shiftRamp,
   sourcePerFrame,
   sourceTimeAt,
+  timelineStart,
   trackLabel,
   tracksOf,
   trimClips,
@@ -397,14 +398,14 @@ export function lockedInsert(p: Project, trackId: ID): string {
 
 /**
  * The frames at which something can go in between the clips of a track, in order: where one ends
- * and another begins, and on a picture track the very start when a clip begins there, since what
- * is put there is to come before the first shot. On a sound track that is where the music for the
- * whole film goes, which is not to push the film along. The clips in `without` are not counted:
- * those that are being moved are not there to be put something between.
+ * and another begins, and on a picture track the very start (see `timelineStart`) when a clip begins
+ * there, since what is put there is to come before the first shot. On a sound track that is where
+ * the music for the whole film goes, which is not to push the film along. The clips in `without` are
+ * not counted: those that are being moved are not there to be put something between.
  */
 export function cutsOn(p: Project, trackId: ID, without?: ReadonlySet<ID>): number[] {
   const clips = clipsOnTrack(p, trackId).filter((c) => !without?.has(c.id));
-  const first = p.tracks[trackId]?.kind === 'video' ? 0 : null;
+  const first = p.tracks[trackId]?.kind === 'video' ? timelineStart(p) : null;
   return clips.filter((c, i) => c.start === (i > 0 ? clipEnd(clips[i - 1]) : first)).map((c) => c.start);
 }
 
