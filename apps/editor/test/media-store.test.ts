@@ -200,6 +200,28 @@ describe('a file that goes away', () => {
     expect(await localBlob(store, 'a')).toBe('xxxxxxxxxx');
   });
 
+  it('or is written to while it is copied is told from one that was only moved', async () => {
+    const device = await folder();
+    let finish = (): void => {};
+    device.finishing = () => new Promise((resolve) => (finish = resolve));
+    const store = new MediaStore('p1');
+    const results: string[] = [];
+    for (const [id, how] of [
+      ['a', 'changed'],
+      ['b', 'gone'],
+    ] as const) {
+      const original = file(id);
+      void store.import(id, original).then((result) => results.push(result));
+      await settle();
+      original[how] = true;
+      finish();
+      await settle();
+      expect(store.get(id)).toMatchObject({ local: true, unsaved: null, unreadable: false });
+    }
+    expect(results).toEqual(['changed', 'saved']);
+    expect(leaving()).toBe(false);
+  });
+
   it('that only the page had asks for nothing any more', async () => {
     const device = await folder();
     device.full = true;

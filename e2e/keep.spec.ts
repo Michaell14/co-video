@@ -685,6 +685,59 @@ test.describe('files that go away', () => {
     }
   });
 
+  test('one that goes away or is written to while the last of it is copied', async ({ page }) => {
+    const folder = mkdtempSync(joinPath(tmpdir(), 'tandem-keep-'));
+    try {
+      // Everything has been read, and the device takes its time to finish.
+      await page.addInitScript(() => {
+        const real = FileSystemFileHandle.prototype.createWritable;
+        FileSystemFileHandle.prototype.createWritable = async function (...args) {
+          const to = await real.apply(this, args);
+          return new WritableStream({
+            write: (piece) => to.write(piece as FileSystemWriteChunkType),
+            close: async () => {
+              await new Promise<void>((go) => ((window as any).__go = go));
+              await to.close();
+            },
+          }) as FileSystemWritableFileStream;
+        };
+      });
+      await localProject(page);
+      const importing = async (name: string): Promise<string> => {
+        const path = joinPath(folder, name);
+        copyFileSync(joinPath(FIXTURES, 'green.png'), path);
+        const [chooser] = await Promise.all([
+          page.waitForEvent('filechooser'),
+          page.evaluate(() => void (window as any).tandem.cmd.importMedia()),
+        ]);
+        await page.evaluate(() => delete (window as any).__go);
+        await chooser.setFiles([path]);
+        await page.waitForFunction(() => !!(window as any).__go);
+        return path;
+      };
+      rmSync(await importing('moved.png'));
+      await page.evaluate(() => {
+        const { session, cmd } = (window as any).tandem;
+        cmd.seek(0);
+        cmd.addAsset(Object.values(session.store.get().assets)[0]);
+        cmd.seek(5);
+      });
+      await expect(page.locator('.viewer__media')).toContainText('moved.png can no longer be read');
+      // The copy is whole all the same.
+      await page.evaluate(() => (window as any).__go());
+      await expect(page.locator('.viewer__media')).toHaveCount(0);
+      await expect(conn(page)).toHaveText('Saved on this device');
+      expect(await files(page)).toEqual(['moved.png:local:null']);
+      await expect.poll(async () => (await middle(page))[1]).toBeGreaterThan(90);
+
+      writeFileSync(await importing('written.png'), 'something else');
+      await page.evaluate(() => (window as any).__go());
+      await expect(toast(page, 'so its copy may be damaged. Choose “Replace media…”')).toBeVisible();
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
   test('one that the browser cleared away comes back from the server', async ({ page }) => {
     await noReloads(page);
     await newProject(page);

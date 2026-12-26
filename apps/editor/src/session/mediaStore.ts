@@ -98,9 +98,11 @@ function uploadState(res: Response, size: number): UploadState {
 
 /**
  * How writing an imported file to the device ended. `unreadable`: it was not the device that failed,
- * the file itself is gone or was changed, and nothing of it is left to use.
+ * the file itself is gone or was changed, and nothing of it is left to use. `changed`: all of it was
+ * read and is stored, and somebody wrote to it meanwhile, so it may be neither the old file nor the new.
  */
-export type SaveResult = 'saved' | 'no-space' | 'failed' | 'unreadable';
+export type SaveResult = 'saved' | 'changed' | 'no-space' | 'failed' | 'unreadable';
+const isSaved = (result: SaveResult): boolean => result === 'saved' || result === 'changed';
 
 /** An imported file that only this page has: the device holds no copy of it, or not yet. */
 interface Unsaved {
@@ -179,6 +181,17 @@ async function isReadable(file: File): Promise<boolean> {
   }
 }
 
+/** Whether another program has written to a file since it was chosen. One that was deleted is not changed. */
+async function isChanged(file: File): Promise<boolean> {
+  return file
+    .slice(0, 1)
+    .arrayBuffer()
+    .then(
+      () => false,
+      (err: unknown) => (err as Error)?.name !== 'NotFoundError',
+    );
+}
+
 /**
  * Take away the entry of a file that was never written to its end. It is empty until it is. One that
  * is not is whole: another tab was quicker.
@@ -218,7 +231,9 @@ async function saveToDevice(
       .stream()
       .pipeThrough(count, { signal })
       .pipeTo(await handle.createWritable(), { signal });
-    return 'saved';
+    // The browser does not stop at a file that is written to while it is read: the copy can have the
+    // beginning of what it was and the end of what it is.
+    return (await isChanged(file)) ? 'changed' : 'saved';
   } catch (err) {
     await dropUnfinished(target, assetId);
     if (!signal.aborted && !(await isReadable(file))) return 'unreadable';
@@ -435,7 +450,7 @@ export class MediaStore {
       held.saving = false;
       // A file the device could not take stays where a later visit to the project finds it. One that
       // cannot be read any more is of no use to anyone.
-      const isOver = result === 'saved' || result === 'unreadable' || held.gone;
+      const isOver = isSaved(result) || result === 'unreadable' || held.gone;
       if (isOver && unsaved.get(key) === held) unsaved.delete(key);
     });
     this.follow(assetId, held);
@@ -516,7 +531,7 @@ export class MediaStore {
       this.batch.done += held.file.size;
       if (!this.writing().length) this.batch = { bytes: 0, done: 0 };
       // Read back from the device so memory no longer pins the user's original file.
-      const stored = result === 'saved' ? await this.readStored(assetId) : null;
+      const stored = isSaved(result) ? await this.readStored(assetId) : null;
       // Removed or replaced while the copy was being written: nothing left to report on. But the
       // file may only have gone from where it was, and the copy of it is whole.
       if (this.files.get(assetId) !== held.file) {

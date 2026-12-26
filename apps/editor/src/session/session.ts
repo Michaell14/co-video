@@ -2294,6 +2294,13 @@ export class Session {
   private keep(asset: Asset, file: File): void {
     void this.media.import(asset.id, file).then((result) => {
       if (result === 'saved' || !this.store.get().assets[asset.id]) return;
+      if (result === 'changed') {
+        toast(
+          `“${asset.name}” was changed while it was being imported, so its copy may be damaged. Choose “Replace media…” from its menu in the media pool.`,
+          'error',
+        );
+        return;
+      }
       if (result === 'unreadable') {
         toast(
           `“${asset.name}” was changed or moved while it was being imported, so there is no copy of it. Choose “Relink media…” from its menu in the media pool.`,

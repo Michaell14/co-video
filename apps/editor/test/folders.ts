@@ -3,11 +3,13 @@
  * empty until they are written to their end, and files that go away under whoever holds them.
  */
 
-/** A file whose bytes can go away, as when the stick it is on is pulled out. */
+/** A file whose bytes can go away, as when the stick it is on is pulled out, or that others write to. */
 export class Loose extends File {
   gone = false;
+  changed = false;
   private check(): void {
-    if (this.gone) throw new DOMException('The file could not be read.', 'NotReadableError');
+    if (this.gone) throw new DOMException('The file is not there.', 'NotFoundError');
+    if (this.changed) throw new DOMException('The file could not be read.', 'NotReadableError');
   }
   override slice(...args: Parameters<File['slice']>): Blob {
     const part = super.slice(...args);
