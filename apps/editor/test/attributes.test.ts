@@ -140,6 +140,14 @@ describe('copied attributes', () => {
     expect(effects.parts).toEqual(['effects', 'keyframes']);
     expect(types(effects.patch)).toEqual(['filmGrain', 'winter']);
     expect(Object.keys(effects.patch.keyframes!)).toEqual([`fx:${effects.patch.effects![0].id}:amount`]);
+    // What the clip has of its own of the part that is not pasted goes on moving, and only that.
+    const moving = { ...target, keyframes: { [LOOK_AMOUNT_PATH]: key([0, 0.6]) } };
+    expect(attributePatch(p, moving, from, ['effects'])!.patch.keyframes).toBeUndefined();
+    const stopped = attributePatch(p, moving, from, ['look'])!;
+    expect(stopped.patch.keyframes).toEqual({});
+    expect(stopped.stilled).toBe(true);
+    const alike = { ...moving, effects: stopped.patch.effects! };
+    expect(attributePatch(p, alike, from, ['look'])!.parts).toEqual(['look']);
     // Nothing is said to be pasted where both have the same look.
     expect(attributePatch(p, { ...target, ...look.patch }, from, ['look', 'keyframes'])!.parts).toEqual([]);
   });

@@ -179,6 +179,18 @@ test.describe('the shape of the picture', () => {
     await offer.getByRole('button', { name: 'Make the project 9:16' }).click();
     await expect.poll(() => frame(page)).toBe('1080x1920');
     await expect(toast(page, 'The project is now 1080 × 1920.')).toBeVisible();
+
+    // The same for a file that is dropped on the empty timeline.
+    await newProject(page);
+    await page.evaluate(async () => {
+      const { session, cmd } = (window as any).tandem;
+      const canvas = Object.assign(document.createElement('canvas'), { width: 400, height: 400 });
+      canvas.getContext('2d')!.fillRect(0, 0, 400, 400);
+      const blob = await new Promise<Blob>((done) => canvas.toBlob((b) => done(b!)));
+      const spot = { seq: session.store.get().seq, frame: 0 };
+      await cmd.importFiles([new File([blob], 'square.png', { type: 'image/png' })], spot);
+    });
+    await expect(toast(page, 'This clip is square, the project is wide (16:9).')).toBeVisible();
   });
 
   test('a clip fits on a blurred copy of itself, and so do the others with one press', async ({ page }) => {
@@ -285,6 +297,8 @@ test.describe('looks', () => {
   test('are found by what they are like, put on the film with a press, and taken back', async ({ page }) => {
     const errors = trackErrors(page);
     await expect(look(page, 'Original')).toHaveAttribute('aria-pressed', 'true');
+    // The words that go with the picture, for somebody who does not see it.
+    await expect(look(page, 'Original')).toHaveAccessibleDescription('Shows the clip as it is without one.');
     await page.getByLabel('Search looks').fill('vintage');
     await expect(page.getByRole('status').filter({ hasText: /^5 looks$/ })).toHaveCount(1);
     await expect(look(page, 'Original')).toHaveCount(0);
@@ -455,6 +469,103 @@ test.describe('looks', () => {
     await tab(page, 'Effects').click();
     await expect(label).toHaveCount(0);
     expect(await written(page)).toBe(before);
+  });
+
+  test('are done being tried on when something else begins, and go on over the next clip', async ({
+    page,
+  }) => {
+    const label = page.locator('.viewer__trying');
+    const grey = look(page, 'Bold Black & White');
+    const ui = (patch: object) => page.evaluate((p) => (window as any).tandem.ui.getState().set(p), patch);
+    /** From beside the tile onto it, and as long as it takes for a trial to begin. */
+    const rest = async (): Promise<void> => {
+      await away(page);
+      await grey.hover();
+      await page.waitForTimeout(400);
+    };
+    await expect.poll(() => colour(page)).toBeGreaterThan(20);
+    // Nothing is selected: it is tried on the film under the playhead, and goes along with that.
+    await rest();
+    await expect(label).toHaveText('Trying Bold Black & White');
+    await page.evaluate(() => (window as any).tandem.cmd.seek(200));
+    // The next frame that is drawn is another picture, and is not measured before it is there.
+    await page.waitForTimeout(700);
+    await expect.poll(() => colour(page)).toBeLessThan(5);
+    await expect(label).toHaveText('Trying Bold Black & White');
+
+    // Escape ends the trial and does nothing else, and the pointer that is still there begins no other.
+    await page.locator('.clip', { hasText: 'fractal' }).click();
+    const selected = await editor(page, ({ ui }) => ui.getState().selection);
+    expect(selected).toHaveLength(1);
+    await rest();
+    await page.keyboard.press('Escape');
+    await expect(label).toHaveCount(0);
+    expect(await editor(page, ({ ui }) => ui.getState().selection)).toEqual(selected);
+
+    // The source monitor stands where the film would show it, and an open compound clip has other clips.
+    await rest();
+    await expect(label).toBeVisible();
+    const file = await editor(page, ({ session }) => Object.keys(session.store.get().assets)[0]);
+    await ui({ sourceAsset: file });
+    await expect(label).toHaveCount(0);
+    await rest();
+    await expect(label).toHaveCount(0);
+    await ui({ sourceAsset: null });
+    await rest();
+    await expect(label).toBeVisible();
+    const path = await editor(page, ({ ui }) => ui.getState().seqPath);
+    await ui({ seqPath: [...path] });
+    await expect(label).toHaveCount(0);
+
+    // A finger that scrolls over the tiles tries nothing on, and neither does a pointer that drags.
+    await away(page);
+    const enters = (init: object) => grey.dispatchEvent('pointerover', { bubbles: true, ...init });
+    await enters({ pointerType: 'touch' });
+    await page.waitForTimeout(400);
+    await expect(label).toHaveCount(0);
+    await grey.dispatchEvent('pointerout', { bubbles: true, pointerType: 'touch' });
+    await enters({ pointerType: 'mouse', buttons: 1 });
+    await page.waitForTimeout(400);
+    await expect(label).toHaveCount(0);
+
+    // Nor one that only passes. From one tile to the next the picture does not go back in between.
+    await page.evaluate(() => {
+      const seen: string[] = ((window as any).seen = []);
+      const stage = document.querySelector('.viewer')!;
+      new MutationObserver((all) => {
+        const has = (nodes: NodeList) =>
+          Array.from(nodes).some((n) => n instanceof Element && !!n.closest('.viewer__trying'));
+        for (const { addedNodes, removedNodes } of all)
+          if (has(addedNodes)) seen.push('on');
+          else if (has(removedNodes)) seen.push('off');
+      }).observe(stage, { childList: true, subtree: true });
+    });
+    await grey.evaluate(async (el) => {
+      const send = (type: string) =>
+        el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'mouse' }));
+      send('pointerover');
+      await new Promise((done) => setTimeout(done, 40));
+      send('pointerout');
+    });
+    await page.waitForTimeout(300);
+    const seen = () => page.evaluate(() => (window as any).seen as string[]);
+    expect(await seen()).toEqual([]);
+    await rest();
+    await look(page, 'Silver').hover();
+    await expect(label).toHaveText('Trying Silver');
+    expect(await seen()).toEqual(['on']);
+    // The tab is left without the pointer, by a command.
+    await ui({ libraryTab: 'effects' });
+    await expect(label).toHaveCount(0);
+    await ui({ libraryTab: 'looks' });
+
+    // There is nothing to try about the look the clip has.
+    await grey.click();
+    await expect(grey).toHaveAttribute('aria-pressed', 'true');
+    await rest();
+    await expect(label).toHaveCount(0);
+    await look(page, 'Silver').hover();
+    await expect(label).toHaveText('Trying Silver');
   });
 
   test('come back after the graphics card was lost while one was tried on', async ({ page }) => {

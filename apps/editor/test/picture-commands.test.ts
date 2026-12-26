@@ -338,6 +338,10 @@ describe('titles', () => {
     cmd.addShape({ kind: 'star' });
     const { w, h } = Object.values(store.get().clips)[0].shape!;
     expect(w * TALL.width).toBeCloseTo(h * TALL.height, 0);
+    // One that says its size has it.
+    store.undo();
+    cmd.addShape({ kind: 'star', w: 0.5, h: 0.1 });
+    expect(Object.values(store.get().clips)[0].shape).toMatchObject({ w: 0.5, h: 0.1 });
   });
 });
 
@@ -551,6 +555,11 @@ describe('a row of the inspector that is asked for by name', () => {
     expect(targets(p, 'opacity', ['music'])).toEqual({ locked: false });
     const still = applyEdits(p, [{ op: 'updateClip', id: 'two', patch: { freeze: true } }]);
     expect(targets(still, 'speed', ['two'])).toEqual({ locked: false });
+    // The sound of a frozen picture has a speed, and is not what is selected.
+    const frozen = applyEdits(p, [{ op: 'updateClip', id: 'one', patch: { freeze: true } }]);
+    expect(targets(frozen, 'speed', ['one'])).toEqual({ locked: false });
+    // Somebody else has just removed what was selected.
+    expect(targets(p, 'cropL', ['gone'], 10)).toEqual({ select: ['one'] });
     // What can be placed can be flipped and blended. An adjustment layer can only be masked.
     const layer = makeClip('adjustment', 'v3', { id: 'layer', start: 0, duration: 60 });
     const over = applyEdits(p, [{ op: 'addClip', clip: layer }]);
@@ -574,6 +583,12 @@ describe('a row of the inspector that is asked for by name', () => {
     expect(targets(film([lock('a2')]), 'volume', [], 70)).toEqual({ locked: true });
     const two = film([{ op: 'addClip', clip: sound('wind', 60) }]);
     expect(targets(two, 'volume', [], 70)).toEqual({ locked: false });
+    // One of the two is not heard, and at the very end of the film it is the last frame that is meant.
+    const muted: Edit = { op: 'updateTrack', id: 'a1', patch: { muted: true } };
+    expect(targets(applyEdits(two, [muted]), 'volume', [], 70)).toEqual({ select: ['music'] });
+    const off: Edit = { op: 'updateClip', id: 'wind', patch: { enabled: false } };
+    expect(targets(applyEdits(two, [off]), 'volume', [], 70)).toEqual({ select: ['music'] });
+    expect(targets(p, 'volume', [], 120)).toEqual({ select: ['music'] });
   });
 
   it('opens where the inspector is, or says what to select first', () => {
