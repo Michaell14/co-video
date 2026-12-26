@@ -16,7 +16,12 @@ const HEADLINE = [
   { text: 'tandem.', em: true },
 ];
 
-const FACTS = ['Free forever', 'Open source', 'Nothing to install to edit', 'No account'];
+const FACTS = [
+  'Free forever',
+  'On a computer, in Chrome or Edge',
+  'Nothing to install to edit',
+  'No account',
+];
 
 const rise = (delay: number) => ({
   initial: { opacity: 0, y: 18 },

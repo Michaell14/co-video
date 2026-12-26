@@ -18,6 +18,8 @@ export const GITHUB_URL = 'https://github.com/michaell14/co-video';
 export const LICENSE_URL = `${GITHUB_URL}/blob/HEAD/LICENSE`;
 /** How everything is done, step by step and with pictures. */
 export const GUIDE_URL = `${GITHUB_URL}/blob/HEAD/docs/GUIDE.md`;
+/** The part of it for whoever wants to share a project. */
+export const SHARE_GUIDE_URL = `${GUIDE_URL}#edit-with-friends`;
 export const ISSUES_URL = `${GITHUB_URL}/issues`;
 /**
  * The typefaces and libraries a build of the site contains, with their licences: a file of the

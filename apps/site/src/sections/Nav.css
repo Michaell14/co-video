@@ -134,6 +134,7 @@
     grid-template-columns: 1fr auto;
   }
   .nav__links,
+  .nav__guide,
   .nav__github {
     display: none;
   }

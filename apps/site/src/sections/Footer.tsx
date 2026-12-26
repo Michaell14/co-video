@@ -1,5 +1,5 @@
 import { Logo } from '../components/Logo';
-import { EDITOR_URL, GITHUB_URL, ISSUES_URL, LICENSE_URL, NOTICES_URL } from '../lib/links';
+import { EDITOR_URL, GITHUB_URL, GUIDE_URL, ISSUES_URL, LICENSE_URL, NOTICES_URL } from '../lib/links';
 import { FEATURE_SECTIONS, OPEN_SOURCE_SECTION } from '../lib/sections';
 import './Footer.css';
 
@@ -8,6 +8,7 @@ const COLUMNS = [
     title: 'Product',
     links: [
       { label: 'Open the editor', href: EDITOR_URL },
+      { label: 'Guide', href: GUIDE_URL, external: true },
       ...FEATURE_SECTIONS.map((section) => ({ label: section.label, href: `#${section.id}` })),
     ],
   },

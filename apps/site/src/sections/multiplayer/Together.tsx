@@ -2,7 +2,7 @@ import { ArrowUpRight } from 'lucide-react';
 import { useState } from 'react';
 import { Reveal } from '../../components/Reveal';
 import { Terminal } from '../../components/Terminal';
-import { EDITOR_URL, GUIDE_URL } from '../../lib/links';
+import { EDITOR_URL, SHARE_GUIDE_URL } from '../../lib/links';
 import { shareCommand, SYSTEMS, systemHere, worksAnywhere, type System } from '../../lib/share';
 import './Together.css';
 
@@ -76,7 +76,7 @@ export function Together() {
       <Reveal className="together__card">
         <div className="together__how">
           <h3 className="together__title" id="together-title">
-            Do it with a friend
+            Edit with friends
           </h3>
           <ol className="together__steps">
             <li>
@@ -84,17 +84,23 @@ export function Together() {
               nothing to set up.
             </li>
             <li>
-              <b>Press Share and follow the steps.</b> It is one line to paste, once per session. Your friends
-              then open the project from your computer.
+              <b>Press Share and follow the steps.</b> You paste one line, each time you want to work
+              together, and press Connect in the page that opens. Your friends then open the project from your
+              computer.
             </li>
             <li>
-              <b>Send the link.</b> Friends install nothing.
+              <b>Send the link.</b> Friends open it on a computer, in Chrome or Edge. They install nothing.
             </li>
           </ol>
         </div>
         <div className="together__line">
           <Line />
-          <a className="link together__guide" href={GUIDE_URL} target="_blank" rel="noreferrer noopener">
+          <a
+            className="link together__guide"
+            href={SHARE_GUIDE_URL}
+            target="_blank"
+            rel="noreferrer noopener"
+          >
             Read the guide
             <ArrowUpRight size="1em" aria-hidden="true" />
           </a>

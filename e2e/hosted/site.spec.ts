@@ -141,8 +141,16 @@ test('the website’s button for friends leads to the line of the visitor’s sy
   // By the keyboard alone, and before the lower part of the page has been made.
   await page.getByRole('link', { name: 'Edit with friends' }).focus();
   await page.keyboard.press('Enter');
-  const block = page.getByRole('region', { name: 'Do it with a friend' });
+  const block = page.getByRole('region', { name: 'Edit with friends' });
   await expect(block.getByRole('heading')).toBeInViewport();
+  await expect(block.getByRole('link', { name: 'Read the guide' })).toHaveAttribute(
+    'href',
+    /GUIDE\.md#edit-with-friends$/,
+  );
+  await expect(page.getByRole('banner').getByRole('link', { name: 'Guide' })).toHaveAttribute(
+    'href',
+    /GUIDE\.md$/,
+  );
   const line = block.locator('.term__typed');
   await expect(line).toHaveText(`irm ${SITE}share.ps1 | iex`);
   await expect.poll(async () => (await typed(line)).all).toBe(true);

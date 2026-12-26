@@ -5,19 +5,22 @@
 <h1 align="center">Tandem</h1>
 
 <p align="center">
-  <b>The open-source multiplayer video editor.</b><br />
-  A real non-linear editor that runs in a browser tab — and lets a whole team cut, grade and export in it at the same time.
+  <b>A free video editor in your browser. Edit alone, or together with friends at the same time.</b><br />
+  Nothing to install and no account. Open source.
 </p>
 
 <p align="center">
   <a href="https://michaell14.github.io/co-video/app/"><b>Open the editor</b></a> ·
   <a href="docs/GUIDE.md"><b>Guide</b></a> ·
+  <a href="https://michaell14.github.io/co-video/">Website</a> ·
   <a href="#development">Development</a> ·
   <a href="#what-it-does">Features</a> ·
   <a href="#self-hosting">Self-hosting</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
+
+![The Tandem editor](docs/images/editor.webp)
 
 ## Use it
 
@@ -26,8 +29,8 @@ begin. Nothing to install, no account, no cost. Your projects stay in your brows
 
 **With friends.** They open the project from your computer. Friends need nothing but the link.
 
-1. Press **Share** in the editor. It shows a line that starts a small, free program on your computer.
-   This is the one for Windows:
+1. Press **Share** in the editor and copy the line there. It starts a small, free program on your
+   computer. This is the one for Windows:
 
    ```powershell
    irm https://michaell14.github.io/co-video/share.ps1 | iex
@@ -51,8 +54,6 @@ every day? [Use a fixed address](docs/GUIDE.md#an-address-that-stays-the-same).
 
 **On your own server.** One Node process or a Docker container serves the editor and keeps the
 projects, so that they are there while your computer is off. See [self-hosting](#self-hosting).
-
-![The Tandem editor](docs/images/editor.webp)
 
 Tandem is free, MIT-licensed, has no accounts and no watermark. Decoding, compositing, grading and
 encoding all happen on your own machine through WebCodecs and WebGL2. As long as you do not share a
@@ -104,6 +105,9 @@ For the address it uses `cloudflared`, and asks before it downloads that. It end
 [the guide](docs/GUIDE.md#from-a-copy-of-the-repository) says what is different for your friends.
 
 ## What it does
+
+A real non-linear editor that runs in a browser tab, and lets a whole team cut, grade and export in it
+at the same time.
 
 ### Editing
 

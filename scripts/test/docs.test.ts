@@ -71,7 +71,9 @@ describe('links', () => {
 
   it('of the editor and the website lead to them as well', () => {
     expect(site.GUIDE_URL).toBe(`${IN_REPOSITORY}docs/GUIDE.md`);
-    expect(broken('.', [editor.GUIDE_URL, site.GUIDE_URL, site.LICENSE_URL])).toEqual([]);
+    expect(broken('.', [editor.GUIDE_URL, site.GUIDE_URL, site.SHARE_GUIDE_URL, site.LICENSE_URL])).toEqual(
+      [],
+    );
   });
 
   it('would be missed', () => {
@@ -119,7 +121,9 @@ describe('the guide', () => {
       'apps/editor/src/features/editor/TopBar.tsx',
     ]
       .map(read)
-      .join('\n');
+      .join('\n')
+      // The programs break their lines for a narrow window, and the guide breaks its own elsewhere.
+      .replace(/(['"`]),?(?: ?\\?\n *| )\1/g, ' ');
     const part = guide.slice(
       guide.indexOf('## When something goes wrong'),
       guide.indexOf('## What the line does'),

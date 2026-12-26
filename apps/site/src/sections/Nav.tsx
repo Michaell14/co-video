@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { GithubMark } from '../components/GithubMark';
 import { Logo } from '../components/Logo';
-import { EDITOR_URL, GITHUB_URL } from '../lib/links';
+import { EDITOR_URL, GITHUB_URL, GUIDE_URL } from '../lib/links';
 import { FEATURE_SECTIONS, OPEN_SOURCE_SECTION } from '../lib/sections';
 import './Nav.css';
 
@@ -95,6 +95,9 @@ export function Nav({ sectionsReady }: NavProps) {
         </nav>
 
         <div className="nav__actions">
+          <a className="nav__link nav__guide" href={GUIDE_URL} target="_blank" rel="noreferrer noopener">
+            Guide
+          </a>
           <a
             className="nav__github"
             href={GITHUB_URL}
@@ -139,6 +142,9 @@ export function Nav({ sectionsReady }: NavProps) {
                 {link.label}
               </a>
             ))}
+            <a href={GUIDE_URL} target="_blank" rel="noreferrer noopener" onClick={() => setOpen(false)}>
+              Guide
+            </a>
             <a href={GITHUB_URL} target="_blank" rel="noreferrer noopener" onClick={() => setOpen(false)}>
               GitHub
             </a>

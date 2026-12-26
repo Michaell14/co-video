@@ -43,7 +43,7 @@ test('the production build works in a browser: site, editor, a second person, ex
 
   await test.step('the website of a clone shows the command of the clone', async () => {
     await page.getByRole('link', { name: 'Edit with friends' }).click();
-    const block = page.getByRole('region', { name: 'Do it with a friend' });
+    const block = page.getByRole('region', { name: 'Edit with friends' });
     await expect(block.locator('.term__typed')).toHaveText('pnpm share');
     // The scripts of the line for any computer are not here, so nothing is there to choose.
     await expect(block.getByRole('radio')).toHaveCount(0);
