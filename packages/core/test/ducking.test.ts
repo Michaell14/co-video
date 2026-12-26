@@ -274,6 +274,36 @@ describe('where a track goes down', () => {
     expect(dipsOf(scene({}, { a2: { solo: true } }))).toEqual([]);
   });
 
+  it('begins and ends where a voice that comes and goes slowly is loud enough', () => {
+    // Somebody speaks all the time, and comes up from 60 dB down within ten seconds.
+    const always = knows({ [MEDIA.id]: [[0, 10]] });
+    const line = [
+      { t: 0, v: -60, e: 'linear' as const },
+      { t: 300, v: 0, e: 'linear' as const },
+    ];
+    // At 6 dB a second, 40 dB down is reached after 3.33.
+    expect(dipsOf(scene({ keyframes: { volume: line } }), 'a2', always)).toEqual([[3.25, 10.16]]);
+    const back = line.map((k, i) => ({ ...k, v: line[1 - i].v }));
+    expect(dipsOf(scene({ keyframes: { volume: back } }), 'a2', always)).toEqual([[-0.08, 6.83]]);
+    // On the track it is the same, and with both it is heard in the middle alone.
+    const volumeKeys = [
+      { t: 0, v: 0, e: 'linear' as const },
+      { t: 10, v: -60, e: 'linear' as const },
+    ];
+    expect(dipsOf(scene({}, { a1: { volumeKeys } }), 'a2', always)).toEqual([[-0.08, 6.83]]);
+    expect(dipsOf(scene({ fadeIn: 300 }), 'a2', always)).toEqual([[-0.02, 10.16]]);
+  });
+
+  it('is not for the scrap of a word that a cut has left, but for a word cut into scraps', () => {
+    // The clip ends 0.03 seconds into the second word.
+    expect(dipsOf(scene({ duration: 181 }))).toEqual([plain[0]]);
+    expect(dipsOf(scene({ duration: 182 }))).toHaveLength(2);
+    const scraps = Array.from({ length: 30 }, (_, i) =>
+      clip(`w${i}`, 'audio', 'a1', 60 + i, 1, { sourceIn: 2 + i / FPS }),
+    );
+    expect(dipsOf(put(scene({ enabled: false }), ...scraps))).toEqual([plain[0]]);
+  });
+
   it('is one stretch over a pause in which the music could not come back for half a second', () => {
     const pause = (seconds: number): [number, number][] =>
       dipsOf(

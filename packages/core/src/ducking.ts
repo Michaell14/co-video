@@ -296,6 +296,8 @@ const AFTER = 0.16;
 const STAY = 0.5;
 /** dB. Of a voice that reaches the track no louder than this nobody hears anything, and nothing goes down for it. */
 const UNHEARD = -40;
+/** Seconds. What a cut has left of a word that is shorter than this is a sound and no word. */
+const SCRAP = 0.05;
 /** Seconds that going down and coming back take at the least. A gain that jumps clicks. */
 const QUICKEST = 0.005;
 
@@ -386,7 +388,11 @@ function speaksFor(ways: Ways, voice: AudioVoice, target: AudioBus): AudioBus[] 
   return null;
 }
 
-/** Cut `[from, to)` where one of the stages bends, and leave out what is too quiet to be heard. */
+/**
+ * Cut `[from, to)` where one of the stages bends, and leave out what is too quiet to be heard. A
+ * voice that comes up slowly is heard from where it is loud enough: between two bends that is one
+ * place at the most in each half, as good as always, and it is looked for there.
+ */
 function heardParts(
   from: number,
   to: number,
@@ -399,13 +405,36 @@ function heardParts(
       cuts.push(bends[i]);
   cuts.sort((a, b) => a - b).push(to);
   const least = 10 ** (UNHEARD / 20);
+  const heard = (frame: number): boolean => {
+    let gain = 1;
+    for (const stage of stages) gain *= stage.at(frame);
+    return gain >= least;
+  };
+  /** Where, between two places of which one is heard and the other is not, that changes: to a thousandth of a frame. */
+  const between = (a: number, b: number): number => {
+    const first = heard(a);
+    while (b - a > 1e-3) {
+      const middle = (a + b) / 2;
+      if (heard(middle) === first) a = middle;
+      else b = middle;
+    }
+    return (a + b) / 2;
+  };
   for (let i = 1; i < cuts.length; i++) {
     const [a, b] = [cuts[i - 1], cuts[i]];
-    if (b <= a) continue;
-    const middle = (a + b) / 2;
-    let gain = 1;
-    for (const stage of stages) gain *= stage.at(middle);
-    if (gain >= least) add(a, b);
+    if (b - a < 1e-6) continue;
+    // Just inside the two ends: at a bend itself a gain may jump.
+    const inside = Math.min(1e-3, (b - a) / 4);
+    const places = [a + inside, (a + b) / 2, b - inside];
+    const said = places.map(heard);
+    let start = said[0] ? a : null;
+    for (let k = 1; k < places.length; k++) {
+      if (said[k] === said[k - 1]) continue;
+      const turn = between(places[k - 1], places[k]);
+      if (start !== null) add(start, turn);
+      start = said[k] ? turn : null;
+    }
+    if (start !== null) add(start, b);
   }
 }
 
@@ -456,8 +485,16 @@ export function duckDips(p: Project, bus: AudioBus, heard: Hearing): readonly Di
     }
   }
   parts.sort((x, y) => x[0] - y[0]);
+  // What goes on from one clip to the next is one piece, however often it was cut.
+  const words: [number, number][] = [];
+  for (const [from, to] of parts) {
+    const last = words[words.length - 1];
+    if (last && from <= last[1] + 1e-4) last[1] = Math.max(last[1], to);
+    else words.push([from, to]);
+  }
   const dips: Dip[] = [];
-  for (const [a, b] of parts) {
+  for (const [a, b] of words) {
+    if (b - a < SCRAP) continue;
     const from = a - BEFORE;
     const to = b + AFTER;
     const last = dips[dips.length - 1];

@@ -943,9 +943,10 @@ same from wherever playing begins. `VoiceMeter` and `speechIn` (`ducking.ts`) go
 which takes most things that ring for a voice as well, a drum loop among them. That is why the
 finding alone never decides: only what is on a track marked as one somebody speaks on counts
 (`Track.speech`), and `duckPress` marks the likely ones when somebody switches it on. Of a voice
-inside a compound clip the innermost timeline on its way out that has any marks decides. `duckDips` carries the spans of the files through the clips to the
-timeline, leaves out what is quieter than −40 dB there with every fader on its way out, and joins
-what is close together. `SpeechFinder` (`audio/speech.ts`) listens to the files, one at a time and
+inside a compound clip the innermost timeline on its way out that has any marks decides. `duckDips`
+carries the spans of the files through the clips to the timeline, leaves out what is quieter than
+−40 dB there with every fader on its way out and what a cut has left that is shorter than 50 ms, and
+joins what is close together. `SpeechFinder` (`audio/speech.ts`) listens to the files, one at a time and
 6 ms at a stretch, and only to those that somebody asks for. The session has one, which the player,
 whoever draws the line and an export ask. Until it knows, a preview plays the music at full level and
 follows as soon as it does; an export waits for it (`ExportProgress.listening`).
@@ -956,9 +957,9 @@ peaks, those between two samples included, and turns down before they come. Musi
 within a tenth of a decibel of the ceiling; noise that has all pitches in it, such as applause, can
 go over it by more than half a decibel between two samples, which is why the ceiling is 1 dB below
 full scale and not at it. The limiter is on in projects from before as well. A mix that stays under
-the ceiling comes out as it went in, to the bit, 253 samples later at 48 kHz. In a preview it runs in an audio worklet (`audio/master.ts`,
-`audio/master.worklet.ts`), a script of its own in the build, and the volume at which somebody
-listens lies behind it, so that it has no part in the limiting nor in the meters. An export passes
+the ceiling comes out as it went in, to the bit, 253 samples later at 48 kHz. In a preview it runs in
+an audio worklet (`audio/master.ts`, `audio/master.worklet.ts`), a script of its own in the build,
+and the volume at which somebody listens lies behind it, so that it has no part in the limiting nor in the meters. An export passes
 each of its chunks through the same class (`Mastering`, `audio/mastered.ts`) and leaves out what the
 limiter holds back at the front, so sound and picture stay together; a preview counts it into the
 latency of its clock instead. A page without worklets, and one on which the script does not come
