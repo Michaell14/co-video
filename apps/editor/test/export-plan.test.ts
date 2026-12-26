@@ -1,10 +1,21 @@
 import { describe, expect, it } from 'vitest';
+import {
+  ASSET_DEFAULTS,
+  applyEdits,
+  emptyProject,
+  makeClip,
+  makeTrack,
+  type Clip,
+  type Project,
+} from '@tandem/core';
 import type { ExportWarning } from '@tandem/engine';
+import type { MissingPart } from '../src/features/timeline/missingParts';
 import {
   describeBitrate,
   groupProblems,
   hasUnseen,
   highestAccepted,
+  knownLosses,
   refusalNotice,
   usableCodec,
 } from '../src/features/export/plan';
@@ -126,6 +137,100 @@ describe('groupProblems', () => {
         failed('c4', 'NotSupportedError: Unsupported configuration.'),
       ])[0].causes,
     ).toEqual(['EncodingError: Decoding error.', 'NotSupportedError: Unsupported configuration.']);
+  });
+});
+
+describe('knownLosses', () => {
+  const take: Partial<Clip> = { assetId: 'film', start: 100, duration: 60, name: 'film.mp4' };
+  const project: Project = applyEdits(emptyProject(), [
+    {
+      op: 'addAsset',
+      asset: { ...ASSET_DEFAULTS, id: 'film', name: 'film.mp4', kind: 'video', createdAt: 1 },
+    },
+    { op: 'addTrack', track: { ...makeTrack('video', 0), id: 'v1' } },
+    { op: 'addTrack', track: { ...makeTrack('audio', 0), id: 'a1' } },
+    { op: 'addClip', clip: makeClip('video', 'v1', { ...take, id: 'pic' }) },
+    { op: 'addClip', clip: makeClip('audio', 'a1', { ...take, id: 'snd' }) },
+  ]);
+  const lost = (init: Partial<MissingPart>): MissingPart => ({
+    part: 'picture',
+    clipId: 'pic',
+    name: 'film.mp4',
+    assetId: 'film',
+    file: 'film.mp4',
+    from: 120,
+    to: 130,
+    lost: 'stretch',
+    cut: false,
+    cause: '',
+    ...init,
+  });
+
+  it('says what the export will say of a damaged stretch, and of a file that was cut off', () => {
+    const cause = 'EncodingError: Decoding error.';
+    const found = knownLosses(
+      project,
+      [
+        lost({ cause }),
+        lost({ from: 140, to: 160, lost: 'rest', cut: true }),
+        lost({ part: 'sound', clipId: 'snd', from: 150, to: 160, lost: 'rest', cut: true }),
+      ],
+      [],
+    );
+    expect(found.map((w) => [w.clipId, w.part, w.frame, w.lost, w.cut, w.cause, w.message])).toEqual([
+      [
+        'pic',
+        'video',
+        120,
+        'stretch',
+        undefined,
+        cause,
+        'A stretch of the picture in “film.mp4” could not be decoded, so the export holds the last good frame there, or leaves it out where there is none.',
+      ],
+      [
+        'pic',
+        'video',
+        140,
+        'rest',
+        true,
+        undefined,
+        '“film.mp4” is incomplete: its picture ends too early, so the export holds the last frame there is.',
+      ],
+      [
+        'snd',
+        'audio',
+        150,
+        'rest',
+        true,
+        undefined,
+        '“film.mp4” is incomplete: its sound ends too early, so the export is silent from there.',
+      ],
+    ]);
+    // Three sentences, each with its place.
+    expect(groupProblems(found)).toHaveLength(3);
+  });
+
+  it('begins with the clip where nobody can say where the silence begins', () => {
+    const [w] = knownLosses(project, [lost({ part: 'sound', clipId: 'snd', from: null, to: null })], []);
+    expect(w.frame).toBe(100);
+  });
+
+  it('names the compound clip where the file inside is not known', () => {
+    const inside = { part: 'sound', clipId: 'snd', name: 'Scene', assetId: null, file: null } as const;
+    const say = (cut: boolean) => knownLosses(project, [lost({ ...inside, cut })], [])[0].message;
+    expect(say(false)).toBe('Some of the sound in “Scene” is damaged, so the export is silent there.');
+    expect(say(true)).toBe(
+      'Some of the sound in “Scene” is not there, because a file ends too early, so the export is silent there.',
+    );
+    // Two compound clips are two things to look at.
+    const two = knownLosses(project, [lost(inside), lost({ ...inside, clipId: 'pic', name: 'Other' })], []);
+    expect(groupProblems(two).map((g) => g.places.length)).toEqual([1, 1]);
+  });
+
+  it('leaves out what the export has nothing of at all', () => {
+    const gone = [warning('pic', 'film', 100)];
+    const parts = [lost({ cut: true }), lost({ part: 'sound', clipId: 'snd', cut: true })];
+    expect(knownLosses(project, parts, gone).map((w) => w.clipId)).toEqual(['snd']);
   });
 });
 

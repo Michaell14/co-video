@@ -292,11 +292,11 @@ describe('what is known to be missing in a stretch of the timeline', () => {
 
   it('is listed in the order of the timeline, the picture and the sound of each clip', () => {
     const { p, media } = both();
-    const of = { clipId: 'take', name: 'take.mp4', file: 'take.mp4', part: 'picture' };
+    const of = { clipId: 'take', name: 'take.mp4', assetId: 'file', file: 'take.mp4', part: 'picture' };
     expect(missingParts(p, media)).toEqual([
-      { ...of, from: 150, to: 180, cut: false },
-      { ...of, from: 240, to: 300, cut: true },
-      { ...of, clipId: 'snd', part: 'sound', from: 246, to: 300, cut: true },
+      { ...of, from: 150, to: 180, lost: 'stretch', cut: false, cause: CAUSE },
+      { ...of, from: 240, to: 300, lost: 'rest', cut: true, cause: '' },
+      { ...of, clipId: 'snd', part: 'sound', from: 246, to: 300, lost: 'rest', cut: true, cause: '' },
     ]);
   });
 
@@ -339,7 +339,18 @@ describe('what is known to be missing in a stretch of the timeline', () => {
     const media = new TimelineMedia(async () => null);
     media.pictures.files.lose('inner', { from: 0.5, to: 1 });
     expect(missingParts(store.get(), media)).toEqual([
-      { part: 'picture', clipId: pic, name: 'Scene', file: 'inner.mp4', from: 215, to: 230, cut: false },
+      {
+        part: 'picture',
+        clipId: pic,
+        name: 'Scene',
+        assetId: 'inner',
+        file: 'inner.mp4',
+        from: 215,
+        to: 230,
+        lost: 'stretch',
+        cut: false,
+        cause: '',
+      },
     ]);
   });
 });

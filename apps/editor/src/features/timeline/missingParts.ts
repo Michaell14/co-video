@@ -5,6 +5,7 @@
  */
 import { audibleTracks, clipEnd, clipLabel, type Clip, type ID, type Project } from '@tandem/core';
 import type { TimelineMedia } from './mediaCache';
+import type { LossKind } from './pictureLoss';
 
 /** A part of the picture or the sound of one clip that is not there. */
 export interface MissingPart {
@@ -13,6 +14,7 @@ export interface MissingPart {
   clipId: ID;
   name: string;
   /** The file that is without it: for a compound clip one inside, else the clip's own. Null for a sound inside. */
+  assetId: ID | null;
   file: string | null;
   /**
    * The frames of the timeline that are without it, within the stretch that was asked about. Of sound
@@ -21,8 +23,12 @@ export interface MissingPart {
    */
   from: number | null;
   to: number | null;
+  /** A part of the clip with more behind it, everything from some place on, or all of it. */
+  lost: LossKind;
   /** It is not in the file, which was cut off. Else the file is damaged there. */
   cut: boolean;
+  /** What the decoder said, or nothing. */
+  cause: string;
 }
 
 /** What `TimelineMedia` knows of clips. */
@@ -40,13 +46,14 @@ type Known = Pick<TimelineMedia, 'pictureLost' | 'soundLost'>;
 export function missingParts(project: Project, known: Known, from = 0, to = Infinity): MissingPart[] {
   const audible = audibleTracks(project);
   const parts: MissingPart[] = [];
-  const add = (clip: Clip, found: Pick<MissingPart, 'part' | 'file' | 'from' | 'to' | 'cut'>): void => {
+  const add = (clip: Clip, found: Omit<MissingPart, 'clipId' | 'name' | 'file'>): void => {
     // Where it is not known where a stretch lies, it is somewhere in the clip.
     if ((found.from ?? clip.start) >= to || (found.to ?? clipEnd(clip)) <= from) return;
     parts.push({
       ...found,
       clipId: clip.id,
       name: clipLabel(project, clip),
+      file: (found.assetId && project.assets[found.assetId]?.name) || null,
       from: found.from === null ? null : Math.max(from, found.from),
       to: found.to === null ? null : Math.min(to, found.to),
     });
@@ -57,20 +64,24 @@ export function missingParts(project: Project, known: Known, from = 0, to = Infi
       for (const gap of known.pictureLost(clip, project))
         add(clip, {
           part: 'picture',
-          file: project.assets[gap.assetId]?.name ?? null,
+          assetId: gap.assetId,
           from: gap.from,
           to: gap.to,
+          lost: gap.lost,
           cut: gap.cut,
+          cause: gap.cause,
         });
     if (clip.type === 'audio' && !clip.audioMuted && audible.has(clip.trackId))
       for (const gap of known.soundLost(clip, project))
         add(clip, {
           part: 'sound',
-          file: (clip.assetId && project.assets[clip.assetId]?.name) || null,
+          assetId: clip.assetId,
           from: gap.frame,
           // From where a decoder stopped nothing follows, to the end of the clip.
           to: gap.to ?? (gap.lost === 'stretch' ? null : clipEnd(clip)),
+          lost: gap.lost,
           cut: !!gap.cut,
+          cause: gap.cause,
         });
   }
   const begins = (p: MissingPart): number => p.from ?? project.clips[p.clipId].start;

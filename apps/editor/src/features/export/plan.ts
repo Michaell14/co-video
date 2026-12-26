@@ -1,6 +1,7 @@
 /** Decisions of the export dialog that need no browser to make, so they can be tested without one. */
 import { clipLabel, isCompound, type Project } from '@tandem/core';
-import type { ExportWarning } from '@tandem/engine';
+import { describeProblem, type ExportWarning } from '@tandem/engine';
+import type { MissingPart } from '../timeline/missingParts';
 
 /**
  * The codec an export will really use: the wanted one where this browser can encode it for the
@@ -58,6 +59,38 @@ export function groupProblems(warnings: readonly ExportWarning[]): ProblemGroup[
 export function compoundAt(project: Project, clipId: string): string | null {
   const clip = project.clips[clipId];
   return clip && isCompound(clip) ? clipLabel(project, clip) : null;
+}
+
+/**
+ * What is known to be missing in files that are here and open (`missingParts`), as problems like those
+ * the engine finds: the export would name them afterwards, in the same words. Files that `found` tells
+ * of already are left out of it, as their clips come out without anything at all.
+ */
+export function knownLosses(
+  project: Project,
+  parts: readonly MissingPart[],
+  found: readonly ExportWarning[],
+): ExportWarning[] {
+  const lacking = new Set(found.map((w) => `${w.clipId}|${w.assetId}|${w.part}`));
+  return parts.flatMap(({ part: of, clipId, name, assetId, from, lost, cut, cause }) => {
+    const part = of === 'sound' ? 'audio' : 'video';
+    if (lacking.has(`${clipId}|${assetId ?? ''}|${part}`)) return [];
+    const problem = {
+      clipId,
+      // What is heard of a compound clip is a mix of files, and which of them falls silent is not said.
+      assetId: assetId ?? `in ${clipId}`,
+      part,
+      reason: 'decode-error',
+      lost,
+      ...(cut && { cut }),
+    } as const;
+    const message =
+      assetId === null
+        ? `Some of the sound in “${name}” is ${cut ? 'not there, because a file ends too early' : 'damaged'}, so the export is silent there.`
+        : describeProblem(project, problem);
+    const frame = from ?? project.clips[clipId].start;
+    return [{ ...problem, frame, message, ...(cause && { cause }) }];
+  });
 }
 
 /** Whether `found` holds a problem that is not among the ones already `shown` to the person. */
