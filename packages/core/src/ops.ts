@@ -24,6 +24,7 @@ import {
   upsertKeyframe,
 } from './keyframes';
 import {
+  type MediaExtent,
   clipEnd,
   clipsOnTrack,
   findIndexAtOrBefore,
@@ -2033,6 +2034,17 @@ export function maxTransitionDuration(p: Project, clip: Clip, side: 'in' | 'out'
 }
 
 /**
+ * The stretch of its file that a clip has a picture of. Of a file that was cut off it is shorter than
+ * what the clip can be trimmed to, which is as long as the file would be whole (`mediaExtent`): from
+ * there on it holds the last frame there is.
+ */
+function pictured(p: Project, c: Clip): MediaExtent | undefined {
+  const extent = mediaExtent(p, c);
+  const ends = c.assetId ? p.assets[c.assetId]?.videoEnds : undefined;
+  return extent && ends !== undefined ? { ...extent, end: Math.min(extent.end, ends) } : extent;
+}
+
+/**
  * How many frames of the transition on the cut into `clip` stand still because a file has no more to
  * show. Both clips run on past the cut for the length of the transition: the one after it begins
  * `head` frames too late for that and holds its first frame until then, and the one before it ends
@@ -2044,8 +2056,8 @@ export function transitionRepeats(p: Project, clip: Clip): { head: number; tail:
   const window = prev && prev.enabled && clip.enabled ? cutTransitionWindow(prev, clip) : null;
   if (!prev || !window) return null;
   const { duration, before } = window;
-  const head = Math.max(0, before - handles(clip, mediaExtent(p, clip), p).head);
-  const tail = Math.max(0, duration - before - handles(prev, mediaExtent(p, prev), p).tail);
+  const head = Math.max(0, before - handles(clip, pictured(p, clip), p).head);
+  const tail = Math.max(0, duration - before - handles(prev, pictured(p, prev), p).tail);
   return head || tail ? { head, tail } : null;
 }
 

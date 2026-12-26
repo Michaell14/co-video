@@ -64,6 +64,23 @@ describe('a transition on a cut', () => {
     }
   });
 
+  it('counts from where the picture ends in a file that was cut off, and not from its length', () => {
+    const at = (videoEnds: number, before: Partial<Clip>, after: Partial<Clip> = {}) => {
+      const { p, b } = cut(18, before, after);
+      const assets = Object.fromEntries(
+        Object.entries(p.assets).map(([id, a]) => [id, { ...a, videoEnds, audioEnds: 1 }]),
+      );
+      return transitionRepeats({ ...p, assets }, b);
+    };
+    // The clip before the cut ends at second 13, and has nine frames to go on for behind it.
+    expect(at(13.3, {})).toBeNull();
+    expect(at(13.1, {})).toEqual({ head: 0, tail: 6 });
+    expect(at(13, {})).toEqual({ head: 0, tail: 9 });
+    expect(at(12, {})).toEqual({ head: 0, tail: 9 });
+    // Backwards it is the clip behind the cut that comes from there: it goes up to second 23.
+    expect(at(23.1, {}, { reverse: true })).toEqual({ head: 6, tail: 0 });
+  });
+
   it('has nothing to say of a still, of an open side, or of a clip that is switched off', () => {
     const still = cut(18, { type: 'image' }, { type: 'image' });
     expect(transitionRepeats(still.p, still.b)).toBeNull();
