@@ -1,5 +1,5 @@
 /** Canvas painting for a track lane: filmstrips for picture clips, waveforms for sound. */
-import { animated, clipColor, dbToGain, hexToRgb, type Clip, type Project } from '@tandem/core';
+import { animated, clipColor, dbToGain, hexToRgb, type Clip, type Ducking, type Project } from '@tandem/core';
 import { asHeard } from '../../state/crossfades';
 import { canvasTheme, type CanvasTheme } from './canvasTheme';
 import { emptyStretches, lacksFile, soundColumns, tilePicture, type Stretch } from './compoundLook';
@@ -16,6 +16,8 @@ export interface LaneView {
   dpr: number;
   /** The assets whose file cannot be had right now: their clips are marked like those without one. */
   offline: ReadonlySet<string>;
+  /** Where the track goes down while somebody speaks, if it does. */
+  ducking?: Ducking | null;
 }
 
 /** `hex` at `alpha`, darkened towards black by `keep` (1 leaves it as it is). */
@@ -31,7 +33,7 @@ export function drawLane(
   view: LaneView,
   media: TimelineMedia,
 ): void {
-  const { scrollX, ppf, width, height, dpr, offline } = view;
+  const { scrollX, ppf, width, height, dpr, offline, ducking } = view;
   const theme = canvasTheme(ctx.canvas);
   media.film.viewing(scrollX, ppf);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -87,6 +89,8 @@ export function drawLane(
         color,
         theme,
       );
+      if (ducking?.dips.length && bodyH >= 6)
+        drawDips(ctx, clip, ducking, { x0, visL, visR, top, bodyH, fps, ppf }, theme);
       if (bodyH >= LEVEL_MIN_H) drawLevel(ctx, heard, { x0, visL, visR, top, bodyH, ppf }, theme);
     } else if (clip.seqId != null) {
       if (bodyH > 8)
@@ -337,6 +341,30 @@ function drawWaveform(
       ctx.fillRect(Math.max(g.visL, loadedX), g.top, g.visR - Math.max(g.visL, loadedX), g.bodyH);
     }
   }
+}
+
+/**
+ * Where the track goes down while somebody speaks: shaded from the top as a fade is, down to what
+ * is left of the level. It lies over the clip and belongs to the track: there is nothing to take
+ * hold of.
+ */
+function drawDips(
+  ctx: CanvasRenderingContext2D,
+  clip: Clip,
+  { line }: Ducking,
+  g: { x0: number; visL: number; visR: number; top: number; bodyH: number; fps: number; ppf: number },
+  theme: CanvasTheme,
+): void {
+  const secondAt = (x: number): number => (clip.start + (x - g.x0) / g.ppf) / g.fps;
+  const depthAt = (x: number): number => g.bodyH * (1 - dbToGain(line.at(secondAt(x))));
+  ctx.beginPath();
+  ctx.moveTo(g.visL, g.top);
+  for (let x = g.visL; x < g.visR; x += 2) ctx.lineTo(x, g.top + depthAt(x));
+  ctx.lineTo(g.visR, g.top + depthAt(g.visR));
+  ctx.lineTo(g.visR, g.top);
+  ctx.closePath();
+  ctx.fillStyle = theme.fadeShade;
+  ctx.fill();
 }
 
 /**

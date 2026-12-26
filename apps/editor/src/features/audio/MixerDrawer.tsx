@@ -1,6 +1,6 @@
 /** The drawer under the strips of the mixer: what is done to the sound of one track, or of all of it. */
 import { X } from 'lucide-react';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
 import { IconButton, Switch } from '../../ui/core';
 import { Withheld } from '../inspector/controls';
 
@@ -24,10 +24,13 @@ export function MixerDrawer({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  // In a short panel the drawer opens below the fold: bring it into view, so that pressing its
-  // button visibly does something.
-  useEffect(() => {
-    ref.current?.scrollIntoView({ block: 'nearest' });
+  // In a short panel the drawer opens below the fold: bring it into view, so that pressing its button
+  // visibly does something. One that is longer than the panel begins at the panel's top. Before the
+  // effects of what is in it: a part of it can ask to be the one in view.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const room = el?.closest('.mixer')?.clientHeight ?? 0;
+    el?.scrollIntoView({ block: el.offsetHeight > room ? 'start' : 'nearest' });
   }, []);
   return (
     <div
@@ -62,7 +65,9 @@ export function DrawerSection({
   wide,
   inert,
   children,
+  beside,
   after,
+  ref,
 }: {
   title: string;
   on: boolean;
@@ -74,20 +79,33 @@ export function DrawerSection({
   /** Whoever is looking may not change it. */
   inert: boolean;
   children: ReactNode;
+  /** What stands before the settings, next to them where there is room. It is not greyed while the part is off. */
+  beside?: ReactNode;
   /** What stands under the settings. It is never greyed, and whoever may only look can read it. */
   after?: ReactNode;
+  ref?: Ref<HTMLElement>;
 }) {
+  const settings = (
+    <div className="mixer__rows" inert={inert}>
+      <Withheld why={on || inert ? null : 'Switch it on first'} name={title}>
+        {children}
+      </Withheld>
+    </div>
+  );
   return (
-    <section className={wide ? 'mixer__fxcol mixer__fxcol--wide' : 'mixer__fxcol'}>
-      <div className="mixer__rows" inert={inert}>
-        <div className="mixer__fxtitle">
-          <span>{title}</span>
-          <Switch checked={on} onChange={onSwitch} label={label} />
-        </div>
-        <Withheld why={on || inert ? null : 'Switch it on first'} name={title}>
-          {children}
-        </Withheld>
+    <section ref={ref} className={wide ? 'mixer__fxcol mixer__fxcol--wide' : 'mixer__fxcol'}>
+      <div className="mixer__fxtitle" inert={inert}>
+        <span>{title}</span>
+        <Switch checked={on} onChange={onSwitch} label={label} />
       </div>
+      {beside ? (
+        <div className="mixer__beside">
+          {beside}
+          {settings}
+        </div>
+      ) : (
+        settings
+      )}
       {after}
     </section>
   );

@@ -1,6 +1,23 @@
-/** What is done to the sound of one track beside its fader: EQ and compressor. */
-import { DEFAULT_COMPRESSOR, DEFAULT_EQ, type Track, type TrackCompressor, type TrackEQ } from '@tandem/core';
+/** What is done to the sound of one track beside its fader: EQ, compressor, and going down for a voice. */
+import { Check } from 'lucide-react';
+import { useEffect, useId, useRef } from 'react';
+import {
+  DEFAULT_COMPRESSOR,
+  DEFAULT_DUCK,
+  DEFAULT_EQ,
+  trackLabel,
+  tracksOf,
+  type Project,
+  type Track,
+  type TrackCompressor,
+  type TrackDuck,
+  type TrackEQ,
+} from '@tandem/core';
+import { useSpeechProgress } from '../../session/useSpeech';
+import { cmd } from '../../state/commands';
+import { duckNow, duckNowSaid } from '../../state/ducking';
 import { decibels } from '../../state/loudness';
+import type { MixerDrawer as MixerDrawerOpened } from '../../state/ui';
 import { beginGesture, patchTrack, withParts } from '../../state/props';
 import { Slider } from '../../ui/core';
 import { NumberField, Row } from '../inspector/controls';
@@ -75,14 +92,21 @@ const BANDS = [
   ['low', 'Low'],
 ] as const;
 
+type TrackOpened = Extract<MixerDrawerOpened, { kind: 'track' }>;
+
 export function TrackDrawer({
+  project,
   track: t,
   label,
+  opened,
   onClose,
   readOnly,
 }: {
+  project: Project;
   track: Track;
   label: string;
+  /** What it was opened for. */
+  opened: TrackOpened;
   onClose: () => void;
   readOnly: boolean;
 }) {
@@ -99,8 +123,8 @@ export function TrackDrawer({
   return (
     <MixerDrawer
       tag={label}
-      title={t.name ? `${t.name} · EQ & compressor` : 'EQ & compressor'}
-      name={`EQ and compressor for ${label}`}
+      title={t.name ? `${t.name} · EQ, compressor & ducking` : 'EQ, compressor & ducking'}
+      name={`EQ, compressor and ducking for ${label}`}
       onClose={onClose}
     >
       <DrawerSection
@@ -169,6 +193,117 @@ export function TrackDrawer({
           valueText={decibels}
         />
       </DrawerSection>
+      <Ducking project={project} track={t} opened={opened} readOnly={readOnly} />
     </MixerDrawer>
+  );
+}
+
+const seconds = (v: number): string => `${v.toFixed(2)} s`;
+
+/** Music that goes down while somebody speaks: how far and how fast, and who that is. */
+function Ducking({
+  project,
+  track: t,
+  opened,
+  readOnly,
+}: {
+  project: Project;
+  track: Track;
+  opened: TrackOpened;
+  readOnly: boolean;
+}) {
+  const heading = useId();
+  const ref = useRef<HTMLElement>(null);
+  // Whoever is sent here from elsewhere finds this part in view and the keyboard on it: on the first
+  // tick where one is asked for, else on the switch.
+  useEffect(() => {
+    if (opened.at !== 'ducking') return;
+    ref.current?.scrollIntoView({ block: 'start' });
+    const first = opened.asks ? '[role="checkbox"]' : '[role="switch"]';
+    ref.current?.querySelector<HTMLElement>(first)?.focus({ preventScroll: true });
+  }, [opened]);
+  const speech = useSpeechProgress();
+  const duck = t.duck ?? DEFAULT_DUCK;
+  const set = (parts: Partial<TrackDuck>) =>
+    patchTrack(t.id, (now) => ({ duck: withParts(now.duck ?? DEFAULT_DUCK, parts) }), true);
+  const others = tracksOf(project).audio.filter((other) => other.id !== t.id);
+  const said = !others.length
+    ? 'There is no other sound track. Put the voice on a track of its own.'
+    : duck.enabled || opened.asks
+      ? `${duckNowSaid(duckNow(project, t.id, speech))}.`
+      : null;
+  return (
+    <DrawerSection
+      wide
+      title="Ducking"
+      on={duck.enabled}
+      onSwitch={(on) => cmd.setDucking(t.id, on)}
+      label="Lower this track while somebody speaks"
+      inert={readOnly}
+      ref={ref}
+      beside={
+        <div>
+          <div className="mixer__ticks" role="group" aria-labelledby={heading} inert={readOnly}>
+            <span id={heading}>Somebody speaks on</span>
+            {others.map((other) => (
+              <button
+                key={other.id}
+                type="button"
+                role="checkbox"
+                aria-checked={other.speech}
+                className="mixer__tick"
+                onClick={() => cmd.setSpeaking(other.id, !other.speech, t.id)}
+              >
+                <span className="mixer__tickbox">{other.speech && <Check />}</span>
+                <span className="th__tag mono">{trackLabel(project, other)}</span>
+                <span>{other.name}</span>
+              </button>
+            ))}
+          </div>
+          <p className="mixer__said" role="status">
+            {said}
+          </p>
+        </div>
+      }
+    >
+      <DrawerRow
+        label="Amount"
+        name="How far it goes down"
+        value={duck.amount}
+        min={-40}
+        max={0}
+        step={0.5}
+        defaultValue={DEFAULT_DUCK.amount}
+        suffix="dB"
+        onChange={(amount) => set({ amount })}
+        valueText={decibels}
+      />
+      <DrawerRow
+        label="Fade down"
+        name="How long it takes to go down"
+        value={duck.down}
+        min={0.05}
+        max={3}
+        step={0.05}
+        precision={2}
+        defaultValue={DEFAULT_DUCK.down}
+        suffix="s"
+        onChange={(down) => set({ down })}
+        valueText={seconds}
+      />
+      <DrawerRow
+        label="Fade up"
+        name="How long it takes to come back"
+        value={duck.up}
+        min={0.05}
+        max={5}
+        step={0.05}
+        precision={2}
+        defaultValue={DEFAULT_DUCK.up}
+        suffix="s"
+        onChange={(up) => set({ up })}
+        valueText={seconds}
+      />
+    </DrawerSection>
   );
 }

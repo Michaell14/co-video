@@ -11,6 +11,7 @@ import {
   type Track,
 } from '@tandem/core';
 import { useProject, useSession, useSessionMeta } from '../../session/hooks';
+import { ducks } from '../../state/ducking';
 import { beginGesture, commit } from '../../state/props';
 import { useUI, type MixerDrawer, type SeqLevel } from '../../state/ui';
 import { cx, NumberField, Slider, tip } from '../../ui/core';
@@ -110,10 +111,12 @@ export function Mixer() {
             readOnly={readOnly}
           />
         </div>
-        {fxTrack && (
+        {fxTrack && drawer?.kind === 'track' && (
           <TrackDrawer
             key={fxTrack.id}
+            project={project}
             track={fxTrack}
+            opened={drawer}
             label={trackLabel(project, fxTrack)}
             onClose={close}
             readOnly={readOnly}
@@ -144,12 +147,12 @@ function Strip({
     commit([{ op: 'updateTrack', id: t.id, patch }], merge);
   const level = useCallback((levels: Levels) => [levels.tracks[t.id] ?? 0], [t.id]);
   return (
-    <div className="strip" data-muted={t.muted} inert={readOnly}>
+    <div className="strip" data-muted={t.muted} data-readonly={readOnly || undefined}>
       <div className="strip__name">
         <span className="th__tag mono">{label}</span>
         <span>{t.name}</span>
       </div>
-      <div className="strip__pan">
+      <div className="strip__pan" inert={readOnly}>
         <Slider
           value={t.pan}
           min={-1}
@@ -165,26 +168,31 @@ function Strip({
       </div>
       <div className="strip__main">
         <Meter channels={1} pick={level} />
-        <Fader label={`Volume, ${name}`} value={t.volume} onChange={(volume) => update({ volume }, true)} />
+        <div className="strip__fader" inert={readOnly}>
+          <Fader label={`Volume, ${name}`} value={t.volume} onChange={(volume) => update({ volume }, true)} />
+        </div>
       </div>
-      <NumberField
-        value={t.volume}
-        onChange={(volume) => update({ volume }, true)}
-        onStart={beginGesture}
-        min={DB_MIN}
-        max={DB_MAX}
-        step={0.1}
-        precision={1}
-        suffix="dB"
-        defaultValue={0}
-        ariaLabel={`Volume, ${name}`}
-      />
+      <div inert={readOnly}>
+        <NumberField
+          value={t.volume}
+          onChange={(volume) => update({ volume }, true)}
+          onStart={beginGesture}
+          min={DB_MIN}
+          max={DB_MAX}
+          step={0.1}
+          precision={1}
+          suffix="dB"
+          defaultValue={0}
+          ariaLabel={`Volume, ${name}`}
+        />
+      </div>
       <div className="strip__btns">
         {/* The letters are what a mixer shows. Read out, each button says what it does, and to which track. */}
         <button
           className={cx('strip__btn', t.muted && 'strip__btn--mute')}
           aria-label={`Mute, ${name}`}
           aria-pressed={t.muted}
+          inert={readOnly}
           onClick={() => update({ muted: !t.muted })}
           {...tip('Mute')}
         >
@@ -194,6 +202,7 @@ function Strip({
           className={cx('strip__btn', t.solo && 'strip__btn--solo')}
           aria-label={`Solo, ${name}`}
           aria-pressed={t.solo}
+          inert={readOnly}
           onClick={() => update({ solo: !t.solo })}
           {...tip('Solo')}
         >
@@ -202,14 +211,14 @@ function Strip({
         <button
           className={cx(
             'strip__btn',
-            (t.eq?.enabled || t.compressor?.enabled) && 'strip__btn--fx',
+            (t.eq?.enabled || t.compressor?.enabled || ducks(t)) && 'strip__btn--fx',
             fxOpen && 'strip__btn--open',
           )}
           data-opens={t.id}
-          aria-label={`EQ and compressor, ${name}`}
+          aria-label={`EQ, compressor and ducking, ${name}`}
           aria-pressed={fxOpen}
           onClick={onFx}
-          {...tip('EQ & compressor')}
+          {...tip('EQ, compressor & ducking')}
         >
           FX
         </button>

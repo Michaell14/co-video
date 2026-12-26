@@ -7,6 +7,7 @@ import { beat, importSounds, layOut, talk } from './sound-stage';
 
 const clip = (page: Page, id: string): Promise<any> =>
   inPage(page, (t, id) => t.session.store.get().clips[id], id);
+const lying = (page: Page, id: string) => page.locator(`[data-clip="${id}"]`);
 const lengths = (page: Page): Promise<Record<string, number>> =>
   inPage(page, (t) =>
     Object.fromEntries(
@@ -220,14 +221,14 @@ test.describe('crossfades', () => {
   });
 });
 
-/** A voice over drums, eight seconds of them, in a project of this browser alone, with the mixer open. */
+/** A voice over drums, fourteen seconds of them, in a project of this browser alone, with the mixer open. */
 async function mix(page: Page, music: Record<string, unknown> = {}): Promise<void> {
   await localProject(page);
   await layMix(page, music);
 }
 async function layMix(page: Page, music: Record<string, unknown> = {}): Promise<void> {
   const files = await importSounds(page, { 'Talk.wav': talk(), 'Drums.wav': beat() });
-  const whole = { start: 0, duration: 240, sourceIn: 0 };
+  const whole = { start: 0, duration: 420, sourceIn: 0 };
   await layOut(page, [
     {
       id: 'a1',
@@ -404,11 +405,186 @@ test.describe('the master', () => {
     ])
       expect(await locked.first().evaluate((el) => !!el.closest('[inert]'))).toBe(true);
     await expect(vera.page.locator('.mixer__note')).toHaveCount(0);
+    // So with a track: who speaks on which, and what comes of it.
+    await inPage(ada.page, (t) => {
+      t.cmd.setSpeaking('a1', true, 'a2');
+      t.cmd.setDucking('a2', true);
+    });
+    await vera.page.getByRole('button', { name: 'EQ, compressor and ducking, Music' }).click();
+    await expect(drawer(vera.page).getByText('Goes down 3 times.')).toBeVisible();
+    const tick = drawer(vera.page).getByText('Voice', { exact: true });
+    expect(await tick.evaluate((el) => !!el.closest('[inert]'))).toBe(true);
+    await expect(drawer(vera.page).locator('.num input').last()).toHaveValue('0.60');
+    await expect(lying(vera.page, 'music')).toHaveAccessibleName(/, goes down while somebody speaks$/);
     expect((await settings(ada.page)).masterVolume).toBe(-4);
     expect([...ada.errors, ...vera.errors]).toEqual([]);
     await vera.leave();
     await ada.leave();
   });
+});
+
+/** How light the lane of `track` is at some seconds of the timeline, a little under the names of its clips. */
+const light = (page: Page, track: string, seconds: number[]): Promise<number[]> =>
+  page.evaluate(
+    ([track, seconds]) => {
+      const { session, ui } = (window as any).tandem;
+      const p = session.store.get();
+      const clip = Object.values(p.clips).find((c: any) => c.trackId === track) as any;
+      const canvas = document
+        .querySelector(`[data-clip="${clip.id}"]`)!
+        .closest('.lane')!
+        .querySelector('canvas')!;
+      const scale = canvas.width / canvas.clientWidth;
+      const { ppf, scrollX } = ui.getState();
+      const ctx = canvas.getContext('2d')!;
+      return seconds.map((s) => {
+        const [r, g, b] = ctx.getImageData((s * 30 * ppf - scrollX) * scale, 27 * scale, 1, 1).data;
+        return r + g + b;
+      });
+    },
+    [track, seconds] as const,
+  );
+const tracks = (page: Page): Promise<Record<string, any>> =>
+  inPage(page, (t) => t.session.store.get().tracks);
+
+test.describe('music that goes down while somebody speaks', () => {
+  test('asks who speaks where it cannot know, and shows where the music goes down', async ({ page }) => {
+    const errors = trackErrors(page);
+    await mix(page);
+    await inPage(page, (t) => {
+      t.ui.getState().set({ workspace: 'edit' });
+    });
+    const music = lying(page, 'music');
+    const [talking, resting] = [3, 5.7];
+    const [one, other] = await light(page, 'a2', [talking, resting]);
+    expect(Math.abs(one - other)).toBeLessThan(6);
+    const before = await depth(page);
+
+    await select(page, ['music']);
+    await music.focus();
+    await page.keyboard.press('ContextMenu');
+    await page.getByRole('menuitem', { name: 'Lower while somebody speaks' }).press('Enter');
+    // The drawer is open at the question, in view, with the keyboard on the first tick.
+    await expect(toast(page, 'Tick the tracks somebody speaks on.')).toBeVisible();
+    await expect(drawer(page)).toHaveAccessibleName('EQ, compressor and ducking for A2');
+    const voice = drawer(page).getByRole('checkbox', { name: 'A1 Voice' });
+    await expect(voice).toBeFocused();
+    await expect(voice).toBeInViewport({ ratio: 1 });
+    expect(await depth(page)).toBe(before);
+    expect((await tracks(page)).a2.duck).toBeNull();
+    await page.keyboard.press('Enter');
+    await expect(voice).toBeChecked();
+    const lower = drawer(page).getByRole('switch', { name: 'Lower this track while somebody speaks' });
+    await expect(lower).toBeChecked();
+    expect(await depth(page)).toBe(before + 1);
+
+    await expect(drawer(page).getByText('Goes down 3 times.')).toBeVisible();
+    await expect(music).toHaveAccessibleName(/, goes down while somebody speaks$/);
+    await expect
+      .poll(async () => {
+        const [down, level] = await light(page, 'a2', [talking, resting]);
+        return level - down;
+      })
+      .toBeGreaterThan(15);
+    await expect(page.getByRole('button', { name: 'EQ, compressor and ducking, Music' })).toHaveClass(
+      /strip__btn--fx/,
+    );
+
+    // How far it goes down is one step for a drag, and is what the lane shows.
+    const amount = drawer(page).getByRole('slider', { name: 'How far it goes down' });
+    await amount.press('Home');
+    expect((await tracks(page)).a2.duck.amount).toBe(-40);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    expect((await tracks(page)).a2.duck).toBeNull();
+    expect((await tracks(page)).a1.speech).toBe(false);
+    await expect
+      .poll(async () => {
+        const [down, level] = await light(page, 'a2', [talking, resting]);
+        return Math.abs(level - down);
+      })
+      .toBeLessThan(6);
+    expect(problems(errors)).toEqual([]);
+  });
+
+  test('takes one press where a voiceover was recorded, from the clip, its row or the palette', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    const files = await importSounds(page, { 'Voiceover 1.wav': talk(), 'Drums.wav': beat() });
+    const whole = { start: 0, duration: 420, sourceIn: 0 };
+    await layOut(page, [
+      {
+        id: 'a1',
+        clips: [{ id: 'voice', assetId: files['Voiceover 1.wav'], name: 'Voiceover 1', ...whole }],
+      },
+      { id: 'a2', clips: [{ id: 'music', assetId: files['Drums.wav'], name: 'Drums', ...whole }] },
+    ]);
+    // On the clip of the one who speaks it is about the music, and says so.
+    await lying(page, 'voice').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Lower the music while this is speaking' }).click();
+    const done = toast(page, 'A2 goes down while somebody speaks on A1.');
+    await expect(done).toBeVisible();
+    expect((await tracks(page)).a2.duck.enabled).toBe(true);
+    await lying(page, 'voice').click({ button: 'right' });
+    const entry = page.getByRole('menuitem', { name: 'Lower the music while this is speaking' });
+    await expect(entry.locator('.menu-item__check svg')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // The row of the music says what has come of it, and leads to where it is set.
+    await select(page, ['music']);
+    const row = page.locator('.insp .row', { hasText: 'Speech' });
+    const lower = row.getByRole('switch', { name: 'Lower this track while somebody speaks' });
+    await expect(lower).toBeChecked();
+    await expect(row).toContainText('Goes down 3 times');
+    await lower.click();
+    await expect(toast(page, 'A2 stays at its level now.')).toBeVisible();
+    await expect(row).toContainText('Lower while somebody speaks');
+    await expect(done).toHaveCount(0);
+    await lower.click();
+    await row.getByRole('button', { name: 'Change…' }).click();
+    await expect(
+      drawer(page).getByRole('switch', { name: 'Lower this track while somebody speaks' }),
+    ).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'EQ, compressor and ducking, A2' })).toBeFocused();
+
+    // From the palette, with nothing selected, it means the only music there is.
+    await select(page, []);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('lower a track while');
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await tracks(page)).a2.duck.enabled).toBe(false);
+    expect(problems(errors)).toEqual([]);
+  });
+
+  for (const [width, height] of [
+    [1366, 650],
+    [1440, 900],
+    [1024, 600],
+  ])
+    test(`has the question in view at ${width}x${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await mix(page);
+      await inPage(page, (t) => {
+        t.ui.getState().set({ workspace: 'edit' });
+        t.cmd.toggleDucking(['a2']);
+      });
+      const voice = drawer(page).getByRole('checkbox', { name: 'A1 Voice' });
+      await expect(voice).toBeInViewport({ ratio: 1 });
+      // Answered from the keyboard, which is there: a click of Playwright's may scroll by itself.
+      await expect(voice).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(drawer(page).getByText('Goes down 3 times.')).toBeInViewport({ ratio: 1 });
+      // Nothing in the drawer is cut off at the side or written over something else.
+      const wide = await drawer(page).evaluate((el) =>
+        Array.from(el.querySelectorAll<HTMLElement>('*'))
+          .filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX === 'hidden')
+          .map((x) => x.className),
+      );
+      expect(wide).toEqual([]);
+    });
 });
 
 test('an export that has to find out where somebody speaks says so, and can be cancelled meanwhile', async ({
@@ -417,25 +593,38 @@ test('an export that has to find out where somebody speaks says so, and can be c
   const errors = trackErrors(page);
   await mix(page);
   await inPage(page, (t) => {
-    const duck = { enabled: true, amount: -12, down: 0.3, up: 0.6 };
-    t.session.store.commit([
-      { op: 'updateTrack', id: 'a1', patch: { speech: true } },
-      { op: 'updateTrack', id: 'a2', patch: { duck } },
-      { op: 'settings', patch: { width: 320, height: 180 } },
-    ]);
+    t.session.store.commit([{ op: 'settings', patch: { width: 320, height: 180 } }]);
+    t.cmd.setSpeaking('a1', true, 'a2');
+    t.cmd.setDucking('a2', true);
+  });
+  await expect(lying(page, 'music')).toHaveAccessibleName(/goes down/);
+  await page.waitForFunction(() => {
+    const { session } = (window as any).tandem;
+    return session.speech.known(session.store.get().clips.voice.assetId)?.length === 3;
+  });
+  await inPage(page, (t) => {
     t.ui.getState().set({ workspace: 'edit', dialog: 'export' });
   });
   const dialog = page.locator('.dialog', { hasText: 'Export' });
   const start = page.locator('.dialog__foot .btn--primary');
   await expect(start).toBeEnabled();
-  // From here on files are read when the test lets them be.
+  // The open project knows where somebody speaks. Here it says that it does not, and from the moment
+  // the export has asked, no file is read until the test lets it be.
   await page.evaluate(() => {
     const w = window as any;
+    const { speech } = w.tandem.session;
+    const spans = speech.of(w.tandem.session.store.get().clips.voice.assetId);
+    let held = false;
     const gate = new Promise<void>((open) => (w.letRead = open));
     const read = Blob.prototype.arrayBuffer;
     Blob.prototype.arrayBuffer = async function () {
-      await gate;
+      if (held) await gate;
       return read.call(this);
+    };
+    speech.of = () => spans;
+    speech.known = () => {
+      held = true;
+      return null;
     };
   });
   await start.click();

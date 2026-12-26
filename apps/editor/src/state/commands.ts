@@ -2417,6 +2417,10 @@ export const cmd = {
   removeCrossfades: (ids: readonly ID[]): void => sound.removeCrossfades(ids),
   removeTransition: (clipId: ID, side: 'in' | 'out'): boolean => sound.removeTransition(clipId, side),
   rememberCrossfade: (clipId: ID): void => sound.rememberCrossfade(clipId),
+  toggleDucking: (ids?: readonly ID[]): void => sound.toggleDucking(ids),
+  showDucking: (trackId: ID): void => sound.showDucking(trackId),
+  setDucking: (trackId: ID, on: boolean): void => sound.setDucking(trackId, on),
+  setSpeaking: (trackId: ID, speaks: boolean, owner: ID): void => sound.setSpeaking(trackId, speaks, owner),
   measureLoudness: (): Promise<void> => sound.measureLoudness(),
   matchLoudness: (): Promise<void> => sound.matchLoudness(),
 

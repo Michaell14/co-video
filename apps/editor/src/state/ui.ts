@@ -222,8 +222,13 @@ export type Prefs = Pick<
   | 'scopes'
 >;
 
-/** What the mixer has open under its strips: see `UIState.mixerDrawer`. */
-export type MixerDrawer = { kind: 'track'; id: ID } | { kind: 'master' };
+/**
+ * What the mixer has open under its strips: see `UIState.mixerDrawer`. `at`: it was opened for the
+ * part in which a track goes down while somebody speaks, which is then in view. `asks`: because there
+ * was no telling on which tracks somebody speaks. Ticking one is the answer, and from then on this
+ * track goes down for it.
+ */
+export type MixerDrawer = { kind: 'track'; id: ID; at?: 'ducking'; asks?: true } | { kind: 'master' };
 
 /** The transition `Add default transition` starts out with. */
 export const FIRST_TRANSITION = 'crossDissolve';

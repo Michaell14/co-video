@@ -590,7 +590,7 @@ export function speechFiles(p: Project): ID[] {
 const RECORDED = /^Voiceover \d+\.wav$/;
 
 /** The audio tracks of the timeline `p` shows that have a clip that can sound. */
-const soundTracks = (p: Project): Track[] =>
+export const soundTracks = (p: Project): Track[] =>
   tracksOf(p).audio.filter((t) => clipsOnTrack(p, t.id).some(canSound));
 
 /**

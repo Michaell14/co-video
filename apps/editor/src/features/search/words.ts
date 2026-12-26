@@ -161,6 +161,8 @@ export const WORDS: Record<string, string> = {
   'cmd:voiceover': 'microphone, narration, voice, speak, sound recording, dub',
   'cmd:default-transition': 'fade, crossfade, dissolve, blend',
   'cmd:crossfade': 'cross fade, fade, audio, smooth, blend, constant power, click, pop',
+  'cmd:duck':
+    'lower the music, background music, duck, ducking, auto duck, sidechain, side chain, quieter, volume, voice, voiceover, speech, talk',
   'cmd:loudness':
     'lufs, loudness, normalise, level, volume, too quiet, too loud, youtube, mastering, limiter',
   'cmd:enable': 'hide, mute clip, show, turn off, deactivate',

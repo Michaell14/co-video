@@ -1,6 +1,7 @@
 /**
- * The commands for sound that go beyond one clip: crossfades, and how loud the video is. They are
- * part of `cmd` (`commands.ts`), which hands each on by name; whoever wants one calls it there.
+ * The commands for sound that go beyond one clip: crossfades, music that goes down while somebody
+ * speaks, and how loud the video is. They are part of `cmd` (`commands.ts`), which hands each on by
+ * name; whoever wants one calls it there.
  */
 import {
   faderFor,
@@ -10,6 +11,8 @@ import {
   loudnessTarget,
   loudnessVerdict,
   secondsToFrame,
+  soundTracks,
+  speechFiles,
   type ID,
   type ProjectSettings,
 } from '@tandem/core';
@@ -28,6 +31,7 @@ import {
   transitionPartners,
   withoutTransition,
 } from './crossfades';
+import { ducks, duckSwitch, duckThis, markSpeech, musicMeant, nobodyFound, soundTracksOf } from './ducking';
 import { unlocked } from './edits';
 import { decibels, hasSound, isFresh, loudnessOf, lufsText, type Measured } from './loudness';
 import { leaveSequence } from './sequences';
@@ -127,6 +131,84 @@ export function rememberCrossfade(clipId: ID): void {
 export function showMixer(drawer: MixerDrawer): void {
   ui().set({ workspace: 'audio', mixerDrawer: drawer });
   uncover('right');
+}
+
+/**
+ * Lower the music while somebody speaks, or let it be at its level again: on the audio tracks `ids`,
+ * else on those of the selected sounds, else on the one that can only be meant (see `duckSwitch`).
+ */
+export function toggleDucking(ids?: readonly ID[]): void {
+  editing((s, p) => {
+    const pointed = (ids ?? soundTracksOf(p, ui().selection)).filter((id) => p.tracks[id]?.kind === 'audio');
+    const meant = pointed.length ? pointed : musicMeant(p);
+    if (!meant.length) {
+      const any = soundTracks(p).length > 0;
+      toast(any ? 'Select the music on the timeline first.' : 'There is no sound on the timeline yet.');
+      return;
+    }
+    const step = duckSwitch(p, meant);
+    if ('refused' in step) {
+      if (step.refused === 'nobody') showDucking(step.trackId, true);
+      toast(step.said);
+      return;
+    }
+    s.store.commit(step.edits);
+    if (!step.down.length) {
+      toast(step.said, 'success');
+      return;
+    }
+    const [first] = step.down;
+    toast(step.said, 'success', {
+      label: 'Change',
+      run: () => showDucking(first),
+      // Taken back, or switched off some other way, there is nothing left to change.
+      watch: (end) =>
+        s.store.subscribe(() => {
+          if (!ducks(s.store.get().tracks[first])) end();
+        }),
+    });
+    void sayIfNobodySpeaks(s, step.down, step.voices);
+  });
+}
+
+/** Open the drawer in which it is set how far, how fast and for whom the track goes down. */
+export const showDucking = (trackId: ID, asks = false): void =>
+  showMixer({ kind: 'track', id: trackId, at: 'ducking', ...(asks && { asks }) });
+
+/** Wait until the voices have been listened to, and say so where there was nobody in them. */
+async function sayIfNobodySpeaks(s: Session, music: readonly ID[], voices: readonly ID[]): Promise<void> {
+  await s.speech.ready(speechFiles(s.store.get()));
+  if (currentSession() !== s) return;
+  const said = nobodyFound(s.store.get(), music, voices, s.speech);
+  if (said) toast(said);
+}
+
+/** The switch for it in the drawer of a track. */
+export function setDucking(trackId: ID, on: boolean): void {
+  editing((s, p) => {
+    if (!p.tracks[trackId]) return;
+    const edits = duckThis(p, trackId, on);
+    if (edits) {
+      s.store.commit(edits);
+      return;
+    }
+    showDucking(trackId, true);
+    toast('Tick the tracks somebody speaks on.');
+  });
+}
+
+/**
+ * Tick a track as one somebody speaks on, or take the tick away, in the drawer of `owner`. Where
+ * that was asked after the press, `owner` goes down from then on, in the same step.
+ */
+export function setSpeaking(trackId: ID, speaks: boolean, owner: ID): void {
+  editing((s, p) => {
+    if (!p.tracks[trackId]) return;
+    const drawer = ui().mixerDrawer;
+    const asked = drawer?.kind === 'track' && drawer.id === owner && !!drawer.asks;
+    s.store.commit(markSpeech(p, trackId, speaks, asked ? owner : null));
+    if (asked && speaks) ui().set({ mixerDrawer: { kind: 'track', id: owner } });
+  });
 }
 
 const NO_SOUND = 'There is no sound to measure.';

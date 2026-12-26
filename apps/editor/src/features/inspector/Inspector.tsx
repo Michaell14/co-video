@@ -139,6 +139,7 @@ import {
 import { useLiveClips, useLiveSelect, usePlayheadTick } from './live';
 import { endTogether, PictureTrouble } from './PictureTrouble';
 import { CrossfadeInspector, removeAndShow, setTransitionLength, TogetherHint } from './CrossfadeInspector';
+import { SpeechRow } from './SpeechRow';
 import { ProjectSettingsForm } from './ProjectSettings';
 import { RampChips, RampGraph, type RampGraphHandle } from './RampGraph';
 import { besideOf, pointAt, rampRange, removePoint, shownPoints, type RampRange } from './rampPoints';
@@ -1293,6 +1294,7 @@ function AudioSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
           label="Mute clip"
         />
       </Row>
+      <SpeechRow clips={clips} />
       {/* Loudness is measured of a file, and a compound clip has none. */}
       {!clips.some(isCompound) && (
         <Row label="Loudness">

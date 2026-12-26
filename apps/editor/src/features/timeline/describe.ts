@@ -17,6 +17,7 @@ import type { DecoderGap } from '@tandem/engine';
 import type { Arrival } from '../../session/arriving';
 import { faultSpoken, pictureLossSpoken, soundLossSpoken } from '../library/fault';
 import { crossfadeOf, crossfadeSpoken } from '../../state/crossfades';
+import { ducks } from '../../state/ducking';
 import type { Gap } from '../../state/gaps';
 import { driftOf, driftSpoken } from '../../state/inSync';
 import { compoundFacts, STATE_SPOKEN, type CompoundFacts } from './compoundChips';
@@ -77,6 +78,8 @@ export interface ClipTrouble {
 export interface ClipSound {
   /** The crossfade at its head, in the words of `crossfadeSpoken`. */
   crossfade?: string | null;
+  /** Its track goes down while somebody speaks. */
+  ducked?: boolean;
 }
 
 /**
@@ -99,6 +102,7 @@ export function describeClip(
   ];
   if (clip.ramp && !clip.freeze) parts.push(`speed ramp ${rampSpeeds(clip, settings)}`);
   if (sound.crossfade) parts.push(sound.crossfade);
+  if (sound.ducked) parts.push('goes down while somebody speaks');
   if (!clip.enabled) parts.push('disabled');
   if (compound && compound.state !== 'ok') parts.push(STATE_SPOKEN[compound.state]);
   if (compound?.part) parts.push(`part of it is not ${clip.type === 'audio' ? 'heard' : 'shown'}`);
@@ -166,7 +170,10 @@ export function describeSelection(p: Project, ids: readonly ID[]): string {
     p.settings,
     { drift: driftOf(p, first)?.frames },
     compoundFacts(p, first),
-    { crossfade: crossfade && crossfadeSpoken(crossfade, p.settings) },
+    {
+      crossfade: crossfade && crossfadeSpoken(crossfade, p.settings),
+      ducked: first.type === 'audio' && ducks(track),
+    },
   );
   const linked = clips.length - 1;
   return linked ? `${said}, with ${linked === 1 ? 'its linked clip' : `${linked} linked clips`}` : said;

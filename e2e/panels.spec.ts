@@ -486,13 +486,13 @@ test.describe('inspector', () => {
     for (const [name, shown] of [
       ['Mute, A1', 'M'],
       ['Solo, A1', 'S'],
-      ['EQ and compressor, A1', 'FX'],
+      ['EQ, compressor and ducking, A1', 'FX'],
     ]) {
       await one('button', name);
       await expect(page.getByRole('button', { name, exact: true })).toHaveText(shown);
       await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'false');
     }
-    await page.getByRole('button', { name: 'EQ and compressor, A1' }).click();
+    await page.getByRole('button', { name: 'EQ, compressor and ducking, A1' }).click();
     for (const name of ['EQ high', 'Compressor threshold', 'Compressor make-up gain'])
       await one('slider', name);
 
@@ -1345,18 +1345,18 @@ test.describe('mixer', () => {
     expect(await masterInView()).toBe(true);
     await strips.evaluate((el) => (el.scrollLeft = 0));
 
-    // EQ and compressor open under the strips, inside the panel, and act on their track.
+    // What is done to the sound of a track opens under the strips, inside the panel, and acts on it.
     const before = await heights();
-    await page.getByRole('button', { name: 'EQ and compressor, A1' }).click();
+    await page.getByRole('button', { name: 'EQ, compressor and ducking, A1' }).click();
     const drawer = page.locator('.mixer__fx');
     await expect(drawer).toContainText('A1');
     const open = await heights();
     expect(new Set(open).size).toBe(1);
     expect(open[0]).toBeLessThan(before[0]);
-    // All of it is in view, whatever of the strips has to go out at the top for that.
+    // It is brought into view from its head on, whatever of the strips has to go out at the top.
     const [body, opened] = [await box(page.locator('.panel__body.mixer')), await box(drawer)];
-    expect(opened.y).toBeGreaterThanOrEqual(body.y);
-    expect(opened.y + opened.height).toBeLessThanOrEqual(body.y + body.height);
+    expect(opened.y).toBeGreaterThanOrEqual(body.y - 1);
+    expect(opened.y).toBeLessThan(body.y + body.height / 2);
     await drawer.getByRole('switch', { name: 'Enable compressor' }).click();
     const a1 = () =>
       page.evaluate(() => {

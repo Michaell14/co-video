@@ -35,6 +35,7 @@ import {
   clipEnd,
   clipsOnTrack,
   cutTransitionWindow,
+  duckingOnTrack,
   isRefused,
   LABEL_COLORS,
   MAIN,
@@ -60,6 +61,7 @@ import {
   transitionRepeats,
   withLinked,
   type Clip,
+  type Ducking,
   type ClipType,
   type Edge,
   type Edit,
@@ -100,8 +102,10 @@ import {
   type CrossfadeState,
   type FadeHeld,
 } from '../../state/crossfades';
+import { duckEntry, ducks, soundTracksOf } from '../../state/ducking';
 import { CrossfadeBar } from './CrossfadeBar';
 import type { Arrival } from '../../session/arriving';
+import { useSpeech } from '../../session/useSpeech';
 import { gapAt, gapBefore } from '../../state/gaps';
 import { driftOf, driftSpoken, driftText } from '../../state/inSync';
 import type { Lost } from '../../state/makeWay';
@@ -1987,6 +1991,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     }
     return cannot;
   };
+  const speech = useSpeech();
   const cursor =
     tool === 'blade' ? 'crosshair' : tool === 'hand' ? 'grab' : tool === 'slip' ? 'ew-resize' : undefined;
 
@@ -2080,6 +2085,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
               scrollX={scrollX}
               ppf={ppf}
               offline={offline}
+              ducking={ducks(lane.track) ? duckingOnTrack(live, lane.track.id, speech) : null}
             />
             {hole && (
               <div
@@ -2172,6 +2178,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
                     silent={compound?.silent ?? false}
                     unheard={compound?.unheard ?? false}
                     part={compound?.part ?? null}
+                    ducked={c.type === 'audio' && ducks(lane.track)}
                   />
                 );
               })}
@@ -2335,6 +2342,10 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
   // The sound of a compound clip has no speed but the normal one. All there is to offer on it is
   // the way back there.
   const sound = c.seqId != null && c.type === 'audio';
+  // The music goes down by the track: on those of all the selected sounds.
+  const music =
+    c.type === 'audio' ? soundTracksOf(p, [id, ...(ui.selection.includes(id) ? ui.selection : [])]) : [];
+  const duck = music.map((track) => duckEntry(p, track));
   // The copied attributes as the menu has them when it is opened, not as they were under this one.
   const attributes = (): MenuEntry[] => {
     const { attributes: copied, pasteParts: chosen } = useUI.getState();
@@ -2507,6 +2518,12 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
     c.type === 'audio' &&
       !sound &&
       edit({ label: 'Normalise loudness (−14 LUFS)', onSelect: () => void cmd.normalizeLoudness(-14) }),
+    duck.length > 0 &&
+      edit({
+        label: duck[0].label,
+        checked: duck.every(({ on }) => on),
+        onSelect: () => cmd.toggleDucking(music),
+      }),
     // Only there for a clip that shares frames with another: two people placed them at one moment.
     overlappingClips(p).has(id) &&
       edit({ label: 'Move to a free track', onSelect: () => commit(separateClips(p, [id])) }),
@@ -2581,6 +2598,8 @@ interface LaneCanvasProps {
   scrollX: number;
   ppf: number;
   offline: ReadonlySet<ID>;
+  /** Where the track goes down while somebody speaks: the same object until that changes. */
+  ducking: Ducking | null;
 }
 
 /**
@@ -2611,6 +2630,7 @@ function sameLanePicture(a: LaneCanvasProps, b: LaneCanvasProps): boolean {
     a.height === b.height &&
     a.scrollX === b.scrollX &&
     a.ppf === b.ppf &&
+    a.ducking === b.ducking &&
     a.project.settings === b.project.settings &&
     a.clips.length === b.clips.length &&
     a.clips.every((c, i) => c === b.clips[i]) &&
@@ -2626,6 +2646,7 @@ const LaneCanvas = memo(function LaneCanvas({
   scrollX,
   ppf,
   offline,
+  ducking,
 }: LaneCanvasProps) {
   const session = useSession();
   const ref = useRef<HTMLCanvasElement>(null);
@@ -2650,8 +2671,9 @@ const LaneCanvas = memo(function LaneCanvas({
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
     const ctx = canvas.getContext('2d');
-    if (ctx) drawLane(ctx, project, clips, { scrollX, ppf, width, height, dpr, offline }, session.thumbs);
-  }, [project, clips, width, height, scrollX, ppf, offline, bump, session]);
+    if (ctx)
+      drawLane(ctx, project, clips, { scrollX, ppf, width, height, dpr, offline, ducking }, session.thumbs);
+  }, [project, clips, width, height, scrollX, ppf, offline, ducking, bump, session]);
 
   if (!hasMedia) return null;
   return <canvas ref={ref} className="lane__canvas" style={{ width, height }} />;
@@ -2726,6 +2748,8 @@ interface ClipViewProps {
   silent: boolean;
   unheard: boolean;
   part: string | null;
+  /** It is a sound on a track that goes down while somebody speaks. */
+  ducked: boolean;
 }
 
 const ClipView = memo(function ClipView({
@@ -2769,6 +2793,7 @@ const ClipView = memo(function ClipView({
   silent,
   unheard,
   part,
+  ducked,
 }: ClipViewProps) {
   const w = clipWidth(clip.duration, ppf);
   const heard: CrossfadeState | null = cross && {
@@ -2817,7 +2842,7 @@ const ClipView = memo(function ClipView({
           repeats: repeatsHead + repeatsTail > 0,
         },
         compound,
-        { crossfade: heard && crossfadeSpoken(heard, settings) },
+        { crossfade: heard && crossfadeSpoken(heard, settings), ducked },
       )}
       aria-selected={selected}
       aria-disabled={locked || undefined}

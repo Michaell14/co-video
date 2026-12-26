@@ -430,6 +430,12 @@ export const COMMANDS: Command[] = [
     run: () => cmd.addCrossfade(),
   },
   {
+    id: 'duck',
+    title: 'Lower a track while somebody speaks',
+    group: 'Timeline',
+    run: () => cmd.toggleDucking(),
+  },
+  {
     id: 'loudness',
     title: 'Measure how loud the video is',
     group: 'Timeline',
