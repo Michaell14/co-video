@@ -4,6 +4,7 @@
  * down is worked out in the core (`ducking.ts` there).
  */
 import {
+  applyEdits,
   DEFAULT_DUCK,
   duckingOnTrack,
   duckPress,
@@ -106,6 +107,9 @@ const REFUSED: Record<Refused, (p: Project, trackId: ID) => string> = {
   nobody: () => 'Tick the tracks somebody speaks on.',
 };
 
+const goesDown = (p: Project, music: readonly ID[], speaking: readonly ID[]): string =>
+  `${tracksSaid(p, music)} ${music.length === 1 ? 'goes' : 'go'} down while somebody speaks on ${tracksSaid(p, speaking)}.`;
+
 /**
  * The one press on the tracks `ids`: on where it has not been made on all of them, else off. The
  * marks of the tracks somebody speaks on stay when the music comes back, except where the press is
@@ -134,7 +138,7 @@ export function duckSwitch(p: Project, ids: readonly ID[]): DuckSwitch {
       ...music.filter((id) => !ducks(p.tracks[id])).map((id) => setDuck(p.tracks[id], true)),
       ...speaking.filter((id) => !p.tracks[id].speech).map((id) => setSpeech(id, true)),
     ],
-    said: `${tracksSaid(p, music)} ${music.length === 1 ? 'goes' : 'go'} down while somebody speaks on ${tracksSaid(p, speaking)}.`,
+    said: goesDown(p, music, speaking),
     down: music,
     voices: speaking,
   };
@@ -184,6 +188,23 @@ export const markSpeech = (p: Project, trackId: ID, speech: boolean, duck: ID | 
   setSpeech(trackId, speech),
   ...(speech && duck && p.tracks[duck] ? [setDuck(p.tracks[duck], true)] : []),
 ];
+
+/**
+ * The answer that somebody speaks on the very track the press was made on: it is marked, and the
+ * others with sound go down for it. Null where there is no other.
+ */
+export function speaksItself(p: Project, trackId: ID): Extract<DuckSwitch, { edits: Edit[] }> | null {
+  const mark = setSpeech(trackId, true);
+  const press = duckPress(applyEdits(p, [mark]), trackId);
+  if ('refused' in press) return null;
+  const music = press.duck;
+  return {
+    edits: [mark, ...music.filter((id) => !ducks(p.tracks[id])).map((id) => setDuck(p.tracks[id], true))],
+    said: goesDown(p, music, [trackId]),
+    down: music,
+    voices: [trackId],
+  };
+}
 
 /** What a track that goes down comes to, as far as is known. */
 export type DuckNow =

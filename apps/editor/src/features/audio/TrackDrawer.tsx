@@ -19,6 +19,7 @@ import { duckNow, duckNowSaid } from '../../state/ducking';
 import { decibels } from '../../state/loudness';
 import type { MixerDrawer as MixerDrawerOpened } from '../../state/ui';
 import { beginGesture, patchTrack, withParts } from '../../state/props';
+import { bringFocus } from '../../state/shortcuts';
 import { Slider } from '../../ui/core';
 import { NumberField, Row } from '../inspector/controls';
 import { DrawerSection, MixerDrawer } from './MixerDrawer';
@@ -220,13 +221,17 @@ function Ducking({
     if (opened.at !== 'ducking') return;
     ref.current?.scrollIntoView({ block: 'start' });
     const first = opened.asks ? '[role="checkbox"]' : '[role="switch"]';
-    ref.current?.querySelector<HTMLElement>(first)?.focus({ preventScroll: true });
+    const answer = ref.current?.querySelector<HTMLElement>(first);
+    if (answer) bringFocus(answer, { preventScroll: true });
   }, [opened]);
   const speech = useSpeechProgress();
   const duck = t.duck ?? DEFAULT_DUCK;
   const set = (parts: Partial<TrackDuck>) =>
     patchTrack(t.id, (now) => ({ duck: withParts(now.duck ?? DEFAULT_DUCK, parts) }), true);
   const others = tracksOf(project).audio.filter((other) => other.id !== t.id);
+  // Where it is asked who speaks, it can be whoever is on this very track: the press was made on the
+  // voice then, and with the others alone to tick the music would be taken for it.
+  const ticks = opened.asks && others.length ? [...others, t] : others;
   const said = !others.length
     ? 'There is no other sound track. Put the voice on a track of its own.'
     : duck.enabled || opened.asks
@@ -245,7 +250,7 @@ function Ducking({
         <div>
           <div className="mixer__ticks" role="group" aria-labelledby={heading} inert={readOnly}>
             <span id={heading}>Somebody speaks on</span>
-            {others.map((other) => (
+            {ticks.map((other) => (
               <button
                 key={other.id}
                 type="button"
@@ -256,7 +261,9 @@ function Ducking({
               >
                 <span className="mixer__tickbox">{other.speech && <Check />}</span>
                 <span className="th__tag mono">{trackLabel(project, other)}</span>
-                <span>{other.name}</span>
+                <span>
+                  {other.id !== t.id ? other.name : other.name ? `${other.name} (this track)` : 'this track'}
+                </span>
               </button>
             ))}
           </div>

@@ -213,6 +213,19 @@ describe('the one press', () => {
     expect([tracks().a1.speech, tracks().a3.speech, tracks().a2.duck?.enabled]).toEqual([false, true, false]);
   });
 
+  it('takes the pressed track itself for an answer: then the others go down for it', () => {
+    const { tracks, steps } = stage(project(['', '', '']));
+    const before = steps();
+    cmd.toggleDucking(['a1']);
+    cmd.setSpeaking('a1', true, 'a1');
+    expect([tracks().a1.speech, tracks().a1.duck]).toEqual([true, null]);
+    expect([tracks().a2.duck?.enabled, tracks().a3.duck?.enabled]).toEqual([true, true]);
+    expect(steps()).toBe(before + 1);
+    expect(said().at(-1)).toBe('A2 and A3 go down while somebody speaks on A1.');
+    // The drawer is that of the music from then on, and nothing is asked any more.
+    expect(useUI.getState().mixerDrawer).toEqual({ kind: 'track', id: 'a2', at: 'ducking' });
+  });
+
   it('says why where it cannot be done', () => {
     stage(project(['']));
     cmd.toggleDucking(['a1']);

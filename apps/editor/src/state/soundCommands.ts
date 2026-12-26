@@ -33,7 +33,16 @@ import {
   transitionPartners,
   withoutTransition,
 } from './crossfades';
-import { ducks, duckSwitch, duckThis, markSpeech, musicMeant, nobodyFound, soundTracksOf } from './ducking';
+import {
+  ducks,
+  duckSwitch,
+  duckThis,
+  markSpeech,
+  musicMeant,
+  nobodyFound,
+  soundTracksOf,
+  speaksItself,
+} from './ducking';
 import { unlocked } from './edits';
 import { crackles, decibels, hasSound, isFresh, loudnessOf, lufsText, type Measured } from './loudness';
 import { leaveSequence } from './sequences';
@@ -156,22 +165,24 @@ export function toggleDucking(ids?: readonly ID[]): void {
       return;
     }
     s.store.commit(step.edits);
-    if (!step.down.length) {
-      toast(step.said, 'success');
-      return;
-    }
-    const [first] = step.down;
-    toast(step.said, 'success', {
-      label: 'Change',
-      run: () => showDucking(first),
-      // Taken back, or switched off some other way, there is nothing left to change.
-      watch: (end) =>
-        s.store.subscribe(() => {
-          if (!ducks(s.store.get().tracks[first])) end();
-        }),
-    });
-    void sayIfNobodySpeaks(s, step.down, step.voices);
+    if (step.down.length) sayGoesDown(s, step);
+    else toast(step.said, 'success');
   });
+}
+
+/** Say which tracks go down for whom from now on, with the way to where that is set. */
+function sayGoesDown(s: Session, step: { said: string; down: ID[]; voices: ID[] }): void {
+  const [first] = step.down;
+  toast(step.said, 'success', {
+    label: 'Change',
+    run: () => showDucking(first),
+    // Taken back, or switched off some other way, there is nothing left to change.
+    watch: (end) =>
+      s.store.subscribe(() => {
+        if (!ducks(s.store.get().tracks[first])) end();
+      }),
+  });
+  void sayIfNobodySpeaks(s, step.down, step.voices);
 }
 
 /** Open the drawer in which it is set how far, how fast and for whom the track goes down. */
@@ -202,13 +213,21 @@ export function setDucking(trackId: ID, on: boolean): void {
 
 /**
  * Tick a track as one somebody speaks on, or take the tick away, in the drawer of `owner`. Where
- * that was asked after the press, `owner` goes down from then on, in the same step.
+ * that was asked after the press, `owner` goes down from then on, in the same step. Where the answer
+ * is `owner` itself, the press was made on the voice: the others go down for it.
  */
 export function setSpeaking(trackId: ID, speaks: boolean, owner: ID): void {
   editing((s, p) => {
     if (!p.tracks[trackId]) return;
     const drawer = ui().mixerDrawer;
     const asked = drawer?.kind === 'track' && drawer.id === owner && !!drawer.asks;
+    const others = asked && speaks && trackId === owner ? speaksItself(p, owner) : null;
+    if (others) {
+      s.store.commit(others.edits);
+      showDucking(others.down[0]);
+      sayGoesDown(s, others);
+      return;
+    }
     s.store.commit(markSpeech(p, trackId, speaks, asked ? owner : null));
     if (asked && speaks) ui().set({ mixerDrawer: { kind: 'track', id: owner } });
   });

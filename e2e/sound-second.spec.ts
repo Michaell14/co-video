@@ -136,3 +136,54 @@ test('the drawer of a track takes the keyboard in, and gives it back', async ({ 
   await expect(drawer).toBeVisible();
   await expect(drawer).not.toBeFocused();
 });
+
+test('music is not taken for the voice where the press was made on the voice', async ({ page }) => {
+  const errors = trackErrors(page);
+  await localProject(page);
+  const { 'Talk.wav': voice, 'Drums.wav': drums } = await importSounds(page, {
+    'Talk.wav': talk(),
+    'Drums.wav': beat(),
+  });
+  await layOut(page, [
+    { id: 'a1', clips: [{ id: 'voice', assetId: voice, name: 'Talk.wav', start: 0, duration: 480 }] },
+    { id: 'a2', clips: [{ id: 'music', assetId: drums, name: 'Drums.wav', start: 0, duration: 480 }] },
+  ]);
+  const press = async (selected: string) => {
+    await inPage(page, (t, id) => t.ui.getState().select([id]), selected);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('while somebody speaks');
+    await page.keyboard.press('Enter');
+  };
+  const tracks = () =>
+    inPage(page, (t) => {
+      const { a1, a2 } = t.session.store.get().tracks;
+      return [a1.speech, a1.duck?.enabled ?? null, a2.speech, a2.duck?.enabled ?? null];
+    });
+  await press('voice');
+  // Nothing tells which of the two is the voice, so both are there to be ticked.
+  const ticks = page.getByRole('group', { name: 'EQ, compressor and ducking for A1' }).getByRole('checkbox');
+  await expect(ticks).toHaveCount(2);
+  await expect(ticks.first()).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('checkbox', { name: 'A1 this track' })).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(
+    page.locator('.toast', { hasText: 'A2 goes down while somebody speaks on A1.' }),
+  ).toBeVisible();
+  const music = page.getByRole('group', { name: 'EQ, compressor and ducking for A2' });
+  await expect(music.getByRole('switch', { name: 'Lower this track while somebody speaks' })).toBeFocused();
+  await expect(music.getByText('Goes down 3 times.')).toBeVisible();
+  // Nobody asks any more, so the list is that of the others.
+  await expect(music.getByRole('checkbox')).toHaveCount(1);
+  expect(await tracks()).toEqual([true, null, false, true]);
+  await page.keyboard.press('Control+z');
+  expect(await tracks()).toEqual([false, null, false, null]);
+
+  // On the music the first tick is the answer, and Space gives it: it does not start the video.
+  await press('music');
+  await expect(music.getByRole('checkbox', { name: 'A1' })).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect.poll(tracks).toEqual([true, null, false, true]);
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  expect(problems(errors)).toEqual([]);
+});

@@ -322,6 +322,18 @@ describe('Space on a focused control', () => {
     expect(byKeyboard()).toBe(false);
   });
 
+  it('has what a command leads to ready for Space, unless the pointer made it', () => {
+    const { byKeyboard, key, press, focus } = tracker();
+    const answer = { focus: () => focus(answer) };
+    key('k', { ctrlKey: true });
+    key('Enter');
+    byKeyboard.bring(answer);
+    expect(byKeyboard()).toBe(true);
+    press();
+    byKeyboard.bring(answer);
+    expect(byKeyboard()).toBe(false);
+  });
+
   it('does not take a switch of tab or window for a move of focus', () => {
     const { byKeyboard, key, press, focus, blur } = tracker();
     const button = {};
