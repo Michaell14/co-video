@@ -717,6 +717,9 @@ test.describe('a device that does not do its part', () => {
     await page.evaluate(() => ((window as any).__storage = 'full'));
     await addTitle(page, 'Only in this tab');
     await expect(conn(page)).toHaveText('Not saved on this device');
+    const comment = page.getByRole('region', { name: 'Comments', exact: true }).locator('textarea');
+    await page.locator('.topbar').getByRole('button', { name: 'Comments' }).click();
+    await comment.fill('Half a comment');
     isThere = true;
     await other.evaluate(async () => {
       location.hash = `#/p/${await (window as any).tandem.session.publish()}`;
@@ -726,6 +729,33 @@ test.describe('a device that does not do its part', () => {
     expect(page.url()).toBe(other.url());
     for (const tab of [page, other])
       await expect.poll(() => titles(tab)).toEqual(['Only in this tab', 'Stored']);
+    // What was being written goes along as well.
+    if (!(await comment.isVisible()))
+      await page.locator('.topbar').getByRole('button', { name: 'Comments' }).click();
+    await expect(comment).toHaveValue('Half a comment');
+  });
+
+  test('is not said to have everything where the editor falls over', async ({ page }) => {
+    await unlucky(page);
+    await localProject(page);
+    const crashed = page.getByRole('alert').filter({ hasText: 'Something went wrong' });
+    // Something that cannot be drawn, in the layer of the notices.
+    const fallOver = () =>
+      page.evaluate(async () => {
+        const { toast } = await import('/src/ui/core.tsx' as string);
+        toast({ not: 'a text' });
+      });
+    await addTitle(page, 'Stored');
+    await expect(conn(page)).toHaveText('Saved on this device');
+    await fallOver();
+    await expect(crashed).toContainText('Your project is safe');
+    await crashed.getByRole('button', { name: 'Reload' }).click();
+    await ready(page);
+    await page.evaluate(() => ((window as any).__storage = 'full'));
+    await addTitle(page, 'Not stored');
+    await expect(conn(page)).toHaveText('Not saved on this device');
+    await fallOver();
+    await expect(crashed).toContainText('Your last changes could not be saved on this device.');
   });
 
   test('that has no room for a file says that of the file, and takes it once there is', async ({ page }) => {
