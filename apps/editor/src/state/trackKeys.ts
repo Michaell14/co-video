@@ -82,9 +82,11 @@ class Points {
  *    removed, and in a pause, it goes with time.
  *  - A point in time that was taken out is dropped. At the join the line goes on with the level it
  *    had at the end of what was taken out, and up to the last frame before it is as it was.
- *  - A point in a pause that would land on a clip is dropped as well: that clip stayed where it was
- *    while the time after it closed up, and the point was never over it.
- *  - Where one was dropped, the clips that kept their length keep the levels they had at both ends.
+ *  - A point in a pause that would come to lie over the clip before it, or in front of that one, is
+ *    dropped as well: that clip stayed where it was while the time after it closed up, and the point
+ *    was never over it.
+ *  - Where one was dropped, or came closer to a clip than it was, the clips that kept their length
+ *    keep the levels they had at both ends.
  *
  * A point keeps its fraction of a frame. Nothing is added that the line does not need.
  */
@@ -129,7 +131,13 @@ function followed(
   const was = clipsOnTrack(p, trackId);
   const points = new Points(old);
   const taken = new Set<RippleSpan>();
-  let dropped = false;
+  /** The clips that are there before and after, by both of their places. */
+  const still = was.flatMap((c) => {
+    const now = after.clips[c.id];
+    return now?.trackId === trackId ? [{ from: c, to: now }] : [];
+  });
+  /** Whether the line over a clip that kept its length may be another now. */
+  let loose = false;
   for (const key of old) {
     const frame = Math.round(key.t * fps);
     const on = clipAt(p, trackId, frame);
@@ -147,14 +155,19 @@ function followed(
     const to = through(frame, spans);
     if (typeof to !== 'number') {
       taken.add(to);
-      dropped = true;
+      loose = true;
       continue;
     }
-    const land = to === frame ? null : clipAt(after, trackId, to);
-    if (land && land.id !== on?.id && p.clips[land.id]) dropped = true;
-    else go(to - frame);
+    const left = still.findLast((c) => clipEnd(c.from) <= frame);
+    const right = still.find((c) => c.from.start > frame);
+    if (to !== frame && left && clipEnd(left.to) > to) {
+      loose = true;
+      continue;
+    }
+    if (!on && [left, right].some((c) => c && c.to.start - c.from.start !== to - frame)) loose = true;
+    go(to - frame);
   }
-  if (!dropped) return points.list;
+  if (!loose) return points.list;
 
   const kept = (c: Clip | null): boolean => !!c && !!p.clips[c.id] && !cut.has(c.id);
   /** What the line has to be at a frame of the timeline as it is now: what it was at one before. */

@@ -29,6 +29,7 @@ import { withMarkers } from '../src/state/follow';
 import { speedEdits, speedGesture, speedStepped } from '../src/state/timing';
 import { trackKeyEdits } from '../src/state/trackKeys';
 import { useUI } from '../src/state/ui';
+import { seeded } from '../../../packages/core/test/compound-random';
 
 const FPS = 30;
 
@@ -181,6 +182,45 @@ describe('the volume points of a track under a ripple', () => {
     expect(after.clips.jingle.start).toBe(58 * FPS);
     sameLine(over(after, 'song'), over(p, 'song'));
     sameLine(over(after, 'jingle'), over(p, 'jingle'));
+  });
+
+  it('are not carried past a clip that stays', () => {
+    // The stretch that goes is longer than the song: what lay behind it would come to lie before it.
+    const p = film([...shots(6), ['song', 'M', 5, 11], ['jingle', 'M', 26, 34]], {
+      M: points([6, -7], [12, -30], [23, -19], [30, 0]),
+    });
+    const after = rippled(p, rippleDeleteClips(p, ['s0']));
+    expect([after.clips.song.start, after.clips.jingle.start]).toEqual([5 * FPS, 16 * FPS]);
+    sameLine(over(after, 'song'), over(p, 'song'));
+    sameLine(over(after, 'jingle'), over(p, 'jingle'));
+    expect(keysOf(after).map(([t]) => t)).toEqual([6, 11, 13, 20]);
+  });
+
+  it('leave the clips beside a pause they come closer in as they were, whatever goes or comes', () => {
+    const random = seeded(7);
+    const whole = (from: number, to: number): number => from + Math.floor(random() * (to - from));
+    let looked = 0;
+    for (let n = 0; n < 400; n++) {
+      // Three pieces of sound with a pause around each, in which a point lies, and points anywhere.
+      const at = [...new Set(Array.from({ length: 6 }, () => whole(1, 59)))].sort((a, b) => a - b);
+      if (at.length < 6) continue;
+      const sound = [0, 2, 4].map((i): Placing => [`m${i}`, 'M', at[i], at[i + 1]]);
+      const pauses = [0, ...at, 60].flatMap((t, i, all) => (i % 2 ? [] : [(t + all[i + 1]) / 2]));
+      const times = [...pauses, ...Array.from({ length: 4 }, () => whole(0, 600) / 10)];
+      const keys = [...new Set(times)].sort((a, b) => a - b).map((t): [number, number] => [t, -whole(0, 30)]);
+      const p = film([...shots(6), ...sound], { M: points(...keys) });
+      const r = n % 3 ? rippleDeleteClips(p, [`s${whole(0, 6)}`]) : openGapAt(p, whole(1, 60) * FPS, 95);
+      if (r.refused || !r.edits.length) continue;
+      const after = rippled(p, r);
+      for (const [id] of sound) {
+        if (after.clips[id]?.duration !== p.clips[id].duration) continue;
+        looked++;
+        const [now, then] = [over(after, id), over(p, id)];
+        const worst = Math.max(...now.map((v, i) => Math.abs(v - then[i])));
+        expect(worst, `${n} ${id}`).toBeLessThan(0.011);
+      }
+    }
+    expect(looked).toBeGreaterThan(300);
   });
 
   it('do not move on a track that has not moved', () => {
