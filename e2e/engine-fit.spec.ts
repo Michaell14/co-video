@@ -247,6 +247,37 @@ test.describe('render engine: a clip on a blurred copy of itself', () => {
     });
   });
 
+  test('a film that is see-through in places keeps its copy, and one that is not costs nothing', async ({
+    page,
+  }) => {
+    await openKit(page, 320, 240);
+    const r = await page.evaluate(async () => {
+      const { lab, kit } = window as any;
+      // Clear on the left, half red in the middle, red on the right, in the shape of the frame.
+      const overlay = await lab.addFile('overlay', '/fixtures/overlay.webm', 'overlay.webm');
+      const film = await lab.addFile('film', '/fixtures/testsrc.mp4', 'testsrc.mp4');
+      const shot = (asset: any, clip: object) =>
+        kit.shoot(kit.project([asset], [{ type: 'video', assetId: asset.id, ...clip }]));
+      const out: { clear: number[]; more: number }[] = [];
+      for (const [asset, clip] of [
+        [overlay, {}],
+        [film, { scaleX: 1.4, scaleY: 1.4 }],
+      ]) {
+        const plain = await shot(asset, { ...clip, fit: 'contain' });
+        const blur = await shot(asset, { ...clip, fit: 'blur' });
+        out.push({ clear: kit.at(blur.px, 0.3, 0.5), more: blur.passes - plain.passes });
+        if (asset === overlay) out[0].clear.push(...kit.at(plain.px, 0.3, 0.5));
+      }
+      return out;
+    });
+    const [[red, green, blue, ...plain], { more }] = [r[0].clear, r[0]];
+    expect(plain).toEqual([0, 0, 0]);
+    expect(red).toBeGreaterThan(20);
+    expect([green, blue]).toEqual([0, 0]);
+    expect(more).toBeGreaterThan(0);
+    expect(r[1].more).toBe(0);
+  });
+
   test('a fine pattern is an even field in the copy, not broad bands', async ({ page }) => {
     await openKit(page, 640, 360);
     const r = await page.evaluate(async () => {

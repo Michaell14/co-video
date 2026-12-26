@@ -220,6 +220,8 @@ class VideoCursor {
   pass = 0;
   /** Counts uploads into `tex`, so work derived from its pixels is redone only when they change. */
   version = 0;
+  /** Whether one may see through the frame last uploaded. */
+  clear = false;
   /** Why there is no picture: the file cannot be found (asked for again shortly), opened or decoded. */
   problem: MediaFault | 'undecodable' | null = null;
 
@@ -1172,6 +1174,8 @@ class VideoCursor {
     if (s.timestamp === this.uploadedTs) return this.hasPicture;
     const gl = this.glx.gl;
     const planes = this.raw && !this.rawBroken ? this.planes.get(s) : undefined;
+    // The planes that are read back are those of the colours alone.
+    this.clear = !planes && s.hasAlpha === true;
     if (planes) this.uploadPlanes(planes);
     else {
       this.yuvInfo = undefined;
@@ -1182,7 +1186,7 @@ class VideoCursor {
         // The colours of a video say nothing of how see-through they are, and everything here works
         // with what is left of them: unasked, half of a red came out as all of it, added to what
         // is below.
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, s.hasAlpha === true);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, this.clear);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, src as TexImageSource);
       } catch (err) {
         console.warn('[video] upload failed', err);
@@ -1427,6 +1431,7 @@ export class SourceManager implements SourceProvider {
           rotation: cur.rotation,
           yuv: cur.yuv,
           version: cur.version,
+          clear: cur.clear,
         };
       }
       case 'image': {

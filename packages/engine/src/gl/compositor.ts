@@ -87,6 +87,8 @@ export interface TextureSource {
    * other clip's texture is taken to be written once and replaced by a new one when its pixels change.
    */
   version?: number;
+  /** One may see through the picture in places, as a file does not say of a video beforehand. */
+  clear?: boolean;
   /** Planar Y'CbCr textures for the high bit-depth decode path. */
   yuv?: {
     y: WebGLTexture;
@@ -169,6 +171,8 @@ interface Prepared {
   boxPx: [number, number];
   /** The picture is drawn texel for texel (see `drawQuad`). */
   exact: boolean;
+  /** The picture itself has places one may see through (see `TextureSource.clear`). */
+  clear: boolean;
   frameSteps: Step[];
 }
 
@@ -572,10 +576,10 @@ export class Compositor {
    * Whether a layer is to lie on a blurred copy of itself and anything would be seen of it. A
    * picture that fills the frame has none: it would be drawn for nothing.
    */
-  private hasBackdrop({ L, box }: Prepared): boolean {
+  private hasBackdrop({ L, box, clear }: Prepared): boolean {
     const { clip, v } = L;
     if (clip.fit !== 'blur' || (clip.type !== 'video' && clip.type !== 'image')) return false;
-    if (clip.mask || v.cropL || v.cropT || v.cropR || v.cropB || this.mayBeClear(clip)) return true;
+    if (clear || clip.mask || v.cropL || v.cropT || v.cropR || v.cropB || this.mayBeClear(clip)) return true;
     const w = box.boxW * box.sx;
     const h = box.boxH * box.sy;
     if (!w || !h) return true;
@@ -597,7 +601,8 @@ export class Compositor {
 
   /**
    * Whether one may see through the picture of a clip in places: a logo on nothing, or a picture
-   * whose background or corners an effect takes away. Only of a JPEG is it known that one does not.
+   * whose background or corners an effect takes away. Of the pictures only a JPEG is known to have no
+   * such place; a video says it of each of its frames (`TextureSource.clear`).
    */
   private mayBeClear(clip: Clip): boolean {
     if (clip.effects.some((e) => e.enabled && getEffectDef(e.type)?.clears)) return true;
@@ -1066,6 +1071,7 @@ export class Compositor {
       // having for its layout is in the project's pixels, which are other pixels at any render
       // size but the project's own.
       exact: !!nested && !!owned && texelForTexel(box, owned.width, owned.height),
+      clear: src.clear === true,
       frameSteps: this.stepsFor(L, true),
     };
   }

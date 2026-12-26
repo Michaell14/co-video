@@ -800,7 +800,8 @@ the clip is, and does not go along with keyframes, a zoom or a tilt. It costs ab
 more, and nothing where the clip fills the frame (`hasBackdrop`). A clip somebody can see through in
 places does not count as one that does, however large it is: one with a mask or a crop, one with an
 effect that can leave clear places (`clears` in its definition, held to what is drawn by
-`engine-render.spec.ts`), and every picture that is not a JPEG.
+`engine-render.spec.ts`), a video whose frames are decoded with transparency
+(`TextureSource.clear`), and every picture that is not a JPEG.
 
 Internal buffers store row 0 at the top of the picture and are never flipped; only the final blit
 to the canvas flips. `readPixels` therefore returns rows in image order.
