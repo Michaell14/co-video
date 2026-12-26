@@ -30,6 +30,11 @@
   opacity: 0.4;
   pointer-events: none;
 }
+/* The one of a few that is chosen. */
+.btn[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
 .btn svg {
   width: 14px;
   height: 14px;
@@ -276,6 +281,10 @@
   color: var(--fg-3-raised);
   font-size: var(--text-xs);
   flex: none;
+}
+/* An icon stands in the middle of its field, and not on the line of a text that is not there. */
+.field__prefix > svg {
+  display: block;
 }
 
 .num {
@@ -622,6 +631,25 @@
   color: var(--fg-3-raised);
 }
 
+/* A list with a field to search it by: the field stays while the list goes by under it. */
+.search-list__field {
+  position: sticky;
+  top: -4px;
+  z-index: 1;
+  margin: -4px -4px 0;
+  padding: 6px 6px 4px;
+  background: var(--bg-4);
+}
+/* Brought into view, an entry stands clear of the field. */
+.search-list .menu-item {
+  scroll-margin-top: 38px;
+}
+.search-list__none {
+  padding: 12px 8px;
+  color: var(--fg-3-raised);
+  font-size: var(--text-sm);
+}
+
 /* ───────────────────────────────────────────────────────────── dialog ── */
 .dialog-backdrop {
   position: fixed;
@@ -773,6 +801,9 @@
 .toast[data-kind='info'] svg {
   color: var(--blue);
 }
+.toast > span {
+  flex: 1;
+}
 .toast__action {
   flex: none;
   margin: -2px -4px -2px 0;
@@ -782,7 +813,8 @@
   font-weight: 600;
   transition: background var(--dur-1) ease;
 }
-.toast__action:hover {
+.toast__action:hover,
+.toast__action[aria-pressed='true'] {
   background: var(--accent-soft);
 }
 

@@ -1,4 +1,5 @@
 import {
+  Aperture,
   ClipboardCopy,
   ClipboardPaste,
   Eye,
@@ -27,6 +28,7 @@ import {
   IDENTITY_CURVE,
   INPUT_COLOR_SPACES,
   isCompound,
+  lookOf,
   pictureFrame,
   resolveInputSpace,
   trackLabel,
@@ -43,6 +45,7 @@ import {
 import { sampleCurve } from '@tandem/engine';
 import { usePlayer, useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { cmd } from '../../state/commands';
+import { lookName } from '../../state/looks';
 import { beginGesture, commit, patchClips, withParts, type Parts } from '../../state/props';
 import { useUI } from '../../state/ui';
 import { Button, IconButton, Select, Slider, tip, toast } from '../../ui/core';
@@ -52,6 +55,7 @@ import { sliderKey } from '../../ui/slider';
 import { onTabListKey } from '../editor/tabs';
 import { FieldSubject, NumberField, Row } from '../inspector/controls';
 import { useLiveSelect } from '../inspector/live';
+import { LookSwitch } from '../inspector/LookSection';
 import { ProjectSettingsForm } from '../inspector/ProjectSettings';
 import { isShortcut, keepKey, useFaderKeys, useKeyRun } from '../inspector/sliderKeys';
 import './color.css';
@@ -152,6 +156,7 @@ export function ColorPanel() {
     );
   };
   const frozen = readOnly || locked;
+  const look = clip && lookOf(clip);
 
   return (
     <>
@@ -244,6 +249,18 @@ export function ColorPanel() {
               <div className="color__locked">
                 <Lock />
                 <span>{trackName} is locked. Unlock the track to grade this clip.</span>
+              </div>
+            )}
+            {look && (
+              <div className="color__look">
+                <Aperture />
+                <span>
+                  {lookName(String(look.params.look))}{' '}
+                  {look.enabled ? 'lies over this grade.' : 'is switched off.'}
+                </span>
+                <span inert={frozen}>
+                  <LookSwitch clips={[clip]} />
+                </span>
               </div>
             )}
             {/* The panel moves on to another clip with the selection, and with the playhead while

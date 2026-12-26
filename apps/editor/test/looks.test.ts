@@ -8,6 +8,7 @@ import {
   withLook,
   type Clip,
   type Edit,
+  type Keyframe,
   type Project,
 } from '@tandem/core';
 import {
@@ -16,10 +17,13 @@ import {
   lookForAll,
   lookForAllNotice,
   lookNotice,
-  lookSwitchEdits,
+  lookSwitched,
   lookTargets,
   sharedLook,
 } from '../src/state/looks';
+
+const switched = (p: Project, id: string, on: boolean): Project =>
+  applyEdits(p, [{ op: 'updateClip', id, patch: lookSwitched(p.clips[id], on) }]);
 
 /**
  * From the top: a title over the first clip, a logo, an adjustment layer, two videos one after the
@@ -46,6 +50,7 @@ function film() {
   return { p, below, layer, above, top, sound };
 }
 
+const key = (t: number, v: number): Keyframe => ({ t, v, e: 'linear' });
 const change = (p: Project, id: string, patch: Partial<Clip>): Project =>
   applyEdits(p, [{ op: 'updateClip', id, patch }]);
 const looks = (p: Project): (unknown | null)[] =>
@@ -65,6 +70,17 @@ describe('the clips a look goes on', () => {
     expect(lookTargets(p, [], 150).clips).toEqual(['two']);
     // Sound alone is no picture to put it on.
     expect(lookTargets(p, ['sound'], 150)).toEqual({ clips: ['two'], found: true, locked: false });
+  });
+
+  it('with none selected are not the logo in its corner, nor when the film under it is locked', () => {
+    const { p, below } = film();
+    const corner = change(p, 'logo', { scaleX: 0.2, scaleY: 0.2, x: 0.38, y: -0.38 });
+    expect(lookTargets(corner, [], 60).clips).toEqual(['one']);
+    expect(lookTargets(corner, ['logo'], 60).clips).toEqual(['logo']);
+    const locked = applyEdits(corner, [{ op: 'updateTrack', id: below.id, patch: { locked: true } }]);
+    expect(lookTargets(locked, [], 60)).toEqual({ clips: [], found: true, locked: true });
+    // With nothing else of the film there it is what is meant.
+    expect(lookTargets(change(corner, 'one', { enabled: false }), [], 60).clips).toEqual(['logo']);
   });
 
   it('are the last ones of the film with the playhead at its very end, where the last picture stays', () => {
@@ -100,11 +116,10 @@ describe('the clips a look goes on', () => {
       locked: false,
     });
     expect(lookTargets(lock(p, below.id), ['one'], 0)).toEqual({ clips: [], found: false, locked: true });
-    expect(lookTargets(lock(p, below.id, layer.id), [], 150)).toEqual({
-      clips: [],
-      found: true,
-      locked: true,
-    });
+    const nothing = { clips: [], found: true, locked: true };
+    expect(lookTargets(lock(p, below.id, layer.id), [], 150)).toEqual(nothing);
+    // The title over a locked film is not what somebody means either.
+    expect(lookTargets(lock(p, below.id), [], 10)).toEqual(nothing);
   });
 });
 
@@ -138,12 +153,13 @@ describe('switching a look off', () => {
   it('leaves it and its strength on the clip, and writes only where something changes', () => {
     const { p } = film();
     const given = applyEdits(p, lookEdits(p, ['one', 'two'], 'winter'));
-    const off = applyEdits(given, lookSwitchEdits(given, ['one', 'title', 'gone'], false));
+    const off = switched(given, 'one', false);
     expect(looks(off)).toEqual(['winter', 'winter', null, null, null]);
     expect([off.clips.one, off.clips.two].map((c) => lookOf(c)!.enabled)).toEqual([false, true]);
-    expect(lookSwitchEdits(off, ['one', 'title'], false)).toEqual([]);
-    expect(applyEdits(off, lookSwitchEdits(off, ['one', 'two'], true)).clips).toEqual(given.clips);
-    expect(lookSwitchEdits(off, ['one', 'two'], true)).toHaveLength(1);
+    expect(lookSwitched(off.clips.one, false)).toEqual({});
+    expect(lookSwitched(off.clips.title, false)).toEqual({});
+    expect(lookSwitched(off.clips.two, true)).toEqual({});
+    expect(switched(off, 'one', true).clips).toEqual(given.clips);
   });
 });
 
@@ -154,6 +170,9 @@ describe('what is said of it', () => {
     expect(lookNotice(null, 1)).toBe('Look removed');
     expect(lookNotice(null, 2)).toBe('Look removed from 2 clips');
     expect(lookNotice('from-tomorrow', 1)).toBe('A newer look added');
+    // One that nobody had selected is named.
+    expect(lookNotice('goldenHour', 1, 'beach.mp4')).toBe('Golden Hour added to “beach.mp4”');
+    expect(lookNotice(null, 1, 'beach.mp4')).toBe('Look removed from “beach.mp4”');
   });
 
   it('says "all" only when none was left out', () => {
@@ -188,6 +207,26 @@ describe('one look for all clips', () => {
     expect(hasOthersForLook(all, 'one')).toBe(false);
   });
 
+  it('leaves the colours of a logo alone, and not somebody who is seen in a corner', () => {
+    const { p, above } = film();
+    const small = { scaleX: 0.3, scaleY: 0.3 };
+    const face = makeClip('video', above.id, { id: 'face', start: 80, duration: 20, ...small });
+    const corner = applyEdits(change(p, 'logo', small), [
+      { op: 'addClip', clip: face },
+      ...lookEdits(p, ['one'], 'winter'),
+    ]);
+    const { edits, clips } = lookForAll(corner, 'one');
+    expect(clips).toBe(3);
+    const all = applyEdits(corner, edits);
+    expect(looks(all)).toEqual(['winter', 'winter', null, null, null]);
+    expect(lookOf(all.clips.face)).toBeDefined();
+    // One that grows to the whole frame is a picture of the film, wherever it begins.
+    const grows = change(corner, 'logo', {
+      keyframes: { scaleX: [key(0, 0.1), key(19, 1)], scaleY: [key(0, 0.1), key(19, 1)] },
+    });
+    expect(lookForAll(grows, 'one').clips).toBe(4);
+  });
+
   it('leaves locked tracks as they are, and says how many clips that were', () => {
     const { p, above } = film();
     const winter = applyEdits(p, [
@@ -205,7 +244,7 @@ describe('one look for all clips', () => {
     expect(lookForAll(p, 'gone').edits).toEqual([]);
     // Nor from one whose look is switched off: the others would show what it does not.
     const given = applyEdits(p, lookEdits(p, ['one'], 'winter'));
-    const off = applyEdits(given, lookSwitchEdits(given, ['one'], false));
+    const off = switched(given, 'one', false);
     expect(lookForAll(off, 'one')).toEqual({ edits: [], clips: 0, locked: 0 });
     expect(hasOthersForLook(off, 'one')).toBe(false);
   });

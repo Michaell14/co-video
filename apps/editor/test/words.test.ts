@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LOOK_GROUPS } from '@tandem/core';
-import { find, fold, type Findable } from '../src/features/search/find';
+import { fold, type Findable } from '../src/features/search/find';
 import { WORDS } from '../src/features/search/words';
-import { COMMANDS } from '../src/state/shortcuts';
 import { commands, effects, fonts, generators, looks, shapes, titles, transitions } from './search-things';
 
 const listed = [...looks, ...effects, ...transitions, ...titles, ...shapes, ...generators, ...fonts];
@@ -11,24 +10,21 @@ const phrases = (key: string): string[] => WORDS[key].split(',').map((p) => p.tr
 
 /** Commands whose words are here before they are. A command that has come has to leave this list. */
 const TO_COME = [
-  'import-captions',
-  'frame-vertical',
-  'frame-square',
-  'frame-portrait',
-  'frame-wide',
-  'fit-cover',
-  'fit-blur',
-  'fit-contain',
-  'fit-all-cover',
-  'fit-all-blur',
-  'edit-size',
-  'edit-rotation',
-  'edit-opacity',
-  'edit-crop',
-  'edit-speed',
-  'edit-volume',
-  'look-none',
-  'open-looks',
+  // Of the viewer: playing round a cut, three-point editing, slipping and sliding by keys.
+  'play-range',
+  'play-around',
+  'step-sound',
+  'source-over',
+  'source-free',
+  'source-close',
+  'slip-left',
+  'slip-right',
+  'slip-left-10',
+  'slip-right-10',
+  'slide-left',
+  'slide-right',
+  'slide-left-10',
+  'slide-right-10',
 ].map((id) => `cmd:${id}`);
 
 describe('the words things are found by', () => {
@@ -41,7 +37,9 @@ describe('the words things are found by', () => {
   });
 
   it('are there for every look, effect, transition, title, shape and typeface', () => {
-    expect(listed.filter((t) => !WORDS[t.key]).map((t) => t.key)).toEqual([]);
+    // A tile that does what a command does has the words of that.
+    const own = ({ key, under = [] }: Findable) => [key, ...under.filter((k) => k.startsWith('cmd:'))];
+    expect(listed.filter((t) => !own(t).some((k) => WORDS[k])).map((t) => t.key)).toEqual([]);
   });
 
   it('say nothing twice, and nothing the name says already', () => {
@@ -55,16 +53,5 @@ describe('the words things are found by', () => {
       });
     }
     expect(twice).toEqual([]);
-  });
-
-  it('hold what a command says it is also found by', () => {
-    // These two say nothing about what is looked for, and are not looked for.
-    const words = (also = '') => also.split(' ').filter((w) => w && !['of', 'with'].includes(w));
-    for (const { id, also } of COMMANDS)
-      for (const word of words(also))
-        expect(
-          find(commands, word, (c) => c).map((c) => c.key),
-          `${word} for ${id}`,
-        ).toContain(`cmd:${id}`);
   });
 });

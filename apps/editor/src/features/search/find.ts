@@ -12,30 +12,52 @@ export interface Findable {
 
 /** Words that say nothing about what is looked for. Left out of a query unless it has no others. */
 const EMPTY = new Set(
-  'a an the and or of to in on at for with my i do can how make add put get it is'.split(' '),
+  (
+    'a an the and or of to in on at for with my i do can how make add put get it is ' +
+    'its this that so want need would please mode'
+  ).split(' '),
 );
 
 /**
- * What nearly everything here is about: "cut clip" and "vertical video" ask for a cut and for an
- * upright frame. Next to a word that says more, one of these need not be there.
+ * What nearly everything here is about or does: "cut clip" and "vertical video" ask for a cut and for
+ * an upright frame, and "change font" for the font. Next to a word that says more, one of these need
+ * not be there.
  */
-const WEAK = new Set(['clip', 'clips', 'video', 'videos', 'selected']);
+const WEAK = new Set('clip clips video videos selected change edit apply create use'.split(' '));
 
 /** Text as it is compared: small letters, no accents, `&` for and, one spelling where British and American differ. */
 export function fold(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\bb\s*[&/]\s*w\b/g, 'bw')
-    .replace(/&/g, ' and ')
-    .replace(/colour/g, 'color')
-    .replace(/centre/g, 'center')
-    .replace(/grey/g, 'gray')
-    .replace(/analogue/g, 'analog')
-    .replace(/is(e|ed|er|ing|ation)\b/g, 'iz$1')
-    .replace(/[^\p{L}\p{N}:]+/gu, ' ')
-    .trim();
+  return (
+    text
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f'’]/g, '')
+      .replace(/\bb\s*[&/]\s*w\b/g, 'bw')
+      .replace(/&/g, ' and ')
+      .replace(/colour/g, 'color')
+      .replace(/centre/g, 'center')
+      .replace(/grey/g, 'gray')
+      .replace(/analogue/g, 'analog')
+      .replace(/\bcos(y|ier|iest)\b/g, 'coz$1')
+      .replace(/is(e|ed|er|ing|ation)\b/g, 'iz$1')
+      .replace(/[^\p{L}\p{N}:]+/gu, ' ')
+      // In "9:16" a colon says something, after a word it does not.
+      .replace(/:(?!\d)/g, ' ')
+      .replace(/ +/g, ' ')
+      .trim()
+  );
+}
+
+/**
+ * Whether a name has what was typed in it, whatever the accents and in either spelling. For a list
+ * that is narrowed and keeps its order, such as the files of a project: `find` puts the likeliest first.
+ */
+export function holds(name: string, query: string): boolean {
+  const typed = query.trim().toLowerCase();
+  // As typed too: half a word ("colou") is not yet a spelling to fold.
+  if (!typed || name.toLowerCase().includes(typed)) return true;
+  const folded = fold(typed);
+  return !!folded && fold(name).includes(folded);
 }
 
 const words = (text: string): string[] => fold(text).split(' ').filter(Boolean);
@@ -77,17 +99,25 @@ function match(q: string, w: string, typos: boolean): number {
   if (q === w || single(q) === single(w)) return 1;
   if (w.startsWith(q)) return 0.8;
   if (q.length >= 3 && w.includes(q)) return 0.4;
-  if (!typos || q.length < 4) return 0;
+  // A year or a size is not a slip of the hand for another one.
+  if (!typos || q.length < 4 || /\d/.test(q)) return 0;
   const most = q.length >= 8 ? 2 : 1;
   // The first letter is hardly ever the wrong one, and taking it for right keeps strangers out.
   if (q[0] !== w[0]) return 0;
-  return near(q, w, most) || near(q, w.slice(0, q.length), most) ? 0.3 : 0;
+  // The whole word is the likelier one: "blak" is black and not the beginning of a blade.
+  if (near(q, w, most)) return 0.3;
+  return near(q, w.slice(0, q.length), most) ? 0.2 : 0;
 }
+
+/** Words as one, for what some write in one and others in two: "slowmotion", "water mark". */
+const joined = (text: string): string => text.replace(/ /g, '');
 
 interface Entry {
   name: string;
   nameWords: string[];
   phrases: string[];
+  /** Its name and all it is called, each written as one word. */
+  joined: Set<string>;
   also: string[];
   about: string[];
 }
@@ -107,6 +137,7 @@ function entryOf(item: Findable): Entry {
       name: phrase(item.name),
       nameWords: words(item.name),
       phrases: lists.map(phrase),
+      joined: new Set([item.name, ...lists].map((text) => joined(fold(text)))),
       also: [...new Set(lists.flatMap((p) => said(words(p))))],
       about: said(words(item.description ?? '')),
     };
@@ -119,6 +150,8 @@ const best = (q: string, list: string[], typos: boolean): number =>
   list.reduce((m, w) => Math.max(m, match(q, w, typos)), 0);
 
 function score(e: Entry, asked: string[], typos: boolean): number {
+  // As much as for being called just that.
+  const whole = e.joined.has(asked.join('')) ? 130 : 0;
   // The words that must be met. One that is only expected here counts for a little where it is.
   const strong = asked.filter((q) => !WEAK.has(q));
   const must = strong.length ? strong : asked.slice(0, 1);
@@ -129,13 +162,15 @@ function score(e: Entry, asked: string[], typos: boolean): number {
       80 * best(q, e.also, typos),
       30 * best(q, e.about, false),
     );
-    if (s === 0) return 0;
+    if (s === 0) return whole;
     sum += s;
   }
   sum /= must.length;
+  // Misspelt words are together in no name. Of two names with one in them, the one that says less besides.
+  if (typos) sum += 5 / e.name.split(' ').length;
   for (const q of asked)
     if (!must.includes(q)) sum += 15 * Math.max(best(q, e.nameWords, false), best(q, e.also, false));
-  return sum + Math.max(bonus(e, asked.join(' ')), bonus(e, must.join(' ')));
+  return Math.max(whole, sum + Math.max(bonus(e, asked.join(' ')), bonus(e, must.join(' '))));
 }
 
 /** What a thing gains when the words are together in its name, or are one of the things it is called. */

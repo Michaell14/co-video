@@ -36,6 +36,26 @@
   flex: none;
   color: var(--amber);
 }
+.color__look {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px var(--panel-pad, 10px) 0;
+  padding: 0 0 0 10px;
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+  flex: none;
+}
+.color__look > svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--fg-3);
+}
+.color__look > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
 .color__clip {
   display: flex;
   align-items: center;

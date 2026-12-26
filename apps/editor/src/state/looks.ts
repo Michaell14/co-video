@@ -16,6 +16,7 @@ import {
   type Project,
 } from '@tandem/core';
 import { clipsAtFrame } from './edits';
+import { isSmall } from './overlays';
 
 /** Whether a clip has a picture a look can lie over. */
 export const hasPicture = (c: Clip): boolean => c.type !== 'audio';
@@ -36,8 +37,9 @@ export interface LookTargets {
  * The clips a look that is chosen now goes on: the selected ones that have a picture. With none
  * selected it is the topmost video, picture or compound clip that is seen with the playhead at
  * `frame` (at the very end of the film that is the last frame, see `pictureFrame`), because whoever
- * wants a look means the film and not the title that happens to lie over it; only where there is no
- * such clip is it the topmost title, shape or adjustment layer. Locked tracks are left out.
+ * wants a look means the film and not the title that happens to lie over it, nor the logo in its
+ * corner; only where there is no such clip is it the topmost title, shape or adjustment layer. Locked
+ * tracks are left out.
  */
 export function lookTargets(p: Project, selection: readonly ID[], frame: number): LookTargets {
   const free = (c: Clip): boolean => !p.tracks[c.trackId]?.locked;
@@ -46,11 +48,13 @@ export function lookTargets(p: Project, selection: readonly ID[], frame: number)
     const clips = chosen.filter(free).map((c) => c.id);
     return { clips, found: false, locked: !clips.length };
   }
-  const seen = clipsAtFrame(p, pictureFrame(p, frame)).filter(
-    (c) => hasPicture(c) && c.enabled && !p.tracks[c.trackId]?.hidden,
-  );
-  const open = seen.filter(free);
-  const clip = open.find(isFilm) ?? open[0];
+  const at = pictureFrame(p, frame);
+  const seen = clipsAtFrame(p, at).filter((c) => hasPicture(c) && c.enabled && !p.tracks[c.trackId]?.hidden);
+  // Where the film is there and its tracks are locked, what lies over it is still not what is meant.
+  const film = seen.filter(isFilm);
+  const large = film.filter((c) => !isSmall(p, c, at));
+  const meant = [large, film, seen].find((some) => some.length) ?? [];
+  const clip = meant.find(free);
   return { clips: clip ? [clip.id] : [], found: true, locked: !clip && seen.length > 0 };
 }
 
@@ -78,18 +82,16 @@ export function lookEdits(p: Project, ids: readonly ID[], look: string | null): 
   return patches(p, ids, (clip) => withLook(clip, look));
 }
 
-/** The edits that switch the look of clips on or off. It stays theirs, and as strong as it was. */
-export function lookSwitchEdits(p: Project, ids: readonly ID[], on: boolean): Edit[] {
-  return patches(p, ids, (clip) => {
-    const has = lookOf(clip);
-    if (!has || has.enabled === on) return {};
-    return { effects: clip.effects.map((e) => (e === has ? { ...e, enabled: on } : e)) };
-  });
+/** What switches the look of a clip on or off. It stays its own, and as strong as it was. */
+export function lookSwitched(clip: Clip, on: boolean): Partial<Clip> {
+  const has = lookOf(clip);
+  if (!has || has.enabled === on) return {};
+  return { effects: clip.effects.map((e) => (e === has ? { ...e, enabled: on } : e)) };
 }
 
 /**
  * The edits that give every other video, picture and compound clip of the open timeline the look of
- * `clipId`, as strong as it is there. `clips` is how many have it then, `clipId` with them, and
+ * `clipId`, as strong as it is there, but for a logo in a corner. `clips` is how many have it then, `clipId` with them, and
  * `locked` how many are left as they are because their track is locked. A look that is switched off
  * is nothing to give: the others would show what the clip itself does not.
  */
@@ -108,10 +110,17 @@ export function lookForAll(p: Project, clipId: ID): { edits: Edit[]; clips: numb
 /** Whether `lookForAll` has anywhere to go from this clip: what decides whether it is offered. */
 export const hasOthersForLook = (p: Project, clipId: ID): boolean => lookForAll(p, clipId).edits.length > 0;
 
+/**
+ * A picture that is small from its beginning to its end is a logo, whose colours are its own. A small
+ * video is somebody in the corner, and part of the film.
+ */
+const isLogo = (p: Project, c: Clip): boolean =>
+  c.type === 'image' && [0, 0.5, 1].every((t) => isSmall(p, c, c.start + Math.round((c.duration - 1) * t)));
+
 const otherFilm = (p: Project, clipId: ID): Clip[] =>
   tracksOf(p)
     .video.flatMap((t) => clipsOnTrack(p, t.id))
-    .filter((c) => c.id !== clipId && isFilm(c));
+    .filter((c) => c.id !== clipId && isFilm(c) && !isLogo(p, c));
 
 function patches(p: Project, ids: readonly ID[], patch: (clip: Clip) => Partial<Clip>): Edit[] {
   const edits: Edit[] = [];
@@ -128,11 +137,14 @@ function patches(p: Project, ids: readonly ID[], patch: (clip: Clip) => Partial<
 /** What a look is called. One that came with a newer version of the editor has no name here. */
 export const lookName = (id: string): string => getLook(id)?.name ?? 'A newer look';
 
-/** What is told once `clips` clips were given the look `look`, or were freed of theirs with null. */
-export function lookNotice(look: string | null, clips: number): string {
-  const many = clips > 1;
-  if (look === null) return many ? `Look removed from ${clips} clips` : 'Look removed';
-  return many ? `${lookName(look)} added to ${clips} clips` : `${lookName(look)} added`;
+/**
+ * What is told once `clips` clips were given the look `look`, or were freed of theirs with null. The
+ * one clip that may not be the one that was meant is called by its name, `named`.
+ */
+export function lookNotice(look: string | null, clips: number, named?: string): string {
+  const which = clips > 1 ? `${clips} clips` : named && `“${named}”`;
+  if (look === null) return which ? `Look removed from ${which}` : 'Look removed';
+  return which ? `${lookName(look)} added to ${which}` : `${lookName(look)} added`;
 }
 
 /** What is told once a look went on the other clips, by what `lookForAll` answered. */

@@ -21,6 +21,7 @@ import {
   takeApart,
   tracksOf,
   viewOf,
+  withLook,
 } from '../src';
 import type { Clip, ClipLayer, Edit, FrameDesc, ID, Layer, Project, Track } from '../src';
 import { apart, clip, editsOf, make, put, random, refusal, stage, wellFormed } from './compound-helpers';
@@ -862,6 +863,9 @@ describe('taking a compound clip apart', () => {
       expect(own(pic, { blend: 'multiply' })).toEqual(['blend mode']);
       expect(own(pic, { cropL: 0.1 })).toEqual(['crop']);
       expect(own(pic, { effects: [makeEffect('blur')] })).toEqual(['effects']);
+      const look = withLook(m.pic!, 'winter').effects!;
+      expect(own(pic, { effects: look })).toEqual(['look']);
+      expect(own(pic, { effects: [makeEffect('blur'), ...look] })).toEqual(['look', 'effects']);
       expect(own(pic, { grade: { ...DEFAULT_GRADE, exposure: 0.4 } })).toEqual(['grade']);
       expect(own(pic, { grade: { ...DEFAULT_GRADE } })).toEqual([]);
       expect(own(pic, { keyframes: { opacity: [{ t: 0, v: 1, e: 'linear' }] } })).toEqual(['keyframes']);

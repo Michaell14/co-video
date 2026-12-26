@@ -9,6 +9,7 @@ import { Button, Dialog, Labelled, LabelText, Switch } from '../../ui/core';
 /** What each part is called here, and what there is in it. */
 const PARTS: Record<AttributePart, { name: string; holds: string }> = {
   grade: { name: 'Grade', holds: 'Everything in the colour panel, with the LUT' },
+  look: { name: 'Look', holds: 'With its strength, or none' },
   effects: { name: 'Effects', holds: 'All of them, in place of those the clip has' },
   transform: { name: 'Transform', holds: 'Position, scale, rotation, opacity, crop, flip, fit and anchor' },
   mask: { name: 'Mask', holds: 'Its shape, or none' },

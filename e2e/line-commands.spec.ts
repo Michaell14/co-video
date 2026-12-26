@@ -653,7 +653,7 @@ test.describe('paste attributes', () => {
     const dialog = page.getByRole('dialog', { name: 'Paste attributes' });
     await expect(dialog).toContainText('Choose what the 2 selected clips take over');
     // The copy has no grade of its own to give and no sound was selected, but the look is all there.
-    await expect(dialog.getByRole('switch')).toHaveCount(5);
+    await expect(dialog.getByRole('switch')).toHaveCount(6);
     await dialog.getByRole('switch', { name: 'Mask' }).focus();
     await page.keyboard.press('Space');
     await dialog.getByRole('switch', { name: 'Keyframes' }).focus();
@@ -666,13 +666,16 @@ test.describe('paste attributes', () => {
     // The choice is what the short way takes from now on, and the menu names it.
     await page.locator(`.clip[data-clip="${one}"]`).click({ button: 'right', position: { x: 30, y: 20 } });
     await page.getByRole('menuitem', { name: 'Attributes…' }).click();
-    await expect(page.getByRole('menuitem', { name: /^Grade, effects, transform and sound/ })).toBeVisible();
+    await expect(
+      page.getByRole('menuitem', { name: /^Grade, look, effects, transform and sound/ }),
+    ).toBeVisible();
     await page.keyboard.press('Escape');
     // Nothing chosen, nothing to paste.
     await select(page, [one]);
     await page.locator('.tl').focus();
     await page.keyboard.press('Control+Alt+Shift+v');
-    for (const name of ['Grade', 'Effects', 'Transform']) await dialog.getByRole('switch', { name }).click();
+    for (const name of ['Grade', 'Look', 'Effects', 'Transform'])
+      await dialog.getByRole('switch', { name }).click();
     await expect(dialog.getByRole('button', { name: 'Paste' })).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);

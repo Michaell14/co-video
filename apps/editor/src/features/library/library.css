@@ -12,10 +12,15 @@
 .lib[data-dragging] {
   pointer-events: none;
 }
-/* Four tabs share the panel's width: a little tighter than the tabs of a wider panel. */
+/* Five tabs share the panel's width: a little tighter than the tabs of a wider panel. */
 .lib__tabs .tab {
   padding: 0 7px;
   gap: 5px;
+}
+/* Without room for the icons as well, the words stay: they say more. In the narrowest panel that is so for the open tab. */
+.lib__tabs.tabs--words .tab svg,
+.lib__tabs.tabs--compact .tab[aria-selected='true'] svg {
+  display: none;
 }
 .lib__tabs.tabs--compact .tab:not([aria-selected='true']) {
   padding: 0 9px;
@@ -40,9 +45,47 @@
   flex: 1;
   height: 28px;
 }
+/* The filters scroll away with the tiles: in a low window there is not much more room than for them. */
 .lib__scroll {
   padding: 4px var(--panel-pad, 10px) 14px;
   overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+.lib__scroll > .chips {
+  /* The focus ring of a chip in the first row needs the padding of the list. */
+  padding: 0 0 10px;
+}
+/* In a low window what was searched for has the room of the filters, unless one of them is chosen. */
+@media (max-height: 700px) {
+  .lib__scroll[data-searched] > .chips:has(> :first-child[aria-pressed='true']) {
+    display: none;
+  }
+}
+/* In a very low one the strength is left to the inspector while the way to the other tabs is shown. */
+@media (max-height: 620px) {
+  .pool:has(> .lib__also) > .lib__strength {
+    display: none;
+  }
+}
+.pool:has(> .lib__also) > .lib__scroll {
+  flex: 0 1 auto;
+}
+/* The way on to what the other tabs have. The grid above is as high as what was found, up to the
+   room there is, so this stands right under it and never out of sight. */
+.lib__also {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 8px var(--panel-pad, 10px) 10px;
+  border-top: 1px solid var(--line-1);
+  color: var(--fg-3-raised);
+  font-size: var(--text-xs);
+  flex: none;
+}
+.lib__also > span {
+  margin-right: 4px;
 }
 .lib__heading {
   margin: 12px 0 8px;
@@ -509,10 +552,6 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
   gap: 8px;
-  padding: 4px var(--panel-pad, 10px) 12px;
-  overflow: auto;
-  align-content: start;
-  flex: 1;
 }
 .fx {
   display: flex;
@@ -561,8 +600,40 @@
 .fx:focus-visible .fx__thumb {
   box-shadow: var(--ring);
 }
+/* The look the clip has. */
+.fx[aria-pressed='true'] .fx__thumb {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.fx[aria-pressed='true'] > span:last-child {
+  color: var(--fg-1);
+}
+.fx__picture {
+  position: relative;
+  display: block;
+  line-height: 0;
+}
+.fx__tick {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 16px;
+  height: 16px;
+  padding: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  stroke-width: 3.5;
+}
+/* How strong the look is, for the clips that have one. It stands under the tiles: coming and going
+   above them, it would move the next tile from under the pointer. */
+.lib__strength {
+  padding: 5px var(--panel-pad, 10px);
+  border-top: 1px solid var(--line-1);
+  flex: none;
+}
 /* A name too long for its column takes a second line before it is cut. */
-.fx span {
+.fx > span:last-child {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -574,8 +645,8 @@
   overflow-wrap: anywhere;
   transition: color var(--dur-1) ease;
 }
-.fx:hover span,
-.fx:focus-visible span {
+.fx:hover > span:last-child,
+.fx:focus-visible > span:last-child {
   color: var(--fg-1);
 }
 

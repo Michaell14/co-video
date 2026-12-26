@@ -110,8 +110,10 @@ export function Editor({ link }: { link: ProjectLink }) {
         sourceCue: null,
         revealAsset: null,
         revealEffects: [],
+        revealRow: null,
         poolSelection: [],
         mixerDrawer: null,
+        librarySearch: '',
         // The next project opens on its main timeline.
         seqPath: [],
       });

@@ -35,7 +35,9 @@ const TRANSFORM_PATHS = [
 ] as const;
 const SOUND_PATHS = ['volume', 'pan'] as const;
 
-const isFxPath = (path: string): boolean => path.startsWith('fx:');
+/** The look of a clip is among its effects, and pasted by itself: its paths and theirs are apart. */
+const isLookPath = (path: string): boolean => path.startsWith(`fx:${LOOK_ID}:`);
+const isFxPath = (path: string): boolean => path.startsWith('fx:') && !isLookPath(path);
 
 /** Whether the clip shows a file of its own that can be fitted into the frame in one way or another. */
 const isFitted = (c: Clip): boolean => (c.type === 'video' || c.type === 'image') && !isCompound(c);
@@ -82,7 +84,10 @@ export function copiedAttributes(clips: Clip[], fps: number): AttributeClipboard
           },
           fit: isFitted(picture) ? picture.fit : null,
           mask: picture.mask,
-          keyframes: pathsOf(picture.keyframes, (path) => isFxPath(path) || oneOf(TRANSFORM_PATHS)(path)),
+          keyframes: pathsOf(
+            picture.keyframes,
+            (path) => isFxPath(path) || isLookPath(path) || oneOf(TRANSFORM_PATHS)(path),
+          ),
         }
       : null,
     sound: audio
@@ -170,11 +175,24 @@ export function attributePatch(
       const lut = look.grade?.lutId;
       patch.grade = look.grade && lut && !p.assets[lut] ? { ...look.grade, lutId: null } : look.grade;
     }
+    if (wants('look')) {
+      // It goes by the same id on every clip, so that there is never a second one.
+      patch.effects = [...clip.effects.filter((e) => !isLook(e)), ...look.effects.filter(isLook)];
+      carry(pathsOf(look.keyframes, isLookPath), (path, value) => {
+        patch.effects = patch.effects?.map((e) =>
+          isLook(e) ? { ...e, params: { ...e.params, [path.split(':')[2]]: value } } : e,
+        );
+      });
+      replaced.push(isLookPath);
+    }
     if (wants('effects')) {
       // An effect is one of its clip: the copy gets an id of its own, and its keyframes go by that.
-      // The look of a clip goes by the same id on every clip, so that there is never a second one.
-      const ids = new Map(look.effects.map((e) => [e.id, isLook(e) ? LOOK_ID : newId(8)]));
-      patch.effects = look.effects.map((e) => ({ ...e, id: ids.get(e.id)! }));
+      const copied = look.effects.filter((e) => !isLook(e));
+      const ids = new Map(copied.map((e) => [e.id, newId(8)]));
+      patch.effects = [
+        ...copied.map((e) => ({ ...e, id: ids.get(e.id)! })),
+        ...(patch.effects ?? clip.effects).filter(isLook),
+      ];
       const moving: Keyframes = {};
       for (const [path, keys] of Object.entries(pathsOf(look.keyframes, isFxPath))) {
         const [, id, param] = path.split(':');
@@ -225,10 +243,15 @@ function changes(
   switch (part) {
     case 'grade':
       return others(['grade']);
+    case 'look':
+      return (
+        stopped(isLookPath) ||
+        (!!patch.effects && !deepEqual(patch.effects.filter(isLook), clip.effects.filter(isLook)))
+      );
     case 'effects': {
       // Every paste gives the effects new ids. They are others when something else of them is.
       const bare = (list: Clip['effects']) =>
-        list.map(({ type, enabled, params }) => ({ type, enabled, params }));
+        list.filter((e) => !isLook(e)).map(({ type, enabled, params }) => ({ type, enabled, params }));
       return (
         !!patch.effects &&
         (!deepEqual(bare(patch.effects), bare(clip.effects)) ||

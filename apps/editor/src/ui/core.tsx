@@ -1,5 +1,5 @@
 /* Design-system primitives. Small, dependency-free and keyboard friendly. */
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, Search } from 'lucide-react';
 import {
   createContext,
   useCallback,
@@ -963,8 +963,12 @@ export function Popover(props: PopoverProps) {
   return props.anchor ? <PopoverPanel {...props} anchor={props.anchor} /> : null;
 }
 
-/** The entries of a menu or listbox that can be chosen. */
-const MENU_ITEM = ':is([role="menuitem"], [role="menuitemradio"], [role="option"]):not(:disabled)';
+/**
+ * The entries of a menu or listbox that can be chosen. Those of a list that is walked from a field
+ * over it (`SearchList`) are the field's: it keeps the keyboard, and says which of them it is on.
+ */
+const MENU_ITEM =
+  ':is([role="menuitem"], [role="menuitemradio"], [role="option"]):not(:disabled):not([data-typed] *)';
 const menuItems = (el: HTMLElement) => Array.from(el.querySelectorAll<HTMLElement>(MENU_ITEM));
 const itemLabel = (el: HTMLElement) =>
   el.getAttribute('aria-label') ?? el.querySelector('.menu-item__label')?.textContent ?? el.textContent ?? '';
@@ -1019,7 +1023,7 @@ function PopoverPanel({
         e.stopPropagation();
         // A menu is left with Tab, which lands on the control that opened it; a panel of fields
         // keeps Tab to itself.
-        if (items.length) {
+        if (items.length || el.querySelector('[data-typed]')) {
           e.preventDefault();
           onClose();
         } else trapTab(el, e);
@@ -1086,7 +1090,9 @@ function PopoverPanel({
     const el = ref.current;
     if (!el || !placed || el.contains(document.activeElement)) return;
     const items = menuItems(el);
-    const chosen = items.find((i) => i.getAttribute('aria-selected') === 'true');
+    const chosen =
+      el.querySelector<HTMLElement>('[data-first]') ??
+      items.find((i) => i.getAttribute('aria-selected') === 'true');
     const target = chosen ?? (items.length ? (usingKeyboard() ? items[0] : el) : (focusables(el)[0] ?? el));
     target.focus({ preventScroll: target === el });
   }, [placed]);
@@ -1336,6 +1342,128 @@ export interface SelectOption<T extends string | number> {
   style?: CSSProperties;
 }
 
+export interface OptionSearch<T extends string | number> {
+  /** What the field is called, such as "Search fonts". */
+  label: string;
+  /** The options somebody means by `query`, the likeliest first. */
+  find: (query: string) => SelectOption<T>[];
+  /** What is said when there are none. */
+  none: (query: string) => string;
+}
+
+/** The open list of a `Select` that is searched: the field keeps the keyboard and walks the list. */
+function SearchList<T extends string | number>({
+  value,
+  options,
+  onPick,
+  search,
+}: {
+  value: T | null | undefined;
+  options: SelectOption<T>[];
+  onPick: (value: T) => void;
+  search: OptionSearch<T>;
+}) {
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(() =>
+    Math.max(
+      0,
+      options.findIndex((o) => o.value === value),
+    ),
+  );
+  const box = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const shown = query.trim() ? search.find(query) : options;
+  const at = Math.min(active, shown.length - 1);
+
+  /** The list keeps the width it opened with, and upwards of its button the height: it would come away from it. */
+  const hold = (): void => {
+    const el = box.current!;
+    el.style.minWidth ||= `${el.offsetWidth}px`;
+    const up = getComputedStyle(el.closest('.popover')!).transformOrigin.split(' ')[1] !== '0px';
+    if (up) el.style.minHeight ||= `${el.offsetHeight}px`;
+  };
+  useLayoutEffect(() => {
+    box.current!.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [at, query]);
+
+  let lastGroup: string | undefined;
+  return (
+    <div className="search-list" ref={box}>
+      <div className="search-list__field">
+        <div className="field">
+          <span className="field__prefix">
+            <Search size={13} />
+          </span>
+          <input
+            data-first
+            role="combobox"
+            aria-label={search.label}
+            aria-autocomplete="list"
+            aria-expanded
+            aria-controls={listId}
+            aria-activedescendant={at < 0 ? undefined : `${listId}-${at}`}
+            placeholder={search.label}
+            spellCheck={false}
+            value={query}
+            onChange={(e) => {
+              hold();
+              setQuery(e.target.value);
+              setActive(0);
+            }}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              // Enter and the arrows belong to the input method while it is composing.
+              if (e.nativeEvent.isComposing) return;
+              const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key];
+              if (step) {
+                e.preventDefault();
+                setActive(Math.max(0, Math.min(shown.length - 1, at + step)));
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                if (at >= 0) onPick(shown[at].value);
+              }
+            }}
+          />
+        </div>
+      </div>
+      <div role="listbox" id={listId} aria-label={search.label} data-typed>
+        {shown.map((o, i) => {
+          // What was searched for comes by how well it fits, across the groups.
+          const heading = !query.trim() && o.group && o.group !== lastGroup ? o.group : null;
+          lastGroup = o.group;
+          return (
+            <div key={String(o.value)}>
+              {heading && <div className="menu-label">{heading}</div>}
+              <button
+                type="button"
+                role="option"
+                id={`${listId}-${i}`}
+                tabIndex={-1}
+                aria-selected={o.value === value}
+                className="menu-item"
+                data-active={i === at}
+                // A press leaves the keyboard in the field until the list has gone.
+                onPointerDown={(e) => e.preventDefault()}
+                onPointerMove={() => setActive(i)}
+                onClick={() => onPick(o.value)}
+              >
+                <span className="menu-item__check">{o.value === value && <Check />}</span>
+                <span className="menu-item__label" style={o.style}>
+                  {o.label}
+                </span>
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      {shown.length === 0 && <div className="search-list__none">{search.none(query)}</div>}
+      <div className="sr-only" role="status">
+        {shown.length === 0 && search.none(query)}
+      </div>
+    </div>
+  );
+}
+
 export function Select<T extends string | number>({
   value,
   options,
@@ -1343,6 +1471,7 @@ export function Select<T extends string | number>({
   placeholder,
   style,
   ariaLabel,
+  search,
 }: {
   value: T | null | undefined;
   options: SelectOption<T>[];
@@ -1350,6 +1479,8 @@ export function Select<T extends string | number>({
   placeholder?: string;
   style?: CSSProperties;
   ariaLabel?: string;
+  /** A field at the top of the open list, for one too long to read through. */
+  search?: OptionSearch<T>;
 }) {
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -1364,6 +1495,10 @@ export function Select<T extends string | number>({
   const valueId = useId();
   const named = ariaLabel ? id : row;
   let lastGroup: string | undefined;
+  const pick = (chosen: T): void => {
+    close();
+    onChange(chosen);
+  };
   return (
     <>
       <button
@@ -1383,7 +1518,12 @@ export function Select<T extends string | number>({
         </span>
         <ChevronDown />
       </button>
-      {anchor && (
+      {anchor && search && (
+        <Popover anchor={anchor} onClose={close} matchWidth trigger={button}>
+          <SearchList value={value} options={options} onPick={pick} search={search} />
+        </Popover>
+      )}
+      {anchor && !search && (
         <Popover anchor={anchor} onClose={close} matchWidth trigger={button}>
           <div role="listbox" aria-label={ariaLabel} aria-labelledby={ariaLabel ? undefined : row}>
             {options.map((o) => {
@@ -1398,10 +1538,7 @@ export function Select<T extends string | number>({
                     tabIndex={-1}
                     aria-selected={o.value === value}
                     className="menu-item"
-                    onClick={() => {
-                      close();
-                      onChange(o.value);
-                    }}
+                    onClick={() => pick(o.value)}
                   >
                     <span className="menu-item__check">{o.value === value && <Check />}</span>
                     <span className="menu-item__label" style={o.style}>
@@ -1424,10 +1561,13 @@ export function Switch({
   checked,
   onChange,
   label,
+  hint,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label?: string;
+  /** What it does, in a sentence for the tooltip and for whoever has it read out. */
+  hint?: string;
 }) {
   const name = useName(label);
   return (
@@ -1435,6 +1575,8 @@ export function Switch({
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-description={hint}
+      {...(hint && tip(hint))}
       {...name}
       className="switch"
       onClick={() => onChange(!checked)}
@@ -1605,6 +1747,7 @@ export function Dialog({
   icon,
   solid,
   describedBy,
+  reads,
 }: {
   title: ReactNode;
   onClose: () => void;
@@ -1618,6 +1761,8 @@ export function Dialog({
   solid?: boolean;
   /** Id of the element that says what the dialog is about, when the title alone does not. */
   describedBy?: string;
+  /** What it holds is there to be read, and is scrolled with the keyboard though there is a field in it too. */
+  reads?: boolean;
 }) {
   const backdrop = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -1648,17 +1793,18 @@ export function Dialog({
   }, []);
 
   // Content that scrolls and holds no control is a stop for Tab itself: nothing else in it could
-  // have focus, and without focus there the keyboard cannot scroll it.
+  // have focus, and without focus there the keyboard cannot scroll it. So is one that is there to
+  // be read (`reads`) under a field or two.
   const [scrolls, setScrolls] = useState(false);
   useLayoutEffect(() => {
     const el = body.current;
     if (!el) return;
     const observer = new ResizeObserver(() =>
-      setScrolls(el.scrollHeight > el.clientHeight && focusables(el).length === 0),
+      setScrolls(el.scrollHeight > el.clientHeight && (!!reads || focusables(el).length === 0)),
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [reads]);
 
   return createPortal(
     <div
@@ -1704,21 +1850,35 @@ export function Dialog({
 
 // ───────────────────────────────────────────────────────────── toasts ──
 
+export interface ToastAction {
+  label: string;
+  run: () => void;
+  /** What the toast goes on with after that. Without it, or with null, the toast goes. */
+  next?: () => ToastNews | null;
+  /** One of a choice: whether it is the one that was chosen. */
+  pressed?: boolean;
+  tip?: string;
+  /**
+   * Watches whether there is anything left to offer, and calls `end` when there is not: the toast
+   * goes then. Returns how to stop watching, as an effect does.
+   */
+  watch?: (end: () => void) => () => void;
+  /** The other thing that is offered, beside this one. There is room for two. */
+  or?: Omit<ToastAction, 'or' | 'watch'>;
+}
+
+/** What a toast goes on with after one of its buttons: other words, and what can be pressed now. */
+export type ToastNews = Pick<Toast, 'text' | 'action'>;
+
 export interface Toast {
   id: number;
   kind: 'info' | 'success' | 'error';
   text: string;
-  action?: {
-    label: string;
-    run: () => void;
-    /**
-     * Watches whether there is anything left to offer, and calls `end` when there is not: the toast
-     * goes then. Returns how to stop watching, as an effect does.
-     */
-    watch?: (end: () => void) => () => void;
-  };
+  action?: ToastAction;
   /** It stays until this has come, and for its usual time from then on. */
   until?: Promise<void>;
+  /** What it is about, where only the last word on that counts: it takes the place of the one before it. */
+  about?: string;
 }
 
 let pushToast: (t: Toast) => void = () => {};
@@ -1729,8 +1889,9 @@ export function toast(
   kind: Toast['kind'] = 'info',
   action?: Toast['action'],
   until?: Toast['until'],
+  about?: string,
 ): void {
-  pushToast({ id: ++toastId, kind, text, action, until });
+  pushToast({ id: ++toastId, kind, text, action, until, about });
 }
 
 if (typeof window !== 'undefined') guardTyping((text, until) => toast(text, 'info', undefined, until));
@@ -1751,10 +1912,13 @@ function ToastCard({
   toast: t,
   leaving,
   dismiss,
+  goOn,
 }: {
   toast: Toast;
   leaving: boolean;
   dismiss: (id: number) => void;
+  /** It stays, and says something else. */
+  goOn: (id: number, news: ToastNews) => void;
 }) {
   // Its time does not run while the pointer rests on it or the keyboard is on its button: it
   // must not go from under someone who is reading it or about to press.
@@ -1769,12 +1933,12 @@ function ToastCard({
       here = false;
     };
   }, [until]);
-  const button = useRef<HTMLButtonElement>(null);
-  /** Where the keyboard was before it came to the button. It goes back there when the toast goes. */
+  const card = useRef<HTMLDivElement>(null);
+  /** Where the keyboard was before it came to the buttons. It goes back there when the toast goes. */
   const from = useRef<Element | null>(null);
   const go = useCallback(() => {
-    const el = button.current;
-    if (el && el === document.activeElement) {
+    const el = document.activeElement;
+    if (el instanceof HTMLElement && card.current?.contains(el)) {
       handFocus(el, () =>
         from.current instanceof HTMLElement && from.current.isConnected ? from.current : null,
       );
@@ -1786,7 +1950,11 @@ function ToastCard({
   const watch = leaving ? undefined : t.action?.watch;
   useEffect(() => watch?.(go), [watch, go]);
   const held = hovered || focused || waiting;
-  const left = useRef(toastLife(t));
+  const left = useRef(0);
+  // What it says next has to be read as well.
+  useLayoutEffect(() => {
+    left.current = toastLife(t);
+  }, [t]);
   useEffect(() => {
     if (held) return;
     const since = performance.now();
@@ -1795,9 +1963,10 @@ function ToastCard({
       clearTimeout(timer);
       left.current -= performance.now() - since;
     };
-  }, [held, dismiss, t.id]);
+  }, [held, dismiss, t]);
   return (
     <div
+      ref={card}
       className="toast"
       data-kind={t.kind}
       data-leaving={leaving ? '' : undefined}
@@ -1823,18 +1992,30 @@ function ToastCard({
         )}
       </svg>
       <span>{t.text}</span>
-      {t.action && (
-        <button
-          ref={button}
-          className="toast__action"
-          onFocus={(e) => (from.current = e.relatedTarget)}
-          onClick={() => {
-            t.action!.run();
-            go();
-          }}
-        >
-          {t.action.label}
-        </button>
+      {[t.action, t.action?.or].map(
+        (a, i) =>
+          a && (
+            <button
+              key={i}
+              className="toast__action"
+              aria-pressed={a.pressed}
+              aria-description={a.tip}
+              onFocus={(e) => {
+                if (!card.current?.contains(e.relatedTarget)) from.current = e.relatedTarget;
+              }}
+              onClick={() => {
+                a.run();
+                const news = a.next?.();
+                // Shorter words must not pull the buttons from under the pointer.
+                if (news && card.current) card.current.style.minWidth = `${card.current.offsetWidth}px`;
+                if (news) goOn(t.id, news);
+                else go();
+              }}
+              {...(a.tip && tip(a.tip))}
+            >
+              {a.label}
+            </button>
+          ),
       )}
     </div>
   );
@@ -1846,14 +2027,15 @@ export function ToastLayer() {
     setList((l) => l.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
     setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), TOAST_EXIT_MS);
   }, []);
+  const goOn = useCallback((id: number, news: ToastNews) => {
+    setList((l) => l.map((t) => (t.id === id ? { ...t, action: undefined, ...news } : t)));
+  }, []);
   useEffect(() => {
     // An offer that is made again takes the place of the earlier one: two buttons with the same
     // words would leave a person guessing which of them is about now.
-    pushToast = (t) =>
-      setList((l) => [
-        ...l.filter((other) => !(other.action && t.action && other.text === t.text)).slice(-3),
-        t,
-      ]);
+    const outdated = (other: Toast, t: Toast): boolean =>
+      (!!t.about && other.about === t.about) || (!!other.action && !!t.action && other.text === t.text);
+    pushToast = (t) => setList((l) => [...l.filter((other) => !outdated(other, t)).slice(-3), t]);
     return () => {
       pushToast = () => {};
     };
@@ -1861,7 +2043,7 @@ export function ToastLayer() {
   return createPortal(
     <div className="toasts" aria-live="polite">
       {list.map((t) => (
-        <ToastCard key={t.id} toast={t} leaving={!!t.leaving} dismiss={dismiss} />
+        <ToastCard key={t.id} toast={t} leaving={!!t.leaving} dismiss={dismiss} goOn={goOn} />
       ))}
     </div>,
     document.body,

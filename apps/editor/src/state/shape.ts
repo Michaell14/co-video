@@ -1,8 +1,8 @@
 /**
- * What happens when the frame of the project gets another shape: the titles are made to fit, and
- * whoever changed it is told of the clips that leave part of the frame free. All ways to change the
- * size of the frame go through `setFrame`. The rest are functions of the project, which plan and
- * write nothing.
+ * What happens when the frame of the project gets another shape: the titles are made to fit, a logo
+ * keeps its corner (see `overlays.ts`), and whoever changed it is told of the clips that leave part
+ * of the frame free. All ways to change the size of the frame go through `setFrame`. The rest are
+ * functions of the project, which plan and write nothing.
  */
 import {
   clipEnd,
@@ -26,6 +26,7 @@ import {
   type TitlePlace,
 } from '@tandem/engine';
 import type { Session } from '../session/session';
+import { overlayEdits } from './overlays';
 
 export const frameOf = (p: Project): FrameShape => ({
   width: p.settings.width,
@@ -145,7 +146,7 @@ export function frameEdits(
     now.width === width && now.height === height ? [] : [{ op: 'settings', patch: { width, height } }];
   if (alike(from, to, 0.001)) return edits.length ? { edits, titles: 0 } : null;
   const titles = titleEdits(p, to, from);
-  return { edits: [...edits, ...titles.edits], titles: titles.fitted };
+  return { edits: [...edits, ...titles.edits, ...overlayEdits(p, to, from)], titles: titles.fitted };
 }
 
 // ─────────────────────────────────────────────────── clips that leave bars ──
@@ -346,17 +347,21 @@ export function shapeNotice({ bars, titles }: ShapeNews): string | null {
   return said.join(' ') || null;
 }
 
-/** What is told once the clips of such a notice were given a way to fill the frame. */
-export function filledNotice(fit: Filling, clips: number, locked: number): string {
+/** What is told once clips were given a way to fit: those that have it now, and those a lock kept as they were. */
+export function filledNotice(fit: 'contain' | Filling, clips: number, locked: number): string {
   const one = clips === 1;
   const now =
-    fit === 'cover'
+    fit === 'contain'
       ? one
-        ? '1 clip now fills the frame.'
-        : `${clips} clips now fill the frame.`
-      : one
-        ? '1 clip is now on a blurred copy of itself.'
-        : `${clips} clips are now on blurred copies of themselves.`;
+        ? '1 clip now fits inside the frame.'
+        : `${clips} clips now fit inside the frame.`
+      : fit === 'cover'
+        ? one
+          ? '1 clip now fills the frame.'
+          : `${clips} clips now fill the frame.`
+        : one
+          ? '1 clip is now on a blurred copy of itself.'
+          : `${clips} clips are now on blurred copies of themselves.`;
   if (!locked) return now;
   const stay =
     locked === 1 ? 'on a locked track and stays as it is.' : 'on locked tracks and stay as they are.';

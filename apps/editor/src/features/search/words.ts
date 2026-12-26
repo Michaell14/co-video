@@ -4,7 +4,8 @@
  * its description are searched anyway: only words that are in neither belong here.
  *
  * British and American spellings, `&` and `and`, plurals and small typing errors are the search's
- * business (see `find.ts`), not this list's. No names of brands, films or other programs.
+ * business (see `find.ts`), not this list's. No names of films or other programs, and of the places a
+ * video goes to only those that ask for a shape of their own: whoever makes one for them types just that.
  */
 export const WORDS: Record<string, string> = {
   // ── looks. Every look is also found by the words of `look:*`, and by its group.
@@ -12,30 +13,31 @@ export const WORDS: Record<string, string> = {
     'look, looks, filter, filters, preset, colour preset, style, mood, grade, colour grade, lut, aesthetic',
   'look-group:everyday': 'natural, clean, simple',
   'look-group:warm': 'warm, warmer, orange, yellow, cosy, sunny',
-  'look-group:cool': 'cool, cold, colder, blue',
+  'look-group:cool': 'cool, cold, colder, blue, cooler',
   'look-group:cinema': 'cinematic, film, movie, dramatic, moody',
   'look-group:vintage': 'vintage, retro, old, old movie, nostalgic, analogue, film',
   'look-group:mono': 'black and white, b/w, monochrome, mono, greyscale, no colour, desaturated',
   'look:vivid':
-    'colourful, bright colours, saturated, pop, punchy, travel, landscape, food, holiday, vacation, beach, vibrant, happy, sea, kids',
-  'look:dreamy': 'soft, soft focus, glow, haze, romantic, wedding, fairy tale, pastel, love, valentine',
+    'colourful, bright colours, saturated, pop, punchy, travel, landscape, food, holiday, vacation, beach, vibrant, happy, sea, kids, vlog',
+  'look:dreamy':
+    'soft, soft focus, glow, haze, romantic, wedding, fairy tale, pastel, love, valentine, beauty, soft skin, smooth skin',
   'look:airy': 'light, soft light, fresh, clean, pastel, wedding, baby, beach, portrait, spring',
   'look:goldenHour': 'sunset, sunrise, summer, sun, glow, evening light, honey, beach, holiday, vacation',
   'look:candlelight': 'dark, dinner, indoor, winter evening, fire, amber, christmas',
   'look:autumn': 'fall, leaves, brown, earthy, rustic, october, coffee',
   'look:coolMorning': 'mist, fog, haze, matte, dawn, faded, calm, rainy, sad',
   'look:winter': 'snow, ice, frost, icy, bleak, pale, crisp',
-  'look:moonlight': 'night, day for night, dark, evening, midnight, spooky, horror, halloween',
+  'look:moonlight': 'night, day for night, dark, evening, midnight, spooky, horror, halloween, scary',
   'look:tealOrange': 'blockbuster, action, trailer, summer, sport',
   'look:quietDrama': 'muted, documentary, serious, desaturated, series, subtle, dark, sad, thriller, crime',
   'look:silver': 'bleach bypass, gritty, war, harsh, metallic, desaturated, high contrast, horror',
   'look:neonNight':
-    'cyberpunk, city, club, purple, pink, magenta, synthwave, eighties, 80s, glow, concert, party',
+    'cyberpunk, city, club, purple, pink, magenta, synthwave, eighties, 80s, glow, concert, party, 1980s',
   'look:fadedFilm': 'matte, washed out, grain, soft, muted',
   'look:seventies': '70s, 1970s, grandparents, yellow, slide, family album, grain',
   'look:partySnapshot':
-    'disposable camera, flash, 90s, nineties, 2000s, compact camera, birthday, friends, fun',
-  'look:homeVideo': 'vhs, camcorder, tape, 80s, 90s, eighties, nineties, glitch, lo-fi',
+    'disposable camera, flash, 90s, nineties, 2000s, compact camera, birthday, friends, fun, 1990s',
+  'look:homeVideo': 'vhs, camcorder, tape, 80s, 90s, eighties, nineties, glitch, lo-fi, 1980s, 1990s',
   'look:classicMono': 'grey, timeless, portrait',
   'look:boldMono': 'high contrast, noir, dramatic, harsh, street',
   'look:oldPhotograph':
@@ -47,7 +49,7 @@ export const WORDS: Record<string, string> = {
   'fx:exposure': 'brighter, darker, too dark, too bright, overexposed, underexposed, lighten, light',
   'fx:hueSaturation': 'colour intensity, more colour, less colour, change colour, desaturate, vivid',
   'fx:vibrance': 'colourful, more colour, pop, vivid, saturation, vibrant',
-  'fx:temperature': 'warm, warmer, cool, cold, white balance, yellow, blue, colour cast',
+  'fx:temperature': 'warm, warmer, cool, cold, white balance, yellow, blue, colour cast, cooler',
   'fx:levels': 'histogram, contrast, blacks, whites, gamma',
   'fx:invert': 'negative, inverse, opposite colours, x-ray',
   'fx:tint': 'colour filter, monotone, one colour, tint, tone',
@@ -77,7 +79,7 @@ export const WORDS: Record<string, string> = {
   'fx:outline': 'border, frame, stroke, sticker, edge, picture in picture',
   'fx:dropShadow': 'depth, float, picture in picture',
   'fx:roundCorners': 'rounded, corner radius, picture in picture, curved edges',
-  'fx:vhs': 'vintage, video tape, camcorder, 80s, 90s, home video, retro, old video',
+  'fx:vhs': 'vintage, video tape, camcorder, 80s, 90s, home video, retro, old video, 1980s, 1990s',
   'fx:scanlines': 'tv, television, monitor, retro, screen, old tv',
   'fx:crt': 'tv, television, old tv, screen, tube, retro, vintage, arcade',
   'fx:noise': 'tv static, snow, no signal, interference, grain, white noise',
@@ -126,11 +128,12 @@ export const WORDS: Record<string, string> = {
   'title:*': 'title, titles, text, add text',
   'shape:*': 'shape, shapes, drawing, sticker',
   'title:Title': 'text, heading, headline, big text, name, words, intro, opening, chapter',
-  'title:Subtitle': 'text, second line, small text, tagline, description, credits, end credits, date, place',
+  'title:Subtitle':
+    'text, second line, small text, tagline, description, credits, end credits, date, place, outro',
   'title:Lower third': 'name tag, name, banner, interview, person, label, strap',
-  'title:Caption': 'subtitle, subtitles, captions, spoken words, speech, cc, transcript',
+  'title:Caption': 'subtitle, subtitles, spoken words, speech, cc, transcript, lyrics, karaoke',
   'title:Outline': 'hollow, stroke, border text, contour',
-  'title:Bold impact': 'big, loud, news, headline, strong, meme',
+  'title:Bold impact': 'big, news, headline, strong, meme',
   'title:Gradient': 'colourful, two colours, rainbow, colour',
   'title:Elegant serif': 'wedding, fancy, classy, italic, invitation, book, quote, poem',
   'title:Handwritten': 'handwriting, script, signature, note, pen, cursive',
@@ -146,10 +149,15 @@ export const WORDS: Record<string, string> = {
   'gen:adjustment': 'effect on everything, filter on all clips, grade all, look for all clips',
 
   // ── commands
-  'cmd:split': 'cut, cut in two, razor, divide, slice, scissors, chop',
+  'cmd:split':
+    'cut, cut in two, razor, divide, slice, scissors, chop, cutting, remove a part, cut out a part',
   'cmd:cut': 'remove',
-  'cmd:delete': 'remove, erase, clear',
-  'cmd:ripple-delete': 'remove and close gap, delete and close, remove without gap',
+  'cmd:delete': 'remove, erase, clear, lift',
+  'cmd:trim-start': 'shorten, shorter, cut the beginning, remove the beginning, cut off the start',
+  'cmd:trim-end': 'shorten, shorter, cut the end, remove the end, cut off the end',
+  'cmd:edit-text':
+    'edit text, change text, font, typeface, wording, spelling, mistake in a title, text animation, animate text',
+  'cmd:ripple-delete': 'remove and close gap, delete and close, remove without gap, extract',
   'cmd:close-gap': 'remove gap, empty space, black gap, hole',
   'cmd:ripple-mode': 'close gaps automatically, what follows moves along, no gaps',
   'cmd:move-into-sync': 'out of sync, lip sync, picture and sound apart, sound too late, sound too early',
@@ -160,21 +168,38 @@ export const WORDS: Record<string, string> = {
   'cmd:freeze-frame': 'still, pause picture, hold, stop motion, photo',
   'cmd:voiceover': 'microphone, narration, voice, speak, sound recording, dub',
   'cmd:default-transition': 'fade, crossfade, dissolve, blend',
-  'cmd:crossfade': 'cross fade, fade, audio, smooth, blend, constant power, click, pop',
-  'cmd:duck':
-    'lower the music, background music, duck, ducking, auto duck, sidechain, side chain, quieter, volume, voice, voiceover, speech, talk',
-  'cmd:loudness':
-    'lufs, loudness, normalise, level, volume, too quiet, too loud, youtube, mastering, limiter',
   'cmd:enable': 'hide, mute clip, show, turn off, deactivate',
   'cmd:unlink': 'separate audio, detach audio, split sound from picture, remove sound',
   'cmd:link': 'join picture and sound, attach, group',
+  'cmd:linked-selection': 'j cut, l cut, split edit, picture without its sound, sound without its picture',
   'cmd:snapping': 'magnet, stick, align, snap',
   'cmd:marker': 'bookmark, note, flag, chapter',
   'cmd:prev-keyframe': 'animation, animate',
   'cmd:next-keyframe': 'animation, animate',
-  'cmd:mark-in': 'start of range, set start, in point',
-  'cmd:mark-out': 'end of range, set end, out point',
-  'cmd:normalize-14': 'same volume, even volume, louder, quiet, level, too quiet, sound level',
+  'cmd:mark-in': 'start of range, set start, in point, set in point, trim start',
+  'cmd:mark-out': 'end of range, set end, out point, set out point, trim end',
+  'cmd:play-range': 'play selection, marked range, play range, only this part',
+  'cmd:play-around': 'preview the cut, preroll, pre-roll, check the cut, watch the cut',
+  'cmd:step-sound': 'scrub, scrubbing, audio, frame by frame, hear',
+  'cmd:source-insert': 'three point edit, put between, make room',
+  'cmd:source-over': 'three point edit, replace, put over, cover',
+  'cmd:source-free': 'add on top, b-roll, layer, overlay',
+  'cmd:source-close': 'leave, exit, back to the timeline',
+  'cmd:slip-left': 'move the content of the clip, another part of the file',
+  'cmd:slip-right': 'move the content of the clip, another part of the file',
+  'cmd:slip-left-10': 'move the content of the clip, another part of the file',
+  'cmd:slip-right-10': 'move the content of the clip, another part of the file',
+  'cmd:slide-left': 'move the clip between its neighbours',
+  'cmd:slide-right': 'move the clip between its neighbours',
+  'cmd:slide-left-10': 'move the clip between its neighbours',
+  'cmd:slide-right-10': 'move the clip between its neighbours',
+  'cmd:crossfade': 'cross fade, fade, sound, audio, smooth, blend, constant power, transition, click, pop',
+  'cmd:duck':
+    'lower the music, music too loud, background music, duck, ducking, auto duck, sidechain, side chain, quieter, volume, voice, speech, talk',
+  'cmd:loudness':
+    'lufs, loudness, normalise, level, volume, too quiet, too loud, loud enough for youtube, mastering, limiter, sound, audio, peaks, clipping',
+  'cmd:normalize-14':
+    'same volume, even volume, louder, quiet, level, too quiet, sound level, normalise sound, normalise audio',
   'cmd:normalize-16': 'same volume, even volume, louder, level, voice, speech',
   'cmd:normalize-23': 'same volume, even volume, level, tv, television, radio',
   'cmd:keep-pitch': 'chipmunk, voice, high voice, sound speed, sound in slow motion',
@@ -184,7 +209,7 @@ export const WORDS: Record<string, string> = {
   'cmd:add-solid': 'background, black, white, plain, backdrop',
   'cmd:add-adjustment': 'filter on all clips, effect on everything, grade all, adjust all',
   'cmd:import':
-    'upload, add file, open video, photo, music, add media, load, insert video, song, sound, logo, watermark',
+    'upload, add file, open video, photo, music, add media, load, insert video, song, sound, logo, watermark, background music',
   'cmd:import-captions': 'subtitle file, cc',
   'cmd:export': 'save video, download, render, mp4, share video, finish, publish, produce',
   'cmd:still': 'screenshot, still, picture, thumbnail, photo, snapshot, cover image',
@@ -194,27 +219,39 @@ export const WORDS: Record<string, string> = {
   'cmd:open-file': 'load project, restore, backup, import project',
   'cmd:versions': 'restore, backup, go back, earlier, older, autosave',
   'cmd:project-settings':
-    'resolution, size, vertical, square, aspect ratio, shape, frame rate, fps, format, background, 4k, 1080p, canvas, portrait, landscape, hdr',
+    'resolution, size, vertical, square, aspect ratio, shape, frame rate, fps, format, background, 4k, 1080p, canvas, portrait, landscape, hdr, sequence settings, timeline settings, timeline resolution',
   'cmd:frame-vertical':
-    'portrait, phone, story, reel, short, tall, upright, aspect ratio, format, resolution, 9x16, 9 16',
-  'cmd:frame-square': 'post, aspect ratio, format, resolution',
-  'cmd:frame-portrait': 'upright, portrait, post, feed, aspect ratio, format, resolution',
-  'cmd:frame-wide': 'landscape, horizontal, widescreen, aspect ratio, format, resolution, normal, 16x9, 16 9',
+    'portrait, phone, story, reel, reels, short, shorts, tiktok, instagram, youtube shorts, tall, upright, aspect ratio, format, resolution, 9x16, 9 16, 1080x1920',
+  'cmd:frame-square': 'post, aspect ratio, format, resolution, 1x1, 1 1',
+  'cmd:frame-portrait': 'upright, portrait, post, feed, aspect ratio, format, resolution, 4x5, 4 5',
+  'cmd:frame-wide':
+    'landscape, horizontal, widescreen, youtube, aspect ratio, format, resolution, normal, 16x9, 16 9, 1920x1080',
   'cmd:fit-cover':
-    'fill screen, black bars, remove bars, crop to fill, full screen, zoom to fill, background, resize',
+    'fill screen, black bars, remove bars, crop to fill, full screen, zoom to fill, background, resize, black borders',
   'cmd:fit-blur':
-    'blurred background, blur background, black bars, remove bars, blurry sides, background, fill sides, resize',
-  'cmd:fit-contain': 'show all of the picture, whole picture, black bars, uncrop, original, resize',
+    'blurred background, blur background, black bars, remove bars, blurry sides, background, fill sides, resize, black borders',
+  'cmd:fit-contain':
+    'show all of the picture, whole picture, black bars, uncrop, original, resize, fit to screen, scale to frame size',
   'cmd:fit-all-cover': 'fill screen, black bars, remove bars, whole project, background, resize',
   'cmd:fit-all-blur':
     'blurred background, blur background, black bars, remove bars, whole project, background',
   'cmd:edit-size':
-    'scale, zoom, zoom in, bigger, larger, smaller, enlarge, shrink, resize, picture in picture, pip',
+    'scale, zoom, zoom in, bigger, larger, smaller, enlarge, shrink, resize, picture in picture, pip, split screen, side by side, pan and zoom, slow zoom, zoom effect',
   'cmd:edit-rotation': 'turn, tilt, straighten, level, upside down, sideways, angle',
+  'cmd:edit-position':
+    'position, place, left, right, up, down, centre, x and y, offset, split screen, side by side',
+  'cmd:edit-flip': 'mirror, mirrored, back to front, horizontally, vertically, reflect',
+  'cmd:edit-blend':
+    'blend mode, blending, screen, multiply, overlay, lighten, darken, add light, remove black, remove white, double exposure',
+  'cmd:edit-mask':
+    'cut out, shape, circle, round picture, hide a part, soft edge, spotlight, window, feather',
   'cmd:edit-opacity': 'transparent, transparency, see through, fade, blend, alpha',
   'cmd:edit-crop': 'cut edges, trim edges, cut off, frame, remove border',
   'cmd:edit-speed':
-    'slow motion, slow down, slower, faster, speed up, fast forward, time lapse, tempo, velocity, reverse, backwards, slowmo, slow mo',
+    'slow motion, slow down, slower, faster, speed up, fast forward, time lapse, tempo, velocity, reverse, backwards, slowmo, slow mo, time remapping',
+  'cmd:look-all': 'same look, same filter, copy look, copy filter, apply to others, whole film, every clip',
+  'cmd:edit-look':
+    'look strength, filter strength, filter intensity, filter opacity, weaker, stronger, less filter, subtle, too strong',
   'cmd:look-none': 'remove filter, no filter, original, reset look, undo filter',
   'cmd:open-looks': 'filter, filters, preset, colour, vintage, black and white, warm, cinematic, mood, style',
   'cmd:safe-areas': 'guides, margins, title safe, overlay, borders',
@@ -223,9 +260,11 @@ export const WORDS: Record<string, string> = {
   'cmd:stats': 'fps, frames per second, speed, debug',
   'cmd:shortcuts': 'keys, hotkeys, keybindings, controls',
   'cmd:guide':
-    'help, how to, tutorial, getting started, learn, manual, support, edit with friends, backup, join a project',
-  'cmd:ws-color': 'color grading, grade, curves, wheels, colour correction, lut',
-  'cmd:ws-audio': 'sound, mixer, volume of tracks, equaliser, eq, levels, mix, music volume, sound level',
+    'help, how to, tutorial, getting started, learn, manual, support, edit with friends, backup, join a project, missing file, relink, offline media',
+  'cmd:ws-color':
+    'color grading, grade, curves, wheels, colour correction, lut, scopes, waveform, vectorscope, histogram',
+  'cmd:ws-audio':
+    'sound, mixer, volume of tracks, track volume, volume point, volume points, automation, master, equaliser, eq, levels, mix, music volume, sound level, mute a track, solo, compressor',
   'cmd:ws-edit': 'timeline, main screen, back',
   'cmd:zoom-fit': 'see everything, show all, overview, zoom to fit, whole timeline',
   'cmd:paste-attrs': 'copy effects, copy look, same settings, apply to others, copy filter',
@@ -236,7 +275,8 @@ export const WORDS: Record<string, string> = {
   'cmd:take-apart': 'unnest, ungroup, break apart, decompose',
   'cmd:make-independent': 'of compound clip, own copy, separate',
   'cmd:back-to-parent': 'main timeline, parent timeline, leave compound clip',
-  'cmd:edit-volume': 'louder, quieter, sound, level, mute, silence, too quiet, too loud, gain, audio',
+  'cmd:edit-volume':
+    'louder, loud, quieter, sound, level, mute, silence, too quiet, too loud, gain, audio, audio fade, sound fade, fade out music, music volume',
   'cmd:loop': 'repeat, again, play over and over',
   'cmd:undo': 'back, revert, mistake, take back',
   'cmd:redo': 'forward, again, repeat',

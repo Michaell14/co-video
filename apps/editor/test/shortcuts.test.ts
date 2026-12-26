@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getTransitionDef, type Role } from '@tandem/core';
+import { find } from '../src/features/search/find';
+import { asCommand } from '../src/features/search/things';
 import { setCurrentSession } from '../src/session/hooks';
 import type { Session } from '../src/session/session';
 import { ACCESS_NAME, accessNotice } from '../src/state/access';
@@ -30,8 +32,7 @@ describe('command catalogue', () => {
   });
 
   it('finds the compound clip commands by the words other editors have for them', () => {
-    const found = (word: string): string[] =>
-      COMMANDS.filter((c) => `${c.title} ${c.also ?? ''}`.toLowerCase().includes(word)).map((c) => c.id);
+    const found = (word: string): string[] => find(COMMANDS, word, asCommand).map((c) => c.id);
     for (const word of ['nest', 'nested sequence', 'group', 'combine', 'precompose', 'pre-comp'])
       expect(found(word), word).toContain('make-compound');
     for (const word of ['ungroup', 'unnest', 'break apart', 'decompose'])
@@ -80,7 +81,8 @@ describe('command catalogue', () => {
   });
 
   it('offers every way of pasting attributes, and the switch for what follows a ripple, in the palette', () => {
-    for (const id of ['paste-attrs', 'paste-grade', 'paste-effects', 'paste-transform', 'paste-sound']) {
+    const ways = ['attrs', 'grade', 'look', 'effects', 'transform', 'sound'].map((way) => `paste-${way}`);
+    for (const id of ways) {
       expect(COMMANDS.find((c) => c.id === id)?.title, id).toMatch(/^Paste attributes/);
     }
     // One switch for comments and markers, named for both. The words it was known by are still in

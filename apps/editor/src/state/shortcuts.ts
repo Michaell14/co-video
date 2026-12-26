@@ -9,12 +9,12 @@ import { cmd } from './commands';
 import { eventKeys } from './keys';
 import { useUI } from './ui';
 
+/** What people look for a command by besides its title stands in `features/search/words.ts`. */
 export interface Command {
   id: string;
   title: string;
-  /** Words the palette finds it by that its title does not have. */
-  also?: string;
-  group: 'Playback' | 'Edit' | 'Timeline' | 'Tools' | 'View' | 'File' | 'Insert' | 'Markers';
+  group:
+    'Playback' | 'Edit' | 'Timeline' | 'Tools' | 'View' | 'File' | 'Insert' | 'Markers' | 'Picture' | 'Audio';
   /** One or more shortcuts, e.g. `mod+shift+z`. */
   keys?: string[];
   run: () => void;
@@ -56,6 +56,152 @@ const RAMP_COMMANDS: [id: string, shape: RampShape][] = [
   ['ramp-bullet', 'bullet'],
   ['ramp-flash-in', 'flashIn'],
   ['ramp-flash-out', 'flashOut'],
+];
+
+/** The shape of the picture, how clips fit into it, and what is done to a clip in the inspector. */
+const PICTURE_COMMANDS: Command[] = [
+  {
+    id: 'frame-vertical',
+    title: 'Make the project vertical (9:16)',
+    group: 'Picture',
+    run: () => cmd.makeShape('vertical'),
+  },
+  {
+    id: 'frame-square',
+    title: 'Make the project square (1:1)',
+    group: 'Picture',
+    run: () => cmd.makeShape('square'),
+  },
+  {
+    id: 'frame-portrait',
+    title: 'Make the project a tall 4:5',
+    group: 'Picture',
+    run: () => cmd.makeShape('portrait'),
+  },
+  {
+    id: 'frame-wide',
+    title: 'Make the project wide (16:9)',
+    group: 'Picture',
+    run: () => cmd.makeShape('wide'),
+  },
+  {
+    id: 'fit-cover',
+    title: 'Fill the frame with the selected clips',
+    group: 'Picture',
+    run: () => cmd.fitSelected('cover'),
+  },
+  {
+    id: 'fit-blur',
+    title: 'Put the selected clips on a blurred copy',
+    group: 'Picture',
+    run: () => cmd.fitSelected('blur'),
+  },
+  {
+    id: 'fit-contain',
+    title: 'Fit the selected clips inside the frame',
+    group: 'Picture',
+    run: () => cmd.fitSelected('contain'),
+  },
+  {
+    id: 'fit-all-cover',
+    title: 'Fill the frame with all clips',
+    group: 'Picture',
+    run: () => cmd.fitAll('cover'),
+  },
+  {
+    id: 'fit-all-blur',
+    title: 'Put all clips on a blurred copy',
+    group: 'Picture',
+    run: () => cmd.fitAll('blur'),
+  },
+  {
+    id: 'open-looks',
+    title: 'Browse looks',
+    group: 'Picture',
+    run: () => cmd.openLibrary('looks', true),
+  },
+  {
+    id: 'look-all',
+    title: 'Use the look for all clips',
+    group: 'Picture',
+    run: () => cmd.lookForAll(),
+  },
+  { id: 'look-none', title: 'Remove the look', group: 'Picture', run: () => cmd.applyLook(null) },
+];
+
+/** What is done to the sound of a whole track, or of all of them. It comes after what is done to a clip. */
+const SOUND_COMMANDS: Command[] = [
+  {
+    id: 'duck',
+    title: 'Lower a track while somebody speaks',
+    group: 'Audio',
+    run: () => cmd.toggleDucking(),
+  },
+  {
+    id: 'loudness',
+    title: 'Measure how loud the video is',
+    group: 'Audio',
+    run: () => void cmd.measureLoudness(),
+  },
+];
+
+/**
+ * Rows of the inspector by name. They change nothing by themselves: they open the panel at the row that
+ * does. They stand before the commands of the timeline, because whoever looks for "louder" or
+ * "faster" means the clip first.
+ */
+const ROW_COMMANDS: Command[] = [
+  {
+    id: 'edit-size',
+    title: 'Change the size of the selected clips',
+    group: 'Picture',
+    run: () => cmd.showRow('scaleX'),
+  },
+  {
+    id: 'edit-position',
+    title: 'Move the selected clips in the frame',
+    group: 'Picture',
+    run: () => cmd.showRow('x'),
+  },
+  {
+    id: 'edit-rotation',
+    title: 'Rotate the selected clips',
+    group: 'Picture',
+    run: () => cmd.showRow('rotation'),
+  },
+  { id: 'edit-flip', title: 'Flip the selected clips', group: 'Picture', run: () => cmd.showRow('flip') },
+  {
+    id: 'edit-opacity',
+    title: 'Change the opacity of the selected clips',
+    group: 'Picture',
+    run: () => cmd.showRow('opacity'),
+  },
+  {
+    id: 'edit-blend',
+    title: 'Blend the selected clips with what is below',
+    group: 'Picture',
+    run: () => cmd.showRow('blend'),
+  },
+  {
+    id: 'edit-look',
+    title: 'Change the strength of the look',
+    group: 'Picture',
+    run: () => cmd.showRow('fx:look:amount'),
+  },
+  { id: 'edit-mask', title: 'Mask the selected clips', group: 'Picture', run: () => cmd.showRow('mask') },
+  { id: 'edit-crop', title: 'Crop the selected clips', group: 'Picture', run: () => cmd.showRow('cropL') },
+  {
+    id: 'edit-speed',
+    title: 'Change the speed of the selected clips',
+    group: 'Picture',
+    run: () => cmd.showRow('speed'),
+  },
+  {
+    id: 'edit-volume',
+    title: 'Change the volume of the selected clips',
+    group: 'Audio',
+    run: () => cmd.showRow('volume'),
+  },
 ];
 
 export const COMMANDS: Command[] = [
@@ -200,6 +346,12 @@ export const COMMANDS: Command[] = [
     run: () => cmd.pasteAttributes(['grade']),
   },
   {
+    id: 'paste-look',
+    title: 'Paste attributes: look only',
+    group: 'Edit',
+    run: () => cmd.pasteAttributes(['look', 'keyframes']),
+  },
+  {
     id: 'paste-effects',
     title: 'Paste attributes: effects only',
     group: 'Edit',
@@ -306,6 +458,8 @@ export const COMMANDS: Command[] = [
   },
   { id: 'keep-pitch', title: 'Keep pitch: on or off', group: 'Edit', run: () => cmd.setKeepPitch() },
 
+  ...ROW_COMMANDS,
+
   // Timeline
   {
     id: 'split',
@@ -317,21 +471,21 @@ export const COMMANDS: Command[] = [
   {
     id: 'normalize-14',
     title: 'Normalise loudness to −14 LUFS (streaming)',
-    group: 'Timeline',
+    group: 'Audio',
     keys: [],
     run: () => void cmd.normalizeLoudness(-14),
   },
   {
     id: 'normalize-16',
     title: 'Normalise loudness to −16 LUFS (podcast)',
-    group: 'Timeline',
+    group: 'Audio',
     keys: [],
     run: () => void cmd.normalizeLoudness(-16),
   },
   {
     id: 'normalize-23',
     title: 'Normalise loudness to −23 LUFS (broadcast)',
-    group: 'Timeline',
+    group: 'Audio',
     keys: [],
     run: () => void cmd.normalizeLoudness(-23),
   },
@@ -405,14 +559,12 @@ export const COMMANDS: Command[] = [
   {
     id: 'move-into-sync',
     title: 'Move into sync',
-    also: 'out of sync picture sound lip sync',
     group: 'Edit',
     run: () => cmd.putInSync('move'),
   },
   {
     id: 'slip-into-sync',
     title: 'Slip into sync',
-    also: 'out of sync picture sound lip sync',
     group: 'Edit',
     run: () => cmd.putInSync('slip'),
   },
@@ -426,20 +578,8 @@ export const COMMANDS: Command[] = [
   {
     id: 'crossfade',
     title: 'Add crossfade between sounds',
-    group: 'Timeline',
+    group: 'Audio',
     run: () => cmd.addCrossfade(),
-  },
-  {
-    id: 'duck',
-    title: 'Lower a track while somebody speaks',
-    group: 'Timeline',
-    run: () => cmd.toggleDucking(),
-  },
-  {
-    id: 'loudness',
-    title: 'Measure how loud the video is',
-    group: 'Timeline',
-    run: () => void cmd.measureLoudness(),
   },
   {
     id: 'close-gap',
@@ -506,7 +646,6 @@ export const COMMANDS: Command[] = [
   {
     id: 'make-compound',
     title: 'Make compound clip',
-    also: 'nest nested sequence group combine precompose pre-comp',
     group: 'Timeline',
     keys: ['alt+g'],
     run: () => cmd.makeCompound(),
@@ -514,7 +653,6 @@ export const COMMANDS: Command[] = [
   {
     id: 'take-apart',
     title: 'Take apart compound clip',
-    also: 'unnest ungroup break apart decompose',
     group: 'Timeline',
     keys: ['alt+shift+g'],
     run: () => void cmd.takeApart(),
@@ -525,7 +663,6 @@ export const COMMANDS: Command[] = [
   {
     id: 'back-to-parent',
     title: 'Back to the timeline outside',
-    also: 'main timeline parent timeline leave compound clip',
     group: 'Timeline',
     keys: ['u'],
     run: () => cmd.backToParent(),
@@ -533,7 +670,6 @@ export const COMMANDS: Command[] = [
   {
     id: 'make-independent',
     title: 'Make independent copy',
-    also: 'of compound clip',
     group: 'Timeline',
     run: () => cmd.makeIndependent(),
   },
@@ -553,7 +689,6 @@ export const COMMANDS: Command[] = [
   {
     id: 'ripple-mode',
     title: 'Toggle ripple editing',
-    also: 'close gaps automatically what follows moves along',
     group: 'Timeline',
     keys: ['r'],
     run: () => ui().set({ rippleMode: !ui().rippleMode }),
@@ -698,7 +833,6 @@ export const COMMANDS: Command[] = [
   {
     id: 'guide',
     title: 'Guide',
-    also: 'help how to tutorial getting started edit with friends join backup',
     group: 'View',
     run: () => openGuide(),
   },
@@ -745,6 +879,12 @@ export const COMMANDS: Command[] = [
 
   // File
   { id: 'import', title: 'Import media…', group: 'File', keys: ['mod+i'], run: () => void cmd.importMedia() },
+  {
+    id: 'import-captions',
+    title: 'Import captions (.srt, .vtt)…',
+    group: 'File',
+    run: () => void cmd.importCaptions(),
+  },
   {
     id: 'create-proxies',
     title: 'Create proxies for large media',
@@ -804,6 +944,9 @@ export const COMMANDS: Command[] = [
     group: 'File',
     run: () => ui().set({ dialog: 'project' }),
   },
+
+  ...PICTURE_COMMANDS,
+  ...SOUND_COMMANDS,
 ];
 
 const index = new Map<string, Command>();

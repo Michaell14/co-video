@@ -4,7 +4,8 @@
  * keeps those in step with the catalogue itself: it reads both sources and compares. Whoever adds
  * an effect or a transition meets this test first, so each failure says what to edit.
  *
- * The feature list of README.md gives the same two counts by hand, and is held to them here too.
+ * The feature list of README.md gives the same two counts by hand, and that of the looks, and is held
+ * to them here too.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -26,6 +27,10 @@ function catalogueNames(path: string, list: string): string[] {
 const SECTION = 'apps/site/src/sections/Effects.tsx';
 const effects = catalogueNames('packages/core/src/effects.ts', 'EFFECTS');
 const transitions = catalogueNames('packages/core/src/transitions.ts', 'TRANSITIONS');
+/** The looks are made by a call each, with the id as its first argument. */
+const looks = [...read('packages/core/src/looks.ts').matchAll(/^ {2}look\(\n {4}'([^']+)',$/gm)].map(
+  (m) => m[1],
+);
 
 describe('effects section', () => {
   const section = read(SECTION);
@@ -33,6 +38,7 @@ describe('effects section', () => {
   it('finds the catalogue', () => {
     expect(effects.length).toBeGreaterThan(20);
     expect(transitions.length).toBeGreaterThan(10);
+    expect(looks.length).toBeGreaterThan(10);
     expect(new Set(effects).size).toBe(effects.length);
   });
 
@@ -71,7 +77,11 @@ describe('effects section', () => {
 describe('README', () => {
   const features = read('README.md');
 
-  it('counts the effects and the transitions there are', () => {
+  it('counts the looks, the effects and the transitions there are', () => {
+    expect(
+      features,
+      `packages/core/src/looks.ts has ${looks.length} looks; the feature list in README.md has to say so`,
+    ).toContain(`- **${looks.length} looks**`);
     expect(
       features,
       `packages/core/src/effects.ts has ${effects.length} effects; the feature list in README.md has to say so`,

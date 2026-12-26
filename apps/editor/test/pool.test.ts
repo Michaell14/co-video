@@ -23,7 +23,6 @@ import {
   unusedAssets,
 } from '../src/features/library/pool';
 import { importedAt, madeAt } from '../src/session/imported';
-import { foldSpelling, search } from '../src/features/library/search';
 import { tabToward } from '../src/features/editor/tabs';
 
 const film = (id: string, seconds: number, sound = true): Asset => ({
@@ -346,41 +345,6 @@ describe('a selection dragged to the timeline', () => {
     expect(marked).toMatchObject({ first: 15, length: 15 });
     const after = applyEdits(p, marked.place(p, { frame: 10, videoTrackId: v1.id }).edits);
     expect(lane(after, v1)).toEqual(['one.mp4@10-25']);
-  });
-});
-
-describe('searching the library in either spelling', () => {
-  const items = [
-    { name: 'Colour Overlay', description: 'Tints the picture.' },
-    { name: 'Posterise', description: 'Fewer levels per channel.' },
-    { name: 'Vignette', description: 'Darkens away from the centre.' },
-    { name: 'Black & White', description: 'Greyscale, with a tint.' },
-  ];
-  const names = (query: string): string[] => search(items, query).map((i) => i.name);
-
-  it('finds British names by their American spelling, and the other way round', () => {
-    expect(names('color')).toEqual(['Colour Overlay']);
-    expect(names('colour')).toEqual(['Colour Overlay']);
-    expect(names('posterize')).toEqual(['Posterise']);
-    expect(names('Posterise')).toEqual(['Posterise']);
-    expect(names('center')).toEqual(['Vignette']);
-    expect(names('grayscale')).toEqual(['Black & White']);
-  });
-
-  it('keeps finding while a word is half typed', () => {
-    expect(names('colou')).toEqual(['Colour Overlay']);
-    expect(names('posteri')).toEqual(['Posterise']);
-    expect(names('posteriz')).toEqual(['Posterise']);
-    expect(names('cente')).toEqual(['Vignette']);
-  });
-
-  it('returns everything for an empty query and nothing for a stranger', () => {
-    expect(names('  ')).toHaveLength(4);
-    expect(names('sepia')).toEqual([]);
-  });
-
-  it('folds both spellings to one', () => {
-    expect(foldSpelling('colourise the centre in grey')).toBe(foldSpelling('colorize the center in gray'));
   });
 });
 

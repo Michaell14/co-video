@@ -140,15 +140,18 @@ test.describe('library: tiles are drawn when they are seen', () => {
       w.show(3);
       const drawn: number[] = await w.settled(1600);
       const waits = times.slice(1).map((t, i) => t - times[i]);
-      // Something new to show is worth new tries.
+      // Something new to show is worth as many new tries.
       w.show(3, 'other');
+      const other: number[] = await w.settled(1600);
+      w.show(3, 'third');
       w.answer = () => 'drawn';
-      return { drawn, waits, again: await w.settled() };
+      return { drawn, waits, other, again: await w.settled() };
     });
     expect(r.drawn.filter((i) => i === 0)).toHaveLength(1);
     expect(r.drawn.filter((i) => i === 1)).toHaveLength(4);
     expect(r.drawn.filter((i) => i === 2)).toHaveLength(1);
     for (const wait of r.waits) expect(wait).toBeGreaterThan(990);
+    expect(r.other.filter((i) => i === 1)).toHaveLength(4);
     expect([...r.again].sort()).toEqual([0, 1, 2]);
   });
 });

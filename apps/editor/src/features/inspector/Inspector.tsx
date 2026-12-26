@@ -7,6 +7,7 @@ import {
   CaseUpper,
   CloudOff,
   CloudUpload,
+  CopyCheck,
   CopyPlus,
   CornerRightDown,
   FileWarning,
@@ -44,11 +45,14 @@ import {
   DEFAULT_MASK,
   DEFAULT_SHAPE,
   DEFAULT_TEXT,
+  effectsOf,
   formatTimecode,
   fxPath,
   getEffectDef,
   getTransitionDef,
   isCompound,
+  LOOK_ID,
+  lookOf,
   maxTransitionDuration,
   transitionRepeats,
   meanSpeed,
@@ -73,8 +77,8 @@ import {
   type TextProps,
   type Transition,
 } from '@tandem/core';
-import { isNeutralGrade } from '@tandem/engine';
-import { FONTS, fontByFamily } from '../../fonts';
+import { isNeutralGrade, regrow, typed } from '@tandem/engine';
+import { FONTS, fontByFamily, type FontChoice } from '../../fonts';
 import {
   currentSession,
   useArriving,
@@ -87,6 +91,7 @@ import { driftOf, driftSpoken } from '../../state/inSync';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { beginGesture, commit, patchClips, setClipValues, withParts, type Parts } from '../../state/props';
 import { onlyCompound, usesOf } from '../../state/sequences';
+import { frameOf } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
 import {
   rampGroups,
@@ -116,10 +121,14 @@ import {
   TextField,
   tip,
   toast,
+  type OptionSearch,
+  type SelectOption,
 } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { usesText } from '../library/compounds';
 import { decodeNotice, soundLossNotice } from '../library/fault';
+import { find } from '../search/find';
+import { asFont, noMatch } from '../search/things';
 import { clipName } from '../timeline/describe';
 import { compoundTrouble, speedGates, TROUBLE_SAID, troubleInside } from './compound';
 import {
@@ -140,6 +149,7 @@ import { useLiveClips, useLiveSelect, usePlayheadTick } from './live';
 import { endTogether, PictureTrouble } from './PictureTrouble';
 import { CrossfadeInspector, removeAndShow, setTransitionLength, TogetherHint } from './CrossfadeInspector';
 import { SpeechRow } from './SpeechRow';
+import { LookSection } from './LookSection';
 import { ProjectSettingsForm } from './ProjectSettings';
 import { RampChips, RampGraph, type RampGraphHandle } from './RampGraph';
 import { besideOf, pointAt, rampRange, removePoint, shownPoints, type RampRange } from './rampPoints';
@@ -185,11 +195,14 @@ export function Inspector() {
   const visual = clips.filter((c) => c.type !== 'audio');
   const shows =
     !(selTrans && transClip) &&
-    visual.length === 1 &&
-    visual[0].effects.some((fx) => revealed.includes(fx.id));
+    (visual.length === 1
+      ? visual[0].effects.some((fx) => revealed.includes(fx.id))
+      : visual.length > 0 && revealed.includes(LOOK_ID) && visual.every((c) => lookOf(c)));
   useEffect(() => {
     if (revealed.length && !shows) useUI.getState().set({ revealEffects: [] });
   }, [revealed, shows]);
+
+  useAskedRow();
 
   // The picture and the sound of one compound clip are one thing, by the name the timeline has it
   // under. One whose compound clip is gone has no name left.
@@ -246,6 +259,45 @@ export function Inspector() {
   );
 }
 
+/**
+ * Go to the row that was asked for by name: into view, with the keyboard in its number. It is there
+ * a moment later, once the clips it is for are selected and its section is unfolded. Where the number
+ * cannot be typed into (the speed of a clip on a ramp, or one that is withheld), the keyboard goes to
+ * what can be used in its place, or to what says why not.
+ */
+function useAskedRow(): void {
+  const row = useUI((s) => s.revealRow);
+  useEffect(() => {
+    if (!row) return;
+    let tries = 12;
+    let waiting = 0;
+    const look = (): void => {
+      const found = document.querySelector(`.insp [data-row="${row}"]`)?.closest<HTMLElement>('.row');
+      if (!found && tries-- > 0) {
+        waiting = requestAnimationFrame(look);
+        return;
+      }
+      useUI.getState().set({ revealRow: null });
+      if (!found) return;
+      found.scrollIntoView({ block: 'center' });
+      const field = found.querySelector('input');
+      if (field && !field.closest('[inert]')) {
+        field.focus();
+        field.select();
+        return;
+      }
+      const why = found.closest<HTMLElement>('.withheld[data-off]');
+      // A row without a number has buttons of its own. After those come the others of its section.
+      const others = [found, found.closest('.section__body')].flatMap((el) => [
+        ...(el?.querySelectorAll<HTMLElement>('button, [tabindex="0"]') ?? []),
+      ]);
+      (why ?? others.find((el) => !el.closest('[inert]')))?.focus();
+    };
+    waiting = requestAnimationFrame(look);
+    return () => cancelAnimationFrame(waiting);
+  }, [row]);
+}
+
 const labelFor = (c: Clip) => (c.type === 'text' ? 'Text' : c.type[0].toUpperCase() + c.type.slice(1));
 
 /**
@@ -289,6 +341,7 @@ function ClipInspector({ settings, clips }: { settings: ProjectSettings; clips: 
       {timed.length > 0 && <SpeedSection clips={timed} settings={settings} />}
       {audio.length > 0 && <AudioSection clips={audio} settings={settings} />}
       {visual.length > 0 && <ColorSummary clips={visual} />}
+      {visual.length > 0 && <LookSection clips={visual} />}
       {visual.length === 1 && <EffectsSection key={visual[0].id} clip={visual[0]} />}
     </div>
   );
@@ -749,14 +802,21 @@ function TransformSection({ clips, settings }: { clips: Clip[]; settings: Projec
             options={[
               { value: 'contain', label: 'Fit inside frame' },
               { value: 'cover', label: 'Fill frame (crop)' },
+              { value: 'blur', label: 'Fit on a blurred copy' },
               { value: 'stretch', label: 'Stretch to frame' },
               { value: 'none', label: 'Original size' },
             ]}
             onChange={(fit) => patchClips(ids, { fit })}
           />
+          {/* One that is stretched or has its own size is so because of that one picture. */}
+          {first.fit !== 'stretch' && first.fit !== 'none' && (
+            <IconButton label="Use for all clips" onClick={() => cmd.fitLike(first.id)}>
+              <CopyCheck />
+            </IconButton>
+          )}
         </Row>
       )}
-      <Row label="Flip">
+      <Row label="Flip" name="flip">
         <IconButton
           label="Flip horizontally"
           active={first.flipH}
@@ -795,7 +855,7 @@ function LinkedScale({ clips, onUnlink }: { clips: Clip[]; onUnlink: () => void 
   };
   return (
     <Labelled className="row">
-      <div className="row__label">
+      <div className="row__label" data-row="scaleX">
         <KeyframeButton clips={clips} paths={['scaleX', 'scaleY']} label="Scale" fallback={1} />
         <LabelText>Scale</LabelText>
         <button
@@ -853,7 +913,7 @@ function CompositeSection({ clips }: { clips: Clip[] }) {
         max={1}
       />
       {clips[0].type !== 'adjustment' && (
-        <Row label="Blend mode">
+        <Row label="Blend mode" name="blend">
           <Select<BlendMode>
             value={clips[0].blend}
             options={BLEND_MODES}
@@ -916,7 +976,7 @@ function MaskSection({ clips }: { clips: Clip[] }) {
   );
   return (
     <Section id="mask" title="Mask" defaultCollapsed>
-      <Row label="Shape" stack="auto">
+      <Row label="Shape" stack="auto" name="mask">
         <Segmented
           block
           value={mask ? mask.type : 'none'}
@@ -1105,7 +1165,7 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
     <Section id="speed" title="Speed" defaultCollapsed={shown.folded}>
       <Withheld why={gates.speed} name="Speed">
         <div className="ramp__still" inert={!!ramp}>
-          <Row label="Speed">
+          <Row label="Speed" name="speed">
             <Slider
               value={Math.log2(speed)}
               min={-3}
@@ -1351,6 +1411,8 @@ function ColorSummary({ clips }: { clips: Clip[] }) {
 
 function EffectsSection({ clip }: { clip: Clip }) {
   const ids = [clip.id];
+  // The look of the clip is one of its effects as well, and has a section of its own.
+  const effects = effectsOf(clip);
   // An effect slides into the list when it is added. Those the clip had when it was selected are
   // simply there: a press that starts a drag in the timeline selects, and nothing else may move.
   const [had] = useState(() => new Set(clip.effects.map((fx) => fx.id)));
@@ -1359,18 +1421,23 @@ function EffectsSection({ clip }: { clip: Clip }) {
   // into it, where its controls and its arrival can be seen. Only what was asked for here moves
   // the panel: an effect a collaborator adds, or one an undo brings back, leaves it where it is.
   const asked = useUI((s) => s.revealEffects);
-  const shown = clip.effects.find((fx) => asked.includes(fx.id))?.id;
+  const shown = effects.find((fx) => asked.includes(fx.id))?.id;
   const reveal = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
     el.scrollIntoView({ block: 'nearest' });
     useUI.getState().set({ revealEffects: [] });
+    // It changes nothing yet: whoever added it with the keyboard goes on at its first slider.
+    if (usingKeyboard() && el.dataset.neutral) el.querySelector<HTMLElement>('.fxitem__body input')?.focus();
   }, []);
   const move = (id: ID, dir: -1 | 1) =>
     patchClips(ids, (c) => {
       const list = c.effects.slice();
+      // Past the next one that is listed: a look between the two is not to be seen here.
+      const seen = effectsOf(c);
+      const other = seen[seen.findIndex((fx) => fx.id === id) + dir];
       const i = list.findIndex((fx) => fx.id === id);
-      const j = i + dir;
-      if (i < 0 || j < 0 || j >= list.length) return {};
+      const j = other ? list.indexOf(other) : -1;
+      if (i < 0 || j < 0) return {};
       [list[i], list[j]] = [list[j], list[i]];
       return { effects: list };
     });
@@ -1381,36 +1448,29 @@ function EffectsSection({ clip }: { clip: Clip }) {
       title={
         <>
           Effects{' '}
-          {clip.effects.length > 0 && (
+          {effects.length > 0 && (
             <span className="badge badge--accent" style={{ marginLeft: 4 }}>
-              {clip.effects.length}
+              {effects.length}
             </span>
           )}
         </>
       }
       actions={
-        <IconButton
-          small
-          label="Browse effects"
-          onClick={() => useUI.getState().set({ workspace: 'edit', libraryTab: 'effects' })}
-        >
+        <IconButton small label="Browse effects" onClick={() => cmd.openLibrary('effects')}>
           <Sparkles />
         </IconButton>
       }
     >
-      {clip.effects.length === 0 && (
+      {effects.length === 0 && (
         <div className="insp__empty">
           Drag an effect from the library onto a clip, or
-          <button
-            className="insp__linkbtn"
-            onClick={() => useUI.getState().set({ workspace: 'edit', libraryTab: 'effects' })}
-          >
+          <button className="insp__linkbtn" onClick={() => cmd.openLibrary('effects')}>
             browse effects
           </button>
           .
         </div>
       )}
-      {clip.effects.map((fx, i) => {
+      {effects.map((fx, i) => {
         const def = getEffectDef(fx.type);
         return (
           <div
@@ -1419,6 +1479,7 @@ function EffectsSection({ clip }: { clip: Clip }) {
             className="fxitem"
             data-off={!fx.enabled}
             data-added={!had.has(fx.id) || undefined}
+            data-neutral={def?.neutral || undefined}
           >
             <div className="fxitem__head">
               <Switch
@@ -1437,7 +1498,7 @@ function EffectsSection({ clip }: { clip: Clip }) {
               <IconButton
                 small
                 label="Move down"
-                disabled={i === clip.effects.length - 1}
+                disabled={i === effects.length - 1}
                 onClick={() => move(fx.id, 1)}
               >
                 <ArrowDown />
@@ -1501,8 +1562,23 @@ function EffectsSection({ clip }: { clip: Clip }) {
 
 // ────────────────────────────────────────────────────────────────── text ──
 
+const fontOption = (f: FontChoice): SelectOption<string> => ({
+  value: f.family,
+  label: f.label,
+  group: f.category,
+  style: { fontFamily: `"${f.family}"` },
+});
+const FONT_OPTIONS = FONTS.map(fontOption);
+const FONT_SEARCH: OptionSearch<string> = {
+  label: 'Search fonts',
+  find: (query) => find(FONTS, query, asFont).map(fontOption),
+  none: (query) => noMatch('fonts', query),
+};
+
 function TextSection({ clip }: { clip: Clip }) {
   const t = clip.text!;
+  const session = useSession();
+  const shape = () => frameOf(session.store.root());
   const seq = useLiveSelect((p) => p.seq);
   const ids = [clip.id];
   const set = (parts: Parts<TextProps>, merge = false) =>
@@ -1544,7 +1620,13 @@ function TextSection({ clip }: { clip: Clip }) {
       <Section id="text" title="Text">
         <TextField
           value={t.content}
-          onChange={(content) => set({ content }, true)}
+          onChange={(content) =>
+            patchClips(
+              ids,
+              (c) => (c.text ? { text: { ...c.text, ...typed(c, content, shape()) } } : {}),
+              true,
+            )
+          }
           onFocus={beginGesture}
           multiline
           rows={3}
@@ -1555,12 +1637,8 @@ function TextSection({ clip }: { clip: Clip }) {
         <Row label="Font">
           <Select
             value={font.family}
-            options={FONTS.map((f) => ({
-              value: f.family,
-              label: f.label,
-              group: f.category,
-              style: { fontFamily: `"${f.family}"` },
-            }))}
+            options={FONT_OPTIONS}
+            search={FONT_SEARCH}
             onChange={(family) => {
               const next = fontByFamily(family)!;
               const nearest = (a: number, b: number) =>
@@ -1635,6 +1713,14 @@ function TextSection({ clip }: { clip: Clip }) {
               suffix="%"
             />
           )}
+        </Row>
+        <Row label="Grow upwards">
+          <Switch
+            checked={t.grow === 'up'}
+            onChange={(up) => patchClips(ids, (c) => regrow(c, up ? 'up' : 'middle', shape()))}
+            label="Grow upwards"
+            hint="More lines push the text up. Its lower edge stays where it is."
+          />
         </Row>
       </Section>
       <Section id="text-style" title="Text style" defaultCollapsed>

@@ -178,6 +178,18 @@ export const SHAPES: readonly ShapeTile[] = [
   { kind: 'arrow', label: 'Arrow', path: 'M3 12h17m-6-6 6 6-6 6' },
 ];
 
+/** What fills the frame by itself, or works on whatever lies below it. */
+export interface Generator {
+  type: 'solid' | 'adjustment';
+  name: string;
+  description: string;
+}
+
+export const GENERATORS: readonly Generator[] = [
+  { type: 'solid', name: 'Solid colour', description: 'A flat or gradient background' },
+  { type: 'adjustment', name: 'Adjustment layer', description: 'Grade or add effects to everything below' },
+];
+
 /** In a tall frame a title for the lower part stands above what phone apps lay over the picture. */
 const LOW_IN_TALL = 0.24;
 

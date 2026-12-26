@@ -26,6 +26,8 @@ const said = (): string[] => vi.mocked(toast).mock.calls.map(([text]) => String(
 /** The files that are being read, by name: each is read once the test says so, and is what it says. */
 const reading = new Map<string, (what: Partial<Asset> | Refusal) => void>();
 beforeEach(() => {
+  // A title is measured when it is added.
+  fakeType();
   vi.mocked(probeFile).mockImplementation(
     (file) =>
       new Promise((resolve, reject) =>
@@ -289,7 +291,6 @@ describe('files dropped on the timeline', () => {
   });
 
   it('come with captions that are made to fit when the frame gets another shape meanwhile', async () => {
-    fakeType();
     const { store, session, laid } = open();
     const words = 'A line that is a good deal too long for an upright frame to have it';
     const srt = new File([`1\n00:00:01,000 --> 00:00:02,000\n${words}\n`], 'x.srt');

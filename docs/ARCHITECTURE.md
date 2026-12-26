@@ -895,6 +895,15 @@ their own: it fills the tile, and of a tall frame shows the part where faces are
 that picture is about to offer the looks, so from then on the shaders of all of them are made ready
 in idle moments.
 
+In the editor `state/looks.ts` says which clips a look goes on (`lookTargets`): the selected ones,
+or the film under the playhead and not the title that lies over it. The library, the palette, the
+inspector and a drop all go by it, and so do effects and another way to fit when nothing is
+selected. `features/library/lookTiles.ts` asks for the picture once the playhead has rested, and
+hands the tiles the same one as long as its pixels are the same, so that nothing is drawn twice.
+`features/library/trying.ts` says when a look is being tried on: a pointer or the keyboard that
+rests on a tile begins it, though not a tile that a search brings under the pointer, and a
+selection, a drag, another timeline or `Esc` ends it.
+
 ### Titles and the shape of the frame
 
 The size of a title counts from the height of the frame, and a line is as wide as its letters make
@@ -918,6 +927,10 @@ would have fitted the old frame. So one that hung over the edge from the beginni
 in a shape between, is made to fit like any other.
 `apps/editor/src/state/shape.ts` puts this into edits: whatever changes the size of the frame has to
 do it through `setFrame` there.
+
+A logo or a picture in the picture goes with it (`apps/editor/src/state/overlays.ts`): a clip shown at
+half its size or smaller keeps how far along the room between the edges it stands, so what is in a
+corner stays there. That takes no note, because the same reckoning leads back.
 
 A caption can grow upwards (`text.grow`): then its `y` is where the lower edge of its last line
 stands, and `layoutLayer` moves the drawing up by what lies below it (`growthOf`). Everything that
@@ -1598,10 +1611,15 @@ when it starts.
   point is gone simply ends.
 - **One search** (`features/search/find.ts`) finds things by their name, by what else people call
   them (`words.ts`, one line to a thing) and by their description, in that order. It takes either
-  spelling, plurals, words that say nothing and those nearly everything is about ("cut clip") in its
-  stride, and allows for a slip of the hand only where nothing was found as typed.
+  spelling, plurals, two words written as one or one as two, words that say nothing and those nearly
+  everything is about ("cut clip") in its stride, and allows for a slip of the hand only where
+  nothing was found as typed.
   `apps/editor/test/words.test.ts` fails when something new has no words, or words are left of
   something that is gone.
+- **A row of the inspector has a name** (`state/rows.ts`), so the palette can lead to it: “volume”
+  selects what is meant, unfolds the section and puts the keyboard into the number (`cmd.showRow`).
+  A numeric row is marked with the property it sets (`data-row`), and needs no more than an entry
+  there to be asked for. A row of buttons is given a `name`, and the first of them gets the keyboard.
 - **Tiles with a picture to draw are drawn by one queue** (`features/library/drawQueue.ts`): when
   they are on the screen or nearly, one in each animation frame, the ones in the middle first, and
   not again until what they show has changed. `useDrawnTile` is all a tile needs.

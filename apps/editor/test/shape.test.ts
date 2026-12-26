@@ -236,6 +236,9 @@ describe('the clips that leave part of the frame free', () => {
     ];
     expect(bars(clips)).toEqual(['wide', 'old', 'photo']);
     expect(bars(clips, WIDE)).toEqual(['tall', 'old']);
+    // Eight lines more than there should be, as cameras write them, are nothing anybody would see free.
+    const blocks = project([shot('blocks', { assetId: 'blocks' })]);
+    expect(barsIn(applyEdits(blocks, [{ op: 'addAsset', asset: file('blocks', 1920, 1088) }]))).toEqual([]);
   });
 
   it('are none that somebody has fitted, placed, cropped, turned, animated, mixed or switched off', () => {
@@ -386,6 +389,9 @@ describe('shapes', () => {
       to: { width: 1440, height: 1080 },
     });
     expect(offer('wide', SQUARE)!.text).toBe('This clip is wide (16:9), the project is square.');
+    // Cameras write whole blocks: what they call 1080 is 1088, and a frame of that size is not meant.
+    const blocks = applyEdits(none, [{ op: 'addAsset', asset: file('blocks', 1088, 1920) }]);
+    expect(offer('blocks', WIDE, blocks)!.to).toEqual(TALL);
     // It fits, its size is not known, or there was one before it.
     expect(offer('wide')).toBeNull();
     expect(offer('new')).toBeNull();

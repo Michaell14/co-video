@@ -292,9 +292,27 @@ test.describe('dialogs', () => {
         )
         .toBe(true);
     };
-    await expect(content).toBeFocused();
+    const field = sheet.getByRole('textbox', { name: 'Search shortcuts' });
+    await expect(field).toBeFocused();
     expect(await content.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     await sheet.evaluate((el) => Promise.all(el.getAnimations().map((entrance) => entrance.finished)));
+
+    // From the field over it, which keeps the keyboard and stays in view.
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(top).toBeGreaterThan(0);
+    await page.keyboard.press('ArrowUp');
+    await expect.poll(top).toBe(0);
+    await page.keyboard.press('PageDown');
+    await expect.poll(top).toBeGreaterThan(100);
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('PageUp');
+    await expect.poll(top).toBe(0);
+    await rest();
+
+    // And by itself, one stop before.
+    await page.keyboard.press('Shift+Tab');
+    await expect(content).toBeFocused();
 
     await page.keyboard.press('ArrowDown');
     await expect.poll(top).toBeGreaterThan(0);
@@ -305,7 +323,9 @@ test.describe('dialogs', () => {
       .toBeLessThan(2);
     await rest();
 
-    // Tab goes round between the close button and the content, in both directions.
+    // Tab goes round between the close button, the content and its field, in both directions.
+    await page.keyboard.press('Tab');
+    await expect(field).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(close).toBeFocused();
     await page.keyboard.press('Tab');
@@ -315,7 +335,7 @@ test.describe('dialogs', () => {
     await page.keyboard.press('Shift+Tab');
     await expect(close).toBeFocused();
     await page.keyboard.press('Shift+Tab');
-    await expect(content).toBeFocused();
+    await expect(field).toBeFocused();
   });
 
   test('content with nothing to press or to scroll holds the focus without a line round it', async ({
@@ -1435,7 +1455,7 @@ test.describe('tooltips', () => {
     await effect.hover();
     await expect(tooltip).toBeVisible();
     const said = (await tooltip.textContent())!;
-    await page.locator('.fx-grid').evaluate((el) => (el.scrollTop += 60));
+    await page.locator('.lib__scroll').evaluate((el) => (el.scrollTop += 60));
     await expect(page.locator('.tooltip', { hasText: said })).toHaveCount(0);
 
     // A key pressed, and the window losing the keyboard.
@@ -1455,7 +1475,7 @@ test.describe('tooltips', () => {
     await rest();
     await home.hover();
     await expect(tooltip).toBeVisible();
-    await page.locator('.fx-grid').evaluate(
+    await page.locator('.lib__scroll').evaluate(
       (el) =>
         new Promise<void>((scrolled) => {
           el.addEventListener('scroll', () => scrolled(), { once: true });
@@ -1546,8 +1566,8 @@ test.describe('tooltips', () => {
     await page.evaluate(() => (window as any).tandem.ui.getState().set({ dialog: 'shortcuts' }));
     const dialog = page.getByRole('dialog');
     const close = dialog.getByRole('button', { name: 'Close' });
-    await expect(dialog).toBeVisible();
-    await page.keyboard.press('Shift+Tab');
+    await expect(dialog.getByRole('textbox', { name: 'Search shortcuts' })).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(close).toBeFocused();
     await expect(tooltip).toHaveText(/Close/);
     await page.keyboard.press('Escape');
@@ -1631,12 +1651,12 @@ test.describe('command palette', () => {
     expect(await rootInert(page)).toBe(true);
 
     // Even with focus knocked off the field, keys are text for it and never editor shortcuts
-    // (N toggles snapping, B is the blade tool).
+    // (B is the blade tool, L plays).
     await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-    await page.keyboard.press('n');
     await page.keyboard.press('b');
+    await page.keyboard.press('l');
     await expect(input).toBeFocused();
-    await expect(input).toHaveValue('nb');
+    await expect(input).toHaveValue('bl');
     await page.keyboard.press('Tab');
     await expect(input).toBeFocused();
     expect(await uiState(page)).toEqual({ ...before, dialog: 'palette' });

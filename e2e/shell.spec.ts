@@ -681,21 +681,21 @@ test.describe('library', () => {
       });
     });
 
-  test('all four tabs stay within the panel, folding to icons when it is narrow', async ({ page }) => {
+  test('all five tabs stay within the panel, folding to icons when it is narrow', async ({ page }) => {
     await localProject(page);
-    const names = ['Media', 'Titles', 'Effects', 'Transitions'];
+    const names = ['Media', 'Titles', 'Looks', 'Effects', 'Transitions'];
     const state = await tabs(page);
     expect(state.map((t) => t.name)).toEqual(names);
     expect(state.map((t) => t.shown)).toEqual(names);
     expect(state.every((t) => t.inside)).toBe(true);
     await expect
       .poll(async () => (await tabs(page)).map((t) => t.underlined))
-      .toEqual([true, false, false, false]);
+      .toEqual([true, false, false, false, false]);
 
     // As narrow as the splitter goes: the open tab keeps its name, the others name themselves on hover.
     await drag(page, page.locator('.resizer--x').first(), -200, 0);
     await expect.poll(async () => (await box(panel(page, 'Library'))).width).toBe(220);
-    await expect.poll(async () => (await tabs(page)).map((t) => t.shown)).toEqual(['Media', '', '', '']);
+    await expect.poll(async () => (await tabs(page)).map((t) => t.shown)).toEqual(['Media', '', '', '', '']);
     expect((await tabs(page)).every((t) => t.inside)).toBe(true);
     const transitions = page.getByRole('tab', { name: 'Transitions' });
     await transitions.hover();
@@ -704,10 +704,10 @@ test.describe('library', () => {
     await expect(page.getByRole('tooltip')).toHaveCount(0);
     await expect
       .poll(async () => (await tabs(page)).map((t) => t.shown))
-      .toEqual(['', '', '', 'Transitions']);
+      .toEqual(['', '', '', '', 'Transitions']);
     await expect
       .poll(async () => (await tabs(page)).map((t) => t.underlined))
-      .toEqual([false, false, false, true]);
+      .toEqual([false, false, false, false, true]);
     expect((await tabs(page)).every((t) => t.inside)).toBe(true);
     await expect(page.locator('.fx').first()).toBeVisible();
 
@@ -718,15 +718,15 @@ test.describe('library', () => {
     await expect.poll(async () => (await tabs(page)).map((t) => t.shown)).toEqual(names);
     await expect
       .poll(async () => (await tabs(page)).map((t) => t.underlined))
-      .toEqual([false, false, false, true]);
+      .toEqual([false, false, false, false, true]);
     await page.mouse.move(700, 300);
     await expect(page.getByRole('tooltip')).toHaveCount(0);
 
     // Labels set in a wider stand-in face fold the row; it unfolds when the real font replaces it.
-    const standIn = await page.addStyleTag({ content: '.lib__tabs .tab__label { letter-spacing: 0.6px }' });
+    const standIn = await page.addStyleTag({ content: '.lib__tabs .tab__label { letter-spacing: 3px }' });
     await expect
       .poll(async () => (await tabs(page)).map((t) => t.shown))
-      .toEqual(['', '', '', 'Transitions']);
+      .toEqual(['', '', '', '', 'Transitions']);
     await standIn.evaluate((style) => (style as Element).remove());
     await expect.poll(async () => (await tabs(page)).map((t) => t.shown)).toEqual(names);
     expect((await tabs(page)).every((t) => t.inside)).toBe(true);
@@ -1446,7 +1446,7 @@ test.describe('library', () => {
     await expect(panel(page, 'Library').getByRole('tabpanel')).toHaveAccessibleName('Titles');
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('ArrowLeft');
-    await expect(tabs.nth(3)).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs.nth(4)).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Home');
     await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Tab');
@@ -1670,8 +1670,11 @@ test.describe('effect thumbnails', () => {
       'Outline',
       'Drop Shadow',
     ];
-    for (const name of names)
+    // A thumbnail is drawn when it is seen, and keeps its picture then.
+    for (const name of names) {
+      await page.locator('.fx', { has: page.getByText(name, { exact: true }) }).scrollIntoViewIfNeeded();
       await expect.poll(() => picture(page, name), { timeout: 30_000 }).not.toBe(blank);
+    }
     const pictures = await Promise.all(names.map((name) => picture(page, name)));
     expect(new Set(pictures).size).toBe(names.length);
 

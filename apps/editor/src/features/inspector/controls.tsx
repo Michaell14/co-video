@@ -29,6 +29,8 @@ import {
 import { useSession } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { beginGesture, localFrameOf, patchClips, setClipValues } from '../../state/props';
+import { ROWS } from '../../state/rows';
+import { useUI } from '../../state/ui';
 import {
   ColorField as KitColorField,
   Labelled,
@@ -101,7 +103,9 @@ export function Section({
   // A body its head has just opened settles into place. One that comes with a new selection is
   // simply there: the selection changes under a drag in the timeline, where nothing else may move.
   const [opened, setOpened] = useState(false);
-  const unfold = open && collapsed ? toggle : null;
+  // A row of it was asked for by name.
+  const asked = useUI((s) => s.revealRow !== null && ROWS[s.revealRow].section === id);
+  const unfold = (open || asked) && collapsed ? toggle : null;
   useLayoutEffect(() => unfold?.(), [unfold]);
   return (
     <div className="section" data-collapsed={collapsed}>
@@ -138,23 +142,25 @@ export function Section({
  * control that is one piece and cannot be made narrower, like a line of segments with words in
  * them). `wrap` lets controls that are wider than their column (a line of chips in a narrow
  * panel) go on to a second line beside the label. Either way nothing runs out of the panel,
- * where it could not be pressed.
+ * where it could not be pressed. `name` is what the row is asked for by, see `state/rows.ts`.
  */
 export function Row({
   label,
   children,
   stack,
   wrap,
+  name,
 }: {
   label: ReactNode;
   children: ReactNode;
   stack?: boolean | 'auto';
   wrap?: boolean;
+  name?: string;
 }) {
   const stacked = stack === 'auto' ? ' row--stack-auto' : stack ? ' row--stack' : '';
   return (
     <Labelled className={`row${stacked}${wrap ? ' row--wrap' : ''}`}>
-      <div className="row__label">
+      <div className="row__label" data-row={name}>
         <LabelText>{label}</LabelText>
       </div>
       <div className="row__ctrl">{children}</div>
@@ -441,7 +447,7 @@ export function NumericRow({
   const set = (val: number) => setClipValues(ids, { [path]: val });
   return (
     <Labelled className="row">
-      <div className="row__label">
+      <div className="row__label" data-row={path}>
         {animatable && (
           <KeyframeButton clips={clips} paths={[path]} label={label} fallback={defaultValue ?? 0} />
         )}

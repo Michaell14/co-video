@@ -48,7 +48,9 @@ import {
   type Asset,
 } from '@tandem/core';
 import {
+  captionEdge,
   fontEpoch,
+  growthOf,
   isVector,
   layerAtRest,
   layerCorners,
@@ -105,6 +107,7 @@ import {
 } from './sourceMarks';
 import { SourceTransport } from './sourceTransport';
 import { TitleEditor } from './TitleEditor';
+import { Trying } from './Trying';
 import { useFollowed } from './useFollowed';
 import './viewer.css';
 
@@ -200,6 +203,12 @@ export function Viewer() {
                     strokeDasharray="4 3"
                   />
                   <path d="M48 50H52M50 47V53" vectorEffect="non-scaling-stroke" />
+                  {/* Where captions stand: their last line ends here, above what phone apps lay over the picture. */}
+                  <path
+                    d={`M10 ${(0.5 + captionEdge(settings)) * 100}H90`}
+                    vectorEffect="non-scaling-stroke"
+                    strokeDasharray="1 3"
+                  />
                 </g>
               )}
             </svg>
@@ -216,6 +225,7 @@ export function Viewer() {
       </div>
       {/* Beside the stage, not in it: the stage scrolls when the picture is larger than it. */}
       {!sourceAsset && <InsideChip />}
+      <Trying />
       <Transport />
     </div>
   );
@@ -248,6 +258,8 @@ function Gizmo({ scale }: { scale: number }) {
     startY: number;
     x: number;
     y: number;
+    /** How far the middle of the box is above `y`, as a share of the frame's height. */
+    up: number;
     sx: number;
     sy: number;
     /** Rotation so far in degrees. Never wrapped: a drag past half a turn goes on counting. */
@@ -304,6 +316,7 @@ function Gizmo({ scale }: { scale: number }) {
       startY: y,
       x: layer.v.x,
       y: layer.v.y,
+      up: growthOf(layer.clip, box.boxH, layer.v.scaleY, H) / H,
       sx: layer.v.scaleX,
       sy: layer.v.scaleY,
       rot: layer.v.rotation,
@@ -348,12 +361,13 @@ function Gizmo({ scale }: { scale: number }) {
     if (d.mode === 'move') {
       let nx = d.x + (x - d.startX) / W;
       let ny = d.y + (y - d.startY) / H;
-      // Magnetic centre lines.
+      // Magnetic centre lines, for the middle of what is seen: a title that grows upwards stands
+      // above the point that is its place.
       const tol = 6 / scale;
       const snapV = !e.altKey && Math.abs(nx * W) < tol;
-      const snapH = !e.altKey && Math.abs(ny * H) < tol;
+      const snapH = !e.altKey && Math.abs((ny - d.up) * H) < tol;
       if (snapV) nx = 0;
-      if (snapH) ny = 0;
+      if (snapH) ny = d.up;
       if (e.shiftKey) {
         // Constrain to the dominant axis.
         if (Math.abs(x - d.startX) > Math.abs(y - d.startY)) ny = d.y;
