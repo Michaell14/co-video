@@ -400,6 +400,15 @@ describe('the playhead that is dragged', () => {
     p.toggle();
     p.scrub(null);
     expect(p.getState().playing).toBe(false);
+    // Stopped with K, while it is only waiting for the drag to end.
+    p.play();
+    p.scrub(400);
+    p.scrub(420);
+    p.pause();
+    expect(p.getState()).toMatchObject({ playing: false, scrubbing: true });
+    p.scrub(null);
+    expect(p.getState()).toMatchObject({ playing: false, scrubbing: false });
+    expect(p.getFrame()).toBe(420);
     p.dispose();
   });
 

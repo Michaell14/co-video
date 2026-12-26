@@ -609,6 +609,8 @@ export class Player {
   }
 
   pause(): void {
+    // Stopped while the playhead is dragged, it does not play on when that is let go of.
+    this.resumes = false;
     if (!this.state.playing) return;
     this.syncFrameToClock();
     // Slowed down, a frame is looked at before it is stopped on: that one, not the one that is due.
