@@ -445,10 +445,12 @@ test('a damaged video that no proxy can be made of says so in plain words', asyn
   await newProject(page);
   await bring(page, [given('tape.mp4', 'video/mp4', await damaged('testsrc.mp4', [[1.2, 1.3]]))]);
   await expect.poll(() => names(page)).toEqual(['tape.mp4']);
-  await page.evaluate(() => {
+  // A tip says what there was to say when the pointer came, so that this waits for the end of it.
+  const made = await page.evaluate(() => {
     const { session } = (window as any).tandem;
-    void session.media.buildProxy(Object.keys(session.store.get().assets)[0]);
+    return session.media.buildProxy(Object.keys(session.store.get().assets)[0]);
   });
+  expect(made).toBe(false);
   const card = page.getByRole('gridcell', { name: /tape\.mp4/ });
   await card.locator('.asset__status span').hover();
   await expect(page.getByRole('tooltip')).toHaveText(
