@@ -801,20 +801,23 @@ test.describe('collaboration', () => {
     expect(await titles(b, true)).toEqual(settled);
     expect(settled.filter((t) => t.startsWith(`${track}:0+150 `))).toHaveLength(1);
 
-    // Exactly one of the two moved a clip, and said so: the one whose clip it was.
-    const moved = 'A clip that landed on another clip was moved to a free track.';
-    await expect
-      .poll(async () => [(await toasts(page, 'landed')).length, (await toasts(b, 'landed')).length].sort())
-      .toEqual([0, 1]);
-    const mover = (await toasts(page, 'landed')).length ? page : b;
-    const other = mover === page ? b : page;
-    expect(await toasts(mover, 'landed')).toEqual([moved]);
-    const mine = mover === page ? 'From the owner' : 'From the editor';
+    // Exactly one of the two moved a clip, the one whose clip it was. Both are told which it is.
+    const [mover, other, mine] = settled.includes(`${track}:0+150 From the editor`)
+      ? [page, b, 'From the owner']
+      : [b, page, 'From the editor'];
     expect(settled).not.toContain(`${track}:0+150 ${mine}`);
+    for (const p of people) {
+      await expect.poll(async () => (await toasts(p, 'landed')).length).toBe(1);
+      expect((await toasts(p, 'landed'))[0]).toMatch(
+        new RegExp(`^“${mine}” landed on another clip and was moved to V\\d\\.`),
+      );
+    }
     // It stays that way: nobody moves anything a second time.
     await page.waitForTimeout(1500);
-    expect(await titles(page, true)).toEqual(settled);
-    expect(await titles(b, true)).toEqual(settled);
+    for (const p of people) {
+      expect(await titles(p, true)).toEqual(settled);
+      expect(await toasts(p, 'landed')).toHaveLength(1);
+    }
 
     // Making way is not a step of its own. Each still has the one step of placing their title,
     // and undoing it takes that title away, wherever it ended up.
