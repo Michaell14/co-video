@@ -1,14 +1,18 @@
-/* Messages about imports, in the corner that has the least under it: the end of the timeline. */
+/* Messages about imports, in the corner that has the least under it: the end of the timeline. However
+   many there are, the bar at the top is left free, and they scroll. The padding is room for the shadows. */
 .reports {
   position: fixed;
-  right: 16px;
-  bottom: 16px;
+  right: 0;
+  bottom: 0;
   z-index: 600;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: min(400px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
+  width: min(432px, 100vw);
+  max-height: calc(100vh - 48px);
+  padding: 8px 16px 16px;
+  overflow-y: auto;
   pointer-events: none;
 }
 .report {

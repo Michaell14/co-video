@@ -1,5 +1,5 @@
 import { TriangleAlert, X } from 'lucide-react';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { IconButton } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
 import { importReports, type ImportReport, type ReportGroup } from './importReport';
@@ -13,9 +13,15 @@ export function ImportReports() {
   const reports = useSyncExternalStore(importReports.subscribe, importReports.get);
   // What is said is about the project that was open.
   useEffect(() => () => importReports.clear(), []);
+  // Where there are more than there is room for, the newest is the one that is seen.
+  const box = useRef<HTMLDivElement>(null);
+  const newest = reports.at(-1)?.id;
+  useLayoutEffect(() => {
+    if (newest !== undefined) box.current!.scrollTop = box.current!.scrollHeight;
+  }, [newest]);
   return (
     // It is there from the start and empty, so that what comes into it is read out.
-    <div className="reports" role="status">
+    <div className="reports" role="status" ref={box}>
       {reports.map((report) => (
         <Report key={report.id} report={report} />
       ))}

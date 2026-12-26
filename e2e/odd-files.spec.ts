@@ -182,6 +182,30 @@ test.describe('an import in which not all goes well', () => {
     await expect(page.getByRole('button', { name: 'Import media' })).toBeFocused();
   });
 
+  test('leaves the bar at the top free and shows the newest, however many are left open', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 650 });
+    await newProject(page);
+    for (let i = 1; i <= 8; i++) {
+      await bring(page, [avi(`clip ${i}.avi`), heic(`photo ${i}.heic`)]);
+      await expect(report(page)).toHaveCount(i);
+    }
+    const newest = (await report(page).last().boundingBox())!;
+    expect(newest.y + newest.height).toBeLessThanOrEqual(650);
+    await expect(report(page).last().getByRole('button', { name: 'Close' })).toBeInViewport();
+    // A click that a card takes in its place fails.
+    await page.getByRole('button', { name: 'Export' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    // The first of them is still there, behind the others.
+    await report(page).last().hover();
+    await page.mouse.wheel(0, -2000);
+    await report(page).first().getByRole('button', { name: 'Close' }).click();
+    await expect(report(page)).toHaveCount(7);
+    await expect(report(page).first()).toContainText('clip 2.avi');
+  });
+
   test('leaves a file in its place that was to be replaced by one that is no use', async ({ page }) => {
     await newProject(page);
     await bring(page, [green]);
