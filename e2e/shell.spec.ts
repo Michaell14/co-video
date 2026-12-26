@@ -1132,7 +1132,8 @@ test.describe('library', () => {
     for (let i = 1; i < 3; i++)
       expect(order[i][0].start).toBe(order[i - 1][0].start + order[i - 1][0].duration);
     expect(await undoSteps(page)).toBe(steps + 1);
-    expect((await tandem(page, (t) => t.ui.getState().selection)).length).toBe(placed.length);
+    // They are the beginning of the film, and none is selected: the next drag takes one of them.
+    expect(await tandem(page, (t) => t.ui.getState().selection)).toEqual([]);
     await tandem(page, (t) => t.cmd.undo());
     expect(await cut()).toEqual([]);
 
