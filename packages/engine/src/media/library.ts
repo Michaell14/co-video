@@ -6,12 +6,10 @@
  * with range support (streaming straight from the collaboration server before the download finishes).
  */
 import {
-  ALL_FORMATS,
   AudioBufferSink,
-  BlobSource,
   CanvasSink,
-  Input,
   VideoSampleSink,
+  type Input,
   type InputAudioTrack,
   type InputTrack,
   type InputVideoTrack,
@@ -23,6 +21,7 @@ import { parseCubeLut } from '../gl/grade';
 import { isReadFailure } from './cause';
 import { endOfCut, extentOf, lacksIndex } from './cutoff';
 import { inputFor, type MediaLocation } from './input';
+import { isReadable } from './mend';
 import { ConnectionLost, RETRY_SECONDS, type Patience } from './patience';
 import { Refusal, sniff } from './refusal';
 import { openStill } from './stills';
@@ -107,16 +106,6 @@ const FAILURE_HOLD_MS = 2000;
  * `unreachable`: it is on the server, and there is no connection to that.
  */
 export type MediaFault = 'missing' | 'unreadable' | 'unreachable';
-
-/** Whether the bytes of a file of this device can still be had: it may have been moved, changed or deleted. */
-const isReadable = (file: Blob): Promise<boolean> =>
-  file
-    .slice(0, 1)
-    .arrayBuffer()
-    .then(
-      () => true,
-      () => false,
-    );
 
 const found = <T extends object>(answer: T | MediaFault): T | null =>
   typeof answer === 'string' ? null : answer;
@@ -250,7 +239,7 @@ export class MediaLibrary {
     let proxyInput: Input | null = null;
     let videoScale = 1;
     if (loc.proxy && video) {
-      const candidate = new Input({ source: new BlobSource(loc.proxy), formats: ALL_FORMATS });
+      const candidate = inputFor({ blob: loc.proxy });
       try {
         const pv = await candidate.getPrimaryVideoTrack();
         // Proxies lost what is see-through once, and are black there: one made then is not used.

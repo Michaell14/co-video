@@ -256,7 +256,8 @@ at the same time.
 - A damaged stretch of a file costs that stretch. The last good frame is held there, and the picture
   is back at the next key frame, in the preview and in the export. The clip is hatched where the
   picture is missing and marked **Picture gap**, the viewer says it over the frame, and the inspector
-  lists the places. Damage is found where a preview comes upon it
+  lists the places. Damage is found where a preview comes upon it. A part of a file that cannot be
+  read, because the disk or the card has a bad place, is treated in the same way
 - Sound is not lost at the first error either: a damaged stretch costs about 70 ms for one bad AAC
   packet, and the rest of the clip plays. AAC that the browser's WebCodecs decoder
   will not decode (AAC-LC at any rate, HE-AAC and HE-AAC v2) is decoded by the browser's other

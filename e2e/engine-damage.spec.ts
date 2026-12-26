@@ -542,6 +542,89 @@ test('the preview plays on past damage, knows where it is, and an export names i
   expect(r.at.starts).toBeLessThanOrEqual(1);
 });
 
+test('a part of a file that cannot be read costs that part, as damage does', async ({ page }) => {
+  // The disk fails in the middle of the second second. Everything else on it can be read.
+  const file = readFileSync(join(FIXTURES, 'testsrc.mp4'));
+  const { offset } = (await packetsOf(file)).find((p) => p.part === 'video' && p.at > 1.45)!;
+  await openWith(page, 'testsrc.mp4', file);
+  const r = await page.evaluate(
+    async ([all, bad, settings]) => {
+      const { lab, kit } = window as any;
+      const { engine } = lab;
+      const fails = (from: number, to: number) => from <= bad && to > bad;
+      const error = () => new DOMException('The file could not be read.', 'NotReadableError');
+      class OnBadDisk extends Blob {
+        constructor(
+          readonly whole: Blob,
+          readonly from = 0,
+          readonly to = whole.size,
+        ) {
+          super([whole.slice(from, to)], { type: whole.type });
+        }
+        override slice(from = 0, to = this.size) {
+          return new OnBadDisk(this.whole, this.from + from, Math.min(this.to, this.from + to)) as Blob;
+        }
+        override async arrayBuffer() {
+          if (fails(this.from, this.to)) throw error();
+          return this.whole.slice(this.from, this.to).arrayBuffer();
+        }
+        override stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
+          let pos = this.from;
+          return new ReadableStream({
+            pull: async (out) => {
+              const next = Math.min(this.to, pos + 50_000);
+              if (pos >= this.to) return out.close();
+              if (fails(pos, next)) return out.error(error());
+              out.enqueue(new Uint8Array(await this.whole.slice(pos, next).arrayBuffer()));
+              pos = next;
+            },
+          });
+        }
+      }
+      lab.files.set('bad', new OnBadDisk(lab.files.get('bad')));
+      const gone: string[] = [];
+      const played = await kit.look(all, true);
+      const back = await kit.look([...all].reverse(), false, -1);
+      const project = kit.project('bad');
+      const out = await lab.exportBase64(project, settings);
+
+      const canvas = document.createElement('canvas');
+      const player = new engine.Player(canvas, project, lab.resolver);
+      const { onGone } = player.library;
+      player.library.onGone = (id: string) => (gone.push(id), onGone(id));
+      player.seek(20);
+      player.play();
+      const until = performance.now() + 20_000;
+      while (performance.now() < until && player.getFrame() < 100)
+        await new Promise((res) => requestAnimationFrame(res));
+      const preview = { frame: player.getFrame(), losses: player.pictureLosses.of('bad') };
+      player.dispose();
+      return { played, back, gone, preview, frames: out.frames, warnings: out.warnings };
+    },
+    [whole(), offset, EXPORT] as const,
+  );
+  const lost = r.played.said.indexOf('decode-error stretch');
+  expect(lost).toBeGreaterThan(35);
+  expect(lost).toBeLessThanOrEqual(45);
+  // The last good frame stands until the next key frame, and that is said of the part it stands in.
+  const right = whole().map((f) => (f >= lost && f < 60 ? lost - 1 : f));
+  expect(r.played.shown).toEqual(right);
+  expect(r.played.said).toEqual(whole().map((f) => (f >= lost && f < 60 ? 'decode-error stretch' : null)));
+  expect(r.back.shown.slice(0, 60)).toEqual(whole(60).reverse());
+  expect(r.preview.frame).toBeGreaterThanOrEqual(100);
+  for (const [loss, ...others] of [r.played.losses, r.back.losses, r.preview.losses]) {
+    expect(others).toEqual([]);
+    expect(loss.from).toBeLessThanOrEqual(1.5);
+    expect(loss.to).toBeCloseTo(2, 2);
+  }
+  expect(r.frames).toBe(FRAMES);
+  expect(r.warnings.filter((w: any) => w.part === 'video')).toMatchObject([
+    { reason: 'decode-error', lost: 'stretch', frame: lost },
+  ]);
+  // The file has not gone: no other copy of it is looked for.
+  expect(r.gone).toEqual([]);
+});
+
 test('a file that was cut off says where it ends, in the picture and in the sound', async ({ page }) => {
   const file = readFileSync(join(FIXTURES, 'testsrc.mp4'));
   const packets = await packetsOf(file);

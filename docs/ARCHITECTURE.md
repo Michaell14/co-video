@@ -973,6 +973,13 @@ finds the last packet whose bytes are in the file. The import puts that on the a
 `audioEnds`, seconds, absent for a whole file), so that everybody in the project knows it before
 their copy is here, and the resolver hands it to the media library (`MediaLocation.ends`).
 
+A part of a file of this device that cannot be read (a bad place on a disk or a card) is made into such
+damage where the file is opened. The demuxer keeps the reader that met the error, and with it everything
+near by fails from then on. `Mended` (`media/mend.ts`) hands it zeros for that part instead, 64 kB at a
+time and more where one piece after the other fails, and asks for it again after a minute. A file that has
+gone altogether is told from that by its first byte: then the error is passed on, and
+`MediaLibrary.doubt` has another copy looked for.
+
 Not all that is missing makes an error. A decoder can pass over a packet without a word, and of a
 damaged WebM the demuxer leaves out everything up to the next part it can read. So the cursor looks at
 the packets where there is no picture for longer than one lasts (`passedOver` in `media/sources.ts`), and holds
