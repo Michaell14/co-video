@@ -154,7 +154,7 @@ import { commitEdits, withMarkers } from './follow';
 import { gapBefore, gapsLeft, joinsRow } from './gaps';
 import { driftOf, syncEdits, type SyncHow } from './inSync';
 import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
-import { pictureCommands } from './pictureCommands';
+import { effectNotice, pictureCommands } from './pictureCommands';
 import { patchClips } from './props';
 import {
   addPointChange,
@@ -2171,7 +2171,8 @@ export const cmd = {
         ),
       );
       ui().set({ revealEffects: added.map(({ effect }) => effect.id) });
-      if (!clipIds) toast(`${def.name} added`, 'success');
+      // Dropped on a clip it is seen at once, unless there is nothing to see yet.
+      if (!clipIds || def.neutral) toast(effectNotice(p, def, ids, ui().selection), 'success');
     });
   },
   /**

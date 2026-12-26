@@ -1,6 +1,7 @@
 /** Local, per-user interface state. Nothing in here is synced to collaborators. */
 import { create } from 'zustand';
 import type { Clip, FitMode, Grade, EffectInstance, ID, Mask, Project } from '@tandem/core';
+import type { RowName } from './rows';
 
 export type Tool = 'select' | 'blade' | 'slip' | 'hand';
 export type Workspace = 'edit' | 'color' | 'audio';
@@ -187,6 +188,8 @@ export interface UIState {
   revealAsset: { id: ID; mark: boolean } | null;
   /** Effects just added by hand, for the inspector to bring into view; it clears them once it has looked. */
   revealEffects: ID[];
+  /** The row of the inspector that was asked for by name (see `rows.ts`); it clears it once it has looked. */
+  revealRow: RowName | null;
   /** The files selected in the media pool. They are taken to the timeline in the order the pool shows them. */
   poolSelection: ID[];
   /** What the media pool is sorted by. */
@@ -426,6 +429,7 @@ export const useUI = create<UIState>((set, get) => ({
   sourceMarks: {},
   revealAsset: null,
   revealEffects: [],
+  revealRow: null,
   poolSelection: [],
   poolSort: persisted.poolSort,
   recording: null,

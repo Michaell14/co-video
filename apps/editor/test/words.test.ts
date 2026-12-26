@@ -10,12 +10,6 @@ const phrases = (key: string): string[] => WORDS[key].split(',').map((p) => p.tr
 
 /** Commands whose words are here before they are. A command that has come has to leave this list. */
 const TO_COME = [
-  'edit-size',
-  'edit-rotation',
-  'edit-opacity',
-  'edit-crop',
-  'edit-speed',
-  'edit-volume',
   // Of the viewer: playing round a cut, three-point editing, slipping and sliding by keys.
   'play-range',
   'play-around',

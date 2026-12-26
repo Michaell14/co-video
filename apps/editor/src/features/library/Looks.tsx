@@ -20,7 +20,7 @@ import { tip } from '../../ui/core';
 import { NumericRow } from '../inspector/controls';
 import { useLiveClips, usePlayheadTick } from '../inspector/live';
 import { asLook, noMatch } from '../search/things';
-import { FoundStatus, KindChips, LeadsOn, SearchBar, useBrowser } from './Browser';
+import { FoundStatus, KindChips, LeadsOn, Results, SearchBar, useBrowser } from './Browser';
 import { useDrawnTile } from './drawQueue';
 import { drawLook, TILE, useLookPicture } from './lookTiles';
 import { tile, TileGrid } from './TileGrid';
@@ -171,7 +171,7 @@ export function LooksBrowser() {
   return (
     <div className="pool">
       <SearchBar things="looks" count={LOOKS.length} />
-      <div className="lib__scroll">
+      <Results>
         <KindChips kinds={LOOK_GROUPS} value={kind} onChange={setKind} />
         <TileGrid className="fx-grid" role="group" aria-label="Looks">
           {!narrowed && (
@@ -199,7 +199,7 @@ export function LooksBrowser() {
           ))}
           {list.length === 0 && <div className="lib__none">{noMatch('looks', query)}</div>}
         </TileGrid>
-      </div>
+      </Results>
       <LeadsOn tab="looks" />
       {now.dressed && <Strength clips={now.clips} />}
       <FoundStatus said={narrowed ? `${list.length} ${list.length === 1 ? 'look' : 'looks'}` : null} />

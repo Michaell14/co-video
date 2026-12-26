@@ -320,6 +320,44 @@ test.describe('looks', () => {
     expect(errors).toEqual([]);
   });
 
+  test('are shown on the picture under the playhead, as it is without the look it has', async ({ page }) => {
+    /** The mean colour of a tile. */
+    const shown = (name: string): Promise<number[]> =>
+      look(page, name)
+        .locator('canvas')
+        .evaluate((el) => {
+          const { width, height } = el as HTMLCanvasElement;
+          const { data } = (el as HTMLCanvasElement).getContext('2d')!.getImageData(0, 0, width, height);
+          const sum = [0, 0, 0];
+          for (let i = 0; i < data.length; i++) if (i % 4 < 3) sum[i % 4] += data[i];
+          return sum.map((s) => Math.round((s * 4) / data.length));
+        });
+    const far = (a: number[], b: number[]): number => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+    // Only the tiles on the screen are drawn.
+    const settled = async (name: string): Promise<number[]> => {
+      await look(page, name).scrollIntoViewIfNeeded();
+      await allDrawn(page);
+      return shown(name);
+    };
+    const seek = (frame: number) => page.evaluate((f) => (window as any).tandem.cmd.seek(f), frame);
+    const dusk = await settled('Original');
+    expect(far(dusk, await settled('Silver'))).toBeGreaterThan(10);
+    await look(page, 'Silver').click();
+    await expect(look(page, 'Silver')).toHaveAttribute('aria-pressed', 'true');
+    await page.waitForTimeout(900);
+    expect(far(await settled('Original'), dusk)).toBeLessThan(3);
+    // The film begins in black, on which all looks are alike: there it is the landscape of the effects.
+    await seek(0);
+    await expect.poll(() => shown('Original').then((c) => far(c, dusk))).toBeGreaterThan(10);
+    expect(Math.max(...(await settled('Original')))).toBeGreaterThan(40);
+    expect(far(await settled('Original'), await settled('Silver'))).toBeGreaterThan(10);
+    // A search begins at the top of what it finds, wherever somebody was in the list.
+    const box = page.locator('.lib__scroll');
+    await box.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await page.getByLabel('Search looks').fill('film');
+    await expect.poll(() => box.evaluate((el) => el.scrollTop)).toBe(0);
+  });
+
   test('are chosen with the keyboard alone', async ({ page }) => {
     await palette(page, 'filter', 'Browse looks');
     await expect(page.getByLabel('Search looks')).toBeFocused();
@@ -486,7 +524,7 @@ test.describe('library', () => {
   test('has a tab for looks, and none of the five is cut off in a narrow panel', async ({ page }) => {
     await newProject(page);
     const names = ['Media', 'Titles', 'Looks', 'Effects', 'Transitions'];
-    for (const width of [240, 320, 420]) {
+    for (const width of [220, 240, 320, 420]) {
       await page.evaluate((leftWidth) => (window as any).tandem.ui.getState().set({ leftWidth }), width);
       for (const name of names) {
         await tab(page, name).click();
@@ -522,5 +560,62 @@ test.describe('library', () => {
     await expect.poll(() => drawn(page)).toBeGreaterThan(end);
     expect((await allDrawn(page)) - end).toBeLessThan(await grid.locator('.fx').count());
     expect(errors).toEqual([]);
+  });
+});
+
+test.describe('the inspector', () => {
+  const focused = (page: Page) =>
+    page.evaluate(() => {
+      const el = document.activeElement as HTMLInputElement;
+      const row = el.closest('.row')?.querySelector('.row__label')?.textContent;
+      const section = el.closest('.section')?.querySelector('.section__title')?.textContent;
+      return [section, row, el.selectionEnd === el.value?.length].join(' / ');
+    });
+
+  test('opens at a row that is asked for by name, with the keyboard in it', async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.setViewportSize({ width: 1024, height: 600 });
+    await sample(page);
+    await page.evaluate(() => (window as any).tandem.ui.getState().set({ workspace: 'color' }));
+    // Nothing is selected: it is the film that is cropped. The section has been folded until now.
+    await palette(page, 'cut edges', 'Crop the selected clips');
+    await expect.poll(() => focused(page)).toBe('Crop / Left / true');
+    await expect(inspector(page).locator('input:focus')).toBeInViewport({ ratio: 1 });
+    await page.keyboard.type('10');
+    await page.keyboard.press('Enter');
+    const crop = await editor(page, ({ session }) =>
+      (Object.values(session.store.get().clips) as any[]).filter((c) => c.cropL === 0.1).map((c) => c.name),
+    );
+    expect(crop).toEqual(['dusk.mp4']);
+
+    await palette(page, 'slow motion', 'Change the speed of the selected clips');
+    await expect.poll(() => focused(page)).toBe('Speed / Speed / true');
+    // What was only looked at is left with Escape, as any number is.
+    await page.keyboard.press('Escape');
+    await palette(page, 'bigger', 'Change the size of the selected clips');
+    await expect.poll(() => focused(page)).toBe('Transform / Scale / true');
+    // A clip on a ramp has no one speed to type: the keyboard is among the points of the ramp.
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => (window as any).tandem.cmd.setRamp('montage'));
+    await palette(page, 'slow motion', 'Change the speed of the selected clips');
+    await expect.poll(() => focused(page)).toContain('Speed / ');
+
+    // The sound is asked for on the picture it belongs to, and has none here: the music is meant.
+    await page.evaluate(() => (window as any).tandem.ui.getState().clearSelection());
+    await palette(page, 'louder', 'Change the volume of the selected clips');
+    await expect.poll(() => focused(page)).toBe('Audio / Volume / true');
+    expect(errors).toEqual([]);
+  });
+
+  test('has the sliders of an effect that shows nothing yet, and says so', async ({ page }) => {
+    await sample(page);
+    await page.locator('.clip', { hasText: 'dusk' }).click();
+    await palette(page, 'exposure', 'Exposure');
+    await expect(
+      toast(page, 'Exposure added. Move its sliders in the inspector to see a change.'),
+    ).toBeVisible();
+    // It was the keyboard that added it, and the keyboard is at its first slider.
+    await expect.poll(() => focused(page)).toMatch(/^Effects/);
+    await expect(inspector(page).locator('.fxitem', { hasText: 'Exposure' })).toBeInViewport();
   });
 });

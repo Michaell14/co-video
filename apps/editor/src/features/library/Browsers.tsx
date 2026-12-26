@@ -17,7 +17,7 @@ import { useUI } from '../../state/ui';
 import { tip } from '../../ui/core';
 import { find } from '../search/find';
 import { asEffect, asGenerator, asShape, asTitle, asTransition, noMatch } from '../search/things';
-import { FoundStatus, KindChips, LeadsOn, SearchBar, useBrowser } from './Browser';
+import { FoundStatus, KindChips, LeadsOn, Results, SearchBar, useBrowser } from './Browser';
 import { FxThumb } from './fxPreview';
 import { tile, TileGrid } from './TileGrid';
 import { GENERATORS, shapeFor, SHAPES, TEXT_PRESETS, titleFor, type TextPreset } from './titles';
@@ -55,7 +55,7 @@ export function Titles() {
   return (
     <div className="pool">
       <SearchBar things="titles and shapes" />
-      <div className="lib__scroll">
+      <Results>
         {titles.length > 0 && (
           <>
             <div className="lib__heading">Text</div>
@@ -127,7 +127,7 @@ export function Titles() {
           </>
         )}
         {n === 0 && <div className="lib__none">{noMatch('titles', query)}</div>}
-      </div>
+      </Results>
       <LeadsOn tab="text" />
       <FoundStatus said={query.trim() ? `${n} ${n === 1 ? 'title or shape' : 'titles and shapes'}` : null} />
     </div>
@@ -144,7 +144,7 @@ export function EffectsBrowser() {
   return (
     <div className="pool">
       <SearchBar things="effects" count={EFFECTS.length} />
-      <div className="lib__scroll">
+      <Results>
         <KindChips kinds={EFFECT_CATEGORIES} value={kind} onChange={setKind} />
         <TileGrid className="fx-grid">
           {list.map((e) => (
@@ -160,7 +160,7 @@ export function EffectsBrowser() {
           ))}
           {list.length === 0 && <div className="lib__none">{noMatch('effects', query)}</div>}
         </TileGrid>
-      </div>
+      </Results>
       <LeadsOn tab="effects" />
       <FoundStatus said={narrowed ? `${list.length} ${list.length === 1 ? 'effect' : 'effects'}` : null} />
     </div>
@@ -172,7 +172,7 @@ export function TransitionsBrowser() {
   return (
     <div className="pool">
       <SearchBar things="transitions" count={TRANSITIONS.length} />
-      <div className="lib__scroll">
+      <Results>
         <KindChips kinds={TRANSITION_CATEGORIES} value={kind} onChange={setKind} />
         <TileGrid className="fx-grid">
           {list.map((t) => (
@@ -188,7 +188,7 @@ export function TransitionsBrowser() {
           ))}
           {list.length === 0 && <div className="lib__none">{noMatch('transitions', query)}</div>}
         </TileGrid>
-      </div>
+      </Results>
       <LeadsOn tab="transitions" />
       <FoundStatus
         said={narrowed ? `${list.length} ${list.length === 1 ? 'transition' : 'transitions'}` : null}

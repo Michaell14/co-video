@@ -123,6 +123,45 @@ const PICTURE_COMMANDS: Command[] = [
   { id: 'look-none', title: 'Remove the look', group: 'Picture', run: () => cmd.applyLook(null) },
 ];
 
+/**
+ * Rows of the inspector by name. They change nothing by themselves: they open the panel at the row that
+ * does. They stand before the commands of the timeline, because whoever looks for "louder" or
+ * "faster" means the clip first.
+ */
+const ROW_COMMANDS: Command[] = [
+  {
+    id: 'edit-size',
+    title: 'Change the size of the selected clips',
+    group: 'Picture',
+    run: () => cmd.showRow('scaleX'),
+  },
+  {
+    id: 'edit-rotation',
+    title: 'Rotate the selected clips',
+    group: 'Picture',
+    run: () => cmd.showRow('rotation'),
+  },
+  {
+    id: 'edit-opacity',
+    title: 'Change the opacity of the selected clips',
+    group: 'Picture',
+    run: () => cmd.showRow('opacity'),
+  },
+  { id: 'edit-crop', title: 'Crop the selected clips', group: 'Picture', run: () => cmd.showRow('cropL') },
+  {
+    id: 'edit-speed',
+    title: 'Change the speed of the selected clips',
+    group: 'Picture',
+    run: () => cmd.showRow('speed'),
+  },
+  {
+    id: 'edit-volume',
+    title: 'Change the volume of the selected clips',
+    group: 'Audio',
+    run: () => cmd.showRow('volume'),
+  },
+];
+
 export const COMMANDS: Command[] = [
   // Playback
   { id: 'play', title: 'Play / Pause', group: 'Playback', keys: ['space'], run: () => cmd.togglePlay() },
@@ -370,6 +409,8 @@ export const COMMANDS: Command[] = [
     run: () => void cmd.addRampPoint(),
   },
   { id: 'keep-pitch', title: 'Keep pitch: on or off', group: 'Edit', run: () => cmd.setKeepPitch() },
+
+  ...ROW_COMMANDS,
 
   // Timeline
   {

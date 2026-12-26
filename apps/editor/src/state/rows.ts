@@ -1,0 +1,78 @@
+/**
+ * Rows of the inspector that can be asked for by name: the palette finds "volume" and "crop", and
+ * the panel then opens at that row with the keyboard in it. Nothing about the film changes by that.
+ */
+import { clipAt, linkedIds, pictureFrame, tracksOf, type Clip, type ID, type Project } from '@tandem/core';
+import { hasPicture, isFilm, lookTargets } from './looks';
+
+interface Row {
+  /** The section of the inspector it is in, by the id that section folds under. */
+  section: string;
+  /** Whether the inspector has this row for a clip. */
+  has: (c: Clip) => boolean;
+  /** What is said when there is no clip to show it for. */
+  without: string;
+}
+
+const placed = (c: Clip): boolean => hasPicture(c) && c.type !== 'adjustment';
+
+/** The rows by the property they show, which is also what the panel marks them with (`data-row`). */
+export const ROWS = {
+  scaleX: {
+    section: 'transform',
+    has: placed,
+    without: 'Select a clip with a picture to change its size.',
+  },
+  rotation: { section: 'transform', has: placed, without: 'Select a clip with a picture to rotate it.' },
+  opacity: {
+    section: 'composite',
+    has: hasPicture,
+    without: 'Select a clip with a picture to change its opacity.',
+  },
+  cropL: { section: 'crop', has: isFilm, without: 'Select a video or a picture to crop it.' },
+  speed: {
+    section: 'speed',
+    has: (c) => (c.type === 'video' || c.type === 'audio') && !c.freeze,
+    without: 'Select a video or a sound to change its speed.',
+  },
+  volume: {
+    section: 'audio',
+    has: (c) => c.type === 'audio',
+    without: 'Select a clip with sound to change its volume.',
+  },
+} satisfies Record<string, Row>;
+
+export type RowName = keyof typeof ROWS;
+
+/** Where a row was found: the clips to have selected for it, or why there is none. */
+export type RowTargets = { select: ID[] } | { locked: boolean };
+
+/**
+ * The clips to show a row for: the selection, where one of its clips has it, with the linked sound
+ * of its clips when it is the volume that is meant. With nothing selected it is what a look would go
+ * on with the playhead at `frame`, or its linked sound; and for the volume of a film that is silent,
+ * the one sound that is heard there, where it is one.
+ */
+export function rowTargets(p: Project, row: RowName, selection: readonly ID[], frame: number): RowTargets {
+  const { has } = ROWS[row];
+  const withSound = (ids: readonly ID[]): ID[] => {
+    if (row !== 'volume' || ids.some((id) => has(p.clips[id]))) return [...ids];
+    const sounds = ids.flatMap((id) => linkedIds(p, id)).filter((id) => has(p.clips[id]));
+    return [...new Set([...ids, ...sounds])];
+  };
+  const chosen = withSound(selection.filter((id) => p.clips[id]));
+  if (chosen.length) return chosen.some((id) => has(p.clips[id])) ? { select: chosen } : { locked: false };
+  const { clips, locked } = lookTargets(p, [], frame);
+  const found = withSound(clips);
+  if (found.some((id) => has(p.clips[id]))) return { select: found };
+  if (row === 'volume') {
+    const at = pictureFrame(p, frame);
+    const heard = tracksOf(p)
+      .audio.filter((t) => !t.muted)
+      .map((t) => ({ track: t, clip: clipAt(p, t.id, at) }))
+      .filter(({ clip }) => clip?.enabled);
+    if (heard.length === 1 && !heard[0].track.locked) return { select: [heard[0].clip!.id] };
+    return { locked: heard.length === 1 };
+  }
+  return { locked };
+}

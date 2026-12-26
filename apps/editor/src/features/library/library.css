@@ -17,8 +17,9 @@
   padding: 0 7px;
   gap: 5px;
 }
-/* Without room for the icons as well, the words stay: they say more. */
-.lib__tabs.tabs--words .tab svg {
+/* Without room for the icons as well, the words stay: they say more. In the narrowest panel that is so for the open tab. */
+.lib__tabs.tabs--words .tab svg,
+.lib__tabs.tabs--compact .tab[aria-selected='true'] svg {
   display: none;
 }
 .lib__tabs.tabs--compact .tab:not([aria-selected='true']) {

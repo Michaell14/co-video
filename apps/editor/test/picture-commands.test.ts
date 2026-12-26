@@ -23,6 +23,7 @@ import { fakeType } from '../../../packages/engine/test/fake-type';
 import { TEXT_PRESETS } from '../src/features/library/titles';
 import { cmd, LOCKED_TRACK } from '../src/state/commands';
 import { NO_CLIP_FOR_LOOK } from '../src/state/pictureCommands';
+import { rowTargets, type RowName } from '../src/state/rows';
 import { useUI } from '../src/state/ui';
 import { toast, type ToastAction } from '../src/ui/core';
 import { staged, storeOf } from './compound-stage';
@@ -365,5 +366,89 @@ describe('looks', () => {
     useUI.getState().set({ workspace: 'audio' });
     cmd.openLibrary('effects');
     expect(useUI.getState().workspace).toBe('audio');
+  });
+});
+
+describe('what an effect says when it is added', () => {
+  it('is where its sliders are, for one that changes nothing before they are moved', () => {
+    const store = storeOf(project([shot('one'), shot('two', 60)]));
+    open(store);
+    select('one');
+    cmd.applyEffect('invert');
+    cmd.applyEffect('exposure');
+    expect(said()).toEqual([
+      'Invert added',
+      'Exposure added. Move its sliders in the inspector to see a change.',
+    ]);
+    // Dropped on a clip: a change is seen, and where there is none it is said all the same.
+    cmd.applyEffect('invert', ['two']);
+    expect(said()).toHaveLength(2);
+    cmd.applyEffect('exposure', ['two']);
+    expect(said().at(-1)).toBe('Exposure added. Select the clip and move its sliders to see a change.');
+    select('one', 'two');
+    cmd.applyEffect('levels');
+    expect(said().at(-1)).toBe(
+      'Levels added to 2 clips. Select one at a time and move its sliders to see a change.',
+    );
+  });
+});
+
+describe('a row of the inspector that is asked for by name', () => {
+  const sound = (id: ID, start: number, track = 'a1', more: Partial<Clip> = {}): Clip =>
+    makeClip('audio', track, { id, assetId: 'song', start, duration: 60, ...more });
+  /** Two shots, the first with its sound; music under the second; the title over the first. */
+  const film = (more: Edit[] = []): Project =>
+    applyEdits(project([shot('one', 0, { linkId: 'l' }), shot('two', 60), title('t', 'The sea', 0.12)]), [
+      ...['a1', 'a2'].map((id, i): Edit => ({ op: 'addTrack', track: { ...makeTrack('audio', i), id } })),
+      { op: 'addClip', clip: sound('voice', 0, 'a1', { linkId: 'l' }) },
+      { op: 'addClip', clip: sound('music', 60, 'a2') },
+      ...more,
+    ]);
+  const targets = (p: Project, row: RowName, selection: ID[], at = 0) => rowTargets(p, row, selection, at);
+
+  it('is for the selected clips, and for the sound that belongs to them', () => {
+    const p = film();
+    expect(targets(p, 'cropL', ['one', 't'])).toEqual({ select: ['one', 't'] });
+    expect(targets(p, 'volume', ['one'])).toEqual({ select: ['one', 'voice'] });
+    expect(targets(p, 'volume', ['one', 'music'])).toEqual({ select: ['one', 'music'] });
+    // What is selected is meant, also where it has no such row.
+    expect(targets(p, 'cropL', ['t'])).toEqual({ locked: false });
+    expect(targets(p, 'volume', ['two'], 60)).toEqual({ locked: false });
+    expect(targets(p, 'opacity', ['music'])).toEqual({ locked: false });
+    const still = applyEdits(p, [{ op: 'updateClip', id: 'two', patch: { freeze: true } }]);
+    expect(targets(still, 'speed', ['two'])).toEqual({ locked: false });
+  });
+
+  it('is for the film under the playhead when nothing is selected', () => {
+    const p = film();
+    expect(targets(p, 'scaleX', [], 10)).toEqual({ select: ['one'] });
+    expect(targets(p, 'volume', [], 10)).toEqual({ select: ['one', 'voice'] });
+    // A silent shot: the one sound that is heard there.
+    expect(targets(p, 'volume', [], 70)).toEqual({ select: ['music'] });
+    expect(targets(p, 'rotation', [], 500)).toEqual({ locked: false });
+    const lock = (id: ID): Edit => ({ op: 'updateTrack', id, patch: { locked: true } });
+    expect(targets(film([lock('v1')]), 'speed', [], 10)).toEqual({ locked: true });
+    expect(targets(film([lock('a2')]), 'volume', [], 70)).toEqual({ locked: true });
+    const two = film([{ op: 'addClip', clip: sound('wind', 60) }]);
+    expect(targets(two, 'volume', [], 70)).toEqual({ locked: false });
+  });
+
+  it('opens where the inspector is, or says what to select first', () => {
+    vi.stubGlobal('window', { innerWidth: 1366, innerHeight: 650 });
+    open(storeOf(film()), 10);
+    useUI.getState().set({ workspace: 'color' });
+    cmd.showRow('volume');
+    expect(useUI.getState()).toMatchObject({
+      workspace: 'edit',
+      revealRow: 'volume',
+      selection: ['one', 'voice'],
+    });
+    useUI.getState().set({ revealRow: null });
+    select('t');
+    cmd.showRow('cropL');
+    expect(said()).toEqual(['Select a video or a picture to crop it.']);
+    open(storeOf(film()), 10, 'viewer');
+    cmd.showRow('opacity');
+    expect(useUI.getState().revealRow).toBeNull();
   });
 });

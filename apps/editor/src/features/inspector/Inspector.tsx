@@ -200,6 +200,8 @@ export function Inspector() {
     if (revealed.length && !shows) useUI.getState().set({ revealEffects: [] });
   }, [revealed, shows]);
 
+  useAskedRow();
+
   // The picture and the sound of one compound clip are one thing, by the name the timeline has it
   // under. One whose compound clip is gone has no name left.
   const one = useLiveSelect((p) => onlyCompound(p, selection));
@@ -248,6 +250,42 @@ export function Inspector() {
       <div className="panel__body insp">{body}</div>
     </>
   );
+}
+
+/**
+ * Go to the row that was asked for by name: into view, with the keyboard in its number. It is there
+ * a moment later, once the clips it is for are selected and its section is unfolded. Where the number
+ * cannot be typed into (the speed of a clip on a ramp, or one that is withheld), the keyboard goes to
+ * what can be used in its place, or to what says why not.
+ */
+function useAskedRow(): void {
+  const row = useUI((s) => s.revealRow);
+  useEffect(() => {
+    if (!row) return;
+    let tries = 12;
+    let waiting = 0;
+    const look = (): void => {
+      const found = document.querySelector(`.insp [data-row="${row}"]`)?.closest<HTMLElement>('.row');
+      if (!found && tries-- > 0) {
+        waiting = requestAnimationFrame(look);
+        return;
+      }
+      useUI.getState().set({ revealRow: null });
+      if (!found) return;
+      found.scrollIntoView({ block: 'center' });
+      const field = found.querySelector('input');
+      if (field && !field.closest('[inert]')) {
+        field.focus();
+        field.select();
+        return;
+      }
+      const why = found.closest<HTMLElement>('.withheld[data-off]');
+      const others = found.closest('.section__body')?.querySelectorAll<HTMLElement>('button, [tabindex="0"]');
+      (why ?? [...(others ?? [])].find((el) => !el.closest('[inert]')))?.focus();
+    };
+    waiting = requestAnimationFrame(look);
+    return () => cancelAnimationFrame(waiting);
+  }, [row]);
 }
 
 const labelFor = (c: Clip) => (c.type === 'text' ? 'Text' : c.type[0].toUpperCase() + c.type.slice(1));
@@ -802,7 +840,7 @@ function LinkedScale({ clips, onUnlink }: { clips: Clip[]; onUnlink: () => void 
   };
   return (
     <Labelled className="row">
-      <div className="row__label">
+      <div className="row__label" data-row="scaleX">
         <KeyframeButton clips={clips} paths={['scaleX', 'scaleY']} label="Scale" fallback={1} />
         <LabelText>Scale</LabelText>
         <button
@@ -1112,7 +1150,7 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
     <Section id="speed" title="Speed" defaultCollapsed={shown.folded}>
       <Withheld why={gates.speed} name="Speed">
         <div className="ramp__still" inert={!!ramp}>
-          <Row label="Speed">
+          <Row label="Speed" name="speed">
             <Slider
               value={Math.log2(speed)}
               min={-3}
@@ -1372,6 +1410,8 @@ function EffectsSection({ clip }: { clip: Clip }) {
     if (!el) return;
     el.scrollIntoView({ block: 'nearest' });
     useUI.getState().set({ revealEffects: [] });
+    // It changes nothing yet: whoever added it with the keyboard goes on at its first slider.
+    if (usingKeyboard() && el.dataset.neutral) el.querySelector<HTMLElement>('.fxitem__body input')?.focus();
   }, []);
   const move = (id: ID, dir: -1 | 1) =>
     patchClips(ids, (c) => {
@@ -1423,6 +1463,7 @@ function EffectsSection({ clip }: { clip: Clip }) {
             className="fxitem"
             data-off={!fx.enabled}
             data-added={!had.has(fx.id) || undefined}
+            data-neutral={def?.neutral || undefined}
           >
             <div className="fxitem__head">
               <Switch

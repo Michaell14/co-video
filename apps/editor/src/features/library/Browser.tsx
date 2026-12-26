@@ -1,6 +1,6 @@
 /** What the tabs of the library with a search have in common: the field, the filters under it, and the way on to the other tabs. */
 import { Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useUI } from '../../state/ui';
 import { handFocus } from '../../ui/layers';
 import { find, type Findable } from '../search/find';
@@ -90,6 +90,20 @@ export function KindChips({
           {k.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+/** Holds the filters and what is found. What fits best comes first, so other words begin at the top again. */
+export function Results({ children }: { children: ReactNode }) {
+  const query = useUI((s) => s.librarySearch);
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (box.current) box.current.scrollTop = 0;
+  }, [query]);
+  return (
+    <div className="lib__scroll" ref={box}>
+      {children}
     </div>
   );
 }

@@ -1,7 +1,8 @@
 /**
  * The commands about the shape of the picture and what lies over it: the frame of the project, how
- * clips fit into it, titles that suit it, looks. They are part of `cmd`, which spreads them in, and take from
- * there what they share with the others: this file imports nothing of `commands.ts`.
+ * clips fit into it, titles that suit it, looks, and the way to the rows of the inspector. They are
+ * part of `cmd`, which spreads them in, and take from there what they share with the others: this
+ * file imports nothing of `commands.ts`.
  */
 import {
   clipLabel,
@@ -12,6 +13,7 @@ import {
   lookOf,
   type Clip,
   type Edit,
+  type EffectDef,
   type ID,
   type Project,
 } from '@tandem/core';
@@ -30,6 +32,7 @@ import {
   lookNotice,
   lookTargets,
 } from './looks';
+import { ROWS, rowTargets, type RowName } from './rows';
 import {
   barsIn,
   filledNotice,
@@ -89,6 +92,25 @@ export function fillWith(s: Session, bars: readonly ID[], fit: Filling): string 
 
 /** The sentence for a look that has nothing to go on. */
 export const NO_CLIP_FOR_LOOK = 'Select a clip, or move the playhead onto one, to give it a look.';
+
+/**
+ * What is told once an effect was added to `ids`. One that changes nothing before a slider is moved
+ * says so, and where the sliders are: the inspector has them for the one clip that is selected.
+ */
+export function effectNotice(
+  p: Project,
+  { name, neutral }: EffectDef,
+  ids: readonly ID[],
+  selection: readonly ID[],
+): string {
+  if (!neutral) return `${name} added`;
+  if (ids.length > 1)
+    return `${name} added to ${ids.length} clips. Select one at a time and move its sliders to see a change.`;
+  const shown = selection.filter((id) => p.clips[id] && hasPicture(p.clips[id]));
+  return shown.length === 1 && shown[0] === ids[0]
+    ? `${name} added. Move its sliders in the inspector to see a change.`
+    : `${name} added. Select the clip and move its sliders to see a change.`;
+}
 
 /** Put the keyboard into the search of the library, once the tab that was asked for has been drawn. */
 function focusSearch(tries = 12): void {
@@ -317,6 +339,24 @@ export function pictureCommands(shared: Shared) {
       ui().set({ workspace, libraryTab, librarySearch: '' });
       shared.uncover('left');
       if (typing) focusSearch();
+    },
+
+    /**
+     * Open the inspector at a row that was asked for by its name, and put the keyboard into its
+     * number. A clip that was only found, or a linked sound that is needed for it, is selected.
+     */
+    showRow(row: RowName): void {
+      editing((_, p) => {
+        const { selection } = ui();
+        const r = rowTargets(p, row, selection, shared.frame());
+        if (!('select' in r)) {
+          toast(r.locked ? shared.locked : ROWS[row].without, 'info');
+          return;
+        }
+        if (r.select.length !== selection.length || ui().selectedTransition) ui().select(r.select);
+        ui().set({ workspace: 'edit', revealRow: row });
+        shared.uncover('right');
+      });
     },
 
     /** Take captions out of a subtitle file, chosen here. */
