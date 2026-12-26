@@ -232,6 +232,24 @@ test.describe('the shape of the picture', () => {
     expect(await fits(page)).toEqual(['blur', 'blur', 'blur']);
     await toast(page, 'blurred copies').getByRole('button', { name: 'Undo' }).click();
     expect(await fits(page)).toEqual(['contain', 'blur', 'contain']);
+
+    // Of several it is told and passed on only while they fit in one way.
+    const some = (which: number[]) =>
+      page.evaluate((which) => {
+        const { session, ui } = (window as any).tandem;
+        const videos = (Object.values(session.store.get().clips) as any[])
+          .filter((c) => c.type === 'video')
+          .sort((a, b) => a.start - b.start);
+        ui.getState().select(which.map((i) => videos[i].id));
+      }, which);
+    const others = panel.getByRole('button', { name: 'Use for all clips' });
+    await some([0, 1]);
+    await expect(panel.getByRole('button', { name: 'Fit —', exact: true })).toBeVisible();
+    await expect(others).toHaveCount(0);
+    await some([0, 2]);
+    await expect(panel.getByRole('button', { name: 'Fit Fit inside frame', exact: true })).toBeVisible();
+    await others.click();
+    expect(await fits(page)).toEqual(['contain', 'contain', 'contain']);
   });
 });
 

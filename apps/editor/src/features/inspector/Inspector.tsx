@@ -699,6 +699,9 @@ function TransformSection({ clips, settings }: { clips: Clip[]; settings: Projec
   const ids = clips.map((c) => c.id);
   const [linked, setLinked] = useState(true);
   const first = clips[0];
+  // Null where they do not fit in one way: there is none to show then, and none to give to the others.
+  const files = clips.filter((c) => c.type === 'video' || c.type === 'image');
+  const fit = files.every((c) => c.fit === files[0].fit) ? files[0]?.fit : null;
   const { width, height } = settings;
   const reset = () =>
     patchClips(ids, (c) => ({
@@ -798,7 +801,7 @@ function TransformSection({ clips, settings }: { clips: Clip[]; settings: Projec
       {(first.type === 'video' || first.type === 'image') && !clips.some(isCompound) && (
         <Row label="Fit">
           <Select<FitMode>
-            value={first.fit}
+            value={fit}
             options={[
               { value: 'contain', label: 'Fit inside frame' },
               { value: 'cover', label: 'Fill frame (crop)' },
@@ -809,7 +812,7 @@ function TransformSection({ clips, settings }: { clips: Clip[]; settings: Projec
             onChange={(fit) => patchClips(ids, { fit })}
           />
           {/* One that is stretched or has its own size is so because of that one picture. */}
-          {first.fit !== 'stretch' && first.fit !== 'none' && (
+          {fit && fit !== 'stretch' && fit !== 'none' && (
             <IconButton label="Use for all clips" onClick={() => cmd.fitLike(first.id)}>
               <CopyCheck />
             </IconButton>
