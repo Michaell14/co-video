@@ -33,7 +33,7 @@ function fixture(): Fixture {
   const p = applyEdits(emptyProject(), [
     { op: 'addTrack', track: v1 },
     { op: 'addTrack', track: v2 },
-    ...['fine', 'away', 'odd'].map((id) => ({ op: 'addAsset' as const, asset: asset(id) })),
+    ...['fine', 'away', 'odd', 'lost'].map((id) => ({ op: 'addAsset' as const, asset: asset(id) })),
   ]);
   return { p, v1, v2 };
 }
@@ -49,9 +49,12 @@ function add(p: Project, track: Track, assetId: string | null, start: number, in
   return applyEdits(p, [{ op: 'addClip', clip }]);
 }
 
-/** `away` is on neither this device nor a server, and `odd` is in a format nothing here decodes. */
-const faultOf = (a: Asset): PictureFault | null =>
-  a.id === 'away' ? 'offline' : a.id === 'odd' ? 'undecodable' : null;
+/**
+ * `away` is on neither this device nor a server, `odd` is in a format nothing here decodes, and the
+ * file of `lost` was moved or changed under the page.
+ */
+const FAULTS: Record<string, PictureFault> = { away: 'offline', odd: 'undecodable', lost: 'unreadable' };
+const faultOf = (a: Asset): PictureFault | null => FAULTS[a.id] ?? null;
 
 /** What the viewer says on a page that has a video decoder, as the test browser does. */
 const said = (p: Project, frame: number): string | null => {
@@ -70,6 +73,11 @@ describe('the picture that is missing', () => {
     expect(said(p, 119)).toBe('Media offline: away.mp4');
     expect(said(p, 120)).toBe('This browser cannot decode odd.mp4');
     expect(said(p, 180)).toBeNull();
+  });
+
+  it('tells a file that went away under the page from one that never came', () => {
+    const f = fixture();
+    expect(said(add(f.p, f.v1, 'lost', 0), 10)).toBe('Media offline: lost.mp4 can no longer be read');
   });
 
   it('speaks for the topmost of several, and looks past clips that have a picture or need no file', () => {

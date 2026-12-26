@@ -343,7 +343,8 @@
   background: var(--amber);
   animation: pulse 1s ease infinite;
 }
-.conn[data-uploads='running'] i {
+.conn[data-uploads='running'] i,
+.conn[data-device='saving'] i {
   animation: pulse 1s ease infinite;
 }
 .conn[data-uploads='stopped'] i {
@@ -356,12 +357,14 @@
 /* The work that seems to be shared is not reaching the server: said in the warning colour. */
 .conn[data-status='refused'],
 .conn[data-status='away'],
-.conn[data-status='unsaved'] {
+.conn[data-status='unsaved'],
+.conn[data-device='failed'] {
   color: var(--amber);
 }
 .conn[data-status='refused'] i,
 .conn[data-status='away'] i,
-.conn[data-status='unsaved'] i {
+.conn[data-status='unsaved'] i,
+.conn[data-device='failed'] i {
   background: var(--amber);
 }
 button.conn {

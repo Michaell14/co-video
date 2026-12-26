@@ -75,6 +75,7 @@ const LEFT_OUT = new Set([
   'palette',
   'guide',
   'shortcuts',
+  'guide',
   'comments',
   'safe-areas',
   'stats',

@@ -891,7 +891,7 @@ test.describe('media engine', () => {
     expect(odd[1].startsWith('[lut] odd-look')).toBe(true);
   });
 
-  test('a voiceover take whose capture breaks is reported and not kept', async ({ page }) => {
+  test('a voiceover take whose capture breaks is reported, with what there is of it', async ({ page }) => {
     const warnings: string[] = [];
     page.on('console', (m) => {
       if (m.type() === 'warning') warnings.push(m.text());
@@ -906,11 +906,16 @@ test.describe('media engine', () => {
       devices.getUserMedia = async function (constraints) {
         return (stream = await getUserMedia.call(this, constraints));
       };
+      type Take = Blob | null;
       const outcome = (rec: any) =>
         rec.stop().then(
           (blob: Blob) => blob.size,
           (err: Error) => err,
         );
+      const said = async (told: unknown[]) => {
+        for (const until = performance.now() + 5000; performance.now() < until && !told.length;)
+          await wait(50);
+      };
 
       // A take that runs its course.
       const good = await engine.VoiceRecorder.start();
@@ -925,16 +930,22 @@ test.describe('media engine', () => {
       // The microphone goes away in the middle of one.
       const lost = await engine.VoiceRecorder.start();
       const track = stream!.getAudioTracks()[0];
-      const told: Error[] = [];
-      lost.onError = (err: Error) => told.push(err);
-      await wait(400);
+      const told: { err: Error; take: Take }[] = [];
+      lost.onError = (err: Error, take: Take) => told.push({ err, take });
+      await wait(600);
       track.dispatchEvent(new Event('ended'));
       track.dispatchEvent(new Event('ended'));
-      const refused = await outcome(lost);
+      // Whoever stops it before they have heard of that has it as well.
+      const stopped = await outcome(lost);
+      await said(told);
       await lost.cancel();
+      const seconds = told[0]?.take
+        ? (await new AudioContext().decodeAudioData(await told[0].take.arrayBuffer())).duration
+        : 0;
       const unplugged = {
-        told: told.map((e) => e.message),
-        same: refused === told[0],
+        told: told.map(({ err }) => err.message),
+        seconds,
+        same: stopped === told[0]?.take?.size,
         released: track.readyState,
         level: lost.level(),
       };
@@ -948,9 +959,12 @@ test.describe('media engine', () => {
       };
       const broken = await engine.VoiceRecorder.start();
       const failed: Error[] = [];
-      broken.onError = (err: Error) => failed.push(err);
-      for (const until = performance.now() + 5000; performance.now() < until && !failed.length;)
-        await wait(50);
+      const takes: Take[] = [];
+      broken.onError = (err: Error, take: Take) => {
+        failed.push(err);
+        takes.push(take);
+      };
+      await said(failed);
       const rejected = await outcome(broken);
       (window as any).MediaStreamTrackProcessor = Processor;
       devices.getUserMedia = getUserMedia;
@@ -961,6 +975,7 @@ test.describe('media engine', () => {
         unplugged,
         source: {
           told: failed.map((e) => e.message),
+          takes,
           same: rejected === failed[0],
           cause: ((failed[0]?.cause as Error) ?? {}).message,
           released: stream!.getAudioTracks()[0].readyState,
@@ -970,14 +985,18 @@ test.describe('media engine', () => {
     expect(r.kept).toBeGreaterThan(44);
     expect(r.heard).toBe(0);
     expect(r.again).toBe('The recording has already ended.');
+    expect(r.unplugged.seconds).toBeGreaterThan(0.2);
     expect(r.unplugged).toEqual({
-      told: ['The microphone was disconnected, so the take was lost.'],
+      told: ['The microphone was disconnected.'],
+      seconds: expect.any(Number),
       same: true,
       released: 'ended',
       level: 0,
     });
     expect(r.source).toEqual({
-      told: ['The recording failed part-way, so the take was lost.'],
+      told: ['The recording broke off.'],
+      // Nothing had come of the microphone by then.
+      takes: [null],
       same: true,
       cause: 'device lost',
       released: 'ended',

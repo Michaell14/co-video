@@ -39,16 +39,20 @@ export class Capture {
   /** The sound cannot be read any further, or the worker broke: there will be no more of the take. */
   onError: ((cause: unknown) => void) | null = null;
   private last: (() => void) | null = null;
+  /** The worker broke, and answers nothing any more. */
+  private broken = false;
 
   private constructor(private readonly worker: Worker) {
     worker.onmessage = ({ data }: MessageEvent<Taken>) => {
       if (data.pieces.length) this.onPieces(data.pieces);
-      if (data.error) this.onError?.(data.error);
+      // In this order: whoever hears of the error ends the take, and that has an answer of its own.
       if (data.last) this.last?.();
+      if (data.error) this.onError?.(data.error);
     };
     worker.onerror = ({ message }) => {
-      this.onError?.(new Error(message));
+      this.broken = true;
       this.last?.();
+      this.onError?.(new Error(message));
     };
   }
 
@@ -82,8 +86,9 @@ export class Capture {
     this.worker.postMessage({ keep: true } satisfies Told);
   }
 
-  /** The take ends now. Resolves once all of it has been handed over. */
+  /** The take ends now. Resolves once all of it that can be had has been handed over. */
   end(): Promise<void> {
+    if (this.broken) return Promise.resolve();
     return new Promise((resolve) => {
       this.last = resolve;
       this.worker.postMessage({ keep: false } satisfies Told);
@@ -92,5 +97,6 @@ export class Capture {
 
   close(): void {
     this.worker.terminate();
+    this.last?.();
   }
 }

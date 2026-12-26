@@ -1062,6 +1062,11 @@ last of it. Browsers that hand no sound to a worker record through Mediabunny's
 `MediaStreamAudioTrackSource`, which on them loses sound only while the page stands still for longer
 than a buffer or two of 85 ms.
 
+A recording can end before anyone stops it: the microphone is unplugged, or writing the file fails.
+The recorder then finishes the file with what it has and hands it over with the reason
+(`VoiceRecorder.onError`), and `endTake` in `state/commands.ts` puts it where a take that was stopped
+would go. Leaving the project does the same (`keepVoiceover`).
+
 In the preview the mixer's reports reach the editor through `Player.onAudioProblem`. The timeline's
 media cache keeps them by clip and kind, a stretch or the rest (`TimelineMedia.heard`,
 `features/timeline/soundLoss.ts`). Each is kept as a place in the clip's file, found on the clip's
@@ -1084,9 +1089,9 @@ when it starts.
 
 ## 4. The editor (`apps/editor`)
 
-- **Session** owns everything that exists while a project is open: documents, IndexedDB
-  persistence, the sync providers, presence, media storage and the player. It also knows which server
-  the project is on (see "A server for each project" below).
+- **Session** owns everything that exists while a project is open: documents, their copy in IndexedDB
+  (see "What is stored on this device" below), the sync providers, presence, media storage and the
+  player. It also knows which server the project is on (see "A server for each project" below).
 - **Local state** (selection, zoom, tool, panels, the drag preview, which compound clips are open)
   lives in a small Zustand store and is never synced.
 - **Commands** (`state/commands.ts`) are the single implementation behind the keyboard, menus,
@@ -1298,25 +1303,25 @@ nothing is joined.
 
 **Publishing.** A project made on the device has an id of its own, and the server gives it another.
 So publishing is a move (`Session.publish`). The project is made on the server, both documents are
-stored under the new id, merged with what other tabs have stored of them, and read back, since a
-full database does not say that it kept nothing. Should that fail, the project on the server is
-taken back and the local one is as it was. Then the new entry goes on the list, a note of where the
-project went is left (`session/moves.ts`), the old entry goes, and the media follow. This order
-means that whoever hears of the note finds the project it leads to, and whoever sees the old entry
-go finds the note.
+stored under the new id, merged with what other tabs have stored of them. Should that fail, the
+project on the server is taken back and the local one is as it was. Then the new entry goes on the
+list, a note of where the project went is left (`session/moves.ts`), the old entry goes, and the
+media follow. This order means that whoever hears of the note finds the project it leads to, and
+whoever sees the old entry go finds the note.
 
 **Publishing with several tabs.** Other tabs may have the project open under its old id. Each of
 them hears of the note and goes after it (`Session.followMove`): it stops writing to the list,
-merges what it alone has into the new place, and opens the project there. Three Web Locks keep the
-tabs out of each other's way. `tandem.publish.<id>` lets one of them publish at a time, and one that
-had to wait finds the note and makes no second project. `tandem.move.<id>` lets one of them move the
-files. `tandem.open.<id>` is held by every session for as long as it has the project open, and the
-old copy is deleted by whoever gets that lock alone. That happens ten seconds after the move at the
-earliest (`deleteMoved`), because a browser can take a few seconds to put the new list on the disk.
-If the tab is closed before, the next start finishes the move (`sweepMoved`): it brings over what is
-there under the old id only, and leaves everything as it is when there is no room for it. On a page
-over plain HTTP there are no such locks. The old copy then goes after the ten seconds, and the note
-at a start an hour or more later.
+merges what it alone has into the new place, and opens the project there. When the device has no
+room for that, the new session gets it from the memory of the page (`carryDocs`). Three Web Locks
+keep the tabs out of each other's way. `tandem.publish.<id>` lets one of them publish at a time, and
+one that had to wait finds the note and makes no second project. `tandem.move.<id>` lets one of them
+move the files. `tandem.open.<id>` is held by every session for as long as it has the project open,
+and the old copy is deleted by whoever gets that lock alone. That happens ten seconds after the move
+at the earliest (`deleteMoved`), because a browser can take a few seconds to put the new list on the
+disk. If the tab is closed before, the next start finishes the move (`sweepLeftovers`): it brings
+over what is there under the old id only, and leaves everything as it is when there is no room for
+it. On a page over plain HTTP there are no such locks. The old copy then goes after the ten seconds,
+and the note at a start an hour or more later.
 
 The project list is one value in local storage that every tab writes, so each change is made to the
 list as storage has it at that moment (`readNow` in `session/registry.ts`). A tab that has not heard
@@ -1324,6 +1329,60 @@ of a move could still bring the old entry back, so an id with a note is left off
 project it leads to is on the list. And the tab that published puts the new entry back for two
 seconds should another tab's list lack it (`registry.insist`), because it holds the only link the
 owner has.
+
+**What is stored on this device.** Each document has a database of its own, and `DocStorage`
+(`session/docStorage.ts`) writes every change to it as one record. It is laid out as y-indexeddb
+lays it out, which wrote it before, so old projects open and an older build can still read new ones.
+The library was given up for three things that a project without a server depends on. A write that
+fails is known: `kept` is `failed` until the whole document has been stored after all, which is
+tried every few seconds. So is one that has not come to an end after ten seconds, or a database that
+has not opened after four while there is something to store. A database that does not answer is not
+an empty one: `isRead` stays false, the session shows a screen in place of the project
+(`SessionMeta.unread`), and what comes late opens it. And a tab can read what another one has added
+since (`readNew`). `DeviceCopy` holds the two documents of a project together. `isUnkept` says
+whether a failure matters to the person: it does not while a server has everything. A project that
+is left gets its last changes stored first (`finish`), and a toast says so when that comes to
+nothing.
+
+**Media on this device.** An imported file is played from where it lies and copied into OPFS in the
+background (`MediaStore.import`). The queue is one for the page, the smallest file first, and a file
+smaller than the one being written goes beside it. Until its copy is written, a file is at stake
+(`unsaved` in `session/mediaStore.ts`), whichever project is on the screen, and one that found no
+room is tried again every minute. A `File` is only an address, and what it leads to can go: the
+original is moved while it is copied, or the browser clears the device. A copy that was complete is
+used also when the original has gone since; one whose original was written to meanwhile is
+`changed`, and is told of. So the store reads a byte of a file before it hands it out
+(`readChecked`), and looks for the stored copy, then for the server. A decoder that fails on a file
+has the same asked (`MediaLibrary.doubt`). A file that is nowhere any more is `unreadable`, which is
+said apart from one that has not arrived. What a clip refers to is in use, also when the list of
+files no longer has it: such a file stays on the device, and `LostAssets` puts it back on the list
+when somebody deleted it while somebody else placed it. Files that nothing refers to are deleted as
+a project opens, unless another tab has it open (`openInOtherTabs`).
+
+**Two tabs with the same project on this device.** Without a server the tabs of a browser keep each
+other in step (`session/tabs.ts`). A tab stores its change and then says on the BroadcastChannel
+`tandem.project.<id>` that there is something new. The others read the new records from the
+database. So every change is written once, and a message that is missed costs nothing, as the next
+one brings both. A file that is still being copied is lent: the `File` itself goes over the channel,
+and the other tab finishes the copy if the first one is closed. A tab that crashes says no goodbye,
+so each one holds a lock `tandem.tab.<client>`, and whoever has heard from it waits for that. What
+comes from another tab is not an undo step of this one. A project on a server does not do any of
+this, since its tabs meet there.
+
+**Deleting a project that is open.** `deleteLocalProject` takes the project off the list, leaves a
+note (`session/deletions.ts`) and deletes the files once it gets the lock `tandem.open.<id>` alone.
+A tab that has the project open sees it leave the list and asks whether to keep it
+(`SessionMeta.offDevice`), and so does one that is reloaded meanwhile, which finds the note. A
+project that is on a server goes on from there without asking (`SessionMeta.leftDevice`): what is
+done in it is at stake while the server is out of reach. “Keep it” puts it back on the list and
+stores it anew, and whoever then gets the lock finds it there and leaves its files alone. The note
+lets the next start finish the deletion when no tab was left to do it.
+
+**Leaving.** Whoever has something under way that a page takes with it says so to `guardLeaving`
+(`session/leaving.ts`): a change that is not stored, an import, a recording, an export, an upload. The
+page has one `beforeunload` handler for all of them. Going to another screen is asked about only when
+that loses something (`features/editor/leaveProject.ts`): an export, or changes that no device and no
+server has. Copies go on in the background, and a recording is ended and kept.
 
 **The hosted build.** `pnpm build:hosted --url <address>` (`scripts/build-hosted.mjs`) makes one
 folder that any host of plain files can serve: the website, the hosted editor under `app/`, the

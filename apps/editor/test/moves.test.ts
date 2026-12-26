@@ -1,6 +1,7 @@
 /** Projects that go on under another id: the note that says where to, and who still has the old one open. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
+import { FakeDisk } from './disk';
 import { standInPage, type FakePage } from './strangers';
 
 const KEY = 'tandem.moved.v1';
@@ -10,34 +11,8 @@ let page: FakePage;
 // What the list says to the person comes from the components, which need a document.
 vi.mock('../src/ui/core', () => ({ toast: () => {} }));
 
-/** What the databases of a device hold, by name, and whether the disk takes any more. */
-const disk = vi.hoisted(() => ({ databases: new Map<string, Uint8Array[]>(), full: false }));
-
-/** The documents on that disk. Like the real thing it says nothing of a write that found no room. */
-vi.mock('y-indexeddb', () => ({
-  IndexeddbPersistence: class {
-    synced = false;
-    readonly whenSynced: Promise<void>;
-    constructor(
-      private readonly name: string,
-      private readonly doc: Y.Doc,
-    ) {
-      this.whenSynced = Promise.resolve().then(() => {
-        for (const update of disk.databases.get(name) ?? []) Y.applyUpdate(doc, update, this);
-        this.write(Y.encodeStateAsUpdate(doc));
-        this.synced = true;
-        doc.on('update', this.write);
-      });
-    }
-    private readonly write = (update: Uint8Array): void => {
-      if (!disk.full) disk.databases.set(this.name, [...(disk.databases.get(this.name) ?? []), update]);
-    };
-    async destroy(): Promise<void> {
-      await this.whenSynced;
-      this.doc.off('update', this.write);
-    }
-  },
-}));
+/** The databases of this device. */
+const disk = new FakeDisk();
 
 /** A document with some words in it, going on from what is in `before`. */
 function saying(words: string[], before?: Uint8Array): Uint8Array {
@@ -49,7 +24,7 @@ function saying(words: string[], before?: Uint8Array): Uint8Array {
 /** The words that are stored for a project. */
 function words(id: string, kind = 'project'): string[] {
   const doc = new Y.Doc();
-  for (const update of disk.databases.get(`tandem:${id}:${kind}`) ?? []) Y.applyUpdate(doc, update);
+  for (const update of disk.updates(`tandem:${id}:${kind}`)) Y.applyUpdate(doc, update);
   return Array.from(doc.getMap('words').keys()).sort();
 }
 
@@ -87,8 +62,7 @@ async function load(locks: unknown = new FakeLocks()) {
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
 
 afterEach(() => {
-  disk.databases.clear();
-  disk.full = false;
+  disk.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -208,22 +182,24 @@ describe('deleting what is left of it', () => {
     expect(await onceClosed('other', gone)).toBe(true);
   });
 
-  /** The editor's own way to delete it, with databases that only write down which of them went. */
+  /** The editor's own way to delete it. */
   async function loadProjects() {
     const { moves, holdOpen } = await load();
-    const databases: string[] = [];
-    vi.stubGlobal('indexedDB', {
-      deleteDatabase(name: string) {
-        databases.push(name);
-        disk.databases.delete(name);
-        const request: { onsuccess?: () => void } = {};
-        queueMicrotask(() => request.onsuccess?.());
-        return request;
-      },
-    });
+    disk.install();
     const { registry } = await import('../src/session/registry');
-    const { arrived, deleteMoved, mergeStored, sweepMoved } = await import('../src/session/projects');
-    return { moves, holdOpen, databases, registry, arrived, deleteMoved, mergeStored, sweepMoved };
+    const { arrived, deleteLocalProject, deleteMoved, mergeStored, sweepLeftovers } =
+      await import('../src/session/projects');
+    return {
+      moves,
+      holdOpen,
+      databases: disk.deleted,
+      registry,
+      arrived,
+      deleteLocalProject,
+      deleteMoved,
+      mergeStored,
+      sweepLeftovers,
+    };
   }
 
   it('waits until every tab must have heard of it and the list must be on the disk', async () => {
@@ -247,15 +223,15 @@ describe('deleting what is left of it', () => {
   });
 
   it('is made up for at the next start, unless the new project was never stored', async () => {
-    const { moves, holdOpen, databases, registry, sweepMoved } = await loadProjects();
+    const { moves, holdOpen, databases, registry, sweepLeftovers } = await loadProjects();
     const at = (ms: number) => ({ to: 'new', at: Date.now() - ms });
     page.storage.setItem(LIST, JSON.stringify([{ id: 'old' }]));
     // It may be on its way to the list this very moment, from the tab that publishes it.
     page.storage.setItem(KEY, JSON.stringify({ old: at(100) }));
-    await sweepMoved();
+    await sweepLeftovers();
     expect(moves.to('old')).toBe('new');
     page.storage.setItem(KEY, JSON.stringify({ old: at(60_000) }));
-    await sweepMoved();
+    await sweepLeftovers();
     expect(databases).toEqual([]);
     expect(moves.list()).toEqual([]);
     expect(registry.get('old')).toBeDefined();
@@ -264,7 +240,7 @@ describe('deleting what is left of it', () => {
     page.storage.setItem(KEY, JSON.stringify({ old: at(60_000), young: at(1000), open: at(60_000) }));
     holdOpen('open');
     await settle();
-    await sweepMoved();
+    await sweepLeftovers();
     expect(databases.filter((name) => name.endsWith('project'))).toEqual([
       'tandem:old:project',
       'tandem:young:project',
@@ -276,17 +252,17 @@ describe('deleting what is left of it', () => {
   async function leftBehind() {
     const all = await loadProjects();
     const copied = saying(['one']);
-    disk.databases.set('tandem:old:project', [saying(['late'], copied)]);
-    disk.databases.set('tandem:old:review', [saying(['a comment'])]);
-    disk.databases.set('tandem:new:project', [saying(['since'], copied)]);
+    disk.set('tandem:old:project', [saying(['late'], copied)]);
+    disk.set('tandem:old:review', [saying(['a comment'])]);
+    disk.set('tandem:new:project', [saying(['since'], copied)]);
     page.storage.setItem(LIST, JSON.stringify([{ id: 'new' }]));
     page.storage.setItem(KEY, JSON.stringify({ old: { to: 'new', at: Date.now() - 60_000 } }));
     return all;
   }
 
   it('brings along first what a tab changed that was closed before it had heard of the move', async () => {
-    const { arrived, databases, moves, sweepMoved } = await leftBehind();
-    void sweepMoved();
+    const { arrived, databases, moves, sweepLeftovers } = await leftBehind();
+    void sweepLeftovers();
     // Whoever opens the project meanwhile waits for it.
     await arrived('new');
     expect(words('new')).toEqual(['late', 'one', 'since']);
@@ -296,14 +272,14 @@ describe('deleting what is left of it', () => {
   });
 
   it('waits for another time when there is no room for that', async () => {
-    const { databases, moves, registry, sweepMoved } = await leftBehind();
+    const { databases, moves, registry, sweepLeftovers } = await leftBehind();
     disk.full = true;
-    await sweepMoved();
+    await sweepLeftovers();
     expect(databases).toEqual([]);
     expect(words('old')).toEqual(['late', 'one']);
     expect(moves.to('old')).toBe('new');
     disk.full = false;
-    await sweepMoved();
+    await sweepLeftovers();
     expect(words('new')).toEqual(['late', 'one', 'since']);
     expect(databases).toEqual(['tandem:old:project', 'tandem:old:review']);
 
@@ -311,8 +287,8 @@ describe('deleting what is left of it', () => {
     page.otherTab(LIST, '[]');
     page.storage.setItem(KEY, JSON.stringify({ gone: { to: 'new', at: 1 } }));
     disk.databases.clear();
-    disk.databases.set('tandem:gone:project', [saying(['one'])]);
-    await sweepMoved();
+    disk.set('tandem:gone:project', [saying(['one'])]);
+    await sweepLeftovers();
     expect(Array.from(disk.databases.keys())).toEqual([]);
     expect(registry.list()).toEqual([]);
   });
@@ -322,7 +298,7 @@ describe('deleting what is left of it', () => {
     const doc = new Y.Doc();
     Y.applyUpdate(doc, saying(['one']));
     disk.full = true;
-    await expect(mergeStored('new', 'project', doc)).rejects.toThrow('no room');
+    await expect(mergeStored('new', 'project', doc)).rejects.toThrow('Is there room left on it?');
     disk.full = false;
     await mergeStored('new', 'project', doc);
     expect(words('new')).toEqual(['one']);
@@ -335,6 +311,44 @@ describe('deleting what is left of it', () => {
     Y.applyUpdate(doc, steps[2]);
     await mergeStored('new', 'project', doc);
     expect(words('new')).toEqual(['a', 'one']);
+  });
+
+  it('leaves the files of a deleted project to the tab that has it open, and to whoever keeps it there', async () => {
+    const { holdOpen, databases, registry, deleteLocalProject, sweepLeftovers } = await loadProjects();
+    const NOTE = 'tandem.deleted.v1';
+    registry.upsert({ id: 'p' });
+    const release = holdOpen('p');
+    await settle();
+    await deleteLocalProject('p');
+    expect(listed()).toEqual([]);
+    expect(databases).toEqual([]);
+    expect(page.storage.getItem(NOTE)).toBe('["p"]');
+    // Somebody opens the editor in one more tab.
+    await sweepLeftovers();
+    expect(databases).toEqual([]);
+    // Kept there: it is on the list again when that tab lets go of it.
+    registry.upsert({ id: 'p' });
+    release();
+    await settle();
+    expect(databases).toEqual([]);
+    expect(page.storage.getItem(NOTE)).toBeNull();
+
+    // Not kept, the files go as soon as nobody has it open.
+    const again = holdOpen('p');
+    await settle();
+    await deleteLocalProject('p');
+    again();
+    await settle();
+    expect(databases).toEqual(['tandem:p:project', 'tandem:p:review']);
+    expect(page.storage.getItem(NOTE)).toBeNull();
+  });
+
+  it('deletes at the next start what no tab was left to delete', async () => {
+    const { databases, sweepLeftovers } = await loadProjects();
+    page.storage.setItem('tandem.deleted.v1', '["p", 7]');
+    await sweepLeftovers();
+    expect(databases).toEqual(['tandem:p:project', 'tandem:p:review']);
+    expect(page.storage.getItem('tandem.deleted.v1')).toBeNull();
   });
 
   it('cannot tell in a browser without locks', async () => {

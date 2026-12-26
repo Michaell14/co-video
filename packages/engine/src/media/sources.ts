@@ -655,6 +655,7 @@ class VideoCursor {
       } catch (err) {
         if (id === this.pumpId && !this.disposed) {
           console.warn('[video] decode error', err);
+          this.library.doubt(this.assetId);
           this.cause = describeCause(err);
           this.pumping = false;
           this.pumpEnded = true;
@@ -714,7 +715,10 @@ class VideoCursor {
         }
         complete = true;
       } catch (err) {
-        if (id === this.pumpId && !this.disposed) console.warn('[video] decode error', err);
+        if (id === this.pumpId && !this.disposed) {
+          console.warn('[video] decode error', err);
+          this.library.doubt(this.assetId);
+        }
       }
       // Whoever superseded this run has taken its frames with it.
       if (id !== this.pumpId || this.disposed) return;

@@ -262,7 +262,8 @@ For the address it uses `cloudflared`, and asks before it downloads that. It end
   plays, through whichever decoder the file is on, and a stretch that would not decode does not
   count
 - **Voiceover recording** straight onto the timeline: the take lands on a free track where the
-  playhead was, as an uncompressed, sample-accurate WAV
+  playhead was, as an uncompressed, sample-accurate WAV. A take is kept whatever ends it: when the
+  microphone is unplugged or you leave the project, what was recorded until then is in the project
 - The same mixer graph renders the preview and the export, so what you hear is what you deliver
 
 ### Multiplayer
@@ -335,7 +336,24 @@ For the address it uses `cloudflared`, and asks before it downloads that. It end
   under the sentence what the decoder said, as text that can be copied
 - Streams straight to disk, so file size is not limited by memory. “Cancel export” works until the
   file is finished: only the last step, saving it where you chose, cannot be stopped. Leaving the
-  project cancels a running export
+  project ends a running export, and asks first
+
+### Your work on this device
+
+- Every change is stored in the browser as it is made, and the top bar says whether it is. When the
+  device is full or does not take it, a notice stays until everything is stored. The editor tries
+  again by itself, and “Save project file” gives you a copy meanwhile
+- Imported files are usable at once and are copied to the device in the background, the smallest
+  first, with the progress in the top bar. One that finds no room is marked and tried again. One that
+  is moved or changed before it is copied is said to be, and can be relinked. One that another program
+  writes to while it is copied is said to be as well, as its copy may be damaged
+- Closing or reloading the page asks first while something is not saved, or is being imported,
+  recorded, exported or uploaded for others
+- The same project open in two tabs of one browser is one project: each tab shows what the other
+  does, media included, and undoes only its own steps. Deleted in one tab, it can still be kept in the
+  other. A shared project goes on there from its server, and a notice says so when that is out of reach
+- A project that the browser does not hand over is never shown as an empty one: a screen says so and
+  opens it as soon as it is there
 
 ## Keyboard
 
@@ -826,6 +844,10 @@ Three ideas carry most of the weight:
   empty clips and offers to restore or discard what is inside, as clips that have lost their track.
 - Keyframes ease by preset; there is no curve editor with bezier handles.
 - No multicam, no motion tracking, no AI features. Not yet.
+- The browser words the question it asks before a page is closed, and asks it only on a page you have
+  clicked or typed on. Browsers on phones often close a page without asking.
+- Two tabs that are open on the same project on this device each have their own playhead, selection and
+  undo. An import that one tab undoes while the other has a clip of it stays in the project.
 - A change of frame rate re-times what the project holds at that moment. Edits a collaborator made
   offline at the old rate arrive with their old frame numbers when they reconnect.
 - Proxies are made and kept per device; collaborators each create their own. HDR sources are not
