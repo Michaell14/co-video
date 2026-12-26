@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InputAudioTrack, WrappedAudioBuffer } from 'mediabunny';
+import type { SoundTrouble } from '../src/audio/sound';
 
 const RATE = 44100;
 const BLOCK = 1024;
@@ -338,6 +339,29 @@ describe('Sound', () => {
     const without = await read(alone, 0, 260 * PACKET);
     expect(without.given).toEqual(range(0, 200));
     expect(without.told).toEqual(['stretch from 200: EncodingError: Packet 200 is damaged.']);
+  });
+
+  it('says of a file that was cut off that the rest is not in it, whoever asks for it', async () => {
+    // A hundred packets are in the file, which is known, and four hundred are asked for.
+    const fake = track({ packets: 100 });
+    const ends = 100 * PACKET;
+    const reads = async (from?: number, to?: number) => {
+      const sound = new Sound('file', fake as unknown as InputAudioTrack, undefined, ends);
+      const told: SoundTrouble[] = [];
+      let given = 0;
+      for await (const _ of sound.buffers(from, to, (t) => told.push(t))) given++;
+      return { given, told };
+    };
+    const cut = [{ lost: 'rest', from: ends, cause: '', cut: true }];
+    expect(await reads()).toEqual({ given: 100, told: cut });
+    expect(await reads(50 * PACKET, 400 * PACKET)).toEqual({ given: 50, told: cut });
+    expect(fake.starts).toEqual([0, 50]);
+    // Behind the end nothing is looked for: the search would begin at the front of the file.
+    expect(await reads(200 * PACKET, 300 * PACKET)).toEqual({ given: 0, told: cut });
+    expect(fake.starts).toEqual([0, 50]);
+    // What is there is whole, and an end that is missed by a hair is not worth a word.
+    expect(await reads(0, 90 * PACKET)).toMatchObject({ told: [] });
+    expect(await reads(0, 105 * PACKET)).toMatchObject({ told: [] });
   });
 
   it('lets the end of the file itself through', async () => {

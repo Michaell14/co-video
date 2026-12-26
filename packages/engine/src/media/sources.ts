@@ -18,13 +18,14 @@
  * `getTexture` is synchronous and returns whatever is ready. `prepare` kicks off the work for a frame
  * and — in exact mode — resolves only once every layer has precisely the right picture.
  */
-import { VideoSampleSink, type VideoSample } from 'mediabunny';
+import { EncodedPacketSink, VideoSampleSink, type VideoSample } from 'mediabunny';
 
 type PlaneLayout = { offset: number; stride: number };
 import {
   isHdrMode,
   isHdrSpace,
   resolveInputSpace,
+  sourceTimeAt,
   type Clip,
   type ClipLayer,
   type FrameDesc,
@@ -34,8 +35,11 @@ import type { Glx } from '../gl/glx';
 import type { SourceProvider, TextureSource } from '../gl/compositor';
 import { parseCubeLut } from '../gl/grade';
 import { fontEpoch, fontSpec, generatorKey, onFontsLoaded, rasterizeGenerator } from '../generators';
-import { describeCause } from './cause';
+import { describeCause, isReadFailure } from './cause';
+import { CUT_SHORT, lastByIndex } from './cutoff';
 import type { MediaFault, MediaLibrary, OpenMedia } from './library';
+import { PictureLosses, type PictureLoss } from './losses';
+import { isVector, openStill } from './stills';
 
 const EPS = 1e-4;
 const MIB = 1024 * 1024;
@@ -59,7 +63,17 @@ const STARVED_MS = 600;
 const CONFIRM_MS = 250;
 /** A decoder that stops before its first frame is started again after these waits, then given up on. */
 const RESTART_MS = [100, 400];
-/** A frame further than this (seconds) from where a decoder gave up is in another part of the file. */
+/** Behind a stretch that does not decode, decoding starts again this long (seconds) before it is reached. */
+const RESUME_LEAD = 1.5;
+/**
+ * Behind a stretch that does not decode, a decoder is started at the next key frame, and when that
+ * gives nothing at the one after it. After a few of them the starts lie twice as far apart (seconds)
+ * each time, and in the end the rest of the file is given up on: about a minute of damage, and
+ * never more starts than this however many key frames a file has.
+ */
+const CLOSE_STARTS = 3;
+const FRUITLESS_STARTS = 10;
+/** A frame further than this (seconds) from where a file was given up on is in another part of it. */
 const ELSEWHERE = 1.5;
 /**
  * Decoders a viewer at rest keeps although no clip in the picture uses them: the ones used last.
@@ -88,11 +102,30 @@ export interface SourceProblem {
    * `missing`: the file is neither on this device nor on the server. `unreadable`: it is there but
    * could not be opened (damaged, not media, refused by the server). `undecodable`: it opens, and
    * this browser cannot decode what is in it. `timeout`: the frame did not arrive in time.
-   * `decode-error`: decoding stopped part-way through the file, or would not start there at all.
+   * `decode-error`: the frame lies in a stretch of the file that would not decode, or behind the
+   * end of a file that was cut off.
    */
   reason: SourceFault;
+  /**
+   * Of a `decode-error`, what the clip is without. `stretch`: a part of its picture, which is back
+   * at a later key frame. `rest`: everything from there to the end of the clip.
+   */
+  lost?: 'stretch' | 'rest';
+  /** Of a `decode-error`, where in the file it begins (seconds): the same for every frame that is lost to it. */
+  from?: number;
   /** Of a `decode-error`, what the decoder said when it stopped, if it said anything. */
   cause?: string;
+  /** Of a `decode-error`: nothing is wrong with the picture but that the file was cut off before it. */
+  cut?: true;
+}
+
+/**
+ * A stretch of the file that a cursor found no picture for, in the cursor's times. While it lasts
+ * the last good frame in front of it stays up.
+ */
+interface Hole extends PictureLoss {
+  /** It was the file that could not be read, which says nothing about what is in it. */
+  unread?: true;
 }
 
 /**
@@ -101,6 +134,9 @@ export interface SourceProblem {
  * more than a third of a frame — in the future.
  */
 const tolerance = (s: VideoSample): number => Math.min(0.002, Math.max(s.duration, 0.004) * 0.33);
+
+/** Where the picture of `s` ends. Some containers give the last frames of a cluster no duration. */
+const endOf = (s: VideoSample): number => s.timestamp + Math.max(s.duration, 0.001);
 
 // ─────────────────────────────────────────────────── high bit-depth planes ──
 
@@ -165,27 +201,23 @@ class VideoCursor {
   pass = 0;
   /** Counts uploads into `tex`, so work derived from its pixels is redone only when they change. */
   version = 0;
-  /**
-   * Why there is no picture: the file cannot be found (asked for again shortly), opened or decoded,
-   * or its decoder gave up before the first frame (`decode-error`, see `stopped`).
-   */
-  problem: MediaFault | 'undecodable' | 'decode-error' | null = null;
-  /** What the decoder said when it last stopped with an error: see `describeCause`. */
-  cause: string | null = null;
+  /** Why there is no picture: the file cannot be found (asked for again shortly), opened or decoded. */
+  problem: MediaFault | 'undecodable' | null = null;
 
   private media: OpenMedia | null = null;
   private sink: VideoSampleSink | null = null;
-  /** Decoded frames in presentation order, without gaps. */
+  /** Decoded frames in presentation order, without gaps but for `holes`. */
   private buffer: VideoSample[] = [];
+  /** Where the decoding that filled `buffer` found nothing it could decode, in the order of the file. */
+  private holes: Hole[] = [];
   /** Going backwards: the run being decoded in front of `buffer`, and where it starts. */
   private incoming: { from: number; frames: VideoSample[] } | null = null;
   /** Start of a buffer in front of which no run could be had: there is none, or it does not decode. */
   private floor = -1;
   private pumpId = 0;
   private pumping = false;
+  /** The file ended, and with it the frames. */
   private pumpEnded = false;
-  /** Decoding stopped with an error before the end of the file. */
-  private broken = false;
   private want = 0;
   /** The pump in flight yields frames from `pumpFrom` on and was started to reach `pumpTo`. */
   private pumpFrom = 0;
@@ -193,9 +225,11 @@ class VideoCursor {
   private pumpStartedAt = 0;
   /** Decoders in a row that stopped before their first frame. */
   private failures = 0;
+  /** And how many of them, once waiting had not helped, were started at another place of the file. */
+  private fruitless = 0;
   /** No decoder is started before this time (`performance.now()`): the last one has just failed. */
   private holdUntil = 0;
-  /** Where the decoder gave up, or the time a viewer at rest has asked for last since then. */
+  /** Where the file was given up on, or the time a viewer at rest has asked for last since then. */
   private gaveUpAt = 0;
   private uploadedTs = NaN;
   private waiters: (() => void)[] = [];
@@ -223,6 +257,8 @@ class VideoCursor {
     readonly assetId: string,
     /** Per asset, how many decoded frames its decoder lets go unreturned: shared by its cursors. */
     private readonly limits: Map<string, number>,
+    /** What is known to be missing of each file's picture: what is found here is written there. */
+    private readonly losses: PictureLosses,
     private readonly onFrame: () => void,
   ) {
     this.tex = glx.createTexture();
@@ -348,6 +384,9 @@ class VideoCursor {
         this.problem = null;
         this.media = m;
         this.sink = new VideoSampleSink(m.video);
+        // Said at once, not when the playhead gets there.
+        if (m.videoEnds !== null)
+          this.losses.lose(this.assetId, { from: m.videoEnds, to: Infinity, cut: true });
         this.request(this.want);
         return;
       }
@@ -388,12 +427,36 @@ class VideoCursor {
     // ends. Without it a frame would also "cover" the instant its successor starts, and an export
     // that outran the decoder would repeat a frame.
     if (t + tolerance(s) < s.timestamp + s.duration) return true;
-    // The last frame of a file has no successor, so it holds for any later time.
-    return this.pumpEnded;
+    // The last frame of a file has no successor, so it holds for any later time. The last one in
+    // front of a stretch that does not decode stands in for that stretch, and for no more than that.
+    return this.pumpEnded || this.holeAt(t) !== null;
+  }
+
+  /** The stretch without a picture that `t` lies in, if it is in one. */
+  private holeAt(t: number): Hole | null {
+    for (const h of this.holes) if (t >= h.from - EPS && t + 0.002 < h.to) return h;
+    return null;
+  }
+
+  /**
+   * Why the picture at `t` is not the one the file should have there, when it is not, for a clip
+   * whose last frame is the one at `last`.
+   */
+  lossAt(t: number, last: number): Pick<SourceProblem, 'lost' | 'from' | 'cause' | 'cut'> | null {
+    const h = this.holeAt(t);
+    if (!h) return null;
+    return {
+      lost: this.holeAt(last) === h ? 'rest' : 'stretch',
+      from: h.from,
+      ...(h.cause && { cause: h.cause }),
+      ...(h.cut && { cut: h.cut }),
+    };
   }
 
   /** Whether the running decode pipeline will produce (or already holds) the frame for `t`. */
   private inRange(t: number): boolean {
+    // Nothing better is to be had there, however often it is tried.
+    if (this.holeAt(t)) return true;
     // Further than this past the frames in hand, a fresh seek is quicker than decoding up to `t`.
     const reach = this.reverse ? 0.05 : 1.5;
     const first = this.buffer[0];
@@ -412,13 +475,12 @@ class VideoCursor {
   /**
    * How well this cursor, running as it is, would serve a clip that wants the frame at `t` with the
    * time moving the given way: 2 when it holds that frame, 1 when its decoder is on the way there,
-   * 0 when it would have to seek like a new one. A decoder that stopped on an error serves nobody
-   * else: past its last frame it holds that frame in place of the ones it could not decode, which
-   * is the fate of the clip that ran into the damage and not of one that plays a sound part of the
-   * same file.
+   * 0 when it would have to seek like a new one. Where it found nothing to decode it serves nobody
+   * else: that is the fate of the clip that ran into the damage, and one that has not may find that
+   * it was the decoder that failed and not the file.
    */
   serves(t: number, reverse: boolean): 0 | 1 | 2 {
-    if (this.disposed || this.problem || this.broken || reverse !== this.reverse) return 0;
+    if (this.disposed || this.problem || this.holeAt(t) || reverse !== this.reverse) return 0;
     if (!this.inRange(t)) return 0;
     return this.covers(t) ? 2 : 1;
   }
@@ -432,7 +494,7 @@ class VideoCursor {
       this.open();
       return;
     }
-    if (this.problem === 'decode-error') {
+    if (this.givenUp(t)) {
       // Frames asked for in order (playback, an export) go on from the one that would not decode
       // and share its fate, however far a fast clip moves through its file from one to the next:
       // nothing is started for them. Damage is often local though. A viewer at rest that asks for
@@ -442,8 +504,10 @@ class VideoCursor {
       const near = Math.abs(t - this.gaveUpAt) <= ELSEWHERE;
       this.gaveUpAt = t;
       if (near) return;
-      this.problem = null;
       this.failures = 0;
+      this.fruitless = 0;
+      this.startPump(t);
+      return;
     }
     if (this.inRange(t)) {
       this.trim();
@@ -458,25 +522,10 @@ class VideoCursor {
     this.startPump(t);
   }
 
-  /**
-   * The decoder stopped without a single frame: it threw, or had nothing to give. Started again at
-   * once it does the same, and whoever waits for its picture asks again as soon as it has stopped,
-   * so each new start waits longer than the one before, and after the last of them the file is
-   * taken as one that does not decode here. Whoever is waiting is told when a wait is over.
-   */
-  private stopped(): void {
-    const wait = RESTART_MS[this.failures++];
-    if (wait === undefined) {
-      this.problem = 'decode-error';
-      this.gaveUpAt = this.want;
-      return;
-    }
-    this.holdUntil = performance.now() + wait;
-    if (this.retry) clearTimeout(this.retry);
-    this.retry = setTimeout(() => {
-      this.retry = null;
-      this.notify();
-    }, wait);
+  /** Whether `t` lies in a rest of the file that no decoder is started for any more. */
+  private givenUp(t: number): boolean {
+    const h = this.holeAt(t);
+    return !!h && h.to === Infinity && !h.cut && !this.pumping;
   }
 
   /** The most decoded frames this cursor's decoder has been seen to spare (see `starved`). */
@@ -517,8 +566,13 @@ class VideoCursor {
       drop = Math.max(0, cur - this.maxHistory());
       while (drop < cur && this.buffer[drop].timestamp < this.want - this.history - EPS) drop++;
     }
+    if (drop <= 0) return;
     for (let i = 0; i < drop; i++) this.buffer[i].close();
-    if (drop > 0) this.buffer.splice(0, drop);
+    this.buffer.splice(0, drop);
+    // The frame that stood in for a stretch without a picture goes, and the stretch with it: whoever
+    // comes back to it starts anew.
+    const { timestamp } = this.buffer[0];
+    this.holes = this.holes.filter((h) => h.to > timestamp + EPS);
   }
 
   /** How far behind `t` a new decode run should start. */
@@ -611,26 +665,61 @@ class VideoCursor {
     const id = ++this.pumpId;
     for (const s of this.buffer) s.close();
     this.buffer = [];
+    this.holes = [];
     this.dropIncoming();
     this.floor = -1;
     this.pumping = true;
     this.pumpEnded = false;
-    this.broken = false;
-    this.cause = null;
     this.pumpStartedAt = performance.now();
     this.resume?.();
-    this.pumpFrom = Math.max(0, t - lead);
     this.pumpTo = t;
-    void (async () => {
+    // Behind the place where a file was cut off there is nothing to start on, and the search for it
+    // would begin at the front of the file. The last frame there is comes from just before it.
+    const end = this.media!.videoEnds;
+    void this.pump(id, Math.max(0, (end === null ? t : Math.min(t, end - EPS)) - lead));
+  }
+
+  /**
+   * Fill the buffer from `from` on, for as long as this is the current pump. Where the decoder
+   * stops on an error, or gives nothing, that costs the stretch up to the next key frame it starts
+   * from again: the frames of a key frame need none of what comes before it. A stretch that is
+   * passed over is noted in `holes`, and decoding goes on behind it when the playhead comes near.
+   */
+  private async pump(id: number, from: number): Promise<void> {
+    const current = () => id === this.pumpId && !this.disposed;
+    let start = from;
+    /** The stretch behind which this start was put, until it gives a frame. */
+    let hole = null as Hole | null;
+    /** A key frame that gives nothing, while the last good frame in front of it is looked for. */
+    let dead = null as Hole | null;
+    for (;;) {
+      this.pumpFrom = start;
+      this.pumpTo = Math.max(this.pumpTo, start);
       let delivered = false;
+      let failure: { err: unknown } | null = null;
       try {
-        for await (const sample of this.frames(id, this.pumpFrom)) {
+        for await (const sample of this.frames(id, start)) {
+          if (!delivered && start + tolerance(sample) < sample.timestamp) {
+            // A frame is on screen at any time from the first on, so what should be there has been
+            // left out: a key frame can be so damaged that it is not taken for one any more.
+            hole = { ...hole, from: hole?.from ?? (await this.keyAt(start)), to: sample.timestamp };
+            if (!current()) {
+              sample.close();
+              return;
+            }
+            this.holes = [];
+            this.passOver(hole);
+          }
           delivered = true;
           this.failures = 0;
+          this.fruitless = 0;
+          this.losses.shown(this.assetId, sample.timestamp, endOf(sample));
+          hole = null;
           this.buffer.push(sample);
           this.trim();
-          this.notify();
-          if (id !== this.pumpId || this.disposed) return;
+          // On the way there from a key frame further back it is not yet a picture to look at.
+          if (sample.timestamp >= from - EPS) this.notify();
+          if (!current()) return;
           if (!this.inRange(this.want)) {
             // The playhead moved on while this seek was in flight. Before going after the next
             // one, put this picture up if it is closer to the playhead than the one on screen: a
@@ -640,31 +729,146 @@ class VideoCursor {
             return;
           }
           // Back-pressure: wait while we are far enough ahead of what is being asked for.
-          while (id === this.pumpId && !this.disposed && this.full()) {
-            await new Promise<void>((r) => (this.resume = r));
-            this.resume = null;
-          }
-          if (id !== this.pumpId || this.disposed) return;
-        }
-        if (id === this.pumpId && !this.disposed) {
-          this.pumpEnded = true;
-          this.pumping = false;
-          if (!delivered) this.stopped();
-          this.notify();
+          while (current() && this.full()) await this.resumed();
+          if (!current()) return;
         }
       } catch (err) {
-        if (id === this.pumpId && !this.disposed) {
-          console.warn('[video] decode error', err);
-          this.library.doubt(this.assetId);
-          this.cause = describeCause(err);
-          this.pumping = false;
-          this.pumpEnded = true;
-          this.broken = true;
-          if (!delivered) this.stopped();
-          this.notify();
-        }
+        if (!current()) return;
+        console.warn('[video] decode error', err);
+        this.library.doubt(this.assetId);
+        failure = { err };
       }
-    })();
+      if (!current()) return;
+      if (delivered && !failure) {
+        // That is the end of the file, unless there should be more of it.
+        const cut = await this.cutOffAt();
+        if (!current()) return;
+        if (cut !== null) this.passOver({ from: cut, to: Infinity, cut: true });
+        this.pumpEnded = true;
+        break;
+      }
+
+      const cause = failure ? { cause: describeCause(failure.err) } : {};
+      if (delivered) {
+        const last = this.buffer[this.buffer.length - 1];
+        const next = await this.keyAfter(last.timestamp);
+        // Looked for from a key frame further back, it has only come up to the one known to be dead.
+        hole = { ...cause, ...dead, from: endOf(last), to: dead && next >= dead.from - EPS ? dead.to : next };
+      } else if (hole) {
+        // The key frame behind the damage is damaged too.
+        const n = ++this.fruitless - CLOSE_STARTS;
+        hole.to =
+          this.fruitless > FRUITLESS_STARTS
+            ? Infinity
+            : await this.keyAfter(hole.to, n > 0 ? hole.to + 2 ** n / 8 : hole.to);
+      } else if (dead) {
+        // There is no picture in front of it either.
+        hole = { ...dead, from: start };
+      } else {
+        // The decoder threw before its first frame, or had nothing to give. Started again at once it
+        // does the same, so each new start waits longer than the one before. They begin at the key
+        // frame: when it is damage that lies between that and the frame that was asked for, what
+        // comes before the damage is found with them. Where damage is known of, nothing is waited for.
+        const at = start;
+        const known = this.losses.of(this.assetId).some((l) => at >= l.from - 0.25 && at < l.to);
+        const wait = known ? 0 : RESTART_MS[this.failures];
+        if (wait) {
+          this.failures++;
+          this.holdUntil = performance.now() + wait;
+          await new Promise((resolve) => setTimeout(resolve, wait));
+          if (!current()) return;
+          if (!this.inRange(this.want)) {
+            this.startPump(this.want);
+            return;
+          }
+        }
+        const { videoEnds } = this.media!;
+        const wanted = videoEnds === null ? this.want : Math.min(this.want, videoEnds - EPS);
+        const key = await this.keyAt(Math.max(start, wanted));
+        if (!current()) return;
+        if (wait || (known && Math.abs(key - start) > EPS)) {
+          start = key;
+          continue;
+        }
+        const found: Hole = { ...cause, from: key, to: await this.keyAfter(key) };
+        if (!current()) return;
+        if (++this.fruitless > FRUITLESS_STARTS) found.to = Infinity;
+        // The last good frame in front of it is what stays up. Where one start after the other
+        // gives nothing there is none, and it is not looked for each time.
+        const before = this.fruitless === 1 && key > 0 ? await this.keyAt(key - 0.001) : key;
+        if (!current()) return;
+        if (before < key) {
+          dead = found;
+          start = before;
+          continue;
+        }
+        hole = found;
+      }
+      if (!current()) return;
+      dead = null;
+      if (failure && isReadFailure(failure.err)) Object.assign(hole, { to: Infinity, unread: true });
+      this.passOver(hole);
+      this.notify();
+      if (hole.to === Infinity) {
+        this.gaveUpAt = this.want;
+        break;
+      }
+      const { to } = hole;
+      // While frames are asked for in order it is known that the playhead will get there.
+      const near = () => this.want >= to - (this.sequential && !this.reverse ? RESUME_LEAD : 0.1);
+      this.pumpTo = Math.max(this.pumpTo, to);
+      while (current() && !near()) await this.resumed();
+      if (!current()) return;
+      start = to;
+    }
+    this.pumping = false;
+    this.notify();
+  }
+
+  /** Wait until something is asked for, or another pump takes over. */
+  private async resumed(): Promise<void> {
+    await new Promise<void>((resolve) => (this.resume = resolve));
+    this.resume = null;
+  }
+
+  /** There is no picture in `hole`: note it, or that it reaches further than was thought. */
+  private passOver(hole: Hole): void {
+    if (!this.holes.includes(hole)) this.holes.push(hole);
+    const { unread, ...loss } = hole;
+    if (!unread) this.losses.lose(this.assetId, loss);
+  }
+
+  /** The key frame at which decoding begins for the frame at `t`. */
+  private async keyAt(t: number): Promise<number> {
+    const { video, videoStart } = this.media!;
+    const key = await new EncodedPacketSink(video!)
+      .getKeyPacket(t + videoStart + EPS, { metadataOnly: true })
+      .catch(() => null);
+    return key ? Math.min(t, Math.max(0, key.timestamp - videoStart)) : 0;
+  }
+
+  /** The first key frame that comes after the frame at `t`, and not before `least`. `Infinity` when there is none. */
+  private async keyAfter(t: number, least = t): Promise<number> {
+    const { video, videoStart, videoEnds } = this.media!;
+    const packets = new EncodedPacketSink(video!);
+    try {
+      const metadataOnly = true;
+      let packet = await packets.getPacket(Math.max(t, least) + videoStart + EPS, { metadataOnly });
+      packet &&= await packets.getNextKeyPacket(packet, { metadataOnly });
+      const at = packet ? packet.timestamp - videoStart : Infinity;
+      return videoEnds !== null && at >= videoEnds - EPS ? Infinity : at;
+    } catch {
+      return Infinity;
+    }
+  }
+
+  /** Decoding came to the end of the file: where that is, when it is earlier than the file itself says. */
+  private async cutOffAt(): Promise<number | null> {
+    const { video, videoStart, videoEnds } = this.media!;
+    if (videoEnds !== null) return videoEnds;
+    const last = this.buffer[this.buffer.length - 1];
+    const listed = await lastByIndex(video!).catch(() => null);
+    return listed !== null && listed - videoStart > endOf(last) + CUT_SHORT ? endOf(last) : null;
   }
 
   /**
@@ -687,6 +891,8 @@ class VideoCursor {
       this.buffer.pop()!.close();
       this.pumpEnded = false;
     }
+    const end = endOf(this.buffer[this.buffer.length - 1]);
+    this.holes = this.holes.filter((h) => h.from <= end + EPS);
     // From here on the decoder of this run would only add frames the playhead is moving away from.
     const id = ++this.pumpId;
     this.resume?.();
@@ -768,7 +974,7 @@ class VideoCursor {
   async ready(t: number, timeoutMs = 8000): Promise<SourceFault | null> {
     this.request(t);
     const deadline = performance.now() + timeoutMs;
-    while (!this.problem && !this.disposed && !this.covers(t)) {
+    while (!this.problem && !this.disposed && !this.covers(t) && !this.holeAt(t)) {
       if (performance.now() > deadline) return 'timeout';
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, 250);
@@ -780,7 +986,7 @@ class VideoCursor {
       // Reverse cursors and end-of-stream may need a restart to reach `t`.
       if (!this.pumping && !this.covers(t) && !this.problem) this.request(t);
     }
-    return this.problem ?? (this.broken ? 'decode-error' : null);
+    return this.problem ?? (this.holeAt(t) ? 'decode-error' : null);
   }
 
   /**
@@ -792,7 +998,8 @@ class VideoCursor {
   private choose(t: number): VideoSample | null {
     const i = this.pick(t);
     const s = this.buffer[Math.max(i, 0)];
-    if (!s) return null;
+    // Where nothing decodes, the frame behind the damage is not to be seen before its time.
+    if (!s || (i < 0 && this.holeAt(t))) return null;
     if (!this.hasPicture || Number.isNaN(this.uploadedTs) || (i >= 0 && this.covers(t))) return s;
     const ahead = s.timestamp - t;
     const shown = this.uploadedTs - t;
@@ -865,6 +1072,8 @@ function wantsRaw(project: Project, assetId: string): boolean {
  * scale (an animation preset, an effect, a transition) still has detail to show.
  */
 const STILL_OVERSAMPLE = 2;
+/** The most pixels a drawing (SVG) is drawn with, however far it is zoomed into: 64 MiB of them. */
+const DRAWN_PIXELS = 4096 * 4096;
 const STILL_RETRY_MS = 3000;
 
 /**
@@ -890,8 +1099,10 @@ function stillDetail(clip: Clip, project: Project, frameW: number, frameH: numbe
   let scale = Math.max(Math.abs(clip.scaleX), Math.abs(clip.scaleY));
   for (const k of clip.keyframes.scaleX ?? []) scale = Math.max(scale, Math.abs(k.v));
   for (const k of clip.keyframes.scaleY ?? []) scale = Math.max(scale, Math.abs(k.v));
-  // In eighths, so that nudging a zoom does not ask for a new decode each time.
-  return Math.min(1, Math.ceil(Math.max(fill, fit * scale) * STILL_OVERSAMPLE * 8) / 8);
+  // In eighths, so that nudging a zoom does not ask for a new decode each time. A drawing has more to
+  // show than its own size, and is drawn as large as it is seen.
+  const detail = Math.ceil(Math.max(fill, fit * scale) * STILL_OVERSAMPLE * 8) / 8;
+  return Math.min(detail, isVector(asset) ? Math.sqrt(DRAWN_PIXELS / (asset.width * asset.height)) : 1);
 }
 
 interface ImageEntry {
@@ -1021,6 +1232,8 @@ export class SourceManager implements SourceProvider {
   constructor(
     private readonly glx: Glx,
     readonly library: MediaLibrary,
+    /** What is missing of the picture of the files drawn: written here as it is found. */
+    readonly losses = new PictureLosses(),
   ) {
     // Text drawn before its font arrived used a fallback face; `generatorKey` carries the epoch.
     this.offFonts = onFontsLoaded(() => this.invalidate());
@@ -1120,8 +1333,9 @@ export class SourceManager implements SourceProvider {
           waits.push(
             cur.ready(l.sourceTime).then((reason) => {
               if (!reason) return null;
-              const said = reason === 'decode-error' ? cur.cause : null;
-              return { clipId, key, assetId, part: 'video', reason, ...(said ? { cause: said } : {}) };
+              const last = sourceTimeAt(clip, clip.duration - 1, project);
+              const loss = reason === 'decode-error' ? cur.lossAt(l.sourceTime, last) : null;
+              return { clipId, key, assetId, part: 'video', reason, ...loss };
             }),
           );
       } else if (clip.type === 'image' && assetId) {
@@ -1272,6 +1486,7 @@ export class SourceManager implements SourceProvider {
     if (lut?.state === 'failed') this.luts.delete(assetId);
     this.reported.delete(assetId);
     this.spare.delete(assetId);
+    this.losses.forget(assetId);
     this.library.invalidate(assetId);
     this.invalidate();
   }
@@ -1315,7 +1530,7 @@ export class SourceManager implements SourceProvider {
     }
     if (!cur && entering) cur = this.takeOver(key, assetId, backwards, entering.at, entering.shown);
     if (!cur) {
-      cur = new VideoCursor(this.glx, this.library, assetId, this.spare, this.invalidate);
+      cur = new VideoCursor(this.glx, this.library, assetId, this.spare, this.losses, this.invalidate);
       this.cursors.set(key, cur);
     }
     cur.setMode(backwards, this.sequential, this.cursors.size);
@@ -1389,20 +1604,10 @@ export class SourceManager implements SourceProvider {
           fault = blob;
           throw new Error(blob);
         }
-        let bmp = await createImageBitmap(blob, { premultiplyAlpha: 'premultiply' });
-        const { width, height } = bmp;
+        const still = await openStill(blob);
+        const { width, height } = still;
         const max = this.glx.caps.maxTextureSize;
-        const k = Math.min(want, max / width, max / height);
-        if (k < 1) {
-          const scaled = await createImageBitmap(bmp, {
-            resizeWidth: Math.max(1, Math.floor(width * k)),
-            resizeHeight: Math.max(1, Math.floor(height * k)),
-            resizeQuality: 'high',
-            premultiplyAlpha: 'premultiply',
-          });
-          bmp.close();
-          bmp = scaled;
-        }
+        const bmp = await still.take(Math.min(want, max / width, max / height));
         if (this.disposed || this.images.get(assetId) !== entry) {
           bmp.close();
           return;

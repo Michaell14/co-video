@@ -7,10 +7,12 @@ import * as engine from '@tandem/engine';
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const files = new Map<string, Blob>();
+/** What the project says of files that were cut off, which the editor hands over with them. */
+const ends = new Map<string, engine.MediaLocation['ends']>();
 
 const resolver: engine.MediaResolver = async (id) => {
   const blob = files.get(id);
-  return blob ? { blob } : null;
+  return blob ? { blob, ends: ends.get(id) } : null;
 };
 
 const lab = {
@@ -46,6 +48,7 @@ const lab = {
     const file = new File([blob], name, { type: blob.type });
     files.set(id, file);
     const probe = await engine.probeFile(file);
+    ends.set(id, { video: probe.asset.videoEnds, audio: probe.asset.audioEnds });
     return { ...probe.asset, id, createdAt: 0, createdBy: 'lab', folderId: null, uploaded: false };
   },
 

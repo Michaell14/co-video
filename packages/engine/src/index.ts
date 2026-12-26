@@ -8,6 +8,8 @@ export * from './media/library';
 export * from './media/proxy';
 export * from './media/sources';
 export * from './media/cause';
+export * from './media/losses';
+export { Refusal, type RefusalKind } from './media/refusal';
 export * from './audio/graph';
 export { Stretcher } from './audio/stretch';
 export * from './audio/sound';

@@ -52,7 +52,7 @@ import { ConnectionLost, type Patience } from '../media/patience';
 import { warm, type OffPage, type Warming } from './offpage';
 import { FULL_KERNEL_STEP, Resampler, resampleReach, type Resampled } from './resample';
 import { Retimed, type Sounding } from './retimed';
-import { Sound, type SoundTrouble } from './sound';
+import { Sound, soundEnd, type SoundTrouble } from './sound';
 
 /** How long a voice waits before asking again for media that is not available yet. */
 const RETRY_MS = 2000;
@@ -131,6 +131,8 @@ export interface AudioProblem {
   at?: number;
   /** What the decoder said, in one line: see `describeCause`. */
   cause?: string;
+  /** Of a `decode-error`: the file was cut off, and the rest of its sound is not in it. */
+  cut?: true;
 }
 
 /**
@@ -1095,7 +1097,8 @@ export class AudioGraph {
         if (!m.audio) return null;
         if (!m.audioDecodable) return 'undecodable';
         const { offPage } = m;
-        const sound = new Sound(assetId, m.audio, () => (this.crowded ? offPage : null));
+        const aside = () => (this.crowded ? offPage : null);
+        const sound = new Sound(assetId, m.audio, aside, soundEnd(m));
         return {
           sound: patience && !m.local ? new Patiently(sound, patience) : sound,
           start: m.audioStart,
@@ -1740,7 +1743,7 @@ export class AudioGraph {
       // packets beyond what it is asked for, and can fail on one behind that end. Nothing that is
       // played is lost to that, and a play that goes so far meets it again and says where.
       const reach = this.runs ? high - around : srcTo + opened.start;
-      const report: Report = ({ lost: said, from: source, cause }) => {
+      const report: Report = ({ lost: said, from: source, cause, cut: ended }) => {
         if (v.cancelled || !assetId) return;
         // Less than half a sample short of that end is the end, rounded.
         if ((source - reach) * rate > -0.5) return;
@@ -1751,7 +1754,7 @@ export class AudioGraph {
         // Backwards, what a decoder that stopped could not give is played first, and what it had
         // given by then follows in its place: a stretch of the clip is silent, not the rest of it.
         const lost = clip.reverse && said === 'rest' ? 'stretch' : said;
-        this.tell(v, { assetId, reason: 'decode-error', lost, at, cause });
+        this.tell(v, { assetId, reason: 'decode-error', lost, at, cause, ...(ended && { cut: ended }) });
       };
       const buffers = this.runs
         ? this.runs.of(clip, v.key).read(opened.sound, from, to, again, low, high, clip.reverse, report)

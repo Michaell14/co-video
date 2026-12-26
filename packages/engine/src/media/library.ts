@@ -13,13 +13,18 @@ import {
   Input,
   VideoSampleSink,
   type InputAudioTrack,
+  type InputTrack,
   type InputVideoTrack,
 } from 'mediabunny';
 import { ASSET_DEFAULTS, type Asset, type AssetKind } from '@tandem/core';
 import { OffPage } from '../audio/offpage';
 import { forgetSound } from '../audio/sound';
+import { isReadFailure } from './cause';
+import { endOfCut, extentOf, lacksIndex } from './cutoff';
 import { inputFor, type MediaLocation } from './input';
 import { ConnectionLost, RETRY_SECONDS, type Patience } from './patience';
+import { Refusal, sniff } from './refusal';
+import { openStill } from './stills';
 
 export { inputFor, type MediaLocation };
 
@@ -43,6 +48,14 @@ export interface OpenMedia {
    */
   videoStart: number;
   audioStart: number;
+  /**
+   * Of a file that was cut off, how many seconds of its picture and of its sound are in it: clips
+   * can ask for what comes after that, and there is nothing. Null for a file that has all it says
+   * it has. One that is read from a server is not looked through for it: of that it is known when
+   * the project says so (`MediaLocation.ends`), and else it shows when its end is reached.
+   */
+  videoEnds: number | null;
+  audioEnds: number | null;
   local: boolean;
   /** The file it was opened from, when that is one of this device. */
   file?: Blob;
@@ -63,6 +76,19 @@ function disposeMedia(m: OpenMedia | null): void {
 async function originOf(video: InputVideoTrack | null, audio: InputAudioTrack | null): Promise<number> {
   const track = video ?? audio;
   return track ? track.getFirstTimestamp().catch(() => 0) : 0;
+}
+
+/** See `OpenMedia.videoEnds`: for the picture and the sound of a file whose time zero is `origin`. */
+async function endsOfCut(
+  video: InputVideoTrack | null,
+  audio: InputAudioTrack | null,
+  origin: number,
+): Promise<[video: number | null, audio: number | null]> {
+  const end = async (track: InputTrack | null) => {
+    const at = track ? await endOfCut(track).catch(() => null) : null;
+    return at === null ? null : Math.max(0, at - origin);
+  };
+  return [await end(video), await end(audio)];
 }
 
 /** After a failed request, how long the failure stands in for a new attempt. */
@@ -235,6 +261,7 @@ export class MediaLibrary {
     const rotation = video ? await video.getRotation().catch(() => 0 as const) : 0;
     const audioStart = await originOf(original, audio);
     const videoStart = video === original ? audioStart : await originOf(video, null);
+    const [videoEnds, audioEnds] = loc.blob ? await endsOfCut(original, audio, audioStart) : [null, null];
     return {
       assetId,
       input,
@@ -245,6 +272,8 @@ export class MediaLibrary {
       rotation,
       videoStart,
       audioStart,
+      videoEnds: videoEnds ?? loc.ends?.video ?? null,
+      audioEnds: audioEnds ?? loc.ends?.audio ?? null,
       local: !!loc.blob,
       ...(loc.blob && { file: loc.blob }),
       videoScale,
@@ -454,39 +483,58 @@ export interface ProbeResult {
   warnings: string[];
 }
 
-/** Inspect a file and describe it as an asset. Throws if the file is not usable media. */
+/** Inspect a file and describe it as an asset. Throws a `Refusal` if the file is not usable media. */
 export async function probeFile(file: File): Promise<ProbeResult> {
-  const kind = guessKind(file);
+  const lut = LUT_EXT.test(file.name);
+  const kind = lut ? 'lut' : ((await sniff(file)) ?? guessKind(file));
   const base = { ...ASSET_DEFAULTS, name: file.name, size: file.size, mime: file.type };
   const warnings: string[] = [];
-  if (!kind) throw new Error(`“${file.name}” is not a supported media type.`);
+  if (!kind) throw new Refusal(file.name, 'other');
 
   if (kind === 'lut') {
     return { asset: { ...base, kind, mime: 'text/plain' }, warnings };
   }
 
   if (kind === 'image') {
-    const bmp = await createImageBitmap(file);
+    const still = await openStill(file).catch(() => null);
+    if (!still) throw new Refusal(file.name, 'damaged');
+    const { width, height, vector } = still;
+    const bmp = await still.take(vector ? posterSize(width, height).width / width : 1).catch(() => null);
+    if (!bmp) throw new Refusal(file.name, 'damaged');
     const thumb = await posterFromBitmap(bmp);
-    const asset = { ...base, kind, width: bmp.width, height: bmp.height, hasVideo: true, thumb };
     bmp.close();
-    return { asset, warnings };
+    const mime = vector ? 'image/svg+xml' : file.type;
+    return { asset: { ...base, kind, mime, width, height, hasVideo: true, thumb }, warnings };
   }
 
   const input = inputFor({ blob: file });
   try {
-    if (!(await input.canRead())) throw new Error(`“${file.name}” is not a readable media file.`);
-    const video = await input.getPrimaryVideoTrack();
-    const audio = await input.getPrimaryAudioTrack();
-    if (!video && !audio) throw new Error(`“${file.name}” has no video or audio tracks.`);
-    // `computeDuration` is the timestamp at which the last track ends; the asset starts at the
-    // file's origin, which is rarely zero for transport streams and camera recordings.
-    const duration = Math.max(0, (await input.computeDuration()) - (await originOf(video, audio)));
+    if (!(await input.canRead())) throw new Refusal(file.name, 'damaged');
+    const unreadable = async (err: unknown): Promise<never> => {
+      if (isReadFailure(err)) throw new Refusal(file.name, 'unread');
+      throw new Refusal(file.name, (await lacksIndex(file)) ? 'cut' : 'damaged');
+    };
+    const video = await input.getPrimaryVideoTrack().catch(unreadable);
+    const audio = await input.getPrimaryAudioTrack().catch(unreadable);
+    if (!video && !audio) throw new Refusal(file.name, (await lacksIndex(file)) ? 'cut' : 'bare');
+    // The asset starts at the file's origin, which is rarely zero for transport streams and camera
+    // recordings.
+    const { duration, videoEnds, audioEnds } = await extentOf(
+      file,
+      input,
+      video,
+      audio,
+      await originOf(video, audio),
+    );
+    const nothing = (track: InputTrack | null, ends: number | null): boolean => !track || ends === 0;
+    if (nothing(video, videoEnds) && nothing(audio, audioEnds)) throw new Refusal(file.name, 'cut');
     const asset: ProbeResult['asset'] = {
       ...base,
       kind: video ? 'video' : 'audio',
       mime: file.type || (await input.getMimeType().catch(() => '')),
       duration,
+      ...(videoEnds !== null && { videoEnds }),
+      ...(audioEnds !== null && { audioEnds }),
     };
 
     if (video) {
@@ -523,7 +571,7 @@ export async function probeFile(file: File): Promise<ProbeResult> {
         try {
           const sink = new CanvasSink(video, { width: POSTER_MAX_WIDTH, poolSize: 1 });
           const first = await video.getFirstTimestamp();
-          const wrapped = await sink.getCanvas(first + Math.min(1, duration * 0.1));
+          const wrapped = await sink.getCanvas(first + Math.min(1, (videoEnds ?? duration) * 0.1));
           if (wrapped) asset.thumb = await posterFromBitmap(wrapped.canvas as OffscreenCanvas);
         } catch {
           /* a missing poster is not fatal */

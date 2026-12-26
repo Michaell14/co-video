@@ -11,6 +11,7 @@ import {
   CanvasSink,
   MediaLibrary,
   Sound,
+  soundEnd,
   type AudioProblem,
   type MediaResolver,
   type OpenMedia,
@@ -282,7 +283,7 @@ export class WaveformCache extends Emitter {
             continue;
           }
           // What will not decode stays flat, as it stays silent when played.
-          const sound = new Sound(assetId, media.audio);
+          const sound = new Sound(assetId, media.audio, undefined, soundEnd(media));
           const buffers = sound.buffers(undefined, undefined, ({ lost, cause }) => {
             if (lost !== 'all' || this.disposed) return;
             w.soundless = true;

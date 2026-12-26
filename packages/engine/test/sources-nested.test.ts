@@ -72,7 +72,13 @@ vi.mock('mediabunny', () => {
       }
     }
   }
-  return { VideoSample, VideoSampleSink };
+  /** A key frame at every second. */
+  class EncodedPacketSink {
+    async getKeyPacket(at: number) {
+      return { timestamp: Math.floor(at) };
+    }
+  }
+  return { VideoSample, VideoSampleSink, EncodedPacketSink };
 });
 
 import { SourceManager, type SourceProblem } from '../src/media/sources';
@@ -106,7 +112,7 @@ function rig(absent: string[] = []) {
     open: async (assetId: string) =>
       absent.includes(assetId)
         ? 'missing'
-        : { video: {}, videoDecodable: true, videoStart: 0, rotation: 0, videoScale: 1 },
+        : { video: {}, videoDecodable: true, videoStart: 0, videoEnds: null, rotation: 0, videoScale: 1 },
     read: async (assetId: string) => {
       reads.push(assetId);
       return 'missing';

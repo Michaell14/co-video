@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeCause } from '../src/media/cause';
+import { describeCause, isReadFailure } from '../src/media/cause';
 
 describe('describeCause', () => {
   it('gives the name of an error and what it said, in one line', () => {
@@ -49,5 +49,15 @@ describe('describeCause', () => {
     const said = describeCause(new Error('x'.repeat(500)));
     expect(said).toHaveLength(200);
     expect(said.endsWith('…')).toBe(true);
+  });
+});
+
+describe('isReadFailure', () => {
+  it('tells a file that could not be read from one that holds what no decoder takes', () => {
+    expect(isReadFailure(new DOMException('gone', 'NotReadableError'))).toBe(true);
+    expect(isReadFailure(new TypeError('Failed to fetch'))).toBe(true);
+    expect(isReadFailure(new DOMException('Decoding error.', 'EncodingError'))).toBe(false);
+    expect(isReadFailure('decoder gave up')).toBe(false);
+    expect(isReadFailure(null)).toBe(false);
   });
 });

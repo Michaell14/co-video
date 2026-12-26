@@ -1,0 +1,326 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { damaged, packetsOf } from './damage';
+import { FIXTURES, openLab } from './helpers';
+
+/**
+ * Files that are not whole, driven through the engine lab page: what is shown and heard of one with
+ * damage in the middle and of one that was cut off, and what the engine says about it. The files are
+ * made here from the fixtures. `testsrc` is four seconds at 30 frames a second with a key frame at
+ * every second, and shows a counter, so that every one of its frames is a picture of its own.
+ */
+
+const FRAMES = 120;
+
+const EXPORT = {
+  container: 'webm',
+  videoCodec: 'vp9',
+  audioCodec: 'opus',
+  width: 320,
+  height: 180,
+  fpsNum: 30,
+  fpsDen: 1,
+  videoBitrate: 300_000,
+  audioBitrate: 96_000,
+  range: null,
+  includeVideo: true,
+  includeAudio: true,
+  dynamicRange: 'sdr',
+  keyFrameInterval: 1,
+  hardwareAcceleration: 'no-preference',
+};
+
+/**
+ * Open the lab with the film as it should be (`good`) and as it is (`bad`), and on `window.kit` what
+ * tells which frame of the good one a picture is.
+ */
+async function openWith(page: Page, name: string, bad: Buffer): Promise<void> {
+  await openLab(page);
+  await page.evaluate(
+    async ([name, base64, frames]) => {
+      const { lab } = window as any;
+      const { core } = lab;
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      const type = name.endsWith('webm') ? 'video/webm' : 'video/mp4';
+      lab.init(320, 180);
+      const assets = {
+        good: await lab.addFile('good', `/fixtures/${name}`, name),
+        bad: await lab.addFile('bad', URL.createObjectURL(new Blob([bytes], { type })), name),
+      };
+      const hash = (px: Uint8Array): number => {
+        let h = 0;
+        for (let i = 0; i < px.length; i += 41) h = (h * 31 + px[i]) | 0;
+        return h;
+      };
+      const project = (assetId: 'good' | 'bad', props = {}) => {
+        const v1 = core.makeTrack('video', 0);
+        const a1 = core.makeTrack('audio', 0);
+        const clip = { assetId, start: 0, duration: frames, ...props };
+        return core.applyEdits(core.emptyProject({ width: 320, height: 180 }), [
+          { op: 'addTrack', track: v1 },
+          { op: 'addTrack', track: a1 },
+          { op: 'addAsset', asset: assets[assetId] },
+          { op: 'addClip', clip: core.makeClip('video', v1.id, clip) },
+          { op: 'addClip', clip: core.makeClip('audio', a1.id, clip) },
+        ]);
+      };
+      const want: number[] = [];
+      lab.sources.sequential = true;
+      for (let f = 0; f < frames; f++) want.push(hash((await lab.renderFrame(project('good'), f)).pixels));
+      const kit = {
+        project,
+        /** Which frame of the good film this is: -1 for a picture that is none of them. */
+        which: (px: Uint8Array): number => want.lastIndexOf(hash(px)),
+        /** For every frame asked for, in that order, the one that is shown and what is said of it. */
+        async look(asked: number[], sequential: boolean) {
+          lab.init(320, 180);
+          lab.sources.sequential = sequential;
+          const p = project('bad');
+          const shown: number[] = [];
+          const said: (string | null)[] = [];
+          const started = performance.now();
+          for (const f of asked) {
+            const desc = core.resolveFrame(p, f);
+            const [problem] = await lab.sources.prepare(p, desc, true);
+            lab.compositor.render(p, desc, lab.sources, {});
+            shown.push(kit.which(lab.compositor.readPixels()));
+            said.push(problem ? `${problem.reason} ${problem.lost}${problem.cut ? ' cut' : ''}` : null);
+          }
+          return { shown, said, ms: performance.now() - started, losses: lab.sources.losses.of('bad') };
+        },
+      };
+      (window as any).kit = kit;
+    },
+    [name, bad.toString('base64'), FRAMES] as const,
+  );
+}
+
+const whole = (from = 0, to = FRAMES): number[] => Array.from({ length: to - from }, (_, i) => from + i);
+
+test('a damaged stretch costs that stretch, and the picture is back at the next key frame', async ({
+  page,
+}) => {
+  // The packets from frame 42 to 48 hold nothing but zeros.
+  await openWith(page, 'testsrc.mp4', await damaged('testsrc.mp4', [[1.4, 1.6]]));
+  const r = await page.evaluate(async (all) => {
+    const { kit } = window as any;
+    const seeks = [51, 52, 45, 62, 40, 3, 110, 75, 58, 119];
+    return {
+      played: await kit.look(all, true),
+      seeks,
+      sought: await kit.look(seeks, false),
+      back: await kit.look([...all].reverse(), false),
+    };
+  }, whole());
+  // Playing on: right up to a few frames in front of the damage, which a decoder that breaks off
+  // takes with it, then the last good one, and right again from the key frame at two seconds on.
+  const { shown, said, losses } = r.played;
+  const last = shown.findIndex((f: number, i: number) => f !== i) - 1;
+  expect(last).toBeGreaterThanOrEqual(36);
+  expect(last).toBeLessThan(42);
+  expect(shown).toEqual([...whole(0, last + 1), ...whole(last + 1, 60).map(() => last), ...whole(60)]);
+  expect(said.map((s: string | null, i: number) => (s ? i : -1)).filter((i: number) => i >= 0)).toEqual(
+    whole(last + 1, 60),
+  );
+  expect(new Set(said)).toEqual(new Set([null, 'decode-error stretch']));
+  expect(losses).toHaveLength(1);
+  expect(losses[0].from).toBeCloseTo((last + 1) / 30, 2);
+  expect(losses[0].to).toBeCloseTo(2, 3);
+  expect(losses[0].cause).toBeTruthy();
+  // It is looked into once and not at every frame.
+  expect(r.played.ms).toBeLessThan(8000);
+
+  // Jumping about gives the same, in whatever order.
+  r.seeks.forEach((f, i) => {
+    if (f <= last || f >= 60) expect(r.sought.shown[i], `frame ${f}`).toBe(f);
+    else {
+      expect(r.sought.said[i], `frame ${f}`).toBe('decode-error stretch');
+      expect(r.sought.shown[i], `frame ${f}`).toBeGreaterThanOrEqual(30);
+      expect(r.sought.shown[i], `frame ${f}`).toBeLessThan(42);
+    }
+  });
+  // And so does playing backwards.
+  const backwards = [...r.back.shown].reverse();
+  expect(backwards.slice(60)).toEqual(whole(60));
+  expect(backwards.slice(0, 36)).toEqual(whole(0, 36));
+});
+
+test('a damaged key frame costs the time until the next one, at the front of the file as well', async ({
+  page,
+}) => {
+  await openWith(page, 'testsrc.mp4', await damaged('testsrc.mp4', [[1, 1.01]]));
+  const inside = await page.evaluate((all) => (window as any).kit.look(all, true), whole());
+  expect(inside.shown.slice(60)).toEqual(whole(60));
+  expect(inside.shown.slice(0, 26)).toEqual(whole(0, 26));
+  // Held for the whole second: nothing of it can be decoded without the picture it builds on.
+  expect(new Set(inside.shown.slice(30, 60)).size).toBe(1);
+  expect(inside.losses).toHaveLength(1);
+  expect(inside.losses[0].to).toBeCloseTo(2, 3);
+
+  await openWith(page, 'testsrc.webm', await damaged('testsrc.webm', [[0, 0.01]]));
+  const front = await page.evaluate((all) => (window as any).kit.look(all, true), whole());
+  expect(front.shown.slice(30)).toEqual(whole(30));
+  // There is no good frame before it, so there is none to hold.
+  expect(front.shown.slice(0, 30)).toEqual(whole(0, 30).map(() => -1));
+  expect(front.losses).toMatchObject([{ from: 0 }]);
+  expect(front.losses[0].to).toBeCloseTo(1, 3);
+});
+
+test('the preview plays on past damage, knows where it is, and an export names it once', async ({ page }) => {
+  await openWith(page, 'testsrc.mp4', await damaged('testsrc.mp4', [[1.4, 1.6]]));
+  const r = await page.evaluate(async (settings) => {
+    const { lab, kit } = window as any;
+    const { engine } = lab;
+    const project = kit.project('bad');
+
+    const drawn: number[] = [];
+    const compositor = engine.Compositor.prototype;
+    const { render } = compositor;
+    compositor.render = function (...args: unknown[]) {
+      const stats = render.apply(this, args);
+      drawn.push(kit.which(this.readPixels()));
+      return stats;
+    };
+    const out = await lab.exportBase64(project, { ...settings, includeAudio: false });
+    compositor.render = render;
+
+    let starts = 0;
+    const sink = engine.VideoSampleSink.prototype;
+    const { samples } = sink;
+    sink.samples = function (...args: unknown[]) {
+      starts++;
+      return samples.apply(this, args);
+    };
+    const canvas = document.createElement('canvas');
+    document.body.append(canvas);
+    const player = new engine.Player(canvas, project, lab.resolver);
+    player.setQuality(1);
+    const told: string[] = [];
+    player.pictureLosses.onChange = (id: string) => told.push(id);
+    player.seek(20);
+    await new Promise((res) => setTimeout(res, 500));
+    player.play();
+    const until = performance.now() + 20_000;
+    while (performance.now() < until && player.getFrame() < 100)
+      await new Promise((res) => requestAnimationFrame(res));
+    player.pause();
+    const played = { frame: player.getFrame(), starts, losses: player.pictureLosses.of('bad') };
+
+    // The frame it stopped at is right, and stays right.
+    await new Promise((res) => setTimeout(res, 500));
+    const at = { frame: player.getFrame(), starts: starts - played.starts };
+    player.dispose();
+    canvas.remove();
+    sink.samples = samples;
+    return { drawn, frames: out.frames, warnings: out.warnings, reported: out.reported, played, told, at };
+  }, EXPORT);
+  expect(r.frames).toBe(FRAMES);
+  expect(r.drawn.slice(60)).toEqual(whole(60));
+  expect(r.drawn.slice(0, 36)).toEqual(whole(0, 36));
+  expect(r.warnings).toMatchObject([
+    {
+      part: 'video',
+      reason: 'decode-error',
+      lost: 'stretch',
+      message:
+        'A stretch of the picture in “testsrc.mp4” could not be decoded, so the export holds the last good frame there, or leaves it out where there is none.',
+    },
+  ]);
+  expect(r.reported).toHaveLength(1);
+  expect(r.warnings[0].frame).toBeGreaterThan(35);
+  expect(r.warnings[0].frame).toBeLessThan(42);
+
+  expect(r.played.frame).toBeGreaterThanOrEqual(100);
+  expect(r.played.losses).toMatchObject([{ cause: expect.any(String) }]);
+  expect(r.played.losses[0].to).toBeCloseTo(2, 3);
+  expect(new Set(r.told)).toEqual(new Set(['bad']));
+  // One start for where it was sought to, a few to find the edges of the damage, and no more.
+  expect(r.played.starts).toBeLessThan(12);
+  expect(r.at.starts).toBeLessThanOrEqual(1);
+});
+
+test('a file that was cut off says where it ends, in the picture and in the sound', async ({ page }) => {
+  const file = readFileSync(join(FIXTURES, 'testsrc.mp4'));
+  const packets = await packetsOf(file);
+  // Cut in the middle of the packet of frame 72.
+  const broken = packets.find((p) => p.part === 'video' && p.at > 2.39)!;
+  const at = broken.offset + Math.floor(broken.size / 2);
+  const there = (part: 'video' | 'audio') =>
+    packets.filter((p) => p.part === part && p.offset + p.size <= at).length;
+  await openWith(page, 'testsrc.mp4', file.subarray(0, at));
+  const r = await page.evaluate(
+    async ([all, settings]) => {
+      const { lab, kit } = window as any;
+      const { engine } = lab;
+      const project = kit.project('bad');
+      const media = await lab.library.get('bad');
+      const ends = { video: media.videoEnds, audio: media.audioEnds };
+      const good = await lab.library.get('good');
+      const played = await kit.look(all, true);
+      const behind = await kit.look([110, 3, 100], false);
+      const out = await lab.exportBase64(project, settings);
+
+      const canvas = document.createElement('canvas');
+      const player = new engine.Player(canvas, project, lab.resolver);
+      const heard: any[] = [];
+      player.onAudioProblem = (p: any) => heard.push({ lost: p.lost, at: p.at, cut: p.cut });
+      player.seek(60);
+      player.play();
+      const until = performance.now() + 15_000;
+      while (performance.now() < until && player.getFrame() < 110)
+        await new Promise((res) => requestAnimationFrame(res));
+      const losses = player.pictureLosses.of('bad');
+      player.dispose();
+      return {
+        ends,
+        whole: [good.videoEnds, good.audioEnds],
+        played,
+        behind,
+        warnings: out.warnings,
+        frames: out.frames,
+        heard,
+        losses,
+      };
+    },
+    [whole(), EXPORT] as const,
+  );
+  expect(r.whole).toEqual([null, null]);
+  // How much is there, by the packets that lie in front of the cut.
+  const frames = there('video');
+  expect(frames).toBeGreaterThan(60);
+  expect(r.ends.video).toBeCloseTo(frames / 30, 2);
+  expect(r.ends.audio).toBeGreaterThan(2);
+  expect(r.ends.audio).toBeLessThan(2.6);
+
+  // The last picture there is stands, and it is said from the first frame that is not in the file on.
+  expect(r.played.shown).toEqual([...whole(0, frames), ...whole(frames).map(() => frames - 1)]);
+  expect(r.played.said).toEqual(whole().map((f) => (f < frames ? null : 'decode-error rest cut')));
+  expect(r.played.losses).toEqual([{ from: expect.closeTo(frames / 30, 2), to: Infinity, cut: true }]);
+  expect(r.behind.shown).toEqual([frames - 1, 3, frames - 1]);
+
+  expect(r.frames).toBe(FRAMES);
+  expect(
+    r.warnings.map((w: any) => ({ part: w.part, lost: w.lost, cut: w.cut, message: w.message })),
+  ).toEqual([
+    {
+      part: 'video',
+      lost: 'rest',
+      cut: true,
+      message:
+        '“testsrc.mp4” is incomplete: its picture ends too early, so the export holds the last frame there is.',
+    },
+    {
+      part: 'audio',
+      lost: 'rest',
+      cut: true,
+      message: '“testsrc.mp4” is incomplete: its sound ends too early, so the export is silent from there.',
+    },
+  ]);
+  const [video, audio] = r.warnings;
+  expect(video.frame).toBe(frames);
+  expect(audio.frame).toBeCloseTo(r.ends.audio * 30, -0.5);
+
+  expect(r.heard).toEqual([{ lost: 'rest', at: expect.closeTo(r.ends.audio, 1), cut: true }]);
+  expect(r.losses).toMatchObject([{ cut: true }]);
+});

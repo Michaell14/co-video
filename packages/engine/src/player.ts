@@ -29,6 +29,7 @@ import { AudioGraph, type AudioProblem } from './audio/graph';
 import { Compositor, type RenderOptions } from './gl/compositor';
 import { warmNext } from './gl/effectRunner';
 import { MediaLibrary, type MediaResolver } from './media/library';
+import { PictureLosses } from './media/losses';
 import { SourceManager, type UpcomingClip } from './media/sources';
 
 /** At rest, decoders nothing has used for a while are looked for this often (milliseconds). */
@@ -71,6 +72,11 @@ export class Player {
    * listens keeps what it has heard of a clip, not a list.
    */
   onAudioProblem: ((problem: AudioProblem) => void) | null = null;
+  /**
+   * What the preview has found to be missing of the picture of each file, as it was drawn or was
+   * about to be. It is known until the asset has another file, or its file is asked for anew.
+   */
+  readonly pictureLosses = new PictureLosses();
 
   private project: Project;
   private state: PlayerState = {
@@ -162,7 +168,7 @@ export class Player {
 
   private buildStage(): { compositor: Compositor; sources: SourceManager } {
     const compositor = new Compositor(this.canvas);
-    const sources = new SourceManager(compositor.glx, this.library);
+    const sources = new SourceManager(compositor.glx, this.library, this.pictureLosses);
     sources.onInvalidate = () => {
       this.dirty = true;
     };

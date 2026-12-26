@@ -500,7 +500,7 @@ test.describe('media engine', () => {
     expect(r.steppingMs).toBeLessThan(12000);
   });
 
-  test('a decoder that never delivers a frame gets a few spaced tries, then is reported and left alone', async ({
+  test('a decoder that never delivers a frame gets a few spaced tries, then one for each key frame that is reached, and is reported', async ({
     page,
   }) => {
     await openMediaLab(page);
@@ -587,9 +587,9 @@ test.describe('media engine', () => {
       const fast = kit.project(320, 180, [vid], [{ assetId: 'vid', start: 0, duration: 3, speed: 50 }]);
       const exportedFast = await exportOf(fast, 3);
 
-      // The verdict stands for the frames around it even when the decoder would work again, and
-      // for whatever frame is asked for next while frames are asked for in order. A viewer at
-      // rest in another part of the file gets a new try, and so does a reset of the asset.
+      // The verdict stands for the frames up to the next key frame, even when the decoder would
+      // work again. In another part of the file there is a new try, and so there is after a reset
+      // of the asset.
       lab.init(320, 180);
       await exact(5);
       sink.samples = function (...args: unknown[]) {
@@ -597,9 +597,6 @@ test.describe('media engine', () => {
         return samples.apply(this, args);
       };
       const stands = await exact(7);
-      lab.sources.sequential = true;
-      const inOrder = await exact(100);
-      lab.sources.sequential = false;
       const far = await exact(100);
       const farShown = kit.hash((await lab.renderFrame(project, 100)).pixels) === wantFar;
       sink.samples = dead;
@@ -608,7 +605,7 @@ test.describe('media engine', () => {
       sink.samples = samples;
       lab.sources.resetAsset('vid');
       const reset = kit.hash((await lab.renderFrame(project, 5)).pixels) === want;
-      return { viewer, first, next, empty, exported, exportedFast, stands, inOrder, far, farShown, reset };
+      return { viewer, first, next, empty, exported, exportedFast, stands, far, farShown, reset };
     });
     // Three starts, a redraw for each and for each wait that ended: not one of each per frame.
     expect(r.viewer.starts).toBe(3);
@@ -628,11 +625,12 @@ test.describe('media engine', () => {
     expect(r.exported.warnings).toEqual(['video:decode-error@0']);
     expect(r.exported.message).toContain('“testsrc.mp4” stopped decoding');
     expect(r.exported.cause).toBe('decoder gave up');
-    expect(r.exported.starts).toBe(3);
+    // Three starts at the front, and one at each of the key frames, at 1, 2 and 3 seconds, that the
+    // frames asked for come near: the first of these exports ends one and a half seconds in.
+    expect(r.exported.starts).toBe(5);
     expect(r.exported.seconds).toBeLessThan(8);
-    expect(r.exportedFast).toMatchObject({ frames: 3, warnings: ['video:decode-error@0'], starts: 3 });
+    expect(r.exportedFast).toMatchObject({ frames: 3, warnings: ['video:decode-error@0'], starts: 6 });
     expect(r.stands).toMatchObject({ reasons: ['video:decode-error'], starts: 0 });
-    expect(r.inOrder).toMatchObject({ reasons: ['video:decode-error'], starts: 0 });
     expect(r.far).toMatchObject({ reasons: [], starts: 1 });
     expect(r.farShown).toBe(true);
     expect(r.reset).toBe(true);
@@ -682,8 +680,8 @@ test.describe('media engine', () => {
       await kit.view(project, 5, 4000, shows(5));
       const viewer = { shown: shows(5)(), starts };
 
-      // A decoder that breaks after its ninth frame: the picture holds there, nothing is
-      // restarted for the frames past the break, and going back in front of it decodes again.
+      // A decoder that breaks after its ninth frame: the picture holds there, it is started again
+      // once at the next key frame and breaks again, and going back in front of it decodes again.
       starts = 0;
       sink.samples = function (...args: unknown[]) {
         starts++;
@@ -728,7 +726,7 @@ test.describe('media engine', () => {
     expect(r.past).toEqual(['decode-error']);
     expect(r.pastMs).toBeLessThan(1500);
     expect(r.held).toBe(false); // the last good frame, not the one asked for
-    expect(r.brokenStarts).toBe(1);
+    expect(r.brokenStarts).toBe(2);
     expect(r.before).toBe(true);
     expect(r.recovered).toBe(true);
   });

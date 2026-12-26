@@ -182,6 +182,18 @@ describe('describeProblem', () => {
     );
   });
 
+  it('says how much of a picture is missing where it is back later, and of a file that was cut off', () => {
+    expect(said({ part: 'video', lost: 'stretch' })).toBe(
+      'A stretch of the picture in “holiday.mp4” could not be decoded, so the export holds the last good frame there, or leaves it out where there is none.',
+    );
+    expect(said({ part: 'video', lost: 'rest', cut: true })).toBe(
+      '“holiday.mp4” is incomplete: its picture ends too early, so the export holds the last frame there is.',
+    );
+    expect(said({ lost: 'rest', cut: true })).toBe(
+      '“holiday.mp4” is incomplete: its sound ends too early, so the export is silent from there.',
+    );
+  });
+
   it('tells sound that has no decoder here from sound whose decoder failed', () => {
     expect(said({ reason: 'undecodable' })).toBe(
       'This browser cannot decode the audio in “holiday.mp4”, so it is missing from the export.',

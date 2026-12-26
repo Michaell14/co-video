@@ -89,7 +89,7 @@ import {
   RAMP_MIN,
   RAMP_POINTS,
 } from '@tandem/core';
-import { renderStill, Sound, VoiceRecorder } from '@tandem/engine';
+import { renderStill, Sound, soundEnd, VoiceRecorder } from '@tandem/engine';
 import { navigate } from '../App';
 import { fitPanels, windowSize } from '../features/editor/layout';
 import { placeAssets } from '../features/library/pool';
@@ -572,7 +572,7 @@ async function measureClip(s: Session, clip: Clip, p: Project): Promise<Loudness
   }
   // Read as the preview and an export read it: by whichever decoder the file's sound is on, and
   // without the stretches that will not decode, so that what is measured is what plays.
-  const sound = new Sound(clip.assetId, media.audio);
+  const sound = new Sound(clip.assetId, media.audio, undefined, soundEnd(media));
   let meter: LoudnessMeter | null = null;
   let lastYield = performance.now();
   for await (const { buffer, timestamp } of sound.buffers(start, end, () => {})) {

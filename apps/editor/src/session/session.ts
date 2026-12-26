@@ -27,7 +27,7 @@ import {
   type ProjectInfo,
   type Role,
 } from '@tandem/core';
-import { Player, probeFile, proxySize, type MediaResolver } from '@tandem/engine';
+import { Player, probeFile, proxySize, type MediaLocation, type MediaResolver } from '@tandem/engine';
 import { ACCESS_NAME, mayEdit, refuseEdit } from '../state/access';
 import {
   followSequences,
@@ -467,11 +467,20 @@ export class Session {
 
   /** Where the player and the timeline thumbnails read media: proxies allowed. */
   private previewResolver(): MediaResolver {
-    return this.media.resolver(
+    const found = this.media.resolver(
       (assetId) => !!this.store.get().assets[assetId]?.uploaded,
       // HDR sources are decoded at full bit depth; an 8-bit proxy would throw that away.
       (assetId) => this.meta.proxies && !this.store.get().assets[assetId]?.hdr,
     );
+    return async (assetId) => this.withEnds(assetId, await found(assetId));
+  }
+
+  /** A file that was cut off is opened with the word of where it ends, which was found out at its import. */
+  private withEnds(assetId: string, found: MediaLocation | null): MediaLocation | null {
+    const { videoEnds: video, audioEnds: audio } = this.store.get().assets[assetId] ?? {};
+    return found && (video !== undefined || audio !== undefined)
+      ? { ...found, ends: { video, audio } }
+      : found;
   }
 
   /**
@@ -486,8 +495,8 @@ export class Session {
     return async (assetId) => {
       const found = await now(assetId);
       const { token, at } = this;
-      if (found || !at?.explicit || !token || !uploaded(assetId)) return found;
-      return { url: at.mediaUrl(this.id, assetId, token), fetch: at.fetch };
+      if (found || !at?.explicit || !token || !uploaded(assetId)) return this.withEnds(assetId, found);
+      return this.withEnds(assetId, { url: at.mediaUrl(this.id, assetId, token), fetch: at.fetch });
     };
   }
 

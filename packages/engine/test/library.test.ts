@@ -222,6 +222,25 @@ describe('a file of this device that is open', () => {
   });
 });
 
+describe('a file that was cut off', () => {
+  const clip = readFileSync(new URL('../../../e2e/fixtures/testsrc.mp4', import.meta.url));
+
+  it('says how many seconds of its picture and of its sound are in it', async () => {
+    const files: Record<string, File> = {
+      whole: new File([clip], 'a.mp4'),
+      half: new File([clip.subarray(0, clip.length / 2)], 'a.mp4'),
+    };
+    const library = new MediaLibrary(async (id) => ({ blob: files[id] }));
+    expect(await library.get('whole')).toMatchObject({ videoEnds: null, audioEnds: null });
+    const half = await library.get('half');
+    expect(half!.videoEnds).toBeGreaterThan(1.5);
+    expect(half!.videoEnds).toBeLessThan(2.5);
+    expect(half!.audioEnds).toBeGreaterThan(1.5);
+    expect(half!.audioEnds).toBeLessThan(2.5);
+    library.dispose();
+  });
+});
+
 describe('a server that cannot be reached', () => {
   const tone = readFileSync(new URL('../../../e2e/fixtures/tone.ogg', import.meta.url));
   const resolver = async (id: string): Promise<MediaLocation> => ({
