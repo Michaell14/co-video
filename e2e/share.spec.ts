@@ -169,7 +169,7 @@ test.describe('sharing and review', () => {
     await expect(access.getByRole('button')).toHaveText(['Can edit', 'Can comment', 'Can view']);
     await expect(access.getByRole('button', { pressed: true })).toHaveText('Can edit');
     const link = await copyLink(dialog, 'Can comment');
-    await expect(dialog).toContainText('Can watch, scrub and leave time-coded comments.');
+    await expect(dialog).toContainText('They can watch and write comments. They cannot change the edit.');
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link);
 
     // The guest opens it, and the dialog that is still open shows who has joined, and as what.
@@ -643,7 +643,7 @@ test.describe('sharing and review', () => {
     const commentLink = await copyLink(dialog, 'Can comment');
     const viewLink = await copyLink(dialog, 'Can view');
     expect(viewLink).not.toBe(commentLink);
-    await expect(dialog).toContainText('Read-only. Sees edits live, cannot change or comment.');
+    await expect(dialog).toContainText('They can only watch, and see every change as it is made.');
     await page.keyboard.press('Escape');
 
     const theirs = await browser.newContext({ viewport: { width: 1440, height: 900 } });

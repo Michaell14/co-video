@@ -115,7 +115,8 @@ test.describe('the Share dialog', () => {
     await look(page, 'share-4-shared');
     await page.keyboard.press('Enter');
     await expect(button(done, 'Copy again')).toBeFocused();
-    await expect(page.locator('.toast')).toHaveText('Link copied. Whoever has it can edit.');
+    // The one about the line may still be there.
+    await expect(page.locator('.toast').last()).toHaveText('Link copied. Whoever has it can edit.');
     expect(await clipboard(page)).toContain('&by=Mia');
     expect(await list(page)).toHaveLength(1);
     // The dialog that was opened from the keyboard hands it back to its button in the new top bar.
