@@ -326,6 +326,19 @@ describe.skipIf(windows)('bad luck', { concurrent: true }, () => {
     }
   });
 
+  it('of starting it beside one that is slow to answer still finds out who that is', async ({ expect }) => {
+    const { home, port } = await computer();
+    const slow = createHttpServer((_req, res) => {
+      const health = { ok: true, name: 'tandem', version: '1', publicUrl: null, create: 'key' };
+      setTimeout(() => res.end(JSON.stringify(health)), 3000);
+    });
+    await new Promise<void>((resolve) => slow.listen(port, '127.0.0.1', resolve));
+    const late = alone(home, port);
+    expect(await late.end()).toBe(1);
+    expect(late.output).toContain(`Tandem is sharing from this computer already (port ${port}).`);
+    slow.close();
+  });
+
   it('of putting it to sleep with Ctrl+Z does not let another one at its projects', async ({ expect }) => {
     const { home, port } = await computer();
     const asleep = alone(home, port);

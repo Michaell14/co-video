@@ -105,12 +105,18 @@ function taken(answer: ServerHealth | 'silent', port: number): PlainError {
   return new PlainError(answer.create === 'key' ? texts.runsAlready(port) : texts.serverRunsAlready(port));
 }
 
+/**
+ * How long the one who has our port gets to say who it is. It may be a Tandem that was started in
+ * the same moment, on a computer that is busy with just that, and would be called another program.
+ */
+const PORT_ANSWER_MS = 10_000;
+
 /** Throws a `PlainError` when somebody listens at `port`. */
 async function assertPortFree(port: number, again: texts.Again): Promise<void> {
   // Asked, and not only tried: where a program has the port on one of the two numbers only, the
   // system lets us have the other and says nothing. Browsers would then find that program.
   const urls = LOOPBACK.map((host) => `http://${host.includes(':') ? `[${host}]` : host}:${port}`);
-  for (const answer of await Promise.all(urls.map((url) => whoAnswers(url)))) {
+  for (const answer of await Promise.all(urls.map((url) => whoAnswers(url, PORT_ANSWER_MS)))) {
     if (answer === 'other' || answer === 'silent') throw new PlainError(texts.portTaken(port, again));
     if (answer !== null) throw taken(answer, port);
   }

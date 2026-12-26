@@ -28,12 +28,17 @@ export function homeOf(env: NodeJS.ProcessEnv): Home {
   };
 }
 
-/** Make the folder, unless it is there. */
+/**
+ * Make the folder, unless it is there. Projects, keys and logs of one person are in it, so nobody
+ * else on this computer has business there.
+ */
 export async function openHome(env: NodeJS.ProcessEnv): Promise<Home> {
   const home = homeOf(env);
   await mkdir(home.dir, { recursive: true, mode: 0o700 });
-  // Projects, keys and logs of one person: nobody else on this computer has business in here.
-  await chmod(home.dir, 0o700).catch(() => undefined);
+  // `~/.tandem` is ours, whoever made it. A folder that somebody named and that was there before may
+  // hold more than ours, and others may work in it: its rights are the person's own choice. What must
+  // stay secret in there is closed to others file by file.
+  if (!env.TANDEM_HOME?.trim()) await chmod(home.dir, 0o700).catch(() => undefined);
   return home;
 }
 

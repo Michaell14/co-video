@@ -200,14 +200,31 @@ describe('the log', () => {
 });
 
 describe('the folder of the command', () => {
+  it.skipIf(windows)('has the rights that a person gave to a folder of their own', async () => {
+    const userHome = await tempDir();
+    const modeOf = async (path: string) => (await stat(path)).mode & 0o777;
+    const theirs = join(userHome, 'projects');
+    await mkdir(theirs);
+    await chmod(theirs, 0o755);
+    await openHome({ TANDEM_HOME: theirs });
+    expect(await modeOf(theirs)).toBe(0o755);
+    // Ours is closed, also when something made it before us.
+    const ours = join(userHome, '.tandem');
+    await mkdir(ours);
+    await chmod(ours, 0o755);
+    vi.stubEnv('HOME', userHome);
+    try {
+      expect((await openHome({})).dir).toBe(ours);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(await modeOf(ours)).toBe(0o700);
+  });
+
   it('is closed to others, and keeps one key until another is asked for', async () => {
     const dir = join(await tempDir(), 'deep/home');
     const home = await openHome({ TANDEM_HOME: dir });
-    if (!windows) {
-      await chmod(dir, 0o755);
-      await openHome({ TANDEM_HOME: dir });
-      expect((await stat(dir)).mode & 0o777).toBe(0o700);
-    }
+    if (!windows) expect((await stat(dir)).mode & 0o777).toBe(0o700);
     const data = join(home.dir, 'data');
     const key = await loadCreateKey(data, false);
     expect(key).toMatch(/^[\w-]{43}$/);
