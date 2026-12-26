@@ -1,0 +1,93 @@
+import { TriangleAlert, X } from 'lucide-react';
+import { useEffect, useSyncExternalStore } from 'react';
+import { IconButton } from '../../ui/core';
+import { handFocus } from '../../ui/layers';
+import { importReports, type ImportReport, type ReportGroup } from './importReport';
+import './importReport.css';
+
+/**
+ * The messages about imports in which not all went well (see `reportOf`), one card for each import,
+ * in a corner of the window. They are up until they are closed, and work goes on beside them.
+ */
+export function ImportReports() {
+  const reports = useSyncExternalStore(importReports.subscribe, importReports.get);
+  // What is said is about the project that was open.
+  useEffect(() => () => importReports.clear(), []);
+  return (
+    // It is there from the start and empty, so that what comes into it is read out.
+    <div className="reports" role="status">
+      {reports.map((report) => (
+        <Report key={report.id} report={report} />
+      ))}
+    </div>
+  );
+}
+
+const SCROLLS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+
+function Report({ report }: { report: ImportReport }) {
+  const { id, title, partly, refused, flawed } = report;
+  /** Close it, and leave the keyboard on the next one or where files are added. */
+  const close = (from: Element) => {
+    const find = (what: string) => document.querySelector<HTMLElement>(what);
+    handFocus(from, () => find('.report__close') ?? find('[aria-label="Import media"], .empty .btn'));
+    importReports.close(id);
+  };
+  return (
+    <section
+      className="report"
+      aria-label={title}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        e.stopPropagation();
+        close(e.target as Element);
+      }}
+    >
+      <header className="report__head">
+        <TriangleAlert />
+        <h2>{title}</h2>
+        <IconButton small className="report__close" label="Close" onClick={(e) => close(e.currentTarget)}>
+          <X />
+        </IconButton>
+      </header>
+      {/* Two hundred names are more than the card has room for: the keyboard can scroll them too, with
+          keys that move the playhead everywhere else. */}
+      <div
+        className="report__body"
+        tabIndex={0}
+        role="group"
+        aria-label="Files"
+        onKeyDown={(e) => {
+          if (SCROLLS.has(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) e.stopPropagation();
+        }}
+      >
+        {refused.length > 0 && <Groups title={partly ? 'Not imported' : null} groups={refused} />}
+        {flawed.length > 0 && (
+          <Groups title={refused.length > 0 ? 'Imported, with a problem' : null} groups={flawed} />
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Groups({ title, groups }: { title: string | null; groups: ReportGroup[] }) {
+  return (
+    <>
+      {title && <h3>{title}</h3>}
+      {groups.map(({ names, what, advice }) => (
+        <div key={what} className="report__group">
+          <p className="report__names">
+            {names.map((name, i) => (
+              <span key={i} dir="auto">
+                {name}
+                {i < names.length - 1 && ', '}
+              </span>
+            ))}
+          </p>
+          <p>{what}</p>
+          {advice && <p className="report__advice">{advice}</p>}
+        </div>
+      ))}
+    </>
+  );
+}

@@ -692,6 +692,10 @@ textarea.title-edit::selection {
   height: 100%;
   object-fit: contain;
 }
+/* A drawing is mostly see-through, and mostly black: it has the ground of its poster. */
+.source__body img[data-drawing] {
+  background: #777;
+}
 /* Sound has no picture to fill the body with: it is a surface of the monitor, with the player on it. */
 .source__body:has(.source__sound) {
   background: var(--bg-1);

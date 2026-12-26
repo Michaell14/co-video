@@ -2650,26 +2650,24 @@ test.describe('media engine', () => {
     page,
     context,
   }) => {
-    const warnings = (on: Page): Promise<string[]> =>
+    const verdict = (on: Page) =>
       on.evaluate(async () => {
         const { lab } = window as any;
         const blob = await (await fetch('/fixtures/testsrc.webm')).blob();
         const probe = await lab.engine.probeFile(new File([blob], 'testsrc.webm', { type: blob.type }));
-        return probe.warnings;
+        const gaps = ['video', 'audio'].map((part) => lab.engine.decoderGap(part));
+        return { ...probe.undecodable, codec: probe.asset.videoCodec, gaps };
       });
 
     // A browser that has the decoders: nothing to say about a file it can play.
     await openLab(page);
-    expect(await warnings(page)).toEqual([]);
+    const fine = { picture: false, sound: false, codec: expect.stringMatching(/^vp0?9/), gaps: [null, null] };
+    expect(await verdict(page)).toEqual(fine);
     // One whose decoder refuses the picture: that is the codec's doing, and it is named.
     await page.evaluate(() => {
       VideoDecoder.isConfigSupported = async (config) => ({ supported: false, config });
     });
-    const refused = await warnings(page);
-    expect(refused).toHaveLength(1);
-    expect(refused[0]).toMatch(
-      /^This browser cannot decode the video codec \(vp0?9[\w.]*\) in “testsrc.webm”\.$/,
-    );
+    expect(await verdict(page)).toEqual({ ...fine, picture: true });
 
     // A browser with no video decoder for any page.
     const without = await context.newPage();
@@ -2677,9 +2675,7 @@ test.describe('media engine', () => {
       delete (window as any).VideoDecoder;
     });
     await openLab(without);
-    expect(await warnings(without)).toEqual([
-      'This browser has no video decoder for web pages (WebCodecs), so the video in “testsrc.webm” will not play.',
-    ]);
+    expect(await verdict(without)).toEqual({ ...fine, picture: true, gaps: ['absent', null] });
 
     // Plain HTTP from a name that is not localhost: the browser keeps both decoders back.
     const insecure = await context.newPage();
@@ -2689,10 +2685,12 @@ test.describe('media engine', () => {
       delete (window as any).AudioDecoder;
     });
     await openLab(insecure);
-    expect(await warnings(insecure)).toEqual([
-      'The video in “testsrc.webm” will not play: this address is neither HTTPS nor localhost, so the browser has switched off video decoding.',
-      'The audio in “testsrc.webm” will not play: this address is neither HTTPS nor localhost, so the browser has switched off audio decoding.',
-    ]);
+    expect(await verdict(insecure)).toEqual({
+      ...fine,
+      picture: true,
+      sound: true,
+      gaps: ['insecure', 'insecure'],
+    });
   });
 });
 

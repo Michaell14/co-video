@@ -92,6 +92,7 @@ import {
 import { renderStill, Sound, soundEnd, VoiceRecorder } from '@tandem/engine';
 import { navigate } from '../App';
 import { fitPanels, windowSize } from '../features/editor/layout';
+import type { Refused } from '../features/library/importReport';
 import { placeAssets } from '../features/library/pool';
 import { keyframeTimes } from '../features/timeline/keyframes';
 import { selectedLayers } from '../features/viewer/selectedLayers';
@@ -2193,11 +2194,18 @@ export const cmd = {
     if (!s) return [];
     const subs = files.filter((f) => /\.(srt|vtt)$/i.test(f.name));
     const media = files.filter((f) => !/\.(srt|vtt)$/i.test(f.name));
-    for (const f of subs) cmd.importSubtitles(await f.text());
-    if (!media.length) return [];
-    const assets = await s.importFiles(media);
+    const refused: Refused[] = [];
+    for (const f of subs) {
+      const text = await f.text().catch(() => null);
+      if (text !== null && parseSubtitles(text).length) cmd.importSubtitles(text);
+      else refused.push({ file: f.name, kind: text === null ? 'unread' : 'captions', format: null });
+    }
+    if (!media.length && !refused.length) return [];
+    const assets = await s.importFiles(media, null, { total: subs.length, refused });
     revealImported(assets);
-    if (assets.length) toast(`Imported ${assets.length} file${assets.length > 1 ? 's' : ''}`, 'success');
+    // Of an import in which some were refused, the message about them says how many came in.
+    if (assets.length && assets.length === media.length)
+      toast(`Imported ${assets.length} file${assets.length > 1 ? 's' : ''}`, 'success');
     // Footage beyond 1080p is where proxies start to pay off: offer, never impose.
     if (assets.some((a) => s.canProxy(a) && Math.min(a.width, a.height) > 1100)) {
       toast('Large footage imported. Proxies make it lighter to edit.', 'info', {
@@ -2327,10 +2335,7 @@ export const cmd = {
       const p = s.store.root();
       const inside = s.store.get().seq !== MAIN;
       const cues = parseSubtitles(text);
-      if (!cues.length) {
-        toast('No subtitles found in that file.', 'error');
-        return;
-      }
+      if (!cues.length) return;
       // Captions get a track of their own on top.
       const t = addTrack(p, 'video');
       const edits: Edit[] = [

@@ -64,6 +64,7 @@ import { deletions } from './deletions';
 import { DeviceCopy } from './deviceCopy';
 import type { Kept } from './docStorage';
 import { retimeView, withFrameRate } from '../features/inspector/frameRate';
+import { importReports, refusalOf, type Flawed, type ImportOutcome } from '../features/library/importReport';
 import { assetsUsedBy } from '../features/library/pool';
 import { TimelineMedia } from '../features/timeline/mediaCache';
 import { guardLeaving, type Stake } from './leaving';
@@ -531,8 +532,8 @@ export class Session {
     for (const asset of Object.values(this.store.get().assets)) {
       const st = this.media.get(asset.id);
       if (!this.canProxy(asset) || st.proxy || st.proxying !== null) continue;
-      void this.media.buildProxy(asset.id);
       if (st.proxyError === NO_CLEAR_PROXY) continue;
+      void this.media.buildProxy(asset.id);
       n++;
     }
     return n;
@@ -2295,13 +2296,23 @@ export class Session {
 
   // ─────────────────────────────────────────────────────────────── media ──
 
-  /** Import files into the media pool. Returns the created assets. */
-  async importFiles(files: File[], folderId: string | null = null): Promise<Asset[]> {
+  /**
+   * Import files into the media pool. Returns the created assets. What there is to say of any of them
+   * is said in one message, which counts in the files of `beside`: those that were chosen along with
+   * them and are none for the pool.
+   */
+  async importFiles(
+    files: File[],
+    folderId: string | null = null,
+    beside: Pick<ImportOutcome, 'total' | 'refused'> = { total: 0, refused: [] },
+  ): Promise<Asset[]> {
     if (!this.canEdit) {
       refuseEdit(this.meta, 'error');
       return [];
     }
     const created: Asset[] = [];
+    const refused = [...beside.refused];
+    const flawed: Flawed[] = [];
     for (const file of files) {
       try {
         const probe = await probeFile(file);
@@ -2319,11 +2330,12 @@ export class Session {
         this.keep(asset, file);
         this.store.commit([{ op: 'addAsset', asset }], { merge: created.length > 0 });
         created.push(asset);
-        for (const w of probe.warnings) toast(w, 'error');
+        flawed.push({ asset, undecodable: probe.undecodable });
       } catch (err) {
-        toast(err instanceof Error ? err.message : `Could not import ${file.name}`, 'error');
+        refused.push(refusalOf(file.name, err));
       }
     }
+    if (!this.destroyed) importReports.tell({ total: files.length + beside.total, refused, flawed });
     return created;
   }
 
@@ -2393,7 +2405,12 @@ export class Session {
         ...repointEdits(this.store.get(), assetId, asset.id),
         { op: 'removeAsset', id: assetId },
       ]);
-      for (const w of probe.warnings) toast(w, 'error');
+      importReports.tell({
+        total: 1,
+        refused: [],
+        flawed: [{ asset, undecodable: probe.undecodable }],
+        replacing: old.name,
+      });
       if (old.duration > 0 && asset.duration > 0 && asset.duration < old.duration - 0.05) {
         toast(
           'The new file is shorter than the old one; clips that run past its end will hold the last frame.',
@@ -2401,7 +2418,12 @@ export class Session {
       }
       return asset;
     } catch (err) {
-      toast(err instanceof Error ? err.message : `Could not import ${file.name}`, 'error');
+      importReports.tell({
+        total: 1,
+        refused: [refusalOf(file.name, err)],
+        flawed: [],
+        replacing: old.name,
+      });
       return null;
     }
   }

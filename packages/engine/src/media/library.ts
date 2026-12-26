@@ -19,6 +19,7 @@ import {
 import { ASSET_DEFAULTS, type Asset, type AssetKind } from '@tandem/core';
 import { OffPage } from '../audio/offpage';
 import { forgetSound } from '../audio/sound';
+import { parseCubeLut } from '../gl/grade';
 import { isReadFailure } from './cause';
 import { endOfCut, extentOf, lacksIndex } from './cutoff';
 import { inputFor, type MediaLocation } from './input';
@@ -419,6 +420,8 @@ const POSTER_MAX_WIDTH = 320;
  * in width alone, the poster of a long screenshot came out longer and was shown to no one.
  */
 const POSTER_MAX_PIXELS = POSTER_MAX_WIDTH * 569;
+/** What a poster shows where the picture is see-through: a grey on which black and white both stand out. */
+const POSTER_GROUND = '#777';
 
 /** The size of the poster of a picture: its proportions, within the two bounds, never enlarged. */
 export function posterSize(width: number, height: number): { width: number; height: number } {
@@ -433,6 +436,9 @@ async function posterFromBitmap(
     const { width: w, height: h } = posterSize(bmp.width, bmp.height);
     const c = new OffscreenCanvas(w, h);
     const ctx = c.getContext('2d')!;
+    // A JPEG has no transparency, and made black of it: a logo in black on nothing was a black card.
+    ctx.fillStyle = POSTER_GROUND;
+    ctx.fillRect(0, 0, w, h);
     ctx.drawImage(bmp, 0, 0, w, h);
     const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.72 });
     return await new Promise<string>((resolve, reject) => {
@@ -461,29 +467,11 @@ export function decoderGap(part: 'video' | 'audio'): DecoderGap | null {
   return globalThis.isSecureContext === false ? 'insecure' : 'absent';
 }
 
-/**
- * What to tell whoever imported `fileName` when its picture or its sound cannot be decoded here.
- * Only a decoder that is there and refuses the track makes that a matter of the file's codec.
- * Naming the codec when the page has no decoder at all sends people off to convert a file that
- * is fine, so those cases name what is really missing.
- */
-export function undecodableWarning(
-  part: 'video' | 'audio',
-  codec: string | null,
-  fileName: string,
-  gap: DecoderGap | null = decoderGap(part),
-): string {
-  if (gap === 'insecure')
-    return `The ${part} in “${fileName}” will not play: this address is neither HTTPS nor localhost, so the browser has switched off ${part} decoding.`;
-  if (gap === 'absent')
-    return `This browser has no ${part} decoder for web pages (WebCodecs), so the ${part} in “${fileName}” will not play.`;
-  return `This browser cannot decode the ${part} codec (${codec ?? 'unknown'}) in “${fileName}”.`;
-}
-
 export interface ProbeResult {
   /** Fields to merge into a new Asset. */
   asset: Omit<Asset, 'id' | 'createdAt' | 'createdBy' | 'folderId' | 'uploaded'>;
-  warnings: string[];
+  /** The parts of it that this browser cannot decode, for whichever reason (see `decoderGap`). */
+  undecodable: { picture: boolean; sound: boolean };
 }
 
 /** Inspect a file and describe it as an asset. Throws a `Refusal` if the file is not usable media. */
@@ -491,23 +479,33 @@ export async function probeFile(file: File): Promise<ProbeResult> {
   const lut = LUT_EXT.test(file.name);
   const kind = lut ? 'lut' : ((await sniff(file)) ?? guessKind(file));
   const base = { ...ASSET_DEFAULTS, name: file.name, size: file.size, mime: file.type };
-  const warnings: string[] = [];
+  const undecodable = { picture: false, sound: false };
   if (!kind) throw new Refusal(file.name, 'other');
 
   if (kind === 'lut') {
-    return { asset: { ...base, kind, mime: 'text/plain' }, warnings };
+    const table = await file.text().catch(() => null);
+    if (table === null) throw new Refusal(file.name, 'unread');
+    if (!table.trim()) throw new Refusal(file.name, 'empty');
+    try {
+      parseCubeLut(table);
+    } catch {
+      throw new Refusal(file.name, 'look');
+    }
+    return { asset: { ...base, kind, mime: 'text/plain' }, undecodable };
   }
 
   if (kind === 'image') {
     const still = await openStill(file).catch(() => null);
     if (!still) throw new Refusal(file.name, 'damaged');
     const { width, height, vector } = still;
-    const bmp = await still.take(vector ? posterSize(width, height).width / width : 1).catch(() => null);
+    // A drawing is made as large as posters get, however small it says it is.
+    const drawn = vector ? posterSize(width * 1e4, height * 1e4).width / width : 1;
+    const bmp = await still.take(drawn).catch(() => null);
     if (!bmp) throw new Refusal(file.name, 'damaged');
     const thumb = await posterFromBitmap(bmp);
     bmp.close();
     const mime = vector ? 'image/svg+xml' : file.type;
-    return { asset: { ...base, kind, mime, width, height, hasVideo: true, thumb }, warnings };
+    return { asset: { ...base, kind, mime, width, height, hasVideo: true, thumb }, undecodable };
   }
 
   const input = inputFor({ blob: file });
@@ -568,9 +566,8 @@ export async function probeFile(file: File): Promise<ProbeResult> {
       } catch {
         /* colour metadata is optional */
       }
-      if (!decodable) {
-        warnings.push(undecodableWarning('video', asset.videoCodec ?? (await video.getCodec()), file.name));
-      } else {
+      undecodable.picture = !decodable;
+      if (decodable) {
         try {
           const sink = new CanvasSink(video, { width: POSTER_MAX_WIDTH, poolSize: 1 });
           const first = await video.getFirstTimestamp();
@@ -586,11 +583,9 @@ export async function probeFile(file: File): Promise<ProbeResult> {
       asset.audioCodec = await audio.getCodecParameterString().catch(() => null);
       asset.audioChannels = await audio.getNumberOfChannels().catch(() => 2);
       asset.audioSampleRate = await audio.getSampleRate().catch(() => 48000);
-      if (!(await audio.canDecode().catch(() => false))) {
-        warnings.push(undecodableWarning('audio', asset.audioCodec ?? null, file.name));
-      }
+      undecodable.sound = !(await audio.canDecode().catch(() => false));
     }
-    return { asset, warnings };
+    return { asset, undecodable };
   } finally {
     input.dispose();
   }

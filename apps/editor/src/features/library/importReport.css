@@ -1,0 +1,74 @@
+/* Messages about imports, in the corner that has the least under it: the end of the timeline. */
+.reports {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 600;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(400px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  pointer-events: none;
+}
+.report {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 96px;
+  max-height: min(400px, 46vh);
+  border-radius: var(--r-lg);
+  background: var(--bg-5);
+  box-shadow:
+    var(--shadow-3),
+    inset 0 0 0 1px var(--line-2);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  animation: slide-up var(--dur-2) var(--ease-out);
+}
+.report__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 8px 8px 4px 12px;
+}
+.report__head > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--amber);
+}
+.report__head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.report__body {
+  min-height: 0;
+  padding: 0 12px 12px 36px;
+  overflow-y: auto;
+  user-select: text;
+}
+.report__body h3 {
+  margin: 8px 0 2px;
+  color: var(--fg-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.report__body p {
+  margin: 0;
+}
+.report__group + .report__group {
+  margin-top: 10px;
+}
+.report__names {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.report__group .report__advice {
+  color: var(--fg-2);
+}

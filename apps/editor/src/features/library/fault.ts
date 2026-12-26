@@ -41,10 +41,11 @@ export function decodeNotice(
   asset: Pick<Asset, 'videoCodec' | 'audioCodec'>,
   fault: DecodeFault,
   gaps: DecoderGaps = decoderGaps(),
+  of = 'this file',
 ): string {
   const said = (parts: Part[]): string => {
     const gap = gaps[parts[0]];
-    const what = `${parts.map((part) => `the ${part}`).join(gap ? ' and ' : ' or ')} of this file`;
+    const what = `${parts.map((part) => `the ${part}`).join(gap ? ' and ' : ' or ')} of ${of}`;
     const line = undecodable(what, parts.map((part) => DECODER[part]).join(' or '), gap);
     const codecs = parts
       .map((part) => (part === 'picture' ? asset.videoCodec : asset.audioCodec))
@@ -206,4 +207,4 @@ export const fileNotice = (
 
 /** What can be done about a file that is damaged or incomplete, by someone who may change the project. */
 export const BETTER_COPY =
-  'If you have a better copy of the file, right-click it in the media pool and choose Replace media…';
+  'If you have a better copy of the file, choose “Replace media…” from its menu in the media pool.';

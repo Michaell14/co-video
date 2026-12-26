@@ -45,7 +45,15 @@ import {
   sequenceOf,
   type Asset,
 } from '@tandem/core';
-import { fontEpoch, layerAtRest, layerCorners, onFontsLoaded, type Player } from '@tandem/engine';
+import {
+  fontEpoch,
+  isVector,
+  layerAtRest,
+  layerCorners,
+  onFontsLoaded,
+  type MediaLocation,
+  type Player,
+} from '@tandem/engine';
 import {
   useFrame,
   useLiveProject,
@@ -1035,6 +1043,12 @@ function useSourceMarksOfProject(): void {
   }, [assets]);
 }
 
+/** The whole of a file on the server, or null if it is not to be had. */
+const fetched = (loc: MediaLocation): Promise<Blob | null> =>
+  (loc.fetch ?? fetch)(loc.url!, { headers: loc.headers })
+    .then((res) => (res.ok ? res.blob() : null))
+    .catch(() => null);
+
 /** The source monitor for one asset. A different asset gets a monitor of its own (it is keyed). */
 function SourceMonitor({ assetId }: { assetId: string }) {
   const session = useSession();
@@ -1079,16 +1093,20 @@ function SourceMonitor({ assetId }: { assetId: string }) {
   const { contact, status } = useSessionMeta();
   const known = contact && (status === 'connected' || !session.server?.explicit);
   const reach = known || (url?.startsWith('blob:') ?? false);
+  // A browser shows a drawing only by its type. The file on this device has none, and the server
+  // hands out a drawing as a file to save and not as a picture, so it is given one here.
+  const drawing = !!asset && isVector(asset);
   useEffect(() => {
     let revoke: string | null = null;
     let cancelled = false;
     if (!reach) setUrl(null);
     void session.media
       .resolver((id) => !!session.store.get().assets[id]?.uploaded)(assetId)
-      .then((loc) => {
+      .then(async (loc) => {
+        const file = loc?.blob ?? (drawing && loc?.url && reach ? await fetched(loc) : null);
         if (cancelled || !loc) return;
-        if (loc.blob) {
-          revoke = URL.createObjectURL(loc.blob);
+        if (file) {
+          revoke = URL.createObjectURL(drawing ? new Blob([file], { type: 'image/svg+xml' }) : file);
           setUrl(revoke);
         } else if (loc.url && reach) setUrl(loc.url);
       });
@@ -1096,7 +1114,7 @@ function SourceMonitor({ assetId }: { assetId: string }) {
       cancelled = true;
       if (revoke) URL.revokeObjectURL(revoke);
     };
-  }, [assetId, session, reach]);
+  }, [assetId, session, reach, drawing]);
 
   useEffect(() => () => transport.dispose(), [transport]);
 
@@ -1255,7 +1273,7 @@ function SourceMonitor({ assetId }: { assetId: string }) {
         {!url ? (
           <span className="spinner" />
         ) : asset.kind === 'image' ? (
-          <img src={url} alt={asset.name} draggable={false} />
+          <img src={url} alt={asset.name} draggable={false} data-drawing={drawing || undefined} />
         ) : asset.kind === 'audio' ? (
           <div className="source__sound">
             <AudioLines />

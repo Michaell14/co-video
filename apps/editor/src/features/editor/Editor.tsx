@@ -27,6 +27,7 @@ import { GuideRow } from '../guide/GuideRow';
 import { onboarding } from '../guide/onboarding';
 import { Inspector } from '../inspector/Inspector';
 import { ProjectSettingsDialog } from '../inspector/ProjectSettings';
+import { ImportReports } from '../library/ImportReports';
 import { Library } from '../library/Library';
 import { Mixer } from '../audio/Mixer';
 import { CommandPalette, ShortcutsDialog } from '../palette/Palette';
@@ -290,6 +291,8 @@ function Workspace() {
               {workspace === 'color' ? <Scopes /> : <Library />}
             </section>
           )}
+          {/* In a corner of the window. The keyboard gets to it from where files are imported. */}
+          <ImportReports />
           {!onlyPicture && (
             <Resizer
               axis="x"

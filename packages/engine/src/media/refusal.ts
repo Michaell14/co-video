@@ -15,6 +15,8 @@ export type RefusalKind =
   | 'picture-format'
   /** No video, sound or picture at all, as far as can be told. */
   | 'other'
+  /** A .cube file without a table for three colours, which is the one kind that is used here. */
+  | 'look'
   /** It is what it says it is, and cannot be opened: what is in it is damaged. */
   | 'damaged'
   /** It breaks off before the part without which it cannot be opened. */
@@ -29,6 +31,7 @@ const SAID: Record<RefusalKind, string> = {
   'sound-format': 'is in a sound format that browsers cannot open',
   'picture-format': 'is in a picture format that browsers cannot open',
   other: 'is not a supported media type',
+  look: 'has no 3D look-up table in it',
   damaged: 'is damaged or not a media file',
   cut: 'is incomplete, and cannot be opened without the end of it',
   bare: 'has no video or audio tracks',
