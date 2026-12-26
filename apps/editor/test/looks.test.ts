@@ -67,6 +67,12 @@ describe('the clips a look goes on', () => {
     expect(lookTargets(p, ['sound'], 150)).toEqual({ clips: ['two'], found: true, locked: false });
   });
 
+  it('are the last ones of the film with the playhead at its very end, where the last picture stays', () => {
+    const { p } = film();
+    expect(lookTargets(change(p, 'layer', { duration: 200 }), [], 200).clips).toEqual(['two']);
+    expect(lookTargets(change(p, 'layer', { duration: 200 }), [], 201).clips).toEqual([]);
+  });
+
   it('are another clip with a picture only where nothing of the film is', () => {
     const { p } = film();
     expect(lookTargets(p, [], 250).clips).toEqual(['layer']);

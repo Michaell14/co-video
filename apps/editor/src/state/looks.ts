@@ -6,6 +6,7 @@ import {
   clipsOnTrack,
   getLook,
   lookOf,
+  pictureFrame,
   tracksOf,
   withLook,
   withLookOf,
@@ -33,10 +34,10 @@ export interface LookTargets {
 
 /**
  * The clips a look that is chosen now goes on: the selected ones that have a picture. With none
- * selected it is the topmost video, picture or compound clip that is seen at `frame`, because
- * whoever wants a look means the film and not the title that happens to lie over it; only where
- * there is no such clip is it the topmost title, shape or adjustment layer. Locked tracks are left
- * out.
+ * selected it is the topmost video, picture or compound clip that is seen with the playhead at
+ * `frame` (at the very end of the film that is the last frame, see `pictureFrame`), because whoever
+ * wants a look means the film and not the title that happens to lie over it; only where there is no
+ * such clip is it the topmost title, shape or adjustment layer. Locked tracks are left out.
  */
 export function lookTargets(p: Project, selection: readonly ID[], frame: number): LookTargets {
   const free = (c: Clip): boolean => !p.tracks[c.trackId]?.locked;
@@ -45,7 +46,7 @@ export function lookTargets(p: Project, selection: readonly ID[], frame: number)
     const clips = chosen.filter(free).map((c) => c.id);
     return { clips, found: false, locked: !clips.length };
   }
-  const seen = clipsAtFrame(p, frame).filter(
+  const seen = clipsAtFrame(p, pictureFrame(p, frame)).filter(
     (c) => hasPicture(c) && c.enabled && !p.tracks[c.trackId]?.hidden,
   );
   const open = seen.filter(free);
