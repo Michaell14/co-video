@@ -20,6 +20,7 @@ import { createPortal } from 'react-dom';
 import { useDrag } from './dnd';
 import {
   focusables,
+  handFocus,
   isTextEntry,
   isTopLayer,
   layerOpen,
@@ -1765,8 +1766,20 @@ function ToastCard({
       here = false;
     };
   }, [until]);
+  const button = useRef<HTMLButtonElement>(null);
+  /** Where the keyboard was before it came to the button. It goes back there when the toast goes. */
+  const from = useRef<Element | null>(null);
+  const go = useCallback(() => {
+    const el = button.current;
+    if (el && el === document.activeElement) {
+      handFocus(el, () =>
+        from.current instanceof HTMLElement && from.current.isConnected ? from.current : null,
+      );
+    }
+    dismiss(t.id);
+  }, [dismiss, t.id]);
   const watch = t.action?.watch;
-  useEffect(() => watch?.(() => dismiss(t.id)), [watch, dismiss, t.id]);
+  useEffect(() => watch?.(go), [watch, go]);
   const held = hovered || focused || waiting;
   const left = useRef(toastLife(t));
   useEffect(() => {
@@ -1807,10 +1820,12 @@ function ToastCard({
       <span>{t.text}</span>
       {t.action && (
         <button
+          ref={button}
           className="toast__action"
+          onFocus={(e) => (from.current = e.relatedTarget)}
           onClick={() => {
             t.action!.run();
-            dismiss(t.id);
+            go();
           }}
         >
           {t.action.label}
