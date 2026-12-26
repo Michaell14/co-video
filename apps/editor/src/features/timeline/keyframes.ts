@@ -1,10 +1,19 @@
 /** Moving and removing keyframes on the timeline, where a clip shows all of its paths as one row of marks. */
 import { removeKeyframeAt, writeProp, type Clip, type Keyframe } from '@tandem/core';
 
+/**
+ * Whether the clip has what the keyframes at `path` move. An effect that one person removes while
+ * another animates it leaves keyframes behind. They do nothing, and a mark for them would say
+ * otherwise.
+ */
+const isAnimatable = (clip: Clip, path: string): boolean =>
+  !path.startsWith('fx:') || clip.effects.some((fx) => path.startsWith(`fx:${fx.id}:`));
+
 /** The times, in frames from the clip's start, at which the clip has a keyframe on any path. */
 export function keyframeTimes(clip: Clip): number[] {
   const times = new Set<number>();
-  for (const list of Object.values(clip.keyframes)) {
+  for (const [path, list] of Object.entries(clip.keyframes)) {
+    if (!isAnimatable(clip, path)) continue;
     for (const k of list) if (k.t >= 0 && k.t <= clip.duration) times.add(k.t);
   }
   return [...times].sort((a, b) => a - b);

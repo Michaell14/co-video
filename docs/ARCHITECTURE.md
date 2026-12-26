@@ -233,27 +233,51 @@ that hangs on the document alone, so everyone is short of the same layers, and a
 
 `ProjectStore` binds a Yjs document to the immutable snapshot. Each asset, track and clip is its
 own `Y.Map` of flat fields, so merging is last-writer-wins **per field**: one person can move a
-clip while another changes its opacity and both edits survive. Structured values (an effect stack,
-a curve) are stored as whole JSON values — two people editing the same effect list in the same
-instant resolve to one of the two lists, which is the right trade for values that are edited as a
-unit.
+clip while another changes its opacity and both edits survive.
+
+Inside a grade, a title, a mask, a shape, an equaliser, a compressor, a list of effects or the
+keyframes of a clip it is last-writer-wins **per setting**. The value of such a field is stored
+whole when it is new, and a setting that is changed after that is written under a key of its own
+beside it, in the same flat map: `grade.exposure`, `text.stroke.width`, `kf.opacity`,
+`fx.<id>.params.radius` (`packages/core/src/settings.ts` has the list and the rules). An own key
+always has a dot in it and no field has. They are keys of the one map and not maps inside it because
+undo goes by map and key.
+
+- Reading lays the own keys over the whole value (`composed`), and nothing after that knows of them.
+  Operations and panels go on passing whole objects, and `patchNested` writes what differs from what
+  the document holds. So a panel has to change the value the project has now: one put together from
+  what was drawn last sets back what somebody else has changed since (`withParts`, `patchClips` and
+  `patchTrack` in the editor's `state/props.ts`).
+- What is one control is one value: a curve, a wheel, the words of a title, the keyframes of one
+  property. A transition is whole as well, since what its settings mean hangs on its type.
+- A title, a mask and a shape are there while their whole value is, and settings without one count
+  for nothing: nobody is left with a mask that was never made. A grade, an equaliser and a
+  compressor are there as soon as one setting is, so two people can begin one at the same moment. The
+  settings nobody has touched are then read from the defaults, whose values therefore must not change.
+- Every effect has a place in the order, a number. One that is moved gets the middle between its new
+  neighbours, and no other is written.
+- Copies, new clips, restored versions and project files are written whole. Nothing is ever folded
+  back together or written for being opened.
 
 A project without compound clips is stored exactly as it was before there were any: `tracks` and
 `markers` are the main timeline's. Two more maps hold the rest. `sequences` has the name of each
 compound clip, and `seqTracks` the tracks inside, each with the sequence it is in. The clips of
 every timeline are in the one map `clips`, and a clip is in the sequence of its track. The first
-compound clip raises the layout number, `meta.schema`, from 1 to 2, and undoing it does not lower
-it again: a build from before would take the clips inside for clips that have lost their track (see
-“Editors of different builds” below). By the same rule a store that reads a number above its own
-`SCHEMA_VERSION` shows what it can and writes nothing, no undo and no tidying up either
-(`ProjectStore.newer`).
+compound clip raises the layout number, `meta.schema`, from 1 to 3, and undoing it does not lower it
+again: a build from before would take the clips inside for clips that have lost their track (see
+“Editors of different builds” below). The first setting with a key of its own raises it as well,
+because a build from before would not show it, nor copy it with its clip. There is one number for
+both, since of two that are said at the same moment the lower could be the one that stays. By the
+same rule a store that reads a number above its own `SCHEMA_VERSION` shows what it can and writes
+nothing, no undo and no tidying up either (`ProjectStore.newer`).
 
 A project file says what it is in one word, `tandem-project`. An older build goes by that word
 alone, and would open a file with compound clips, show them empty and not say why. Such a file
 therefore says `tandem-project-2`, which that build refuses. A project without compound clips is
-written as the text it always was.
+written as the text it always was. A file has a number of its own for its layout (`FILE_SCHEMA`),
+which settings with keys of their own do not raise: it holds every value whole.
 
-A `ramp` is such a value, and more hangs on it than on most: a clip's length and in point were
+A `ramp` is one whole value, and more hangs on it than on most: a clip's length and in point were
 worked out from it. It is written like any other field all the same. `setRamp` puts `ramp`,
 `duration`, `sourceIn` and, for a clip placed by the one it is linked to, `start` into its edits
 whether they change or not, for whoever plans around them, and the store writes those that differ
@@ -331,6 +355,11 @@ the step still means:
 - A step of which nothing is left, because someone else has since replaced or removed every value
   it wrote, is dropped: the call goes on to the step before it, and `StepOutcome.dropped` counts
   what was passed over so that the editor can say so.
+- The settings that had keys of their own go when what they are settings of is removed or written
+  anew: a grade that is reset, a mask that is made again, an effect of another type. Undoing that
+  brings them back only while what the step wrote still stands. Once someone else has put another
+  mask there, they would lie over theirs (`replacedSince`). What was set under such a key since and
+  taken back again is nobody's any more and is not in the way (`takenBackSince`).
 - A marker or a folder that someone else deleted stays deleted. Undoing your earlier change to it
   does not bring it back; that is theirs to undo.
 - A clip that returns onto frames another clip has taken since moves to a free track of its kind,
@@ -391,12 +420,13 @@ rate.
 
 A change of rate writes the start and the duration of every clip, changed or not, so that of two
 changes of rate made at the same moment one decides where every clip is. (Fades, keyframes and
-transition lengths are written only where they change, and can still mix.) That also puts someone
-else's change of rate on top of every move and trim you made before it. Those steps stay yours to
-undo: the store recognises its own value re-timed, and what the undo puts back is re-timed in turn.
-This reaches across one change of rate. After two in a row by other people, or after someone
-deliberately moved or trimmed the same clip again, the step has nothing left to take back and is
-dropped like any other.
+transition lengths are written only where they change, and can still mix. Each setting is re-timed
+under the key it stands under, also a value that another lies over: `nestedAtRate`.) That also puts
+someone else's change of rate on top of every move and trim you made before it. Those steps stay
+yours to undo: the store recognises its own value re-timed, and what the undo puts back is re-timed
+in turn. This reaches across one change of rate. After two in a row by other people, or after
+someone deliberately moved or trimmed the same clip again, the step has nothing left to take back
+and is dropped like any other.
 
 What nothing re-times is an edit made at the old rate while its author was offline: it merges with
 the frame numbers it was written with.
@@ -552,34 +582,39 @@ finished at the next start. A version is deleted by the owner or an editor (`DEL
 /api/projects/:id/versions/:versionId`).
 
 **Editors of different builds.** An open page keeps the build it was loaded with, and a build from
-before compound clips reads the project document without them: it would show the project wrongly
-and write it back wrongly. So a connection names the newest layout of the project document its
-build reads (`?schema=`, `WS_SCHEMA_PARAM`; none means 1), the document says which layout it is
-written in (`meta.schema`, which the store raises with the first compound clip, in the same
-transaction), and the server keeps the project document from every client that reads less
-(`apps/server/src/schema.ts`, `Room.isBeyond`). At connect such a client gets a control message
-with the code `SCHEMA_TOO_NEW` and close code `4426` (`WS_CLOSE_SCHEMA_TOO_NEW`), and nothing of
-the document. While it is connected, `Room.leaveBehind` looks at the document after every change
-and closes those who do not read it any more before the change is passed on. A client that named
-nothing is a build from before the close code existed, which reconnects at once after a close it
-does not know. Its upgrade is refused instead (`426`), because a socket that does not open is what
-that build backs off from. A change Yjs has set aside because the one it builds on has not arrived
-is no part of the document yet, but would go out with every copy of it: a client that reads less
-than the server knows gets its copy without (`withoutSetAside`), since that change may be the first
-compound clip. A change that waits can also be placed in part, up to the first thing in it that
-builds on what is missing. So the store writes `meta.schema` before anything of a compound clip in
-the same transaction (`sayCompound`), an undo that brings such a thing back included. Where the
-number is there already, each session that writes such a thing first writes one value that builds on
-it and leaves it standing (`standBehind`): writing the number once more would delete the one that is
-there, and what a waiting change deletes is gone at once. So no part of a compound clip gets into the
-document ahead of the number that speaks for it, and the number stays.
+before compound clips reads the project document without them: it would show the project wrongly and
+write it back wrongly. The same goes for settings that have keys of their own. So a connection names
+the newest layout of the project document its build reads (`?schema=`, `WS_SCHEMA_PARAM`; none means
+1), the document says which layout it is written in (`meta.schema`, which the store raises with the
+first compound clip or the first such setting, in the same transaction), and the server keeps the
+project document from every client that reads less (`apps/server/src/schema.ts`, `Room.isBeyond`).
+At connect such a client gets a control message with the code `SCHEMA_TOO_NEW` and close code `4426`
+(`WS_CLOSE_SCHEMA_TOO_NEW`), and nothing of the document. While it is connected, `Room.leaveBehind`
+looks at the document after every change and closes those who do not read it any more before the
+change is passed on. A client that named nothing is a build from before the close code existed,
+which reconnects at once after a close it does not know. Its upgrade is refused instead (`426`),
+because a socket that does not open is what that build backs off from. A change Yjs has set aside
+because the one it builds on has not arrived is no part of the document yet, but would go out with
+every copy of it: a client that reads less than the server knows gets its copy without
+(`withoutSetAside`), since that change may be the one that raises the number. A change that waits
+can also be placed in part, up to the first thing in it that builds on what is missing. So the store
+writes `meta.schema` before anything that needs it in the same transaction (`sayLayout`), an undo
+that brings such a thing back included. Where the number is there already, each session that writes
+such a thing first writes one value that builds on it and leaves it standing (`standBehind`):
+writing the number once more would delete the one that is there, and what a waiting change deletes
+is gone at once. So nothing that needs the number gets into the document ahead of it, and the number
+stays.
 
 The number shuts people out, so a wrong one would do harm: a client that wrote a number no build
-reads would lock everyone out of the project. No editor does that, since none writes into a
-document newer than it knows. When a change raises the number above the newest layout the server
-knows, the server puts it back to that one (`Room.keepSchemaKnown`), by a change that is kept and
-sent on like any other. It is the one thing the server writes into a project document. The review
-document and presence are not part of any of this. The README of the server has the details, and
+reads would lock everyone out of the project. No editor does that, since none writes into a document
+newer than it knows. When a change raises the number above the newest layout the server knows, the
+server puts it back to that one (`Room.keepSchemaKnown`), by a change that is kept and sent on like
+any other. It is the one thing the server writes into a project document. A server from before a
+layout does the same to an editor that is newer than it, which somebody can have who works with
+several servers. That editor says its number once more, and from then on it writes settings whole,
+the way the builds that this server lets in read them. When it connects anew it tries again
+(`ProjectStore.connectedAnew`), for the server may be another one by then. The review document and
+presence are not part of any of this. The README of the server has the details, and
 `apps/server/test/schema.test.ts` holds the cases.
 
 **Unused media.** A media file leaves the server when nothing can need it any more: no asset of the

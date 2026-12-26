@@ -26,6 +26,13 @@ describe('keyframes on the timeline', () => {
     expect(keyframeTimes(ducked())).toEqual([30, 45, 90, 105, 150]);
   });
 
+  it('has no mark for an effect that is gone, and one for the effect that is there', () => {
+    const fx = { id: 'E', type: 'gaussianBlur', enabled: true, params: { radius: 5 } };
+    const keyframes = { 'fx:E:radius': [key(20, 1)], 'fx:gone:radius': [key(60, 1)] };
+    const clip = makeClip('video', 'v1', { duration: 100, effects: [fx], keyframes });
+    expect(keyframeTimes(clip)).toEqual([20]);
+  });
+
   it('moves the keys of all paths at one time together', () => {
     const clip = ducked();
     const patch = moveKeyframes(clip, 45, 60);

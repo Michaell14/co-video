@@ -3,6 +3,7 @@ import * as Y from 'yjs';
 import {
   MAIN,
   ProjectStore,
+  SCHEMA_VERSION,
   changeFrameRate,
   everyClip,
   framesToSeconds,
@@ -85,7 +86,7 @@ describe('undo and redo of a compound clip', () => {
     expect(mapOf(s, 'seqTracks').size).toBe(0);
     expect(mapOf(s, 'clips').has(pictureOf('X'))).toBe(false);
     expect(hidden(s)).toEqual([]);
-    expect(schemaOf(s)).toBe(2);
+    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
     expect(s.redo()).toEqual(TAKEN);
     expect(s.get()).toEqual(after);
     expect(hidden(s)).toEqual([]);
@@ -315,7 +316,7 @@ describe('replacing the whole project', () => {
     to.replaceAll(from.s.get());
     expect(to.root()).toEqual(from.s.root());
     expect(hidden(to)).toEqual([]);
-    expect(schemaOf(to)).toBe(2);
+    expect(schemaOf(to)).toBe(SCHEMA_VERSION);
     expect(mapOf(to, 'sequences').toJSON()).toEqual(mapOf(from.s, 'sequences').toJSON());
     expect(mapOf(to, 'seqTracks').toJSON()).toEqual(mapOf(from.s, 'seqTracks').toJSON());
     expect(mapOf(to, 'tracks').toJSON()).toEqual(mapOf(from.s, 'tracks').toJSON());
@@ -363,7 +364,7 @@ describe('replacing the whole project', () => {
     expect(Object.keys(mapOf(s, 'clips').toJSON()).sort()).toEqual(Object.keys(plain.clips).sort());
     expect(hidden(s)).toEqual([]);
     // What the document says of itself is never taken down again.
-    expect(schemaOf(s)).toBe(2);
+    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
     expect(s.undo()).toEqual(TAKEN);
     expect(clipsIn(s, 'X')).toEqual(['a1a', 'v1a']);
     expect(clipsIn(s, 'Y')).toEqual(['v2a']);
@@ -374,7 +375,7 @@ describe('replacing the whole project', () => {
     blank.replaceAll(scene().s.get());
     expect(schemaOf(blank)).toBeUndefined();
     blank.replaceAll(compounds().s.get());
-    expect(schemaOf(blank)).toBe(2);
+    expect(schemaOf(blank)).toBe(SCHEMA_VERSION);
     // A version or a file from before there were any restores as it always did.
     const old = scene().s;
     const file = serializeProject(old.get());

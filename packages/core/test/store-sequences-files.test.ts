@@ -3,6 +3,7 @@ import * as Y from 'yjs';
 import {
   MAIN,
   ProjectStore,
+  SCHEMA_VERSION,
   makeClip,
   makeTrack,
   parseProjectFile,
@@ -150,7 +151,7 @@ describe('a project file with compound clips', () => {
     to.replaceAll(parseProjectFile(text)!);
     expect(to.root()).toEqual(s.root());
     expect(hidden(to)).toEqual([]);
-    expect(schemaOf(to)).toBe(2);
+    expect(schemaOf(to)).toBe(SCHEMA_VERSION);
     wellFormed(to);
     expect(parseProjectFile(serializeProject(to.get()))).toEqual(s.root());
   });
@@ -164,7 +165,7 @@ describe('a project file with compound clips', () => {
     expect(fileOf(serializeProject(s.get())).schema).toBe(2);
     s.undo();
     // The document goes on saying that it has had compound clips. The file says what it holds.
-    expect(schemaOf(s)).toBe(2);
+    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
     const after = serializeProject(s.get());
     expect(fileOf(after).schema).toBe(1);
     expect(Object.keys(fileOf(after).project)).toEqual(Object.keys(fileOf(before).project));
@@ -459,25 +460,26 @@ describe('a document that says how it is laid out', () => {
     ]);
     expect(schemaOf(s)).toBe(1);
     s.commit([{ op: 'addSequence', sequence: { id: 'X', name: 'First', createdAt: 0 } }]);
-    expect(schemaOf(s)).toBe(2);
+    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
     expect(s.newer).toBe(false);
     s.undo();
     expect(Object.keys(s.get().sequences)).toEqual([MAIN]);
-    expect(schemaOf(s)).toBe(2);
+    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
     s.commit([{ op: 'removeSequence', id: 'X' }]);
-    expect(schemaOf(s)).toBe(2);
+    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
     expect(s.newer).toBe(false);
   });
 
   it('is raised by a compound clip in a document that says nothing, or nonsense, and left when it says more', () => {
     for (const [was, is] of [
-      [undefined, 2],
-      [0, 2],
-      [-5, 2],
-      ['1', 2],
-      [null, 2],
-      [Number.NaN, 2],
-      [2, 2],
+      [undefined, SCHEMA_VERSION],
+      [0, SCHEMA_VERSION],
+      [-5, SCHEMA_VERSION],
+      ['1', SCHEMA_VERSION],
+      [null, SCHEMA_VERSION],
+      [Number.NaN, SCHEMA_VERSION],
+      [2, SCHEMA_VERSION],
+      [SCHEMA_VERSION, SCHEMA_VERSION],
     ] as const) {
       const s = open(5);
       s.initIfEmpty();
@@ -501,7 +503,7 @@ describe('a document that says how it is laid out', () => {
     b.commit(add('Y'));
     sync(a, b);
     for (const s of [a, b, fork(a, 30)]) {
-      expect(schemaOf(s)).toBe(2);
+      expect(schemaOf(s)).toBe(SCHEMA_VERSION);
       expect(s.newer).toBe(false);
       expect(Object.keys(s.get().sequences).sort()).toEqual(['X', 'Y', MAIN].sort());
     }
@@ -523,26 +525,27 @@ describe('a document that a newer version has changed', () => {
     s.doc.off('update', count);
     return n;
   }
-  const raise = (s: ProjectStore, schema: unknown = 3): void =>
+  const raise = (s: ProjectStore, schema: unknown = SCHEMA_VERSION + 1): void =>
     s.doc.transact(() => void s.doc.getMap('meta').set('schema', schema), 'peer');
 
   it('is told from one of today by what the document says of itself', () => {
     for (const [schema, newer] of [
-      [3, true],
-      [2.5, true],
+      [SCHEMA_VERSION + 1, true],
+      [SCHEMA_VERSION + 0.5, true],
       [1e9, true],
       [Infinity, true],
+      [SCHEMA_VERSION, false],
       [2, false],
       [1, false],
       [0, false],
       [-3, false],
       [Number.NaN, false],
-      ['3', false],
+      [String(SCHEMA_VERSION + 1), false],
       ['newer', false],
       [null, false],
       [true, false],
-      [{ version: 3 }, false],
-      [[3], false],
+      [{ version: SCHEMA_VERSION + 1 }, false],
+      [[SCHEMA_VERSION + 1], false],
     ] as const) {
       const doc = new Y.Doc();
       doc.getMap('meta').set('schema', schema);
@@ -614,11 +617,11 @@ describe('a document that a newer version has changed', () => {
 
   it('is not given its first tracks when it is empty', () => {
     const doc = new Y.Doc();
-    doc.getMap('meta').set('schema', 3);
+    doc.getMap('meta').set('schema', SCHEMA_VERSION + 1);
     const s = new ProjectStore(doc);
     expect(updates(s, () => s.initIfEmpty({ name: 'No' }))).toBe(0);
     expect(s.isEmpty()).toBe(true);
-    expect(schemaOf(s)).toBe(3);
+    expect(schemaOf(s)).toBe(SCHEMA_VERSION + 1);
     expect(Object.keys(s.get().tracks)).toEqual([]);
   });
 
