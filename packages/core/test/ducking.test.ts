@@ -132,6 +132,21 @@ describe('where somebody speaks in a sound', () => {
     ]);
   });
 
+  it('takes no longer over the silence after a sound than over the sound', () => {
+    const sound = voice(6, [[0, 6]], RATE);
+    const silence = sound.map((v, i) => (i < RATE / 2 ? v : 0));
+    // One after the other, and the quickest of several: a busy machine slows down both.
+    const took = [sound, silence].map(() => Infinity);
+    for (let k = 0; k < 4; k++)
+      [sound, silence].forEach((x, i) => {
+        const began = performance.now();
+        found(x);
+        took[i] = Math.min(took[i], performance.now() - began);
+      });
+    // Without an end to the ringing of its filters it is about five times as long.
+    expect(took[1]).toBeLessThan(2.5 * took[0]);
+  });
+
   it('goes by the loudness of the voice itself, and leaves out what is far below it', () => {
     // Fifty steps to a second: a loud second, a second of murmuring 30 dB lower, one 20 dB lower.
     const step = (level: number, pitch: number): [number, number][] =>

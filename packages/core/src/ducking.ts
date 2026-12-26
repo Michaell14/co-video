@@ -13,6 +13,7 @@
  * track that a person has marked somebody speaks, and never which track that is.
  */
 import { clipGainAt, gainBreakpoints } from './frame';
+import { RUNG_OUT } from './loudness';
 import {
   type AudioBus,
   type AudioPlan,
@@ -89,7 +90,8 @@ class Filter {
   }
 
   next(x: number): number {
-    const y = this.b0 * (x + this.x2) + this.b1 * this.x1 - this.a1 * this.y1 - this.a2 * this.y2;
+    let y = this.b0 * (x + this.x2) + this.b1 * this.x1 - this.a1 * this.y1 - this.a2 * this.y2;
+    if (y < RUNG_OUT && y > -RUNG_OUT) y = 0;
     this.x2 = this.x1;
     this.x1 = x;
     this.y2 = this.y1;

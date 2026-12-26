@@ -59,6 +59,13 @@ function channelWeights(n: number): number[] {
 const energyToLufs = (e: number): number => (e > 0 ? -0.691 + 10 * Math.log10(e) : -Infinity);
 
 /**
+ * What is this small in a filter's memory is nothing. A filter rings on for ever once the sound has
+ * stopped, and long before that is over its numbers are too small for the processor to be quick
+ * with them: without an end to it, silence takes several times as long as sound.
+ */
+export const RUNG_OUT = 1e-20;
+
+/**
  * The energy of a sound as the ear weighs it, in even steps: the weighted mean square of each, over
  * all channels. A sample that is no number, which a broken file can hold, counts as silence: it
  * would stay in the filters for good.
@@ -106,12 +113,14 @@ export class WeightedEnergy {
         const x = sample - sample === 0 ? sample : 0;
         const st = this.state[c];
         // Direct form I, twice.
-        const y1 = s1.b0 * x + s1.b1 * st[0] + s1.b2 * st[1] - s1.a1 * st[2] - s1.a2 * st[3];
+        let y1 = s1.b0 * x + s1.b1 * st[0] + s1.b2 * st[1] - s1.a1 * st[2] - s1.a2 * st[3];
+        if (y1 < RUNG_OUT && y1 > -RUNG_OUT) y1 = 0;
         st[1] = st[0];
         st[0] = x;
         st[3] = st[2];
         st[2] = y1;
-        const y2 = s2.b0 * y1 + s2.b1 * st[4] + s2.b2 * st[5] - s2.a1 * st[6] - s2.a2 * st[7];
+        let y2 = s2.b0 * y1 + s2.b1 * st[4] + s2.b2 * st[5] - s2.a1 * st[6] - s2.a2 * st[7];
+        if (y2 < RUNG_OUT && y2 > -RUNG_OUT) y2 = 0;
         st[5] = st[4];
         st[4] = y1;
         st[7] = st[6];

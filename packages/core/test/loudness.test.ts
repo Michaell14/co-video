@@ -145,6 +145,17 @@ describe('the loudness of a list of tenths of a second', () => {
     expect(r.peakDb).toBeCloseTo(-18, 1);
   });
 
+  it('is nothing at all soon after the sound has stopped, and not a ringing that never ends', () => {
+    const energies: number[] = [];
+    const meter = new WeightedEnergy(48000, 2, 10, (energy) => energies.push(energy));
+    const x = new Float32Array(48000 * 2);
+    x.set(sine(60, -3, 0.5, 48000));
+    meter.push([x, x]);
+    // Numbers that go on getting smaller take the processor several times as long as sound does.
+    expect(energies[4]).toBeGreaterThan(0.1);
+    expect(energies.slice(8).every((energy) => energy === 0)).toBe(true);
+  });
+
   it('has as many tenths in a second at every rate, also at one that does not divide', () => {
     for (const rate of [11025, 22050, 44100, 48000]) {
       let count = 0;
