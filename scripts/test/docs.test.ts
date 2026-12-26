@@ -119,6 +119,7 @@ describe('the guide', () => {
       ...folders('apps/editor/src/features/share'),
       ...folders('apps/editor/src/session'),
       'apps/editor/src/features/editor/TopBar.tsx',
+      'apps/editor/src/features/editor/connection.ts',
     ]
       .map(read)
       .join('\n')
