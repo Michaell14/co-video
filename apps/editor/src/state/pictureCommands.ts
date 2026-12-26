@@ -33,7 +33,7 @@ import {
   lookTargets,
 } from './looks';
 import { ROWS, rowTargets, type RowName } from './rows';
-import { sayDone, whileDone } from './said';
+import { sayDone, whileDone } from './sayDone';
 import {
   barsIn,
   filledNotice,

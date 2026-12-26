@@ -160,7 +160,7 @@ import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
 import { lookTargets } from './looks';
 import { doubtful, effectNotice, NO_CLIP_FOR_EFFECT, pictureCommands } from './pictureCommands';
 import { patchClips } from './props';
-import { sayDone } from './said';
+import { sayDone } from './sayDone';
 import {
   addPointChange,
   durationEdits,

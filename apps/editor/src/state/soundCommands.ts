@@ -45,7 +45,7 @@ import {
 } from './ducking';
 import { unlocked } from './edits';
 import { crackles, decibels, hasSound, isFresh, loudnessOf, lufsText, type Measured } from './loudness';
-import { sayDone } from './said';
+import { sayDone } from './sayDone';
 import { leaveSequence } from './sequences';
 import { pointAt, pointBeside, volumeAt, withPoint } from './trackPoints';
 import { useUI, type MixerDrawer } from './ui';
