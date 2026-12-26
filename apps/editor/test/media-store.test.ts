@@ -408,3 +408,35 @@ it('leaves a device that the project was deleted from, and comes back to it when
   await settle();
   expect(store.get('a')).toMatchObject({ local: false, unreadable: true });
 });
+
+it('stops the proxies that are being made, and says when none of them has a file open', async () => {
+  const device = await folder();
+  // A proxy that is never done, and lets go a moment after it was told to stop.
+  class ProxyCancelled extends Error {
+    override name = 'ProxyCancelled';
+  }
+  const made: string[] = [];
+  vi.doMock('@tandem/engine', () => ({
+    ProxyCancelled,
+    createProxy: (source: File, _: unknown, { signal }: { signal: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        made.push(source.name);
+        signal.addEventListener('abort', () => setTimeout(() => reject(new ProxyCancelled()), 5));
+      }),
+  }));
+  try {
+    const store = new MediaStore('p1');
+    await store.import('a', file('a.mp4'));
+    await store.import('b', file('b.mp4'));
+    void store.buildProxy('a');
+    void store.buildProxy('b');
+    await vi.waitFor(() => expect(made).toEqual(['a']));
+    expect([...device.files.keys()]).toContain('a.proxy');
+    await store.stopProxies();
+    expect([...device.files.keys()].sort()).toEqual(['a', 'b']);
+    for (const id of ['a', 'b']) expect(store.get(id)).toMatchObject({ proxying: null, proxyError: null });
+    expect(made).toEqual(['a']);
+  } finally {
+    vi.doUnmock('@tandem/engine');
+  }
+});

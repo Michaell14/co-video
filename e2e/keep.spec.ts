@@ -280,6 +280,64 @@ test.describe('a project that is deleted while another tab has it open', () => {
     expect(await listed(home)).toEqual([]);
   });
 
+  for (const then of ['goes on with it from the server', 'leaves it'])
+    test(`leaves nothing on the device when that tab was making a proxy and ${then}`, async ({ page }) => {
+      // A slow device: what is written of a proxy is there when the test says so.
+      await page.addInitScript(() => {
+        const real = FileSystemFileHandle.prototype.createWritable;
+        const said = new Promise<void>((go) => ((window as any).__writeOn = go));
+        FileSystemFileHandle.prototype.createWritable = async function (...args) {
+          const file = await real.apply(this, args);
+          if (!this.name.endsWith('.proxy')) return file;
+          const write = file.write.bind(file);
+          return Object.assign(file, {
+            write: async (piece: FileSystemWriteChunkType) => {
+              (window as any).__writing = true;
+              await said;
+              return write(piece);
+            },
+          });
+        };
+      });
+      const shared = then !== 'leaves it';
+      if (shared) {
+        await noReloads(page);
+        await newProject(page);
+        await expect(conn(page)).toHaveText('All changes synced');
+      } else await localProject(page);
+      await importFixtures(page, ['testsrc.mp4']);
+      await page.waitForFunction((shared) => {
+        const { store, media } = (window as any).tandem.session;
+        const [asset] = Object.values(store.get().assets) as any[];
+        return asset && media.get(asset.id).unsaved === null && (asset.uploaded || !shared);
+      }, shared);
+      const id: string = await page.evaluate(() => {
+        const { session } = (window as any).tandem;
+        void session.media.buildProxy(Object.keys(session.store.get().assets)[0]);
+        return session.id;
+      });
+      await page.waitForFunction(() => (window as any).__writing);
+      const home = await page.context().newPage();
+      await home.goto('/#/');
+      await deleteAtHome(home, shared ? /^Delete from this device/ : undefined);
+      await expect(home.locator('.pcard')).toHaveCount(0);
+      if (shared) await expect(page.locator('.tl')).toBeVisible();
+      else await page.getByRole('button', { name: 'Back to projects' }).click();
+      await page.waitForTimeout(1000);
+      await page.evaluate(() => (window as any).__writeOn());
+      /** What the device has of the project's files, or null once it has no folder for them any more. */
+      const kept = (): Promise<string[] | null> =>
+        home.evaluate(async (id) => {
+          const app = await (await navigator.storage.getDirectory()).getDirectoryHandle('tandem');
+          const folder: any = await app.getDirectoryHandle(id).catch(() => null);
+          if (!folder) return null;
+          const names: string[] = [];
+          for await (const name of folder.keys()) names.push(name);
+          return names;
+        }, id);
+      await expect.poll(kept, { timeout: 10_000 }).toBeNull();
+    });
+
   test('is not put back on the list by a tab that is reloaded, which asks as well', async ({ page }) => {
     const id = await localProject(page);
     await addTitle(page, 'Not decided yet');

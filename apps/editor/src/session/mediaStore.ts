@@ -800,6 +800,15 @@ export class MediaStore {
     this.proxyJobs.get(assetId)?.abort();
   }
 
+  /**
+   * Give up the proxies that are being made or wait for their turn. Resolves once none of them has a
+   * file open: a directory in which one is cannot be deleted.
+   */
+  async stopProxies(): Promise<void> {
+    for (const c of this.proxyJobs.values()) c.abort();
+    await this.proxyQueue;
+  }
+
   async removeProxy(assetId: string): Promise<void> {
     this.proxyJobs.get(assetId)?.abort();
     if (!this.proxies.delete(assetId) && !this.get(assetId).proxy) return;

@@ -1796,7 +1796,8 @@ export class Session {
   /** From now on nothing of the project is written to this device, and whoever deletes it there may. */
   private leaveDevice(): void {
     this.hasLetGo = true;
-    void this.device?.rest().then(() => this.letGo());
+    const { letGo } = this;
+    void Promise.all([this.device?.rest(), this.media.stopProxies()]).then(() => letGo());
   }
 
   /**
@@ -2281,7 +2282,8 @@ export class Session {
     // tabs hear of what becomes of it.
     const { device } = this;
     const storing = this.offDevice || this.moved ? device?.rest() : this.storeTheLast(matters);
-    void Promise.allSettled([this.carrying, storing, this.media.savesSettled()]).then(async () => {
+    const media = [this.media.savesSettled(), this.media.stopProxies()];
+    void Promise.allSettled([this.carrying, storing, ...media]).then(async () => {
       await device?.rest();
       device?.leave();
       this.letGo();
