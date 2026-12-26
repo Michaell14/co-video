@@ -13,11 +13,11 @@ import {
 import { sourceProject } from '../src/features/viewer/sourceProject';
 import { setCurrentSession } from '../src/session/hooks';
 import type { Session } from '../src/session/session';
-import { cmd } from '../src/state/commands';
+import { cmd, getTimelineWidth, setTimelineWidth } from '../src/state/commands';
 import { openFile, seenPlayer, seenRate } from '../src/state/seen';
 import { handleKeyUp } from '../src/state/held';
 import { COMMANDS, handleKey, MONITOR_KEYS } from '../src/state/shortcuts';
-import { useUI } from '../src/state/ui';
+import { useUI, type SeqLevel } from '../src/state/ui';
 import { toast } from '../src/ui/core';
 
 vi.mock('../src/ui/core', async (original) => ({ ...(await original<object>()), toast: vi.fn() }));
@@ -171,6 +171,46 @@ describe('the picture that is seen', () => {
     line.told.length = 0;
     cmd.scrub(20);
     expect(line.told).toEqual(['scrub 20']);
+  });
+
+  it('is where the person has put it once they take it somewhere, and nobody is followed any longer', () => {
+    const { set } = useUI.getState();
+    const level: SeqLevel = { seq: 'inside', via: null, frame: 0, range: null, scrollX: 0, ppf: 4 };
+    for (const go of [() => cmd.scrub(20), () => cmd.seek(20)]) {
+      set({ following: 7, seqPath: [level] });
+      go();
+      expect(useUI.getState().following).toBeNull();
+      expect(useUI.getState().seqPath[0].moved).toBe(true);
+    }
+    for (const go of [() => cmd.step(1), () => cmd.creep(1)]) {
+      set({ seqPath: [level] });
+      go();
+      expect(useUI.getState().seqPath[0].moved).toBe(true);
+    }
+    // Letting go of the playhead takes it nowhere.
+    set({ following: 7, seqPath: [level] });
+    cmd.scrub(null);
+    expect(useUI.getState().following).toBe(7);
+    expect(useUI.getState().seqPath[0].moved).toBeFalsy();
+    set({ following: null, seqPath: [] });
+  });
+
+  it('has its playhead brought into sight where a key takes it, and leaves the timeline behind it alone', () => {
+    const was = getTimelineWidth();
+    setTimelineWidth(500);
+    const scrolled = (go: () => void): boolean => {
+      useUI.getState().set({ scrollX: 0, ppf: 4 });
+      line.frame = 2000;
+      go();
+      return useUI.getState().scrollX > 0;
+    };
+    const keys = [() => cmd.step(1), () => cmd.creep(1), () => cmd.goToRange('out')];
+    line.range = { in: 1900, out: 2001 };
+    expect(keys.map(scrolled)).toEqual([true, true, true]);
+    openIt(FILE);
+    expect(keys.map(scrolled)).toEqual([false, false, false]);
+    setTimelineWidth(was);
+    useUI.getState().set({ scrollX: 0 });
   });
 
   it('has nothing to play or to mark when it is a still', () => {
