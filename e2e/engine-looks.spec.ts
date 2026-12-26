@@ -433,6 +433,66 @@ test.describe('render engine: looks', () => {
     expect(r.next).toEqual([128, 128, 128]);
     expect(r.lost).toBe(false);
   });
+
+  test('of a picture in another shape a tile shows the middle, of a tall one a little above it', async ({
+    page,
+  }) => {
+    await openKit(page);
+    const r = await page.evaluate(() => {
+      const { engine, core } = (window as any).lab;
+      const canvas = new OffscreenCanvas(192, 108);
+      const stage = new engine.Compositor(canvas);
+      stage.setSize(192, 108);
+      /** A picture whose colour says where in it one is: red from the left, green from the top. */
+      const chart = (w: number, h: number): ImageData => {
+        const data = new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < h; y++)
+          for (let x = 0; x < w; x++)
+            data.set([((x + 0.5) / w) * 250, ((y + 0.5) / h) * 250, 40, 255], (y * w + x) * 4);
+        return new ImageData(data, w, h);
+      };
+      /** Where in the picture the corners of the tile are, in hundredths, and what is left empty. */
+      const seen = (w: number, h: number, look: any = null) => {
+        stage.showLook(chart(w, h), look);
+        const g = new OffscreenCanvas(192, 108).getContext('2d')!;
+        g.drawImage(canvas, 0, 0);
+        const { data } = g.getImageData(0, 0, 192, 108);
+        const at = (x: number, y: number) => [0, 1].map((c) => Math.round(data[(y * 192 + x) * 4 + c] / 2.5));
+        let empty = 0;
+        for (let i = 2; i < data.length; i += 4) if (data[i] < 25) empty++;
+        return { corners: [at(0, 0), at(191, 107)], empty };
+      };
+      return {
+        tall: seen(192, 341),
+        square: seen(192, 192),
+        broad: seen(192, 82),
+        nearly: seen(192, 109),
+        // With a look over it, it is the same part.
+        looked: seen(192, 341, core.getLook('fadedFilm')).empty,
+      };
+    });
+    const close = (is: number[][], to: number[][]) =>
+      is.flat().forEach((v, i) => expect(Math.abs(v - to.flat()[i]), JSON.stringify(is)).toBeLessThan(2));
+    // Two fifths down is the middle of what is seen: 108 of 341 rows, 24 to 56 hundredths.
+    close(r.tall.corners, [
+      [0, 24],
+      [100, 56],
+    ]);
+    close(r.square.corners, [
+      [0, 12],
+      [100, 68],
+    ]);
+    close(r.broad.corners, [
+      [12, 0],
+      [88, 100],
+    ]);
+    close(r.nearly.corners, [
+      [0, 0],
+      [100, 100],
+    ]);
+    for (const { empty } of [r.tall, r.square, r.broad, r.nearly]) expect(empty).toBe(0);
+    expect(r.looked).toBe(0);
+  });
 });
 
 /** The preview: a look that is tried on, and the picture the tiles are drawn from. */
@@ -587,6 +647,62 @@ test.describe('player: trying looks on', () => {
       empty: null,
       gone: null,
     });
+  });
+
+  test('has every look ready once somebody chooses one, and draws a frame for none that was passed over', async ({
+    page,
+  }) => {
+    await openKit(page);
+    const r = await page.evaluate(async () => {
+      const { lab, kit } = window as any;
+      const { core, engine } = lab;
+      const canvas = document.createElement('canvas');
+      const shape = { ...core.DEFAULT_SHAPE, fill: '#c02020' };
+      const player = new engine.Player(canvas, kit.project([], [{ type: 'solid', shape }]), lab.resolver);
+      player.setViewport(320, 180, 1);
+      const { gl } = player.compositor;
+      let linked = 0;
+      const link = gl.linkProgram.bind(gl);
+      gl.linkProgram = (program: WebGLProgram) => {
+        linked++;
+        link(program);
+      };
+      const wait = (ms: number) => new Promise((res) => setTimeout(res, ms));
+      const until = async (what: string, test: () => boolean) => {
+        const t0 = performance.now();
+        while (!test()) {
+          if (performance.now() - t0 > 10_000) throw new Error(`timed out waiting for ${what}`);
+          await wait(20);
+        }
+      };
+      await until('the first frame', () => player.drawnFrames > 0);
+      await wait(300);
+      const before = linked;
+      await player.picture([]);
+      let count = -1;
+      while (count !== linked) {
+        count = linked;
+        await wait(400);
+      }
+      const ready = linked;
+      const settled = player.drawnFrames;
+      // A pointer that runs over all the tiles, five times between two frames.
+      for (let i = 0; i < 5; i++) for (const { id } of core.LOOKS) player.tryLook(['clip0'], id);
+      await until('the look', () => player.drawnFrames > settled);
+      await wait(300);
+      const passed = player.drawnFrames - settled;
+      for (const { id } of core.LOOKS) {
+        const drawn = player.drawnFrames;
+        player.tryLook(['clip0'], id);
+        await until(id, () => player.drawnFrames > drawn);
+      }
+      const late = linked - ready;
+      player.dispose();
+      return { made: ready - before, passed, late };
+    });
+    expect(r.made).toBeGreaterThan(4);
+    expect(r.passed).toBe(1);
+    expect(r.late).toBe(0);
   });
 
   test('hands it out without turning a fine pattern into noise', async ({ page }) => {

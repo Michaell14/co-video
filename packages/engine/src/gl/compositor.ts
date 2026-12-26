@@ -213,6 +213,8 @@ const BACKDROP_BLUR = 0.08;
 const BACKDROP_LIGHT = 0.75;
 /** The copy is drawn at this fraction of the frame. Nothing finer than that is left of it. */
 const BACKDROP_SCALE = 1 / 4;
+/** How far down a picture is the middle of what a tile shows of it, where it cannot show all. */
+const TILE_MIDDLE = 0.4;
 
 export class Compositor {
   readonly glx: Glx;
@@ -916,7 +918,8 @@ export class Compositor {
    * Draw `picture` with `look` at its full strength over it onto the canvas of this compositor, or
    * the picture as it is with null: for the tiles the looks are chosen from. `picture` is what a
    * viewer shows (see `Player.picture`), and is uploaded once however many looks are drawn over it.
-   * It fills the canvas, so it is to have its shape. False when the graphics context is lost.
+   * It fills the canvas. What does not fit is cut off: at both sides alike, and of a taller picture
+   * more below than above, for that is where faces are. False when the graphics context is lost.
    *
    * For a compositor that draws nothing else.
    */
@@ -931,7 +934,23 @@ export class Compositor {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, picture);
       shown.picture = picture;
     }
-    const from: Img = { tex: shown.tex, width: this.width, height: this.height };
+    const { width, height } = this;
+    let from: Img = { tex: shown.tex, width, height };
+    const fill = Math.max(width / picture.width, height / picture.height);
+    const boxW = picture.width * fill;
+    const boxH = picture.height * fill;
+    let part: RenderTarget | null = null;
+    // Up to a pixel over is a picture of this shape, whose sides were rounded.
+    if (boxW > width + 1 || boxH > height + 1) {
+      const half = height / 2 / boxH;
+      const box: LayerBox = {
+        ...{ boxW, boxH, sx: 1, sy: 1, px: width / 2, py: height / 2, rotation: 0 },
+        ...{ anchorX: 0.5, anchorY: Math.min(1 - half, Math.max(half, TILE_MIDDLE)) },
+      };
+      part = glx.acquire(width, height);
+      this.drawQuad(part, from, layerMatrix(box, width, height), [boxW, boxH], null, 1, false);
+      from = part;
+    }
     // One moment for all tiles: grain and tape lines are there, and hold still.
     const fx: FxContext = { px: this.framePx(), time: 0, frame: 0, seed: 0.37, lumaW: this.lumaW };
     const out = look && this.lookPass(from, look, 1, fx);
@@ -940,6 +959,7 @@ export class Compositor {
     glx.pass(this.showProgram(), null, { u_tex: (out ?? from).tex, u_opacity: 1 });
     this.stats.passes++;
     glx.release(out);
+    glx.release(part);
     glx.endFrame();
     return !glx.contextLost;
   }

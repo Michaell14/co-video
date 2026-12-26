@@ -16,6 +16,7 @@ import {
   getLook,
   getTransitionDef,
   isLook,
+  LOOKS,
   resolveFrame,
   secondsToFrames,
   sequenceEnd,
@@ -127,6 +128,8 @@ export class Player {
   private warmTimer: ReturnType<typeof setTimeout> | null = null;
   /** The clips the shaders were last compiled for: those of every sequence, one record each. */
   private warmedFor: readonly Project['clips'][] | null = null;
+  /** Somebody is choosing a look: what any of them is drawn with is to be ready. */
+  private choosing = false;
   /** Tick rate before the step being evaluated; 0 = no step pending. */
   private adaptTrial = 0;
   /** After a step that did not help, do not probe again until this time. */
@@ -300,19 +303,22 @@ export class Player {
       const project = this.project;
       const effects = new Set<EffectDef>();
       const transitions = new Set<TransitionDef>();
+      const use = (type: string): void => {
+        const def = getEffectDef(type);
+        if (def) effects.add(def);
+      };
       for (const clip of everyClip(project)) {
         for (const inst of clip.effects) {
           // A look brings effects of its own.
-          for (const { type } of isLook(inst) ? (getLook(inst.params.look)?.effects ?? []) : [inst]) {
-            const def = getEffectDef(type);
-            if (def) effects.add(def);
-          }
+          if (isLook(inst)) for (const { type } of getLook(inst.params.look)?.effects ?? []) use(type);
+          else use(inst.type);
         }
         for (const t of [clip.transIn, clip.transOut]) {
           const def = t ? getTransitionDef(t.type) : undefined;
           if (def) transitions.add(def);
         }
       }
+      if (this.choosing) for (const look of LOOKS) for (const { type } of look.effects) use(type);
       if (warmNext(this.compositor.glx, effects, transitions)) this.scheduleWarm();
       else this.warmedFor = Player.clipRecords(project);
     }, 40);
@@ -629,9 +635,17 @@ export class Player {
    * is seen. Null while that cannot be said: nothing has been drawn yet, a picture in the frame is
    * still being fetched, there is nothing in the frame, or the graphics card is not to be had. It
    * may be had after the next frame that is drawn (`drawnFrames`).
+   *
+   * Whoever asks is about to show the looks to choose from. From then on the shaders of all of them
+   * are made ready in idle moments, so that the first one that is tried on does not hold up the page.
    */
   async picture(bare: Iterable<ID>): Promise<ImageData | null> {
     if (!this.onView || this.disposed) return null;
+    if (!this.choosing) {
+      this.choosing = true;
+      this.warmedFor = null;
+      this.scheduleWarm();
+    }
     const { project, desc } = this.onView;
     const trial: LookTrial = { clips: new Set(bare), look: null };
     return this.compositor.picture(
