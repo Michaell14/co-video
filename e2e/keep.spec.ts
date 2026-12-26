@@ -902,6 +902,41 @@ test.describe('a device that does not do its part', () => {
     expect(await files(page)).toEqual(['green.png:local:null']);
   });
 
+  test('that has no room for a second copy of the files says so of the new project', async ({ page }) => {
+    await page.addInitScript(() => {
+      const real = FileSystemFileHandle.prototype.createWritable;
+      FileSystemFileHandle.prototype.createWritable = async function (options) {
+        if ((window as any).__noRoom) throw new DOMException('No room for this file.', 'QuotaExceededError');
+        return real.call(this, options);
+      };
+    });
+    const from = await localProject(page);
+    await importFixtures(page, ['green.png', 'tone.ogg']);
+    await expect.poll(() => files(page)).toEqual(['green.png:local:null', 'tone.ogg:local:null']);
+    await expect(conn(page)).toHaveText('Saved on this device');
+    const [saved] = await Promise.all([
+      page.waitForEvent('download'),
+      page.evaluate(() => (window as any).tandem.cmd.saveProjectFile()),
+    ]);
+    await page.evaluate(() => ((window as any).__noRoom = true));
+    const missing = '2 of its files could not be copied and show as offline. This device may be full.';
+
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      page.evaluate(() => void (window as any).tandem.cmd.openProjectFile()),
+    ]);
+    await chooser.setFiles(await saved.path());
+    await expect(toast(page, `as a new project, but ${missing}`)).toBeVisible();
+    await page.waitForFunction((from) => (window as any).tandem?.session?.id !== from, from);
+    await ready(page);
+    expect(await files(page)).toEqual(['green.png:away:null', 'tone.ogg:away:null']);
+
+    await page.getByRole('button', { name: 'All projects' }).click();
+    await page.locator('.pcard').last().click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Duplicate' }).click();
+    await expect(toast(page, `Duplicated “Untitled project”, but ${missing}`)).toBeVisible();
+  });
+
   test('that cannot read a project says so, and opens it when it can', async ({ page }) => {
     await unlucky(page);
     const id = await localProject(page);

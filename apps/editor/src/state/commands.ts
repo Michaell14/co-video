@@ -104,7 +104,7 @@ import { clipMarks, markedRange, rememberSource } from '../features/viewer/sourc
 import { currentSession } from '../session/hooks';
 import { guardLeaving } from '../session/leaving';
 import { placesOfFiles } from '../session/serverName';
-import { copyProjectMedia } from '../session/mediaStore';
+import { copyProjectMedia, notCopied } from '../session/mediaStore';
 import { createProject } from '../session/projects';
 import type { Session } from '../session/session';
 import { confirm } from '../ui/confirm';
@@ -2769,14 +2769,17 @@ export const cmd = {
       const ids = Object.keys(parsed.assets);
       // Media of the open project that the file also uses comes along, so a file saved from this
       // project opens with its footage instead of everything offline.
-      const local = from
-        ? ids.filter((a) => from.media.get(a).local && from.media.get(a).unsaved === null)
-        : [];
+      const local = from ? ids.filter((a) => from.media.get(a).local) : [];
+      let missed = 0;
       if (from && local.length) {
         toast(`Copying ${count(local.length, 'media file')} into the new project…`);
-        await copyProjectMedia(from.id, id, local);
+        missed = await copyProjectMedia(from.id, id, local);
       }
       navigate(id);
+      if (missed) {
+        toast(`Opened “${parsed.settings.name}” as a new project, but ${notCopied(missed)}`, 'error');
+        return;
+      }
       toast(
         local.length === ids.length
           ? `Opened “${parsed.settings.name}” as a new project.`

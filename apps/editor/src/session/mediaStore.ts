@@ -1107,18 +1107,40 @@ export async function deleteProjectMedia(projectId: string): Promise<void> {
 }
 
 /**
- * Copy the locally stored originals of the given assets from one project to another (a project
- * file opened as a new project brings along the media its source has on this device). What cannot
- * be copied, for want of space or because it is not there, is simply offline in the new project.
+ * Copy the originals of the given assets from one project to another, as far as this device has them (a
+ * project file opened as a new project brings along the media its source has here). Returns how many
+ * could not be copied although they are here, mostly for want of space: they are offline in the new
+ * project, and whoever then deletes the old one, taking the new one for all of it, loses them.
  */
-export async function copyProjectMedia(fromId: string, toId: string, assetIds: string[]): Promise<void> {
-  try {
-    const { from, to } = await directories(fromId, toId);
-    for (const id of assetIds) await copyFile(from, to, id).catch(() => {});
-  } catch (err) {
-    console.warn('[media] could not copy project media', err);
+export async function copyProjectMedia(fromId: string, toId: string, assetIds: string[]): Promise<number> {
+  const onlyHere = (id: string): Unsaved | undefined => unsaved.get(unsavedPrefix(fromId) + id);
+  for (const id of assetIds) await onlyHere(id)?.done;
+  // What the device did not take is in this page only, and stays with the project it was imported into.
+  const missed = new Set(assetIds.filter(onlyHere));
+  const { from, to } = await directories(fromId, toId).catch(() => ({ from: null, to: null }));
+  for (const id of from ? assetIds : []) {
+    if (!from || !(await isStored(from, id))) continue;
+    await copyFile(from, to, id).then(
+      () => missed.delete(id),
+      () => missed.add(id),
+    );
   }
+  return missed.size;
 }
+
+/** What is said, behind a “but”, of a new project that `n` files did not come along to. */
+export const notCopied = (n: number): string =>
+  `${n} of its files could not be copied and ${n === 1 ? 'shows' : 'show'} as offline. This device may be full.`;
+
+/** Whether a folder has a file by this name with something in it. One that is just being written has not. */
+const isStored = (dir: FileSystemDirectoryHandle, name: string): Promise<boolean> =>
+  dir
+    .getFileHandle(name)
+    .then((handle) => handle.getFile())
+    .then(
+      (file) => file.size > 0,
+      () => false,
+    );
 
 /** The same for a copy that is worth nothing unless all of it is there: throws at the first file that fails. */
 export async function copyAllProjectMedia(fromId: string, toId: string, assetIds: string[]): Promise<void> {
