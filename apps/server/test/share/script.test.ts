@@ -35,7 +35,8 @@ import { SHARE_END, buildShare } from '../../build.mjs';
 import { findProgram } from '../../src/share/programs';
 import { removeTempDirs, tempDir, waitFor } from '../helpers';
 import { makeCertificate } from './certificate';
-import { freePort, hasGone, isRunning, usePrograms } from './processes';
+import { freePort } from './ports';
+import { hasGone, isRunning, usePrograms } from './processes';
 import type { Program } from './processes';
 import { tarWith } from './standin';
 
