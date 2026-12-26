@@ -1020,11 +1020,16 @@ class VideoCursor {
         const src = s.toCanvasImageSource();
         gl.bindTexture(gl.TEXTURE_2D, this.tex);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        // The colours of a video say nothing of how see-through they are, and everything here works
+        // with what is left of them: unasked, half of a red came out as all of it, added to what
+        // is below.
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, s.hasAlpha === true);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, src as TexImageSource);
       } catch (err) {
         console.warn('[video] upload failed', err);
         return this.hasPicture;
+      } finally {
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       }
     }
     // Layout works in square pixels; anamorphic footage stores fewer columns than it shows.

@@ -247,7 +247,10 @@ export class MediaLibrary {
       const candidate = new Input({ source: new BlobSource(loc.proxy), formats: ALL_FORMATS });
       try {
         const pv = await candidate.getPrimaryVideoTrack();
-        if (pv && (await pv.canDecode()) && pv.displayWidth > 0) {
+        // Proxies lost what is see-through once, and are black there: one made then is not used.
+        const covers = !!pv && (await video.canBeTransparent()) && !(await pv.canBeTransparent());
+        if (covers) loc.onUselessProxy?.();
+        else if (pv && (await pv.canDecode()) && pv.displayWidth > 0) {
           videoScale = video.displayWidth / pv.displayWidth;
           video = pv;
           videoDecodable = true;

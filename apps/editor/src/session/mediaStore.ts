@@ -804,6 +804,12 @@ export class MediaStore {
     this.onNews({ what: 'media', assetId });
   }
 
+  /** Make a proxy anew that is no use as it is. Whoever hears of it later has the new one already. */
+  private renewProxy(assetId: string, useless: File): void {
+    if (this.proxies.get(assetId) !== useless) return;
+    void this.removeProxy(assetId).then(() => this.buildProxy(assetId));
+  }
+
   /** Bytes used by this project's local media. */
   async usage(): Promise<number> {
     let total = 0;
@@ -822,7 +828,8 @@ export class MediaStore {
       const local = await this.readChecked(assetId);
       if (local) {
         const proxy = useProxy?.(assetId) ? await this.readProxy(assetId) : null;
-        return proxy ? { blob: local, proxy } : { blob: local };
+        if (!proxy) return { blob: local };
+        return { blob: local, proxy, onUselessProxy: () => this.renewProxy(assetId, proxy) };
       }
       if (this.remote && uploaded(assetId)) {
         const { server, projectId, token } = this.remote;

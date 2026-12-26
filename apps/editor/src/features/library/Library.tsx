@@ -51,6 +51,7 @@ import {
   type ShapeKind,
   type TextProps,
 } from '@tandem/core';
+import { NO_CLEAR_PROXY } from '@tandem/engine';
 import {
   currentSession,
   useLostClips,
@@ -968,13 +969,15 @@ function AssetCard({
                   icon: <Gauge />,
                   onSelect: () => void session.media.removeProxy(asset.id),
                 }
-              : session.canProxy(asset)
-                ? {
-                    label: 'Create proxy',
-                    icon: <Gauge />,
-                    onSelect: () => void session.createProxy(asset.id),
-                  }
-                : null,
+              : status.proxyError === NO_CLEAR_PROXY
+                ? { label: 'No proxy: it would lose the transparency', icon: <Gauge />, disabled: true }
+                : session.canProxy(asset)
+                  ? {
+                      label: 'Create proxy',
+                      icon: <Gauge />,
+                      onSelect: () => void session.createProxy(asset.id),
+                    }
+                  : null,
           'separator',
           {
             label: used ? 'Remove (and its clips)' : 'Remove from project',

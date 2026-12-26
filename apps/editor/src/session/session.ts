@@ -27,7 +27,14 @@ import {
   type ProjectInfo,
   type Role,
 } from '@tandem/core';
-import { Player, probeFile, proxySize, type MediaLocation, type MediaResolver } from '@tandem/engine';
+import {
+  NO_CLEAR_PROXY,
+  Player,
+  probeFile,
+  proxySize,
+  type MediaLocation,
+  type MediaResolver,
+} from '@tandem/engine';
 import { ACCESS_NAME, mayEdit, refuseEdit } from '../state/access';
 import {
   followSequences,
@@ -525,6 +532,7 @@ export class Session {
       const st = this.media.get(asset.id);
       if (!this.canProxy(asset) || st.proxy || st.proxying !== null) continue;
       void this.media.buildProxy(asset.id);
+      if (st.proxyError === NO_CLEAR_PROXY) continue;
       n++;
     }
     return n;
