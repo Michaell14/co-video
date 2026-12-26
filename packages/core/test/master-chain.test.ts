@@ -63,6 +63,20 @@ describe('how high the wave goes', () => {
     expect(Math.abs(db(highest(x)) + 6.02)).toBeLessThan(0.05);
   });
 
+  it('is told as soon as it can be, up to the last point before the next sample', () => {
+    // On its way up, a slow sine is highest three quarters of the way to the next sample.
+    const x = sine(2000, 200, RATE, 0.5);
+    const detect = new TruePeak();
+    x.forEach((v, i) => {
+      const said = detect.push(v);
+      const n = i - TruePeak.late + 1;
+      if (n < 1000 || Math.floor(n / 60) % 4) return;
+      const top = 0.5 * Math.sin((2 * Math.PI * 200 * (n + 0.75)) / RATE);
+      expect(said, `${n}`).toBeGreaterThan(top - 1e-3);
+      expect(said, `${n}`).toBeLessThan(top + 1e-3);
+    });
+  });
+
   it('is no higher than the sample where nothing else is, and says it at the sample', () => {
     const x = new Float32Array(200);
     x[100] = -0.8;

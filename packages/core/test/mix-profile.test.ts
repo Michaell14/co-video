@@ -4,6 +4,7 @@ import {
   LoudnessMeter,
   MasterChain,
   MixProfiler,
+  applyEdits,
   audioPlan,
   dbToGain,
   faderFor,
@@ -13,9 +14,10 @@ import {
   makeClip,
   profileThrough,
   soundsTheSame,
+  viewOf,
 } from '../src';
 import type { Clip, MixProfile, Project, Track } from '../src';
-import { graph, track } from './compound-helpers';
+import { clip, graph, make, put, stage, track } from './compound-helpers';
 import { add, db, drums, filtered, noise, scaled, sine, voice, waveHeight } from './signals';
 
 const RATE = 48000;
@@ -327,5 +329,30 @@ describe('whether a measurement still holds', () => {
     });
     expect(same(marks({}, { speech: true }), marks({ speech: true }, { speech: true }))).toBe(false);
     expect(same(marks({}, { muted: true }), marks({}, { muted: true, speech: true }))).toBe(false);
+  });
+
+  it('does not where the points of a track inside a compound clip lie over other sound than before', () => {
+    const p = put(
+      stage({
+        a1: {
+          volumeKeys: [
+            { t: 0, v: -30, e: 'linear' as const },
+            { t: 9, v: 0, e: 'linear' as const },
+          ],
+        },
+      }),
+      clip('a', 'audio', 'a1', 60, 120),
+      clip('b', 'audio', 'a2', 60, 120),
+    );
+    const { q, seq, snd } = make(p, ['a', 'b']);
+    // Everything inside a second later, and the compound clip a second earlier: each sound is where it was.
+    const inside = Object.values(viewOf(q, seq).clips);
+    const other = applyEdits(q, [
+      ...inside.map((c) => ({ op: 'updateClip' as const, id: c.id, patch: { start: c.start + 30 } })),
+      { op: 'updateClip', id: snd!.id, patch: { start: snd!.start - 30, duration: 150 } },
+    ]);
+    const heard = (r: Project) => audioPlan(r).voices.map(({ clip }) => [clip.start, clip.duration]);
+    expect(heard(other)).toEqual(heard(q));
+    expect(same(other, q)).toBe(false);
   });
 });
