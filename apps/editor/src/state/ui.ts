@@ -1,16 +1,26 @@
 /** Local, per-user interface state. Nothing in here is synced to collaborators. */
 import { create } from 'zustand';
-import type { Clip, Grade, EffectInstance, ID, Project } from '@tandem/core';
+import type { Clip, FitMode, Grade, EffectInstance, ID, Mask, Project } from '@tandem/core';
 
 export type Tool = 'select' | 'blade' | 'slip' | 'hand';
 export type Workspace = 'edit' | 'color' | 'audio';
 export type LibraryTab = 'media' | 'text' | 'effects' | 'transitions';
 export type DialogId =
-  'export' | 'share' | 'shortcuts' | 'versions' | 'palette' | 'project' | 'profile' | null;
+  'export' | 'share' | 'shortcuts' | 'versions' | 'palette' | 'project' | 'profile' | 'attributes' | null;
+
+/** What `Paste attributes…` can be told to paste, each part by itself, in the order it lists them. */
+export const ATTRIBUTE_PARTS = ['grade', 'effects', 'transform', 'mask', 'sound', 'keyframes'] as const;
+
+/** One of them. The keyframes are those of the other parts that are pasted with them. */
+export type AttributePart = (typeof ATTRIBUTE_PARTS)[number];
+
+/** What the media pool can be sorted by. */
+export const POOL_SORTS = ['added', 'name', 'length', 'date'] as const;
+export type PoolSort = (typeof POOL_SORTS)[number];
 
 /** Copied attributes. A copy can hold the look of a picture clip, the sound of an audio clip, or both. */
 export interface AttributeClipboard {
-  /** Frame rate of the project they were copied in: the fades are counted in its frames. */
+  /** Frame rate of the project they were copied in: fades and keyframes are counted in its frames. */
   fps: number;
   look: {
     effects: EffectInstance[];
@@ -28,9 +38,23 @@ export interface AttributeClipboard {
       | 'cropT'
       | 'cropR'
       | 'cropB'
+      | 'flipH'
+      | 'flipV'
+      | 'anchorX'
+      | 'anchorY'
     >;
+    /** How the file is fitted into the frame. Null from a title, a shape or a compound clip, which are not. */
+    fit: FitMode | null;
+    mask: Mask | null;
+    /** Those of the transform and of the effects, at frames from where the clip begins. */
+    keyframes: Clip['keyframes'];
   } | null;
-  sound: Pick<Clip, 'volume' | 'pan' | 'fadeIn' | 'fadeOut'> | null;
+  sound:
+    | (Pick<Clip, 'volume' | 'pan' | 'fadeIn' | 'fadeOut'> & {
+        /** Those of the volume and the pan. */
+        keyframes: Clip['keyframes'];
+      })
+    | null;
 }
 
 /** What the source monitor keeps of a file between two looks at it, in seconds into the file. */
@@ -58,6 +82,8 @@ export interface SeqLevel {
   /** Its scroll and its zoom. */
   scrollX: number;
   ppf: number;
+  /** Whether that zoom was the one that fits it, and no one the person had chosen (see `UIState.fitted`). */
+  fitted?: boolean;
   /**
    * The frame of the inside that the playhead was put on, when it did not stand on that clip and so
    * nothing said which frame to go to. Absent when it did: the inside then opened on the frame the
@@ -71,6 +97,12 @@ export interface SeqLevel {
 export interface UIState {
   selection: ID[];
   selectedTransition: { clipId: ID; side: 'in' | 'out' } | null;
+  /**
+   * The gap that is selected on the open timeline, by the clip that comes after it on its track:
+   * whatever moves the two, it is the same gap, and when that clip has gone, or lies against the
+   * one before it, there is none (see `gapBefore`). Selecting a clip or a transition lets go of it.
+   */
+  selectedGap: ID | null;
   /**
    * The compound clips that are open, each inside the one before it: empty on the main timeline.
    * The last one is the timeline being edited, which is the sequence the project store looks at.
@@ -93,6 +125,11 @@ export interface UIState {
   defaultTransition: string;
   /** Timeline zoom: pixels per frame. */
   ppf: number;
+  /**
+   * The zoom is the one that fits the timeline, and it goes on fitting as the timeline gets longer
+   * or shorter. It is until the person zooms: whoever sets `ppf` and does not say otherwise has.
+   */
+  fitted: boolean;
   scrollX: number;
   workspace: Workspace;
   libraryTab: LibraryTab;
@@ -122,6 +159,8 @@ export interface UIState {
   /** The project the clipboard was copied in, by its id; null while nothing has been copied. */
   clipboardFrom: string | null;
   attributes: AttributeClipboard | null;
+  /** The parts of copied attributes that are pasted: those that were ticked in `Paste attributes…` last. */
+  pasteParts: AttributePart[];
   /** Asset shown in the source monitor, or null for the programme. */
   sourceAsset: ID | null;
   /** Match frame: the source monitor holds this asset at `time` seconds instead of playing it. */
@@ -138,8 +177,10 @@ export interface UIState {
   revealAsset: { id: ID; mark: boolean } | null;
   /** Effects just added by hand, for the inspector to bring into view; it clears them once it has looked. */
   revealEffects: ID[];
-  /** The files selected in the media pool, in the order they were picked. */
+  /** The files selected in the media pool. They are taken to the timeline in the order the pool shows them. */
   poolSelection: ID[];
+  /** What the media pool is sorted by. */
+  poolSort: PoolSort;
   scopes: { waveform: boolean; parade: boolean; vectorscope: boolean; histogram: boolean };
   /** A voiceover is being recorded: where on the timeline it began, and when. */
   recording: { startFrame: number; startedAt: number } | null;
@@ -159,10 +200,13 @@ export interface UIState {
 export type Prefs = Pick<
   UIState,
   | 'snapping'
+  | 'rippleMode'
   | 'linkedSelection'
   | 'markersFollow'
   | 'compoundsFolded'
   | 'defaultTransition'
+  | 'pasteParts'
+  | 'poolSort'
   | 'leftWidth'
   | 'rightWidth'
   | 'timelineHeight'
@@ -274,13 +318,21 @@ export function readPrefs(stored: string | null): Prefs {
   // The name of a transition; whether there still is one by that name is checked where it is used.
   const name = (value: unknown, initial: string): string =>
     typeof value === 'string' && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(value) ? value : initial;
+  // The parts there are, in their order. A list that names none of them is no choice.
+  const parts = (value: unknown): AttributePart[] => {
+    const known = ATTRIBUTE_PARTS.filter((part) => Array.isArray(value) && value.includes(part));
+    return known.length ? known : [...ATTRIBUTE_PARTS];
+  };
   const scopes = (raw.scopes && typeof raw.scopes === 'object' ? raw.scopes : {}) as Record<string, unknown>;
   return {
     snapping: flag(raw.snapping, true),
+    rippleMode: flag(raw.rippleMode, false),
     linkedSelection: flag(raw.linkedSelection, true),
     markersFollow: flag(raw.markersFollow, true),
     compoundsFolded: flag(raw.compoundsFolded, false),
     defaultTransition: name(raw.defaultTransition, FIRST_TRANSITION),
+    pasteParts: parts(raw.pasteParts),
+    poolSort: POOL_SORTS.find((by) => by === raw.poolSort) ?? 'added',
     leftWidth: size(raw.leftWidth, 320),
     rightWidth: size(raw.rightWidth, 316),
     timelineHeight: size(raw.timelineHeight, 320),
@@ -306,18 +358,31 @@ const persisted = readPrefs(
   })(),
 );
 
+/**
+ * A change with what follows from it: a zoom that is not said to be the one that fits is one
+ * somebody chose, and selecting something else, or nothing, lets go of a gap.
+ */
+function whole(patch: Partial<UIState>): Partial<UIState> {
+  const follows: Partial<UIState> = {};
+  if (patch.ppf !== undefined) follows.fitted = false;
+  if (patch.selection || patch.selectedTransition) follows.selectedGap = null;
+  return { ...follows, ...patch };
+}
+
 export const useUI = create<UIState>((set, get) => ({
   selection: [],
   selectedTransition: null,
+  selectedGap: null,
   seqPath: [],
   tool: 'select',
   snapping: persisted.snapping,
-  rippleMode: false,
+  rippleMode: persisted.rippleMode,
   linkedSelection: persisted.linkedSelection,
   markersFollow: persisted.markersFollow,
   compoundsFolded: persisted.compoundsFolded,
   defaultTransition: persisted.defaultTransition,
   ppf: 4,
+  fitted: true,
   scrollX: 0,
   workspace: 'edit',
   libraryTab: 'media',
@@ -338,12 +403,14 @@ export const useUI = create<UIState>((set, get) => ({
   clipboardFps: 0,
   clipboardFrom: null,
   attributes: null,
+  pasteParts: persisted.pasteParts,
   sourceAsset: null,
   sourceCue: null,
   sourceMarks: {},
   revealAsset: null,
   revealEffects: [],
   poolSelection: [],
+  poolSort: persisted.poolSort,
   recording: null,
   typing: null,
   scopes: persisted.scopes,
@@ -352,18 +419,22 @@ export const useUI = create<UIState>((set, get) => ({
     set((s) => ({
       selection: additive ? Array.from(new Set([...s.selection, ...ids])) : ids,
       selectedTransition: null,
+      selectedGap: null,
     })),
   toggleSelect: (id) => {
     const cur = get().selection;
     set({
       selection: cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id],
       selectedTransition: null,
+      selectedGap: null,
     });
   },
   clearSelection: () => {
-    if (get().selection.length || get().selectedTransition) set({ selection: [], selectedTransition: null });
+    const { selection, selectedTransition, selectedGap } = get();
+    if (selection.length || selectedTransition || selectedGap)
+      set({ selection: [], selectedTransition: null, selectedGap: null });
   },
-  set: (patch) => set(patch),
+  set: (patch) => set(whole(patch)),
 }));
 
 // Persist a few layout preferences.
@@ -379,10 +450,13 @@ useUI.subscribe((s) => {
         PREFS_KEY,
         JSON.stringify({
           snapping: s.snapping,
+          rippleMode: s.rippleMode,
           linkedSelection: s.linkedSelection,
           markersFollow: s.markersFollow,
           compoundsFolded: s.compoundsFolded,
           defaultTransition: s.defaultTransition,
+          pasteParts: s.pasteParts,
+          poolSort: s.poolSort,
           leftWidth: s.leftWidth,
           rightWidth: s.rightWidth,
           timelineHeight: s.timelineHeight,

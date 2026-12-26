@@ -33,6 +33,7 @@ import { CommandPalette, ShortcutsDialog } from '../palette/Palette';
 import { isPhone } from '../share/device';
 import { NotAvailable } from '../share/NotAvailable';
 import { ShareDialog } from '../share/ShareDialog';
+import { PasteAttributesDialog } from '../timeline/PasteAttributes';
 import { Timeline } from '../timeline/Timeline';
 import { Viewer } from '../viewer/Viewer';
 import { DropCover, useFileDrop } from './fileDrop';
@@ -325,6 +326,7 @@ function Workspace() {
       {dialog === 'profile' && <ProfileDialog onClose={closeDialog} />}
       {dialog === 'project' && <ProjectSettingsDialog onClose={closeDialog} />}
       {dialog === 'shortcuts' && <ShortcutsDialog onClose={closeDialog} />}
+      {dialog === 'attributes' && <PasteAttributesDialog onClose={closeDialog} />}
       {dialog === 'palette' && <CommandPalette onClose={closeDialog} />}
     </div>
   );

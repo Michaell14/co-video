@@ -41,6 +41,7 @@ import {
   parseProjectFile,
   parseSubtitles,
   pasteClips,
+  pictureFrame,
   placeClips,
   removeTrack,
   renameSequence,
@@ -50,6 +51,7 @@ import {
   sequenceSpan,
   serializeProject,
   setTransition,
+  transitionRepeats,
   speedRefusal,
   splitClips,
   srtNotice,
@@ -92,7 +94,7 @@ import {
 import { renderStill, Sound, VoiceRecorder } from '@tandem/engine';
 import { navigate } from '../App';
 import { fitPanels, windowSize } from '../features/editor/layout';
-import { placeAssets } from '../features/library/pool';
+import { pictureEnd, placeAssets, sorted, soundAlone } from '../features/library/pool';
 import { keyframeTimes } from '../features/timeline/keyframes';
 import { landFiles, type Spot } from '../features/timeline/landing';
 import { selectedLayers } from '../features/viewer/selectedLayers';
@@ -107,7 +109,6 @@ import { toast } from '../ui/core';
 import { spendKeys } from '../ui/layers';
 import { mayEdit, refuseEdit } from './access';
 import {
-  attributePatch,
   CAPTION_TRACK,
   captionClips,
   clipBeside,
@@ -115,7 +116,6 @@ import {
   clipsBeside,
   closeGapAt,
   closeGapOn,
-  copiedAttributes,
   copyNotes,
   duplicateClips,
   markerBeside,
@@ -127,6 +127,7 @@ import {
   rippleDeleteRange,
   replaceEdits,
   rippleTrimToFrame,
+  roomAt,
   selectionAtFrame,
   trackNudge,
   transitionEdits,
@@ -134,10 +135,12 @@ import {
   trimEdge,
   trimReference,
   unlocked,
-  type AttributeMode,
 } from './edits';
+import { attributePatch, copiedAttributes, partsFor, partsInWords, pastedNotice } from './attributes';
 import { commitEdits, withMarkers } from './follow';
-import { replacedNotice, type Lost } from './makeWay';
+import { gapBefore, gapsLeft } from './gaps';
+import { driftOf, syncEdits, type SyncHow } from './inSync';
+import { makeWay, replacedNotice, type Lost } from './makeWay';
 import { patchClips } from './props';
 import {
   addPointChange,
@@ -157,8 +160,8 @@ import {
   type CutShort,
   type Retime,
 } from './timing';
-import { FIRST_TRANSITION, useUI, type Tool } from './ui';
-import { fitView, getTimelineWidth, revealedScroll, setTimelineWidth, zoomView } from './view';
+import { ATTRIBUTE_PARTS, FIRST_TRANSITION, useUI, type AttributePart, type Tool } from './ui';
+import { fitView, getTimelineWidth, revealedScroll, setTimelineWidth, stillFits, zoomView } from './view';
 import {
   enterSequence,
   leaveSequence,
@@ -215,6 +218,14 @@ export { getTimelineWidth, setTimelineWidth };
 export function revealFrame(f: number): void {
   const scrollX = revealedScroll(ui(), f, getTimelineWidth());
   if (scrollX !== ui().scrollX) ui().set({ scrollX });
+}
+
+/** The frames of the open timeline that fitting it brings into view. */
+function fittedSpan(p: Project): { start: number; end: number } {
+  // The inside of a compound clip keeps the frames its clips had outside, which can be far from
+  // zero: what is fitted there is the stretch its contents cover.
+  const inside = p.seq === MAIN ? null : sequenceSpan(p, p.seq);
+  return inside ?? { start: 0, end: Math.max(sequenceEnd(p), secondsToFrame(10, p.settings)) };
 }
 
 function pickFiles(accept: string, multiple: boolean): Promise<File[]> {
@@ -301,12 +312,12 @@ function askedOfCompounds(p: Project, at: number | null = null): boolean {
 }
 
 /**
- * Bring files that have just been imported into view in the media pool, by the newest of them:
- * the pool has them newest first, and what stands above the files can be longer than the panel. A
+ * Bring files that have just been imported into view in the media pool, by the first of them:
+ * the others follow below it, and what stands above the files can be longer than the panel. A
  * card that arrives is seen to arrive, so it is not marked as well.
  */
 function revealImported(assets: readonly Asset[]): void {
-  const [newest] = [...assets].sort((a, b) => b.createdAt - a.createdAt || a.name.localeCompare(b.name));
+  const [newest] = sorted(assets);
   if (newest) ui().set({ revealAsset: { id: newest.id, mark: false } });
 }
 
@@ -422,14 +433,11 @@ export function contentsOf(p: Project): { clips: number; tracks: number } {
   return { clips, tracks };
 }
 
-/** What each way of pasting attributes says it pasted. */
-const PASTED: Record<AttributeMode, string> = {
-  all: 'Attributes',
-  grade: 'Grade',
-  effects: 'Effects',
-  transform: 'Transform and crop',
-  sound: 'Volume, pan and fades',
-};
+/** What to do about a transition that has too little of a file beyond the cut (see `transitionRepeats`). */
+const MAKE_ROOM = 'Trim the clips at the cut to make room for it.';
+const COPY_FIRST = 'Copy the attributes of a clip first.';
+const ONTO_WHICH = 'Select the clips to paste the attributes onto.';
+const WRONG_KIND = 'Nothing was pasted: what was copied does not go onto this kind of clip.';
 
 /**
  * Move the edge of the selection that is nearest the playhead, by `delta` frames or to the
@@ -453,6 +461,7 @@ function moveEdge(delta: number | 'playhead'): void {
     else if (!r.moved) toast('That edge cannot move any further that way.', 'info');
     if (!r.edits.length) return;
     commitEdits(s, withMarkers(p, r));
+    cmd.offerToClose(p);
     if (delta === 'playhead') return;
     // Show the frame being cut to, as a trim by dragging does.
     const trimmed = s.store.get().clips[clip.id];
@@ -647,9 +656,10 @@ function focusTextField(clipId: ID, tries = 12): void {
 }
 
 /**
- * Paste the copied clips at the playhead. They overwrite what is there, or with `insert` what is
- * there is pushed later first by as much as the clips span, cut where a clip lies across the
- * playhead: the room an insert from the source monitor makes.
+ * Paste the copied clips at the playhead, which then stands at their end, so that pasting again puts
+ * the same after them. They overwrite what is there, and what is gone by that is said; or with
+ * `insert` what is there is pushed later first by as much as the clips span, cut where a clip lies
+ * across the playhead: the room an insert from the source monitor makes.
  */
 function pasteClipboard(insert: boolean): void {
   editing((s, p) => {
@@ -664,20 +674,58 @@ function pasteClipboard(insert: boolean): void {
     // it cannot be: inside itself, too deep, or in a project that does not have it. What is left
     // out is said, and no room is made for it. In the project it was copied in, one that it does
     // not have has been deleted since.
-    const plain = pasteClips(p, clips, frame());
+    const at = frame();
+    const plain = pasteClips(p, clips, at);
     if (plain.leftOut) sayNotes(ui().clipboardFrom === s.id ? copyNotes(plain.notes) : plain.notes);
     if (!plain.created.length) return;
-    const room = insert ? openGapAt(p, frame(), pastedSpan(plain)) : null;
-    const r = room ? pasteClips(applyPreview(p, room.edits), clips, frame()) : plain;
-    commitEdits(s, room ? withMarkers(p, room, r.edits) : r.edits);
+    const onto = addedBy(plain);
+    const end = Math.max(...onto.map(clipEnd));
+    const room = insert ? roomAt(p, at, end - at) : null;
+    if (room?.refused) {
+      toast(room.refused, 'info');
+      return;
+    }
+    // The way is made as for a drop: a picture that is pasted over takes its own sound along.
+    const way = room
+      ? { edits: room.edits, lost: [] }
+      : makeWay(
+          p,
+          onto.filter((c) => p.tracks[c.trackId]).map((c) => ({ ...c, end: clipEnd(c) })),
+          { linked: ui().linkedSelection },
+        );
+    const r = pasteClips(applyPreview(p, way.edits), clips, at);
+    commitEdits(s, room ? withMarkers(p, room, r.edits) : [...way.edits, ...r.edits]);
+    cmd.sayReplaced(p, way.lost);
     ui().select(r.created);
+    cmd.seek(end);
   });
 }
 
-/** The frames that the clips an operation added cover, from where the first starts to where the last ends. */
-function pastedSpan(r: OpResult): number {
-  const added = r.edits.flatMap((e) => (e.op === 'addClip' && r.created.includes(e.clip.id) ? [e.clip] : []));
-  return Math.max(...added.map(clipEnd)) - Math.min(...added.map((c) => c.start));
+/** The clips an operation made, as it put them down. */
+const addedBy = (r: OpResult): Clip[] =>
+  r.edits.flatMap((e) => (e.op === 'addClip' && r.created.includes(e.clip.id) ? [e.clip] : []));
+
+/** Where what an operation has put on the timeline ends. */
+const endOf = (p: Project, created: readonly ID[]): number =>
+  Math.max(...created.map((id) => clipEnd(p.clips[id])));
+
+/**
+ * Whether a sound that is added goes under the picture and not after it: the playhead stands at the
+ * end of the last one, where adding that one has left it, and a song that begins there would play
+ * over black.
+ */
+function goesUnder(p: Project): boolean {
+  const end = pictureEnd(p);
+  return end > 0 && frame() === end;
+}
+
+/**
+ * Say that sounds were put under the picture. The playhead stays at the end of the pictures: the
+ * next one goes there, and not after a song that may be longer than all of them.
+ */
+function sayUnder(sounds: readonly Asset[]): void {
+  const what = sounds.length === 1 ? `“${sounds[0].name}” lies` : `${sounds.length} sounds lie`;
+  cmd.sayWithUndo(`${what} under the picture, from its start.`);
 }
 
 let recorder: VoiceRecorder | null = null;
@@ -710,9 +758,13 @@ export const cmd = {
    * notice stays for a while, and takes back this edit or nothing: not another one made since.
    */
   sayReplaced(before: Project, lost: readonly Lost[]): void {
-    const s = session();
     const text = replacedNotice(before, lost);
-    if (!s || !text) return;
+    if (text) cmd.sayWithUndo(text);
+  },
+  /** Say what the edit that was just made did, with a button that takes it back: that edit, or nothing. */
+  sayWithUndo(text: string): void {
+    const s = session();
+    if (!s) return;
     const steps = () => s.store.undoManager.undoStack;
     const step = steps().at(-1);
     toast(text, 'info', {
@@ -721,6 +773,44 @@ export const cmd = {
         if (!step || !steps().includes(step)) toast('That is undone already.');
         else if (steps().at(-1) === step) cmd.undo();
         else toast('Something was changed after that. Undo it first.');
+      },
+    });
+  },
+  /**
+   * Offer to close the gaps that a delete or a trim has just left on the main picture track:
+   * without ripple editing what follows stays where it is, and there is black in the film. `before`
+   * is the project as it was. The offer is about those gaps, wherever they are by the time it is
+   * taken up, and about none that has been filled or closed by then.
+   */
+  offerToClose(before: Project): void {
+    const s = session();
+    if (!s) return;
+    const gaps = gapsLeft(before, s.store.get());
+    if (!gaps.length) return;
+    const on = s.store.looking();
+    const one = gaps.length === 1;
+    toast(one ? 'That left a gap in the picture.' : 'That left gaps in the picture.', 'info', {
+      label: one ? 'Close gap' : 'Close gaps',
+      run: () => {
+        if (session() !== s) return;
+        if (s.store.looking() !== on) cmd.openSequence(on);
+        editing((s) => {
+          let closed = 0;
+          const refused = new Set<string>();
+          // From the last to the first, each on the timeline as the one after it left it: one step.
+          for (const { after } of [...gaps].reverse()) {
+            const p = s.store.get();
+            const gap = gapBefore(p, after);
+            if (!gap || p.tracks[gap.trackId]?.locked) continue;
+            const r = closeGapOn(p, gap.trackId, gap.start);
+            if (r.refused) refused.add(r.refused);
+            if (!r.edits.length) continue;
+            commitEdits(s, withMarkers(p, r), { merge: closed > 0 });
+            closed++;
+          }
+          if (refused.size) sayNotes([...refused]);
+          else if (!closed) toast('There is no gap there any more.', 'info');
+        });
       },
     });
   },
@@ -789,7 +879,8 @@ export const cmd = {
     if (!s) return;
     const f = frame();
     const next = editPoints(s.store.get()).find((p) => p > f);
-    cmd.seek(next ?? sequenceEnd(s.store.get()));
+    // A playhead that was put past the end has no edit after it, and is not taken back to one.
+    cmd.seek(next ?? Math.max(f, sequenceEnd(s.store.get())));
   },
   /** Move the playhead to the nearest keyframe of the selected clips after (`1`) or before (`-1`) it. */
   goToKeyframe(dir: 1 | -1): void {
@@ -1014,6 +1105,14 @@ export const cmd = {
         ui().set({ selectedTransition: null });
         return;
       }
+      const held = ui().selectedGap;
+      if (held) {
+        // Somebody else can have closed it meanwhile. It is let go of then, and nothing is deleted.
+        const gap = gapBefore(p, held);
+        if (gap) cmd.closeGap(gap.trackId, gap.start);
+        if (!gapBefore(s.store.get(), held)) ui().set({ selectedGap: null });
+        return;
+      }
       const ids = effectiveSelection(p);
       if (!ids.length) {
         // No selection: delete the marked range, if any.
@@ -1031,6 +1130,7 @@ export const cmd = {
             .filter((t) => !t.locked)
             .map((t) => t.id);
           s.store.commit(deleteRange(p, tracks, range.in, range.out, false));
+          cmd.offerToClose(p);
         }
         return;
       }
@@ -1041,7 +1141,10 @@ export const cmd = {
           return;
         }
         commitEdits(s, withMarkers(p, r));
-      } else s.store.commit(deleteClips(p, ids));
+      } else {
+        s.store.commit(deleteClips(p, ids));
+        cmd.offerToClose(p);
+      }
       ui().clearSelection();
     });
   },
@@ -1056,6 +1159,8 @@ export const cmd = {
     }
   },
   cut(): void {
+    // There is nothing in a gap to be pasted elsewhere.
+    if (ui().selectedGap) return;
     cmd.copy();
     cmd.delete(false);
   },
@@ -1163,6 +1268,39 @@ export const cmd = {
       const r = closeGapOn(p, trackId, at);
       if (r.refused) toast(r.refused);
       else if (r.edits.length) commitEdits(s, withMarkers(p, r));
+    });
+  },
+  /**
+   * Put picture and sound that have come apart back in sync (see `syncEdits`): the clip `clipId`, or
+   * the sounds of the selection, by moving them or by slipping what they show. The other half of
+   * each stays where it is.
+   */
+  putInSync(how: SyncHow, clipId?: ID): void {
+    editing((s, p) => {
+      const wanted = (clipId ? [clipId] : ui().selection).filter((id) => p.clips[id]);
+      const apart = wanted.filter((id) => driftOf(p, p.clips[id]));
+      if (!apart.length) {
+        toast(
+          wanted.length ? 'Picture and sound are in sync here.' : 'Select a clip that is out of sync first.',
+          'info',
+        );
+        return;
+      }
+      // Of a pair one half goes to the other: the sound, unless only the picture is selected or free.
+      const free = unlocked(p, apart);
+      const sounds = free.filter((id) => p.clips[id].type === 'audio');
+      const taken = new Set(sounds.map((id) => p.clips[id].linkId));
+      const ids = [...sounds, ...free.filter((id) => !taken.has(p.clips[id].linkId))];
+      if (!ids.length) {
+        toast(LOCKED_TRACK, 'info');
+        return;
+      }
+      const r = syncEdits(p, ids, how);
+      if (r.edits.length) {
+        s.store.commit(r.edits);
+        cmd.sayReplaced(p, r.lost);
+      }
+      if (r.refused) toast(r.refused, 'info');
     });
   },
   /** Move the edge of the selection nearest the playhead by `delta` frames (see `moveEdge`). */
@@ -1290,7 +1428,10 @@ export const cmd = {
         ...effectiveSelection(p, [id]).filter((other) => other !== id),
       ]);
       const r = durationEdits(p, groups, frames, ui().rippleMode);
-      if (r.edits.length) commitEdits(s, withMarkers(p, r));
+      if (r.edits.length) {
+        commitEdits(s, withMarkers(p, r));
+        cmd.offerToClose(p);
+      }
       if (r.refused) toast(r.refused);
       else if (r.limited) toast('Stopped at the end of the media or at the next clip.', 'info');
     });
@@ -1354,6 +1495,8 @@ export const cmd = {
       only?: 'video' | 'audio';
       /** Leave the selection as it is instead of selecting what was added. */
       keepSelection?: boolean;
+      /** At the playhead, also a sound with the playhead at the end of the picture (see `goesUnder`). */
+      here?: boolean;
     } = {},
   ): void {
     editing((s, p) => {
@@ -1361,22 +1504,27 @@ export const cmd = {
         cmd.applyLut(asset.id);
         return;
       }
-      const at = opts.frame ?? frame();
-      let room: ReturnType<typeof openGapAt> | null = null;
+      const under = opts.frame === undefined && !opts.here && soundAlone(asset, opts.only) && goesUnder(p);
+      const at = opts.frame ?? (under ? timelineStart(p) : frame());
+      let room: ReturnType<typeof roomAt> | null = null;
       if (opts.insert) {
         const len =
           asset.kind === 'image'
             ? secondsToFrame(5, p.settings)
             : secondsToFrame((opts.sourceOut ?? asset.duration) - (opts.sourceIn ?? 0), p.settings);
-        room = openGapAt(p, at, Math.max(1, len));
+        room = roomAt(p, at, Math.max(1, len));
+        if (room.refused) {
+          toast(room.refused, 'info');
+          return;
+        }
       }
       // Compute placement against the timeline as it will look once the gap is open.
       const working = room ? applyPreview(p, room.edits) : p;
       const r = addAssetToTimeline(working, asset, { frame: at, ...opts });
       commitEdits(s, room ? withMarkers(p, room, r.edits) : r.edits);
       if (!opts.keepSelection) ui().select(r.created);
-      const end = Math.max(...r.created.map((id) => clipEnd(s.store.get().clips[id])));
-      if (opts.frame === undefined) cmd.seek(end);
+      if (under) sayUnder([asset]);
+      else if (opts.frame === undefined) cmd.seek(endOf(s.store.get(), r.created));
     });
   },
   /**
@@ -1396,20 +1544,29 @@ export const cmd = {
         return;
       }
       const marked = markedRange(ui().sourceMarks[asset.id], asset.duration);
-      cmd.addAsset(asset, { ...marked, insert, keepSelection: true });
+      cmd.addAsset(asset, { ...marked, insert, keepSelection: true, here: true });
     });
   },
   /**
-   * Put several files on the timeline one after another from the playhead, as one step: what a
-   * selection in the media pool does when it is added (see `placeAssets`).
+   * Put several files on the timeline from the playhead, as one step: the pictures one after another
+   * and the sounds under them, which is what a selection in the media pool does when it is added
+   * (see `placeAssets`). The playhead then stands at the end of the pictures, where the next one goes.
    */
   addAssets(assets: Asset[]): void {
     editing((s, p) => {
-      const r = placeAssets(p, assets, { frame: frame() });
+      const files = assets.filter((a) => a.kind !== 'lut');
+      const under = files.length > 0 && files.every((a) => soundAlone(a)) && goesUnder(p);
+      const r = placeAssets(p, files, { frame: under ? timelineStart(p) : frame() });
       if (!r.created.length) return;
       s.store.commit(r.edits);
       ui().select(r.created);
-      cmd.seek(Math.max(...r.created.map((id) => clipEnd(s.store.get().clips[id]))));
+      if (under) {
+        sayUnder(files);
+        return;
+      }
+      const after = s.store.get();
+      const pictures = r.created.filter((id) => after.clips[id].type !== 'audio');
+      cmd.seek(endOf(after, pictures.length ? pictures : r.created));
     });
   },
   addText(text: Partial<TextProps> = {}, init: Partial<Clip> = {}): void {
@@ -1810,8 +1967,7 @@ export const cmd = {
       s.store.commit(r.edits);
       ui().select(r.created);
       if (at.frame !== undefined || !r.created.length) return;
-      const now = s.store.get();
-      cmd.seek(Math.max(...r.created.map((id) => clipEnd(now.clips[id]))));
+      cmd.seek(endOf(s.store.get(), r.created));
     });
   },
   /**
@@ -1868,10 +2024,23 @@ export const cmd = {
       const at = clipId ? side : 'in';
       const dur = secondsToFrame(0.6, p.settings);
       s.store.commit(transitionEdits(p, targets, at, makeTransition(type, dur)));
+      const now = s.store.get();
+      const still = at === 'in' ? targets.filter((id) => transitionRepeats(now, now.clips[id])).length : 0;
       // One transition is selected, ready to be adjusted. Several leave their clips selected.
       if (targets.length === 1) {
         ui().set({ selectedTransition: { clipId: targets[0], side: at }, selection: [] });
-      } else toast(`${def.name} added to ${count(targets.length, 'clip')}`, 'success');
+        if (still) toast(`This transition repeats frames. ${MAKE_ROOM}`, 'info');
+      } else {
+        const said = `${def.name} added to ${count(targets.length, 'clip')}`;
+        if (!still) toast(said, 'success');
+        else {
+          const some =
+            still === targets.length
+              ? 'They repeat'
+              : `${still} of them ${still === 1 ? 'repeats' : 'repeat'}`;
+          toast(`${said}. ${some} frames. ${MAKE_ROOM}`, 'info');
+        }
+      }
       ui().set({ defaultTransition: type });
     });
   },
@@ -1932,33 +2101,58 @@ export const cmd = {
     toast('Attributes copied', 'info');
   },
   /**
-   * Paste copied attributes onto the selected clips, or onto `clipIds`: all of them, or only the
-   * grade, the effects, the transform and crop, or the sound settings (see `attributePatch`).
+   * Paste copied attributes onto the selected clips, or onto `clipIds`: the `parts` of them that are
+   * named, or else those that were chosen last (see `attributePatch`).
    */
-  pasteAttributes(what: AttributeMode = 'all', clipIds?: ID[]): void {
+  pasteAttributes(parts: readonly AttributePart[] = ui().pasteParts, clipIds?: ID[]): void {
     editing((s, p) => {
       const a = ui().attributes;
       if (!a) {
-        toast('Copy the attributes of a clip first.', 'info');
+        toast(COPY_FIRST, 'info');
         return;
       }
       const wanted = (clipIds ?? ui().selection).filter((id) => p.clips[id]);
       const clips = unlocked(p, wanted).map((id) => p.clips[id]);
       if (!clips.length) {
-        toast(wanted.length ? LOCKED_TRACK : 'Select the clips to paste the attributes onto.', 'info');
+        toast(wanted.length ? LOCKED_TRACK : ONTO_WHICH, 'info');
         return;
       }
-      const edits: Edit[] = [];
-      for (const c of clips) {
-        const patch = attributePatch(p, c, a, what);
-        if (patch) edits.push({ op: 'updateClip', id: c.id, patch });
-      }
-      if (!edits.length) {
-        toast('Nothing was pasted: what was copied does not go onto this kind of clip.', 'info');
+      const pasted = clips.flatMap((c) => {
+        const r = attributePatch(p, c, a, parts);
+        return r ? [{ id: c.id, ...r }] : [];
+      });
+      const changed = pasted.filter((r) => r.parts.length);
+      if (!changed.length) {
+        if (pasted.length) toast('Nothing was pasted: the clips have all of it already.', 'info');
+        else if (clips.some((c) => attributePatch(p, c, a, ATTRIBUTE_PARTS)))
+          // It is the choice that leaves nothing, and it may have been made some time ago.
+          toast(`Nothing was pasted: all that is chosen is ${partsInWords(parts).toLowerCase()}.`, 'info', {
+            label: 'Choose',
+            run: cmd.chooseAttributes,
+          });
+        else toast(WRONG_KIND, 'info');
         return;
       }
-      s.store.commit(edits);
-      toast(`${PASTED[what]} pasted onto ${count(edits.length, 'clip')}`, 'info');
+      s.store.commit(changed.map(({ id, patch }): Edit => ({ op: 'updateClip', id, patch })));
+      toast(pastedNotice(changed), 'info');
+    });
+  },
+  /** Choose which of the copied attributes to paste. The choice holds for the next time (see `pasteParts`). */
+  chooseAttributes(): void {
+    editing((_, p) => {
+      const a = ui().attributes;
+      const wanted = ui().selection.filter((id) => p.clips[id]);
+      if (!a) toast(COPY_FIRST, 'info');
+      else if (!wanted.length) toast(ONTO_WHICH, 'info');
+      else if (!unlocked(p, wanted).length) toast(LOCKED_TRACK, 'info');
+      else if (
+        !partsFor(
+          a,
+          wanted.map((id) => p.clips[id].type === 'audio'),
+        ).length
+      )
+        toast(WRONG_KIND, 'info');
+      else ui().set({ dialog: 'attributes' });
     });
   },
 
@@ -1966,18 +2160,22 @@ export const cmd = {
   zoom(factor: number, anchorX?: number): void {
     ui().set(zoomView(ui(), factor, getTimelineWidth(), frame(), anchorX));
   },
+  /** Show all of the timeline, and go on doing so as it changes (see `keepFitted`). */
   zoomFit(): void {
     const s = session();
     if (!s) return;
-    const p = s.store.get();
-    // The inside of a compound clip keeps the frames its clips had outside, which can be far from
-    // zero: what is fitted there is the stretch its contents cover.
-    const span = p.seq === MAIN ? null : sequenceSpan(p, p.seq);
-    if (span) ui().set(fitView(span.start, span.end, getTimelineWidth()));
-    else {
-      const end = Math.max(sequenceEnd(p), secondsToFrame(10, p.settings));
-      ui().set(fitView(0, end, getTimelineWidth()));
-    }
+    const { start, end } = fittedSpan(s.store.get());
+    ui().set({ ...fitView(start, end, getTimelineWidth()), fitted: true });
+  },
+  /**
+   * The timeline has got longer or shorter, or the window wider: as long as the person has not
+   * zoomed, all of it stays in view.
+   */
+  keepFitted(): void {
+    const s = session();
+    if (!s || !ui().fitted) return;
+    const { start, end } = fittedSpan(s.store.get());
+    if (!stillFits(ui(), start, end, getTimelineWidth())) cmd.zoomFit();
   },
   /** Fill the timeline with the selected clips, or with the marked range when nothing is selected. */
   zoomToSelection(): void {
@@ -2039,8 +2237,10 @@ export const cmd = {
         recorderBusy = false;
       }
       recordedOn = s.store.looking();
-      ui().set({ recording: { startFrame: frame(), startedAt: performance.now() } });
-      s.getMeta().player?.play();
+      const from = frame();
+      ui().set({ recording: { startFrame: from, startedAt: performance.now() } });
+      // From the end on there is nothing to talk over, and playing would begin again at the start.
+      if (from < sequenceEnd(s.store.get())) s.getMeta().player?.play();
       return;
     }
     const rec = recorder;
@@ -2547,7 +2747,7 @@ export const cmd = {
       // The playhead can move on while the picture is made, and the file is named for its frame.
       const at = frame();
       const resolver = s.exportResolver();
-      const blob = await renderStill(p, resolver, at, (w) => toast(w.message));
+      const blob = await renderStill(p, resolver, pictureFrame(p, at), (w) => toast(w.message));
       downloadBlob(blob, `${safeName(p.settings.name)}-frame-${at}.png`);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not capture the frame', 'error');

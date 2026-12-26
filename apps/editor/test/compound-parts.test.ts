@@ -50,6 +50,7 @@ const well: ChipFacts = {
   gap: null,
   soundLost: null,
   overlapping: false,
+  drift: null,
   speed: null,
   speeds: null,
 };

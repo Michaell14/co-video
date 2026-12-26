@@ -29,6 +29,7 @@ import { compoundFit, compoundRefusal } from '../src/features/timeline/compoundD
 import { describeClip, describeSelection } from '../src/features/timeline/describe';
 import { restoreEdits } from '../src/features/timeline/lostClipEdits';
 import { shownBy, usesOf } from '../src/state/sequences';
+import type { PoolSort } from '../src/state/ui';
 import { compound, plain, staged, storeOf } from './compound-stage';
 
 const well: ChipFacts = {
@@ -37,6 +38,7 @@ const well: ChipFacts = {
   gap: null,
   soundLost: null,
   overlapping: false,
+  drift: null,
   speed: null,
   speeds: null,
 };
@@ -97,9 +99,21 @@ describe('the chips of a compound clip', () => {
         undecodable: true,
         overlapping: true,
         soundLost: 'rest',
+        drift: { text: '+5', tip: 'Out of sync' },
         speed: '200%',
       }).map((chip) => chip.id),
-    ).toEqual(['offline', 'overlap', 'silent', 'lost', 'speed', 'uses', 'linked', 'effects', 'graded']);
+    ).toEqual([
+      'offline',
+      'overlap',
+      'sync',
+      'silent',
+      'lost',
+      'speed',
+      'uses',
+      'linked',
+      'effects',
+      'graded',
+    ]);
     // Without a sequence there is one thing to say of it, not two for the same fault.
     expect(chipIds(p, { ...p.clips[pic], seqId: 'gone', linkId: null }, { missing: true })).toEqual([
       'missing',
@@ -280,6 +294,16 @@ describe('the compound clips in the media pool', () => {
       { seq: 'y', name: 'Beta' },
       { seq: 'x', name: 'Old' },
     ]);
+    // Sorted with the files of the pool: by name, and the longest first. They have no date.
+    const names = (by: PoolSort) => compoundsOf(p, by).map((c) => c.name);
+    expect(names('name')).toEqual(['Alpha', 'Beta', 'Old']);
+    expect(names('date')).toEqual(names('added'));
+    const track = { ...makeTrack('video', 0), id: 'in x', seq: 'x' };
+    const longer = applyEdits(p, [
+      { op: 'addTrack', track },
+      { op: 'addClip', clip: makeClip('text', track.id, { start: 500, duration: 20 }) },
+    ]);
+    expect(compoundsOf(longer, 'length').map((c) => c.name)).toEqual(['Old', 'Alpha', 'Beta']);
     expect(hasUnused(p, [])).toBe(true);
   });
 

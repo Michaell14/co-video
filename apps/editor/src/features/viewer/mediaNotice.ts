@@ -4,6 +4,7 @@
  */
 import {
   clipLabel,
+  pictureFrame,
   resolveFrame,
   type Asset,
   type ClipLayer,
@@ -52,7 +53,7 @@ export function pictureGapsAt(
   frame: number,
   faultOf: (asset: Asset) => PictureFault | null,
 ): PictureGaps {
-  const desc = resolveFrame(project, frame);
+  const desc = resolveFrame(project, pictureFrame(project, frame));
   return { missing: missingIn(project, desc, faultOf, null), partial: !!desc.partial };
 }
 

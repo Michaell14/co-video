@@ -69,7 +69,9 @@ describe('the picture that is missing', () => {
     expect(said(p, 60)).toBe('Media offline: away.mp4');
     expect(said(p, 119)).toBe('Media offline: away.mp4');
     expect(said(p, 120)).toBe('This browser cannot decode odd.mp4');
-    expect(said(p, 180)).toBeNull();
+    // Exactly at the end the viewer holds the last frame, and past it there is nothing to say.
+    expect(said(p, 180)).toBe('This browser cannot decode odd.mp4');
+    expect(said(p, 181)).toBeNull();
   });
 
   it('speaks for the topmost of several, and looks past clips that have a picture or need no file', () => {

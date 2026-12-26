@@ -15,6 +15,8 @@ import {
 } from '@tandem/core';
 import type { DecoderGap } from '@tandem/engine';
 import { faultSpoken, soundLossSpoken } from '../library/fault';
+import type { Gap } from '../../state/gaps';
+import { driftOf, driftSpoken } from '../../state/inSync';
 import { compoundFacts, STATE_SPOKEN, type CompoundFacts } from './compoundChips';
 import type { SoundGap } from './soundLoss';
 
@@ -58,6 +60,10 @@ export interface ClipTrouble {
   soundLost?: Pick<SoundGap, 'lost' | 'frame'> | null;
   /** It shares frames with another clip of its track. */
   overlapping?: boolean;
+  /** By how many frames it is out of sync with its picture or its sound (see `driftOf`). */
+  drift?: number;
+  /** The transition into it repeats frames (see `transitionRepeats`). */
+  repeats?: boolean;
 }
 
 /**
@@ -92,6 +98,8 @@ export function describeClip(
   if (compound?.silent) parts.push('silent at this speed');
   if (compound?.unheard) parts.push('the sound inside is not heard');
   if (trouble.overlapping) parts.push('overlaps another clip');
+  if (trouble.drift) parts.push(`out of sync, ${driftSpoken(clip, trouble.drift)}`);
+  if (trouble.repeats) parts.push('its transition repeats frames');
   if (compound && compound.uses > 1) parts.push(`shown by ${compound.uses} clips`);
   return parts.join(', ');
 }
@@ -104,6 +112,14 @@ export function describeClip(
 export function describePlace(p: Project, way: readonly ID[]): string {
   if (way.some((seq) => !sequenceOf(p, seq))) return '';
   return p.seq === MAIN ? MAIN_NAME : `Inside “${sequenceOf(p, p.seq)?.name ?? 'a compound clip'}”`;
+}
+
+/** A gap that was just selected, in words, with what can be done about it. */
+export function describeGap(p: Project, gap: Gap): string {
+  const track = p.tracks[gap.trackId];
+  const on = track ? ` on ${trackLabel(p, track)}` : '';
+  const from = spokenTime(gap.start, p.settings);
+  return `Gap${on}, ${from} to ${spokenTime(gap.end, p.settings)}. Delete closes it.`;
 }
 
 /**
@@ -126,7 +142,7 @@ export function describeSelection(p: Project, ids: readonly ID[]): string {
     first,
     track ? trackLabel(p, track) : '',
     p.settings,
-    {},
+    { drift: driftOf(p, first)?.frames },
     compoundFacts(p, first),
   );
   const linked = clips.length - 1;

@@ -347,6 +347,8 @@ export function Button({
 
 interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   label: string;
+  /** What it does, in a sentence that the tooltip shows in place of a name that does not say it. */
+  hint?: string;
   keys?: string;
   active?: boolean;
   small?: boolean;
@@ -355,6 +357,7 @@ interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 export function IconButton({
   label,
+  hint,
   keys,
   active,
   small,
@@ -363,11 +366,12 @@ export function IconButton({
   children,
   ...rest
 }: IconButtonProps) {
-  const t = tip(label, keys, tipPlace);
+  const t = tip(hint ?? label, keys, tipPlace);
   return (
     <button
       type="button"
       aria-label={label}
+      aria-description={hint}
       aria-pressed={active}
       data-active={active ? 'true' : undefined}
       className={cx('icon-btn', small && 'icon-btn--sm', className)}
@@ -1813,7 +1817,8 @@ export function ToastLayer() {
     setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), TOAST_EXIT_MS);
   }, []);
   useEffect(() => {
-    pushToast = (t) => setList((l) => [...l.slice(-3), t]);
+    // Said again, a sentence takes the place of the earlier one: what it offers is about now.
+    pushToast = (t) => setList((l) => [...l.filter((other) => other.text !== t.text).slice(-3), t]);
     return () => {
       pushToast = () => {};
     };

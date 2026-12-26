@@ -653,6 +653,33 @@ button.crumb:hover {
   top: 0;
   pointer-events: none;
 }
+/* The gap that is selected. What goes for it is said in it, where there is room to read it. */
+.lane__gap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  container-type: inline-size;
+  border: 1px dashed var(--accent);
+  border-radius: var(--tl-clip-r);
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+.lane__gap span {
+  overflow: hidden;
+  font-size: var(--text-xs);
+  color: var(--fg-1);
+  white-space: nowrap;
+}
+@container (max-width: 130px) {
+  .lane__gap span {
+    display: none;
+  }
+}
+
 .lane__clips {
   position: absolute;
   inset: 0;
@@ -987,6 +1014,19 @@ button.crumb:hover {
   right: auto;
   left: 0;
 }
+/* The part of a transition that stands still, because the file has nothing more to show there. */
+.clip__trans b {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(
+    135deg,
+    var(--amber),
+    var(--amber) 2px,
+    color-mix(in srgb, var(--bg-0) 45%, transparent) 2px,
+    color-mix(in srgb, var(--bg-0) 45%, transparent) 6px
+  );
+}
 .clip:has(.clip__trans--in[style*='left: -']) {
   overflow: visible;
 }
@@ -1230,4 +1270,18 @@ button.crumb:hover {
   .playhead--peer {
     transition: none;
   }
+}
+
+/* ── Paste attributes: what of them ───────────────────────────────────── */
+
+.paste-attrs__part {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: var(--text-sm);
+}
+.paste-attrs__part .form__hint {
+  display: block;
+  margin: 1px 0 0;
 }

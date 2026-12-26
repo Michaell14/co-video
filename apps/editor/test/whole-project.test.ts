@@ -470,7 +470,7 @@ describe('the frame rate, changed while a compound clip is open', () => {
     expect(player.range).toEqual({ in: 420, out: 500 });
     // And the main timeline as it was left: its playhead, its range and its zoom.
     expect(ui().seqPath).toEqual([
-      { seq, via: pic, frame: 460, range: { in: 200, out: 800 }, scrollX: 0, ppf: 2 },
+      { seq, via: pic, frame: 460, range: { in: 200, out: 800 }, scrollX: 0, ppf: 2, fitted: false },
     ]);
 
     // Taken back, everything is where it was.
@@ -482,7 +482,7 @@ describe('the frame rate, changed while a compound clip is open', () => {
     expect(player.frame).toBe(245);
     expect(player.range).toEqual({ in: 210, out: 250 });
     expect(ui().seqPath).toEqual([
-      { seq, via: pic, frame: 230, range: { in: 100, out: 400 }, scrollX: 0, ppf: 4 },
+      { seq, via: pic, frame: 230, range: { in: 100, out: 400 }, scrollX: 0, ppf: 4, fitted: false },
     ]);
   });
 });

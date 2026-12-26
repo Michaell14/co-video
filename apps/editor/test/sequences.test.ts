@@ -86,7 +86,7 @@ describe('going into a compound clip', () => {
     expect(host.player.frame).toBe(innerFrameAt(store.root().clips[pic], 30, store.root()));
     // What was left behind is remembered, and the timeline that opens starts clean.
     expect(ui().seqPath).toEqual([
-      { seq, via: pic, frame: 530, range: { in: 510, out: 600 }, scrollX: 1800, ppf: 4 },
+      { seq, via: pic, frame: 530, range: { in: 510, out: 600 }, scrollX: 1800, ppf: 4, fitted: false },
     ]);
     expect(host.player.range).toBeNull();
     expect(ui().selection).toEqual([]);

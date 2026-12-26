@@ -56,7 +56,6 @@ import {
   type Track,
   type Transition,
 } from '@tandem/core';
-import type { AttributeClipboard } from './ui';
 
 /** The ids that name a clip on a track that is not locked. A lock protects a track from every edit. */
 export function unlocked(p: Project, ids: Iterable<ID>): ID[] {
@@ -809,109 +808,6 @@ export function transitionEdits(p: Project, ids: ID[], side: 'in' | 'out', t: Tr
   }
   for (const [id, patch] of fades) edits.push({ op: 'updateClip', id, patch });
   return edits;
-}
-
-// ────────────────────────────────────────────────────────────── attributes ──
-
-/** Which of the copied attributes a paste applies. `all` is every one that fits the clip. */
-export type AttributeMode = 'all' | 'grade' | 'effects' | 'transform' | 'sound';
-
-const TRANSFORM_PATHS = [
-  'x',
-  'y',
-  'scaleX',
-  'scaleY',
-  'rotation',
-  'opacity',
-  'cropL',
-  'cropT',
-  'cropR',
-  'cropB',
-] as const;
-
-/**
- * What `Copy attributes` takes from the given clips: the look of the first picture clip among
- * them and the sound settings of the first audio clip. A sync clip selected with its sound gives
- * both, and each is pasted onto clips of its own kind.
- */
-export function copiedAttributes(clips: Clip[], fps: number): AttributeClipboard | null {
-  const picture = clips.find(isPicture);
-  const audio = clips.find((c) => c.type === 'audio');
-  if (!picture && !audio) return null;
-  return {
-    fps,
-    look: picture
-      ? {
-          effects: picture.effects,
-          grade: picture.grade,
-          transform: {
-            x: picture.x,
-            y: picture.y,
-            scaleX: picture.scaleX,
-            scaleY: picture.scaleY,
-            rotation: picture.rotation,
-            opacity: picture.opacity,
-            blend: picture.blend,
-            cropL: picture.cropL,
-            cropT: picture.cropT,
-            cropR: picture.cropR,
-            cropB: picture.cropB,
-          },
-        }
-      : null,
-    sound: audio
-      ? { volume: audio.volume, pan: audio.pan, fadeIn: audio.fadeIn, fadeOut: audio.fadeOut }
-      : null,
-  };
-}
-
-/**
- * The patch that pastes the copied attributes `a` onto `clip`, or null when `mode` has nothing for
- * a clip of its kind. What is pasted are values, not animation: keyframes the clip has on a pasted
- * property are removed, since they would otherwise go on deciding what is seen and the paste would
- * appear to do nothing. A grade pointing at a LUT that is not in this project loses only the LUT,
- * and fades copied at another frame rate keep their length in real time.
- */
-export function attributePatch(
-  p: Project,
-  clip: Clip,
-  a: AttributeClipboard,
-  mode: AttributeMode,
-): Partial<Clip> | null {
-  const wants = (part: AttributeMode): boolean => mode === 'all' || mode === part;
-  const patch: Partial<Clip> = {};
-  const dropped = new Set<string>();
-  if (clip.type === 'audio') {
-    if (!a.sound || !wants('sound')) return null;
-    const k = p.settings.fpsNum / p.settings.fpsDen / a.fps;
-    const frames = (n: number): number => Math.min(clip.duration, Math.round(n * (sameRate(k) ? 1 : k)));
-    Object.assign(patch, {
-      volume: a.sound.volume,
-      pan: a.sound.pan,
-      fadeIn: frames(a.sound.fadeIn),
-      fadeOut: frames(a.sound.fadeOut),
-    });
-    for (const path of ['volume', 'pan']) dropped.add(path);
-  } else {
-    if (!a.look) return null;
-    if (wants('grade')) {
-      const lut = a.look.grade?.lutId;
-      patch.grade = a.look.grade && lut && !p.assets[lut] ? { ...a.look.grade, lutId: null } : a.look.grade;
-    }
-    if (wants('effects')) {
-      patch.effects = a.look.effects.map((e) => ({ ...e, id: newId(8) }));
-      for (const path of Object.keys(clip.keyframes)) if (path.startsWith('fx:')) dropped.add(path);
-    }
-    if (wants('transform')) {
-      Object.assign(patch, a.look.transform);
-      for (const path of TRANSFORM_PATHS) dropped.add(path);
-    }
-  }
-  if (!Object.keys(patch).length) return null;
-  const keyframes: Record<string, Keyframe[]> = {};
-  for (const [path, kfs] of Object.entries(clip.keyframes)) if (!dropped.has(path)) keyframes[path] = kfs;
-  if (Object.keys(keyframes).length !== Object.keys(clip.keyframes).length) patch.keyframes = keyframes;
-  return patch;
 }
 
 // ───────────────────────────────────────────────────────── replacing media ──

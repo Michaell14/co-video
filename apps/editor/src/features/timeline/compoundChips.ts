@@ -106,6 +106,7 @@ export type ChipId =
   | 'offline'
   | 'undecodable'
   | 'overlap'
+  | 'sync'
   | 'silent'
   | 'unheard'
   | 'lost'
@@ -135,6 +136,8 @@ export interface ChipFacts {
   gap: DecoderGap | null;
   soundLost: SoundLossKind | null;
   overlapping: boolean;
+  /** How far it is out of sync, as it is written, and the sentence about it; null when it is not. */
+  drift: { text: string; tip: string } | null;
   /** Its speed as it is written: “Ramp”, “200%”. Null at normal speed. */
   speed: string | null;
   /** The slowest and the fastest of a ramp. */
@@ -196,6 +199,7 @@ export function chipsOf(clip: Clip, facts: CompoundFacts, more: ChipFacts): Chip
       tip: 'This clip shares frames with another one on its track; move it, or put it on a free track.',
       warn: true,
     });
+  if (more.drift) chips.push({ id: 'sync', texts: [more.drift.text], tip: more.drift.tip, warn: true });
   if (facts.silent && facts.state !== 'missing')
     chips.push({
       id: 'silent',

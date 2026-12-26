@@ -7,6 +7,7 @@ import { cmd } from '../../state/commands';
 import { useUI } from '../../state/ui';
 import { Button, tip } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
+import { sorted } from '../library/pool';
 import { cutBetween, shownBy } from './noticed';
 import { onboarding, STEPS, type Step } from './onboarding';
 import { openGuide } from './state';
@@ -31,9 +32,7 @@ const HOW: Record<Step, string> = {
 
 /** The file the second step is about: the newest one that can go on the timeline, a video if there is one. */
 function fileToPlace(p: Project): Asset | undefined {
-  const files = Object.values(p.assets)
-    .filter((a) => a.kind !== 'lut')
-    .sort((a, b) => b.createdAt - a.createdAt || a.name.localeCompare(b.name));
+  const files = sorted(Object.values(p.assets).filter((a) => a.kind !== 'lut'));
   return files.find((a) => a.kind === 'video') ?? files[0];
 }
 

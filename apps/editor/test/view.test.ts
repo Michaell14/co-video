@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_PPF } from '../src/state/ui';
-import { fitView, zoomView } from '../src/state/view';
+import { fitView, stillFits, zoomView } from '../src/state/view';
 
 describe('zoomView', () => {
   const width = 1000;
@@ -51,5 +51,25 @@ describe('fitView', () => {
 
   it('copes with an empty span', () => {
     expect(fitView(50, 50, 1000).ppf).toBe(MAX_PPF);
+  });
+});
+
+describe('stillFits', () => {
+  const width = 1080;
+  const view = fitView(0, 300, width);
+
+  it('leaves a view alone that shows all of it, and is filled for the most part', () => {
+    expect(stillFits(view, 0, 300, width)).toBe(true);
+    // A trim, a deleted title, a few frames more: the clips under the pointer do not change size.
+    expect(stillFits(view, 0, 290, width)).toBe(true);
+    expect(stillFits(view, 0, 240, width)).toBe(true);
+    expect(stillFits(view, 0, 305, width)).toBe(true);
+  });
+
+  it('is over once the end is out of view, or most of the view is empty', () => {
+    expect(stillFits(view, 0, 320, width)).toBe(false);
+    expect(stillFits(view, 0, 100, width)).toBe(false);
+    expect(stillFits(view, 0, 300, 600)).toBe(false);
+    expect(stillFits({ ppf: view.ppf * 2, scrollX: 1000 }, 0, 300, width)).toBe(false);
   });
 });

@@ -8,7 +8,14 @@ import {
   type Project,
   type RampPoint,
 } from '@tandem/core';
-import { describeClip, describeSelection, rampSpeeds, spokenTime } from '../src/features/timeline/describe';
+import {
+  describeClip,
+  describeGap,
+  describeSelection,
+  rampSpeeds,
+  spokenTime,
+} from '../src/features/timeline/describe';
+import { gapAt } from '../src/state/gaps';
 
 function project(): Project {
   const v1 = makeTrack('video', 0);
@@ -167,5 +174,26 @@ describe('what the timeline says about clips', () => {
     );
     expect(describeSelection(p, ['dusk', 'dusk-sound', 'dawn'])).toBe('3 clips selected');
     expect(describeSelection(p, ['gone'])).toBe('No clip selected');
+  });
+
+  it('says how far a clip is from its other half, and that its transition stands still', () => {
+    const p = project();
+    const at = 'dusk.mp4, V1, 0:02.00 to 0:05.10';
+    expect(describeClip(p.clips.dusk, 'V1', p.settings, { drift: -5, repeats: true })).toBe(
+      `${at}, out of sync, 5 frames earlier than its sound, its transition repeats frames`,
+    );
+    const { duration } = p.clips.dusk;
+    const take = applyEdits(p, [
+      ...['dusk', 'dusk-sound'].map((id) => ({ op: 'updateClip', id, patch: { assetId: 'take' } }) as const),
+      { op: 'updateClip', id: 'dusk-sound', patch: { start: 61, duration } },
+    ]);
+    expect(describeSelection(take, ['dusk-sound'])).toMatch(
+      /^dusk\.mp4, A1, .*, out of sync, 1 frame later than its picture$/,
+    );
+  });
+
+  it('names a gap by its track and its span, with the way to close it', () => {
+    const p = project();
+    expect(describeGap(p, gapAt(p, 'v1', 300)!)).toBe('Gap on V1, 0:06.10 to 0:13.10. Delete closes it.');
   });
 });

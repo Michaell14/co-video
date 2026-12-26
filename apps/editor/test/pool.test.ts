@@ -13,7 +13,16 @@ import {
   type Track,
 } from '@tandem/core';
 import { decodeNotice, faultChip, type DecoderGaps } from '../src/features/library/fault';
-import { picked, placeAssets, replaceTarget, filesLoad, unusedAssets } from '../src/features/library/pool';
+import {
+  asTheyCame,
+  filesLoad,
+  picked,
+  placeAssets,
+  replaceTarget,
+  sorted,
+  unusedAssets,
+} from '../src/features/library/pool';
+import { importedAt, madeAt } from '../src/session/imported';
 import { foldSpelling, search } from '../src/features/library/search';
 import { tabToward } from '../src/features/editor/tabs';
 
@@ -64,21 +73,71 @@ describe('selecting files in the media pool', () => {
     expect(picked(shown, ['a', 'b'], 'a', 'd', 'only')).toEqual(['d']);
   });
 
-  it('adds a file with Ctrl and takes it out again, keeping the order of picking', () => {
+  it('adds a file with Ctrl and takes it out again', () => {
     expect(picked(shown, ['d'], 'd', 'a', 'toggle')).toEqual(['d', 'a']);
     expect(picked(shown, ['d', 'a', 'c'], 'c', 'a', 'toggle')).toEqual(['d', 'c']);
   });
 
-  it('takes every shown file from the anchor to the pressed one with Shift, in that direction', () => {
+  it('takes every shown file between the anchor and the pressed one with Shift, whichever comes first', () => {
     expect(picked(shown, ['b'], 'b', 'd', 'range')).toEqual(['b', 'c', 'd']);
-    expect(picked(shown, ['d'], 'd', 'b', 'range')).toEqual(['d', 'c', 'b']);
+    expect(picked(shown, ['d'], 'd', 'b', 'range')).toEqual(['b', 'c', 'd']);
     // A second Shift press measures from the same anchor: the run is replaced, not added to.
-    expect(picked(shown, ['b', 'c', 'd'], 'b', 'a', 'range')).toEqual(['b', 'a']);
+    expect(picked(shown, ['b', 'c', 'd'], 'b', 'a', 'range')).toEqual(['a', 'b']);
   });
 
   it('starts a run at the pressed file when the anchor is not shown', () => {
     expect(picked(shown, [], null, 'c', 'range')).toEqual(['c']);
     expect(picked(shown, ['x'], 'x', 'c', 'range')).toEqual(['c']);
+  });
+});
+
+describe('the order of the media pool', () => {
+  const file = (name: string, createdAt: number, more: Partial<Asset> = {}): Asset => ({
+    ...film(name, 1),
+    name,
+    createdAt,
+    ...more,
+  });
+  /** What an import of these files makes of them, at `now`. */
+  const imported = (there: Asset[], names: string[], now: number): Asset[] => {
+    const at = importedAt(there, names.length, now);
+    return [...there, ...names.map((name, i) => file(name, at - i))];
+  };
+  const names = (list: Asset[]) => list.map((a) => a.name);
+
+  it('has the newest import on top, and each in the order its files were chosen in', () => {
+    const first = imported([], ['c', 'a', 'b'], 1000);
+    // At once after it, and on a computer whose clock is behind.
+    const second = imported(first, ['z', 'y'], 1000);
+    const third = imported(second, ['m', 'n', 'o'], 10);
+    expect(names(sorted(third))).toEqual(['m', 'n', 'o', 'z', 'y', 'c', 'a', 'b']);
+    // Going through them as they came turns the imports round, and not the files of one.
+    expect(names(asTheyCame(third))).toEqual(['c', 'a', 'b', 'z', 'y', 'm', 'n', 'o']);
+  });
+
+  it('knows the files of earlier versions, where a later file of an import came later', () => {
+    const older = [file('a', 100), file('b', 340), file('c', 910)];
+    expect(names(asTheyCame(older))).toEqual(['a', 'b', 'c']);
+    expect(names(sorted(older))).toEqual(['c', 'b', 'a']);
+  });
+
+  it('sorts by name as people do, by length and by the date of the file', () => {
+    const files = [
+      file('Shot 10', 4, { duration: 5, recordedAt: 300 }),
+      file('shot 2', 3, { duration: 9, recordedAt: 200 }),
+      file('Beach', 2, { duration: 1 }),
+      file('Shot 1', 1, { duration: 5, recordedAt: 100 }),
+    ];
+    expect(names(sorted(files, 'name'))).toEqual(['Beach', 'Shot 1', 'shot 2', 'Shot 10']);
+    // Equally long files stay as they were imported.
+    expect(names(sorted(files, 'length'))).toEqual(['shot 2', 'Shot 10', 'Shot 1', 'Beach']);
+    // One that does not say when it was made comes last.
+    expect(names(sorted(files, 'date'))).toEqual(['Shot 1', 'shot 2', 'Shot 10', 'Beach']);
+  });
+
+  it('takes the date from a file that has one', () => {
+    expect(madeAt(new File([], 'a.mp4', { lastModified: 1234 }))).toEqual({ recordedAt: 1234 });
+    expect(madeAt(new File([], 'a.mp4', { lastModified: 0 }))).toEqual({});
   });
 });
 
@@ -95,7 +154,7 @@ describe('placing several files on the timeline', () => {
     expect(r.spans).toEqual([]);
   });
 
-  it('uses one new track for all of them where the first needed a new one', () => {
+  it('uses one new track for each row where there is no room for it', () => {
     const { p, v1, a1 } = fixture();
     const busy = applyEdits(p, [
       { op: 'addClip', clip: makeClip('video', v1.id, { assetId: 'one', start: 0, duration: 300 }) },
@@ -104,12 +163,36 @@ describe('placing several files on the timeline', () => {
     const r = placeAssets(busy, [busy.assets.one, busy.assets.two, busy.assets.song], { frame: 0 });
     const after = applyEdits(busy, r.edits);
     const made = Object.values(after.tracks).filter((t) => !busy.tracks[t.id]);
-    expect(made.map((t) => t.kind).sort()).toEqual(['audio', 'video']);
-    const [audio, video] = made.sort((a, b) => a.kind.localeCompare(b.kind));
-    expect(lane(after, video)).toEqual(['one.mp4@0-60', 'two.mp4@60-90']);
-    expect(lane(after, audio)).toEqual(['one.mp4@0-60', 'two.mp4@60-90', 'song.ogg@90-180']);
+    expect(made.map((t) => t.kind).sort()).toEqual(['audio', 'audio', 'video']);
+    expect(made.map((t) => lane(after, t))).toEqual(
+      expect.arrayContaining([
+        ['one.mp4@0-60', 'two.mp4@60-90'],
+        ['one.mp4@0-60', 'two.mp4@60-90'],
+        ['song.ogg@0-90'],
+      ]),
+    );
     // What was there is untouched.
     expect(lane(after, v1)).toEqual(['@0-300']);
+  });
+
+  it('lays sound files under the pictures from the same start, one after another', () => {
+    const { p, v1, a1 } = fixture();
+    const { song, mute, still, one } = p.assets;
+    const voice = { ...song, id: 'voice', name: 'voice.ogg', duration: 1 };
+    const both = applyEdits(p, [{ op: 'addAsset', asset: voice }]);
+    // Whatever is chosen first, and with pictures that have no sound of their own.
+    const r = placeAssets(both, [song, mute, voice, still], { frame: 30 });
+    const after = applyEdits(both, r.edits);
+    expect(lane(after, v1)).toEqual(['mute.mp4@30-150', 'still.png@150-300']);
+    expect(lane(after, a1)).toEqual(['song.ogg@30-120', 'voice.ogg@120-150']);
+    // Beside the pictures' own sound they are on a track of their own.
+    const mixed = applyEdits(both, placeAssets(both, [one, song], { frame: 0 }).edits);
+    expect(lane(mixed, a1)).toEqual(['one.mp4@0-60']);
+    const [made] = Object.values(mixed.tracks).filter((t) => !both.tracks[t.id]);
+    expect(lane(mixed, made)).toEqual(['song.ogg@0-90']);
+    // Alone they are a row as well.
+    const alone = applyEdits(both, placeAssets(both, [song, voice], { frame: 10 }).edits);
+    expect(lane(alone, a1)).toEqual(['song.ogg@10-100', 'voice.ogg@100-130']);
   });
 
   it('replaces nothing: a track with room for the first file alone is not taken', () => {
@@ -210,15 +293,28 @@ describe('placing several files on the timeline', () => {
 });
 
 describe('a selection dragged to the timeline', () => {
-  it('lies one file after another, on the tracks of the first', () => {
+  it('lies one picture after another on the tracks of the first, and the sound files under them', () => {
     const { p, v1, a1 } = fixture();
     const load = filesLoad(p, p.assets.one, [p.assets.two, p.assets.song]);
-    expect(load).toMatchObject({ first: 60, length: 180, picture: true, sound: true });
+    expect(load).toMatchObject({ first: 60, length: 90, picture: true, sound: true });
     const placed = load.place(p, { frame: 30, videoTrackId: v1.id, audioTrackId: a1.id });
     const after = applyEdits(p, placed.edits);
     expect(lane(after, v1)).toEqual(['one.mp4@30-90', 'two.mp4@90-120']);
-    expect(lane(after, a1)).toEqual(['one.mp4@30-90', 'two.mp4@90-120', 'song.ogg@120-210']);
+    expect(lane(after, a1)).toEqual(['one.mp4@30-90', 'two.mp4@90-120']);
+    const [made] = Object.values(after.tracks).filter((t) => !p.tracks[t.id]);
+    expect(lane(after, made)).toEqual(['song.ogg@30-120']);
     expect(placed.created).toHaveLength(5);
+  });
+
+  it('lies the same way when a sound file is the first of them', () => {
+    const { p, v1, a1 } = fixture();
+    const voice = { ...p.assets.song, id: 'voice', name: 'voice.ogg', duration: 1 };
+    const both = applyEdits(p, [{ op: 'addAsset', asset: voice }]);
+    const load = filesLoad(both, both.assets.song, [both.assets.mute, voice]);
+    expect(load).toMatchObject({ first: 90, length: 120, picture: false, sound: true });
+    const after = applyEdits(both, load.place(both, { frame: 30, audioTrackId: a1.id }).edits);
+    expect(lane(after, a1)).toEqual(['song.ogg@30-120', 'voice.ogg@120-150']);
+    expect(lane(after, v1)).toEqual(['mute.mp4@30-150']);
   });
 
   it('replaces nothing with the files that follow the first', () => {

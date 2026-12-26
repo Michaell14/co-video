@@ -18,6 +18,7 @@ import {
   SquareStack,
   TriangleAlert,
   Type,
+  Unlink2,
   VolumeOff,
   VolumeX,
 } from 'lucide-react';
@@ -45,6 +46,7 @@ import {
   rippleTrim,
   rollEdit,
   separateClips,
+  sequenceEnd,
   sequenceOf,
   shapeOf,
   slipClips,
@@ -54,6 +56,7 @@ import {
   trackKindFor,
   trimClips,
   trimRange,
+  transitionRepeats,
   withLinked,
   type Clip,
   type ClipType,
@@ -67,6 +70,7 @@ import {
 } from '@tandem/core';
 import { decoderGap } from '@tandem/engine';
 import { usePeers, useProject, useSession, useSessionMeta } from '../../session/hooks';
+import { partsInWords } from '../../state/attributes';
 import { cmd, effectiveSelection, revealFrame, withMarkers } from '../../state/commands';
 import { refusalNotice } from '../../state/access';
 import {
@@ -80,12 +84,14 @@ import {
   type Cut,
   type RippleSpan,
 } from '../../state/edits';
+import { gapAt, gapBefore } from '../../state/gaps';
+import { driftOf, driftSpoken, driftText } from '../../state/inSync';
 import type { Lost } from '../../state/makeWay';
 import { mediaAvailable } from '../../state/media';
 import { commit } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { shortcutOf, spaceOperates } from '../../state/shortcuts';
-import { useUI } from '../../state/ui';
+import { ATTRIBUTE_PARTS, useUI } from '../../state/ui';
 import { cx, openContextMenu, tip, toast, type MenuEntry } from '../../ui/core';
 import { insideRect, onDrop, refuseDrop, useDrag, type DragPayload } from '../../ui/dnd';
 import { isTextEntry, usingKeyboard } from '../../ui/layers';
@@ -102,7 +108,7 @@ import {
 } from './compoundChips';
 import { compoundFit, compoundRefusal } from './compoundDrop';
 import { filesOf, lacksFile, sameInside } from './compoundLook';
-import { describeClip, describePlace, describeSelection, rampSpeeds } from './describe';
+import { describeClip, describeGap, describePlace, describeSelection, rampSpeeds } from './describe';
 import { EdgeScroller, laneAxis, timeAxis } from './edgeScroll';
 import { slipFrom, stands, whyLost } from './holding';
 import { keyframeRange, keyframeTimes, moveKeyframes, removeKeyframes } from './keyframes';
@@ -162,6 +168,7 @@ const CHIP_ICONS: Record<ChipId, typeof Film> = {
   offline: CircleAlert,
   undecodable: FileWarning,
   overlap: Layers2,
+  sync: Unlink2,
   silent: VolumeX,
   unheard: VolumeOff,
   lost: TriangleAlert,
@@ -288,7 +295,7 @@ type Drag =
        */
       otherwise: Extract<Drag, { kind: 'move' }> | null;
     }
-  | { kind: 'marquee'; x0: number; y0: number; keep: ID[]; moved: boolean; frame: number }
+  | { kind: 'marquee'; x0: number; y0: number; keep: ID[]; moved: boolean; frame: number; gap: ID | null }
   | { kind: 'pan'; x0: number; scroll0: number };
 
 interface Props {
@@ -456,6 +463,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
   const selectedTransition = useUI((s) => s.selectedTransition);
   const tool = useUI((s) => s.tool);
   const snapLine = useUI((s) => s.snapLine);
+  const selectedGap = useUI((s) => s.selectedGap);
   const everyone = usePeers();
   // Of the others the ones on this timeline: what someone does on another has no place here.
   const peers = useMemo(
@@ -493,6 +501,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
   /** The fade handle that is held, and whether it has been taken anywhere yet. */
   const [fading, setFading] = useState<{ id: ID; side: 'in' | 'out'; moved: boolean } | null>(null);
   const selectedSet = useMemo(() => new Set(selection), [selection]);
+  /** The gap that is selected, as it is by now: somebody else can have closed it. */
+  const gap = gapBefore(live, selectedGap);
   const offline = useOfflineAssets(live.assets);
   useSyncExternalStore(session.thumbs.subscribeFaults, session.thumbs.getFaultsVersion);
   // Empty unless two people placed clips on the same frames at the same moment.
@@ -602,6 +612,16 @@ export function Lanes({ lanes, height, width, live }: Props) {
     const at = Math.round(f);
     const ph = playhead();
     return ui().snapping && Math.abs(at - ph) * ui().ppf < 8 ? ph : at;
+  };
+
+  /**
+   * The frame a click on empty space at frame `f` goes to: the end of the timeline, when that is
+   * close by. The playhead can stand past it, and a click just beside the last clip asks for its end.
+   */
+  const atTheEnd = (f: number): number => {
+    const at = Math.round(f);
+    const end = sequenceEnd(store());
+    return ui().snapping && Math.abs(at - end) * ui().ppf < 8 ? end : at;
   };
 
   /** Show where a press of the blade would cut the clip under the pointer, if it would cut one. */
@@ -990,14 +1010,17 @@ export function Lanes({ lanes, height, width, live }: Props) {
       return;
     }
 
-    // Empty space: marquee, or click to move the playhead.
+    // Empty space: marquee, or a click that moves the playhead and selects the gap it is on.
+    const lane = laneAt(lanes, toY(e.clientY));
+    const gap = lane && !lane.track.locked ? gapAt(p, lane.track.id, Math.floor(f)) : null;
     drag.current = {
       kind: 'marquee',
       x0: f * ui().ppf,
       y0: toY(e.clientY),
       keep: e.shiftKey ? ui().selection : [],
       moved: false,
-      frame: Math.round(f),
+      frame: atTheEnd(f),
+      gap: editable && !e.shiftKey ? (gap?.after ?? null) : null,
     };
   };
 
@@ -1295,6 +1318,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
           const held = d.ripple && delta === 0 && d.wanted !== 0;
           const refused = held ? rippleTrim(p, d.ids, d.edge, d.wanted).refused : null;
           if (refused) toast(refused);
+          cmd.offerToClose(p);
         }
         if (!elsewhere) session.player?.seek(d.restore);
         break;
@@ -1318,7 +1342,10 @@ export function Lanes({ lanes, height, width, live }: Props) {
         setMarquee(null);
         if (!d.moved && !cancelled) {
           if (!d.keep.length) ui().clearSelection();
-          if (tool === 'select') cmd.seek(clamp(d.frame, 0, 1e9), false);
+          if (tool === 'select') {
+            cmd.seek(Math.max(0, d.frame), false);
+            if (d.gap) ui().set({ selectedGap: d.gap });
+          }
         }
         break;
       default:
@@ -1585,6 +1612,13 @@ export function Lanes({ lanes, height, width, live }: Props) {
     const onClip = !!active?.dataset.clip && selectedSet.has(active.dataset.clip);
     setSaid(usingKeyboard() && !onClip ? describeSelection(store(), selection) : '');
   }, [selection, live.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A gap is selected by the pointer, and what can be done with it is not to be seen on it when it
+  // is narrow.
+  useEffect(() => {
+    const selected = selectedGap && gapBefore(store(), selectedGap);
+    if (selected) setSaid(describeGap(store(), selected));
+  }, [selectedGap]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ─────────────────────────────────────────────── drops from the library ──
   const dropPlan = (payload: DragPayload, x: number, y: number, pinned: AddTrack[]): DropPlan | null => {
@@ -1952,6 +1986,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     >
       {lanes.map((lane) => {
         const clips = clipsOnTrack(live, lane.track.id);
+        const hole = gap?.trackId === lane.track.id ? gap : null;
         return (
           <div
             key={lane.track.id}
@@ -1971,6 +2006,15 @@ export function Lanes({ lanes, height, width, live }: Props) {
               ppf={ppf}
               offline={offline}
             />
+            {hole && (
+              <div
+                className="lane__gap"
+                aria-hidden="true"
+                style={{ left: hole.start * ppf - scrollX, width: (hole.end - hole.start) * ppf }}
+              >
+                <span>Delete closes this gap</span>
+              </div>
+            )}
             <div
               className="lane__clips"
               // A list of the lane's clips to assistive technology; a lane without any is no list.
@@ -1987,6 +2031,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
                 if (!drawn(c)) return null;
                 const prev = i > 0 && clipEnd(clips[i - 1]) === c.start ? clips[i - 1] : null;
                 const win = prev && c.transIn ? cutTransitionWindow(prev, c) : null;
+                const still = win && transitionRepeats(live, c);
                 const peer = peerSel.get(c.id);
                 const compound = compoundFacts(live, c);
                 const fault = c.assetId ? session.thumbs.fault(c.assetId) : null;
@@ -2023,6 +2068,9 @@ export function Lanes({ lanes, height, width, live }: Props) {
                     soundLost={lost?.lost ?? null}
                     soundLostAt={lost?.frame ?? null}
                     overlapping={overlapping.has(c.id)}
+                    drift={driftOf(live, c)?.frames ?? 0}
+                    repeatsHead={still?.head ?? 0}
+                    repeatsTail={still?.tail ?? 0}
                     compoundName={compound?.name ?? null}
                     compoundState={compound?.state ?? 'ok'}
                     uses={compound?.uses ?? 0}
@@ -2176,32 +2224,46 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
   const sound = c.seqId != null && c.type === 'audio';
   // The copied attributes as the menu has them when it is opened, not as they were under this one.
   const attributes = (): MenuEntry[] => {
-    const copied = useUI.getState().attributes;
+    const { attributes: copied, pasteParts: chosen } = useUI.getState();
+    const all = ATTRIBUTE_PARTS.every((part) => chosen.includes(part));
     return [
       { label: 'Copy attributes', keys: shortcutOf('copy-attrs'), onSelect: () => cmd.copyAttributes() },
       'separator',
       { heading: 'Paste attributes' },
       edit({
-        label: 'Everything',
+        label: all ? 'Everything' : partsInWords(chosen),
         keys: shortcutOf('paste-attrs'),
-        onSelect: () => cmd.pasteAttributes('all'),
+        onSelect: () => cmd.pasteAttributes(),
         disabled: !copied,
       }),
-      edit({ label: 'Grade only', onSelect: () => cmd.pasteAttributes('grade'), disabled: !copied?.look }),
+      !all &&
+        edit({
+          label: 'Everything',
+          onSelect: () => cmd.pasteAttributes(ATTRIBUTE_PARTS),
+          disabled: !copied,
+        }),
+      edit({
+        label: 'Choose which…',
+        keys: shortcutOf('choose-attrs'),
+        onSelect: cmd.chooseAttributes,
+        disabled: !copied,
+      }),
+      'separator',
+      edit({ label: 'Grade only', onSelect: () => cmd.pasteAttributes(['grade']), disabled: !copied?.look }),
       edit({
         label: 'Effects only',
-        onSelect: () => cmd.pasteAttributes('effects'),
+        onSelect: () => cmd.pasteAttributes(['effects', 'keyframes']),
         disabled: !copied?.look,
       }),
       edit({
-        label: 'Transform and crop only',
-        onSelect: () => cmd.pasteAttributes('transform'),
+        label: 'Transform only',
+        onSelect: () => cmd.pasteAttributes(['transform', 'keyframes']),
         disabled: !copied?.look,
       }),
       c.type === 'audio' &&
         edit({
           label: 'Volume, pan and fades only',
-          onSelect: () => cmd.pasteAttributes('sound'),
+          onSelect: () => cmd.pasteAttributes(['sound', 'keyframes']),
           disabled: !copied?.sound,
         }),
     ];
@@ -2228,6 +2290,9 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
     ];
   };
   const hasFile = !!c.assetId && !!p.assets[c.assetId];
+  const drift = driftOf(p, c);
+  const shots = new Set(ui.selection.map((other) => p.clips[other]?.linkId));
+  const half = ui.selection.includes(id) && shots.size > 1 ? undefined : id;
   // The colour the clip has without a label.
   const plain = clipColor({ ...c, label: null });
   const labels: MenuEntry[] = [
@@ -2324,6 +2389,11 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
     c.type === 'audio' &&
       !sound &&
       edit({ label: 'Normalise loudness (−14 LUFS)', onSelect: () => void cmd.normalizeLoudness(-14) }),
+    // Only there for picture and sound that have come apart. The clip that was asked goes to the
+    // other one; with several shots selected it is all of their sounds.
+    drift &&
+      edit({ label: 'Move into sync', icon: <Unlink2 />, onSelect: () => cmd.putInSync('move', half) }),
+    drift && edit({ label: 'Slip into sync', onSelect: () => cmd.putInSync('slip', half) }),
     // Only there for a clip that shares frames with another: two people placed them at one moment.
     overlappingClips(p).has(id) &&
       edit({ label: 'Move to a free track', onSelect: () => commit(separateClips(p, [id])) }),
@@ -2497,6 +2567,11 @@ interface ClipViewProps {
   soundLostAt: number | null;
   /** The clip shares frames with another clip of its track. */
   overlapping: boolean;
+  /** By how many frames it is out of sync with the other half of its recording: 0 when it is not. */
+  drift: number;
+  /** Frames at either end of the incoming transition that stand still (see `transitionRepeats`). */
+  repeatsHead: number;
+  repeatsTail: number;
   /**
    * What a compound clip has besides (see `CompoundFacts`). The name is null for any other clip,
    * and the rest says nothing then.
@@ -2532,6 +2607,9 @@ const ClipView = memo(function ClipView({
   soundLost,
   soundLostAt,
   overlapping,
+  drift,
+  repeatsHead,
+  repeatsTail,
   compoundName,
   compoundState,
   uses,
@@ -2574,6 +2652,8 @@ const ClipView = memo(function ClipView({
           gap,
           soundLost: soundLost && { lost: soundLost, frame: soundLostAt },
           overlapping,
+          drift,
+          repeats: repeatsHead + repeatsTail > 0,
         },
         compound,
       )}
@@ -2609,6 +2689,7 @@ const ClipView = memo(function ClipView({
           undecodable={undecodable}
           soundLost={soundLost}
           overlapping={overlapping}
+          drift={drift}
         />
       )}
       {roomy && !compound && (
@@ -2638,6 +2719,12 @@ const ClipView = memo(function ClipView({
             <span className="clip__chip clip__chip--warn">
               <Layers2 />
               Overlap
+            </span>
+          )}
+          {drift !== 0 && (
+            <span className="clip__chip clip__chip--warn clip__chip--tip" {...tip(driftTip(clip, drift))}>
+              <Unlink2 />
+              {driftText(drift, settings)}
             </span>
           )}
           {clip.linkId && <Link2 className="clip__flag" />}
@@ -2677,6 +2764,9 @@ const ClipView = memo(function ClipView({
           data-selected={transSel === 'in'}
           style={{ left: -transBefore * ppf, width: Math.max(grip, transLen * ppf) }}
         >
+          {/* Where it stands still, for want of more of the file. */}
+          {repeatsHead > 0 && <b style={{ left: 0, width: repeatsHead * ppf }} />}
+          {repeatsTail > 0 && <b style={{ right: 0, width: repeatsTail * ppf }} />}
           <i data-trans-edge />
         </div>
       )}
@@ -2718,6 +2808,10 @@ const ClipView = memo(function ClipView({
   );
 });
 
+/** What the chip of a clip that is out of sync means, and where it is put right. */
+const driftTip = (clip: Clip, drift: number): string =>
+  `Out of sync: ${driftSpoken(clip, drift)}. Its menu puts it right.`;
+
 /**
  * The label of a compound clip: its name and the chips it has room for, the ones that matter most
  * first (see `chipsOf`). Each says what it means to a pointer that rests on it; the clip's own
@@ -2732,7 +2826,11 @@ function CompoundLabel({
   undecodable,
   soundLost,
   overlapping,
-}: Pick<ClipViewProps, 'clip' | 'settings' | 'missing' | 'undecodable' | 'soundLost' | 'overlapping'> & {
+  drift,
+}: Pick<
+  ClipViewProps,
+  'clip' | 'settings' | 'missing' | 'undecodable' | 'soundLost' | 'overlapping' | 'drift'
+> & {
   facts: CompoundFacts;
   width: number;
 }) {
@@ -2743,6 +2841,7 @@ function CompoundLabel({
     gap: undecodable ? decoderGap(clip.type === 'audio' ? 'audio' : 'video') : null,
     soundLost,
     overlapping,
+    drift: drift ? { text: driftText(drift, settings), tip: driftTip(clip, drift) } : null,
     speed: clip.ramp
       ? `${back}Ramp`
       : clip.speed !== 1 || clip.reverse

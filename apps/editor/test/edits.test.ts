@@ -6,7 +6,6 @@ import {
   DEFAULT_GRADE,
   emptyProject,
   makeClip,
-  makeEffect,
   makeTrack,
   makeTransition,
   setRamp,
@@ -18,15 +17,14 @@ import {
   type Project,
   type Track,
 } from '@tandem/core';
+import { attributePatch, copiedAttributes } from '../src/state/attributes';
 import {
-  attributePatch,
   captionClips,
   clipBeside,
   clipExtent,
   clipsBeside,
   closeGapAt,
   closeGapOn,
-  copiedAttributes,
   CUT_FADE,
   duplicateClips,
   edgeCuts,
@@ -51,6 +49,7 @@ import {
   trimSpans,
   unlocked,
 } from '../src/state/edits';
+import { ATTRIBUTE_PARTS } from '../src/state/ui';
 
 interface Fixture {
   p: Project;
@@ -986,104 +985,6 @@ describe('transitions on cuts', () => {
   });
 });
 
-describe('copied attributes', () => {
-  const at30 = fixture();
-
-  function copied() {
-    const picture = makeClip('video', at30.v1.id, {
-      scaleX: 1.3,
-      scaleY: 1.3,
-      x: 0.1,
-      cropL: 0.2,
-      effects: [makeEffect('filmGrain')],
-      grade: { ...DEFAULT_GRADE, exposure: 0.5 },
-    });
-    const sound = makeClip('audio', at30.a1.id, { volume: -6, pan: 0.25, fadeIn: 15, fadeOut: 30 });
-    return { picture, sound, both: copiedAttributes([sound, picture], 30)! };
-  }
-
-  it('takes the look of the first picture clip and the sound of the first audio clip', () => {
-    const c = copied();
-    expect(c.both.look).toMatchObject({ grade: { exposure: 0.5 }, transform: { scaleX: 1.3, cropL: 0.2 } });
-    expect(c.both.sound).toEqual({ volume: -6, pan: 0.25, fadeIn: 15, fadeOut: 30 });
-    expect(copiedAttributes([c.picture], 30)).toMatchObject({ fps: 30, sound: null });
-    expect(copiedAttributes([c.sound], 30)).toMatchObject({ look: null });
-    expect(copiedAttributes([], 30)).toBeNull();
-  });
-
-  it('pastes the grade alone and leaves a punch-in, a crop and the effects as they are', () => {
-    const c = copied();
-    const target = makeClip('video', at30.v1.id, { scaleX: 0.4, scaleY: 0.4, x: 0.3, cropL: 0.1 });
-    expect(attributePatch(at30.p, target, c.both, 'grade')).toEqual({
-      grade: { ...DEFAULT_GRADE, exposure: 0.5 },
-    });
-    const effects = attributePatch(at30.p, target, c.both, 'effects')!;
-    expect(Object.keys(effects)).toEqual(['effects']);
-    expect(effects.effects![0]).toMatchObject({ type: 'filmGrain' });
-    expect(effects.effects![0].id).not.toBe(c.picture.effects[0].id);
-    const transform = attributePatch(at30.p, target, c.both, 'transform')!;
-    expect(transform).toMatchObject({ scaleX: 1.3, x: 0.1, cropL: 0.2 });
-    expect(transform.grade).toBeUndefined();
-    expect(transform.effects).toBeUndefined();
-    const all = attributePatch(at30.p, target, c.both, 'all')!;
-    expect(all).toMatchObject({ grade: { exposure: 0.5 }, scaleX: 1.3, cropL: 0.2 });
-    expect(all.effects).toHaveLength(1);
-    expect(all.volume).toBeUndefined();
-  });
-
-  it('pastes level, pan and fades onto sound, in the frames of the project pasted into', () => {
-    const c = copied();
-    const target = makeClip('audio', at30.a1.id, { duration: 40 });
-    expect(attributePatch(at30.p, target, c.both, 'all')).toEqual({
-      volume: -6,
-      pan: 0.25,
-      fadeIn: 15,
-      fadeOut: 30,
-    });
-    const at60 = applyEdits(at30.p, [{ op: 'settings', patch: { fpsNum: 60, fpsDen: 1 } }]);
-    // Half a second and a second of fade, in a clip that is only 40 frames long.
-    expect(attributePatch(at60, target, c.both, 'sound')).toMatchObject({ fadeIn: 30, fadeOut: 40 });
-  });
-
-  it('has nothing for a clip of the other kind', () => {
-    const c = copied();
-    const picture = makeClip('video', at30.v1.id);
-    const sound = makeClip('audio', at30.a1.id);
-    expect(attributePatch(at30.p, sound, c.both, 'grade')).toBeNull();
-    expect(attributePatch(at30.p, picture, c.both, 'sound')).toBeNull();
-    expect(attributePatch(at30.p, picture, copiedAttributes([c.sound], 30)!, 'all')).toBeNull();
-    expect(attributePatch(at30.p, sound, copiedAttributes([c.picture], 30)!, 'all')).toBeNull();
-  });
-
-  it('removes the keyframes a pasted value would otherwise be hidden behind, and no others', () => {
-    const c = copied();
-    const key = [{ t: 0, v: 1, e: 'linear' as const }];
-    const target = makeClip('video', at30.v1.id, {
-      effects: [{ ...makeEffect('filmGrain'), id: 'old' }],
-      keyframes: { scaleX: key, opacity: key, 'fx:old:amount': key, volume: key },
-    });
-    expect(attributePatch(at30.p, target, c.both, 'grade')!.keyframes).toBeUndefined();
-    expect(attributePatch(at30.p, target, c.both, 'transform')!.keyframes).toEqual({
-      'fx:old:amount': key,
-      volume: key,
-    });
-    expect(attributePatch(at30.p, target, c.both, 'effects')!.keyframes).toEqual({
-      scaleX: key,
-      opacity: key,
-      volume: key,
-    });
-    const sound = makeClip('audio', at30.a1.id, { keyframes: { volume: key } });
-    expect(attributePatch(at30.p, sound, c.both, 'sound')!.keyframes).toEqual({});
-  });
-
-  it('drops a LUT that is not in the project pasted into', () => {
-    const c = copied();
-    const withLut = { ...c.both, look: { ...c.both.look!, grade: { ...DEFAULT_GRADE, lutId: 'lut-x' } } };
-    const target = makeClip('video', at30.v1.id);
-    expect(attributePatch(at30.p, target, withLut, 'grade')!.grade).toMatchObject({ lutId: null });
-  });
-});
-
 describe('markers under a ripple', () => {
   it('moves a frame with the time taken out before it, or put in at or before it', () => {
     const out = [{ from: 120, by: -120 }];
@@ -1271,7 +1172,7 @@ describe('a clip on a speed ramp', () => {
     expect(JSON.stringify(copied)).not.toMatch(/ramp|keepPitch|speed|duration|sourceIn/);
     expect(r.sound.keepPitch).toBe(true);
     for (const target of [r.picture, r.sound]) {
-      const patch = attributePatch(r.p, target, copied, 'all')!;
+      const { patch } = attributePatch(r.p, target, copied, ATTRIBUTE_PARTS)!;
       const pasted = applyEdits(r.p, [{ op: 'updateClip', id: target.id, patch }]).clips[target.id];
       const kept = ({ ramp, keepPitch, speed, duration, sourceIn, start }: Clip) => ({
         ramp,
