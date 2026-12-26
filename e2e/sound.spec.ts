@@ -587,6 +587,229 @@ test.describe('music that goes down while somebody speaks', () => {
     });
 });
 
+/** The volume points of the music, as `frame: level`, and its fader. */
+const points = (page: Page): Promise<string[]> =>
+  inPage(page, (t) =>
+    (t.session.store.get().tracks.a2.volumeKeys ?? []).map(
+      (k: any) => `${Math.round(k.t * 30 * 100) / 100}: ${k.v}`,
+    ),
+  );
+const drawnPoints = (page: Page) => page.locator('.track-line__point');
+const diamond = (page: Page, does: 'Add a' | 'Remove the') =>
+  page.getByRole('button', { name: `${does} volume point at the playhead, Music` });
+const musicFader = (page: Page) => page.getByRole('slider', { name: 'Volume, Music' });
+const goTo = (page: Page, frame: number): Promise<void> =>
+  inPage(page, (t, frame) => t.cmd.seek(frame, false), frame);
+/** Where a frame of the timeline and a level are on the lane of the music, on the page. */
+async function onLine(page: Page, frame: number, db: number): Promise<{ x: number; y: number }> {
+  const lane = await page.locator('.lane', { has: page.locator('[data-clip="music"]') }).boundingBox();
+  const { ppf, scrollX }: { ppf: number; scrollX: number } = await inPage(page, (t) => {
+    const { ppf, scrollX } = t.ui.getState();
+    return { ppf, scrollX };
+  });
+  const body = lane!.height - 17;
+  return {
+    x: lane!.x + frame * ppf - scrollX,
+    y: lane!.y + 17 + 2 + (body - 4) * (1 - (db + 48) / 60),
+  };
+}
+/** Press at one place, go to the other in steps, and let go. */
+async function pull(page: Page, from: { x: number; y: number }, to: { x: number; y: number }): Promise<void> {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 3 });
+  await page.mouse.move(to.x, to.y, { steps: 3 });
+  await page.mouse.up();
+}
+
+test.describe('the volume of a track that changes', () => {
+  test('gets its points in the mixer and takes them along on the lane, for everybody', async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const ada = await owner(browser);
+    await layMix(ada.page);
+    const bo = await joins(browser, ada.page, 'Bo');
+    for (const { page } of [ada, bo]) await inPage(page, (t) => t.ui.getState().set({ workspace: 'audio' }));
+    const { page } = ada;
+
+    await goTo(page, 60);
+    await diamond(page, 'Add a').click();
+    await expect(diamond(page, 'Remove the')).toBeVisible();
+    await expect(drawnPoints(page)).toHaveCount(1);
+    // Elsewhere the number makes a point of its own.
+    await goTo(page, 120);
+    await expect(diamond(page, 'Add a')).toBeVisible();
+    const number = page.getByRole('textbox', { name: 'Volume, Music' });
+    await number.fill('-12');
+    await number.press('Enter');
+    expect(await points(page)).toEqual(['60: 0', '120: -12']);
+    // The strip shows the level at the playhead, on every screen where that screen is.
+    await goTo(page, 90);
+    await expect(musicFader(page)).toHaveAttribute('aria-valuetext', '−6.0 dB');
+    await expect(number).toHaveValue('-6.0');
+    await goTo(bo.page, 100);
+    await expect(musicFader(bo.page)).toHaveAttribute('aria-valuetext', '−8.0 dB');
+    await expect(bo.page.getByRole('textbox', { name: 'Volume, Music' })).toHaveValue('-8.0');
+
+    // The line is for whoever asks for it.
+    await expect(bo.page.locator('.track-line')).toHaveCount(0);
+    await bo.page.locator('.th', { hasText: 'Music' }).click({ button: 'right', position: { x: 40, y: 10 } });
+    await bo.page.getByText('Show the volume line of this track').click();
+    await expect(drawnPoints(bo.page)).toHaveCount(2);
+
+    // A drag moves a point in time and level, in one step to take back.
+    await pull(page, await onLine(page, 120, -12), await onLine(page, 180, -24));
+    const moved = await points(page);
+    expect(moved[0]).toBe('60: 0');
+    const [frame, level] = moved[1].split(': ').map(Number);
+    expect(Math.abs(frame - 180)).toBeLessThanOrEqual(2);
+    expect(Math.abs(level + 24)).toBeLessThanOrEqual(2);
+    expect(Number.isInteger(frame)).toBe(true);
+    await expect.poll(() => points(bo.page)).toEqual(moved);
+    await expect(drawnPoints(page).and(page.locator('[data-selected]'))).toHaveCount(1);
+    await page.keyboard.press('Control+z');
+    expect(await points(page)).toEqual(['60: 0', '120: -12']);
+
+    // Taking all away gives the track the volume again that it had.
+    await musicFader(page).focus();
+    await page.keyboard.press('Shift+F10');
+    await expect(page.getByRole('menuitem', { name: 'Remove all volume points' })).toBeVisible();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    expect(await points(page)).toEqual([]);
+    await expect(number).toHaveValue('0.0');
+    await expect(musicFader(page)).toBeFocused();
+    expect([...ada.errors, ...bo.errors]).toEqual([]);
+    await bo.leave();
+    await ada.leave();
+  });
+
+  test('is a line that leaves the clips under it alone', async ({ page }) => {
+    const errors = trackErrors(page);
+    await mix(page);
+    await inPage(page, (t) => {
+      t.cmd.showTrackLine('a2', true);
+      t.ui.getState().clearSelection();
+    });
+    const volume = () => tracks(page).then((all) => all.a2.volume);
+
+    // Up and down it is the volume of the track, and says so. Nothing is selected by that.
+    const at = await onLine(page, 100, 0);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x, (await onLine(page, 100, -12)).y, { steps: 4 });
+    await expect(page.locator('.drop-mode')).toHaveText(/^−1[0-4]\.\d dB$/);
+    await expect(page.locator('.drop-mode')).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    expect(await volume()).toBe(0);
+    await pull(page, at, await onLine(page, 100, -12));
+    const down = await volume();
+    expect(Math.abs(down + 12)).toBeLessThanOrEqual(2);
+    expect(await selection(page)).toEqual([]);
+
+    // A click is for the clip under it, and so is a drag that goes sideways.
+    const line = await onLine(page, 100, down);
+    await page.mouse.click(line.x, line.y);
+    expect(await selection(page)).toEqual(['music']);
+    await pull(page, line, { x: line.x + 80, y: line.y + 3 });
+    expect((await clip(page, 'music')).start).toBeGreaterThan(5);
+    expect(await volume()).toBe(down);
+    await page.keyboard.press('Control+z');
+
+    // Ctrl makes a point on it. A double-click takes one away, and Delete the one that is selected.
+    for (const frame of [60, 150]) {
+      const spot = await onLine(page, frame, down);
+      await page.keyboard.down('Control');
+      await page.mouse.click(spot.x, spot.y);
+      await page.keyboard.up('Control');
+    }
+    expect((await points(page)).map((k) => k.split(':')[0])).toEqual(['60', '150']);
+    await page.keyboard.press('Delete');
+    expect((await points(page)).map((k) => k.split(':')[0])).toEqual(['60']);
+    const rest = await onLine(page, 60, down);
+    await page.mouse.dblclick(rest.x, rest.y);
+    expect(await points(page)).toEqual([]);
+    expect(await volume()).toBe(down);
+    expect(Object.keys(await inPage(page, (t) => t.session.store.get().clips))).toHaveLength(2);
+
+    // On a locked track it is seen, and stays where it is.
+    await inPage(page, (t) =>
+      t.session.store.commit([{ op: 'updateTrack', id: 'a2', patch: { locked: true } }]),
+    );
+    await pull(page, line, await onLine(page, 100, -30));
+    expect(await volume()).toBe(down);
+    await expect(page.locator('.track-line')).toHaveCount(1);
+    expect(problems(errors)).toEqual([]);
+  });
+
+  test('moves the fader while it plays, and a hand on the fader makes one point', async ({ page }) => {
+    const errors = trackErrors(page);
+    await mix(page);
+    await inPage(page, (t) => {
+      const k = (f: number, v: number) => ({ t: f / 30, v, e: 'linear' });
+      t.ui.getState().set({ workspace: 'audio' });
+      t.session.store.commit([
+        { op: 'updateTrack', id: 'a2', patch: { volumeKeys: [k(0, 0), k(400, -40)] } },
+      ]);
+    });
+    const cap = page.locator('.strip', { hasText: 'Music' }).locator('.fader__cap');
+    const height = () => cap.boundingBox().then((b) => b!.y);
+    const rest = await height();
+    await page.keyboard.press('Space');
+    await expect.poll(height).toBeGreaterThan(rest + 8);
+    // Held, it stays under the hand, and what it writes goes to where it was taken hold of.
+    const box = (await page.locator('.strip', { hasText: 'Music' }).locator('.fader').boundingBox())!;
+    await page.mouse.move(box.x + 10, box.y + box.height * 0.3);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 10, box.y + box.height * 0.25, { steps: 3 });
+    const held = await height();
+    const from = await inPage(page, (t) => t.session.player.getFrame());
+    await page.waitForFunction((f) => (window as any).tandem.session.player.getFrame() > f + 12, from);
+    expect(Math.abs((await height()) - held)).toBeLessThan(1);
+    await page.mouse.move(box.x + 10, box.y + box.height * 0.2, { steps: 3 });
+    await page.mouse.up();
+    await page.keyboard.press('Space');
+    const now = await points(page);
+    expect(now).toHaveLength(3);
+    expect(Number(now[1].split(': ')[0])).toBeLessThanOrEqual(from);
+    expect(problems(errors)).toEqual([]);
+  });
+
+  for (const [width, height] of [
+    [1366, 650],
+    [1440, 900],
+    [1024, 600],
+  ]) {
+    test(`has room in the strips and the lane at ${width}x${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await mix(page);
+      await inPage(page, (t) => {
+        t.ui.getState().set({ workspace: 'audio' });
+        t.cmd.toggleVolumePoint('a2');
+      });
+      await goTo(page, 40);
+      const number = page.getByRole('textbox', { name: 'Volume, Music' });
+      await number.fill('-47.5');
+      await number.press('Enter');
+      await expect(number).toHaveValue('-47.5');
+      expect(await number.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      await diamond(page, 'Remove the').scrollIntoViewIfNeeded();
+      const strip = (await page.locator('.strip', { hasText: 'Music' }).boundingBox())!;
+      const button = (await diamond(page, 'Remove the').boundingBox())!;
+      expect(button.width).toBeGreaterThanOrEqual(24);
+      expect(button.x + button.width).toBeLessThanOrEqual(strip.x + strip.width);
+      // Two tracks and the master stand beside each other, without a bar to scroll them by.
+      const strips = page.locator('.mixer__strips');
+      expect(await strips.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      // The point at the edge of the lane is half of one, the other is whole.
+      await drawnPoints(page).last().scrollIntoViewIfNeeded();
+      await expect(drawnPoints(page).last()).toBeInViewport({ ratio: 0.99 });
+    });
+  }
+});
+
 test('an export that has to find out where somebody speaks says so, and can be cancelled meanwhile', async ({
   page,
 }) => {

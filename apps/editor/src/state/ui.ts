@@ -1,6 +1,7 @@
 /** Local, per-user interface state. Nothing in here is synced to collaborators. */
 import { create } from 'zustand';
 import type { Clip, FitMode, Grade, EffectInstance, ID, Mask, Project } from '@tandem/core';
+import type { HeldPoint } from './trackPoints';
 
 export type Tool = 'select' | 'blade' | 'slip' | 'hand';
 export type Workspace = 'edit' | 'color' | 'audio';
@@ -103,6 +104,8 @@ export interface UIState {
    * one before it, there is none (see `gapBefore`). Selecting a clip or a transition lets go of it.
    */
   selectedGap: ID | null;
+  /** The volume point of a track that is selected on its line, or null (see `trackPoints.ts`). */
+  selectedPoint: HeldPoint | null;
   /**
    * The compound clips that are open, each inside the one before it: empty on the main timeline.
    * The last one is the timeline being edited, which is the sequence the project store looks at.
@@ -148,6 +151,8 @@ export interface UIState {
   mixerDrawer: MixerDrawer | null;
   /** The projects, by id, in which this person has seen that the limiter now holds loud moments back. */
   limiterTold: Record<string, true>;
+  /** The tracks whose volume line this person has on the timeline, over the sounds on it. */
+  trackLines: Record<ID, true>;
   /** Uncommitted result of a drag in progress; shown instead of the real project. */
   preview: Project | null;
   /** Frame position of the active snap, for the indicator line. */
@@ -213,6 +218,7 @@ export type Prefs = Pick<
   | 'defaultTransition'
   | 'crossfadeSeconds'
   | 'limiterTold'
+  | 'trackLines'
   | 'pasteParts'
   | 'poolSort'
   | 'leftWidth'
@@ -366,6 +372,7 @@ export function readPrefs(stored: string | null): Prefs {
     defaultTransition: name(raw.defaultTransition, FIRST_TRANSITION),
     crossfadeSeconds: seconds(raw.crossfadeSeconds, FIRST_CROSSFADE),
     limiterTold: readMarks(raw.limiterTold),
+    trackLines: readMarks(raw.trackLines),
     pasteParts: parts(raw.pasteParts),
     poolSort: POOL_SORTS.find((by) => by === raw.poolSort) ?? 'added',
     leftWidth: size(raw.leftWidth, 320),
@@ -395,12 +402,13 @@ const persisted = readPrefs(
 
 /**
  * A change with what follows from it: a zoom that is not said to be the one that fits is one
- * somebody chose, and selecting something else, or nothing, lets go of a gap.
+ * somebody chose, and selecting something else, or nothing, lets go of a gap and of a volume point.
  */
 function whole(patch: Partial<UIState>): Partial<UIState> {
   const follows: Partial<UIState> = {};
   if (patch.ppf !== undefined) follows.fitted = false;
   if (patch.selection || patch.selectedTransition) follows.selectedGap = null;
+  if (patch.selection || patch.selectedTransition || patch.selectedGap) follows.selectedPoint = null;
   return { ...follows, ...patch };
 }
 
@@ -408,6 +416,7 @@ export const useUI = create<UIState>((set, get) => ({
   selection: [],
   selectedTransition: null,
   selectedGap: null,
+  selectedPoint: null,
   seqPath: [],
   tool: 'select',
   snapping: persisted.snapping,
@@ -418,6 +427,7 @@ export const useUI = create<UIState>((set, get) => ({
   defaultTransition: persisted.defaultTransition,
   crossfadeSeconds: persisted.crossfadeSeconds,
   limiterTold: persisted.limiterTold,
+  trackLines: persisted.trackLines,
   mixerDrawer: null,
   ppf: 4,
   fitted: true,
@@ -458,6 +468,7 @@ export const useUI = create<UIState>((set, get) => ({
       selection: additive ? Array.from(new Set([...s.selection, ...ids])) : ids,
       selectedTransition: null,
       selectedGap: null,
+      selectedPoint: null,
     })),
   toggleSelect: (id) => {
     const cur = get().selection;
@@ -465,12 +476,13 @@ export const useUI = create<UIState>((set, get) => ({
       selection: cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id],
       selectedTransition: null,
       selectedGap: null,
+      selectedPoint: null,
     });
   },
   clearSelection: () => {
-    const { selection, selectedTransition, selectedGap } = get();
-    if (selection.length || selectedTransition || selectedGap)
-      set({ selection: [], selectedTransition: null, selectedGap: null });
+    const { selection, selectedTransition, selectedGap, selectedPoint } = get();
+    if (selection.length || selectedTransition || selectedGap || selectedPoint)
+      set({ selection: [], selectedTransition: null, selectedGap: null, selectedPoint: null });
   },
   set: (patch) => set(whole(patch)),
 }));
@@ -495,6 +507,7 @@ useUI.subscribe((s) => {
           defaultTransition: s.defaultTransition,
           crossfadeSeconds: s.crossfadeSeconds,
           limiterTold: s.limiterTold,
+          trackLines: s.trackLines,
           pasteParts: s.pasteParts,
           poolSort: s.poolSort,
           leftWidth: s.leftWidth,

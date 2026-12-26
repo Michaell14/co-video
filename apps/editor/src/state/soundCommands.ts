@@ -6,6 +6,7 @@
 import {
   faderFor,
   formatClock,
+  fpsOf,
   framesToSeconds,
   loudestMoment,
   loudnessTarget,
@@ -13,6 +14,7 @@ import {
   secondsToFrame,
   soundTracks,
   speechFiles,
+  withoutTrackKey,
   type ID,
   type ProjectSettings,
 } from '@tandem/core';
@@ -35,6 +37,7 @@ import { ducks, duckSwitch, duckThis, markSpeech, musicMeant, nobodyFound, sound
 import { unlocked } from './edits';
 import { decibels, hasSound, isFresh, loudnessOf, lufsText, type Measured } from './loudness';
 import { leaveSequence } from './sequences';
+import { pointAt, pointBeside, volumeAt, withPoint } from './trackPoints';
 import { useUI, type MixerDrawer } from './ui';
 
 const ui = () => useUI.getState();
@@ -315,4 +318,60 @@ export async function matchLoudness(): Promise<void> {
       'success',
     );
   }
+}
+
+// ──────────────────────────────────────────────────── volume points of a track ──
+
+/** Show the volume line of a track over the sounds on it, or take it away: for this person alone. */
+export function showTrackLine(trackId: ID, on: boolean): void {
+  const { [trackId]: _, ...others } = ui().trackLines;
+  ui().set({ trackLines: on ? { ...others, [trackId]: true } : others });
+}
+
+/**
+ * Put a volume point on a track at the playhead, with the level the track has there, or take away the
+ * one that is there. Whoever makes one is shown the line it is on.
+ */
+export function toggleVolumePoint(trackId: ID): void {
+  editing((s, p) => {
+    const track = p.tracks[trackId];
+    if (!track) return;
+    const fps = fpsOf(p.settings);
+    const at = frame();
+    const there = pointAt(track, at, fps);
+    const patch = there
+      ? withoutTrackKey(track, there)
+      : { volumeKeys: withPoint(track, at, volumeAt(track, at, fps), fps) };
+    s.store.commit([{ op: 'updateTrack', id: trackId, patch }]);
+    if (!there) showTrackLine(trackId, true);
+  });
+}
+
+/** Take the volume point at second `t` off a track. The volume stays as it is when it was the last. */
+export function removeVolumePoint(trackId: ID, t: number): void {
+  editing((s, p) => {
+    const track = p.tracks[trackId];
+    const key = track?.volumeKeys?.find((k) => k.t === t);
+    if (!key) return;
+    s.store.commit([{ op: 'updateTrack', id: trackId, patch: withoutTrackKey(track, key) }]);
+    ui().set({ selectedPoint: null });
+  });
+}
+
+/** Take all volume points off a track, which has the volume again that it had before the first of them. */
+export function clearVolumePoints(trackId: ID): void {
+  editing((s, p) => {
+    if (!p.tracks[trackId]?.volumeKeys?.length) return;
+    s.store.commit([{ op: 'updateTrack', id: trackId, patch: { volumeKeys: null } }]);
+    ui().set({ selectedPoint: null });
+  });
+}
+
+/** Take the playhead to the volume point of a track before or after it. */
+export function stepVolumePoint(trackId: ID, dir: -1 | 1): void {
+  const p = currentSession()?.store.get();
+  const track = p?.tracks[trackId];
+  if (!track) return;
+  const to = pointBeside(track, frame(), dir, fpsOf(p.settings));
+  if (to !== null) cmd.seek(to);
 }

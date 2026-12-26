@@ -96,6 +96,11 @@ interface SliderKeys extends SliderRange {
   label: string;
   /** The value as it is read out. */
   valueText: string;
+  /** The value at this moment, where it moves without the control being drawn again. */
+  now?: () => number;
+  /** Before the first press of a run writes, and when the run is over. */
+  onHold?: () => void;
+  onRelease?: () => void;
 }
 
 /**
@@ -104,8 +109,17 @@ interface SliderKeys extends SliderRange {
  * pointer events), so a press does not leave the keyboard there: the arrow keys stay the editor's
  * for someone using the mouse.
  */
-export function useFaderKeys({ value, onChange, label, valueText, ...range }: SliderKeys) {
-  const run = useKeyRun();
+export function useFaderKeys({
+  value,
+  onChange,
+  label,
+  valueText,
+  now,
+  onHold,
+  onRelease,
+  ...range
+}: SliderKeys) {
+  const run = useKeyRun(onRelease);
   return {
     role: 'slider',
     tabIndex: 0,
@@ -118,10 +132,11 @@ export function useFaderKeys({ value, onChange, label, valueText, ...range }: Sl
     onBlur: run.rest,
     onKeyDown: (e: KeyboardEvent) => {
       if (isShortcut(e)) return;
-      const next = sliderKey(e.key, e.shiftKey, value, range);
+      const next = sliderKey(e.key, e.shiftKey, now?.() ?? value, range);
       if (next === undefined) return;
       keepKey(e);
       if (next === null) return;
+      onHold?.();
       run.press();
       onChange(next);
     },

@@ -18,6 +18,8 @@ export interface LaneView {
   offline: ReadonlySet<string>;
   /** Where the track goes down while somebody speaks, if it does. */
   ducking?: Ducking | null;
+  /** False where the clips do not show their level lines, because that of their track lies over them. */
+  levels?: boolean;
 }
 
 /** `hex` at `alpha`, darkened towards black by `keep` (1 leaves it as it is). */
@@ -33,7 +35,7 @@ export function drawLane(
   view: LaneView,
   media: TimelineMedia,
 ): void {
-  const { scrollX, ppf, width, height, dpr, offline, ducking } = view;
+  const { scrollX, ppf, width, height, dpr, offline, ducking, levels = true } = view;
   const theme = canvasTheme(ctx.canvas);
   media.film.viewing(scrollX, ppf);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -91,7 +93,7 @@ export function drawLane(
       );
       if (ducking?.dips.length && bodyH >= 6)
         drawDips(ctx, clip, ducking, { x0, visL, visR, top, bodyH, fps, ppf }, theme);
-      if (bodyH >= LEVEL_MIN_H) drawLevel(ctx, heard, { x0, visL, visR, top, bodyH, ppf }, theme);
+      if (levels && bodyH >= LEVEL_MIN_H) drawLevel(ctx, heard, { x0, visL, visR, top, bodyH, ppf }, theme);
     } else if (clip.seqId != null) {
       if (bodyH > 8)
         drawInside(ctx, project, clip, empties, { x0, visL, visR, top, bodyH, ppf }, media, theme);

@@ -11,15 +11,41 @@ export const { min: DB_MIN, max: DB_MAX } = MASTER_RANGE;
 export const dbToPos = (db: number): number => Math.pow(clamp((db - DB_MIN) / (DB_MAX - DB_MIN), 0, 1), 2.2);
 const posToDb = (pos: number): number => DB_MIN + Math.pow(clamp(pos, 0, 1), 1 / 2.2) * (DB_MAX - DB_MIN);
 
+/** Put the cap of a fader, and what is read out of it, at a level without drawing the strip again. */
+export function placeFader(fader: HTMLElement, db: number): void {
+  const cap = fader.querySelector<HTMLElement>('.fader__cap');
+  if (!cap) return;
+  cap.style.bottom = capAt(db);
+  cap.setAttribute('aria-valuenow', String(db));
+  cap.setAttribute('aria-valuetext', decibels(db));
+}
+
+const capAt = (db: number): string => `calc(${dbToPos(db)} * (100% - 16px))`;
+
+export interface FaderProps {
+  label: string;
+  value: number;
+  onChange: (db: number) => void;
+  /** The value at this moment, where it moves on its own (see `placeFader`). */
+  now?: () => number;
+  /** A drag or a run of presses begins and is over: what it writes belongs together. */
+  onHold?: () => void;
+  onRelease?: () => void;
+  /** A double-click asks for 0 dB. */
+  onReset?: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
+}
+
 export function Fader({
   label,
   value,
   onChange,
-}: {
-  label: string;
-  value: number;
-  onChange: (db: number) => void;
-}) {
+  now,
+  onHold,
+  onRelease,
+  onReset,
+  onContextMenu,
+}: FaderProps) {
   const ref = useRef<HTMLDivElement>(null);
   const lastPress = useRef<Press | null>(null);
   const [active, setActive] = useState(false);
@@ -32,16 +58,26 @@ export function Fader({
     onChange,
     label,
     valueText: decibels(value),
+    now,
+    onHold,
+    onRelease,
   });
   const from = (y: number) => {
     const r = ref.current!.getBoundingClientRect();
     return Math.round(posToDb(1 - (y - r.top - 8) / (r.height - 16)) * 10) / 10;
+  };
+  const letGo = (e: React.PointerEvent) => {
+    if (!active) return;
+    e.currentTarget.releasePointerCapture(e.pointerId);
+    setActive(false);
+    onRelease?.();
   };
   return (
     <div
       ref={ref}
       className="fader"
       data-active={active}
+      onContextMenu={onContextMenu}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         const press = { time: e.timeStamp, x: e.clientX, y: e.clientY };
@@ -52,16 +88,14 @@ export function Fader({
         if (second) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         setActive(true);
+        onHold?.();
         beginGesture();
         onChange(from(e.clientY));
       }}
       onPointerMove={(e) => active && onChange(from(e.clientY))}
-      onPointerUp={(e) => {
-        if (!active) return;
-        e.currentTarget.releasePointerCapture(e.pointerId);
-        setActive(false);
-      }}
-      onDoubleClick={() => onChange(0)}
+      onPointerUp={letGo}
+      onPointerCancel={letGo}
+      onDoubleClick={() => (onReset ? onReset() : onChange(0))}
     >
       <div className="fader__scale">
         {[12, 6, 0, -6, -12, -24, -48].map((db) => (
@@ -75,7 +109,7 @@ export function Fader({
         ))}
       </div>
       <div className="fader__track" />
-      <div className="fader__cap" style={{ bottom: `calc(${dbToPos(value)} * (100% - 16px))` }} {...keys} />
+      <div className="fader__cap" style={{ bottom: capAt(value) }} {...keys} />
     </div>
   );
 }

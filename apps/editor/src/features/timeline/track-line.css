@@ -1,0 +1,62 @@
+.track-line {
+  position: absolute;
+  left: 0;
+  top: 0;
+  /* A point at the very top or bottom is drawn whole. At the sides the lanes cut the line off. */
+  overflow: visible;
+  pointer-events: none;
+}
+.track-line path {
+  fill: none;
+  stroke-linejoin: round;
+}
+/* The dark edge keeps the line apart from a waveform as bright as it is. */
+.track-line__edge {
+  stroke: color-mix(in srgb, var(--bg-0) 70%, transparent);
+  stroke-width: 4;
+}
+.track-line__line {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.track-line__point {
+  fill: var(--accent);
+  stroke: var(--bg-0);
+  stroke-width: 1.5;
+}
+.track-line__point[data-selected] {
+  fill: var(--fg-1);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.lane[data-hidden='true'] .track-line,
+.lane[data-locked='true'] .track-line {
+  opacity: 0.5;
+}
+/* On the line the pointer says what a press does there: take a point anywhere, take the line up or
+   down, or with Ctrl/⌘ make a point. */
+.lanes[data-line='point'] * {
+  cursor: grab;
+}
+.lanes[data-line='move'] * {
+  cursor: ns-resize;
+}
+.lanes[data-line='add'] * {
+  cursor: copy;
+}
+@media (forced-colors: active) {
+  .track-line__line {
+    stroke: CanvasText;
+  }
+  .track-line__edge,
+  .track-line__point {
+    stroke: Canvas;
+  }
+  .track-line__point {
+    fill: CanvasText;
+  }
+  .track-line__point[data-selected] {
+    fill: Highlight;
+    stroke: CanvasText;
+  }
+}

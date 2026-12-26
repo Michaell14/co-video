@@ -57,6 +57,7 @@ import { cmd, getTimelineWidth, setTimelineWidth } from '../../state/commands';
 import { gapBefore } from '../../state/gaps';
 import { beginGesture, commit } from '../../state/props';
 import { shortcutOf } from '../../state/shortcuts';
+import { heldPoint } from '../../state/trackPoints';
 import {
   clampPpf,
   LANE_HEIGHT,
@@ -342,7 +343,9 @@ const Toolbar = memo(function Toolbar() {
   const ppf = useUI((s) => s.ppf);
   const held = useUI((s) => s.selectedGap);
   const gap = useProject((p) => gapBefore(p, held) !== null);
-  const hasSel = useUI((s) => s.selection.length > 0 || !!s.selectedTransition) || gap;
+  const point = useUI((s) => s.selectedPoint);
+  const pointed = useProject((p) => heldPoint(p, point) !== null);
+  const hasSel = useUI((s) => s.selection.length > 0 || !!s.selectedTransition) || gap || pointed;
   const set = useUI((s) => s.set);
   const settings = useProject((p) => p.settings);
   const lo = Math.log(MIN_PPF);
@@ -1161,6 +1164,12 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
           'separator',
           edit({ label: 'Add video track', onSelect: () => cmd.addTrack('video') }),
           edit({ label: 'Add audio track', onSelect: () => cmd.addTrack('audio') }),
+          t.kind === 'audio' && 'separator',
+          t.kind === 'audio' && {
+            label: 'Show the volume line of this track',
+            checked: !!useUI.getState().trackLines[t.id],
+            onSelect: () => cmd.showTrackLine(t.id, !useUI.getState().trackLines[t.id]),
+          },
           // Captions are those of the main timeline: a track inside a compound clip has none to give.
           t.kind === 'video' && session.store.looking() === MAIN && 'separator',
           t.kind === 'video' &&

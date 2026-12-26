@@ -13,6 +13,7 @@ const FIRST_VISIT = {
   defaultTransition: 'crossDissolve',
   crossfadeSeconds: 0.2,
   limiterTold: {},
+  trackLines: {},
   leftWidth: 320,
   rightWidth: 316,
   timelineHeight: 320,
@@ -39,6 +40,7 @@ describe('stored interface preferences', () => {
       defaultTransition: 'dipToBlack',
       crossfadeSeconds: 1.5,
       limiterTold: { 'p-1': true },
+      trackLines: { a1: true },
       leftWidth: 412.5,
       rightWidth: 280,
       timelineHeight: 512,
@@ -92,8 +94,10 @@ describe('stored interface preferences', () => {
       a: true,
       b: true,
     });
-    for (const bad of ['null', '"a"', '["a"]', '1'])
+    for (const bad of ['null', '"a"', '["a"]', '1']) {
       expect(readPrefs(`{"limiterTold": ${bad}}`).limiterTold, bad).toEqual({});
+      expect(readPrefs(`{"trackLines": ${bad}}`).trackLines, bad).toEqual({});
+    }
     const many = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`t${i}`, true]));
     const kept = Object.keys(readPrefs(JSON.stringify({ limiterTold: many })).limiterTold);
     expect([kept.length, kept[0], kept.at(-1)]).toEqual([200, 't100', 't299']);

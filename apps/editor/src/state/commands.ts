@@ -166,6 +166,7 @@ import {
   type CutShort,
   type Retime,
 } from './timing';
+import { heldPoint } from './trackPoints';
 import { ATTRIBUTE_PARTS, FIRST_TRANSITION, useUI, type AttributePart, type Tool } from './ui';
 import { fitView, getTimelineWidth, revealedScroll, setTimelineWidth, stillFits, zoomView } from './view';
 import {
@@ -1230,6 +1231,13 @@ export const cmd = {
         cmd.removeTransition(tr.clipId, tr.side);
         return;
       }
+      const point = ui().selectedPoint;
+      if (point) {
+        // As with a gap: one that is gone by now is let go of, and nothing is deleted in its place.
+        if (heldPoint(p, point)) cmd.removeVolumePoint(point.trackId, point.t);
+        else ui().set({ selectedPoint: null });
+        return;
+      }
       const held = ui().selectedGap;
       if (held) {
         // Somebody else can have closed it meanwhile. It is let go of then, and nothing is deleted.
@@ -1284,8 +1292,8 @@ export const cmd = {
     }
   },
   cut(): void {
-    // There is nothing in a gap to be pasted elsewhere.
-    if (ui().selectedGap) return;
+    // There is nothing in a gap to be pasted elsewhere, and a volume point stays on its track.
+    if (ui().selectedGap || ui().selectedPoint) return;
     cmd.copy();
     cmd.delete(false);
   },
@@ -2421,6 +2429,11 @@ export const cmd = {
   showDucking: (trackId: ID): void => sound.showDucking(trackId),
   setDucking: (trackId: ID, on: boolean): void => sound.setDucking(trackId, on),
   setSpeaking: (trackId: ID, speaks: boolean, owner: ID): void => sound.setSpeaking(trackId, speaks, owner),
+  showTrackLine: (trackId: ID, on: boolean): void => sound.showTrackLine(trackId, on),
+  toggleVolumePoint: (trackId: ID): void => sound.toggleVolumePoint(trackId),
+  removeVolumePoint: (trackId: ID, t: number): void => sound.removeVolumePoint(trackId, t),
+  clearVolumePoints: (trackId: ID): void => sound.clearVolumePoints(trackId),
+  stepVolumePoint: (trackId: ID, dir: -1 | 1): void => sound.stepVolumePoint(trackId, dir),
   measureLoudness: (): Promise<void> => sound.measureLoudness(),
   matchLoudness: (): Promise<void> => sound.matchLoudness(),
 

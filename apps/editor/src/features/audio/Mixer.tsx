@@ -14,14 +14,14 @@ import { useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { ducks } from '../../state/ducking';
 import { beginGesture, commit } from '../../state/props';
 import { useUI, type MixerDrawer, type SeqLevel } from '../../state/ui';
-import { cx, NumberField, Slider, tip } from '../../ui/core';
+import { cx, Slider, tip } from '../../ui/core';
 import { heardInside } from '../timeline/compoundLook';
 import type { Levels } from '../timeline/levels';
-import { DB_MAX, DB_MIN, Fader } from './Fader';
 import { Meter } from './LevelMeter';
 import { MasterDrawer } from './MasterDrawer';
 import { LimiterNote, MasterStrip } from './MasterStrip';
 import { TrackDrawer } from './TrackDrawer';
+import { TrackVolume } from './TrackVolume';
 import './mixer.css';
 
 /** A pan position as the strip shows it: `C`, `L20`, `R100`. */
@@ -166,26 +166,7 @@ function Strip({
         />
         <span className="mono">{panText(t.pan)}</span>
       </div>
-      <div className="strip__main">
-        <Meter channels={1} pick={level} />
-        <div className="strip__fader" inert={readOnly}>
-          <Fader label={`Volume, ${name}`} value={t.volume} onChange={(volume) => update({ volume }, true)} />
-        </div>
-      </div>
-      <div inert={readOnly}>
-        <NumberField
-          value={t.volume}
-          onChange={(volume) => update({ volume }, true)}
-          onStart={beginGesture}
-          min={DB_MIN}
-          max={DB_MAX}
-          step={0.1}
-          precision={1}
-          suffix="dB"
-          defaultValue={0}
-          ariaLabel={`Volume, ${name}`}
-        />
-      </div>
+      <TrackVolume track={t} name={name} meter={<Meter channels={1} pick={level} />} readOnly={readOnly} />
       <div className="strip__btns">
         {/* The letters are what a mixer shows. Read out, each button says what it does, and to which track. */}
         <button
