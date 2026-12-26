@@ -59,6 +59,7 @@ import {
 import { moveDrafts } from '../features/collab/drafts';
 import { retimeView, withFrameRate } from '../features/inspector/frameRate';
 import { TimelineMedia } from '../features/timeline/mediaCache';
+import { Arriving } from './arriving';
 import { Departed } from './departed';
 import type { ProjectLink } from './links';
 import { copyAllProjectMedia, MediaStore, moveProjectMedia, type TransferResult } from './mediaStore';
@@ -74,7 +75,7 @@ import {
 } from './place';
 import { fitPoster } from './poster';
 import { News, type Item } from './news';
-import { displayName, PeerList, published } from './presence';
+import { displayName, MAX_UPLOADS, PeerList, published } from './presence';
 import {
   arrived,
   createProject,
@@ -251,6 +252,8 @@ export class Session {
   readonly peers: PeerList;
   /** Those of them who left a moment ago, and may be back in another. */
   readonly departed: Departed;
+  /** The files others are sending to the server right now. */
+  readonly arriving: Arriving;
   /** What each of them did to the project that the others are to know. */
   private readonly news: News;
   readonly media: MediaStore;
@@ -360,6 +363,10 @@ export class Session {
   /** Notices of that kind already shown: each is said once, not at every attempt to connect. */
   private readonly told = new Set<string>();
   private readonly transfers: TransferQueue;
+  /** The files that are on their way to the server or waiting for their turn, soonest first. */
+  private outgoing: string[] = [];
+  /** What was last said of them to the others. */
+  private outgoingSaid = '{}';
   /** Assets the server is known to hold, to notice the moment it holds one more. */
   private readonly uploaded = new Set<string>();
   /**
@@ -381,6 +388,7 @@ export class Session {
     this.awareness = new Awareness(this.doc);
     this.peers = new PeerList(this.awareness);
     this.departed = new Departed(this.peers);
+    this.arriving = new Arriving(this.peers);
     this.news = new News(
       this.peers,
       (news) => {
@@ -702,6 +710,7 @@ export class Session {
         this.store.commit([{ op: 'updateAsset', id: assetId, patch: { uploaded: true } }], {
           undoable: false,
         });
+        this.announceUploads();
       }
     };
     this.media.onLocal = (assetId) => this.refreshMedia(assetId);
@@ -731,6 +740,7 @@ export class Session {
       // the main timeline, the player has the view the store fell back to.
       followSequences(this),
       watchTaken(this),
+      this.media.subscribe(() => this.announceUploads()),
       useUI.subscribe((s, prev) => {
         if (s.preview !== prev.preview) this.pushProjectToPlayer();
         if (s.selection !== prev.selection) {
@@ -1881,6 +1891,7 @@ export class Session {
     this.meta.player?.dispose();
     for (const p of this.providers) p.destroy();
     this.departed.destroy();
+    this.arriving.destroy();
     this.news.destroy();
     this.peers.destroy();
     this.awareness.destroy();
@@ -2126,6 +2137,12 @@ export class Session {
 
   /** Hand an imported file to the media store, and say so if the device cannot keep it. */
   private keep(asset: Asset, file: File): void {
+    // Said ahead of the file's card in the pool, which would show as offline until the upload begins.
+    if (this.media.connected) {
+      this.outgoing = [asset.id, ...this.outgoing];
+      this.announceUploads();
+      this.announcePending();
+    }
     void this.media.import(asset.id, file).then((result) => {
       if (result === 'saved' || !this.store.get().assets[asset.id]) return;
       toast(
@@ -2216,7 +2233,25 @@ export class Session {
         wanted.push({ kind: 'check', assetId: a.id });
       }
     }
-    this.transfers.want(soonestFirst(wanted, p, playhead));
+    const list = soonestFirst(wanted, p, playhead);
+    this.outgoing = list.filter((t) => t.kind === 'upload').map((t) => t.assetId);
+    this.announceUploads();
+    this.transfers.want(list);
+  }
+
+  /** Let the others see which files are on their way to them, and how much of each is there. */
+  private announceUploads(): void {
+    const { assets } = this.store.get();
+    const now: Record<string, number> = {};
+    for (const id of this.outgoing.slice(0, MAX_UPLOADS)) {
+      const { uploading, transferError } = this.media.get(id);
+      // One that has stopped is not on its way: it is said again when it goes on.
+      if (!assets[id]?.uploaded && !transferError) now[id] = Math.round((uploading ?? 0) * 100) / 100;
+    }
+    const said = JSON.stringify(now);
+    if (said === this.outgoingSaid) return;
+    this.outgoingSaid = said;
+    this.setPresence({ uploads: said === '{}' ? undefined : now });
   }
 
   /**

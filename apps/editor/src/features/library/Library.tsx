@@ -53,16 +53,17 @@ import {
 } from '@tandem/core';
 import {
   currentSession,
+  useArriving,
   useLostClips,
   useMediaStatus,
+  useOfflineNotice,
   useProject,
   useServerName,
   useSession,
   useSessionMeta,
 } from '../../session/hooks';
-import { placesOfFiles } from '../../session/serverName';
 import { cmd, withMarkers } from '../../state/commands';
-import { mediaAvailable } from '../../state/media';
+import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { commit } from '../../state/props';
 import { shownBy } from '../../state/sequences';
 import { useUI, type LibraryTab } from '../../state/ui';
@@ -796,7 +797,6 @@ function AssetCard({
   pool: Pool;
 }) {
   const session = useSession();
-  const server = useServerName();
   const meta = useSessionMeta();
   const status = useMediaStatus(asset.id);
   // Asked as a yes or no, a card is drawn again when its own answer changes, not with every edit.
@@ -808,6 +808,10 @@ function AssetCard({
   const [added] = useState(() => !pool.known.has(asset.id));
   useEffect(() => void pool.known.add(asset.id), [pool, asset.id]);
   const available = mediaAvailable(asset, status, meta.shared);
+  // Somebody else is sending it: it is on its way, and not offline.
+  const arriving = useArriving().get(asset.id);
+  const arrival = available ? undefined : arriving;
+  const offline = useOfflineNotice(asset);
   // A file this device could not keep goes with the page, unless the server has it by then: it is
   // asked whether the file could be had without the copy here.
   const unkept = status.unsaved === 'failed' && !mediaAvailable(asset, { local: false }, meta.shared);
@@ -847,7 +851,7 @@ function AssetCard({
       data-tile
       data-asset={asset.id}
       data-kind={asset.kind}
-      data-offline={!available}
+      data-offline={!available && !arrival}
       data-revealed={revealed || undefined}
       data-added={added || undefined}
       onPointerDown={(e) => {
@@ -1014,8 +1018,12 @@ function AssetCard({
               <span {...tip('Saving to this device…')}>
                 <HardDriveDownload />
               </span>
+            ) : arrival ? (
+              <span role="img" aria-label={arrivalNotice(arrival)} {...tip(arrivalNotice(arrival))}>
+                <CloudUpload />
+              </span>
             ) : !available ? (
-              <span {...tip(`Media offline: not on ${placesOfFiles(server)}`)}>
+              <span role="img" aria-label={offline} {...tip(offline)}>
                 <CloudOff style={{ color: 'var(--amber)' }} />
               </span>
             ) : null}
@@ -1055,6 +1063,11 @@ function AssetCard({
                   width: `${Math.round((status.uploading ?? status.downloading ?? status.proxying ?? 0) * 100)}%`,
                 }}
               />
+            </div>
+          )}
+          {arrival && (
+            <div className="asset__progress" data-theirs>
+              <i style={{ width: `${arrival.percent}%` }} />
             </div>
           )}
           {asset.kind !== 'lut' && (

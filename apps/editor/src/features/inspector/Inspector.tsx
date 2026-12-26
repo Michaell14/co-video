@@ -6,6 +6,7 @@ import {
   ArrowUp,
   CaseUpper,
   CloudOff,
+  CloudUpload,
   CopyPlus,
   CornerRightDown,
   FileWarning,
@@ -73,10 +74,15 @@ import {
 } from '@tandem/core';
 import { isNeutralGrade } from '@tandem/engine';
 import { FONTS, fontByFamily } from '../../fonts';
-import { currentSession, useServerName, useSession, useSessionMeta } from '../../session/hooks';
-import { placesOfFiles } from '../../session/serverName';
+import {
+  currentSession,
+  useArriving,
+  useOfflineNotice,
+  useSession,
+  useSessionMeta,
+} from '../../session/hooks';
 import { cmd, effectiveSelection } from '../../state/commands';
-import { mediaAvailable } from '../../state/media';
+import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { beginGesture, commit, patchClips, setClipValues } from '../../state/props';
 import { onlyCompound, usesOf } from '../../state/sequences';
 import { shortcutOf } from '../../state/shortcuts';
@@ -487,13 +493,15 @@ function SequenceName({ seq, name, editable }: { seq: ID; name: string; editable
  */
 function MediaTrouble({ assetId, clips }: { assetId: string; clips: Clip[] }) {
   const session = useSession();
-  const server = useServerName();
   const { shared } = useSessionMeta();
   const asset = useLiveSelect((p) => p.assets[assetId]);
   const offline = useSyncExternalStore(
     session.media.subscribe,
     () => !asset || !mediaAvailable(asset, session.media.get(assetId), shared),
   );
+  const arriving = useArriving().get(assetId);
+  const arrival = asset && offline ? arriving : undefined;
+  const lacking = useOfflineNotice(asset);
   const fault = useSyncExternalStore(session.thumbs.subscribeFaults, () => session.thumbs.fault(assetId));
   // What the preview has found out about the sound of clips comes as the same news.
   useSyncExternalStore(session.thumbs.subscribeFaults, session.thumbs.getFaultsVersion);
@@ -514,13 +522,13 @@ function MediaTrouble({ assetId, clips }: { assetId: string; clips: Clip[] }) {
   return (
     <>
       {whole && (
-        <p className="insp__trouble">
-          {offline ? <CloudOff /> : <FileWarning />}
+        <p className="insp__trouble" data-coming={arrival && ''}>
+          {arrival ? <CloudUpload /> : offline ? <CloudOff /> : <FileWarning />}
           <span>
-            {!asset
-              ? 'Media offline: its file is no longer in the project'
-              : offline
-                ? `Media offline: not on ${placesOfFiles(server)}`
+            {arrival
+              ? `${arrivalNotice(arrival, 'this file')}. It appears here by itself.`
+              : !asset || offline
+                ? lacking
                 : decodeNotice(asset, undecodable)}
             {!offline && undecodable.sound && fault?.cause && (
               <span className="insp__cause">

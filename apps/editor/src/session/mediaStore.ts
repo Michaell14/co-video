@@ -10,6 +10,7 @@
 import type { MediaLocation, MediaResolver } from '@tandem/engine';
 import { errorIn, homeServer, isRefusal, type Server } from './api';
 import { oneAtATime } from './moves';
+import { Pace } from './pace';
 
 export interface MediaStatus {
   /** A full local copy exists. */
@@ -45,7 +46,6 @@ const EMPTY: MediaStatus = {
   proxyError: null,
 };
 const PROXY_SUFFIX = '.proxy';
-const CHUNK = 8 * 1024 * 1024;
 
 type Listener = () => void;
 
@@ -112,12 +112,17 @@ let saveQueue: Promise<unknown> = Promise.resolve();
 
 const unsavedPrefix = (projectId: string): string => `${projectId}/`;
 
+/** Uploads that are under way, on whichever screen. What they send is on its way to somebody. */
+const sending = new Set<object>();
+
 if (typeof window !== 'undefined') {
   // Imports are in the pool before they are on the device. Until a copy is written this tab is all
   // it has, so closing the tab asks first, whichever screen is showing by then. A copy that failed
   // was reported when it did, and waiting would not bring it back.
   window.addEventListener('beforeunload', (e) => {
     for (const held of unsaved.values()) if (held.saving) e.preventDefault();
+    // The others are waiting for the rest of it, and get it only while this tab is open.
+    if (sending.size) e.preventDefault();
   });
 }
 
@@ -514,6 +519,7 @@ export class MediaStore {
     if (!file) return 'retry';
     const ctrl = new AbortController();
     this.uploads.set(assetId, ctrl);
+    sending.add(ctrl);
     const { server, projectId, token } = remote;
     try {
       this.patch(assetId, { uploading: 0, transferError: null });
@@ -529,6 +535,7 @@ export class MediaStore {
       // something after all, it refuses the first request and names the place to go on from.
       let state: UploadState = head.ok ? heard(head) : { offset: 0, complete: false };
       let conflicts = 0;
+      const pace = new Pace();
       // Having sent the last byte is not the end: everyone else gets the asset only once the
       // server has completed it, so the upload goes on until the server says that it has.
       while (!state.complete) {
@@ -541,9 +548,11 @@ export class MediaStore {
           // made all the same. A server that could not complete the asset when the last byte
           // came in (its disk was full, it was stopped) does so on a request that adds nothing.
           // An empty file is stored the same way.
-          body: file.slice(offset, Math.min(file.size, offset + CHUNK)),
+          body: file.slice(offset, Math.min(file.size, offset + pace.size)),
         };
+        const began = performance.now();
         const res = await server.putMedia(projectId, assetId, token, piece, ctrl.signal);
+        pace.took(performance.now() - began);
         if (res.status === 409) {
           // The server has a different idea of where we are: follow it.
           if (++conflicts > 5) throw new Error('Upload kept desynchronising');
@@ -566,6 +575,7 @@ export class MediaStore {
       this.patch(assetId, { uploading: null });
       return ctrl.signal.aborted ? 'retry' : this.transferFailed(assetId, err, 'Upload');
     } finally {
+      sending.delete(ctrl);
       this.uploads.delete(assetId);
     }
   }

@@ -43,6 +43,7 @@ import {
   type Project,
   type Sequence,
 } from '@tandem/core';
+import type { Arrival } from '../../session/arriving';
 import { tileStep, tileTime } from './laneTimes';
 import type { Waveform } from './mediaCache';
 
@@ -185,6 +186,19 @@ export function lacksFile(p: Project, c: Clip, offline: ReadonlySet<ID>): boolea
   if (c.seqId != null && !sequenceOf(p, c.seqId)) return true;
   const now = { assets: p.assets, offline };
   return someLacking(filesOf(p, c), now, now);
+}
+
+/**
+ * How far the file of a clip is that somebody is sending: for a compound clip, the one inside it
+ * that has the furthest to go. `awaited` are the files that are not here yet, with who sends them.
+ */
+export function arrivalFor(p: Project, c: Clip, awaited: ReadonlyMap<ID, Arrival>): Arrival | null {
+  if (!awaited.size) return null;
+  if (c.seqId == null) return (c.assetId && awaited.get(c.assetId)) || null;
+  let last: Arrival | null = null;
+  for (const [id, arrival] of awaited)
+    if ((!last || arrival.percent < last.percent) && filesOf(p, c).has(id)) last = arrival;
+  return last;
 }
 
 /**

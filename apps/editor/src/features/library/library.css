@@ -272,6 +272,10 @@
   background: var(--accent);
   transition: width var(--dur-3) linear;
 }
+/* Somebody else's upload: nothing this device is busy with. */
+.asset__progress[data-theirs] i {
+  background: var(--fg-2);
+}
 .asset__add {
   position: absolute;
   right: 4px;
