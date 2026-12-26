@@ -170,6 +170,21 @@ describe('a crossfade with nothing beyond the cut', () => {
     }
   });
 
+  it('is counted to where the sound ends in a file that was cut off, and not to its length', () => {
+    // The sound before the cut plays up to second 22 of the file.
+    const p = two(18);
+    const cutOff = (audioEnds: number, q = p) => {
+      const [[id, asset]] = Object.entries(q.assets).filter(([key]) => key === q.clips.a.assetId);
+      return at({ ...q, assets: { ...q.assets, [id]: { ...asset, videoEnds: 1, audioEnds } } });
+    };
+    expect(cutOff(22.4)).toMatchObject({ before: 9, after: 9 });
+    expect(cutOff(22.1)).toMatchObject({ before: 9, after: 3, wanted: { before: 9, after: 9 } });
+    for (const ends of [22, 21]) expect(cutOff(ends)).toMatchObject({ before: 9, after: 0 });
+    // Backwards the sound behind the cut comes from there: it begins at the end of its stretch.
+    const back = two(18, {}, { sourceIn: 300, reverse: true });
+    expect(cutOff(300 + 70 / 30 + 0.1, back)).toMatchObject({ before: 3, after: 9 });
+  });
+
   it('begins a file of unknown length no earlier than that begins', () => {
     for (const [name, a, b, before, after] of [
       ['at its start', {}, first, 0, 9],

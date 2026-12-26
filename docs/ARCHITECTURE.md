@@ -1123,8 +1123,9 @@ track: each reaches over the cut by as many frames as its file still has there, 
 of the frames the two share, at equal power. The plan is made of these, so whoever reads the plan
 must know that a voice can begin before the clip of its id (`AudioVoice.from`), and `asWritten`
 gives the clip of the document back. Nothing else knows of crossfades: the mixer plays longer clips
-with fades. A file that has nothing beyond the cut fades in the frames it has, and where neither has
-any the one goes out in 10 ms and the other comes in in 10 (`BARE_CUT`). Two pieces of one take are the exception (`playsOn`):
+with fades. A file that has nothing beyond the cut fades in the frames it has (one that was cut off
+has none from `Asset.audioEnds` on), and where neither has any the one goes out in 10 ms and the other
+comes in in 10 (`BARE_CUT`). Two pieces of one take are the exception (`playsOn`):
 the same sound twice at equal power would be 3 dB louder in the middle, so nothing fades there and
 the sound goes on, and where the pieces have two levels or two places in the stereo picture the one
 glides to the other. A clip's own fade at such an edge is not heard (`heardFades` says so to whoever

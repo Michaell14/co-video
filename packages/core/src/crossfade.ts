@@ -74,9 +74,12 @@ export function playsOn(a: Clip, b: Clip, p: Project): boolean {
   return Math.abs(sourceTimeAt(a, a.duration, p) - sourceTimeAt(b, 0, p)) < 1e-4;
 }
 
-/** The frames of sound a clip has beyond its two edges. */
-const beyond = (c: Clip, p: Project): { head: number; tail: number } =>
-  handles(c, mediaExtent(p, c) ?? ENDLESS, p);
+/** The frames of sound a clip has beyond its two edges. A file that was cut off has none from there on. */
+function beyond(c: Clip, p: Project): { head: number; tail: number } {
+  const extent = mediaExtent(p, c) ?? ENDLESS;
+  const ends = c.assetId ? p.assets[c.assetId]?.audioEnds : undefined;
+  return handles(c, ends === undefined ? extent : { ...extent, end: Math.min(extent.end, ends) }, p);
+}
 
 /**
  * The crossfade on the cut between `a` and `b`, two clips of one track that follow one another, or
