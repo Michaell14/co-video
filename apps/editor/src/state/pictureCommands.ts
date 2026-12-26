@@ -92,24 +92,29 @@ export function fillWith(s: Session, bars: readonly ID[], fit: Filling): string 
 
 /** The sentence for a look that has nothing to go on. */
 export const NO_CLIP_FOR_LOOK = 'Select a clip, or move the playhead onto one, to give it a look.';
+/** The same for an effect. */
+export const NO_CLIP_FOR_EFFECT = 'Select a clip, or move the playhead onto one, to give it an effect.';
 
 /**
  * What is told once an effect was added to `ids`. One that changes nothing before a slider is moved
- * says so, and where the sliders are: the inspector has them for the one clip that is selected.
+ * says so, and where the sliders are: the inspector has them for the one clip that is selected. The
+ * clip that was not selected but found under the playhead is named, by `found`.
  */
 export function effectNotice(
   p: Project,
   { name, neutral }: EffectDef,
   ids: readonly ID[],
   selection: readonly ID[],
+  found?: string,
 ): string {
-  if (!neutral) return `${name} added`;
+  const added = found ? `${name} added to “${found}”` : `${name} added`;
+  if (!neutral) return added;
   if (ids.length > 1)
     return `${name} added to ${ids.length} clips. Select one at a time and move its sliders to see a change.`;
   const shown = selection.filter((id) => p.clips[id] && hasPicture(p.clips[id]));
   return shown.length === 1 && shown[0] === ids[0]
-    ? `${name} added. Move its sliders in the inspector to see a change.`
-    : `${name} added. Select the clip and move its sliders to see a change.`;
+    ? `${added}. Move its sliders in the inspector to see a change.`
+    : `${added}. Select the clip and move its sliders to see a change.`;
 }
 
 /** Put the keyboard into the search of the library, once the tab that was asked for has been drawn. */

@@ -22,7 +22,7 @@ import { captionEdge, letterShare, titleFonts } from '@tandem/engine';
 import { fakeType } from '../../../packages/engine/test/fake-type';
 import { TEXT_PRESETS } from '../src/features/library/titles';
 import { cmd, LOCKED_TRACK } from '../src/state/commands';
-import { NO_CLIP_FOR_LOOK } from '../src/state/pictureCommands';
+import { NO_CLIP_FOR_EFFECT, NO_CLIP_FOR_LOOK } from '../src/state/pictureCommands';
 import { rowTargets, type RowName } from '../src/state/rows';
 import { useUI } from '../src/state/ui';
 import { toast, type ToastAction } from '../src/ui/core';
@@ -528,6 +528,38 @@ describe('what an effect says when it is added', () => {
     expect(said().at(-1)).toBe(
       'Levels added to 2 clips. Select one at a time and move its sliders to see a change.',
     );
+  });
+
+  it('goes on the film under the playhead when nothing is selected, as a look does', () => {
+    const sound = makeClip('audio', 'a1', { id: 'song', assetId: 'song', start: 0, duration: 60 });
+    const film = applyEdits(project([shot('one', 0, { name: 'beach.mp4' }), title('t', 'The sea', 0.12)]), [
+      { op: 'addTrack', track: { ...makeTrack('audio', 0), id: 'a1' } },
+      { op: 'addClip', clip: sound },
+    ]);
+    const store = storeOf(film);
+    open(store, 10);
+    const effects = (): string[] => store.get().clips.one.effects.map((e) => e.type);
+    cmd.applyEffect('invert');
+    expect(effects()).toEqual(['invert']);
+    expect(store.get().clips.t.effects).toEqual([]);
+    expect(said()).toEqual(['Invert added to “beach.mp4”']);
+    expect(useUI.getState().selection).toEqual(['one']);
+    expect(useUI.getState().revealEffects).toEqual([store.get().clips.one.effects[0].id]);
+    select('song');
+    cmd.applyEffect('exposure');
+    expect(said().at(-1)).toBe(
+      'Exposure added to “beach.mp4”. Move its sliders in the inspector to see a change.',
+    );
+    // Dropped on a sound it is meant for that, which cannot have it.
+    cmd.applyEffect('invert', ['song']);
+    expect(effects()).toEqual(['invert', 'exposure']);
+    expect(said().at(-1)).toBe(NO_CLIP_FOR_EFFECT);
+
+    select();
+    store.commit([{ op: 'updateTrack', id: 'v1', patch: { locked: true } }]);
+    cmd.applyEffect('invert');
+    expect(effects()).toEqual(['invert', 'exposure']);
+    expect(said().at(-1)).toBe(LOCKED_TRACK);
   });
 });
 

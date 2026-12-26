@@ -154,7 +154,8 @@ import { commitEdits, withMarkers } from './follow';
 import { gapBefore, gapsLeft, joinsRow } from './gaps';
 import { driftOf, syncEdits, type SyncHow } from './inSync';
 import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
-import { effectNotice, pictureCommands } from './pictureCommands';
+import { lookTargets } from './looks';
+import { effectNotice, NO_CLIP_FOR_EFFECT, pictureCommands } from './pictureCommands';
 import { patchClips } from './props';
 import {
   addPointChange,
@@ -2153,14 +2154,19 @@ export const cmd = {
   },
 
   // ─────────────────────────────────────────────── effects & transitions ──
+  /**
+   * Add an effect to `clipIds`, or else to the selection. With nothing selected that has a picture it
+   * goes on the clip a look would go on (`lookTargets`), which is then selected and named.
+   */
   applyEffect(type: string, clipIds?: ID[]): void {
     editing((s, p) => {
       const def = getEffectDef(type);
       if (!def) return;
       const wanted = (clipIds ?? ui().selection).filter((id) => p.clips[id] && p.clips[id].type !== 'audio');
-      const ids = unlocked(p, wanted);
+      const under = wanted.length || clipIds ? null : lookTargets(p, [], frame());
+      const ids = under ? under.clips : unlocked(p, wanted);
       if (!ids.length) {
-        toast(wanted.length ? LOCKED_TRACK : 'Select a clip to apply the effect to.', 'info');
+        toast(wanted.length || under?.locked ? LOCKED_TRACK : NO_CLIP_FOR_EFFECT, 'info');
         return;
       }
       const added = ids.map((id) => ({ id, effect: makeEffect(type) }));
@@ -2170,9 +2176,13 @@ export const cmd = {
             ({ op: 'updateClip', id, patch: { effects: [...p.clips[id].effects, effect] } }) as Edit,
         ),
       );
+      if (under) ui().select(ids);
       ui().set({ revealEffects: added.map(({ effect }) => effect.id) });
       // Dropped on a clip it is seen at once, unless there is nothing to see yet.
-      if (!clipIds || def.neutral) toast(effectNotice(p, def, ids, ui().selection), 'success');
+      if (!clipIds || def.neutral) {
+        const found = under ? clipLabel(p, p.clips[ids[0]]) : undefined;
+        toast(effectNotice(p, def, ids, ui().selection, found), 'success');
+      }
     });
   },
   /**
