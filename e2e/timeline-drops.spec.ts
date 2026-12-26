@@ -871,6 +871,8 @@ test.describe('files from the computer', () => {
     await page.keyboard.press('Enter');
     await expect.poll(() => row(page, 'V1')).toEqual(both);
     await expect(hint).toHaveCount(0);
+    // The button is gone with the hint, and the keyboard is at the clips.
+    await expect(page.locator('.clip:focus')).toHaveCount(1);
     expect(await page.evaluate(() => (window as any).tandem.session.player.getFrame())).toBe(0);
     await call(page, 'undo');
     expect(await row(page, 'V1')).toEqual([]);

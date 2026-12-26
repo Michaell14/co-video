@@ -78,6 +78,7 @@ import {
   hideTip,
 } from '../../ui/core';
 import { useDrag } from '../../ui/dnd';
+import { handFocus } from '../../ui/layers';
 import { asTheyCame } from '../library/pool';
 import { editEntry, useCanEdit } from './access';
 import { canvasTheme } from './canvasTheme';
@@ -247,7 +248,9 @@ function EmptyHint({ assets, editable }: { assets: Project['assets']; editable: 
   // Over what is about to be dropped it would only be in the way.
   const carrying = useDrag((d) => d.payload !== null);
   const media = asTheyCame(Object.values(assets).filter((a) => a.kind !== 'lut'));
-  const addAll = () => {
+  const addAll = (pressed: Element) => {
+    // The button goes with the empty timeline: the keyboard carries on at the clips there are now.
+    handFocus(pressed, () => document.querySelector<HTMLElement>('.clip[tabindex="0"]'));
     cmd.seek(0);
     cmd.addAssets(media);
     cmd.seek(0);
@@ -269,7 +272,7 @@ function EmptyHint({ assets, editable }: { assets: Project['assets']; editable: 
               ? 'Drag your files here, or put them on one after another.'
               : 'Drag your file here.'}
           </span>
-          <Button size="sm" onClick={addAll}>
+          <Button size="sm" onClick={(e) => addAll(e.currentTarget)}>
             {media.length > 1 ? 'Add all to the timeline' : 'Add it to the timeline'}
           </Button>
         </>
