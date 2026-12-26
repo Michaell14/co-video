@@ -4,7 +4,7 @@ import { clipLabel, formatTimecode, type Clip, type ID, type Project } from '@ta
 import { useSession } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { useLiveSelect } from './live';
-import { BETTER_COPY, incompleteBoth, lossInside, pictureLossNotice } from '../library/fault';
+import { BETTER_COPY, incompleteBoth, lossInside, moreClips, pictureLossNotice } from '../library/fault';
 import { clipName } from '../timeline/describe';
 import type { TimelineMedia } from '../timeline/mediaCache';
 import { gravestGap, type LossKind } from '../timeline/pictureLoss';
@@ -103,9 +103,7 @@ export function PictureTrouble({ clips }: { clips: Clip[] }) {
           </p>
         );
       })}
-      {lost.length > MOST_CLIPS && (
-        <p className="insp__better">And so are {lost.length - MOST_CLIPS} more of the selected clips.</p>
-      )}
+      {lost.length > MOST_CLIPS && <p className="insp__better">{moreClips(lost.length - MOST_CLIPS)}</p>}
       {session.canEdit && <p className="insp__better">{BETTER_COPY}</p>}
     </>
   );

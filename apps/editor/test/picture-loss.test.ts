@@ -17,6 +17,7 @@ import {
   fileNotice,
   lossInside,
   missingShare,
+  moreClips,
   pictureLossChip,
   pictureLossNotice,
   pictureLossSpoken,
@@ -610,6 +611,11 @@ describe('the words for it', () => {
     expect(lossInside('sound', 'take.mp4', false)).toBe(
       '“take.mp4” inside is damaged: a part of its sound is missing.',
     );
+  });
+
+  it('go for one clip more as well as for many', () => {
+    expect(moreClips(1)).toBe('The same goes for 1 more of the selected clips.');
+    expect(moreClips(12)).toBe('The same goes for 12 more of the selected clips.');
   });
 
   it('say how much of a file is missing as one would say it', () => {

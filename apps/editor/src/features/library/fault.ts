@@ -205,6 +205,9 @@ export const fileNotice = (
       ? 'Damaged: a part of its picture is missing'
       : null;
 
+/** Of the clips of a selection that is too large for a sentence about each of them. */
+export const moreClips = (n: number): string => `The same goes for ${n} more of the selected clips.`;
+
 /** What can be done about a file that is damaged or incomplete, by someone who may change the project. */
 export const BETTER_COPY =
   'If you have a better copy of the file, choose “Replace media…” from its menu in the media pool.';
