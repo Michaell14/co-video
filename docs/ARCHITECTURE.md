@@ -1130,7 +1130,19 @@ when it starts.
   replaced: the sound of a picture that goes is cleared with it, and `cmd.sayReplaced` names what is
   gone, with an Undo that takes back that step or nothing. Files from the computer have no length
   while they are held (the browser tells only their types), so their place is kept as a `Spot` and
-  judged again once they are imported. They replace nothing.
+  judged again once they are imported. They replace nothing. Paste, “+” and the source monitor clear
+  the way through the same `makeWay` and name what is gone the same way.
+- **A playhead at rest may stand past the end**, up to `playheadLimit` (`packages/core/src/query.ts`),
+  and nothing may take `frame <= sequenceEnd` for granted. The end itself is the frame after the last
+  one; whoever draws or looks up a picture there goes through `pictureFrame`, which gives the last
+  one. `keptPlayhead` says where the playhead stands once the timeline has become shorter.
+- **A gap is a clip with nothing before it.** `state/gaps.ts` finds gaps, and the selected one is kept
+  as the id of the clip that comes after it (`selectedGap`), so it follows that clip and goes when
+  somebody fills it. Any other selection lets go of it. `gapsLeft` compares two projects, and
+  `cmd.offerToClose` offers to close what a delete or a trim has opened on the main picture track.
+- **What is out of sync is worked out, not stored**: `driftOf` (`state/inSync.ts`) compares which
+  second of the shared file each half of a pair shows at the same frame. `transitionRepeats` in the
+  core counts the frames of a transition that a file is too short for.
 - **A drag holds a clip, not a frame.** Somebody else may move, trim, lock or delete what is being
   dragged. Every gesture on the lanes counts from where its clip is in the project now, is planned
   again whenever the store changes, and ends as Escape ends it, with a sentence, when the clip is
