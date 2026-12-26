@@ -80,12 +80,16 @@ export function UnkeptNotice() {
 export function useUnkept(): boolean {
   const meta = useSessionMeta();
   const unkept = isUnkept(meta);
-  const was = useRef(false);
+  /** The notice was up, and nothing has been said yet of its end. */
+  const owed = useRef(false);
   useEffect(() => {
-    if (was.current && meta.kept === 'saved' && !meta.leftDevice && isShown(meta))
+    if (unkept) owed.current = true;
+    // The device takes it again and has not got it yet: a slow one is a while at “Saving…”.
+    if (!owed.current || unkept || meta.kept === 'saving') return;
+    owed.current = false;
+    if (meta.kept === 'saved' && !meta.leftDevice && isShown(meta))
       toast(`Your ${theirs(meta.role)} are saved on this device again.`, 'success');
-    was.current = unkept;
-  }, [unkept]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [unkept, meta.kept]); // eslint-disable-line react-hooks/exhaustive-deps
   return unkept;
 }
 

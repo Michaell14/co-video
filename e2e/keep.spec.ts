@@ -490,7 +490,8 @@ test.describe('a project that is deleted while another tab has it open', () => {
 test.describe('a device that does not do its part', () => {
   /**
    * The databases of projects do as `window.__storage` says: `full`, `broken`, open after a while
-   * (`slow`) or after a long one (`late`), or open and never come to the end of a write (`stuck`).
+   * (`slow`) or after a long one (`late`), or open and never come to the end of a write (`stuck`), or
+   * take a while over each (`heavy`, with `window.__writing` for one that has begun).
    */
   async function unlucky(page: Page): Promise<void> {
     await page.addInitScript(() => {
@@ -502,6 +503,14 @@ test.describe('a device that does not do its part', () => {
       };
       const begin = IDBDatabase.prototype.transaction;
       IDBDatabase.prototype.transaction = function (stores, mode, options) {
+        if (how() === 'heavy' && mode === 'readwrite') {
+          const tx = begin.call(this, stores, mode, options);
+          (window as any).__writing = true;
+          Object.defineProperty(tx, 'oncomplete', {
+            set: (fn) => tx.addEventListener('complete', (e) => setTimeout(() => fn.call(tx, e), 700)),
+          });
+          return tx;
+        }
         if (how() !== 'stuck' || mode !== 'readwrite') return begin.call(this, stores, mode, options);
         return { objectStore: () => ({ add: () => ({}), delete: () => ({}) }) } as any;
       };
@@ -577,6 +586,43 @@ test.describe('a device that does not do its part', () => {
     await page.reload();
     await ready(page);
     expect(asked).toEqual(['beforeunload']);
+  });
+
+  test('that was full and is slow says that everything is stored once it is', async ({ page }) => {
+    await unlucky(page);
+    await localProject(page);
+    await page.evaluate(() => ((window as any).__storage = 'full'));
+    await page.locator('.viewer').first().click();
+    await addTitle(page, 'Not stored');
+    const notice = page.locator('.work__notice');
+    await expect(notice).toBeVisible();
+    // What the page says from here on, in the order in which it is first said.
+    await page.evaluate(() => {
+      const said: string[] = ((window as any).__said = []);
+      const note = (): void => {
+        for (const el of document.querySelectorAll('.topbar .conn, .work__notice, .toast')) {
+          if (!said.includes(el.textContent!)) said.push(el.textContent!);
+        }
+      };
+      new MutationObserver(note).observe(document.body, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+      });
+    });
+    // It takes what there is again, and what is done meanwhile only after that.
+    await page.evaluate(() => ((window as any).__storage = 'heavy'));
+    await page.waitForFunction(() => (window as any).__writing, undefined, { timeout: 30_000 });
+    await page.evaluate(() => (window as any).tandem.cmd.addText({ content: 'Meanwhile' }));
+    const again = 'Your changes are saved on this device again.';
+    await expect(toast(page, again)).toBeVisible();
+    await expect(notice).toHaveCount(0);
+    await expect(conn(page)).toHaveText('Saved on this device');
+    const said: string[] = await page.evaluate(() => (window as any).__said);
+    expect(said.slice(said.indexOf('Saving…'))).toEqual(['Saving…', 'Saved on this device', again]);
+    await page.reload();
+    await ready(page);
+    expect(await titles(page)).toEqual(['Meanwhile', 'Not stored']);
   });
 
   test('leaves it to the server, and does not take a line that died without a word for one', async ({
