@@ -18,8 +18,10 @@ import {
   displayTracks,
   handles,
   isCompound,
+  isLook,
   isRegionFree,
   linkedIds,
+  LOOK_ID,
   MAIN,
   mediaExtent,
   mediaToStream,
@@ -872,7 +874,7 @@ export function attributePatch(
       patch.grade = a.look.grade && lut && !p.assets[lut] ? { ...a.look.grade, lutId: null } : a.look.grade;
     }
     if (wants('effects')) {
-      patch.effects = a.look.effects.map((e) => ({ ...e, id: newId(8) }));
+      patch.effects = a.look.effects.map((e) => ({ ...e, id: isLook(e) ? LOOK_ID : newId(8) }));
       for (const path of Object.keys(clip.keyframes)) if (path.startsWith('fx:')) dropped.add(path);
     }
     if (wants('transform')) {

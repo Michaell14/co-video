@@ -5,6 +5,7 @@ import {
   clipEnd,
   DEFAULT_GRADE,
   emptyProject,
+  lookOf,
   makeClip,
   makeEffect,
   makeTrack,
@@ -13,6 +14,7 @@ import {
   shapeRamp,
   sourceSpan,
   sourceTimeAt,
+  withLook,
   type Clip,
   type Edit,
   type Project,
@@ -1029,6 +1031,21 @@ describe('copied attributes', () => {
     expect(all).toMatchObject({ grade: { exposure: 0.5 }, scaleX: 1.3, cropL: 0.2 });
     expect(all.effects).toHaveLength(1);
     expect(all.volume).toBeUndefined();
+  });
+
+  it('pastes a look as the one look of the clip, and takes it off where the copied clip has none', () => {
+    const plain = makeClip('video', at30.v1.id, { effects: [makeEffect('filmGrain')] });
+    const golden = { ...plain, ...withLook(plain, 'goldenHour') };
+    const c = copiedAttributes([golden], 30)!;
+    const target = { ...plain, ...withLook(plain, 'winter') };
+    const { effects } = attributePatch(at30.p, target, c, 'effects')!;
+    const pasted = { ...target, effects: effects! };
+    expect(lookOf(pasted)).toEqual(lookOf(golden));
+    expect(effects!.filter((e) => e.type === 'look')).toHaveLength(1);
+    // The others are effects of their own on the clip they are pasted on.
+    expect(effects![0].id).not.toBe(plain.effects[0].id);
+    const none = attributePatch(at30.p, pasted, copiedAttributes([plain], 30)!, 'effects')!;
+    expect(lookOf({ ...pasted, effects: none.effects! })).toBeUndefined();
   });
 
   it('pastes level, pan and fades onto sound, in the frames of the project pasted into', () => {
