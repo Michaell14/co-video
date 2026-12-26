@@ -14,6 +14,7 @@ import { sourceProject } from '../src/features/viewer/sourceProject';
 import { setCurrentSession } from '../src/session/hooks';
 import type { Session } from '../src/session/session';
 import { cmd, getTimelineWidth, setTimelineWidth } from '../src/state/commands';
+import { saidIn } from '../src/state/said';
 import { openFile, seenPlayer, seenRate } from '../src/state/seen';
 import { handleKeyUp } from '../src/state/held';
 import { COMMANDS, handleKey, MONITOR_KEYS } from '../src/state/shortcuts';
@@ -242,6 +243,28 @@ describe('marks', () => {
     expect(marks()).toEqual({ in: 0, out: 4, at: null });
     cmd.clearRange();
     expect(marks()).toEqual({ in: null, out: null, at: null });
+  });
+
+  it('are said to whoever cannot see them, in the frames of what is marked', () => {
+    const read = { textContent: '' };
+    saidIn(read as HTMLElement);
+    line.frame = 31;
+    cmd.markIn();
+    expect(read.textContent).toBe('In point at 00:00:01:01');
+    openIt(FILE);
+    monitor.frame = 49;
+    cmd.markOut();
+    expect(read.textContent).toBe('Out point at 00:00:01:24');
+    monitor.range = { in: null, out: 50 };
+    cmd.clearRange();
+    expect(read.textContent).toBe('In and out cleared');
+    // Said once more it is read once more, and with nothing to take away nothing is said.
+    cmd.clearRange();
+    expect(read.textContent).toBe('In and out cleared\u00a0');
+    monitor.range = null;
+    cmd.clearRange();
+    expect(read.textContent).toBe('In and out cleared\u00a0');
+    saidIn(null);
   });
 
   it('are put on the timeline by its own menu, whatever is seen', () => {
