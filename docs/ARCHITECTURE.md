@@ -774,6 +774,14 @@ finds the last packet whose bytes are in the file. The import puts that on the a
 `audioEnds`, seconds, absent for a whole file), so that everybody in the project knows it before
 their copy is here, and the resolver hands it to the media library (`MediaLocation.ends`).
 
+Not all that is missing makes an error. A decoder can pass over a packet without a word, and of a
+damaged WebM the demuxer leaves out everything up to the next part it can read. So the cursor looks at
+the packets where there is no picture for longer than one lasts (`passedOver` in `media/sources.ts`), and holds
+the last picture for that time, which keeps the later ones in their place. A film in which nothing
+moves for a while has no pictures there either: it is told from damage by its sound, which goes on.
+Sound has the same trouble, because Chromium's decoder counts samples and does not look at the times of
+the packets. `audio/gaps.ts` puts what lies behind a gap where the file says that it is.
+
 In the editor, `features/timeline/pictureLoss.ts` turns the losses of a file into frames of a clip,
 through its speed, its ramp and its direction, and for a compound clip through what is inside.
 `missingParts` (`features/timeline/missingParts.ts`) lists everything that is known to be missing in
@@ -862,7 +870,8 @@ clips and draws nothing, so a clip that is black in itself is not found. It leav
 meant: fades, titles on black, and a pause of up to two seconds beside either. What the buttons do is
 in `blackRepairs.ts`, as edits of the document like any other, one step to undo each. `closeBlack`
 rests on `rippleCloseStretch` in the core, which closes a time on every track at once, where
-`rippleCloseGap` closes the gap of one.
+`rippleCloseGap` closes the gap of one. It does so only where all that is seen behind the gap can move
+up by the same, and says what is in the way otherwise: a title would lie on another picture than before.
 
 The presets are in `presets.ts`. One is a set of settings and nothing more: its card is lit when the
 dialog stands as it would set it, and presets that set the same are merged. While the export runs, `awake.ts`
