@@ -14,6 +14,9 @@ import {
   everySequence,
   getEffectDef,
   getTransitionDef,
+  keptPlayhead,
+  pictureFrame,
+  playheadLimit,
   resolveFrame,
   secondsToFrames,
   sequenceEnd,
@@ -252,8 +255,10 @@ export class Player {
     if (this.state.playing && this.graph) {
       if (this.graph.update(project)) this.restartAudio();
     }
-    const end = sequenceEnd(project);
-    if (!this.state.playing && this.frame > end) this.seek(end);
+    if (!this.state.playing) {
+      const kept = keptPlayhead(prev, project, this.frame);
+      if (kept !== this.frame) this.seek(kept);
+    }
     this.scheduleWarm();
   }
 
@@ -388,16 +393,19 @@ export class Player {
   /** Last frame that playback may reach in the current direction. */
   private bounds(): { start: number; end: number } {
     const r = this.state.range;
-    if (r && r.out > r.in) return { start: r.in, end: r.out };
+    const end = sequenceEnd(this.project);
+    // A range can be marked past the end, where there is nothing to play: it counts as far as there is.
+    if (r && Math.min(r.out, end) > r.in) return { start: r.in, end: Math.min(r.out, end) };
     // Inside a compound clip that is where its contents begin, not the empty time before them.
-    return { start: timelineStart(this.project), end: sequenceEnd(this.project) };
+    return { start: timelineStart(this.project), end };
   }
 
   play(rate = 1): void {
     if (this.disposed) return;
     const { start, end } = this.bounds();
     if (rate > 0 && this.frame >= end) this.frame = start;
-    if (rate < 0 && this.frame <= start) this.frame = end;
+    // From past the end backwards too, there is nothing to play before the end.
+    if (rate < 0 && (this.frame <= start || this.frame > end)) this.frame = end;
     this.ensureAudio();
     void this.audioCtx?.resume().catch(() => {});
     this.setState({ playing: true, rate });
@@ -441,9 +449,13 @@ export class Player {
     } else this.play(next);
   }
 
+  /**
+   * Put the playhead on `frame`. At rest it can stand some minutes past the end of the timeline,
+   * where something is to be put; while playing it stays within, since playing stops at the end.
+   */
   seek(frame: number): void {
-    const end = Math.max(0, sequenceEnd(this.project));
-    const f = Math.max(0, Math.min(Math.round(frame), Math.max(end, 0)));
+    const last = this.state.playing ? sequenceEnd(this.project) : playheadLimit(this.project);
+    const f = Math.max(0, Math.min(Math.round(frame), last));
     this.frame = f;
     this.dirty = true;
     // A jump is not a run of dropped frames.
@@ -640,7 +652,7 @@ export class Player {
     this.dirty = false;
 
     const t0 = performance.now();
-    const desc = resolveFrame(this.project, display);
+    const desc = resolveFrame(this.project, pictureFrame(this.project, display));
     void this.sources.prepare(this.project, desc, false);
     const st = this.compositor.render(this.project, desc, this.sources, this.renderOptions());
     this.drawn++;

@@ -82,8 +82,14 @@ export interface Asset {
   hdr: boolean;
   inputColorSpace: InputColorSpace;
   folderId: ID | null;
+  /**
+   * When it came into the pool, in milliseconds. The files of one import count down from the first
+   * that was chosen, one by one, which keeps them in the order they were chosen in below it.
+   */
   createdAt: number;
   createdBy: string;
+  /** When the file says it was made, in milliseconds. Absent when it does not say. */
+  recordedAt?: number;
   /** Tiny poster frame (data URL) so collaborators get an instant placeholder. */
   thumb: string | null;
   /** True once the full media file is available from the collaboration server. */

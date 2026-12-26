@@ -606,6 +606,7 @@ function readAsset(id: ID, json: unknown): Asset | null {
     id,
     kind: json.kind as AssetKind,
     name: typeof json.name === 'string' ? cut(json.name, MAX_NAME_LENGTH) : 'Untitled',
+    ...(isNum(json.recordedAt) && json.recordedAt > 0 ? { recordedAt: json.recordedAt } : {}),
   };
 }
 
