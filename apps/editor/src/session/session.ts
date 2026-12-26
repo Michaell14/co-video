@@ -706,13 +706,21 @@ export class Session {
   }
 
   /**
+   * Whether a change was read from this device, where another tab has stored it: this person's own
+   * doing, in a project that is not shared. Tabs with a shared one have it from the server.
+   */
+  isFromTab(origin: unknown): boolean {
+    return !!this.device?.isFrom(origin);
+  }
+
+  /**
    * Two people can each put a clip on the same frames of a track at the same moment, and both
    * arrive. Whoever may edit then moves apart what is theirs to move (`resolveOverlaps`): once
    * the changes of others have stopped coming in for a moment, not on the first of them.
    */
   private watchOverlaps(): void {
     const onUpdate = (_update: Uint8Array, origin: unknown): void => {
-      if (origin instanceof SyncProvider || this.device?.isFrom(origin)) this.scheduleOverlaps();
+      if (origin instanceof SyncProvider || this.isFromTab(origin)) this.scheduleOverlaps();
     };
     this.doc.on('update', onUpdate);
     this.unsubs.push(() => this.doc.off('update', onUpdate));

@@ -34,6 +34,8 @@ export interface TakenHost extends SequenceHost {
   readonly peers: Pick<PeerList, 'get' | 'subscribe'>;
   /** Who this person is: they can have the project open in another tab as well. */
   readonly self: { readonly id: string };
+  /** Whether a change comes from such a tab by way of this device. Nobody is there to say so then. */
+  isFromTab(origin: unknown): boolean;
   /** Tell the others that something they have in hand was taken away by this person. */
   took(ids: ID[]): void;
 }
@@ -68,9 +70,13 @@ interface Gone {
   name: string;
   fate: Fate;
 }
-/** Something that is gone and has not been told of yet: from which project, and by whom. */
+/**
+ * Something that is gone and has not been told of yet: from which project, and by whom. `own` is what
+ * this person did in another tab.
+ */
 interface Loss extends Gone {
   was: Project;
+  own: boolean;
   by: RemotePeer | null;
 }
 
@@ -154,9 +160,11 @@ export function watchTaken(host: TakenHost): () => void {
     timer = null;
     if (!losses.length) return;
     const peers = host.peers.get();
-    for (const loss of losses) loss.by ??= takenBy(peers, loss.id);
+    for (const loss of losses) if (!loss.own) loss.by ??= takenBy(peers, loss.id);
     const settled = Math.min(lastAt + TOGETHER_MS, firstAt + TOGETHER_MOST_MS);
-    const due = losses.some((loss) => !loss.by) ? Math.max(settled, firstAt + NAME_WAIT_MS) : settled;
+    const due = losses.some((loss) => !loss.own && !loss.by)
+      ? Math.max(settled, firstAt + NAME_WAIT_MS)
+      : settled;
     const now = performance.now();
     if (now < due) {
       timer = setTimeout(look, due - now);
@@ -168,18 +176,19 @@ export function watchTaken(host: TakenHost): () => void {
       fate.kind === 'file' ? !Object.hasOwn(project.assets, id) : findClip(project, id)?.seq !== was.seq,
     );
     losses = [];
-    for (const who of new Set(gone.map(({ by }) => by?.user.id))) {
-      const theirs = gone.filter(({ by }) => by?.user.id === who);
+    const doer = (loss: Loss): string | undefined => (loss.own ? host.self.id : loss.by?.user.id);
+    for (const who of new Set(gone.map(doer))) {
+      const theirs = gone.filter((loss) => doer(loss) === who);
       const own = who === host.self.id;
       const name = own ? 'You' : (theirs[0].by?.user.name ?? 'Somebody');
       const { text, action } = goneNotice(host, name, theirs[0].was, theirs);
       toast(own ? text.replace(/\.$/, ' in another tab.') : text, 'info', action);
     }
   };
-  const note = (was: Project, gone: readonly Gone[]): void => {
+  const note = (was: Project, gone: readonly Gone[], own: boolean): void => {
     lastAt = performance.now();
     if (!losses.length) firstAt = lastAt;
-    losses.push(...gone.map((g) => ({ ...g, was, by: null })));
+    losses.push(...gone.map((g) => ({ ...g, was, own, by: null })));
     // The name is looked for now: news is told for some seconds, and only so much of it.
     look();
   };
@@ -232,7 +241,8 @@ export function watchTaken(host: TakenHost): () => void {
         if (Object.hasOwn(was.assets, id) && !Object.hasOwn(now.assets, id))
           gone.push({ id, name: was.assets[id].name, fate: { kind: 'file' } });
     // Whoever was typing into the title is told where they typed, with what their keys do now.
-    if (gone.length && !(gone.length === 1 && lossIsTold(document.activeElement))) note(was, gone);
+    if (gone.length && !(gone.length === 1 && lossIsTold(document.activeElement)))
+      note(was, gone, host.isFromTab(tr.origin));
   };
 
   const deaf = host.peers.subscribe(look);

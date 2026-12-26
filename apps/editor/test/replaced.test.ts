@@ -30,6 +30,7 @@ function together(self = 'bo') {
     doc,
     store: bo,
     self: { id: self },
+    isFromTab: (origin: unknown) => origin === 'device',
     settled,
     getMeta: () => ({ synced }),
     peers: {
@@ -39,8 +40,8 @@ function together(self = 'bo') {
     },
   } as unknown as Parameters<typeof watchReplaced>[0];
   const stop = watchReplaced(host);
-  const pull = (): void => {
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(ada.doc, Y.encodeStateVector(doc)), 'remote');
+  const pull = (origin = 'remote'): void => {
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(ada.doc, Y.encodeStateVector(doc)), origin);
     synced = true;
   };
   pull();
@@ -173,5 +174,17 @@ describe('a project that was replaced', () => {
     wait();
     expect(said()).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('is one’s own doing where it comes from this device, and nothing was missed or lost', () => {
+    const { ada, bo, away, leave, pull } = together();
+    // A project that is not shared: there is no server to be connected to, and nobody to be seen.
+    away();
+    leave();
+    bo.commit([{ op: 'updateClip', id: 'a', patch: { name: 'mine' } }]);
+    ada.replaceAll(other(ada.root()));
+    pull('device');
+    wait();
+    expect(vi.mocked(toast).mock.calls).toEqual([['You replaced the whole project in another tab.']]);
   });
 });

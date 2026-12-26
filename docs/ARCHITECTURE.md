@@ -1424,11 +1424,12 @@ a project opens, unless another tab has it open (`openInOtherTabs`).
 other in step (`session/tabs.ts`). A tab stores its change and then says on the BroadcastChannel
 `tandem.project.<id>` that there is something new. The others read the new records from the
 database. So every change is written once, and a message that is missed costs nothing, as the next
-one brings both. A file that is still being copied is lent: the `File` itself goes over the channel,
-and the other tab finishes the copy if the first one is closed. A tab that crashes says no goodbye,
-so each one holds a lock `tandem.tab.<client>`, and whoever has heard from it waits for that. What
-comes from another tab is not an undo step of this one. A project on a server does not do any of
-this, since its tabs meet there.
+one brings both. A file that is still being copied is lent: the `File` itself goes over the
+channel, and the other tab finishes the copy if the first one is closed. A tab that crashes says no
+goodbye, so each one holds a lock `tandem.tab.<client>`, and whoever has heard from it waits for
+that. What comes from another tab is not an undo step of this one. Where it takes away what was
+selected here, or puts another project in its place, that is told as this person's own doing
+(`Session.isFromTab`). A project on a server does not do any of this, since its tabs meet there.
 
 **Deleting a project that is open.** `deleteLocalProject` takes the project off the list, leaves a
 note (`session/deletions.ts`) and deletes the files once it gets the lock `tandem.open.<id>` alone.

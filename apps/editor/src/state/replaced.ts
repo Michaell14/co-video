@@ -17,6 +17,8 @@ export interface ReplacedHost {
   readonly store: Pick<ProjectStore, 'root'>;
   readonly peers: Pick<PeerList, 'get' | 'subscribe'>;
   readonly self: { readonly id: string };
+  /** Whether a change comes from another tab of this person, by way of this device. */
+  isFromTab(origin: unknown): boolean;
   /** Whether the server has everything this person made. */
   readonly settled: Pick<Live<boolean>, 'get' | 'subscribe'>;
   /** `synced` is false from the loss of the connection until what was missed meanwhile is here. */
@@ -76,6 +78,7 @@ export function watchReplaced(host: ReplacedHost): () => void {
         }
   };
 
+  const ownDoing = 'You replaced the whole project in another tab.';
   const say = (had: Project, writer: number | null, away: boolean, lost: boolean): void => {
     const told = performance.now() - saidAt < 2 * WORD_MS;
     if (told && !lost) return;
@@ -84,7 +87,7 @@ export function watchReplaced(host: ReplacedHost): () => void {
     const what = !by
       ? `The whole project was replaced${meanwhile}.`
       : by.id === host.self.id
-        ? 'You replaced the whole project in another tab.'
+        ? ownDoing
         : `${by.name} replaced the whole project${meanwhile}.`;
     if (!lost) {
       const run = (): void => useUI.getState().set({ dialog: 'versions' });
@@ -105,6 +108,11 @@ export function watchReplaced(host: ReplacedHost): () => void {
     was = null;
     if (tr.local && tr.changed.size) unsent = true;
     if (!had || !replacesAll(tr, host.doc)) return;
+    // A project that is not shared has no versions, and nobody else who could have done it.
+    if (host.isFromTab(tr.origin)) {
+      toast(ownDoing);
+      return;
+    }
     const away = !host.getMeta().synced;
     const lost = away && unsent;
     const writer = writerOf(host.doc);

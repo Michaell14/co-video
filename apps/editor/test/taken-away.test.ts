@@ -55,9 +55,10 @@ const person = (name: string, clientId: number, more: Partial<PresenceState> = {
 
 /**
  * Ada, and Bo, whose screen this is. What Ada does reaches Bo at once, and so does what she tells
- * with her presence, ahead of it, unless `slow` holds that back.
+ * with her presence, ahead of it, unless `slow` holds that back. With `way` as 'device' she is Bo
+ * himself in another tab, and nobody is there to tell anything.
  */
-function together({ slow = false, silent = false, self = 'bo' } = {}) {
+function together({ slow = false, silent = false, self = 'bo', way = 'remote' } = {}) {
   const { store: ada, seq, pic } = staged();
   ada.commit([{ op: 'updateClip', id: 'a', patch: { name: 'dusk.mp4' } }]);
   const doc = new Y.Doc();
@@ -86,9 +87,10 @@ function together({ slow = false, silent = false, self = 'bo' } = {}) {
     store: bo,
     canEdit: true,
     self: { id: self },
+    isFromTab: (origin: unknown) => origin === 'device',
     took: vi.fn(),
     peers: {
-      get: () => [person('Ada', 1, news.length ? { news } : {})],
+      get: () => (way === 'device' ? [] : [person('Ada', 1, news.length ? { news } : {})]),
       subscribe: (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn)),
     },
   };
@@ -100,13 +102,14 @@ function together({ slow = false, silent = false, self = 'bo' } = {}) {
       doc: ada.doc,
       store: ada,
       self: { id: 'ada' },
+      isFromTab: () => false,
       took,
       // What Bo has in hand, as Ada's screen has it from his presence.
       peers: { get: () => (alone ? [] : [person('Bo', 2, { selection: ui().selection })]), ...none },
     }),
   ];
   ada.doc.on('update', (update: Uint8Array, origin: unknown) => {
-    if (origin !== 'remote') Y.applyUpdate(doc, update, 'remote');
+    if (origin !== 'remote') Y.applyUpdate(doc, update, way);
   });
   return {
     ada,
@@ -373,6 +376,15 @@ describe('what somebody else takes away', () => {
     const { ada } = together({ self: 'ada' });
     ui().set({ selection: ['a'] });
     ada.commit([{ op: 'removeClip', id: 'a' }]);
+    settle();
+    expect(said()).toEqual(['You removed “dusk.mp4” in another tab.']);
+  });
+
+  it('is no riddle either in a project that only this device has, where no presence says who', () => {
+    const { ada } = together({ way: 'device' });
+    ui().set({ selection: ['a'] });
+    ada.commit([{ op: 'removeClip', id: 'a' }]);
+    // There is no name to be waited for.
     settle();
     expect(said()).toEqual(['You removed “dusk.mp4” in another tab.']);
   });

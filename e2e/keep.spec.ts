@@ -166,6 +166,28 @@ test.describe('two tabs with the same project', () => {
     expect(errors.filter((e) => !e.includes('net::ERR_FAILED'))).toEqual([]);
   });
 
+  test('know that what goes from under them was taken away in the other', async ({ page }) => {
+    await localProject(page);
+    await addTitle(page, 'One');
+    await page.evaluate(() => (window as any).tandem.cmd.seek(300));
+    await addTitle(page, 'Two');
+    const other = await secondTab(page);
+    await other.locator('.clip', { hasText: 'One' }).click();
+    await page.locator('.clip', { hasText: 'One' }).click();
+    await page.keyboard.press('Delete');
+    await expect(toast(other, 'You removed “One” in another tab.')).toBeVisible();
+
+    await page.evaluate(() => {
+      const { session } = (window as any).tandem;
+      session.replaceProject({ ...session.store.root(), clips: {} });
+    });
+    await expect(toast(other, 'You replaced the whole project in another tab.')).toBeVisible();
+    expect(await titles(other)).toEqual([]);
+    // Nobody else was there, no connection was lost, and there are no versions to look at.
+    await expect(other.locator('.toast')).toHaveCount(2);
+    await expect(other.locator('.toast button', { hasText: /Versions|Save my copy/ })).toHaveCount(0);
+  });
+
   for (const [how, to] of [
     ['closed', 'about:blank'],
     ['crashed', 'chrome://crash'],
