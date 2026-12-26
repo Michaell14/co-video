@@ -626,3 +626,102 @@ test('a file that was cut off says where it ends, in the picture and in the soun
   expect(r.heard).toEqual([{ lost: 'rest', at: expect.closeTo(r.ends.audio, 1), cut: true }]);
   expect(r.losses).toMatchObject([{ cut: true }]);
 });
+
+test('a sound that breaks off is told of by all that make the finished sound, which the limiter holds', async ({
+  page,
+}) => {
+  const file = readFileSync(join(FIXTURES, 'testsrc.mp4'));
+  const packets = await packetsOf(file);
+  const { offset } = packets.find((p) => p.part === 'video' && p.at > 2.39)!;
+  await openWith(page, 'testsrc.mp4', file.subarray(0, offset + 10));
+  const r = await page.evaluate(
+    async ([settings, frames]) => {
+      const { lab, kit } = window as any;
+      const { core, engine } = lab;
+      // The same sound whole on a second track, which goes down where somebody speaks on the first,
+      // and all of it far too loud.
+      const said = kit.project('bad');
+      const [a1] = Object.values(said.tracks).filter((t: any) => t.kind === 'audio') as any[];
+      const a2 = { ...core.makeTrack('audio', 1), duck: { ...core.DEFAULT_DUCK, enabled: true } };
+      const music = core.makeClip('audio', a2.id, { assetId: 'good', start: 0, duration: frames });
+      const project = core.applyEdits(said, [
+        { op: 'addAsset', asset: kit.project('good').assets.good },
+        { op: 'updateTrack', id: a1.id, patch: { speech: true } },
+        { op: 'addTrack', track: a2 },
+        { op: 'addClip', clip: music },
+        { op: 'settings', patch: { masterVolume: 24 } },
+      ]);
+      const short = ({ lost, at, cut, key, clipId }: any) => ({ lost, at, cut, clip: key ?? clipId });
+
+      const speech = new engine.SpeechFinder(lab.library);
+      await speech.ready(core.speechFiles(project));
+      const missed: any[] = [];
+      const profile = await engine.measureMix(project, lab.library, {
+        speech,
+        onProblem: (p: any) => missed.push(short(p)),
+      });
+      const wav = { container: 'wav', audioCodec: 'pcm-s16', includeVideo: false };
+      const out = await lab.exportBase64(project, { ...settings, ...wav });
+      const bytes = Uint8Array.from(atob(out.base64), (c) => c.charCodeAt(0));
+      const view = new DataView(bytes.buffer);
+      let at = 12;
+      while (view.getUint32(at, false) !== 0x64617461) at += 8 + view.getUint32(at + 4, true);
+      const samples = view.getUint32(at + 4, true) / 4;
+      const peaks = [0, 0];
+      for (let i = 0; i < samples * 2; i++) {
+        const half = i < samples ? 0 : 1;
+        peaks[half] = Math.max(peaks[half], Math.abs(view.getInt16(at + 8 + i * 2, true)) / 32768);
+      }
+
+      const player = new engine.Player(document.createElement('canvas'), project, lab.resolver);
+      player.speech = speech;
+      const heard: any[] = [];
+      player.onAudioProblem = (p: any) => heard.push(short(p));
+      player.seek(45);
+      player.play();
+      const until = performance.now() + 15_000;
+      let highest = 0;
+      while (performance.now() < until && player.getFrame() < 110) {
+        highest = Math.max(highest, ...player.levels().master);
+        await new Promise((res) => requestAnimationFrame(res));
+      }
+      const played = { limits: player.limits, highest, seconds: player.loudness().seconds };
+      player.dispose();
+      speech.dispose();
+      const { audioEnds } = await lab.library.get('bad');
+      return {
+        missed,
+        listened: core.speechFiles(project),
+        reduction: core.profileThrough(profile, project.settings).reduction,
+        warnings: out.warnings.map(({ part, lost, cut, frame }: any) => ({ part, lost, cut, frame })),
+        samples,
+        peaks,
+        heard,
+        played,
+        audioEnds,
+      };
+    },
+    [EXPORT, FRAMES] as const,
+  );
+  const ceiling = 10 ** (-1 / 20);
+  // Whoever measures is told of each stretch that is rendered, here of the one there is.
+  expect(r.listened).toEqual(['bad']);
+  expect(r.missed).toEqual([
+    { lost: 'rest', at: expect.closeTo(r.audioEnds, 1), cut: true, clip: expect.any(String) },
+  ]);
+  expect(r.reduction).toBeGreaterThan(3);
+  // The file is as long as the film, as loud as it may be to its end, and says once what is missing.
+  expect(r.samples).toBe(4 * 48000);
+  for (const peak of r.peaks) {
+    expect(peak).toBeGreaterThan(ceiling / 2);
+    expect(peak).toBeLessThan(ceiling + 0.01);
+  }
+  expect(r.warnings).toEqual([
+    { part: 'audio', lost: 'rest', cut: true, frame: expect.closeTo(r.audioEnds * 30, -0.5) },
+  ]);
+  expect(r.heard).toEqual(r.missed);
+  expect(r.played.limits).toBe(true);
+  expect(r.played.highest).toBeGreaterThan(ceiling / 2);
+  expect(r.played.highest).toBeLessThan(ceiling + 0.01);
+  expect(r.played.seconds).toBeGreaterThan(1);
+});
