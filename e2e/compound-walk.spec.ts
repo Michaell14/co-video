@@ -73,6 +73,7 @@ const LEFT_OUT = new Set([
   'ws-color',
   'ws-audio',
   'palette',
+  'guide',
   'shortcuts',
   'comments',
   'safe-areas',
