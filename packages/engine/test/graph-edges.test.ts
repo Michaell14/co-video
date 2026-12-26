@@ -766,7 +766,7 @@ describe('the pan of a clip and of a compound clip', () => {
   it('leaves nothing of the way a clip was going when that is given another', async () => {
     const p = put(stage(), clip('x', 'audio', 'a1', 0, 300, { keyframes: keys([0, -1], [200, 1]) }));
     const m = await previewed(p, 0);
-    const { events } = (kept(m.graph).voices.get('x')!.pan as FakeNode & { pan: FakeParam }).pan;
+    const { events } = kept(m.graph).voices.get('x')!.pan.pan;
     expect(events.some((e) => e[0] === 'ramp')).toBe(true);
     const from = events.length;
     expect(m.graph.update(patch(p, 'x', { keyframes: {}, pan: 0.25 }))).toBe(false);
