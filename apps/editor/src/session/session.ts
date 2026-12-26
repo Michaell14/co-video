@@ -2539,9 +2539,13 @@ export class Session {
       refuseEdit(this.meta, 'error');
       return [];
     }
+    return this.whileRead(this.takeIn(files, options));
+  }
+
+  /** Files are being read until `taking` has ended: the project is not published or left without them. */
+  private async whileRead<T>(taking: Promise<T>): Promise<T> {
     // Until a file has been read, the device has nothing of it.
     const read = guardLeaving(() => 'import');
-    const taking = this.takeIn(files, options);
     this.importing.add(taking);
     try {
       return await taking;
@@ -2622,12 +2626,15 @@ export class Session {
     return null;
   }
 
-  /** Say what there is to say of an import. Of one that ends after the project was left, nobody asks. */
-  private say(outcome: ImportOutcome, step?: OpenStep): void {
-    if (!this.destroyed) importReports.tell(outcome, step);
+  /**
+   * Say what there is to say of an import, and return whether there was anything. Of one that ends
+   * after the project was left, nobody asks.
+   */
+  private say(outcome: ImportOutcome, step?: OpenStep): boolean {
+    return !this.destroyed && importReports.tell(outcome, step);
   }
 
-  /** Hand an imported file to the media store, and say so if the device cannot keep it. */
+  /** Hand an imported file to the media store. If the device cannot keep it, that is said (`Unstored`). */
   private keep(asset: Asset, file: File): void {
     // Said ahead of the file's card in the pool, which would show as offline until the upload begins.
     if (this.media.connected) {
@@ -2665,15 +2672,26 @@ export class Session {
       refuseEdit(this.meta, 'error');
       return null;
     }
+    return this.whileRead(this.exchange(old, file));
+  }
+
+  private async exchange(old: Asset, file: File): Promise<Asset | null> {
     try {
       const probe = await probeFile(file);
       if (probe.asset.kind !== old.kind) {
         toast(`"${file.name}" is ${probe.asset.kind}, but "${old.name}" is ${old.kind}.`, 'error');
         return null;
       }
+      const thumb = await fitPoster(probe.asset.thumb);
+      // Reading the file took a while, and the project has gone on meanwhile.
+      const over = this.endOfExchange(old);
+      if (over) {
+        toast(over, 'info');
+        return null;
+      }
       const asset: Asset = {
         ...probe.asset,
-        thumb: await fitPoster(probe.asset.thumb),
+        thumb,
         id: newId(),
         folderId: old.folderId,
         createdAt: Date.now(),
@@ -2685,15 +2703,16 @@ export class Session {
       // Every clip of the file, on the main timeline and inside every compound clip.
       this.store.commit([
         { op: 'addAsset', asset },
-        ...repointEdits(this.store.get(), assetId, asset.id),
-        { op: 'removeAsset', id: assetId },
+        ...repointEdits(this.store.get(), old.id, asset.id),
+        { op: 'removeAsset', id: old.id },
       ]);
-      this.say({
+      const told = this.say({
         total: 1,
         refused: [],
         flawed: [{ asset, undecodable: probe.undecodable }],
         replacing: old.name,
       });
+      if (!told) toast(`Replaced "${old.name}" with "${asset.name}".`);
       if (old.duration > 0 && asset.duration > 0 && asset.duration < old.duration - 0.05) {
         toast(
           'The new file is shorter than the old one; clips that run past its end will hold the last frame.',
@@ -2709,6 +2728,17 @@ export class Session {
       });
       return null;
     }
+  }
+
+  /** Why a file that was read to take the place of `old` does not take it any more, or null while it does. */
+  private endOfExchange(old: Asset): string | null {
+    const file = `“${old.name}”`;
+    if (this.destroyed)
+      return `${file} in “${this.store.root().settings.name}” was not replaced, because the project was closed.`;
+    if (!this.canEdit) return `${refusalNotice(this.meta)} ${file} was not replaced.`;
+    if (!this.store.root().assets[old.id])
+      return `${file} was taken out of the project meanwhile, so it was not replaced.`;
+    return null;
   }
 
   private scheduleMediaSync(): void {

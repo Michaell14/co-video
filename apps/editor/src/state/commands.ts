@@ -2463,9 +2463,7 @@ export const cmd = {
             ? 'image/*'
             : '.cube';
     const [file] = await pickFiles(accept, false);
-    if (!file) return;
-    const next = await s.replaceAsset(assetId, file);
-    if (next) toast(`Replaced "${asset.name}" with "${next.name}".`);
+    if (file) await s.replaceAsset(assetId, file);
   },
 
   async importMedia(): Promise<void> {

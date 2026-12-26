@@ -289,12 +289,13 @@ class Reports {
     for (const fn of Array.from(this.listeners)) fn();
   }
 
-  /** Say what there is to say of an import, which is `step` in the history. */
-  tell(outcome: ImportOutcome, step?: OpenStep): void {
+  /** Say what there is to say of an import, which is `step` in the history. Returns whether there was anything. */
+  tell(outcome: ImportOutcome, step?: OpenStep): boolean {
     const report = reportOf(outcome);
-    if (!report) return;
+    if (!report) return false;
     if (step) this.told.add(step);
     this.set([...this.list, report]);
+    return true;
   }
 
   /** Whether an import had a message: it says how many files came in, and nobody else has to. */
