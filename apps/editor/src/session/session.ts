@@ -2232,7 +2232,7 @@ export class Session {
         (result === 'no-space'
           ? `There is no room on this device to keep “${asset.name}”.`
           : `“${asset.name}” could not be saved on this device.`) +
-          ' It stays usable until this page is closed or reloaded.',
+          ' Keep this page open: it stays usable here, and saving it is tried again.',
         'error',
       );
     });
