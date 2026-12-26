@@ -10,7 +10,8 @@ import { expect } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { freePort, hasGone, Program } from '../../apps/server/test/share/processes';
+import { freePort } from '../../apps/server/test/share/ports';
+import { hasGone, Program } from '../../apps/server/test/share/processes';
 import { StandIn } from '../../apps/server/test/share/standin';
 import { builtSite, certificate, TUNNELS_PORT } from './build';
 

@@ -20,7 +20,10 @@ import { connect, createServer as createNetServer, type AddressInfo, type Socket
 import { tmpdir } from 'node:os';
 import { dirname, join as joinPath } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { freePort } from '../apps/server/test/share/ports';
 import { noReloads, trackErrors } from './helpers';
+
+export { freePort };
 
 const EDITOR_PORT = Number(process.env.TANDEM_E2E_EDITOR_PORT ?? 5273);
 export const HOSTED = `http://localhost:${Number(process.env.TANDEM_E2E_HOSTED_PORT ?? EDITOR_PORT + 100)}/`;
@@ -42,15 +45,6 @@ export function putAwayAfterEach(): void {
   test.afterEach(async () => {
     for (const go of leave.splice(0).reverse()) await go();
     expect(askedItself.splice(0)).toEqual([]);
-  });
-}
-
-export function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const probe = createNetServer().listen(0, '127.0.0.1', () => {
-      const { port } = probe.address() as AddressInfo;
-      probe.close(() => resolve(port));
-    });
   });
 }
 
