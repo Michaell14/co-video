@@ -246,6 +246,37 @@ test.describe('render engine: a clip on a blurred copy of itself', () => {
     });
   });
 
+  test('a fine pattern is an even field in the copy, not broad bands', async ({ page }) => {
+    await openKit(page, 640, 360);
+    const r = await page.evaluate(async () => {
+      const { kit } = window as any;
+      const out: number[][] = [];
+      // Stripes about as wide as one pixel of the copy, seen once through a grade as well: that is
+      // another way for the picture to come.
+      for (const [i, wide] of [4.02, 4.1, 2.01].entries()) {
+        const pic = await kit.still(`stripes${i}`, 640, 360, (g: CanvasRenderingContext2D) => {
+          for (let x = 0; x < 640; x++) {
+            const v = Math.round(127.5 + 100 * Math.sin((2 * Math.PI * x) / wide));
+            g.fillStyle = `rgb(${v},${v},${v})`;
+            g.fillRect(x, 0, 1, 360);
+          }
+        });
+        for (const effects of [[], [kit.look('classicMono')]]) {
+          const clip = { assetId: pic.id, fit: 'blur', scaleX: 0.8, scaleY: 0.8, effects };
+          const { px } = await kit.shoot(kit.project([pic], [clip]));
+          // A row above the clip.
+          const row = Array.from({ length: 600 }, (_, x) => px[(12 * 640 + 20 + x) * 4]);
+          out.push([Math.max(...row) - Math.min(...row), Math.round(row[300])]);
+        }
+      }
+      return out;
+    });
+    for (const [apart, light] of r) {
+      expect(apart).toBeLessThan(10);
+      expect(light).toBeGreaterThan(40);
+    }
+  });
+
   test('it is the same picture at every size of the preview, and in an export', async ({ page }) => {
     await openKit(page, 180, 320);
     const r = await page.evaluate(async () => {

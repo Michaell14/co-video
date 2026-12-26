@@ -589,6 +589,39 @@ test.describe('player: trying looks on', () => {
     });
   });
 
+  test('hands it out without turning a fine pattern into noise', async ({ page }) => {
+    await openKit(page, 960, 540);
+    const r = await page.evaluate(async () => {
+      const { lab, kit } = window as any;
+      const pic = await kit.still('stripes', 960, 540, (g: CanvasRenderingContext2D) => {
+        g.fillStyle = '#000';
+        g.fillRect(0, 0, 960, 540);
+        g.fillStyle = '#fff';
+        for (let x = 0; x < 960; x += 4) g.fillRect(x, 0, 2, 540);
+      });
+      const canvas = document.createElement('canvas');
+      const player = new lab.engine.Player(
+        canvas,
+        kit.project([pic], [{ assetId: 'stripes' }]),
+        lab.resolver,
+      );
+      player.setViewport(960, 540, 1);
+      let picture: ImageData | null = null;
+      const t0 = performance.now();
+      while (!picture) {
+        if (performance.now() - t0 > 10_000) throw new Error('timed out waiting for the picture');
+        await new Promise((res) => setTimeout(res, 20));
+        picture = await player.picture([]);
+      }
+      const rendered = player.compositor.width;
+      player.dispose();
+      const row = Array.from({ length: 180 }, (_, x) => picture!.data[(50 * 192 + 6 + x) * 4]);
+      return { rendered, apart: Math.max(...row) - Math.min(...row) };
+    });
+    expect(r.rendered).toBe(960);
+    expect(r.apart).toBeLessThan(30);
+  });
+
   test('hands it out as the viewer shows it in an HDR project, and not at all while a picture is missing', async ({
     page,
   }) => {

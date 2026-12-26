@@ -650,25 +650,37 @@ export class Compositor {
     const [across, down] =
       turns % 2 ? [p.box.boxH * partH, p.box.boxW * partW] : [p.box.boxW * partW, p.box.boxH * partH];
     const k = Math.max(w / across, h / down);
+    // The picture is several times the size of its copy. Sampled once, a fine pattern in it, a
+    // striped shirt or a wall of bricks, would come out as broad bands that no blur takes away
+    // again. So it is drawn larger, by a power of two, and taken down in steps: no larger than the
+    // frame, where it is as fine as the clip itself. A texture with mipmaps needs none of this.
+    const shrink = Math.max(p.img.width / (p.box.boxW * k), p.img.height / (p.box.boxH * k));
+    let over = 1;
+    if (p.owned || !this.mips.get(p.img.tex)?.on)
+      while (shrink / over > MIP_SHRINK && over < 1 / BACKDROP_SCALE) over *= 2;
+    const drawnW = w * over;
+    const drawnH = h * over;
     const box: LayerBox = {
-      boxW: p.box.boxW * k,
-      boxH: p.box.boxH * k,
+      boxW: p.box.boxW * k * over,
+      boxH: p.box.boxH * k * over,
       sx: 1,
       sy: 1,
-      px: w / 2,
-      py: h / 2,
+      px: drawnW / 2,
+      py: drawnH / 2,
       rotation: (turns * Math.PI) / 2,
       anchorX: l + partW / 2,
       anchorY: t + partH / 2,
     };
     const mirrored = (flip: boolean, scale: 'scaleX' | 'scaleY'): number =>
       flip !== (clip[scale] < 0 && !hasKeyframes(clip, scale)) ? 1 : 0;
-    const small = glx.acquire(w, h);
-    glx.clear(small);
-    this.drawQuad(small, p.img, layerMatrix(box, w, h), [box.boxW, box.boxH], null, 1, false, false, [
+    const large = glx.acquire(drawnW, drawnH);
+    glx.clear(large);
+    const matrix = layerMatrix(box, drawnW, drawnH);
+    this.drawQuad(large, p.img, matrix, [box.boxW, box.boxH], null, 1, false, false, [
       mirrored(clip.flipH, 'scaleX'),
       mirrored(clip.flipV, 'scaleY'),
     ]);
+    const small = this.reduced(large, w, h);
     const blur = getEffectDef('gaussianBlur')!;
     const params = {
       ...resolveParams(blur.params, defaultParams(blur.params)),
@@ -1512,11 +1524,18 @@ export class Compositor {
     if (glx.contextLost) return null;
     const { last, lastOutput } = this;
     this.last = null;
-    const { layers, missing } = this.render(project, desc, provider, { ...opts, skipPresent: true });
-    const drawn = this.last as RenderTarget | null;
-    this.last = last;
-    this.lastOutput = lastOutput;
-    if (!drawn || !layers || missing) {
+    let whole = false;
+    let drawn: RenderTarget | null;
+    try {
+      const { layers, missing } = this.render(project, desc, provider, { ...opts, skipPresent: true });
+      whole = layers > 0 && missing === 0;
+    } finally {
+      // Whatever comes of it, the frame on the canvas is still the last one that was shown.
+      drawn = this.last as RenderTarget | null;
+      this.last = last;
+      this.lastOutput = lastOutput;
+    }
+    if (!drawn || !whole) {
       glx.release(drawn);
       return null;
     }
@@ -1526,12 +1545,14 @@ export class Compositor {
     glx.useFloat = false;
     const small = glx.acquire(w, h);
     glx.useFloat = wasFloat;
+    // A frame is ten times this size: sampled once, fine detail in it would turn to noise.
+    const near = this.reduced(drawn, w, h);
     glx.pass(this.outputProgram, small, {
-      u_tex: drawn.tex,
+      u_tex: near.tex,
       ...this.outputUniforms('display', false),
       u_dither: 0,
     });
-    glx.release(drawn);
+    glx.release(near);
     const pbo = gl.createBuffer();
     const reading = this.fetchPixels(small, pbo);
     // The pixels are on their way: nothing drawn into the target from here on changes them.
