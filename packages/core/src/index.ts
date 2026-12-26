@@ -17,6 +17,8 @@ export * from './overlaps';
 export * from './ops';
 export * from './compound';
 export * from './frame';
+export * from './crossfade';
+export * from './trackLine';
 export * from './mixdown';
 export * from './color';
 export * from './presence';
