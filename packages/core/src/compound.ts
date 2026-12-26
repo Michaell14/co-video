@@ -13,6 +13,7 @@
 import { type Crossfade, crossfadeAt, evenAcross, heardFades, playsOn } from './crossfade';
 import { DEFAULT_GRADE, MAIN, MAX_NEST, isVisual, makeClip } from './defaults';
 import { derivedId, newId } from './ids';
+import { effectsOf, lookOf } from './looks';
 import { cutTransitionWindow } from './frame';
 import { canSound, heardTracks, soundWithin, within } from './mixdown';
 import { type OpResult, cutEdges, insertClips, landingTrack, nextOrder, retime } from './ops';
@@ -489,7 +490,8 @@ const OWN: [string, (c: Clip) => boolean][] = [
   ['blend mode', (c) => c.blend !== 'normal'],
   ['crop', (c) => c.cropL !== 0 || c.cropT !== 0 || c.cropR !== 0 || c.cropB !== 0],
   ['mask', (c) => c.mask !== null],
-  ['effects', (c) => c.effects.length > 0],
+  ['look', (c) => !!lookOf(c)],
+  ['effects', (c) => effectsOf(c).length > 0],
   ['grade', (c) => c.grade !== null && !deepEqual(c.grade, DEFAULT_GRADE)],
   ['keyframes', (c) => Object.values(c.keyframes).some((list) => list.length > 0)],
   ['transitions', (c) => c.type !== 'audio' && (c.transIn !== null || c.transOut !== null)],

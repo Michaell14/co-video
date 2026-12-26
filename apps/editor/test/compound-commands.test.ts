@@ -29,6 +29,7 @@ import {
   makeTrack,
   sequenceOf,
   viewOf,
+  withLook,
   type Clip,
   type ID,
   type OpResult,
@@ -327,8 +328,13 @@ describe('taking a compound clip apart', () => {
     const words: [Partial<Clip>, string][] = [
       [{ opacity: 0.5 }, 'opacity. The clips inside come out without it.'],
       [{ opacity: 1, fadeIn: 10 }, 'fades. The clips inside come out without them.'],
+      // A look is one of the effects in the document only. The inspector lists it by itself.
       [
-        { opacity: 0.5, fadeIn: 0, blend: 'add' },
+        { fadeIn: 0, ...withLook(store.get().clips[pic], 'winter') },
+        'look. The clips inside come out without it.',
+      ],
+      [
+        { opacity: 0.5, effects: [], blend: 'add' },
         'opacity, blend mode. The clips inside come out without them.',
       ],
     ];
