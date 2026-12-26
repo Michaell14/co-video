@@ -852,6 +852,12 @@ test.describe('library', () => {
         }
       }
     }
+    // At the width it has in the beginning the kinds of transitions take one row of a low window.
+    await page.evaluate(() => (window as any).tandem.ui.getState().set({ leftWidth: 320 }));
+    const kinds = page.locator('.lib__scroll > .chips > .chip');
+    await expect(kinds).toHaveText(['All', 'Dissolve', 'Wipe', 'Motion', 'Stylise', 'Sound']);
+    const tops = await kinds.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().top));
+    expect(new Set(tops).size).toBe(1);
   });
 
   test('draws the tiles that are on the screen, and each of them once', async ({ page }) => {

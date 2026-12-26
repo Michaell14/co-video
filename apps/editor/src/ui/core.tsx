@@ -1927,7 +1927,8 @@ function ToastCard({
   goOn: (id: number, news: ToastNews) => void;
 }) {
   // Its time does not run while the pointer rests on it or the keyboard is on its button: it
-  // must not go from under someone who is reading it or about to press.
+  // must not go from under someone who is reading it or about to press. A press with the pointer
+  // leaves the focus on the button as well, with nobody there who would want it to stay.
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const { until } = t;
@@ -1979,7 +1980,7 @@ function ToastCard({
       data-leaving={leaving ? '' : undefined}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
-      onFocus={() => setFocused(true)}
+      onFocus={(e) => setFocused(e.target.matches(':focus-visible'))}
       onBlur={() => setFocused(false)}
     >
       <svg

@@ -56,6 +56,10 @@
   /* The focus ring of a chip in the first row needs the padding of the list. */
   padding: 0 0 10px;
 }
+/* The kinds of transitions stand in one row in a panel of the usual width, that of sounds with them. */
+.lib__scroll > .chips > .chip {
+  padding: 0 7px;
+}
 /* In a low window what was searched for has the room of the filters, unless one of them is chosen. */
 @media (max-height: 700px) {
   .lib__scroll[data-searched] > .chips:has(> :first-child[aria-pressed='true']) {

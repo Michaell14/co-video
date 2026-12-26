@@ -2139,6 +2139,9 @@ test.describe('toasts', () => {
     await expect(offer).toBeVisible();
     // The same with the keyboard on its button, wherever the pointer has gone.
     await action.focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await expect(action).toBeFocused();
     await page.mouse.move(700, 300);
     await page.waitForTimeout(10_000);
     await expect(offer).toBeVisible();
@@ -2148,6 +2151,44 @@ test.describe('toasts', () => {
     await page.waitForTimeout(5_000);
     await expect(offer).toBeVisible();
     await expect(offer).toHaveCount(0, { timeout: 8_000 });
+  });
+
+  test('go in their time after a press with the pointer, which leaves the focus on them', async ({
+    page,
+  }) => {
+    await sample(page);
+    await page.evaluate(() => (window as any).tandem.cmd.makeShape('vertical'));
+    const toast = page.locator('.toast', { hasText: 'Fill the frame' });
+    const button = toast.getByRole('button', { name: 'Fill the frame' });
+    await button.click();
+    await expect(toast).toContainText('3 clips now fill the frame.');
+    await expect(button).toBeFocused();
+    await page.mouse.move(700, 300);
+    await expect(toast).toHaveCount(0, { timeout: 13_000 });
+  });
+
+  test('do not cover the tip of a button in the one below', async ({ page }) => {
+    await sample(page);
+    await select(page, 'video');
+    await page.evaluate(() => {
+      const { cmd } = (window as any).tandem;
+      // Both offer something, and stay for as long as this needs.
+      cmd.setSpeed(0.5);
+      cmd.makeShape('vertical');
+    });
+    await expect(page.locator('.toast')).toHaveCount(2);
+    await page.locator('.toast').last().getByRole('button', { name: 'Fill the frame' }).hover();
+    const tip = page.locator('.tooltip');
+    await expect(tip).toBeVisible();
+    // It lets the pointer through, and is asked for its place as if it did not.
+    const seen = await tip.evaluate((el: HTMLElement) => {
+      el.style.pointerEvents = 'auto';
+      const tip = el.getBoundingClientRect();
+      const above = document.querySelector('.toast')!.getBoundingClientRect();
+      const [x, y] = [tip.left + tip.width / 2, Math.min(tip.bottom, above.bottom) - 3];
+      return { over: y > above.top, tip: el.contains(document.elementFromPoint(x, y)) };
+    });
+    expect(seen).toEqual({ over: true, tip: true });
   });
 });
 

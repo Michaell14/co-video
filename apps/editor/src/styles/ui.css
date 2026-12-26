@@ -169,7 +169,8 @@
 /* ──────────────────────────────────────────────────────────── tooltips ── */
 .tooltip {
   position: fixed;
-  z-index: 1000;
+  /* Over all there is, the notices as well: one of a button in the lower of two lies on the upper. */
+  z-index: 1200;
   pointer-events: none;
   display: flex;
   align-items: center;
