@@ -118,6 +118,20 @@ describe('probeFile', () => {
   });
 });
 
+describe('a look', () => {
+  const why = (content: BlobPart): Promise<string> =>
+    probeFile(new File([content], 'grade.cube')).then(
+      ({ asset }) => asset.kind,
+      (err: Refusal) => err.kind,
+    );
+  it('is taken only with the table in it that it is used by', async () => {
+    expect(await why(fixture('warm.cube'))).toBe('lut');
+    expect(await why('LUT_1D_SIZE 2\n0 0 0\n1 1 1\n')).toBe('look');
+    expect(await why('LUT_3D_SIZE 2\n0 0 0\n')).toBe('look');
+    expect(await why('')).toBe('empty');
+  });
+});
+
 describe('the size of a drawing', () => {
   it('is the one it gives, in any unit', () => {
     expect(svgSize('200', '100px', null)).toEqual({ width: 200, height: 100 });
