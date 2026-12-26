@@ -180,6 +180,36 @@ describe('a step', () => {
     p.dispose();
   });
 
+  it('wakes the sound of a page on which nothing has been played yet, and so does a drag', async () => {
+    const p = player();
+    p.step(1);
+    await settled();
+    const woken = vi.spyOn(ctx as unknown as { resume: () => Promise<void> }, 'resume');
+    p.step(1);
+    expect(woken).toHaveBeenCalledTimes(1);
+    p.scrub(100);
+    expect(woken).toHaveBeenCalledTimes(2);
+    p.dispose();
+  });
+
+  it('is not made up for later, when the mix was not ready yet and something plays by then', async () => {
+    const p = player();
+    p.step(1);
+    p.play();
+    await settled();
+    await on(0.3);
+    expect(insides(p).graph.isReady).toBe(true);
+    expect(heard()).toHaveLength(0);
+    p.dispose();
+    // Of several steps before it is ready the last one is where the playhead is.
+    const q = player();
+    for (let i = 0; i < 4; i++) q.step(1);
+    await settled();
+    await on(0.2);
+    expect(heard().map((n) => Math.floor(frameOf(n)))).toEqual([4]);
+    q.dispose();
+  });
+
   it('is of the file as it is by now, when that has only just come', async () => {
     const p = player();
     p.step(1);
@@ -314,6 +344,71 @@ describe('backwards, slowly and fast', () => {
     p.setMuted(false);
     await on(0.1);
     expect(drawn.length).toBeGreaterThan(muted);
+    p.dispose();
+  });
+});
+
+describe('what plays forwards', () => {
+  it('is the mix itself up to twice the speed, and pieces of it at their own pitch beyond that', async () => {
+    const p = player();
+    p.shuttle(1);
+    await on(0.3);
+    p.shuttle(1);
+    await on(0.3);
+    expect(p.getState().rate).toBe(2);
+    expect(heard()).toHaveLength(0);
+    const counted = vi.spyOn(insides(p).graph, 'count');
+    p.shuttle(1);
+    await on(0.3);
+    expect(p.getState().rate).toBe(4);
+    expect(heard().length).toBeGreaterThan(0);
+    expect(heard().every((n) => n.playbackRate.value === 1 && !backwards(n))).toBe(true);
+    expect(counted.mock.calls.every(([yes]) => !yes)).toBe(true);
+    // What is played at its own speed counts for how loud the film is, and nothing else does.
+    p.play(1);
+    expect(counted).toHaveBeenLastCalledWith(true);
+    p.play(4);
+    expect(counted).toHaveBeenLastCalledWith(false);
+    p.dispose();
+  });
+
+  it('does not begin its pieces anew because it is made louder or softer', async () => {
+    const p = player();
+    p.seek(1500);
+    p.shuttle(-1);
+    await on(0.3);
+    const run = vi.spyOn(insides(p).pieces, 'run');
+    p.setVolume(0.4);
+    p.setVolume(1.2);
+    expect(run).not.toHaveBeenCalled();
+    p.setMuted(true);
+    p.setMuted(false);
+    expect(run).toHaveBeenCalledTimes(1);
+    p.dispose();
+  });
+
+  it('is as loud as it was set before there was anything to be heard', async () => {
+    const p = player();
+    p.setVolume(0.3);
+    p.step(1);
+    await settled();
+    const { monitor } = insides(p).graph as unknown as { monitor: FakeNode };
+    expect(monitor.gain.events.map((e) => [e[0], e[1]])).toContainEqual(['target', 0.3]);
+    p.dispose();
+  });
+
+  it('is on the meter while it plays or is dragged through, and the meter is empty at rest', async () => {
+    const p = player();
+    p.step(1);
+    await settled();
+    vi.spyOn(insides(p).graph, 'masterLevels').mockReturnValue([0.5, 0.4]);
+    expect(p.levels().master).toEqual([0, 0]);
+    p.scrub(100);
+    expect(p.levels().master).toEqual([0.5, 0.4]);
+    p.scrub(null);
+    expect(p.levels().master).toEqual([0, 0]);
+    p.play();
+    expect(p.levels().master).toEqual([0.5, 0.4]);
     p.dispose();
   });
 });

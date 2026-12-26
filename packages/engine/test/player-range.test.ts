@@ -115,7 +115,8 @@ describe('playing with a marked range', () => {
     p.setLoop(true);
     p.seek(120);
     p.play();
-    expect(Math.max(...on(p, 25))).toBeLessThan(130);
+    const seen = on(p, 25);
+    expect([Math.min(...seen), Math.max(...seen)]).toEqual([120, 129]);
     // More film behind the in point: it is in the range, and nobody has to mark it again.
     p.setProject(film(160));
     p.seek(125);

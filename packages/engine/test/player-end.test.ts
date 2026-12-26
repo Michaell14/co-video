@@ -170,3 +170,36 @@ describe('the end that is played to is moved while it plays', () => {
     p.dispose();
   });
 });
+
+describe('what plays the mix and what plays pieces of it', () => {
+  /** What is scheduled at this moment, or sounds, and nobody has stopped. */
+  const under = (): FakeNode[] =>
+    ctx.made.filter(
+      (n: FakeNode) =>
+        n.kind === 'source' &&
+        !!n.started &&
+        !!n.buffer &&
+        n.started.when + n.buffer.duration > ctx.currentTime &&
+        n.stopsAt === Infinity,
+    );
+
+  it('are never heard together, whichever of them follows the other', async () => {
+    const p = await round({ in: 0, out: 2000 });
+    for (const go of [
+      () => p.play(4),
+      () => p.play(1),
+      () => p.play(-1),
+      () => p.play(2),
+      () => p.play(0.25),
+      () => p.play(1),
+      () => p.scrub(900),
+    ]) {
+      await on(0.3);
+      const before = under();
+      expect(before.length).toBeGreaterThan(0);
+      go();
+      expect(before.every((n) => n.stopsAt <= ctx.currentTime + 0.05)).toBe(true);
+    }
+    p.dispose();
+  });
+});
