@@ -152,6 +152,13 @@ plain ASCII, which `pnpm build:hosted` checks.
 
 `docs/ARCHITECTURE.md` explains how the pieces fit together and why.
 
+`docs/GUIDE.md` is for the people who use Tandem, many of whom have never opened a command window. It
+quotes what the screens and the share command say when something goes wrong, so a message that changes
+has to change there too: `scripts/test/docs.test.ts` compares them, and follows the links between the
+documents, the editor and the website. The guide's pictures, `docs/images/guide-*.webp`, show the build
+of the free site in Chromium at two pixels to one, with the sample project and with made-up
+names. Take new ones when those screens change.
+
 ## Adding an effect or a transition
 
 Effects and transitions are data. Append an entry to `packages/core/src/effects.ts` (or

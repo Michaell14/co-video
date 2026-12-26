@@ -10,21 +10,59 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> ·
+  <a href="https://michaell14.github.io/co-video/app/"><b>Open the editor</b></a> ·
+  <a href="docs/GUIDE.md"><b>Guide</b></a> ·
+  <a href="#development">Development</a> ·
   <a href="#what-it-does">Features</a> ·
   <a href="#self-hosting">Self-hosting</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
+## Use it
+
+**On your own.** [Open the editor](https://michaell14.github.io/co-video/app/) in Chrome or Edge and
+begin. Nothing to install, no account, no cost. Your projects stay in your browser.
+
+**With friends.** They open the project from your computer. Friends need nothing but the link.
+
+1. Press **Share** in the editor. It shows a line that starts a small, free program on your computer.
+   This is the one for Windows:
+
+   ```powershell
+   irm https://michaell14.github.io/co-video/share.ps1 | iex
+   ```
+
+   And this is the one for a Mac and for Linux:
+
+   ```bash
+   curl -fsSL https://michaell14.github.io/co-video/share.sh | sh
+   ```
+
+2. Paste it into PowerShell on Windows, or into a terminal on a Mac or Linux, and press Enter. The
+   first time it asks if it may download what it needs. Then a page opens in your browser. Press
+   **Connect** there, and **Allow** when the browser asks.
+3. Go back to your project, press **Share this project**, and send the link to your friends.
+
+The [guide](docs/GUIDE.md#edit-with-friends) shows every step with pictures. It also says
+[what the line does](docs/GUIDE.md#what-the-line-does), how to remove it again, and
+[what to do when something goes wrong](docs/GUIDE.md#when-something-goes-wrong). Working together
+every day? [Use a fixed address](docs/GUIDE.md#an-address-that-stays-the-same).
+
+**On your own server.** One Node process or a Docker container serves the editor and keeps the
+projects, so that they are there while your computer is off. See [self-hosting](#self-hosting).
+
 ![The Tandem editor](docs/images/editor.webp)
 
 Tandem is free, MIT-licensed, has no accounts and no watermark. Decoding, compositing, grading and
-encoding all happen on your own machine through WebCodecs and WebGL2. The optional server relays
-edits between collaborators and keeps a project's media for them to stream. Footage goes to that
-server and nowhere else, and with no server it never leaves your device.
+encoding all happen on your own machine through WebCodecs and WebGL2. As long as you do not share a
+project, your footage never leaves your device. A project you share is kept by a server, which relays
+edits between the people in it and has the media for them to stream. That server is your own computer,
+or one you run. When you share from your computer in the usual way, what you and your friends send each
+other goes through Cloudflare. The guide says [what that means](docs/GUIDE.md#who-can-get-in) and how
+to do without it.
 
-## Quick start
+## Development
 
 ```bash
 git clone https://github.com/michaell14/co-video.git
@@ -53,6 +91,17 @@ VITE_EDITOR_URL=http://localhost:5199/ pnpm dev:site
 
 No server? The editor also works entirely offline: `pnpm dev:editor` gives you a local-only editor
 with projects stored in your browser.
+
+To share projects from this copy with other people, run
+
+```bash
+pnpm share
+```
+
+It builds everything, starts the server on your computer, gets it a web address and opens the editor.
+For the address it uses `cloudflared`, and asks before it downloads that. It ends with its window.
+[Sharing from a computer](apps/server/README.md#sharing-from-a-computer) has the options, and
+[the guide](docs/GUIDE.md#from-a-copy-of-the-repository) says what is different for your friends.
 
 ## What it does
 
@@ -236,6 +285,8 @@ with projects stored in your browser.
   and editors can delete a version in the version history
 - Offline-first: the editor is an installable web app that opens with no network, projects and
   media live on your device, and changes merge when you reconnect
+- A project can be shared from a computer at home as well as from a server: one line starts a small
+  server there and gets it a web address. The [guide](docs/GUIDE.md#edit-with-friends) has the steps
 - Media syncs itself — originals upload in resumable chunks and collaborators stream them
   immediately while a local copy downloads in the background. A transfer the network interrupted is
   tried again by itself, or at once from the media pool
@@ -411,7 +462,9 @@ hardware-accelerated paths in particular vary by platform.
 
 ## Self-hosting
 
-One small Node process serves the website, the editor and the collaboration API.
+One small Node process serves the website, the editor and the collaboration API. To share a project
+now and then you do not need to set this up: [the line above](#use-it) runs the same server on your
+own computer for as long as you share.
 
 ```bash
 pnpm build
@@ -483,6 +536,12 @@ CORS_ORIGIN=https://edit.example.com pnpm start
 [`apps/server/README.md`](apps/server/README.md#the-editor-on-another-origin) has the details,
 among them what such a host has to do that the bundled server does by itself.
 
+The website and an editor that has no server of its own, as at `michaell14.github.io/co-video`, are
+built by `pnpm build:hosted --url <address>` into a folder of plain files. GitHub Pages can publish
+them for free. The guide says
+[what to press for that](docs/GUIDE.md#put-a-copy-of-the-site-online), in this repository and in a
+fork.
+
 ## Testing
 
 ```bash
@@ -490,6 +549,7 @@ pnpm typecheck
 pnpm test         # unit tests: model, edit operations, colour math, server, editor logic
 pnpm test:e2e     # Playwright: editor + server + render engine in Chromium
 pnpm test:smoke   # the production build, served by the built server, in a browser
+pnpm test:hosted  # the free site, served the way GitHub Pages does it, in a browser
 ```
 
 The end-to-end suite drives the real application: it edits with the mouse, exports through the

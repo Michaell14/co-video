@@ -1,0 +1,725 @@
+# Guide
+
+Tandem is a video editor that runs in a browser tab. This guide begins at the beginning. You need no
+experience with commands or servers for the first five parts. What a server or a site of your own
+takes is further down.
+
+**To use it**
+
+1. [Edit on your own](#edit-on-your-own)
+2. [Edit with friends](#edit-with-friends)
+3. [Join a friend's project](#join-a-friends-project)
+4. [Good to know](#good-to-know): where your projects are, copies, taking a link back
+5. [When something goes wrong](#when-something-goes-wrong), by the words on your screen
+
+**To look closer**
+
+6. [What the line does](#what-the-line-does), and how to remove it again
+7. [An address that stays the same](#an-address-that-stays-the-same)
+8. [A server of your own](#a-server-of-your-own)
+9. [Put a copy of the site online](#put-a-copy-of-the-site-online)
+10. [What it costs, and the limits](#what-it-costs-and-the-limits)
+11. [What has been tried, and what has not](#what-has-been-tried-and-what-has-not)
+
+## Edit on your own
+
+You need a computer with **Chrome** or **Edge**. There is nothing to install and no account.
+
+1. Open **<https://michaell14.github.io/co-video/app/>**.
+
+   You see the words “Start cutting.” and four shapes.
+
+   ![The first page of the editor, with four shapes to choose from](images/guide-home.webp)
+
+2. Press **Landscape**. It is the shape of a television. For a phone held upright, press
+   **Vertical**.
+
+   The editor opens. The row at the top, “First edit”, always says what to do next.
+
+   ![The empty editor. On the left the button Import media, at the bottom the empty timeline](images/guide-editor.webp)
+
+3. Press **Import media** on the left and choose videos, pictures or music from your computer. You
+   can also drop files anywhere in the window. To try it without files of your own, press **Load a
+   sample project**.
+
+   Your files appear on the left. The sample project is already cut, so you can skip step 4 with it.
+
+4. Drag one of them down to the timeline, the wide area at the bottom.
+
+   It becomes a **clip**, a coloured bar. The longer the bar, the longer the clip.
+
+5. Press the space bar, or the round button under the picture. Press it again to stop.
+
+   The video plays, and the green line moves along the timeline.
+
+6. Press <kbd>S</kbd> on your keyboard.
+
+   The clips under the green line are cut in two. To take a piece out, click it and press
+   <kbd>Shift</kbd>+<kbd>Delete</kbd>: what follows moves up. To make a clip shorter or longer, drag
+   one of its ends.
+
+   ![The sample project, cut at the green line](images/guide-first-edit.webp)
+
+7. Press <kbd>T</kbd>, type something, and press <kbd>Esc</kbd>.
+
+   Your words stand over the picture.
+
+8. Press **Export** at the top right, then **Export** at the bottom of the window that opens.
+
+   Chrome and Edge ask where to put the file. When it is done you read “Export complete”. That file
+   is your video.
+
+Did something go wrong? <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back the last step, and the one before it
+when you press it again (<kbd>Cmd</kbd>+<kbd>Z</kbd> on a Mac). You never have to save. Everything
+you do is kept in this browser, and the project is on the first page when you come back.
+
+The menu at the top left has **Guide**, a short version of this page, and **Keyboard shortcuts**.
+
+## Edit with friends
+
+Your friends open the project from your computer. For that, your computer runs a small program while
+you work together. It is free. Neither you nor your friends need an account, and your friends
+install nothing.
+
+You need:
+
+- a computer with Windows, a Mac or Linux, with Chrome or Edge
+- your project open in the editor, in that same browser
+- about 200 MB of room on the disk, and room for a second copy of the videos in the project
+
+### The first time
+
+1. Press **Share** at the top right of the editor.
+
+   You see “Edit this with friends” and three steps. Your system is chosen already. If it is the
+   wrong one, press the right one.
+
+   <img src="images/guide-share.webp" width="520" alt="The window Edit this with friends, with the
+   steps for Windows" />
+
+2. Open the command window. That is a window you type or paste a line into.
+
+   | On      | Do this                                                              |
+   | ------- | -------------------------------------------------------------------- |
+   | Windows | Press the Windows key, type `powershell`, press Enter                |
+   | Mac     | Press <kbd>Cmd</kbd>+<kbd>Space</kbd>, type `Terminal`, press Return |
+   | Linux   | Open a terminal                                                      |
+
+   A window opens with a little text and a mark that waits for you.
+
+3. Go back to the editor and press **Copy** beside the line. Then paste it into the command window
+   and press Enter. (<kbd>Ctrl</kbd>+<kbd>V</kbd> pastes on Windows, <kbd>Cmd</kbd>+<kbd>V</kbd> on
+   a Mac, and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> in most windows on Linux.)
+
+   This is the line for Windows:
+
+   ```powershell
+   irm https://michaell14.github.io/co-video/share.ps1 | iex
+   ```
+
+   And this is the one for a Mac and for Linux:
+
+   ```bash
+   curl -fsSL https://michaell14.github.io/co-video/share.sh | sh
+   ```
+
+   [What the line does](#what-the-line-does) says exactly what this fetches and where it goes.
+
+4. The first time, the window asks whether it may download what it needs:
+
+   ```
+   Tandem needs two programs, once. Both are free and need no account:
+   - Node.js, which runs it, from nodejs.org. About 50 MB.
+   - cloudflared, from Cloudflare. It gives this computer a web address that your friends can
+     open. About 40 MB.
+   While you share, what you and your friends send each other passes through Cloudflare, under
+   its terms: https://www.cloudflare.com/website-terms/
+
+   Everything goes into C:\Users\Mia\.tandem, your projects as well.
+   Nothing else on your computer changes. To remove it later, delete that folder.
+   Download them? Press Enter for yes, or type n for no:
+   ```
+
+   Press Enter. If your computer has one of the two already, the question is only about the other.
+   If it has both, there is no question. Nothing asks for the password of your computer.
+
+   The window tells you what it is doing. How long that takes depends on your internet. Wait until
+   you read this:
+
+   ```
+   Tandem is sharing from this computer.
+
+   1. A page has opened in your browser. Press Connect there.
+   2. Press Share in the editor. The link for your friends comes from there.
+   ```
+
+   Leave this window open for as long as you work together. You can make it small.
+
+5. A page has opened in your browser. Press **Connect**.
+
+   <img src="images/guide-connect.webp" width="600" alt="The page Connect this browser to your
+   computer, with the button Connect" />
+
+   If it opened in another browser than the one you edit in, see [the page opened in the wrong
+   browser](#in-the-browser).
+
+6. Your browser asks whether this site may “Access other apps and services on this device”. Press
+   **Allow**. It means the program you have just started.
+
+   ![The browser's question at the top of the window, with the buttons Block and Allow](images/guide-allow.webp)
+
+   Some browsers do not ask, and that is fine. The page now says “Your computer is connected”. You
+   can close it.
+
+7. Go back to the tab with your project. The window there has changed by itself. Write the name your
+   friends should see, and press **Share this project**.
+
+   <img src="images/guide-connected.webp" width="520" alt="The window Your computer is connected,
+   with a field for the name and the button Share this project" />
+
+8. Press **Copy link**. Then send the link to your friends, in whatever way you write to them: go
+   there and paste it.
+
+   <img src="images/guide-link.webp" width="520" alt="The window Share project, with the link and
+   the button Copy link" />
+
+   With **Can edit** your friends can change everything. **Can comment** and **Can view** give links
+   for people who should only write comments, or only watch. Choose first, then copy.
+
+That is all. When somebody opens the link, you see their name and their pointer, and each of you
+sees every change at once.
+
+### The next day
+
+1. Open the command window again. Press the arrow-up key until the line is there, or copy it from
+   **Share** in the editor. Press Enter.
+
+   It asks nothing this time. A page opens in your browser and connects by itself.
+
+2. Press **Copy new link** beside your project. At the bottom you read that the link is copied. Send
+   it to your friends.
+
+   <img src="images/guide-next-day.webp" width="600" alt="The page Your computer is connected, with
+   Copy new link beside the project" />
+
+Why a new link? Your computer gets another web address each time you start this, so the link of
+yesterday leads nowhere. If you work together every day, use
+[an address that stays the same](#an-address-that-stays-the-same).
+
+What your friends changed in the meantime is not lost. It waits in their browser and arrives when
+they open the new link in the same browser.
+
+### While you share
+
+- **Your computer has to stay awake.** When it sleeps, your friends lose the connection. Those who
+  may change things can go on, and everything comes together when the computer is awake again.
+  Before a long session, look into the power settings of your computer and switch sleep off. A
+  laptop mostly sleeps when you close the lid.
+- **Your friends get the videos from you.** How fast that goes depends on your upload. At 10 Mbit/s,
+  one gigabyte takes about 13 minutes, and as long again for each further friend. They can begin
+  before everything has arrived.
+- **You can go on without sharing.** Close the window, and edit alone as long as you like. Your
+  changes reach your friends the next time you share.
+
+### Stop sharing
+
+Close the command window, or press <kbd>Ctrl</kbd>+<kbd>C</kbd> in it. A Mac may ask whether to end
+what runs in the window: yes. Nobody can open the project from your computer after that. Your
+project stays where it is, and so do the copies your friends have.
+
+## Join a friend's project
+
+1. Open the link on a computer, in Chrome or Edge.
+
+   You are in the project. Above it stands whose it is and what you may do.
+
+   ![The project as a friend sees it first. The row at the top says: You are in Holiday film, shared by Mia](images/guide-friend.webp)
+
+2. Write your name, so that the others know who you are, and press **Got it**.
+
+There is nothing to install, and you need no account.
+
+- **The link came to your phone?** Open it there and press **Send the link to myself**, or send the
+  message it came in to yourself. Do not copy the address at the top of the browser once the project
+  is open: the part that lets you in has been taken out of it.
+- **The link decides what you may do**: change everything, write comments, or only watch. To be
+  allowed more, ask for another link.
+- **You can go on when your friend is away.** A copy of the project stays in your browser. If you
+  may change things, your changes wait there, and the top of the window says “Not connected: changes
+  kept here”. They are sent when you are connected again.
+- **Were you sent a new link?** Open it in the same browser as before. Your changes come along.
+- **To leave**, close the tab. To remove the copy from your computer, open the menu of the project
+  on the first page and press **Delete from this device…**.
+
+## Good to know
+
+### Where your projects are
+
+In your browser, on your computer. Nobody else has them, not even this website. That has a price:
+
+- They are not in another browser, and not on another computer.
+- If you clear your browsing data, projects that are only there are gone. So are the ones in a
+  private or incognito window when you close it.
+- A project you share is on your computer a second time, with its videos, in a folder named
+  `.tandem` in your user folder. The people you share it with have it in their browser as well.
+
+### Keep a copy
+
+Press the menu at the top left and then **Save project file**. You get a small file with your whole
+edit. **The videos are not in it.** Keep those yourself, where you keep your other files.
+
+To go on from it, press **Open project file…** on the first page. A video that is missing is grey
+and has a crossed-out cloud. Right-click it, press **Relink media…** and choose the file.
+
+### Move to another browser or a new computer
+
+Projects do not move by themselves. There are two ways:
+
+- **With a project file**, as above. It works for every project. You choose each video once more.
+- **With a link**, for a project you share. While the old computer is sharing, open a link with
+  **Can edit** in the new browser, and wait until the videos have arrived. Then go to the first page
+  there, open the menu of the project and press **Duplicate**. The copy belongs to the new browser,
+  and you can share it from there.
+
+Copying the folder `.tandem` to a new computer is not enough by itself. The projects are in it, but
+the new browser does not know them, and a link with an old web address does not open them. Only with
+[a domain of your own](#with-a-domain-of-your-own) it is: let the name lead to the new computer,
+start sharing there, and open a link you have sent before.
+
+**A computer that broke** takes its copies with it. But everybody who had the project open has a
+copy of the edit in their browser. One of them can press **Duplicate** and share that copy.
+
+### A link is a key
+
+Whoever has the link gets in, also when somebody else passed it on. There are no passwords and no
+accounts that could stop them. So:
+
+- **One link alone cannot be taken back.** Closing the command window shuts everybody out for the
+  moment.
+- **To shut somebody out for good**, go to the first page, open the menu of the project and press
+  **Duplicate**. Share the copy with the others. Then press **Delete for everyone…** in the menu of
+  the old one, while you are sharing.
+- **What people have on their computer stays there.** Nobody can take back a copy.
+
+The address in the command window is another kind of key. It lets a browser store projects on your
+computer. It is for your own browser, so do not send it to anyone. If you did, start sharing once
+with `--new-key` ([how to add an option](#options)): the old one then ends.
+
+### Make room on the disk
+
+A shared project is on your disk twice: in the browser, and in `.tandem`. **Delete for everyone…**
+removes the second copy and asks whether to keep the project on this device. Do it while you are
+sharing.
+
+## When something goes wrong
+
+Look for the words you see.
+
+### In the command window
+
+**'irm' is not recognized as an internal or external command**<br />
+You are in another command window of Windows. Close it, press the Windows key, type `powershell` and
+press Enter. Then paste the line again.
+
+**command not found**, with the word `irm`<br />
+That is the line for Windows. On a Mac and on Linux, take the one that begins with `curl`.
+
+**This is the line for Mac and Linux. On Windows, open PowerShell and enter this one:**<br />
+You are on Windows, in a window such as Git Bash. Do what it says.
+
+**running scripts is disabled on this system**<br />
+You have downloaded the file `share.ps1` and tried to start it. Windows does not allow that by
+default. Paste the line instead: it runs without a file.
+
+**command not found**, with the word `curl`<br />
+Some Linux systems have no `curl`. This line does the same with `wget`:
+
+```bash
+wget -qO- https://michaell14.github.io/co-video/share.sh | sh
+```
+
+**Tandem could not be fetched from …**<br />
+Is the computer on the internet? In a hotel or on a train you may have to sign in on a web page
+first. Then try again.
+
+**Nothing was downloaded.**<br />
+You typed `n`. Start it again and press Enter, or use one of the ways it lists.
+
+**cloudflared could not be downloaded**, or it disappears after the download<br />
+Try again in a moment. If it happens each time, a virus scanner or your company's network may be
+holding it back. You can install it yourself, from Cloudflare:
+`winget install Cloudflare.cloudflared` on Windows, `brew install cloudflared` on a Mac that has
+Homebrew.
+
+**The file that arrived is not the one Cloudflare has published**, or **… nodejs.org has
+published**<br />
+The download was changed or damaged on its way. Nothing of it was kept. Try again. If it happens
+again, try from another network.
+
+**There is no web address yet. This goes on trying until there is one.**<br />
+Leave the window open for a few minutes. If nothing changes, the network may not allow it. Networks
+of schools and companies often do not. Try from another one, such as your phone's.
+
+**Your web address has stopped working. This goes on trying until there is one again.**<br />
+Wait. The window says when it works again, and whether the links you sent still do. If it says “Your
+address has changed”, go to **Share** and send your friends the new link.
+
+**Tandem is sharing from this computer already (port 8788).**<br />
+There is another command window in which it runs. Use that one, or close it and paste the line
+again.
+
+**Another program on this computer uses port 8788, which Tandem needs.**<br />
+A port is a numbered door of your computer, and only one program can stand in it. Do what the window
+says. If you change the number, use the same one every time from then on.
+
+**There is no room left on the disk.** or **The disk is full**<br />
+Make room. In the first case start it again. In the second leave the window open: it goes on trying,
+and what you have changed is still in your browser.
+
+**The Node.js from nodejs.org does not run on this computer**, or there is no **Node.js for this
+kind of computer**<br />
+The system may be too old, or have 32 bits. On Linux your package manager may have a Node.js for it,
+in version 20 or newer. On Alpine Linux that is `apk add nodejs`. Install it, then paste the line
+again.
+
+**Something else?** The file `tunnel.log` in [the folder `.tandem`](#where-it-goes) has more about
+the last start. You can ask in [the issues](https://github.com/michaell14/co-video/issues). The keys
+in that file are blanked out, but look through it before you show it to anybody.
+
+### In the browser
+
+**No page opened, or it opened in the wrong browser**<br />
+Your projects are in the browser you edit in, so that is the one to connect. The command window
+shows a long address with `#/connect` in it. Copy all of it, and open it in the browser with your
+project. You can also paste it into **Share** there, under “Nothing happened?”.
+
+**The browser does not allow it yet**<br />
+Block was pressed, now or some time ago. Press the icon to the left of the address, switch on **Apps
+on device**, come back to the page and press **Try again**. In Chrome 142 to 144 the switch is named
+“Local network access”.
+
+![The little window behind the icon to the left of the address, with the switch Apps on device](images/guide-allow-again.webp)
+
+**Not connected yet**<br />
+The browser's question was closed without an answer. Press **Try again** and then **Allow**. Or
+press **Connect over the internet instead**: that works as well, but your videos go out and come
+back, so large files take longer.
+
+**The sharing program does not answer**<br />
+Is the command window still open? If not, paste the line again. It opens a new page like this one.
+
+**This address is out of date**<br />
+Your computer has made a new key since. Copy the address that the command window shows now.
+
+**This link does not belong to the sharing that runs on this computer**<br />
+You have opened an old page, or somebody sent you this link. Use the page that opened last. Do not
+use a link of this kind from somebody else.
+
+**Share from this program from now on?**<br />
+The program that runs keeps its projects in another place than the one you used before. Did you
+delete or move the folder `.tandem`, or start with other options? If you want the projects you have
+shared before, press **Cancel** and start it the way you did then. If not, press **Share from this
+one**.
+
+**There are no projects in this browser**<br />
+You have connected another browser than the one you edit in. Press **Copy this address**, and open
+it in the right one.
+
+**Sharing is not running**, or **Not shared right now**<br />
+The command window is closed, or the computer was asleep. Paste the line again. You can go on
+editing meanwhile.
+
+**This browser cannot edit video**<br />
+Use a recent Chrome, Edge or Brave.
+
+### At your friends'
+
+**Mia’s computer is not reachable**<br />
+Her computer is off or asleep, or she has started sharing again and there is a new link. The page
+goes on trying. **Copy a message for Mia** gives you a text to send her.
+
+**This link is not complete**<br />
+Somebody copied the address from the top of the browser. Ask for the link from **Share**.
+
+**Someone shares projects from here** in place of the project<br />
+The bare web address of your computer was opened, without a link. Ask for the link from **Share**.
+
+**The page does not open at all, or never gets further**<br />
+The network they are in may block the address. Schools and companies often do. Let them try with
+another one.
+
+## What the line does
+
+You paste a line from a website into a window that can do anything on your computer. You are right
+to ask what it does before you press Enter.
+
+### Step by step
+
+`irm` and `curl` fetch a script, and `iex` and `sh` run it. You can read it first. It is
+[`scripts/share.ps1`](../scripts/share.ps1) for Windows and
+[`scripts/share.sh`](../scripts/share.sh) for Mac and Linux. When the site is built, its own address
+is filled in, and nothing else is changed. The script does this:
+
+1. **It looks for Node.js**, the program that runs Tandem, in version 20 or newer. If you have it,
+   it is used as it is. If not, the script asks you. Then it fetches version 24 from
+   `https://nodejs.org/dist/`, compares its SHA-256 with the list `SHASUMS256.txt` from the same
+   place, and puts it into the folder `.tandem`. When the two are not the same, nothing is kept.
+2. **It fetches the newest Tandem**, one file of about half a megabyte, `share.mjs`, from the same
+   site as the script. There is no second place to compare it with. The script only looks whether
+   the file is whole. Without internet it takes the one from last time.
+3. **It starts that file.** What is in it can be read in [`apps/server/src`](../apps/server/src),
+   and the part about sharing in the folder [`share`](../apps/server/src/share) there.
+
+The program then does this:
+
+4. **It looks for cloudflared**, a program by Cloudflare that gives your computer a web address. If
+   you have it, it is used as it is. If not, it asks you, unless you have just said yes to the
+   script. It fetches the newest one from [Cloudflare's own releases on
+   GitHub](https://github.com/cloudflare/cloudflared/releases) and compares its SHA-256 with the one
+   GitHub names. If GitHub names none, the window says that it could not be checked. After 60 days
+   it is replaced by a newer one.
+5. **It starts a small server** on your computer, and cloudflared leads the web address there.
+6. **It opens your browser** at the page with the button **Connect**.
+7. **It looks every 15 seconds** whether your web address still works, and gets another one if not.
+   For that it asks at `1.1.1.1`, and to tell whether your computer is online at all also at
+   `8.8.8.8` and `9.9.9.9`.
+
+It asks for no password and needs no administrator. It installs nothing in your system, does not
+start by itself with your computer, and ends when you close the window.
+
+### Where it goes
+
+Everything is in one folder: `C:\Users\YOUR-NAME\.tandem` on Windows, `.tandem` in your home folder
+on a Mac and on Linux. Names that begin with a dot are hidden on a Mac and on Linux. In the Finder,
+<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>.</kbd> shows them.
+
+| In `.tandem`      | What it is                                                             |
+| ----------------- | ---------------------------------------------------------------------- |
+| `data`            | the projects you share, with their videos, and the keys to them        |
+| `app`             | `share.mjs`, Tandem itself                                             |
+| `node`            | Node.js, if your computer had none                                     |
+| `bin`             | cloudflared, if your computer had none                                 |
+| `tunnel.log`      | what happened since the last start, at most 5 MB, keys blanked out     |
+| `address`         | the web address you had last                                           |
+| `cloudflared.yml` | an empty file, so that settings you have for cloudflared do not mix in |
+
+The folder is closed to other users of the computer.
+
+### Who can get in
+
+- The server only listens inside your computer. Nobody in your Wi-Fi reaches it. The way in is the
+  web address.
+- At that address, a project opens only with a link to it. Without one, a visitor learns that
+  somebody shares projects from here, and nothing about them.
+- Whoever has a link to one project gets into that project, and into nothing else on your computer.
+- **Cloudflare can read along.** The connection is encrypted, but Cloudflare decrypts it on its way,
+  as it does for every website behind it. If you do not want that, use
+  [an address of your own](#with-a-domain-of-your-own).
+- **You trust this site.** It decides at every start what the line runs. That is the GitHub account
+  `michaell14`, and what is published from this repository. If you would rather run what you have
+  read, use a [copy of the repository](#from-a-copy-of-the-repository).
+
+[The security model](../apps/server/README.md#security-model) has all of this in detail.
+
+### Remove it again
+
+1. Close the command window.
+2. Delete the folder `.tandem`. This also deletes the copies of the projects you share from this
+   computer. What is in your browser stays.
+
+   On Windows, in PowerShell:
+
+   ```powershell
+   Remove-Item -Recurse -Force "$env:USERPROFILE\.tandem"
+   ```
+
+   On a Mac and on Linux:
+
+   ```bash
+   rm -r ~/.tandem
+   ```
+
+3. To take back the permission in the browser, open the editor, press the icon to the left of the
+   address and switch off **Apps on device**.
+
+Nothing else is left. Node.js and cloudflared were only in that folder, unless you had them before.
+
+### Options
+
+Options go behind the line. On Windows the line then looks a little different. To see all of them:
+
+```powershell
+& ([scriptblock]::Create((irm https://michaell14.github.io/co-video/share.ps1))) --help
+```
+
+On a Mac and on Linux:
+
+```bash
+curl -fsSL https://michaell14.github.io/co-video/share.sh | sh -s -- --help
+```
+
+**To keep the projects on another disk**, add `--data` and a folder, every time: `--data D:\Tandem`
+or `--data /Volumes/Disk/Tandem`. If you have shared before, first close the command window and move
+everything that is in `.tandem/data` into that folder. The links and projects then go on as before.
+
+## An address that stays the same
+
+With the plain line you get another web address at every start, and your friends need another link.
+If you work together often, you can have one that stays.
+
+### With Tailscale
+
+[Tailscale](https://tailscale.com) is a company like Cloudflare. Its free plan is enough. **You**
+need an account there. Your friends do not.
+
+1. Get Tailscale from <https://tailscale.com/download>, install it and sign in.
+2. Start sharing with this line instead of the usual one.
+
+   On Windows:
+
+   ```powershell
+   & ([scriptblock]::Create((irm https://michaell14.github.io/co-video/share.ps1))) --tunnel tailscale
+   ```
+
+   On a Mac and on Linux:
+
+   ```bash
+   curl -fsSL https://michaell14.github.io/co-video/share.sh | sh -s -- --tunnel tailscale
+   ```
+
+3. The first time, Tailscale may have to be told that this computer can be opened from the internet
+   (it calls this Funnel). The window then says “Tailscale needs something from you first. Open this
+   page:”. Do that and agree. The window goes on by itself.
+
+Use the same line every time. The links you send then keep working, whenever you share.
+
+### With a domain of your own
+
+This is for people who run servers. You need a name that leads to the computer you share from, and a
+proxy there that speaks HTTPS and passes WebSockets on. With [Caddy](https://caddyserver.com) this
+is the whole configuration:
+
+```
+edit.example.com {
+	reverse_proxy localhost:8788
+}
+```
+
+Your router has to let ports 80 and 443 through to that computer. Then start with
+
+```bash
+curl -fsSL https://michaell14.github.io/co-video/share.sh | sh -s -- --url https://edit.example.com --behind-proxy
+```
+
+On Windows, put the same options behind [the longer line](#options). No tunnel is started, and
+Cloudflare is not involved. `--behind-proxy` says that the proxy adds the visitors' addresses in
+`X-Forwarded-For`, as Caddy does. Without it, all visitors together have the limits of one.
+
+The command asks for a minute whether the address leads to it. Many routers do not lead back in to
+their own address. In that case it says so and goes on, and your friends may still reach you.
+
+## A server of your own
+
+If the project should be there while your computer is off, let a server do it. One Node process
+serves the website, the editor and the projects. [Self-hosting](../README.md#self-hosting) in the
+README has it, with Docker and without, and [`apps/server/README.md`](../apps/server/README.md) has
+every setting.
+
+Friends then open the editor at the address of that server. It needs HTTPS. A project you have at
+`michaell14.github.io` does not move there by itself: [take it along as a project
+file](#move-to-another-browser-or-a-new-computer).
+
+### From a copy of the repository
+
+To share from your computer without fetching anything from this site, use a clone. You need Git,
+Node.js 20 or newer and pnpm 10.
+
+```bash
+git clone https://github.com/michaell14/co-video.git
+cd co-video
+pnpm install
+pnpm share
+```
+
+It builds everything first, then does the same as the line: it asks before it downloads cloudflared,
+opens your browser, and stops with the window. Options go behind it:
+`pnpm share --tunnel tailscale`.
+
+There is one difference. Your friends open the editor of your clone, at the web address of that day.
+What they change while you are away stays behind in their browser when the address changes. So use
+an address that stays the same, or add `--editor https://michaell14.github.io/co-video/app/` for the
+editor of this site.
+
+## Put a copy of the site online
+
+This part is for the owner of this repository, and for everybody with a fork. The website and the
+editor can be published for free with GitHub Pages. After that, every push to `main` whose checks
+pass publishes them again.
+
+1. On GitHub, open the repository, then **Settings**, then **Pages**.
+2. Under **Build and deployment**, choose **GitHub Actions** as the **Source**. There is nothing
+   else to fill in.
+3. Push to `main`. If the last run is already through, open **Actions**, choose **CI**, and press
+   **Run workflow** for the branch `main`. In a fork, first press the button in **Actions** that
+   switches the workflows on.
+4. When the job “Publish the free site” is done, the address is on it, and in **Settings**,
+   **Pages**: `https://YOUR-NAME.github.io/YOUR-REPOSITORY/`.
+5. On the first page of the repository, press the wheel beside **About** and put that address into
+   the field **Website**. That is the link most visitors look for.
+
+What to know:
+
+- The default branch has to be `main`. Nothing is published from another one.
+- A private repository on GitHub's free plan has no Pages. The job then ends with a notice and
+  publishes nothing.
+- The address is built into the site, also into the two scripts and the line people paste. A fork
+  has a line of its own. If the address changes, run the workflow again.
+- **Switch Pages on for no other repository of the same account.** For a browser, all of
+  `YOUR-NAME.github.io` is one site. A page of another project there could read what the editor
+  keeps in the browser: projects, links and keys. If you have other pages, give the editor a domain
+  of its own, under **Custom domain** on the same settings page, and tick **Enforce HTTPS**.
+- What people have in their browser belongs to the address. After a change of address, their
+  projects are still at the old one, and links they have sent lead there.
+
+To build the same folder by hand, for any other host of plain files:
+
+```bash
+pnpm build:hosted --url https://video.example.com/ --out dist-hosted
+```
+
+It has to be served over HTTPS, at exactly that address.
+
+In a fork, the links to the source and to this guide still lead to this repository. They are in
+`apps/site/src/lib/links.ts` and `apps/editor/src/features/share/command.ts`.
+
+## What it costs, and the limits
+
+Nothing. There is no paid version and no account at Tandem. What it stands on is free as well, and
+this is what comes with that:
+
+| Part                        | Cost                   | Limits                                                                                                                         |
+| --------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| The editor                  | none                   | your computer does the work, so its speed and its disk count                                                                   |
+| The site, on GitHub Pages   | none, for public repos | about 100 GB of traffic a month, and a site of at most 1 GB. The videos do not pass through it                                 |
+| The web address, Cloudflare | none, no account       | a new address at every start, at most 200 requests at the same time, no promise that it works. Cloudflare means it for testing |
+| The web address, Tailscale  | none, on the free plan | an account for the one who shares, and limits on the traffic that Tailscale sets                                               |
+| Sharing from your computer  | your electricity       | your upload, your disk, and that the computer is awake. One media file can have up to 20 GiB                                   |
+| A server of your own        | what the server costs  | [the ones you set](../README.md#self-hosting)                                                                                  |
+
+Cloudflare, Tailscale and GitHub can change what they give away. If one of them does, the others are
+still there, and so is a server of your own.
+
+## What has been tried, and what has not
+
+Tandem's tests run in Chromium on Linux, the browser that Chrome, Edge and Brave are made from. The
+steps for editing, sharing and joining were followed there one by one, and the pictures are from
+that. Stand-ins on the same computer played Cloudflare and nodejs.org, so the web addresses in the
+pictures are not real ones.
+
+**Not tried yet**, as far as this guide knows: Windows, a Mac, a real web address from Cloudflare or
+Tailscale, a domain with Caddy, Edge, Safari, Firefox, and a real phone. From what is known about
+Safari, it does not let a page talk to a program on the same computer, so there you connect over the
+internet instead, and it deletes what a site has stored after seven days without a visit.
+
+If you try one of these, please [say how it went](https://github.com/michaell14/co-video/issues),
+also when it worked.
