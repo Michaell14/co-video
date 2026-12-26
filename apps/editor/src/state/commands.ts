@@ -735,6 +735,19 @@ function goesUnder(p: Project): boolean {
 }
 
 /**
+ * The same with the two the other way round: who begins with the music has the playhead at the end
+ * of it, and the first picture would come when it is over, after so long of black. It goes over the
+ * sound from the start of that, and the playhead to its end, where the next picture goes.
+ */
+const goesOver = (p: Project): boolean => pictureEnd(p) === 0 && frame() > 0 && frame() === sequenceEnd(p);
+
+/** Say that pictures were put over the sound that was there first (see `goesOver`). */
+function sayOver(pictures: number, name: string): void {
+  const what = pictures === 1 ? `“${name}” lies` : `${pictures} pictures lie`;
+  cmd.sayWithUndo(`${what} over the sound, from its start.`);
+}
+
+/**
  * Say that sounds were put under the picture. The playhead stays at the end of the pictures: the
  * next one goes there, and not after a song that may be longer than all of them.
  */
@@ -1629,7 +1642,13 @@ export const cmd = {
         return;
       }
       const under = opts.frame === undefined && !opts.here && soundAlone(asset, opts.only) && goesUnder(p);
-      const at = opts.frame ?? (under ? timelineStart(p) : frame());
+      const over =
+        opts.frame === undefined &&
+        !opts.here &&
+        !opts.insert &&
+        !soundAlone(asset, opts.only) &&
+        goesOver(p);
+      const at = opts.frame ?? (under || over ? timelineStart(p) : frame());
       let room: ReturnType<typeof roomAt> | null = null;
       let { videoTrackId, audioTrackId } = opts;
       if (opts.insert) {
@@ -1654,6 +1673,7 @@ export const cmd = {
       if (!opts.keepSelection) ui().select(r.created);
       if (under) sayUnder([asset]);
       else if (opts.frame === undefined) cmd.seek(endOf(s.store.get(), r.created));
+      if (over) sayOver(1, asset.name);
     });
   },
   /**
@@ -1685,7 +1705,9 @@ export const cmd = {
     editing((s, p) => {
       const files = assets.filter((a) => a.kind !== 'lut');
       const under = files.length > 0 && files.every((a) => soundAlone(a)) && goesUnder(p);
-      const r = placeAssets(p, files, { frame: under ? timelineStart(p) : frame() });
+      const pictured = files.filter((a) => !soundAlone(a));
+      const over = pictured.length > 0 && goesOver(p);
+      const r = placeAssets(p, files, { frame: under || over ? timelineStart(p) : frame() });
       if (!r.created.length) return;
       s.store.commit(r.edits);
       cmd.selectAdded(p, r.created);
@@ -1696,6 +1718,7 @@ export const cmd = {
       const after = s.store.get();
       const pictures = r.created.filter((id) => after.clips[id].type !== 'audio');
       cmd.seek(endOf(after, pictures.length ? pictures : r.created));
+      if (over) sayOver(pictured.length, pictured[0].name);
     });
   },
   /**

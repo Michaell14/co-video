@@ -129,9 +129,9 @@ at the same time.
   there itself, by `S` for example, plays on without a hole as well
 - Files are added one after another: the playhead goes to the end of what was added or pasted, and the
   viewer shows the last frame there. A sound that is added at the end goes under the film from its
-  start, with a notice and **Undo**; of several files the pictures go end to end and the sounds lie
-  under them. A playhead at rest can also stand past the end, up to ten minutes, to leave a gap on
-  purpose. The timeline stays fitted to the window until you zoom, and `Shift+Z` fits it again
+  start, and the first picture goes over music that was there before it, both with a notice and
+  **Undo**; of several files the pictures go end to end and the sounds lie under them. A playhead at
+  rest can also stand past the end, up to ten minutes, to leave a gap on purpose. The timeline stays fitted to the window until you zoom, and `Shift+Z` fits it again
 - A click selects a gap between two clips and `Delete` closes it. A delete or a trim that leaves one
   in the picture says so and offers “Close gap”; with ripple editing on none is left. The switch is
   remembered

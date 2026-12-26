@@ -103,6 +103,43 @@ describe('adding files at the playhead', () => {
     expect(lane(store, 'V1')).toEqual(['shot 0-120', 'mute 120-180']);
   });
 
+  it('lays the first picture over a song that was there before it, and the next ones after that', () => {
+    const store = empty();
+    const player = open(store);
+    cmd.addAsset(SONG);
+    expect(player.frame).toBe(600);
+    cmd.addAsset(SHOT);
+    expect([lane(store, 'V1'), lane(store, 'A1')]).toEqual([['shot 0-120'], ['song 0-600']]);
+    expect(lane(store, 'A2')).toEqual(['shot 0-120']);
+    expect(said()).toEqual(['“shot.mp4” lies over the sound, from its start.']);
+    expect(player.frame).toBe(120);
+    cmd.addAsset(MUTE);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'mute 120-180']);
+    expect(said()).toHaveLength(1);
+  });
+
+  it('lays several pictures over a song in a row, and only where nobody has chosen another place', () => {
+    const store = empty();
+    const player = open(store);
+    cmd.addAsset(SONG);
+    cmd.addAssets([SHOT, MUTE]);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'mute 120-180']);
+    expect(player.frame).toBe(180);
+    expect(said()).toEqual(['2 pictures lie over the sound, from its start.']);
+    press();
+    expect(lane(store, 'V1')).toEqual([]);
+    cmd.seek(90);
+    cmd.addAsset(SHOT);
+    expect(lane(store, 'V1')).toEqual(['shot 90-210']);
+    store.undo();
+    // What is marked in the source monitor goes where the playhead stands.
+    ui().set({ sourceAsset: SHOT.id, sourceMarks: {} });
+    cmd.seek(600);
+    cmd.addFromSource(false);
+    expect(lane(store, 'V1')).toEqual(['shot 600-720']);
+    ui().set({ sourceAsset: null });
+  });
+
   it('takes back that step alone', () => {
     const store = empty();
     open(store);

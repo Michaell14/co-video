@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import { shot } from './people';
 
 /**
  * What the commands of the timeline leave behind: where the playhead stands after adding and
@@ -198,6 +199,22 @@ test.describe('adding files one after another', () => {
     await seek(page, 200);
     await add(page, 'tone.ogg');
     await expect.poll(() => row(page, 'A2')).toEqual(['tone@200+90']);
+  });
+
+  test('a film that begins with its music gets the first picture over that, and says so', async ({
+    page,
+  }) => {
+    await newProject(page);
+    await importFixtures(page, ['testsrc.mp4', 'testsrc.webm', 'tone.ogg']);
+    await add(page, 'tone.ogg');
+    await expect.poll(() => frame(page)).toBe(90);
+    await add(page, 'testsrc.mp4');
+    await expect(toast(page, '“testsrc.mp4” lies over the sound, from its start.')).toBeVisible();
+    await add(page, 'testsrc.webm');
+    expect(await row(page, 'V1')).toEqual(['testsrc@0+120', 'testsrc@120+120']);
+    expect(await row(page, 'A1')).toEqual(['tone@0+90', 'testsrc@120+120']);
+    expect(await row(page, 'A2')).toEqual(['testsrc@0+120']);
+    await shot(page, 'music-first');
   });
 
   test('several files make a row of pictures with the sounds under them', async ({ page }) => {
