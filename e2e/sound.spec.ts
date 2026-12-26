@@ -319,7 +319,7 @@ test.describe('the master', () => {
     await inPage(page, (t) => {
       t.session.store.commit([{ op: 'updateTrack', id: 'a2', patch: { muted: true } }]);
     });
-    await expect(drawer(page).getByText('before your last change')).toBeVisible();
+    await expect(drawer(page).getByText('before the last change')).toBeVisible();
     await expect(drawer(page).getByRole('button', { name: 'Measure again' })).toBeVisible();
 
     // Another place wants another loudness.

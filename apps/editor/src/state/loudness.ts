@@ -70,6 +70,8 @@ export class Loudness {
   private state: LoudnessState = { measured: null, running: null, held: false };
   private readonly listeners = new Set<() => void>();
   private run: { abort: AbortController; result: Promise<Measured | null> } | null = null;
+  /** The files that have come since the measuring under way was begun. */
+  private came = new Set<ID>();
 
   constructor(private readonly of: Measurable) {}
 
@@ -100,6 +102,7 @@ export class Loudness {
     this.set({ running: { phase: 'measuring', part: 0 } });
     const p = rootOf(this.of.project());
     const missing = new Set<ID>();
+    this.came = new Set();
     try {
       const profile = await measureMix(p, this.of.library, {
         speech: this.of.speech,
@@ -112,7 +115,9 @@ export class Loudness {
         },
       });
       if (signal.aborted) return null;
-      const measured: Measured = { profile, plan: audioPlan(p), missing, outdated: false };
+      // One that was found missing and came before the end was played by nobody either.
+      const outdated = Array.from(missing).some((id) => this.came.has(id));
+      const measured: Measured = { profile, plan: audioPlan(p), missing, outdated };
       this.set({ measured });
       return measured;
     } catch (e) {
@@ -130,6 +135,7 @@ export class Loudness {
 
   /** A file has come, or can be got at again: what was measured without it is not all of the sound. */
   arrived(assetId: ID): void {
+    this.came.add(assetId);
     const { measured } = this.state;
     if (measured && !measured.outdated && measured.missing.has(assetId))
       this.set({ measured: { ...measured, outdated: true } });

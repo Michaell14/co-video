@@ -175,6 +175,23 @@ describe('measuring', () => {
     expect(isFresh(loudness.get().measured!, store.get())).toBe(false);
   });
 
+  it('is out of date from the start where a file came while it was played', async () => {
+    const { loudness, store } = stage();
+    vi.mocked(measureMix).mockImplementation(async (_p, _l, o) => {
+      o!.onProblem?.({ clipId: 's', assetId: 'f', reason: 'missing' });
+      loudness.arrived('f');
+      return plain;
+    });
+    const m = (await loudness.measure())!;
+    expect(isFresh(m, store.get())).toBe(false);
+    // What came before it was begun is part of it.
+    vi.mocked(measureMix).mockImplementation(async (_p, _l, o) => {
+      o!.onProblem?.({ clipId: 's', assetId: 'g', reason: 'missing' });
+      return plain;
+    });
+    expect(isFresh((await loudness.measure())!, store.get())).toBe(true);
+  });
+
   it('is said aloud, with what is missing, and opens the drawer it is shown in', async () => {
     stage(project(), 'viewer');
     vi.mocked(measureMix).mockImplementation(async (_p, _l, o) => {
@@ -253,6 +270,39 @@ describe('making the video as loud as a place wants it', () => {
     expect(said()).toEqual([expect.stringContaining(' The limiter is on, so nothing crackles.')]);
   });
 
+  it('goes by the sound there is at the end, not by what was changed while it was played', async () => {
+    const { store, settings, loudness } = stage();
+    const louder = profileOf(0.8);
+    vi.mocked(measureMix)
+      .mockImplementationOnce(async () => {
+        store.commit([{ op: 'updateClip', id: 's', patch: { volume: 3 } }]);
+        return plain;
+      })
+      .mockResolvedValue(louder);
+    await cmd.matchLoudness();
+    expect(measureMix).toHaveBeenCalledTimes(2);
+    expect(loudness.get().measured!.profile).toBe(louder);
+    expect(loudnessOf(loudness.get().measured!, settings())).toBeCloseTo(-14, 1);
+    expect(said()).toEqual([expect.stringMatching(/^The video now plays at −14\.0 LUFS\. The master fader/)]);
+    expect(said()[0]).not.toContain('not exact');
+  });
+
+  it('does not go on for ever where somebody keeps changing the sound, and says that it is not exact', async () => {
+    const { store } = stage();
+    let volume = 0;
+    vi.mocked(measureMix).mockImplementation(async () => {
+      store.commit([{ op: 'updateClip', id: 's', patch: { volume: ++volume } }]);
+      return plain;
+    });
+    await cmd.measureLoudness();
+    await cmd.matchLoudness();
+    expect(measureMix).toHaveBeenCalledTimes(4);
+    expect(said()).toEqual([
+      expect.stringMatching(/The sound was changed while it was measured, so this is not exact\.$/),
+      expect.stringMatching(/The sound was changed while it was measured, so this is not exact\.$/),
+    ]);
+  });
+
   it('says what holds it back, and takes the playhead there', async () => {
     // Sound all over that goes far above its own loudness, highest at 2.5 s.
     const x = new Float32Array(RATE * 6).map((_, i) => (i % 800 < 4 ? 0.5 * (i % 2 ? 1 : -1) : 0));
@@ -266,8 +316,18 @@ describe('making the video as loud as a place wants it', () => {
     expect(text).toMatch(/^It now plays at −\d+\.\d LUFS\. Louder would squash the loudest moments\./);
     expect(text).toMatch(/The loudest moment is at 0:02\.$/);
     expect(action?.label).toBe('Show');
+    expect(text).not.toContain('with the limiter on');
     action!.run();
     expect(player.frame).toBe(75);
+
+    // Switched on for it, it is said as well.
+    vi.mocked(toast).mockClear();
+    const off = stage(project([{ op: 'settings', patch: { limiter: false } }]));
+    await cmd.matchLoudness();
+    expect(off.settings().limiter).toBe(true);
+    expect(said()).toEqual([
+      expect.stringMatching(/^It now plays at −\d+\.\d LUFS, with the limiter on\. Louder/),
+    ]);
   });
 
   it('says that a very quiet project has to be turned up elsewhere, and that silence has no loudness', async () => {

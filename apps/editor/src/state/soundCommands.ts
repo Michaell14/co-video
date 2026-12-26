@@ -216,11 +216,15 @@ export function setSpeaking(trackId: ID, speaks: boolean, owner: ID): void {
 
 const NO_SOUND = 'There is no sound to measure.';
 
-/** What of the sound a measurement is without, as a sentence after another one. */
-function without({ missing }: Measured): string {
-  if (!missing.size) return '';
-  const files = missing.size === 1 ? '1 file that is not here' : `${missing.size} files that are not here`;
-  return ` Measured without ${files}.`;
+/** Why a measurement is not all of the truth, where it is not: as a sentence after another one. */
+function aside(s: Session, m: Measured): string {
+  // It was measured twice by then, and somebody went on with the sound all the while.
+  const changed = isFresh(m, s.store.get())
+    ? ''
+    : ' The sound was changed while it was measured, so this is not exact.';
+  const { size } = m.missing;
+  if (!size) return changed;
+  return `${changed} Measured without ${size === 1 ? '1 file that is not here' : `${size} files that are not here`}.`;
 }
 
 /**
@@ -235,7 +239,11 @@ async function measured(s: Session): Promise<Measured | null> {
     return null;
   }
   try {
-    const now = await s.loudness.measure();
+    let now = await s.loudness.measure();
+    // Whoever cuts along, or this person, can have changed the sound while it was played through, and
+    // files can have come: it is played once more then. Where that happens again, what was measured is
+    // still the best there is (see `aside`): to begin anew each time could go on for ever.
+    if (now && currentSession() === s && !isFresh(now, s.store.get())) now = await s.loudness.measure();
     return currentSession() === s ? now : null;
   } catch (e) {
     console.error(e);
@@ -255,11 +263,11 @@ export async function measureLoudness(): Promise<void> {
   const { settings } = s.store.get();
   const lufs = loudnessOf(m, settings);
   if (!Number.isFinite(lufs)) {
-    toast(NO_SOUND + without(m));
+    toast(NO_SOUND + aside(s, m));
     return;
   }
   const verdict = loudnessVerdict(lufs, loudnessTarget(settings.loudnessTarget));
-  toast(`The whole video plays at ${lufsText(lufs)}. ${verdict}${without(m)}`, 'success');
+  toast(`The whole video plays at ${lufsText(lufs)}. ${verdict}${aside(s, m)}`, 'success');
 }
 
 /** Take the playhead to the loudest moment of the video, on the main timeline. */
@@ -288,7 +296,7 @@ export async function matchLoudness(): Promise<void> {
   const { settings } = s.store.get();
   const place = faderFor(m.profile, loudnessTarget(settings.loudnessTarget), settings.ceiling);
   if (!place) {
-    toast(NO_SOUND + without(m));
+    toast(NO_SOUND + aside(s, m));
     return;
   }
   const patch: Partial<ProjectSettings> = {};
@@ -302,19 +310,19 @@ export async function matchLoudness(): Promise<void> {
   if (place.held === 'limiter') {
     const at = formatClock(loudestMoment(m.profile));
     toast(
-      `It now plays at ${loud}. Louder would squash the loudest moments. Turn those clips down, or use the compressor (FX) of their track, then try again. The loudest moment is at ${at}.${without(m)}`,
+      `It now plays at ${loud}${switchedOn ? ', with the limiter on' : ''}. Louder would squash the loudest moments. Turn those clips down, or use the compressor (FX) of their track, then try again. The loudest moment is at ${at}.${aside(s, m)}`,
       'info',
       { label: 'Show', run: () => showLoudest(s, m) },
     );
   } else if (place.held === 'fader')
     toast(
-      `The sound is very quiet: it now plays at ${loud}. Turn the tracks up first, then try again.${without(m)}`,
+      `The sound is very quiet: it now plays at ${loud}. Turn the tracks up first, then try again.${aside(s, m)}`,
     );
-  else if (!moved) toast(`The video plays at ${loud} already.${without(m)}`, 'success');
+  else if (!moved) toast(`The video plays at ${loud} already.${aside(s, m)}`, 'success');
   else {
     const limiter = switchedOn ? ' The limiter is on, so nothing crackles.' : '';
     cmd.sayWithUndo(
-      `The video now plays at ${loud}. The master fader is at ${decibels(place.volume)}.${limiter}${without(m)}`,
+      `The video now plays at ${loud}. The master fader is at ${decibels(place.volume)}.${limiter}${aside(s, m)}`,
       'success',
     );
   }

@@ -69,7 +69,7 @@ function LoudnessSection({ readOnly }: { readOnly: boolean }) {
           ? project.seq === MAIN
             ? 'whole video'
             : 'whole video, not this compound clip'
-          : 'before your last change'
+          : 'before the last change'
         : played !== null
           ? `of the ${formatClock(now!.seconds)} played`
           : 'Not measured yet';
