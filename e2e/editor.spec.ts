@@ -1249,7 +1249,7 @@ test.describe('editing from the keyboard', () => {
 
     // Everything: the look onto the picture, level and pan onto the sound, as one step.
     await page.keyboard.press('Control+Alt+v');
-    await expect(toast(page, 'Attributes pasted onto 3 clips')).toBeVisible();
+    await expect(toast(page, 'Grade, effects, transform and sound pasted onto 3 clips')).toBeVisible();
     expect(await clip(page, aurora)).toMatchObject({ grade: { exposure: 0.5 }, scaleX: 1, cropL: 0 });
     expect((await clip(page, aurora)).effects.map((e: any) => e.type)).toEqual(['filmGrain']);
     expect(await clip(page, second)).toMatchObject({ volume: -9, pan: -0.5 });

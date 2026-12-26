@@ -50,6 +50,7 @@ import {
   getTransitionDef,
   isCompound,
   maxTransitionDuration,
+  transitionRepeats,
   meanSpeed,
   removeEffect,
   sequenceOf,
@@ -82,6 +83,7 @@ import {
   useSessionMeta,
 } from '../../session/hooks';
 import { cmd, effectiveSelection } from '../../state/commands';
+import { driftOf, driftSpoken } from '../../state/inSync';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { beginGesture, commit, patchClips, setClipValues, withParts, type Parts } from '../../state/props';
 import { onlyCompound, usesOf } from '../../state/sequences';
@@ -309,6 +311,7 @@ function ClipSection({ clips, settings: s }: { clips: Clip[]; settings: ProjectS
         </Row>
       )}
       {file && <MediaTrouble assetId={file} clips={clips} />}
+      <SyncTrouble clips={clips} />
       <Row label="Start">
         <TimecodeField
           value={Math.min(...clips.map((c) => c.start))}
@@ -568,6 +571,50 @@ function MediaTrouble({ assetId, clips }: { assetId: string; clips: Clip[] }) {
         );
       })}
     </>
+  );
+}
+
+/**
+ * That picture and sound of the shot that is selected have come apart, by how much, and the two ways
+ * back. The clips in the timeline carry the number; what each way does is said here.
+ */
+function SyncTrouble({ clips }: { clips: Clip[] }) {
+  const { canEdit } = useSession();
+  const [first] = clips;
+  const shot = first.linkId !== null && clips.every((c) => c.linkId === first.linkId);
+  // It is the sound that goes to the picture, unless the picture is all that is selected.
+  const { id } = clips.find((c) => c.type === 'audio') ?? first;
+  const frames = useLiveSelect((p) => (shot && p.clips[id] ? (driftOf(p, p.clips[id])?.frames ?? 0) : 0));
+  const clip = clips.find((c) => c.id === id);
+  if (!clip || !frames) return null;
+  const which = clip.type === 'audio' ? 'sound' : 'picture';
+  return (
+    <div className="insp__trouble" data-sync>
+      <Unlink2 />
+      <span>
+        Out of sync: this {which} is {driftSpoken(clip, frames)}.
+        {canEdit && (
+          <span className="insp__acts">
+            <Button
+              size="sm"
+              onClick={() => cmd.putInSync('move', id)}
+              {...tip(`Moves the ${which} along the timeline`)}
+            >
+              Move into sync
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => cmd.putInSync('slip', id)}
+              {...tip(
+                `Leaves the ${which} in its place and shifts what it ${which === 'sound' ? 'plays' : 'shows'}`,
+              )}
+            >
+              Slip into sync
+            </Button>
+          </span>
+        )}
+      </span>
+    </div>
   );
 }
 
@@ -1886,6 +1933,12 @@ function SolidSection({ clip }: { clip: Clip }) {
 
 // ──────────────────────────────────────────────────────────── transition ──
 
+const TOO_LITTLE = [
+  'the clip before the cut has too little of its file left.',
+  'the clip after the cut has too little of its file before it.',
+  'neither clip has enough of its file beyond the cut.',
+];
+
 function TransitionInspector({
   settings,
   clip,
@@ -1898,6 +1951,11 @@ function TransitionInspector({
   const t = side === 'in' ? clip.transIn : clip.transOut;
   // How long it may be depends on the clip beside it, which is not otherwise shown here.
   const max = useLiveSelect((p) => (p.clips[clip.id] ? maxTransitionDuration(p, p.clips[clip.id], side) : 1));
+  // The sides of the cut that have too little of their file beyond it: a number that says which.
+  const short = useLiveSelect((p) => {
+    const still = side === 'in' && p.clips[clip.id] ? transitionRepeats(p, p.clips[clip.id]) : null;
+    return still ? (still.tail ? 1 : 0) + (still.head ? 2 : 0) : 0;
+  });
   if (!t) {
     return <div className="insp__empty insp__project">This transition was removed.</div>;
   }
@@ -1973,6 +2031,12 @@ function TransitionInspector({
           Remove transition
         </Button>
       </Section>
+      {short > 0 && (
+        <p className="form__hint insp__hint" data-repeats>
+          Repeats frames where it is hatched: {TOO_LITTLE[short - 1]} Trim{' '}
+          {short === 3 ? 'both clips' : 'that clip'} at the cut to make room.
+        </p>
+      )}
       <p className="form__hint insp__hint">
         {def?.description} Drag the transition’s edge in the timeline to change its length.
       </p>

@@ -413,19 +413,23 @@ const closeGuide = async (page: Page): Promise<void> => {
   await expect(guide(page)).toHaveCount(0);
 };
 
-/** Drop files of the fixtures on the page, away from every panel's own list. */
-async function dropOnWindow(page: Page, names: string[]): Promise<void> {
+/** Drop files of the fixtures at a place on the page, or else away from every panel's own list. */
+async function dropOnWindow(page: Page, names: string[], place?: [number, number]): Promise<void> {
   const files = names.map((name) => ({ name, bytes: readFileSync(join(FIXTURES, name)).toString('base64') }));
-  await page.evaluate(async (files) => {
-    const data = new DataTransfer();
-    for (const { name, bytes } of files) {
-      const type = name.endsWith('.png') ? 'image/png' : name.endsWith('.ogg') ? 'audio/ogg' : 'video/webm';
-      data.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], name, { type }));
-    }
-    const at = document.querySelector('.topbar')!;
-    for (const type of ['dragenter', 'dragover', 'drop'])
-      at.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
-  }, files);
+  await page.evaluate(
+    ({ files, place }) => {
+      const data = new DataTransfer();
+      for (const { name, bytes } of files) {
+        const type = name.endsWith('.png') ? 'image/png' : name.endsWith('.ogg') ? 'audio/ogg' : 'video/webm';
+        data.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], name, { type }));
+      }
+      const at = place ? document.elementFromPoint(...place)! : document.querySelector('.topbar')!;
+      const [clientX, clientY] = place ?? [0, 0];
+      const init = { dataTransfer: data, clientX, clientY, bubbles: true, cancelable: true };
+      for (const type of ['dragenter', 'dragover', 'drop']) at.dispatchEvent(new DragEvent(type, init));
+    },
+    { files, place },
+  );
 }
 
 /** The colour in the middle of the picture. */
@@ -560,6 +564,14 @@ test.describe('the guide', () => {
     await expect.poll(() => clips(page)).toHaveLength(2);
     await expect.poll(() => middle(page)).toBe('green');
     says('Something went wrong? CtrlZ takes it back, one step at a time.');
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => middle(page)).toBe('red');
+    await expect(page.locator('.asset')).toHaveCount(3);
+
+    says('Files can also be dropped straight onto it.');
+    await dropOnWindow(page, ['green.png'], [lanes.x + 3, await lane('V2')]);
+    await expect.poll(() => middle(page)).toBe('green');
+    await expect(page.locator('.asset')).toHaveCount(4);
     await page.keyboard.press('Control+z');
     await expect.poll(() => middle(page)).toBe('red');
     await expect(page.locator('.asset')).toHaveCount(3);

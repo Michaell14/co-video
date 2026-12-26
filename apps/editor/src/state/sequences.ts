@@ -117,6 +117,7 @@ export function enterSequence(host: SequenceHost, seq: ID, via: ID | null = null
     range: player?.getState().range ?? null,
     scrollX: ui.scrollX,
     ppf: ui.ppf,
+    fitted: ui.fitted,
     entered: on ? undefined : inner,
   };
   // The path first: whoever hears of the store's new view finds the path that goes with it.
@@ -125,6 +126,8 @@ export function enterSequence(host: SequenceHost, seq: ID, via: ID | null = null
     selection: [],
     selectedTransition: null,
     preview: null,
+    // The zoom stays, so that the playhead does, and is not one that was fitted to the inside.
+    fitted: false,
     scrollX: Math.max(0, inner * ui.ppf - at),
   });
   // The session hands the player the view as the store tells of it, so the seek below is one
@@ -209,6 +212,7 @@ export function leaveSequence(host: SequenceHost, levels = 1): boolean {
     selectedTransition: null,
     preview: null,
     ppf: landed.ppf,
+    fitted: landed.fitted ?? false,
     scrollX: asItWas || (x >= 0 && x <= width) ? landed.scrollX : revealedScroll(landed, frame, width),
   });
   host.store.look(to);
@@ -398,6 +402,7 @@ export function followSequences(host: SequenceHost): () => void {
       selectedTransition: null,
       preview: null,
       ppf: first.ppf,
+      fitted: first.fitted ?? false,
       scrollX: first.scrollX,
     });
     // A no-op when it was the open one that went: the store is back on the main timeline by itself.

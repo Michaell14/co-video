@@ -331,6 +331,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const end = sequenceEnd(project);
   const span =
     draft.range === 'inout' && range ? { in: range.in, out: Math.min(range.out, end) } : { in: 0, out: end };
+  // A range can be marked past the end of the timeline, where the playhead can stand.
+  const nothing = span.out <= span.in;
   const seconds = framesToSeconds(Math.max(0, span.out - span.in), s);
   // In whole bits: a tenth of a megabit is not always a whole number of them once multiplied out
   // (4.1 Mbps is not), and an encoder is configured with nothing else.
@@ -750,7 +752,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             variant="primary"
             icon={<Download />}
             busy={checking}
-            disabled={end === 0 || noVideoEncoder || support === null || refused !== null}
+            disabled={nothing || noVideoEncoder || support === null || refused !== null}
             onClick={() => void start()}
           >
             {checking ? 'Checking media…' : problems?.length ? 'Export anyway' : 'Export'}
@@ -792,6 +794,15 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           <div className="callout callout--warn">
             <TriangleAlert />
             <div>The timeline is empty — add a clip before exporting.</div>
+          </div>
+        )}
+        {end > 0 && nothing && (
+          <div className="callout callout--warn">
+            <TriangleAlert />
+            <div>
+              There is nothing between the in and the out point: they are past the end of the timeline. Choose
+              “Entire timeline”, or mark another part.
+            </div>
           </div>
         )}
         {refused && videoCodec && (

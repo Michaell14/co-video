@@ -41,6 +41,7 @@ import {
   hasKeyframes,
   isCompound,
   parseTimecode,
+  pictureFrame,
   resolveFrame,
   sequenceEnd,
   sequenceOf,
@@ -272,7 +273,7 @@ function Gizmo({ scale }: { scale: number }) {
 
   /** The top-most visible layer under the pointer. */
   const layerAt = (e: { clientX: number; clientY: number }): Shown | null => {
-    const at = resolveFrame(project, Math.floor(player?.getFrame() ?? frame));
+    const at = resolveFrame(project, pictureFrame(project, Math.floor(player?.getFrame() ?? frame)));
     return shownAt(project, at, ...toFrame(e));
   };
 

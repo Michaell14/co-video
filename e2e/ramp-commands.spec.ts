@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { isDeepStrictEqual } from 'node:util';
 import { clipEnd, sourceTimeAt, type Clip, type Project, type RampPoint } from '../packages/core/src/index';
-import { importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import { auroraFromTheStart, importFixtures, newProject, noReloads, trackErrors } from './helpers';
 
 /**
  * Speed ramps and the pitch of retimed sound, asked for the way the palette, a menu or a script
@@ -38,6 +38,7 @@ async function sampleProject(page: Page): Promise<void> {
   await localProject(page);
   await page.evaluate(() => void (window as any).tandem.cmd.loadSample());
   await expect(page.locator('.clip')).toHaveCount(5, { timeout: 60_000 });
+  await auroraFromTheStart(page);
   await page.evaluate(() => (window as any).tandem.ui.getState().clearSelection());
 }
 

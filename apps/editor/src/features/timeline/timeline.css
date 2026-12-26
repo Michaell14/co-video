@@ -209,6 +209,10 @@ button.crumb:hover {
   pointer-events: none;
   animation: fade-in var(--dur-3) var(--ease-out);
 }
+/* It is not taken out of the page: a drag that the browser runs has to be able to leave it. */
+.tl__hint[data-carrying] {
+  visibility: hidden;
+}
 .tl__hint svg {
   width: 26px;
   height: 26px;
@@ -217,6 +221,11 @@ button.crumb:hover {
 }
 .tl__hint b {
   color: var(--fg-2);
+}
+/* The only part of it that takes the pointer: what is dragged over the rest is over the lanes. */
+.tl__hint .btn {
+  margin-top: 4px;
+  pointer-events: auto;
 }
 .tl__hint .kbd {
   margin: 0 3px;
@@ -629,6 +638,11 @@ button.crumb:hover {
     color-mix(in srgb, var(--fg-1) 2.2%, transparent) 12px
   );
 }
+/* Where files that are dragged in from the computer would be laid down. */
+.lane[data-target] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
 .lane[data-hidden='true'] .lane__clips,
 .lane[data-hidden='true'] .lane__canvas {
   opacity: 0.4;
@@ -639,6 +653,33 @@ button.crumb:hover {
   top: 0;
   pointer-events: none;
 }
+/* The gap that is selected. What goes for it is said in it, where there is room to read it. */
+.lane__gap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  container-type: inline-size;
+  border: 1px dashed var(--accent);
+  border-radius: var(--tl-clip-r);
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+.lane__gap span {
+  overflow: hidden;
+  font-size: var(--text-xs);
+  color: var(--fg-1);
+  white-space: nowrap;
+}
+@container (max-width: 130px) {
+  .lane__gap span {
+    display: none;
+  }
+}
+
 .lane__clips {
   position: absolute;
   inset: 0;
@@ -973,6 +1014,19 @@ button.crumb:hover {
   right: auto;
   left: 0;
 }
+/* The part of a transition that stands still, because the file has nothing more to show there. */
+.clip__trans b {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(
+    135deg,
+    var(--amber),
+    var(--amber) 2px,
+    color-mix(in srgb, var(--bg-0) 45%, transparent) 2px,
+    color-mix(in srgb, var(--bg-0) 45%, transparent) 6px
+  );
+}
 .clip:has(.clip__trans--in[style*='left: -']) {
   overflow: visible;
 }
@@ -1084,6 +1138,13 @@ button.crumb:hover {
   white-space: nowrap;
   pointer-events: none;
   visibility: hidden;
+}
+/* Which key would do the other thing, for as long as it is not held down. */
+.drop-mode[data-or]::after {
+  margin-left: 6px;
+  font-weight: 500;
+  opacity: 0.75;
+  content: attr(data-or);
 }
 /* Shown and taken away as the drag snaps: it is part of the drag and does not fade. */
 .snapline {
@@ -1216,4 +1277,18 @@ button.crumb:hover {
   .playhead--peer {
     transition: none;
   }
+}
+
+/* ── Paste attributes: what of them ───────────────────────────────────── */
+
+.paste-attrs__part {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: var(--text-sm);
+}
+.paste-attrs__part .form__hint {
+  display: block;
+  margin: 1px 0 0;
 }

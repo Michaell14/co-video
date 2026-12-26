@@ -103,6 +103,19 @@ export async function importFixtures(page: Page, names: string[]): Promise<void>
   );
 }
 
+/**
+ * Let the last shot of the sample project begin at the start of its file. It begins a second in, so
+ * that the transition into it has frames to show; tests that count seconds of the file want it plain.
+ * It is a part of the step that made the sample.
+ */
+export function auroraFromTheStart(page: Page): Promise<void> {
+  return page.evaluate(() => {
+    const { store } = (window as any).tandem.session;
+    const aurora = (Object.values(store.get().clips) as any[]).find((c) => c.name === 'aurora.mp4');
+    store.commit([{ op: 'updateClip', id: aurora.id, patch: { sourceIn: 0 } }], { merge: true });
+  });
+}
+
 /** Summarise the timeline as `type@start+duration` strings, sorted. */
 export function clips(page: Page): Promise<string[]> {
   return page.evaluate(() =>

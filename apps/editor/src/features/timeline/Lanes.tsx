@@ -19,12 +19,12 @@ import {
   SquareStack,
   TriangleAlert,
   Type,
+  Unlink2,
   VolumeOff,
   VolumeX,
 } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  addAssetToTimeline,
   addCompoundToTimeline,
   addGenerator,
   addTrack,
@@ -42,13 +42,12 @@ import {
   missesSound,
   neighbors,
   overlappingClips,
-  placeClips,
-  pasteClips,
   RAMP_SHAPE_NAMES,
   rippleCloseGap,
   rippleTrim,
   rollEdit,
   separateClips,
+  sequenceEnd,
   sequenceOf,
   shapeOf,
   slipClips,
@@ -58,6 +57,7 @@ import {
   trackKindFor,
   trimClips,
   trimRange,
+  transitionRepeats,
   withLinked,
   type Clip,
   type ClipType,
@@ -65,34 +65,41 @@ import {
   type Edit,
   type ID,
   type OpResult,
+  type Placement,
   type Project,
   type RampShape,
 } from '@tandem/core';
 import { decoderGap } from '@tandem/engine';
 import { useArriving, usePeers, useProject, useSession, useSessionMeta } from '../../session/hooks';
+import { partsInWords } from '../../state/attributes';
 import { cmd, effectiveSelection, revealFrame, withMarkers } from '../../state/commands';
+import { refusalNotice } from '../../state/access';
 import {
-  copyNotes,
+  cutsOn,
   edgeCuts,
   edgeRange,
-  openGapAt,
   replaceEdits,
+  roomAt,
   transitionTarget,
   trimSpans,
   type Cut,
   type RippleSpan,
 } from '../../state/edits';
 import type { Arrival } from '../../session/arriving';
+import { gapAt, gapBefore } from '../../state/gaps';
+import { driftOf, driftSpoken, driftText } from '../../state/inSync';
+import type { Lost } from '../../state/makeWay';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { commit } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { shortcutOf, spaceOperates } from '../../state/shortcuts';
 import { lettingGo } from '../../state/takenAway';
-import { useUI } from '../../state/ui';
-import { cx, openContextMenu, tip, toast, type MenuEntry } from '../../ui/core';
+import { ATTRIBUTE_PARTS, useUI } from '../../state/ui';
+import { cx, isMac, openContextMenu, tip, toast, type MenuEntry } from '../../ui/core';
 import { insideRect, onDrop, refuseDrop, useDrag, type DragPayload } from '../../ui/dnd';
 import { isTextEntry, usingKeyboard } from '../../ui/layers';
 import { faultChip, soundLossChip } from '../library/fault';
+import { filesLoad, lengthOf } from '../library/pool';
 import { editEntry, useCanEdit } from './access';
 import {
   chipsOf,
@@ -104,9 +111,22 @@ import {
 } from './compoundChips';
 import { compoundFit, compoundRefusal } from './compoundDrop';
 import { arrivalFor, filesOf, lacksFile, sameInside } from './compoundLook';
-import { describeClip, describePlace, describeSelection, rampSpeeds } from './describe';
+import { describeClip, describeGap, describePlace, describeSelection, rampSpeeds } from './describe';
 import { EdgeScroller, laneAxis, timeAxis } from './edgeScroll';
+import { slipFrom, stands, whyLost } from './holding';
 import { keyframeRange, keyframeTimes, moveKeyframes, removeKeyframes } from './keyframes';
+import {
+  filesGoBetween,
+  landMove,
+  landNew,
+  NO_ROOM,
+  roomFor,
+  underIds,
+  type DropRules,
+  type Landing,
+  type Load,
+  type Spot,
+} from './landing';
 import { drawLane } from './laneCanvas';
 import {
   ARRIVAL_MIN_W,
@@ -130,7 +150,7 @@ import {
   type ClipBody,
   type LevelHit,
 } from './levelLine';
-import { insertMove } from './moves';
+import { laneShift } from './moves';
 import { renameCompound } from './renameCompound';
 import { gravest, type SoundLossKind } from './soundLoss';
 
@@ -154,6 +174,7 @@ const CHIP_ICONS: Record<ChipId, typeof Film> = {
   arriving: CloudUpload,
   undecodable: FileWarning,
   overlap: Layers2,
+  sync: Unlink2,
   silent: VolumeX,
   unheard: VolumeOff,
   lost: TriangleAlert,
@@ -180,23 +201,34 @@ type Drag =
   | {
       kind: 'move';
       ids: ID[];
+      /** The clip that was taken hold of, which stays under the pointer whatever others do. */
       anchor: ID;
-      f0: number;
+      /** How far behind its beginning the pointer took hold of it, in frames. */
+      grip: number;
       x0: number;
       y0: number;
       moved: boolean;
-      reselect: boolean;
+      /**
+       * What the press does to the selection when it turns out to be a click: select this clip
+       * alone, or take it out of the selection. Until then the selection is what is being moved.
+       */
+      click: 'only' | 'remove' | null;
       /**
        * The track that dragging past the outermost lane opens. It is made once so its lane keeps
        * its identity, and is part of the plan only while the pointer is out there.
        */
       newTrack?: { edits: Edit[]; trackId: ID };
+      /** The ids that copies of the clips have in the preview and are made under, with Alt. */
+      copies?: ID[];
     }
   | {
       kind: 'trim';
+      /** The clip whose edge was taken hold of, and all that are trimmed with it. */
+      id: ID;
       ids: ID[];
       edge: Edge;
-      f0: number;
+      /** How far behind the edge the pointer took hold of it, in frames. */
+      grip: number;
       restore: number;
       /**
        * The cuts a roll moves: the one that was taken hold of and, with linked selection on, the
@@ -204,16 +236,28 @@ type Drag =
        */
       roll: Cut[] | null;
       ripple: boolean;
-      /** Frames the edge is moved by as of the last pointer position, after limits and snapping. */
+      /**
+       * Frames the edge is moved by, from where it is in the project now, as of the last pointer
+       * position and after limits and snapping.
+       */
       delta: number;
       /** What the pointer alone asked for. */
       wanted: number;
     }
-  | { kind: 'slip'; ids: ID[]; x0: number; restore: number; delta: number }
+  | {
+      kind: 'slip';
+      ids: ID[];
+      /** The clips as they were when they were taken hold of: see `slipFrom`. */
+      from: Clip[];
+      x0: number;
+      restore: number;
+      delta: number;
+    }
   | {
       kind: 'fade';
       id: ID;
       side: 'in' | 'out';
+      /** The frame the pointer took hold at, counted from the end of the clip the fade is at. */
       f0: number;
       x0: number;
       /**
@@ -223,13 +267,14 @@ type Drag =
       from: number;
       moved: boolean;
     }
+  /** `f0` counts from the end of the clip the transition is at, as it does for a fade. */
   | { kind: 'trans'; id: ID; side: 'in' | 'out'; f0: number; base: number }
   | {
       kind: 'keyframe';
       id: ID;
       /** Where the keyframes that are held stand now, in frames from the clip's start. */
       t: number;
-      /** Where they stood when they were taken hold of, and the frame the pointer was at. */
+      /** Where they stood when they were taken hold of, and the clip's frame the pointer was at. */
       t0: number;
       f0: number;
       x0: number;
@@ -256,7 +301,7 @@ type Drag =
        */
       otherwise: Extract<Drag, { kind: 'move' }> | null;
     }
-  | { kind: 'marquee'; x0: number; y0: number; keep: ID[]; moved: boolean; frame: number }
+  | { kind: 'marquee'; x0: number; y0: number; keep: ID[]; moved: boolean; frame: number; gap: ID | null }
   | { kind: 'pan'; x0: number; scroll0: number };
 
 interface Props {
@@ -302,12 +347,15 @@ export function focusClip(el: HTMLElement, options?: FocusOptions): void {
   focusing = false;
 }
 if (typeof window !== 'undefined') {
-  const note = (e: KeyboardEvent | PointerEvent) => {
+  const note = (e: KeyboardEvent | PointerEvent | DragEvent) => {
     held.alt = e.altKey;
     held.insert = e.ctrlKey || e.metaKey;
     if (e.type === 'keydown' || e.type === 'pointerdown') presses++;
   };
-  for (const type of ['keydown', 'keyup', 'pointerdown', 'pointermove', 'pointerup'] as const) {
+  // While the browser runs a drag, of files from the computer, there are neither keys nor pointer
+  // events, and it is the events of that drag that say which keys are down.
+  const all = ['keydown', 'keyup', 'pointerdown', 'pointermove', 'pointerup', 'dragover', 'drop'] as const;
+  for (const type of all) {
     window.addEventListener(type, note, true);
   }
 }
@@ -321,6 +369,28 @@ type Follow = 'none' | 'time' | 'both';
 type DropHint = { clipId: ID; side: 'in' | 'out' | 'all' };
 
 type AddTrack = Extract<Edit, { op: 'addTrack' }>;
+
+/** The frame at which something that is dropped begins, and the track it goes by. */
+interface Lands {
+  frame: number;
+  onto: ID | undefined;
+  /** The clips that leave their place to go there, which leaves no cut where they were. */
+  leaving?: ReadonlySet<ID>;
+}
+
+/** Where the clips that are being moved would land. */
+interface MovePlan {
+  landing: Landing;
+  /** What to show, and what to commit. */
+  preview: Edit[];
+  commit: Edit[];
+  /** The frame the snap line is at. */
+  line: number | null;
+  /** Where each clip comes to lie, for the others in the project to see. */
+  placements: Placement[];
+  /** A track this drag has opened, when something lands on it. */
+  opened: ID | null;
+}
 
 /** Where something dragged in from the library would land. */
 interface DropPlan {
@@ -337,32 +407,57 @@ interface DropPlan {
   replace?: ID;
   /** What the drop does to time when it pushes clips along, for the markers that follow them. */
   spans?: RippleSpan[];
+  /** The clips it takes the place of, whole or for the most part. */
+  lost?: Lost[];
   /** What kind of drop this is, when it is not the plain one that overwrites. */
   mode?: string;
+  /** It makes room, and with Ctrl or ⌘ it would replace what is there. */
+  orReplaces?: boolean;
   /** Why nothing can be dropped here: said when it is dropped all the same. */
   refused?: string;
+  /** Where files from the computer are to be laid down, and the lane that is to show it. */
+  spot?: Spot;
+  lane?: ID;
 }
 
-/**
- * `place`, with what is there making way, which is what a drop with Ctrl or ⌘ does: everything
- * from the frame on moves later by the length of the clip, on every unlocked track, as for an
- * insert from the source monitor.
- */
-function insertedInto(on: Project, span: RippleSpan, place: (on: Project) => OpResult): OpResult {
-  const room = openGapAt(on, span.from, span.by).edits;
-  const added = place(applyEdits(on, room));
-  return { edits: [...room, ...added.edits], created: added.created };
-}
+/** Whether files of these types belong on a lane. One of a type that nobody knows can be anything. */
+const takes = ({ track }: Lane, types: readonly string[]): boolean => {
+  const known = types.filter((type) => /^(video|audio|image)\//.test(type));
+  const fit = track.kind === 'video' ? /^(video|image)/ : /^(video|audio)/;
+  return !known.length || known.some((type) => fit.test(type));
+};
 
 const isAddTrack = (e: Edit): e is AddTrack => e.op === 'addTrack';
 
-/** Those of `cuts` that are still cuts in `p`: both clips are there and the one ends where the other begins. */
-const standingCuts = (p: Project, cuts: Cut[]): Cut[] =>
-  cuts.filter(([left, right]) => {
-    const a = p.clips[left];
-    const b = p.clips[right];
-    return !!a && !!b && a.trackId === b.trackId && clipEnd(a) === b.start;
-  });
+/** Those of `cuts` that are still cuts in `p`. */
+const standingCuts = (p: Project, cuts: Cut[]): Cut[] => cuts.filter((cut) => stands(p, cut));
+
+/** The clips a drag changes, by id: they have to be there, on unlocked tracks, for as long as it lasts. */
+const heldBy = (d: Drag | null): ID[] => {
+  switch (d?.kind) {
+    case 'move':
+    case 'trim':
+    case 'slip':
+      return d.ids;
+    case 'fade':
+    case 'trans':
+    case 'keyframe':
+    case 'level':
+      return [d.id];
+    default:
+      return [];
+  }
+};
+
+/** Whether a drag has gone anywhere yet, or is still only a press. */
+const begun = (d: Drag): boolean => {
+  if (d.kind === 'trim') return d.wanted !== 0;
+  if (d.kind === 'slip') return d.delta !== 0;
+  return 'moved' in d ? d.moved : d.kind === 'trans';
+};
+
+/** Whether a drag changes the project as it goes. The others do when they are let go of. */
+const writes = (d: Drag): boolean => d.kind === 'fade' || d.kind === 'trans' || d.kind === 'keyframe';
 
 /** The compound clips that are open, one inside the other, by their sequences. */
 const wayIn = (): ID[] => useUI.getState().seqPath.map((level) => level.seq);
@@ -376,6 +471,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
   const selectedTransition = useUI((s) => s.selectedTransition);
   const tool = useUI((s) => s.tool);
   const snapLine = useUI((s) => s.snapLine);
+  const selectedGap = useUI((s) => s.selectedGap);
   const everyone = usePeers();
   // Of the others the ones on this timeline: what someone does on another has no place here.
   const peers = useMemo(
@@ -386,6 +482,10 @@ export function Lanes({ lanes, height, width, live }: Props) {
   const drag = useRef<Drag | null>(null);
   /** Where the pointer last was during the drag in progress. */
   const pointer = useRef<Pointer | null>(null);
+  /** The clips the drag in progress holds, as they were when it was last looked at. */
+  const holding = useRef<Clip[]>([]);
+  /** Set while the drag in progress is being carried on: what it writes itself is no news to it. */
+  const judging = useRef(false);
   /** Set while something from the library is dragged over the lanes: the tracks it has opened. */
   const drop = useRef<{ tracks: AddTrack[] } | null>(null);
   /** A track the drag in progress has opened and that should be in view. */
@@ -404,9 +504,13 @@ export function Lanes({ lanes, height, width, live }: Props) {
   const modeTip = useRef<HTMLDivElement>(null);
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [dropHint, setDropHint] = useState<DropHint | null>(null);
+  /** The lane that files from the computer, held over it, would be laid down on. */
+  const [dropLane, setDropLane] = useState<ID | null>(null);
   /** The fade handle that is held, and whether it has been taken anywhere yet. */
   const [fading, setFading] = useState<{ id: ID; side: 'in' | 'out'; moved: boolean } | null>(null);
   const selectedSet = useMemo(() => new Set(selection), [selection]);
+  /** The gap that is selected, as it is by now: somebody else can have closed it. */
+  const gap = gapBefore(live, selectedGap);
   const { offline, awaited } = useAwayAssets(live.assets);
   useSyncExternalStore(session.thumbs.subscribeFaults, session.thumbs.getFaultsVersion);
   // Empty unless two people placed clips on the same frames at the same moment.
@@ -518,6 +622,16 @@ export function Lanes({ lanes, height, width, live }: Props) {
     return ui().snapping && Math.abs(at - ph) * ui().ppf < 8 ? ph : at;
   };
 
+  /**
+   * The frame a click on empty space at frame `f` goes to: the end of the timeline, when that is
+   * close by. The playhead can stand past it, and a click just beside the last clip asks for its end.
+   */
+  const atTheEnd = (f: number): number => {
+    const at = Math.round(f);
+    const end = sequenceEnd(store());
+    return ui().snapping && Math.abs(at - end) * ui().ppf < 8 ? end : at;
+  };
+
   /** Show where a press of the blade would cut the clip under the pointer, if it would cut one. */
   const showCut = (e: React.PointerEvent) => {
     const line = blade.current;
@@ -541,18 +655,23 @@ export function Lanes({ lanes, height, width, live }: Props) {
 
   /**
    * Snap `edges` (already offset by the raw delta) to nearby cut points and to the playhead at
-   * `head`. Returns the correction.
+   * `head`. Returns the correction. `lands` is where something that is dropped begins: a cut between
+   * two clips there comes before everything else that is near, because that is where it goes in
+   * between them.
    */
   const snap = (
     p: Project,
     moving: ReadonlySet<ID>,
     edges: number[],
     disabled: boolean,
-    head = playhead(),
+    { head = playhead(), lands }: { head?: number; lands?: Lands } = {},
   ): { adjust: number; line: number | null } => {
     if (!ui().snapping || disabled) return { adjust: 0, line: null };
-    const pts = snapPoints(p, moving, [head]);
     const threshold = 8 / ui().ppf;
+    const cuts = lands?.onto ? cutsOn(p, lands.onto, lands.leaving) : [];
+    const cut = lands ? snapTo(lands.frame, cuts, threshold) : null;
+    if (lands && cut !== null) return { adjust: cut - lands.frame, line: cut };
+    const pts = snapPoints(p, moving, [head]);
     let best: { adjust: number; line: number } | null = null;
     for (const e of edges) {
       const s = snapTo(e, pts, threshold);
@@ -561,8 +680,11 @@ export function Lanes({ lanes, height, width, live }: Props) {
     return best ?? { adjust: 0, line: null };
   };
 
-  /** Show beside the pointer what the drop in progress would do, or with `null` take that away. */
-  const showMode = (text: string | null, at?: { clientX: number; clientY: number }) => {
+  /**
+   * Show beside the pointer what the drop in progress would do, or with `null` take that away. One
+   * that makes room says too, more quietly, which key replaces instead: nobody would look for it.
+   */
+  const showMode = (text: string | null, at?: { clientX: number; clientY: number }, orReplaces = false) => {
     const el = modeTip.current;
     const r = ref.current?.getBoundingClientRect();
     if (!el || !r) return;
@@ -571,7 +693,11 @@ export function Lanes({ lanes, height, width, live }: Props) {
       return;
     }
     el.textContent = text;
-    el.style.transform = `translate3d(${at.clientX - r.left + 14}px, ${at.clientY - r.top + 18}px, 0)`;
+    if (orReplaces) el.dataset.or = `${isMac ? '⌘' : 'Ctrl'} overwrites`;
+    else delete el.dataset.or;
+    // To the right of the pointer, for as long as there is room for all of it.
+    const x = Math.min(at.clientX - r.left + 14, r.width - el.offsetWidth - 4);
+    el.style.transform = `translate3d(${x}px, ${at.clientY - r.top + 18}px, 0)`;
     el.style.visibility = 'visible';
   };
 
@@ -608,34 +734,25 @@ export function Lanes({ lanes, height, width, live }: Props) {
     else delete el.dataset.level;
   };
 
+  /** What decides whether a drop makes room or replaces, with `other` for whether Ctrl or ⌘ is down. */
+  const rules = (other: boolean): DropRules => ({
+    ripple: ui().rippleMode,
+    other,
+    linked: ui().linkedSelection,
+  });
+
   // ─────────────────────────────────────────────────────── move planning ──
-  const planMove = (d: Extract<Drag, { kind: 'move' }>, e: Pointer) => {
+  const planMove = (d: Extract<Drag, { kind: 'move' }>, e: Pointer): MovePlan | null => {
     const base = store();
     const moving = new Set(d.ids);
     const clips = d.ids.map((id) => base.clips[id]).filter(Boolean);
-    if (!clips.length)
-      return {
-        edits: [] as Edit[],
-        commit: [] as Edit[],
-        project: base,
-        line: null as number | null,
-        placements: [],
-        opened: null as ID | null,
-        spans: null as RippleSpan[] | null,
-        refused: null as string | null,
-      };
-    let delta = Math.round(toFrame(e.clientX) - d.f0);
-    const minStart = Math.min(...clips.map((c) => c.start));
-    delta = Math.max(delta, -minStart);
-    const edges = clips.flatMap((c) => [c.start + delta, clipEnd(c) + delta]);
-    const s = snap(base, moving, edges, e.shiftKey);
-    delta = Math.max(Math.round(delta + s.adjust), -minStart);
+    const anchor = base.clips[d.anchor];
+    if (!clips.length || !anchor) return null;
 
     // Vertical: move clips of the grabbed clip's kind by the same number of lanes. The pointer is
     // read against the lanes of the project as committed, not as previewed: a track this drag
     // opens pushes the lanes of the preview along, and they must not slide under the pointer.
-    const anchor = base.clips[d.anchor];
-    const kind = anchor ? trackKindFor(anchor.type) : 'video';
+    const kind = trackKindFor(anchor.type);
     const baseLanes = layoutLanes(base).lanes;
     const kindLanes = baseLanes.filter((l) => l.track.kind === kind);
     const y = laneY(e.clientY);
@@ -656,7 +773,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
       const t = p.tracks[extra.trackId];
       tracks = kind === 'video' ? [t, ...tracks] : [...tracks, t];
     }
-    const fromIdx = tracks.findIndex((t) => t.id === anchor?.trackId);
+    const fromIdx = tracks.findIndex((t) => t.id === anchor.trackId);
     const over = laneAt(baseLanes, y);
     let toIdx = fromIdx;
     if (beyond) toIdx = kind === 'video' ? 0 : tracks.length - 1;
@@ -665,50 +782,68 @@ export function Lanes({ lanes, height, width, live }: Props) {
     // Sound just under its last lane, not yet far enough out to open a track, still means that
     // lane. Otherwise the clip would go back to its own track for the pixel or two in between.
     else if (!over && kind === 'audio' && last && y >= last.top + last.height) toIdx = tracks.length - 1;
-    let shift = toIdx - fromIdx;
-    // Keep every moving clip of that kind on an existing, unlocked track.
-    for (const c of clips) {
-      if (trackKindFor(c.type) !== kind) continue;
+    // Every moving clip of that kind goes by the same number of lanes, or stays on its own.
+    const shift = laneShift(tracks, clips, toIdx - fromIdx);
+    const trackOf = (c: Clip): ID => {
       const i = tracks.findIndex((t) => t.id === c.trackId);
-      shift = clamp(shift, -i, tracks.length - 1 - i);
-    }
-    const placements = clips.map((c) => {
-      let trackId = c.trackId;
-      if (trackKindFor(c.type) === kind && shift !== 0) {
-        const i = tracks.findIndex((t) => t.id === c.trackId);
-        const target = tracks[i + shift];
-        if (target && !target.locked) trackId = target.id;
-      }
-      return { id: c.id, start: c.start + delta, trackId };
-    });
+      return i < 0 ? c.trackId : tracks[i + shift].id;
+    };
+
+    // Along time the clip that is held stays under the pointer, where it was taken hold of, and
+    // the others keep their distance to it: wherever somebody else may have moved it meanwhile.
+    const onto = trackOf(anchor);
+    const minStart = Math.min(...clips.map((c) => c.start));
+    let delta = Math.max(Math.round(toFrame(e.clientX) - d.grip) - anchor.start, -minStart);
+    const leads = Math.min(...clips.filter((c) => trackOf(c) === onto).map((c) => c.start));
+    const s = snap(
+      p,
+      moving,
+      clips.flatMap((c) => [c.start + delta, clipEnd(c) + delta]),
+      e.shiftKey,
+      { lands: { frame: leads + delta, onto, leaving: e.altKey ? undefined : moving } },
+    );
+    delta = Math.max(Math.round(delta + s.adjust), -minStart);
+
+    const placements = clips.map((c) => ({ id: c.id, start: c.start + delta, trackId: trackOf(c) }));
+    const land = (on: Project): Landing =>
+      landMove(on, placements, {
+        ...rules(e.insert),
+        onto,
+        begins: leads + delta,
+        copy: e.altKey,
+        byPicture: kind === 'video',
+      });
     const used = extra && placements.some((m) => m.trackId === extra.trackId) ? extra : null;
-    // With Ctrl or ⌘ the clips go in between the others, which close up where they came from.
-    // Alt, which leaves a copy behind, keeps to overwriting.
-    const between = e.insert && !e.altKey ? insertMove(p, placements) : null;
-    const place = (on: Project): Edit[] =>
-      between ? insertMove(on, placements).edits : placeClips(on, placements);
-    const placed = between ? between.edits : placeClips(p, placements);
+    // The copies are the same clips from one step of the pointer to the next, or every one of them
+    // would be drawn anew.
+    const landing = underIds(land(p), (d.copies ??= []));
+    const earliest = Math.min(...placements.map((m) => m.start));
+    const by = landing.at === null ? 0 : landing.at - earliest;
     return {
-      edits: extra ? [...extra.edits, ...placed] : placed,
-      // The track is only created if something actually landed on it.
-      commit: used ? [...used.edits, ...placed] : extra ? place(base) : placed,
-      project: used ? p : base,
-      prefix: used ? used.edits : [],
-      line: between ? (between.refused ? null : between.at) : s.line,
-      placements: between
-        ? placements.map((m) => ({
-            ...m,
-            start: m.start - Math.min(...placements.map((x) => x.start)) + between.at,
-          }))
-        : placements,
+      landing,
+      // The lane of a new track shows for as long as the pointer is out there.
+      preview: extra ? [...extra.edits, ...landing.edits] : landing.edits,
+      // The track is only created if something actually landed on it, and a drop that finds no room
+      // leaves nothing behind.
+      commit: landing.refused
+        ? []
+        : used
+          ? [...used.edits, ...landing.edits]
+          : extra
+            ? land(base).edits
+            : landing.edits,
+      line: landing.refused ? null : landing.at !== null ? landing.at : s.line,
+      placements: placements.map((m) => ({ ...m, start: m.start + by })),
       opened: used ? used.trackId : null,
-      spans: between ? between.spans : null,
-      refused: between ? between.refused : null,
     };
   };
 
   // ─────────────────────────────────────────────────────────── pointer ──
-  const onPointerDown = (e: React.PointerEvent) => {
+  /** The frame of the end of a clip that a fade or a transition is at. */
+  const endOf = (c: Clip, side: 'in' | 'out'): number => (side === 'in' ? c.start : clipEnd(c));
+  const takeOut = (ids: ID[]): void => ui().select(ui().selection.filter((id) => !ids.includes(id)));
+
+  const press = (e: React.PointerEvent) => {
     if (e.button === 1 || (e.button === 0 && tool === 'hand')) {
       e.currentTarget.setPointerCapture(e.pointerId);
       drag.current = { kind: 'pan', x0: e.clientX, scroll0: ui().scrollX };
@@ -737,7 +872,14 @@ export function Lanes({ lanes, height, width, live }: Props) {
         if (!editable) return;
         ui().select(group);
         session.store.beginGesture();
-        drag.current = { kind: 'slip', ids: group, x0: e.clientX, restore: playhead(), delta: 0 };
+        drag.current = {
+          kind: 'slip',
+          ids: group,
+          from: group.map((id) => p.clips[id]),
+          x0: e.clientX,
+          restore: playhead(),
+          delta: 0,
+        };
         return;
       }
       const handle = target.closest<HTMLElement>('[data-handle]')?.dataset.handle;
@@ -747,7 +889,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
         const t = side === 'in' ? clip.transIn : clip.transOut;
         if (editable && t && target.closest('[data-trans-edge]')) {
           session.store.beginGesture();
-          drag.current = { kind: 'trans', id: clip.id, side, f0: f, base: t.duration };
+          drag.current = { kind: 'trans', id: clip.id, side, f0: f - endOf(clip, side), base: t.duration };
         }
         return;
       }
@@ -755,7 +897,15 @@ export function Lanes({ lanes, height, width, live }: Props) {
         // The keyframes at one time, on whichever properties, are one mark and move as one.
         const t = Number(target.closest<HTMLElement>('[data-handle]')!.dataset.t);
         if (editable) session.store.beginGesture();
-        drag.current = { kind: 'keyframe', id: clip.id, t, t0: t, f0: f, x0: e.clientX, moved: false };
+        drag.current = {
+          kind: 'keyframe',
+          id: clip.id,
+          t,
+          t0: t,
+          f0: f - clip.start,
+          x0: e.clientX,
+          moved: false,
+        };
         return;
       }
       if ((handle === 'fade-in' || handle === 'fade-out') && editable) {
@@ -765,7 +915,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
           kind: 'fade',
           id: clip.id,
           side,
-          f0: f,
+          f0: f - endOf(clip, side),
           x0: e.clientX,
           from: Math.max(side === 'in' ? clip.fadeIn : clip.fadeOut, FADE_INSET / ui().ppf),
           moved: false,
@@ -787,9 +937,10 @@ export function Lanes({ lanes, height, width, live }: Props) {
         }
         drag.current = {
           kind: 'trim',
+          id: clip.id,
           ids: group,
           edge: handle,
-          f0: f,
+          grip: f - (handle === 'start' ? clip.start : clipEnd(clip)),
           restore: playhead(),
           roll,
           ripple: ui().rippleMode !== e.altKey,
@@ -824,13 +975,15 @@ export function Lanes({ lanes, height, width, live }: Props) {
         if (added) setPreview([{ op: 'updateClip', id: clip.id, patch: levelPatch(clip, t, from) }]);
         return;
       }
-      // Body: select and maybe move.
-      let reselect = false;
-      if (e.shiftKey || e.metaKey || e.ctrlKey) {
-        if (selectedSet.has(clip.id)) ui().select(ui().selection.filter((id) => !group.includes(id)));
-        else ui().select(group, true);
-      } else if (!selectedSet.has(clip.id)) ui().select(group);
-      else reselect = true;
+      // Body: select and maybe move. A clip that is selected already is one of those that a drag
+      // takes along, with Ctrl down too, which is how a drag asks for the other kind of drop. So
+      // what a click does to the selection waits until the press has turned out to be one.
+      let click: 'only' | 'remove' | null = null;
+      const several = e.shiftKey || e.metaKey || e.ctrlKey;
+      if (!selectedSet.has(clip.id)) ui().select(group, several);
+      else if (!several) click = 'only';
+      else if (editable) click = 'remove';
+      else takeOut(group);
       const ids = effectiveSelection(p, ui().selection).filter(
         (id) => !p.tracks[p.clips[id].trackId]?.locked,
       );
@@ -839,11 +992,11 @@ export function Lanes({ lanes, height, width, live }: Props) {
           kind: 'move',
           ids,
           anchor: clip.id,
-          f0: f,
+          grip: f - clip.start,
           x0: e.clientX,
           y0: e.clientY,
           moved: false,
-          reselect,
+          click,
         };
       }
       // On the line of a clip without volume keyframes the press sets the clip's level, if it
@@ -866,14 +1019,17 @@ export function Lanes({ lanes, height, width, live }: Props) {
       return;
     }
 
-    // Empty space: marquee, or click to move the playhead.
+    // Empty space: marquee, or a click that moves the playhead and selects the gap it is on.
+    const lane = laneAt(lanes, toY(e.clientY));
+    const gap = lane && !lane.track.locked ? gapAt(p, lane.track.id, Math.floor(f)) : null;
     drag.current = {
       kind: 'marquee',
       x0: f * ui().ppf,
       y0: toY(e.clientY),
       keep: e.shiftKey ? ui().selection : [],
       moved: false,
-      frame: Math.round(f),
+      frame: atTheEnd(f),
+      gap: editable && !e.shiftKey ? (gap?.after ?? null) : null,
     };
   };
 
@@ -896,12 +1052,10 @@ export function Lanes({ lanes, height, width, live }: Props) {
           d.moved = true;
         }
         const plan = planMove(d, e);
+        if (!plan) return 'none';
         setOpened(plan.opened);
-        setPreview(plan.edits, plan.line);
-        showMode(
-          e.altKey ? 'Duplicate' : !e.insert ? null : plan.refused ? 'No room to insert' : 'Insert',
-          e,
-        );
+        setPreview(plan.preview, plan.line);
+        showMode(plan.landing.mode, e, plan.landing.orReplaces);
         session.setPresence({
           dragging: plan.placements.map((m) => ({
             id: m.id,
@@ -914,17 +1068,19 @@ export function Lanes({ lanes, height, width, live }: Props) {
         return plan.opened ? 'time' : 'both';
       }
       case 'trim': {
-        d.wanted = Math.round(toFrame(e.clientX) - d.f0);
+        const edge = Math.round(toFrame(e.clientX) - d.grip);
         if (d.roll) {
           const cuts = standingCuts(p, d.roll);
           if (!cuts.length) return 'time';
           const lead = cuts[0][1];
+          d.wanted = edge - p.clips[lead].start;
           // Every cut moves by the same amount, so the tightest of their limits holds for all.
           const range = edgeRange(p, d.edge, cuts, []);
           const wanted = clamp(d.wanted, range.min, range.max);
           // A trim shows the frame it cuts to, so the playhead follows the edge: what the edge
           // snaps to is where the playhead stood before the drag, not where the last move put it.
-          const s = snap(p, new Set(cuts.flat()), [p.clips[lead].start + wanted], e.shiftKey, d.restore);
+          const at = p.clips[lead].start + wanted;
+          const s = snap(p, new Set(cuts.flat()), [at], e.shiftKey, { head: d.restore });
           d.delta = clamp(Math.round(wanted + s.adjust), range.min, range.max);
           setPreview(
             cuts.flatMap(([left, right]) => rollEdit(p, left, right, d.delta)),
@@ -934,24 +1090,27 @@ export function Lanes({ lanes, height, width, live }: Props) {
           if (pv.clips[lead]) session.player?.seek(pv.clips[lead].start);
           return 'time';
         }
-        const first = p.clips[d.ids[0]];
-        if (!first) return 'time';
-        const edgeFrame = d.edge === 'start' ? first.start : clipEnd(first);
+        const own = p.clips[d.id];
+        if (!own) return 'time';
+        const edgeFrame = d.edge === 'start' ? own.start : clipEnd(own);
+        d.wanted = edge - edgeFrame;
         const range = trimRange(p, d.ids, d.edge, d.ripple);
         const delta = clamp(d.wanted, range.min, range.max);
-        const s = snap(p, new Set(d.ids), [edgeFrame + delta], e.shiftKey || d.ripple, d.restore);
+        const s = snap(p, new Set(d.ids), [edgeFrame + delta], e.shiftKey || d.ripple, {
+          head: d.restore,
+        });
         d.delta = clamp(Math.round(delta + s.adjust), range.min, range.max);
         const edits = trimClips(p, d.ids, d.edge, d.delta, d.ripple);
         setPreview(edits, s.line);
         // Show the frame being cut to, like a trim monitor.
         const pv = ui().preview ?? p;
-        const c = pv.clips[d.ids[0]];
+        const c = pv.clips[d.id];
         if (c) session.player?.seek(d.edge === 'start' ? c.start : clipEnd(c) - 1);
         return 'time';
       }
       case 'slip': {
         d.delta = Math.round((d.x0 - e.clientX) / ui().ppf);
-        setPreview(slipClips(p, d.ids, d.delta));
+        setPreview(slipClips(slipFrom(p, d.from), d.ids, d.delta));
         const c = p.clips[d.ids[0]];
         if (c) session.player?.seek(c.start);
         return 'none';
@@ -966,7 +1125,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
           d.moved = true;
           setFading({ id: d.id, side: d.side, moved: true });
         }
-        const df = toFrame(e.clientX) - d.f0;
+        const df = toFrame(e.clientX) - endOf(c, d.side) - d.f0;
         const v = clamp(Math.round(d.side === 'in' ? d.from + df : d.from - df), 0, c.duration);
         commit(
           [{ op: 'updateClip', id: d.id, patch: d.side === 'in' ? { fadeIn: v } : { fadeOut: v } }],
@@ -981,7 +1140,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
         if (!d.moved && Math.abs(e.clientX - d.x0) < 3) return 'none';
         d.moved = true;
         const range = keyframeRange(c, d.t);
-        const t = clamp(d.t0 + Math.round(toFrame(e.clientX) - d.f0), range.min, range.max);
+        const t = clamp(d.t0 + Math.round(toFrame(e.clientX) - c.start - d.f0), range.min, range.max);
         if (t === d.t) return 'time';
         commit([{ op: 'updateClip', id: d.id, patch: moveKeyframes(c, d.t, t) }], true);
         d.t = t;
@@ -1011,7 +1170,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
         const c = p.clips[d.id];
         const t = c && (d.side === 'in' ? c.transIn : c.transOut);
         if (!c || !t) return 'time';
-        const df = Math.round(toFrame(e.clientX) - d.f0);
+        const df = Math.round(toFrame(e.clientX) - endOf(c, d.side) - d.f0);
         const twoSided = d.side === 'in' && !!adjacentPrev(p, c);
         const raw = d.side === 'in' ? d.base + df * (twoSided ? 2 : 1) : d.base - df;
         const duration = clamp(raw, 1, maxTransitionDuration(p, c, d.side));
@@ -1054,8 +1213,37 @@ export function Lanes({ lanes, height, width, live }: Props) {
 
   /** Carry the drag to where the pointer is and let the view follow it there. */
   const follow = (at: Pointer) => {
-    const how = dragTo(at);
-    if (how !== 'none') scroller.track(at.clientX, how === 'both' ? at.clientY : null);
+    if (lostHold()) return;
+    // Some drags write as they go, and what they write is no news to them.
+    judging.current = true;
+    try {
+      const how = dragTo(at);
+      if (how !== 'none') scroller.track(at.clientX, how === 'both' ? at.clientY : null);
+    } finally {
+      judging.current = false;
+    }
+  };
+
+  /**
+   * End the drag in progress when what it holds is no longer there to be changed: a clip is gone,
+   * its track was locked, or this person may not edit any more. It ends as Escape ends it, and
+   * with a word, because it was somebody else who did that. True when there is no drag to go on with.
+   */
+  const lostHold = (): boolean => {
+    const d = drag.current;
+    if (!d || !holding.current.length) return false;
+    const p = store();
+    const cuts = d.kind === 'trim' ? d.roll : null;
+    const why = session.canEdit ? whyLost(p, holding.current, cuts) : refusalNotice(session.getMeta());
+    if (!why) {
+      holding.current = holding.current.map((c) => p.clips[c.id]);
+      return false;
+    }
+    // With the timeline itself gone it is `letGo` that ends the drag, and there is no word to add.
+    const elsewhere = p.seq !== shown.current;
+    finish(null, true, elsewhere);
+    if (begun(d) && !elsewhere) toast(writes(d) ? why : `${why} Nothing was changed.`);
+    return true;
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
@@ -1079,8 +1267,10 @@ export function Lanes({ lanes, height, width, live }: Props) {
 
   /** End the drag in progress. `elsewhere` when another timeline is open by now: see `letGo`. */
   const finish = (e: React.PointerEvent | null, cancelled: boolean, elsewhere = false) => {
+    if (!cancelled && lostHold()) return;
     let d = drag.current;
     drag.current = null;
+    holding.current = [];
     if (!d) return;
     // A press on the level line that went nowhere was a click on the clip.
     if (d.kind === 'level' && !d.moved && d.otherwise) d = d.otherwise;
@@ -1096,31 +1286,26 @@ export function Lanes({ lanes, height, width, live }: Props) {
     switch (d.kind) {
       case 'move':
         if (!d.moved) {
-          // A click on an already-selected clip narrows the selection to it.
-          if (d.reselect && !cancelled)
+          // A click on an already-selected clip narrows the selection to it, or takes it out.
+          if (d.click === 'only' && !cancelled)
             ui().select(ui().linkedSelection ? withLinked(p, [d.anchor]) : [d.anchor]);
+          else if (d.click === 'remove' && !cancelled) takeOut(effectiveSelection(p, [d.anchor]));
         } else if (!cancelled && e) {
           const plan = planMove(d, pointerOf(e));
+          if (!plan) break;
+          const { landing } = plan;
           // A track that was scrolled to and is now kept stays in view.
           if (plan.opened) reveal.current = null;
-          if (plan.refused) toast(plan.refused);
-          else if (plan.spans) commit(withMarkers(p, { edits: plan.commit, spans: plan.spans }));
-          else if (e.altKey) {
-            // Alt-drop duplicates instead of moving.
-            const copies = plan.placements.map((m) => ({
-              ...p.clips[m.id],
-              start: m.start,
-              trackId: m.trackId,
-            }));
-            const r = pasteClips(plan.project, copies, Math.min(...copies.map((c) => c.start)));
-            // The copy of a compound clip shows the same compound clip. One that cannot be made,
-            // because nothing is left of what it would show, is said and not passed over.
-            if (r.leftOut) toast(copyNotes(r.notes).join(' '));
-            if (r.created.length) {
-              commit([...(plan.prefix ?? []), ...r.edits]);
-              ui().select(r.created);
-            }
-          } else commit(plan.commit);
+          if (landing.refused) toast(landing.refused);
+          // The copy of a compound clip shows the same compound clip. One that cannot be made,
+          // because nothing is left of what it would show, is said and not passed over.
+          if (landing.notes.length) toast(landing.notes.join(' '));
+          if (plan.commit.length && !(e.altKey && !landing.created.length)) {
+            commit(withMarkers(p, { edits: plan.commit, spans: landing.spans }));
+            if (landing.created.length) ui().select(landing.created);
+            cmd.sayReplaced(p, landing.lost);
+            if (!landing.created.length && !landing.lost.length) cmd.offerToClose(p, new Set(d.ids));
+          }
         }
         session.setPresence({ dragging: null });
         break;
@@ -1143,11 +1328,12 @@ export function Lanes({ lanes, height, width, live }: Props) {
           const held = d.ripple && delta === 0 && d.wanted !== 0;
           const refused = held ? rippleTrim(p, d.ids, d.edge, d.wanted).refused : null;
           if (refused) toast(refused);
+          cmd.offerToClose(p);
         }
         if (!elsewhere) session.player?.seek(d.restore);
         break;
       case 'slip':
-        if (!cancelled) commit(slipClips(p, d.ids, d.delta));
+        if (!cancelled) commit(slipClips(slipFrom(p, d.from), d.ids, d.delta));
         if (!elsewhere) session.player?.seek(d.restore);
         break;
       case 'keyframe':
@@ -1166,7 +1352,10 @@ export function Lanes({ lanes, height, width, live }: Props) {
         setMarquee(null);
         if (!d.moved && !cancelled) {
           if (!d.keep.length) ui().clearSelection();
-          if (tool === 'select') cmd.seek(clamp(d.frame, 0, 1e9), false);
+          if (tool === 'select') {
+            cmd.seek(Math.max(0, d.frame), false);
+            if (d.gap) ui().set({ selectedGap: d.gap });
+          }
         }
         break;
       default:
@@ -1444,6 +1633,13 @@ export function Lanes({ lanes, height, width, live }: Props) {
     setSaid(usingKeyboard() && !onClip ? describeSelection(store(), selection) : '');
   }, [selection, live.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A gap is selected by the pointer, and what can be done with it is not to be seen on it when it
+  // is narrow.
+  useEffect(() => {
+    const selected = selectedGap && gapBefore(store(), selectedGap);
+    if (selected) setSaid(describeGap(store(), selected));
+  }, [selectedGap]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ─────────────────────────────────────────────── drops from the library ──
   const dropPlan = (payload: DragPayload, x: number, y: number, pinned: AddTrack[]): DropPlan | null => {
     const view = viewRect();
@@ -1494,24 +1690,38 @@ export function Lanes({ lanes, height, width, live }: Props) {
     /** The lane under the pointer, when it is one of `kind` that something can be dropped on. */
     const target = (kind: Lane['track']['kind']): ID | undefined =>
       lane?.track.kind === kind && !lane.track.locked ? lane.track.id : undefined;
+    /** Lay down what is dragged: where it is held, or where that snaps to. */
+    const land = (load: Load): DropPlan => {
+      const onto = (load.picture && target('video')) || (load.sound && target('audio')) || undefined;
+      const edges = [frame, frame + load.length];
+      const s = snap(p, new Set(), edges, false, { lands: { frame, onto } });
+      frame = Math.max(0, Math.round(frame + s.adjust));
+      const o = {
+        ...rules(held.insert),
+        frame,
+        videoTrackId: target('video'),
+        audioTrackId: target('audio'),
+      };
+      const landing = landNew(p, load, o);
+      const { mode, refused, spans, lost, orReplaces } = landing;
+      if (refused) return { ...none, mode: mode ?? undefined, refused };
+      const plan = placed((on) => landNew(on, load, o), s.line);
+      return { ...plan, mode: mode ?? undefined, spans, lost, orReplaces };
+    };
     if (payload.kind === 'compound') {
       const refused = compoundRefusal(p, payload.seq, lane);
       if (refused) return { ...none, refused };
-      const len = compoundFit(p, payload.seq).frames;
-      const s = snap(p, new Set(), [frame, frame + len], false);
-      frame = Math.max(0, Math.round(frame + s.adjust));
-      const place = (on: Project): OpResult => {
-        const r = addCompoundToTimeline(on, payload.seq, {
-          frame,
-          videoTrackId: target('video'),
-          audioTrackId: target('audio'),
-        });
-        return isRefused(r) ? { edits: [], created: [] } : r;
-      };
-      if (!held.insert) return placed(place, s.line);
-      const span = { from: frame, by: len };
-      const plan = placed((on) => insertedInto(on, span, place), s.line);
-      return { ...plan, spans: [span], mode: 'Insert' };
+      const { frames, picture, sound } = compoundFit(p, payload.seq);
+      return land({
+        length: frames,
+        first: frames,
+        picture,
+        sound,
+        place: (on, at) => {
+          const r = addCompoundToTimeline(on, payload.seq, at);
+          return isRefused(r) ? { edits: [], created: [] } : r;
+        },
+      });
     }
     if (payload.kind === 'asset') {
       const asset = p.assets[payload.assetId];
@@ -1535,39 +1745,30 @@ export function Lanes({ lanes, height, width, live }: Props) {
       if (held.alt && over && fits) {
         return { ...none, hint: { clipId: over.id, side: 'all' }, replace: over.id, mode: 'Replace' };
       }
-      // A drag from the source monitor carries the stretch that is marked there; a still is as
-      // long as stills are laid in, whatever the drag says.
-      const timed = asset.kind !== 'image';
-      const stretch = timed ? (payload.sourceOut ?? asset.duration) - (payload.sourceIn ?? 0) : 5;
-      const len = Math.round(stretch * (p.settings.fpsNum / p.settings.fpsDen));
-      const s = snap(p, new Set(), [frame, frame + len], false);
-      frame = Math.max(0, Math.round(frame + s.adjust));
-      const visual = asset.kind !== 'audio';
-      const place = (on: Project): OpResult =>
-        addAssetToTimeline(on, asset, {
-          frame,
-          videoTrackId: visual ? target('video') : undefined,
-          audioTrackId: target('audio'),
-          sourceIn: payload.sourceIn,
-          sourceOut: payload.sourceOut,
-        });
-      if (!held.insert) return placed(place, s.line);
-      const span = { from: frame, by: Math.max(1, len) };
-      const plan = placed((on) => insertedInto(on, span, place), s.line);
-      return { ...plan, spans: [span], mode: 'Insert' };
+      const rest = (payload.rest ?? []).flatMap((id) => (p.assets[id] ? [p.assets[id]] : []));
+      return land(filesLoad(p, asset, rest, payload));
     }
-    const s = snap(p, new Set(), [frame], false);
-    frame = Math.max(0, Math.round(frame + s.adjust));
-    const trackId = target('video');
-    return placed(
-      (on) =>
-        payload.kind === 'text'
-          ? addGenerator(on, 'text', { frame, trackId, text: payload.text })
-          : payload.kind === 'shape'
-            ? addGenerator(on, 'shape', { frame, trackId, shape: payload.shape })
-            : addGenerator(on, payload.type, { frame, trackId }),
-      s.line,
-    );
+    if (payload.kind === 'files') {
+      // They have no length yet, so what is shown is the lane and the frame they begin at.
+      const onto = lane && takes(lane, payload.types) ? target(lane.track.kind) : undefined;
+      const s = snap(p, new Set(), [frame], false, { lands: { frame, onto } });
+      frame = Math.max(0, Math.round(frame + s.adjust));
+      const spot: Spot = { ...rules(held.insert), seq: p.seq, frame, trackId: onto };
+      const between = filesGoBetween(p, spot);
+      const refused = between ? roomAt(p, frame, 1).refused : null;
+      if (refused) return { ...none, mode: NO_ROOM, refused };
+      const here = !!onto && roomFor(p, spot);
+      const mode = between ? 'Insert' : here ? 'Add here' : 'Add on a free track';
+      return { ...none, line: frame, mode, spot, lane: between || here ? onto : undefined };
+    }
+    const make = (on: Project, at: { frame: number; videoTrackId?: ID }): OpResult => {
+      const o = { frame: at.frame, trackId: at.videoTrackId };
+      if (payload.kind === 'text') return addGenerator(on, 'text', { ...o, text: payload.text });
+      if (payload.kind === 'shape') return addGenerator(on, 'shape', { ...o, shape: payload.shape });
+      return addGenerator(on, payload.type, o);
+    };
+    const length = lengthOf(make(p, { frame: 0 }));
+    return land({ length, first: length, picture: true, sound: false, place: make });
   };
 
   /** The library drag has left the lanes or is over: take its preview and its tracks away. */
@@ -1577,6 +1778,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     noteScroll();
     setOpened(null);
     setDropHint(null);
+    setDropLane(null);
     setPreview(null);
     showMode(null);
     refuseDrop(false);
@@ -1598,8 +1800,9 @@ export function Lanes({ lanes, height, width, live }: Props) {
     drop.current = { tracks: plan.tracks };
     setOpened(plan.opened ?? null);
     setDropHint(plan.hint ?? null);
+    setDropLane(plan.lane ?? null);
     setPreview(plan.edits, plan.line ?? null);
-    showMode(plan.mode ?? null, { clientX: s.x, clientY: s.y });
+    showMode(plan.mode ?? null, { clientX: s.x, clientY: s.y }, plan.orReplaces);
     refuseDrop(plan.refused !== undefined);
     scroller.track(s.x, plan.opened ? null : s.y);
   };
@@ -1611,6 +1814,12 @@ export function Lanes({ lanes, height, width, live }: Props) {
     // A track that was scrolled to and is now kept stays in view.
     if (plan.opened) reveal.current = null;
     endDrop();
+    if (payload.kind === 'files') {
+      // They are taken into the project in any case, and stay in the pool where they cannot land.
+      if (plan.refused !== undefined) toast(plan.refused, 'info');
+      void cmd.importFiles(payload.files, plan.spot);
+      return true;
+    }
     if (plan.refused !== undefined) {
       toast(plan.refused, 'info');
       return true;
@@ -1630,9 +1839,11 @@ export function Lanes({ lanes, height, width, live }: Props) {
       return true;
     }
     if (plan.edits.length) {
-      commit(plan.spans ? withMarkers(store(), { edits: plan.edits, spans: plan.spans }) : plan.edits);
+      const before = store();
+      commit(withMarkers(before, { edits: plan.edits, spans: plan.spans ?? [] }));
+      cmd.sayReplaced(before, plan.lost ?? []);
       if (payload.kind === 'text' && plan.select?.length) cmd.editText(plan.select[0]);
-      else if (plan.select) ui().select(plan.select);
+      else if (plan.select) cmd.selectAdded(before, plan.select);
     }
     return true;
   };
@@ -1642,8 +1853,9 @@ export function Lanes({ lanes, height, width, live }: Props) {
   const library = useRef({ hover, dropped, endDrop });
   library.current = { hover, dropped, endDrop };
   rerun.current = () => {
-    if (drag.current && pointer.current) follow(pointer.current);
-    else if (drop.current) hover();
+    if (drag.current) {
+      if (!lostHold() && pointer.current) follow(pointer.current);
+    } else if (drop.current) hover();
   };
 
   useEffect(() => {
@@ -1655,6 +1867,20 @@ export function Lanes({ lanes, height, width, live }: Props) {
       if (drop.current) library.current.endDrop();
     };
   }, [scroller]);
+
+  // Whatever changes the project while a drag is on, somebody else's edit most of all, changes
+  // where it would land: that is worked out again at once, so that what is shown is always what
+  // letting go would do, with the clip under a pointer that may not have moved at all.
+  useEffect(
+    () =>
+      session.store.subscribe(() => {
+        if (!judging.current) rerun.current();
+      }),
+    [session],
+  );
+  useEffect(() => {
+    if (!editable) rerun.current();
+  }, [editable]);
 
   // ───────────────────────────────────────────────────────────── render ──
   const peerSel = useMemo(() => {
@@ -1720,7 +1946,12 @@ export function Lanes({ lanes, height, width, live }: Props) {
       data-readonly={!editable || undefined}
       style={{ height, cursor }}
       onKeyDown={onKeyDown}
-      onPointerDown={onPointerDown}
+      onPointerDown={(e) => {
+        press(e);
+        // Someone who may only look can press things too, to go there. That holds nothing.
+        const p = store();
+        holding.current = session.canEdit ? heldBy(drag.current).map((id) => p.clips[id]) : [];
+      }}
       onPointerMove={onPointerMove}
       onPointerUp={(e) => finish(e, false)}
       onPointerCancel={(e) => finish(e, true)}
@@ -1776,6 +2007,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     >
       {lanes.map((lane) => {
         const clips = clipsOnTrack(live, lane.track.id);
+        const hole = gap?.trackId === lane.track.id ? gap : null;
         return (
           <div
             key={lane.track.id}
@@ -1783,6 +2015,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
             data-kind={lane.track.kind}
             data-locked={lane.track.locked}
             data-hidden={lane.track.hidden || lane.track.muted}
+            data-target={lane.track.id === dropLane || undefined}
             style={{ top: lane.top, height: lane.height }}
           >
             <LaneCanvas
@@ -1794,6 +2027,15 @@ export function Lanes({ lanes, height, width, live }: Props) {
               ppf={ppf}
               offline={offline}
             />
+            {hole && (
+              <div
+                className="lane__gap"
+                aria-hidden="true"
+                style={{ left: hole.start * ppf - scrollX, width: (hole.end - hole.start) * ppf }}
+              >
+                <span>Delete closes this gap</span>
+              </div>
+            )}
             <div
               className="lane__clips"
               // A list of the lane's clips to assistive technology; a lane without any is no list.
@@ -1810,6 +2052,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
                 if (!drawn(c)) return null;
                 const prev = i > 0 && clipEnd(clips[i - 1]) === c.start ? clips[i - 1] : null;
                 const win = prev && c.transIn ? cutTransitionWindow(prev, c) : null;
+                const still = win && transitionRepeats(live, c);
                 const peer = peerSel.get(c.id);
                 const compound = compoundFacts(live, c);
                 const fault = c.assetId ? session.thumbs.fault(c.assetId) : null;
@@ -1848,6 +2091,9 @@ export function Lanes({ lanes, height, width, live }: Props) {
                     soundLost={lost?.lost ?? null}
                     soundLostAt={lost?.frame ?? null}
                     overlapping={overlapping.has(c.id)}
+                    drift={driftOf(live, c)?.frames ?? 0}
+                    repeatsHead={still?.head ?? 0}
+                    repeatsTail={still?.tail ?? 0}
                     compoundName={compound?.name ?? null}
                     compoundState={compound?.state ?? 'ok'}
                     uses={compound?.uses ?? 0}
@@ -2019,32 +2265,46 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
   const sound = c.seqId != null && c.type === 'audio';
   // The copied attributes as the menu has them when it is opened, not as they were under this one.
   const attributes = (): MenuEntry[] => {
-    const copied = useUI.getState().attributes;
+    const { attributes: copied, pasteParts: chosen } = useUI.getState();
+    const all = ATTRIBUTE_PARTS.every((part) => chosen.includes(part));
     return [
       { label: 'Copy attributes', keys: shortcutOf('copy-attrs'), onSelect: () => cmd.copyAttributes() },
       'separator',
       { heading: 'Paste attributes' },
       edit({
-        label: 'Everything',
+        label: all ? 'Everything' : partsInWords(chosen),
         keys: shortcutOf('paste-attrs'),
-        onSelect: () => cmd.pasteAttributes('all'),
+        onSelect: () => cmd.pasteAttributes(),
         disabled: !copied,
       }),
-      edit({ label: 'Grade only', onSelect: () => cmd.pasteAttributes('grade'), disabled: !copied?.look }),
+      !all &&
+        edit({
+          label: 'Everything',
+          onSelect: () => cmd.pasteAttributes(ATTRIBUTE_PARTS),
+          disabled: !copied,
+        }),
+      edit({
+        label: 'Choose which…',
+        keys: shortcutOf('choose-attrs'),
+        onSelect: cmd.chooseAttributes,
+        disabled: !copied,
+      }),
+      'separator',
+      edit({ label: 'Grade only', onSelect: () => cmd.pasteAttributes(['grade']), disabled: !copied?.look }),
       edit({
         label: 'Effects only',
-        onSelect: () => cmd.pasteAttributes('effects'),
+        onSelect: () => cmd.pasteAttributes(['effects', 'keyframes']),
         disabled: !copied?.look,
       }),
       edit({
-        label: 'Transform and crop only',
-        onSelect: () => cmd.pasteAttributes('transform'),
+        label: 'Transform only',
+        onSelect: () => cmd.pasteAttributes(['transform', 'keyframes']),
         disabled: !copied?.look,
       }),
       c.type === 'audio' &&
         edit({
           label: 'Volume, pan and fades only',
-          onSelect: () => cmd.pasteAttributes('sound'),
+          onSelect: () => cmd.pasteAttributes(['sound', 'keyframes']),
           disabled: !copied?.sound,
         }),
     ];
@@ -2071,6 +2331,9 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
     ];
   };
   const hasFile = !!c.assetId && !!p.assets[c.assetId];
+  const drift = driftOf(p, c);
+  const shots = new Set(ui.selection.map((other) => p.clips[other]?.linkId));
+  const half = ui.selection.includes(id) && shots.size > 1 ? undefined : id;
   // The colour the clip has without a label.
   const plain = clipColor({ ...c, label: null });
   const labels: MenuEntry[] = [
@@ -2140,6 +2403,11 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
             disabled: ui.selection.length < 2,
           },
     ),
+    // Only there for picture and sound that have come apart. The clip that was asked goes to the
+    // other one; with several shots selected it is all of their sounds.
+    drift &&
+      edit({ label: 'Move into sync', icon: <Unlink2 />, onSelect: () => cmd.putInSync('move', half) }),
+    drift && edit({ label: 'Slip into sync', onSelect: () => cmd.putInSync('slip', half) }),
     // Turning a clip round is not a change of speed: it leaves a ramp, and every length, alone.
     timed &&
       (!sound || c.reverse) &&
@@ -2342,6 +2610,11 @@ interface ClipViewProps {
   soundLostAt: number | null;
   /** The clip shares frames with another clip of its track. */
   overlapping: boolean;
+  /** By how many frames it is out of sync with the other half of its recording: 0 when it is not. */
+  drift: number;
+  /** Frames at either end of the incoming transition that stand still (see `transitionRepeats`). */
+  repeatsHead: number;
+  repeatsTail: number;
   /**
    * What a compound clip has besides (see `CompoundFacts`). The name is null for any other clip,
    * and the rest says nothing then.
@@ -2378,6 +2651,9 @@ const ClipView = memo(function ClipView({
   soundLost,
   soundLostAt,
   overlapping,
+  drift,
+  repeatsHead,
+  repeatsTail,
   compoundName,
   compoundState,
   uses,
@@ -2421,6 +2697,8 @@ const ClipView = memo(function ClipView({
           gap,
           soundLost: soundLost && { lost: soundLost, frame: soundLostAt },
           overlapping,
+          drift,
+          repeats: repeatsHead + repeatsTail > 0,
         },
         compound,
       )}
@@ -2457,6 +2735,7 @@ const ClipView = memo(function ClipView({
           undecodable={undecodable}
           soundLost={soundLost}
           overlapping={overlapping}
+          drift={drift}
         />
       )}
       {roomy && !compound && (
@@ -2499,7 +2778,13 @@ const ClipView = memo(function ClipView({
               Overlap
             </span>
           )}
-          {clip.linkId && <Link2 className="clip__flag" />}
+          {drift !== 0 && (
+            <span className="clip__chip clip__chip--warn clip__chip--tip" {...tip(driftTip(clip, drift))}>
+              {w >= DRIFT_W && <Unlink2 />}
+              {driftText(drift, settings)}
+            </span>
+          )}
+          {clip.linkId && (drift === 0 || w >= DRIFT_W) && <Link2 className="clip__flag" />}
           {clip.freeze && (
             <span className="clip__chip">
               <Snowflake />
@@ -2536,6 +2821,9 @@ const ClipView = memo(function ClipView({
           data-selected={transSel === 'in'}
           style={{ left: -transBefore * ppf, width: Math.max(grip, transLen * ppf) }}
         >
+          {/* Where it stands still, for want of more of the file. */}
+          {repeatsHead > 0 && <b style={{ left: 0, width: repeatsHead * ppf }} />}
+          {repeatsTail > 0 && <b style={{ right: 0, width: repeatsTail * ppf }} />}
           <i data-trans-edge />
         </div>
       )}
@@ -2577,6 +2865,13 @@ const ClipView = memo(function ClipView({
   );
 });
 
+/** Under this width a clip that is out of sync keeps the number and leaves the signs beside it out. */
+const DRIFT_W = 90;
+
+/** What the chip of a clip that is out of sync means, and where it is put right. */
+const driftTip = (clip: Clip, drift: number): string =>
+  `Out of sync: ${driftSpoken(clip, drift)}. Its menu puts it right.`;
+
 /**
  * The label of a compound clip: its name and the chips it has room for, the ones that matter most
  * first (see `chipsOf`). Each says what it means to a pointer that rests on it; the clip's own
@@ -2592,9 +2887,10 @@ function CompoundLabel({
   undecodable,
   soundLost,
   overlapping,
+  drift,
 }: Pick<
   ClipViewProps,
-  'clip' | 'settings' | 'missing' | 'arrival' | 'undecodable' | 'soundLost' | 'overlapping'
+  'clip' | 'settings' | 'missing' | 'arrival' | 'undecodable' | 'soundLost' | 'overlapping' | 'drift'
 > & {
   facts: CompoundFacts;
   width: number;
@@ -2607,6 +2903,7 @@ function CompoundLabel({
     gap: undecodable ? decoderGap(clip.type === 'audio' ? 'audio' : 'video') : null,
     soundLost,
     overlapping,
+    drift: drift ? { text: driftText(drift, settings), tip: driftTip(clip, drift) } : null,
     speed: clip.ramp
       ? `${back}Ramp`
       : clip.speed !== 1 || clip.reverse

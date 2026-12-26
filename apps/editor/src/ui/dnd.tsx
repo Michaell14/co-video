@@ -12,9 +12,16 @@ import { isDoublePress, type Press } from './press';
 export type DragPayload =
   /**
    * A file of the project. With `sourceIn` and `sourceOut`, in seconds, it is that stretch of the
-   * file and not all of it: what is marked in the source monitor.
+   * file and not all of it: what is marked in the source monitor. `rest` are the other files that
+   * are dragged with it, in the order they are to follow it.
    */
-  | { kind: 'asset'; assetId: string; sourceIn?: number; sourceOut?: number }
+  | { kind: 'asset'; assetId: string; sourceIn?: number; sourceOut?: number; rest?: string[] }
+  /**
+   * Files from the computer. The browser hands them over once they are dropped. While they are only
+   * held over the page there are none here, and it says no more of them than their types, which can
+   * be empty as well.
+   */
+  | { kind: 'files'; files: File[]; types: string[] }
   | { kind: 'effect'; type: string }
   | { kind: 'transition'; type: string }
   | { kind: 'text'; text: Partial<TextProps> }
@@ -54,6 +61,26 @@ export function onDrop(handler: DropHandler): () => void {
   return () => handlers.delete(handler);
 }
 
+/** Offer what is let go of at a point to the handlers, and say whether one of them took it. */
+export const dropAt = (payload: DragPayload, x: number, y: number): boolean =>
+  Array.from(handlers).some((handler) => handler(payload, x, y));
+
+/**
+ * Files from the computer are held over a point where something can be dropped. The browser runs
+ * such a drag and draws what is carried, so all there is to do here is to pass on where it is.
+ */
+export function holdFiles(types: string[], x: number, y: number): void {
+  useDrag.setState({ payload: { kind: 'files', files: [], types }, label: '', x, y });
+}
+
+/** They have been dropped, or taken somewhere else. A drag of our own is left as it is. */
+export function releaseFiles(): void {
+  if (useDrag.getState().payload?.kind !== 'files') return;
+  useDrag.setState({ payload: null });
+  refuseDrop(false);
+  document.body.style.cursor = '';
+}
+
 /** The last press that began on a drag source, to recognise the second press of a double-click. */
 let lastPress: (Press & { source: EventTarget }) | null = null;
 
@@ -88,9 +115,7 @@ export function beginDrag(
     window.removeEventListener('keydown', key, true);
     document.body.style.cursor = '';
     if (dragging) {
-      if (!cancelled) {
-        for (const h of Array.from(handlers)) if (h(payload, ev.clientX, ev.clientY)) break;
-      }
+      if (!cancelled) dropAt(payload, ev.clientX, ev.clientY);
       useDrag.setState({ payload: null });
       refuseDrop(false);
       // A target that takes its refusal back as the drop is over has set the cursor again.
@@ -111,7 +136,7 @@ export function beginDrag(
 
 export function DragLayer() {
   const ref = useRef<HTMLDivElement>(null);
-  const active = useDrag((s) => !!s.payload);
+  const active = useDrag((s) => !!s.payload && s.payload.kind !== 'files');
   const label = useDrag((s) => s.label);
   const refused = useRefused((s) => s.refused);
   useEffect(

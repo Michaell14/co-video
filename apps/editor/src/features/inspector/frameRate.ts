@@ -45,7 +45,7 @@ export function retimeView(session: Session, k: number, frame: number | null): v
   }
   // The same stretch of time stays in view.
   const ui = useUI.getState();
-  ui.set({ ppf: clampPpf(ui.ppf / k), seqPath: retimedPath(ui.seqPath, k) });
+  ui.set({ ppf: clampPpf(ui.ppf / k), fitted: ui.fitted, seqPath: retimedPath(ui.seqPath, k) });
 }
 
 /** Re-time what lives outside the project document. `frame` is the playhead before the change. */

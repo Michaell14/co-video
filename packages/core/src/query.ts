@@ -1,6 +1,7 @@
 /** Read-only selectors over a Project snapshot. Heavy ones are memoised on object identity. */
 import { hasSourceTime } from './defaults';
 import { mediaToStream, rampTable, streamSpeed, streamToMedia } from './ramp';
+import { secondsToFrame } from './time';
 import type { Clip, ID, Project, Track } from './types';
 import { clamp, memoByRef } from './util';
 
@@ -58,6 +59,43 @@ const computeEnd = memoByRef((clips: Project['clips']) => {
 
 /** Sequence length in frames (end of the last clip). */
 export const sequenceEnd = (p: Project): number => computeEnd(p.clips);
+
+/** How far past the end of a timeline a playhead at rest can be put, in seconds: far enough to leave a gap on purpose. */
+export const PAST_THE_END = 600;
+
+/**
+ * The last frame a playhead at rest can stand on: some minutes past the end, so that something can
+ * be put there. On a timeline with nothing on it there is only the start: what is added first
+ * begins there, wherever has been clicked before.
+ */
+export function playheadLimit(p: Project): number {
+  const end = sequenceEnd(p);
+  return end > 0 ? end + secondsToFrame(PAST_THE_END, p.settings) : 0;
+}
+
+/**
+ * The frame whose picture is shown for a playhead at `frame`. That is the frame itself, except on
+ * the very end of the timeline, which is the frame after the last one and has no picture: playing
+ * to the end, going to it and adding a clip all leave the playhead there, and the last frame stays
+ * on screen. Past the end there is nothing to show, and nothing is shown.
+ */
+export function pictureFrame(p: Project, frame: number): number {
+  const end = sequenceEnd(p);
+  return end > 0 && frame === end ? end - 1 : frame;
+}
+
+/**
+ * Where a playhead at rest stands once `before` has become `after`. One that stood within the
+ * timeline, or on its end, does so afterwards too: when the timeline gets shorter, it comes back to
+ * the new end. One that was put past the end was put there, and stays. On another timeline the
+ * frame says nothing of that, so there it is kept within.
+ */
+export function keptPlayhead(before: Project, after: Project, frame: number): number {
+  const end = sequenceEnd(after);
+  if (frame <= end) return frame;
+  const put = before.seq === after.seq && frame > sequenceEnd(before);
+  return put ? Math.min(frame, playheadLimit(after)) : end;
+}
 
 /** Index of the last clip whose start is <= frame, or -1. */
 export function findIndexAtOrBefore(list: readonly Clip[], frame: number): number {

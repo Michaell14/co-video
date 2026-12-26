@@ -27,6 +27,7 @@ import {
   IDENTITY_CURVE,
   INPUT_COLOR_SPACES,
   isCompound,
+  pictureFrame,
   resolveInputSpace,
   trackLabel,
   tracksOf,
@@ -64,12 +65,13 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'lut', label: 'LUT & Input' },
 ];
 
-/** The clip to grade: the first picture clip of the selection, or else whatever is under `frame`. */
-function activeClip(project: Project, selection: readonly ID[], frame: number): Clip | null {
+/** The clip to grade: the first picture clip of the selection, or else whatever is shown with the playhead at `playhead`. */
+function activeClip(project: Project, selection: readonly ID[], playhead: number): Clip | null {
   for (const id of selection) {
     const c = project.clips[id];
     if (c && c.type !== 'audio') return c;
   }
+  const frame = pictureFrame(project, playhead);
   const { video } = tracksOf(project);
   for (let i = video.length - 1; i >= 0; i--) {
     if (video[i].hidden) continue;
@@ -205,7 +207,7 @@ export function ColorPanel() {
               small
               label={withSelection ? 'Paste grade onto the selected clips' : 'Paste grade'}
               disabled={!clip || !attributes?.look || locked}
-              onClick={() => clip && cmd.pasteAttributes('grade', withSelection ? undefined : [clip.id])}
+              onClick={() => clip && cmd.pasteAttributes(['grade'], withSelection ? undefined : [clip.id])}
             >
               <ClipboardPaste />
             </IconButton>

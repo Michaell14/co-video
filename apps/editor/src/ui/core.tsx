@@ -347,6 +347,8 @@ export function Button({
 
 interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   label: string;
+  /** What it does, in a sentence that the tooltip shows in place of a name that does not say it. */
+  hint?: string;
   keys?: string;
   active?: boolean;
   small?: boolean;
@@ -355,6 +357,7 @@ interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 export function IconButton({
   label,
+  hint,
   keys,
   active,
   small,
@@ -363,11 +366,12 @@ export function IconButton({
   children,
   ...rest
 }: IconButtonProps) {
-  const t = tip(label, keys, tipPlace);
+  const t = tip(hint ?? label, keys, tipPlace);
   return (
     <button
       type="button"
       aria-label={label}
+      aria-description={hint}
       aria-pressed={active}
       data-active={active ? 'true' : undefined}
       className={cx('icon-btn', small && 'icon-btn--sm', className)}
@@ -1700,7 +1704,15 @@ export interface Toast {
   id: number;
   kind: 'info' | 'success' | 'error';
   text: string;
-  action?: { label: string; run: () => void };
+  action?: {
+    label: string;
+    run: () => void;
+    /**
+     * Watches whether there is anything left to offer, and calls `end` when there is not: the toast
+     * goes then. Returns how to stop watching, as an effect does.
+     */
+    watch?: (end: () => void) => () => void;
+  };
   /** It stays until this has come, and for its usual time from then on. */
   until?: Promise<void>;
 }
@@ -1753,6 +1765,8 @@ function ToastCard({
       here = false;
     };
   }, [until]);
+  const watch = t.action?.watch;
+  useEffect(() => watch?.(() => dismiss(t.id)), [watch, dismiss, t.id]);
   const held = hovered || focused || waiting;
   const left = useRef(toastLife(t));
   useEffect(() => {
@@ -1813,7 +1827,13 @@ export function ToastLayer() {
     setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), TOAST_EXIT_MS);
   }, []);
   useEffect(() => {
-    pushToast = (t) => setList((l) => [...l.slice(-3), t]);
+    // An offer that is made again takes the place of the earlier one: two buttons with the same
+    // words would leave a person guessing which of them is about now.
+    pushToast = (t) =>
+      setList((l) => [
+        ...l.filter((other) => !(other.action && t.action && other.text === t.text)).slice(-3),
+        t,
+      ]);
     return () => {
       pushToast = () => {};
     };

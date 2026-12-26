@@ -379,8 +379,11 @@ test.describe('compound clips in the media pool', () => {
     // The next visit finds them as they were left.
     await fold.press('Enter');
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    // Preferences are written down a moment after the last change: until then there may be none.
     await expect
-      .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('tandem.ui.v1')!).compoundsFolded))
+      .poll(() =>
+        page.evaluate(() => JSON.parse(localStorage.getItem('tandem.ui.v1') ?? '{}').compoundsFolded),
+      )
       .toBe(true);
     await page.reload();
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
@@ -531,20 +534,39 @@ test.describe('compound clips in the media pool', () => {
     await expect.poll(() => ghosts(page)).toEqual([]);
     expect(await laid(page)).toEqual(['compound audio@0+40', 'compound video@0+40']);
 
-    // With Ctrl what is there makes way, and a marker on it goes along.
+    // At the very start what is there makes way, and a marker on it goes along.
     await inPage(page, (t) => t.cmd.addMarker(20));
-    await carry(page, grip, await at(page, 0, 'v1'));
-    await page.keyboard.down('Control');
-    await page.mouse.move((await at(page, 0, 'v1')).x + 1, (await at(page, 0, 'v1')).y, { steps: 2 });
+    const marker = async () => Object.values((await root(page)).markers).map((marker) => marker.frame);
+    const start = await at(page, 0, 'v1');
+    await carry(page, grip, start);
+    await page.mouse.move(start.x + 1, start.y, { steps: 2 });
     await page.mouse.up();
-    await page.keyboard.up('Control');
     expect(await laid(page)).toEqual([
       'compound audio@0+40',
       'compound audio@40+40',
       'compound video@0+40',
       'compound video@40+40',
     ]);
-    expect(Object.values((await root(page)).markers).map((marker) => marker.frame)).toEqual([60]);
+    expect(await marker()).toEqual([60]);
+    await page.keyboard.press('Control+z');
+    expect(await marker()).toEqual([20]);
+
+    // In the middle of a clip it does so with Ctrl.
+    const middle = await at(page, 20, 'v1');
+    await carry(page, grip, middle);
+    await page.keyboard.down('Control');
+    await page.mouse.move(middle.x + 1, middle.y, { steps: 2 });
+    await page.mouse.up();
+    await page.keyboard.up('Control');
+    expect(await laid(page)).toEqual([
+      'compound audio@0+20',
+      'compound audio@20+40',
+      'compound audio@60+20',
+      'compound video@0+20',
+      'compound video@20+40',
+      'compound video@60+20',
+    ]);
+    expect(await marker()).toEqual([60]);
     expect(problems(errors)).toEqual([]);
   });
 

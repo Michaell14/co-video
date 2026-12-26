@@ -10,7 +10,9 @@ import {
   type Project,
 } from '@tandem/core';
 import { shownBy, usesOf } from '../../state/sequences';
+import type { PoolSort } from '../../state/ui';
 import { insideOf, pictureIn, type Inside } from '../timeline/compoundLook';
+import { byName } from './pool';
 
 /** What the list goes by: enough to say which compound clips there are, and in what order. */
 export interface PoolCompound {
@@ -18,11 +20,24 @@ export interface PoolCompound {
   name: string;
 }
 
-/** Every compound clip of the project, the newest first, as the files of the pool are. */
-export function compoundsOf(p: Project): PoolCompound[] {
+/**
+ * Every compound clip of the project, sorted as the files of the pool are (see `sorted`): the newest
+ * first, by name, or the longest first. None has a date it was taken on.
+ */
+export function compoundsOf(p: Project, by: PoolSort = 'added'): PoolCompound[] {
+  const length = (seq: ID): number => {
+    const span = sequenceSpan(p, seq);
+    return span ? span.end - span.start : 0;
+  };
   return Object.values(everySequence(p))
     .filter((s) => s.id !== MAIN)
-    .sort((a, b) => b.createdAt - a.createdAt || a.name.localeCompare(b.name))
+    .map((s) => ({ ...s, length: by === 'length' ? length(s.id) : 0 }))
+    .sort(
+      (a, b) =>
+        (by === 'name' ? byName.compare(a.name, b.name) : b.length - a.length) ||
+        b.createdAt - a.createdAt ||
+        a.name.localeCompare(b.name),
+    )
     .map((s) => ({ seq: s.id, name: s.name }));
 }
 

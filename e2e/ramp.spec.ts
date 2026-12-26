@@ -9,7 +9,7 @@ import {
   type Project,
   type RampPoint,
 } from '../packages/core/src/index';
-import { clips, importFixtures, newProject } from './helpers';
+import { auroraFromTheStart, clips, importFixtures, newProject } from './helpers';
 
 /**
  * Speed ramps and Keep pitch as the inspector's Speed section shows them: the chips, the graph of
@@ -44,6 +44,7 @@ async function sample(page: Page): Promise<void> {
   await watchToasts(page);
   await page.evaluate(() => void (window as any).tandem.cmd.loadSample());
   await expect.poll(() => clips(page), { timeout: 60_000 }).toEqual(SAMPLE);
+  await auroraFromTheStart(page);
   await expect(page.locator('.clip')).toHaveCount(5);
 }
 
@@ -1463,6 +1464,7 @@ test.describe('a ramp and two people', () => {
     test.skip(!meta.online || !meta.shared, 'collaboration server not reachable');
     await page.evaluate(() => void (window as any).tandem.cmd.loadSample());
     await expect.poll(() => clips(page), { timeout: 60_000 }).toEqual(SAMPLE);
+    await auroraFromTheStart(page);
     const aurora = await named(page, 'aurora.mp4');
     await show(page, [aurora.id]);
     await chip(page, 'Hero').click();

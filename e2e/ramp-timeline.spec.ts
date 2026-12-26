@@ -289,12 +289,13 @@ test.describe('speed ramps on the timeline', () => {
     await expect(speedChip(page, fractal)).toHaveCount(0);
     await expect(clipEl(page, fractal)).toHaveAttribute('aria-label', 'fractal.mp4, V1, 0:04.00 to 0:08.00');
 
+    // At five times the speed the second before the cut is too short for the transition there.
     await setRamp(page, [fractal], 'bullet');
     await expect(speedChip(page, fractal)).toHaveText('Ramp');
     await expect(speedChip(page, fractal)).toHaveAttribute('title', 'Speed ramp, 25% to 500%');
     await expect(clipEl(page, fractal)).toHaveAttribute(
       'aria-label',
-      'fractal.mp4, V1, 0:04.00 to 0:04.27, speed ramp 25% to 500%',
+      'fractal.mp4, V1, 0:04.00 to 0:04.27, speed ramp 25% to 500%, its transition repeats frames',
     );
     // Played backwards it is the same ramp, with the sign a reversed clip has.
     await page.evaluate(() => (window as any).tandem.cmd.setReverse(true));
@@ -302,7 +303,7 @@ test.describe('speed ramps on the timeline', () => {
     await expect(speedChip(page, fractal)).toHaveAttribute('title', 'Speed ramp, 25% to 500%');
     await expect(clipEl(page, fractal)).toHaveAttribute(
       'aria-label',
-      'fractal.mp4, V1, 0:04.00 to 0:04.27, speed ramp 25% to 500%',
+      'fractal.mp4, V1, 0:04.00 to 0:04.27, speed ramp 25% to 500%, its transition repeats frames',
     );
     // Sound says it as a picture does.
     await setRamp(page, [music], 'rampUp');

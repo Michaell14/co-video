@@ -1,4 +1,5 @@
 import {
+  ArrowDownNarrowWide,
   AudioLines,
   Blend,
   BrushCleaning,
@@ -61,13 +62,23 @@ import {
   useSession,
   useSessionMeta,
 } from '../../session/hooks';
-import { cmd, withMarkers } from '../../state/commands';
+import { cmd } from '../../state/commands';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { commit } from '../../state/props';
 import { shownBy } from '../../state/sequences';
-import { useUI, type LibraryTab } from '../../state/ui';
+import { POOL_SORTS, useUI, type LibraryTab, type PoolSort } from '../../state/ui';
 import { confirm } from '../../ui/confirm';
-import { Button, cx, hideTip, IconButton, openContextMenu, tip, toast } from '../../ui/core';
+import {
+  Button,
+  cx,
+  hideTip,
+  IconButton,
+  MenuButton,
+  openContextMenu,
+  tip,
+  toast,
+  type MenuEntry,
+} from '../../ui/core';
 import { beginDrag, useDrag, type DragPayload } from '../../ui/dnd';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { onTabListKey } from '../editor/tabs';
@@ -79,7 +90,7 @@ import {
   removalEdits,
   removalNotice,
   replaceTarget,
-  restOfDrop,
+  sorted,
   unusedAssets,
   type PickMode,
 } from './pool';
@@ -403,36 +414,6 @@ async function removeUnusedMedia(pressed: HTMLElement): Promise<void> {
   removeAssets(ids);
 }
 
-/**
- * A drag takes one file to the timeline, which places it where it is dropped. When the card is
- * one of several selected ones, the drag carries the first of them and the others follow it: once
- * the timeline has placed that one, they are laid out after it in the order they were picked, as
- * part of the same undo step. They stay on its tracks where those have room for them, and replace
- * nothing: the lanes showed the person what the first file would cover, and no more than that.
- * Call it right after `beginDrag`, for the same press.
- */
-function followDrop(carried: ID[]): void {
-  const session = currentSession();
-  if (!session || carried.length < 2) return;
-  let before: Project | null = null;
-  // Heard ahead of the drop, which is handled as the event comes back up to the window.
-  const note = () => {
-    before = session.store.get();
-  };
-  const follow = (e: PointerEvent) => {
-    const after = session.store.get();
-    if (!before || after === before) return;
-    const rest = carried.slice(1).flatMap((id) => (after.assets[id] ? [after.assets[id]] : []));
-    // Ctrl or ⌘ held at the drop made room for the first file; the others get theirs the same way.
-    const placed = restOfDrop(before, after, carried[0], rest, e.ctrlKey || e.metaKey);
-    if (!placed?.edits.length) return;
-    commit(placed.spans.length ? withMarkers(after, placed) : placed.edits, true);
-    useUI.getState().select([...placed.dropped, ...placed.created]);
-  };
-  window.addEventListener('pointerup', note, { capture: true, once: true });
-  window.addEventListener('pointerup', follow, { once: true });
-}
-
 /** What a card needs to know about the pool it stands in. */
 interface Pool {
   /** Files that were in the pool when it was opened, or have been shown since: they do not arrive again. */
@@ -441,7 +422,7 @@ interface Pool {
   pick: (id: ID, how: PickMode) => void;
   /**
    * The files an action on this card acts on: all the selected ones that are shown when the card
-   * is one of them, in the order they were picked, and otherwise the card's own.
+   * is one of them, in the order they are shown, and otherwise the card's own.
    */
   carried: (id: ID) => ID[];
   /**
@@ -468,7 +449,8 @@ function MediaPool() {
   // The file a Shift press measures its run from: the one pressed last without Shift.
   const anchor = useRef<ID | null>(null);
   // Read as text, so that an edit inside a compound clip does not draw the whole pool again.
-  const written = useProject((p) => JSON.stringify(compoundsOf(p)));
+  const sort = useUI((s) => s.poolSort);
+  const written = useProject((p) => JSON.stringify(compoundsOf(p, sort)));
   const compounds = useMemo(() => JSON.parse(written) as PoolCompound[], [written]);
   const path = useUI((s) => s.seqPath);
   const open = useMemo(() => path.map((level) => level.seq), [path]);
@@ -516,10 +498,13 @@ function MediaPool() {
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return Object.values(assets)
-      .filter((a) => (filter === 'all' || a.kind === filter) && (!q || a.name.toLowerCase().includes(q)))
-      .sort((a, b) => b.createdAt - a.createdAt || a.name.localeCompare(b.name));
-  }, [assets, query, filter]);
+    return sorted(
+      Object.values(assets).filter(
+        (a) => (filter === 'all' || a.kind === filter) && (!q || a.name.toLowerCase().includes(q)),
+      ),
+      sort,
+    );
+  }, [assets, query, filter, sort]);
   const shownCompounds = useMemo(() => {
     const q = query.trim().toLowerCase();
     return filter === 'all' || filter === 'compound'
@@ -540,6 +525,17 @@ function MediaPool() {
     },
     [pickCompound],
   );
+  /** What the pool can be sorted by. By date only where a file has one. */
+  const sorts = (): MenuEntry[] => [
+    { heading: 'Sort by' },
+    ...POOL_SORTS.filter(
+      (by) => by !== 'date' || by === sort || Object.values(assets).some((a) => a.recordedAt),
+    ).map((by) => ({
+      label: SORT_NAMES[by],
+      checked: by === sort,
+      onSelect: () => useUI.getState().set({ poolSort: by }),
+    })),
+  ];
   const total = Object.keys(assets).length + compounds.length;
   const shown = list.map((a) => a.id);
   // The handlers of a card outlive the render they were made in (a press ends in a later one),
@@ -548,8 +544,8 @@ function MediaPool() {
   live.current = list;
   const [cards] = useState<Pool>(() => {
     const carried = (id: ID): ID[] => {
-      const there = new Set(live.current.map((a) => a.id));
-      const selected = useUI.getState().poolSelection.filter((s) => there.has(s));
+      const picked = new Set(useUI.getState().poolSelection);
+      const selected = live.current.flatMap((a) => (picked.has(a.id) ? [a.id] : []));
       return selected.length > 1 && selected.includes(id) ? selected : [id];
     };
     return {
@@ -617,6 +613,9 @@ function MediaPool() {
             aria-label="Search media"
           />
         </div>
+        <MenuButton className="icon-btn" label={`Sort media: ${SORT_NAMES[sort]}`} align="end" items={sorts}>
+          <ArrowDownNarrowWide />
+        </MenuButton>
         <IconButton
           label="Import media"
           keys="mod+i"
@@ -781,6 +780,14 @@ function MediaPool() {
   );
 }
 
+/** What the pool can be sorted by, in the words of its menu. */
+const SORT_NAMES: Record<PoolSort, string> = {
+  added: 'Newest import first',
+  name: 'Name',
+  length: 'Longest first',
+  date: 'Date of the file, oldest first',
+};
+
 /** How long a revealed card stays marked; the same as its animation in library.css. */
 const REVEAL_MS = 1600;
 
@@ -861,17 +868,16 @@ function AssetCard({
         // selects the card alone only if it stays a click.
         if (how !== 'only' || !selected) pool.pick(asset.id, how);
         // A LUT is dragged onto a clip, by itself. Any other card takes the selected files that
-        // become clips, and the first of those is the one the timeline places.
-        const carried = asset.kind === 'lut' ? [asset.id] : pool.placed(asset.id);
+        // become clips, and the timeline lays them down one after another.
+        const [first, ...rest] = asset.kind === 'lut' ? [asset.id] : pool.placed(asset.id);
         beginDrag(
           e,
-          { kind: 'asset', assetId: carried[0] },
-          carried.length > 1 ? `${carried.length} files` : asset.name,
+          { kind: 'asset', assetId: first, rest },
+          rest.length ? `${rest.length + 1} files` : asset.name,
           () => {
             if (how === 'only' && selected) pool.pick(asset.id, 'only');
           },
         );
-        followDrop(carried);
       }}
       onDoubleClick={(e) => {
         if (!(e.target as HTMLElement).closest('button')) open();

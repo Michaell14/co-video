@@ -66,6 +66,7 @@ import { deletions } from './deletions';
 import { Departed } from './departed';
 import { DeviceCopy } from './deviceCopy';
 import type { Kept } from './docStorage';
+import { importedAt, madeAt } from './imported';
 import { guardLeaving, type Stake } from './leaving';
 import type { ProjectLink } from './links';
 import { broughtBack, LostAssets } from './lostAssets';
@@ -2488,6 +2489,9 @@ export class Session {
       return [];
     }
     const created: Asset[] = [];
+    // The pool has the newest import on top, and below each other the files of one in the order
+    // they were chosen in: each counts as a moment older than the one chosen before it.
+    const came = importedAt(Object.values(this.store.get().assets), files.length, Date.now());
     for (const file of files) {
       try {
         const probe = await probeFile(file);
@@ -2496,8 +2500,9 @@ export class Session {
           thumb: await fitPoster(probe.asset.thumb),
           id: newId(),
           folderId,
-          createdAt: Date.now(),
+          createdAt: came - created.length,
           createdBy: this.meta.user.name,
+          ...madeAt(file),
           uploaded: false,
         };
         // The file serves the asset from memory at once, so it joins the pool now instead of
@@ -2575,6 +2580,7 @@ export class Session {
         folderId: old.folderId,
         createdAt: Date.now(),
         createdBy: this.meta.user.name,
+        ...madeAt(file),
         uploaded: false,
       };
       this.keep(asset, file);

@@ -6,6 +6,9 @@ const FIRST_VISIT = {
   snapping: true,
   linkedSelection: true,
   markersFollow: true,
+  rippleMode: false,
+  pasteParts: ['grade', 'effects', 'transform', 'mask', 'sound', 'keyframes'],
+  poolSort: 'added',
   compoundsFolded: false,
   defaultTransition: 'crossDissolve',
   leftWidth: 320,
@@ -27,6 +30,9 @@ describe('stored interface preferences', () => {
       snapping: false,
       linkedSelection: false,
       markersFollow: false,
+      rippleMode: true,
+      pasteParts: ['grade', 'keyframes'],
+      poolSort: 'length',
       compoundsFolded: true,
       defaultTransition: 'dipToBlack',
       leftWidth: 412.5,
@@ -49,13 +55,25 @@ describe('stored interface preferences', () => {
   it('replace a switch that is not true or false, also inside the scopes', () => {
     for (const bad of ['null', '0', '1', '"false"', '{}', '[]']) {
       const prefs = readPrefs(
-        `{"snapping": ${bad}, "linkedSelection": ${bad}, "markersFollow": ${bad}, "compoundsFolded": ${bad}, "scopes": {"waveform": ${bad}, "histogram": ${bad}}}`,
+        `{"snapping": ${bad}, "linkedSelection": ${bad}, "markersFollow": ${bad}, "rippleMode": ${bad}, "compoundsFolded": ${bad}, "scopes": {"waveform": ${bad}, "histogram": ${bad}}}`,
       );
       expect(prefs, bad).toEqual(FIRST_VISIT);
     }
     for (const bad of ['null', '"all"', '7', 'true', '[true, true]']) {
       expect(readPrefs(`{"scopes": ${bad}}`).scopes, bad).toEqual(FIRST_VISIT.scopes);
     }
+  });
+
+  it('replace a way of sorting that there is not, and parts of attributes that say nothing', () => {
+    for (const bad of ['null', '7', '"newest"', '["name"]', '{}']) {
+      expect(readPrefs(`{"poolSort": ${bad}}`).poolSort, bad).toBe('added');
+      expect(readPrefs(`{"pasteParts": ${bad}}`).pasteParts, bad).toEqual(FIRST_VISIT.pasteParts);
+    }
+    // Of a list, what is known counts, in the order it is offered in.
+    expect(readPrefs('{"pasteParts": ["keyframes", "fades", "grade", 3]}').pasteParts).toEqual([
+      'grade',
+      'keyframes',
+    ]);
   });
 
   it('replace a default transition that is not the name of one', () => {

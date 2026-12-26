@@ -3,25 +3,41 @@
  * three before shot one. Pure functions of the project, so they can be tested without a browser.
  */
 import {
+  applyEdits,
+  clamp,
   clipEnd,
   clipsOnTrack,
-  trackLabel,
+  openGap,
   type Clip,
   type Edit,
   type ID,
   type Placement,
   type Project,
+  type Track,
 } from '@tandem/core';
-import type { RippleSpan } from '../../state/edits';
+import { lockedInsert, roomAt, type RippleSpan } from '../../state/edits';
 
 export interface InsertMove {
   edits: Edit[];
-  /** What the move does to time on the tracks that take part, for the markers that go along. */
+  /** What the move does to time, for the markers that go along. */
   spans: RippleSpan[];
-  /** The frame the moved clips begin at afterwards: a cut on those tracks, or their end. */
+  /** The frame the moved clips begin at afterwards. */
   at: number;
   /** Why the clips cannot go in between here. Nothing is changed then. */
   refused: string | null;
+}
+
+/**
+ * By how many lanes clips that are dragged `wanted` lanes away can go: `tracks` are those of the
+ * kind that is held, in the order they are drawn. They keep their distance to one another, so they
+ * go as far as the outermost of them can, and nowhere when one would come onto a locked track. Were
+ * it alone to stay behind, another could land on top of it.
+ */
+export function laneShift(tracks: readonly Track[], clips: readonly Clip[], wanted: number): number {
+  const from = clips.map((c) => tracks.findIndex((t) => t.id === c.trackId)).filter((i) => i >= 0);
+  if (!from.length) return 0;
+  const shift = clamp(wanted, -Math.min(...from), tracks.length - 1 - Math.max(...from));
+  return from.some((i) => tracks[i + shift].locked) ? 0 : shift;
 }
 
 /**
@@ -53,18 +69,41 @@ function tracksTakingPart(p: Project, moved: readonly Clip[], placements: readon
   return tracks;
 }
 
+/** `steps`, one after the other, as what they come to for each clip of `p`, without what changes nothing. */
+function inOne(p: Project, steps: readonly Edit[]): Edit[] {
+  const patches = new Map<ID, Partial<Clip>>();
+  const rest: Edit[] = [];
+  for (const e of steps) {
+    if (e.op === 'updateClip') patches.set(e.id, { ...patches.get(e.id), ...e.patch });
+    else rest.push(e);
+  }
+  const out: Edit[] = [];
+  for (const [id, { start, trackId, ...patch }] of patches) {
+    const c = p.clips[id];
+    if (start !== undefined && start !== c.start) Object.assign(patch, { start });
+    if (trackId !== undefined && trackId !== c.trackId) Object.assign(patch, { trackId });
+    if (Object.keys(patch).length) out.push({ op: 'updateClip', id, patch });
+  }
+  return [...out, ...rest];
+}
+
 /**
  * Take the clips named by `placements` out of where they are, close the time they took up, and
  * put them in at the cut nearest to where the placements ask for, pushing what follows along. It
  * all happens on the tracks that take part (see `tracksTakingPart`) and nowhere else, and every
  * one of them is shifted by the same frames, the length the moved clips span: the sequence is as
- * long afterwards as it was, and nothing is cut or overwritten. A placement's track is where its
- * clip goes; its start only says how far the clips were dragged.
+ * long afterwards as it was, and nothing is overwritten. A placement's track is where its clip
+ * goes; its start only says how far the clips were dragged. With `cut`, a frame of the timeline as
+ * it is, they go in there and not at the nearest cut, and a clip that lies across that frame on
+ * another of the tracks (a split edit) is cut in two.
  *
- * The move is refused when another clip on one of those tracks lies alongside the moved ones (it
- * would have to move with them and was not picked up), and when one of the tracks is locked.
+ * Where another clip on one of those tracks lies alongside the moved ones, the place they came from
+ * cannot close: that clip was not picked up. Then it stays open, and room is made where the clips
+ * go, on every unlocked track, as for a file from the pool.
+ *
+ * The move is refused when one of the tracks that would have to shift is locked.
  */
-export function insertMove(p: Project, placements: readonly Placement[]): InsertMove {
+export function insertMove(p: Project, placements: readonly Placement[], cut?: number): InsertMove {
   const wanted = placements.filter((m) => p.clips[m.id] && p.tracks[m.trackId]);
   const moved = wanted.map((m) => p.clips[m.id]);
   const none: InsertMove = { edits: [], spans: [], at: 0, refused: null };
@@ -73,63 +112,86 @@ export function insertMove(p: Project, placements: readonly Placement[]): Insert
   const from = Math.min(...moved.map((c) => c.start));
   const to = Math.max(...moved.map(clipEnd));
   const length = to - from;
-  const asked = Math.min(...wanted.map((m) => m.start));
+  const asked = Math.max(0, Math.min(...wanted.map((m) => m.start)));
   const tracks = tracksTakingPart(p, moved, wanted);
-  const name = (trackId: ID): string => p.tracks[trackId].name || trackLabel(p, p.tracks[trackId]);
+  const without = applyEdits(
+    p,
+    moved.map((c) => ({ op: 'removeClip', id: c.id })),
+  );
+  /** All of it, once what is there has made room at `at`: the moved clips go there last. */
+  const done = (before: Edit[], at: number, spans: RippleSpan[]): InsertMove => {
+    const places = wanted.map((m): Edit => {
+      const start = p.clips[m.id].start + (at - from);
+      return { op: 'updateClip', id: m.id, patch: { start, trackId: m.trackId } };
+    });
+    return { edits: inOne(p, [...before, ...places]), spans, at, refused: null };
+  };
 
   const rest: Clip[] = [];
+  let beside = false;
   for (const trackId of tracks) {
-    const track = p.tracks[trackId];
-    if (!track) continue;
-    const others = clipsOnTrack(p, trackId).filter((c) => !ids.has(c.id));
-    if (track.locked && others.length) {
-      return { ...none, refused: `Unlock ${name(trackId)} to insert here: its clips have to move too.` };
-    }
-    const beside = others.find((c) => c.start < to && clipEnd(c) > from);
-    if (beside) {
-      return {
-        ...none,
-        refused: `A clip on ${name(trackId)} lies alongside the clips being moved, so the others cannot close up. Move it along with them, or drop without the modifier key to overwrite.`,
-      };
-    }
+    const others = p.tracks[trackId] ? clipsOnTrack(without, trackId) : [];
+    if (others.length && p.tracks[trackId].locked) return { ...none, refused: lockedInsert(p, trackId) };
+    beside ||= others.some((c) => c.start < to && clipEnd(c) > from);
     rest.push(...others);
+  }
+  if (beside) {
+    const at = cut ?? asked;
+    const room = roomAt(without, at, length);
+    return room.refused ? { ...none, refused: room.refused } : done(room.edits, at, room.spans);
   }
 
   // Where every other clip stands once the moved ones are out and the time they took is closed.
-  const closed = new Map<ID, number>(rest.map((c) => [c.id, c.start >= to ? c.start - length : c.start]));
-  const begins = (c: Clip): number => closed.get(c.id)!;
-  const cuts = new Set<number>([0]);
-  for (const c of rest) cuts.add(begins(c)).add(begins(c) + c.duration);
-  let at = 0;
-  let nearest = Infinity;
-  for (const cut of [...cuts].sort((a, b) => a - b)) {
-    // A cut on one track can lie inside a clip on another: between two clips means on all of them.
-    if (rest.some((c) => begins(c) < cut && cut < begins(c) + c.duration)) continue;
-    const distance = Math.abs(cut - asked);
-    if (distance < nearest) {
-      nearest = distance;
-      at = cut;
-    }
-  }
-
-  const edits: Edit[] = [];
-  for (const c of rest) {
-    const start = begins(c) >= at ? begins(c) + length : begins(c);
-    if (start !== c.start) edits.push({ op: 'updateClip', id: c.id, patch: { start } });
-  }
-  for (const m of wanted) {
-    const c = p.clips[m.id];
-    const start = c.start + (at - from);
-    if (start !== c.start || m.trackId !== c.trackId) {
-      edits.push({ op: 'updateClip', id: c.id, patch: { start, trackId: m.trackId } });
-    }
-  }
-  const spans: RippleSpan[] =
+  const closing = rest
+    .filter((c) => c.start >= to)
+    .map((c): Edit => ({ op: 'updateClip', id: c.id, patch: { start: c.start - length } }));
+  const closed = applyEdits(without, closing);
+  const at = cut !== undefined ? (cut >= to ? cut - length : cut) : nearestCut(closed, rest, asked);
+  return done(
+    [...closing, ...openGap(closed, tracks, at, length)],
+    at,
     at === from
       ? []
       : [
           { from, by: -length },
           { from: at, by: length },
-        ];
-  return { edits, spans, at, refused: null };
+        ],
+  );
+}
+
+/**
+ * The cut nearest to `asked` among `clips` of `p`, or the frame itself when there are none to go
+ * between. A cut on one track can lie inside a clip on another: between two clips means on all.
+ */
+function nearestCut(p: Project, clips: readonly Clip[], asked: number): number {
+  const spans = clips.map((c) => [p.clips[c.id].start, clipEnd(p.clips[c.id])]);
+  if (!spans.length) return asked;
+  const cuts = Array.from(new Set([0, ...spans.flat()]))
+    .filter((cut) => !spans.some(([start, end]) => start < cut && cut < end))
+    .sort((a, b) => a - b);
+  return cuts.reduce((best, cut) => (Math.abs(cut - asked) < Math.abs(best - asked) ? cut : best));
+}
+
+/**
+ * Whether the place that moved clips came from closes behind them when ripple editing is on and
+ * they are dropped where nothing is in their way: when they stood in a row, with a clip right behind
+ * them that can move up. Clips that stood by themselves, like the titles over a scene, leave no
+ * place to close, and the others keep standing over their shots.
+ */
+export function closesUp(p: Project, placements: readonly Placement[]): boolean {
+  const moved = placements.map((m) => p.clips[m.id]);
+  if (!moved.length) return false;
+  const ids = new Set(moved.map((c) => c.id));
+  const from = Math.min(...moved.map((c) => c.start));
+  const to = Math.max(...moved.map(clipEnd));
+  const asked = Math.min(...placements.map((m) => m.start));
+  // Dropped over part of where they stood, they have not left it.
+  if (asked < to && asked + to - from > from) return false;
+  const others = Array.from(tracksTakingPart(p, moved, placements)).flatMap((id) =>
+    clipsOnTrack(p, id).filter((c) => !ids.has(c.id)),
+  );
+  return (
+    others.some((c) => c.start === to) &&
+    !others.some((c) => p.tracks[c.trackId].locked || (c.start < to && clipEnd(c) > from))
+  );
 }

@@ -428,10 +428,11 @@ test.describe('source monitor', () => {
     await expect.poll(() => source(page)).toEqual({ frame: 105, paused: true });
     await page.keyboard.press('i');
     await expect(markIn(page)).toContainText('0:03.50');
-    // Carried without Alt it would overwrite the second half of the clip, and is drawn there, under
-    // the pointer. Alt pressed with the pointer at rest still finds the clip that is to be replaced.
+    // Carried without Alt it would overwrite the second half of the clip, picture and sound, and is
+    // drawn there, under the pointer. Alt pressed with the pointer at rest still finds the clip that
+    // is to be replaced.
     await carry('.source__grip', onClip);
-    await expect.poll(ghost).toEqual([15, 15, 15, 30]);
+    await expect.poll(ghost).toEqual([15, 15, 15, 15]);
     await page.keyboard.down('Alt');
     await expect(page.locator('.drop-mode')).toBeVisible();
     await expect(page.locator('.drop-mode')).toHaveText('Replace');
@@ -570,8 +571,10 @@ test.describe('layout handles', () => {
     await expect.poll(outlined).toBeGreaterThan(95);
     await select([ids.shape, ids.solid]);
     await expect.poll(outlined).toBeLessThan(50);
-    // Past the end of both there is nothing to take hold of.
+    // On the end the last frame is still on show. Past it there is nothing to take hold of.
     await page.evaluate(() => (window as any).tandem.cmd.goEnd());
+    await expect.poll(outlined).toBeLessThan(50);
+    await page.evaluate(() => (window as any).tandem.cmd.step(1));
     await expect(page.locator('.gizmo__body')).toHaveCount(0);
   });
 

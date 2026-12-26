@@ -25,8 +25,10 @@ export const ARRIVAL_MIN_W = 260;
 /** Below this width a clip is a sliver: it gets tighter corners and no grips. */
 export const NARROW_W = 16;
 
+/** The least a clip is drawn at, in CSS pixels, however short it is at this zoom. */
+const MIN_CLIP_W = 2;
 /** The width a clip is drawn at: a pixel short of its length, so that neighbours do not touch. */
-export const clipWidth = (duration: number, ppf: number): number => Math.max(2, duration * ppf - 1);
+export const clipWidth = (duration: number, ppf: number): number => Math.max(MIN_CLIP_W, duration * ppf - 1);
 
 export interface Lane {
   track: Track;
@@ -63,16 +65,18 @@ export function laneAt(lanes: Lane[], y: number): Lane | null {
 }
 
 /**
- * The clip of `project` drawn at a point of its lanes: `x` in pixels from frame 0 and `y` from the
- * top of the lanes. It is the box the clip is drawn in that counts, so the pixel a clip stops
- * short of its neighbour belongs to neither, and neither does the gap between two lanes.
+ * The clip of `project` that something dropped at a point of its lanes is dropped on: `x` in pixels
+ * from frame 0 and `y` from the top of the lanes. A clip counts up to where it ends and not only as
+ * far as it is drawn. The pixel it stops short of its neighbour is there for the eye, and it is the
+ * very cut that someone aims at with a transition. The gap between two lanes belongs to neither.
  */
 export function clipAt(project: Project, lanes: Lane[], x: number, y: number, ppf: number): Clip | null {
   const lane = lanes.find((l) => y >= l.top && y < l.top + l.height);
   let found: Clip | null = null;
   // Where clips lie over each other the later one is drawn on top.
   for (const c of lane ? clipsOnTrack(project, lane.track.id) : []) {
-    if (x >= c.start * ppf && x < c.start * ppf + clipWidth(c.duration, ppf)) found = c;
+    const from = c.start * ppf;
+    if (x >= from && x < from + Math.max(MIN_CLIP_W, c.duration * ppf)) found = c;
   }
   return found;
 }

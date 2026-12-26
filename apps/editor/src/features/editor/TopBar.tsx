@@ -360,6 +360,7 @@ export function TopBar() {
             command('select-next'),
             command('select-prev'),
             { heading: 'Paste' },
+            command('choose-attrs', { disabled: !attributes }),
             command('paste-grade', { disabled: !attributes?.look }),
             command('paste-effects', { disabled: !attributes?.look }),
             command('paste-transform', { disabled: !attributes?.look }),

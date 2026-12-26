@@ -51,6 +51,20 @@ export function zoomView(
 /** Space left either side of a span that is fitted to the viewport, in pixels. */
 const FIT_MARGIN = 40;
 
+/** How little of the viewport a fitted timeline may come to fill before it is fitted again. */
+const FIT_FILLS = 0.75;
+
+/**
+ * Whether a view that was fitted to a timeline is still right for it now that it covers `start`…
+ * `end`: all of it is in view and it fills most of the viewport. A cut that shortens it a little
+ * does not change the zoom under the pointer that made it.
+ */
+export function stillFits(view: TimelineView, start: number, end: number, width: number): boolean {
+  const from = start * view.ppf - view.scrollX;
+  const to = end * view.ppf - view.scrollX;
+  return from >= 0 && to <= width - FIT_MARGIN / 2 && to - from >= (width - FIT_MARGIN * 2) * FIT_FILLS;
+}
+
 /** The view that shows frames `start`…`end` across a viewport `width` pixels wide. */
 export function fitView(start: number, end: number, width: number): TimelineView {
   const ppf = clampPpf((width - FIT_MARGIN * 2) / Math.max(1, end - start));

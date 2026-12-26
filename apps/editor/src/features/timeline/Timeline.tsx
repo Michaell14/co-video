@@ -54,6 +54,7 @@ import {
   useSession,
 } from '../../session/hooks';
 import { cmd, getTimelineWidth, setTimelineWidth } from '../../state/commands';
+import { gapBefore } from '../../state/gaps';
 import { beginGesture, commit } from '../../state/props';
 import { shortcutOf } from '../../state/shortcuts';
 import {
@@ -76,6 +77,8 @@ import {
   cx,
   hideTip,
 } from '../../ui/core';
+import { useDrag } from '../../ui/dnd';
+import { asTheyCame } from '../library/pool';
 import { editEntry, useCanEdit } from './access';
 import { canvasTheme } from './canvasTheme';
 import { shownThrough } from './compoundLook';
@@ -128,7 +131,7 @@ export function Timeline() {
   const heights = editable ? null : ownHeights;
   const { lanes, height } = useMemo(() => layoutLanes(live, heights), [live.tracks, heights]); // eslint-disable-line react-hooks/exhaustive-deps
   const end = sequenceEnd(live);
-  const fitted = useRef(false);
+  const dragging = useUI((s) => s.preview !== null);
 
   useLayoutEffect(() => {
     const el = areaRef.current!;
@@ -145,12 +148,15 @@ export function Timeline() {
 
   useKeptScroll(bodyRef, live.seq);
 
-  // Open with the whole sequence in view.
-  useEffect(() => {
-    if (fitted.current || width <= 100) return;
-    fitted.current = true;
-    cmd.zoomFit();
-  }, [width]);
+  // Opened with the whole sequence in view, it stays so until the person zooms. A drag is let end
+  // first: what is under the pointer does not change its size there.
+  const opened = useRef(false);
+  useLayoutEffect(() => {
+    if (width <= 100 || dragging) return;
+    if (opened.current) cmd.keepFitted();
+    else cmd.zoomFit();
+    opened.current = true;
+  }, [width, end, dragging]);
 
   // Wheel: ctrl/⌘ zooms around the pointer, shift (or a sideways swipe) scrolls time.
   useEffect(() => {
@@ -215,15 +221,7 @@ export function Timeline() {
         <Shade left={HEADER_W} width={width} />
         <Playhead left={HEADER_W} width={width} />
         <RemotePlayheads left={HEADER_W} width={width} seq={live.seq} />
-        {end === 0 && live.seq === MAIN && Object.keys(live.assets).length === 0 && (
-          <div className="tl__hint">
-            <Film />
-            <b>Your timeline is empty</b>
-            <span>
-              Import media, then drag it here — or press <kbd className="kbd">T</kbd> to start with a title.
-            </span>
-          </div>
-        )}
+        {end === 0 && live.seq === MAIN && <EmptyHint assets={live.assets} editable={editable} />}
         {end === 0 && live.seq !== MAIN && (
           <div className="tl__hint">
             <SquareStack />
@@ -237,6 +235,45 @@ export function Timeline() {
         <LostClips />
       </div>
       <Scrollbar width={width} end={end} />
+    </div>
+  );
+}
+
+/**
+ * What the timeline says for as long as there is nothing on it: how something gets there. Once
+ * there is media it can be dragged there, and a press puts all of it on, in the order it came.
+ */
+function EmptyHint({ assets, editable }: { assets: Project['assets']; editable: boolean }) {
+  // Over what is about to be dropped it would only be in the way.
+  const carrying = useDrag((d) => d.payload !== null);
+  const media = asTheyCame(Object.values(assets).filter((a) => a.kind !== 'lut'));
+  const addAll = () => {
+    cmd.seek(0);
+    cmd.addAssets(media);
+    cmd.seek(0);
+  };
+  return (
+    <div className="tl__hint" data-carrying={carrying || undefined}>
+      <Film />
+      <b>{editable ? 'Your timeline is empty' : 'The timeline is empty'}</b>
+      {!editable ? (
+        <span>Nothing has been put on it yet.</span>
+      ) : !media.length ? (
+        <span>
+          Import media, then drag it here — or press <kbd className="kbd">T</kbd> to start with a title.
+        </span>
+      ) : (
+        <>
+          <span>
+            {media.length > 1
+              ? 'Drag your files here, or put them on one after another.'
+              : 'Drag your file here.'}
+          </span>
+          <Button size="sm" onClick={addAll}>
+            {media.length > 1 ? 'Add all to the timeline' : 'Add it to the timeline'}
+          </Button>
+        </>
+      )}
     </div>
   );
 }
@@ -300,7 +337,9 @@ const Toolbar = memo(function Toolbar() {
   const markersFollow = useUI((s) => s.markersFollow);
   const linked = useUI((s) => s.linkedSelection);
   const ppf = useUI((s) => s.ppf);
-  const hasSel = useUI((s) => s.selection.length > 0 || !!s.selectedTransition);
+  const held = useUI((s) => s.selectedGap);
+  const gap = useProject((p) => gapBefore(p, held) !== null);
+  const hasSel = useUI((s) => s.selection.length > 0 || !!s.selectedTransition) || gap;
   const set = useUI((s) => s.set);
   const settings = useProject((p) => p.settings);
   const lo = Math.log(MIN_PPF);
@@ -391,6 +430,7 @@ const Toolbar = memo(function Toolbar() {
       </IconButton>
       <IconButton
         label="Ripple editing"
+        hint="Close gaps: what follows moves along when you trim or delete"
         keys="r"
         tipPlace="top"
         active={ripple}

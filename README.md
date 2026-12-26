@@ -116,9 +116,27 @@ at the same time.
   whole edit, and clips, keyframes, markers and comments keep their place in real time
 - Overwrite, insert, **ripple**, **roll**, **slip** and blade edits; magnetic snapping; linked
   audio / video; in / out ranges; J-K-L shuttle; frame-accurate stepping
-- A clip or a file that is dropped overwrites what it lands on; dropped with `Ctrl` held it goes in
-  between, and what follows moves later to make room. `Ctrl+Shift+V` pastes the same way. A roll
-  (`Ctrl`-drag on a cut) moves the cut of linked picture and sound together, and with linked
+- A clip or a file that is dropped on a cut goes in between the two clips, and what follows moves
+  later to make room. At the very start a shot goes before the first one in the same way. Dropped
+  anywhere else it overwrites what it lands on, picture and sound together, and a notice names a
+  clip that is gone, with **Undo**. `Ctrl` held at the drop asks for
+  the other of the two, and what will happen stands beside the pointer. With ripple editing on, a
+  drop makes room wherever something is in its way, and the place a clip came from closes.
+  `Ctrl+Shift+V` pastes and makes room
+- Files are added one after another: the playhead goes to the end of what was added or pasted, and the
+  viewer shows the last frame there. A sound that is added at the end goes under the film from its
+  start, with a notice and **Undo**; of several files the pictures go end to end and the sounds lie
+  under them. A playhead at rest can also stand past the end, up to ten minutes, to leave a gap on
+  purpose. The timeline stays fitted to the window until you zoom, and `Shift+Z` fits it again
+- A click selects a gap between two clips and `Delete` closes it. A delete or a trim that leaves one
+  in the picture says so and offers “Close gap”; with ripple editing on none is left. The switch is
+  remembered
+- **Paste attributes** (`Ctrl+Alt+C`, `Ctrl+Alt+V`) puts the look and the sound of a clip onto others:
+  grade, effects, transform with crop, flip, fit and anchor, mask, volume, pan and fades, and their
+  keyframes. “Choose which…” (`Ctrl+Alt+Shift+V`) pastes some of it, and the choice is remembered
+- A clip that is out of sync with its picture or its sound says by how many frames, and “Move into
+  sync” or “Slip into sync” in its menu puts it right
+- A roll (`Ctrl`-drag on a cut) moves the cut of linked picture and sound together, and with linked
   selection switched off the cut of one of them, for a split edit
 - Markers with a note and a colour, and keys to step from one to the next. Markers and review
   comments move with ripple edits, so each stays on the shot it was put on, and return when the edit
@@ -197,8 +215,12 @@ at the same time.
   the file's name; **match frame** opens the monitor on the very frame under the playhead. It stays
   open from one select to the next, and while the project is open it remembers the marks and the
   position of every file it has shown
+- The media pool lists the newest import first and the files of one import in the order they were
+  chosen in. It can be sorted by name, by length and by the date the file has, and several selected
+  files go on the timeline in the order shown
 - The media pool has a selection like a file manager's (click, `Shift`, `Ctrl`, `Ctrl+A`, `Space`
-  from the keyboard). A drag or the `+` takes the selected files to the timeline end to end, and
+  from the keyboard). A drag or the `+` takes the selected files to the timeline end to end. Files
+  dropped from the computer onto the timeline are imported and laid down there in one step, and
   `Delete` removes them, after asking when there are several or one is in use. “Remove unused
   media…” clears the pool of every file no clip uses, in one undoable step
 - Replace or relink the file behind any asset; every clip follows, in one undo step. A file dropped
@@ -237,7 +259,9 @@ at the same time.
 
 - **50 GPU effects** — blurs, glow, sharpen, clarity, chroma and luma keys, film grain, VHS, CRT,
   glitch, halftone, lens distortion, kaleidoscope, drop shadow, outline and more
-- **25 transitions** — dissolves, wipes, pushes, cross zoom, whip pan, film burn, glitch…
+- **25 transitions** — dissolves, wipes, pushes, cross zoom, whip pan, film burn, glitch… Where a
+  clip has too little of its file beyond the cut, its last or first frame is repeated; the timeline
+  hatches that part, and a notice says so when the transition is set
 - Effects and transitions are plain data (a parameter schema plus GLSL), so adding one to the
   editor is a single entry in a file. The website and this list name and count them too, and a
   test says what else to edit ([`CONTRIBUTING.md`](CONTRIBUTING.md#adding-an-effect-or-a-transition))

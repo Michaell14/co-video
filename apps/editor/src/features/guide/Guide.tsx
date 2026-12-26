@@ -106,7 +106,7 @@ function FirstEditPage() {
           <b>Put them on the timeline,</b> the lower half of the window. Point at a file and press the{' '}
           <b>+</b> in its corner: it goes to the green line, and the next one behind it. Or drag it there, the
           first one to the far left. The timeline is played from left to right. What is on a higher track
-          covers what is below it.
+          covers what is below it. Files can also be dropped straight onto it.
         </li>
         <li>
           <b>Watch it.</b> <Kbd keys="space" /> plays and stops, and so does the round button under the

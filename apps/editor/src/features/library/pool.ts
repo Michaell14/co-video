@@ -6,10 +6,10 @@ import {
   clipEnd,
   everyClip,
   everySequence,
-  findFreeTrack,
   isRegionFree,
   MAIN,
   memoByRef,
+  tracksOf,
   type AddAssetOptions,
   type Asset,
   type Clip,
@@ -20,6 +20,8 @@ import {
   type TrackKind,
 } from '@tandem/core';
 import { openGapAt, type RippleSpan } from '../../state/edits';
+import type { PoolSort } from '../../state/ui';
+import type { Load } from '../timeline/landing';
 import { namesTold, timelineName } from '../../state/sequences';
 
 /**
@@ -46,6 +48,42 @@ const usedOn = memoByRef((clips: Project['clips']) => assetsUsedBy(Object.values
 export function assetUsed(p: Project, id: ID): boolean {
   for (const s of Object.values(everySequence(p))) if (usedOn(s.clips).has(id)) return true;
   return false;
+}
+
+/** Names as people sort them: "Clip 2" before "Clip 10", and capitals not apart from the rest. */
+export const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+/** What comes first in the pool for each way of sorting it. What is equal in that is in the order it came in. */
+const SORTED: Record<PoolSort, (a: Asset, b: Asset) => number> = {
+  added: () => 0,
+  name: (a, b) => byName.compare(a.name, b.name),
+  length: (a, b) => b.duration - a.duration,
+  // The first shot first, as they were taken. What has no date comes after all that have one.
+  date: (a, b) => (a.recordedAt ?? Infinity) - (b.recordedAt ?? Infinity) || 0,
+};
+
+/**
+ * Files in the order the pool lists them: the newest import on top and its files in the order they
+ * were chosen in, or by name, the longest first, or by date.
+ */
+export function sorted(assets: readonly Asset[], by: PoolSort = 'added'): Asset[] {
+  return [...assets].sort(
+    (a, b) => SORTED[by](a, b) || b.createdAt - a.createdAt || a.name.localeCompare(b.name),
+  );
+}
+
+/**
+ * Files in the order they came into the project: one import after another, and the files of each in
+ * the order they were chosen in, which is the one the pool shows them in.
+ */
+export function asTheyCame(assets: readonly Asset[]): Asset[] {
+  const imports: Asset[][] = [];
+  for (const a of sorted(assets)) {
+    const last = imports.at(-1);
+    if (last && last[last.length - 1].createdAt - a.createdAt === 1) last.push(a);
+    else imports.push([a]);
+  }
+  return imports.reverse().flat();
 }
 
 /**
@@ -113,10 +151,10 @@ export function removalNotice(p: Project, ids: readonly ID[]): string | null {
 export type PickMode = 'only' | 'toggle' | 'range';
 
 /**
- * The selection after a press on `id`, in the order the files were picked: that is the order they
- * are laid out on the timeline in. A plain press selects the file alone, one with Ctrl or ⌘ adds
- * it or takes it out, and one with Shift selects every file from `anchor` (the file pressed last
- * without Shift) to it, in the order the pool shows them, `shown`.
+ * The selection after a press on `id`. A plain press selects the file alone, one with Ctrl or ⌘
+ * adds it or takes it out, and one with Shift selects every file from `anchor` (the file pressed
+ * last without Shift) to it, as the pool shows them, `shown`. In what order they were picked does
+ * not count: they go to the timeline in the order they are shown in.
  */
 export function picked(shown: ID[], selection: ID[], anchor: ID | null, id: ID, how: PickMode): ID[] {
   if (how === 'toggle')
@@ -124,7 +162,7 @@ export function picked(shown: ID[], selection: ID[], anchor: ID | null, id: ID, 
   const to = shown.indexOf(id);
   const from = anchor === null ? -1 : shown.indexOf(anchor);
   if (how === 'only' || to < 0 || from < 0) return [id];
-  return from <= to ? shown.slice(from, to + 1) : shown.slice(to, from + 1).reverse();
+  return shown.slice(Math.min(from, to), Math.max(from, to) + 1);
 }
 
 /**
@@ -147,89 +185,176 @@ export interface Placed extends OpResult {
   spans: RippleSpan[];
 }
 
-/** The files as clips from `target.frame`, each starting where the one before it ends. */
-function endToEnd(on: Project, assets: Asset[], target: AddAssetOptions): OpResult & { clips: Clip[] } {
-  const edits: Edit[] = [];
-  const clips: Clip[] = [];
-  let frame = target.frame;
-  for (const asset of assets) {
-    const r = addAssetToTimeline(on, asset, { ...target, frame });
-    on = applyEdits(on, r.edits);
-    edits.push(...r.edits);
-    for (const id of r.created) {
-      clips.push(on.clips[id]);
-      frame = Math.max(frame, clipEnd(on.clips[id]));
-    }
-  }
-  return { edits, created: clips.map((c) => c.id), clips };
+/** Whether a file puts nothing but sound on the timeline, all of it or the half that `only` asks for. */
+export const soundAlone = (asset: Asset, only?: 'video' | 'audio'): boolean =>
+  asset.kind === 'audio' || (asset.kind === 'video' && (only === 'audio' || !asset.hasVideo));
+
+/** Where the two rows that several files make begin: the pictures with their own sound, and the sound files. */
+interface Rows {
+  picture: number;
+  sound: number;
+}
+
+/** The tracks of those rows: the pictures, the sound that comes with them, and the sound files. */
+interface RowTracks {
+  video?: ID | null;
+  audio?: ID | null;
+  sound?: ID | null;
 }
 
 /**
- * Several files on the timeline one after another from `target.frame`: each starts where the one
- * before it ends. Nothing that is there is replaced. Their pictures go to one track that is free
- * for the whole stretch of them, and so do their sounds: the track `target` names where it has that
- * room, else the first that has, else a new one. A track that is free for the first file alone is
- * not enough: the files after it would be laid over what stands further along it. With `insert`,
- * what is there from that frame on moves later by their length together and makes room for them.
- * LUTs are not clips and are passed over.
+ * The files as clips in two rows, in each of them one after another: the pictures end to end, and
+ * the sound files under them.
  */
-export function placeAssets(p: Project, assets: Asset[], target: AddAssetOptions, insert = false): Placed {
-  const media = assets.filter((a) => a.kind !== 'lut');
-  const frame = Math.max(0, Math.round(target.frame));
+function inRows(
+  on: Project,
+  assets: readonly Asset[],
+  from: Rows,
+  tracks: RowTracks,
+): OpResult & { pictures: Clip[]; sounds: Clip[] } {
+  const edits: Edit[] = [];
+  const created: ID[] = [];
+  const rows = { picture: [] as Clip[], sound: [] as Clip[] };
+  const next = { ...from };
+  for (const asset of assets) {
+    const row = soundAlone(asset) ? 'sound' : 'picture';
+    const r = addAssetToTimeline(on, asset, {
+      frame: next[row],
+      videoTrackId: tracks.video,
+      audioTrackId: row === 'sound' ? tracks.sound : tracks.audio,
+    });
+    on = applyEdits(on, r.edits);
+    edits.push(...r.edits);
+    created.push(...r.created);
+    for (const id of r.created) {
+      rows[row].push(on.clips[id]);
+      next[row] = Math.max(next[row], clipEnd(on.clips[id]));
+    }
+  }
+  return { edits, created, pictures: rows.picture, sounds: rows.sound };
+}
+
+const media = (assets: readonly Asset[]): Asset[] => assets.filter((a) => a.kind !== 'lut');
+
+/** The frame at which the last of the files would end, laid in rows from there. */
+function rowsEnd(p: Project, assets: readonly Asset[], from: Rows): number {
+  const { pictures, sounds } = inRows(p, assets, from, {});
+  return Math.max(0, ...[...pictures, ...sounds].map(clipEnd));
+}
+
+/**
+ * Lay files down in their rows. Nothing that is there is replaced: each row goes to one track that
+ * is free for the whole stretch of it, the one `named` where it has that room, else the first that
+ * has, else a new one. A track that is free for the first file alone is not enough: the files after
+ * it would be laid over what stands further along it.
+ */
+function layRows(on: Project, assets: readonly Asset[], from: Rows, named: RowTracks): OpResult {
   // Where each clip comes to lie does not depend on its track, so the files are laid out twice:
   // once to measure them, and then on the tracks that have room for what was measured.
-  const measured = endToEnd(p, media, { ...target, frame, videoTrackId: null, audioTrackId: null }).clips;
-  if (!measured.length) return { edits: [], created: [], spans: [] };
-  const room = insert
-    ? openGapAt(p, frame, Math.max(...measured.map(clipEnd)) - frame)
-    : { edits: [], spans: [] };
-  const edits = [...room.edits];
-  let on = applyEdits(p, edits);
-  const trackFor = (kind: TrackKind, named: ID | null | undefined): ID | undefined => {
-    const run = measured.filter((c) => (c.type === 'audio') === (kind === 'audio'));
+  const { pictures, sounds } = inRows(on, assets, from, {});
+  const edits: Edit[] = [];
+  const trackFor = (run: Clip[], wish: ID | null | undefined, not?: ID): ID | undefined => {
     if (!run.length) return undefined;
-    const from = Math.min(...run.map((c) => c.start));
-    const to = Math.max(...run.map(clipEnd));
-    const wanted = named ? on.tracks[named] : undefined;
-    if (wanted?.kind === kind && !wanted.locked && isRegionFree(on, wanted.id, from, to)) return wanted.id;
-    const free = findFreeTrack(on, kind, from, to);
+    const kind: TrackKind = run[0].type === 'audio' ? 'audio' : 'video';
+    const start = Math.min(...run.map((c) => c.start));
+    const end = Math.max(...run.map(clipEnd));
+    const { video, audio } = tracksOf(on);
+    const tracks = kind === 'video' ? video : audio;
+    const free = [...tracks.filter((t) => t.id === wish), ...tracks].find(
+      (t) => !t.locked && t.id !== not && isRegionFree(on, t.id, start, end),
+    );
     if (free) return free.id;
     const made = addTrack(on, kind);
     edits.push(...made.edits);
     on = applyEdits(on, made.edits);
     return made.trackId;
   };
-  const videoTrackId = trackFor('video', target.videoTrackId);
-  const audioTrackId = trackFor('audio', target.audioTrackId);
-  const placed = endToEnd(on, media, { ...target, frame, videoTrackId, audioTrackId });
-  return { edits: [...edits, ...placed.edits], created: placed.created, spans: room.spans };
+  const video = trackFor(
+    pictures.filter((c) => c.type !== 'audio'),
+    named.video,
+  );
+  const audio = trackFor(
+    pictures.filter((c) => c.type === 'audio'),
+    named.audio,
+  );
+  const sound = trackFor(sounds, named.sound, audio);
+  const laid = inRows(on, assets, from, { video, audio, sound });
+  return { edits: [...edits, ...laid.edits], created: laid.created };
 }
 
 /**
- * What follows the first file of a selection that was dragged to the timeline. The timeline places
- * the file the drag carries; `before` and `after` are the project around that drop. The clips it
- * made of `first` say where the rest go: straight after them, and on their tracks where those have
- * room for all that follows (see `placeAssets`). Null when the drop made no clip (it missed the
- * timeline, was called off, or replaced a clip's media).
+ * Several files on the timeline from `target.frame`: the pictures one after another, each starting
+ * where the one before it ends, and the sound files under them, one after another from the same
+ * start. They replace nothing (see `layRows`). With `insert`, what is there from that frame on
+ * moves later by as much as they take together and makes room for them. LUTs are not clips and are
+ * passed over.
  */
-export function restOfDrop(
-  before: Project,
-  after: Project,
-  first: ID,
+export function placeAssets(
+  p: Project,
+  assets: readonly Asset[],
+  target: Pick<AddAssetOptions, 'frame' | 'videoTrackId' | 'audioTrackId'>,
+  insert = false,
+): Placed {
+  const files = media(assets);
+  const frame = Math.max(0, Math.round(target.frame));
+  if (!files.length) return { edits: [], created: [], spans: [] };
+  const from = { picture: frame, sound: frame };
+  const room = insert ? openGapAt(p, frame, rowsEnd(p, files, from) - frame) : { edits: [], spans: [] };
+  const { videoTrackId: video, audioTrackId: audio } = target;
+  const laid = layRows(applyEdits(p, room.edits), files, from, { video, audio, sound: audio });
+  return { edits: [...room.edits, ...laid.edits], created: laid.created, spans: room.spans };
+}
+
+/** The frame at which the last picture of a timeline ends: a video, a still, a title. 0 when there is none. */
+export const pictureEnd = (p: Project): number =>
+  Math.max(0, ...Object.values(p.clips).flatMap((c) => (c.type === 'audio' ? [] : [clipEnd(c)])));
+
+/** How many frames of the timeline what an operation has placed takes. */
+export function lengthOf({ edits }: OpResult): number {
+  const clips = edits.flatMap((e) => (e.op === 'addClip' ? [e.clip] : []));
+  return Math.max(1, Math.max(...clips.map(clipEnd)) - Math.min(...clips.map((c) => c.start)));
+}
+
+/**
+ * What a drag from the pool takes to the timeline: `first`, or the stretch of it that `marked`
+ * names, and the other files the card carried, `rest`, in the order the pool shows them. Those of
+ * its kind follow it one after another on its tracks, where these have room for them, and the
+ * others lie in a row of their own from the same start: pictures end to end, sound files under them
+ * (see `placeAssets`). They replace nothing: what is dropped takes the place of what is under it,
+ * and that is no more than the first file covers.
+ */
+export function filesLoad(
+  p: Project,
+  first: Asset,
   rest: Asset[],
-  insert: boolean,
-): (Placed & { dropped: ID[] }) | null {
-  const made = Object.values(after.clips).filter((c) => !before.clips[c.id] && c.assetId === first);
-  if (!made.length) return null;
-  const placed = placeAssets(
-    after,
-    rest,
-    {
-      frame: Math.max(...made.map(clipEnd)),
-      videoTrackId: made.find((c) => c.type !== 'audio')?.trackId,
-      audioTrackId: made.find((c) => c.type === 'audio')?.trackId,
-    },
-    insert,
-  );
-  return { ...placed, dropped: made.map((c) => c.id) };
+  marked: Pick<AddAssetOptions, 'sourceIn' | 'sourceOut'> = {},
+): Load {
+  const { sourceIn, sourceOut } = marked;
+  const files = media(rest);
+  const alone = soundAlone(first);
+  /** Where the rows of the others begin, when the first file lies over `start`…`end`. */
+  const from = (start: number, end: number): Rows =>
+    alone ? { picture: start, sound: end } : { picture: end, sound: start };
+  const place: Load['place'] = (on, at) => {
+    const head = addAssetToTimeline(on, first, { ...at, sourceIn, sourceOut });
+    if (!files.length) return head;
+    const made = applyEdits(on, head.edits);
+    const clips = head.created.map((id) => made.clips[id]);
+    const track = (sound: boolean) => clips.find((c) => (c.type === 'audio') === sound)?.trackId;
+    const tail = layRows(made, files, from(at.frame, Math.max(at.frame, ...clips.map(clipEnd))), {
+      video: track(false),
+      audio: alone ? undefined : track(true),
+      sound: alone ? track(true) : undefined,
+    });
+    return { edits: [...head.edits, ...tail.edits], created: [...head.created, ...tail.created] };
+  };
+  const nowhere = { frame: 0, videoTrackId: null, audioTrackId: null };
+  const head = lengthOf(addAssetToTimeline(p, first, { ...nowhere, sourceIn, sourceOut }));
+  return {
+    first: head,
+    length: Math.max(head, rowsEnd(p, files, from(0, head))),
+    picture: first.kind === 'image' || (first.kind === 'video' && first.hasVideo),
+    sound: first.kind === 'audio' || (first.kind === 'video' && first.hasAudio),
+    place,
+  };
 }

@@ -2031,7 +2031,7 @@ test.describe('shortcut sheet and empty states', () => {
     const mouse = new Map(await rows('Mouse'));
     expect(mouse.get('Roll edit')).toBe('Ctrl / ⌘ + drag cut');
     expect(mouse.get('Split edit')).toBe('Linked selection off, Ctrl / ⌘ + drag cut');
-    expect(mouse.get('Insert between clips')).toBe('Ctrl / ⌘ + drop');
+    expect(mouse.get('Insert between clips')).toBe('Drop on the cut');
     expect(mouse.get('Replace a clip’s media')).toBe('Alt + drop a file on it');
     expect(mouse.get('Move a keyframe')).toBe('Drag its mark on the selected clip');
     expect(mouse.get('Clip volume')).toBe('Drag the level line of a selected clip');

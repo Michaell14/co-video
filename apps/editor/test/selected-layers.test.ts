@@ -69,6 +69,13 @@ describe('selectedLayers', () => {
     expect(ids(late.p, 80, [late.clip.id, early.clip.id])).toEqual([]);
   });
 
+  it('gives what the viewer holds at the very end, which is the last frame, and nothing past it', () => {
+    const f = fixture();
+    const last = add(f.p, 'solid', f.v1, 0);
+    expect(ids(last.p, 60, [last.clip.id])).toEqual([last.clip.id]);
+    expect(ids(last.p, 61, [last.clip.id])).toEqual([]);
+  });
+
   it('leaves out sound, adjustment layers and clips on a locked track', () => {
     const f = fixture();
     const sound = add(f.p, 'audio', f.a1, 0);
