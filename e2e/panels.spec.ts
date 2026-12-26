@@ -1029,7 +1029,7 @@ test.describe('colour', () => {
     await expect(page.getByRole('button', { name: 'Reset grade' })).toBeDisabled();
     const graded = (await clip(page, 'aurora.mp4')).grade;
     const dusk = await clip(page, 'dusk.mp4');
-    await page.evaluate((id) => (window as any).tandem.cmd.pasteAttributes('all', [id]), dusk.id);
+    await page.evaluate((id) => (window as any).tandem.cmd.pasteAttributes(undefined, [id]), dusk.id);
     await expect(toast(page, 'That track is locked')).toBeVisible();
     expect(await clip(page, 'dusk.mp4')).toEqual(dusk);
     expect((await clip(page, 'aurora.mp4')).grade).toEqual(graded);
