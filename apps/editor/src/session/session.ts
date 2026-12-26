@@ -1565,7 +1565,9 @@ export class Session {
     const settled = connected
       ? { online: true, away: null, busy: false, denied: false, deniedBy: null }
       : null;
-    this.setMeta({ status, synced: connected ? this.meta.synced : false, ...settled });
+    // A server that is back can have another address by then, and says so when it is asked anew.
+    const lost = !connected && this.meta.status === 'connected' ? { publicUrl: null } : null;
+    this.setMeta({ status, synced: connected ? this.meta.synced : false, ...settled, ...lost });
   }
 
   private onRoomSynced(kind: DocKind): void {
