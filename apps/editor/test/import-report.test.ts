@@ -83,7 +83,7 @@ describe('reportOf', () => {
   it('says of a file that was cut off how much of it is missing, by its picture or its sound', () => {
     const [half] = report({ flawed: [flawed({ videoEnds: 10, audioEnds: 9.9 })] })!.flawed;
     expect(half.names).toEqual(['take.mp4']);
-    expect(half.what).toBe('Incomplete: about half of it is missing, from 0:09 on.');
+    expect(half.what).toBe('Incomplete: about half of it is missing, from 0:10 on.');
     expect(half.advice).toContain('choose “Replace media…” from its menu in the media pool');
   });
 

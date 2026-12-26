@@ -174,20 +174,20 @@ export const lossInside = (part: Part, file: string, cut: boolean): string =>
 
 /** How much of something is missing, in the words one would use of it. */
 const SHARES: readonly [atLeast: number, said: string][] = [
-  [0.9, 'almost all of it is'],
-  [0.7, 'about three quarters of it are'],
-  [0.58, 'about two thirds of it are'],
-  [0.42, 'about half of it is'],
-  [0.29, 'about a third of it is'],
-  [0.17, 'about a quarter of it is'],
-  [0, 'the end of it is'],
+  [0.9, 'almost all of it'],
+  [0.7, 'about three quarters of it'],
+  [0.58, 'about two thirds of it'],
+  [0.42, 'about half of it'],
+  [0.29, 'about a third of it'],
+  [0.17, 'about a quarter of it'],
+  [0, 'the end of it'],
 ];
 
 /** How much of a file is missing that was cut off, and from where on: `ends` is the second at which it ends. */
 export function missingShare(duration: number, ends: number): string {
   const share = duration > 0 ? 1 - ends / duration : 1;
   const [, said] = SHARES.find(([atLeast]) => share >= atLeast) ?? SHARES[SHARES.length - 1];
-  return `${said} missing, from ${formatClock(ends)} on`;
+  return `${said} is missing, from ${formatClock(Math.round(ends))} on`;
 }
 
 /**

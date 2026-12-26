@@ -480,7 +480,7 @@ describe('the words for it', () => {
     expect(said(97)).toBe('the end of it is missing, from 1:37 on');
     expect(said(0)).toBe('almost all of it is missing, from 0:00 on');
     expect(fileNotice({ duration: 100 }, 40, true)).toBe(
-      'Incomplete: about two thirds of it are missing, from 0:40 on',
+      'Incomplete: about two thirds of it is missing, from 0:40 on',
     );
     expect(fileNotice({ duration: 100 }, null, true)).toBe('Damaged: a part of its picture is missing');
     expect(fileNotice({ duration: 100 }, null, false)).toBeNull();
