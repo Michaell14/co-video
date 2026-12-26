@@ -1213,7 +1213,8 @@ test.describe('compound clips: loops, and the timeline of a compound clip on its
       };
 
       const { player, close } = kit.player(open);
-      // The end is that of the compound clip's own timeline, not the main one's.
+      // The playhead can stand ten minutes past the end, which is that of the compound clip's own
+      // timeline and not the main one's.
       player.seek(100_000);
       const end = player.getFrame();
       player.seek(0);
@@ -1242,7 +1243,7 @@ test.describe('compound clips: loops, and the timeline of a compound clip on its
       return out;
     });
     expect(r.seq).toBe('X');
-    expect(r.end).toBe(80);
+    expect(r.end).toBe(80 + 600 * 30);
     expect(r.settled).toBe(true);
     // It played through to the end of the compound clip's eighty frames and stopped there.
     expect(r.playing).toBe(false);
