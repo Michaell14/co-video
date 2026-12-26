@@ -735,6 +735,57 @@ test.describe('a device that does not do its part', () => {
     await expect(comment).toHaveValue('Half a comment');
   });
 
+  for (const by of ['this tab', 'another tab'])
+    test(`goes along to a server with the files that are still being read, by ${by}`, async ({ page }) => {
+      let isThere = false;
+      await noReloads(page);
+      await page.context().route('**/api/health', (route) => (isThere ? route.continue() : route.abort()));
+      await newProject(page);
+      const local = page.url();
+      const publisher = by === 'this tab' ? page : await secondTab(page);
+      // The picture is read when the test says so, long after the project has gone on its way.
+      await page.evaluate(() => {
+        const read = window.createImageBitmap.bind(window);
+        const said = new Promise<void>((go) => ((window as any).__readOn = go));
+        window.createImageBitmap = (async (...args: Parameters<typeof read>) => {
+          if (args[0] instanceof File) await said;
+          return read(...args);
+        }) as typeof window.createImageBitmap;
+      });
+      await importFixtures(page, ['tone.ogg', 'green.png'], 1);
+      isThere = true;
+      const published = publisher.evaluate(async () => {
+        const id: string = await (window as any).tandem.session.publish();
+        location.hash = `#/p/${id}`;
+      });
+      if (by === 'this tab') {
+        await expect(toast(page, 'Still saving imported media on this device.')).toBeVisible();
+      } else {
+        await published;
+        await expect(publisher).not.toHaveURL(local);
+      }
+      await page.waitForTimeout(500);
+      expect(page.url()).toBe(local);
+      await page.evaluate(() => (window as any).__readOn());
+      await published;
+      await expect(page).not.toHaveURL(local);
+      for (const tab of new Set([page, publisher])) {
+        await expect(conn(tab)).toHaveText('All changes synced', { timeout: 40_000 });
+        // Wherever this device has put the picture, the server has it for everybody.
+        await expect
+          .poll(
+            () =>
+              tab.evaluate(() =>
+                (Object.values((window as any).tandem.session.store.get().assets) as any[])
+                  .map((a) => `${a.name}:${a.uploaded}`)
+                  .sort(),
+              ),
+            { timeout: 20_000 },
+          )
+          .toEqual(['green.png:true', 'tone.ogg:true']);
+      }
+    });
+
   test('is not said to have everything where the editor falls over', async ({ page }) => {
     await unlucky(page);
     await localProject(page);

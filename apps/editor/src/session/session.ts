@@ -392,6 +392,8 @@ export class Session {
   private presence: PresenceState;
   private mediaTimer: ReturnType<typeof setTimeout> | null = null;
   private destroyed = false;
+  /** The imports whose files are still being read. */
+  private readonly importing = new Set<Promise<unknown>>();
   /** Aborted when the session closes, so no request outlives it. */
   private readonly closing = new AbortController();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1617,7 +1619,7 @@ export class Session {
     this.setMeta({ movedTo: to });
     this.carrying = (async () => {
       await this.finishTake();
-      await this.media.savesSettled();
+      await this.importsSettled();
       // Of what the other tab took along nothing changes.
       await this.carryDocs(to);
       await moveProjectMedia(this.id, to);
@@ -2152,11 +2154,11 @@ export class Session {
         ? new NotReached(cannotReach(nameServer(null)))
         : new Error(NOT_PUBLISHED[place.state]);
     await this.finishTake();
-    // An import still being copied to the device is written under the id this project is about to
-    // leave. Let it land first, so that it moves along with everything else.
-    if (this.media.saving) {
+    // An import still being read, or copied to the device, is written under the id this project is
+    // about to leave. Let it land first, so that it moves along with everything else.
+    if (this.importing.size || this.media.saving) {
       toast('Still saving imported media on this device. Publishing as soon as that is done…');
-      await this.media.savesSettled();
+      await this.importsSettled();
       if (this.destroyed) throw new Error('The project was closed before it could be published.');
     }
     const name = this.store.get().settings.name;
@@ -2499,11 +2501,20 @@ export class Session {
     }
     // Until a file has been read, the device has nothing of it.
     const read = guardLeaving(() => 'import');
+    const taking = this.takeIn(files, folderId, step);
+    this.importing.add(taking);
     try {
-      return await this.takeIn(files, folderId, step);
+      return await taking;
     } finally {
+      this.importing.delete(taking);
       read();
     }
+  }
+
+  /** Resolves once no import is being read any more, and what came of them is on this device. */
+  private async importsSettled(): Promise<void> {
+    while (this.importing.size) await Promise.allSettled(this.importing);
+    await this.media.savesSettled();
   }
 
   private async takeIn(files: File[], folderId: string | null, step: OpenStep): Promise<Asset[]> {

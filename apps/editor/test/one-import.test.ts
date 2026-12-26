@@ -63,6 +63,7 @@ function open() {
     media: { connected: false, import: async () => 'saved', get: () => ({}) },
     getMeta: () => session.meta,
     canProxy: () => false,
+    importing: new Set(),
   }) as unknown as Omit<Session, 'meta'> & typeof state;
   setCurrentSession(session as unknown as Session);
   cmd.addText({ content: 'Hello' });

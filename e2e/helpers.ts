@@ -91,7 +91,7 @@ export async function chooserOnKey(page: Page, key: string): Promise<FileChooser
   return asked;
 }
 
-export async function importFixtures(page: Page, names: string[]): Promise<void> {
+export async function importFixtures(page: Page, names: string[], until = names.length): Promise<void> {
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.evaluate(() => void (window as any).tandem.cmd.importMedia()),
@@ -99,7 +99,7 @@ export async function importFixtures(page: Page, names: string[]): Promise<void>
   await chooser.setFiles(names.map((n) => join(FIXTURES, n)));
   await page.waitForFunction(
     (n) => Object.keys((window as any).tandem.session.store.get().assets).length >= n,
-    names.length,
+    until,
   );
 }
 
