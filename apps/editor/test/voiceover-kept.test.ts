@@ -1,6 +1,6 @@
 /** A voiceover is never thrown away: whatever ends it, what was said goes into its project. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ASSET_DEFAULTS, type Asset, type ProjectStore } from '@tandem/core';
+import { ASSET_DEFAULTS, sequenceEnd, type Asset, type ProjectStore } from '@tandem/core';
 import { VoiceRecorder } from '@tandem/engine';
 import { setCurrentSession } from '../src/session/hooks';
 import { atStake } from '../src/session/leaving';
@@ -29,10 +29,10 @@ interface FakeRecorder {
   cancel: () => Promise<void>;
 }
 
-function open(): { session: Session; store: ProjectStore; access: { can: boolean } } {
+function open(frame = 230) {
   const { store } = staged();
   const access = { can: true };
-  const player = { ...deck(230), play: () => {}, pause: () => {} };
+  const player = { ...deck(frame), play: vi.fn(), pause: () => {} };
   const meta = { role: 'owner', newer: false, shared: false, player };
   const session = {
     store,
@@ -56,7 +56,7 @@ function open(): { session: Session; store: ProjectStore; access: { can: boolean
     },
   } as unknown as Session;
   setCurrentSession(session);
-  return { session, store, access };
+  return { session, store, access, player };
 }
 
 const takes = (store: ProjectStore): number[] =>
@@ -79,6 +79,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
   setCurrentSession(null);
   useUI.getState().set({ seqPath: [], selection: [], recording: null });
+});
+
+describe('a voiceover that is begun where the timeline ends', () => {
+  const end = sequenceEnd(staged().store.get());
+
+  it('is spoken with nothing playing, which would begin at the start again, and goes where it began', async () => {
+    // The playhead at rest can stand at the end, and past it.
+    for (const at of [end, end + 40]) {
+      const { store, player } = open(at);
+      await cmd.toggleVoiceover();
+      expect(useUI.getState().recording).toMatchObject({ startFrame: at });
+      expect(player.play).not.toHaveBeenCalled();
+      await cmd.toggleVoiceover();
+      expect(takes(store)).toEqual([at]);
+    }
+  });
+
+  it('is spoken over the last frames as they play', async () => {
+    const { store, player } = open(end - 1);
+    await cmd.toggleVoiceover();
+    expect(player.play).toHaveBeenCalledOnce();
+    await cmd.toggleVoiceover();
+    expect(takes(store)).toEqual([end - 1]);
+  });
 });
 
 describe('a voiceover that nobody stopped', () => {

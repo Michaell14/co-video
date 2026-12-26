@@ -82,6 +82,22 @@ describe('the picture that is missing', () => {
     expect(said(add(f.p, f.v1, 'lost', 0), 10)).toBe('Media offline: lost.mp4 can no longer be read');
   });
 
+  it('is the last frame’s where the playhead stands at the end, whatever has become of the file', () => {
+    const f = fixture();
+    const coming = (a: Asset): PictureFault | null =>
+      a.id === 'away' ? { who: 'Ada', percent: 35 } : faultOf(a);
+    const atEnd = (id: string, frame: number): string | null => {
+      const { missing } = pictureGapsAt(add(f.p, f.v1, id, 0), frame, coming);
+      return missing && pictureNotice(missing, null);
+    };
+    for (const frame of [59, 60]) {
+      expect(atEnd('away', frame)).toBe('Ada is uploading away.mp4, 35%');
+      expect(atEnd('lost', frame)).toBe('Media offline: lost.mp4 can no longer be read');
+    }
+    expect(atEnd('away', 61)).toBeNull();
+    expect(atEnd('lost', 61)).toBeNull();
+  });
+
   it('speaks for the topmost of several, and looks past clips that have a picture or need no file', () => {
     const f = fixture();
     let p = add(f.p, f.v1, 'odd', 0);
