@@ -58,7 +58,7 @@ import { TimelineMedia } from '../features/timeline/mediaCache';
 import type { ProjectLink } from './links';
 import { copyAllProjectMedia, MediaStore, moveProjectMedia, type TransferResult } from './mediaStore';
 import { holdOpen, moves, oneAtATime } from './moves';
-import { ownServer } from './ownServer';
+import { ownServer, serverOfOwn } from './ownServer';
 import {
   answers,
   publishPlace,
@@ -860,9 +860,10 @@ export class Session {
   /**
    * The server for this attempt, or `null` when there is none to go by for now. An editor with a
    * server of its own asks that one whether it is there. The hosted editor goes to the server the
-   * project is on, and there may be two addresses for it: the one it had when this device last
-   * reached it, and the one a link names. Either counts only once the server there has shown that
-   * it is the one. Until then nobody is told a link.
+   * project is on, and there may be more than one address for it: the one it had when this device
+   * last reached it, the one of the person's own server if it is that, and the one a link names.
+   * Each counts only once the server there has shown that it is the one. Until then nobody is told
+   * a link.
    */
   private async chooseServer(force: boolean): Promise<Server | null> {
     const home = homeServer();
@@ -911,11 +912,19 @@ export class Session {
       if (!this.destroyed) this.setMeta({ away: trouble });
       return null;
     }
-    if (!named?.server) return null;
-    const server = serverAt(named.server, named.serverId);
-    if ((await server.identify()) !== 'same') {
-      if (!this.destroyed) this.setMeta({ away: server.trouble });
-      return null;
+    if (!named) return null;
+    // A link to what is on the person's own computer is good there, whatever address it names: that
+    // may be the one of another day, and leads over the internet and back at best.
+    const own = ownServer.get();
+    const mine = own?.serverId === named.serverId ? serverOfOwn(own) : null;
+    let server = mine;
+    if (!server || (await server.identify()) !== 'same') {
+      server = named.server && !this.destroyed ? serverAt(named.server, named.serverId) : null;
+      if (!server || (await server.identify()) !== 'same') {
+        const trouble = (mine ?? server)?.trouble;
+        if (trouble && !this.destroyed) this.setMeta({ away: trouble });
+        return null;
+      }
     }
     if (this.destroyed) return null;
     return this.store.isEmpty() || (await this.mayJoin()) ? server : null;

@@ -281,10 +281,10 @@ Projects do not move by themselves. There are two ways:
   there, open the menu of the project and press **Duplicate**. The copy belongs to the new browser,
   and you can share it from there.
 
-Copying the folder `.tandem` to a new computer is not enough by itself. The projects are in it, but
-the new browser does not know them, and a link with an old web address does not open them. Only with
-[a domain of your own](#with-a-domain-of-your-own) it is: let the name lead to the new computer,
-start sharing there, and open a link you have sent before.
+**What you have shared can move as a whole.** Stop sharing, copy the folder `.tandem` to the new
+computer, start sharing there and connect the browser. Then open a link you have sent for each
+project, an old one will do. You get in with what that link allows, so take one with **Can edit**.
+A new browser on the same computer works in the same way, without the copying.
 
 **A computer that broke** takes its copies with it. But everybody who had the project open has a
 copy of the edit in their browser. One of them can press **Duplicate** and share that copy.

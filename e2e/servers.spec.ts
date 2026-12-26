@@ -162,6 +162,29 @@ test.describe('an editor without a server of its own', () => {
     expect((await list(owner))[0]).toMatchObject({ role: 'owner' });
   });
 
+  test('a link of another day opens what is on one’s own computer in a browser that never had it', async ({
+    browser,
+  }) => {
+    let server = await startServer();
+    const owner = await shared(browser, server);
+    const id = await idOf(owner);
+    const link = await invite(owner);
+    await server.stop();
+
+    // Another browser, or the same one with its data cleared: it knows the computer and no project.
+    server = await startServer(server);
+    const { page } = await person(browser);
+    await connectTo(page, server);
+    expect(link).not.toContain(encodeURIComponent(server.address));
+    await page.goto(link);
+    await connected(page);
+    expect(await titles(page)).toEqual(['First']);
+    expect(await hash(page)).toBe(`#/p/${id}`);
+    expect(await list(page)).toEqual([
+      expect.objectContaining({ id, role: 'editor', server: server.address, serverId: server.id }),
+    ]);
+  });
+
   test('a link to somebody else’s server for a project that is here gets nothing and changes nothing', async ({
     browser,
   }) => {
