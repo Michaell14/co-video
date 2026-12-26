@@ -3,6 +3,7 @@ import { GlowCard } from '../components/GlowCard';
 import { Reveal } from '../components/Reveal';
 import { SectionHead } from '../components/SectionHead';
 import { MultiplayerDemo } from './multiplayer/MultiplayerDemo';
+import { Together } from './multiplayer/Together';
 import './Multiplayer.css';
 
 const POINTS = [
@@ -64,6 +65,8 @@ export function Multiplayer() {
             </figcaption>
           </figure>
         </Reveal>
+
+        <Together />
 
         <ul className="mp-points">
           {POINTS.map((point, i) => (

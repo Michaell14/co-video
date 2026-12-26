@@ -205,7 +205,11 @@ describe('sharing on this computer alone', () => {
     expect(await refused.end()).toBe(1);
     expect(refused.output).toContain(`Another program on this computer uses port ${strangers}`);
     expect(refused.output).toMatch(/^ {2}the line --port \d+$/m);
-    stranger.close();
+    // The two ports are free ones, and may be the same: this one is given back before it is asked for.
+    await new Promise((resolve) => {
+      stranger.close(resolve);
+      stranger.closeAllConnections();
+    });
 
     const first = share(args(port), env);
     await first.says('To stop sharing');
@@ -463,6 +467,52 @@ describe('an address of one’s own (--url)', () => {
     await behind.says('To stop sharing');
     for (let i = 0; i < 31; i++) expect((await createFrom(port, k, `203.0.113.${i}`)).status).toBe(200);
     await behind.end('SIGKILL');
+  });
+
+  it('is taken at its word after a minute when it cannot be reached from here', async () => {
+    const { standIn, port } = await computer();
+    const own = `https://localhost:${standIn.port}`;
+    // What a router answers that does not lead back in to its own address.
+    standIn.dead.add('localhost');
+    const env = await standIn.environment({ programs: [] });
+    delete env.DISPLAY;
+    // A clock on which a minute is over in three seconds.
+    const quick = `const { setTimeout: wait, Date: { now } } = globalThis, from = now();
+      Date.now = () => from + (now() - from) * 20;
+      globalThis.setTimeout = (after, ms, ...more) => wait(after, ms / 20, ...more);`;
+    env.NODE_OPTIONS += ` --import=data:text/javascript,${encodeURIComponent(quick)}`;
+    const program = share(['--url', own, '--port', String(port)], env);
+    await program.says('To stop sharing');
+    expect(program.output.replace(/^\S+#\/connect\?.*$/m, 'THE LINK').replaceAll(String(port), 'PORT'))
+      .toMatchInlineSnapshot(`
+        "Starting. The first time this can take a minute.
+        Looking whether your web address leads here. This can take a minute.
+
+        Your web address (--url) could not be reached from this computer. Your friends may still reach
+        it: many routers do not lead back in to their own address. Ask one of them to try.
+        If it does not open for them either: it has to pass everything on to http://127.0.0.1:PORT,
+        WebSockets included.
+
+        Tandem is sharing from this computer.
+
+        1. Copy this into the browser you edit in, and press Connect there.
+        2. Press Share in the editor. The link for your friends comes from there.
+
+        This is your key: do not send it to anyone.
+        THE LINK
+
+        Keep this window open and the computer awake.
+        To stop sharing, close this window. Nothing is lost.
+
+        "
+      `);
+    expect(connectLink(program.output).words).toMatchObject({ s: own, l: String(port) });
+    expect(await health(port)).toMatchObject({ publicUrl: own });
+    // Whoever does get through is told who this is, for the address they came to.
+    standIn.dead.clear();
+    await program.says('Your web address can now be reached from this computer as well.');
+    expect(program.output).not.toContain('does not lead to this computer');
+    await program.end('SIGKILL');
   });
 });
 

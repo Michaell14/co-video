@@ -66,8 +66,9 @@ export class ApiError extends Error {
  * `TypeError`, which is what a request without a connection ends in anyway.
  */
 export class NotReached extends TypeError {
-  constructor() {
-    super('The server this project is on cannot be reached right now.');
+  /** Whoever knows whose server it is says it in their own words: see `serverName.ts`. */
+  constructor(said = 'The computer this project is on cannot be reached right now.') {
+    super(said);
     this.name = 'NotReached';
   }
 }

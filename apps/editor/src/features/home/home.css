@@ -453,6 +453,19 @@
   }
 }
 
+/* A narrow window has no room for the words beside the name. The field says what it is by itself. */
+@media (max-width: 640px) {
+  .home__bar {
+    padding: 0 16px;
+  }
+  .home__me {
+    min-width: 0;
+  }
+  .home__me > span {
+    display: none;
+  }
+}
+
 @media (max-width: 900px) {
   .home__starters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -466,5 +479,11 @@
   }
   .home__status {
     display: none;
+  }
+}
+/* The buttons stand under each other in a narrow window (see `narrowWindow` in Home.tsx). */
+@media (max-width: 640px) {
+  .home__side {
+    flex-direction: column;
   }
 }

@@ -67,8 +67,8 @@ export async function noReloads(target: Page | BrowserContext): Promise<void> {
   await context.routeWebSocket(/\/\?token=/, () => {});
 }
 
-export async function newProject(page: Page): Promise<void> {
-  await page.goto('/');
+export async function newProject(page: Page, editor = '/'): Promise<void> {
+  await page.goto(editor);
   await page.locator('.starter').first().click();
   await expect(page.locator('.tl')).toBeVisible();
   await page.waitForFunction(() => !!(window as any).tandem?.session?.player);

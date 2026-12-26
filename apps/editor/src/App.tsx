@@ -1,7 +1,9 @@
 import { TriangleAlert } from 'lucide-react';
 import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { GuideLayer } from './features/guide/Guide';
 import { Home } from './features/home/Home';
-import { ConnectScreen, SharedScreen } from './features/share/screens';
+import { ConnectScreen } from './features/share/ConnectScreen';
+import { SharedScreen, UntestedBrowser, useInTheWay } from './features/share/screens';
 import { readRoute, type Route } from './session/links';
 import { sweepMoved } from './session/projects';
 import { ContextMenuLayer, ToastLayer, TooltipLayer } from './ui/core';
@@ -42,8 +44,10 @@ export function App() {
     };
   }, []);
 
+  const inTheWay = useInTheWay(route);
   let screen: ReactNode;
-  if (route.screen === 'project') {
+  if (inTheWay) screen = inTheWay;
+  else if (route.screen === 'project') {
     screen = (
       <Suspense fallback={<Splash label="Loading editor" />}>
         <Editor key={route.projectId} link={route} />
@@ -54,14 +58,12 @@ export function App() {
   else screen = <Home />;
   return (
     <ErrorBoundary>
-      {window.isSecureContext ? (
-        screen
-      ) : (
-        <div className="insecure">
-          <InsecureNotice />
-          <div className="insecure__screen">{screen}</div>
-        </div>
-      )}
+      <div className="shell">
+        {!window.isSecureContext && <InsecureNotice />}
+        <UntestedBrowser />
+        <div className="shell__screen">{screen}</div>
+      </div>
+      <GuideLayer />
       <TooltipLayer />
       <ContextMenuLayer />
       <ToastLayer />

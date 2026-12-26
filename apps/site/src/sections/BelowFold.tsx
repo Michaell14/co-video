@@ -21,9 +21,11 @@ interface BelowFoldProps {
 export default function BelowFold({ onReady }: BelowFoldProps) {
   useEffect(() => {
     onReady();
-    // A deep link (/#color) could not be honoured before its target existed. Honour it now.
-    const id = decodeURIComponent(window.location.hash.slice(1));
-    if (id) document.getElementById(id)?.scrollIntoView();
+    // A deep link (/#color), or a link pressed in the first moment, could not be honoured before its
+    // target existed. Going there again does all the browser does for a link: it scrolls, and the
+    // next Tab goes on from there.
+    const { hash } = window.location;
+    if (hash.length > 1) window.location.replace(hash);
   }, [onReady]);
 
   return (

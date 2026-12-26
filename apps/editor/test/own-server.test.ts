@@ -14,8 +14,14 @@ let net: FakeNetwork;
 let page: FakePage;
 
 /** What the page of the editor can be told about programs on this computer. */
-const permission = (state: string): { state: string } => {
-  const status = { state, addEventListener() {}, removeEventListener() {} };
+const permission = (state: string) => {
+  const status = Object.assign(new EventTarget(), {
+    state,
+    answer(next: string): void {
+      status.state = next;
+      status.dispatchEvent(new Event('change'));
+    },
+  });
   vi.stubGlobal('navigator', { permissions: { query: async () => status } });
   return status;
 };
@@ -150,6 +156,33 @@ describe('connecting', () => {
     expect(await attempt(null, null)).toEqual(['refused', true]);
   });
 
+  it('tells an answer that has not come from a program that is not there', async () => {
+    const { connectOwnServer, mayGoOverInternet, targetHere } = await load();
+    const target = targetHere(link())!;
+    // Nothing listens on the port, or the question was closed: the request fails the same way.
+    const status = permission('prompt');
+    const unanswered = await connectOwnServer(target, { cancel: signal() });
+    expect(unanswered).toEqual({ step: 'unanswered' });
+    expect(mayGoOverInternet(unanswered)).toBe(true);
+    status.answer('granted');
+    expect(await connectOwnServer(target, { cancel: signal() })).toEqual({ step: 'nobody' });
+  });
+
+  it('hears of an answer that comes later, until nobody waits for it', async () => {
+    const { answeredAnew } = await import('../src/session/localNetwork');
+    const status = permission('prompt');
+    const heard: string[] = [];
+    const giveUp = new AbortController();
+    void answeredAnew(giveUp.signal).then(() => heard.push('given up'));
+    void answeredAnew(signal()).then(() => heard.push('waiting'));
+    await Promise.resolve();
+    giveUp.abort();
+    await new Promise((r) => setTimeout(r));
+    status.answer('granted');
+    await new Promise((r) => setTimeout(r));
+    expect(heard).toEqual(['waiting']);
+  });
+
   it('is given up when the person says so', async () => {
     const { connectOwnServer, ownServer, targetHere } = await load();
     const giveUp = new AbortController();
@@ -249,6 +282,10 @@ describe('where a project would be shared from', () => {
     later();
     permission('prompt');
     expect((await publishPlace()).state).toBe('ask');
+    // Said no to, it is not simply away: the person can change that, and not by starting anything.
+    later();
+    permission('denied');
+    expect((await publishPlace()).state).toBe('refused');
   });
 
   it('tells whose server a shared project is on', async () => {

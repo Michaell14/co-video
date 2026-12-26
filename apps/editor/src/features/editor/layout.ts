@@ -42,6 +42,8 @@ export const windowSize = (): Viewport => ({ width: window.innerWidth, height: w
 /** Space between panels, and around them at the window's edge. */
 export const GAP = 6;
 export const COMMENTS_WIDTH = 300;
+/** On a phone narrower than this the side panels would leave nothing of the viewer. */
+export const SIDE_PANELS_FROM = 640;
 
 const LEFT: Range = { min: 220, max: 560 };
 const RIGHT_MAX = 560;

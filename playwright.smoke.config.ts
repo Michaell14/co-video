@@ -1,5 +1,5 @@
 import { defineConfig } from '@playwright/test';
-import { CHROMIUM_ARGS, REPORTERS, dataDirectory } from './e2e/run';
+import { CHROMIUM_ARGS, REPORTERS, dataDirectory, onboarded } from './e2e/run';
 
 /**
  * The production build in a browser: what `pnpm build` wrote, served by the built server the way a
@@ -22,6 +22,7 @@ export default defineConfig({
   reporter: REPORTERS,
   use: {
     baseURL: `http://localhost:${PORT}`,
+    storageState: onboarded(`http://localhost:${PORT}`),
     viewport: { width: 1440, height: 900 },
     acceptDownloads: true,
     trace: 'retain-on-failure',

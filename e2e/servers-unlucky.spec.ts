@@ -121,11 +121,19 @@ test('a device with no room to store it anew shares nothing, and keeps the proje
   expect(await kept(page)).toEqual([true, true]);
 });
 
-/** The projects a server has anything of. */
+/** The projects a server has anything of. It may take one away while they are looked at. */
 const liveProjects = (server: OwnServer): string[] => {
   const all = joinPath(server.dataDir, 'projects');
+  const holds = (name: string): boolean => {
+    try {
+      return readdirSync(joinPath(all, name)).length > 0;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw err;
+    }
+  };
   return readdirSync(all, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && readdirSync(joinPath(all, entry.name)).length > 0)
+    .filter((entry) => entry.isDirectory() && holds(entry.name))
     .map((entry) => entry.name);
 };
 

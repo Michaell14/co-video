@@ -1,10 +1,9 @@
-import { ArrowUpRight, Check, Copy } from 'lucide-react';
-import { useInView } from 'motion/react';
-import { useEffect, useRef, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import { ArrowUpRight } from 'lucide-react';
+import type { CSSProperties } from 'react';
 import { Button } from '../components/Button';
 import { GithubMark } from '../components/GithubMark';
 import { Reveal } from '../components/Reveal';
+import { Terminal } from '../components/Terminal';
 import { GITHUB_URL, LICENSE_URL } from '../lib/links';
 import './OpenSource.css';
 
@@ -20,61 +19,6 @@ const STACK = [
 ];
 
 const PROMISES = ['No accounts.', 'No watermarks.', 'No upsell.'];
-
-/** The command with a soft break after each slash, so a URL that has to wrap does so between path segments. */
-function breakable(command: string): ReactNode[] {
-  return command.split(/(?<=\/)/).flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]));
-}
-
-function Terminal() {
-  const ref = useRef<HTMLDivElement>(null);
-  const inView = useInView(ref, { once: true, margin: '0px 0px -15% 0px' });
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1800);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-
-  const copy = () => {
-    void navigator.clipboard?.writeText(COMMANDS.join('\n')).then(() => setCopied(true));
-  };
-
-  // Each line types itself in turn once the block scrolls into view.
-  let delay = 0.3;
-  return (
-    <div className="term" ref={ref} data-typing={inView}>
-      <div className="term__bar">
-        <span className="term__dots" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </span>
-        <span className="term__title">Self-host in three commands</span>
-        <button type="button" className="term__copy" onClick={copy} aria-live="polite">
-          {copied ? <Check size="0.9rem" aria-hidden="true" /> : <Copy size="0.9rem" aria-hidden="true" />}
-          {copied ? 'Copied' : 'Copy'}
-        </button>
-      </div>
-      <pre className="term__body">
-        {COMMANDS.map((command, i) => {
-          const style = { '--chars': command.length, '--delay': `${delay}s` } as CSSProperties;
-          delay += command.length * 0.022 + 0.45;
-          return (
-            <code key={command} className="term__line" style={style}>
-              <span className="term__prompt" aria-hidden="true">
-                $
-              </span>
-              <span className="term__typed">{breakable(command)}</span>
-              {i === COMMANDS.length - 1 && <span className="term__caret" aria-hidden="true" />}
-            </code>
-          );
-        })}
-      </pre>
-    </div>
-  );
-}
 
 export function OpenSource() {
   return (
@@ -123,10 +67,18 @@ export function OpenSource() {
           </div>
 
           <Reveal className="os__side" delay={0.1}>
-            <Terminal />
+            <Terminal commands={COMMANDS}>
+              <span className="term__title">Self-host in three commands</span>
+            </Terminal>
             <p className="os__note">
-              That starts one small Node server, which serves the editor, relays edits and keeps the media of
-              the projects made on it. Your footage stays on your machine and on the server you run.
+              Only sharing with friends? You do not need this.{' '}
+              <a className="link" href="#together">
+                One line is enough
+              </a>
+            </p>
+            <p className="os__note">
+              The commands start one small Node server, which serves the editor, relays edits and keeps the
+              media of the projects made on it. Your footage stays on your machine and on the server you run.
             </p>
             <p className="os__note">
               The server keeps to limits you can change. By default a project’s document (the edit, not the

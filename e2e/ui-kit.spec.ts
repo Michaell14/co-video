@@ -322,11 +322,17 @@ test.describe('dialogs', () => {
     page,
   }) => {
     await sample(page);
-    // Without a server the Share dialog is a notice: no control in it, and nothing to scroll.
+    // With a server that takes no projects the Share dialog is a notice: no control in it, and
+    // nothing to scroll.
+    await page.unroute('**/api/health');
+    await page.route('**/api/health', (route) =>
+      route.fulfill({ json: { ok: true, name: 'tandem', version: '1', create: 'closed' } }),
+    );
     await page.getByRole('button', { name: 'Selection tool' }).focus();
     await page.keyboard.press('Shift');
     await page.evaluate(() => (window as any).tandem.ui.getState().set({ dialog: 'share' }));
     const content = page.getByRole('dialog', { name: 'Share project' }).locator('.dialog__body');
+    await expect(content).toContainText('This server does not take new projects.');
     await expect(content).toBeFocused();
     expect(
       await content.evaluate((el: HTMLElement) => [
@@ -2348,7 +2354,7 @@ test.describe('an address the browser does not trust', () => {
       return box.y + box.height;
     };
     // The screen has the rest of the window: nothing is pushed out of it.
-    const under = await bottom('.insecure > .callout');
+    const under = await bottom('.shell > .callout');
     expect((await page.locator('.home').boundingBox())!.y).toBeGreaterThanOrEqual(under);
     expect(await bottom('.home')).toBeLessThanOrEqual(height);
 
@@ -2364,7 +2370,7 @@ test.describe('an address the browser does not trust', () => {
     await page.goto('/');
     await expect(page.locator('.home__hero')).toBeVisible();
     await expect(page.getByRole('alert')).toHaveCount(0);
-    await expect(page.locator('.insecure')).toHaveCount(0);
+    await expect(page.locator('.shell > .callout')).toHaveCount(0);
   });
 });
 

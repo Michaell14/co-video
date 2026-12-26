@@ -1,0 +1,301 @@
+/* Sharing from one's own computer: the steps, the line to paste, and the screens around them. */
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.steps__text {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+.steps__list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+.steps__list li {
+  position: relative;
+  padding: 1px 0 0 32px;
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  counter-increment: step;
+}
+.steps__list li::before {
+  content: counter(step);
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.steps__list b {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+/* Nothing moves in it while it waits: it stands in a dialog, over a backdrop that is blurred live. */
+.steps__live {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+}
+.steps__live::before {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+.steps__live[data-connected]::before {
+  background: var(--accent);
+}
+
+/* The line to paste. It wraps, because all of it has to be seen by whoever wants to know what they
+   are about to run, and it is selected as a whole. */
+.line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-1);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.line__text {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+/* A question that is folded away until it is somebody's. */
+.fold__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  margin-left: -4px;
+  padding: 0 6px 0 2px;
+  border-radius: var(--r-sm);
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.fold__head:hover {
+  color: var(--fg-1);
+}
+.fold__head svg {
+  width: 14px;
+  height: 14px;
+  transition: transform var(--dur-1) ease;
+}
+.fold__head[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.fold__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 0 0 18px;
+}
+.fold__body[hidden] {
+  display: none;
+}
+.fold__body p {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+.fold__body .form__error {
+  color: var(--red);
+}
+
+/* A button that reads as part of a sentence. */
+.link {
+  color: var(--accent);
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.link:hover {
+  color: var(--accent-hover);
+}
+
+/* A screen that is about one thing: connecting, a link that leads nowhere, a phone. It reads from
+   the top, like a page, and scrolls when the window is small. */
+.screen {
+  height: 100%;
+  overflow: auto;
+  background: var(--bg-0);
+  user-select: text;
+}
+.screen__body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(520px, 100% - 40px);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 40px 0;
+  justify-content: center;
+  animation: fade-in var(--dur-3) ease;
+}
+.screen__title {
+  margin: 4px 0 0;
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+/* The keyboard is put on these to have them read out, not to press anything. */
+.screen__title:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+/* The mark has room around it, which would set it in from the text below. */
+.screen__body > svg {
+  margin-left: -9px;
+}
+.screen .steps__text,
+.screen .steps__list li {
+  font-size: var(--text-md);
+}
+.steps__text b {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+.screen__small {
+  margin: 0;
+  color: var(--fg-3);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+/* The address that everything goes to from here: it is to be read before anything is pressed. */
+.screen__host {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--fg-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
+.sharing__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sharing__heading {
+  margin: 0 0 8px;
+  color: var(--fg-2);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.sharing__projects ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sharing__project {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+}
+.sharing__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sharing__note {
+  padding-right: 8px;
+  color: var(--fg-3);
+  font-size: var(--text-sm);
+}
+.sharing__link {
+  flex: 1 0 100%;
+}
+
+/* The Share dialog: what it says and what is to be done, one under the other. */
+.sharing {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sharing__me {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+}
+.sharing__actions--stacked {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.share__state .line,
+.callout .line {
+  align-self: stretch;
+  margin-bottom: 0;
+  text-align: left;
+}
+/* What stands in a coloured box keeps the look it has elsewhere. */
+.callout .line svg {
+  margin: 0;
+  color: inherit;
+}
+.share__state .line__text {
+  padding: 0;
+  background: none;
+  color: var(--fg-1);
+}
+
+/* One line above everything, for browsers that nobody has tried the editor in. */
+.untested {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.untested span {
+  flex: 1 1 260px;
+}

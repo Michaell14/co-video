@@ -12,6 +12,20 @@ pnpm dev          # server :8787, editor :5173, website :5174
 You need Node 20+ and pnpm 10. No GPU is required to run the tests: WebGL falls back to
 SwiftShader.
 
+The editor of the free site belongs to no server and works with the computers of the people who
+share. It is another build of the same files, and `VITE_SERVER_URL=none` makes the dev server
+show that one. To give it a server to share from, start the share command beside it:
+
+```bash
+VITE_SERVER_URL=none pnpm dev:editor
+pnpm share --editor http://localhost:5173/ --url http://localhost:8787 --no-open
+```
+
+The second one prints the link that connects the two, and starts no tunnel. Links to projects
+then work in every browser on your computer. `pnpm share` without options is the real thing: it
+asks before it downloads anything, and then puts your computer on the internet until you stop
+it. [`apps/server/README.md`](apps/server/README.md) has all its options.
+
 ## Before you open a pull request
 
 ```bash
@@ -103,6 +117,19 @@ request". If `HTTPS_PROXY` is set on your machine, start that browser without it
 the page directly but sends its WebSockets to such a name through the proxy, and the editor then
 reports a project as offline that the server is serving perfectly well.
 
+### The share command
+
+The unit tests in `apps/server/test/share` start the built command and open nothing to the
+internet: a server on this computer stands in for Cloudflare, for GitHub and for the downloads
+(`standin.ts`). The browser tests of projects on other people's servers are
+`e2e/servers.spec.ts` and `e2e/servers-unlucky.spec.ts`, and start those servers themselves.
+
+`scripts/share.sh` and `scripts/share.ps1` are what people paste into a terminal, on systems you
+may not have. `pnpm try:share` runs the one for your system against a copy of the site on your
+computer, once with the Node that is there and once with none in sight, for which it downloads
+some 50 MB from nodejs.org. CI does that on Linux, macOS and Windows. Both files have to stay
+plain ASCII, which `pnpm build:hosted` checks.
+
 ## Where things live
 
 | Path              | What it is                                                                                                                                  |
@@ -113,6 +140,7 @@ reports a project as offline that the server is serving perfectly well.
 | `apps/editor`     | The React editor.                                                                                                                           |
 | `apps/server`     | Collaboration + media server.                                                                                                               |
 | `apps/site`       | Marketing website.                                                                                                                          |
+| `scripts`         | The build of the free site, and the two scripts that start sharing with one line.                                                           |
 | `e2e`             | Playwright tests and media fixtures.                                                                                                        |
 
 `docs/ARCHITECTURE.md` explains how the pieces fit together and why.
@@ -132,6 +160,10 @@ in the place it has in `effects.ts`; for a transition, raise the number in that 
 "transitions" heading. `pnpm test` fails, and says which of the two it wants, until the website
 agrees with the catalogue. The feature list in `README.md` gives both counts as well, and the same
 test fails until they are the catalogue's.
+
+For the same reason it has a copy of the line that starts sharing: `apps/site/src/lib/share.ts`
+and `apps/editor/src/features/share/command.ts` have to give the same one for each system, and
+`pnpm test` fails until they do.
 
 ## Adding a dependency
 

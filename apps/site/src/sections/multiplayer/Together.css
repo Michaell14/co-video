@@ -1,0 +1,158 @@
+.together {
+  margin-top: clamp(2.5rem, 5vw, 4rem);
+}
+
+.together__card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: clamp(2rem, 4vw, 4rem);
+  align-items: center;
+  padding: clamp(1.5rem, 3.2vw, 2.75rem);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-xl);
+  background: var(--card-bg);
+  box-shadow: var(--card-inset);
+}
+
+.together__title {
+  font-size: clamp(1.6rem, 2.6vw, 2.25rem);
+  font-weight: 620;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+}
+
+.together__steps {
+  display: grid;
+  gap: 1.1rem;
+  margin-top: 1.5rem;
+  counter-reset: step;
+}
+.together__steps li {
+  position: relative;
+  padding-left: 2.5rem;
+  color: var(--fg-2);
+  line-height: 1.5;
+  counter-increment: step;
+}
+.together__steps li::before {
+  content: counter(step);
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 1px solid var(--accent-line);
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+.together__steps b {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+/* A link inside a sentence, which may break over two lines: `.link` could not. */
+.together__steps a {
+  color: var(--fg-1);
+  text-decoration: underline;
+  text-decoration-color: var(--fg-3);
+  text-underline-offset: 0.2em;
+  transition: text-decoration-color var(--dur-2) var(--ease-out);
+}
+.together__steps a:hover {
+  text-decoration-color: var(--accent);
+}
+
+.together__line {
+  display: grid;
+  gap: 1rem;
+  justify-items: start;
+  min-width: 0;
+}
+.together__line .term {
+  width: 100%;
+}
+
+.together__systems {
+  display: flex;
+  flex: 1 0 auto;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+/* Around the input too, which is out of sight: the page must not scroll to wherever that would be. */
+.together__systems label {
+  position: relative;
+  cursor: pointer;
+}
+.together__systems span {
+  display: grid;
+  place-items: center;
+  height: 1.9rem;
+  padding: 0 0.7rem;
+  border-radius: var(--r-md);
+  color: var(--fg-3-raised);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  transition:
+    color var(--dur-2) var(--ease-out),
+    background-color var(--dur-2) var(--ease-out);
+}
+.together__systems label:hover span {
+  color: var(--fg-1);
+}
+.together__systems :checked + span {
+  background: var(--bg-5);
+  color: var(--fg-1);
+}
+.together__systems :focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.together__note {
+  color: var(--fg-3-raised);
+  font-size: var(--fs-small);
+  line-height: 1.55;
+}
+.together__note b {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+.together__note code {
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+}
+
+.together__guide {
+  font-size: var(--fs-small);
+}
+
+/* Beside the steps the line would be cut off from here on. */
+@media (max-width: 1160px) {
+  .together__card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 560px) {
+  .together__systems span {
+    padding: 0 0.55rem;
+  }
+}
+/* The button that copies goes below the systems where the two do not fit side by side. */
+@media (max-width: 380px) {
+  .together__card {
+    padding-inline: 1rem;
+  }
+  .together .term__bar {
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    padding-left: 0.6rem;
+  }
+}

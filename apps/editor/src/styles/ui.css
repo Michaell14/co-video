@@ -817,13 +817,22 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   gap: 8px;
   padding: 24px;
   color: var(--fg-3);
   text-align: center;
   font-size: var(--text-sm);
   height: 100%;
+}
+/* With little room it is the illustration that gives way, never what is to be pressed. */
+.empty > button {
+  flex: none;
+}
+@media (max-height: 700px) {
+  .empty {
+    padding-block: 12px;
+  }
 }
 /* Only the illustration: a button inside an empty state keeps its own icon size and colour. */
 .empty > svg {
