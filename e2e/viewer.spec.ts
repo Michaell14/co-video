@@ -428,10 +428,11 @@ test.describe('source monitor', () => {
     await expect.poll(() => source(page)).toEqual({ frame: 105, paused: true });
     await page.keyboard.press('i');
     await expect(markIn(page)).toContainText('0:03.50');
-    // Carried without Alt it would overwrite the second half of the clip, and is drawn there, under
-    // the pointer. Alt pressed with the pointer at rest still finds the clip that is to be replaced.
+    // Carried without Alt it would overwrite the second half of the clip, picture and sound, and is
+    // drawn there, under the pointer. Alt pressed with the pointer at rest still finds the clip that
+    // is to be replaced.
     await carry('.source__grip', onClip);
-    await expect.poll(ghost).toEqual([15, 15, 15, 30]);
+    await expect.poll(ghost).toEqual([15, 15, 15, 15]);
     await page.keyboard.down('Alt');
     await expect(page.locator('.drop-mode')).toBeVisible();
     await expect(page.locator('.drop-mode')).toHaveText('Replace');
