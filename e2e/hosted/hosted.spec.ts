@@ -481,7 +481,8 @@ test('somebody whose browser refuses connects over the internet, today and tomor
 
   await test.step('tomorrow the way there is another one', async () => {
     await sharing.stop();
-    await expect(pill(mia.page)).toHaveText('Not shared right now');
+    // Nobody answers at the address she knows. Sharing may run at another one by now.
+    await expect(pill(mia.page)).toHaveText('Not connected: changes kept here');
     await writeTitle(mia.page, 'Made at home');
     sharing = await computer.share();
     const today = await mia.context.newPage();

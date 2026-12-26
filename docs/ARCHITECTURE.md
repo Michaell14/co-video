@@ -504,7 +504,9 @@ Media is uploaded with a small resumable protocol (`Upload-Offset` / `Upload-Len
 with HTTP range support. That one feature does a lot of work: a collaborator can start playing a
 clip seconds after joining, because the demuxer reads just the bytes it needs, while the full file
 downloads into their browser's private file system in the background. When it lands, the decoders
-switch to the local copy.
+switch to the local copy. Copies leave some of the browser's room to the person's own projects, and
+those of a project on somebody else's computer get a part of it (`session/roomHere.ts`): what does
+not fit is played from where it is.
 
 An upload is over when the server says that the asset is complete (`Upload-Complete: 1`), not when
 its last byte has been sent, and only that answer makes the editor flag the asset as uploaded. A
@@ -519,6 +521,8 @@ reach a configured size and one Yjs struct per 16 bytes of it, all loaded docume
 share of the heap; an update over that is refused before it is applied (close code `1009`), and a
 stored document over twice the limit is not loaded (`507`). A connection publishes one presence
 entry, metered in size and rate, and one copy of the document at a time is on its way to a client.
+What has arrived of messages that are not complete yet shares one budget (`incoming.ts`), and uploads
+and named versions leave a part of the disk alone (`space.ts`), so that documents can always be saved.
 Project creation is limited per address and hour (`MAX_CREATES_PER_HOUR`).
 [`apps/server/README.md`](../apps/server/README.md) has the numbers and the security model.
 
