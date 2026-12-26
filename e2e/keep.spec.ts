@@ -8,6 +8,7 @@ import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { FIXTURES, importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import { cutWire, mendWire, owner } from './people';
 
 const toast = (page: Page, text: string) => page.locator('.toast', { hasText: text }).last();
 const ready = (page: Page) => page.waitForFunction(() => !!(window as any).tandem?.session?.player);
@@ -345,7 +346,8 @@ test.describe('a project that is deleted while another tab has it open', () => {
     await expect.poll(() => files(page)).toEqual(['green.png:away:null']);
     await importFixtures(page, ['tone.ogg']);
     await uploaded();
-    expect(await asks(page)).toBe(false);
+    // A moment later the server has said that it has this change too.
+    await expect.poll(() => asks(page)).toBe(false);
 
     await page
       .context()
@@ -461,6 +463,66 @@ test.describe('a device that does not do its part', () => {
     await page.reload();
     await ready(page);
     expect(asked).toEqual(['beforeunload']);
+  });
+
+  test('leaves it to the server, and does not take a line that died without a word for one', async ({
+    browser,
+  }) => {
+    const { page, errors, leave } = await owner(browser);
+    await unlucky(page);
+    await page.reload();
+    await ready(page);
+    await page.evaluate(() => ((window as any).__storage = 'full'));
+    await page.locator('.viewer').first().click();
+    await addTitle(page, 'With the server');
+    const meta = () => page.evaluate(() => (window as any).tandem.session.getMeta());
+    await expect.poll(async () => (await meta()).kept).toBe('failed');
+    const notice = page.locator('.work__notice');
+    await expect(conn(page)).toHaveText('All changes synced');
+    await expect(notice).toHaveCount(0);
+    expect(await asks(page)).toBe(false);
+
+    // Left right after a change, it waits for the word of the server and asks nothing.
+    const url = page.url();
+    await page.evaluate(() => {
+      (window as any).tandem.cmd.addText({ content: 'A moment before' });
+      document.querySelector<HTMLElement>('.topbar__home')!.click();
+    });
+    await expect(page.locator('.home__hero')).toBeVisible();
+    await page.goto(url);
+    await ready(page);
+    await expect(conn(page)).toHaveText('All changes synced');
+    expect(await titles(page)).toEqual(['A moment before', 'With the server']);
+
+    await page.evaluate(() => {
+      const said: string[] = ((window as any).__said = []);
+      const conn = document.querySelector('.topbar .conn')!;
+      const note = (): void => void said.push(conn.textContent!);
+      new MutationObserver(note).observe(conn, { subtree: true, childList: true, characterData: true });
+    });
+    await cutWire(page);
+    await page.locator('.viewer').first().click();
+    await addTitle(page, 'Nowhere');
+    expect(await asks(page)).toBe(true);
+    await expect(conn(page)).toHaveText('Syncing…');
+    await expect(notice).toBeVisible({ timeout: 10_000 });
+    await expect(conn(page)).toHaveText('Not saved on this device');
+    // As far as the browser can tell, the page is connected all the while.
+    expect((await meta()).status).toBe('connected');
+    await page.getByRole('button', { name: 'All projects' }).click();
+    const question = page.getByRole('dialog', { name: 'Leave without your last changes?' });
+    await question.getByRole('button', { name: 'Stay' }).click();
+    expect(await asks(page)).toBe(true);
+    const said: string[] = await page.evaluate(() => (window as any).__said);
+    expect(Array.from(new Set(said))).toEqual(['Syncing…', 'Not saved on this device']);
+
+    await mendWire(page);
+    await expect(conn(page)).toHaveText('All changes synced', { timeout: 40_000 });
+    await expect(notice).toHaveCount(0);
+    expect(await asks(page)).toBe(false);
+    // The full device of this test has its own way of saying so.
+    expect(errors.filter((e) => !e.includes('No room.'))).toEqual([]);
+    await leave();
   });
 
   test('that takes its time still gets what was done right before the project was left', async ({ page }) => {

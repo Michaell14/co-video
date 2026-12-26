@@ -1,8 +1,11 @@
 /** What asks before a page or a project is left. */
-import { afterEach, describe, expect, it } from 'vitest';
-import { whyStay } from '../src/features/editor/leaveProject';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mayLeave, whyStay } from '../src/features/editor/leaveProject';
 import { atStake, guardLeaving, type Stake } from '../src/session/leaving';
 import { isUnkept, type SessionMeta } from '../src/session/session';
+import { confirm } from '../src/ui/confirm';
+
+vi.mock('../src/ui/confirm', () => ({ confirm: vi.fn(() => Promise.resolve(false)) }));
 
 const offs: (() => void)[] = [];
 const say = (stake: Stake | null): void => void offs.push(guardLeaving(() => stake));
@@ -34,6 +37,58 @@ describe('leaving', () => {
   });
 });
 
+describe('a change that was made a moment before the project is left', () => {
+  const { signal } = new AbortController();
+  /** Something unsaved that has a moment to be over, and what ends that moment. */
+  const unsaved = (isSaved: boolean): (() => void) => {
+    let stake: Stake | null = 'unsaved';
+    let end = (): void => {};
+    const moment = new Promise<void>((resolve) => (end = resolve));
+    offs.push(
+      guardLeaving(
+        () => stake,
+        () => moment,
+      ),
+    );
+    return () => {
+      if (isSaved) stake = null;
+      end();
+    };
+  };
+
+  it('is not asked about when it is safe by then', async () => {
+    const end = unsaved(true);
+    const answer = mayLeave(signal);
+    expect(answer).not.toBe(true);
+    end();
+    expect(await answer).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(mayLeave(signal)).toBe(true);
+  });
+
+  it('is asked about when it is not', async () => {
+    const end = unsaved(false);
+    const answer = mayLeave(signal);
+    expect(confirm).not.toHaveBeenCalled();
+    end();
+    expect(await answer).toBe(false);
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Leave without your last changes?', signal }),
+    );
+  });
+
+  it('is not asked about any more when the person has gone somewhere else meanwhile', async () => {
+    vi.mocked(confirm).mockClear();
+    const gone = new AbortController();
+    const end = unsaved(false);
+    const answer = mayLeave(gone.signal);
+    gone.abort();
+    end();
+    expect(await answer).toBe(false);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+});
+
 describe('what was done and is stored nowhere', () => {
   const meta = (m: Partial<SessionMeta>): SessionMeta =>
     ({
@@ -44,7 +99,7 @@ describe('what was done and is stored nowhere', () => {
       notSaving: null,
       ...m,
     }) as SessionMeta;
-  const connected = { shared: true, synced: true, status: 'connected' } as const;
+  const has = { shared: true, behind: false } as const;
 
   it('is a project that this device does not take', () => {
     expect(isUnkept(meta({}))).toBe(true);
@@ -53,21 +108,23 @@ describe('what was done and is stored nowhere', () => {
   });
 
   it('is not one that a server has, for as long as it does take it', () => {
-    expect(isUnkept(meta(connected))).toBe(false);
-    expect(isUnkept(meta({ ...connected, status: 'offline' }))).toBe(true);
-    expect(isUnkept(meta({ ...connected, synced: false }))).toBe(true);
-    expect(isUnkept(meta({ ...connected, notSaving: 'It is full.' }))).toBe(true);
+    expect(isUnkept(meta(has))).toBe(false);
+    // A line that looks open says nothing: what counts is what the server has said.
+    expect(isUnkept(meta({ ...has, status: 'connected', synced: true, behind: true }))).toBe(true);
+    expect(isUnkept(meta({ ...has, notSaving: 'It is full.' }))).toBe(true);
+    // Nor does a server that a project was on once.
+    expect(isUnkept(meta({ ...has, shared: false }))).toBe(true);
   });
 
   it('is a shared project that was deleted from this device, while its server is out of reach', () => {
     const left = { kept: 'saved', leftDevice: true } as const;
-    expect(isUnkept(meta({ ...connected, ...left }))).toBe(false);
-    expect(isUnkept(meta({ ...connected, ...left, status: 'offline' }))).toBe(true);
+    expect(isUnkept(meta({ ...has, ...left }))).toBe(false);
+    expect(isUnkept(meta({ ...has, ...left, behind: true }))).toBe(true);
   });
 
   it('is nothing of somebody who can only look, nor of a project that is not on the screen', () => {
-    expect(isUnkept(meta({ shared: true, role: 'viewer' }))).toBe(false);
-    expect(isUnkept(meta({ shared: true, role: 'commenter' }))).toBe(true);
+    expect(isUnkept(meta({ shared: true, behind: true, role: 'viewer' }))).toBe(false);
+    expect(isUnkept(meta({ shared: true, behind: true, role: 'commenter' }))).toBe(true);
     expect(isUnkept(meta({ unread: 'unread' }))).toBe(false);
     expect(isUnkept(meta({ offDevice: true }))).toBe(false);
     expect(isUnkept(meta({ denied: true }))).toBe(false);

@@ -1,5 +1,5 @@
 /** Asking before a project is left for another screen, when that takes something with it. */
-import { atStake } from '../../session/leaving';
+import { atStake, overSoon } from '../../session/leaving';
 import { confirm, type ConfirmOptions } from '../../ui/confirm';
 
 /**
@@ -28,8 +28,17 @@ export function whyStay(): ConfirmOptions | null {
   return null;
 }
 
-/** Whether the project may be left. Asks the person when something would be lost. */
+/**
+ * Whether the project may be left. Asks the person when something would be lost, though not about a
+ * change that has only just been made and is with the server a moment later.
+ */
 export function mayLeave(signal: AbortSignal): Promise<boolean> | true {
+  return !whyStay() || askToLeave(signal);
+}
+
+async function askToLeave(signal: AbortSignal): Promise<boolean> {
+  await overSoon();
+  if (signal.aborted) return false;
   const question = whyStay();
   return !question || confirm({ ...question, signal });
 }

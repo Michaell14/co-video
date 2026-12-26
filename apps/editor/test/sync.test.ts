@@ -21,6 +21,7 @@ import {
 import {
   ASK_AFTER_MS,
   ASK_LATEST_MS,
+  BEHIND_MS,
   DOUBT_MS,
   LOST_FIRST_MOST_MS,
   LOST_FIRST_MS,
@@ -991,6 +992,40 @@ describe('SyncProvider and a connection nothing comes through any more', () => {
     socket.document(server);
     expect(provider.settled).toBe(true);
     expect(settled.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it('counts the server as being without a change once it has had time to confirm it', () => {
+    expect(provider.behind).toBe(false);
+    edit();
+    vi.advanceTimersByTime(BEHIND_MS - 1);
+    // As every change is for a moment, it is on its way.
+    expect([provider.settled, provider.behind]).toEqual([false, false]);
+    vi.advanceTimersByTime(1);
+    expect(provider.behind).toBe(true);
+    // The line looks open all the while, and the one who shows it has been told.
+    expect(provider.status).toBe('connected');
+    expect(settled.mock.calls).toEqual([[false], [false]]);
+    socket.document(server);
+    expect([provider.settled, provider.behind]).toEqual([true, false]);
+    socket.shut(1006);
+    expect(provider.behind).toBe(true);
+  });
+
+  it('does not count it as being behind through a drag that it keeps up with', () => {
+    for (let ms = 0; ms < 5 * BEHIND_MS; ms += 100) {
+      const asked = socket.questions();
+      edit();
+      vi.advanceTimersByTime(100);
+      if (socket.questions() > asked) socket.document(server);
+      expect(provider.behind).toBe(false);
+    }
+    // It has never had all of it at once.
+    expect(provider.settled).toBe(false);
+  });
+
+  it('does not count it as being behind for its silence, when it has everything', () => {
+    vi.advanceTimersByTime(QUIET_MS + DOUBT_MS);
+    expect([provider.settled, provider.behind]).toEqual([false, false]);
   });
 
   it('does not say so of a change that is made while it is asked for a sign of life', () => {

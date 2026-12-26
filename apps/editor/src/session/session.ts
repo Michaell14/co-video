@@ -135,6 +135,11 @@ export interface SessionMeta {
   shared: boolean;
   /** Remote state has been merged at least once since connecting. */
   synced: boolean;
+  /**
+   * The server may be without something that was done here (`SyncProvider.behind`). An open
+   * connection says nothing about it: one that has died without a word stays open for a while.
+   */
+  behind: boolean;
   player: Player | null;
   user: PresenceUser;
   denied: boolean;
@@ -195,13 +200,17 @@ export interface SessionMeta {
   newer: boolean;
 }
 
-/** Everything done here is with the project's server as well, for everyone in it to have. */
-const isWithServer = (m: SessionMeta): boolean =>
-  m.shared && m.synced && m.status === 'connected' && m.notSaving === null;
+/** This device does not take what this person does in the project. */
+const isRefusedHere = (m: SessionMeta): boolean =>
+  (m.kept === 'failed' || m.leftDevice) && isShown(m) && canComment(m.role);
 
-/** What this person did is stored nowhere: this device does not take it, and no server has it. */
+/**
+ * What this person did is stored nowhere: this device does not take it, and no server has it. A
+ * change that is on its way to the server for a moment does not count, or this would come and go
+ * with every one. Whether the project can be left goes by the stricter `Session.isConfirmed`.
+ */
 export const isUnkept = (m: SessionMeta): boolean =>
-  (m.kept === 'failed' || m.leftDevice) && isShown(m) && canComment(m.role) && !isWithServer(m);
+  isRefusedHere(m) && !(m.shared && m.notSaving === null && !m.behind);
 
 /** The project is there to work on, and no screen stands in its place that has something to say of it. */
 export const isShown = (m: SessionMeta): boolean => !m.unread && !m.offDevice && !m.denied && !m.movedTo;
@@ -214,6 +223,8 @@ const alongInMemory = new Map<string, Record<DocKind, Uint8Array>>();
 guardLeaving(() => (alongInMemory.size ? 'saving' : null));
 
 const PROXY_PREF = 'tandem.proxies';
+/** How long somebody who leaves the project waits for the server to say that it has the last change. */
+const CONFIRM_MS = 1500;
 /** How long the server gets to say what a token is worth before the attempt counts as failed. */
 const ACCESS_TIMEOUT_MS = 8000;
 /** A copy thrown away twice in this time is not being repaired by reloading it; see `discardLocalCopy`. */
@@ -472,6 +483,7 @@ export class Session {
       contact: !isHosted(),
       shared: false,
       synced: false,
+      behind: true,
       player: null,
       user: getUser(),
       denied: false,
@@ -491,7 +503,11 @@ export class Session {
       newer: this.store.newer,
     };
     this.unsubs.push(
-      guardLeaving(() => this.unsavedHere()),
+      guardLeaving(
+        () => this.unsavedHere(),
+        // On a line that is well the server has it in a moment, and there is nothing to ask.
+        async () => void (this.meta.shared && !this.meta.behind && (await this.whenSettled(CONFIRM_MS))),
+      ),
       guardLeaving(() => this.uploading()),
     );
     this.presence = {
@@ -1722,14 +1738,19 @@ export class Session {
     void this.media.init(this.mediaInUse());
   }
 
+  /** The server has said that it has everything that was done here, for everyone in the project to have. */
+  private get isConfirmed(): boolean {
+    return this.meta.shared && this.meta.notSaving === null && this.settled.get();
+  }
+
   /** What was done here and is not on this device yet, or could not be stored: see `guardLeaving`. */
   private unsavedHere(): Stake | null {
     // Not even open yet, with a database that does not answer: nobody has done anything.
     if (!this.opened && this.store.isEmpty()) return null;
-    if (isUnkept(this.meta)) return 'unsaved';
+    if (isRefusedHere(this.meta) && !this.isConfirmed) return 'unsaved';
     // It is on its way to the id the project has now.
     if (this.meta.movedTo !== null && !this.carried) return 'saving';
-    return this.meta.kept === 'saving' && !isWithServer(this.meta) ? 'saving' : null;
+    return this.meta.kept === 'saving' && !this.isConfirmed ? 'saving' : null;
   }
 
   /** Others wait for a file that only this device has, and it is on its way to them. */
@@ -1788,7 +1809,7 @@ export class Session {
           this.onRoomStatus(kind, status);
         },
         onSynced: () => this.onRoomSynced(kind),
-        onSettled: () => this.settled.set(!!this.providers.length && this.providers.every((p) => p.settled)),
+        onSettled: () => this.noteSettled(),
         onControl: (msg) => this.onControl(kind, msg),
         onRefused: () => void this.whyRefused(kind),
         onDisplaced: () => this.waitFor(kind, DISPLACED),
@@ -1825,11 +1846,19 @@ export class Session {
     }
   }
 
+  /** What the server is known to have of what was done here has changed, in one of the rooms. */
+  private noteSettled(): void {
+    const { providers: rooms } = this;
+    const behind = !rooms.length || rooms.some((p) => p.behind);
+    if (behind !== this.meta.behind) this.setMeta({ behind });
+    this.settled.set(!!rooms.length && rooms.every((p) => p.settled));
+  }
+
   private closeRooms(): void {
     const rooms = this.providers;
     this.providers = [];
     for (const p of rooms) p.destroy();
-    this.settled.set(false);
+    this.noteSettled();
     this.media.setRemote(null);
     if (isHosted()) this.setMeta({ contact: false });
     this.turnedDown.clear();
@@ -2127,6 +2156,8 @@ export class Session {
 
   destroy(): void {
     if (this.destroyed) return;
+    // Known while the connection is there to say so. Of what is `unsaved` the person was asked.
+    const matters = this.canComment && !this.isConfirmed && this.unsavedHere() !== 'unsaved';
     this.destroyed = true;
     this.closing.abort();
     this.transfers.stop();
@@ -2150,7 +2181,7 @@ export class Session {
     // What is under way comes to its end. Until then the files of the project are in use, and other
     // tabs hear of what becomes of it.
     const { device } = this;
-    const storing = this.offDevice || this.moved ? device?.rest() : this.storeTheLast();
+    const storing = this.offDevice || this.moved ? device?.rest() : this.storeTheLast(matters);
     void Promise.allSettled([this.carrying, storing, this.media.savesSettled()]).then(async () => {
       await device?.rest();
       device?.leave();
@@ -2167,10 +2198,10 @@ export class Session {
 
   /**
    * The project is left, and what was just changed may still be on its way to this device. Where
-   * that comes to nothing after all, the person has not been asked, and is told.
+   * that comes to nothing after all, the person has not been asked, and is told, unless it does not
+   * matter: the server has it.
    */
-  private async storeTheLast(): Promise<void> {
-    const matters = canComment(this.meta.role) && !isWithServer(this.meta) && !isUnkept(this.meta);
+  private async storeTheLast(matters: boolean): Promise<void> {
     const { name } = this.store.root().settings;
     const stop = matters ? guardLeaving(() => 'saving') : null;
     if (!(await this.device?.finish()) && this.device && matters)

@@ -40,6 +40,11 @@ export const LOST_FIRST_MOST_MS = 16 * LOST_FIRST_MS;
 export const SLOWEST_LINE = 16 * 1024;
 /** How long a question is on its way before it is no longer said that all is well. */
 export const DOUBT_MS = 2000;
+/**
+ * How long the server may take to confirm a change before it counts as being without it. A line that
+ * is merely slow has done it by then, and one that has died without a word shows nothing else.
+ */
+export const BEHIND_MS = 5000;
 /** The server is asked whether it has a change this long after the last one… */
 export const ASK_AFTER_MS = 300;
 /** …and this long after the first while they keep coming, as they do through a drag. */
@@ -52,13 +57,19 @@ interface Wire {
   waiting: () => number;
   /** Nothing has come back for too long: the connection is as good as closed. */
   onLost: () => void;
-  /** `settled` has changed. */
+  /** `settled` or `behind` has changed. */
   onChange: () => void;
 }
 
 export class Pulse {
   /** The server has answered, has everything it was sent, and nothing speaks against it being there. */
   settled = false;
+  /**
+   * The server may be without something it was to have: nobody is connected to it, or it has had
+   * time enough to confirm a change and has not. Between this and `settled` lies the moment that
+   * every change takes to get there.
+   */
+  behind = true;
   private running = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** The server has answered a question on this connection. */
@@ -78,8 +89,11 @@ export class Pulse {
   private unasked: { first: number; last: number; bytes: number } | null = null;
   /** How large the next message from the server is, when it has said so. */
   private coming = 0;
-  /** The question on its way is about something, not only a sign of life. */
-  private about = false;
+  /**
+   * When the first of the changes was sent that the question on its way is about, or null for one
+   * that asks only for a sign of life.
+   */
+  private owed: number | null = null;
 
   constructor(private readonly wire: Wire) {}
 
@@ -94,12 +108,12 @@ export class Pulse {
 
   /** The connection is gone, and with it whatever was on its way. */
   stop(): void {
-    this.running = this.known = this.about = false;
-    this.asked = this.unasked = null;
+    this.running = this.known = false;
+    this.asked = this.unasked = this.owed = null;
     this.coming = 0;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.judge(false);
+    this.judge(false, true);
   }
 
   /** Something the server is to have was sent, this large. */
@@ -131,8 +145,7 @@ export class Pulse {
     if (!this.running) return;
     this.known = true;
     this.first = LOST_FIRST_MS;
-    this.asked = null;
-    this.about = false;
+    this.asked = this.owed = null;
     this.heard();
   }
 
@@ -150,16 +163,17 @@ export class Pulse {
 
   private put(patience: number): void {
     this.patience = patience;
-    this.about = this.unasked !== null;
+    this.owed = this.unasked?.first ?? null;
     const bytes = this.unasked?.bytes ?? 0;
     this.unasked = null;
     this.wire.ask();
     this.asked = { at: Date.now(), bytes, waiting: this.wire.waiting() };
   }
 
-  private judge(settled: boolean): void {
-    if (settled === this.settled) return;
+  private judge(settled: boolean, behind: boolean): void {
+    if (settled === this.settled && behind === this.behind) return;
     this.settled = settled;
+    this.behind = behind;
     this.wire.onChange();
   }
 
@@ -172,13 +186,18 @@ export class Pulse {
     this.heardAt = Math.min(this.heardAt, now);
     const { unasked } = this;
     if (unasked && unasked.last > now) unasked.first = unasked.last = now;
+    if (this.owed !== null) this.owed = Math.min(this.owed, now);
+    // How much longer the oldest change that is not confirmed may take.
+    const oldest = this.owed ?? unasked?.first;
+    const left = oldest === undefined ? QUIET_MS : Math.max(0, oldest + BEHIND_MS - now);
+    const behind = !this.known || left === 0;
     if (!this.asked) {
       const due = this.unasked
         ? Math.min(this.unasked.last + ASK_AFTER_MS, this.unasked.first + ASK_LATEST_MS)
         : this.heardAt + QUIET_MS;
       if (now < due) {
-        this.judge(this.known && !this.unasked);
-        this.wake(due - now);
+        this.judge(this.known && !this.unasked, behind);
+        this.wake(Math.min(due - now, left || QUIET_MS));
         return;
       }
       this.put(LOST_MS);
@@ -197,8 +216,8 @@ export class Pulse {
       return;
     }
     const doubted = silent >= DOUBT_MS;
-    this.judge(this.known && !this.unasked && !this.about && !doubted);
-    this.wake(Math.min(doubted ? QUIET_MS : DOUBT_MS - silent, patience - silent));
+    this.judge(this.known && !this.unasked && this.owed === null && !doubted, behind);
+    this.wake(Math.min(doubted ? QUIET_MS : DOUBT_MS - silent, patience - silent, left || QUIET_MS));
   }
 
   private wake(after: number): void {

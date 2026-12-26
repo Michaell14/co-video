@@ -36,8 +36,9 @@ interface Options {
   onControl?: (msg: ControlMessage) => void;
   onSynced?: () => void;
   /**
-   * Called when `settled` changes: whether the server is known to have every change of this client,
-   * and to be there. It stops being so with every change, until the server has answered after it.
+   * Called when `settled` or `behind` changes. The first says whether the server is known to have
+   * every change of this client, and to be there. It stops being so with every change, until the
+   * server has answered after it.
    */
   onSettled?: (settled: boolean) => void;
   /**
@@ -207,6 +208,14 @@ export class SyncProvider {
   /** Whether the server is known to be there and to have every change of this client. */
   get settled(): boolean {
     return this.pulse.settled;
+  }
+
+  /**
+   * Whether the server may be without something that was done here, be it that nobody is connected to
+   * it: not of a change that is on its way for a moment, as every one is.
+   */
+  get behind(): boolean {
+    return this.pulse.behind;
   }
 
   private setStatus(s: SyncStatus): void {

@@ -364,8 +364,9 @@ at the same time.
 ### Your work on this device
 
 - Every change is stored in the browser as it is made, and the top bar says whether it is. When the
-  device is full or does not take it, a notice stays until everything is stored. The editor tries
-  again by itself, and “Save project file” gives you a copy meanwhile
+  device is full or does not take it, a notice stays until everything is stored. In a shared
+  project it comes only when the server does not have your changes either. The editor tries again
+  by itself, and “Save project file” gives you a copy meanwhile
 - Imported files are usable at once and are copied to the device in the background, the smallest
   first, with the progress in the top bar. One that finds no room is marked and tried again. One that
   is moved or changed before it is copied is said to be, and can be relinked. One that another program
