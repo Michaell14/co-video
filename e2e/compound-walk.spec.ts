@@ -90,6 +90,7 @@ const LEFT_OUT = new Set([
   'export-srt',
   'export-edl',
   'versions',
+  'guide',
   'project-settings',
 ]);
 
