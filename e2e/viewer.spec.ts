@@ -911,3 +911,18 @@ test.describe('layout handles', () => {
     expect(await placed(page)).toEqual(moved);
   });
 });
+
+test('Tab goes on from the timecode, also before the page has drawn it', async ({ page }) => {
+  await newProject(page);
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
+  await page.getByLabel('Current timecode').focus();
+  // Two keys within one frame of the page, as a held Tab gives them on a machine that is busy.
+  await page.evaluate(() => {
+    const row = document.querySelector('.transport')!;
+    row.querySelector('input')!.blur();
+    row.querySelector('input')!.focus();
+    row.querySelector<HTMLElement>('[aria-label="Previous edit"]')!.focus();
+  });
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await focused()).toBe('Previous edit');
+});

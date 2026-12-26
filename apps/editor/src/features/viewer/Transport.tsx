@@ -50,7 +50,10 @@ function Timecode({ player, settings }: { player: Player | null; settings: Proje
       spellCheck={false}
       onFocus={(e) => {
         setEdit(formatTimecode(frame, settings));
-        requestAnimationFrame(() => e.target.select());
+        // Not when Tab has gone on by then: selecting its text would take the focus back.
+        requestAnimationFrame(() => {
+          if (document.activeElement === e.target) e.target.select();
+        });
       }}
       onChange={(e) => setEdit(e.target.value)}
       onBlur={() => setEdit(null)}

@@ -22,6 +22,7 @@ import {
   type Role,
 } from '@tandem/core';
 import { cmd, effectiveSelection } from '../src/state/commands';
+import { saidIn } from '../src/state/said';
 import { useUI } from '../src/state/ui';
 import { toast } from '../src/ui/core';
 import { compound, plain, storeOf } from './compound-stage';
@@ -170,11 +171,15 @@ describe('Overwrite from the source monitor', () => {
     );
   });
 
-  it('says nothing where nothing went that anyone would miss', () => {
+  it('says nothing where nothing went that anyone would miss, but where it is to whoever cannot see it', () => {
     const { player, now } = stage();
+    const line = { textContent: '' };
+    saidIn(line as HTMLElement);
     player.frame = 240;
     source(MUTE);
     cmd.addFromSource('over');
+    expect(line.textContent).toBe('On the timeline at 00:00:08:00');
+    saidIn(null);
     expect(now()[0]).toBe('V1: talk 0-120, shot 120-240, mute 240-390');
     expect(player.frame).toBe(390);
     expect(said()).toEqual([]);

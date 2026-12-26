@@ -1901,6 +1901,8 @@ export const cmd = {
       if (points.marked && how !== 'free') keeperOf(s).used();
       const text = placedNotice(p, landing, points, src);
       if (text) cmd.sayWithUndo(text);
+      // The timeline shows it, and to whoever does not see that nothing else would tell it.
+      else say(`On the timeline at ${formatTimecode(after.clips[landing.created[0]].start, after.settings)}`);
       if (selection.some((id) => p.clips[id] && !after.clips[id])) ui().select(landing.created);
       cmd.seek(endOf(after, landing.created));
     });

@@ -52,14 +52,15 @@ test('a film is made and taken apart again by the keyboard alone', async ({ page
   await tabTo(page, file);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('region', { name: 'Source monitor' })).toBeVisible();
+  // The keyboard is in the file then: beside it in the pool the arrow keys would go to the next one.
   const line = page.getByRole('slider', { name: 'Position in the file' });
-  await tabTo(page, line);
+  await expect(line).toBeFocused();
   // It plays by itself when it is opened.
   await page.keyboard.press('k');
   await page.keyboard.press('Home');
   await press(page, 'ArrowRight', 3);
   await press(page, 'Shift+ArrowRight');
-  expect((await source(page))?.frame).toBe(33);
+  await expect.poll(async () => (await source(page))?.frame).toBe(33);
   await page.keyboard.press('i');
   await expect(said(page)).toHaveText(/In point at 00:00:01:03/);
   await press(page, 'Shift+ArrowRight');
@@ -69,12 +70,15 @@ test('a film is made and taken apart again by the keyboard alone', async ({ page
   // Insert it twice. The keyboard stays where it is, so nothing has to be found again in between.
   await page.keyboard.press(',');
   await expect.poll(() => film(page)).toEqual(['0+31@33']);
+  await expect(said(page)).toHaveText('On the timeline at 00:00:00:00');
   await page.keyboard.press(',');
   const two = ['0+31@33', '31+31@33'];
   await expect.poll(() => film(page)).toEqual(two);
   expect(await sound(page)).toEqual(two);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('region', { name: 'Source monitor' })).toBeHidden();
+  // From here on the same keys are about the film again.
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeFocused();
 
   // Mark ten frames of the film and put the file over them. There are more marks than it takes, so
   // the piece begins where the file is marked and is as long as the place for it.
@@ -86,6 +90,7 @@ test('a film is made and taken apart again by the keyboard alone', async ({ page
   await tabTo(page, file);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('region', { name: 'Source monitor' })).toBeVisible();
+  await expect(line).toBeFocused();
   await page.keyboard.press('.');
   const over = ['0+10@33', '10+10@33', '20+11@53', '31+31@33'];
   await expect.poll(() => film(page)).toEqual(over);
