@@ -103,6 +103,8 @@ test('the production build works in a browser: site, editor, a second person, ex
       return frames;
     });
     expect(played).toBeGreaterThan(10);
+    // The limiter is a script of its own for the browser's audio thread, loaded under the page's policy.
+    expect(await page.evaluate(() => (window as any).tandem.session.player.limits)).toBe(true);
     expect(await page.evaluate(() => (window as any).tandem.session.player.compositor.gl.getError())).toBe(0);
   });
 
@@ -198,6 +200,16 @@ test('the production build works in a browser: site, editor, a second person, ex
     await editorOpen(page);
     expect(await clipCount(page)).toBe(clips);
     expect((await meta(page)).online).toBe(false);
+    // What it plays through is there as well: the limiter's script is among the files that are kept.
+    await page.evaluate(() => {
+      const { player } = (window as any).tandem.session;
+      player.seek(0);
+      player.play();
+    });
+    await expect
+      .poll(() => page.evaluate(() => (window as any).tandem.session.player.limits), { timeout: 10_000 })
+      .toBe(true);
+    await page.evaluate(() => (window as any).tandem.session.player.pause());
     await first.offline(false);
   });
 
