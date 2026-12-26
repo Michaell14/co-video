@@ -21,7 +21,7 @@ import { cmd } from '../src/state/commands';
 import { crackles, decibels, isFresh, Loudness, loudnessOf, lufsText } from '../src/state/loudness';
 import { useUI } from '../src/state/ui';
 import { toast } from '../src/ui/core';
-import { storeOf } from './compound-stage';
+import { NOW, storeOf } from './compound-stage';
 import { open } from './session-stage';
 
 vi.mock('../src/ui/core', async (original) => ({
@@ -374,7 +374,7 @@ describe('making the video as loud as a place wants it', () => {
     const { store, player } = stage(
       project([{ op: 'updateClip', id: 's', patch: { start: 30, duration: 180 } }]),
     );
-    const made = makeCompound(store.get(), ['s'], { name: 'Scene' });
+    const made = makeCompound(store.get(), ['s'], { name: 'Scene', now: NOW });
     if (isRefused(made)) throw new Error(made.refused);
     store.commit(made.edits);
     cmd.openCompound(Object.keys(store.get().clips)[0]);
