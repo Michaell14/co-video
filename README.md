@@ -271,7 +271,8 @@ at the same time.
   every link to it stops working
 - Per-user undo and redo, a command palette, and a complete keyboard workflow. Undo takes back your
   last edit wherever it was, inside a compound clip or out, and says so when that is not on the
-  timeline you have open
+  timeline you have open. A clip it brings back to a place that somebody else has taken since goes to
+  another track: a notice names that, and says when a sound is louder or quieter there
 
 ### Effects
 
