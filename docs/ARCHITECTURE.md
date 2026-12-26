@@ -713,7 +713,8 @@ compares the two.
 **A clip on a blurred copy of itself** (`fit: 'blur'`) is laid out as one that is shown whole. Under
 it the compositor puts its picture once more, as it is after its look: filling the frame, blurred by
 8 % of the shorter side and at three quarters of its light, drawn at a quarter of the frame's size
-(`drawBackdrop`). Both go onto a target of their own first, so they fade, blend and come through a
+(`drawBackdrop`). It is taken down to that size in steps: sampled once, a striped shirt would come
+out as broad bands. Both go onto a target of their own first, so they fade, blend and come through a
 transition as one, and frame effects are done to the clip alone: its shadow falls on the copy. The
 copy is what the clip lies on, so it stands still. It is mirrored, turned by quarters and cropped as
 the clip is, and does not go along with keyframes, a zoom or a tilt. It costs about one full frame
@@ -792,7 +793,9 @@ and not the compositor, so it outlasts a lost context. An export has a composito
 never sees it. `Player.picture` renders the last frame once more, small, and with the looks of some
 clips left out: the canvas and the scopes keep theirs, and no frame counts as drawn. That is the
 picture the tiles of the library put each look over, with `Compositor.showLook` on a compositor of
-their own.
+their own: it fills the tile, and of a tall frame shows the part where faces are. Whoever asks for
+that picture is about to offer the looks, so from then on the shaders of all of them are made ready
+in idle moments.
 
 ### Titles and the shape of the frame
 
@@ -810,8 +813,11 @@ by the same measures a title is drawn by, and the typefaces have to be there fir
 
 What a title was before is kept in it (`text.fitted`: the frame it was made for, its size and place
 there, and as they were left). The next change of shape starts from that, so going from wide to
-upright and back gives back what was there, a day later and for somebody else too. It counts only
-while the title stands as it was left and would have fitted the old frame.
+upright and back gives back what was there, a day later and for somebody else too. A title that stays
+as it is gets the note too where the way back would change it: a line from edge to edge of an upright
+frame is a short one in a wide frame. The note counts only while the title stands as it was left and
+would have fitted the old frame. So one that hung over the edge from the beginning, and was inside
+in a shape between, is made to fit like any other.
 `apps/editor/src/state/shape.ts` puts this into edits: whatever changes the size of the frame has to
 do it through `setFrame` there.
 
@@ -1279,9 +1285,10 @@ when it starts.
   point is gone simply ends.
 - **One search** (`features/search/find.ts`) finds things by their name, by what else people call
   them (`words.ts`, one line to a thing) and by their description, in that order. It takes either
-  spelling, plurals and words that say nothing in its stride, and allows for a slip of the hand only
-  where nothing was found as typed. `apps/editor/test/words.test.ts` fails when something new has no
-  words, or words are left of something that is gone.
+  spelling, plurals, words that say nothing and those nearly everything is about ("cut clip") in its
+  stride, and allows for a slip of the hand only where nothing was found as typed.
+  `apps/editor/test/words.test.ts` fails when something new has no words, or words are left of
+  something that is gone.
 - **Tiles with a picture to draw are drawn by one queue** (`features/library/drawQueue.ts`): when
   they are on the screen or nearly, one in each animation frame, the ones in the middle first, and
   not again until what they show has changed. `useDrawnTile` is all a tile needs.
