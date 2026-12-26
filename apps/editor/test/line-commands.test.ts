@@ -16,6 +16,7 @@ import {
 } from '@tandem/core';
 import { landMove } from '../src/features/timeline/landing';
 import { cmd, LOCKED_TRACK } from '../src/state/commands';
+import { commentDeleted } from '../src/state/deletedComment';
 import { cutsOn } from '../src/state/edits';
 import { ATTRIBUTE_PARTS, useUI } from '../src/state/ui';
 import { setTimelineWidth } from '../src/state/view';
@@ -713,5 +714,43 @@ describe('a notice with a way back', () => {
     store.undo();
     press();
     expect(store.get().clips).not.toEqual(clips);
+  });
+
+  it('means what it says also right after a comment was deleted, which the keys bring back', () => {
+    const store = empty();
+    open(store);
+    cmd.addAsset(SHOT);
+    cmd.sayWithUndo('Something was done.');
+    const { clips } = store.get();
+    const putBack = vi.fn(() => true);
+    commentDeleted(store.doc, putBack);
+    press();
+    expect(putBack).not.toHaveBeenCalled();
+    expect(store.get().clips).toEqual({});
+    store.redo();
+    commentDeleted(store.doc, putBack);
+    cmd.undo();
+    expect(putBack).toHaveBeenCalledOnce();
+    expect(store.get().clips).toEqual(clips);
+  });
+
+  it('leaves the step before it alone when nothing is left of its own', () => {
+    const store = empty();
+    open(store);
+    cmd.addAsset(SHOT);
+    const before = store.get().clips;
+    cmd.addAsset(MUTE);
+    cmd.sayWithUndo('Something was done.');
+    // Somebody else takes that shot away again.
+    const ids = Object.keys(store.get().clips).filter((id) => !before[id]);
+    store.commit(
+      ids.map((id) => ({ op: 'removeClip', id })),
+      { undoable: false },
+    );
+    press();
+    expect(store.get().clips).toEqual(before);
+    expect(said().at(-1)).toBe('Nothing is left of it to undo: someone else has changed it since.');
+    cmd.undo();
+    expect(store.get().clips).toEqual({});
   });
 });

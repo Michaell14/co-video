@@ -25,6 +25,7 @@ export function open(store: ProjectStore, frame = 0, role: Role = 'owner') {
   const meta = { role, newer: false, shared: false };
   setCurrentSession({
     id: 'stage',
+    doc: store.doc,
     store,
     review: new ReviewStore(),
     player,

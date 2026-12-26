@@ -125,6 +125,24 @@ describe('importing several files', () => {
     expect([pool(), opacity()]).toEqual([[], 1]);
   });
 
+  it('leaves a slider that is held while the first file comes one step', async () => {
+    const { store, title, pool, opacity } = open();
+    const slide = (value: number): void =>
+      store.commit([{ op: 'updateClip', id: title, patch: { opacity: value } }], { merge: true });
+    const done = cmd.importFiles(files('a.png', 'b.png'));
+    store.beginGesture();
+    slide(0.9);
+    await read('a.png');
+    slide(0.6);
+    await read('b.png');
+    slide(0.3);
+    await done;
+    store.undo();
+    expect([pool(), opacity()]).toEqual([['a.png', 'b.png'], 1]);
+    store.undo();
+    expect([pool(), opacity()]).toEqual([[], 1]);
+  });
+
   it('comes to its end when it is undone, and says how much is missing', async () => {
     const { store, title, pool } = open();
     const done = cmd.importFiles(files('a.png', 'b.png', 'c.png', 'd.png'));
@@ -220,6 +238,26 @@ describe('files dropped on the timeline', () => {
     expect(laid()).toEqual(['a.png', 'b.png']);
   });
 
+  it('leave a clip its file that was made of it while the others were read', async () => {
+    const { store, pool, laid } = open();
+    const done = cmd.importFiles(files('a.png', 'b.png'), spot(store));
+    await read('a.png');
+    cmd.addAsset(Object.values(store.get().assets)[0]);
+    const byHand = store.get().clips;
+    expect(laid()).toEqual(['a.png']);
+    await read('b.png');
+    await done;
+    expect(laid()).toHaveLength(3);
+    // First the clips go that came last, then the one that was made by hand, and then the files.
+    store.undo();
+    expect(store.get().clips).toEqual(byHand);
+    expect([pool(), laid()]).toEqual([['a.png', 'b.png'], ['a.png']]);
+    store.undo();
+    expect([pool(), laid()]).toEqual([['a.png', 'b.png'], []]);
+    store.undo();
+    expect(pool()).toEqual([]);
+  });
+
   it('are not laid down when the import was undone, nor where a file is gone again', async () => {
     const { store, title, laid } = open();
     let done = cmd.importFiles(files('a.png', 'b.png'), spot(store));
@@ -276,31 +314,23 @@ describe('files dropped on the timeline', () => {
     const back = () => (store.undo(), now());
     const again = () => (store.redo(), now());
 
-    // Dropped, they are laid down by the new frame: the import is the last step then.
+    // The new frame goes by the captions, so the files are laid down in a step after it.
     const small = await drop(spot(store));
     expect(small).toBeLessThan(0.045);
     expect(now()).toEqual([tall, small, ['a.png']]);
-    expect([back(), back()]).toEqual([
-      [tall, undefined, []],
+    const steps = [
+      [tall, small, []],
+      [wide, 0.05, []],
       [wide, undefined, []],
-    ]);
-    expect([again(), again()]).toEqual([
-      [tall, undefined, []],
-      [tall, small, ['a.png']],
-    ]);
-    back();
-    back();
+    ];
+    expect([back(), back(), back()]).toEqual(steps);
+    expect([again(), again(), again()]).toEqual([steps[1], steps[0], [tall, small, ['a.png']]]);
+    for (const _ of steps) back();
 
     // Taken into the pool alone, the import stays the step it was, before the frame.
     expect(await drop()).toBe(small);
-    expect([back(), back()]).toEqual([
-      [wide, 0.05, []],
-      [wide, undefined, []],
-    ]);
-    expect([again(), again()]).toEqual([
-      [wide, 0.05, []],
-      [tall, small, []],
-    ]);
+    expect([back(), back()]).toEqual(steps.slice(1));
+    expect([again(), again()]).toEqual([steps[1], steps[0]]);
   });
 
   it('are laid down without those that are of no use, which are named once and leave nothing to undo', async () => {

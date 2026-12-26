@@ -106,7 +106,7 @@ export function BlackNotice({
       said,
       stands: () => undoManager.undoStack.at(-1) === step,
       back: () => {
-        cmd.undo();
+        cmd.undoStep(true);
         if (range && spans.length) markMain(session, range);
       },
     });
