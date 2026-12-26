@@ -1,6 +1,7 @@
 /**
- * What the viewer says when the picture under the playhead is black for want of its file, or is
- * not whole because there are more compound clips in it than one frame may hold.
+ * What the viewer says when the picture under the playhead is black for want of its file, stands still
+ * because a part of the file is damaged or not there, or is not whole because there are more compound
+ * clips in it than one frame may hold.
  */
 import {
   clipLabel,
@@ -20,9 +21,12 @@ import { undecodable } from '../library/fault';
 /**
  * Why a file has no picture to give: it is on neither this device nor the server, it was on this
  * device and can no longer be read, this page cannot decode it, or somebody else is sending it at
- * this moment.
+ * this moment. Or it has one, but not here: the file is damaged at this place, or was cut off before it.
  */
-export type PictureFault = 'offline' | 'unreadable' | 'undecodable' | Arrival;
+export type PictureFault = 'offline' | 'unreadable' | 'undecodable' | 'damaged' | 'cut' | Arrival;
+
+/** What is wrong with a file at the second of it that is shown: null for one that is fine there. */
+type FaultOf = (asset: Asset, at: number) => PictureFault | null;
 
 export interface MissingPicture {
   /** What the file is called. */
@@ -45,17 +49,13 @@ export interface PictureGaps {
 
 /**
  * What is not in the picture at `frame`: the topmost clip on screen whose picture cannot be shown,
- * if there is one, and whether the picture is whole. `faultOf` says what is wrong with a file, or
- * null for one that is fine or still on its way. Both clips of a transition are on screen, the
- * incoming one on top. A clip whose file is no longer listed in the project at all is offline under
- * the name it took from that file. A compound clip has no file of its own: what it shows at that
- * frame is looked through in its place.
+ * if there is one, and whether the picture is whole. `faultOf` says what is wrong with a file at the
+ * second of it that is shown, or null for one that is fine or still on its way. Both clips of a
+ * transition are on screen, the incoming one on top. A clip whose file is no longer listed in the
+ * project at all is offline under the name it took from that file. A compound clip has no file of its
+ * own: what it shows at that frame is looked through in its place.
  */
-export function pictureGapsAt(
-  project: Project,
-  frame: number,
-  faultOf: (asset: Asset) => PictureFault | null,
-): PictureGaps {
+export function pictureGapsAt(project: Project, frame: number, faultOf: FaultOf): PictureGaps {
   const desc = resolveFrame(project, pictureFrame(project, frame));
   return { missing: missingIn(project, desc, faultOf, null), partial: !!desc.partial };
 }
@@ -63,7 +63,7 @@ export function pictureGapsAt(
 function missingIn(
   project: Project,
   { layers }: FrameDesc,
-  faultOf: (asset: Asset) => PictureFault | null,
+  faultOf: FaultOf,
   within: string | null,
 ): MissingPicture | null {
   for (let i = layers.length - 1; i >= 0; i--) {
@@ -82,14 +82,14 @@ function missingIn(
 /** What is wrong with the file of one clip, if it has one and something is. */
 function missingFrom(
   project: Project,
-  { clip }: ClipLayer,
-  faultOf: (asset: Asset) => PictureFault | null,
+  { clip, sourceTime }: ClipLayer,
+  faultOf: FaultOf,
   within: string | null,
 ): MissingPicture | null {
   if (!clip.assetId || (clip.type !== 'video' && clip.type !== 'image')) return null;
   const asset = project.assets[clip.assetId];
   if (!asset) return { name: clip.name, why: 'offline', within };
-  const why = faultOf(asset);
+  const why = faultOf(asset, sourceTime);
   return why && { name: asset.name, why, within };
 }
 
@@ -101,12 +101,13 @@ export const pictureNotice = (
   missing: Pick<MissingPicture, 'name' | 'why'> & Partial<Pick<MissingPicture, 'within'>>,
   gap: DecoderGap | null = decoderGap('video'),
 ): string => {
+  const { name, why, within } = missing;
   // How far a file has got comes last, after the compound clip it is in.
-  if (typeof missing.why === 'object')
-    return arrivalNotice(missing.why, `${missing.name}${inside(missing.within)}`);
-  return missing.why === 'undecodable'
-    ? undecodable(missing.name, 'video', gap)
-    : `Media offline: ${missing.name}${missing.why === 'unreadable' ? ' can no longer be read' : ''}`;
+  if (typeof why === 'object') return arrivalNotice(why, `${name}${inside(within)}`);
+  if (why === 'undecodable') return undecodable(name, 'video', gap);
+  if (why === 'damaged') return `${name} is damaged here: this part has no picture`;
+  if (why === 'cut') return `${name} is incomplete: this part of it is missing`;
+  return `Media offline: ${name}${why === 'unreadable' ? ' can no longer be read' : ''}`;
 };
 
 /** What is added to that line for a file inside a compound clip: which one it is in. */

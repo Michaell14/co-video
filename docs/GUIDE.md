@@ -73,7 +73,8 @@ You need a computer with **Chrome** or **Edge**. There is nothing to install and
 8. Press **Export** at the top right, then **Export** at the bottom of the window that opens.
 
    Chrome and Edge ask where to put the file. When it is done you read “Export complete”. That file
-   is your video.
+   is your video. If the picture is black somewhere, the window says where before you start, with a
+   button that repairs it.
 
 Did something go wrong? <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back the last step, and the one before it
 when you press it again (<kbd>Cmd</kbd>+<kbd>Z</kbd> on a Mac). You never have to save. Everything
@@ -473,6 +474,16 @@ the line again first.
 
 **This browser cannot edit video**<br />
 Use a recent Chrome, Edge or Brave.
+
+**Not imported**<br />
+The message names the files that cannot be opened and says what to do with each. Photos from an iPhone
+are often in the format HEIC. Send them to the computer as JPEG. For new photos, choose on the phone
+Settings, Camera, Formats, Most Compatible.
+
+**Incomplete**, under the name of a file<br />
+The copy broke off, so the end of the file is missing. The clip is striped from there on. Copy the
+file again from where it came from, then choose **Replace media…** from its menu on the left. Your
+cuts stay as they are.
 
 ### At your friends'
 

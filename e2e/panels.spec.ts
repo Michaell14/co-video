@@ -1670,26 +1670,29 @@ test.describe('export', () => {
       await probed(page);
       await expect(preset).toHaveAttribute('aria-pressed', 'true');
     };
-    // "Plays everywhere" means SDR: the timeline is tone-mapped rather than tagged as HDR.
-    await choose('Web 1080p');
-    await expect(range(page)).toContainText('SDR');
-    await expect(codec(page)).toHaveText(/H\.264|HEVC|VP9|AV1|VP8/);
+    // What is made to be watched anywhere is SDR: the timeline is tone-mapped rather than tagged as HDR.
+    const everywhere = ['Web 180p', 'Small file'];
     // Every other preset is the project's own HDR on a codec the browser has in 10-bit, also when
-    // it is chosen straight after the SDR one.
-    for (const name of ['Small file', 'Web 1080p', '4K master', 'HDR10', 'Web 1080p', 'Match project']) {
+    // it is chosen straight after an SDR one.
+    const order = ['Web 180p', '4K master', 'Small file', 'HDR10', 'Web 180p', 'Match project'];
+    for (const name of order) {
       await choose(name);
-      if (name === 'Web 1080p') continue;
+      if (everywhere.includes(name)) {
+        await expect(range(page)).toContainText('SDR');
+        await expect(codec(page)).toHaveText(/H\.264|HEVC|VP9|AV1|VP8/);
+        continue;
+      }
       await expect(range(page)).toContainText('HDR10');
       await expect(codec(page)).toHaveText(/HEVC|VP9|AV1/);
       await expect(exportButton(page)).toBeEnabled();
     }
 
     // A dynamic range picked by hand is no longer what the preset stands for.
-    await choose('Web 1080p');
+    await choose('Web 180p');
     await range(page).locator('.select').click();
     await page.getByRole('option', { name: /HDR10/ }).click();
     await probed(page);
-    await expect(page.locator('.exp__preset[aria-pressed="true"]')).toHaveCount(0);
+    await expect(page.locator('.exp__preset', { hasText: 'Web' })).toHaveAttribute('aria-pressed', 'false');
     await expect(codec(page)).toHaveText(/HEVC|VP9|AV1/);
     await choose('Match project');
     await expect(range(page)).toContainText('HDR10');

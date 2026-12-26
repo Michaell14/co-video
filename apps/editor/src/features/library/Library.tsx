@@ -52,6 +52,7 @@ import {
   type ShapeKind,
   type TextProps,
 } from '@tandem/core';
+import { NO_CLEAR_PROXY } from '@tandem/engine';
 import {
   currentSession,
   useArriving,
@@ -82,7 +83,8 @@ import {
 import { beginDrag, useDrag, type DragPayload } from '../../ui/dnd';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { onTabListKey } from '../editor/tabs';
-import { decodeNotice } from './fault';
+import type { TimelineMedia } from '../timeline/mediaCache';
+import { decodeNotice, fileNotice } from './fault';
 import { FxThumb } from './fxPreview';
 import {
   assetUsed,
@@ -791,6 +793,12 @@ const SORT_NAMES: Record<PoolSort, string> = {
 /** How long a revealed card stays marked; the same as its animation in library.css. */
 const REVEAL_MS = 1600;
 
+/** What is not as it should be with the file of a card itself, in one line: see `fileNotice`. */
+const flawOf = (media: TimelineMedia, asset: Asset): string | null =>
+  asset.kind === 'video' || asset.kind === 'audio'
+    ? fileNotice(asset, media.endOf(asset), media.pictures.ofFile(asset).length > 0)
+    : null;
+
 function AssetCard({
   asset,
   revealed,
@@ -810,6 +818,8 @@ function AssetCard({
   // Likewise what this browser cannot decode of the file: the verdict on another file is not this
   // card's. It is known once the timeline has opened the file, so for files that have a clip there.
   const fault = useSyncExternalStore(session.thumbs.subscribeFaults, () => session.thumbs.fault(asset.id));
+  // A file that was cut off or is damaged has a picture and a sound, but not all of them.
+  const flaw = useSyncExternalStore(session.thumbs.subscribeFaults, () => flawOf(session.thumbs, asset));
   // Only a file that has just come into the pool arrives; one the pool shows again is simply there.
   const [added] = useState(() => !pool.known.has(asset.id));
   useEffect(() => void pool.known.add(asset.id), [pool, asset.id]);
@@ -968,13 +978,15 @@ function AssetCard({
                   icon: <Gauge />,
                   onSelect: () => void session.media.removeProxy(asset.id),
                 }
-              : session.canProxy(asset)
-                ? {
-                    label: 'Create proxy',
-                    icon: <Gauge />,
-                    onSelect: () => void session.createProxy(asset.id),
-                  }
-                : null,
+              : status.proxyError === NO_CLEAR_PROXY
+                ? { label: 'No proxy: it would lose the transparency', icon: <Gauge />, disabled: true }
+                : session.canProxy(asset)
+                  ? {
+                      label: 'Create proxy',
+                      icon: <Gauge />,
+                      onSelect: () => void session.createProxy(asset.id),
+                    }
+                  : null,
           'separator',
           {
             label: used ? 'Remove (and its clips)' : 'Remove from project',
@@ -1032,12 +1044,12 @@ function AssetCard({
                 <CloudOff style={{ color: 'var(--amber)' }} />
               </span>
             ) : null}
-            {fault && available && (
+            {(fault || flaw) && available && (
               <span
                 className="asset__fault"
                 role="img"
-                aria-label={decodeNotice(asset, fault)}
-                {...tip(decodeNotice(asset, fault))}
+                aria-label={fault ? decodeNotice(asset, fault) : flaw!}
+                {...tip(fault ? decodeNotice(asset, fault) : flaw!)}
               >
                 <FileWarning style={{ color: 'var(--amber)' }} />
               </span>

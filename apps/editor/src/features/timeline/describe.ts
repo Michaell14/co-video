@@ -15,10 +15,11 @@ import {
 } from '@tandem/core';
 import type { DecoderGap } from '@tandem/engine';
 import type { Arrival } from '../../session/arriving';
-import { faultSpoken, soundLossSpoken } from '../library/fault';
+import { faultSpoken, pictureLossSpoken, soundLossSpoken } from '../library/fault';
 import type { Gap } from '../../state/gaps';
 import { driftOf, driftSpoken } from '../../state/inSync';
 import { compoundFacts, STATE_SPOKEN, type CompoundFacts } from './compoundChips';
+import type { PictureGap } from './pictureLoss';
 import type { SoundGap } from './soundLoss';
 
 /** A frame as it is read out: minutes, seconds and frames, with hours only when there are any. */
@@ -60,7 +61,9 @@ export interface ClipTrouble {
   /** What keeps the page from decoding any picture, or any sound, where that is why. */
   gap?: DecoderGap | null;
   /** The preview played it without a part of its sound, which would not decode, from `frame` on. */
-  soundLost?: Pick<SoundGap, 'lost' | 'frame'> | null;
+  soundLost?: Pick<SoundGap, 'lost' | 'frame' | 'cut'> | null;
+  /** Its file is without a part of its picture, from `from` on. */
+  pictureLost?: Pick<PictureGap, 'lost' | 'from' | 'cut'> | null;
   /** It shares frames with another clip of its track. */
   overlapping?: boolean;
   /** By how many frames it is out of sync with its picture or its sound (see `driftOf`). */
@@ -96,9 +99,13 @@ export function describeClip(
   if (trouble.undecodable) {
     parts.push(faultSpoken(clip.type === 'audio' ? 'audio' : 'video', trouble.gap ?? null));
   }
+  if (trouble.pictureLost) {
+    const { lost, from, cut } = trouble.pictureLost;
+    parts.push(pictureLossSpoken(lost, spokenTime(from, settings), cut, !!compound));
+  }
   if (trouble.soundLost) {
-    const { lost, frame } = trouble.soundLost;
-    parts.push(soundLossSpoken(lost, frame === null ? null : spokenTime(frame, settings)));
+    const { lost, frame, cut } = trouble.soundLost;
+    parts.push(soundLossSpoken(lost, frame === null ? null : spokenTime(frame, settings), cut, !!compound));
   }
   if (compound?.silent) parts.push('silent at this speed');
   if (compound?.unheard) parts.push('the sound inside is not heard');

@@ -57,6 +57,21 @@
 .exp__preset[aria-pressed='true'] span {
   color: var(--fg-2);
 }
+/* What the cards cannot keep in this browser: a line that belongs to them, and no notice of its own. */
+.exp__less {
+  display: flex;
+  gap: 8px;
+  margin: -6px 0 0;
+  color: var(--amber);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+.exp__less svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-top: 2px;
+}
 .exp__cols {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -171,6 +186,68 @@
   text-overflow: ellipsis;
   vertical-align: bottom;
   white-space: nowrap;
+}
+/* Black in the picture: a row for each place, with what repairs it at the end of the row. */
+.exp__black > div {
+  flex: 1;
+  min-width: 0;
+}
+.exp__black:focus {
+  outline: none;
+}
+.exp__black:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px var(--line-1),
+    var(--ring);
+}
+.exp__black b {
+  color: var(--fg-1);
+}
+.exp__blacks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 168px;
+  margin: 6px 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.exp__blacks li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+.exp__blacks .exp__place {
+  flex: none;
+  font-size: var(--text-xs);
+}
+.exp__blackwhat {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.exp__why {
+  flex: 0 1 auto;
+  max-width: 50%;
+  color: var(--fg-3);
+  font-size: var(--text-xs);
+  text-align: right;
+}
+.exp__blackfoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+/* Nothing has been repaired yet. The line is there all the same, to be heard when it says something. */
+.exp__blackfoot > :empty {
+  position: absolute;
+}
+.exp__blackall {
+  margin-left: auto;
 }
 button.exp__place:hover {
   background: var(--bg-5);

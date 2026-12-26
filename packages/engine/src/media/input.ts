@@ -14,6 +14,10 @@ export interface MediaLocation {
   fetch?: typeof fetch;
   /** A lower-resolution stand-in for the video track (see `media/proxy.ts`). Preview only. */
   proxy?: Blob;
+  /** Told when `proxy` was found to be no use for the file: another one can be made. */
+  onUselessProxy?: () => void;
+  /** Of a file that was cut off, how many seconds of it there are, by what the project says (`Asset.videoEnds`). */
+  ends?: { video?: number; audio?: number };
 }
 
 /**

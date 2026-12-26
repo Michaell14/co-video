@@ -29,7 +29,14 @@ import {
   type ProjectInfo,
   type Role,
 } from '@tandem/core';
-import { Player, probeFile, proxySize, type MediaResolver } from '@tandem/engine';
+import {
+  NO_CLEAR_PROXY,
+  Player,
+  probeFile,
+  proxySize,
+  type MediaLocation,
+  type MediaResolver,
+} from '@tandem/engine';
 import { ACCESS_NAME, mayEdit, refusalNotice, refuseEdit } from '../state/access';
 import {
   followSequences,
@@ -60,6 +67,7 @@ import {
 } from './api';
 import { moveDrafts } from '../features/collab/drafts';
 import { retimeView, withFrameRate } from '../features/inspector/frameRate';
+import { importReports, refusalOf, type Flawed, type ImportOutcome } from '../features/library/importReport';
 import { assetsUsedBy } from '../features/library/pool';
 import { TimelineMedia } from '../features/timeline/mediaCache';
 import { Arriving } from './arriving';
@@ -293,6 +301,12 @@ function forgetUploads(doc: Y.Doc): void {
   const edits: Edit[] = uploaded.map((a) => ({ op: 'updateAsset', id: a.id, patch: { uploaded: false } }));
   if (edits.length) store.commit(edits, { undoable: false });
   store.destroy();
+}
+
+interface ImportOptions {
+  folderId?: string | null;
+  step?: OpenStep;
+  beside?: Pick<ImportOutcome, 'total' | 'refused'>;
 }
 
 function readProxyPref(): boolean {
@@ -548,11 +562,20 @@ export class Session {
 
   /** Where the player and the timeline thumbnails read media: proxies allowed. */
   private previewResolver(): MediaResolver {
-    return this.media.resolver(
+    const found = this.media.resolver(
       (assetId) => !!this.store.get().assets[assetId]?.uploaded,
       // HDR sources are decoded at full bit depth; an 8-bit proxy would throw that away.
       (assetId) => this.meta.proxies && !this.store.get().assets[assetId]?.hdr,
     );
+    return async (assetId) => this.withEnds(assetId, await found(assetId));
+  }
+
+  /** A file that was cut off is opened with the word of where it ends, which was found out at its import. */
+  private withEnds(assetId: string, found: MediaLocation | null): MediaLocation | null {
+    const { videoEnds: video, audioEnds: audio } = this.store.get().assets[assetId] ?? {};
+    return found && (video !== undefined || audio !== undefined)
+      ? { ...found, ends: { video, audio } }
+      : found;
   }
 
   /**
@@ -567,8 +590,8 @@ export class Session {
     return async (assetId) => {
       const found = await now(assetId);
       const { token, at } = this;
-      if (found || !at?.explicit || !token || !uploaded(assetId)) return found;
-      return { url: at.mediaUrl(this.id, assetId, token), fetch: at.fetch };
+      if (found || !at?.explicit || !token || !uploaded(assetId)) return this.withEnds(assetId, found);
+      return this.withEnds(assetId, { url: at.mediaUrl(this.id, assetId, token), fetch: at.fetch });
     };
   }
 
@@ -596,6 +619,7 @@ export class Session {
     for (const asset of Object.values(this.store.get().assets)) {
       const st = this.media.get(asset.id);
       if (!this.canProxy(asset) || st.proxy || st.proxying !== null) continue;
+      if (st.proxyError === NO_CLEAR_PROXY) continue;
       void this.media.buildProxy(asset.id);
       n++;
     }
@@ -2408,7 +2432,8 @@ export class Session {
 
   attachCanvas(canvas: HTMLCanvasElement): Player {
     this.meta.player?.dispose();
-    const player = new Player(canvas, this.effectiveProject(), this.previewResolver());
+    const found = this.thumbs.pictures.files;
+    const player = new Player(canvas, this.effectiveProject(), this.previewResolver(), found);
     let last = -1;
     player.onFrame((frame) => {
       // Presence updates are throttled; a frame-accurate playhead is not needed by peers.
@@ -2489,19 +2514,17 @@ export class Session {
    * Import files into the media pool. They are one step to undo, whatever else is done while they
    * are read: `step`, which more can be put into that belongs to the import. Returns the assets that
    * are in the project at the end. When the step is taken back meanwhile, that is the end of the
-   * import, and there are none.
+   * import, and there are none. What there is to say of any of the files is said in one message, which
+   * counts in the files of `beside`: those that were chosen along with them and are none for the pool.
    */
-  async importFiles(
-    files: File[],
-    { folderId = null, step = this.store.openStep() }: { folderId?: string | null; step?: OpenStep } = {},
-  ): Promise<Asset[]> {
+  async importFiles(files: File[], options: ImportOptions = {}): Promise<Asset[]> {
     if (!this.canEdit) {
       refuseEdit(this.meta, 'error');
       return [];
     }
     // Until a file has been read, the device has nothing of it.
     const read = guardLeaving(() => 'import');
-    const taking = this.takeIn(files, folderId, step);
+    const taking = this.takeIn(files, options);
     this.importing.add(taking);
     try {
       return await taking;
@@ -2517,8 +2540,13 @@ export class Session {
     await this.media.savesSettled();
   }
 
-  private async takeIn(files: File[], folderId: string | null, step: OpenStep): Promise<Asset[]> {
+  private async takeIn(
+    files: File[],
+    { folderId = null, step = this.store.openStep(), beside = { total: 0, refused: [] } }: ImportOptions,
+  ): Promise<Asset[]> {
     const created: Asset[] = [];
+    const refused = [...beside.refused];
+    const flawed: (Flawed & { asset: Asset })[] = [];
     // The pool has the newest import on top, and below each other the files of one in the order
     // they were chosen in: each counts as a moment older than the one chosen before it.
     const came = importedAt(Object.values(this.store.get().assets), files.length, Date.now());
@@ -2547,13 +2575,23 @@ export class Session {
         this.keep(asset, file);
         this.store.commit([{ op: 'addAsset', asset }], { into: step });
         created.push(asset);
-        for (const w of probe.warnings) toast(w, 'error');
+        flawed.push({ asset, undecodable: probe.undecodable });
       } catch (err) {
-        toast(err instanceof Error ? err.message : `Could not import ${file.name}`, 'error');
+        refused.push(refusalOf(file.name, err));
       }
     }
     // Somebody can have taken out one of the first while the last were read.
     const { assets } = this.store.root();
+    // An import that ended early is told of as far as it came. Of one that was undone nothing came in.
+    const looked = beside.total + created.length + refused.length - beside.refused.length;
+    this.say(
+      {
+        total: this.store.takenBack(step) ? refused.length : looked,
+        refused,
+        flawed: flawed.filter(({ asset }) => assets[asset.id]),
+      },
+      step,
+    );
     return created.filter((a) => assets[a.id]);
   }
 
@@ -2565,6 +2603,11 @@ export class Session {
     if (!this.canEdit) return `${refusalNotice(this.meta)} ${more} ${were} not imported.`;
     if (this.store.takenBack(step)) return `The import was undone, so ${more} ${were} not imported.`;
     return null;
+  }
+
+  /** Say what there is to say of an import. Of one that ends after the project was left, nobody asks. */
+  private say(outcome: ImportOutcome, step?: OpenStep): void {
+    if (!this.destroyed) importReports.tell(outcome, step);
   }
 
   /** Hand an imported file to the media store, and say so if the device cannot keep it. */
@@ -2639,7 +2682,12 @@ export class Session {
         ...repointEdits(this.store.get(), assetId, asset.id),
         { op: 'removeAsset', id: assetId },
       ]);
-      for (const w of probe.warnings) toast(w, 'error');
+      this.say({
+        total: 1,
+        refused: [],
+        flawed: [{ asset, undecodable: probe.undecodable }],
+        replacing: old.name,
+      });
       if (old.duration > 0 && asset.duration > 0 && asset.duration < old.duration - 0.05) {
         toast(
           'The new file is shorter than the old one; clips that run past its end will hold the last frame.',
@@ -2647,7 +2695,12 @@ export class Session {
       }
       return asset;
     } catch (err) {
-      toast(err instanceof Error ? err.message : `Could not import ${file.name}`, 'error');
+      this.say({
+        total: 1,
+        refused: [refusalOf(file.name, err)],
+        flawed: [],
+        replacing: old.name,
+      });
       return null;
     }
   }

@@ -6,16 +6,18 @@
  * generated first, and thumbnails that were asked for under a view that has been scrolled or zoomed
  * away since are not generated at all.
  */
-import type { Clip, Project } from '@tandem/core';
+import type { Asset, Clip, Project } from '@tandem/core';
 import {
   CanvasSink,
   MediaLibrary,
   Sound,
+  soundEnd,
   type AudioProblem,
   type MediaResolver,
   type OpenMedia,
 } from '@tandem/engine';
-import { SoundLosses, type SoundGap } from './soundLoss';
+import { PictureMarks, type PictureGap } from './pictureLoss';
+import { soundCutOff, SoundLosses, type SoundGap } from './soundLoss';
 
 type Listener = () => void;
 
@@ -58,6 +60,10 @@ export class FilmstripCache extends Emitter {
   private readonly pending = new Map<string, Pending>();
   private readonly sinks = new Map<string, Promise<{ sink: CanvasSink; start: number } | null>>();
   private readonly failed = new Set<string>();
+  /** Thumbnails that do not decode, which are not asked for again, by the file they are of. */
+  private readonly broken = new Map<string, Set<string>>();
+  /** Those that show the last picture in front of a stretch that has none of its own. */
+  private readonly standIns = new Map<string, Set<string>>();
   private tick = 0;
   private busy = false;
   private disposed = false;
@@ -67,6 +73,11 @@ export class FilmstripCache extends Emitter {
   constructor(
     private readonly library: MediaLibrary,
     private readonly opened: Opened = () => {},
+    /**
+     * The second of a file whose picture is shown for the one at `time`: another one where the file is
+     * known to have none there, as in the viewer, and null where there is none to show.
+     */
+    private readonly shownAt: (assetId: string, time: number) => number | null = (_, time) => time,
   ) {
     super();
   }
@@ -107,8 +118,9 @@ export class FilmstripCache extends Emitter {
       exact.used = this.tick;
       return exact.bmp;
     }
-    if (!this.failed.has(assetId)) {
-      const k = FilmstripCache.key(assetId, bucket);
+    if (this.shownAt(assetId, bucket) === null) return null;
+    const k = FilmstripCache.key(assetId, bucket);
+    if (!this.failed.has(assetId) && !this.broken.get(assetId)?.has(k)) {
       const p = this.pending.get(k);
       if (p) {
         p.wanted = this.tick;
@@ -163,22 +175,12 @@ export class FilmstripCache extends Emitter {
           for (const [k, p] of this.pending) if (p.assetId === assetId) this.pending.delete(k);
           continue;
         }
-        try {
-          let i = 0;
-          for await (const wrapped of opened.sink.canvasesAtTimestamps(
-            batch.map((p) => p.time + opened.start),
-          )) {
-            const req = batch[i++];
-            if (!wrapped || this.disposed) continue;
-            const bmp = await createImageBitmap(wrapped.canvas);
-            this.thumbs.set(FilmstripCache.key(assetId, req.time), { bmp, used: this.tick });
-            this.emit();
-          }
-        } catch (err) {
-          // The media handle is replaced when a download finishes mid-batch; the tiles simply get
-          // requested again on the next paint.
-          if ((err as Error)?.name !== 'InputDisposedError') console.warn('[filmstrip]', err);
-          this.sinks.delete(assetId);
+        const left = await this.decode(assetId, opened, batch);
+        // One that does not decode takes the decoder with it, and with that all that were asked for
+        // behind it: each of them is tried by itself, and the ones that fail again are at fault.
+        for (const p of left) {
+          const again = this.disposed ? null : await this.sinkFor(assetId).catch(() => null);
+          if (again && (await this.decode(assetId, again, [p])).length) this.note(this.broken, p);
         }
         this.evict();
         // Stay polite to the main thread between batches.
@@ -187,6 +189,60 @@ export class FilmstripCache extends Emitter {
     } finally {
       this.busy = false;
     }
+  }
+
+  /**
+   * Make the thumbnails of `batch`, all of one file and in their order. Returns those that are still
+   * to be made because the decoder failed: the one it failed at, and all behind it.
+   */
+  private async decode(
+    assetId: string,
+    { sink, start }: { sink: CanvasSink; start: number },
+    batch: readonly Pending[],
+  ): Promise<readonly Pending[]> {
+    let i = 0;
+    const at = batch.map((p) => this.shownAt(assetId, p.time) ?? p.time);
+    try {
+      for await (const wrapped of sink.canvasesAtTimestamps(at.map((time) => time + start))) {
+        const p = batch[i];
+        const standsIn = at[i++] !== p.time;
+        if (this.disposed) continue;
+        if (!wrapped) {
+          // There is no picture there, and none the next time it is asked for.
+          this.note(this.broken, p);
+          continue;
+        }
+        const bmp = await createImageBitmap(wrapped.canvas);
+        this.thumbs.set(FilmstripCache.key(assetId, p.time), { bmp, used: this.tick });
+        if (standsIn) this.note(this.standIns, p);
+        this.emit();
+      }
+    } catch (err) {
+      this.sinks.delete(assetId);
+      // The media handle is replaced when a download finishes mid-batch; the tiles simply get
+      // requested again on the next paint.
+      if ((err as Error)?.name === 'InputDisposedError') return [];
+      if (batch.length > 1 || i > 0) return batch.slice(i);
+      console.warn('[filmstrip]', err);
+      return batch;
+    }
+    return [];
+  }
+
+  private note(which: Map<string, Set<string>>, { assetId, time }: Pending): void {
+    let keys = which.get(assetId);
+    if (!keys) which.set(assetId, (keys = new Set()));
+    keys.add(FilmstripCache.key(assetId, time));
+  }
+
+  /** What is known of the picture of a file has changed: thumbnails that were made by it are made anew. */
+  revise(assetId: string): void {
+    this.broken.delete(assetId);
+    for (const k of this.standIns.get(assetId) ?? []) {
+      this.thumbs.get(k)?.bmp.close();
+      this.thumbs.delete(k);
+    }
+    this.standIns.delete(assetId);
   }
 
   private evict(): void {
@@ -201,6 +257,7 @@ export class FilmstripCache extends Emitter {
   forget(assetId: string): void {
     this.sinks.delete(assetId);
     this.failed.delete(assetId);
+    this.revise(assetId);
   }
 
   dispose(): void {
@@ -282,7 +339,7 @@ export class WaveformCache extends Emitter {
             continue;
           }
           // What will not decode stays flat, as it stays silent when played.
-          const sound = new Sound(assetId, media.audio);
+          const sound = new Sound(assetId, media.audio, undefined, soundEnd(media));
           const buffers = sound.buffers(undefined, undefined, ({ lost, cause }) => {
             if (lost !== 'all' || this.disposed) return;
             w.soundless = true;
@@ -377,6 +434,13 @@ export class TimelineMedia {
   private readonly soundless = new Map<string, string>();
   /** Sound the preview played clips without: a part of it, where the rest of the file decodes. */
   private readonly lost = new SoundLosses();
+  /** Where the sound of files ends that turned out to be cut off when they were opened, in seconds. */
+  private readonly soundEnds = new Map<string, number>();
+  /** The stretches of files that have no picture. The preview writes there what it finds. */
+  readonly pictures = new PictureMarks((assetId) => {
+    this.film.revise(assetId);
+    this.faultsChanged();
+  });
   /**
    * By file, clips the preview played none of whose sound decoded, and the project it played:
    * kept until the file's waveform has found out whether any of the file's sound decodes.
@@ -388,11 +452,15 @@ export class TimelineMedia {
   constructor(resolver: MediaResolver) {
     this.library = new MediaLibrary(resolver);
     const opened: Opened = (assetId, media) => this.noteFault(assetId, media);
-    this.film = new FilmstripCache(this.library, opened);
+    this.film = new FilmstripCache(this.library, opened, (assetId, time) =>
+      this.pictures.shownAt(assetId, time),
+    );
     this.wave = new WaveformCache(
       this.library,
       opened,
       (assetId, media, cause) => {
+        // Sound that is not in the file any more is no matter of a decoder.
+        if (media.audioEnds != null) return;
         this.soundless.set(assetId, cause);
         // Said of the file from here on, and not of its clips as well.
         if (this.lost.forgetAsset(assetId)) this.faultsChanged();
@@ -404,6 +472,8 @@ export class TimelineMedia {
 
   private faultsChanged(): void {
     this.faultsVersion++;
+    // The lanes are painted again as well: a stretch without a picture is marked on the filmstrip.
+    this.film.emit();
     for (const fn of Array.from(this.faultListeners)) fn();
   }
 
@@ -415,6 +485,7 @@ export class TimelineMedia {
    * as silent, and for the same reason.
    */
   private noteFault(assetId: string, media: OpenMedia): void {
+    this.noteEnds(assetId, media);
     const cause = this.soundless.get(assetId);
     const fault: DecodeFault = {
       picture: !!media.video && !media.videoDecodable,
@@ -429,6 +500,17 @@ export class TimelineMedia {
     if (same) return;
     if (fault.picture || fault.sound) this.faults.set(assetId, fault);
     else this.faults.delete(assetId);
+    this.faultsChanged();
+  }
+
+  /**
+   * Where a file ends that was cut off. The asset says so for one that was found to be when it was
+   * imported (`Asset.videoEnds`); one from before that was asked finds out here.
+   */
+  private noteEnds(assetId: string, { videoEnds, audioEnds }: OpenMedia): void {
+    if (videoEnds != null) this.pictures.files.lose(assetId, { from: videoEnds, to: Infinity, cut: true });
+    if (audioEnds == null || this.soundEnds.get(assetId) === audioEnds) return;
+    this.soundEnds.set(assetId, audioEnds);
     this.faultsChanged();
   }
 
@@ -448,6 +530,8 @@ export class TimelineMedia {
     const { assetId } = problem;
     if (this.soundless.has(assetId)) return;
     const asset = project.assets[assetId];
+    // Where the file ends is said of its clips already, and not once more when one is played.
+    if (problem.cut && this.soundEnd(assetId, project) !== null) return;
     if (problem.reason === 'decode-error' && problem.lost === 'all' && asset && !this.wave.done(assetId)) {
       let clips = this.unsettled.get(assetId);
       if (!clips) this.unsettled.set(assetId, (clips = new Map()));
@@ -471,12 +555,31 @@ export class TimelineMedia {
     if (changed) this.faultsChanged();
   }
 
+  /** Where the sound of a file ends that was cut off, in seconds; null for one that is not known to be. */
+  private soundEnd(assetId: string, project: Project): number | null {
+    return project.assets[assetId]?.audioEnds ?? this.soundEnds.get(assetId) ?? null;
+  }
+
   /**
    * The sound the clip, as it is in `project`, is known to play without. It changes with what
    * `subscribeFaults` tells of.
    */
   soundLost(clip: Clip, project: Project): readonly SoundGap[] {
-    return this.lost.of(clip, project);
+    const heard = this.lost.of(clip, project);
+    const cut = soundCutOff(clip, project, (id) => this.soundEnd(id, project));
+    return cut ? [cut, ...heard] : heard;
+  }
+
+  /** The second at which a file ends that is known to be cut off, its picture or its sound; else null. */
+  endOf(asset: Asset): number | null {
+    const picture = this.pictures.ofFile(asset).find((loss) => loss.cut)?.from ?? null;
+    const sound = asset.audioEnds ?? this.soundEnds.get(asset.id) ?? null;
+    return picture === null ? sound : sound === null ? picture : Math.min(picture, sound);
+  }
+
+  /** The stretches in which the clip, as it is in `project`, is known to be without its picture. */
+  pictureLost(clip: Clip, project: Project): readonly PictureGap[] {
+    return this.pictures.of(clip, project);
   }
 
   /** The project changed: what was heard of clips that are gone or play something else is let go. */
@@ -509,7 +612,9 @@ export class TimelineMedia {
     this.library.invalidate(assetId);
     this.soundless.delete(assetId);
     this.unsettled.delete(assetId);
-    if (this.lost.forgetAsset(assetId)) this.faultsChanged();
+    this.pictures.files.forget(assetId);
+    const ended = this.soundEnds.delete(assetId);
+    if (this.lost.forgetAsset(assetId) || ended) this.faultsChanged();
     this.film.forget(assetId);
     this.wave.forget(assetId);
     this.film.emit();

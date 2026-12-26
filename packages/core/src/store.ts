@@ -622,6 +622,8 @@ function readAsset(id: ID, json: unknown): Asset | null {
   if (typeof json.kind !== 'string' || !Object.hasOwn(ASSET_KINDS, json.kind)) return null;
   return {
     ...conform(ASSET_DEFAULTS, json, ASSET_READERS),
+    ...(isNum(json.videoEnds) && json.videoEnds >= 0 ? { videoEnds: json.videoEnds } : {}),
+    ...(isNum(json.audioEnds) && json.audioEnds >= 0 ? { audioEnds: json.audioEnds } : {}),
     id,
     kind: json.kind as AssetKind,
     name: typeof json.name === 'string' ? cut(json.name, MAX_NAME_LENGTH) : 'Untitled',

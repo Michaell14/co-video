@@ -55,7 +55,7 @@ import { AudioRuns, hasAudibleAudio, renderAudioChunk, type AudioProblem } from 
 import { Compositor } from './gl/compositor';
 import { MediaLibrary, type MediaResolver } from './media/library';
 import { Patience } from './media/patience';
-import { SourceManager, type SourceFault } from './media/sources';
+import { SourceManager, type SourceFault, type SourceProblem } from './media/sources';
 
 export type ExportContainer = 'mp4' | 'mov' | 'webm' | 'mkv' | 'wav';
 export type ExportDynamicRange = 'sdr' | 'pq' | 'hlg';
@@ -139,11 +139,14 @@ export interface ExportWarning {
   /** For the person exporting: one sentence naming the file, or for a `compound` what is wrong and what to do. */
   message: string;
   /**
-   * Of a `decode-error` in sound, how much the clip is without. `stretch`: a part, with what
-   * follows it in its place. `rest`: everything from `frame` on. `all`: all of it. Of sound that is
-   * `unreachable`, `stretch` when the server was lost while the file was being read.
+   * Of a `decode-error`, how much of its sound or its picture the clip is without. `stretch`: a
+   * part, with what follows it in its place. `rest`: everything from `frame` on. `all`, of sound
+   * only: all of it. Of sound that is `unreachable`, `stretch` when the server was lost while the
+   * file was being read.
    */
   lost?: AudioProblem['lost'];
+  /** Of a `decode-error`: the file was cut off, and what the clip should show or play next is not in it. */
+  cut?: true;
   /**
    * Of a `decode-error`, what the decoder said, where it said anything: the name and the message
    * of its error in one line, for the person to read out or pass on. See `describeCause`.
@@ -451,7 +454,10 @@ export interface ExportHandle {
 const AUDIO_CHUNK_SECONDS = 4;
 
 /** A problem as the picture's sources and the mixer report it: a warning before it has its place and its sentence. */
-export type ExportProblem = Pick<ExportWarning, 'clipId' | 'assetId' | 'part' | 'reason' | 'lost' | 'cause'>;
+export type ExportProblem = Pick<
+  ExportWarning,
+  'clipId' | 'assetId' | 'part' | 'reason' | 'lost' | 'cause' | 'cut'
+>;
 
 /**
  * What is wrong with a compound clip that draws nothing, and what to do about it. The clip it is
@@ -496,6 +502,12 @@ export function describeProblem(
     case 'timeout':
       return `${name} took too long to deliver a frame, so the export shows a neighbouring frame there.`;
     default:
+      if (p.cut)
+        return p.part === 'audio'
+          ? `${name} is incomplete: its sound ends too early, so the export is silent from there.`
+          : `${name} is incomplete: its picture ends too early, so the export holds the last frame there is.`;
+      if (p.part !== 'audio' && p.lost === 'stretch')
+        return `A stretch of the picture in ${within} could not be decoded, so the export holds the last good frame there, or leaves it out where there is none.`;
       if (p.part !== 'audio')
         return `${name} stopped decoding, so the export holds its last good frame from there, or leaves it out where there is none.`;
       if (p.lost === 'all') return `The audio in ${within} could not be decoded, so ${lost}.`;
@@ -507,17 +519,28 @@ export function describeProblem(
 
 /**
  * Collects problems into warnings: one per clip, file and kind of problem, reported the moment it
- * is first seen. Sound that fails in stretches and sound that stops for good are two kinds. A clip
+ * is first seen. What fails in stretches and what stops for good are two kinds. A clip
  * has one file for its picture or sound and one for its look, except a compound clip, which stands
  * for every file used inside it: each of those is told of once under it, however many clips in the
  * compound use the file and however often they are shown.
  */
-function warningLog(project: Project, onWarning?: (w: ExportWarning) => void, server?: string | null) {
+export function warningLog(project: Project, onWarning?: (w: ExportWarning) => void, server?: string | null) {
   const warnings: ExportWarning[] = [];
   const seen = new Set<string>();
-  const add = (p: ExportProblem, frame: number): void => {
+  /** The stretches of picture told of, by the clip and where in the file they begin. */
+  const stretches = new Map<string, ExportWarning>();
+  const add = (p: ExportProblem & Pick<SourceProblem, 'from'>, frame: number): void => {
     const key = `${p.clipId}|${p.assetId}|${p.part}|${p.reason}|${p.lost ?? ''}`;
     if (seen.has(key)) return;
+    const place = `${p.clipId}|${p.assetId}|${p.from}`;
+    const stretch = p.from === undefined ? undefined : stretches.get(place);
+    if (stretch && p.lost === 'rest') {
+      // It was told of as a stretch, and has turned out to go on to the end of the clip.
+      seen.add(key);
+      stretch.lost = p.lost;
+      stretch.message = describeProblem(project, p, server);
+      return;
+    }
     seen.add(key);
     const w: ExportWarning = {
       clipId: p.clipId,
@@ -529,6 +552,8 @@ function warningLog(project: Project, onWarning?: (w: ExportWarning) => void, se
     };
     if (p.lost) w.lost = p.lost;
     if (p.cause) w.cause = p.cause;
+    if (p.cut) w.cut = p.cut;
+    if (p.lost === 'stretch' && p.from !== undefined) stretches.set(place, w);
     warnings.push(w);
     onWarning?.(w);
   };
@@ -1077,7 +1102,9 @@ export async function exportProject(
         const desc = resolveFrame(project, frame);
         const p0 = performance.now();
         const problems = await sources.prepare(project, desc, true, settings.width, settings.height);
-        for (const problem of problems) log.add(problem, frame);
+        // What the picture does not come back from before the last frame is the rest of it.
+        const last = i === totalFrames - 1;
+        for (const p of problems) log.add(last && p.lost ? { ...p, lost: 'rest' } : p, frame);
         if (desc.partial !== undefined) log.add(tooMany(desc.partial), frame);
         for (; empty.length && empty[0].at <= frame; empty.shift()) {
           const { clip, assetId, part, at, fault } = empty[0];

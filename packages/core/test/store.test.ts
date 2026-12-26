@@ -741,6 +741,25 @@ describe('ProjectStore', () => {
     expect(peer.get().assets.largest.thumb).toHaveLength(MAX_THUMB_LENGTH);
   });
 
+  it('keeps where a file that was cut off ends, and nothing that is no such place', () => {
+    const s = new ProjectStore();
+    s.initIfEmpty();
+    const asset = (id: string, rest: object) =>
+      ({ ...ASSET_DEFAULTS, id, kind: 'video', name: id, duration: 20, ...rest }) as Asset;
+    s.commit([
+      { op: 'addAsset', asset: asset('whole', {}) },
+      { op: 'addAsset', asset: asset('cut', { videoEnds: 0, audioEnds: 9.5 }) },
+      { op: 'addAsset', asset: asset('odd', { videoEnds: 'soon', audioEnds: -1 }) },
+    ]);
+    for (const p of [s.get(), parseProjectFile(serializeProject(s.get()))!]) {
+      expect(p.assets.cut).toMatchObject({ videoEnds: 0, audioEnds: 9.5 });
+      for (const id of ['whole', 'odd']) {
+        expect(p.assets[id]).not.toHaveProperty('videoEnds');
+        expect(p.assets[id]).not.toHaveProperty('audioEnds');
+      }
+    }
+  });
+
   it('cuts names to a length that can be drawn, and leaves the text of a title alone', () => {
     const s = new ProjectStore();
     s.initIfEmpty();

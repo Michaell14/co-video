@@ -98,6 +98,11 @@ vi.mock('mediabunny', async (original) => ({
       return packets(Math.max(0, from), Math.min(to, MEDIA.duration), page.packets, page.start, 'open');
     }
   },
+  // The packets follow one another without a gap, so there is nothing to be learnt from them.
+  EncodedPacketSink: class {
+    getPacket = async () => null;
+    async *packets() {}
+  },
 }));
 
 const { AudioGraph } = await import('../src/audio/graph');

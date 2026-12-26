@@ -19,6 +19,8 @@
   --tl-offline-label: color-mix(in srgb, var(--red) 45%, #000);
   --tl-empty-shade: color-mix(in srgb, var(--bg-0) 45%, transparent);
   --tl-empty-hatch: color-mix(in srgb, var(--fg-1) 22%, transparent);
+  --tl-lost-shade: color-mix(in srgb, var(--bg-0) 62%, transparent);
+  --tl-lost-hatch: color-mix(in srgb, var(--amber) 62%, transparent);
   /* The colour of a clip that shows a timeline of its own: COMPOUND_COLOR of the project model. */
   --tl-compound: #84cc16;
   --tl-level: color-mix(in srgb, var(--fg-1) 80%, transparent);

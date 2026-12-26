@@ -4,6 +4,7 @@ import {
   describeProblem,
   encoderAccepts,
   videoEncoding,
+  warningLog,
   type ExportProblem,
   type VideoEncodingSettings,
 } from '../src/export';
@@ -139,6 +140,30 @@ describe('encoderAccepts', () => {
   });
 });
 
+describe('warningLog', () => {
+  const picture = { clipId: 'c1', assetId: 'a1', part: 'video', reason: 'decode-error' } as const;
+
+  it('tells of a stretch once, and of one that turns out to be the rest as that', () => {
+    const told: string[] = [];
+    const { warnings, add } = warningLog(emptyProject(), (w) => told.push(`${w.lost} ${w.frame}`));
+    for (const frame of [40, 41, 42]) add({ ...picture, lost: 'stretch', from: 1.3 }, frame);
+    expect(warnings).toMatchObject([{ lost: 'stretch', frame: 40 }]);
+    for (const frame of [60, 61]) add({ ...picture, lost: 'rest', from: 1.3 }, frame);
+    // Said of the same place in the film, and in the words for it.
+    expect(warnings).toMatchObject([{ lost: 'rest', frame: 40 }]);
+    expect(warnings[0].message).toContain('stopped decoding');
+    expect(told).toEqual(['stretch 40']);
+  });
+
+  it('tells apart a stretch and, further on, a place from which there is nothing more', () => {
+    const { warnings, add } = warningLog(emptyProject());
+    add({ ...picture, lost: 'stretch', from: 1.3 }, 40);
+    add({ ...picture, lost: 'stretch', from: 2.3 }, 70);
+    add({ ...picture, lost: 'rest', from: 3.3 }, 100);
+    expect(warnings.map((w) => `${w.lost} ${w.frame}`)).toEqual(['stretch 40', 'rest 100']);
+  });
+});
+
 describe('describeProblem', () => {
   const asset: Asset = {
     ...ASSET_DEFAULTS,
@@ -179,6 +204,18 @@ describe('describeProblem', () => {
   it('says of a picture that stopped decoding what the export shows instead', () => {
     expect(said({ part: 'video' })).toBe(
       '“holiday.mp4” stopped decoding, so the export holds its last good frame from there, or leaves it out where there is none.',
+    );
+  });
+
+  it('says how much of a picture is missing where it is back later, and of a file that was cut off', () => {
+    expect(said({ part: 'video', lost: 'stretch' })).toBe(
+      'A stretch of the picture in “holiday.mp4” could not be decoded, so the export holds the last good frame there, or leaves it out where there is none.',
+    );
+    expect(said({ part: 'video', lost: 'rest', cut: true })).toBe(
+      '“holiday.mp4” is incomplete: its picture ends too early, so the export holds the last frame there is.',
+    );
+    expect(said({ lost: 'rest', cut: true })).toBe(
+      '“holiday.mp4” is incomplete: its sound ends too early, so the export is silent from there.',
     );
   });
 

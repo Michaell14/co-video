@@ -47,7 +47,15 @@ import {
   sequenceOf,
   type Asset,
 } from '@tandem/core';
-import { fontEpoch, layerAtRest, layerCorners, onFontsLoaded, type Player } from '@tandem/engine';
+import {
+  fontEpoch,
+  isVector,
+  layerAtRest,
+  layerCorners,
+  onFontsLoaded,
+  type MediaLocation,
+  type Player,
+} from '@tandem/engine';
 import {
   useArriving,
   useFrame,
@@ -524,13 +532,19 @@ function Gizmo({ scale }: { scale: number }) {
 
 // ────────────────────────────────────────────────────────── missing media ──
 
+/** What is wrong with a file itself, and not with where it is. */
+const FILE_FAULTS: readonly PictureFault[] = ['undecodable', 'damaged', 'cut'];
+/** What is said in a sentence whose end is not to be cut off. */
+const SENTENCES: readonly PictureFault[] = ['unreadable', 'damaged', 'cut'];
+
 /** How often the picture under a running playhead is asked about, in times a second. */
 const NOTICE_HZ = 8;
 
 /**
  * One line over the picture that says why it is black, when it is black because the file of the
- * clip under the playhead is nowhere to be had or cannot be decoded here: the timeline marks such
- * clips, and without this the viewer would show nothing and say nothing. A file that is still on
+ * clip under the playhead is nowhere to be had or cannot be decoded here, or why it stands still,
+ * when the file is damaged there or ends too early: the timeline marks such clips, and without this
+ * the viewer would show nothing and say nothing. A file that is still on
  * its way counts as neither. When there are more compound clips on the frame than are drawn it says
  * that in its place, because nothing else does and no file mends it. The line is not in the way of
  * the pointer, and it is drawn again only when what it says changes: the playhead is listened to,
@@ -544,11 +558,13 @@ function MediaNotice() {
 
   useEffect(() => {
     if (!player) return;
-    const faultOf = (asset: Asset): PictureFault | null => {
+    const faultOf = (asset: Asset, at: number): PictureFault | null => {
       const held = session.media.get(asset.id);
       if (!mediaAvailable(asset, held, shared))
         return session.arriving.get().get(asset.id) ?? (held.unreadable ? 'unreadable' : 'offline');
-      return session.thumbs.fault(asset.id)?.picture ? 'undecodable' : null;
+      if (session.thumbs.fault(asset.id)?.picture) return 'undecodable';
+      const loss = asset.kind === 'video' ? session.thumbs.pictures.at(asset, at) : null;
+      return loss && (loss.cut ? 'cut' : 'damaged');
     };
     const look = () => {
       const now = pictureGapsAt(session.store.get(), Math.floor(player.getFrame()), faultOf);
@@ -598,8 +614,11 @@ function MediaNotice() {
       </div>
     );
   return (
-    <div className={cx('viewer__media', missing.why === 'unreadable' && 'viewer__media--long')} role="status">
-      {missing.why === 'undecodable' ? <FileWarning /> : <CircleAlert />}
+    <div
+      className={cx('viewer__media', SENTENCES.includes(missing.why) && 'viewer__media--long')}
+      role="status"
+    >
+      {FILE_FAULTS.includes(missing.why) ? <FileWarning /> : <CircleAlert />}
       <span>{pictureNotice(missing)}</span>
       {missing.within && <span className="viewer__media-in">{pictureWithin(missing)}</span>}
     </div>
@@ -1042,6 +1061,12 @@ function useSourceMarksOfProject(): void {
   }, [assets]);
 }
 
+/** The whole of a file on the server, or null if it is not to be had. */
+const fetched = (loc: MediaLocation): Promise<Blob | null> =>
+  (loc.fetch ?? fetch)(loc.url!, { headers: loc.headers })
+    .then((res) => (res.ok ? res.blob() : null))
+    .catch(() => null);
+
 /** The source monitor for one asset. A different asset gets a monitor of its own (it is keyed). */
 function SourceMonitor({ assetId }: { assetId: string }) {
   const session = useSession();
@@ -1094,16 +1119,20 @@ function SourceMonitor({ assetId }: { assetId: string }) {
   const { contact, status } = useSessionMeta();
   const known = contact && (status === 'connected' || !session.server?.explicit);
   const reach = known || (url?.startsWith('blob:') ?? false);
+  // A browser shows a drawing only by its type. The file on this device has none, and the server
+  // hands out a drawing as a file to save and not as a picture, so it is given one here.
+  const drawing = !!asset && isVector(asset);
   useEffect(() => {
     let revoke: string | null = null;
     let cancelled = false;
     if (!reach) setUrl(null);
     void session.media
       .resolver((id) => !!session.store.get().assets[id]?.uploaded)(assetId)
-      .then((loc) => {
+      .then(async (loc) => {
+        const file = loc?.blob ?? (drawing && loc?.url && reach ? await fetched(loc) : null);
         if (cancelled || !loc) return;
-        if (loc.blob) {
-          revoke = URL.createObjectURL(loc.blob);
+        if (file) {
+          revoke = URL.createObjectURL(drawing ? new Blob([file], { type: 'image/svg+xml' }) : file);
           setUrl(revoke);
         } else if (loc.url && reach) setUrl(loc.url);
       });
@@ -1111,7 +1140,7 @@ function SourceMonitor({ assetId }: { assetId: string }) {
       cancelled = true;
       if (revoke) URL.revokeObjectURL(revoke);
     };
-  }, [assetId, session, reach, away]);
+  }, [assetId, session, reach, away, drawing]);
 
   useEffect(() => () => transport.dispose(), [transport]);
 
@@ -1275,7 +1304,7 @@ function SourceMonitor({ assetId }: { assetId: string }) {
         ) : !url ? (
           <span className="spinner" />
         ) : asset.kind === 'image' ? (
-          <img src={url} alt={asset.name} draggable={false} />
+          <img src={url} alt={asset.name} draggable={false} data-drawing={drawing || undefined} />
         ) : asset.kind === 'audio' ? (
           <div className="source__sound">
             <AudioLines />

@@ -38,3 +38,13 @@ export function describeCause(err: unknown): string {
   if (!said) return 'Unknown error';
   return said.length > MAX_LENGTH ? `${said.slice(0, MAX_LENGTH - 1).trimEnd()}…` : said;
 }
+
+/** The names of errors that come from fetching or reading a file, not from what is in it. */
+const READING =
+  /^(?:NotReadableError|NotFoundError|NetworkError|AbortError|InputDisposedError|ConnectionLost)$/;
+
+/** Whether `err` says that the file could not be read, which is no word about what is in it. */
+export function isReadFailure(err: unknown): boolean {
+  const { name = '', message = '' } = (err ?? {}) as { name?: string; message?: string };
+  return READING.test(name) || /^(?:Error fetching|Failed to fetch|Blob reader stopped)/.test(message);
+}

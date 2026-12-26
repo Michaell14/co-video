@@ -13,13 +13,19 @@ import {
   Input,
   VideoSampleSink,
   type InputAudioTrack,
+  type InputTrack,
   type InputVideoTrack,
 } from 'mediabunny';
 import { ASSET_DEFAULTS, type Asset, type AssetKind } from '@tandem/core';
 import { OffPage } from '../audio/offpage';
 import { forgetSound } from '../audio/sound';
+import { parseCubeLut } from '../gl/grade';
+import { isReadFailure } from './cause';
+import { endOfCut, extentOf, lacksIndex } from './cutoff';
 import { inputFor, type MediaLocation } from './input';
 import { ConnectionLost, RETRY_SECONDS, type Patience } from './patience';
+import { Refusal, sniff } from './refusal';
+import { openStill } from './stills';
 
 export { inputFor, type MediaLocation };
 
@@ -43,6 +49,16 @@ export interface OpenMedia {
    */
   videoStart: number;
   audioStart: number;
+  /**
+   * Of a file that was cut off, how many seconds of its picture and of its sound are in it: clips
+   * can ask for what comes after that, and there is nothing. Null for a file that has all it says
+   * it has. One that is read from a server is not looked through for it: of that it is known when
+   * the project says so (`MediaLocation.ends`), and else it shows when its end is reached.
+   */
+  videoEnds: number | null;
+  audioEnds: number | null;
+  /** The decoder of `video` gives the frames in the order of their packets, each with the time of its own. */
+  inOrder: boolean;
   local: boolean;
   /** The file it was opened from, when that is one of this device. */
   file?: Blob;
@@ -59,10 +75,26 @@ function disposeMedia(m: OpenMedia | null): void {
   m?.offPage?.close();
 }
 
+/** See `OpenMedia.inOrder`: what comes out of the decoders of H.264 and HEVC is in another order. */
+const IN_ORDER: ReadonlySet<string> = new Set(['vp8', 'vp9', 'av1']);
+
 /** A file's time zero in its own timestamps: see `OpenMedia.videoStart`. */
 async function originOf(video: InputVideoTrack | null, audio: InputAudioTrack | null): Promise<number> {
   const track = video ?? audio;
   return track ? track.getFirstTimestamp().catch(() => 0) : 0;
+}
+
+/** See `OpenMedia.videoEnds`: for the picture and the sound of a file whose time zero is `origin`. */
+async function endsOfCut(
+  video: InputVideoTrack | null,
+  audio: InputAudioTrack | null,
+  origin: number,
+): Promise<[video: number | null, audio: number | null]> {
+  const end = async (track: InputTrack | null) => {
+    const at = track ? await endOfCut(track).catch(() => null) : null;
+    return at === null ? null : Math.max(0, at - origin);
+  };
+  return [await end(video), await end(audio)];
 }
 
 /** After a failed request, how long the failure stands in for a new attempt. */
@@ -221,7 +253,10 @@ export class MediaLibrary {
       const candidate = new Input({ source: new BlobSource(loc.proxy), formats: ALL_FORMATS });
       try {
         const pv = await candidate.getPrimaryVideoTrack();
-        if (pv && (await pv.canDecode()) && pv.displayWidth > 0) {
+        // Proxies lost what is see-through once, and are black there: one made then is not used.
+        const covers = !!pv && (await video.canBeTransparent()) && !(await pv.canBeTransparent());
+        if (covers) loc.onUselessProxy?.();
+        else if (pv && (await pv.canDecode()) && pv.displayWidth > 0) {
           videoScale = video.displayWidth / pv.displayWidth;
           video = pv;
           videoDecodable = true;
@@ -232,9 +267,11 @@ export class MediaLibrary {
       }
       if (!proxyInput) candidate.dispose();
     }
+    const codec = video ? await video.getCodec().catch(() => null) : null;
     const rotation = video ? await video.getRotation().catch(() => 0 as const) : 0;
     const audioStart = await originOf(original, audio);
     const videoStart = video === original ? audioStart : await originOf(video, null);
+    const [videoEnds, audioEnds] = loc.blob ? await endsOfCut(original, audio, audioStart) : [null, null];
     return {
       assetId,
       input,
@@ -245,6 +282,9 @@ export class MediaLibrary {
       rotation,
       videoStart,
       audioStart,
+      videoEnds: videoEnds ?? loc.ends?.video ?? null,
+      audioEnds: audioEnds ?? loc.ends?.audio ?? null,
+      inOrder: codec !== null && IN_ORDER.has(codec),
       local: !!loc.blob,
       ...(loc.blob && { file: loc.blob }),
       videoScale,
@@ -387,6 +427,8 @@ const POSTER_MAX_WIDTH = 320;
  * in width alone, the poster of a long screenshot came out longer and was shown to no one.
  */
 const POSTER_MAX_PIXELS = POSTER_MAX_WIDTH * 569;
+/** What a poster shows where the picture is see-through: a grey on which black and white both stand out. */
+const POSTER_GROUND = '#777';
 
 /** The size of the poster of a picture: its proportions, within the two bounds, never enlarged. */
 export function posterSize(width: number, height: number): { width: number; height: number } {
@@ -401,6 +443,9 @@ async function posterFromBitmap(
     const { width: w, height: h } = posterSize(bmp.width, bmp.height);
     const c = new OffscreenCanvas(w, h);
     const ctx = c.getContext('2d')!;
+    // A JPEG has no transparency, and made black of it: a logo in black on nothing was a black card.
+    ctx.fillStyle = POSTER_GROUND;
+    ctx.fillRect(0, 0, w, h);
     ctx.drawImage(bmp, 0, 0, w, h);
     const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.72 });
     return await new Promise<string>((resolve, reject) => {
@@ -429,64 +474,75 @@ export function decoderGap(part: 'video' | 'audio'): DecoderGap | null {
   return globalThis.isSecureContext === false ? 'insecure' : 'absent';
 }
 
-/**
- * What to tell whoever imported `fileName` when its picture or its sound cannot be decoded here.
- * Only a decoder that is there and refuses the track makes that a matter of the file's codec.
- * Naming the codec when the page has no decoder at all sends people off to convert a file that
- * is fine, so those cases name what is really missing.
- */
-export function undecodableWarning(
-  part: 'video' | 'audio',
-  codec: string | null,
-  fileName: string,
-  gap: DecoderGap | null = decoderGap(part),
-): string {
-  if (gap === 'insecure')
-    return `The ${part} in “${fileName}” will not play: this address is neither HTTPS nor localhost, so the browser has switched off ${part} decoding.`;
-  if (gap === 'absent')
-    return `This browser has no ${part} decoder for web pages (WebCodecs), so the ${part} in “${fileName}” will not play.`;
-  return `This browser cannot decode the ${part} codec (${codec ?? 'unknown'}) in “${fileName}”.`;
-}
-
 export interface ProbeResult {
   /** Fields to merge into a new Asset. */
   asset: Omit<Asset, 'id' | 'createdAt' | 'createdBy' | 'folderId' | 'uploaded'>;
-  warnings: string[];
+  /** The parts of it that this browser cannot decode, for whichever reason (see `decoderGap`). */
+  undecodable: { picture: boolean; sound: boolean };
 }
 
-/** Inspect a file and describe it as an asset. Throws if the file is not usable media. */
+/** Inspect a file and describe it as an asset. Throws a `Refusal` if the file is not usable media. */
 export async function probeFile(file: File): Promise<ProbeResult> {
-  const kind = guessKind(file);
+  const lut = LUT_EXT.test(file.name);
+  const kind = lut ? 'lut' : ((await sniff(file)) ?? guessKind(file));
   const base = { ...ASSET_DEFAULTS, name: file.name, size: file.size, mime: file.type };
-  const warnings: string[] = [];
-  if (!kind) throw new Error(`“${file.name}” is not a supported media type.`);
+  const undecodable = { picture: false, sound: false };
+  if (!kind) throw new Refusal(file.name, 'other');
 
   if (kind === 'lut') {
-    return { asset: { ...base, kind, mime: 'text/plain' }, warnings };
+    const table = await file.text().catch(() => null);
+    if (table === null) throw new Refusal(file.name, 'unread');
+    if (!table.trim()) throw new Refusal(file.name, 'empty');
+    try {
+      parseCubeLut(table);
+    } catch {
+      throw new Refusal(file.name, 'look');
+    }
+    return { asset: { ...base, kind, mime: 'text/plain' }, undecodable };
   }
 
   if (kind === 'image') {
-    const bmp = await createImageBitmap(file);
+    const still = await openStill(file).catch(() => null);
+    if (!still) throw new Refusal(file.name, 'damaged');
+    const { width, height, vector } = still;
+    // A drawing is made as large as posters get, however small it says it is.
+    const drawn = vector ? posterSize(width * 1e4, height * 1e4).width / width : 1;
+    const bmp = await still.take(drawn).catch(() => null);
+    if (!bmp) throw new Refusal(file.name, 'damaged');
     const thumb = await posterFromBitmap(bmp);
-    const asset = { ...base, kind, width: bmp.width, height: bmp.height, hasVideo: true, thumb };
     bmp.close();
-    return { asset, warnings };
+    const mime = vector ? 'image/svg+xml' : file.type;
+    return { asset: { ...base, kind, mime, width, height, hasVideo: true, thumb }, undecodable };
   }
 
   const input = inputFor({ blob: file });
   try {
-    if (!(await input.canRead())) throw new Error(`“${file.name}” is not a readable media file.`);
-    const video = await input.getPrimaryVideoTrack();
-    const audio = await input.getPrimaryAudioTrack();
-    if (!video && !audio) throw new Error(`“${file.name}” has no video or audio tracks.`);
-    // `computeDuration` is the timestamp at which the last track ends; the asset starts at the
-    // file's origin, which is rarely zero for transport streams and camera recordings.
-    const duration = Math.max(0, (await input.computeDuration()) - (await originOf(video, audio)));
+    if (!(await input.canRead())) throw new Refusal(file.name, 'damaged');
+    const unreadable = async (err: unknown): Promise<never> => {
+      if (isReadFailure(err)) throw new Refusal(file.name, 'unread');
+      throw new Refusal(file.name, (await lacksIndex(file)) ? 'cut' : 'damaged');
+    };
+    const video = await input.getPrimaryVideoTrack().catch(unreadable);
+    const audio = await input.getPrimaryAudioTrack().catch(unreadable);
+    if (!video && !audio) throw new Refusal(file.name, (await lacksIndex(file)) ? 'cut' : 'bare');
+    // The asset starts at the file's origin, which is rarely zero for transport streams and camera
+    // recordings.
+    const { duration, videoEnds, audioEnds } = await extentOf(
+      file,
+      input,
+      video,
+      audio,
+      await originOf(video, audio),
+    );
+    const nothing = (track: InputTrack | null, ends: number | null): boolean => !track || ends === 0;
+    if (nothing(video, videoEnds) && nothing(audio, audioEnds)) throw new Refusal(file.name, 'cut');
     const asset: ProbeResult['asset'] = {
       ...base,
       kind: video ? 'video' : 'audio',
       mime: file.type || (await input.getMimeType().catch(() => '')),
       duration,
+      ...(videoEnds !== null && { videoEnds }),
+      ...(audioEnds !== null && { audioEnds }),
     };
 
     if (video) {
@@ -517,13 +573,12 @@ export async function probeFile(file: File): Promise<ProbeResult> {
       } catch {
         /* colour metadata is optional */
       }
-      if (!decodable) {
-        warnings.push(undecodableWarning('video', asset.videoCodec ?? (await video.getCodec()), file.name));
-      } else {
+      undecodable.picture = !decodable;
+      if (decodable) {
         try {
           const sink = new CanvasSink(video, { width: POSTER_MAX_WIDTH, poolSize: 1 });
           const first = await video.getFirstTimestamp();
-          const wrapped = await sink.getCanvas(first + Math.min(1, duration * 0.1));
+          const wrapped = await sink.getCanvas(first + Math.min(1, (videoEnds ?? duration) * 0.1));
           if (wrapped) asset.thumb = await posterFromBitmap(wrapped.canvas as OffscreenCanvas);
         } catch {
           /* a missing poster is not fatal */
@@ -535,11 +590,9 @@ export async function probeFile(file: File): Promise<ProbeResult> {
       asset.audioCodec = await audio.getCodecParameterString().catch(() => null);
       asset.audioChannels = await audio.getNumberOfChannels().catch(() => 2);
       asset.audioSampleRate = await audio.getSampleRate().catch(() => 48000);
-      if (!(await audio.canDecode().catch(() => false))) {
-        warnings.push(undecodableWarning('audio', asset.audioCodec ?? null, file.name));
-      }
+      undecodable.sound = !(await audio.canDecode().catch(() => false));
     }
-    return { asset, warnings };
+    return { asset, undecodable };
   } finally {
     input.dispose();
   }

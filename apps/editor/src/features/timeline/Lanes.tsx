@@ -98,7 +98,13 @@ import { ATTRIBUTE_PARTS, useUI } from '../../state/ui';
 import { cx, isMac, openContextMenu, tip, toast, type MenuEntry } from '../../ui/core';
 import { insideRect, onDrop, refuseDrop, useDrag, type DragPayload } from '../../ui/dnd';
 import { isTextEntry, usingKeyboard } from '../../ui/layers';
-import { faultChip, soundLossChip } from '../library/fault';
+import {
+  faultChip,
+  pictureLossChip,
+  pictureLossNotice,
+  soundLossChip,
+  soundLossNotice,
+} from '../library/fault';
 import { filesLoad, lengthOf } from '../library/pool';
 import { editEntry, useCanEdit } from './access';
 import {
@@ -152,7 +158,8 @@ import {
 } from './levelLine';
 import { laneShift } from './moves';
 import { renameCompound } from './renameCompound';
-import { gravest, type SoundLossKind } from './soundLoss';
+import { gravestGap, type LossKind } from './pictureLoss';
+import { gravest } from './soundLoss';
 
 const ICONS: Record<ClipType, typeof Film> = {
   video: Film,
@@ -2065,6 +2072,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
                   : !!fault && (c.type === 'audio' ? fault.sound : fault.picture);
                 // A clip that has no sound at all here is not also said to lack a part of it.
                 const lost = missing || undecodable ? null : gravest(session.thumbs.soundLost(c, live));
+                const hole = missing || undecodable ? null : gravestGap(session.thumbs.pictureLost(c, live));
                 return (
                   <ClipView
                     key={c.id}
@@ -2090,6 +2098,9 @@ export function Lanes({ lanes, height, width, live }: Props) {
                     undecodable={undecodable}
                     soundLost={lost?.lost ?? null}
                     soundLostAt={lost?.frame ?? null}
+                    pictureLost={hole?.lost ?? null}
+                    pictureLostAt={hole?.from ?? null}
+                    lossCut={!!(hole ?? lost)?.cut}
                     overlapping={overlapping.has(c.id)}
                     drift={driftOf(live, c)?.frames ?? 0}
                     repeatsHead={still?.head ?? 0}
@@ -2605,9 +2616,14 @@ interface ClipViewProps {
   /** What the clip shows of its media cannot be decoded on this page. */
   undecodable: boolean;
   /** The preview played the clip without a part of its sound, which would not decode. */
-  soundLost: SoundLossKind | null;
+  soundLost: LossKind | null;
   /** The frame of the timeline at which that silence begins, where the preview could say. */
   soundLostAt: number | null;
+  /** The clip is without a part of its picture, which is damaged or not in its file, and from where on. */
+  pictureLost: LossKind | null;
+  pictureLostAt: number | null;
+  /** What it is without, of its sound or its picture, is not in the file, which was cut off. */
+  lossCut: boolean;
   /** The clip shares frames with another clip of its track. */
   overlapping: boolean;
   /** By how many frames it is out of sync with the other half of its recording: 0 when it is not. */
@@ -2650,6 +2666,9 @@ const ClipView = memo(function ClipView({
   undecodable,
   soundLost,
   soundLostAt,
+  pictureLost,
+  pictureLostAt,
+  lossCut,
   overlapping,
   drift,
   repeatsHead,
@@ -2695,7 +2714,8 @@ const ClipView = memo(function ClipView({
           arrival,
           undecodable,
           gap,
-          soundLost: soundLost && { lost: soundLost, frame: soundLostAt },
+          soundLost: soundLost && { lost: soundLost, frame: soundLostAt, ...(lossCut && { cut: lossCut }) },
+          pictureLost: pictureLost && { lost: pictureLost, from: pictureLostAt ?? clip.start, cut: lossCut },
           overlapping,
           drift,
           repeats: repeatsHead + repeatsTail > 0,
@@ -2734,6 +2754,8 @@ const ClipView = memo(function ClipView({
           arrival={arrival}
           undecodable={undecodable}
           soundLost={soundLost}
+          pictureLost={pictureLost}
+          lossCut={lossCut}
           overlapping={overlapping}
           drift={drift}
         />
@@ -2765,11 +2787,19 @@ const ClipView = memo(function ClipView({
               {faultChip(gap)}
             </span>
           )}
-          {soundLost && (
-            // A warning, as an overlap is: the clip plays, and is silent for a part of it.
-            <span className="clip__chip clip__chip--warn">
+          {(pictureLost || soundLost) && (
+            // A warning, as an overlap is: the clip plays, and is without a part of what it has.
+            <span
+              className="clip__chip clip__chip--warn clip__chip--tip"
+              data-chip="lost"
+              {...tip(
+                pictureLost
+                  ? pictureLossNotice(pictureLost, null, lossCut)
+                  : soundLossNotice(soundLost!, null, lossCut),
+              )}
+            >
               <TriangleAlert />
-              {soundLossChip(soundLost)}
+              {pictureLost ? pictureLossChip(pictureLost) : soundLossChip(soundLost!)}
             </span>
           )}
           {overlapping && (
@@ -2886,11 +2916,22 @@ function CompoundLabel({
   arrival,
   undecodable,
   soundLost,
+  pictureLost,
+  lossCut,
   overlapping,
   drift,
 }: Pick<
   ClipViewProps,
-  'clip' | 'settings' | 'missing' | 'arrival' | 'undecodable' | 'soundLost' | 'overlapping' | 'drift'
+  | 'clip'
+  | 'settings'
+  | 'missing'
+  | 'arrival'
+  | 'undecodable'
+  | 'soundLost'
+  | 'pictureLost'
+  | 'lossCut'
+  | 'overlapping'
+  | 'drift'
 > & {
   facts: CompoundFacts;
   width: number;
@@ -2902,6 +2943,8 @@ function CompoundLabel({
     undecodable,
     gap: undecodable ? decoderGap(clip.type === 'audio' ? 'audio' : 'video') : null,
     soundLost,
+    pictureLost,
+    lossCut,
     overlapping,
     drift: drift ? { text: driftText(drift, settings), tip: driftTip(clip, drift) } : null,
     speed: clip.ramp

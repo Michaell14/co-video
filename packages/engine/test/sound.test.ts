@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InputAudioTrack, WrappedAudioBuffer } from 'mediabunny';
+import type { SoundTrouble } from '../src/audio/sound';
 
 const RATE = 44100;
 const BLOCK = 1024;
@@ -19,33 +20,51 @@ interface Fake {
   /** The browser's own decoder for the track: absent, or the packets it fails on. */
   other: Set<number> | null;
   otherStarts: number[];
+  /** The packets in front of which the file has a gap, and how many packets long each is. */
+  gaps: [packet: number, long: number][];
+  /** The decoder takes the time of its first packet and counts from there, as Chromium's does. */
+  counts: boolean;
 }
 
-const buffer = (packet: number, origin = 0): WrappedAudioBuffer => ({
-  buffer: { length: BLOCK, sampleRate: RATE, duration: PACKET } as AudioBuffer,
-  timestamp: (packet - origin) * PACKET,
+/** When a packet is played by what the file says, in packets from time 0. */
+const placeOf = ({ origin, gaps }: Fake, packet: number) =>
+  gaps.reduce((place, [at, long]) => place + (packet >= at ? long : 0), packet - origin);
+
+/** One packet decoded, with its number in place of samples. */
+const buffer = (packet: number, place: number): WrappedAudioBuffer => ({
+  buffer: { length: BLOCK, sampleRate: RATE, duration: PACKET, packet } as unknown as AudioBuffer,
+  timestamp: place * PACKET,
   duration: PACKET,
 });
 
-/** The packet that holds `time`, by number. */
-const packetAt = (fake: Fake, time: number | undefined) =>
-  Math.floor((time ?? -fake.origin * PACKET) / PACKET + fake.origin + 1e-9);
+/** The last packet that begins at `time` or before, by number. */
+function packetAt(fake: Fake, time: number | undefined) {
+  let packet = time === undefined ? 0 : Math.floor(time / PACKET + fake.origin + 1e-9);
+  while (packet > 0 && time !== undefined && placeOf(fake, packet) * PACKET > time + 1e-9) packet--;
+  return packet;
+}
 
 /** As a sink answers: from the packet that holds `from` (after one to get going) up to `to`, failing on a bad one. */
 async function* decode(fake: Fake, bad: Set<number>, from?: number, to = Infinity, lead = 1) {
   const first = Math.max(0, Math.min(fake.packets - 1, packetAt(fake, from)));
+  const begin = Math.max(0, first - lead);
+  /** When the decoder says a packet is played. */
+  const said = (p: number) => (fake.counts ? placeOf(fake, begin) + p - begin : placeOf(fake, p));
   const pending: number[] = [];
-  for (let p = Math.max(0, first - lead); p < fake.packets && (p - fake.origin) * PACKET < to; p++) {
+  for (let p = begin; p < fake.packets && said(p) * PACKET < to; p++) {
     if (bad.has(p)) {
       // What the decoder had not handed over yet goes with it.
       for (const kept of pending.splice(0, Math.max(0, pending.length - fake.ahead)))
-        yield buffer(kept, fake.origin);
+        yield buffer(kept, said(kept));
       throw new DOMException(`Packet ${p} is damaged.`, 'EncodingError');
     }
-    if (p >= first) pending.push(p);
-    while (pending.length > fake.ahead) yield buffer(pending.shift()!, fake.origin);
+    if (p >= first && (from === undefined || (said(p) + 1) * PACKET > from + 1e-9)) pending.push(p);
+    while (pending.length > fake.ahead) {
+      const kept = pending.shift()!;
+      yield buffer(kept, said(kept));
+    }
   }
-  for (const kept of pending) yield buffer(kept, fake.origin);
+  for (const kept of pending) yield buffer(kept, said(kept));
 }
 
 vi.mock('mediabunny', () => ({
@@ -54,6 +73,20 @@ vi.mock('mediabunny', () => ({
     buffers(from?: number, to?: number) {
       this.fake.starts.push(packetAt(this.fake, from));
       return decode(this.fake, this.fake.bad, from, to);
+    }
+  },
+  EncodedPacketSink: class {
+    constructor(private readonly fake: Fake) {}
+    private packet(p: number) {
+      return { timestamp: placeOf(this.fake, p) * PACKET, duration: PACKET, p };
+    }
+    async getPacket(at: number) {
+      return at < -this.fake.origin * PACKET
+        ? null
+        : this.packet(Math.min(this.fake.packets - 1, packetAt(this.fake, at)));
+    }
+    async *packets(from?: { p: number }) {
+      for (let p = from?.p ?? 0; p < this.fake.packets; p++) yield this.packet(p);
     }
   },
 }));
@@ -79,13 +112,20 @@ function track(init: Partial<Fake> = {}) {
     starts: [],
     other: null,
     otherStarts: [],
+    gaps: [],
+    counts: true,
     ...init,
   };
   // The mocks read the fake through the track they are handed.
   return Object.assign(fake, {
     getPreRollDuration: async () => PACKET,
     getFirstTimestamp: async () => -fake.origin * PACKET,
-  }) as Fake & { getPreRollDuration(): Promise<number>; getFirstTimestamp(): Promise<number> };
+    getSampleRate: async () => RATE,
+  }) as Fake & {
+    getPreRollDuration(): Promise<number>;
+    getFirstTimestamp(): Promise<number>;
+    getSampleRate(): Promise<number>;
+  };
 }
 
 /** A read of `fake` from `from` to `to` (seconds): the packets given and what was told, by number. */
@@ -340,6 +380,97 @@ describe('Sound', () => {
     expect(without.told).toEqual(['stretch from 200: EncodingError: Packet 200 is damaged.']);
   });
 
+  it('says of a file that was cut off that the rest is not in it, whoever asks for it', async () => {
+    // A hundred packets are in the file, which is known, and four hundred are asked for.
+    const fake = track({ packets: 100 });
+    const ends = 100 * PACKET;
+    const reads = async (from?: number, to?: number) => {
+      const sound = new Sound('file', fake as unknown as InputAudioTrack, undefined, ends);
+      const told: SoundTrouble[] = [];
+      let given = 0;
+      for await (const _ of sound.buffers(from, to, (t) => told.push(t))) given++;
+      return { given, told };
+    };
+    const cut = [{ lost: 'rest', from: ends, cause: '', cut: true }];
+    expect(await reads()).toEqual({ given: 100, told: cut });
+    expect(await reads(50 * PACKET, 400 * PACKET)).toEqual({ given: 50, told: cut });
+    expect(fake.starts).toEqual([0, 50]);
+    // Behind the end nothing is looked for: the search would begin at the front of the file.
+    expect(await reads(200 * PACKET, 300 * PACKET)).toEqual({ given: 0, told: cut });
+    expect(fake.starts).toEqual([0, 50]);
+    // What is there is whole, and an end that is missed by a hair is not worth a word.
+    expect(await reads(0, 90 * PACKET)).toMatchObject({ told: [] });
+    expect(await reads(0, 105 * PACKET)).toMatchObject({ told: [] });
+  });
+
+  describe('in a file with a gap in it', () => {
+    /** Which packets a read gives, once each was seen to be at the time the file has for it. */
+    async function placed(fake: Fake, from?: number, to?: number) {
+      const sound = new Sound('file', fake as unknown as InputAudioTrack);
+      const given: number[] = [];
+      for await (const wb of sound.buffers(from, to, () => {})) {
+        const { packet } = wb.buffer as unknown as { packet: number };
+        expect(wb.timestamp, `packet ${packet}`).toBeCloseTo(placeOf(fake, packet) * PACKET, 4);
+        given.push(packet);
+      }
+      return given;
+    }
+
+    it('puts what lies behind it where the file has it, for a decoder that only counts as for one that does not', async () => {
+      for (const counts of [true, false]) {
+        const fake = track({ gaps: [[100, 30]], counts });
+        expect(await placed(fake)).toEqual(range(0, 400));
+        // As far as it was asked for: up to the packet at that time, of which there are fewer.
+        expect(await placed(fake, 0, 200 * PACKET)).toEqual(range(0, 170));
+      }
+    });
+
+    it.each([80, 98, 99, 100, 115, 129, 130, 131, 132, 200])(
+      'gives what there is from packet %i of the time on, in and around the gap',
+      async (at) => {
+        for (const counts of [true, false]) {
+          const fake = track({ gaps: [[100, 30]], counts });
+          const first = at < 100 ? at : Math.max(100, at - 30);
+          expect(await placed(fake, at * PACKET, 260 * PACKET)).toEqual(range(first, 230));
+          expect(fake.starts).toHaveLength(1);
+        }
+      },
+    );
+
+    it('leaves alone what is only a packet that came a little late', async () => {
+      const late = track({ gaps: [[100, 1]] });
+      const times: number[] = [];
+      const sound = new Sound('file', late as unknown as InputAudioTrack);
+      for await (const wb of sound.buffers(undefined, undefined, () => {})) times.push(wb.timestamp / PACKET);
+      expect(times.map((t) => Math.round(t))).toEqual(range(0, 400));
+    });
+
+    it('does not let one lost packet after the other add up', async () => {
+      const lost = range(1, 20).map((n): [number, number] => [n * 20, 1]);
+      const fake = track({ gaps: lost });
+      const sound = new Sound('file', fake as unknown as InputAudioTrack);
+      let last = -Infinity;
+      for await (const wb of sound.buffers(undefined, undefined, () => {})) {
+        const { packet } = wb.buffer as unknown as { packet: number };
+        // Never as much early as anybody would see, and never one over the other.
+        const early = placeOf(fake, packet) - wb.timestamp / PACKET;
+        expect(early, `packet ${packet}`).toBeGreaterThan(-0.01);
+        expect(early * PACKET, `packet ${packet}`).toBeLessThan(0.04);
+        expect(wb.timestamp).toBeGreaterThan(last + PACKET * 0.99);
+        last = wb.timestamp;
+      }
+    });
+
+    it('goes on behind damage on either side of it', async () => {
+      const fake = track({ gaps: [[100, 30]], bad: new Set([98, 200]) });
+      const given = await placed(fake);
+      // A new start steps on in time, so in the gap a few of them come to nothing.
+      const back = given[98];
+      expect(back).toBeLessThan(120);
+      expect(given).toEqual([...range(0, 98), ...range(back, 200), ...range(203, 400)]);
+    });
+  });
+
   it('lets the end of the file itself through', async () => {
     const fake = track();
     const sound = new Sound('file', fake as unknown as InputAudioTrack);
@@ -347,7 +478,7 @@ describe('Sound', () => {
     const sink = {
       buffers: () =>
         (async function* () {
-          yield buffer(0);
+          yield buffer(0, 0);
           throw gone;
         })(),
     };

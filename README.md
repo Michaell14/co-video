@@ -210,6 +210,11 @@ at the same time.
   heard**, and “Add its sound”, in its menu and in the inspector, puts the linked sound beside it.
   The timeline also marks a compound clip that is **Empty** (nothing is inside) or **Missing** (the
   compound clip it showed was deleted), and one that has a missing one inside
+- Import says in one message what did not go well, however many files there were: how many came in,
+  the name of every other file, what is the matter with it and what to do about it. Photos in
+  Apple's HEIC format, camera raw, AVI, Windows Media and the like are called what they are. The
+  message stays until you close it
+- SVG drawings are drawn as large as they are seen, and stay sharp when they are enlarged
 - A source monitor with in / out marking, driven by the same transport keys as the timeline. What
   is marked is inserted at the playhead, added there on a free track, or dragged to the timeline by
   the file's name; **match frame** opens the monitor on the very frame under the playhead. It stays
@@ -242,8 +247,15 @@ at the same time.
   a warning like **Overlap**: its read-out says from when, and the inspector says it in a sentence
   with the timecode, which moves the playhead there, and the cause. The mark lasts until the clip
   no longer plays that place or its file is read anew or replaced
-- Sound is not lost at the first error: a damaged stretch of a file costs that stretch (about 70 ms
-  for one bad AAC packet) and the rest of the clip plays. AAC that the browser's WebCodecs decoder
+- A file that was cut off, as a copy that broke off is, comes in with what there is of it. The import
+  says how much is missing, the media pool marks the file, and a clip is hatched from where the file
+  ends and marked **Picture stops** and **Sound stops**
+- A damaged stretch of a file costs that stretch. The last good frame is held there, and the picture
+  is back at the next key frame, in the preview and in the export. The clip is hatched where the
+  picture is missing and marked **Picture gap**, the viewer says it over the frame, and the inspector
+  lists the places. Damage is found where a preview comes upon it
+- Sound is not lost at the first error either: a damaged stretch costs about 70 ms for one bad AAC
+  packet, and the rest of the clip plays. AAC that the browser's WebCodecs decoder
   will not decode (AAC-LC at any rate, HE-AAC and HE-AAC v2) is decoded by the browser's other
   decoder instead, the one that plays a file in a `<video>`. In Chromium it is the same sound,
   sample for sample, in the same place
@@ -365,7 +377,9 @@ at the same time.
 - The viewer renders only as many pixels as it shows, and steps its resolution down while playing
   if the machine cannot keep up
 - **Proxy media**: one click makes a small, quick-to-seek stand-in for 4K / 8K / high-frame-rate
-  clips. The preview and the timeline thumbnails read the proxy; exports always read the original
+  clips. The preview and the timeline thumbnails read the proxy; exports always read the original. A
+  video that is see-through in places keeps that in its proxy, or the browser makes none of it and
+  the file's menu says so
 - Sources that are drawn small are mipmapped, so downscaled 4K stays clean
 
 ### Export
@@ -377,11 +391,23 @@ at the same time.
   240 fps. The dialog asks the encoder about the chosen codec, size and bitrate before anything is
   rendered, in 10 bits for an HDR export, and says what it would take instead of failing after the
   file has been named
+- Presets for what is wanted most: the project as it is, the web, a 4K master, a small file to share
+  (720p, H.264 in MP4) and the sound alone. A size counts by the shorter side, so that an upright
+  film in 1080p is 1080 wide. Two presets that would give the same file are shown as one. Where the
+  browser cannot write AAC or H.264, the dialog says what the file gets instead, and which browser
+  to use for one that plays everywhere
 - Deterministic, frame-by-frame rendering — a slow machine takes longer but produces the same file
-- Media that is missing or will not decode is listed before the export starts. You can export
+- Before the export the dialog lists where the picture is black: gaps, also inside compound clips,
+  clips that are disabled, tracks that are hidden, and music that runs on after the last picture.
+  Each has its button: close the gap, open the compound clip, end the sound with the picture, or
+  export up to there. A fade, a short pause beside one and a title on black are not listed
+- Media that is missing or will not decode is listed before the export starts, with what a file that
+  was cut off lacks and the damage that a preview has come upon. You can export
   anyway; the result then names every clip that left a gap. For sound or picture that would not
   decode it says how much is missing (a stretch, the rest, all of it), from which timecode, and
   under the sentence what the decoder said, as text that can be copied
+- The screen stays on while an export runs, where the browser allows it. Where it does not, the
+  dialog asks you to keep the computer awake
 - Streams straight to disk, so file size is not limited by memory. “Cancel export” works until the
   file is finished: only the last step, saving it where you chose, cannot be stopped. Leaving the
   project ends a running export, and asks first
@@ -526,7 +552,9 @@ Tandem is built on WebCodecs, WebGL2 float render targets and the Origin Private
 
 Which codecs you can import and export depends on the browser and your GPU. Tandem asks the
 browser what it can really encode at the chosen size and only offers those options. HEVC and
-hardware-accelerated paths in particular vary by platform.
+hardware-accelerated paths in particular vary by platform. So does AAC, the sound of nearly every
+MP4: where the browser has no encoder for it, an MP4 gets Opus, which some phones do not play, and
+the export dialog says so.
 
 ## Self-hosting
 

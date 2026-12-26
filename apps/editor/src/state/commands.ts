@@ -92,9 +92,10 @@ import {
   RAMP_MIN,
   RAMP_POINTS,
 } from '@tandem/core';
-import { renderStill, Sound, VoiceRecorder } from '@tandem/engine';
+import { renderStill, Sound, soundEnd, VoiceRecorder } from '@tandem/engine';
 import { navigate } from '../App';
 import { fitPanels, windowSize } from '../features/editor/layout';
+import { importReports, type Refused } from '../features/library/importReport';
 import { pictureEnd, placeAssets, sorted, soundAlone } from '../features/library/pool';
 import { keyframeTimes } from '../features/timeline/keyframes';
 import { landFiles, type Spot } from '../features/timeline/landing';
@@ -607,7 +608,7 @@ async function measureClip(s: Session, clip: Clip, p: Project): Promise<Loudness
   }
   // Read as the preview and an export read it: by whichever decoder the file's sound is on, and
   // without the stretches that will not decode, so that what is measured is what plays.
-  const sound = new Sound(clip.assetId, media.audio);
+  const sound = new Sound(clip.assetId, media.audio, undefined, soundEnd(media));
   let meter: LoudnessMeter | null = null;
   let lastYield = performance.now();
   for await (const { buffer, timestamp } of sound.buffers(start, end, () => {})) {
@@ -2484,20 +2485,24 @@ export const cmd = {
     const media = files.filter((f) => !/\.(srt|vtt)$/i.test(f.name));
     // All that comes of the files is one step to undo, whatever else is done while they are read.
     const step = s.store.openStep();
+    const refused: Refused[] = [];
     for (const f of subs) {
-      const text = await f.text();
+      const text = await f.text().catch(() => null);
       if (session() !== s || s.store.takenBack(step)) return [];
-      cmd.importSubtitles(text, step);
+      if (text !== null && parseSubtitles(text).length) cmd.importSubtitles(text, step);
+      else refused.push({ file: f.name, kind: text === null ? 'unread' : 'captions', format: null });
     }
-    if (!media.length) return [];
-    const assets = await s.importFiles(media, { step });
+    if (!media.length && !refused.length) return [];
+    const assets = await s.importFiles(media, { step, beside: { total: subs.length, refused } });
     // The project was left meanwhile: what it got is not for the page that is open now.
     if (session() !== s) return assets;
     revealImported(assets);
     const placed = spot ? layDown(s, assets, spot, step) : 0;
-    if (placed === assets.length && placed) {
+    // Where there was something to say of a file, the message about that says how many came in.
+    const told = importReports.hasToldOf(step);
+    if (placed && (told || placed === assets.length)) {
       toast(placed > 1 ? `Added ${placed} files to the timeline` : 'Added to the timeline', 'success');
-    } else if (assets.length) {
+    } else if (assets.length && !told) {
       toast(`Imported ${assets.length} file${assets.length > 1 ? 's' : ''}`, 'success');
     }
     // Footage beyond 1080p is where proxies start to pay off: offer, never impose.
@@ -2630,10 +2635,7 @@ export const cmd = {
       const p = s.store.root();
       const inside = s.store.get().seq !== MAIN;
       const cues = parseSubtitles(text);
-      if (!cues.length) {
-        toast('No subtitles found in that file.', 'error');
-        return;
-      }
+      if (!cues.length) return;
       // Captions get a track of their own on top.
       const t = addTrack(p, 'video');
       const edits: Edit[] = [

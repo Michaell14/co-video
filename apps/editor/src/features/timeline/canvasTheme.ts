@@ -18,6 +18,9 @@ export interface CanvasTheme {
   /** The stretch of a compound clip that has nothing in it, and the lines across it. */
   emptyShade: string;
   emptyHatch: string;
+  /** The same over a stretch in which a clip is without its picture, or its sound. */
+  lostShade: string;
+  lostHatch: string;
   /** The level line of a sound clip, and the darker edge that sets it off from the waveform. */
   level: string;
   levelEdge: string;
@@ -35,6 +38,8 @@ const COLORS = {
   offlineLabel: '--tl-offline-label',
   emptyShade: '--tl-empty-shade',
   emptyHatch: '--tl-empty-hatch',
+  lostShade: '--tl-lost-shade',
+  lostHatch: '--tl-lost-hatch',
   level: '--tl-level',
   levelEdge: '--tl-level-edge',
 } as const;
@@ -64,6 +69,8 @@ export function canvasTheme(canvas: HTMLCanvasElement): CanvasTheme {
     offlineLabel: color(COLORS.offlineLabel),
     emptyShade: color(COLORS.emptyShade),
     emptyHatch: color(COLORS.emptyHatch),
+    lostShade: color(COLORS.lostShade),
+    lostHatch: color(COLORS.lostHatch),
     level: color(COLORS.level),
     levelEdge: color(COLORS.levelEdge),
     clipRadius: length('--tl-clip-r'),

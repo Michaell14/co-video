@@ -532,7 +532,7 @@ export function trackNudge(p: Project, ids: ID[], dir: 1 | -1): { edits: Edit[];
 /** The name an imported subtitle file gives its track, and the name captions are exported by. */
 export const CAPTION_TRACK = 'Captions';
 
-const isCaptionTrack = (t: Track | undefined): boolean =>
+export const isCaptionTrack = (t: Track | undefined): boolean =>
   !!t && t.kind === 'video' && /^(captions|subtitles)/i.test(t.name.trim());
 
 export interface CaptionChoice {

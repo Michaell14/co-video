@@ -426,6 +426,13 @@ export function rangeOfMain(path: readonly SeqLevel[], marked: MarkedRange | nul
   return path.length ? path[0].range : marked;
 }
 
+/** Mark a range on the main timeline, or none, whichever timeline is open (see `rangeOfMain`). */
+export function markMain(host: SequenceHost, range: MarkedRange | null): void {
+  const { seqPath, set } = useUI.getState();
+  if (!seqPath.length) host.player?.setRange(range);
+  else set({ seqPath: [{ ...seqPath[0], range }, ...seqPath.slice(1)] });
+}
+
 /**
  * The path with everything it counts in frames re-timed for a frame rate that changed by the
  * factor `k`: the timelines that were left are remembered in frames of the rate they were left at.

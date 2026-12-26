@@ -1,12 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  decoderGap,
-  MediaLibrary,
-  posterSize,
-  undecodableWarning,
-  type MediaLocation,
-} from '../src/media/library';
+import { decoderGap, MediaLibrary, posterSize, type MediaLocation } from '../src/media/library';
 import { Patience } from '../src/media/patience';
 
 afterEach(() => {
@@ -48,6 +42,38 @@ describe('MediaLibrary', () => {
     }
     expect(own).toHaveBeenCalled();
     expect(plain).not.toHaveBeenCalled();
+  });
+
+  const fixture = (name: string, part = 1): Blob => {
+    const file = readFileSync(new URL(`../../../e2e/fixtures/${name}`, import.meta.url));
+    return new Blob([new Uint8Array(file.subarray(0, file.length * part))]);
+  };
+
+  it('knows where a file ends that was cut off: from the file, or from whoever says where it is', async () => {
+    const opened = async (location: MediaLocation) =>
+      (await new MediaLibrary(async () => location).get('a'))!;
+    expect(await opened({ blob: fixture('testsrc.mp4') })).toMatchObject({
+      videoEnds: null,
+      audioEnds: null,
+    });
+    // One with an index says it itself, and better than what was once noted of it.
+    const half = await opened({ blob: fixture('testsrc.mp4', 0.5), ends: { video: 9, audio: 9 } });
+    expect(half.videoEnds).toBeCloseTo(2, 0);
+    expect(half.audioEnds).toBeCloseTo(2, 0);
+    const webm = { blob: fixture('testsrc.webm', 0.5), ends: { video: 1.9, audio: 2.1 } };
+    expect(await opened(webm)).toMatchObject({ videoEnds: 1.9, audioEnds: 2.1 });
+  });
+
+  it('does without a proxy that is black where the video is see-through, and says so', async () => {
+    const onUselessProxy = vi.fn();
+    const opened = async (blob: Blob, proxy: Blob) =>
+      (await new MediaLibrary(async () => ({ blob, proxy, onUselessProxy })).get('a'))!;
+    const media = await opened(fixture('overlay.webm'), fixture('red.webm'));
+    expect(media.proxyInput).toBeNull();
+    expect(onUselessProxy).toHaveBeenCalledTimes(1);
+    await opened(fixture('overlay.webm'), fixture('overlay.webm'));
+    await opened(fixture('red.webm'), fixture('red.webm'));
+    expect(onUselessProxy).toHaveBeenCalledTimes(1);
   });
 
   it('shares one request between callers that ask at the same time', async () => {
@@ -218,6 +244,25 @@ describe('a file of this device that is open', () => {
     library.invalidate('a');
     await settle();
     expect(gone).toHaveBeenCalledOnce();
+    library.dispose();
+  });
+});
+
+describe('a file that was cut off', () => {
+  const clip = readFileSync(new URL('../../../e2e/fixtures/testsrc.mp4', import.meta.url));
+
+  it('says how many seconds of its picture and of its sound are in it', async () => {
+    const files: Record<string, File> = {
+      whole: new File([clip], 'a.mp4'),
+      half: new File([clip.subarray(0, clip.length / 2)], 'a.mp4'),
+    };
+    const library = new MediaLibrary(async (id) => ({ blob: files[id] }));
+    expect(await library.get('whole')).toMatchObject({ videoEnds: null, audioEnds: null });
+    const half = await library.get('half');
+    expect(half!.videoEnds).toBeGreaterThan(1.5);
+    expect(half!.videoEnds).toBeLessThan(2.5);
+    expect(half!.audioEnds).toBeGreaterThan(1.5);
+    expect(half!.audioEnds).toBeLessThan(2.5);
     library.dispose();
   });
 });
@@ -431,53 +476,18 @@ describe('posterSize', () => {
   });
 });
 
-describe('undecodableWarning', () => {
-  it('names the codec when the browser has a decoder and the decoder will not take it', () => {
-    expect(undecodableWarning('video', 'hev1.1.6.L93.B0', 'clip.mp4', null)).toBe(
-      'This browser cannot decode the video codec (hev1.1.6.L93.B0) in “clip.mp4”.',
-    );
-    expect(undecodableWarning('audio', null, 'clip.mp4', null)).toBe(
-      'This browser cannot decode the audio codec (unknown) in “clip.mp4”.',
-    );
-  });
-
-  it('blames the address, not the file, on a page the browser gives no decoder', () => {
-    const video = undecodableWarning('video', 'avc1.64001f', 'clip.mp4', 'insecure');
-    expect(video).toBe(
-      'The video in “clip.mp4” will not play: this address is neither HTTPS nor localhost, so the browser has switched off video decoding.',
-    );
-    expect(video).not.toContain('avc1');
-    expect(undecodableWarning('audio', 'mp4a.40.2', 'clip.mp4', 'insecure')).toBe(
-      'The audio in “clip.mp4” will not play: this address is neither HTTPS nor localhost, so the browser has switched off audio decoding.',
-    );
-  });
-
-  it('says so when the browser has no decoder of that kind for any page', () => {
-    const audio = undecodableWarning('audio', 'mp4a.40.2', 'clip.mp4', 'absent');
-    expect(audio).toBe(
-      'This browser has no audio decoder for web pages (WebCodecs), so the audio in “clip.mp4” will not play.',
-    );
-    expect(audio).not.toContain('mp4a');
-  });
-
+describe('decoderGap', () => {
   it('finds out for itself what the page is missing', () => {
     // Node has neither decoder, and does not call itself a secure context or an insecure one.
     expect(decoderGap('video')).toBe('absent');
-    expect(undecodableWarning('video', 'avc1.64001f', 'clip.mp4')).toMatch(
-      /^This browser has no video decoder/,
-    );
 
     vi.stubGlobal('isSecureContext', false);
     expect(decoderGap('video')).toBe('insecure');
     expect(decoderGap('audio')).toBe('insecure');
-    expect(undecodableWarning('audio', 'opus', 'take.webm')).toMatch(/neither HTTPS nor localhost/);
 
     vi.stubGlobal('isSecureContext', true);
     vi.stubGlobal('VideoDecoder', class {});
     expect(decoderGap('video')).toBeNull();
     expect(decoderGap('audio')).toBe('absent');
-    expect(undecodableWarning('video', 'vp09.00.10.08', 'take.webm')).toMatch(
-      /video codec \(vp09\.00\.10\.08\)/,
-    );
   });
 });

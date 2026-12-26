@@ -66,8 +66,14 @@ export interface Asset {
   kind: AssetKind;
   size: number;
   mime: string;
-  /** Seconds. 0 for stills. */
+  /** Seconds. 0 for stills. Of a file that was cut off, what it would last if it were whole. */
   duration: number;
+  /**
+   * Of a file that was cut off: how many seconds of its picture, and of its sound, are in it. What
+   * comes after that is missing. Absent where nothing is known to be.
+   */
+  videoEnds?: number;
+  audioEnds?: number;
   width: number;
   height: number;
   fps: number;

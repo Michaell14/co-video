@@ -1,7 +1,8 @@
 /** One import is one step to undo, whatever goes on in the project while its files are read. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ASSET_DEFAULTS, ProjectStore, ReviewStore, type Role } from '@tandem/core';
-import { probeFile } from '@tandem/engine';
+import { ASSET_DEFAULTS, ProjectStore, ReviewStore, type Asset, type Role } from '@tandem/core';
+import { Refusal, probeFile } from '@tandem/engine';
+import { importReports } from '../src/features/library/importReport';
 import { setCurrentSession } from '../src/session/hooks';
 import { atStake } from '../src/session/leaving';
 import { Session } from '../src/session/session';
@@ -20,34 +21,44 @@ vi.mock('@tandem/engine', async (original) => ({
 
 const said = (): string[] => vi.mocked(toast).mock.calls.map(([text]) => String(text));
 
-/** The files that are being read, by name: each is read once the test says so. */
-const reading = new Map<string, () => void>();
+/** The files that are being read, by name: each is read once the test says so, and is what it says. */
+const reading = new Map<string, (what: Partial<Asset> | Refusal) => void>();
 beforeEach(() => {
   vi.mocked(probeFile).mockImplementation(
     (file) =>
-      new Promise((resolve) =>
-        reading.set(file.name, () =>
-          resolve({
-            asset: {
-              ...ASSET_DEFAULTS,
-              name: file.name,
-              kind: 'image',
-              width: 640,
-              height: 360,
-            },
-            warnings: [],
-          }),
-        ),
+      new Promise((resolve, reject) =>
+        reading.set(file.name, (what) => {
+          if (what instanceof Refusal) reject(what);
+          else
+            resolve({
+              asset: {
+                ...ASSET_DEFAULTS,
+                name: file.name,
+                kind: 'image',
+                width: 640,
+                height: 360,
+                ...what,
+              },
+              undecodable: { picture: false, sound: false },
+            });
+        }),
       ),
   );
 });
 /** Have the file called `name` read, and everything done that follows from it. */
-async function read(name: string): Promise<void> {
+async function read(name: string, what: Partial<Asset> | Refusal = {}): Promise<void> {
   await vi.waitFor(() => expect([...reading.keys()]).toContain(name));
-  reading.get(name)!();
+  reading.get(name)!(what);
   reading.delete(name);
   await new Promise((resolve) => setTimeout(resolve));
 }
+/** The same for one that turns out to be of no use. */
+const refuse = (name: string): Promise<void> => read(name, new Refusal(name, 'damaged'));
+/** What the messages say that are up: the heading of each, and the files it names. */
+const reported = (): [string, string[]][] =>
+  importReports
+    .get()
+    .map(({ title, refused, flawed }) => [title, [...refused, ...flawed].flatMap(({ names }) => names)]);
 const files = (...names: string[]): File[] => names.map((name) => new File([name], name));
 
 /** A session that has a project with a title on V1, and what is needed to import into it. */
@@ -86,6 +97,7 @@ function open() {
 
 afterEach(() => {
   vi.mocked(toast).mockClear();
+  importReports.clear();
   reading.clear();
   setCurrentSession(null);
   useUI.getState().set({ selection: [], seqPath: [], revealAsset: null });
@@ -234,5 +246,78 @@ describe('files dropped on the timeline', () => {
     store.undo();
     expect(pool()).toEqual([]);
     expect(Object.keys(store.get().clips)).toEqual([title]);
+  });
+
+  it('are laid down without those that are of no use, which are named once and leave nothing to undo', async () => {
+    const { store, title, pool, laid } = open();
+    const steps = store.undoManager.undoStack.length;
+    const done = cmd.importFiles(files('a.png', 'b.png', 'c.mp4'), spot(store));
+    await read('a.png');
+    await refuse('b.png');
+    // This one was cut off: it is laid down as long as it was meant to be.
+    await read('c.mp4', { kind: 'video', hasVideo: true, duration: 4, videoEnds: 1.5 });
+    await done;
+    expect(laid()).toEqual(['a.png', 'c.mp4']);
+    const film = Object.values(store.get().clips).find((c) => c.name === 'c.mp4')!;
+    expect(film.duration).toBe(120);
+    expect(reported()).toEqual([['2 of 3 files imported', ['b.png', 'c.mp4']]]);
+    expect(said()).toEqual(['Added 2 files to the timeline']);
+    store.undo();
+    expect([pool(), Object.keys(store.get().clips)]).toEqual([[], [title]]);
+    expect(store.undoManager.undoStack).toHaveLength(steps);
+  });
+});
+
+describe('an import in which not all goes well', () => {
+  it('is no step to undo when nothing came of it', async () => {
+    const { store, title } = open();
+    const steps = store.undoManager.undoStack.length;
+    const done = cmd.importFiles([...files('a.png', 'b.png'), new File(['nothing'], 'c.srt')]);
+    await refuse('a.png');
+    await refuse('b.png');
+    expect(await done).toEqual([]);
+    expect(reported()).toEqual([['None of the 3 files was imported', ['c.srt', 'a.png', 'b.png']]]);
+    expect(said()).toEqual([]);
+    expect(store.undoManager.undoStack).toHaveLength(steps);
+    store.undo();
+    expect(store.get().clips[title]).toBeUndefined();
+  });
+
+  it('is told of as far as it came when it is undone', async () => {
+    const { store } = open();
+    const done = cmd.importFiles(files('a.png', 'b.png', 'c.png', 'd.png'));
+    await read('a.png');
+    await refuse('b.png');
+    store.undo();
+    await read('c.png');
+    expect(await done).toEqual([]);
+    expect(reported()).toEqual([['The file was not imported', ['b.png']]]);
+    expect(said()).toEqual(['The import was undone, so 2 more files were not imported.']);
+  });
+
+  it('has one message, whatever becomes of the messages about others meanwhile', async () => {
+    open();
+    let done = cmd.importFiles(files('a.png'));
+    await refuse('a.png');
+    await done;
+    // The message about the first is closed while the next is read, which has one of its own.
+    done = cmd.importFiles(files('b.png', 'c.png'));
+    await read('b.png');
+    importReports.close(importReports.get()[0].id);
+    await refuse('c.png');
+    await done;
+    expect(reported()).toEqual([['1 of 2 files imported', ['c.png']]]);
+    expect(said()).toEqual([]);
+
+    // Of two at the same time, the one in which all goes well says so all the same.
+    done = cmd.importFiles(files('d.png', 'e.png'));
+    const other = cmd.importFiles(files('f.png'));
+    await read('d.png');
+    await refuse('f.png');
+    await other;
+    await read('e.png');
+    await done;
+    expect(reported().at(-1)).toEqual(['The file was not imported', ['f.png']]);
+    expect(said()).toEqual(['Imported 2 files']);
   });
 });

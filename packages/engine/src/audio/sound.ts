@@ -10,7 +10,10 @@
  */
 import { AudioBufferSink, type InputAudioTrack, type WrappedAudioBuffer } from 'mediabunny';
 import { describeCause } from '../media/cause';
+import { CUT_SHORT, lastByIndex } from '../media/cutoff';
+import type { OpenMedia } from '../media/library';
 import { aacByBrowser, type AacByBrowser } from './adts';
+import { overGaps } from './gaps';
 import { OffPageLost, type OffPage } from './offpage';
 
 /** Sound that was asked for and could not be given. */
@@ -24,8 +27,10 @@ export interface SoundTrouble {
   lost: 'stretch' | 'rest' | 'all';
   /** Where the silence begins, in the timestamps of the track (seconds). */
   from: number;
-  /** What the decoder said: see `describeCause`. */
+  /** What the decoder said: see `describeCause`. Nothing, of a file that was cut off. */
   cause: string;
+  /** The file was cut off: it ends at `from`, and more was asked for. Always the `rest`. */
+  cut?: true;
 }
 
 /**
@@ -64,7 +69,16 @@ export function forgetSound(assetId: string): void {
   known.delete(assetId);
 }
 
+const BUFFERS = {
+  move: (wb: WrappedAudioBuffer, to: number): void => void (wb.timestamp = to),
+  drop: (): void => {},
+};
+
 const disposed = (err: unknown): boolean => (err as Error | null)?.name === 'InputDisposedError';
+
+/** Where the sound of a file that was cut off ends, in the timestamps of its track. Null for one that is whole. */
+export const soundEnd = ({ audioEnds, audioStart }: OpenMedia): number | null =>
+  audioEnds == null ? null : audioEnds + audioStart;
 
 export class Sound {
   private sink: AudioBufferSink | null = null;
@@ -76,17 +90,24 @@ export class Sound {
   /**
    * `offPage` is asked at every start of the WebCodecs decoder who is to run it: a worker when it
    * gives one (see `offpage.ts`), and the page otherwise. Which of the two it is makes no difference
-   * to the buffers, only to when they come.
+   * to the buffers, only to when they come. `ends` is where the sound ends in the timestamps of the
+   * track when the file is known to be cut off there.
    */
   constructor(
     readonly assetId: string,
     private readonly track: InputAudioTrack,
     private readonly offPage: () => OffPage | null = () => null,
+    private readonly ends: number | null = null,
   ) {}
 
   /** The sample rate the file's sound has been seen to decode to; null until a buffer was. */
   get rate(): number | null {
     return known.get(this.assetId)?.rate ?? null;
+  }
+
+  /** What the WebCodecs decoder gives in the page, at the times it gives. */
+  private decoded(from?: number, to?: number): AsyncIterable<WrappedAudioBuffer> {
+    return (this.sink ??= new AudioBufferSink(this.track)).buffers(from, to);
   }
 
   private byBrowser(): Promise<AacByBrowser | null> {
@@ -109,6 +130,18 @@ export class Sound {
   }
 
   /**
+   * Where the file was cut off, for a read up to `to` that came to the end of the sound at `end`.
+   * Null when it got what it asked for, and when that is simply where the sound ends.
+   */
+  private async cutBefore(to: number | undefined, end: number | null): Promise<number | null> {
+    const at = this.ends ?? end;
+    if (at === null || (to !== undefined && to <= at + CUT_SHORT)) return null;
+    if (this.ends !== null) return at;
+    const listed = await lastByIndex(this.track).catch(() => null);
+    return listed !== null && listed > at + CUT_SHORT ? at : null;
+  }
+
+  /**
    * The buffers `AudioBufferSink.buffers(from, to)` gives, without its exceptions: what cannot be
    * decoded is missing from them, `report` is told where, and what can be decoded behind it
    * follows at its own time. Only the end of the file itself is still thrown (the project was
@@ -122,6 +155,12 @@ export class Sound {
     read: { failing: boolean } = { failing: false },
   ): AsyncGenerator<WrappedAudioBuffer, void, unknown> {
     const { assetId } = this;
+    if (this.ends !== null && from !== undefined && from >= this.ends - NO_GAP) {
+      // There is nothing to look for behind the end, and the search would begin at the front.
+      if (to === undefined || to > this.ends + CUT_SHORT)
+        report({ lost: 'rest', from: this.ends, cause: '', cut: true });
+      return;
+    }
     // Taken once: a read that began before the file changed (`forgetSound`) learns into what was
     // known then, not into what the next read of the new file starts from.
     const k = knownOf(assetId);
@@ -154,7 +193,9 @@ export class Sound {
         const source =
           way === 'browser'
             ? (await this.byBrowser())!.buffers(pos, to)
-            : (worker?.usable ? worker : (this.sink ??= new AudioBufferSink(this.track))).buffers(pos, to);
+            : worker?.usable
+              ? worker.buffers(pos, to)
+              : overGaps(this.track, (a, b) => this.decoded(a, b), pos, to, BUFFERS);
         for await (const wb of source) {
           // A decoder started again begins with what it needs to get going, which was given before.
           if (end !== null && wb.timestamp < end - NO_GAP) continue;
@@ -237,5 +278,8 @@ export class Sound {
       }
     }
     if (hole !== null) report({ lost: sounded ? 'stretch' : 'all', from: hole, cause });
+    // Where a decoder has given up, the sound ends for that reason.
+    const cut = await this.cutBefore(to, hole === null ? end : null);
+    if (cut !== null) report({ lost: 'rest', from: cut, cause: '', cut: true });
   }
 }

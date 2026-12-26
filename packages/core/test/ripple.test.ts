@@ -10,6 +10,7 @@ import {
   makeTrack,
   mediaAt,
   rippleCloseGap,
+  rippleCloseStretch,
   rippleDelete,
   rippleTrim,
   rippleTrimTo,
@@ -521,6 +522,94 @@ describe('close gap', () => {
   });
 });
 
+describe('closing a stretch in which nothing is seen', () => {
+  it('pulls up what comes after it and leaves the music that lies across it', () => {
+    const s = scene();
+    const one = pair(s, 0, 100);
+    const two = pair(s, 160, 100);
+    const caption = title(s, 180, 20);
+    const bed = music(s, 0, 400);
+    const r = rippleCloseStretch(s.p, 100, 160);
+    expect(r.refused).toBeNull();
+    const q = applyEdits(s.p, r.edits);
+    expect(starts(q, one.v, one.a, two.v, two.a, caption, bed)).toEqual([0, 0, 100, 100, 120, 0]);
+    expect(overlaps(q)).toEqual([]);
+  });
+
+  it('closes only what no track covers, where the next shot begins on another track', () => {
+    const s = scene();
+    pair(s, 0, 100);
+    // The gap of V1 is 100 to 200; the picture is back at 130 already.
+    const over = add(s, makeClip('video', s.v2.id, { assetId: 'asset1', start: 130, duration: 90 }));
+    const under = pair(s, 200, 100);
+    const q = applyEdits(s.p, rippleCloseStretch(s.p, 100, 130).edits);
+    expect(starts(q, over, under.v, under.a)).toEqual([100, 170, 170]);
+    expect(overlaps(q)).toEqual([]);
+  });
+
+  it('finds nothing to close where no clip that is seen begins with its end', () => {
+    const s = scene();
+    pair(s, 0, 100);
+    const two = pair(s, 160, 100);
+    const nothing = { edits: [], refused: null };
+    expect(rippleCloseStretch(s.p, 100, 150)).toEqual(nothing);
+    expect(rippleCloseStretch(s.p, 260, 300)).toEqual(nothing);
+    expect(rippleCloseStretch(s.p, 160, 160)).toEqual(nothing);
+    const off = applyEdits(s.p, [{ op: 'updateClip', id: two.v.id, patch: { enabled: false } }]);
+    expect(rippleCloseStretch(off, 100, 160)).toEqual(nothing);
+    const hidden = applyEdits(s.p, [{ op: 'updateTrack', id: s.v1.id, patch: { hidden: true } }]);
+    expect(rippleCloseStretch(hidden, 100, 160)).toEqual(nothing);
+  });
+
+  it('says what is in the way and edits nothing', () => {
+    const s = scene();
+    pair(s, 0, 100);
+    pair(s, 160, 100);
+    const locked = applyEdits(s.p, [{ op: 'updateTrack', id: s.v1.id, patch: { locked: true } }]);
+    expect(rippleCloseStretch(locked, 100, 160)).toEqual({
+      edits: [],
+      refused: 'Unlock V1 to close this gap.',
+    });
+    // A clip that is switched off lies in the gap on the track that has to move.
+    const off = { start: 110, duration: 30, enabled: false };
+    add(s, makeClip('video', s.v1.id, { assetId: 'asset1', name: 'Take 2', ...off }));
+    expect(rippleCloseStretch(s.p, 100, 160)).toEqual({
+      edits: [],
+      refused: '“Take 2” on V1 lies in the way.',
+    });
+  });
+
+  it('does not leave a title behind that lies on what moves', () => {
+    const s = scene();
+    pair(s, 0, 100);
+    pair(s, 160, 100);
+    const caption = title(s, 170, 20);
+    const off = makeClip('text', s.v2.id, { name: 'Old title', start: 90, duration: 40, enabled: false });
+    const old = add(s, off);
+    expect(rippleCloseStretch(s.p, 100, 160)).toEqual({
+      edits: [],
+      refused: '“Old title” on V2 lies in the way.',
+    });
+    const free = applyEdits(s.p, [{ op: 'removeClip', id: old.id }]);
+    expect(starts(applyEdits(free, rippleCloseStretch(free, 100, 160).edits), caption)).toEqual([110]);
+    const locked = applyEdits(free, [{ op: 'updateTrack', id: s.v2.id, patch: { locked: true } }]);
+    expect(rippleCloseStretch(locked, 100, 160)).toEqual({
+      edits: [],
+      refused: 'Unlock V2 to close this gap.',
+    });
+  });
+
+  it('refuses when linked audio cannot follow its picture', () => {
+    const s = scene();
+    pair(s, 160, 100);
+    add(s, makeClip('audio', s.a1.id, { assetId: 'asset1', start: 20, duration: 120 }));
+    expect(rippleCloseStretch(s.p, 0, 160)).toEqual({
+      edits: [],
+      refused: 'Cannot ripple here: a linked clip on A1 would fall out of sync.',
+    });
+  });
+});
+
 describe('ripple invariants', () => {
   /** Small deterministic generator, so a failure can be replayed from its seed. */
   const random = (seed: number) => () => {
@@ -715,6 +804,42 @@ describe('ripple invariants', () => {
     // And ramps: on clips by themselves, and on pairs that an edit went through beside.
     expect(ramps).toBeGreaterThan(1000);
     expect(pairs).toBeGreaterThan(150);
+  });
+
+  it('closes every stretch without a picture, from the last to the first, and keeps what is in sync', () => {
+    let closed = 0;
+    let refusals = 0;
+    for (let seed = 1; seed <= 400; seed++) {
+      let p = randomProject(random(seed * 4999));
+      const seenAt = (q: Project): boolean[] => {
+        const seen: boolean[] = [];
+        for (const c of Object.values(q.clips))
+          if (c.type === 'video') for (let f = c.start; f < clipEnd(c); f++) seen[f] = true;
+        return Array.from(seen, (is) => !!is);
+      };
+      const seen = seenAt(p);
+      for (let to = seen.length - 1; to > 0; to--) {
+        if (!seen[to] || seen[to - 1]) continue;
+        let from = to - 1;
+        while (from > 0 && !seen[from - 1]) from--;
+        const label = `seed ${seed}, ${from}-${to}`;
+        const r = rippleCloseStretch(p, from, to);
+        if (r.refused) {
+          refusals++;
+          expect(r.edits, label).toEqual([]);
+          continue;
+        }
+        const q = applyEdits(p, r.edits);
+        expect(overlaps(q), label).toEqual([]);
+        expect(syncOffsets(q), label).toEqual(syncOffsets(p));
+        // The picture is the one there was, less the frames that had none.
+        expect(seenAt(q), label).toEqual(seenAt(p).filter((_, f) => f < from || f >= to));
+        closed++;
+        p = q;
+      }
+    }
+    expect(closed).toBeGreaterThan(150);
+    expect(refusals).toBeGreaterThan(50);
   });
 
   it('blames a lock for a refusal only when opening it gets the ripple through', () => {
