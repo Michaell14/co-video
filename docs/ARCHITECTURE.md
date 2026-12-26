@@ -909,6 +909,10 @@ in a shape between, is made to fit like any other.
 `apps/editor/src/state/shape.ts` puts this into edits: whatever changes the size of the frame has to
 do it through `setFrame` there.
 
+A logo or a picture in the picture goes with it (`apps/editor/src/state/overlays.ts`): a clip shown at
+half its size or smaller keeps how far along the room between the edges it stands, so what is in a
+corner stays there. That takes no note, because the same reckoning leads back.
+
 A caption can grow upwards (`text.grow`): then its `y` is where the lower edge of its last line
 stands, and `layoutLayer` moves the drawing up by what lies below it (`growthOf`). Everything that
 asks for the box of a layer follows by itself. What asks for the middle of a title has to take the
