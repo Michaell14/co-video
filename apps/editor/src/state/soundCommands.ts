@@ -347,8 +347,10 @@ export async function matchLoudness(): Promise<void> {
       { label: 'Show', run: () => showLoudest(s, m) },
     );
   } else if (place.held === 'fader')
-    toast(
+    sayDone(
+      s,
       `The sound is very quiet: it now plays at ${loud}. Turn the tracks up first, then try again.${aside(s, m)}`,
+      'info',
     );
   else if (!moved) toast(`The video plays at ${loud} already.${aside(s, m)}`, 'success');
   else {

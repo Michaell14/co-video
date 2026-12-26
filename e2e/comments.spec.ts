@@ -50,8 +50,11 @@ test.describe('comments', () => {
     await hasTitle(cleo.page, 'Opening');
     await act(card(ada.page, 'Hold this shot'), 'Delete').click();
     await expect(card(ada.page, 'Hold this shot')).toHaveCount(0);
+    await expect(notice(ada.page, 'Comment deleted.')).toBeVisible();
     await ada.page.keyboard.press('Control+z');
     await expect(card(ada.page, 'Hold this shot')).toBeVisible();
+    // It is not deleted any more, and nobody is told that it is.
+    await expect(notice(ada.page, 'Comment deleted.')).toHaveCount(0, { timeout: 2000 });
     await hasTitle(ada.page, 'Opening');
     await ada.page.keyboard.press('Control+z');
     await expect.poll(() => titles(ada.page)).toBe(0);

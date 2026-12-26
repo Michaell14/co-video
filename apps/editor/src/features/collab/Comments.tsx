@@ -394,10 +394,18 @@ const CommentCard = memo(function CommentCard({
     if (!taken) return;
     const putBack = () => session.canComment && session.review.putBack(taken);
     commentDeleted(session.doc, putBack);
-    toast(taken.replies.length ? 'Comment and replies deleted.' : 'Comment deleted.', 'info', {
-      label: 'Undo',
-      run: putBack,
-    });
+    toast(
+      taken.replies.length ? 'Comment and replies deleted.' : 'Comment deleted.',
+      'info',
+      { label: 'Undo', run: putBack },
+      undefined,
+      undefined,
+      // The keys bring it back as well.
+      (end) =>
+        session.review.subscribe(() => {
+          if (session.review.get().some(({ id }) => id === c.id)) end();
+        }),
+    );
   };
   return (
     <div className={cx('comment', c.resolved && 'comment--resolved')} data-current={current}>

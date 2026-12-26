@@ -47,8 +47,9 @@ import { usePlayer, useProject, useSession, useSessionMeta } from '../../session
 import { cmd } from '../../state/commands';
 import { lookName } from '../../state/looks';
 import { beginGesture, commit, patchClips, withParts, type Parts } from '../../state/props';
+import { sayDone } from '../../state/sayDone';
 import { useUI } from '../../state/ui';
-import { Button, IconButton, Select, Slider, tip, toast } from '../../ui/core';
+import { Button, IconButton, Select, Slider, tip } from '../../ui/core';
 import { usingKeyboard } from '../../ui/layers';
 import { isDoublePress, type Press } from '../../ui/press';
 import { sliderKey } from '../../ui/slider';
@@ -1122,6 +1123,7 @@ function VFader({
 // ─────────────────────────────────────────────────────────── LUT & input ──
 
 function LutTab({ grade, set, clip, frozen }: TabProps & { clip: Clip }) {
+  const session = useSession();
   const assets = useProject((p) => p.assets);
   const luts = Object.values(assets).filter((a) => a.kind === 'lut');
   const asset = clip.assetId ? assets[clip.assetId] : undefined;
@@ -1212,7 +1214,8 @@ function LutTab({ grade, set, clip, frozen }: TabProps & { clip: Clip }) {
               ]}
               onChange={(inputColorSpace) => {
                 commit([{ op: 'updateAsset', id: asset.id, patch: { inputColorSpace } }]);
-                toast(
+                sayDone(
+                  session,
                   `${asset.name} is now interpreted as ${inputColorSpace === 'auto' ? INPUT_COLOR_SPACES[detected].label : INPUT_COLOR_SPACES[inputColorSpace].label}`,
                   'info',
                 );

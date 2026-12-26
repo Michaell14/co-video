@@ -49,6 +49,7 @@ import {
   showsTheSame,
 } from '../state/sequences';
 import { watchReplaced } from '../state/replaced';
+import { sayDone } from '../state/sayDone';
 import { watchTaken } from '../state/takenAway';
 import { noticeOf, trackChanges } from '../state/told';
 import { useUI, type SeqLevel } from '../state/ui';
@@ -2735,10 +2736,12 @@ export class Session {
         flawed: [{ asset, undecodable: probe.undecodable }],
         replacing: old.name,
       });
-      if (!told) toast(`Replaced "${old.name}" with "${asset.name}".`);
+      if (!told) sayDone(this, `Replaced "${old.name}" with "${asset.name}".`, 'info');
       if (old.duration > 0 && asset.duration > 0 && asset.duration < old.duration - 0.05) {
-        toast(
+        sayDone(
+          this,
           'The new file is shorter than the old one; clips that run past its end will hold the last frame.',
+          'info',
         );
       }
       return asset;

@@ -411,7 +411,13 @@ const sameTimeline = (a: Sequence | undefined, b: Sequence | undefined): boolean
  * and that is what is said then. Someone whose open compound clip the step took away has been told
  * so, and that they are back on the main timeline (see `followSequences`); nothing is added to that.
  */
-function sayElsewhere(before: Project, after: Project, open: readonly ID[], step: 'undo' | 'redo'): void {
+function sayElsewhere(
+  { store }: Session,
+  before: Project,
+  after: Project,
+  open: readonly ID[],
+  step: 'undo' | 'redo',
+): void {
   const then = everySequence(before);
   const now = everySequence(after);
   const had = (id: ID): boolean => Object.hasOwn(then, id);
@@ -425,6 +431,15 @@ function sayElsewhere(before: Project, after: Project, open: readonly ID[], step
       empty === 1
         ? `1 other clip shows ${show} and is now empty. ${back} brings ${it} back.`
         : `${empty} other clips show ${show} and are now empty. ${back} brings ${it} back.`,
+      'info',
+      undefined,
+      undefined,
+      undefined,
+      (end) =>
+        store.subscribeUndo(() => {
+          const now = everySequence(store.root());
+          if (gone.every((id) => Object.hasOwn(now, id))) end();
+        }),
     );
     return;
   }
@@ -912,7 +927,7 @@ export const cmd = {
       const out = s.store.undo({ only });
       if (only && out.dropped) toast('Nothing is left of it to undo: someone else has changed it since.');
       else saySteps(out, 'undo', 'undone');
-      if (out.changed) sayElsewhere(before, s.store.get(), open, 'undo');
+      if (out.changed) sayElsewhere(s, before, s.store.get(), open, 'undo');
       sayGaveWay(s);
     });
   },
@@ -997,7 +1012,7 @@ export const cmd = {
       const open = ui().seqPath.map((level) => level.seq);
       const out = s.store.redo();
       saySteps(out, 'redo', 'redone');
-      if (out.changed) sayElsewhere(before, s.store.get(), open, 'redo');
+      if (out.changed) sayElsewhere(s, before, s.store.get(), open, 'redo');
       sayGaveWay(s);
     });
   },
@@ -2702,7 +2717,7 @@ export const cmd = {
     // whichever timeline is open.
     let p = s.store.root();
     if (sequenceEnd(p) > 0) {
-      toast('Sample media added to the pool', 'success');
+      sayDone(s, 'Sample media added to the pool');
       return;
     }
     leaveSequence(s, ui().seqPath.length);

@@ -855,10 +855,15 @@ describe('what undo and redo say about a timeline that is not open', () => {
     cmd.undo();
     expect(sequenceOf(store.root(), seq)).toBeNull();
     expect(said()).toEqual(['1 other clip shows this compound clip and is now empty. Redo brings it back.']);
+    const end = vi.fn();
+    vi.mocked(toast).mock.calls[0][5]!(end);
     vi.mocked(toast).mockClear();
+    expect(end).not.toHaveBeenCalled();
     cmd.redo();
     expect(sequenceOf(store.root(), seq)).not.toBeNull();
     expect(said()).toEqual([]);
+    // They have come back, and the notice that they are empty goes.
+    expect(end).toHaveBeenCalled();
 
     another(store, seq, 900);
     cmd.undo();
