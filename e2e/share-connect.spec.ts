@@ -139,6 +139,8 @@ test.describe('connecting', () => {
     await press(changed(server.connect, { l: String(await freePort()) }));
     await expect(heading(page, 'The sharing program does not answer')).toBeFocused();
     await expect(page.getByText('Is its window still open?')).toBeVisible();
+    // A guest who was sent the wrong page has no such window, and is not to look for one.
+    await expect(page.getByText('Did a friend send you this page?')).toBeVisible();
     await expect(button(page, 'Try again')).toBeVisible();
     await expect(page.locator('.line__text')).toHaveText('curl -fsSL https://tandem.example/share.sh | sh');
     await look(page, 'connect-5-nobody');
@@ -237,6 +239,7 @@ test.describe('connecting', () => {
     await expect(page.getByText('does not answer')).toHaveCount(0);
     await expect(page.locator('.steps__list li')).toHaveCount(2);
     await expect(page.locator('.steps__list')).toContainText('If the question is gone, press Try again.');
+    await expect(page.getByText('Did a friend send you this page?')).toBeVisible();
     await look(page, 'connect-19-unanswered');
     await button(page, 'Try again').click();
     await expect(heading(page, 'Your browser is asking')).toBeFocused();

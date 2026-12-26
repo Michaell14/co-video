@@ -151,6 +151,7 @@ export function ConnectScreen({ link }: { link: ConnectLink }) {
             {again}
             {internet}
           </div>
+          <NotYours />
         </Screen>
       );
     case 'nobody':
@@ -168,6 +169,7 @@ export function ConnectScreen({ link }: { link: ConnectLink }) {
             {again}
             {tried && isLocalAddress(tried.base) && mayGoOverInternet(state) && internet}
           </div>
+          <NotYours />
         </Screen>
       );
     case 'other':
@@ -259,6 +261,7 @@ export function ConnectScreen({ link }: { link: ConnectLink }) {
   );
 }
 
+/** For whoever is no host: otherwise a press on Connect leaves them with a program to start. */
 const NotYours = () => (
   <p className="screen__small">
     Did a friend send you this page? It is only for the person who shares. Ask them for the link from Share.

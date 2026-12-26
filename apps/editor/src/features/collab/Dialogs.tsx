@@ -4,7 +4,7 @@ import { canEdit, initials, USER_COLORS, type VersionInfo } from '@tandem/core';
 
 import { isHosted } from '../../session/api';
 import { useServerName, useSession, useSessionMeta } from '../../session/hooks';
-import { whyFailed } from '../../session/serverName';
+import { cannotReach, whyFailed } from '../../session/serverName';
 import { projectOfVersion } from '../../session/whole';
 import { refuseEdit } from '../../state/access';
 import { confirm } from '../../ui/confirm';
@@ -20,6 +20,8 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
   const session = useSession();
   const meta = useSessionMeta();
   const [versions, setVersions] = useState<VersionInfo[] | null>(null);
+  // Why there is no list. An empty one says that nothing was ever saved, which is another matter.
+  const [trouble, setTrouble] = useState<string | null>(null);
   const [name, setName] = useState('');
   // One thing at a time: a version is being saved, or the one with this id is being restored
   // or deleted.
@@ -33,9 +35,17 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
 
   const load = () => {
     if (!token || !server || !meta.shared) return;
-    server.versions(session.id, token).then(setVersions, () => setVersions([]));
+    server.versions(session.id, token).then(
+      (all) => {
+        setVersions(all);
+        setTrouble(null);
+      },
+      (err) => setTrouble(whyFailed(err, where, 'Could not load the versions')),
+    );
   };
-  useEffect(load, [token, server, meta.shared, session.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Asked for again as soon as the server is back.
+  const connected = meta.status === 'connected';
+  useEffect(load, [token, server, meta.shared, session.id, connected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async () => {
     // Enter in the name field asks as the button does, and has no button to be refused by.
@@ -152,7 +162,12 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
             </div>
           )}
           <div className="versions" ref={list}>
-            {versions === null ? (
+            {versions === null && trouble ? (
+              <div className="versions__note" role="status">
+                {trouble}
+                {trouble === cannotReach(where) && ' The versions are kept there.'}
+              </div>
+            ) : versions === null ? (
               <div className="versions__note">
                 <span className="spinner" /> Loading
               </div>

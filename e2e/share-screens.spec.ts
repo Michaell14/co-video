@@ -267,6 +267,15 @@ test.describe('the Share dialog', () => {
       await expect(pill(page)).toHaveText(label);
       await look(page, `pill-${role}`);
       await expect(page.locator('.topbar [role="status"]')).toContainText('Mia’s computer is not reachable.');
+      // The versions are out of reach, which is not to say that there are none.
+      const versions = dialog(page, 'Version history');
+      await page.evaluate(() => (window as any).tandem.ui.setState({ dialog: 'versions' }));
+      await expect(versions).toContainText(
+        'Mia’s computer cannot be reached right now. The versions are kept there.',
+      );
+      await expect(versions).not.toContainText('No versions yet');
+      await look(page, `guest-${role}-versions`);
+      await page.keyboard.press('Escape');
       await pill(page).click();
       const away = dialog(page, 'Mia’s computer is not reachable');
       await expect(away).toContainText(says);
