@@ -72,12 +72,6 @@ export class Player {
    * listens keeps what it has heard of a clip, not a list.
    */
   onAudioProblem: ((problem: AudioProblem) => void) | null = null;
-  /**
-   * What the preview has found to be missing of the picture of each file, as it was drawn or was
-   * about to be. It is known until the asset has another file, or its file is asked for anew.
-   */
-  readonly pictureLosses = new PictureLosses();
-
   private project: Project;
   private state: PlayerState = {
     playing: false,
@@ -132,6 +126,12 @@ export class Player {
     private readonly canvas: HTMLCanvasElement | OffscreenCanvas,
     project: Project,
     resolver: MediaResolver,
+    /**
+     * Where the preview keeps what it finds to be missing of the picture of each file, as it is drawn
+     * or is about to be. It is known until the asset has another file, or its file is asked for anew;
+     * whoever hands it in still has it when this player is gone and the next one takes over.
+     */
+    readonly pictureLosses = new PictureLosses(),
   ) {
     this.project = project;
     this.library = new MediaLibrary(resolver);

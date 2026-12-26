@@ -2212,7 +2212,8 @@ export class Session {
 
   attachCanvas(canvas: HTMLCanvasElement): Player {
     this.meta.player?.dispose();
-    const player = new Player(canvas, this.effectiveProject(), this.previewResolver());
+    const found = this.thumbs.pictures.files;
+    const player = new Player(canvas, this.effectiveProject(), this.previewResolver(), found);
     let last = -1;
     player.onFrame((frame) => {
       // Presence updates are throttled; a frame-accurate playhead is not needed by peers.

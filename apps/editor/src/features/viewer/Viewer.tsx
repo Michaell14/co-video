@@ -519,13 +519,19 @@ function Gizmo({ scale }: { scale: number }) {
 
 // ────────────────────────────────────────────────────────── missing media ──
 
+/** What is wrong with a file itself, and not with where it is. */
+const FILE_FAULTS: readonly PictureFault[] = ['undecodable', 'damaged', 'cut'];
+/** What is said in a sentence whose end is not to be cut off. */
+const SENTENCES: readonly PictureFault[] = ['unreadable', 'damaged', 'cut'];
+
 /** How often the picture under a running playhead is asked about, in times a second. */
 const NOTICE_HZ = 8;
 
 /**
  * One line over the picture that says why it is black, when it is black because the file of the
- * clip under the playhead is nowhere to be had or cannot be decoded here: the timeline marks such
- * clips, and without this the viewer would show nothing and say nothing. A file that is still on
+ * clip under the playhead is nowhere to be had or cannot be decoded here, or why it stands still,
+ * when the file is damaged there or ends too early: the timeline marks such clips, and without this
+ * the viewer would show nothing and say nothing. A file that is still on
  * its way counts as neither. When there are more compound clips on the frame than are drawn it says
  * that in its place, because nothing else does and no file mends it. The line is not in the way of
  * the pointer, and it is drawn again only when what it says changes: the playhead is listened to,
@@ -539,10 +545,12 @@ function MediaNotice() {
 
   useEffect(() => {
     if (!player) return;
-    const faultOf = (asset: Asset): PictureFault | null => {
+    const faultOf = (asset: Asset, at: number): PictureFault | null => {
       const held = session.media.get(asset.id);
       if (!mediaAvailable(asset, held, shared)) return held.unreadable ? 'unreadable' : 'offline';
-      return session.thumbs.fault(asset.id)?.picture ? 'undecodable' : null;
+      if (session.thumbs.fault(asset.id)?.picture) return 'undecodable';
+      const loss = asset.kind === 'video' ? session.thumbs.pictures.at(asset, at) : null;
+      return loss && (loss.cut ? 'cut' : 'damaged');
     };
     const look = () => {
       const now = pictureGapsAt(session.store.get(), Math.floor(player.getFrame()), faultOf);
@@ -583,8 +591,11 @@ function MediaNotice() {
     );
   if (!missing) return null;
   return (
-    <div className={cx('viewer__media', missing.why === 'unreadable' && 'viewer__media--long')} role="status">
-      {missing.why === 'undecodable' ? <FileWarning /> : <CircleAlert />}
+    <div
+      className={cx('viewer__media', SENTENCES.includes(missing.why) && 'viewer__media--long')}
+      role="status"
+    >
+      {FILE_FAULTS.includes(missing.why) ? <FileWarning /> : <CircleAlert />}
       <span>{pictureNotice(missing)}</span>
       {missing.within && <span className="viewer__media-in">{pictureWithin(missing)}</span>}
     </div>

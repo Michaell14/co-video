@@ -69,6 +69,14 @@
 .insp__cause .insp__linkbtn {
   margin-left: 0;
 }
+/* What to do about a file that is damaged, under what is wrong with it and in line with its words. */
+.insp__better {
+  margin: 0;
+  padding-left: 21px;
+  color: var(--fg-3);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
 /* The name of a compound clip fills its row as any other field does. */
 .insp__name {
   flex: 1;

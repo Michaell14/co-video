@@ -17,9 +17,9 @@ import {
   type Sequence,
 } from '@tandem/core';
 import type { DecoderGap } from '@tandem/engine';
-import { faultChip, soundLossChip, undecodable } from '../library/fault';
+import { faultChip, pictureLossChip, soundLossChip, undecodable } from '../library/fault';
 import { atAnotherSpeed, faultInside, faultSentence, heardInside } from './compoundLook';
-import type { SoundLossKind } from './soundLoss';
+import type { LossKind } from './pictureLoss';
 
 /** What a clip that shows a sequence is, as far as its sequence is concerned. */
 export interface CompoundFacts {
@@ -133,7 +133,11 @@ export interface ChipFacts {
   missing: boolean;
   undecodable: boolean;
   gap: DecoderGap | null;
-  soundLost: SoundLossKind | null;
+  soundLost: LossKind | null;
+  /** The picture that a file inside is without. */
+  pictureLost?: LossKind | null;
+  /** What is lost of the picture or the sound is not in the file, which was cut off. */
+  lossCut?: boolean;
   overlapping: boolean;
   /** Its speed as it is written: “Ramp”, “200%”. Null at normal speed. */
   speed: string | null;
@@ -210,12 +214,22 @@ export function chipsOf(clip: Clip, facts: CompoundFacts, more: ChipFacts): Chip
       tip: unheardSentence(clip),
       warn: true,
     });
+  if (more.pictureLost)
+    chips.push({
+      id: 'lost',
+      texts: [pictureLossChip(more.pictureLost), ''],
+      tip: more.lossCut
+        ? 'A file inside is incomplete, so a part of its picture is missing; replace the file to see it.'
+        : 'A file inside is damaged, so a part of its picture is missing; replace the file to see it.',
+      warn: true,
+    });
   if (more.soundLost)
     chips.push({
       id: 'lost',
       texts: [soundLossChip(more.soundLost), ''],
-      tip:
-        more.soundLost === 'stretch'
+      tip: more.lossCut
+        ? 'A file inside is incomplete, so a part of its sound is missing; replace the file to hear it.'
+        : more.soundLost === 'stretch'
           ? 'A stretch of the sound inside could not be decoded and is silent; replace the file to hear it.'
           : 'The sound of a clip inside stops decoding part-way and is silent from there; replace the file to hear it.',
       warn: true,

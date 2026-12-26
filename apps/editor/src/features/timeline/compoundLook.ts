@@ -369,7 +369,7 @@ export interface Stretch {
 }
 
 /** The first of the numbers `0…count` at which `is` holds, for something that holds from there on. */
-function firstWhere(count: number, is: (n: number) => boolean): number {
+export function firstWhere(count: number, is: (n: number) => boolean): number {
   let lo = 0;
   let hi = count;
   while (lo < hi) {

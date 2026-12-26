@@ -6,6 +6,8 @@
  * (`Player.onAudioProblem`), again every time the clip is played. What it said is kept here by
  * clip, one of a kind, so that the clip can say it where it lies: with a mark on the timeline, in
  * its read-out, and in the inspector. A compound clip says it of the clips inside it.
+ *
+ * Of a file that was cut off it is known before anything is played: see `soundCutOff`.
  */
 import {
   clipEnd,
@@ -18,19 +20,27 @@ import {
   type Project,
 } from '@tandem/core';
 import type { AudioProblem } from '@tandem/engine';
-import { soundsIn } from './compoundLook';
-
-/** A part of a clip's sound with sound behind it, or everything from some place on. */
-export type SoundLossKind = 'stretch' | 'rest';
+import { filesOf, soundsIn } from './compoundLook';
+import { framesOf, kindOf, type LossKind } from './pictureLoss';
 
 /** Sound a clip is without, as it is shown. */
 export interface SoundGap {
-  lost: SoundLossKind;
+  lost: LossKind;
   /** The frame of the timeline at which the silence begins, where the mixer could say. */
   frame: number | null;
   /** What the decoder said. */
   cause: string;
+  /** The file has been cut off: this part of its sound is not there at all. */
+  cut?: true;
+  /** The frame at which the clip is heard again, or its end, where that is known. */
+  to?: number;
 }
+
+/**
+ * What the mixer tells apart: a part of a clip's sound with sound behind it, or everything from some
+ * place on. A clip of which it heard nothing is one that is without the rest from its beginning.
+ */
+type SoundLossKind = Exclude<LossKind, 'all'>;
 
 const KINDS: readonly SoundLossKind[] = ['stretch', 'rest'];
 /** Seconds: two places this close are one, told apart only by the rounding on their way here. */
@@ -45,6 +55,7 @@ interface Loss {
    */
   source: number | null;
   cause: string;
+  cut?: true;
 }
 
 /** What was heard of a clip, which was of this file and played this way round then. */
@@ -101,15 +112,16 @@ export class SoundLosses {
     if (problem.reason !== 'decode-error') return false;
     const clip = speaksOf(problem, project);
     if (!clip || clip.assetId !== problem.assetId) return false;
-    // Nothing of what was asked for is, to a clip that was entered part-way, the rest of it.
-    const kind: SoundLossKind = problem.lost === 'stretch' ? 'stretch' : 'rest';
+    // Nothing of what was asked for is, to a clip that was entered part-way, the rest of it. And
+    // behind the place where a file was cut off there is nothing more, whatever was asked for.
+    const kind: SoundLossKind = problem.lost === 'stretch' && !problem.cut ? 'stretch' : 'rest';
     // The mixer plays a clip on a ramp by the clip's own clock, and says where on the timeline
     // the silence fell: the same clock gives the place in the file.
     const source =
       problem.at === undefined || clip.reverse
         ? null
         : mediaAt(clip, secondsToFrames(problem.at, project.settings) - clip.start, project);
-    const loss: Loss = { source, cause: problem.cause ?? '' };
+    const loss: Loss = { source, cause: problem.cause ?? '', ...(problem.cut && { cut: problem.cut }) };
     // A place the clip does not play, at its end or beyond, is none of the clip's sound.
     if (!plays(clip, project, loss)) return false;
     let heard = this.heard.get(clip.id);
@@ -149,7 +161,12 @@ export class SoundLosses {
       const loss = heard.losses[lost].find((l) => plays(clip, project, l));
       if (!loss) continue;
       const at = frameOf(clip, project, loss);
-      gaps.push({ lost, frame: at === null ? null : Math.min(clipEnd(clip) - 1, at), cause: loss.cause });
+      gaps.push({
+        lost,
+        frame: at === null ? null : Math.min(clipEnd(clip) - 1, at),
+        cause: loss.cause,
+        ...(loss.cut && { cut: loss.cut }),
+      });
     }
     return gaps.length ? gaps : NONE;
   }
@@ -168,7 +185,8 @@ export class SoundLosses {
           if (frame !== null && lost === 'rest') frame = Math.max(from, frame);
           if (frame !== null && (frame < from || frame >= to)) continue;
           const known = first[lost];
-          if (!known || earlier(frame, known.frame)) first[lost] = { lost, frame, cause: loss.cause };
+          if (!known || earlier(frame, known.frame))
+            first[lost] = { lost, frame, cause: loss.cause, ...(loss.cut && { cut: loss.cut }) };
           break;
         }
       }
@@ -224,6 +242,35 @@ function speaksOf(problem: AudioProblem, project: Project): Clip | undefined {
   return soundsIn(project, clip).find((heard) => heard.voice.key === problem.key)?.voice.clip;
 }
 
-/** The graver of what a clip is without, which is what its one mark on the timeline says. */
+/**
+ * The sound a clip is without because its file was cut off, on the timeline `project` shows. `endOf`
+ * says where the sound of a file ends that was, in seconds as clips count them, and null for one that
+ * is whole. Of a compound clip it is where the first clip heard through it falls silent for that.
+ */
+export function soundCutOff(
+  clip: Clip,
+  project: Project,
+  endOf: (assetId: ID) => number | null,
+): SoundGap | null {
+  if (clip.type !== 'audio') return null;
+  const gapOf = (c: Clip, start: number, end: number): SoundGap | null => {
+    const ends = c.assetId ? endOf(c.assetId) : null;
+    const silent = ends === null ? null : framesOf(c, project, ends, Infinity);
+    const [from, to] = silent ? [Math.max(start, silent.from), Math.min(end, silent.to)] : [0, 0];
+    return to > from ? { lost: 'stretch', frame: from, to, cause: '', cut: true } : null;
+  };
+  let first: SoundGap | null = null;
+  if (clip.seqId == null) first = gapOf(clip, clip.start, clipEnd(clip));
+  else {
+    if (![...filesOf(project, clip)].some((id) => endOf(id) !== null)) return null;
+    for (const { voice, from, to } of soundsIn(project, clip)) {
+      const gap = gapOf(voice.clip, from, to);
+      if (gap && (!first || gap.frame! < first.frame!)) first = gap;
+    }
+  }
+  return first && { ...first, lost: kindOf(first.frame!, first.to!, clip.start, clipEnd(clip)) };
+}
+
+/** The gravest of what a clip is without, which is what its one mark on the timeline says. */
 export const gravest = (gaps: readonly SoundGap[]): SoundGap | null =>
-  gaps.find((gap) => gap.lost === 'rest') ?? gaps[0] ?? null;
+  gaps.find((gap) => gap.lost !== 'stretch') ?? gaps[0] ?? null;

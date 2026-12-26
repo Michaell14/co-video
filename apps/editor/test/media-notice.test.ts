@@ -80,6 +80,35 @@ describe('the picture that is missing', () => {
     expect(said(add(f.p, f.v1, 'lost', 0), 10)).toBe('Media offline: lost.mp4 can no longer be read');
   });
 
+  it('says it of a file that is damaged, or was cut off, only where it has no picture', () => {
+    const f = fixture();
+    // The second half second of one file, and all of another from its first second on.
+    const at = (a: Asset, second: number): PictureFault | null =>
+      a.id === 'fine' && second >= 0.5 && second < 1
+        ? 'damaged'
+        : a.id === 'odd' && second >= 1
+          ? 'cut'
+          : null;
+    let p = add(f.p, f.v1, 'fine', 0);
+    p = add(p, f.v1, 'odd', 60, { reverse: true });
+    const line = (frame: number) => {
+      const { missing } = pictureGapsAt(p, frame, at);
+      return missing && pictureNotice(missing, null);
+    };
+    expect([14, 15, 29, 30].map(line)).toEqual([
+      null,
+      'fine.mp4 is damaged here: this part has no picture',
+      'fine.mp4 is damaged here: this part has no picture',
+      null,
+    ]);
+    // Backwards the end of the file comes first.
+    expect([60, 89, 90].map(line)).toEqual([
+      'odd.mp4 is incomplete: this part of it is missing',
+      'odd.mp4 is incomplete: this part of it is missing',
+      null,
+    ]);
+  });
+
   it('speaks for the topmost of several, and looks past clips that have a picture or need no file', () => {
     const f = fixture();
     let p = add(f.p, f.v1, 'odd', 0);

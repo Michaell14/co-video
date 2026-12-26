@@ -40,6 +40,7 @@ import { crumbsShown } from '../src/features/timeline/crumbTrail';
 import { drawLane } from '../src/features/timeline/laneCanvas';
 import { tileTime } from '../src/features/timeline/laneTimes';
 import type { TimelineMedia } from '../src/features/timeline/mediaCache';
+import { PictureMarks } from '../src/features/timeline/pictureLoss';
 import { compound, staged } from './compound-stage';
 
 /** The same numbers from 0 to 1 every time, for projects put together by chance. */
@@ -697,10 +698,15 @@ describe('what the look of a compound clip costs', () => {
       { get: (t, key) => t[key] ?? (() => {}), set: () => true },
     ) as unknown as CanvasRenderingContext2D;
     const still = { width: 160, height: 90 };
+    // A stretch of the file behind every clip has no picture.
+    const marks = new PictureMarks(() => {});
+    marks.files.lose('x', { from: 1, to: 2 });
     const media = {
       film: { viewing() {}, get: () => still },
       wave: { get: waveOf },
       poster: () => still,
+      pictureLost: (c: Clip, on: Project) => marks.of(c, on),
+      soundLost: () => [],
     } as unknown as TimelineMedia;
     const lane = (track: ID) => clipsOnTrack(p, track);
     const none = new Set<string>();

@@ -129,6 +129,7 @@ import {
   Withheld,
 } from './controls';
 import { useLiveClips, useLiveSelect, usePlayheadTick } from './live';
+import { endTogether, PictureTrouble } from './PictureTrouble';
 import { ProjectSettingsForm } from './ProjectSettings';
 import { RampChips, RampGraph, type RampGraphHandle } from './RampGraph';
 import { besideOf, pointAt, rampRange, removePoint, shownPoints, type RampRange } from './rampPoints';
@@ -303,6 +304,7 @@ function ClipSection({ clips, settings: s }: { clips: Clip[]; settings: ProjectS
         </Row>
       )}
       {file && <MediaTrouble assetId={file} clips={clips} />}
+      <PictureTrouble clips={clips} />
       <Row label="Start">
         <TimecodeField
           value={Math.min(...clips.map((c) => c.start))}
@@ -509,10 +511,16 @@ function MediaTrouble({ assetId, clips }: { assetId: string; clips: Clip[] }) {
   const whole = offline || undecodable.picture || undecodable.sound;
   // Sound that is lost in part, of clips that have their sound otherwise.
   const project = session.effectiveProject();
+  const said = endTogether(session.thumbs, clips, project);
   const gaps =
     offline || undecodable.sound
       ? []
-      : clips.flatMap((clip) => session.thumbs.soundLost(clip, project).map((gap) => ({ clip, gap })));
+      : clips.flatMap((clip) =>
+          session.thumbs
+            .soundLost(clip, project)
+            .filter((gap) => !gap.cut || !said.has(clip.id))
+            .map((gap) => ({ clip, gap })),
+        );
   // Beside more than one sound clip, the sentence says which of them it is about.
   const several = clips.filter((c) => c.type === 'audio').length > 1;
   return (
@@ -539,10 +547,14 @@ function MediaTrouble({ assetId, clips }: { assetId: string; clips: Clip[] }) {
       {gaps.map(({ clip, gap }) => {
         const timecode = gap.frame === null ? null : formatTimecode(gap.frame, project.settings);
         return (
-          <p key={`${clip.id} ${gap.lost}`} className="insp__trouble" data-sound-lost={gap.lost}>
+          <p
+            key={`${clip.id} ${gap.lost}${gap.cut ? ' cut' : ''}`}
+            className="insp__trouble"
+            data-sound-lost={gap.lost}
+          >
             <TriangleAlert />
             <span>
-              {soundLossNotice(gap.lost, several ? clipName(clip) : null)}
+              {soundLossNotice(gap.lost, several ? clipName(clip) : null, gap.cut)}
               {gap.frame !== null && (
                 <span className="insp__cause">
                   At{' '}

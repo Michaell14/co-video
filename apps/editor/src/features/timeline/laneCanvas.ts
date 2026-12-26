@@ -113,12 +113,30 @@ export function drawLane(
       ctx.fillStyle = theme.thumbShade;
       ctx.fillRect(visL, top, visR - visL, th);
     }
-    for (const empty of empties) drawEmpty(ctx, empty, { x0, visL, visR, top, bodyH, ppf }, theme);
+    for (const empty of empties)
+      drawHatched(ctx, empty, { x0, visL, visR, top, bodyH, ppf }, theme.emptyShade, theme.emptyHatch);
+    for (const lost of lostStretches(clip, project, media))
+      drawHatched(ctx, lost, { x0, visL, visR, top, bodyH, ppf }, theme.lostShade, theme.lostHatch);
     ctx.restore();
   }
 }
 
 const NOTHING: readonly Stretch[] = [];
+
+/**
+ * The stretches of a clip, counted from its start, that are known to have no picture, or no sound
+ * because their file was cut off. A stretch of sound that did not decode is only known to begin
+ * somewhere, and the waveform is flat there.
+ */
+function lostStretches(clip: Clip, project: Project, media: TimelineMedia): readonly Stretch[] {
+  const lost =
+    clip.type === 'audio'
+      ? media
+          .soundLost(clip, project)
+          .flatMap(({ frame, to }) => (frame !== null && to !== undefined ? { from: frame, to } : []))
+      : media.pictureLost(clip, project);
+  return lost.map(({ from, to }) => ({ from: from - clip.start, to: to - clip.start }));
+}
 
 /** Where a clip lies on the canvas, and the part of it that is painted. */
 interface Body {
@@ -184,20 +202,32 @@ function drawInside(
   ctx.restore();
 }
 
-/** How far apart the lines lie that mark a stretch of a compound clip with nothing in it, in pixels. */
+/** How far apart the lines lie that mark a stretch of a clip with nothing in it, in pixels. */
 const HATCH = 7;
+/** A stretch is marked at least this wide, in pixels: a second of a long film is less than one. */
+const LEAST_MARK = 2;
 
-/** Mark a stretch of a compound clip that shows nothing: slanting lines, which move with the clip. */
-function drawEmpty(ctx: CanvasRenderingContext2D, empty: Stretch, g: Body, theme: CanvasTheme): void {
-  const left = Math.max(g.visL, g.x0 + empty.from * g.ppf);
-  const right = Math.min(g.visR, g.x0 + empty.to * g.ppf);
+/**
+ * Mark a stretch of a clip that shows nothing: slanting lines, which move with the clip. That is a
+ * part of a compound clip with nothing inside, or one of which the file has no picture.
+ */
+function drawHatched(
+  ctx: CanvasRenderingContext2D,
+  stretch: Stretch,
+  g: Body,
+  shade: string,
+  hatch: string,
+): void {
+  const from = g.x0 + stretch.from * g.ppf;
+  const left = Math.max(g.visL, from);
+  const right = Math.min(g.visR, Math.max(from + LEAST_MARK, g.x0 + stretch.to * g.ppf));
   if (right <= left) return;
   const { top, bodyH: height } = g;
   ctx.save();
   ctx.beginPath();
   ctx.rect(left, top, right - left, height);
   ctx.clip();
-  ctx.fillStyle = theme.emptyShade;
+  ctx.fillStyle = shade;
   ctx.fillRect(left, top, right - left, height);
   ctx.beginPath();
   // The lines are counted from the start of the clip, so that they do not swim as the view scrolls.
@@ -205,7 +235,7 @@ function drawEmpty(ctx: CanvasRenderingContext2D, empty: Stretch, g: Body, theme
     ctx.moveTo(x, top);
     ctx.lineTo(x - height, top + height);
   }
-  ctx.strokeStyle = theme.emptyHatch;
+  ctx.strokeStyle = hatch;
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.restore();
