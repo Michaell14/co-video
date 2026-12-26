@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Project } from '@tandem/core';
 import { MEDIA, clip, put, stage } from '../../core/test/compound-helpers';
-import { Player } from '../src/player';
+import { Player, type PlayerOptions } from '../src/player';
 import type { AudioGraph } from '../src/audio/graph';
 import { Sound } from '../src/audio/sound';
 import type { SoundPieces } from '../src/audio/pieces';
@@ -94,9 +94,9 @@ afterEach(() => {
 
 const film = (): Project => put(stage(), clip('m', 'audio', 'a1', 0, 3000));
 
-function player(project = film()) {
+function player(project = film(), options?: PlayerOptions) {
   const canvas = { addEventListener() {}, removeEventListener() {} } as unknown as HTMLCanvasElement;
-  return new Player(canvas, project, async () => null);
+  return new Player(canvas, project, async () => null, undefined, options);
 }
 const insides = (p: Player) => p as unknown as { graph: AudioGraph; pieces: SoundPieces };
 /** Time passes for the page and for the sound, a sixtieth of a second and an animation frame at a time. */
@@ -177,6 +177,24 @@ describe('a step', () => {
       await on(1 / 30);
     }
     expect(heard()).toHaveLength(before);
+    p.dispose();
+  });
+
+  it('is of the file as it is by now, when that has only just come', async () => {
+    const p = player();
+    p.step(1);
+    await on(0.2);
+    p.step(1);
+    await on(0.2);
+    const before = drawn.length;
+    // What has been drawn holds for the frames beside it as well.
+    p.step(-1);
+    await on(0.2);
+    expect(drawn).toHaveLength(before);
+    p.refreshAsset(MEDIA.id);
+    p.step(1);
+    await on(0.2);
+    expect(drawn.length).toBeGreaterThan(before);
     p.dispose();
   });
 
@@ -352,6 +370,39 @@ describe('the playhead that is dragged', () => {
     p.dispose();
   });
 
+  it('is over when what is marked is played, or what is around it', async () => {
+    const p = player();
+    p.setRange({ in: 90, out: 200 });
+    for (const play of [() => p.playRange(), () => p.playAround(), () => p.shuttle(1)]) {
+      p.scrub(100);
+      p.scrub(130);
+      await on(0.1);
+      play();
+      expect(p.getState()).toMatchObject({ playing: true, scrubbing: false });
+      await on(0.1);
+      const before = heard().length;
+      p.scrub(260);
+      await on(0.2);
+      expect(heard()).toHaveLength(before);
+      p.scrub(null);
+      p.pause();
+    }
+    p.dispose();
+  });
+
+  it('does not begin to play when it is let go of, once playing was stopped meanwhile', async () => {
+    const p = player();
+    p.play();
+    await on(0.1);
+    p.scrub(300);
+    p.toggle();
+    expect(p.getState()).toMatchObject({ playing: true, scrubbing: false });
+    p.toggle();
+    p.scrub(null);
+    expect(p.getState().playing).toBe(false);
+    p.dispose();
+  });
+
   it('is left at rest where it was at rest', async () => {
     const p = player();
     p.scrub(100);
@@ -361,6 +412,13 @@ describe('the playhead that is dragged', () => {
     expect(p.getFrame()).toBe(100);
     p.scrub(null);
     expect(p.getState().playing).toBe(false);
+    // Nobody listens to where the playhead is put after that.
+    const before = heard().length;
+    for (const frame of [200, 230, 260]) {
+      p.seek(frame);
+      await on(0.1);
+    }
+    expect(heard()).toHaveLength(before);
     p.dispose();
   });
 
@@ -431,6 +489,15 @@ describe('a key that is held to creep', () => {
     p.dispose();
   });
 
+  it('stays where it is when it is stopped before anything of it was drawn', () => {
+    const p = player();
+    p.seek(100);
+    p.play(0.25);
+    p.pause();
+    expect(p.getFrame()).toBe(100);
+    p.dispose();
+  });
+
   it('does not come round from the other end, and gives way to what is played', async () => {
     const p = player();
     p.seek(1);
@@ -447,6 +514,35 @@ describe('a key that is held to creep', () => {
     // Not what is stopped by letting go of the key.
     p.creep(0);
     expect(p.getState().playing).toBe(true);
+    p.dispose();
+  });
+
+  it('ends on the last frame of a file, and does not begin it again', async () => {
+    const p = player(put(stage(), clip('m', 'audio', 'a1', 0, 30)), { stays: true });
+    p.seek(28);
+    p.creep(1);
+    await on(1);
+    expect(p.getFrame()).toBe(29);
+    expect(p.getState().playing).toBe(false);
+    p.dispose();
+  });
+});
+
+describe('the files that are held open', () => {
+  it('are let go of, picture and sound, but for the one that is looked at', () => {
+    const p = player();
+    p.play();
+    p.pause();
+    vi.spyOn(p.library, 'held').mockReturnValue(['a', 'b', 'c']);
+    const gone: string[] = [];
+    vi.spyOn(insides(p).graph, 'forget').mockImplementation((id) => void gone.push(`sound of ${id}`));
+    (p as unknown as { sources: { release: (id: string) => void } }).sources.release = (id) =>
+      void gone.push(`picture of ${id}`);
+    p.releaseFiles('b');
+    expect(gone).toEqual(['sound of a', 'picture of a', 'sound of c', 'picture of c']);
+    gone.length = 0;
+    p.releaseFiles();
+    expect(gone).toHaveLength(6);
     p.dispose();
   });
 });

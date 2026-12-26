@@ -201,6 +201,17 @@ describe('playing around the playhead', () => {
     expect(p.getFrame()).toBe(100);
   });
 
+  it('goes round when Loop is on, as far behind the playhead as in front of it', () => {
+    const p = player();
+    p.setLoop(true);
+    p.seek(100);
+    p.playAround(0.5);
+    const seen = on(p, 200);
+    expect([Math.min(...seen), Math.max(...seen)]).toEqual([85, 115]);
+    p.pause();
+    expect(p.getFrame()).toBe(100);
+  });
+
   it('stays within the timeline', () => {
     const p = player();
     p.seek(10);

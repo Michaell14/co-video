@@ -74,8 +74,9 @@ describe('which piece goes where', () => {
     expect(told(marked(2, 5), line(null, 60))).toBe('0: 3-5, late 30');
     // Inside a compound clip the timeline begins where its contents do.
     expect(told(marked(2, 5), line(null, 120), false, 60)).toBe('60: 3-5, late 30');
-    // An end before that beginning is none.
+    // An end before that beginning is none, and neither is one that lies on it.
     expect(told(marked(2, 5), line(null, 40), false, 60)).toBe('77: 2-5');
+    expect(told(marked(2, 5), line(null, 60), false, 60)).toBe('77: 2-5');
   });
 
   it('is exactly as long as what is marked on the timeline', () => {
@@ -103,6 +104,19 @@ describe('which piece goes where', () => {
     expect(told(still, line(null, 60))).toBe('0: 0-2, late 90');
   });
 
+  it('knows whether a mark of the timeline had a part in it: those are used up then', () => {
+    const still = { ...marked(null, null), length: 0, still: true };
+    const used = (src: FilePoints, range: MarkedRange | null, insert = false) =>
+      threePoints(src, range, 77, 0, FPS, insert).marked;
+    for (const src of [still, marked(2, 5)]) {
+      expect(used(src, null)).toBe(false);
+      expect(used(src, line(30, null))).toBe(true);
+      expect(used(src, line(null, 120))).toBe(true);
+      expect(used(src, line(30, 90))).toBe(true);
+      expect(used(src, line(null, 120), true)).toBe(false);
+    }
+  });
+
   it('needs a place to make room, and no end', () => {
     expect(told(marked(2, 5), line(null, 120), true)).toBe('77: 2-5');
     expect(told(marked(2, 5), line(30, null), true)).toBe('30: 2-5');
@@ -114,6 +128,10 @@ describe('which piece goes where', () => {
     expect(pointsOf(file, { in: 12, out: 14, at: null })).toEqual(marked(null, 10));
     expect(pointsOf(file, { in: 2, out: 14, at: null })).toEqual(marked(2, 10));
     expect(pointsOf(file, undefined)).toEqual(marked(null, null));
+    // One that lies on the end of the file has nothing behind it, and an out point at the in point nothing in front.
+    expect(pointsOf(file, { in: 10, out: null, at: null })).toEqual(marked(null, null));
+    expect(pointsOf(file, { in: 3, out: 3, at: null })).toEqual(marked(3, null));
+    expect(pointsOf(file, { in: null, out: 4, at: null })).toEqual(marked(null, 4));
     expect(pointsOf(asset('s', { kind: 'image', duration: 0 }), { in: 1, out: 2, at: null })).toEqual({
       in: null,
       out: null,
@@ -250,8 +268,11 @@ describe('which track is meant', () => {
   });
 
   it('is a free one above the film for what goes on top', () => {
-    const { p, v2, v3, title } = stage();
+    const { p, v1, v2, v3, title } = stage();
     expect(freeOnTop(p, 0, 60)).toBe(v2.id);
+    // Right in front of the shot on V2 and right behind it that shot covers nothing.
+    expect(freeOnTop(p, 60, 120)).toBe(v2.id);
+    expect(freeOnTop(p, 180, 240)).toBe(v1.id);
     // V1 has room there, and the shot above would cover it.
     expect(freeOnTop(p, 130, 170)).toBeNull();
     const untitled = applyEdits(p, [{ op: 'removeClip', id: title }]);
@@ -276,10 +297,16 @@ describe('what the buttons say', () => {
     expect(over([high.id], line(30, null))).toBe('Overwrite on V2 from the in point.');
     expect(over([], line(null, 90))).toBe('Overwrite on V1 up to the out point.');
     expect(over([], line(30, 90))).toBe('Overwrite on V1 between in and out.');
+    // An out point where the timeline begins ends nothing.
+    expect(over([], line(null, 0))).toBe('Overwrite on V1 from the playhead.');
     const named = applyEdits(p, [{ op: 'updateTrack', id: v1.id, patch: { name: 'Interview' } }]);
     expect(over([], null, named)).toBe('Overwrite on Interview from the playhead.');
     const song = asset('song', { kind: 'audio', hasVideo: false });
     expect(overwriteHint(p, song, [], null)).toBe('Add on a free audio track.');
+    // A file that ought to have a picture and has none is a sound.
+    expect(overwriteHint(p, asset('voice', { hasVideo: false }), [], null)).toBe(
+      'Add on a free audio track.',
+    );
     expect(overwriteHint(p, song, [music.id], null)).toBe('Overwrite on A3 from the playhead.');
     expect(insertHint(line(null, 90))).toBe('Insert at the playhead. What follows moves along.');
     expect(insertHint(line(30, 90))).toBe('Insert at the in point. What follows moves along.');

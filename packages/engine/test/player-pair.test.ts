@@ -10,6 +10,8 @@ import { Player, type PicturePair } from '../src/player';
 
 /** What the player has asked its compositor and its files for. */
 const seen = vi.hoisted(() => ({
+  /** The widest canvas the graphics card has. */
+  widest: 8192,
   drawn: [] as { frame: number; half: 0 | 1 | undefined }[],
   blank: [] as number[],
   named: [] as string[][],
@@ -22,7 +24,9 @@ vi.mock('../src/gl/compositor', () => ({
   Compositor: class {
     canvas = { width: 0, height: 0 };
     glx = {
-      caps: { maxTextureSize: 8192 },
+      get caps() {
+        return { maxTextureSize: seen.widest };
+      },
       get contextLost() {
         return seen.lost;
       },
@@ -64,7 +68,7 @@ let ticks: ((t: number) => void)[] = [];
 let made: Player[] = [];
 
 beforeEach(() => {
-  Object.assign(seen, { drawn: [], blank: [], named: [], settled: true, lost: false });
+  Object.assign(seen, { widest: 8192, drawn: [], blank: [], named: [], settled: true, lost: false });
   ticks = [];
   made = [];
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'performance'] });
@@ -126,6 +130,19 @@ describe('two pictures in place of the timeline', () => {
     expect(canvas(p)).toEqual([960, 540]);
     expect(p.getFrame()).toBe(30);
     expect(told).toEqual([true, false]);
+  });
+
+  it('have room on the canvas also where the graphics card has none as wide as both', () => {
+    seen.widest = 1000;
+    const p = player();
+    p.setViewport(1920, 1080, 1, { w: 960, h: 540 });
+    p.setQuality(1);
+    const { width, height } = film.settings;
+    p.showPair(pairAt(99, 0));
+    pass();
+    const [w, h] = canvas(p);
+    expect(w).toBeLessThanOrEqual(1000);
+    expect(w / 2 / h).toBeCloseTo(width / height, 1);
   });
 
   it('are drawn once each for every change, and not for the time that passes', () => {
