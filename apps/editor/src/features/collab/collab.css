@@ -143,6 +143,17 @@
   flex: none;
   margin-top: 2px;
 }
+/* What happened to a comment while somebody writes about it. */
+.comment__note {
+  color: var(--fg-2);
+  font-size: var(--text-xs);
+}
+.comment__note + .comment__text {
+  margin-top: 4px;
+}
+.comment__replybox .comment__note:not(:empty) {
+  margin-top: 8px;
+}
 /* Each action is a target of its own; the first one's label keeps to the comment's left edge. */
 .comment__actions {
   display: flex;

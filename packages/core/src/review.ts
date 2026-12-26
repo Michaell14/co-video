@@ -97,6 +97,16 @@ function readComment(
   };
 }
 
+/** A comment that was taken out of the document, as the document held it: see `ReviewStore.remove`. */
+export interface RemovedComment {
+  id: ID;
+  posted: unknown;
+  fields: [key: string, value: unknown][];
+  replies: [key: string, value: unknown][];
+  /** Where it had been moved to, if it had been. */
+  frame: number | null;
+}
+
 export class ReviewStore {
   readonly doc: Y.Doc;
   private readonly yComments: Y.Map<unknown>;
@@ -280,19 +290,65 @@ export class ReviewStore {
     }
   }
 
-  remove(id: ID): void {
+  /**
+   * The connection that last resolved this comment or opened it again, by the number its presence
+   * goes by. Null for one that is as it was posted.
+   */
+  settledBy(id: ID): number | null {
+    const said = this.yFields._map.get(`${id}/resolved`);
+    return said && !said.deleted ? said.id.client : null;
+  }
+
+  /**
+   * Take a comment out of the document with everything that belongs to it. What was taken is
+   * returned, for `putBack`; null when there was no such comment.
+   */
+  remove(id: ID): RemovedComment | null {
+    if (!this.yComments.has(id)) return null;
+    const taken: RemovedComment = {
+      id,
+      posted: this.yComments.get(id),
+      fields: [],
+      replies: [],
+      frame: null,
+    };
     this.doc.transact(() => {
       this.yComments.delete(id);
-      for (const field of FIELDS) this.yFields.delete(`${id}/${field}`);
+      for (const field of FIELDS) {
+        const key = `${id}/${field}`;
+        if (this.yFields.has(key)) taken.fields.push([key, this.yFields.get(key)]);
+        this.yFields.delete(key);
+      }
       const places: number[] = [];
-      this.eachMove((moved, _frame, place) => {
-        if (moved === id) places.push(place);
+      this.eachMove((moved, frame, place) => {
+        if (moved !== id) return;
+        places.push(place);
+        taken.frame = frame;
       });
       this.dropMoves(places);
       for (const key of Array.from(this.yReplies.keys())) {
-        if (commentOf(key) === id) this.yReplies.delete(key);
+        if (commentOf(key) !== id) continue;
+        taken.replies.push([key, this.yReplies.get(key)]);
+        this.yReplies.delete(key);
       }
     });
+    return taken;
+  }
+
+  /**
+   * Put a comment that `remove` has taken out back as it was: under its own id, with its replies,
+   * at the frame it stood at. A reply that somebody sent before they heard that it had gone is
+   * found again with it. False when it is there again already.
+   */
+  putBack({ id, posted, fields, replies, frame }: RemovedComment): boolean {
+    if (this.yComments.has(id)) return false;
+    this.doc.transact(() => {
+      this.yComments.set(id, posted);
+      for (const [key, value] of fields) this.yFields.set(key, value);
+      for (const [key, value] of replies) this.yReplies.set(key, value);
+      if (frame !== null) this.yFrames.push([[id, frame]]);
+    });
+    return true;
   }
 
   destroy(): void {

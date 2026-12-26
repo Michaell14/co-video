@@ -55,6 +55,7 @@ import {
   type Server,
   type Trouble,
 } from './api';
+import { moveDrafts } from '../features/collab/drafts';
 import { retimeView, withFrameRate } from '../features/inspector/frameRate';
 import { TimelineMedia } from '../features/timeline/mediaCache';
 import { Departed } from './departed';
@@ -372,6 +373,9 @@ export class Session {
   private constructor(readonly id: string) {
     this.letGo = holdOpen(id);
     this.store = new ProjectStore(this.doc);
+    // What somebody adds to either document is signed with one number, the one presence goes by, so
+    // the others can tell who did it (`authorOf`).
+    this.reviewDoc.clientID = this.doc.clientID;
     this.review = new ReviewStore(this.reviewDoc);
     this.awareness = new Awareness(this.doc);
     this.peers = new PeerList(this.awareness);
@@ -1455,8 +1459,9 @@ export class Session {
     return true;
   }
 
-  /** Merge both documents, as this session has them, into what is stored under another id. */
+  /** Merge both documents, as this session has them, into what is stored under another id. Drafts go along. */
   private async carryDocs(to: string): Promise<void> {
+    moveDrafts(this.id, to);
     await mergeStored(to, 'project', this.doc);
     await mergeStored(to, 'review', this.reviewDoc);
   }
