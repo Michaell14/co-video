@@ -701,7 +701,15 @@ test.describe('picture and sound that have come apart', () => {
     // Its file has nothing before its start: the reason is given, with the other way.
     await expect(toast(page, 'not enough of the file')).toBeVisible();
     expect((await clip(page, sound)).start).toBe(5);
+    // Selected with its picture: both are as long, and they begin and end at different places.
+    const timing = page.locator('.insp');
+    await select(page, [sound, picture]);
+    await expect(timing.getByLabel('Duration', { exact: true })).toHaveValue('00:00:04:00');
+    await expect(timing.getByLabel('Start', { exact: true })).toHaveValue('—');
+    await expect(timing.locator('.insp__read').first()).toHaveText('—');
     await select(page, [picture]);
+    await expect(timing.getByLabel('Start', { exact: true })).toHaveValue('00:00:00:00');
+    await expect(timing.locator('.insp__read').first()).toHaveText('00:00:04:00');
     await page.keyboard.press('Control+k');
     const palette = page.getByRole('dialog', { name: 'Command palette' });
     await palette.getByLabel('Search commands').fill('move into sync');

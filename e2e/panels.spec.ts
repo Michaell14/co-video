@@ -294,6 +294,11 @@ test.describe('inspector', () => {
 
     // Several clips take one length in one step.
     await select(page, [dusk.id, fractal.id, aurora.id]);
+    // They begin and end at different places. That is said as of every other value they do not share.
+    await expect(duration).toHaveValue('00:00:04:00');
+    await expect(start).toHaveValue('—');
+    const end = inspector(page).locator('.row', { hasText: 'End' }).locator('.insp__read');
+    await expect(end).toHaveText('—');
     await enter(duration, '3:00');
     expect(await layout(page)).toEqual(
       expect.arrayContaining(['V1:dusk.mp4@0+90', 'V1:fractal.mp4@120+90', 'V1:aurora.mp4@240+90']),

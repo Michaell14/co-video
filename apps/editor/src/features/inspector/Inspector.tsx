@@ -297,6 +297,10 @@ function ClipSection({ clips, settings: s }: { clips: Clip[]; settings: ProjectS
   // A compound clip has the name of what it shows, which is written with what else there is to say
   // of that. It has none but its own where that no longer exists.
   const named = useLiveSelect((p) => isCompound(first) && sequenceOf(p, first.seqId ?? '') !== null);
+  // Start and end stand for every clip that is selected, as the length does: of a shot whose sound is
+  // out of step with it, the start of the one and the end of the other are not its length apart.
+  const end = clipEnd(first);
+  const ends = clips.some((c) => clipEnd(c) !== end);
   return (
     <Section id="clip" title="Clip">
       {/* A title is known by its text, which is what the timeline shows for it. */}
@@ -317,6 +321,7 @@ function ClipSection({ clips, settings: s }: { clips: Clip[]; settings: ProjectS
       <Row label="Start">
         <TimecodeField
           value={Math.min(...clips.map((c) => c.start))}
+          mixed={clips.some((c) => c.start !== first.start)}
           fps={s}
           onCommit={(frame) => cmd.moveTo(frame, ids)}
           ariaLabel="Start"
@@ -333,7 +338,7 @@ function ClipSection({ clips, settings: s }: { clips: Clip[]; settings: ProjectS
         />
       </Row>
       <Row label="End">
-        <span className="mono insp__read">{formatTimecode(Math.max(...clips.map(clipEnd)), s)}</span>
+        <span className="mono insp__read">{ends ? '—' : formatTimecode(end, s)}</span>
       </Row>
     </Section>
   );
