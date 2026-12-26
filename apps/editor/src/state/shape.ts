@@ -1,6 +1,6 @@
 /**
- * What happens when the frame of the project gets another shape: the titles are made to fit, and
- * whoever changed it is told of the clips that leave part of the frame free. All ways to change the
+ * What happens when the frame of the project gets another shape: the titles are made to fit, a logo
+ * keeps its corner (see `overlays.ts`), and whoever changed it is told of the clips that leave part of the frame free. All ways to change the
  * size of the frame go through `setFrame`. The rest are functions of the project, which plan and
  * write nothing.
  */
@@ -26,6 +26,7 @@ import {
   type TitlePlace,
 } from '@tandem/engine';
 import type { Session } from '../session/session';
+import { overlayEdits } from './overlays';
 
 export const frameOf = (p: Project): FrameShape => ({
   width: p.settings.width,
@@ -145,7 +146,7 @@ export function frameEdits(
     now.width === width && now.height === height ? [] : [{ op: 'settings', patch: { width, height } }];
   if (alike(from, to, 0.001)) return edits.length ? { edits, titles: 0 } : null;
   const titles = titleEdits(p, to, from);
-  return { edits: [...edits, ...titles.edits], titles: titles.fitted };
+  return { edits: [...edits, ...titles.edits, ...overlayEdits(p, to, from)], titles: titles.fitted };
 }
 
 // ─────────────────────────────────────────────────── clips that leave bars ──
