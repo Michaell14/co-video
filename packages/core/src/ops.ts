@@ -407,19 +407,59 @@ export function rippleShift(
   return edits;
 }
 
+/** The clips an insert at a frame has to do with: those it cuts in two there, and those that move on. */
+export interface InsertedInto {
+  cut: Clip[];
+  behind: Clip[];
+}
+
 /**
- * Insert edit: open a gap of `length` frames at `frame` on the given tracks, splitting any clip that
- * straddles the insertion point.
+ * What an insert at `frame` does to the clips of `trackIds` when something is laid down on the
+ * tracks `onto`. Whatever begins there or later moves on. A clip that lies across the frame is cut
+ * only where it has to be: on a track that something is laid down on, because it is in the way, and
+ * where it is linked to a clip that is cut or moves on, because the two would come apart. Music,
+ * a title or an overlay with its own sound that lies across is in neither list: it stays as it is.
  */
-export function openGap(p: Project, trackIds: Iterable<ID>, frame: number, length: number): Edit[] {
+export function insertedInto(
+  p: Project,
+  trackIds: Iterable<ID>,
+  frame: number,
+  onto: Iterable<ID>,
+): InsertedInto {
+  const lands = new Set(onto);
+  const [across, behind]: Clip[][] = [[], []];
+  for (const trackId of new Set(trackIds)) {
+    for (const c of clipsOnTrack(p, trackId)) {
+      if (clipEnd(c) > frame) (c.start < frame ? across : behind).push(c);
+    }
+  }
+  const inTheWay = across.filter((c) => lands.has(c.trackId));
+  const links = new Set([...inTheWay, ...behind].flatMap((c) => c.linkId ?? []));
+  return { cut: across.filter((c) => lands.has(c.trackId) || (c.linkId && links.has(c.linkId))), behind };
+}
+
+/**
+ * Insert edit: open a gap of `length` frames at `frame` on the given tracks, for something that is
+ * laid down on those in `onto`. What lies across the frame is cut in two only where it has to be
+ * (see `insertedInto`).
+ */
+export function openGap(
+  p: Project,
+  trackIds: Iterable<ID>,
+  frame: number,
+  length: number,
+  onto: Iterable<ID>,
+): Edit[] {
   const edits: Edit[] = [];
   const cuts = noCuts();
-  for (const trackId of new Set(trackIds)) {
+  const tracks = new Set(trackIds);
+  const inTwo = new Set(insertedInto(p, tracks, frame, onto).cut);
+  for (const trackId of tracks) {
     for (const c of clipsOnTrack(p, trackId)) {
       if (clipEnd(c) <= frame) continue;
       if (c.start >= frame) {
         edits.push({ op: 'updateClip', id: c.id, patch: { start: c.start + length } });
-      } else {
+      } else if (inTwo.has(c)) {
         const two = cutInTwo(p, c, frame, cuts);
         two.right.start = frame + length;
         edits.push(...two.edits);
@@ -1796,7 +1836,8 @@ export function setRamp(p: Project, ids: ID[], change: RampChange, free = false)
 
 /**
  * Freeze frame: hold the picture under `frame` for `hold` frames. Everything from `frame` onwards
- * ripples right on every unlocked track (so sync is kept), and a still copy of the clip — same
+ * ripples right on every unlocked track (so sync is kept; what lies across it on another track
+ * stays whole, see `insertedInto`), and a still copy of the clip — same
  * look, no motion, no sound — fills the gap. The clip is a video clip with media, or the picture
  * of a compound clip.
  */
@@ -1813,7 +1854,7 @@ export function freezeFrame(p: Project, clipId: ID, frame: number, hold: number)
   const unlocked = Object.values(p.tracks)
     .filter((t) => !t.locked)
     .map((t) => t.id);
-  const edits = openGap(p, unlocked, frame, length);
+  const edits = openGap(p, unlocked, frame, length, [c.trackId]);
   const still: Clip = {
     ...c,
     id: newId(),

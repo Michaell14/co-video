@@ -155,6 +155,52 @@ describe('a move that inserts', () => {
     expect(overlappingClips(apart).size).toBe(0);
   });
 
+  it('leaves music whole that lies across the place on a track that takes part', () => {
+    const f = cut();
+    const [first, second, third] = f.shots;
+    // Under the second shot and into the third, whose own sound comes in where the music ends.
+    const music = makeClip('audio', f.a1.id, { assetId: 'asset1', start: 130, duration: 170 });
+    const p = applyEdits(f.p, [
+      { op: 'removeClip', id: second.sound.id },
+      { op: 'updateClip', id: third.sound.id, patch: { start: 300, duration: 90 } },
+      { op: 'updateClip', id: first.sound.id, patch: { trackId: f.a2.id } },
+      { op: 'addClip', clip: music },
+    ]);
+    const clips = [p.clips[first.picture.id], p.clips[first.sound.id]];
+    const after = applyEdits(p, insertMove(p, dragged(clips, 240), 240).edits);
+    expect(on(after, f.v1)).toEqual(['0+120', '120+120', '240+150']);
+    expect(on(after, f.a1)).toEqual(['130+170', '300+90']);
+    expect(on(after, f.a2)).toEqual(['120+120']);
+    expect(after.clips[music.id]).toBe(p.clips[music.id]);
+    // Where the sound is laid down on that track the music is in the way, and is cut.
+    const [picture, sound] = dragged(clips, 240);
+    const over = insertMove(p, [picture, { ...sound, trackId: f.a1.id }], 240);
+    const parted = applyEdits(p, over.edits);
+    expect(on(parted, f.a1)).toEqual(['10+110', '120+120', '240+60', '300+90']);
+    expect(overlappingClips(parted).size).toBe(0);
+  });
+
+  it('keeps a pair in sync whose sound ends at the place while its picture goes on above', () => {
+    const f = cut();
+    const [first, second, third] = f.shots;
+    // A cutaway on V2 from 200 to 300, whose sound stops where the third shot begins.
+    const picture = makeClip('video', f.v2.id, { start: 200, duration: 100, linkId: 'away' });
+    const sound = makeClip('audio', f.a1.id, { start: 200, duration: 40, linkId: 'away' });
+    const p = applyEdits(f.p, [
+      { op: 'updateClip', id: second.sound.id, patch: { duration: 80 } },
+      { op: 'addClip', clip: picture },
+      { op: 'addClip', clip: sound },
+    ]);
+    const r = insertMove(p, dragged([first.picture, first.sound], 240), 240);
+    const after = applyEdits(p, r.edits);
+    expect(on(after, f.v1)).toEqual(['0+120', '120+120', '240+150']);
+    expect(after.clips[third.picture.id].start).toBe(240);
+    // Both come earlier with the second shot, and the picture is not cut.
+    expect(on(after, f.v2)).toEqual(['80+100']);
+    expect(after.clips[sound.id].start).toBe(80);
+    expect(overlappingClips(after).size).toBe(0);
+  });
+
   it('leaves the place open that clips came from when something else lies alongside', () => {
     const f = cut();
     const third = f.shots[2];

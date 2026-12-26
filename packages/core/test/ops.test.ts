@@ -501,7 +501,7 @@ describe('split & delete', () => {
     expect(q.clips[clip.id].text).toEqual({ ...clip.text, animOut: { type: 'none', duration: 20 } });
     expect(q.clips[clip.id].duration).toBe(70);
     // An insert edit splits it the same way.
-    q = applyEdits(p, openGap(p, [f.v2.id], 30, 60));
+    q = applyEdits(p, openGap(p, [f.v2.id], 30, 60, [f.v2.id]));
     const [l, r] = clipsOnTrack(q, f.v2.id);
     expect([l.text!.animIn.type, l.text!.animOut.type]).toEqual(['fade', 'none']);
     expect([r.text!.animIn.type, r.text!.animOut.type]).toEqual(['none', 'slideUp']);
@@ -515,7 +515,7 @@ describe('split & delete', () => {
     const f = fixture();
     let p = f.p;
     p = addClip(p, f.v1.id, 0, 100).p;
-    const q = applyEdits(p, openGap(p, [f.v1.id], 40, 30));
+    const q = applyEdits(p, openGap(p, [f.v1.id], 40, 30, [f.v1.id]));
     expect(clipsOnTrack(q, f.v1.id).map((c) => [c.start, c.duration])).toEqual([
       [0, 40],
       [70, 60],

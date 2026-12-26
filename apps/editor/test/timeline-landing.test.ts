@@ -539,6 +539,48 @@ describe('clips that are moved', () => {
   });
 });
 
+describe('music under the film', () => {
+  it('is not cut by a drop on a cut above it, wherever that comes from', () => {
+    const f = cut();
+    const music = makeClip('audio', f.a2.id, { name: 'music', assetId: 'long', start: 0, duration: 390 });
+    const title = makeClip('text', f.v2.id, { name: 'title', start: 60, duration: 120 });
+    const p = applyEdits(f.p, [
+      { op: 'addClip', clip: music },
+      { op: 'addClip', clip: title },
+    ]);
+    const third = [f.shots[2].picture, f.shots[2].sound];
+    const move = { ...plain, onto: f.v1.id, begins: 120, byPicture: true };
+    const landings: Record<string, Landing> = {
+      file: landNew(p, filesLoad(p, p.assets.new, []), { ...plain, frame: 120, videoTrackId: f.v1.id }),
+      moved: landMove(p, dragged(third, -120), { ...move, copy: false }),
+      copied: landMove(p, dragged(third, -120), { ...move, copy: true }),
+      computer: landFiles(p, [film('b', 2)], { ...plain, seq: p.seq, frame: 120, trackId: f.v1.id }),
+    };
+    for (const [what, r] of Object.entries(landings)) {
+      const after = applyEdits(p, r.edits);
+      expect(r.mode, what).toMatch(/^Insert/);
+      expect(after.clips[music.id], what).toBe(p.clips[music.id]);
+      expect(after.clips[title.id], what).toBe(p.clips[title.id]);
+      expect(on(after, f.v1), what).toHaveLength(what === 'moved' ? 3 : 4);
+      expect(on(after, f.a2), what).toHaveLength(1);
+      expect(overlappingClips(after).size, what).toBe(0);
+    }
+  });
+
+  it('is where the sound of what goes in is not laid down', () => {
+    const f = cut();
+    // The film without sound of its own, and the music on the track that sound would go to.
+    const p = applyEdits(f.p, [
+      ...f.shots.map(({ sound }) => ({ op: 'removeClip', id: sound.id }) as const),
+      { op: 'addClip', clip: makeClip('audio', f.a1.id, { name: 'music', start: 0, duration: 390 }) },
+    ]);
+    const r = landNew(p, filesLoad(p, p.assets.new, []), { ...plain, frame: 120, videoTrackId: f.v1.id });
+    const after = applyEdits(p, r.edits);
+    expect(on(after, f.a1)).toEqual(['music@0-390']);
+    expect(on(after, f.a2)).toEqual(['new.mp4@120-180']);
+  });
+});
+
 describe('files from the computer', () => {
   const files = [film('b', 2), film('c', 1, false)];
   const drop = (f: Cut, o: Partial<Spot>) => {

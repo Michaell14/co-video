@@ -79,7 +79,6 @@ import {
   edgeCuts,
   edgeRange,
   replaceEdits,
-  roomAt,
   transitionTarget,
   trimSpans,
   type Cut,
@@ -123,6 +122,7 @@ import { slipFrom, stands, whyLost } from './holding';
 import { keyframeRange, keyframeTimes, moveKeyframes, removeKeyframes } from './keyframes';
 import {
   filesGoBetween,
+  filesRefused,
   landMove,
   landNew,
   NO_ROOM,
@@ -376,7 +376,6 @@ type Follow = 'none' | 'time' | 'both';
 type DropHint = { clipId: ID; side: 'in' | 'out' | 'all' };
 
 type AddTrack = Extract<Edit, { op: 'addTrack' }>;
-
 /** The frame at which something that is dropped begins, and the track it goes by. */
 interface Lands {
   frame: number;
@@ -1762,7 +1761,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
       frame = Math.max(0, Math.round(frame + s.adjust));
       const spot: Spot = { ...rules(held.insert), seq: p.seq, frame, trackId: onto };
       const between = filesGoBetween(p, spot);
-      const refused = between ? roomAt(p, frame, 1).refused : null;
+      const sounds = payload.types.length > 0 && payload.types.every((type) => type.startsWith('audio/'));
+      const refused = between ? filesRefused(p, spot, sounds) : null;
       if (refused) return { ...none, mode: NO_ROOM, refused };
       const here = !!onto && roomFor(p, spot);
       const mode = between ? 'Insert' : here ? 'Add here' : 'Add on a free track';

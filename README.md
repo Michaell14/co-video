@@ -123,6 +123,9 @@ at the same time.
   the other of the two, and what will happen stands beside the pointer. With ripple editing on, a
   drop makes room wherever something is in its way, and the place a clip came from closes.
   `Ctrl+Shift+V` pastes and makes room
+- What is put in cuts only what is in its way: the clip under it on its own track, and what is linked
+  to that. Music, a title or a picture on another track that lies across the place stays whole and
+  where it is, and what begins after the place moves later on every unlocked track
 - Files are added one after another: the playhead goes to the end of what was added or pasted, and the
   viewer shows the last frame there. A sound that is added at the end goes under the film from its
   start, with a notice and **Undo**; of several files the pictures go end to end and the sounds lie
@@ -495,8 +498,9 @@ what happened; `Esc` or a click gives you the shortcuts back.
 While the source monitor is open, `Space`, `J` `K` `L`, the arrow keys (with `Shift` for a second),
 `Home`, `End`, `I` and `O` drive it instead of the timeline; `Shift+I` and `Shift+O` go to its
 marks and `Alt+X` clears them. `,` and `.` do not nudge then: like `F9` and `F10` they put what is
-marked (the whole file when nothing is) on the timeline at the playhead. `,` inserts it: every
-unlocked track is cut at the playhead and what follows moves later to make room. `.` adds it on a
+marked (the whole file when nothing is) on the timeline at the playhead. `,` inserts it: the shot
+under the playhead is cut with its sound, and what follows moves later on every unlocked track to make
+room, while music and titles that lie across the playhead stay whole. `.` adds it on a
 free track and leaves every other clip where it is. The monitor stays open after either, and `Esc`
 closes it.
 

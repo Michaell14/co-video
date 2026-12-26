@@ -22,9 +22,9 @@ import {
   type Project,
   type Span,
 } from '@tandem/core';
-import { copyNotes, cutsOn, roomAt, type RippleSpan } from '../../state/edits';
+import { copyNotes, cutsOn, insertTrack, roomAt, type RippleSpan } from '../../state/edits';
 import { makeWay, soundTrackUnder, type Lost, type Stretch } from '../../state/makeWay';
-import { placeAssets } from '../library/pool';
+import { placeAssets, soundAlone } from '../library/pool';
 import { closesUp, insertMove } from './moves';
 
 /** What the person has switched on, or holds down, as far as a drop goes by it. */
@@ -204,7 +204,8 @@ export function landMove(p: Project, placements: readonly Placement[], o: MoveOp
     const from = Math.min(...placements.map((m) => m.start));
     const to = Math.max(...placements.map((m) => m.start + p.clips[m.id].duration));
     const at = between && cut !== null ? cut : from;
-    const room = between ? roomAt(p, at, to - from) : null;
+    const tracks = placed.map((m) => m.trackId);
+    const room = between ? roomAt(p, at, to - from, tracks) : null;
     if (room?.refused) return { ...nothing, mode: NO_ROOM, refused: room.refused };
     const way = room ? { edits: room.edits, lost: [] } : over(p, placed, moving, o.linked);
     const copies = placed.map((m) => ({ ...p.clips[m.id], start: m.start, trackId: m.trackId }));
@@ -267,19 +268,30 @@ export interface NewOptions extends DropRules {
 
 /** Put something new at a frame. */
 export function landNew(p: Project, load: Load, o: NewOptions): Landing {
-  const { frame, videoTrackId } = o;
-  const onto = (load.picture && videoTrackId) || (load.sound && o.audioTrackId) || undefined;
+  const { frame } = o;
+  let { videoTrackId, audioTrackId } = o;
+  const onto = (load.picture && videoTrackId) || (load.sound && audioTrackId) || undefined;
   const span: Span = [frame, frame + load.first];
   const free = !onto || isRegionFree(p, onto, frame, frame + load.length);
   const onCut = !!onto && cutsOn(p, onto).includes(frame);
   const between = goesBetween(o, onCut, free);
   const mode = modeOf(o, onCut, between, false);
-  let audioTrackId = o.audioTrackId;
   let before: Edit[];
   let lost: Lost[] = [];
   let spans: RippleSpan[] = [];
   if (between) {
-    const room = roomAt(p, frame, load.length);
+    if (!onto) {
+      // Let go of beside the tracks, with the key that asks for room, it goes to where the film is.
+      if (load.picture) videoTrackId = insertTrack(p, 'video');
+      else audioTrackId = insertTrack(p, 'audio');
+    }
+    const tracks = [load.picture && videoTrackId, load.sound && audioTrackId];
+    const room = roomAt(
+      p,
+      frame,
+      load.length,
+      tracks.flatMap((id) => id || []),
+    );
     if (room.refused) return { ...nothing, mode: NO_ROOM, refused: room.refused };
     before = room.edits;
     spans = room.spans;
@@ -339,15 +351,32 @@ export const roomFor = (p: Project, { trackId, frame }: Spot): boolean =>
   !trackId || !p.tracks[trackId] || isRegionFree(p, trackId, frame, frame + 1);
 
 /**
+ * The track that files go in between on: the one they were dropped on, or where the film is. `sound`
+ * says that there is no picture among them.
+ */
+const filesOnto = (p: Project, { trackId }: Spot, sound: boolean): ID | undefined =>
+  trackId && p.tracks[trackId] && !p.tracks[trackId].locked
+    ? trackId
+    : insertTrack(p, sound ? 'audio' : 'video');
+
+/** Why files that would go in between at a place cannot (see `roomAt`), or null when they can. */
+export function filesRefused(p: Project, spot: Spot, sound: boolean): string | null {
+  const onto = filesOnto(p, spot, sound);
+  return roomAt(p, spot.frame, 1, onto ? [onto] : []).refused;
+}
+
+/**
  * Lay files down at the place they were dropped, one after another. They replace nothing, because
  * nobody could see how far they would reach: where they do not go in between, they go to their
  * track if that is free for all of them, and else to one that is.
  */
 export function landFiles(p: Project, files: Asset[], spot: Spot): Landing {
   const between = filesGoBetween(p, spot);
-  const { frame, trackId } = spot;
-  const refused = between ? roomAt(p, frame, 1).refused : null;
+  const { frame } = spot;
+  const sound = files.every((a) => soundAlone(a));
+  const refused = between ? filesRefused(p, spot, sound) : null;
   if (refused) return { ...nothing, mode: NO_ROOM, refused };
+  const trackId = between ? filesOnto(p, spot, sound) : spot.trackId;
   const target = { frame, videoTrackId: trackId, audioTrackId: trackId };
   const { edits, created, spans } = placeAssets(p, files, target, between);
   return { ...nothing, edits, created, spans, mode: between ? 'Insert' : null };

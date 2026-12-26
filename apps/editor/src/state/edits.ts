@@ -17,6 +17,7 @@ import {
   deleteRange,
   displayTracks,
   handles,
+  insertedInto,
   isCompound,
   isRegionFree,
   linkedIds,
@@ -55,6 +56,7 @@ import {
   type Project,
   type RippleResult,
   type Track,
+  type TrackKind,
   type Transition,
 } from '@tandem/core';
 
@@ -302,7 +304,8 @@ export function duplicateClips(p: Project, ids: ID[]): Duplicated {
   const end = Math.max(...clips.map(clipEnd));
   const by = end - start;
   const free = clips.every((c) => isRegionFree(p, c.trackId, c.start + by, clipEnd(c) + by));
-  const { edits: room, refused } = free ? NOT_RIPPLED : roomAt(p, end, by);
+  const tracks = clips.map((c) => c.trackId);
+  const { edits: room, refused } = free ? NOT_RIPPLED : roomAt(p, end, by, tracks);
   if (refused) return { edits: [], created: [], spans: [], notes: [refused] };
   const copies = pasteClips(room.length ? applyEdits(p, room) : p, clips, end);
   const notes = copyNotes(copies.notes);
@@ -370,24 +373,44 @@ export function rippleDeleteRange(p: Project, start: number, end: number): Rippl
 }
 
 /**
- * Push everything from `frame` on later by `length` frames on every unlocked track, cutting what
- * lies across it: the room an insert needs.
+ * The track something goes on that is put in between without a track being named for it: the lowest
+ * unlocked one of its kind that holds anything, which is the one the film is on, else the lowest.
+ * On an empty track below the film it would not be seen, and the film would not make way for it.
  */
-export function openGapAt(p: Project, frame: number, length: number): { edits: Edit[]; spans: RippleSpan[] } {
-  const edits = openGap(p, unlockedTracks(p), frame, length);
+export function insertTrack(p: Project, kind: TrackKind): ID | undefined {
+  const open = (kind === 'video' ? tracksOf(p).video : tracksOf(p).audio).filter((t) => !t.locked);
+  return (open.find((t) => clipsOnTrack(p, t.id).length) ?? open[0])?.id;
+}
+
+/**
+ * Push everything from `frame` on later by `length` frames on every unlocked track: the room an
+ * insert needs that lays something down on the tracks `onto`. A clip that lies across the frame is
+ * cut only where it is in the way or would lose its partner (see `insertedInto`): the music under
+ * the film and the title over it stay whole.
+ */
+export function openGapAt(
+  p: Project,
+  frame: number,
+  length: number,
+  onto: Iterable<ID>,
+): { edits: Edit[]; spans: RippleSpan[] } {
+  const edits = openGap(p, unlockedTracks(p), frame, length, onto);
   return { edits, spans: [{ from: frame, by: length }] };
 }
 
 /**
  * The room an insert needs, as `openGapAt` makes it, or why it cannot be made: a clip on a locked
- * track is linked to one that would have to move, and would be left behind.
+ * track is linked to one that would be cut or have to move, and would be left behind.
  */
-export function roomAt(p: Project, frame: number, length: number): Rippled {
-  const after = Object.values(p.clips).filter((c) => c.linkId && clipEnd(c) > frame);
-  const moving = new Set(after.filter((c) => !p.tracks[c.trackId]?.locked).map((c) => c.linkId));
-  const held = after.find((c) => p.tracks[c.trackId]?.locked && moving.has(c.linkId));
+export function roomAt(p: Project, frame: number, length: number, onto: Iterable<ID>): Rippled {
+  const lands = [...onto];
+  const { cut, behind } = insertedInto(p, unlockedTracks(p), frame, lands);
+  const moving = new Set([...cut, ...behind].flatMap((c) => c.linkId ?? []));
+  const held = Object.values(p.clips).find(
+    (c) => c.linkId && moving.has(c.linkId) && clipEnd(c) > frame && p.tracks[c.trackId]?.locked,
+  );
   if (held) return { ...NOT_RIPPLED, refused: lockedInsert(p, held.trackId) };
-  return { ...openGapAt(p, frame, length), refused: null };
+  return { ...openGapAt(p, frame, length, lands), refused: null };
 }
 
 /** Why nothing can be inserted while a track is locked. */

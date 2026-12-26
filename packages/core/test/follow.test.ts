@@ -635,7 +635,7 @@ describe('undo of an edit that moved comments, after someone else has been at th
     note(b.review, 450, 'on the fifth');
     sync();
     // Room for 50 frames before the fifth shot: only that shot is written.
-    const room = openGap(a.store.get(), [clips[4].trackId], 400, 50);
+    const room = openGap(a.store.get(), [clips[4].trackId], 400, 50, [clips[4].trackId]);
     a.mover.commit(room, { follow: (f) => (f >= 400 ? f + 50 : f) });
     sync();
     expect(frames(b.review)).toEqual({ 'on the fifth': 500 });

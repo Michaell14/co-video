@@ -136,12 +136,11 @@ describe('duplicateClips', () => {
     // The neighbour is still there, whole, after the copy.
     expect(p.clips[b.clip.id]).toMatchObject({ start: 240, duration: 120, name: 'next' });
     expect(layout(p, f.v1)).toEqual(['0-120', '120-240', '240-360']);
-    // Everything downstream moved by the same amount on the other tracks: the music is cut at the
-    // insertion point and its tail follows; the title, which ends before it, stays.
-    expect(layout(p, f.a1)).toEqual(['0-120', '240-480']);
+    // The music that lies across the insertion point is not cut for it, and the title before it stays.
+    expect(p.clips[music.clip.id]).toBe(before.clips[music.clip.id]);
     expect(layout(p, f.v2)).toEqual(['18-108']);
     expect(overlaps(p)).toBe(0);
-    expect(Object.keys(p.clips)).toHaveLength(Object.keys(before.clips).length + 2);
+    expect(Object.keys(p.clips)).toHaveLength(Object.keys(before.clips).length + 1);
   });
 
   it('keeps a linked pair linked to each other, not to the originals', () => {
@@ -1045,7 +1044,7 @@ describe('markers under a ripple', () => {
   it('follows an insert, a trim of either edge and a refused ripple that moved nothing', () => {
     const s = sample();
     const p0 = applyEdits(s.p, [marker('start', 0), marker('shot3', 240)]);
-    const room = openGapAt(p0, 0, 60);
+    const room = openGapAt(p0, 0, 60, [s.v1.id]);
     const inserted = applyEdits(p0, [...room.edits, ...markerEdits(p0, room.edits, room.spans)]);
     expect(layout(inserted, s.v1)).toEqual(['60-180', '180-300', '300-420']);
     expect(markerFrames(inserted)).toEqual({ start: 60, shot3: 300 });

@@ -286,8 +286,8 @@ function layRows(on: Project, assets: readonly Asset[], from: Rows, named: RowTr
  * Several files on the timeline from `target.frame`: the pictures one after another, each starting
  * where the one before it ends, and the sound files under them, one after another from the same
  * start. They replace nothing (see `layRows`). With `insert`, what is there from that frame on
- * moves later by as much as they take together and makes room for them. LUTs are not clips and are
- * passed over.
+ * moves later by as much as they take together and makes room for them on the tracks named
+ * in `target`. LUTs are not clips and are passed over.
  */
 export function placeAssets(
   p: Project,
@@ -299,8 +299,9 @@ export function placeAssets(
   const frame = Math.max(0, Math.round(target.frame));
   if (!files.length) return { edits: [], created: [], spans: [] };
   const from = { picture: frame, sound: frame };
-  const room = insert ? openGapAt(p, frame, rowsEnd(p, files, from) - frame) : { edits: [], spans: [] };
   const { videoTrackId: video, audioTrackId: audio } = target;
+  const onto = [video, audio].flatMap((id) => id ?? []);
+  const room = insert ? openGapAt(p, frame, rowsEnd(p, files, from) - frame, onto) : { edits: [], spans: [] };
   const laid = layRows(applyEdits(p, room.edits), files, from, { video, audio, sound: audio });
   return { edits: [...room.edits, ...laid.edits], created: laid.created, spans: room.spans };
 }

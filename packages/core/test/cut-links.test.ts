@@ -81,7 +81,7 @@ describe('a cut through a picture that starts before its sound', () => {
 
   it('moves both on together when room is made there', () => {
     const { p, v1, v2, a1 } = lCut();
-    const q = applyEdits(p, openGap(p, [v1.id, v2.id, a1.id], 120, 30));
+    const q = applyEdits(p, openGap(p, [v1.id, v2.id, a1.id], 120, 30, [v1.id, a1.id]));
     // Anna's sound was cut as well, and its second half is under no picture of hers.
     expect(groups(q)).toEqual([
       annas(90, 120),
@@ -93,7 +93,7 @@ describe('a cut through a picture that starts before its sound', () => {
 
   it('does the same for clips pasted into the gap', () => {
     const { p, v1, v2, a1, picture, sound } = lCut();
-    const open = applyEdits(p, openGap(p, [v1.id, v2.id, a1.id], 120, 180));
+    const open = applyEdits(p, openGap(p, [v1.id, v2.id, a1.id], 120, 180, [v1.id, a1.id]));
     const r = pasteClips(open, [picture, sound], 120);
     const q = applyEdits(open, r.edits);
     expect(overlaps(q)).toEqual([]);
@@ -133,7 +133,7 @@ describe('a cut through a sound that starts before its picture', () => {
 
   it('moves both on together when room is made there', () => {
     const { p, v1, v2, a1 } = jCut();
-    const q = applyEdits(p, openGap(p, [v1.id, v2.id, a1.id], 75, 30));
+    const q = applyEdits(p, openGap(p, [v1.id, v2.id, a1.id], 75, 30, [v1.id, a1.id]));
     expect(groups(q)).toEqual([
       annas(75, 60),
       'sound 60-75',
@@ -144,7 +144,7 @@ describe('a cut through a sound that starts before its picture', () => {
 
   it('does the same for clips pasted into the gap', () => {
     const { p, v1, v2, a1, picture, sound } = jCut();
-    const open = applyEdits(p, openGap(p, [v1.id, v2.id, a1.id], 75, 210));
+    const open = applyEdits(p, openGap(p, [v1.id, v2.id, a1.id], 75, 210, [v1.id, a1.id]));
     const q = applyEdits(open, pasteClips(open, [picture, sound], 75).edits);
     expect(overlaps(q)).toEqual([]);
     expect(groups(q)).toContain('picture 300-480 + sound 285-480');

@@ -59,6 +59,15 @@ the partner it shares the most frames with, and a piece that is left without one
 nothing. So the two halves of a shot are two pairs, also when picture and sound were cut at
 different frames.
 
+**An insert cuts only what is in its way.** `insertedInto` in `ops.ts` says it for everything that
+makes room (`openGap`): a drop between two clips, `F9`, a paste insert, a copy, a move, a freeze frame.
+Whoever asks names the tracks something is laid down on (`onto`). A clip that lies across the frame is
+cut when it is on one of those, or when it is linked to a clip that is cut or moves on. Any other
+stays as it is, neither cut nor moved: music, a title, an overlay with its own sound. What begins at
+the frame or behind it moves on, on every unlocked track. It began behind the clips that stayed, so
+it can only get further away from them. Without a track being named, `insertTrack` takes the one the
+film is on, and the sound of a picture goes where there is room for it, so it cuts nothing.
+
 **Ripples are sync-locked.** A ripple takes time out of the sequence, or puts it in, and every
 unlocked track follows — not only the one being edited — so picture, sound and titles further down
 keep lining up. Two things never happen: an overlap, and a linked pair drifting apart. A track with

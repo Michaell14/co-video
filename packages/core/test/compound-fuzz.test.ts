@@ -204,8 +204,10 @@ const OPS: Record<string, Op> = {
   },
   shift: (v, rnd) =>
     result('shift', rippleShift(v, some(rnd, Object.keys(v.tracks), 0.5), int(rnd, 200), 1 + int(rnd, 20))),
-  gap: (v, rnd) =>
-    result('gap', openGap(v, some(rnd, Object.keys(v.tracks), 0.7), int(rnd, 200), 1 + int(rnd, 20))),
+  gap: (v, rnd) => {
+    const [tracks, onto] = [some(rnd, Object.keys(v.tracks), 0.7), some(rnd, Object.keys(v.tracks), 0.5)];
+    return result('gap', openGap(v, tracks, int(rnd, 200), 1 + int(rnd, 20), onto));
+  },
   paste: (v, rnd, root) => {
     const from = viewOf(root, pick(rnd, Object.keys(root.sequences)));
     const copied = some(rnd, clipsOf(from), 0.3).slice(0, 4);

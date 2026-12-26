@@ -7,6 +7,7 @@ import {
   clamp,
   clipEnd,
   clipsOnTrack,
+  insertedInto,
   openGap,
   type Clip,
   type Edit,
@@ -94,8 +95,9 @@ function inOne(p: Project, steps: readonly Edit[]): Edit[] {
  * one of them is shifted by the same frames, the length the moved clips span: the sequence is as
  * long afterwards as it was, and nothing is overwritten. A placement's track is where its clip
  * goes; its start only says how far the clips were dragged. With `cut`, a frame of the timeline as
- * it is, they go in there and not at the nearest cut, and a clip that lies across that frame on
- * another of the tracks (a split edit) is cut in two.
+ * it is, they go in there and not at the nearest cut. A clip that lies across that frame on another
+ * of the tracks is cut in two when it is linked to one of those that move (a split edit). When it is
+ * not, it stays whole where it is, as music does (see `insertedInto`).
  *
  * Where another clip on one of those tracks lies alongside the moved ones, the place they came from
  * cannot close: that clip was not picked up. Then it stays open, and room is made where the clips
@@ -114,6 +116,7 @@ export function insertMove(p: Project, placements: readonly Placement[], cut?: n
   const length = to - from;
   const asked = Math.max(0, Math.min(...wanted.map((m) => m.start)));
   const tracks = tracksTakingPart(p, moved, wanted);
+  const onto = new Set(wanted.map((m) => m.trackId));
   const without = applyEdits(
     p,
     moved.map((c) => ({ op: 'removeClip', id: c.id })),
@@ -137,18 +140,37 @@ export function insertMove(p: Project, placements: readonly Placement[], cut?: n
   }
   if (beside) {
     const at = cut ?? asked;
-    const room = roomAt(without, at, length);
+    const room = roomAt(without, at, length, onto);
     return room.refused ? { ...none, refused: room.refused } : done(room.edits, at, room.spans);
   }
 
   // Where every other clip stands once the moved ones are out and the time they took is closed.
-  const closing = rest
-    .filter((c) => c.start >= to)
-    .map((c): Edit => ({ op: 'updateClip', id: c.id, patch: { start: c.start - length } }));
-  const closed = applyEdits(without, closing);
-  const at = cut !== undefined ? (cut >= to ? cut - length : cut) : nearestCut(closed, rest, asked);
+  const earlier = (c: Clip): Edit => ({ op: 'updateClip', id: c.id, patch: { start: c.start - length } });
+  const behind = rest.filter((c) => c.start >= to);
+  const shut = applyEdits(without, behind.map(earlier));
+  const cutAt = (frame: number): Clip[] => insertedInto(shut, tracks, frame, onto).cut;
+  let at = cut ?? 0;
+  if (cut === undefined) at = nearestCut(shut, rest, asked, (frame) => !cutAt(frame).length);
+  else if (cut >= to) at = cut - length;
+  // What lies across the place and is not cut does not move at all: neither when the old place closes
+  // nor when room is made. Only a clip whose other half ends in front of the place, and comes earlier
+  // with everything there, goes along with it.
+  const inTwo = new Set(cutAt(at).map((c) => c.id));
+  const comeEarlier = new Set(behind.filter((c) => clipEnd(c) - length <= at).map((c) => c.linkId));
+  const stays = new Set(
+    rest.filter((c) => {
+      const { start } = shut.clips[c.id];
+      const across = start < at && start + c.duration > at;
+      return across && !inTwo.has(c.id) && !(c.linkId && comeEarlier.has(c.linkId));
+    }),
+  );
+  const closing = behind.filter((c) => !stays.has(c)).map(earlier);
+  const closed = applyEdits(without, [
+    ...closing,
+    ...Array.from(stays, (c): Edit => ({ op: 'removeClip', id: c.id })),
+  ]);
   return done(
-    [...closing, ...openGap(closed, tracks, at, length)],
+    [...closing, ...openGap(closed, tracks, at, length, onto)],
     at,
     at === from
       ? []
@@ -161,15 +183,20 @@ export function insertMove(p: Project, placements: readonly Placement[], cut?: n
 
 /**
  * The cut nearest to `asked` among `clips` of `p`, or the frame itself when there are none to go
- * between. A cut on one track can lie inside a clip on another: between two clips means on all.
+ * between. A cut on one track can lie inside a clip on another: `cutsNone` says whether nothing
+ * would have to be cut in two for it.
  */
-function nearestCut(p: Project, clips: readonly Clip[], asked: number): number {
-  const spans = clips.map((c) => [p.clips[c.id].start, clipEnd(p.clips[c.id])]);
-  if (!spans.length) return asked;
-  const cuts = Array.from(new Set([0, ...spans.flat()]))
-    .filter((cut) => !spans.some(([start, end]) => start < cut && cut < end))
-    .sort((a, b) => a - b);
-  return cuts.reduce((best, cut) => (Math.abs(cut - asked) < Math.abs(best - asked) ? cut : best));
+function nearestCut(
+  p: Project,
+  clips: readonly Clip[],
+  asked: number,
+  cutsNone: (frame: number) => boolean,
+): number {
+  if (!clips.length) return asked;
+  const cuts = new Set([0, ...clips.flatMap((c) => [p.clips[c.id].start, clipEnd(p.clips[c.id])])]);
+  // The nearest first, and of two that are as near the earlier one.
+  const byDistance = [...cuts].sort((a, b) => Math.abs(a - asked) - Math.abs(b - asked) || a - b);
+  return byDistance.find(cutsNone) ?? 0;
 }
 
 /**

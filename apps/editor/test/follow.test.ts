@@ -171,13 +171,22 @@ describe('where a comment goes under each kind of ripple', () => {
 
   it('an insert at a cut and in the middle of a shot, as a paste or a drop with room makes it', () => {
     const c = cut();
-    const atCut = openGapAt(c.p, 120, 60);
+    const atCut = openGapAt(c.p, 120, 60, [c.v1.id]);
     expect(layout(applyEdits(c.p, atCut.edits), c.v1)).toEqual(['0-120', '180-300', '300-420']);
     // What stands on the frame the room opens at moves with the clip that began there.
     expect(followed(c.p, atCut, [119, 120, 250, 400])).toEqual([119, 180, 310, 460]);
-    const inShot = openGapAt(c.p, 180, 60);
+    const inShot = openGapAt(c.p, 180, 60, [c.v1.id]);
     expect(layout(applyEdits(c.p, inShot.edits), c.v1)).toEqual(['0-120', '120-180', '240-300', '300-420']);
     expect(followed(c.p, inShot, [150, 179, 180, 200, 250])).toEqual([150, 179, 240, 260, 310]);
+  });
+
+  it('an insert above a shot that stays whole: it stays on that shot, and behind it it moves', () => {
+    const c = cut();
+    const above = openGapAt(c.p, 60, 60, [c.v2.id]);
+    const after = applyEdits(c.p, above.edits);
+    expect(layout(after, c.v1)).toEqual(['0-120', '180-300', '300-420']);
+    expect(layout(after, c.v2)).toEqual(['18-60', '120-168']);
+    expect(followed(c.p, above, [30, 60, 119, 120, 250, 400])).toEqual([30, 60, 119, 180, 310, 460]);
   });
 
   it('a duplicate that pushes what follows, and a freeze frame', () => {
@@ -332,7 +341,7 @@ describe('a ripple that is committed', () => {
     note(s, 130, 'on the second shot');
     const steps = s.store.undoManager.undoStack.length;
     const p = s.store.get();
-    const room = openGapAt(p, 120, 60);
+    const room = openGapAt(p, 120, 60, [c.v1.id]);
     const pasted = makeClip('video', c.v1.id, { assetId: 'asset1', start: 120, duration: 60 });
     commitEdits(s, withMarkers(p, room, [{ op: 'addClip', clip: pasted }]));
     expect(layout(s.store.get(), c.v1)).toEqual(['0-120', '120-180', '180-300', '300-420']);

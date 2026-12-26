@@ -159,7 +159,7 @@ describe('the volume points of a track under a ripple', () => {
 
   it('move behind time that is put in', () => {
     const p = film([...shots(5), ...song], { M: points([5, -6], [20, 0], [25, -12]) });
-    const after = rippled(p, openGapAt(p, 20 * FPS, 90));
+    const after = rippled(p, openGapAt(p, 20 * FPS, 90, ['V']));
     sameLine(over(after, 'one'), over(p, 'one'));
     sameLine(over(after, 'two'), over(p, 'two'));
     expect(keysOf(after)).toEqual([
@@ -171,9 +171,25 @@ describe('the volume points of a track under a ripple', () => {
     ]);
   });
 
+  it('stay over music that lies across time that is put in, and move behind it', () => {
+    const clips: Placing[] = [...shots(5), ['bed', 'M', 0, 30], ['next', 'M', 30, 40]];
+    const p = film(clips, { M: points([5, -6], [25, 0], [30, 0], [35, -12]) });
+    const after = rippled(p, openGapAt(p, 20 * FPS, 90, ['V']));
+    expect(after.clips.bed).toBe(p.clips.bed);
+    sameLine(over(after, 'bed'), over(p, 'bed'));
+    sameLine(over(after, 'next'), over(p, 'next'));
+    // The point where the one ends and the other begins belongs to the one that begins there.
+    expect(keysOf(after)).toEqual([
+      [5, -6],
+      [25, 0],
+      [33, 0],
+      [38, -12],
+    ]);
+  });
+
   it('put none where time is put in under a line that stands still', () => {
     const p = film([...shots(5), ...song], { M: points([5, -6], [12, 0], [30, 0], [35, -20]) });
-    expect(keysOf(rippled(p, openGapAt(p, 20 * FPS, 90)))).toEqual([
+    expect(keysOf(rippled(p, openGapAt(p, 20 * FPS, 90, ['V'])))).toEqual([
       [5, -6],
       [12, 0],
       [33, 0],
@@ -245,7 +261,9 @@ describe('the volume points of a track under a ripple', () => {
       const keys = [...new Set(times)].sort((a, b) => a - b).map((t): [number, number] => [t, -whole(0, 30)]);
       const p = film([...shots(6), ...sound], { M: points(...keys) });
       const r: Rippled =
-        n % 3 ? rippleDeleteClips(p, [`s${whole(0, 6)}`]) : openGapAt(p, whole(1, 60) * FPS, 95);
+        n % 3
+          ? rippleDeleteClips(p, [`s${whole(0, 6)}`])
+          : openGapAt(p, whole(1, 60) * FPS, 95, [n % 2 ? 'V' : 'M']);
       if (r.refused || !r.edits.length) continue;
       const after = rippled(p, r);
       for (const [id] of sound) {
@@ -282,7 +300,7 @@ describe('the volume points of a track under a ripple', () => {
         () => rippleDeleteClips(p, [`s${whole(0, 6)}`]),
         () => rippleDeleteClips(p, [`m${whole(0, 5)}`]),
         () => rippleDeleteRange(p, at, at + whole(1, 90)),
-        () => openGapAt(p, at, whole(1, 200)),
+        () => openGapAt(p, at, whole(1, 200), [n % 8 < 4 ? 'V' : 'M']),
       ][n % 4]();
       if (r.refused || !r.edits.length) continue;
       const after = rippled(p, r);
@@ -369,7 +387,7 @@ describe('the volume points of a track under a ripple', () => {
       (p) => moved(p, [`${['s', 'a', 'm'][whole(0, 3)]}${whole(0, 5)}`]),
       // On two tracks where others lie beside them: room is made, and a clip can be cut for it.
       (p) => moved(p, [`s${whole(0, 5)}`, `a${whole(0, 5)}`]),
-      (p) => roomAt(p, whole(0, 60) * FPS, whole(1, 200)),
+      (p) => roomAt(p, whole(0, 60) * FPS, whole(1, 200), [['V', 'A', 'M'][whole(0, 3)]]),
       (p) => closeGapOn(p, ['V', 'A', 'M'][whole(0, 3)], whole(0, 50) * FPS),
       (p) => {
         const shots = Object.values(p.clips).filter((c) => c.type === 'video');

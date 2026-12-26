@@ -124,7 +124,7 @@ import {
   markerBeside,
   matchFrameAt,
   nearestEdge,
-  openGapAt,
+  insertTrack,
   pasteable,
   rippleDeleteClips,
   rippleDeleteRange,
@@ -672,8 +672,8 @@ function focusTextField(clipId: ID, tries = 12): void {
 /**
  * Paste the copied clips at the playhead, which then stands at their end, so that pasting again puts
  * the same after them. They overwrite what is there, and what is gone by that is said; or with
- * `insert` what is there is pushed later first by as much as the clips span, cut where a clip lies
- * across the playhead: the room an insert from the source monitor makes.
+ * `insert` what is there is pushed later first by as much as the clips span, and room is made on the
+ * tracks they go to: the way an insert from the source monitor makes it.
  */
 function pasteClipboard(insert: boolean): void {
   editing((s, p) => {
@@ -694,7 +694,8 @@ function pasteClipboard(insert: boolean): void {
     if (!plain.created.length) return;
     const onto = addedBy(plain);
     const end = Math.max(...onto.map(clipEnd));
-    const room = insert ? roomAt(p, at, end - at) : null;
+    const tracks = onto.map((c) => c.trackId);
+    const room = insert ? roomAt(p, at, end - at, tracks) : null;
     if (room?.refused) {
       toast(room.refused, 'info');
       return;
@@ -1194,7 +1195,7 @@ export const cmd = {
       }
       const hold = Math.max(1, Math.round(fpsOf(p.settings) * 2));
       // Everything from here on moves later, so what is linked to it has to be able to come along.
-      const { refused } = roomAt(p, f, hold);
+      const { refused } = roomAt(p, f, hold, [p.clips[pick].trackId]);
       if (refused) {
         toast(refused, 'info');
         return;
@@ -1630,12 +1631,17 @@ export const cmd = {
       const under = opts.frame === undefined && !opts.here && soundAlone(asset, opts.only) && goesUnder(p);
       const at = opts.frame ?? (under ? timelineStart(p) : frame());
       let room: ReturnType<typeof roomAt> | null = null;
+      let { videoTrackId, audioTrackId } = opts;
       if (opts.insert) {
         const len =
           asset.kind === 'image'
             ? secondsToFrame(5, p.settings)
             : secondsToFrame((opts.sourceOut ?? asset.duration) - (opts.sourceIn ?? 0), p.settings);
-        room = roomAt(p, at, Math.max(1, len));
+        // Room is made on the track it goes to. The sound of a picture goes where there is some.
+        if (soundAlone(asset, opts.only)) audioTrackId ??= insertTrack(p, 'audio');
+        else videoTrackId ??= insertTrack(p, 'video');
+        const onto = [videoTrackId, audioTrackId].flatMap((id) => id ?? []);
+        room = roomAt(p, at, Math.max(1, len), onto);
         if (room.refused) {
           toast(room.refused, 'info');
           return;
@@ -1643,7 +1649,7 @@ export const cmd = {
       }
       // Compute placement against the timeline as it will look once the gap is open.
       const working = room ? applyPreview(p, room.edits) : p;
-      const r = addAssetToTimeline(working, asset, { frame: at, ...opts });
+      const r = addAssetToTimeline(working, asset, { frame: at, ...opts, videoTrackId, audioTrackId });
       commitEdits(s, room ? withMarkers(p, room, r.edits) : r.edits);
       if (!opts.keepSelection) ui().select(r.created);
       if (under) sayUnder([asset]);

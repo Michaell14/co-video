@@ -708,7 +708,7 @@ describe('inside a compound clip', () => {
     check('ripple trim', rippleTrim(v, ['a', 'as'], 'end', -20).edits);
     check('delete range', deleteRange(v, [vt1, vt2, at1], 30, 70, false));
     check('delete range with ripple', deleteRange(v, [vt1, vt2, at1], 30, 70, true));
-    check('open gap', openGap(v, [vt1, vt2, at1], 60, 30));
+    check('open gap', openGap(v, [vt1, vt2, at1], 60, 30, [vt1]));
     check('insert', insertClips(v, [clip('new', 'video', vt1, 40, 30)]).edits);
     check('move', placeClips(v, [{ id: 'c', start: 20, trackId: vt2 }]));
     check('paste', pasteClips(v, [v.clips.a, v.clips.as], 500).edits);
@@ -797,7 +797,7 @@ describe('inside a compound clip', () => {
       ['speed', setSpeed(p, [pic.id], 2)],
       ['freeze', freezeFrame(p, pic.id, 40, 20).edits],
       ['transition', setTransition(p, pic.id, 'in', makeTransition('dissolve', 10))],
-      ['open gap', openGap(p, Object.keys(p.tracks), 30, 40)],
+      ['open gap', openGap(p, Object.keys(p.tracks), 30, 40, [pic.trackId])],
     ];
     for (const [label, edits] of all) {
       expect(edits.length, label).toBeGreaterThan(0);

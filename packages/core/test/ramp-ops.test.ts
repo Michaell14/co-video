@@ -412,7 +412,7 @@ describe('window edits on a clip on a ramp', () => {
       expectKept(c.p, holed, c.f, (frame) =>
         frame < 100 || frame >= 370 ? null : frame >= 130 && frame < 160 ? null : frame,
       );
-      const opened = applyEdits(c.p, openGap(c.p, tracks, 171, 60));
+      const opened = applyEdits(c.p, openGap(c.p, tracks, 171, 60, tracks));
       expectKept(c.p, opened, c.f, (frame) =>
         frame < 100 || frame >= 430 ? null : frame < 171 ? frame : frame < 231 ? null : frame - 60,
       );

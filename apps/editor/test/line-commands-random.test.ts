@@ -3,7 +3,8 @@
  * them: on shots whose picture and sound are cut at different frames, some of them inside a compound
  * clip, with a title above and music below. Whatever comes after whatever, no two clips may lie on
  * each other, no picture may lose its sound or go out of sync with it, what makes room may lose
- * nothing, and one step back has to bring back all of what was there before.
+ * nothing, music and titles stay whole where nothing is laid down on their own track, and one step
+ * back has to bring back all of what was there before.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -197,6 +198,8 @@ interface Step {
   left: ID[];
   /** How many frames there have to be more afterwards, where nothing may be lost. */
   adds: number | null;
+  /** The clips that were laid down somewhere: by hand, new, or as a copy. Null for a step that lays none. */
+  laid: readonly ID[] | null;
 }
 
 type Row = 'video' | 'audio';
@@ -253,6 +256,7 @@ function dragged(dice: Dice, store: ProjectStore, step: Step): void {
   if (!copy) step.moved = [...moving];
   if (!copy && !inserts) step.left = step.moved;
   if (inserts) step.adds = copy ? clips.reduce((sum, c) => sum + c.duration, 0) : 0;
+  step.laid = copy ? landing.created : step.moved;
   lay(store, landing);
 }
 
@@ -268,7 +272,9 @@ function dropped(dice: Dice, store: ProjectStore, step: Step): void {
   step.what += ` ${what} on ${track.id}@${frame}`;
   if (what === 'computer') {
     const files = [p.assets.new, p.assets.song, p.assets.still].slice(0, dice.whole(1, 3));
-    lay(store, landFiles(p, files, { ...rules, seq: p.seq, frame, trackId: track.id }));
+    const landing = landFiles(p, files, { ...rules, seq: p.seq, frame, trackId: track.id });
+    step.laid = landing.created;
+    lay(store, landing);
     return;
   }
   let load: Load;
@@ -288,23 +294,32 @@ function dropped(dice: Dice, store: ProjectStore, step: Step): void {
   } else load = filesLoad(p, p.assets[what], dice.chance(0.3) ? [p.assets.new, p.assets.song] : []);
   const landing = landNew(p, load, { ...rules, frame, videoTrackId: on('video'), audioTrackId: on('audio') });
   step.what += `: ${landing.mode}`;
+  step.laid = landing.created;
   lay(store, landing);
 }
 
+/** A command that lays something down, which is what it leaves selected. */
+const lays =
+  (command: (dice: Dice, store: ProjectStore, step: Step) => void) =>
+  (dice: Dice, store: ProjectStore, step: Step): void => {
+    command(dice, store, step);
+    step.laid = [...ui().selection];
+  };
+
 const COMMANDS: Record<string, (dice: Dice, store: ProjectStore, step: Step) => void> = {
   split: () => cmd.split(),
-  insert: (dice, store) => {
+  insert: lays((dice, store) => {
     const asset = store.get().assets[dice.one(['new', 'mute', 'still', 'song'])];
     cmd.addAsset(asset, { insert: true, here: true });
-  },
-  paste: (dice, store) => {
+  }),
+  paste: lays((dice, store) => {
     ui().select(effectiveSelection(store.get(), [dice.one(Object.keys(store.get().clips))]));
     cmd.copy();
     if (dice.chance(0.5)) cmd.paste();
     else cmd.pasteInsert();
-  },
-  duplicate: () => cmd.duplicate(),
-  freeze: () => cmd.freezeFrame(),
+  }),
+  duplicate: lays(() => cmd.duplicate()),
+  freeze: lays(() => cmd.freezeFrame()),
   delete: () => cmd.delete(false),
   rippleDelete: () => cmd.delete(true),
   trim: (dice) => cmd.trimEdge(dice.whole(-30, 30)),
@@ -314,8 +329,23 @@ const COMMANDS: Record<string, (dice: Dice, store: ProjectStore, step: Step) => 
   dropAgain: dropped,
 };
 
+/**
+ * The clips that belong to nothing else and are not whole any more, although the ones in `laid` were
+ * put on other tracks: music, titles and stills have nothing to do with what is put in beside them.
+ */
+function touched(before: Project, after: Project, laid: readonly ID[]): string[] {
+  const own = new Set([...laid, ...laid.map((id) => after.clips[id]?.trackId)]);
+  return Object.values(before.clips)
+    .filter((was) => !own.has(was.id) && !own.has(was.trackId) && linkedIds(before, was.id).length === 1)
+    .filter((was) => {
+      const now = after.clips[was.id];
+      return now?.duration !== was.duration || now.sourceIn !== was.sourceIn;
+    })
+    .map((was) => `${was.id} was cut for what was put beside it`);
+}
+
 /** What is wrong after a step that made `after` out of `before`. */
-function wrong(before: Project, after: Project, { moved, left, adds }: Step): string[] {
+function wrong(before: Project, after: Project, { moved, left, adds, laid }: Step): string[] {
   const found: string[] = [];
   for (const id of overlappingClips(after).keys()) found.push(`${id} lies on another clip`);
   for (const c of Object.values(after.clips))
@@ -324,6 +354,7 @@ function wrong(before: Project, after: Project, { moved, left, adds }: Step): st
   if (adds !== null && frames(after) !== frames(before) + adds)
     found.push(`${frames(before)} frames became ${frames(after)}`);
   for (const it of otherwiseLoud(before, after, left)) found.push(it);
+  if (laid) for (const it of touched(before, after, laid)) found.push(it);
   // A partner on a locked track is left out when its clip is dragged, as the number on both says.
   // What is out of sync then stays so in every piece of it.
   const parted = moved.filter((id) =>
@@ -360,7 +391,7 @@ function run(seed: number, steps: number, locks: boolean, done: Map<string, numb
     ui().set({ rippleMode: dice.chance(0.3) });
     ui().select(dice.chance(0.6) ? effectiveSelection(before, [dice.one(ids)]) : []);
     const name = dice.one(Object.keys(COMMANDS));
-    const step: Step = { what: name, moved: [], left: [], adds: null };
+    const step: Step = { what: name, moved: [], left: [], adds: null, laid: null };
     const depth = store.undoManager.undoStack.length;
     COMMANDS[name](dice, store, step);
     const after = store.get();
