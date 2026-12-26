@@ -274,6 +274,26 @@ test.describe('the row of a first project', () => {
     await expect(row(page)).toHaveCount(0);
   });
 
+  test('takes whoever uses the keyboard from each step it does to the next one', async ({ page }) => {
+    await newProject(page);
+    await importFixtures(page, ['testsrc.mp4']);
+    const button = row(page).getByRole('button', { name: 'Do it for me' });
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await expect(step(page, 'Play')).toBeFocused();
+    // Space plays, as the row says, and does so from here as well.
+    await page.keyboard.press('Space');
+    await expect.poll(() => ticked(page)).toBe('xxx...');
+    await page.keyboard.press('Space');
+    expect(await inPage(page, 'return t.session.player.getState().playing;')).toBe(false);
+    await step(page, 'Split or trim').focus();
+    await page.keyboard.press('Enter');
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await expect(step(page, 'Export')).toBeFocused();
+    expect(await ticked(page)).toBe('xxxx..');
+  });
+
   test('is not there for the second project, nor where a warning stands', async ({ page }) => {
     await localProject(page);
     await importFixtures(page, ['testsrc.mp4']);
@@ -863,7 +883,16 @@ test.describe('the guide', () => {
     await page.getByRole('dialog').getByRole('button', { name: 'Delete for everyone' }).click();
     await expect(cards).toHaveCount(1);
 
-    says('If you clear your browsing data, projects that are only here are gone.');
+    says(
+      'If you clear your browsing data, projects that are only here are gone, and for a shared one you need a link to it again.',
+    );
+    await newProject(page);
+    await connected(page);
+    await inPage(page, "t.cmd.addText({ content: 'Shared' });");
+    const link = await inPage<string>(page, "return t.session.inviteLink('editor');");
+    const keeps = await guest(browser, link);
+    await expect.poll(() => clips(keeps)).toHaveLength(1);
+    await keeps.context().close();
     const devtools = await page.context().newCDPSession(page);
     await page.goto('about:blank');
     await devtools.send('Storage.clearDataForOrigin', {
@@ -873,6 +902,9 @@ test.describe('the guide', () => {
     await page.goto('/');
     await expect(page.locator('.starter').first()).toBeVisible();
     await expect(cards).toHaveCount(0);
+    await page.goto(link);
+    await page.waitForFunction(() => !!(window as any).tandem?.session?.player);
+    await expect.poll(() => clips(page)).toHaveLength(1);
 
     // As the README has it: the suites run on Chromium, and on nothing else.
     says(
@@ -989,7 +1021,9 @@ test.describe('the editor without a server of its own', () => {
     await page.getByRole('banner').getByRole('button', { name: 'Guide' }).click();
     const says = await read(page, 'Good to know');
     await closeGuide(page);
-    says('They are not in another browser or on another computer. If you clear');
+    says(
+      'They are not in another browser or on another computer, except for the ones that are shared: those are on the computer they are shared from as well. If you clear',
+    );
     says('When you share from your computer');
     // What a guest may do without the server, and how it comes together, is in the page on joining.
     says(

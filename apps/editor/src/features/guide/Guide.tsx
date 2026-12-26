@@ -287,9 +287,10 @@ function GoodToKnowPage() {
     <>
       <h3>Where your projects are</h3>
       <p>
-        In this browser, on this computer. They are not in another browser or on another computer
-        {hosted ? '' : ', except for the ones that are shared: those are on the server as well'}. If you clear
-        your browsing data, projects that are only here are gone.
+        In this browser, on this computer. They are not in another browser or on another computer, except for
+        the ones that are shared: those are{' '}
+        {hosted ? 'on the computer they are shared from' : 'on the server'} as well. If you clear your
+        browsing data, projects that are only here are gone, and for a shared one you need a link to it again.
       </p>
       <h3>Keep a copy</h3>
       <p>

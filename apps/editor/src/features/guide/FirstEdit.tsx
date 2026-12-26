@@ -148,6 +148,13 @@ export function FirstEdit({ done }: { done: readonly Step[] }) {
     await cmd.loadSample().finally(() => setLoading(false));
   };
 
+  /**
+   * A button that does a step for somebody goes with it. Whoever pressed it with the keyboard carries
+   * on at the step that is next.
+   */
+  const goOn = (from: HTMLElement): void =>
+    handFocus(from, () => document.querySelector<HTMLElement>('.first__step[aria-current]'));
+
   let how: string;
   let help: ReactNode = null;
   if (!shown) {
@@ -164,7 +171,15 @@ export function FirstEdit({ done }: { done: readonly Step[] }) {
     how = HOW[shown];
     if (shown === 'add' && !hasMedia)
       help = (
-        <Button size="sm" icon={<Sparkles />} busy={loading} onClick={() => void sample()}>
+        <Button
+          size="sm"
+          icon={<Sparkles />}
+          busy={loading}
+          onClick={(e) => {
+            goOn(e.currentTarget);
+            void sample();
+          }}
+        >
           Use sample videos
         </Button>
       );
@@ -172,7 +187,8 @@ export function FirstEdit({ done }: { done: readonly Step[] }) {
       help = (
         <Button
           size="sm"
-          onClick={() => {
+          onClick={(e) => {
+            goOn(e.currentTarget);
             const file = fileToPlace(session.store.get());
             if (file) cmd.addAsset(file);
           }}
@@ -184,7 +200,8 @@ export function FirstEdit({ done }: { done: readonly Step[] }) {
       help = (
         <Button
           size="sm"
-          onClick={() => {
+          onClick={(e) => {
+            goOn(e.currentTarget);
             lineOnClip();
             cmd.split();
           }}
