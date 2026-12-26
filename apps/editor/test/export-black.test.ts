@@ -19,6 +19,7 @@ import {
   type Edit,
   type ID,
   type Project,
+  type Track,
   type TrackKind,
 } from '@tandem/core';
 import {
@@ -59,6 +60,7 @@ const track = (id: ID, kind: TrackKind, order: number): Edit => ({
 const EMPTY = applyEdits(emptyProject(), [
   { op: 'addAsset', asset: asset('film') },
   { op: 'addAsset', asset: asset('logo', { kind: 'image', width: 200, height: 200 }) },
+  { op: 'addAsset', asset: asset('banner', { kind: 'image', width: 1920, height: 200 }) },
   track('v1', 'video', 0),
   track('v2', 'video', 1),
   track('a1', 'audio', 0),
@@ -82,6 +84,8 @@ const music = (id: ID, from: number, to: number, init: Partial<Clip> = {}) =>
 const title = (id: ID, from: number, to: number, init: Partial<Clip> = {}) =>
   put('text', init.trackId ?? 'v2', id, from, to, { text: { ...DEFAULT_TEXT, content: 'Title' }, ...init });
 const film = (...edits: Edit[]): Project => applyEdits(EMPTY, edits);
+/** Keyframes of a clip, each a frame of it and the value there. */
+const keys = (...at: [t: number, v: number][]) => at.map(([t, v]) => ({ t, v, e: 'linear' as const }));
 const set = (p: Project, id: ID, patch: Partial<Clip>): Project =>
   applyEdits(p, [{ op: 'updateClip', id, patch }]);
 
@@ -117,6 +121,8 @@ describe('holes in the picture', () => {
     // What nobody sees fills nothing.
     expect(found(film(...two, put('adjustment', 'v2', 'grade', 100, 200)))).toEqual(['100-200 middle gap']);
     expect(found(film(...two, shot('over', 100, 200, { trackId: 'v2', opacity: 0 })))).toHaveLength(1);
+    const never = { trackId: 'v2', keyframes: { opacity: keys([0, 0], [99, 0]) } };
+    expect(found(film(...two, shot('over', 100, 200, never)))).toHaveLength(1);
     expect(found(film(...two, music('m', 0, 300)))).toEqual(['100-200 middle gap']);
   });
 
@@ -150,6 +156,13 @@ describe('holes in the picture', () => {
     // A scrap of a clip in a long hole is not what belongs there.
     const scrap = film(shot('a', 0, 100), shot('x', 100, 110, { enabled: false }), shot('b', 200, 300));
     expect(found(scrap)).toEqual(['100-200 middle gap']);
+    // Nor is a caption, or a clip that would not be seen on its hidden track either.
+    const off100 = { trackId: 'v2', enabled: false };
+    const holed = [shot('a', 0, 100), shot('b', 200, 300)];
+    const under = (patch: Partial<Track>, clip: Edit) =>
+      applyEdits(film(...holed, clip), [{ op: 'updateTrack', id: 'v2', patch }]);
+    expect(found(under({ name: 'Captions' }, title('t', 100, 200, off100)))).toEqual(['100-200 middle gap']);
+    expect(found(under({ hidden: true }, shot('x', 100, 200, off100)))).toEqual(['100-200 middle gap']);
   });
 
   it('are the whole film where nothing in it has a picture', () => {
@@ -168,10 +181,16 @@ describe('black that somebody wanted', () => {
     expect(found(film(shot('a', 0, 100, { transOut: fade }), shot('b', 150, 300)))).toEqual([]);
     expect(found(film(shot('a', 0, 100), shot('b', 160, 300, { transIn: fade })))).toEqual([]);
     expect(found(film(shot('a', 0, 100), shot('b', 161, 300, { transIn: fade })))).toHaveLength(1);
-    const dark = (t: number, v: number) => ({ t, v, e: 'linear' as const });
-    const keyed = shot('b', 130, 300, { keyframes: { opacity: [dark(0, 0), dark(20, 1)] } });
+    const keyed = shot('b', 130, 300, { keyframes: { opacity: keys([0, 0], [20, 1]) } });
     expect(found(film(shot('a', 0, 100), keyed))).toEqual([]);
+    const out = shot('a', 0, 100, { keyframes: { opacity: keys([80, 1], [99, 0]) } });
+    expect(found(film(out, shot('b', 130, 300)))).toEqual([]);
     expect(found(film(shot('a', 0, 100, { transOut: fade }), music('m', 0, 140)))).toEqual([]);
+    // It is enough that one of those that end or begin there fades.
+    const v2 = { trackId: 'v2' };
+    const [a, b] = [shot('a', 0, 100), shot('b', 150, 300)];
+    expect(found(film(a, shot('c', 50, 100, { ...v2, transOut: fade }), b))).toEqual([]);
+    expect(found(film(a, b, shot('c', 150, 200, { ...v2, transIn: fade })))).toEqual([]);
   });
 
   it('is a title on black, with a pause before it and after it', () => {
@@ -206,6 +225,12 @@ describe('black that somebody wanted', () => {
     // It is a picture where it is as large as one, and fills the hole where it was put into it.
     expect(found(film(...holed, logo(0, 200, { fit: 'contain' })))).toEqual([]);
     expect(found(film(...holed, logo(100, 130)))).toEqual([]);
+    // It counts by what is seen of it, and as a picture where its size changes.
+    expect(found(film(...holed, logo(0, 200, { assetId: 'banner', fit: 'contain' })))).toHaveLength(1);
+    const strip = { trackId: 'v2', cropL: 0.5, cropR: 0.3 };
+    expect(found(film(...holed, shot('strip', 0, 200, strip)))).toHaveLength(1);
+    const grows = { keyframes: { scaleX: keys([0, 1], [199, 9]) } };
+    expect(found(film(...holed, logo(0, 200, grows)))).toEqual([]);
     // To the end of the music, under the logo alone.
     expect(found(film(shot('a', 0, 100), logo(0, 300), music('m', 0, 300)))).toEqual(['100-300 end gap']);
   });
@@ -286,6 +311,41 @@ describe('a compound clip', () => {
     // A title card that was made into a compound clip is one still.
     const card = wrapped(film(title('t', 0, 90), shot('a', 90, 200)), ['t']);
     expect(found(card.p)).toEqual([]);
+  });
+
+  it('fades where what is seen of its contents does, whichever way it is played', () => {
+    const fade = { type: 'dissolve', duration: 10, params: {} };
+    const parts = [shot('x', 0, 60), shot('a', 100, 160), shot('b', 160, 250, { transOut: fade })];
+    const { p, pic } = wrapped(film(...parts), ['a', 'b']);
+    expect(found(p)).toEqual(['60-100 middle gap']);
+    // Backwards the fade comes first, right behind the hole.
+    expect(found(set(p, pic, { reverse: true }))).toEqual([]);
+    // Cut off with the first frames of the clip, a fade is not seen.
+    const [x, a, b] = [shot('x', 0, 60), shot('a', 100, 160, { transIn: fade }), shot('b', 160, 250)];
+    const w = wrapped(film(x, a, b), ['a', 'b']);
+    expect(found(w.p)).toEqual([]);
+    const later = w.p.clips[w.pic].sourceIn + 20 / 30;
+    const cut = set(w.p, w.pic, { start: 100, duration: 130, sourceIn: later });
+    expect(found(cut)).toEqual(['60-100 middle gap']);
+  });
+
+  it('that holds a title lies on the picture like the title', () => {
+    const parts = [shot('a', 0, 100), shot('b', 130, 200), title('t', 0, 200)];
+    expect(found(film(...parts))).toEqual(['100-130 middle gap']);
+    expect(found(wrapped(film(...parts), ['t']).p)).toHaveLength(1);
+  });
+
+  it('is told of once for a hole, whatever begins on another track meanwhile', () => {
+    const { p, pic } = wrapped(film(shot('a', 0, 100), shot('b', 200, 300)), ['a', 'b']);
+    // A second one over a part of the hole in the first, with nothing in it.
+    const { seq, p: other } = wrapped(film(shot('n', 150, 180)), ['n']);
+    const withBoth = applyEdits(p, [
+      { op: 'addSequence', sequence: other.sequences[seq] },
+      put('video', 'v2', 'second', 150, 180, { assetId: null, seqId: seq }),
+    ]);
+    expect(findBlack(withBoth).map((b) => [b.from, b.to, b.cause])).toEqual([
+      [100, 200, { kind: 'inside', clipId: pic, seq: p.clips[pic].seqId, at: 100 }],
+    ]);
   });
 
   it('is told apart from the timeline where a hole goes on beyond it', () => {

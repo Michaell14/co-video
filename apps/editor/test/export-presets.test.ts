@@ -54,6 +54,8 @@ describe('the cards of the export dialog', () => {
     expect(size(film(1080, 1350), 'small')).toBe('720x900');
     expect(size(film(640, 360), 'small')).toBe('640x360');
     expect(card(film(640, 360), 'small').hint).toBe('For sharing, 360p MP4');
+    // Whoever it is shared with can see it, whatever the project is.
+    expect(card(film(3840, 2160, 'pq'), 'small').sets.dynamicRange).toBe('sdr');
   });
 
   it('count the web size by the shorter side, and are called what they give', () => {

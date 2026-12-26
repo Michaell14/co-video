@@ -250,8 +250,11 @@ function causesIn(p: Project, from: number, to: number): { from: number; to: num
     else if (share(off, a, b) >= MOSTLY)
       cause = { kind: 'off', clipIds: off.filter((c) => share([c], a, b) > 0).map((c) => c.id) };
     else if (track) cause = { kind: 'hidden', trackId: track[0] };
+    // Another compound clip that begins or ends in the middle of a hole does not make two of it.
     const before = out.at(-1);
-    if (before && before.cause.kind === 'gap' && cause.kind === 'gap') before.to = b;
+    const goesOn =
+      before?.cause.kind === 'inside' && cause.kind === 'inside' && before.cause.clipId === cause.clipId;
+    if (goesOn) before.to = b;
     else out.push({ from: a, to: b, cause });
   }
   return out;
