@@ -571,8 +571,10 @@ test.describe('layout handles', () => {
     await expect.poll(outlined).toBeGreaterThan(95);
     await select([ids.shape, ids.solid]);
     await expect.poll(outlined).toBeLessThan(50);
-    // Past the end of both there is nothing to take hold of.
+    // On the end the last frame is still on show. Past it there is nothing to take hold of.
     await page.evaluate(() => (window as any).tandem.cmd.goEnd());
+    await expect.poll(outlined).toBeLessThan(50);
+    await page.evaluate(() => (window as any).tandem.cmd.step(1));
     await expect(page.locator('.gizmo__body')).toHaveCount(0);
   });
 

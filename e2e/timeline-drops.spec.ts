@@ -397,10 +397,11 @@ test.describe('what the hand does on the timeline', () => {
     await dragTo(page, await card(page, 'testsrc.webm'), await at(page, 121, 'V1'), 14);
     await expect(page.locator('.drag-ghost')).toHaveText('2 files');
     await expect.poll(() => mode(page)).toBe('Insert');
+    // In the order the pool shows them in, whichever was picked first.
     const placed = [
       'testsrc.mp4@0+120',
-      'testsrc.webm@120+120',
-      'testsrc.mp4@240+120',
+      'testsrc.mp4@120+120',
+      'testsrc.webm@240+120',
       'testsrc.webm@360+120',
       'testsrc.mp4@480+120',
     ];

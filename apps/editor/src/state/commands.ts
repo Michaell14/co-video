@@ -2487,8 +2487,9 @@ export const cmd = {
     };
     const len = Math.round(4 * fps);
     const [ca] = place(a, 0, video[0]?.id, { sourceOut: 4 });
+    // Both have something before the cut, so that the transitions into them have frames to show.
     const [cb] = place(b, len, video[0]?.id, { sourceIn: 1, sourceOut: 5 });
-    const [cc] = place(c, len * 2, video[0]?.id, { sourceOut: 4 });
+    const [cc] = place(c, len * 2, video[0]?.id, { sourceIn: 1, sourceOut: 5 });
     if (music) place(music, 0, undefined, { sourceOut: 12 });
     const dur = Math.round(0.8 * fps);
     edits.push(
