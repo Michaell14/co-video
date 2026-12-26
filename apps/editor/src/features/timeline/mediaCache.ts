@@ -275,8 +275,8 @@ export interface Waveform {
   /** Seconds analysed so far. */
   loaded: number;
   done: boolean;
-  /** The read found none of the file's sound: what it drew, if anything, lies in front of it. */
-  soundless: boolean;
+  /** Some of the file's sound, or all of it, did not decode or could not be read: it is not drawn. */
+  broken: boolean;
 }
 
 export const PEAKS_PER_SECOND = 100;
@@ -314,7 +314,7 @@ export class WaveformCache extends Emitter {
         perSecond: PEAKS_PER_SECOND,
         loaded: 0,
         done: false,
-        soundless: false,
+        broken: false,
       };
       this.waves.set(assetId, w);
       this.queue.push(assetId);
@@ -340,9 +340,10 @@ export class WaveformCache extends Emitter {
           }
           // What will not decode stays flat, as it stays silent when played.
           const sound = new Sound(assetId, media.audio, undefined, soundEnd(media));
-          const buffers = sound.buffers(undefined, undefined, ({ lost, cause }) => {
+          const buffers = sound.buffers(undefined, undefined, ({ lost, cause, cut }) => {
+            // There is no more of a file that was cut off, however often it is read.
+            if (!cut) w.broken = true;
             if (lost !== 'all' || this.disposed) return;
-            w.soundless = true;
             this.silent(assetId, media, cause);
           });
           let lastEmit = 0;
@@ -385,6 +386,7 @@ export class WaveformCache extends Emitter {
             continue;
           }
           console.warn('[waveform]', err);
+          w.broken = true;
         }
         w.done = true;
         this.finished(assetId);
@@ -396,14 +398,14 @@ export class WaveformCache extends Emitter {
   }
 
   /**
-   * The file's bytes moved. A waveform that drew some of the file's sound is kept: it is the same
-   * sound, wherever the bytes are now. One that drew none of it is read again, for what it found
-   * (nothing to read, or nothing that decodes) is what has to be asked anew.
+   * The file's bytes moved. A waveform that drew the file's sound is kept: it is the same sound,
+   * wherever the bytes are now. One that drew none of it, or broke off, is read again, for what it
+   * found (nothing to read, no more to read, or nothing that decodes) is what has to be asked anew.
    */
   forget(assetId: string): void {
     const w = this.waves.get(assetId);
     if (w && !w.done) return;
-    if (w && (w.loaded === 0 || w.soundless)) this.waves.delete(assetId);
+    if (w && (w.loaded === 0 || w.broken)) this.waves.delete(assetId);
   }
 
   dispose(): void {

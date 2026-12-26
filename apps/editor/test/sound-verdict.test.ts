@@ -7,9 +7,9 @@ const CAUSE = 'EncodingError: The given encoding is not supported.';
 
 /**
  * What the fake file's sound gives when its waveform reads it: nothing at all, the priming in
- * front of its sound and none of the sound, or some sound.
+ * front of its sound and none of the sound, some sound, or all six seconds of it.
  */
-const file = { sound: 'none' as 'none' | 'priming' | 'some', reads: 0 };
+const file = { sound: 'none' as 'none' | 'priming' | 'some' | 'whole', reads: 0 };
 
 vi.mock('@tandem/engine', async (original) => {
   const real = await original<typeof import('@tandem/engine')>();
@@ -41,6 +41,10 @@ vi.mock('@tandem/engine', async (original) => {
         return report({ lost: 'all', from: duration / 2, cause: CAUSE });
       }
       yield { buffer, timestamp: 0, duration };
+      if (file.sound === 'whole') {
+        yield { buffer, timestamp: 6 - duration, duration };
+        return;
+      }
       report({ lost: 'rest', from: duration, cause: CAUSE });
     }
   }
@@ -152,6 +156,26 @@ describe('a clip of which the preview heard nothing decode', () => {
     media.refresh('file');
     await vi.waitFor(() => expect(media.wave.done('file')).toBe(true));
     expect(media.soundLost(p.clips.take, p)).toEqual([]);
+    media.dispose();
+  });
+
+  it('is drawn from the whole file once that can be read again', async () => {
+    // The file went from the device while it was being read, and has come back from the server.
+    file.sound = 'some';
+    const media = new TimelineMedia(async () => null);
+    media.wave.get('file', 6);
+    await vi.waitFor(() => expect(media.wave.done('file')).toBe(true));
+    expect(media.wave.get('file', 6)!.loaded).toBeLessThan(1);
+    file.sound = 'whole';
+    media.refresh('file');
+    media.wave.get('file', 6);
+    await vi.waitFor(() => expect(media.wave.done('file')).toBe(true));
+    expect(media.wave.get('file', 6)!.loaded).toBe(6);
+    expect(file.reads).toBe(2);
+    // Then it is all there, wherever the bytes move next.
+    media.refresh('file');
+    expect(media.wave.get('file', 6)!.loaded).toBe(6);
+    expect(file.reads).toBe(2);
     media.dispose();
   });
 });
