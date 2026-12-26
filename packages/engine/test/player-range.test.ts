@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MarkedRange, Project } from '@tandem/core';
 import { clip, put, stage } from '../../core/test/compound-helpers';
-import { Player } from '../src/player';
+import { Player, type PlayerOptions } from '../src/player';
 
 vi.mock('../src/gl/compositor', () => ({
   Compositor: class {
@@ -50,9 +50,13 @@ afterEach(() => {
 
 const film = (length = 300): Project => put(stage(), clip('a', 'video', 'v1', 0, length));
 
-function player(project = film(), range: MarkedRange | null = { in: 120, out: 150 }): Player {
+function player(
+  project = film(),
+  range: MarkedRange | null = { in: 120, out: 150 },
+  options?: PlayerOptions,
+): Player {
   const canvas = { addEventListener() {}, removeEventListener() {} } as unknown as HTMLCanvasElement;
-  const p = new Player(canvas, project, async () => null);
+  const p = new Player(canvas, project, async () => null, undefined, options);
   p.setRange(range);
   made.push(p);
   return p;
@@ -228,5 +232,46 @@ describe('playing around the playhead', () => {
       p.pause();
       expect(Math.abs(p.getFrame() - at)).toBeLessThanOrEqual(1);
     }
+  });
+});
+
+describe('a player that stays in the picture, as that of one file does', () => {
+  const one = (range: MarkedRange | null = null): Player => player(film(60), range, { stays: true });
+
+  it('rests on the last frame, however it comes there', () => {
+    const p = one();
+    p.seek(500);
+    expect(p.getFrame()).toBe(59);
+    p.step(1);
+    expect(p.getFrame()).toBe(59);
+    p.seek(50);
+    p.play();
+    expect(on(p, 20).at(-1)).toBe(59);
+    expect(playing(p)).toBe(false);
+  });
+
+  it('begins again from the start when it is played at its end, and goes back from there with J', () => {
+    const p = one();
+    p.seek(59);
+    p.play();
+    expect(on(p, 3)).toEqual([1, 2, 3]);
+    p.seek(0);
+    p.play(-1);
+    expect(on(p, 3)).toEqual([58, 57, 56]);
+  });
+
+  it('goes round between its marks as the timeline does', () => {
+    const p = one({ in: 10, out: 13 });
+    p.setLoop(true);
+    p.seek(10);
+    p.play();
+    expect(on(p, 5)).toEqual([11, 12, 10, 11, 12]);
+  });
+
+  it('is within the next film when that is shorter', () => {
+    const p = one();
+    p.seek(59);
+    p.setProject(film(20));
+    expect(p.getFrame()).toBe(19);
   });
 });

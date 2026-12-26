@@ -1638,17 +1638,36 @@ export class SourceManager implements SourceProvider {
     return { decoders: this.cursors.size, frames, stills, stillBytes: this.stillBytes };
   }
 
-  /**
-   * Forget what is known about an asset's file: open decoders, and every failure to find or read
-   * it. Call when the file changes or becomes available (finished uploading or downloading).
-   */
-  resetAsset(assetId: string): void {
+  private stopReading(assetId: string): void {
     for (const [id, cur] of this.cursors) {
       if (cur.assetId === assetId) {
         cur.dispose();
         this.cursors.delete(id);
       }
     }
+  }
+
+  /** Let go of all that is held of a file that is not in the picture any more, the file included. */
+  release(assetId: string): void {
+    this.stopReading(assetId);
+    const img = this.images.get(assetId);
+    // One that is being read is not in the way of anything, and is let go of with the next.
+    if (img && !img.busy && img.state !== 'loading') {
+      if (img.tex) {
+        this.glx.gl.deleteTexture(img.tex);
+        this.stillBytes -= img.bytes;
+      }
+      this.images.delete(assetId);
+    }
+    this.library.close(assetId);
+  }
+
+  /**
+   * Forget what is known about an asset's file: open decoders, and every failure to find or read
+   * it. Call when the file changes or becomes available (finished uploading or downloading).
+   */
+  resetAsset(assetId: string): void {
+    this.stopReading(assetId);
     const img = this.images.get(assetId);
     if (img?.state === 'failed') this.images.delete(assetId);
     else if (img) img.retryAt = 0;

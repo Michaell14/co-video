@@ -842,7 +842,7 @@ function AssetCard({
   /** What a double-click on the card does, and Enter while it has the keyboard. */
   const open = () => {
     if (asset.kind === 'lut') cmd.applyLut(asset.id);
-    else useUI.getState().set({ sourceAsset: asset.id });
+    else cmd.openSource(asset.id);
   };
   /** The files a drag or the add button of this card takes to the timeline: see `Pool.placed`. */
   const placed = (): Asset[] => {
@@ -940,7 +940,7 @@ function AssetCard({
             ? {
                 label: 'Open in source monitor',
                 icon: <MonitorPlay />,
-                onSelect: () => useUI.getState().set({ sourceAsset: asset.id }),
+                onSelect: () => cmd.openSource(asset.id),
               }
             : null,
           asset.kind === 'video' && asset.hasVideo && asset.hasAudio

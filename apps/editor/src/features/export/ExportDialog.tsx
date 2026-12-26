@@ -470,7 +470,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       }
     }
 
-    session.player?.pause();
+    session.hush();
     const ctrl = new AbortController();
     abort.current = ctrl;
     setPhase({

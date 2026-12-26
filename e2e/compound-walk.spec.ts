@@ -161,18 +161,7 @@ async function prepare(page: Page): Promise<string[]> {
       }
       // Typing into a title takes the keyboard, and with it every key of the walk: it ends here.
       if (ui.getState().typing) ui.getState().set({ typing: null });
-      if (ui.getState().sourceAsset) {
-        // The file that was opened is let load, or fail to, before it is closed: a browser that is
-        // slow to begin asks for it afterwards, when it has no address any more, and logs an error.
-        const media = document.querySelector<HTMLMediaElement>('.source video, .source audio');
-        if (media && media.readyState === 0 && !media.error)
-          await new Promise((done) => {
-            for (const over of ['loadedmetadata', 'error'])
-              media.addEventListener(over, done, { once: true });
-            setTimeout(done, 10_000);
-          });
-        ui.getState().set({ sourceAsset: null, sourceCue: null });
-      }
+      if (ui.getState().sourceAsset) ui.getState().set({ sourceAsset: null, sourceCue: null });
       return look(thrown, asked);
     };
     (window as any).__look = () => look(null, null);

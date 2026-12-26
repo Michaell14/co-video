@@ -113,8 +113,10 @@ const IDLE_STATE: PlayerState = {
   falseColor: false,
 };
 
-export function usePlayerState(): PlayerState {
-  const player = usePlayer();
+/** What the timeline's player is doing, or that of the source monitor (see `useSeenPlayer`). */
+export function usePlayerState(of?: Player | null): PlayerState {
+  const line = usePlayer();
+  const player = of === undefined ? line : of;
   const subscribe = useCallback((fn: () => void) => (player ? player.subscribe(fn) : () => {}), [player]);
   return useSyncExternalStore(subscribe, () => (player ? player.getState() : IDLE_STATE));
 }
@@ -123,8 +125,9 @@ export function usePlayerState(): PlayerState {
  * The current frame as React state. Re-renders on every frame while playing, so use it only in
  * small leaf components (timecode readouts); everything else should use `player.onFrame`.
  */
-export function useFrame(): number {
-  const player = usePlayer();
+export function useFrame(of?: Player | null): number {
+  const line = usePlayer();
+  const player = of === undefined ? line : of;
   const [frame, setFrame] = useState(() => player?.getFrame() ?? 0);
   useEffect(() => {
     if (!player) return;

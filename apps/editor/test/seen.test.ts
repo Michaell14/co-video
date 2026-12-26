@@ -1,0 +1,279 @@
+/** What the keys that play, step and mark mean while a file is open over the timeline, and while none is. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  applyEdits,
+  ASSET_DEFAULTS,
+  emptyProject,
+  makeClip,
+  makeTrack,
+  type Asset,
+  type MarkedRange,
+  type Project,
+} from '@tandem/core';
+import { sourceProject } from '../src/features/viewer/sourceProject';
+import { setCurrentSession } from '../src/session/hooks';
+import type { Session } from '../src/session/session';
+import { cmd } from '../src/state/commands';
+import { openFile, seenPlayer, seenRate } from '../src/state/seen';
+import { handleKeyUp } from '../src/state/held';
+import { COMMANDS, handleKey, MONITOR_KEYS } from '../src/state/shortcuts';
+import { useUI } from '../src/state/ui';
+import { toast } from '../src/ui/core';
+
+vi.mock('../src/ui/core', async (original) => ({ ...(await original<object>()), toast: vi.fn() }));
+
+const FILE: Asset = {
+  ...ASSET_DEFAULTS,
+  id: 'file',
+  name: 'beach.mp4',
+  kind: 'video',
+  hasVideo: true,
+  duration: 4,
+  width: 640,
+  height: 360,
+  fps: 25,
+};
+const STILL: Asset = { ...FILE, id: 'still', name: 'photo.jpg', kind: 'image', duration: 0, fps: 0 };
+
+/** A player that keeps what it is told. */
+function fake(project: () => Project) {
+  const told: unknown[] = [];
+  const player = {
+    told,
+    frame: 0,
+    playing: false,
+    range: null as MarkedRange | null,
+    getFrame: () => player.frame,
+    getProject: project,
+    getState: () => ({ playing: player.playing, range: player.range, loop: false }),
+    play: () => {
+      told.push('play');
+      player.playing = true;
+    },
+    pause: () => {
+      if (player.playing) told.push('pause');
+      player.playing = false;
+    },
+    shuttle: (dir: number) => told.push(`shuttle ${dir}`),
+    step: (n: number) => told.push(`step ${n}`),
+    scrub: (f: number | null) => told.push(`scrub ${f}`),
+    creep: (n: number) => told.push(`creep ${n}`),
+    seek: (f: number, o?: { heard?: boolean }) => {
+      told.push(`seek ${f}${o?.heard ? ' heard' : ''}`);
+      player.frame = f;
+    },
+    setLoop: (on: boolean) => told.push(`loop ${on}`),
+    setRange: (range: MarkedRange | null) => void (player.range = range),
+    playRange: () => {
+      if (player.range) told.push('playRange');
+      return !!player.range;
+    },
+    playAround: () => told.push('playAround'),
+  };
+  return player;
+}
+
+let line: ReturnType<typeof fake>;
+let monitor: ReturnType<typeof fake>;
+/** As the monitor does when a file is opened in it: until then it is empty, or shows the one before. */
+let shown: Project;
+
+const project = ((): Project => {
+  const track = makeTrack('video', 0);
+  return applyEdits(emptyProject({ fpsNum: 30, fpsDen: 1 }), [
+    { op: 'addAsset', asset: FILE },
+    { op: 'addAsset', asset: STILL },
+    { op: 'addTrack', track },
+    { op: 'addClip', clip: makeClip('video', track.id, { assetId: FILE.id, start: 0, duration: 90 }) },
+  ]);
+})();
+const openIt = (asset: Asset) => {
+  useUI.getState().set({ sourceAsset: asset.id });
+  shown = sourceProject(asset, project.settings);
+};
+const marks = () => useUI.getState().sourceMarks[FILE.id];
+const press = (key: string, init: object = {}) => {
+  const e = { key, code: '', target: null, repeat: false, preventDefault: vi.fn(), ...init };
+  return handleKey(e as unknown as KeyboardEvent);
+};
+
+beforeEach(() => {
+  shown = emptyProject();
+  line = fake(() => project);
+  monitor = fake(() => shown);
+  const players = [line, monitor];
+  setCurrentSession({
+    store: { get: () => project, isEmpty: () => false },
+    player: line,
+    players: () => players,
+    hush: () => players.forEach((p) => p.pause()),
+    getMeta: () => ({ player: line, monitor }),
+  } as unknown as Session);
+  useUI.getState().set({ sourceAsset: null, sourceCue: null, sourceMarks: {}, recording: null });
+});
+afterEach(() => setCurrentSession(null));
+
+describe('the picture that is seen', () => {
+  it('is that of the timeline until a file is open over it', () => {
+    expect(seenPlayer()).toBe(line);
+    expect(seenRate()).toBe(30);
+    openIt(FILE);
+    expect(seenPlayer()).toBe(monitor);
+    expect(openFile()?.asset).toBe(FILE);
+    expect(seenRate()).toBe(25);
+    cmd.closeSource();
+    expect(seenPlayer()).toBe(line);
+  });
+
+  it('is what plays, steps and loops', () => {
+    openIt(FILE);
+    cmd.togglePlay();
+    cmd.step(1);
+    cmd.shuttle(-1);
+    cmd.creep(1);
+    cmd.playAround();
+    cmd.toggleLoop();
+    expect(monitor.told).toEqual(['play', 'step 1', 'shuttle -1', 'creep 1', 'playAround', 'loop true']);
+    expect(line.told).toEqual([]);
+  });
+
+  it('plays only once whatever sounds has been stopped, which is what K does with both', () => {
+    line.playing = true;
+    openIt(FILE);
+    cmd.togglePlay();
+    expect([line.told, monitor.told]).toEqual([['pause'], []]);
+    line.playing = monitor.playing = true;
+    press('k');
+    handleKeyUp({ key: 'k', code: 'KeyK' } as KeyboardEvent);
+    expect([line.playing, monitor.playing]).toEqual([false, false]);
+  });
+
+  it('goes to the ends of the file and to its marks, or for want of those to its ends', () => {
+    openIt(FILE);
+    cmd.goEnd();
+    cmd.goStart();
+    cmd.goToRange('out');
+    cmd.goToRange('in');
+    monitor.range = { in: 10, out: 20 };
+    cmd.goToRange('out');
+    cmd.goToRange('in');
+    expect(monitor.told).toEqual([100, 0, 99, 0, 19, 10].map((f) => `seek ${f} heard`));
+    expect(line.told).toEqual([]);
+  });
+
+  it('is all that is heard: the playhead of the timeline is moved behind it without a sound', () => {
+    openIt(FILE);
+    cmd.scrub(20);
+    cmd.scrub(null);
+    cmd.seek(30, false, true);
+    expect(line.told).toEqual(['seek 20', 'scrub null', 'seek 30']);
+    cmd.closeSource();
+    line.told.length = 0;
+    cmd.scrub(20);
+    expect(line.told).toEqual(['scrub 20']);
+  });
+
+  it('has nothing to play or to mark when it is a still', () => {
+    openIt(STILL);
+    cmd.togglePlay();
+    cmd.shuttle(1);
+    cmd.step(1);
+    cmd.creep(1);
+    cmd.markIn();
+    cmd.markClip();
+    cmd.playRange();
+    expect([line.told, monitor.told]).toEqual([[], []]);
+    expect(useUI.getState().sourceMarks).toEqual({});
+  });
+});
+
+describe('marks', () => {
+  it('are put on the file that is open, the frame that is seen included', () => {
+    openIt(FILE);
+    monitor.frame = 25;
+    cmd.markIn();
+    expect(marks()).toEqual({ in: 1, out: null, at: null });
+    monitor.range = { in: 25, out: null };
+    monitor.frame = 49;
+    cmd.markOut();
+    expect(marks()).toEqual({ in: 1, out: 2, at: null });
+    expect(line.range).toBeNull();
+    cmd.markClip();
+    expect(marks()).toEqual({ in: 0, out: 4, at: null });
+    cmd.clearRange();
+    expect(marks()).toEqual({ in: null, out: null, at: null });
+  });
+
+  it('are put on the timeline by its own menu, whatever is seen', () => {
+    openIt(FILE);
+    line.frame = 12;
+    monitor.frame = 40;
+    cmd.markIn('line');
+    expect(line.range).toEqual({ in: 12, out: null });
+    expect(marks()).toBeUndefined();
+    cmd.clearRange('line');
+    expect(line.range).toBeNull();
+  });
+
+  it('are played from in to out, and a file without any from end to end', () => {
+    openIt(FILE);
+    monitor.frame = 60;
+    cmd.playRange();
+    expect(monitor.told).toEqual(['seek 0', 'play']);
+    monitor.told.length = 0;
+    monitor.range = { in: 10, out: 20 };
+    cmd.playRange();
+    expect(monitor.told).toEqual(['playRange']);
+  });
+});
+
+describe('opening a file', () => {
+  it('stops the timeline, and stands on the second that was asked for', () => {
+    line.playing = true;
+    cmd.openSource(FILE.id, 1.5);
+    expect(line.told).toEqual(['pause']);
+    expect(useUI.getState()).toMatchObject({
+      sourceAsset: 'file',
+      sourceCue: { assetId: 'file', time: 1.5 },
+    });
+    cmd.openSource(FILE.id);
+    expect(useUI.getState().sourceCue).toBeNull();
+  });
+
+  it('waits until a recording is over, which is spoken over the timeline', () => {
+    useUI.getState().set({ recording: { trackId: null, start: 0 } as never });
+    line.playing = true;
+    cmd.openSource(FILE.id);
+    expect(useUI.getState().sourceAsset).toBeNull();
+    expect(line.playing).toBe(true);
+    expect(toast).toHaveBeenCalledWith('Stop the recording first.', 'info');
+  });
+});
+
+describe('the keys of the monitor', () => {
+  it('each run a command that is there', () => {
+    for (const does of Object.values(MONITOR_KEYS))
+      if (does)
+        expect(
+          COMMANDS.some(({ id }) => id === does.id),
+          does.id,
+        ).toBe(true);
+  });
+
+  it('close it, and do nothing to the clips behind it', () => {
+    const add = vi.spyOn(cmd, 'addFromSource').mockImplementation(() => {});
+    openIt(FILE);
+    expect(press(',', { code: 'Comma' })).toBe(true);
+    expect(press('.', { code: 'Period' })).toBe(true);
+    expect(add.mock.calls).toEqual([[true], [false]]);
+    add.mockRestore();
+    const nudge = vi.spyOn(cmd, 'nudge').mockImplementation(() => {});
+    expect(press('<', { code: 'Comma', shiftKey: true })).toBe(true);
+    expect(nudge).not.toHaveBeenCalled();
+    press('Escape');
+    expect(useUI.getState().sourceAsset).toBeNull();
+    press('<', { code: 'Comma', shiftKey: true });
+    expect(nudge).toHaveBeenCalledOnce();
+    nudge.mockRestore();
+  });
+});

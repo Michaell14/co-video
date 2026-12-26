@@ -1,5 +1,5 @@
 /** The command catalogue: one list drives keyboard shortcuts, the palette and the cheat sheet. */
-import { RAMP_SHAPE_NAMES, secondsToFrame, type RampShape } from '@tandem/core';
+import { RAMP_SHAPE_NAMES, type RampShape } from '@tandem/core';
 import { openGuide } from '../features/guide/state';
 import { currentSession } from '../session/hooks';
 import { toast } from '../ui/core';
@@ -8,6 +8,7 @@ import { refuseEdit } from './access';
 import { cmd } from './commands';
 import { holdKey } from './held';
 import { eventKeys } from './keys';
+import { seenRate } from './seen';
 import { useUI } from './ui';
 
 export interface Command {
@@ -24,10 +25,8 @@ export interface Command {
 }
 
 const ui = () => useUI.getState();
-const fps = () => {
-  const s = currentSession()?.store.get().settings;
-  return s ? Math.round(secondsToFrame(1, s)) : 30;
-};
+/** A second in frames of what is seen: the timeline, or the file in the source monitor. */
+const fps = () => Math.round(seenRate());
 
 /**
  * Put the keyboard into the title that is selected, as Enter and F2 do. Those keys do nothing
@@ -69,7 +68,7 @@ export const COMMANDS: Command[] = [
     keys: ['j'],
     run: () => cmd.shuttle(-1),
   },
-  { id: 'shuttle-stop', title: 'Stop', group: 'Playback', keys: ['k'], run: () => cmd.shuttle(0) },
+  { id: 'shuttle-stop', title: 'Stop', group: 'Playback', keys: ['k'], run: () => cmd.stop() },
   { id: 'shuttle-fwd', title: 'Shuttle forwards', group: 'Playback', keys: ['l'], run: () => cmd.shuttle(1) },
   {
     id: 'step-back',
@@ -762,6 +761,12 @@ export const COMMANDS: Command[] = [
     keys: ['f10'],
     run: () => cmd.addFromSource(false),
   },
+  {
+    id: 'source-close',
+    title: 'Close the source monitor',
+    group: 'Insert',
+    run: () => cmd.closeSource(),
+  },
 
   // File
   { id: 'import', title: 'Import media…', group: 'File', keys: ['mod+i'], run: () => void cmd.importMedia() },
@@ -929,6 +934,20 @@ export function spaceOperates(target: EventTarget | null, byKeyboard = focusedBy
   return el.matches('button, [role=switch], [role=tab], [role=option]');
 }
 
+/**
+ * The keys that do something else while the source monitor is open: the command each of them runs,
+ * and what the list of the shortcuts calls it there. With null it does nothing, because what it does
+ * over the timeline would be done behind the monitor. What plays, steps and marks finds the picture
+ * that is seen by itself and is not in here.
+ */
+export const MONITOR_KEYS: Readonly<Record<string, { id: string; title: string } | null>> = {
+  comma: { id: 'source-insert', title: 'Insert' },
+  period: { id: 'source-add', title: 'Add on top' },
+  escape: { id: 'source-close', title: 'Close' },
+  'shift+comma': null,
+  'shift+period': null,
+};
+
 /** Global key handler. Returns true when the event was consumed. */
 export function handleKey(e: KeyboardEvent): boolean {
   if (isTyping(e.target)) return false;
@@ -942,7 +961,12 @@ export function handleKey(e: KeyboardEvent): boolean {
   const keys = eventKeys(e);
   if (keys === 'space' && spaceOperates(e.target)) return false;
   if (holdKey(e, keys)) return true;
-  const c = index.get(keys);
+  const overFile = useUI.getState().sourceAsset !== null && Object.hasOwn(MONITOR_KEYS, keys);
+  const c = overFile ? COMMANDS.find(({ id }) => id === MONITOR_KEYS[keys]?.id) : index.get(keys);
+  if (overFile && !c) {
+    e.preventDefault();
+    return true;
+  }
   if (!c) return false;
   if (e.repeat && !c.repeat) {
     e.preventDefault();

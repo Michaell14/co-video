@@ -4,7 +4,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { EFFECTS, formatTimecode, rootOf, TRANSITIONS } from '@tandem/core';
 import { useProject } from '../../session/hooks';
 import { cmd } from '../../state/commands';
-import { COMMANDS, type Command } from '../../state/shortcuts';
+import { COMMANDS, MONITOR_KEYS, type Command } from '../../state/shortcuts';
 import { Dialog, Kbd } from '../../ui/core';
 import { useLayer } from '../../ui/layers';
 import './palette.css';
@@ -239,23 +239,18 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
             a key stands there once, with what it does over the timeline. */}
         <section>
           <h4>Source monitor</h4>
-          {[
-            ['Insert', 'comma'],
-            ['Add to timeline', 'period'],
-            ['Mark in', 'i'],
-            ['Mark out', 'o'],
-            ['Go to in', 'shift+i'],
-            ['Go to out', 'shift+o'],
-            ['Clear in and out', 'alt+x'],
-            ['Close', 'escape'],
-          ].map(([title, keys]) => (
-            <div key={title} className="shortcut">
-              <span>{title}</span>
-              <span className="shortcut__keys">
-                <Kbd keys={keys} />
-              </span>
-            </div>
-          ))}
+          <p className="shortcuts__note">Playing, stepping and marking work on the file while it is open.</p>
+          {Object.entries(MONITOR_KEYS).map(
+            ([keys, does]) =>
+              does && (
+                <div key={keys} className="shortcut">
+                  <span>{does.title}</span>
+                  <span className="shortcut__keys">
+                    <Kbd keys={keys} />
+                  </span>
+                </div>
+              ),
+          )}
         </section>
         {/* Typing into a title and opening a compound clip are the viewer's: it takes these keys
             itself, Enter only where no control has the keyboard. They are not in the list above,

@@ -175,3 +175,14 @@ export async function openLab(page: Page): Promise<void> {
   await page.goto('/lab.html');
   await page.waitForFunction(() => document.title === 'lab-ready');
 }
+
+/**
+ * The file in the source monitor: the frame of its own it stands on, and whether it is held. Null
+ * while none is open, and until its first picture is there.
+ */
+export const source = (page: Page): Promise<{ frame: number; paused: boolean } | null> =>
+  page.evaluate(() => {
+    const { monitor } = (window as any).tandem.session.getMeta();
+    if (!monitor || !document.querySelector('.source__screen[data-ready]')) return null;
+    return { frame: Math.floor(monitor.getFrame()), paused: !monitor.getState().playing };
+  });

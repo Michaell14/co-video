@@ -2017,15 +2017,10 @@ test.describe('shortcut sheet and empty states', () => {
           }),
         );
 
-    // Comma, period and the marking keys do something else while the monitor is open.
+    // Comma and period do something else while the monitor is open.
     expect(await rows('Source monitor')).toEqual([
       ['Insert', ','],
-      ['Add to timeline', '.'],
-      ['Mark in', 'I'],
-      ['Mark out', 'O'],
-      ['Go to in', 'Shift I'],
-      ['Go to out', 'Shift O'],
-      ['Clear in and out', 'Alt X'],
+      ['Add on top', '.'],
       ['Close', 'Esc'],
     ]);
     const mouse = new Map(await rows('Mouse'));

@@ -2,26 +2,16 @@
  * The marks of the source monitor: what I and O set, which stretch of a file they stand for, and
  * what is kept of a file between two looks at it. All times are seconds into the file.
  */
-import { clamp, sourceSpan, type Clip, type ID, type Project } from '@tandem/core';
+import { clamp, sourceSpan, type Clip, type ID, type MarkedRange, type Project } from '@tandem/core';
+import type { OpenFile } from '../../state/seen';
 import { useUI, type SourceMarks } from '../../state/ui';
+import { marksOfRange } from './sourceProject';
 
 /** A file the monitor has not shown yet: all of it, from the top. */
 export const UNMARKED: SourceMarks = { in: null, out: null, at: null };
 
 /** What is left of a file, in seconds, when going on from where it was left is not worth it. */
 const END_SLACK = 0.1;
-
-/** `marks` with the in point at `time`. An out point at or before it no longer marks anything. */
-export function withIn(marks: SourceMarks, time: number, length: number): SourceMarks {
-  const at = clamp(time, 0, length);
-  return { ...marks, in: at, out: marks.out !== null && marks.out <= at ? null : marks.out };
-}
-
-/** `marks` with the out point at `time`. An in point at or after it no longer marks anything. */
-export function withOut(marks: SourceMarks, time: number, length: number): SourceMarks {
-  const at = clamp(time, 0, length);
-  return { ...marks, in: marks.in !== null && marks.in < at ? marks.in : null, out: at };
-}
 
 /**
  * The stretch of a file `length` seconds long that goes to the timeline. Marks can be older than
@@ -32,7 +22,8 @@ export function markedRange(
   marks: SourceMarks | undefined,
   length: number,
 ): { sourceIn: number; sourceOut: number } {
-  const sourceIn = clamp(marks?.in ?? 0, 0, length);
+  // An in point where the file is over marks nothing either.
+  const sourceIn = marks?.in && marks.in < length ? Math.max(0, marks.in) : 0;
   const out = Math.min(marks?.out ?? length, length);
   return { sourceIn, sourceOut: out > sourceIn ? out : length };
 }
@@ -65,3 +56,12 @@ export function rememberSource(assetId: ID, patch: Partial<SourceMarks>): void {
   const all = useUI.getState().sourceMarks;
   useUI.getState().set({ sourceMarks: { ...all, [assetId]: { ...UNMARKED, ...all[assetId], ...patch } } });
 }
+
+/**
+ * Mark `range` of the file that is open in the source monitor. The marks are kept with the file, and
+ * the monitor puts them on its player from there.
+ */
+export const markFile = (
+  { asset, file }: Pick<OpenFile, 'asset' | 'file'>,
+  range: MarkedRange | null,
+): void => rememberSource(asset.id, marksOfRange(range, file, asset));

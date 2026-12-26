@@ -24,7 +24,10 @@ export function open(store: ProjectStore, frame = 0, role: Role = 'owner') {
     },
     setRange: (range: MarkedRange | null) => void (player.range = range),
     pause: () => {},
-  } as { frame: number; range: MarkedRange | null; getFrame(): number } & Record<string, unknown>;
+  } as { frame: number; range: MarkedRange | null; getFrame(): number; pause(): void } & Record<
+    string,
+    unknown
+  >;
   let was = store.get();
   store.subscribe(() => {
     player.frame = keptPlayhead(was, store.get(), player.frame);
@@ -37,6 +40,8 @@ export function open(store: ProjectStore, frame = 0, role: Role = 'owner') {
     store,
     review: new ReviewStore(),
     player,
+    players: () => [player],
+    hush: () => player.pause(),
     getMeta: () => meta,
     get canEdit() {
       return mayEdit(meta);

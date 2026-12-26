@@ -68,6 +68,7 @@ import {
   unlinkClips,
   whyNotRead,
   withLinked,
+  formatTimecode,
   framesToSeconds,
   DEFAULT_TEXT,
   type AddAssetOptions,
@@ -75,6 +76,7 @@ import {
   type Clip,
   type Edit,
   type ID,
+  type MarkedRange,
   type OpenStep,
   type OpResult,
   type Project,
@@ -95,7 +97,7 @@ import {
   RAMP_MIN,
   RAMP_POINTS,
 } from '@tandem/core';
-import { renderStill, Sound, soundEnd, VoiceRecorder } from '@tandem/engine';
+import { renderStill, Sound, soundEnd, VoiceRecorder, type Player } from '@tandem/engine';
 import { navigate } from '../App';
 import { fitPanels, windowSize } from '../features/editor/layout';
 import { importReports, type Refused } from '../features/library/importReport';
@@ -103,7 +105,7 @@ import { pictureEnd, placeAssets, sorted, soundAlone } from '../features/library
 import { keyframeTimes } from '../features/timeline/keyframes';
 import { landFiles, type Spot } from '../features/timeline/landing';
 import { selectedLayers } from '../features/viewer/selectedLayers';
-import { clipMarks, markedRange, rememberSource } from '../features/viewer/sourceMarks';
+import { clipMarks, markedRange, markFile, rememberSource } from '../features/viewer/sourceMarks';
 import { currentSession } from '../session/hooks';
 import { guardLeaving } from '../session/leaving';
 import { placesOfFiles } from '../session/serverName';
@@ -150,6 +152,8 @@ import { gapBefore, gapsLeft, joinsRow } from './gaps';
 import { driftOf, syncEdits, type SyncHow } from './inSync';
 import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
 import { patchClips } from './props';
+import { say } from './said';
+import { openFile, seenPlayer, type OpenFile } from './seen';
 import {
   addPointChange,
   durationEdits,
@@ -224,6 +228,43 @@ export { getTimelineWidth, setTimelineWidth };
 
 /** Take the playhead somewhere the way a key does: what is there is heard as well as seen. */
 const goTo = (f: number): void => cmd.seek(f, true, true);
+
+/** What a mark is set on: the picture that is seen, or the timeline also when that is hidden. */
+type MarkedOn = 'seen' | 'line';
+
+/** Whether what is seen can play. A still that is open in the source monitor has one frame. */
+const moves = (): boolean => openFile()?.asset.kind !== 'image';
+
+/** After the playhead was moved by a key: it stays in sight, and where it was put it is kept. */
+function keepInSight(): void {
+  const player = session()?.player;
+  if (!player || seenPlayer() !== player) return;
+  notePlaced();
+  revealFrame(player.getFrame());
+}
+
+/** What marks are put on, with what puts them there. Null when nothing of what is seen can be marked. */
+function toMark(on: MarkedOn): {
+  s: Session;
+  player: Player;
+  project: Project;
+  open: OpenFile | null;
+  put: (range: MarkedRange | null, ...ends: ('in' | 'out')[]) => void;
+} | null {
+  const s = session();
+  const open = on === 'seen' ? openFile(s) : null;
+  const player = on === 'seen' ? seenPlayer(s) : s?.player;
+  if (!s || !player || (!open && player !== s.player) || open?.asset.kind === 'image') return null;
+  return {
+    s,
+    player,
+    project: open?.file ?? s.store.get(),
+    open,
+    put: (range, ...ends) => (open ? markFile(open, range) : mark(s, range, ...ends)),
+  };
+}
+
+const closeSource = (): void => ui().set({ sourceAsset: null, sourceCue: null });
 
 /** Scroll the timeline so `f` is visible, with a little breathing room. */
 export function revealFrame(f: number): void {
@@ -951,38 +992,54 @@ export const cmd = {
   },
 
   // ─────────────────────────────────────────────────────────── transport ──
+  // These mean the picture that is seen: that of the timeline, or while the source monitor is open
+  // that of its file. With `on: 'line'` they mean the timeline all the same.
+  /** Play what is seen, or stop whatever is playing. */
   togglePlay(): void {
-    session()?.player?.toggle();
+    const s = session();
+    if (s?.players().some((player) => player.getState().playing)) s.hush();
+    else if (moves()) seenPlayer()?.play();
   },
-  shuttle(dir: -1 | 0 | 1): void {
-    session()?.player?.shuttle(dir);
+  /** Stop whatever is playing, the timeline or a file. */
+  stop(): void {
+    session()?.hush();
   },
-  /** Put the playhead somewhere. With `heard` it is heard there as well (see `goTo`). */
+  shuttle(dir: -1 | 1): void {
+    if (moves()) seenPlayer()?.shuttle(dir);
+  },
+  /** Put the playhead of the timeline somewhere. With `heard` it is heard there as well (see `goTo`). */
   seek(f: number, reveal = true, heard = false): void {
     const s = session();
     if (!s?.player) return;
-    s.player.seek(f, { heard });
+    // Behind an open monitor it is not seen, and says nothing either.
+    s.player.seek(f, { heard: heard && seenPlayer(s) === s.player });
     notePlaced();
     if (reveal) revealFrame(s.player.getFrame());
     if (ui().following !== null) ui().set({ following: null });
   },
-  /** The playhead is being dragged along the ruler, and is heard. Null: it is let go of. */
+  /** Put the playhead of the picture that is seen on a frame of it, as the timecode field does. */
+  seekSeen(f: number): void {
+    const open = openFile();
+    if (open) open.player.seek(f, { heard: true });
+    else if (seenPlayer()) goTo(f);
+  },
+  /** The playhead of the timeline is being dragged, and is heard. Null: it is let go of. */
   scrub(f: number | null): void {
     const player = session()?.player;
     if (!player) return;
-    player.scrub(f);
+    // Behind an open source monitor it is moved without a sound, and the file goes on.
+    if (f !== null && seenPlayer() !== player) player.seek(f);
+    else player.scrub(f);
     if (f === null) return;
     notePlaced();
     if (ui().following !== null) ui().set({ following: null });
   },
   /** One frame on, and slowly on from there until it is called with 0: for a key that is held. */
   creep(dir: -1 | 0 | 1): void {
-    const player = session()?.player;
-    if (!player) return;
-    player.creep(dir);
-    if (dir === 0) return;
-    notePlaced();
-    revealFrame(player.getFrame());
+    // The file can have been closed with the key still held.
+    if (dir === 0) for (const player of session()?.players() ?? []) player.creep(0);
+    else if (moves()) seenPlayer()?.creep(dir);
+    if (dir !== 0) keepInSight();
   },
   /**
    * Go to a moment of the main timeline, which is where comments and markers are: out of whatever
@@ -995,20 +1052,18 @@ export const cmd = {
     cmd.seek(f);
   },
   step(delta: number): void {
-    const s = session();
-    if (!s?.player) return;
-    s.player.step(delta);
-    notePlaced();
-    revealFrame(s.player.getFrame());
+    if (moves()) seenPlayer()?.step(delta);
+    keepInSight();
   },
   /** Go to where the open timeline begins: inside a compound clip that is where its contents do. */
   goStart(): void {
     const s = session();
-    if (s) goTo(timelineStart(s.store.get()));
+    if (s) cmd.seekSeen(openFile(s) ? 0 : timelineStart(s.store.get()));
   },
   goEnd(): void {
     const s = session();
-    if (s) goTo(sequenceEnd(s.store.get()));
+    // The player of a file goes to its last frame, however far behind that one asks for.
+    if (s) cmd.seekSeen(sequenceEnd(openFile(s)?.file ?? s.store.get()));
   },
   /** Go to the last edit before the playhead, or to where the timeline begins when there is none. */
   prevEdit(): void {
@@ -1047,52 +1102,86 @@ export const cmd = {
     else if (!ui().selection.length) toast('Select a clip to step through its keyframes.', 'info');
   },
   toggleLoop(): void {
-    const p = session()?.player;
+    const p = seenPlayer();
     if (p) p.setLoop(!p.getState().loop);
   },
-  markIn(): void {
-    const s = session();
-    const p = s?.player;
-    if (!p) return;
-    mark(s, markedIn(p.getState().range, frame()), 'in');
+  markIn(on: MarkedOn = 'seen'): void {
+    const to = toMark(on);
+    if (!to) return;
+    const at = Math.floor(to.player.getFrame());
+    to.put(markedIn(to.player.getState().range, at), 'in');
+    say(`In point at ${formatTimecode(at, to.project.settings)}`);
   },
-  markOut(): void {
-    const s = session();
-    const p = s?.player;
-    if (!p) return;
+  markOut(on: MarkedOn = 'seen'): void {
+    const to = toMark(on);
+    if (!to) return;
     // The frame that is seen is the last one in it. A playhead at the end shows the frame before it.
-    mark(s, markedOut(p.getState().range, pictureFrame(p.getProject(), frame())), 'out');
+    const at = pictureFrame(to.project, Math.floor(to.player.getFrame()));
+    to.put(markedOut(to.player.getState().range, at), 'out');
+    say(`Out point at ${formatTimecode(at, to.project.settings)}`);
   },
-  clearRange(): void {
-    session()?.player?.setRange(null);
+  clearRange(on: MarkedOn = 'seen'): void {
+    const to = toMark(on);
+    if (!to?.player.getState().range) return;
+    to.put(null);
+    say('In and out cleared');
   },
-  /** Mark the extent of the selected clips, else of the clip seen under the playhead, as the range. */
-  markClip(): void {
-    const s = session();
-    if (!s?.player) return;
+  /**
+   * Mark the extent of the selected clips, else of the clip seen under the playhead, as the range. Of
+   * a file, all of it.
+   */
+  markClip(on: MarkedOn = 'seen'): void {
+    const to = toMark(on);
+    if (!to) return;
+    const { s, open } = to;
+    if (open) return to.put({ in: 0, out: sequenceEnd(open.file) });
     const extent = clipExtent(s.store.get(), frame(), ui().selection);
-    if (extent) mark(s, extent, 'in', 'out');
+    if (extent) to.put(extent, 'in', 'out');
     else toast('Select a clip, or put the playhead on one, to mark it.', 'info');
   },
   /**
    * Move the playhead to the in point, or to the last frame of the marked range. An end that is not
    * marked is that of the timeline.
    */
-  goToRange(end: 'in' | 'out'): void {
-    const s = session();
-    const range = s?.player?.getState().range;
-    if (!range) toast(NO_RANGE, 'info');
-    else if (end === 'in') goTo(range.in ?? timelineStart(s!.store.get()));
-    else goTo((range.out ?? sequenceEnd(s!.store.get())) - 1);
+  goToRange(end: 'in' | 'out', on: MarkedOn = 'seen'): void {
+    const to = toMark(on);
+    if (!to) return;
+    const { range } = to.player.getState();
+    if (!range && !to.open) return void toast(NO_RANGE, 'info');
+    // A file has two ends to go to whether or not anything of it is marked.
+    const at =
+      end === 'in' ? (range?.in ?? timelineStart(to.project)) : (range?.out ?? sequenceEnd(to.project)) - 1;
+    if (to.open) to.player.seek(at, { heard: true });
+    else goTo(at);
   },
-  /** Play what is marked, once, from its beginning. */
-  playRange(): void {
-    if (session()?.player?.playRange() === false) toast(NO_RANGE, 'info');
+  /** Play what is marked, once, from its beginning. Of a file nothing is marked of, all of it. */
+  playRange(on: MarkedOn = 'seen'): void {
+    if (on === 'line') closeSource();
+    const player = seenPlayer();
+    if (!moves() || player?.playRange() !== false) return;
+    if (!openFile()) return void toast(NO_RANGE, 'info');
+    player.seek(0);
+    player.play();
   },
   /** Play the moments before and after the playhead and come back to it. */
-  playAround(): void {
-    session()?.player?.playAround();
+  playAround(on: MarkedOn = 'seen'): void {
+    if (on === 'line') closeSource();
+    if (moves()) seenPlayer()?.playAround();
   },
+  /**
+   * Open a file in the source monitor, over the picture of the timeline. It plays from where it was
+   * left; with `at`, a second of the file, it stands there.
+   */
+  openSource(assetId: ID, at?: number): void {
+    // What is recorded is spoken over the timeline: that goes on playing, and stays in sight.
+    if (ui().recording) {
+      toast('Stop the recording first.', 'info');
+      return;
+    }
+    session()?.player?.pause();
+    ui().set({ sourceAsset: assetId, sourceCue: at === undefined ? null : { assetId, time: at } });
+  },
+  closeSource,
   /**
    * Match frame: open the source monitor on the media under the playhead, at the frame the
    * timeline is showing and with its marks around what the clip uses of the file. A clip named by
@@ -1119,8 +1208,8 @@ export const cmd = {
     }
     const assetId = m.clip.assetId!;
     const marks = clipMarks(m.clip, p);
-    if (marks) rememberSource(assetId, marks);
-    ui().set({ sourceAsset: assetId, sourceCue: { assetId, time: m.time } });
+    if (marks && !ui().recording) rememberSource(assetId, marks);
+    cmd.openSource(assetId, m.time);
   },
   /**
    * Show where a clip's media sits in the pool: the clip a menu names, else the first selected
@@ -2431,6 +2520,7 @@ export const cmd = {
       if (take === begun) void endTake(begun, Promise.resolve(blob), err);
     };
     take = begun;
+    closeSource();
     ui().set({ recording: { startFrame: start, startedAt: performance.now() } });
     // From the end on there is nothing to talk over, and playing would begin again at the start.
     if (start < sequenceEnd(s.store.get())) s.getMeta().player?.play();

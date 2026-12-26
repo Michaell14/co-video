@@ -235,6 +235,7 @@ export const WORDS: Record<string, string> = {
   'cmd:make-independent': 'of compound clip, own copy, separate',
   'cmd:back-to-parent': 'main timeline, parent timeline, leave compound clip',
   'cmd:edit-volume': 'louder, quieter, sound, level, mute, silence, too quiet, too loud, gain, audio',
+  'cmd:source-close': 'leave source monitor, back to timeline, hide source, viewer',
   'cmd:loop': 'repeat, again, play over and over',
   'cmd:undo': 'back, revert, mistake, take back',
   'cmd:redo': 'forward, again, repeat',

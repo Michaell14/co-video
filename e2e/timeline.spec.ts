@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { importFixtures, lanesDrawn, newProject, noReloads } from './helpers';
+import { importFixtures, lanesDrawn, newProject, noReloads, source as shown } from './helpers';
 
 /** `track:type@start+duration` for every clip, sorted, with tracks named V1, A1, … */
 function layout(page: Page): Promise<string[]> {
@@ -221,29 +221,24 @@ test.describe('timeline', () => {
   }) => {
     await sample(page);
     await page.locator('.asset', { hasText: 'aurora.mp4' }).dblclick();
-    await page.waitForFunction(
-      () => (document.querySelector<HTMLVideoElement>('.source video')?.readyState ?? 0) >= 2,
-    );
-    const source = () =>
-      page.evaluate(() => {
-        const v = document.querySelector<HTMLVideoElement>('.source video')!;
+    await expect.poll(() => shown(page)).not.toBeNull();
+    const source = async () => ({
+      ...(await shown(page))!,
+      programme: await page.evaluate(() => {
         const player = (window as any).tandem.session.player;
         return {
-          paused: v.paused,
-          frame: Math.round(v.currentTime * 30),
-          programme: {
-            playing: player.getState().playing,
-            range: player.getState().range,
-            frame: player.getFrame(),
-          },
+          playing: player.getState().playing,
+          range: player.getState().range,
+          frame: player.getFrame(),
         };
-      });
+      }),
+    });
     const still = { playing: false, range: null, frame: 45 };
 
-    // The picture is fitted into the body, so it ends where the footer begins.
+    // The picture is fitted into its stage, so it ends where the line to drag through it begins.
     const overlap = await page.evaluate(() => {
-      const v = document.querySelector('.source video')!.getBoundingClientRect();
-      return v.bottom - document.querySelector('.source__foot')!.getBoundingClientRect().top;
+      const picture = document.querySelector('.source__screen')!.getBoundingClientRect();
+      return picture.bottom - document.querySelector('.scrub')!.getBoundingClientRect().top;
     });
     expect(overlap).toBeLessThan(0.5);
 
@@ -258,11 +253,11 @@ test.describe('timeline', () => {
     await page.keyboard.press('i');
     const markIn = page.locator('.source__foot button', { hasText: 'Mark in' });
     const markOut = page.locator('.source__foot button', { hasText: 'Mark out' });
-    await expect(markIn).toContainText('0:01.03');
+    await expect(markIn).toContainText('00:00:01:01');
     expect((await source()).programme).toEqual(still);
 
-    // L plays and K stops, also with the keyboard focus on the video itself.
-    await page.locator('.source video').focus();
+    // L plays and K stops, also with the keyboard focus on the line that is dragged through the file.
+    await page.getByRole('slider', { name: 'Position in the file' }).focus();
     await page.keyboard.press('l');
     await expect.poll(async () => (await source()).paused).toBe(false);
     await page.keyboard.press('Space');
@@ -307,10 +302,11 @@ test.describe('timeline', () => {
     await markIn.click();
     await page.keyboard.press('Shift+ArrowRight');
     await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('ArrowLeft');
     await markOut.click();
-    await expect(markIn).toContainText('0:01.00');
-    await expect(markOut).toContainText('0:03.00');
-    await page.locator('.source__foot button', { hasText: 'Add to timeline' }).click();
+    await expect(markIn).toContainText('00:00:01:00');
+    await expect(markOut).toContainText('00:00:02:29');
+    await page.locator('.source__foot button', { hasText: 'Add on top' }).click();
     // The monitor stays open for the next piece, and what it added is not selected behind it.
     await expect(page.locator('.source')).toBeVisible();
     expect(await layout(page)).toEqual([...SAMPLE, 'V3:video@45+60'].sort());
@@ -336,35 +332,17 @@ test.describe('timeline', () => {
     await page.keyboard.press('f');
     await expect(page.locator('.source__name')).toHaveText('fractal.mp4');
     // fractal starts on frame 120 one second into its file: frame 150 shows its second second.
-    await expect
-      .poll(() =>
-        page.evaluate(() => {
-          const v = document.querySelector<HTMLVideoElement>('.source video');
-          return v && v.readyState >= 1 ? [v.paused, Math.round(v.currentTime * 30)] : null;
-        }),
-      )
-      .toEqual([true, 60]);
+    await expect.poll(() => shown(page)).toEqual({ frame: 60, paused: true });
     // From a clip's menu it works for that clip, at its first frame when the playhead is elsewhere.
     const dusk = await clipBox(page, 'dusk.mp4');
     await page.mouse.click(dusk.x + dusk.width / 2, dusk.y + dusk.height / 2, { button: 'right' });
     await menuItem(page, 'Match frame').click();
     await expect(page.locator('.source__name')).toHaveText('dusk.mp4');
-    await expect
-      .poll(() =>
-        page.evaluate(() => {
-          const v = document.querySelector<HTMLVideoElement>('.source video');
-          return v && v.readyState >= 1 ? [v.paused, Math.round(v.currentTime * 30)] : null;
-        }),
-      )
-      .toEqual([true, 0]);
+    await expect.poll(() => shown(page)).toEqual({ frame: 0, paused: true });
     // A match frame is used up by showing it: the same file opened from the pool plays as usual.
     await page.keyboard.press('Escape');
     await page.locator('.asset', { hasText: 'dusk.mp4' }).dblclick();
-    await expect
-      .poll(() =>
-        page.evaluate(() => document.querySelector<HTMLVideoElement>('.source video')?.paused ?? null),
-      )
-      .toBe(false);
+    await expect.poll(async () => (await shown(page))?.paused).toBe(false);
 
     // Removing the file that is on show closes the monitor, and the keys are the programme's again.
     await page.locator('.asset', { hasText: 'dusk.mp4' }).click({ button: 'right' });
@@ -2669,7 +2647,7 @@ test.describe('timeline: keyboard, drops and marks', () => {
     // not edit.
     await guest.locator('.asset', { hasText: 'dusk.mp4' }).dblclick();
     await expect(guest.locator('.source__name')).toHaveText('dusk.mp4');
-    for (const name of ['Insert', 'Add to timeline']) {
+    for (const name of ['Insert', 'Add on top']) {
       await expect(guest.locator('.source__foot button', { hasText: name })).toBeDisabled();
     }
     await expect(guest.locator('.source__grip')).not.toHaveAttribute('data-live');

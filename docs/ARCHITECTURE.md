@@ -1872,6 +1872,25 @@ transfer again by itself, at growing intervals. An upload advances for everyone 
 has taken, so its requests begin at a megabyte and grow to eight only while the line is quick
 (`session/pace.ts`).
 
+**The source monitor is a second player.** A file is looked through by another `Player`, whose project
+holds nothing but that file at its own size and rate (`sourceProject`). So every step is a frame of
+the file, and what is seen and heard is what the timeline will show: rotation, colour, damaged
+stretches, proxies. A `<video>` in its place misses a frame here and there at 50 fps, and is up to half
+a second beside the file's own time where the picture begins after the sound. One player serves every
+file that is opened, on one canvas that is put back into the page each time
+(`Session.attachMonitor`). That is no matter of tidiness: a browser gives out a limited number of
+graphics contexts and takes them back from the oldest, so a new canvas for every file ends with the
+timeline's picture going black. Closed, it holds a project of 16 by 16 pixels, and the last file open
+for the case that it is wanted again.
+
+Which of the two pictures is meant is decided in one place (`state/seen.ts`). The commands that play,
+step and mark act on `seenPlayer()`, so the keys, the buttons and the palette need not know. The menu
+of the ruler and the markers mean the timeline whatever is seen and say so (`on: 'line'`). The keys
+that do something else over a file are a table of their own (`MONITOR_KEYS`). As soon as one player
+sounds it stops the other, and `Session.hush` stops both. The marks of a file are kept in seconds
+(`ui.sourceMarks`), because its frame rate can be corrected later; the monitor's player gets them as
+frames and never hands them back.
+
 The home screen deliberately does not import the engine, so it loads in a fraction of the editor's
 bundle; the editor chunk is warmed in the background while you choose a project.
 

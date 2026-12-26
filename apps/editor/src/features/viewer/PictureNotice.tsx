@@ -1,9 +1,10 @@
 import { CircleAlert, CloudUpload, FileWarning } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { type Asset } from '@tandem/core';
-import { usePlayer, useSession, useSessionMeta } from '../../session/hooks';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { Asset } from '@tandem/core';
+import type { Player } from '@tandem/engine';
+import { useSession, useSessionMeta } from '../../session/hooks';
 import { mediaAvailable } from '../../state/media';
-import { cx } from '../../ui/core';
+import { Button, cx } from '../../ui/core';
 import {
   PARTIAL_NOTICE,
   pictureGapsAt,
@@ -12,6 +13,40 @@ import {
   type PictureGaps,
   type PictureFault,
 } from './mediaNotice';
+
+/** How long the graphics context may stay lost before the banner offers a way out. */
+const CONTEXT_PATIENCE_MS = 10_000;
+
+/**
+ * Says so while the browser has taken the graphics context away. The canvas keeps its last frame
+ * meanwhile, so without this the viewer would simply look frozen.
+ */
+export function ContextLost({ player }: { player: Player }) {
+  const lost = useSyncExternalStore(player.subscribe, () => player.contextLost);
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    if (!lost) return;
+    const timer = setTimeout(() => setStuck(true), CONTEXT_PATIENCE_MS);
+    return () => {
+      clearTimeout(timer);
+      setStuck(false);
+    };
+  }, [lost]);
+  if (!lost) return null;
+  return (
+    <div className="viewer__lost" role="status">
+      <span className="spinner" />
+      {stuck
+        ? 'The graphics context was lost and has not come back yet.'
+        : 'The graphics context was lost. Waiting for the browser to restore it…'}
+      {stuck && (
+        <Button size="sm" onClick={() => location.reload()}>
+          Reload
+        </Button>
+      )}
+    </div>
+  );
+}
 
 /** What is wrong with a file itself, and not with where it is. */
 const FILE_FAULTS: readonly PictureFault[] = ['undecodable', 'damaged', 'cut'];
@@ -29,11 +64,10 @@ const NOTICE_HZ = 8;
  * its way counts as neither. When there are more compound clips on the frame than are drawn it says
  * that in its place, because nothing else does and no file mends it. The line is not in the way of
  * the pointer, and it is drawn again only when what it says changes: the playhead is listened to,
- * not rendered with.
+ * not rendered with. With `file` it is of the file the player shows, that of the source monitor.
  */
-export function MediaNotice() {
+export function MediaNotice({ player, file = false }: { player: Player | null; file?: boolean }) {
   const session = useSession();
-  const player = usePlayer();
   const { shared } = useSessionMeta();
   const [{ missing, partial }, setGaps] = useState<PictureGaps>({ missing: null, partial: false });
 
@@ -48,7 +82,8 @@ export function MediaNotice() {
       return loss && (loss.cut ? 'cut' : 'damaged');
     };
     const look = () => {
-      const now = pictureGapsAt(session.store.get(), Math.floor(player.getFrame()), faultOf);
+      const project = file ? player.getProject() : session.store.get();
+      const now = pictureGapsAt(project, Math.floor(player.getFrame()), faultOf);
       setGaps((before) =>
         before.partial === now.partial &&
         before.missing?.name === now.missing?.name &&
@@ -76,7 +111,7 @@ export function MediaNotice() {
       session.thumbs.subscribeFaults(look),
     ];
     return () => offs.forEach((off) => off());
-  }, [session, player, shared]);
+  }, [session, player, file, shared]);
 
   if (partial)
     return (

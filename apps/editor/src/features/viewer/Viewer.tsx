@@ -17,11 +17,13 @@ import {
   usePlayerState,
   useProject,
   useSession,
+  useSessionMeta,
   useThrottledFrame,
 } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { keepMarks } from '../../state/keepMarks';
 import { beginGesture, setClipValues } from '../../state/props';
+import { saidIn } from '../../state/said';
 import { goToPeer } from '../../state/sequences';
 import { shortcutOf } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
@@ -36,7 +38,7 @@ import { boxOf, hides, shownAt, type Shown } from './picking';
 import { selectedLayers } from './selectedLayers';
 import { TitleEditor } from './TitleEditor';
 import { useFollowed } from './useFollowed';
-import { MediaNotice } from './PictureNotice';
+import { ContextLost, MediaNotice } from './PictureNotice';
 import { SourceMonitor } from './SourceMonitor';
 import { Transport } from './Transport';
 import './viewer.css';
@@ -51,7 +53,7 @@ const CLICK_SLOP = 3;
 
 export function Viewer() {
   const session = useSession();
-  const player = usePlayer();
+  const { player, monitor } = useSessionMeta();
   const settings = useProject((p) => p.settings);
   const zoom = useUI((s) => s.viewerZoom);
   const showSafe = useUI((s) => s.showSafeAreas);
@@ -70,7 +72,9 @@ export function Viewer() {
   }, [session]);
   useEffect(() => keepMarks(session), [session]);
   const stepSound = useUI((s) => s.stepSound);
-  useEffect(() => player?.setStepSound(stepSound), [player, stepSound]);
+  useEffect(() => {
+    for (const each of session.players()) each.setStepSound(stepSound);
+  }, [session, player, monitor, stepSound]);
 
   useLayoutEffect(() => {
     const stage = stageRef.current!;
@@ -134,7 +138,7 @@ export function Viewer() {
               )}
             </svg>
           )}
-          <MediaNotice />
+          <MediaNotice player={player} />
           <Gizmo scale={size.scale} />
           <TitleEditor scale={size.scale} />
           <PeerCursors />
@@ -142,11 +146,13 @@ export function Viewer() {
         {showStats && <Stats />}
         {player && <ContextLost player={player} />}
         <FollowSync />
-        {sourceAsset && <SourceMonitor key={sourceAsset} assetId={sourceAsset} />}
       </div>
       {/* Beside the stage, not in it: the stage scrolls when the picture is larger than it. */}
       {!sourceAsset && <InsideChip />}
+      <SourceMonitor />
       <Transport />
+      {/* What is otherwise only to be seen, such as a mark that was set (see `say`). */}
+      <div className="sr-only" role="status" ref={saidIn} />
     </div>
   );
 }
@@ -604,40 +610,6 @@ function Stats() {
         {s.renderMs.toFixed(1)} ms · {s.passes} passes
       </div>
       <div>dropped {s.dropped}</div>
-    </div>
-  );
-}
-
-/** How long the graphics context may stay lost before the banner offers a way out. */
-const CONTEXT_PATIENCE_MS = 10_000;
-
-/**
- * Says so while the browser has taken the graphics context away. The canvas keeps its last frame
- * meanwhile, so without this the viewer would simply look frozen.
- */
-function ContextLost({ player }: { player: Player }) {
-  const lost = useSyncExternalStore(player.subscribe, () => player.contextLost);
-  const [stuck, setStuck] = useState(false);
-  useEffect(() => {
-    if (!lost) return;
-    const timer = setTimeout(() => setStuck(true), CONTEXT_PATIENCE_MS);
-    return () => {
-      clearTimeout(timer);
-      setStuck(false);
-    };
-  }, [lost]);
-  if (!lost) return null;
-  return (
-    <div className="viewer__lost" role="status">
-      <span className="spinner" />
-      {stuck
-        ? 'The graphics context was lost and has not come back yet.'
-        : 'The graphics context was lost. Waiting for the browser to restore it…'}
-      {stuck && (
-        <Button size="sm" onClick={() => location.reload()}>
-          Reload
-        </Button>
-      )}
     </div>
   );
 }

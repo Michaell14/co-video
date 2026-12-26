@@ -294,13 +294,36 @@ test('a drawing is shown in the preview, in the source monitor and in the pool',
   await expect.poll(async () => near([await colourAt(page, 5, 0.25, 0.5)], [[255, 0, 0]])).toBe(true);
   await expect.poll(async () => near([await colourAt(page, 5, 0.75, 0.5)], [[0, 255, 0]])).toBe(true);
 
+  /** The drawing in the monitor, left and right: its clear part has a ground it can be seen on. */
   const drawn = () =>
-    page
-      .locator('.source__body img')
-      .evaluate((img: HTMLImageElement) => (img.complete ? img.naturalWidth : 0));
+    page.evaluate(() => {
+      const { monitor } = (window as any).tandem.session.getMeta();
+      if (!monitor || !document.querySelector('.source__screen[data-ready]')) return [];
+      const { width, height } = monitor.compositor;
+      const d: Uint8Array = monitor.compositor.readPixels();
+      return [0.25, 0.75].map((x) => {
+        const at = (Math.floor(height / 2) * width + Math.floor(x * width)) * 4;
+        return Array.from(d.slice(at, at + 3));
+      });
+    });
   const card = page.getByRole('gridcell', { name: /logo\.svg/ });
+  const looks = async () => {
+    const [left, right] = await drawn();
+    return !!left && near([left], [[255, 0, 0]]) && near([right], [[0x77, 0x77, 0x77]]);
+  };
   await card.dblclick();
-  await expect.poll(drawn).toBeGreaterThan(0);
+  await expect.poll(looks).toBe(true);
+  // There is nothing in it to play, to go through or to mark.
+  await expect(page.locator('.scrub, .source__marks')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await page.keyboard.press('Space');
+  await page.getByRole('button', { name: 'Close source monitor' }).click();
+  // Another file takes the place of the one that is kept for the case that it is wanted again.
+  await page.getByRole('gridcell', { name: /green\.png/ }).dblclick();
+  await expect.poll(async () => (await drawn()).length).toBe(2);
   await page.getByRole('button', { name: 'Close source monitor' }).click();
   // Somebody who has not got the file yet is shown it from the server, which calls it no picture.
   await page.waitForFunction(() =>
@@ -315,7 +338,7 @@ test('a drawing is shown in the preview, in the source monitor and in the pool',
     };
   });
   await card.dblclick();
-  await expect.poll(drawn).toBeGreaterThan(0);
+  await expect.poll(looks).toBe(true);
   expect(errors).toEqual([]);
 });
 

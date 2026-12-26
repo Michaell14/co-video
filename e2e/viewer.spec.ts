@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { importFixtures, newProject, noReloads } from './helpers';
+import { importFixtures, newProject, noReloads, source } from './helpers';
 
 /** The viewer panel: the source monitor and three-point editing from it, and the layout handles. */
 
@@ -33,33 +33,26 @@ const state = (page: Page): Promise<{ frame: number; selection: number; open: st
     };
   });
 
-/** The file in the monitor: where it stands, in frames of a 30 fps file, and whether it is held. */
-const source = (page: Page): Promise<{ frame: number; paused: boolean } | null> =>
-  page.evaluate(() => {
-    const el = document.querySelector<HTMLMediaElement>('.source video, .source audio');
-    return el && el.readyState >= 1 ? { frame: Math.round(el.currentTime * 30), paused: el.paused } : null;
-  });
-
 async function open(page: Page, name: string): Promise<void> {
   await page.locator('.asset', { hasText: name }).dblclick();
   await expect(page.locator('.source__name')).toHaveText(name);
-  await page.waitForFunction(
-    () => (document.querySelector<HTMLMediaElement>('.source video, .source audio')?.readyState ?? 0) >= 2,
-  );
+  await expect.poll(() => source(page)).not.toBeNull();
 }
 
 /**
- * Note, from now on, where a file in the monitor stands each time it starts to play. Looking at the
- * element afterwards would miss a short file that has played out by then.
+ * Note, from now on, where a file in the monitor stands each time it starts to play. Looking at it
+ * afterwards would miss a short file that has played out by then.
  */
 async function notePlaying(page: Page): Promise<void> {
   await page.evaluate(() => {
     const started: number[] = ((window as any).playedFrom = []);
-    document.addEventListener(
-      'playing',
-      (e) => started.push(Math.round((e.target as HTMLMediaElement).currentTime * 30)),
-      true,
-    );
+    const { monitor } = (window as any).tandem.session.getMeta();
+    let was = false;
+    monitor.subscribe(() => {
+      const { playing } = monitor.getState();
+      if (playing && !was) started.push(Math.floor(monitor.getFrame()));
+      was = playing;
+    });
   });
 }
 
@@ -69,6 +62,7 @@ const playedFrom = (page: Page): Promise<number> =>
 
 /** Hold the file in the monitor on its frame `seconds` in: whole seconds only. */
 async function holdAt(page: Page, seconds: number): Promise<void> {
+  await page.keyboard.press('k');
   await page.keyboard.press('Home');
   for (let i = 0; i < seconds; i++) await page.keyboard.press('Shift+ArrowRight');
   await expect.poll(() => source(page)).toEqual({ frame: seconds * 30, paused: true });
@@ -216,29 +210,34 @@ test.describe('source monitor', () => {
     await importFixtures(page, ['testsrc.mp4', 'tone.ogg']);
     await open(page, 'testsrc.mp4');
 
-    // The first second to the second second, inserted with the comma key.
+    // The second second, inserted with the comma key. The frame that is seen is the last one in it.
+    await expect(markIn(page)).toHaveText('Mark in');
     await holdAt(page, 1);
     await page.keyboard.press('i');
     await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('o');
-    await expect(markIn(page)).toContainText('0:01.00');
-    await expect(markOut(page)).toContainText('0:02.00');
+    await expect(markIn(page)).toContainText('00:00:01:00');
+    await expect(markOut(page)).toContainText('00:00:01:29');
+    await expect(page.locator('.source__length')).toHaveText('1 s marked');
     await page.keyboard.press('Comma');
     await expect.poll(() => cut(page)).toEqual(['A1:audio@0+30<30', 'V1:video@0+30<30']);
     // The monitor is still there with its marks, the playhead stands after the new clip, and the
     // clip is not selected behind the monitor: Delete, pressed with the file in mind, removes nothing.
     await expect(page.locator('.source')).toBeVisible();
-    await expect(markIn(page)).toContainText('0:01.00');
+    await expect(markIn(page)).toContainText('00:00:01:00');
     expect(await state(page)).toMatchObject({ frame: 30, selection: 0, open: 'testsrc.mp4' });
     await page.keyboard.press('Delete');
     expect(await cut(page)).toHaveLength(2);
 
     // The next select from the same file: from where the last one ended, to three seconds in.
+    await page.keyboard.press('ArrowRight');
     await page.keyboard.press('i');
     await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('o');
-    await expect(markIn(page)).toContainText('0:02.00');
-    await expect(markOut(page)).toContainText('0:03.00');
+    await expect(markIn(page)).toContainText('00:00:02:00');
+    await expect(markOut(page)).toContainText('00:00:02:29');
     await page.keyboard.press('Period');
     await expect
       .poll(() => cut(page))
@@ -269,7 +268,7 @@ test.describe('source monitor', () => {
         'V1:video@60+30<60',
       ]);
     expect((await state(page)).frame).toBe(60);
-    await page.evaluate(() => (window as any).tandem.cmd.goEnd());
+    await page.evaluate(() => (window as any).tandem.cmd.seek(90));
     await page.keyboard.press('F10');
     await expect.poll(async () => (await cut(page)).filter((c) => c.endsWith('@90+30<60')).length).toBe(2);
     await page.locator('.source__foot button', { hasText: 'Insert' }).click();
@@ -284,40 +283,48 @@ test.describe('source monitor', () => {
     expect((await state(page)).kept).toEqual({ 'testsrc.mp4': { in: 2, out: 3, at: 1 } });
     await notePlaying(page);
     await open(page, 'testsrc.mp4');
-    await expect(markIn(page)).toContainText('0:02.00');
-    await expect(markOut(page)).toContainText('0:03.00');
+    await expect(markIn(page)).toContainText('00:00:02:00');
+    await expect(markOut(page)).toContainText('00:00:02:29');
     await expect.poll(() => playedFrom(page)).toBeGreaterThanOrEqual(30);
     expect(await playedFrom(page)).toBeLessThan(60);
     await page.keyboard.press('k');
 
     // Shift+I and Shift+O go to the marks, and the marks are cleared by key or by button.
     await page.keyboard.press('Shift+o');
-    await expect.poll(() => source(page)).toEqual({ frame: 90, paused: true });
+    await expect.poll(() => source(page)).toEqual({ frame: 89, paused: true });
     await page.keyboard.press('Shift+i');
     await expect.poll(() => source(page)).toEqual({ frame: 60, paused: true });
     await expect(clearMarks(page)).toBeVisible();
     await page.keyboard.press('Alt+x');
-    await expect(markIn(page)).toContainText('0:00.00');
-    await expect(markOut(page)).toContainText('0:04.00');
+    // A mark that is not set has no time.
+    await expect(markIn(page)).not.toContainText('00:');
+    await expect(markOut(page)).not.toContainText('00:');
     await expect(clearMarks(page)).toHaveCount(0);
     await page.keyboard.press('i');
-    await expect(markIn(page)).toContainText('0:02.00');
+    await expect(markIn(page)).toContainText('00:00:02:00');
     await clearMarks(page).click();
-    await expect(markIn(page)).toContainText('0:00.00');
+    await expect(markIn(page)).not.toContainText('00:');
     await expect(clearMarks(page)).toHaveCount(0);
+    // X marks all of it, and what is marked is said to whoever cannot see it.
+    await page.keyboard.press('x');
+    await expect(markIn(page)).toHaveAccessibleName('Mark in 00:00:00:00');
+    await expect(markOut(page)).toHaveAccessibleName('Mark out 00:00:03:29');
+    await page.keyboard.press('Alt+x');
+    await expect(page.locator('.viewer > [role=status].sr-only')).toHaveText('In and out cleared');
 
     // Another file has marks and a place of its own, and the first one keeps its own meanwhile.
     await holdAt(page, 3);
     await page.keyboard.press('i');
     await open(page, 'tone.ogg');
-    await expect(markIn(page)).toContainText('0:00.00');
+    await expect(markIn(page)).not.toContainText('00:');
     await holdAt(page, 1);
+    await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('o');
     await open(page, 'testsrc.mp4');
-    await expect(markIn(page)).toContainText('0:03.00');
+    await expect(markIn(page)).toContainText('00:00:03:00');
     expect((await state(page)).kept).toEqual({
       'testsrc.mp4': { in: 3, out: null, at: 3 },
-      'tone.ogg': { in: null, out: 1, at: 1 },
+      'tone.ogg': { in: null, out: 1, at: 29 / 30 },
     });
 
     // With nothing in the monitor the keys say so, and comma and period are the nudge keys again.
@@ -364,10 +371,10 @@ test.describe('source monitor', () => {
     await page.keyboard.press('f');
     await expect(page.locator('.source__name')).toHaveText('testsrc.mp4');
     await expect.poll(() => source(page)).toEqual({ frame: 75, paused: true });
-    await expect(markIn(page)).toContainText('0:01.00');
-    await expect(markOut(page)).toContainText('0:03.00');
+    await expect(markIn(page)).toContainText('00:00:01:00');
+    await expect(markOut(page)).toContainText('00:00:02:29');
     // Laid in again as it is, the stretch is as long as the clip it was matched from.
-    await page.evaluate(() => (window as any).tandem.cmd.goEnd());
+    await page.evaluate(() => (window as any).tandem.cmd.seek(150));
     await page.keyboard.press('Period');
     await expect.poll(() => cut(page)).toContain('V1:video@150+60<30');
 
@@ -376,8 +383,8 @@ test.describe('source monitor', () => {
     await page.evaluate(() => (window as any).tandem.cmd.seek(110));
     await page.keyboard.press('f');
     await expect.poll(() => source(page)).toEqual({ frame: 70, paused: true });
-    await expect(markIn(page)).toContainText('0:02.00');
-    await expect(markOut(page)).toContainText('0:03.00');
+    await expect(markIn(page)).toContainText('00:00:02:00');
+    await expect(markOut(page)).toContainText('00:00:02:29');
     // The match is used up by showing it: opened from the pool later, the file plays on from there.
     await page.keyboard.press('Escape');
     await notePlaying(page);
@@ -394,7 +401,7 @@ test.describe('source monitor', () => {
 
     // A button that was clicked leaves Space to the monitor's transport.
     await markIn(page).click();
-    await expect(markIn(page)).toContainText('0:01.00');
+    await expect(markIn(page)).toContainText('00:00:01:00');
     await page.keyboard.press('Space');
     await expect.poll(async () => (await source(page))?.paused).toBe(false);
     await page.keyboard.press('Space');
@@ -405,14 +412,14 @@ test.describe('source monitor', () => {
     await page.keyboard.press('Tab');
     await expect(markOut(page)).toBeFocused();
     await page.keyboard.press('Space');
-    await expect(markOut(page)).toContainText('0:02.00');
+    await expect(markOut(page)).toContainText('00:00:02:00');
     expect(await source(page)).toEqual({ frame: 60, paused: true });
     // The button that clears the marks goes with them, and hands the keyboard on to Mark in.
     await page.keyboard.press('Tab');
     await expect(clearMarks(page)).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(markIn(page)).toContainText('0:00.00');
-    await expect(markOut(page)).toContainText('0:04.00');
+    await expect(markIn(page)).not.toContainText('00:');
+    await expect(markOut(page)).not.toContainText('00:');
     await expect(markIn(page)).toBeFocused();
 
     // The volume slider is named, says its value, and is moved by the arrow keys while it has the
@@ -447,14 +454,14 @@ test.describe('source monitor', () => {
       page.evaluate(() => {
         const monitor = document.querySelector('.source')!.getBoundingClientRect();
         const foot = document.querySelector('.source__foot')!;
-        const picture = document.querySelector('.source video')!.getBoundingClientRect();
+        const picture = document.querySelector('.source__screen')!.getBoundingClientRect();
         return {
           buttons: [...foot.querySelectorAll('button')].map((b) => {
             const r = b.getBoundingClientRect();
             return r.left >= monitor.left && r.right <= monitor.right && r.bottom <= monitor.bottom;
           }),
-          // The picture gives up the room the second row takes, and still ends where the footer begins.
-          overlap: picture.bottom - foot.getBoundingClientRect().top,
+          // The picture ends where the line to drag through the file begins.
+          overlap: picture.bottom - document.querySelector('.scrub')!.getBoundingClientRect().top,
           picture: picture.height,
         };
       });
@@ -462,7 +469,7 @@ test.describe('source monitor', () => {
     expect(narrow.buttons).toEqual([true, true, true, true, true]);
     expect(narrow.overlap).toBeLessThan(0.5);
     expect(narrow.picture).toBeGreaterThan(100);
-    await expect(page.locator('.source__foot button', { hasText: 'Add to timeline' })).toBeInViewport({
+    await expect(page.locator('.source__foot button', { hasText: 'Add on top' })).toBeInViewport({
       ratio: 1,
     });
   });
@@ -501,8 +508,9 @@ test.describe('source monitor', () => {
     await holdAt(page, 1);
     await page.keyboard.press('i');
     await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('o');
-    await expect(markOut(page)).toContainText('0:02.00');
+    await expect(markOut(page)).toContainText('00:00:01:29');
 
     const v1 = (await page.locator('.lane').nth(1).boundingBox())!;
     const ppf: number = await page.evaluate(() => (window as any).tandem.ui.getState().ppf);
@@ -533,7 +541,7 @@ test.describe('source monitor', () => {
     await expect.poll(() => cut(page)).toEqual([`A1:audio@${first}+30<30`, `V1:video@${first}+30<30`]);
     // The monitor stays as it was, and the drop is one step to undo.
     await expect(page.locator('.source')).toBeVisible();
-    await expect(markIn(page)).toContainText('0:01.00');
+    await expect(markIn(page)).toContainText('00:00:01:00');
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(() => cut(page)).toEqual([]);
     await page.evaluate(() => (window as any).tandem.cmd.redo());
@@ -541,9 +549,9 @@ test.describe('source monitor', () => {
 
     // With Alt on a clip of its kind it takes the clip's place from its in point, which is now
     // the third second: the clip keeps its length and shows that second.
-    await page.keyboard.press('Shift+ArrowRight');
+    await holdAt(page, 3);
     await page.keyboard.press('i');
-    await expect(markIn(page)).toContainText('0:03.00');
+    await expect(markIn(page)).toContainText('00:00:03:00');
     const onClip = v1.x + (first + 15) * ppf;
     await carry('.source__grip', onClip);
     await page.keyboard.down('Alt');
@@ -558,7 +566,7 @@ test.describe('source monitor', () => {
     for (let i = 0; i < 15; i++) await page.keyboard.press('ArrowRight');
     await expect.poll(() => source(page)).toEqual({ frame: 105, paused: true });
     await page.keyboard.press('i');
-    await expect(markIn(page)).toContainText('0:03.50');
+    await expect(markIn(page)).toContainText('00:00:03:15');
     // Carried without Alt it would overwrite the second half of the clip, picture and sound, and is
     // drawn there, under the pointer. Alt pressed with the pointer at rest still finds the clip that
     // is to be replaced.

@@ -115,7 +115,7 @@ test.describe('a file somebody has just brought', () => {
     await expect(ada.page.locator('[data-chip="arriving"], [data-theirs]')).toHaveCount(0);
 
     upload.goOn();
-    await expect(bo.page.locator('.source video')).toBeVisible();
+    await expect(bo.page.locator('.source__screen[data-ready]')).toBeVisible();
     await expect(chips).toHaveCount(0);
     await expect(bo.page.locator('.asset__progress[data-theirs]')).toHaveCount(0);
     await expect(vic.page.locator('.viewer__media')).toHaveCount(0);

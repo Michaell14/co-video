@@ -365,20 +365,23 @@ test.describe('an editor without a server of its own', () => {
       const { session, ui } = (window as any).tandem;
       ui.setState({ sourceAsset: Object.keys(session.store.get().assets)[0] });
     });
-    const player = friend.locator('.source video');
-    await expect(player).toHaveAttribute('src', new RegExp(`^${server.address}/.*\\?t=`));
+    const player = friend.locator('.source__screen[data-ready]');
+    await expect(player).toBeVisible();
 
     await server.stop();
     const stranger = await startStranger(server.port);
-    await expect(player).toHaveCount(0);
+    await expect
+      .poll(() => friend.evaluate(() => (window as any).tandem.session.getMeta().contact))
+      .toBe(false);
     await friend.evaluate(() => {
       const { session, ui } = (window as any).tandem;
       window.dispatchEvent(new Event('online'));
       for (const id of Object.keys(session.store.get().assets)) session.refreshMedia(id);
       session.player.seek(20);
-      // Opened again, it has nothing to show, and no address to try.
+      // Opened again, and with nothing kept of it, it has nothing to show, and no address to try.
       const { sourceAsset } = ui.getState();
       ui.setState({ sourceAsset: null });
+      session.getMeta().monitor.releaseFiles();
       setTimeout(() => ui.setState({ sourceAsset }), 200);
     });
     await expect.poll(() => stranger.heard.length).toBeGreaterThan(0);
@@ -403,7 +406,7 @@ test.describe('an editor without a server of its own', () => {
     await startServer(server, server.port);
     await friend.evaluate(() => window.dispatchEvent(new Event('online')));
     await connected(friend);
-    await expect(player).toHaveAttribute('src', /\?t=/);
+    await expect(player).toBeVisible();
   });
 
   test('a project that is here and was never shared is joined only when the person agrees', async ({

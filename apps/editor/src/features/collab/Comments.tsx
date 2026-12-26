@@ -219,7 +219,7 @@ export function CommentsPanel() {
             // A note is about the moment that prompted it. Playback stops with its first
             // character, so the playhead is still on that moment when the note is posted, however
             // long the writing takes.
-            if (!text && e.target.value) meta.player?.pause();
+            if (!text && e.target.value) session.hush();
             setText(e.target.value);
           }}
           onKeyDown={(e) => {

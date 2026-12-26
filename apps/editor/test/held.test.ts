@@ -22,13 +22,16 @@ const up = (key: string, init?: object): void => handleKeyUp(event(key, init));
 
 beforeEach(() => {
   told = [];
+  const player = {
+    shuttle: (dir: number) => told.push(dir),
+    creep: (dir: number) => told.push(`creep ${dir}`),
+    getFrame: () => 0,
+  };
   setCurrentSession({
     store: { isEmpty: () => false },
-    player: {
-      shuttle: (dir: number) => told.push(dir),
-      creep: (dir: number) => told.push(`creep ${dir}`),
-      getFrame: () => 0,
-    },
+    player,
+    players: () => [player],
+    hush: () => told.push(0),
   } as unknown as Session);
 });
 afterEach(() => {

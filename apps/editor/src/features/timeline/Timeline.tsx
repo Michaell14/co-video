@@ -790,6 +790,7 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
         // A range is marked to play it or to go to its ends, which anyone may. The rest changes
         // the project.
         const edit = editEntry(session.canEdit);
+        // What is marked and played here is the timeline, also behind an open source monitor.
         openContextMenu(e, [
           marker ? edit({ label: 'Edit marker…', onSelect: () => editMarker(marker.id) }) : null,
           !inside &&
@@ -803,22 +804,22 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
                 : { label: 'Add marker here', onSelect: () => cmd.addMarker(at) },
             ),
           !inside && 'separator',
-          { label: 'Mark in', keys: shortcutOf('mark-in'), onSelect: () => cmd.markIn() },
-          { label: 'Mark out', keys: shortcutOf('mark-out'), onSelect: () => cmd.markOut() },
-          { label: 'Mark clip', keys: shortcutOf('mark-clip'), onSelect: () => cmd.markClip() },
+          { label: 'Mark in', keys: shortcutOf('mark-in'), onSelect: () => cmd.markIn('line') },
+          { label: 'Mark out', keys: shortcutOf('mark-out'), onSelect: () => cmd.markOut('line') },
+          { label: 'Mark clip', keys: shortcutOf('mark-clip'), onSelect: () => cmd.markClip('line') },
           {
             label: 'Clear in and out',
             keys: shortcutOf('clear-range'),
-            onSelect: () => cmd.clearRange(),
+            onSelect: () => cmd.clearRange('line'),
             disabled: !range,
           },
-          { label: 'Go to in', keys: shortcutOf('go-in'), onSelect: () => cmd.goToRange('in') },
-          { label: 'Go to out', keys: shortcutOf('go-out'), onSelect: () => cmd.goToRange('out') },
-          { label: 'Play in to out', keys: shortcutOf('play-range'), onSelect: () => cmd.playRange() },
+          { label: 'Go to in', keys: shortcutOf('go-in'), onSelect: () => cmd.goToRange('in', 'line') },
+          { label: 'Go to out', keys: shortcutOf('go-out'), onSelect: () => cmd.goToRange('out', 'line') },
+          { label: 'Play in to out', keys: shortcutOf('play-range'), onSelect: () => cmd.playRange('line') },
           {
             label: 'Play around the playhead',
             keys: shortcutOf('play-around'),
-            onSelect: () => cmd.playAround(),
+            onSelect: () => cmd.playAround('line'),
           },
           'separator',
           edit({

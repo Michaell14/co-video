@@ -88,6 +88,14 @@ export interface PlayerStats {
 
 type Listener = () => void;
 
+export interface PlayerOptions {
+  /**
+   * The playhead does not leave the picture: it rests on the last frame and not behind it. For
+   * looking at one file, where nothing is to be put behind the end.
+   */
+  stays?: boolean;
+}
+
 export class Player {
   readonly library: MediaLibrary;
   stats: PlayerStats = { fps: 0, renderMs: 0, dropped: 0, renderWidth: 0, renderHeight: 0, passes: 0 };
@@ -185,6 +193,7 @@ export class Player {
      * whoever hands it in still has it when this player is gone and the next one takes over.
      */
     readonly pictureLosses = new PictureLosses(),
+    private readonly options: PlayerOptions = {},
   ) {
     this.project = project;
     this.library = new MediaLibrary(resolver);
@@ -437,6 +446,18 @@ export class Player {
     this.stats.renderHeight = h;
   }
 
+  /**
+   * Let go of every file but `keep`: what was looked at before, and is held open for nothing. One
+   * that is asked for again is opened again.
+   */
+  releaseFiles(keep: ID | null = null): void {
+    for (const id of this.library.held()) {
+      if (id === keep) continue;
+      this.graph?.forget(id);
+      this.sources.release(id);
+    }
+  }
+
   // ──────────────────────────────────────────────────────────── transport ──
 
   /** The sound is the clock once it runs, and once it is known whether there is a limiter (`AudioGraph.ready`). */
@@ -473,6 +494,11 @@ export class Player {
     if (marked) return { start: marked.in, end: marked.out };
     // Inside a compound clip that is where its contents begin, not the empty time before them.
     return { start: timelineStart(this.project), end };
+  }
+
+  /** Where the playhead rests at the end of what is played, which is at `end`. */
+  private restAt(end: number): number {
+    return this.options.stays ? Math.max(0, end - 1) : end;
   }
 
   /** Play on as usual from here, wherever the playhead is by now. */
@@ -520,9 +546,9 @@ export class Player {
 
   private begin(rate: number, within: PlayerState['within'] = null): void {
     const { start, end } = this.bounds();
-    if (rate > 0 && this.frame >= end) this.frame = start;
+    if (rate > 0 && this.frame >= this.restAt(end)) this.frame = start;
     // From past the end backwards too, there is nothing to play before the end.
-    if (rate < 0 && (this.frame <= start || this.frame > end)) this.frame = end;
+    if (rate < 0 && (this.frame <= start || this.frame > end)) this.frame = this.restAt(end);
     this.ensureAudio();
     void this.audioCtx?.resume().catch(() => {});
     this.setState({ playing: true, rate, within });
@@ -541,7 +567,8 @@ export class Player {
     if (Math.abs(this.state.rate) < 1 && this.lastDrawn >= 0) this.frame = this.lastDrawn;
     this.silence();
     // Whoever has looked at a cut is back at it, however the look at it ended.
-    const { back = false, rest = Infinity } = this.passage ?? {};
+    const last = this.options.stays ? this.restAt(sequenceEnd(this.project)) : Infinity;
+    const { back = false, rest = last } = this.passage ?? {};
     this.frame = back ? rest : Math.min(Math.round(this.frame), rest);
     this.passage = null;
     this.setState({ playing: false, rate: 1, within: null });
@@ -639,7 +666,8 @@ export class Player {
    * With `heard` the frame arrived at is heard as well: for whoever goes there step by step.
    */
   seek(frame: number, { heard = false } = {}): void {
-    const last = this.state.playing ? sequenceEnd(this.project) : playheadLimit(this.project);
+    const end = this.restAt(sequenceEnd(this.project));
+    const last = this.state.playing || this.options.stays ? end : playheadLimit(this.project);
     const f = Math.max(0, Math.min(Math.round(frame), last));
     this.dropPassage();
     this.frame = f;
@@ -1006,7 +1034,7 @@ export class Player {
           this.reanchor();
           this.restartAudio();
         } else {
-          this.frame = this.passage?.rest ?? (forward ? end : start);
+          this.frame = this.passage?.rest ?? (forward ? this.restAt(end) : start);
           this.passage = null;
           this.silence();
           this.setState({ playing: false, rate: 1, within: null });

@@ -1,354 +1,405 @@
+/**
+ * The source monitor: one file over the picture of the timeline, to look through, to mark the wanted
+ * piece of, and to put that piece on the timeline. It is a second `Player` that plays a project of
+ * nothing but this file (see `sourceProject`), so it shows, sounds and steps as the timeline will.
+ * The row of buttons under the picture and the keys mean the file while it is open.
+ */
 import {
-  AudioLines,
+  ArrowDownToLine,
   CircleAlert,
   CloudUpload,
+  CornerDownRight,
   Eraser,
+  FileWarning,
   MonitorPlay,
   X,
-  CornerDownRight,
-  ArrowDownToLine,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { isVector, type MediaLocation } from '@tandem/engine';
 import {
-  useArriving,
-  useOfflineNotice,
-  usePlayer,
-  useProject,
-  useSession,
-  useSessionMeta,
-} from '../../session/hooks';
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import {
+  formatTimecode,
+  fpsOf,
+  resolveFrame,
+  sequenceEnd,
+  type Asset,
+  type MarkedRange,
+  type Project,
+} from '@tandem/core';
+import { useArriving, useOfflineNotice, useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { cmd } from '../../state/commands';
-import { eventKeys } from '../../state/keys';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
-import { isTyping, spaceOperates } from '../../state/shortcuts';
-import { useUI, type SourceMarks } from '../../state/ui';
-import { IconButton, tip, Button, hideTip } from '../../ui/core';
+import { useOpenFile } from '../../state/seen';
+import { shortcutOf } from '../../state/shortcuts';
+import { useUI } from '../../state/ui';
+import { Button, hideTip, IconButton, tip, toast } from '../../ui/core';
 import { beginDrag } from '../../ui/dnd';
-import { handFocus, layerOpen } from '../../ui/layers';
+import { handFocus } from '../../ui/layers';
+import { describeLength } from '../export/black';
+import { decodeNotice } from '../library/fault';
 import { useCanEdit } from '../timeline/access';
-import { markedRange, rememberSource, resumeAt, UNMARKED, withIn, withOut } from './sourceMarks';
-import { SourceTransport } from './sourceTransport';
+import { ContextLost, MediaNotice } from './PictureNotice';
+import { Scrubber } from './Scrubber';
+import { markedRange, rememberSource, resumeAt } from './sourceMarks';
+import { frameShownAt, NO_FILE, rangeOfFile, secondsOfFrame } from './sourceProject';
+import { SourceWave } from './SourceWave';
 
-const closeSourceMonitor = () => useUI.getState().set({ sourceAsset: null, sourceCue: null });
+/** How long until a file that did not come is asked for again. */
+const ASK_AGAIN_MS = 1000;
 
-/** The keys that move a slider: one that has the keyboard keeps them while the monitor is open. */
-const SLIDER_KEYS = new Set([
-  'arrowleft',
-  'arrowright',
-  'shift+arrowleft',
-  'shift+arrowright',
-  'home',
-  'end',
-]);
-
-/** A position in a file as minutes, seconds and hundredths. */
-function sourceClock(seconds: number): string {
-  const hundredths = Math.round(seconds * 100);
-  return `${Math.floor(hundredths / 6000)}:${((hundredths % 6000) / 100).toFixed(2).padStart(5, '0')}`;
+export function SourceMonitor() {
+  const session = useSession();
+  const id = useUI((s) => s.sourceAsset);
+  const open = useOpenFile();
+  // The file can leave the project while it is on show, removed here or by somebody else. There is
+  // nothing to show then, and a monitor left open unseen would go on taking the keys.
+  const gone = useProject((p) => id !== null && !p.assets[id]);
+  useEffect(() => {
+    if (gone) cmd.closeSource();
+  }, [gone]);
+  // The first file that is opened makes the player, and every one after it is shown by the same. A
+  // new one each time would be a new canvas, and a browser that has given out all the graphics it
+  // has takes them back from the oldest: the timeline.
+  useEffect(() => () => session.detachMonitor(), [session]);
+  return open && <OpenMonitor key={open.asset.id} {...open} />;
 }
 
-/** The whole of a file on the server, or null if it is not to be had. */
-const fetched = (loc: MediaLocation): Promise<Blob | null> =>
-  (loc.fetch ?? fetch)(loc.url!, { headers: loc.headers })
-    .then((res) => (res.ok ? res.blob() : null))
-    .catch(() => null);
-
-/** The source monitor for one asset. A different asset gets a monitor of its own (it is keyed). */
-export function SourceMonitor({ assetId }: { assetId: string }) {
+/** The monitor for one file. Another one gets a monitor of its own around the same player. */
+function OpenMonitor({ asset, file }: { asset: Asset; file: Project }) {
   const session = useSession();
   const editable = useCanEdit();
-  const player = usePlayer();
-  const asset = useProject((p) => p.assets[assetId]);
-  const fps = useProject((p) => p.settings.fpsNum / p.settings.fpsDen);
-  const cue = useUI((s) => (s.sourceCue?.assetId === assetId ? s.sourceCue : null));
-  const marks = useUI((s) => s.sourceMarks[assetId]) ?? UNMARKED;
-  const [url, setUrl] = useState<string | null>(null);
-  // A file that is not here has nothing to load: it is said why, and it is shown once it has come.
-  const { shared } = useSessionMeta();
+  const { shared, monitor: player } = useSessionMeta();
+  const marks = useUI((s) => s.sourceMarks[asset.id]);
+  const cue = useUI((s) => (s.sourceCue?.assetId === asset.id ? s.sourceCue : null));
+  const timed = asset.kind !== 'image';
+  const heard = asset.kind === 'audio';
+  const range = timed ? rangeOfFile(marks, file) : null;
+  const root = useRef<HTMLDivElement>(null);
+  const screen = useRef<HTMLDivElement>(null);
+  // It plays on from where it was left. A match frame asks for a frame instead, to stand on.
+  const [opened] = useState(() => ({ at: cue?.time ?? resumeAt(marks, asset.duration) ?? 0 }));
+  const plays = useRef(timed && !cue);
+  const [ready, setReady] = useState(false);
+  const been = useRef(false);
+
+  // A file that is not here has nothing to show: it is said why, and it is shown once it has come.
   const away = useSyncExternalStore(
     session.media.subscribe,
-    () => !!asset && !mediaAvailable(asset, session.media.get(assetId), shared),
-  );
-  const arrival = useArriving().get(assetId);
-  const offline = useOfflineNotice(asset);
-  const [transport] = useState(() => new SourceTransport());
-  const length = asset?.duration ?? 0;
-  // Where the file goes on from, decided as the monitor opens. A match frame asks for a frame of
-  // its own instead.
-  const [resume] = useState(() => (cue ? null : resumeAt(marks, length)));
-  // One function for the life of the monitor: React detaches and re-attaches a ref that changes.
-  // The element is let go when the monitor closes or turns to another file, and where this file
-  // had got to is kept for the next look at it. One that never loaded has no place to keep, and
-  // one that has left the project is not coming back.
-  const attach = useCallback(
-    (el: HTMLMediaElement | null) => {
-      const shown = transport.element;
-      const loaded = !!shown && shown.readyState >= HTMLMediaElement.HAVE_METADATA;
-      if (!el && loaded && session.store.get().assets[assetId]) {
-        rememberSource(assetId, { at: transport.time });
-      }
-      transport.attach(el);
-    },
-    [transport, session, assetId],
+    () => !mediaAvailable(asset, session.media.get(asset.id), shared),
   );
 
-  // The asset can leave the project while it is on show, removed here or by someone else. There
-  // is then nothing to show, and a monitor left open unseen would go on taking the transport keys.
-  const gone = !asset;
-  useEffect(() => {
-    if (gone) closeSourceMonitor();
-  }, [gone]);
-
-  // A player element asks for its file by itself, link and all. So it has the address of one that
-  // is on somebody's server only while contact with that server holds, and gets it back after.
-  // One from this device stays as it is.
-  const { contact, status } = useSessionMeta();
-  const known = contact && (status === 'connected' || !session.server?.explicit);
-  const reach = known || (url?.startsWith('blob:') ?? false);
-  // A browser shows a drawing only by its type. The file on this device has none, and the server
-  // hands out a drawing as a file to save and not as a picture, so it is given one here.
-  const drawing = !!asset && isVector(asset);
-  useEffect(() => {
-    let revoke: string | null = null;
-    let cancelled = false;
-    if (!reach) setUrl(null);
-    void session.media
-      .resolver((id) => !!session.store.get().assets[id]?.uploaded)(assetId)
-      .then(async (loc) => {
-        const file = loc?.blob ?? (drawing && loc?.url && reach ? await fetched(loc) : null);
-        if (cancelled || !loc) return;
-        if (file) {
-          revoke = URL.createObjectURL(drawing ? new Blob([file], { type: 'image/svg+xml' }) : file);
-          setUrl(revoke);
-        } else if (loc.url && reach) setUrl(loc.url);
-      });
+  useLayoutEffect(() => {
+    let monitor = session.getMeta().monitor;
+    try {
+      monitor ??= session.attachMonitor(document.createElement('canvas'));
+    } catch (err) {
+      console.warn('[source monitor]', err);
+      toast('This browser has no graphics left for a second picture. Close other tabs with video.', 'error');
+      cmd.closeSource();
+      return;
+    }
+    const { canvas } = monitor.compositor;
+    if (canvas instanceof HTMLCanvasElement) screen.current!.append(canvas);
+    if (document.fullscreenElement) void document.exitFullscreen();
+    // The file that was open before is kept until now, for the case that it is this one.
+    monitor.releaseFiles(asset.id);
+    const el = root.current!;
     return () => {
-      cancelled = true;
-      if (revoke) URL.revokeObjectURL(revoke);
-    };
-  }, [assetId, session, reach, away, drawing]);
-
-  useEffect(() => () => transport.dispose(), [transport]);
-
-  // The programme is hidden behind the monitor: it must not go on playing there, unseen.
-  useEffect(() => player?.pause(), [player]);
-
-  // A file that is opened again plays on from where it was left.
-  useEffect(() => {
-    const el = transport.element;
-    if (resume === null || !url || !el) return;
-    const go = () => {
-      el.currentTime = resume;
-    };
-    if (el.readyState >= HTMLMediaElement.HAVE_METADATA) go();
-    else el.addEventListener('loadedmetadata', go, { once: true });
-    return () => el.removeEventListener('loadedmetadata', go);
-  }, [resume, url, transport]);
-
-  // Match frame: hold the source at the frame that was asked for instead of playing it. The
-  // request is used up by that, so opening the same file from the pool later plays it as usual.
-  useEffect(() => {
-    if (!cue || !url) return;
-    const el = transport.element;
-    if (!el) return;
-    const hold = () => {
-      transport.seek(cue.time);
-      useUI.getState().set({ sourceCue: null });
-    };
-    if (el.readyState >= HTMLMediaElement.HAVE_METADATA) hold();
-    else el.addEventListener('loadedmetadata', hold, { once: true });
-    return () => el.removeEventListener('loadedmetadata', hold);
-  }, [cue, url, transport]);
-
-  // A still has no stretch to mark.
-  const timed = !!asset && asset.kind !== 'image';
-  const range = markedRange(marks, length);
-  const changeMarks = (change: (marks: SourceMarks) => Partial<SourceMarks>) => {
-    if (timed) rememberSource(assetId, change(useUI.getState().sourceMarks[assetId] ?? UNMARKED));
-  };
-  const markIn = () => changeMarks((m) => withIn(m, transport.time, length));
-  const markOut = () => changeMarks((m) => withOut(m, transport.time, length));
-  const clearMarks = () => changeMarks(() => ({ in: null, out: null }));
-
-  // While the monitor is open the transport and marking keys are its own, and comma and period
-  // put what is marked on the timeline; the programme keeps every other shortcut. Listening on
-  // the document puts this after menus and drags in progress, which take Escape on the window,
-  // and before the programme's shortcuts. Under a dialog or any other layer the keys belong to
-  // that layer: Space there presses its focused button.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e.target) || useUI.getState().dialog || layerOpen()) return;
-      const keys = eventKeys(e);
-      // A control the keyboard is working keeps what is its own, as it does over the programme:
-      // Space presses a button that Tab has reached, and the arrow keys move a slider.
-      if (keys === 'space' && spaceOperates(e.target)) return;
-      if (SLIDER_KEYS.has(keys) && (e.target as Element | null)?.closest?.('[role=slider]')) return;
-      const held = e.repeat && !keys.includes('arrow');
-      switch (keys) {
-        case 'space':
-          if (!held) transport.toggle();
-          break;
-        case 'k':
-          transport.pause();
-          break;
-        case 'l':
-          if (!held) transport.shuttle(1);
-          break;
-        case 'j':
-          if (!held) transport.shuttle(-1);
-          break;
-        case 'i':
-          if (!held) markIn();
-          break;
-        case 'o':
-          if (!held) markOut();
-          break;
-        case 'shift+i':
-          transport.seek(range.sourceIn);
-          break;
-        case 'shift+o':
-          transport.seek(range.sourceOut);
-          break;
-        case 'alt+x':
-          clearMarks();
-          break;
-        case 'comma':
-          if (!held) cmd.addFromSource(true);
-          break;
-        case 'period':
-          if (!held) cmd.addFromSource(false);
-          break;
-        // With Shift the same two keys nudge the selected clips by ten frames. Those are behind the
-        // monitor: they do not move unseen while the plain keys are the monitor's.
-        case 'shift+comma':
-        case 'shift+period':
-          break;
-        case 'arrowleft':
-          transport.step(-1 / fps);
-          break;
-        case 'arrowright':
-          transport.step(1 / fps);
-          break;
-        case 'shift+arrowleft':
-          transport.step(-1);
-          break;
-        case 'shift+arrowright':
-          transport.step(1);
-          break;
-        case 'home':
-          transport.seek(0);
-          break;
-        case 'end':
-          transport.seek(Infinity);
-          break;
-        case 'escape':
-          closeSourceMonitor();
-          break;
-        default:
-          return;
+      // Whoever works it with the keyboard carries on below the picture that is seen again.
+      if (el.contains(document.activeElement)) {
+        handFocus(el, () => document.querySelector<HTMLElement>('.transport .play'));
       }
-      e.preventDefault();
-      e.stopPropagation();
+      const shown = monitor.getProject();
+      const of = session.store.get().assets[asset.id];
+      // A file that never came has no place to keep, and one that was removed does not come back.
+      if (been.current && of) {
+        rememberSource(asset.id, { at: secondsOfFrame(Math.floor(monitor.getFrame()), shown, of) });
+      }
+      monitor.pause();
+      monitor.setRange(null);
+      monitor.setProject(NO_FILE);
     };
-    document.addEventListener('keydown', onKey, true);
-    return () => document.removeEventListener('keydown', onKey, true);
-  });
+  }, [session, asset.id]);
 
-  if (!asset) return null;
-  // The file is taken to the timeline by its name: the picture has the player's own controls on
-  // it. What goes is what the buttons below would put there, the marked stretch of a timed file.
-  const grip = editable ? tip(timed ? 'Drag what is marked to the timeline' : 'Drag to the timeline') : null;
+  // What is known of the file can change while it is open, its frame rate too: the place in it stays.
+  useLayoutEffect(() => {
+    const monitor = session.getMeta().monitor;
+    if (!monitor) return;
+    const before = monitor.getProject();
+    const first = !before.assets[asset.id];
+    const seconds = first ? opened.at : monitor.getFrame() / fpsOf(before.settings);
+    monitor.setProject(file);
+    if (first || fpsOf(before.settings) !== fpsOf(file.settings)) monitor.seek(frameShownAt(seconds, file));
+  }, [session, asset.id, file, opened]);
+
+  useLayoutEffect(() => {
+    session.getMeta().monitor?.setRange(timed ? rangeOfFile(marks, file) : null);
+  }, [session, marks, file, timed]);
+
+  // The request is used up here, so that opening the same file from the pool later plays it as usual.
+  useLayoutEffect(() => {
+    const monitor = session.getMeta().monitor;
+    if (!cue || !monitor) return;
+    plays.current = false;
+    monitor.pause();
+    monitor.seek(frameShownAt(cue.time, file));
+    useUI.getState().set({ sourceCue: null });
+  }, [session, cue, file]);
+
+  // It is shown, and begins to play, once its first picture is there.
+  useEffect(() => {
+    if (!player || away) return;
+    let live = true;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const from = player.getFrame();
+    const look = async (): Promise<void> => {
+      const desc = resolveFrame(file, Math.floor(player.getFrame()));
+      const problems = await player.sources.prepare(file, desc, true).catch(() => []);
+      if (!live) return;
+      // It is on a server that is out of reach for the moment: it is asked for again until it comes.
+      if (problems.some(({ reason }) => reason === 'missing' || reason === 'unreachable')) {
+        again = setTimeout(() => void look(), ASK_AGAIN_MS);
+        return;
+      }
+      been.current = true;
+      setReady(true);
+      if (!plays.current) return;
+      plays.current = false;
+      // Whoever has gone somewhere else in it meanwhile, or plays it already, has decided.
+      if (!player.getState().playing && player.getFrame() === from) player.play();
+    };
+    void look();
+    return () => {
+      live = false;
+      clearTimeout(again);
+    };
+  }, [player, file, away]);
 
   return (
-    <div className="source">
-      <div className="source__head">
-        <span
-          className="source__grip"
-          data-live={editable || undefined}
-          {...grip}
-          onPointerDown={(e) => {
-            if (!editable) return;
-            hideTip();
-            beginDrag(e, { kind: 'asset', assetId, ...(timed ? range : null) }, asset.name);
-          }}
-        >
-          <MonitorPlay size={14} />
-          <span className="source__name">{asset.name}</span>
-        </span>
-        <span className="badge">Source</span>
-        <span style={{ flex: 1 }} />
-        <IconButton label="Close source monitor" keys="escape" small onClick={closeSourceMonitor}>
-          <X />
-        </IconButton>
-      </div>
-      <div className="source__body">
-        {!url && away ? (
-          <span className="source__away" role="status" aria-live={arrival ? 'off' : undefined}>
-            {arrival ? <CloudUpload /> : <CircleAlert />}
-            {arrival ? arrivalNotice(arrival, 'this file') : offline}
-          </span>
-        ) : !url ? (
-          <span className="spinner" />
-        ) : asset.kind === 'image' ? (
-          <img src={url} alt={asset.name} draggable={false} data-drawing={drawing || undefined} />
-        ) : asset.kind === 'audio' ? (
-          <div className="source__sound">
-            <AudioLines />
-            <audio ref={attach} src={url} controls autoPlay={!cue} />
-          </div>
+    <div className="source" ref={root} role="region" aria-label="Source monitor">
+      <Head asset={asset} drag={timed ? markedRange(marks, asset.duration) : null} />
+      <Stage file={file} still={!timed} heard={heard} ready={ready && !away} screen={screen}>
+        {away ? (
+          <Away asset={asset} />
         ) : (
-          <video ref={attach} src={url} controls autoPlay={!cue} playsInline />
+          <>
+            {player && heard && <SourceWave session={session} player={player} asset={asset} />}
+            {player && !heard && ready && <MediaNotice player={player} file />}
+            {!ready && <span className="spinner source__wait" />}
+            <SoundFault asset={asset} />
+          </>
         )}
-      </div>
+        {player && <ContextLost player={player} />}
+      </Stage>
+      {timed && player && <Scrubber player={player} asset={asset} file={file} range={range} />}
       <div className="source__foot">
-        {timed && (
-          <div className="source__marks">
-            <Button size="sm" onClick={markIn} {...tip('Mark in at the current frame', 'i')}>
-              Mark in <span className="mono">{sourceClock(range.sourceIn)}</span>
-            </Button>
-            <Button size="sm" onClick={markOut} {...tip('Mark out at the current frame', 'o')}>
-              Mark out <span className="mono">{sourceClock(range.sourceOut)}</span>
-            </Button>
-            {(range.sourceIn > 0 || range.sourceOut < length) && (
-              <IconButton
-                label="Clear in and out"
-                keys="alt+x"
-                small
-                onClick={(e) => {
-                  // The button goes with the marks it clears: the keyboard carries on at Mark in.
-                  const group = e.currentTarget.parentElement;
-                  handFocus(e.currentTarget, () => group?.querySelector<HTMLElement>('button'));
-                  clearMarks();
-                }}
-              >
-                <Eraser />
-              </IconButton>
-            )}
-          </div>
-        )}
+        {timed && <Marks file={file} range={range} />}
         <div className="source__add">
           <Button
             size="sm"
-            icon={<CornerDownRight />}
+            className="source__top"
+            icon={<ArrowDownToLine />}
+            aria-label="Add on top"
             disabled={!editable}
-            onClick={() => cmd.addFromSource(true)}
-            {...tip('Ripple-insert at the playhead', 'comma')}
+            onClick={() => cmd.addFromSource(false)}
+            {...tip('Add on a free track. Nothing is replaced.', shortcutOf('source-add'), 'top')}
           >
-            Insert
+            <span>Add on top</span>
           </Button>
           <Button
             size="sm"
             variant="primary"
-            icon={<ArrowDownToLine />}
+            icon={<CornerDownRight />}
             disabled={!editable}
-            onClick={() => cmd.addFromSource(false)}
-            {...tip('Add at the playhead, on a free track', 'period')}
+            onClick={() => cmd.addFromSource(true)}
+            {...tip('Insert at the playhead. What follows moves along.', shortcutOf('source-insert'), 'top')}
           >
-            Add to timeline
+            Insert
           </Button>
         </div>
       </div>
     </div>
+  );
+}
+
+/** What the file is called, which is also what it is taken to the timeline by, and the way out. */
+function Head({ asset, drag }: { asset: Asset; drag: { sourceIn: number; sourceOut: number } | null }) {
+  const editable = useCanEdit();
+  // What goes is what the buttons below would put there, the marked stretch of a file that has one.
+  const grip = editable ? tip(drag ? 'Drag what is marked to the timeline' : 'Drag to the timeline') : null;
+  return (
+    <div className="source__head">
+      <span
+        className="source__grip"
+        data-live={editable || undefined}
+        {...grip}
+        onPointerDown={(e) => {
+          if (!editable) return;
+          hideTip();
+          beginDrag(e, { kind: 'asset', assetId: asset.id, ...drag }, asset.name);
+        }}
+      >
+        <MonitorPlay size={14} />
+        <span className="source__name">{asset.name}</span>
+      </span>
+      <span className="badge">Source</span>
+      <span style={{ flex: 1 }} />
+      <IconButton label="Close source monitor" keys="escape" small onClick={() => cmd.closeSource()}>
+        <X />
+      </IconButton>
+    </div>
+  );
+}
+
+/** The picture, as large as it fits. A click on it plays and stops. `screen` is where the canvas goes. */
+function Stage({
+  file,
+  still,
+  heard,
+  ready,
+  screen,
+  children,
+}: {
+  file: Project;
+  still: boolean;
+  heard: boolean;
+  ready: boolean;
+  screen: RefObject<HTMLDivElement | null>;
+  children: ReactNode;
+}) {
+  const { monitor } = useSessionMeta();
+  const stage = useRef<HTMLDivElement>(null);
+  const { width, height } = file.settings;
+
+  useLayoutEffect(() => {
+    const { current: el } = stage;
+    const { current: picture } = screen;
+    if (!el || !picture) return;
+    const fit = () => {
+      const scale = Math.min(el.clientWidth / width, el.clientHeight / height);
+      picture.style.width = `${width * scale}px`;
+      picture.style.height = `${height * scale}px`;
+      if (!heard) monitor?.setViewport(width * scale, height * scale, window.devicePixelRatio || 1);
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [monitor, screen, width, height, heard]);
+
+  return (
+    <div
+      className="source__stage"
+      ref={stage}
+      data-heard={heard || undefined}
+      onClick={(e) => {
+        if (!still && !(e.target as Element).closest('button')) cmd.togglePlay();
+      }}
+    >
+      <div className="source__screen" ref={screen} data-ready={ready || undefined} hidden={heard} />
+      {children}
+    </div>
+  );
+}
+
+/** Why there is nothing to look at yet, or any more. */
+function Away({ asset }: { asset: Asset }) {
+  const arrival = useArriving().get(asset.id);
+  const offline = useOfflineNotice(asset);
+  return (
+    <span className="source__away" role="status" aria-live={arrival ? 'off' : undefined}>
+      {arrival ? <CloudUpload /> : <CircleAlert />}
+      {arrival ? arrivalNotice(arrival, 'this file') : offline}
+    </span>
+  );
+}
+
+/** That a file is silent because this browser cannot decode its sound. Of a picture `MediaNotice` says it. */
+function SoundFault({ asset }: { asset: Asset }) {
+  const { thumbs } = useSession();
+  const fault = useSyncExternalStore(thumbs.subscribeFaults, () => thumbs.fault(asset.id));
+  if (!fault?.sound) return null;
+  return (
+    <div className="viewer__media viewer__media--long source__fault" role="status">
+      <FileWarning />
+      <span>{decodeNotice(asset, { ...fault, picture: false })}</span>
+    </div>
+  );
+}
+
+function Marks({ file, range }: { file: Project; range: MarkedRange | null }) {
+  const { settings } = file;
+  const from = range?.in ?? null;
+  // The last frame that is in it, which is the one that was seen when it was marked.
+  const last = typeof range?.out === 'number' ? range.out - 1 : null;
+  const frames = range && (range.out ?? sequenceEnd(file)) - (range.in ?? 0);
+  return (
+    <div className="source__marks">
+      <MarkButton
+        end="in"
+        at={from === null ? null : formatTimecode(from, settings)}
+        hint="Mark in at the frame you see"
+        keys={shortcutOf('mark-in')}
+        onClick={() => cmd.markIn()}
+      />
+      <MarkButton
+        end="out"
+        at={last === null ? null : formatTimecode(last, settings)}
+        hint="Mark out at the frame you see. That frame is included."
+        keys={shortcutOf('mark-out')}
+        onClick={() => cmd.markOut()}
+      />
+      {frames !== null && (
+        <>
+          <IconButton
+            label="Clear in and out"
+            keys={shortcutOf('clear-range')}
+            small
+            tipPlace="top"
+            onClick={(e) => {
+              // The button goes with the marks it clears: the keyboard carries on at Mark in.
+              const group = e.currentTarget.parentElement;
+              handFocus(e.currentTarget, () => group?.querySelector<HTMLElement>('button'));
+              cmd.clearRange();
+            }}
+          >
+            <Eraser />
+          </IconButton>
+          <span className="source__length">{describeLength(frames, settings)} marked</span>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A mark with the time it is at, once it is set. Where there is little room it says `In` or `Out`. */
+function MarkButton({
+  end,
+  at,
+  hint,
+  keys,
+  onClick,
+}: {
+  end: 'in' | 'out';
+  at: string | null;
+  hint: string;
+  keys?: string;
+  onClick: () => void;
+}) {
+  const name = `Mark ${end}`;
+  return (
+    <Button size="sm" aria-label={at ? `${name} ${at}` : name} onClick={onClick} {...tip(hint, keys, 'top')}>
+      <span className="source__mark">
+        <span>Mark </span>
+        {end}
+      </span>
+      {at && <span className="mono">{at}</span>}
+    </Button>
   );
 }
