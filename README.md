@@ -264,7 +264,7 @@ at the same time.
 - **Loudness normalisation** to −14, −16 or −23 LUFS, measured to ITU-R BS.1770 with a peak ceiling
   (the meter agrees with `ffmpeg -af ebur128` to the tenth of a LU); it measures the sound as it
   plays, through whichever decoder the file is on, and a stretch that would not decode does not
-  count
+  count. A file with one channel is measured as it is heard, on both sides (`ebur128=dualmono=true`)
 - Every project, one made before as well, ends in a limiter: where the sound would go over full
   scale and distort, it is turned down for that moment to 1 dB below it, in the preview and in what
   you export
