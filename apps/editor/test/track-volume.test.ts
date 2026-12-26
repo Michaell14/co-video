@@ -328,8 +328,29 @@ describe('the commands of the points', () => {
   it('give the volume back that was there before the points when all are removed', () => {
     const { s, a1 } = begin();
     s.commit([{ op: 'updateTrack', id: 'a1', patch: { volumeKeys: [key(0, -20), key(50, -30)] } }]);
+    useUI.getState().set({ selectedPoint: { trackId: 'a1', t: 0 } });
     cmd.clearVolumePoints('a1');
     expect([a1().volumeKeys, a1().volume]).toEqual([null, -3]);
+    expect(useUI.getState().selectedPoint).toBe(null);
+  });
+
+  it('write nothing where somebody else took away the point or the whole track meanwhile', () => {
+    const { s, player } = begin();
+    const steps = () => s.undoManager.undoStack.length;
+    const all = () => {
+      const before = steps();
+      cmd.removeVolumePoint('a1', 10 / FPS);
+      cmd.clearVolumePoints('a1');
+      return steps() - before;
+    };
+    expect(all()).toBe(0);
+    s.commit([{ op: 'removeTrack', id: 'a1' }]);
+    expect(all()).toBe(0);
+    const before = [steps(), player.frame];
+    cmd.toggleVolumePoint('a1');
+    cmd.stepVolumePoint('a1', 1);
+    expect([steps(), player.frame]).toEqual(before);
+    expect(useUI.getState().trackLines).toEqual({});
   });
 
   it('take the playhead from point to point', () => {
