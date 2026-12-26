@@ -239,10 +239,17 @@ test('the line under the picture goes anywhere in the file, and holds its marks'
     });
 
   // A press goes there, and a drag goes on from there. It says where it is to whoever cannot see it.
+  // Only the drag is heard.
+  const heardUntil = () =>
+    page.evaluate(() => (window as any).tandem.session.getMeta().monitor.soundUntil() as number);
+  const before = await heardUntil();
   await page.mouse.move(x(30.5), y);
   await page.mouse.down();
   await expect.poll(async () => (await source(page))?.frame).toBe(30);
+  await page.waitForTimeout(300);
+  expect(await heardUntil()).toBe(before);
   await page.mouse.move(x(60.5), y, { steps: 4 });
+  await expect.poll(heardUntil).toBeGreaterThan(before);
   await page.mouse.up();
   await expect.poll(() => source(page)).toEqual({ frame: 60, paused: true });
   await expect(slider).toHaveAttribute('aria-valuetext', '00:00:02:00');

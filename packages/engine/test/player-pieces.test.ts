@@ -165,6 +165,21 @@ describe('a step', () => {
     p.dispose();
   });
 
+  it('is not heard at an end, where it goes nowhere', async () => {
+    const p = player(put(stage(), clip('m', 'audio', 'a1', 0, 90)));
+    p.step(1);
+    await on(0.1);
+    p.seek(0);
+    const before = heard().length;
+    expect(before).toBe(1);
+    for (let i = 0; i < 5; i++) {
+      p.step(-1);
+      await on(1 / 30);
+    }
+    expect(heard()).toHaveLength(before);
+    p.dispose();
+  });
+
   it('draws nothing when nobody is to hear it', async () => {
     const p = player();
     const quiet = async (): Promise<void> => {
@@ -312,6 +327,28 @@ describe('the playhead that is dragged', () => {
     p.scrub(null);
     expect(p.getState()).toMatchObject({ playing: true, scrubbing: false, rate: 1 });
     expect(start).toHaveBeenCalledTimes(1);
+    p.dispose();
+  });
+
+  it('is not heard while it is only pressed, and holds what plays from the press on', async () => {
+    const p = player();
+    p.play();
+    await on(0.2);
+    p.scrub(300, { pressed: true });
+    await on(0.3);
+    expect(p.getState()).toMatchObject({ playing: false, scrubbing: true });
+    expect(p.getFrame()).toBe(300);
+    expect(heard()).toHaveLength(0);
+    p.scrub(null);
+    expect(p.getState().playing).toBe(true);
+    p.pause();
+    // The same once more, and then it moves.
+    p.scrub(400, { pressed: true });
+    await on(0.1);
+    expect(heard()).toHaveLength(0);
+    p.scrub(420);
+    await on(0.1);
+    expect(heard().length).toBeGreaterThan(0);
     p.dispose();
   });
 

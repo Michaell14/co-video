@@ -29,6 +29,9 @@ interface Drag {
   /** What Escape goes back to. */
   frame: number;
   range: MarkedRange | null;
+  /** The frame that was pressed on, and whether the pointer has left it since. */
+  pressed: number;
+  moved: boolean;
 }
 
 export function Scrubber({
@@ -80,9 +83,14 @@ export function Scrubber({
     return (clamp(x - left, 0, width) / Math.max(1, width)) * frames;
   };
 
-  const dragTo = (x: number, { grip, off }: Drag) => {
+  const frameAt = (x: number): number => Math.min(frames - 1, Math.floor(placeAt(x)));
+
+  const dragTo = (x: number, held: Drag) => {
+    const { grip, off } = held;
     if (grip === 'head') {
-      player.scrub(Math.min(frames - 1, Math.floor(placeAt(x))));
+      const frame = frameAt(x);
+      held.moved ||= frame !== held.pressed;
+      player.scrub(frame, { pressed: !held.moved });
       return;
     }
     const now = player.getState().range;
@@ -147,7 +155,8 @@ export function Scrubber({
         const { left, width } = line.current!.getBoundingClientRect();
         const held = grip === 'head' ? null : (now?.[grip] ?? 0);
         const off = held === null ? 0 : e.clientX - left - (held / frames) * width;
-        drag.current = { grip, off, frame: Math.floor(player.getFrame()), range: now };
+        const [frame, pressed] = [Math.floor(player.getFrame()), frameAt(e.clientX)];
+        drag.current = { grip, off, frame, range: now, pressed, moved: false };
         if (grip !== 'head') player.pause();
         dragTo(e.clientX, drag.current);
       }}

@@ -158,6 +158,8 @@ export class Player {
   private resumes = false;
   /** Something was played while the playhead was held: what is left of the drag is not heard. */
   private outplayed = false;
+  /** The playhead has been moved since it was taken hold of, and what lies under it is heard. */
+  private chased = false;
   private readonly log = new LoudnessLog();
   /** Who knows where somebody speaks: one that was given, or one of the player's own (see `speech`). */
   private finder: SpeechFinder | null = null;
@@ -168,6 +170,8 @@ export class Player {
   private anchorFrame = 0;
   private anchorTime = 0;
   private anchorKind: 'audio' | 'perf' = 'perf';
+  /** The frame that the sound was told to go to when it was last begun. */
+  private soundGoesTo = 0;
   private lastDrawn = -1;
   private drawn = 0;
   /** The frame that was drawn last, for `picture`. */
@@ -339,6 +343,7 @@ export class Player {
       if (this.graph.update(project)) this.restartAudio();
     }
     this.pieces?.setProject(project);
+    this.followEnd();
     if (!this.state.playing) {
       const kept = keptPlayhead(prev, project, this.frame);
       if (kept !== this.frame) this.seek(kept);
@@ -524,6 +529,21 @@ export class Player {
     return { start: timelineStart(this.project), end };
   }
 
+  /** The frame at which playing ends, or goes round, in the direction it goes in. */
+  private goesTo(): number {
+    const { start, end } = this.bounds();
+    return this.state.rate < 0 ? start : end;
+  }
+
+  /**
+   * What is heard is scheduled ahead, as far as playing went when it began. When that is moved
+   * meanwhile, by the marks, by Loop or by a clip at the end, the sound begins anew from where the
+   * playhead is: it would fall silent at the old end otherwise, and the picture would go on.
+   */
+  private followEnd(): void {
+    if (this.state.playing && this.goesTo() !== this.soundGoesTo) this.restartAudio();
+  }
+
   /** Where the playhead rests at the end of what is played, which is at `end`. */
   private restAt(end: number): number {
     return this.options.stays ? Math.max(0, end - 1) : end;
@@ -652,8 +672,9 @@ export class Player {
   /**
    * The playhead is being dragged and is on `frame`: the picture follows, and pieces of the sound
    * from there. What was playing waits. With null it is let go of, and what was playing goes on.
+   * One that is only `pressed` as yet is not heard: whoever clicks goes somewhere to look.
    */
-  scrub(frame: number | null): void {
+  scrub(frame: number | null, { pressed = false } = {}): void {
     if (this.disposed) return;
     if (frame === null) {
       const { resumes } = this;
@@ -670,7 +691,8 @@ export class Player {
       this.setState({ scrubbing: true });
     }
     this.seek(frame);
-    if (!begins) return;
+    if (pressed || this.chased || !this.state.scrubbing) return;
+    this.chased = true;
     this.ensureAudio();
     if (!this.pieces) return;
     void this.audioCtx?.resume().catch(() => {});
@@ -685,18 +707,21 @@ export class Player {
     this.pieces?.stop();
     this.resumes = false;
     this.outplayed = true;
+    this.chased = false;
     this.setState({ scrubbing: false });
   }
 
   /**
    * Put the playhead on `frame`. At rest it can stand some minutes past the end of the timeline,
    * where something is to be put; while playing it stays within, since playing stops at the end.
-   * With `heard` the frame arrived at is heard as well: for whoever goes there step by step.
+   * With `heard` the frame arrived at is heard as well: for whoever goes there step by step. At
+   * either end a key goes nowhere, and held there it would sound the same frame on and on.
    */
   seek(frame: number, { heard = false } = {}): void {
     const end = this.restAt(sequenceEnd(this.project));
     const last = this.state.playing || this.options.stays ? end : playheadLimit(this.project);
     const f = Math.max(0, Math.min(Math.round(frame), last));
+    const goes = f !== this.frame;
     this.dropPassage();
     this.frame = f;
     this.dirty = true;
@@ -706,7 +731,7 @@ export class Player {
     if (this.state.playing) {
       this.reanchor();
       this.restartAudio();
-    } else if (heard && !this.state.scrubbing) this.hearFrame();
+    } else if (heard && goes && !this.state.scrubbing) this.hearFrame();
     this.emitFrame();
   }
 
@@ -761,11 +786,13 @@ export class Player {
 
   setLoop(loop: boolean): void {
     this.setState({ loop });
+    this.followEnd();
   }
 
   /** Mark a range, or with null nothing. One without either end is none. */
   setRange(range: MarkedRange | null): void {
     this.setState({ range: range && (range.in !== null || range.out !== null) ? range : null });
+    this.followEnd();
   }
 
   setMuted(muted: boolean): void {
@@ -937,6 +964,7 @@ export class Player {
     const { graph, audioCtx } = this;
     if (!graph || !audioCtx || !this.state.playing) return;
     const rate = this.state.rate;
+    this.soundGoesTo = this.goesTo();
     if (this.anchorKind !== 'audio' || !this.isLive()) {
       // No sound until the audio clock is actually running.
       if (this.anchorKind === 'audio') this.playPieces();
