@@ -27,7 +27,7 @@ import {
   withCrossfades,
 } from '../src';
 import type { Clip, ID, Project, RampPoint, Transition } from '../src';
-import { clip, make, put, stage } from './compound-helpers';
+import { MEDIA, clip, make, put, stage } from './compound-helpers';
 
 const RAMP: RampPoint[] = [
   { m: 8, v: 1 },
@@ -318,6 +318,16 @@ describe('one take that was cut in two', () => {
     }
     // That the pitch is to be held means nothing at normal speed.
     expect(playsOn(cut().clips.a, cut({}, { keepPitch: true }).clips.b, cut())).toBe(true);
+    // Two pieces of a compound clip that show the same frames go on, whatever fraction of a frame
+    // stands in the document: the plan plays them in one go.
+    const whole = make(two(18), ['a', 'b']);
+    const { id, start } = whole.snd!;
+    const halves = splitClips(whole.q, [id], start + 50);
+    const q = applyEdits(whole.q, halves.edits);
+    const other = q.clips[halves.created[0]];
+    expect(playsOn(q.clips[id], other, q)).toBe(true);
+    expect(playsOn(q.clips[id], { ...other, sourceIn: other.sourceIn + 0.004 }, q)).toBe(true);
+    expect(playsOn(q.clips[id], { ...other, sourceIn: other.sourceIn + 1 / 30 }, q)).toBe(false);
     const held = cut({ speed: 2 }, { keepPitch: true });
     expect(playsOn(held.clips.a, held.clips.b, held)).toBe(false);
   });
@@ -348,6 +358,10 @@ describe('one take that was cut in two', () => {
     ])
       expect(level(frame), `${frame}`).toBeCloseTo(db, 9);
     expect(clipGainAt(a, 60)).toBeCloseTo(dbToGain(-3), 9);
+    // The one piece is turned down, and the other comes from there, though nothing is changed about it.
+    const down = patch(p, 'a', { volume: -12 });
+    expect(played(down, 'b').keyframes.volume![0]).toMatchObject({ t: 0, v: -6 });
+    expect(played(p, 'b').keyframes.volume![0]).toMatchObject({ t: 0, v: -3 });
     // What nobody can hear is left alone.
     const near = cut({ volume: -6 }, { volume: -6.04 });
     expect(played(near, 'a')).toBe(near.clips.a);
@@ -445,6 +459,35 @@ describe('crossfades in the plan of what a project sounds like', () => {
     // Nor is the list made anew for whoever asks for it again.
     const list = clipsOnTrack(p, 'a1');
     expect(withCrossfades(list, { ...p })).toBe(withCrossfades(list, p));
+  });
+
+  it('follow what the clips themselves do not say: the length of a file, the frame rate', () => {
+    // The file of `a` has nothing behind the cut, and turns out to be longer.
+    const p = put(
+      stage(),
+      clip('a', 'audio', 'a1', 100, 60, { sourceIn: MEDIA.duration - 2 }),
+      clip('b', 'audio', 'a1', 160, 70, { sourceIn: 300, transIn: fade(18) }),
+    );
+    expect(clipEnd(played(p, 'a'))).toBe(160);
+    const assets = { ...p.assets, [MEDIA.id]: { ...MEDIA, duration: MEDIA.duration + 10 } };
+    expect(clipEnd(played({ ...p, assets }, 'a'))).toBe(169);
+    // Nine frames before the cut are another stretch of the file at another rate.
+    const slower = { ...p, settings: { ...p.settings, fpsNum: 15 } };
+    expect(played(p, 'b').sourceIn).toBeCloseTo(300 - 9 / 30, 9);
+    expect(played(slower, 'b').sourceIn).toBeCloseTo(300 - 9 / 15, 9);
+    // The contents of a compound clip that shows all there is get longer.
+    const m = make(two(18), ['a', 'b']);
+    const { id, trackId, duration, start } = m.snd!;
+    const q = put(
+      m.q,
+      clip('post', 'audio', trackId, start + duration, 60, { sourceIn: 70, transIn: fade(10) }),
+    );
+    expect(clipEnd(played(q, id))).toBe(start + duration);
+    const { [m.seq]: seq } = q.sequences;
+    const b = Object.values(seq.clips).find((c) => clipEnd(c) === start + duration)!;
+    const clips = { ...seq.clips, [b.id]: { ...b, duration: b.duration + 40 } };
+    const grown = { ...q, sequences: { ...q.sequences, [m.seq]: { ...seq, clips } } };
+    expect(clipEnd(played(grown, id))).toBe(start + duration + 5);
   });
 
   it('are heard inside a compound clip as they are outside, and only within what it shows', () => {

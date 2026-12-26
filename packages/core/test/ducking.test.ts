@@ -159,6 +159,29 @@ describe('where somebody speaks in a sound', () => {
     ]);
   });
 
+  it('is nothing that is as quiet as the noise of a recording, however quiet the voice is', () => {
+    const notes = [...Array(50).fill(-45), ...Array(50).fill(-90), ...Array(50).fill(-63)];
+    expect(speechIn({ levels: notes, pitches: notes.map((l) => (l > -90 ? 0.9 : 0)) })).toEqual([[0, 1]]);
+  });
+
+  it('is a word of several short vowels, and not a single one as short', () => {
+    // Two steps with a pitch, and between them five that have none.
+    const vowels = (n: number) => {
+      const notes = Array.from({ length: n }, () => [-20, -20, -50, -50, -50, -50, -50]).flat();
+      const levels = [...Array(20).fill(-90), ...notes, ...Array(20).fill(-90)];
+      return speechIn({ levels, pitches: levels.map((l) => (l === -20 ? 0.9 : 0)) });
+    };
+    expect(vowels(3)).toEqual([[0.4, 0.72]]);
+    // Loud enough beside another word, but three steps of it are a click.
+    const levels = [
+      ...Array(50).fill(-20),
+      ...Array(50).fill(-90),
+      ...Array(3).fill(-20),
+      ...Array(50).fill(-90),
+    ];
+    expect(speechIn({ levels, pitches: levels.map((l) => (l === -20 ? 0.9 : 0)) })).toEqual([[0, 1]]);
+  });
+
   it('takes along the s and the t around a vowel, and no word made of them alone', () => {
     const notes = (...steps: [n: number, level: number, pitch: number][]) => {
       const all = steps.flatMap(([n, level, pitch]) => Array.from({ length: n }, () => [level, pitch]));
@@ -259,8 +282,9 @@ describe('where a track goes down', () => {
     expect(first[0]).toBeGreaterThan(1);
     expect(first[0]).toBeLessThan(1.92);
     expect(last[1]).toBeLessThan(6);
-    // A picture that stands still has no sound.
+    // A picture that stands still has no sound, also in the middle of a word.
     expect(dipsOf(scene({ freeze: true }))).toEqual([]);
+    expect(dipsOf(scene({ freeze: true, sourceIn: 2.5 }))).toEqual([]);
   });
 
   it('is not where nobody hears the voice: muted, switched off, faded out, or 60 dB down', () => {
