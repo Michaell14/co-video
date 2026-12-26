@@ -5,8 +5,9 @@
  *
  * Much black is wanted, and is not told of. A fade out of black or into it lies on the clip that fades,
  * so it never comes up here. A title on black fills the frame as far as this is concerned, and a short
- * pause beside a fade or a title belongs to it. A film of nothing but words has no holes. What a compound clip shows is looked at from inside: it
- * can have holes of its own, which are not seen on the timeline it lies on.
+ * pause beside a fade or a title belongs to it. A film of nothing but words has no holes. What a compound
+ * clip shows is looked at from inside: it can have holes of its own, which are not seen on the timeline
+ * it lies on.
  *
  * What could not be drawn for another reason (a file that is missing, a compound clip that has lost its
  * contents) is no hole: `checkExportMedia` finds that, and says it in its own words.
