@@ -711,9 +711,9 @@ still there, and so is a server of your own.
 
 ## What has been tried, and what has not
 
-Tandem's tests run in Chromium on Linux, the browser that Chrome, Edge and Brave are made from.
-Every step of this guide that works there was walked through that way, and the pictures are from it.
-Stand-ins on the same computer played Cloudflare and nodejs.org, so the web addresses in the
+Tandem's tests run in Chromium on Linux, the browser that Chrome, Edge and Brave are made from. The
+steps for editing, sharing and joining were followed there one by one, and the pictures are from
+that. Stand-ins on the same computer played Cloudflare and nodejs.org, so the web addresses in the
 pictures are not real ones.
 
 **Not tried yet**, as far as this guide knows: Windows, a Mac, a real web address from Cloudflare or
