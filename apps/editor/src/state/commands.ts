@@ -645,7 +645,7 @@ async function measureClip(s: Session, clip: Clip, p: Project): Promise<Loudness
  * Make room for the side panel a command is about to use. In a window too small for a column of
  * comments they stand in for one of the side panels, and give that column back when it is asked for.
  */
-function uncover(side: 'left' | 'right'): void {
+export function uncover(side: 'left' | 'right'): void {
   if (fitPanels(ui(), windowSize()).comments === side) ui().set({ commentsOpen: false });
 }
 
@@ -862,12 +862,12 @@ export const cmd = {
     if (text) cmd.sayWithUndo(text);
   },
   /** Say what the edit that was just made did, with a button that takes it back: that edit, or nothing. */
-  sayWithUndo(text: string): void {
+  sayWithUndo(text: string, kind: 'info' | 'success' = 'info'): void {
     const s = session();
     if (!s) return;
     const steps = () => s.store.undoManager.undoStack;
     const step = steps().at(-1);
-    toast(text, 'info', {
+    toast(text, kind, {
       label: 'Undo',
       run: () => {
         if (session() !== s) return;
@@ -2417,6 +2417,8 @@ export const cmd = {
   removeCrossfades: (ids: readonly ID[]): void => sound.removeCrossfades(ids),
   removeTransition: (clipId: ID, side: 'in' | 'out'): boolean => sound.removeTransition(clipId, side),
   rememberCrossfade: (clipId: ID): void => sound.rememberCrossfade(clipId),
+  measureLoudness: (): Promise<void> => sound.measureLoudness(),
+  matchLoudness: (): Promise<void> => sound.matchLoudness(),
 
   /**
    * Loudness normalisation: measure each selected audio clip (ITU-R BS.1770 integrated loudness of

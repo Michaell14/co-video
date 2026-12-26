@@ -430,6 +430,12 @@ export const COMMANDS: Command[] = [
     run: () => cmd.addCrossfade(),
   },
   {
+    id: 'loudness',
+    title: 'Measure how loud the video is',
+    group: 'Timeline',
+    run: () => void cmd.measureLoudness(),
+  },
+  {
     id: 'close-gap',
     title: 'Close gap at playhead',
     group: 'Timeline',

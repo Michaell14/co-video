@@ -2,6 +2,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { inPage, localProject, problems } from './compound-stage';
 import { importFixtures, trackErrors } from './helpers';
+import { joins, owner } from './people';
 import { beat, importSounds, layOut, talk } from './sound-stage';
 
 const clip = (page: Page, id: string): Promise<any> =>
@@ -217,4 +218,233 @@ test.describe('crossfades', () => {
     await expect(page.getByText('No clip touches this one here, so there is no crossfade.')).toBeVisible();
     expect(problems(errors)).toEqual([]);
   });
+});
+
+/** A voice over drums, eight seconds of them, in a project of this browser alone, with the mixer open. */
+async function mix(page: Page, music: Record<string, unknown> = {}): Promise<void> {
+  await localProject(page);
+  await layMix(page, music);
+}
+async function layMix(page: Page, music: Record<string, unknown> = {}): Promise<void> {
+  const files = await importSounds(page, { 'Talk.wav': talk(), 'Drums.wav': beat() });
+  const whole = { start: 0, duration: 240, sourceIn: 0 };
+  await layOut(page, [
+    {
+      id: 'a1',
+      track: { name: 'Voice' },
+      clips: [{ id: 'voice', assetId: files['Talk.wav'], name: 'Talk.wav', ...whole }],
+    },
+    {
+      id: 'a2',
+      track: { name: 'Music', ...music },
+      clips: [{ id: 'music', assetId: files['Drums.wav'], name: 'Drums.wav', ...whole }],
+    },
+  ]);
+  await inPage(page, (t) => {
+    t.ui.getState().set({ workspace: 'audio' });
+  });
+}
+const settings = (page: Page): Promise<any> => inPage(page, (t) => t.session.store.get().settings);
+const depth = (page: Page): Promise<number> =>
+  inPage(page, (t) => t.session.store.undoManager.undoStack.length);
+const drawer = (page: Page) => page.locator('.mixer__fx');
+
+test.describe('the master', () => {
+  test('has a fader, a limiter and a drawer that says how loud the video is and makes it right', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await mix(page);
+    const master = page.locator('.strip--master');
+
+    // The fader writes the setting, one step to undo for a drag, and the number goes with it.
+    const before = await depth(page);
+    const fader = (await master.locator('.fader').boundingBox())!;
+    await page.mouse.move(fader.x + 10, fader.y + fader.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(fader.x + 10, fader.y + fader.height * 0.7, { steps: 5 });
+    await page.mouse.up();
+    const { masterVolume } = await settings(page);
+    expect(masterVolume).toBeLessThan(-8);
+    expect(await depth(page)).toBe(before + 1);
+    await expect(master.getByRole('textbox', { name: 'Volume, master' })).toHaveValue(
+      masterVolume.toFixed(1),
+    );
+    await page.keyboard.press('Control+z');
+    expect((await settings(page)).masterVolume).toBe(0);
+    await master.getByRole('slider', { name: 'Volume, master' }).focus();
+    await page.keyboard.press('ArrowDown');
+    expect((await settings(page)).masterVolume).toBe(-0.5);
+    await page.keyboard.press('Control+z');
+
+    const limit = master.getByRole('button', { name: 'Limiter, master' });
+    await expect(limit).toHaveAttribute('aria-pressed', 'true');
+    await limit.click();
+    expect((await settings(page)).limiter).toBe(false);
+    await expect(limit).toHaveAttribute('aria-pressed', 'false');
+
+    // The drawer opens in view, and Escape gives the keyboard back to its button.
+    const lufs = master.getByRole('button', { name: 'Loudness and limiter' });
+    await lufs.focus();
+    await page.keyboard.press('Enter');
+    await expect(drawer(page)).toHaveAccessibleName('Loudness and limiter');
+    await expect(drawer(page)).toContainText('Not measured yet');
+    await expect(drawer(page)).toContainText('Off: loud moments can crackle.');
+    const ceiling = drawer(page).getByRole('group', { name: 'Limiter' });
+    await expect(ceiling).toHaveAccessibleDescription('Switch it on first');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Escape');
+    await expect(drawer(page)).toHaveCount(0);
+    await expect(lufs).toBeFocused();
+    await limit.click();
+    await lufs.click();
+
+    // Measured without a sound being played, and true until the sound changes.
+    await drawer(page).getByRole('button', { name: 'Measure the whole video' }).click();
+    await expect(drawer(page).getByText('whole video', { exact: true })).toBeVisible();
+    await expect(toast(page, 'The whole video plays at')).toContainText('quieter than YouTube wants.');
+    const target = drawer(page).getByRole('button', { name: /^Loud enough for/ });
+    await expect(target).toContainText('YouTube · −14 LUFS');
+    const steps = await depth(page);
+    await drawer(page).getByRole('button', { name: 'Make it as loud as YouTube wants' }).click();
+    await expect(drawer(page).getByText('Just right for YouTube.')).toBeVisible();
+    await expect(toast(page, 'The video now plays at −14.0 LUFS.')).toBeVisible();
+    expect((await settings(page)).masterVolume).toBeGreaterThan(1);
+    expect(await depth(page)).toBe(steps + 1);
+    await toast(page, 'The video now plays at −14.0 LUFS.').getByRole('button', { name: 'Undo' }).click();
+    expect((await settings(page)).masterVolume).toBe(0);
+    await expect(drawer(page).getByText(/quieter than YouTube wants/)).toBeVisible();
+
+    await inPage(page, (t) => {
+      t.session.store.commit([{ op: 'updateTrack', id: 'a2', patch: { muted: true } }]);
+    });
+    await expect(drawer(page).getByText('before your last change')).toBeVisible();
+    await expect(drawer(page).getByRole('button', { name: 'Measure again' })).toBeVisible();
+
+    // Another place wants another loudness.
+    await target.click();
+    await page.getByRole('option', { name: /^Television in Europe/ }).click();
+    expect((await settings(page)).loudnessTarget).toBe('tv-eu');
+    await expect(
+      drawer(page).getByRole('button', { name: 'Make it as loud as television in Europe wants' }),
+    ).toBeVisible();
+
+    // One drawer at a time.
+    await page.getByRole('button', { name: /^EQ/ }).first().click();
+    await expect(drawer(page)).toHaveCount(1);
+    await expect(drawer(page)).toHaveAccessibleName(/^EQ/);
+    expect(problems(errors)).toEqual([]);
+  });
+
+  test('measures what plays, and tells whoever plays a project that is too loud, once', async ({ page }) => {
+    const errors = trackErrors(page);
+    await mix(page, { volume: 12 });
+    const master = page.locator('.strip--master');
+    const loud = master.locator('.strip__loud');
+    await expect(loud).toHaveText('– LUFS');
+    await master.getByRole('button', { name: 'Loudness and limiter' }).click();
+    await page.evaluate(() => (window as any).tandem.cmd.togglePlay());
+
+    const note = page.locator('.mixer__note', { hasText: 'Parts of this project are too loud.' });
+    await expect(note).toBeVisible();
+    const limit = master.getByRole('button', { name: 'Limiter, master' });
+    await expect(limit).toHaveAttribute('data-working', 'true');
+    await expect(drawer(page).getByText(/^Turning down by \d+\.\d dB now\.$/)).toBeVisible();
+    await expect(loud).toHaveText(/^−\d+\.\d LUFS$/);
+    await expect(drawer(page).getByText(/^of the 0:0\d played$/)).toBeVisible();
+    await page.evaluate(() => (window as any).tandem.cmd.togglePlay());
+    // At rest nothing is held back, and what was played can be forgotten.
+    await expect(limit).toHaveAttribute('data-working', 'false');
+    await expect(drawer(page).getByText('Not needed right now.')).toBeVisible();
+    await drawer(page).getByRole('button', { name: 'Reset' }).click();
+    await expect(drawer(page).getByText('Not measured yet')).toBeVisible();
+
+    await note.getByRole('button', { name: 'Switch it off' }).click();
+    expect((await settings(page)).limiter).toBe(false);
+    await expect(note).toHaveCount(0);
+    // Without it the bars go over the top, and say what to do about that.
+    await page.evaluate(() => (window as any).tandem.cmd.togglePlay());
+    await expect(master.locator('.meter__ch[title^="Too loud: this will crackle."]').first()).toBeVisible();
+    await page.evaluate(() => (window as any).tandem.cmd.togglePlay());
+    // Switched on again it holds back once more, and nobody is told twice.
+    await limit.click();
+    await page.evaluate(() => (window as any).tandem.cmd.togglePlay());
+    await expect(limit).toHaveAttribute('data-working', 'true');
+    await expect(note).toHaveCount(0);
+    await page.evaluate(() => (window as any).tandem.cmd.togglePlay());
+    expect(problems(errors)).toEqual([]);
+  });
+
+  test('is seen by everybody, and moved by those who may edit', async ({ browser }) => {
+    const ada = await owner(browser);
+    await layMix(ada.page);
+    const vera = await joins(browser, ada.page, 'Vera', 'viewer');
+    await inPage(vera.page, (t) => {
+      t.ui.getState().set({ workspace: 'audio' });
+    });
+    const master = vera.page.locator('.strip--master');
+    await master.getByRole('button', { name: 'Loudness and limiter' }).click();
+    await inPage(ada.page, (t) => {
+      t.session.store.commit([{ op: 'settings', patch: { masterVolume: -4, ceiling: -2 } }]);
+    });
+    await expect(master.locator('.num input')).toHaveValue('-4.0');
+    await expect(drawer(vera.page).locator('.num input')).toHaveValue('-2.0');
+    // She can measure and read it. Nothing that would change the project can be reached.
+    await drawer(vera.page).getByRole('button', { name: 'Measure the whole video' }).click();
+    await expect(drawer(vera.page).getByText('whole video', { exact: true })).toBeVisible({
+      timeout: 60_000,
+    });
+    for (const locked of [
+      master.locator('.fader'),
+      master.locator('.num'),
+      master.locator('.strip__btn', { hasText: 'LIMIT' }),
+      drawer(vera.page).locator('.btn--primary'),
+      drawer(vera.page).getByText('YouTube · −14 LUFS'),
+      drawer(vera.page).locator('.switch'),
+    ])
+      expect(await locked.first().evaluate((el) => !!el.closest('[inert]'))).toBe(true);
+    await expect(vera.page.locator('.mixer__note')).toHaveCount(0);
+    expect((await settings(ada.page)).masterVolume).toBe(-4);
+    expect([...ada.errors, ...vera.errors]).toEqual([]);
+    await vera.leave();
+    await ada.leave();
+  });
+});
+
+test('an export that has to find out where somebody speaks says so, and can be cancelled meanwhile', async ({
+  page,
+}) => {
+  const errors = trackErrors(page);
+  await mix(page);
+  await inPage(page, (t) => {
+    const duck = { enabled: true, amount: -12, down: 0.3, up: 0.6 };
+    t.session.store.commit([
+      { op: 'updateTrack', id: 'a1', patch: { speech: true } },
+      { op: 'updateTrack', id: 'a2', patch: { duck } },
+      { op: 'settings', patch: { width: 320, height: 180 } },
+    ]);
+    t.ui.getState().set({ workspace: 'edit', dialog: 'export' });
+  });
+  const dialog = page.locator('.dialog', { hasText: 'Export' });
+  const start = page.locator('.dialog__foot .btn--primary');
+  await expect(start).toBeEnabled();
+  // From here on files are read when the test lets them be.
+  await page.evaluate(() => {
+    const w = window as any;
+    const gate = new Promise<void>((open) => (w.letRead = open));
+    const read = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = async function () {
+      await gate;
+      return read.call(this);
+    };
+  });
+  await start.click();
+  await expect(dialog.getByText('Listening for speech')).toBeVisible();
+  await expect(dialog.getByText('The music in this video goes down while somebody speaks.')).toBeVisible();
+  await expect(dialog.getByRole('progressbar')).toHaveAttribute('aria-valuetext', /%, listening for speech$/);
+  await dialog.getByRole('button', { name: 'Cancel export' }).click();
+  await expect(dialog.getByText('Listening for speech')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Cancel export' })).toHaveCount(0);
+  await page.evaluate(() => (window as any).letRead());
+  expect(problems(errors)).toEqual([]);
 });

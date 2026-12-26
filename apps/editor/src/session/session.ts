@@ -39,6 +39,7 @@ import {
   type MediaResolver,
 } from '@tandem/engine';
 import { ACCESS_NAME, mayEdit, refusalNotice, refuseEdit } from '../state/access';
+import { Loudness } from '../state/loudness';
 import {
   followSequences,
   goToPeer,
@@ -343,6 +344,8 @@ export class Session {
    * once, and only when somebody asks for it.
    */
   readonly speech: SpeechFinder;
+  /** How loud the whole video is, once somebody has asked for it. */
+  readonly loudness: Loudness;
   /** The token this session talks to the server with. */
   token: string | null = null;
   /** Called when the local copy was thrown away and the project has to be opened afresh. */
@@ -511,6 +514,11 @@ export class Session {
     this.media = new MediaStore(id);
     this.thumbs = new TimelineMedia(this.previewResolver());
     this.speech = new SpeechFinder(this.thumbs.library);
+    this.loudness = new Loudness({
+      project: () => this.store.get(),
+      library: this.thumbs.library,
+      speech: this.speech,
+    });
     this.transfers = new TransferQueue((t) =>
       t.kind === 'upload'
         ? this.media.upload(t.assetId, this.store.get().assets[t.assetId]?.mime ?? '')
@@ -650,6 +658,7 @@ export class Session {
     // First what the player's mixer asks where somebody speaks: it asks again at once.
     this.thumbs.refresh(assetId);
     this.speech.forget(assetId);
+    this.loudness.arrived(assetId);
     this.meta.player?.refreshAsset(assetId);
   }
 
@@ -2299,6 +2308,7 @@ export class Session {
       this.letGo();
     });
     this.media.destroy();
+    this.loudness.dispose();
     this.speech.dispose();
     this.thumbs.dispose();
     this.store.destroy();

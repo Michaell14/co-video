@@ -1329,7 +1329,8 @@ test.describe('mixer', () => {
     await sample(page);
     await page.evaluate(() => (window as any).tandem.cmd.addTrack('audio'));
     await set(page, { workspace: 'audio' });
-    await expect(page.locator('.fader')).toHaveCount(3);
+    // One for each track, and the master's.
+    await expect(page.locator('.fader')).toHaveCount(4);
     const strips = page.locator('.mixer__strips');
     const heights = () => page.locator('.fader').evaluateAll((els) => els.map((e) => e.clientHeight));
     const masterInView = async () => {
@@ -1352,8 +1353,10 @@ test.describe('mixer', () => {
     const open = await heights();
     expect(new Set(open).size).toBe(1);
     expect(open[0]).toBeLessThan(before[0]);
-    const body = page.locator('.panel__body.mixer');
-    expect(await body.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
+    // All of it is in view, whatever of the strips has to go out at the top for that.
+    const [body, opened] = [await box(page.locator('.panel__body.mixer')), await box(drawer)];
+    expect(opened.y).toBeGreaterThanOrEqual(body.y);
+    expect(opened.y + opened.height).toBeLessThanOrEqual(body.y + body.height);
     await drawer.getByRole('switch', { name: 'Enable compressor' }).click();
     const a1 = () =>
       page.evaluate(() => {

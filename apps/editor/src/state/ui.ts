@@ -144,6 +144,10 @@ export interface UIState {
    */
   laneHeights: Record<string, Record<ID, number>>;
   commentsOpen: boolean;
+  /** What is open under the strips of the mixer: what is done to one track's sound, or to all of it. */
+  mixerDrawer: MixerDrawer | null;
+  /** The projects, by id, in which this person has seen that the limiter now holds loud moments back. */
+  limiterTold: Record<string, true>;
   /** Uncommitted result of a drag in progress; shown instead of the real project. */
   preview: Project | null;
   /** Frame position of the active snap, for the indicator line. */
@@ -208,6 +212,7 @@ export type Prefs = Pick<
   | 'compoundsFolded'
   | 'defaultTransition'
   | 'crossfadeSeconds'
+  | 'limiterTold'
   | 'pasteParts'
   | 'poolSort'
   | 'leftWidth'
@@ -216,6 +221,9 @@ export type Prefs = Pick<
   | 'laneHeights'
   | 'scopes'
 >;
+
+/** What the mixer has open under its strips: see `UIState.mixerDrawer`. */
+export type MixerDrawer = { kind: 'track'; id: ID } | { kind: 'master' };
 
 /** The transition `Add default transition` starts out with. */
 export const FIRST_TRANSITION = 'crossDissolve';
@@ -307,6 +315,15 @@ export function withoutLaneHeights(stored: string | null, project: string): stri
   return JSON.stringify({ ...raw, laneHeights: Object.fromEntries(others) });
 }
 
+/** How many projects or tracks a list of marks remembers. The ones marked longest ago are forgotten. */
+const MARKS = 200;
+
+/** Ids that were marked, as far as what is stored can be trusted. */
+function readMarks(stored: unknown): Record<ID, true> {
+  const ids = Object.keys(isRecord(stored) ? stored : {}).filter((id) => STORED_ID.test(id));
+  return Object.fromEntries(ids.slice(-MARKS).map((id) => [id, true]));
+}
+
 /**
  * The stored preferences, as far as they can be trusted. The entry outlives the version that
  * wrote it and can be edited or damaged, so each field is taken only with the right type and a
@@ -343,6 +360,7 @@ export function readPrefs(stored: string | null): Prefs {
     compoundsFolded: flag(raw.compoundsFolded, false),
     defaultTransition: name(raw.defaultTransition, FIRST_TRANSITION),
     crossfadeSeconds: seconds(raw.crossfadeSeconds, FIRST_CROSSFADE),
+    limiterTold: readMarks(raw.limiterTold),
     pasteParts: parts(raw.pasteParts),
     poolSort: POOL_SORTS.find((by) => by === raw.poolSort) ?? 'added',
     leftWidth: size(raw.leftWidth, 320),
@@ -394,6 +412,8 @@ export const useUI = create<UIState>((set, get) => ({
   compoundsFolded: persisted.compoundsFolded,
   defaultTransition: persisted.defaultTransition,
   crossfadeSeconds: persisted.crossfadeSeconds,
+  limiterTold: persisted.limiterTold,
+  mixerDrawer: null,
   ppf: 4,
   fitted: true,
   scrollX: 0,
@@ -469,6 +489,7 @@ useUI.subscribe((s) => {
           compoundsFolded: s.compoundsFolded,
           defaultTransition: s.defaultTransition,
           crossfadeSeconds: s.crossfadeSeconds,
+          limiterTold: s.limiterTold,
           pasteParts: s.pasteParts,
           poolSort: s.poolSort,
           leftWidth: s.leftWidth,

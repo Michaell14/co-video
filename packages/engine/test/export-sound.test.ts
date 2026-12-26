@@ -1196,6 +1196,8 @@ describe('an export with music that goes down while somebody speaks', () => {
     const out = exportProject(p, resolver, settings(), { onProgress, signal: cancel.signal });
     const end = expect(out).rejects.toBeInstanceOf(ExportCancelled);
     await new Promise((r) => setTimeout(r, 20));
+    // Said although nothing of the file has come: whoever waits knows what for.
+    expect(seen).toEqual(['preparing', 'preparing listens']);
     cancel.abort();
     await end;
   });

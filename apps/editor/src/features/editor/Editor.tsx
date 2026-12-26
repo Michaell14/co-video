@@ -111,6 +111,7 @@ export function Editor({ link }: { link: ProjectLink }) {
         revealAsset: null,
         revealEffects: [],
         poolSelection: [],
+        mixerDrawer: null,
         // The next project opens on its main timeline.
         seqPath: [],
       });

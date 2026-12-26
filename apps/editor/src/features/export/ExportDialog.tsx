@@ -578,9 +578,13 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
   if (phase.kind === 'running') {
     const p = phase.progress;
-    const pct = p.totalFrames ? Math.min(100, (p.frame / p.totalFrames) * 100) : 0;
-    const stage =
-      p.phase === 'preparing'
+    // Music that goes down for a voice waits until it is known where somebody speaks.
+    const listening = p.phase === 'preparing' && p.listening !== undefined;
+    const part = listening ? p.listening! : p.totalFrames ? p.frame / p.totalFrames : 0;
+    const pct = Math.min(100, part * 100);
+    const stage = listening
+      ? 'Listening for speech'
+      : p.phase === 'preparing'
         ? 'Preparing'
         : p.phase === 'finalizing'
           ? 'Writing file'
@@ -634,7 +638,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           <dl className="kv">
             <dt>Stage</dt>
             <dd>{stage}</dd>
-            {!audioOnly && (
+            {!audioOnly && !listening && (
               <>
                 <dt>Frame</dt>
                 <dd>
@@ -665,11 +669,13 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           <p className="form__hint">
             {saving
               ? 'The file is finished and is being saved to the location you chose. This last step cannot be cancelled.'
-              : `Rendering happens on this machine, frame by frame, at full quality. ${
-                  awake === false
-                    ? 'Keep this tab visible and the computer awake: the export stands still while it sleeps.'
-                    : 'The screen stays on until it is done. Keep this tab visible, and leave a laptop open.'
-                }`}
+              : listening
+                ? 'The music in this video goes down while somebody speaks. The voices are listened to once to find out where that is, and then the export begins.'
+                : `Rendering happens on this machine, frame by frame, at full quality. ${
+                    awake === false
+                      ? 'Keep this tab visible and the computer awake: the export stands still while it sleeps.'
+                      : 'The screen stays on until it is done. Keep this tab visible, and leave a laptop open.'
+                  }`}
           </p>
         </div>
       </Dialog>

@@ -1116,9 +1116,13 @@ export async function exportProject(
   const listen = async () => {
     const files = wantAudio ? speechFiles(project) : [];
     if (files.every((id) => speech.known(id))) return;
-    const off = speech.subscribe(() => report('preparing', 0, speech.progress()));
+    const tell = () => report('preparing', 0, speech.progress());
+    const off = speech.subscribe(tell);
     try {
-      await speech.ready(files, signal);
+      // Told at once, and not only when the first of a file has been heard: it can take a while to come.
+      const ready = speech.ready(files, signal);
+      tell();
+      await ready;
     } finally {
       off();
       check();

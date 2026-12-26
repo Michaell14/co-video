@@ -1,10 +1,23 @@
 /**
- * The commands for sound that work on more than one clip: crossfades. They are part of `cmd`
- * (`commands.ts`), which hands each on by name; whoever wants one calls it there.
+ * The commands for sound that go beyond one clip: crossfades, and how loud the video is. They are
+ * part of `cmd` (`commands.ts`), which hands each on by name; whoever wants one calls it there.
  */
-import { framesToSeconds, type ID } from '@tandem/core';
+import {
+  faderFor,
+  formatClock,
+  framesToSeconds,
+  loudestMoment,
+  loudnessTarget,
+  loudnessVerdict,
+  secondsToFrame,
+  type ID,
+  type ProjectSettings,
+} from '@tandem/core';
+import { currentSession } from '../session/hooks';
+import type { Session } from '../session/session';
 import { toast } from '../ui/core';
-import { editing, frame, LOCKED_TRACK } from './commands';
+import { refuseEdit } from './access';
+import { cmd, editing, frame, LOCKED_TRACK, uncover } from './commands';
 import {
   crossfadeEdits,
   crossfadeFrames,
@@ -16,7 +29,9 @@ import {
   withoutTransition,
 } from './crossfades';
 import { unlocked } from './edits';
-import { useUI } from './ui';
+import { decibels, hasSound, isFresh, loudnessOf, lufsText, type Measured } from './loudness';
+import { leaveSequence } from './sequences';
+import { useUI, type MixerDrawer } from './ui';
 
 const ui = () => useUI.getState();
 
@@ -106,4 +121,116 @@ export function rememberCrossfade(clipId: ID): void {
     if (ui().linkedSelection && transitionPartners(p, clipId, 'in').length) return;
     ui().set({ crossfadeSeconds: framesToSeconds(clip.transIn.duration, s.store.get().settings) });
   });
+}
+
+/** Bring the mixer into view, with one of its drawers open. */
+export function showMixer(drawer: MixerDrawer): void {
+  ui().set({ workspace: 'audio', mixerDrawer: drawer });
+  uncover('right');
+}
+
+const NO_SOUND = 'There is no sound to measure.';
+
+/** What of the sound a measurement is without, as a sentence after another one. */
+function without({ missing }: Measured): string {
+  if (!missing.size) return '';
+  const files = missing.size === 1 ? '1 file that is not here' : `${missing.size} files that are not here`;
+  return ` Measured without ${files}.`;
+}
+
+/**
+ * How loud the video is, as last measured or measured now. Null where there is nothing to say of it:
+ * it was given up, the project was closed, or it did not work out, which is said here.
+ */
+async function measured(s: Session): Promise<Measured | null> {
+  const known = s.loudness.get().measured;
+  if (known && isFresh(known, s.store.get())) return known;
+  if (!hasSound(s.store.get())) {
+    toast(NO_SOUND);
+    return null;
+  }
+  try {
+    const now = await s.loudness.measure();
+    return currentSession() === s ? now : null;
+  } catch (e) {
+    console.error(e);
+    if (currentSession() === s)
+      toast('The sound could not be measured. Play the video to hear whether a file is broken.', 'error');
+    return null;
+  }
+}
+
+/** Measure how loud the whole video is and say it. Anybody can: nothing in the project changes. */
+export async function measureLoudness(): Promise<void> {
+  const s = currentSession();
+  if (!s) return;
+  showMixer({ kind: 'master' });
+  const m = await measured(s);
+  if (!m) return;
+  const { settings } = s.store.get();
+  const lufs = loudnessOf(m, settings);
+  if (!Number.isFinite(lufs)) {
+    toast(NO_SOUND + without(m));
+    return;
+  }
+  const verdict = loudnessVerdict(lufs, loudnessTarget(settings.loudnessTarget));
+  toast(`The whole video plays at ${lufsText(lufs)}. ${verdict}${without(m)}`, 'success');
+}
+
+/** Take the playhead to the loudest moment of the video, on the main timeline. */
+function showLoudest(s: Session, m: Measured): void {
+  if (currentSession() !== s) return;
+  const { seqPath } = ui();
+  if (seqPath.length) leaveSequence(s, seqPath.length);
+  cmd.seek(secondsToFrame(loudestMoment(m.profile), s.store.get().settings));
+}
+
+/**
+ * Move the master's fader to where the video is as loud as the place it is for wants it, as one
+ * step to undo. The limiter goes on where the peaks would go over without it. It is worked out from
+ * the whole video, which is measured first where that is not known.
+ */
+export async function matchLoudness(): Promise<void> {
+  const s = currentSession();
+  if (!s) return;
+  if (!s.canEdit) {
+    refuseEdit(s.getMeta(), 'error');
+    return;
+  }
+  const m = await measured(s);
+  // It can have taken a while: the person may be somebody who only looks by now.
+  if (!m || !s.canEdit) return;
+  const { settings } = s.store.get();
+  const place = faderFor(m.profile, loudnessTarget(settings.loudnessTarget), settings.ceiling);
+  if (!place) {
+    toast(NO_SOUND + without(m));
+    return;
+  }
+  const patch: Partial<ProjectSettings> = {};
+  if (place.volume !== settings.masterVolume) patch.masterVolume = place.volume;
+  if (place.ceiling !== settings.ceiling) patch.ceiling = place.ceiling;
+  const switchedOn = !settings.limiter && place.reduction > 0;
+  if (switchedOn) patch.limiter = true;
+  const moved = Object.keys(patch).length > 0;
+  if (moved) s.store.commit([{ op: 'settings', patch }]);
+  const loud = lufsText(place.lufs);
+  if (place.held === 'limiter') {
+    const at = formatClock(loudestMoment(m.profile));
+    toast(
+      `It now plays at ${loud}. Louder would squash the loudest moments. Turn those clips down, or use the compressor (FX) of their track, then try again. The loudest moment is at ${at}.${without(m)}`,
+      'info',
+      { label: 'Show', run: () => showLoudest(s, m) },
+    );
+  } else if (place.held === 'fader')
+    toast(
+      `The sound is very quiet: it now plays at ${loud}. Turn the tracks up first, then try again.${without(m)}`,
+    );
+  else if (!moved) toast(`The video plays at ${loud} already.${without(m)}`, 'success');
+  else {
+    const limiter = switchedOn ? ' The limiter is on, so nothing crackles.' : '';
+    cmd.sayWithUndo(
+      `The video now plays at ${loud}. The master fader is at ${decibels(place.volume)}.${limiter}${without(m)}`,
+      'success',
+    );
+  }
 }
