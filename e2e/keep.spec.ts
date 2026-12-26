@@ -288,7 +288,7 @@ test.describe('a project that is deleted while another tab has it open', () => {
     await expect(conn(page)).toHaveText('All changes synced');
     // It was never meant to be stored here, so nobody is told that it could not be.
     await page.waitForTimeout(500);
-    await expect(page.locator('.toast', { hasText: 'could not be saved' })).toHaveCount(0);
+    expect(await page.locator('.toast', { hasText: 'could not be saved' }).count()).toBe(0);
     await expect(page.locator('.work__notice')).toHaveCount(0);
 
     await page.context().setOffline(true);
