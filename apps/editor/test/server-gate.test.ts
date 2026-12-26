@@ -225,6 +225,20 @@ describe('a server on somebody’s computer', () => {
     expect(answers).toBe(2);
   });
 
+  it('is asked again when contact is lost between its answer and what was to be sent on it', async () => {
+    const { api } = await load();
+    const server = api.serverAt(HERE, right.id);
+    net.put(HERE, right, well);
+    // Whoever hears that contact holds finds out at once that it does not, and somebody else is there.
+    const stop = server.subscribe(() => {
+      stop();
+      server.lose();
+      net.put(HERE, wrong, well);
+    });
+    await expect(server.projectInfo('p1', TOKEN)).rejects.toBeInstanceOf(api.NotReached);
+    expect(net.told(HERE, TOKEN)).toBe(false);
+  });
+
   it('is not taken for the one by an answer that is older than the latest', async () => {
     const { api } = await load();
     const server = api.serverAt(HERE, right.id);

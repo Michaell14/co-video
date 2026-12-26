@@ -230,7 +230,20 @@ export class Server {
     return () => this.listeners.delete(fn);
   }
 
-  /** Contact holds: what is sent there reaches the server that is meant. */
+  /**
+   * Contact holds: as far as this page can know, what is sent there reaches the server that is meant.
+   *
+   * What that promises: nothing secret goes to an address before the server there has shown who it
+   * is, and nothing from the moment on that the page hears of anything gone wrong with it. That is a
+   * connection that closed or did not come about, and a request that got no proper answer.
+   *
+   * What it does not: that the server is there at this very moment. A page hears a little late that a
+   * connection has closed, and that one has died without a word only when nothing has come through
+   * it for some 25 seconds (`Pulse`). Without a connection the last answer is believed for
+   * `CONTACT_MS`. A request made in that time goes to whoever has the address by then, link and all.
+   * Asking before each one would make that time shorter and not end it: the answer and the request
+   * after it are two trips over the network.
+   */
   get inContact(): boolean {
     if (!this.explicit) return true;
     return this.shown && (this.rooms > 0 || Math.abs(Date.now() - this.shownAt) < CONTACT_MS);
@@ -328,7 +341,9 @@ export class Server {
    */
   private async dial(url: string, init: RequestInit, secret: boolean): Promise<Response> {
     if (!this.explicit) return fetch(url, init);
-    if (secret && (await this.identify()) !== 'same') throw new NotReached();
+    // Looked at in the same breath as the request goes out: contact may have been lost again while
+    // the answer to who is there was on its way through the page.
+    while (secret && !this.inContact) if ((await this.identify()) !== 'same') throw new NotReached();
     init.signal?.throwIfAborted();
     let res: Response;
     try {
