@@ -663,9 +663,9 @@ describe('inside a compound clip', () => {
     expect(lane(store, 'V1')).toEqual(['shot 120-240', 'shot 240-360']);
     expect(cutsOn(p, video[0].id)).toEqual([120, 240]);
     expect(cutsOn(p, audio[0].id)).toEqual([240]);
-    // Not for the first shot itself: with it in the hand there is nothing it would go before.
+    // With the first shot in the hand there is nothing at the start that it would go before.
     const [first] = clipsOnTrack(p, video[0].id);
-    expect(cutsOn(p, video[0].id, new Set([first.id]))).toEqual([]);
+    expect(cutsOn(p, video[0].id, new Set([first.id]))).toEqual([240]);
     // Taken there by its picture or by its sound, the second shot goes before the first.
     const second = Object.values(p.clips).filter((c) => c.start === 240);
     for (const held of second) {

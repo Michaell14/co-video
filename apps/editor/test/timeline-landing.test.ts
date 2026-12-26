@@ -18,6 +18,7 @@ import {
 } from '@tandem/core';
 import { filesLoad } from '../src/features/library/pool';
 import {
+  cutToSnapTo,
   filesGoBetween,
   goesBetween,
   landFiles,
@@ -30,6 +31,7 @@ import {
   type NewOptions,
   type Spot,
 } from '../src/features/timeline/landing';
+import { cutsOn } from '../src/state/edits';
 import { makeWay, replacedNotice, soundTrackUnder } from '../src/state/makeWay';
 
 const film = (id: string, seconds: number, hasAudio = true): Asset => ({
@@ -329,16 +331,20 @@ describe('clips that are moved', () => {
     expect(r).toMatchObject({ mode: 'Insert', at: 120, lost: [], refused: null });
   });
 
-  it('count no cut that is one only because of them', () => {
+  it('go before the shot whose beginning they are taken to, which for the one before it is where it was', () => {
     const f = cut();
     const first = f.shots[0];
-    // At its own end the first shot lies on the second: that is a drop over it, as anywhere.
-    const { after, r } = move(f, dragged([first.picture, first.sound], 120));
-    expect(on(after, f.v1)).toEqual(['one@120-240', 'three@240-390']);
-    expect(on(after, f.a1)).toEqual(on(after, f.v1));
-    expect(replacedNotice(f.p, r.lost)).toBe('“two” was replaced.');
+    const clips = [first.picture, first.sound];
+    // It comes before the second shot as it is, and that is not to go for it.
+    const { r } = move(f, dragged(clips, 120));
+    expect(r).toMatchObject({ edits: [], mode: null, lost: [] });
+    // The key asks for the other thing.
+    const over = move(f, dragged(clips, 120), { other: true });
+    expect(on(over.after, f.v1)).toEqual(['one@120-240', 'three@240-390']);
+    expect(on(over.after, f.a1)).toEqual(on(over.after, f.v1));
+    expect(replacedNotice(f.p, over.r.lost)).toBe('“two” was replaced.');
     // Back where it was it does nothing, and nothing is said about it.
-    const back = move(f, dragged([first.picture, first.sound], 0));
+    const back = move(f, dragged(clips, 0));
     expect(back.r).toMatchObject({ edits: [], mode: null, lost: [] });
   });
 
@@ -536,6 +542,100 @@ describe('clips that are moved', () => {
     expect(next.created).toEqual(ids);
     const after = applyEdits(f.p, next.edits);
     expect(next.created.map((id) => after.clips[id].start)).toEqual([140, 140]);
+  });
+});
+
+describe('the beginning of a shot with a gap in front of it', () => {
+  /** The shots of `cut` with 200 frames of nothing between the first and the second. */
+  function apart(): Cut {
+    const f = cut();
+    const later = f.shots
+      .slice(1)
+      .flatMap(({ picture, sound }) => [picture, sound])
+      .map((c) => ({ op: 'updateClip', id: c.id, patch: { start: c.start + 200 } }) as const);
+    return { ...f, p: applyEdits(f.p, later) };
+  }
+  const drop = (f: Cut, frame: number, o: Partial<NewOptions> = {}) => {
+    const load = filesLoad(f.p, f.p.assets.new, []);
+    const r = landNew(f.p, load, { ...plain, frame, videoTrackId: f.v1.id, ...o });
+    return { r, after: applyEdits(f.p, r.edits) };
+  };
+
+  it('is where something new makes room, and the key overwrites there', () => {
+    const f = apart();
+    const { r, after } = drop(f, 320);
+    const row = ['one@0-120', 'new.mp4@320-380', 'two@380-500', 'three@500-650'];
+    expect(on(after, f.v1)).toEqual(row);
+    expect(on(after, f.a1)).toEqual(row);
+    expect(r).toMatchObject({ mode: 'Insert', orReplaces: true, lost: [] });
+    const over = drop(f, 320, { other: true });
+    expect(on(over.after, f.v1)).toEqual(['one@0-120', 'new.mp4@320-380', 'two@380-440', 'three@440-590']);
+    expect(over.r.mode).toBe('Overwrite');
+    // In the gap itself it lies there, and nothing moves.
+    const inside = drop(f, 260);
+    expect(on(inside.after, f.v1)).toEqual(['one@0-120', 'new.mp4@260-320', 'two@320-440', 'three@440-590']);
+    expect(inside.r).toMatchObject({ mode: null, spans: [] });
+  });
+
+  it('is where a shot that is moved makes room, whichever half is held', () => {
+    const f = apart();
+    const { picture, sound } = f.shots[2];
+    const clips = [f.p.clips[picture.id], f.p.clips[sound.id]];
+    for (const onto of [f.v1.id, f.a1.id]) {
+      const r = landMove(f.p, dragged(clips, -120), {
+        ...plain,
+        onto,
+        begins: 320,
+        copy: false,
+        byPicture: onto === f.v1.id,
+      });
+      const after = applyEdits(f.p, r.edits);
+      expect(on(after, f.v1)).toEqual(['one@0-120', 'three@320-470', 'two@470-590']);
+      expect(on(after, f.a1)).toEqual(on(after, f.v1));
+      expect(r).toMatchObject({ mode: 'Insert', lost: [] });
+    }
+  });
+
+  it('is where files from the computer go in between too', () => {
+    const f = apart();
+    const spot = { ...plain, seq: f.p.seq, frame: 320, trackId: f.v1.id };
+    expect(filesGoBetween(f.p, spot)).toBe(true);
+    const after = applyEdits(f.p, landFiles(f.p, [film('b', 2)], spot).edits);
+    expect(on(after, f.v1)).toEqual(['one@0-120', 'b.mp4@320-380', 'two@380-500', 'three@500-650']);
+  });
+
+  it('is no place to go in between on a track above, nor for sound, which would open the film', () => {
+    const f = apart();
+    const title = makeClip('text', f.v2.id, { name: 'title', start: 200, duration: 60 });
+    const noise = makeClip('audio', f.a2.id, { name: 'noise', assetId: 'long', start: 200, duration: 60 });
+    const p = applyEdits(f.p, [
+      { op: 'addClip', clip: title },
+      { op: 'addClip', clip: noise },
+    ]);
+    expect(cutsOn(p, f.v1.id)).toEqual([0, 320, 440]);
+    expect(cutsOn(p, f.v2.id)).toEqual([]);
+    expect(cutsOn(p, f.a2.id)).toEqual([]);
+    expect(cutsOn(p, f.a1.id)).toEqual([440]);
+  });
+
+  it('draws something that is held near it by its beginning, unless its end is nearer and it fits', () => {
+    const f = apart();
+    const held = (frame: number, length: number, leaving?: ReadonlySet<ID>) =>
+      cutToSnapTo(f.p, { frame, until: frame + length, onto: f.v1.id, leaving }, 40);
+    expect(held(310, 100)).toBe(320);
+    expect(held(335, 100)).toBe(320);
+    expect(held(270, 100)).toBeNull();
+    // Twenty frames long: the edge that is nearer says which side of the cut it goes to.
+    expect(held(295, 20)).toBeNull();
+    expect(held(312, 20)).toBe(320);
+    // Between two shots that touch there is nothing to fill.
+    expect(held(428, 20)).toBe(440);
+    // With the second in the hand, what is in front of the third is a gap.
+    const second = new Set([f.shots[1].picture.id]);
+    expect(held(425, 20, second)).toBeNull();
+    // Before it is known how long it is, its beginning is all there is to go by.
+    expect(cutToSnapTo(f.p, { frame: 295, onto: f.v1.id }, 40)).toBe(320);
+    expect(cutToSnapTo(f.p, { frame: 295, onto: undefined }, 40)).toBeNull();
   });
 });
 

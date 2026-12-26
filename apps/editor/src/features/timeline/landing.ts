@@ -12,6 +12,7 @@ import {
   newId,
   pasteClips,
   placeClips,
+  snapTo,
   timelineStart,
   type Asset,
   type Clip,
@@ -71,9 +72,9 @@ const nothing: Landing = {
 
 /**
  * Whether what is dropped goes in between the clips that are there. It does where it begins on a
- * cut between two of them, or at the very start before the first shot (see `cutsOn`), which is
- * where someone aims who wants to put it there, and with ripple editing on wherever something is
- * in its way. The key asks for the other one.
+ * cut between two of them, or where a shot begins (see `cutsOn`), which is where someone aims who
+ * wants to put it there, and with ripple editing on wherever something is in its way. The key asks
+ * for the other one.
  */
 export function goesBetween(
   { ripple, other }: Pick<DropRules, 'ripple' | 'other'>,
@@ -82,6 +83,33 @@ export function goesBetween(
 ): boolean {
   if (ripple) return !other && (onCut || !free);
   return onCut !== other;
+}
+
+/** Where something that is dropped lies while it is held, and the track it goes by. */
+export interface Lands {
+  frame: number;
+  /** Where it ends, when that is known. */
+  until?: number;
+  onto: ID | undefined;
+  /** The clips that leave their place to go there, which leaves no cut where they were. */
+  leaving?: ReadonlySet<ID>;
+}
+
+/**
+ * The frame between two clips, or before one, that something goes to which is held with its beginning
+ * within `threshold` frames of it (see `cutsOn`), or null when there is none. In front of a clip with
+ * a gap before it a short one can be near with both its ends. When its end is the nearer one, and
+ * the gap has room for it, it is held there to fill the gap and not to go in between.
+ */
+export function cutToSnapTo(p: Project, lands: Lands, threshold: number): number | null {
+  const { frame, until = frame, onto, leaving } = lands;
+  const cut = onto ? snapTo(frame, cutsOn(p, onto, leaving), threshold) : null;
+  if (!onto || cut === null) return null;
+  const from = cut - (until - frame);
+  const fills =
+    Math.abs(until - cut) < Math.abs(frame - cut) &&
+    !clipsOnTrack(p, onto).some((c) => !leaving?.has(c.id) && c.start < cut && clipEnd(c) > from);
+  return fills ? null : cut;
 }
 
 /** What the drop is called beside the pointer: only when it is not the one that is expected. */
@@ -184,6 +212,28 @@ function goesFirst(p: Project, placements: readonly Placement[], moving: Readonl
   });
 }
 
+/**
+ * Whether what is held goes to a cut (see `cutsOn`): by the track it lands on, or by the picture that
+ * begins with it, when it is the sound of a shot that is held. Either half takes the shot there.
+ */
+function goesToCut(
+  p: Project,
+  placements: readonly Placement[],
+  moving: ReadonlySet<ID>,
+  { onto, begins }: MoveOptions,
+): boolean {
+  if (cutsOn(p, onto, moving).includes(begins)) return true;
+  const leading = placements.filter((m) => m.start === begins).map((m) => ({ m, clip: p.clips[m.id] }));
+  const held = new Set(leading.flatMap(({ m, clip }) => (m.trackId === onto && clip.linkId) || []));
+  return leading.some(
+    ({ m, clip }) =>
+      clip.type !== 'audio' &&
+      !!clip.linkId &&
+      held.has(clip.linkId) &&
+      cutsOn(p, m.trackId, moving).includes(begins),
+  );
+}
+
 /** Move clips to `placements`, or put copies of them there. */
 export function landMove(p: Project, placements: readonly Placement[], o: MoveOptions): Landing {
   if (!placements.length) return nothing;
@@ -191,7 +241,7 @@ export function landMove(p: Project, placements: readonly Placement[], o: MoveOp
   const moving = new Set(o.copy ? [] : placements.map((m) => m.id));
   const free = isFree(p, placements, moving);
   let cut: number | null = null;
-  if (cutsOn(p, o.onto, moving).includes(o.begins)) cut = o.begins;
+  if (goesToCut(p, placements, moving, o)) cut = o.begins;
   else if (goesFirst(p, placements, moving)) cut = timelineStart(p);
   const onCut = cut !== null;
   const between = goesBetween(o, onCut, free);

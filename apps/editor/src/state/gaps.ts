@@ -1,7 +1,7 @@
 /**
  * The empty stretches of a track: the one a press selects, and those that an edit leaves behind. Pure functions of the project.
  */
-import { clipEnd, clipsOnTrack, tracksOf, type ID, type Project } from '@tandem/core';
+import { clipEnd, clipsOnTrack, tracksOf, type ID, type Project, type Track } from '@tandem/core';
 
 /** Nothing between two clips of a track, or before the first of them. What comes after the last is no gap. */
 export interface Gap {
@@ -37,13 +37,17 @@ export function gapAt(p: Project, trackId: ID, frame: number): Gap | null {
   return gap && gap.start <= frame ? gap : null;
 }
 
+/** The main picture track, the one the film is on: the lowest that has clips. */
+export const mainPicture = (p: Project): Track | undefined =>
+  tracksOf(p).video.find((t) => clipsOnTrack(p, t.id).length > 0);
+
 /**
- * The gaps on the main picture track, which is the lowest one that has clips, that the edit from
- * `before` to `after` has opened: where clips lay against each other, or where another clip was the
+ * The gaps on the main picture track (see `mainPicture`) that the edit from `before` to `after` has
+ * opened: where clips lay against each other, or where another clip was the
  * one before the gap. One that was there and only got longer was left open before, on purpose.
  */
 export function gapsLeft(before: Project, after: Project): Gap[] {
-  const main = tracksOf(before).video.find((t) => clipsOnTrack(before, t.id).length > 0);
+  const main = mainPicture(before);
   if (!main) return [];
   return clipsOnTrack(after, main.id).flatMap((c) => {
     const gap = gapBefore(after, c.id);

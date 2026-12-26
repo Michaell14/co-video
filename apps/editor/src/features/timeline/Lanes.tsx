@@ -75,7 +75,6 @@ import { partsInWords } from '../../state/attributes';
 import { cmd, effectiveSelection, revealFrame, withMarkers } from '../../state/commands';
 import { refusalNotice } from '../../state/access';
 import {
-  cutsOn,
   edgeCuts,
   edgeRange,
   replaceEdits,
@@ -121,6 +120,7 @@ import { EdgeScroller, laneAxis, timeAxis } from './edgeScroll';
 import { slipFrom, stands, whyLost } from './holding';
 import { keyframeRange, keyframeTimes, moveKeyframes, removeKeyframes } from './keyframes';
 import {
+  cutToSnapTo,
   filesGoBetween,
   filesRefused,
   landMove,
@@ -130,6 +130,7 @@ import {
   underIds,
   type DropRules,
   type Landing,
+  type Lands,
   type Load,
   type Spot,
 } from './landing';
@@ -376,13 +377,6 @@ type Follow = 'none' | 'time' | 'both';
 type DropHint = { clipId: ID; side: 'in' | 'out' | 'all' };
 
 type AddTrack = Extract<Edit, { op: 'addTrack' }>;
-/** The frame at which something that is dropped begins, and the track it goes by. */
-interface Lands {
-  frame: number;
-  onto: ID | undefined;
-  /** The clips that leave their place to go there, which leaves no cut where they were. */
-  leaving?: ReadonlySet<ID>;
-}
 
 /** Where the clips that are being moved would land. */
 interface MovePlan {
@@ -662,8 +656,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
   /**
    * Snap `edges` (already offset by the raw delta) to nearby cut points and to the playhead at
    * `head`. Returns the correction. `lands` is where something that is dropped begins: a cut between
-   * two clips there comes before everything else that is near, because that is where it goes in
-   * between them.
+   * two clips there, or the beginning of a shot, comes before everything else that is near, because
+   * that is where it goes in between them.
    */
   const snap = (
     p: Project,
@@ -674,8 +668,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
   ): { adjust: number; line: number | null } => {
     if (!ui().snapping || disabled) return { adjust: 0, line: null };
     const threshold = 8 / ui().ppf;
-    const cuts = lands?.onto ? cutsOn(p, lands.onto, lands.leaving) : [];
-    const cut = lands ? snapTo(lands.frame, cuts, threshold) : null;
+    const cut = lands ? cutToSnapTo(p, lands, threshold) : null;
     if (lands && cut !== null) return { adjust: cut - lands.frame, line: cut };
     const pts = snapPoints(p, moving, [head]);
     let best: { adjust: number; line: number } | null = null;
@@ -800,13 +793,15 @@ export function Lanes({ lanes, height, width, live }: Props) {
     const onto = trackOf(anchor);
     const minStart = Math.min(...clips.map((c) => c.start));
     let delta = Math.max(Math.round(toFrame(e.clientX) - d.grip) - anchor.start, -minStart);
-    const leads = Math.min(...clips.filter((c) => trackOf(c) === onto).map((c) => c.start));
+    const there = clips.filter((c) => trackOf(c) === onto);
+    const leads = Math.min(...there.map((c) => c.start));
+    const until = Math.max(...there.map(clipEnd)) + delta;
     const s = snap(
       p,
       moving,
       clips.flatMap((c) => [c.start + delta, clipEnd(c) + delta]),
       e.shiftKey,
-      { lands: { frame: leads + delta, onto, leaving: e.altKey ? undefined : moving } },
+      { lands: { frame: leads + delta, until, onto, leaving: e.altKey ? undefined : moving } },
     );
     delta = Math.max(Math.round(delta + s.adjust), -minStart);
 
@@ -1700,7 +1695,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     const land = (load: Load): DropPlan => {
       const onto = (load.picture && target('video')) || (load.sound && target('audio')) || undefined;
       const edges = [frame, frame + load.length];
-      const s = snap(p, new Set(), edges, false, { lands: { frame, onto } });
+      const s = snap(p, new Set(), edges, false, { lands: { frame, until: edges[1], onto } });
       frame = Math.max(0, Math.round(frame + s.adjust));
       const o = {
         ...rules(held.insert),

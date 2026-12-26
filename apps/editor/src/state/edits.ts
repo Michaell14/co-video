@@ -59,6 +59,7 @@ import {
   type TrackKind,
   type Transition,
 } from '@tandem/core';
+import { mainPicture } from './gaps';
 
 /** The ids that name a clip on a track that is not locked. A lock protects a track from every edit. */
 export function unlocked(p: Project, ids: Iterable<ID>): ID[] {
@@ -423,11 +424,19 @@ export function lockedInsert(p: Project, trackId: ID): string {
  * The frames at which something can go in between the clips of a track, in order: where one ends
  * and another begins, and on a picture track the very start (see `timelineStart`) when a clip begins
  * there, since what is put there is to come before the first shot. On a sound track that is where
- * the music for the whole film goes, which is not to push the film along. The clips in `without` are
- * not counted: those that are being moved are not there to be put something between.
+ * the music for the whole film goes, which is not to push the film along.
+ *
+ * On the main picture track it is wherever a shot begins, also with a gap in front of it: whoever aims
+ * at its left edge wants it to come after what is dropped, and not to go. On the other tracks it is
+ * not, for there the room is made in the whole film: another title or another noise at the edge of
+ * one that stands by itself would tear a hole into the picture.
+ *
+ * The clips in `without` are not counted: those that are being moved are not there to be put
+ * something between.
  */
 export function cutsOn(p: Project, trackId: ID, without?: ReadonlySet<ID>): number[] {
   const clips = clipsOnTrack(p, trackId).filter((c) => !without?.has(c.id));
+  if (mainPicture(p)?.id === trackId) return clips.map((c) => c.start);
   const first = p.tracks[trackId]?.kind === 'video' ? timelineStart(p) : null;
   return clips.filter((c, i) => c.start === (i > 0 ? clipEnd(clips[i - 1]) : first)).map((c) => c.start);
 }

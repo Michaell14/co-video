@@ -1492,9 +1492,11 @@ when it starts.
   dropped (clips, copies of them, a file, a compound clip, a title) and returns the edits, the clips
   they replace, the words for beside the pointer or the reason why nothing can be dropped there. The
   lanes ask it at every step of the pointer for the preview and once more for the commit, so what is
-  shown is what is done. A drop goes in between where it begins on a cut (`cutsOn`, which counts the
-  very start of a picture track that begins with a clip), and with ripple editing on wherever
-  something is in its way; Ctrl or ⌘ asks for the other. `state/makeWay.ts` clears what is
+  shown is what is done. A drop goes in between where it begins on a cut (`cutsOn`), and with ripple
+  editing on wherever something is in its way; Ctrl or ⌘ asks for the other. On the main picture track
+  the beginning of every shot counts as a cut, also behind a gap; on another track only where two clips
+  touch, because room is made in the whole film. `cutToSnapTo` draws what is held to a cut by its
+  beginning, unless its end is nearer to it and the gap in front has room. `state/makeWay.ts` clears what is
   replaced: the sound of a picture that goes is cleared with it, and `cmd.sayReplaced` names what is
   gone, with an Undo that takes back that step or nothing. Files from the computer have no length
   while they are held (the browser tells only their types), so their place is kept as a `Spot` and
