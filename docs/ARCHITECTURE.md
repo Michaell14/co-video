@@ -1135,6 +1135,16 @@ the sound goes on, and where the pieces have two levels or two places in the ste
 glides to the other. A clip's own fade at such an edge is not heard (`heardFades` says so to whoever
 draws it), and a crossfade that no clip touches is not heard either.
 
+**Sounds that break off.** A sound cut off in the middle of a wave clicks. `AudioPlan.stops` names the
+voices to which that happens: their clip, or the compound clip they are heard through, ends without a
+fade, and nothing on the same track goes on from there. The graph takes these down in the last 5 ms
+(`SOFT_END` in `audio/graph.ts`), in a preview and in an export alike, and wherever playing begins. For
+a tone of 110 Hz that ends at its crest the corner is 48 dB softer than the step was. The clip has no
+fade because of it, and nothing draws one. A cut from one sound to another is left as hard as it was
+made, which is what `Add crossfade` is for. So is the beginning of a clip: a drum that was cut to its
+attack begins as far from zero as a sound cut open in the middle does, nothing in the wave tells the
+one from the other, and a fade of 2 to 5 ms takes 2 to 12 dB off the beat.
+
 The sound of a compound clip plays at normal speed and forwards, or not at all (`onIdentityClock`).
 The operations refuse a change of speed that would reach it. Where a document has it otherwise all
 the same, the plan leaves that sound out and the clip says so.

@@ -235,6 +235,56 @@ describe('a preview that ends', () => {
   });
 });
 
+describe('a sound that breaks off', () => {
+  /** The level of the voice of `id` so many seconds before its clip is over, in a play from `sec` on. */
+  const before = async (p: Project, id: string, preview: boolean, sec: number, ...at: number[]) => {
+    const m = await new Mix(p, preview).play(sec);
+    const v = [...m.kept.entries()].find(([key]) => key.endsWith(id))![1];
+    const { start, duration } = p.clips[id] ?? { start: 330, duration: 300 };
+    const level = curveOf(v.gain.gain);
+    const levels = at.map((s) => level((start + duration) / 30 - s - sec));
+    m.graph.dispose();
+    return levels;
+  };
+  const patch = (p: Project, id: string, change: Partial<Clip>) =>
+    applyEdits(p, [{ op: 'updateClip', id, patch: change }]);
+
+  it('goes down in the last few milliseconds, in a preview and in a render, wherever they begin', async () => {
+    for (const preview of [true, false]) {
+      const half = [0.5, 0.25, 0].map((v) => expect.closeTo(v, 9));
+      for (const sec of [0, 12, 20.9])
+        expect(await before(two(), 'y', preview, sec, SOFT / 2, SOFT / 4, 0)).toEqual(half);
+      // One that begins within them comes in on the same way down.
+      expect(await before(two(), 'y', preview, 20.998, SOFT / 4, 0)).toEqual(half.slice(1));
+    }
+    expect(await before(two(), 'y', true, 12, SOFT, 0.1, 5)).toEqual([1, 1, 1]);
+    // At the level it has, which here is going up to twice as much and has come to half of that.
+    const loud = patch(two(), 'y', {
+      volume: dbToGain(0),
+      keyframes: {
+        volume: [
+          { t: 0, v: 0, e: 'linear' },
+          { t: 300, v: 6, e: 'linear' },
+        ],
+      },
+    });
+    const [half] = await before(loud, 'y', false, 12, SOFT / 2);
+    expect(half).toBeCloseTo(dbToGain(6) / 2, 2);
+  });
+
+  it('is as it was made where another sound follows, and where it has a fade', async () => {
+    expect(await before(two(), 'x', true, 2, SOFT, SOFT / 2, 0.0001)).toEqual([1, 1, 1]);
+    const [, end] = await before(patch(two(), 'y', { fadeOut: 30 }), 'y', false, 12, 0.5, SOFT / 2);
+    expect(end).toBeCloseTo(Math.sin(((Math.PI / 2) * SOFT) / 2), 3);
+  });
+
+  it('begins with its first sample at full level, so that a beat keeps its attack', async () => {
+    const m = await new Mix(two(), false).play(0);
+    expect(curveOf(m.voice.gain.gain)(1)).toBe(1);
+    m.graph.dispose();
+  });
+});
+
 it('brings up a sound that comes too late for its beginning', async () => {
   const m = await new Mix(two()).play(1, 100, -0.25);
   const at = curveOf(m.voice.door.gain);

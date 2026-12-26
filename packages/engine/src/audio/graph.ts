@@ -105,6 +105,12 @@ const LINE_GLIDE = 0.03;
  */
 const SOFT = 0.005;
 /**
+ * Seconds in which a sound that breaks off is taken down before it does (see `AudioPlan.stops`), in
+ * the preview and in every export alike. Long enough for the end not to click, and too short for
+ * anybody to hear that it goes down.
+ */
+const SOFT_END = 0.005;
+/**
  * A voice of a preview is late when it begins, by what it takes to open its file and to start a
  * decoder, and after the page was held up. A decoder that works at its own pace has made up for
  * that at once. One that is still behind the playhead this long (seconds) after it was first seen
@@ -523,9 +529,14 @@ interface Step {
   time: number;
 }
 
+/** The frame at which the voice `v` of `plan` breaks off, or null when it does not. */
+const breakOf = (plan: AudioPlan, v: AudioVoice): number | null => (plan.stops.has(v.key) ? v.to : null);
+
 /** What `automate` writes the envelope of: a voice, or a compound clip. */
 interface Enveloped {
   clip: Clip;
+  /** The frame of the timeline at which its sound breaks off (see `AudioPlan.stops`). */
+  breaks?: number | null;
   gain: GainNode;
   pan: StereoPannerNode;
 }
@@ -549,6 +560,8 @@ interface Voice {
    * the sequence, whole, moved to where the compound clip shows it.
    */
   clip: Clip;
+  /** `Enveloped.breaks`: null for one that does not break off. */
+  breaks: number | null;
   /** The key of the track it plays into. */
   bus: string;
   /** The frames of the timeline in which it may sound, as the plan has them. */
@@ -1363,18 +1376,31 @@ export class AudioGraph {
       : param;
     const startSec = framesToSeconds(clip.start, project.settings);
     const frameAt = (ctxT: number) => (this.timelineSec(ctxT) - startSec) * this.fps;
+    // One that breaks off goes straight down to nothing from the frame `turn` of the clip to `end`.
+    const end = v.breaks == null ? Infinity : v.breaks - clip.start;
+    const soft = SOFT_END * this.fps;
+    const turn = Math.max(0, end - soft);
+    // Sampled just inside the clip, so that its last point does not read the silence after it.
+    const inside = clip.duration - 1e-3;
+    const gainAt = (f: number): number =>
+      clipGainAt(clip, Math.min(f, inside)) * (f > turn ? Math.max(0, (end - f) / soft) : 1);
     param.cancelScheduledValues(Math.max(0, from));
     const f0 = Math.max(0, Math.min(clip.duration, frameAt(from)));
-    g.setValueAtTime(clipGainAt(clip, f0), Math.max(0, from));
+    g.setValueAtTime(f0 < clip.duration ? gainAt(f0) : clipGainAt(clip, f0), Math.max(0, from));
     if (f0 <= 0) {
       // The clip has not started yet: pin the envelope's first value to the clip start so ramps
       // begin there rather than at the moment we happened to schedule.
       const tStart = this.ctxTime(startSec);
-      if (tStart > from) g.setValueAtTime(clipGainAt(clip, 0), tStart);
+      if (tStart > from) g.setValueAtTime(gainAt(0), tStart);
     }
     // Breakpoints, with fades subdivided so the equal-power curve is followed closely.
     const pts: number[] = [];
-    const bps = gainBreakpoints(clip);
+    const bps =
+      end === Infinity
+        ? gainBreakpoints(clip)
+        : [...new Set([...gainBreakpoints(clip).filter((f) => f < turn || f > end), turn, end])].sort(
+            (a, b) => a - b,
+          );
     for (let i = 0; i < bps.length - 1; i++) {
       const a = bps[i];
       const b = bps[i + 1];
@@ -1385,8 +1411,7 @@ export class AudioGraph {
       if (f <= f0) continue;
       const t = this.ctxTime(startSec + f / this.fps);
       if (t <= from) continue;
-      // Sample just inside the clip so the last point does not read the post-clip silence.
-      g.linearRampToValueAtTime(clipGainAt(clip, Math.min(f, clip.duration - 1e-3)), t);
+      g.linearRampToValueAtTime(gainAt(f), t);
     }
     if (heard) this.cutTo(param, noted, Math.max(0, from), heard);
     const pan = v.pan.pan;
@@ -1452,6 +1477,7 @@ export class AudioGraph {
       key: entry.key,
       top: this.topOf(entry),
       clip,
+      breaks: breakOf(audioPlan(this.project!), entry),
       bus: entry.bus,
       from,
       to,
@@ -2313,7 +2339,8 @@ export class AudioGraph {
     this.letGo();
     this.patchTracks();
     let restart = false;
-    const planned = this.voices.size ? voicesOf(audioPlan(project)) : null;
+    const plan = audioPlan(project);
+    const planned = this.voices.size ? voicesOf(plan) : null;
     for (const [key, v] of this.voices) {
       // A voice is the same voice while the plan has it under its key, playing the same stretch
       // of the same file at the same place into the same track. A clip inside a compound clip is
@@ -2330,8 +2357,10 @@ export class AudioGraph {
         restart = true;
         continue;
       }
-      if (next.clip !== v.clip) {
+      const breaks = breakOf(plan, next);
+      if (next.clip !== v.clip || breaks !== v.breaks) {
         v.clip = next.clip;
+        v.breaks = breaks;
         // The pan it was given is void from now on, as its envelope is: a ramp left standing
         // would carry the sound on to where the clip no longer sends it.
         v.pan.pan.cancelScheduledValues(Math.max(0, this.ctx.currentTime));

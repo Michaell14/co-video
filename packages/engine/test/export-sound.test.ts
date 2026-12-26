@@ -1216,7 +1216,10 @@ describe('an export with music that goes down while somebody speaks', () => {
     const speech = new SpeechFinder(new MediaLibrary(resolver));
     vi.spyOn(speech, 'known').mockReturnValue([[1, 1.5]]);
     await exportProject(p, resolver, settings(), { speech });
-    const down = made[0].made.filter((n) => n.gain.events.some((e) => e[0] === 'ramp' && e[1] < 0.26));
+    // Not down to nothing, which is where a sound goes that breaks off.
+    const down = made[0].made.filter((n) =>
+      n.gain.events.some((e) => e[0] === 'ramp' && e[1] > 0 && e[1] < 0.26),
+    );
     expect(down).toHaveLength(1);
   });
 });

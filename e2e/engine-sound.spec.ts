@@ -224,6 +224,93 @@ test.describe('crossfades', () => {
   });
 });
 
+test.describe('a sound that breaks off', () => {
+  test('does not click, and is itself to the last few milliseconds', async ({ page }) => {
+    const errors = trackErrors(page);
+    await open(page);
+    const m: Record<string, Record<string, number>> = await page.evaluate(async () => {
+      const { core, kit } = window as any;
+      const rate = 48000;
+      const tone = (hz: number) =>
+        Float32Array.from({ length: 8 * rate }, (_, i) => 0.5 * Math.cos((2 * Math.PI * hz * i) / rate));
+      const assets = [
+        await kit.add('low', [tone(110)]),
+        await kit.add('high', [tone(523)]),
+        await kit.add('drum', [
+          Float32Array.from({ length: 8 * rate }, (_, i) => 0.8 * Math.exp(-i / 900) * (i % 3 ? 1 : -1)),
+        ]),
+      ];
+      /** How sharply the sound bends at the most between two samples: hardly for a low tone, and a lot at a click. */
+      const click = (x: Float32Array, from: number, to: number): number => {
+        let most = 0;
+        for (let i = from; i < to; i++) most = Math.max(most, Math.abs(x[i - 1] - 2 * x[i] + x[i + 1]));
+        return most;
+      };
+      const clip = (id: string, assetId: string, start: number, duration: number, more = {}) => ({
+        id,
+        assetId,
+        start,
+        duration,
+        ...more,
+      });
+      const out: Record<string, Record<string, number>> = {};
+      // The tone ends at its crest after one second, with nothing behind it.
+      const end = rate;
+      const soft = Math.round(0.005 * rate);
+      for (const [name, id] of [
+        ['a low tone', 'low'],
+        ['a higher tone', 'high'],
+      ]) {
+        const alone = kit.project(assets, [{}], [clip('a', id, 0, 30)]);
+        const on = kit.project(assets, [{}], [clip('a', id, 0, 60)]);
+        const x = await kit.render(alone, 0, 2);
+        const whole = await kit.render(on, 0, 2);
+        const cut = whole.slice();
+        cut.fill(0, end, 2 * rate);
+        out[name] = {
+          click: click(x, end - 1000, end + 1000),
+          tone: click(whole, end - 1000, end + 1000),
+          asItWas: click(cut, end - 1000, end + 1000),
+          kept: kit.apart(x, whole, 0, end - soft - 2),
+          after: kit.peak(x, end),
+          chunks: kit.apart(await kit.chunked(alone, 2, 0.4985, true), x),
+        };
+      }
+      // Two sounds that touch are cut as hard as they were made to be, and a beat begins with all it has.
+      const beat = kit.project(assets, [{}], [clip('a', 'low', 0, 30), clip('b', 'drum', 30, 30)]);
+      const x = await kit.render(beat, 0, 2);
+      const low = await kit.render(kit.project(assets, [{}], [clip('a', 'low', 0, 60)]), 0, 2);
+      const drum = await kit.render(kit.project(assets, [{}], [clip('b', 'drum', 30, 60)]), 0, 2);
+      out['a cut to a beat'] = {
+        before: kit.apart(x, low, 0, end),
+        beat: kit.apart(x, drum, end, end + rate / 2),
+        attack: kit.peak(drum, end, end + 4),
+      };
+      return out;
+    });
+    for (const [name, say] of Object.entries(m))
+      console.log(
+        `[breaks off] ${name}: ${Object.entries(say)
+          .map(([k, v]) => `${k} ${db(v)}`)
+          .join(', ')}`,
+      );
+    for (const name of ['a low tone', 'a higher tone']) {
+      const { click, tone, asItWas, kept, after, chunks } = m[name];
+      expect(asItWas, name).toBeGreaterThan(0.05);
+      // The corners of a line that goes down in 5 ms, against a step to nothing.
+      expect(click, name).toBeLessThan(Math.max(0.01, 1.5 * tone));
+      expect(kept, name).toBeLessThan(SAME);
+      expect(after, name).toBeLessThan(SAME);
+      expect(chunks, name).toBeLessThan(SAME);
+    }
+    const cut = m['a cut to a beat'];
+    expect(cut.before).toBeLessThan(SAME);
+    expect(cut.beat).toBeLessThan(SAME);
+    expect(cut.attack).toBeGreaterThan(0.79);
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe('music that goes down while somebody speaks', () => {
   test('goes by the line that is drawn, from wherever it is rendered', async ({ page }) => {
     const errors = trackErrors(page);
