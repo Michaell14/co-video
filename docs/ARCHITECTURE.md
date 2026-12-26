@@ -410,6 +410,27 @@ compound clip they have open (`seq`, absent on the main timeline). A frame or a 
 picture means something on one timeline only, so playheads, cursors and ghosts are drawn for people
 on the same one.
 
+Two more fields carry what the document does not say. Neither needs anything of the server, and a
+client from before them neither says nor reads them.
+
+- `uploads` is the media somebody is sending, by asset, with the part of each that has arrived.
+  `session/arriving.ts` makes one answer of it for everything that shows a file, and
+  `Session.keep` says it ahead of the import itself, so that a new file is at no moment offline on
+  the screens of others.
+- `news` are the last few things somebody did that others are to be told of (`session/news.ts`): a
+  version restored, a file put in the project's place, clips moved to a free track, clips taken
+  away. Each has an id and is told once; what was there when somebody joined is not told to them.
+
+Who took a clip away is in no change, because a deletion in Yjs carries no author. So whoever
+removes, nests or takes apart says `took` with the ids **before** the change: `state/takenAway.ts`
+does it after the transaction and ahead of the update, and presence goes out on the same socket. On
+the other side the same file watches what a person holds, has selected or is typing in. A gesture
+registers what it holds with `lettingGo` and is told to end. When the news has not come within
+`NAME_WAIT_MS` the notice says “Somebody”.
+
+`session/departed.ts` remembers who has gone for fifteen seconds: their face stays in the top bar
+and whoever follows them waits.
+
 Presence is announced by whoever is in the room and passed on to everyone, so it is never trusted.
 Everything that draws a collaborator reads the room through `session/presence.ts`, which makes a
 fully typed state out of whatever arrived, field by field, the way the stores read the documents;
@@ -437,6 +458,11 @@ change of frame rate, is an entry `[commentId, frame]` in a list, `commentFrames
 the entries of all its comments as one struct and deletes the ones they replace, so the document
 does not grow with every edit that moves time, and of several entries for one comment the last
 stands. What a commenter writes is conformed like the project document.
+
+Deleting a comment removes it from all of these maps, and `ReviewStore.remove` returns what it
+removed. `ReviewStore.putBack` writes that again under the same ids, as whole entries, so undoing
+the deletion needs no field in the document that marks a comment as deleted. What is being written
+is kept per project in the tab's session storage (`features/collab/drafts.ts`).
 
 **Comments follow ripple edits.** A comment's frame is a value in the review document, so the
 project document cannot carry it along in the edit's own transaction. `CommentMover`
@@ -601,6 +627,13 @@ it since the heartbeat before, measured on the socket itself (what its finished 
 and how much of the write under way is still to go). Neither a pong nor incoming data counts then.
 A client that sends but does not read would otherwise keep its place, and its copy of the document,
 for as long as it liked.
+
+The client looks after its side of the connection in `session/pulse.ts`, without a message of its
+own: a sync step 1 is answered by every server, for every role, and in order. After ten seconds in
+which nothing arrived it asks one. Without an answer for another fifteen the socket is closed and
+made anew, and the browser's `online` and `offline` events ask at once. The same question is put
+after a change has been sent, and its answer is what “All changes synced” rests on: the server has
+taken everything that was sent before it.
 
 ## 3. The render engine (`packages/engine`)
 
@@ -1336,7 +1369,8 @@ top bar reads “Newer version: view only”.
 **Replacing a project.** Restoring a version and replacing the open project with a file both go
 through `Session.replaceProject`, the one place that swaps everything a project holds: it keeps
 what is known about uploads, follows a change of frame rate (comments, playhead and range move
-with it) and files the whole thing as one undo step.
+with it) and files the whole thing as one undo step. Restoring a version of a shared project first
+has the server save the present state as one, and does nothing when that fails.
 
 **Upload flags.** `uploaded` on an asset is what tells everyone else that the file can be fetched,
 and the document can be behind the server: a version from before an upload finished brings the
@@ -1352,7 +1386,9 @@ it again. `Session.publish` clears every flag in the copy it publishes.
 probed: the file serves the asset from memory while its copy is written to the device behind it.
 Uploads and downloads go through one queue that runs two of each at a time, most urgent first —
 which leaves connections free for the range requests the preview streams with — and tries a failed
-transfer again by itself, at growing intervals.
+transfer again by itself, at growing intervals. An upload advances for everyone by what the server
+has taken, so its requests begin at a megabyte and grow to eight only while the line is quick
+(`session/pace.ts`).
 
 The home screen deliberately does not import the engine, so it loads in a fraction of the editor's
 bundle; the editor chunk is warmed in the background while you choose a project.
