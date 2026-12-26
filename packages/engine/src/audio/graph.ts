@@ -100,6 +100,11 @@ const LINES_LEFT = 30;
 /** Seconds in which a gain glides to another line while it plays, so that nothing clicks. */
 const LINE_GLIDE = 0.03;
 /**
+ * Seconds in which a preview takes down what plays, where it stops, jumps or comes to its end, and
+ * brings up a sound that it comes into in the middle. Cut off at once, all of it would click.
+ */
+const SOFT = 0.005;
+/**
  * A voice of a preview is late when it begins, by what it takes to open its file and to start a
  * decoder, and after the page was held up. A decoder that works at its own pace has made up for
  * that at once. One that is still behind the playhead this long (seconds) after it was first seen
@@ -561,6 +566,14 @@ interface Voice {
    * other voice, and until the voice's file is open.
    */
   as: Clip | null;
+  /** What its buffers play into. In a preview a gain that is open but for its edges (see `enter` and `leave`). */
+  door: GainNode;
+  /** The context time at which the door begins to open; null for one that has been open from the start. */
+  opens: number | null;
+  /** The context time at which it begins to close, for a sound that goes on where the preview ends. */
+  closes: number;
+  /** Whether the first of its buffers is scheduled. */
+  entered: boolean;
   gain: GainNode;
   pan: StereoPannerNode;
   sources: Set<AudioBufferSourceNode>;
@@ -682,6 +695,10 @@ export class AudioGraph {
   onProblem: ((problem: AudioProblem, until: number) => void) | null = null;
   private project: Project | null = null;
   private session: Session | null = null;
+  /** Whether the session took the place of one that was playing. */
+  private jumped = false;
+  /** What played before and has been taken down (see `leave`), with the context time at which it is over. */
+  private leaving: { gone: number; voices: Voice[]; inner: AudioNode[] }[] = [];
   private fps = 30;
   /** When the voices of a preview last gave way to the rest of the page (`performance.now()`). */
   private yieldedAt = 0;
@@ -927,10 +944,12 @@ export class AudioGraph {
     if (!immediate && was && was.of === of) return was;
     const still = typeof of === 'number';
     if (still && !was) return null;
+    // After a jump the gain is still at the old place, and so is the last of the sound.
+    const at = immediate && !(this.jumped && was);
     const from = this.realtime ? this.ctx.currentTime : 0;
     // What was written for the time to come is void.
     param.cancelScheduledValues(from);
-    if (still && immediate) {
+    if (still && at) {
       param.setValueAtTime(of, from);
       return null;
     }
@@ -946,10 +965,11 @@ export class AudioGraph {
       written: this.timelineSec(from),
       glide: null,
     };
-    if (immediate) param.setValueAtTime(f.ways.at(f.written), from);
+    if (at) param.setValueAtTime(f.ways.at(f.written), from);
     else {
       // From where it is now, which is on the line it followed, or on the way to that.
-      f.glide = { from, to: from + LINE_GLIDE, gain: was ? this.gainAt(was, from) : param.value };
+      const to = from + (immediate ? SOFT : LINE_GLIDE);
+      f.glide = { from, to, gain: was ? this.gainAt(was, from) : param.value };
       f.written = this.timelineSec(f.glide.to);
       param.setValueAtTime(f.glide.gain, from);
       param.linearRampToValueAtTime(f.ways.at(f.written), f.glide.to);
@@ -1014,8 +1034,7 @@ export class AudioGraph {
   }
 
   private dropTrack(key: string, n: TrackNodes): void {
-    for (const node of [n.input, n.low, n.mid, n.high, n.comp, n.makeup, n.duck, n.fader, n.pan])
-      node?.disconnect();
+    for (const node of nodesOf(n)) node.disconnect();
     this.tracks.delete(key);
     this.fed.delete(key);
   }
@@ -1413,6 +1432,17 @@ export class AudioGraph {
     gain.channelCountMode = 'explicit';
     gain.channelInterpretation = 'speakers';
     const pan = ctx.createStereoPanner();
+    const door = this.realtime ? ctx.createGain() : gain;
+    let closes = Infinity;
+    if (door !== gain) {
+      door.connect(gain);
+      const { endSec } = this.session!;
+      if (framesToSeconds(to, settings) > endSec) {
+        closes = this.ctxTime(endSec);
+        door.gain.setValueAtTime(1, closes);
+        door.gain.linearRampToValueAtTime(0, closes + SOFT);
+      }
+    }
     gain.connect(pan);
     pan.connect(track.input);
     return {
@@ -1425,6 +1455,10 @@ export class AudioGraph {
       winFrom: from > clip.start ? framesToSeconds(from, settings) : -Infinity,
       winTo: to < clipEnd(clip) ? framesToSeconds(to, settings) : Infinity,
       as: null,
+      door,
+      opens: null,
+      closes,
+      entered: false,
       gain,
       pan,
       sources: new Set(),
@@ -1447,6 +1481,15 @@ export class AudioGraph {
     };
   }
 
+  /**
+   * The second of the timeline up to which a preview or a render has sound. A preview has a moment
+   * more than it plays, in which what goes on there is taken down.
+   */
+  private get soundsTo(): number {
+    const { endSec, rate } = this.session!;
+    return this.realtime ? endSec + SOFT * rate : endSec;
+  }
+
   private killVoice(v: Voice): void {
     v.cancelled = true;
     v.warming?.stop();
@@ -1460,8 +1503,85 @@ export class AudioGraph {
     }
     v.sources.clear();
     v.conversion = null;
+    v.door.disconnect();
     v.gain.disconnect();
     v.pan.disconnect();
+  }
+
+  /**
+   * The first buffer of a voice begins at context time `at`. A preview that comes into it in the
+   * middle of its sound, because it has jumped there or the voice was `late`, opens the door from
+   * there on. One that begins to play from rest does not: it has every sample an export has.
+   */
+  private enter(v: Voice, at: number, late: boolean): void {
+    if (v.entered) return;
+    v.entered = true;
+    if (!this.realtime) return;
+    const begins = Math.max(framesToSeconds(v.clip.start, this.project!.settings), v.winFrom);
+    if (!late && !(this.jumped && this.session!.startSec > begins)) return;
+    v.opens = at;
+    v.door.gain.setValueAtTime(0, at);
+    v.door.gain.linearRampToValueAtTime(1, at + SOFT);
+  }
+
+  /**
+   * Take down what a preview plays, within `SOFT` seconds, and let go of it after that. The tracks
+   * of the timeline stay, for what comes next plays through them, and their gains are held where
+   * they are. A compound clip has other levels at the next place, so its nodes go with what they
+   * play and are made anew when they are asked for.
+   */
+  private leave(): void {
+    const { ctx } = this;
+    const now = ctx.currentTime;
+    const gone = now + SOFT;
+    const voices = [...this.voices.values()];
+    for (const v of voices) {
+      v.cancelled = true;
+      v.warming?.stop();
+      v.conversion = null;
+      const opened = v.opens === null ? 1 : (now - v.opens) / SOFT;
+      const open = Math.max(0, Math.min(1, opened, 1 - (now - v.closes) / SOFT));
+      v.door.gain.cancelScheduledValues(0);
+      v.door.gain.setValueAtTime(open, now);
+      v.door.gain.linearRampToValueAtTime(0, gone);
+      for (const source of v.sources) source.stop(gone);
+    }
+    const held = (f: Followed | null): Followed | null => {
+      if (!f) return null;
+      const gain = this.gainAt(f, now);
+      const ways = new Ways(
+        [],
+        () => gain,
+        () => 1,
+      );
+      return { of: gain, ways, written: Infinity, glide: null };
+    };
+    const inner: AudioNode[] = [...this.sends.values()].flatMap((n) => [n.gain, n.pan]);
+    this.sends.clear();
+    for (const [key, n] of this.tracks) {
+      if (n.into === null) {
+        n.riding = held(n.riding);
+        n.ducking = held(n.ducking);
+        continue;
+      }
+      inner.push(...nodesOf(n));
+      this.tracks.delete(key);
+      this.fed.delete(key);
+    }
+    this.leaving.push({ gone, voices, inner });
+    // For a preview that stays where it stopped. One that goes on sees to it as it plays.
+    setTimeout(() => this.clearAway(), 100);
+  }
+
+  /** Let go of what has been taken down: all of it that is over by now, or everything. */
+  private clearAway(everything = false): void {
+    const now = this.ctx.currentTime;
+    this.leaving = this.leaving.filter(({ gone, voices, inner }) => {
+      if (!everything && now <= gone) return true;
+      for (const v of voices) this.killVoice(v);
+      for (const node of inner) node.disconnect();
+      return false;
+    });
   }
 
   /** Whether sound at `sampleRate`, read at `speed`, is the context's own samples one for one. */
@@ -1504,7 +1624,8 @@ export class AudioGraph {
     out.data.forEach((samples, c) => buffer.copyToChannel(samples.subarray(late), c));
     const node = this.ctx.createBufferSource();
     node.buffer = buffer;
-    node.connect(v.gain);
+    node.connect(v.door);
+    this.enter(v, (out.first + late) / rate, late > 0);
     // On a whole sample, at the context's rate and at normal speed: played as computed. The end
     // is given as well, a quarter of a sample short. Left to work it out from the buffer's length
     // in seconds, the browser plays the last sample twice for the lengths that come back from
@@ -1567,7 +1688,7 @@ export class AudioGraph {
       const sampleAt = (timelineSec: number) =>
         Math.ceil(this.ctxTime(timelineSec) * rate - HALF_SAMPLE_BIAS);
       const first = sampleAt(Math.max(s.startSec, clipStartSec, v.winFrom));
-      const last = sampleAt(Math.min(s.endSec, clipEndSec, v.winTo));
+      const last = sampleAt(Math.min(this.soundsTo, clipEndSec, v.winTo));
       run = {
         resampler: new Resampler(buffer.numberOfChannels, origin, step, first, last),
         rate: buffer.sampleRate,
@@ -1607,11 +1728,11 @@ export class AudioGraph {
     let b = Math.min(bufEnd, srcB);
     // …clipped to what the session will actually play, and to what a compound clip shows of it.
     const sessFrom = clip.reverse
-      ? srcB - (Math.min(s.endSec, clipEndSec, v.winTo) - clipStartSec) * per
+      ? srcB - (Math.min(this.soundsTo, clipEndSec, v.winTo) - clipStartSec) * per
       : srcA + (Math.max(s.startSec, clipStartSec, v.winFrom) - clipStartSec) * per;
     const sessTo = clip.reverse
       ? srcB - (Math.max(s.startSec, clipStartSec, v.winFrom) - clipStartSec) * per
-      : srcA + (Math.min(s.endSec, clipEndSec, v.winTo) - clipStartSec) * per;
+      : srcA + (Math.min(this.soundsTo, clipEndSec, v.winTo) - clipStartSec) * per;
     a = Math.max(a, Math.min(sessFrom, sessTo));
     b = Math.min(b, Math.max(sessFrom, sessTo));
     if (b - a < 1e-4)
@@ -1629,7 +1750,7 @@ export class AudioGraph {
     const node = this.ctx.createBufferSource();
     node.buffer = buffer;
     node.playbackRate.value = per * s.rate;
-    node.connect(v.gain);
+    node.connect(v.door);
     let when = this.ctxTime(tl);
     let dur = b - a;
     const endAt = when + dur / (per * s.rate);
@@ -1667,6 +1788,7 @@ export class AudioGraph {
       if (late >= dur) return endAt;
       node.start(now, offset + late, dur - late);
     }
+    this.enter(v, Math.max(when, now), when < now);
     this.adopt(v, node);
     return endAt;
   }
@@ -1909,7 +2031,7 @@ export class AudioGraph {
         ? session.startSec + (this.ctx.currentTime - session.t0) * session.rate
         : session.startSec;
       const fromTl = Math.max(session.startSec, clipStartSec, nowTl, v.winFrom);
-      const toTl = Math.min(session.endSec, clipEndSec, v.winTo);
+      const toTl = Math.min(this.soundsTo, clipEndSec, v.winTo);
       if (toTl <= fromTl) {
         v.done = true;
         return;
@@ -2106,7 +2228,9 @@ export class AudioGraph {
 
   /** Begin (or restart) playback of `project` according to `session`. */
   start(project: Project, session: Session): void {
+    const jumped = this.realtime && this.session !== null;
     this.stop();
+    this.jumped = jumped;
     this.project = project;
     this.session = session;
     this.fps = project.settings.fpsNum / project.settings.fpsDen;
@@ -2141,7 +2265,10 @@ export class AudioGraph {
       this.letGo();
       this.patchTracks();
     }
-    if (this.realtime) this.writeOn(nowTl);
+    if (this.realtime) {
+      this.writeOn(nowTl);
+      this.clearAway();
+    }
     const jobs: Promise<void>[] = [];
     for (const entry of audioPlan(project).voices) {
       const a = framesToSeconds(entry.from, project.settings);
@@ -2216,8 +2343,10 @@ export class AudioGraph {
     this.sinks.delete(assetId);
   }
 
+  /** Stop playing. What a preview plays is over a moment later, so that it does not click. */
   stop(): void {
-    for (const v of this.voices.values()) this.killVoice(v);
+    if (this.realtime && this.session) this.leave();
+    else for (const v of this.voices.values()) this.killVoice(v);
     this.voices.clear();
     this.session = null;
   }
@@ -2245,7 +2374,10 @@ export class AudioGraph {
   }
 
   dispose(): void {
-    this.stop();
+    for (const v of this.voices.values()) this.killVoice(v);
+    this.voices.clear();
+    this.clearAway(true);
+    this.session = null;
     this.master.disconnect();
     this.end?.dispose();
     this.tracks.clear();
@@ -2254,6 +2386,19 @@ export class AudioGraph {
     this.sinks.clear();
   }
 }
+
+/** Every node of a track. */
+const nodesOf = (n: TrackNodes): AudioNode[] => [
+  n.input,
+  n.low,
+  n.mid,
+  n.high,
+  n.comp,
+  n.makeup,
+  ...(n.duck ? [n.duck] : []),
+  n.fader,
+  n.pan,
+];
 
 const audibleKey = (p: Project): string => Array.from(audibleTracks(p)).sort().join(',');
 

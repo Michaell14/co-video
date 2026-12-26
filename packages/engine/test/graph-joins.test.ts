@@ -112,6 +112,11 @@ class Preview {
     void this.graph.pump(ahead);
     if (!this.brief) await settled(this.graph);
   }
+  /** A moment later, when what was taken down for a jump or an edit is over. */
+  passes(): void {
+    this.ctx.currentTime += 0.01;
+    void this.graph.pump(0);
+  }
   /** Stopped, changed into `next` while nothing plays, and played from `sec` seconds on. */
   async resume(next: Project, sec: number): Promise<void> {
     this.graph.stop();
@@ -211,6 +216,7 @@ const same = (a: readonly unknown[], b: readonly unknown[]): boolean =>
 
 /** Nothing is left at work that the mixer does not keep, and what it keeps of compound clips is in the plan. */
 function tidy(p: Preview): void {
+  p.passes();
   const k = kept(p.graph);
   const plan = audioPlan(p.project);
   const own = new Set<unknown>([p.graph.master, p.graph.monitor]);
@@ -392,8 +398,9 @@ describe('pieces that are in the mix from when another place played', () => {
     await m.look();
     m.ctx.currentTime = 1;
     await m.jump(1, 0.05);
+    // What was made for the place before has gone with it.
     const k = kept(m.graph);
-    expect([k.voices.size, [...k.sends.keys()]]).toEqual([0, [ids[1], ids[2]]]);
+    expect([k.voices.size, k.sends.size]).toEqual([0, 0]);
     // Now the first piece is switched on: the second carries on it, and is not to be heard with it.
     await m.edit(p);
     expect(m.restarts).toBe(0);
@@ -404,12 +411,10 @@ describe('pieces that are in the mix from when another place played', () => {
     const { q, C } = scene(300);
     const m = new Preview(q, 1);
     await m.look();
-    const inside = [...kept(m.graph).tracks.values()].filter((n) => n.into !== null);
     const cut = pieces(q, C, [100, 200]);
     m.ctx.currentTime = 1;
     await m.resume(cut.p, 2);
-    // The tracks inside are the ones from before, and play into every piece now.
-    expect([...kept(m.graph).tracks.values()].filter((n) => n.into !== null)[0]).toBe(inside[0]);
+    // Every piece has its gain now, and the tracks inside play into each of them.
     expect([...kept(m.graph).sends.keys()]).toEqual(cut.ids);
     expect(asItLies(m, () => 1, 300, 'cut')).toBe(2 * 240);
     // And let go of them when the cuts are taken back the same way.
@@ -463,7 +468,7 @@ describe('edits one after the other while compound clips play', () => {
         const next = edits.length ? rootOf(apply(view, edits)) : history[history.length - 1];
         if (edits.length) history.push(next);
         // As a player does that plays on, that has just been sent to another place, or that was
-        // stopped for the change: what was made for the place before is still there.
+        // stopped for the change.
         const how = rnd();
         if (how < 0.2) await m.resume(next, rnd() * 9);
         else {
@@ -728,6 +733,7 @@ describe('compound clips all over a long film, listened to here and there', () =
     for (let i = 1; i < PLACES; i++) {
       m.ctx.currentTime += 0.5;
       await m.jump(i * second + 1, 2);
+      m.passes();
       expect(working(m), `place ${i}`).toEqual(first);
       expect(ways(m), `place ${i}`).toEqual(through);
       tidy(m);

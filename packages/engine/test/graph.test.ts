@@ -106,8 +106,9 @@ const cut = (m: Map<number, number>, from: number, to: number, by = 0): Map<numb
   new Map([...m].filter(([n]) => n >= from && n < to).map(([n, v]): [number, number] => [n + by, v]));
 
 const way = (...kindsOf: string[]): string => kindsOf.join(' > ');
-/** A way out, in a preview: the volume somebody listens at comes last. */
-const listenedTo = (out: string): string => out.replace(/destination$/, 'gain > destination');
+/** A way out, in a preview: the door of the voice comes first, and the volume somebody listens at last. */
+const listenedTo = (out: string): string =>
+  out.replace(/^source/, 'source > gain').replace(/destination$/, 'gain > destination');
 /** From a clip of the timeline to the speakers: its gain and pan, its track's input, fader and pan, the master. */
 const FLAT = way('source', 'gain', 'panner', 'gain', 'gain', 'panner', 'gain', 'destination');
 /** The same from inside a plain compound clip: its track's input and fader and its own gain come first. */

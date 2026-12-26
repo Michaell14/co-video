@@ -134,22 +134,30 @@ function placeAt(source: FakeNode, time: number): number | null {
   return a + (b - a) * (at - i);
 }
 
-/** All that `ctx` plays, clip by clip, in the order in which they begin. `ways` has the way out of each. */
+/**
+ * All that `ctx` plays, clip by clip, in the order in which they begin. `ways` has, for what the
+ * buffers of each play into, the way out from the clip's own gain on.
+ */
 function heard(ctx: FakeContext, ways: Map<FakeNode, FakeNode[]>): Heard[] {
   const sample = (time: number): number => Math.round(time * RATE);
   return [...ways]
-    .map(([gain, [, pan, ...rest]]) => {
-      const sources = ctx.playing().filter((s) => s.outs.has(gain));
+    .map(([into, [gain, pan, ...rest]]) => {
+      const sources = ctx.playing().filter((s) => s.outs.has(into));
       const stretches: Heard['stretches'] = [];
       for (const { started, playbackRate } of sources) {
         const { when, duration } = started!;
-        const [from, to] = [sample(when), sample(when + duration! / playbackRate.value)];
+        // A preview has a few milliseconds more, in which it goes down (see `graph-soft.test.ts`).
+        const end = Math.min(PLAYED, when + duration! / playbackRate.value);
+        const [from, to] = [sample(when), sample(end)];
         const last = stretches.at(-1);
         // What a stretched buffer ends on and the next begins on may be one sample apart.
         if (last && from - last[1] <= 1) last[1] = to;
         else stretches.push([from, to]);
       }
-      const [level, side] = [curveOf(gain.gain), curveOf(pan.pan)];
+      const [own, side] = [curveOf(gain.gain), curveOf(pan.pan)];
+      // The door in front of it, in a preview, is open for as long as it plays.
+      const door = into === gain ? () => 1 : curveOf(into.gain);
+      const level = (time: number): number => own(time) * door(time);
       const moments: Heard['moments'] = [];
       for (let k = 0; k * STEP < PLAYED; k++) {
         const place = sources.map((s) => placeAt(s, k * STEP)).find((at) => at !== null);
@@ -197,12 +205,14 @@ async function played(realtime: boolean): Promise<Heard[]> {
     else await looked;
     // Taken while it plays: a preview takes apart what is over.
     for (const { outs } of ctx.playing())
-      for (const gain of outs)
-        if (!ways.has(gain))
+      for (const into of outs)
+        if (!ways.has(into))
           // Without the volume at which somebody listens to a preview: the master did that then.
           ways.set(
-            gain,
-            wayOut(gain).filter((n) => (n as unknown) !== graph.monitor),
+            into,
+            wayOut(into)
+              .slice(realtime ? 1 : 0)
+              .filter((n) => (n as unknown) !== graph.monitor),
           );
     ctx.currentTime += 0.1;
   }

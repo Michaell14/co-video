@@ -127,6 +127,8 @@ export class FakeNode {
   /** `start(when, offset, duration)` as it was called; null until it is. */
   started: { when: number; offset: number; duration: number | undefined } | null = null;
   stopped = false;
+  /** The context time it was told to stop at; 0 for at once. */
+  stopsAt = Infinity;
 
   constructor(
     readonly kind: NodeKind,
@@ -147,8 +149,9 @@ export class FakeNode {
   start(when = 0, offset = 0, duration?: number): void {
     this.started = { when, offset, duration };
   }
-  stop(): void {
+  stop(when = 0): void {
     this.stopped = true;
+    this.stopsAt = Math.min(this.stopsAt, when);
   }
   getFloatTimeDomainData(into: Float32Array): void {
     into.fill(0);

@@ -887,6 +887,13 @@ rendered offline in four-second chunks with a discarded pre-roll so filters and 
 settled, and interleaved with the video as it is encoded. Every node with a memory is held at two
 channels: left to itself it changes to one when the last sound on it has ended, and begins anew.
 
+A preview must not click where it stops, jumps, loops or comes to the end of a range. So each of its
+voices plays through one gain more, its door (`SOFT`): what plays goes down within 5 ms, and a sound
+that is come into in the middle, or too late, comes up in 5 ms. From rest, or at a clip's start, a
+sound has its first sample as in an export. The tracks of the timeline stay across a jump. The nodes
+of compound clips go with what they play and are made anew, for at the next place they have other
+levels (`AudioGraph.leave`).
+
 What the graph is built from is a plan that core makes of the project (`audioPlan`, `mixdown.ts`):
 voices (clips that play a file), buses (tracks) and, for each compound clip, a send. A compound
 clip is not mixed first and then played. The clips inside it are voices of their own on the

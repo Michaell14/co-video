@@ -1,0 +1,220 @@
+/**
+ * A preview that stops, jumps, loops or comes to its end does not click: what plays goes down within
+ * a few milliseconds, and a sound that it comes into in the middle comes up as fast. A sound that
+ * begins where the play does keeps its first sample, and a render has nothing of all this. What is
+ * written to the nodes is read off (see `fake-audio.ts`).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { applyEdits, dbToGain, type Clip, type Project } from '@tandem/core';
+import { MEDIA, clip, make, put, stage } from '../../core/test/compound-helpers';
+import { AudioGraph } from '../src/audio/graph';
+import { Sound } from '../src/audio/sound';
+import { FakeContext, countingSound, curveOf, fakeLibrary, wayOut, type FakeNode } from './fake-audio';
+
+const RATE = 48000;
+/** How long it takes, in seconds. */
+const SOFT = 0.005;
+
+beforeEach(() => {
+  vi.spyOn(Sound.prototype, 'buffers').mockImplementation(countingSound(RATE, MEDIA.duration));
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+interface Voices {
+  voices: Map<string, { door: FakeNode; gain: FakeNode; sources: Set<FakeNode>; done: boolean }>;
+}
+
+/** A graph on a stand-in for a browser's context, looked after as a player does. */
+class Mix {
+  readonly ctx = new FakeContext(RATE);
+  readonly graph: AudioGraph;
+  constructor(
+    readonly project: Project,
+    preview = true,
+  ) {
+    this.graph = new AudioGraph(this.ctx.real, fakeLibrary([MEDIA.id], RATE), preview);
+  }
+  /** Play from `sec` seconds of the timeline on, from now on, up to `endSec`. */
+  async play(sec: number, endSec = 100, t0 = this.ctx.currentTime): Promise<this> {
+    this.graph.start(this.project, { startSec: sec, t0, rate: 1, endSec });
+    return this.look();
+  }
+  async look(): Promise<this> {
+    void this.graph.pump(1000);
+    await vi.waitFor(() => expect([...this.kept.values()].every((v) => v.done)).toBe(true), { interval: 1 });
+    return this;
+  }
+  get kept(): Voices['voices'] {
+    return (this.graph as unknown as Voices).voices;
+  }
+  /** The voice of the clip that lies on the timeline, or of the only one inside a compound clip. */
+  get voice() {
+    return [...this.kept.values()][0];
+  }
+}
+
+const leads = (node: FakeNode): string => wayOut(node).at(-1)!.kind;
+/** The timeline's second up to which the buffers of a voice play that began with `sec` at `t0`. */
+const lasts = (sources: Iterable<FakeNode>): number =>
+  Math.max(...[...sources].map(({ started }) => started!.when + started!.duration!));
+
+/** One clip over frames 30 to 330 of `a1`, and one over 330 to 630 of the same track. */
+const two = (): Project =>
+  put(
+    stage(),
+    clip('x', 'audio', 'a1', 30, 300, { sourceIn: 10 }),
+    clip('y', 'audio', 'a1', 330, 300, { sourceIn: 100 }),
+  );
+
+describe('a preview that jumps', () => {
+  it('takes down what plays while what follows comes up, and lets go of it after that', async () => {
+    const m = await new Mix(two()).play(1);
+    m.ctx.currentTime = 1;
+    const old = m.voice;
+    const sources = [...old.sources];
+    await m.play(5);
+    const [down, up] = [curveOf(old.door.gain), curveOf(m.voice.door.gain)];
+    expect(m.voice).not.toBe(old);
+    // The place where it was and the place where it is: together they are as loud as one of them.
+    for (const part of [0, 0.25, 0.5, 0.75, 1]) {
+      expect(down(1 + part * SOFT)).toBeCloseTo(1 - part, 9);
+      expect(up(1 + part * SOFT)).toBeCloseTo(part, 9);
+    }
+    expect(up(3)).toBe(1);
+    // All that was still to come of it is taken back, but only from then on.
+    expect(new Set(sources.map((s) => s.stopsAt))).toEqual(new Set([1 + SOFT]));
+    expect(leads(old.door)).toBe('destination');
+    m.ctx.currentTime = 1.01;
+    await m.look();
+    expect([old.door.outs.size, old.gain.outs.size]).toEqual([0, 0]);
+    m.graph.dispose();
+  });
+
+  it('begins a clip with its first sample where it jumps to its start, and where it plays from rest', async () => {
+    const m = await new Mix(two()).play(5);
+    expect(m.voice.door.gain.events).toEqual([]);
+    m.ctx.currentTime = 1;
+    await m.play(11);
+    expect([...m.kept.keys()]).toEqual(['y']);
+    expect(m.voice.door.gain.events).toEqual([]);
+    m.graph.stop();
+    m.ctx.currentTime = 2;
+    await m.play(5);
+    expect(m.voice.door.gain.events).toEqual([]);
+    m.graph.dispose();
+  });
+
+  it('goes down from where it is when it jumps again before the sound is up', async () => {
+    const m = await new Mix(two()).play(1);
+    m.ctx.currentTime = 1;
+    await m.play(5);
+    const old = m.voice;
+    m.ctx.currentTime = 1 + 0.4 * SOFT;
+    await m.play(7);
+    const at = curveOf(old.door.gain);
+    expect(at(m.ctx.currentTime)).toBeCloseTo(0.4, 9);
+    expect(at(m.ctx.currentTime + SOFT / 2)).toBeCloseTo(0.2, 9);
+    expect(at(m.ctx.currentTime + SOFT)).toBe(0);
+    m.graph.dispose();
+  });
+
+  it('leaves the last of a compound clip as loud as that one is, wherever it goes', async () => {
+    const both = put(stage(), clip('x', 'audio', 'a1', 30, 300));
+    const { q, snd } = make(both, ['x']);
+    const C = snd as Clip;
+    const p = applyEdits(q, [
+      { op: 'updateClip', id: C.id, patch: { volume: -20 } },
+      { op: 'addClip', clip: { ...C, id: 'loud', start: 600, volume: 0 } },
+    ]);
+    const m = await new Mix(p).play(2, 100);
+    const old = [...m.kept.values()].find((v) => v.gain.outs.size)!;
+    const send = wayOut(old.door).filter((n) => n.kind === 'gain');
+    const loud = () => send.map((n) => curveOf(n.gain)(m.ctx.currentTime + SOFT / 2));
+    m.ctx.currentTime = 1;
+    const before = loud();
+    expect(before.some((v) => Math.abs(v - dbToGain(-20)) < 1e-6)).toBe(true);
+    await m.play(22);
+    expect(leads(old.door)).toBe('destination');
+    // The door is half shut by then, and nothing else on the way has moved.
+    expect(loud()[0]).toBeCloseTo(0.5, 9);
+    expect(loud().slice(1)).toEqual(before.slice(1));
+    m.graph.dispose();
+  });
+
+  it('has a fader with points go from the one place to the other as fast', async () => {
+    const p = applyEdits(two(), [
+      {
+        op: 'updateTrack',
+        id: 'a1',
+        patch: {
+          volumeKeys: [
+            { t: 0, v: -30, e: 'hold' },
+            { t: 4, v: 0, e: 'linear' },
+          ],
+        },
+      },
+    ]);
+    const m = await new Mix(p).play(5);
+    const { fader } = (m.graph as unknown as { tracks: Map<string, { fader: FakeNode }> }).tracks.get('a1')!;
+    m.ctx.currentTime = 1;
+    await m.play(2);
+    const at = curveOf(fader.gain);
+    expect(at(1)).toBeCloseTo(1, 9);
+    expect(at(1 + SOFT)).toBeCloseTo(dbToGain(-30), 9);
+    // From rest it begins where it is to be.
+    m.graph.stop();
+    m.ctx.currentTime = 2;
+    await m.play(5);
+    expect(curveOf(fader.gain)(2)).toBeCloseTo(1, 9);
+    m.graph.dispose();
+  });
+});
+
+describe('a preview that ends', () => {
+  it('goes down when it is stopped, and is gone from the mix a moment later', async () => {
+    const m = await new Mix(two()).play(1);
+    m.ctx.currentTime = 1;
+    const old = m.voice;
+    m.graph.stop();
+    const at = curveOf(old.door.gain);
+    expect([at(1), at(1 + SOFT / 2), at(1 + SOFT)]).toEqual([1, 0.5, 0].map((v) => expect.closeTo(v, 9)));
+    expect(leads(old.door)).toBe('destination');
+    m.ctx.currentTime = 1.1;
+    // Nothing looks after it any more, and it goes all the same.
+    await vi.waitFor(() => expect(old.door.outs.size).toBe(0));
+    m.graph.dispose();
+  });
+
+  it('is whole up to the end of a range, and goes down behind it', async () => {
+    const m = await new Mix(two()).play(1, 3);
+    const at = curveOf(m.voice.door.gain);
+    expect([at(0), at(2), at(2 + SOFT / 2), at(2 + SOFT)]).toEqual(
+      [1, 1, 0.5, 0].map((v) => expect.closeTo(v, 9)),
+    );
+    expect(lasts(m.voice.sources)).toBeCloseTo(2 + SOFT, 4);
+    m.graph.dispose();
+  });
+
+  it('plays nothing behind the end of a clip, whether a range ends there or not', async () => {
+    const m = await new Mix(two()).play(1, 11);
+    expect([...m.kept.keys()]).toEqual(['x']);
+    expect(m.voice.door.gain.events).toEqual([]);
+    expect(lasts(m.voice.sources)).toBeCloseTo(10, 4);
+    m.graph.dispose();
+  });
+
+  it('is cut where it ends in a render, which has no doors', async () => {
+    const m = await new Mix(two(), false).play(5, 7);
+    expect(m.voice.door).toBe(m.voice.gain);
+    expect(lasts(m.voice.sources)).toBeCloseTo(2, 4);
+  });
+});
+
+it('brings up a sound that comes too late for its beginning', async () => {
+  const m = await new Mix(two()).play(1, 100, -0.25);
+  const at = curveOf(m.voice.door.gain);
+  expect([at(0), at(SOFT / 2), at(SOFT)]).toEqual([0, 0.5, 1].map((v) => expect.closeTo(v, 9)));
+  m.graph.dispose();
+});
