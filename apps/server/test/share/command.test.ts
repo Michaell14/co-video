@@ -205,7 +205,11 @@ describe('sharing on this computer alone', () => {
     expect(await refused.end()).toBe(1);
     expect(refused.output).toContain(`Another program on this computer uses port ${strangers}`);
     expect(refused.output).toMatch(/^ {2}the line --port \d+$/m);
-    stranger.close();
+    // The two ports are free ones, and may be the same: this one is given back before it is asked for.
+    await new Promise((resolve) => {
+      stranger.close(resolve);
+      stranger.closeAllConnections();
+    });
 
     const first = share(args(port), env);
     await first.says('To stop sharing');
