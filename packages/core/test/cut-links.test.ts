@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyEdits,
+  clearTracks,
   clipEnd,
   freezeFrame,
   insertClips,
@@ -168,6 +169,14 @@ describe('the links of the pieces', () => {
     expect(split(240)).toEqual([annas(90, 90), 'picture 90-240 + sound 90-270', 'picture 240-270']);
     // The same length on both sides: the clip that was there keeps its partner.
     expect(split(180)).toEqual([annas(90, 90), 'picture 90-180 + sound 90-270', 'picture 180-270']);
+  });
+
+  it('let go of a partner that shares no frame any more with what is left of the other', () => {
+    // The picture covers 90–270 and its sound 90–130. What is laid over 90–140 leaves the picture
+    // of 140–270 and, on its own track, all of a sound that belongs to none of it.
+    const { p, v1 } = cutApart([90, 270], [90, 130]);
+    const after = applyEdits(p, clearTracks(p, new Map([[v1.id, [[90, 140]]]])));
+    expect(groups(after)).toEqual([annas(90, 90), 'sound 90-130', 'picture 140-270']);
   });
 
   it('give every part of a group its own side', () => {

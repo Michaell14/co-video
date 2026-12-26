@@ -190,30 +190,35 @@ function bestPiece(pieces: readonly Piece[], span: Span): number {
  * over: the clip of the group with the most pieces leads, and each of its pieces takes from every
  * other member what shares the most frames with it. The link itself stays where a partner is that
  * nothing touched, or with the first pieces that belong together. The others that do get a link of
- * their own, and a piece that is alone gets none.
+ * their own, and a piece that is alone gets none. So does one that shares no frame any more with
+ * the partner it lay over: pressed or deleted, it would take along something that lies elsewhere.
  */
 function linksAfterCuts(p: Project, { pieces: cut, spare }: Cuts): Map<ID, ID | null> {
   const links = new Map<ID, ID | null>();
   const done = new Set<ID>();
-  for (const [id, own] of cut) {
+  for (const id of cut.keys()) {
     const link = p.clips[id].linkId;
-    if (!link || own.length < 2 || done.has(link)) continue;
+    if (!link || done.has(link)) continue;
     done.add(link);
     const members = linkedIds(p, id).map((m) => {
       const c = p.clips[m];
-      return { whole: !cut.has(m), pieces: cut.get(m) ?? [{ id: m, span: [c.start, clipEnd(c)] as Span }] };
+      const was: Span = [c.start, clipEnd(c)];
+      return { was, whole: !cut.has(m), pieces: cut.get(m) ?? [{ id: m, span: was }] };
     });
     const lead = members.reduce((a, b) => (b.pieces.length > a.pieces.length ? b : a));
+    if (!lead.pieces.length) continue;
     const groups = lead.pieces.map((piece) => ({ ids: [piece.id], whole: 0 }));
     for (const member of members) {
       if (member === lead) continue;
+      const lay = shared(member.was, lead.was) > 0;
       // Two pieces of one clip never share a group: the one that fits it better has the place.
       const taken = new Map<number, Piece>();
       for (const piece of member.pieces) {
         const at = bestPiece(lead.pieces, piece.span);
         const other = taken.get(at);
         const over = lead.pieces[at].span;
-        if (other && shared(other.span, over) >= shared(piece.span, over)) links.set(piece.id, null);
+        const fits = shared(piece.span, over);
+        if ((lay && fits <= 0) || (other && shared(other.span, over) >= fits)) links.set(piece.id, null);
         else {
           if (other) links.set(other.id, null);
           taken.set(at, piece);
