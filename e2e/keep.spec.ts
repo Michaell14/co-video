@@ -552,6 +552,31 @@ test.describe('a device that does not do its part', () => {
     await leave();
   });
 
+  test('asks nothing about deleting later when whoever chose that stayed after all', async ({ browser }) => {
+    const { page, leave } = await owner(browser);
+    await unlucky(page);
+    await page.reload();
+    await ready(page);
+    await expect(conn(page)).toHaveText('All changes synced');
+    await page.evaluate(() => ((window as any).__storage = 'full'));
+    await cutWire(page);
+    await page.locator('.viewer').first().click();
+    await addTitle(page, 'Nowhere');
+    await expect(conn(page)).toHaveText('Not saved on this device', { timeout: 15_000 });
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Delete for everyone…' }).click();
+    const question = page.getByRole('dialog', { name: 'Leave without your last changes?' });
+    await question.getByRole('button', { name: 'Stay' }).click();
+    await expect(question).toHaveCount(0);
+
+    await mendWire(page);
+    await expect(conn(page)).toHaveText('All changes synced', { timeout: 40_000 });
+    await page.getByRole('button', { name: 'All projects' }).click();
+    await expect(page.locator('.pcard')).toHaveCount(1);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await leave();
+  });
+
   test('that takes its time still gets what was done right before the project was left', async ({ page }) => {
     await unlucky(page);
     const id = await localProject(page);
