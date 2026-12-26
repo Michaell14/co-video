@@ -646,8 +646,8 @@ left the machine, so a slow line with a large change on it looks like a dead one
 that: every byte known to be on its way, there or back, adds to the time an answer may take
 (`SLOWEST_LINE`, 16 KiB a second). What was sent the client knows itself; a message of 64 KiB or
 more to it the server announces with its size (the control message `coming`). A server from before
-that announces nothing, and there a document that did not arrive within the first wait has twice as
-long on the next connection.
+that announces nothing, and there a document that did not arrive in time is given twice as long on the
+next connection.
 
 The questions are cheap. A client that was given the document is sent every change after it in
 order, so when its state vector covers the last answer, the next is empty, five bytes, and the
