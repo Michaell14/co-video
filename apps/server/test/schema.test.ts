@@ -17,6 +17,7 @@ import {
   SCHEMA_TOO_NEW,
   SCHEMA_TOO_NEW_MESSAGE,
   SCHEMA_VERSION,
+  SETTINGS_SCHEMA,
   WS_CLOSE_SCHEMA_TOO_NEW,
   WS_CLOSE_TRY_AGAIN_LATER,
   WS_MSG_AWARENESS,
@@ -30,7 +31,7 @@ import {
   takeApart,
   tracksOf,
 } from '@tandem/core';
-import type { ControlMessage } from '@tandem/core';
+import type { ControlMessage, Edit } from '@tandem/core';
 import { OLDEST_SCHEMA, clientSchema, documentSchema } from '../src/schema';
 import { SilentPeer, TestClient, awarenessFrame, sleep, upgradeStatus, useServers, waitFor } from './helpers';
 import type { Api, Project } from './helpers';
@@ -44,6 +45,8 @@ const CURRENT = String(SCHEMA_VERSION);
 const NEWER = String(SCHEMA_VERSION + 1);
 /** What the build named before settings had keys of their own: it reads compound clips and not those. */
 const BEFORE_SETTINGS = '2';
+/** What the build names that reads all of that, and nothing of what came with layout 4. */
+const BEFORE_LOOKS = String(SETTINGS_SCHEMA);
 /** What the upgrade of a client that names nothing is refused with. */
 const UPGRADE_REQUIRED = 426;
 /** The names of the two clips of a laid-out project: text that is in the document and nowhere else. */
@@ -96,6 +99,9 @@ function holdsCompound(doc: Y.Doc): boolean {
 }
 
 const schemaIn = (doc: Y.Doc): unknown => doc.getMap('meta').get('schema');
+
+/** Whether a document holds something it could not place. */
+const setAside = (doc: Y.Doc): boolean => doc.store.pendingStructs !== null || doc.store.pendingDs !== null;
 
 /** A project on `api` that an author has laid out, and that the server holds. */
 async function laidOut(api: Api): Promise<{ project: Project; author: TestClient; store: ProjectDocument }> {
@@ -360,8 +366,8 @@ describe('the layout a document is written in', () => {
   });
 
   it('is never more than this server knows of', () => {
-    expect(SCHEMA_VERSION).toBe(3);
-    for (const schema of [4, 7, 3.5, 1e9, Number.MAX_VALUE, Infinity]) {
+    expect(SCHEMA_VERSION).toBe(4);
+    for (const schema of [5, 7, 4.5, 1e9, Number.MAX_VALUE, Infinity]) {
       expect(documentSchema(holding(schema)), String(schema)).toBe(SCHEMA_VERSION);
     }
   });
@@ -382,7 +388,7 @@ describe('the layout a document is written in', () => {
     expect(Y.encodeStateAsUpdate(doc)).toEqual(Y.encodeStateAsUpdate(written));
   });
 
-  it('is what the editor writes: 1 for a new project, the newest from the change that first holds a compound clip', () => {
+  it('is what the editor writes: 1 for a new project, 3 from the change that first holds a compound clip', () => {
     const doc = new Y.Doc();
     const store = new ProjectDocument(doc);
     // What the server holds after each change the editor sends, one change at a time.
@@ -406,7 +412,7 @@ describe('the layout a document is written in', () => {
     group(store);
     // The first change that holds anything of a compound clip is one that says so as well.
     expect(seen.length).toBeGreaterThan(plain);
-    expect(seen[plain]).toEqual({ schema: SCHEMA_VERSION, compound: true });
+    expect(seen[plain]).toEqual({ schema: SETTINGS_SCHEMA, compound: true });
 
     // And it stays: undone, done again, taken apart, the last compound clip deleted.
     store.undo();
@@ -417,8 +423,8 @@ describe('the layout a document is written in', () => {
     store.commit(apart.edits);
     for (const id of Object.keys(store.root().sequences)) store.commit([{ op: 'removeSequence', id }]);
     expect(holdsCompound(doc)).toBe(false);
-    for (const at of seen.slice(plain)) expect(at.schema).toBe(SCHEMA_VERSION);
-    for (const at of seen) if (at.compound) expect(at.schema).toBe(SCHEMA_VERSION);
+    for (const at of seen.slice(plain)) expect(at.schema).toBe(SETTINGS_SCHEMA);
+    for (const at of seen) if (at.compound) expect(at.schema).toBe(SETTINGS_SCHEMA);
 
     // A project written whole (a restored version, a project file) says so in the same change too.
     const other = new Y.Doc();
@@ -434,7 +440,7 @@ describe('the layout a document is written in', () => {
     expect(holdsCompound(doc)).toBe(true);
     copy.replaceAll(store.root());
     expect(holdsCompound(target)).toBe(true);
-    for (const at of states) if (at.compound) expect(at.schema).toBe(SCHEMA_VERSION);
+    for (const at of states) if (at.compound) expect(at.schema).toBe(SETTINGS_SCHEMA);
   });
 });
 
@@ -529,7 +535,7 @@ describe('a client that reads less than the document is written in', () => {
   it('is refused when it connects, before a byte of the document is sent to it', async () => {
     const { api } = await start();
     const { project, author, seq } = await withCompound(api);
-    expect(schemaIn(author.doc)).toBe(SCHEMA_VERSION);
+    expect(schemaIn(author.doc)).toBe(SETTINGS_SCHEMA);
 
     // One that says what it reads is told on the socket, and that is all it is told.
     const named = await new Recorder(urlOf(api, project, '1')).over();
@@ -603,7 +609,7 @@ describe('a client that reads less than the document is written in', () => {
     await sleep(120);
     const current = await join(api, project, CURRENT).whenSynced();
     expect(current.doc.getMap('sequences').has(seq)).toBe(true);
-    expect(schemaIn(current.doc)).toBe(SCHEMA_VERSION);
+    expect(schemaIn(current.doc)).toBe(SETTINGS_SCHEMA);
     expect(Object.keys(new ProjectDocument(current.doc).root().sequences).sort()).toEqual(
       [seq, 'main'].sort(),
     );
@@ -774,7 +780,7 @@ describe('a client that is connected when the first compound clip is made', () =
     // Those who read it have it, and go on working together.
     for (const client of [fellow, newer]) {
       await waitFor(() => client.doc.getMap('sequences').has(seq), 'the compound clip');
-      expect(schemaIn(client.doc)).toBe(SCHEMA_VERSION);
+      expect(schemaIn(client.doc)).toBe(SETTINGS_SCHEMA);
     }
     const theirs = new ProjectDocument(fellow.doc);
     expect(theirs.root().sequences[seq].name).toBe('Compound 1');
@@ -827,7 +833,7 @@ describe('a client that is connected when the first compound clip is made', () =
     expect(Y.encodeStateAsUpdate(before.doc)).toEqual(masked);
     await waitFor(() => of(fellow).grade !== null, 'the grade at a client of today');
     expect(of(fellow).grade).toEqual({ ...DEFAULT_GRADE, exposure: 0.5 });
-    expect(schemaIn(author.doc)).toBe(SCHEMA_VERSION);
+    expect(schemaIn(author.doc)).toBe(SETTINGS_SCHEMA);
     // It finds the door closed from now on, also at a server that reads the project from its files.
     expect((await new Recorder(urlOf(api, project, BEFORE_SETTINGS)).over()).frames).toEqual([
       controlFrame(TOO_NEW),
@@ -929,7 +935,7 @@ describe('a client that is connected when the first compound clip is made', () =
 
     await waitFor(() => fellow.doc.getMap('sequences').has(seq), 'the replacement at a client of today');
     expect(fellow.doc.getMap('clips').has(ALPHA)).toBe(false);
-    expect(schemaIn(fellow.doc)).toBe(SCHEMA_VERSION);
+    expect(schemaIn(fellow.doc)).toBe(SETTINGS_SCHEMA);
     expect(fellow.closed || author.closed).toBe(false);
   });
 
@@ -1052,6 +1058,178 @@ describe('a client that is connected when the first compound clip is made', () =
 });
 
 // ─────────────────────────────────────────── what the gate does not look at ──
+
+describe('a client that reads settings with keys of their own, and nothing newer', () => {
+  const exposure = (value: number): Edit => ({
+    op: 'updateClip',
+    id: ALPHA,
+    patch: { grade: { ...DEFAULT_GRADE, exposure: value } },
+  });
+  /** A clip on a blurred copy of itself, which such a client shows with black bars. */
+  const blurred: Edit = { op: 'updateClip', id: BETA, patch: { fit: 'blur' } };
+  const fitIn = (doc: Y.Doc): unknown => (doc.getMap('clips').get(BETA) as Y.Map<unknown>).get('fit');
+
+  it('stays through everything it reads, and is closed by the first thing it does not, without being sent it', async () => {
+    const { api } = await start();
+    const { project, author, store } = await laidOut(api);
+    const before = await join(api, project, BEFORE_LOOKS).whenSynced();
+    const fellow = await join(api, project, CURRENT).whenSynced();
+    const peer = silent(urlOf(api, project, BEFORE_LOOKS), [stateVectorFrame(new Y.Doc())]);
+    await waitFor(() => peer.heard(BETA), 'the document at the silent peer');
+
+    // The document moves on under it as far as it reads: settings, compound clips, undo and redo.
+    store.commit([exposure(0.5)]);
+    const seq = group(store);
+    store.undo();
+    store.redo();
+    store.commit([{ op: 'updateClip', id: BETA, patch: { fit: 'cover' } }]);
+    await waitFor(
+      () => fitIn(before.doc) === 'cover' && peer.heard('cover'),
+      'the edits at the client from before',
+    );
+    expect(before.doc.getMap('sequences').has(seq)).toBe(true);
+    expect(schemaIn(before.doc)).toBe(SETTINGS_SCHEMA);
+    // It works along with the others.
+    const theirs = new ProjectDocument(before.doc);
+    theirs.commit([exposure(0.7), { op: 'updateClip', id: BETA, patch: { name: 'Named by it' } }]);
+    await waitFor(() => store.get().clips[BETA].name === 'Named by it', 'what it writes, at the author');
+    expect(schemaIn(author.doc)).toBe(SETTINGS_SCHEMA);
+    await sleep(100);
+    const had = Y.encodeStateAsUpdate(before.doc);
+
+    store.commit([blurred]);
+    await waitFor(() => before.closed, 'the client from before to be closed');
+    expect(before.closeCode).toBe(WS_CLOSE_SCHEMA_TOO_NEW);
+    expect(before.controls).toEqual([{ type: 'hello', role: 'owner' }, TOO_NEW]);
+    expect(Y.encodeStateAsUpdate(before.doc)).toEqual(had);
+    await waitFor(() => fitIn(fellow.doc) === 'blur', 'the change at a client of today');
+    expect(schemaIn(fellow.doc)).toBe(SCHEMA_VERSION);
+    await waitFor(() => peer.heard(SCHEMA_TOO_NEW), 'the refusal at the silent peer');
+    await sleep(100);
+    expect(peer.heard('blur')).toBe(false);
+    expect(author.closed || fellow.closed).toBe(false);
+
+    // The door stays closed to it when the change is taken back, and is open to everyone else.
+    store.undo();
+    await stored(api, project, (doc) => fitIn(doc) === 'cover');
+    expect((await new Recorder(urlOf(api, project, BEFORE_LOOKS)).over()).frames).toEqual([
+      controlFrame(TOO_NEW),
+    ]);
+    theirs.destroy();
+  });
+
+  /** What somebody with the document `doc` who is not connected does to it, written under `client`. */
+  function away(doc: Y.Doc, client: number, edit: Edit): Uint8Array {
+    const own = new Y.Doc();
+    own.clientID = client;
+    Y.applyUpdate(own, Y.encodeStateAsUpdate(doc));
+    const before = Y.encodeStateVector(own);
+    const store = new ProjectDocument(own);
+    store.commit([edit]);
+    store.destroy();
+    return Y.encodeStateAsUpdate(own, before);
+  }
+
+  // Which of two numbers stays goes by the client ids, whichever arrives first.
+  for (const [look, slider] of [
+    [0x7ffffff0, 0x7ffffff1],
+    [0x7ffffff1, 0x7ffffff0],
+  ]) {
+    const stays = look > slider ? 'the higher' : 'the lower';
+    for (const order of ['first', 'last', 'together with the other']) {
+      it(`is closed when two people who had not heard of each other say two numbers: ${stays} would stay, and the higher comes ${order}`, async () => {
+        const { api } = await start();
+        const { project, author, store } = await laidOut(api);
+        const high = away(author.doc, look, blurred);
+        const low = away(author.doc, slider, exposure(0.5));
+        // On its own each of them says what it takes, and of the two one is left.
+        const both = new Y.Doc();
+        for (const update of [Y.encodeStateAsUpdate(author.doc), high, low]) Y.applyUpdate(both, update);
+        expect(schemaIn(both)).toBe(look > slider ? SCHEMA_VERSION : SETTINGS_SCHEMA);
+
+        const before = await join(api, project, BEFORE_LOOKS).whenSynced();
+        const fellow = await join(api, project, CURRENT).whenSynced();
+        const peer = silent(urlOf(api, project, BEFORE_LOOKS), [stateVectorFrame(new Y.Doc())]);
+        await waitFor(() => peer.heard(BETA), 'the document at the silent peer');
+        const sender = new Recorder(urlOf(api, project, CURRENT));
+        await sender.has(2);
+        const sent = { first: [high, low], last: [low, high] }[order] ?? [Y.mergeUpdates([low, high])];
+        for (const update of sent) sender.send(updateFrame(update));
+
+        await waitFor(() => before.closed && peer.heard(SCHEMA_TOO_NEW), 'those from before to be closed');
+        expect(before.closeCode).toBe(WS_CLOSE_SCHEMA_TOO_NEW);
+        await waitFor(
+          () =>
+            [author, fellow].every(({ doc }) => fitIn(doc) === 'blur' && schemaIn(doc) === SCHEMA_VERSION) &&
+            store.get().clips[ALPHA].grade?.exposure === 0.5,
+          'both edits and the higher number at everyone else',
+        );
+        await sleep(100);
+        expect(fitIn(before.doc)).not.toBe('blur');
+        expect(peer.heard('blur')).toBe(false);
+        // The number is what the server holds and keeps.
+        await stored(api, project, (doc) => schemaIn(doc) === SCHEMA_VERSION);
+        expect((await new Recorder(urlOf(api, project, BEFORE_LOOKS)).over()).frames).toEqual([
+          controlFrame(TOO_NEW),
+        ]);
+        expect(author.closed || fellow.closed).toBe(false);
+      });
+    }
+  }
+
+  it('keeps the number that is there while the change that raises it waits for another', async () => {
+    const { api } = await start();
+    const { project, author, seq } = await withCompound(api);
+    await waitFor(() => schemaIn(author.doc) === SETTINGS_SCHEMA, 'the compound clip');
+    // Two changes made offline by one person, of which the later one arrives alone. What it deletes
+    // goes at once, and that is the number it puts another one in the place of.
+    const own = new Y.Doc();
+    Y.applyUpdate(own, Y.encodeStateAsUpdate(author.doc));
+    const made: Uint8Array[] = [];
+    own.on('update', (update: Uint8Array) => made.push(update));
+    const away = new ProjectDocument(own);
+    away.commit([{ op: 'updateClip', id: ALPHA, patch: { opacity: 0.5 } }]);
+    away.commit([blurred]);
+    expect(made).toHaveLength(2);
+    const waiting = new Y.Doc();
+    for (const update of [Y.encodeStateAsUpdate(author.doc), made[1]]) Y.applyUpdate(waiting, update);
+    expect(waiting.getMap('sequences').has(seq)).toBe(true);
+    expect(schemaIn(waiting)).toBeUndefined();
+
+    const before = await join(api, project, BEFORE_LOOKS).whenSynced();
+    const sender = new Recorder(urlOf(api, project, CURRENT));
+    await sender.has(2);
+    sender.send(updateFrame(made[1]));
+    await stored(api, project, setAside);
+    // The compound clip is here, so whoever does not read it is still kept out.
+    expect((await new Recorder(urlOf(api, project, BEFORE_SETTINGS)).over()).frames).toEqual([
+      controlFrame(TOO_NEW),
+    ]);
+    await waitFor(() => schemaIn(author.doc) === SETTINGS_SCHEMA, 'the number to be put back');
+    expect(before.closed).toBe(false);
+    // Those who read it stay until the change is placed.
+    sender.send(updateFrame(made[0]));
+    await waitFor(() => before.closed, 'the client from before to be closed');
+    expect(fitIn(before.doc)).not.toBe('blur');
+    await waitFor(() => fitIn(author.doc) === 'blur' && schemaIn(author.doc) === SCHEMA_VERSION, 'both');
+    await stored(api, project, (doc) => schemaIn(doc) === SCHEMA_VERSION);
+    away.destroy();
+  });
+
+  it('is let in again when somebody who has the higher number writes the lower in its place', async () => {
+    const { api } = await start();
+    const { project, author, store } = await laidOut(api);
+    store.commit([blurred]);
+    await stored(api, project, (doc) => schemaIn(doc) === SCHEMA_VERSION);
+    // No editor does this, and what is written by hand is meant.
+    author.doc.getMap('meta').set('schema', SETTINGS_SCHEMA);
+    await stored(api, project, (doc) => schemaIn(doc) === SETTINGS_SCHEMA);
+    const before = await join(api, project, BEFORE_LOOKS).whenSynced();
+    await sleep(100);
+    expect(before.closed).toBe(false);
+    expect(schemaIn(author.doc)).toBe(SETTINGS_SCHEMA);
+  });
+});
 
 describe('a number beyond the layouts this server knows', () => {
   const NEXT = SCHEMA_VERSION + 1;
@@ -1388,9 +1566,6 @@ describe('a change the server cannot place yet', () => {
     });
   }
 
-  /** Whether a document holds something it could not place. */
-  const setAside = (doc: Y.Doc): boolean => doc.store.pendingStructs !== null || doc.store.pendingDs !== null;
-
   /** The document a frame of the server carries, in a document of its own. */
   function documentIn(frame: Uint8Array): Y.Doc {
     const doc = new Y.Doc();
@@ -1431,7 +1606,7 @@ describe('a change the server cannot place yet', () => {
     sender.send(updateFrame(compound));
     await stored(api, project, setAside);
     // The document is still written as it was: nothing the change puts in is in it.
-    expect(schemaIn(author.doc)).not.toBe(SCHEMA_VERSION);
+    expect(schemaIn(author.doc)).not.toBe(SETTINGS_SCHEMA);
     expect(holdsCompound(author.doc)).toBe(false);
 
     // A client that is behind is let in, and asks for the document. It gets what the document
@@ -1479,10 +1654,10 @@ describe('a change the server cannot place yet', () => {
     const kept = documentOf(early.frames);
     expect(kept.getMap('clips').has(ALPHA) && kept.getMap('clips').has(BETA)).toBe(true);
     expect(holdsCompound(kept) || setAside(kept)).toBe(false);
-    expect(schemaIn(kept)).not.toBe(SCHEMA_VERSION);
+    expect(schemaIn(kept)).not.toBe(SETTINGS_SCHEMA);
     await waitFor(() => fellow.doc.getMap('sequences').has(seq), 'the compound clip');
     expect(setAside(fellow.doc)).toBe(false);
-    expect(schemaIn(fellow.doc)).toBe(SCHEMA_VERSION);
+    expect(schemaIn(fellow.doc)).toBe(SETTINGS_SCHEMA);
     expect(fellow.closed || author.closed).toBe(false);
   });
 
@@ -1546,7 +1721,7 @@ describe('a change the server cannot place yet', () => {
       sender.send(updateFrame(Y.encodeStateAsUpdate(begun)));
       expect((await old.over()).closeCode).toBe(WS_CLOSE_SCHEMA_TOO_NEW);
       await waitFor(() => holdsCompound(now.doc), 'the change that waited');
-      expect(schemaIn(now.doc)).toBe(SCHEMA_VERSION);
+      expect(schemaIn(now.doc)).toBe(SETTINGS_SCHEMA);
       for (const frame of old.frames) {
         for (const text of [...texts, ALPHA]) expect(Buffer.from(frame).includes(text), text).toBe(false);
       }
@@ -1579,7 +1754,7 @@ describe('a change the server cannot place yet', () => {
     for (const frame of old.frames) expect(Buffer.from(frame).includes(KEY)).toBe(false);
     const now = await join(api, project, CURRENT).whenSynced();
     expect(new ProjectDocument(now.doc).get().clips[ALPHA].grade?.exposure).toBe(0.5);
-    expect(schemaIn(now.doc)).toBe(SCHEMA_VERSION);
+    expect(schemaIn(now.doc)).toBe(SETTINGS_SCHEMA);
   });
 
   it('is not passed on to a client that is behind when it is the second compound clip, and the first has not arrived', async () => {
@@ -1631,7 +1806,7 @@ describe('a change the server cannot place yet', () => {
     // What it takes away is gone already. The number that shuts out who cannot read this is not.
     const now = await join(api, project, CURRENT).whenSynced();
     expect(holdsCompound(now.doc)).toBe(true);
-    expect(schemaIn(now.doc)).toBe(SCHEMA_VERSION);
+    expect(schemaIn(now.doc)).toBe(SETTINGS_SCHEMA);
     const old = await new Recorder(urlOf(api, project, '1')).over();
     expect(old.closeCode).toBe(WS_CLOSE_SCHEMA_TOO_NEW);
     expect(old.frames.map(kindOf)).toEqual(['control']);
@@ -1643,7 +1818,7 @@ describe('a change the server cannot place yet', () => {
         (now.doc.getMap('sequences').get(seq) as Y.Map<unknown>)?.get('name') === 'Opening',
       'both changes',
     );
-    expect(schemaIn(now.doc)).toBe(SCHEMA_VERSION);
+    expect(schemaIn(now.doc)).toBe(SETTINGS_SCHEMA);
   });
 
   it('reaches a client that is behind whole once it is placed, when it is a plain change', async () => {

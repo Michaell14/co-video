@@ -19,20 +19,27 @@ import type {
 } from './types';
 
 /**
- * The newest layout of the shared document that this code reads. 2 came with compound clips, and 3
- * with keys of their own for the settings inside a grade, a title and the like (see `settings.ts`).
+ * The newest layout of the shared document that this code reads. What there is of each, and which one
+ * a value takes, is in `schema.ts`. An edit says no more than it needs, so a document can be of any
+ * layout up to this one.
  */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 /**
  * The layout a new project is written in, and a file. Nothing that such a project holds needs
  * more, so code that only knows this layout reads it whole.
  */
 export const BASE_SCHEMA = 1;
 /**
- * The newest layout of a project file: the one of a file that holds compound clips. A file has every
- * value whole, so what is new in the document since then is nothing to it.
+ * The layout that has settings with keys of their own (see `settings.ts`), and compound clips. These
+ * were layout 2 before there were such keys, and take this one since.
  */
-export const FILE_SCHEMA = 2;
+export const SETTINGS_SCHEMA = 3;
+/**
+ * The newest layout of a project file that this code reads (see `fileSchema`). From 4 on the numbers
+ * of files are those of the document. A file has every value whole, so that settings can have keys
+ * of their own is nothing to it, and no file says 3.
+ */
+export const FILE_SCHEMA = SCHEMA_VERSION;
 
 /** The id of the main timeline among the sequences of a project. No other sequence can have it. */
 export const MAIN = 'main';

@@ -14,6 +14,7 @@ import {
   MAIN,
   ProjectStore,
   SCHEMA_VERSION,
+  SETTINGS_SCHEMA,
   addCompoundToTimeline,
   changeFrameRate,
   duplicateSequence,
@@ -31,7 +32,7 @@ import {
   tracksOf,
   viewOf,
 } from '../src';
-import type { Grade, ID, Keyframe, Project } from '../src';
+import type { Edit, Grade, ID, Keyframe, Project } from '../src';
 import { type Rnd, int, pick, randomProject, resetIds, seeded } from './compound-random';
 import { ACTS, NOW, act, done, sameIds } from './compound-store-helpers';
 import { agree, fork, open, scene, sync, written } from './store-sequences-helpers';
@@ -45,7 +46,7 @@ afterEach(() => restore());
 const schemaOf = (doc: Y.Doc): unknown => doc.getMap('meta').get('schema');
 
 /**
- * What a document holds that takes the newest layout to read. Of compound clips: their entries, the
+ * What a document holds that takes layout 3 to read. Of compound clips: their entries, the
  * tracks inside them, the clips that show one, and the clips on a track of `inside`, the ids of every
  * track that was ever inside one. And the settings that have keys of their own.
  */
@@ -65,6 +66,21 @@ function ofLayout(doc: Y.Doc, inside: ReadonlySet<ID>): string[] {
     });
   }
   return out;
+}
+
+/** What a document holds that code from before layout 4 shows or plays as something else. */
+function ofLooks(doc: Y.Doc): string[] {
+  const out: string[] = [];
+  doc.getMap('clips').forEach((clip, id) => {
+    if (clip instanceof Y.Map && clip.get('fit') === 'blur') out.push(`the clip ${id} on a blurred copy`);
+  });
+  return out;
+}
+
+/** What `doc` holds that takes a higher layout to read than `says`, the one it says it is of. */
+function unsaid(doc: Y.Doc, inside: ReadonlySet<ID>, says: unknown): string[] {
+  const reads = (layout: number): boolean => typeof says === 'number' && says >= layout;
+  return [...(reads(SETTINGS_SCHEMA) ? [] : ofLayout(doc, inside)), ...(reads(4) ? [] : ofLooks(doc))];
 }
 
 /** The changes made to a project, in the order they were made, and by whom. */
@@ -87,9 +103,11 @@ function record(s: ProjectStore, history: History): void {
 
 /**
  * Hands the changes of `history` to receivers that never hear of one of them, or of two, and holds
- * each to it after every change it is told of: while it has nothing of the newest layout it may say
- * what it likes, and from the first thing it has of it, it says so. Returns how many receivers came
- * to have something of it while a change was missing.
+ * each to it after every change it is told of: while it has nothing that takes more than the first
+ * layout it may say what it likes, and from the first thing it has that does, it says so. A number that
+ * a change takes away before it can put the next one there counts on, as it does at the server
+ * (`Room.keepSchema`). Returns how many receivers came to have something like that while a change was
+ * missing.
  */
 function holdReceivers({ changes, inside }: History): number {
   let withSome = 0;
@@ -97,16 +115,16 @@ function holdReceivers({ changes, inside }: History): number {
     for (let j = i; j < changes.length; j++) {
       const doc = new Y.Doc();
       let some = false;
+      let says: unknown;
       changes.forEach((change, at) => {
         if (at === i || at === j) return;
         Y.applyUpdate(doc, change);
-        const has = ofLayout(doc, inside);
-        some ||= has.length > 0;
-        if (has.length && schemaOf(doc) !== SCHEMA_VERSION) {
+        some ||= ofLayout(doc, inside).length > 0 || ofLooks(doc).length > 0;
+        says = schemaOf(doc) ?? says;
+        const has = unsaid(doc, inside, says);
+        if (has.length) {
           const missing = i === j ? `change ${i}` : `changes ${i} and ${j}`;
-          expect.fail(
-            `without ${missing}, after change ${at}: says ${schemaOf(doc)} and has ${has.join(', ')}`,
-          );
+          expect.fail(`without ${missing}, after change ${at}: says ${says} and has ${has.join(', ')}`);
         }
       });
       if (some) withSome++;
@@ -237,7 +255,7 @@ function animate(s: ProjectStore, v: number): void {
 
 describe('a receiver that has not heard of everything', () => {
   for (const [way, work] of Object.entries(WAYS)) {
-    it(`has nothing of the newest layout before it knows that it does: ${way}`, () => {
+    it(`has nothing of a layout before it knows that it does: ${way}`, () => {
       const { author, history } = laidOut();
       const maker = next(author, 30, history);
       const seq = group(maker);
@@ -251,7 +269,7 @@ describe('a receiver that has not heard of everything', () => {
           if (before) s.commit([{ op: 'updateClip', id: 'v2a', patch: { opacity: 0.5 } }]);
           work(s, seq);
           expect(own.changes.length).toBeGreaterThan(before ? 3 : 2);
-          expect(schemaOf(s.doc)).toBe(SCHEMA_VERSION);
+          expect(schemaOf(s.doc)).toBe(SETTINGS_SCHEMA);
           holdReceivers(own);
         }
       }
@@ -320,7 +338,7 @@ describe('a receiver that has not heard of everything', () => {
           if (!has.length) continue;
           withSome++;
           expect(schemaOf(receiver.doc), `session ${seed}, change ${at}: ${has.join(', ')}`).toBe(
-            SCHEMA_VERSION,
+            SETTINGS_SCHEMA,
           );
         }
         // What was lost arrives after all, and the receiver has what everybody has.
@@ -344,7 +362,7 @@ describe('a receiver that has not heard of everything', () => {
       expect(schemaOf(doc)).toBeUndefined();
       // The start arrives, and with it all that waited for it.
       Y.applyUpdate(doc, history.changes[0]);
-      expect(schemaOf(doc)).toBe(SCHEMA_VERSION);
+      expect(schemaOf(doc)).toBe(SETTINGS_SCHEMA);
       expect(doc.getMap('sequences').has(seq)).toBe(true);
       expect(Y.encodeStateVector(doc)).toEqual(Y.encodeStateVector(s.doc));
     }
@@ -372,7 +390,7 @@ describe('a receiver that has not heard of everything', () => {
     expect(writer.get()).toEqual(other.get());
     expect(Object.keys(writer.get().sequences)).toEqual([MAIN]);
     expect(writer.get().clips.shows.seqId).toBe('gone');
-    expect(schemaOf(writer.doc)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(writer.doc)).toBe(SETTINGS_SCHEMA);
     holdReceivers(history);
     // Without the start of the project there is nothing of it, and without the clip that was added
     // only the part of it that was written before its own clip of that id.
@@ -385,7 +403,7 @@ describe('a receiver that has not heard of everything', () => {
     Y.applyUpdate(part, whole);
     expect(part.getMap('settings').get('name')).toBe('Theirs');
     expect(part.getMap('clips').has('shows')).toBe(false);
-    expect(schemaOf(part)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(part)).toBe(SETTINGS_SCHEMA);
   });
 
   it('has nothing of the second compound clip while it has not heard of the first', () => {
@@ -402,7 +420,7 @@ describe('a receiver that has not heard of everything', () => {
     expect(ofLayout(doc, history.inside)).toEqual([]);
     expect(schemaOf(doc)).toBe(1);
     Y.applyUpdate(doc, history.changes[1]);
-    expect(schemaOf(doc)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(doc)).toBe(SETTINGS_SCHEMA);
     expect(doc.getMap('sequences').has(seq)).toBe(true);
   });
 
@@ -469,7 +487,7 @@ describe('a receiver of a project that has no compound clip', () => {
         const { author, history } = laidOut();
         const s = next(author, one, history);
         work(s, next(author, two, history));
-        expect(schemaOf(s.doc)).toBe(SCHEMA_VERSION);
+        expect(schemaOf(s.doc)).toBe(SETTINGS_SCHEMA);
         const keys = ofLayout(s.doc, history.inside);
         expect(keys.length).toBeGreaterThan(0);
         expect(keys.every((key) => key.endsWith('of v2a'))).toBe(true);
@@ -478,6 +496,127 @@ describe('a receiver of a project that has no compound clip', () => {
       }
     });
   }
+});
+
+/** A clip on a blurred copy of itself, which takes layout 4 to read. */
+const blurred: Edit = { op: 'updateClip', id: 'v2a', patch: { fit: 'blur' } };
+const fitOf = (s: ProjectStore, id = 'v2a'): string => s.get().clips[id].fit;
+
+/**
+ * The ways something comes to be written that takes the layout after that of own keys. `other` has
+ * the project too, and what `s` does to it is heard by the others without the rest of `history`.
+ */
+const LATER: Record<string, (s: ProjectStore, other: ProjectStore, seq: ID) => void> = {
+  'changing a clip': (s) => s.commit([blurred]),
+  'changing a clip, taking that back and making it again': (s) => {
+    s.commit([blurred]);
+    s.undo();
+    s.redo();
+  },
+  'changing a setting and then a clip': (s) => {
+    grade(s, { exposure: 0.5 });
+    s.commit([blurred]);
+  },
+  'adding a clip': (s) =>
+    s.commit([
+      {
+        op: 'addClip',
+        clip: makeClip('video', s.get().clips.v2a.trackId, {
+          id: 'new',
+          start: 200,
+          duration: 9,
+          fit: 'blur',
+        }),
+      },
+    ]),
+  'pasting a clip': (s) => s.commit(pasteClips(s.get(), [{ ...s.get().clips.v2a, fit: 'blur' }], 300).edits),
+  'pasting a clip inside a compound clip': (s, _, seq) => {
+    s.look(seq);
+    s.commit(pasteClips(s.get(), [{ ...s.get().clips.v1a, fit: 'blur' }], 300).edits);
+  },
+  'splitting a clip somebody else has changed': (s, other) => {
+    other.commit([blurred]);
+    sync(s, other);
+    s.commit(splitClips(s.get(), ['v2a'], 110).edits);
+  },
+  'removing a clip somebody else has changed, and taking that back': (s, other) => {
+    other.commit([blurred]);
+    sync(s, other);
+    s.commit([{ op: 'removeClip', id: 'v2a' }]);
+    s.undo();
+  },
+  'changing a clip somebody else has changed, and taking that back': (s, other) => {
+    other.commit([blurred]);
+    sync(s, other);
+    s.commit([{ op: 'updateClip', id: 'v2a', patch: { fit: 'cover' } }]);
+    s.undo();
+  },
+  'writing a project over this one': (s) => {
+    const p = s.root();
+    s.replaceAll({ ...p, clips: { ...p.clips, v2a: { ...p.clips.v2a, fit: 'blur' } } });
+  },
+  'writing a project over one that has it, and taking that back': (s, other) => {
+    const plain = s.root();
+    other.commit([blurred]);
+    sync(s, other);
+    s.replaceAll(plain);
+    s.undo();
+  },
+  'opening a project file': (s) => {
+    const p = s.root();
+    const file = serializeProject({
+      ...p,
+      clips: { ...p.clips, v2a: { ...p.clips.v2a, fit: 'blur' } },
+    });
+    s.replaceAll(parseProjectFile(file)!);
+  },
+};
+
+describe('a receiver of something that takes the layout after that of own keys', () => {
+  for (const [way, work] of Object.entries(LATER)) {
+    it(`has nothing of it before it knows that it does: ${way}`, () => {
+      // With somebody in the project who has said 3 already, on whose number the higher one is put.
+      for (const [one, two] of [
+        [20, 40],
+        [40, 20],
+      ]) {
+        const { author, history } = laidOut();
+        const maker = next(author, 30, history);
+        const seq = group(maker);
+        expect(schemaOf(maker.doc)).toBe(SETTINGS_SCHEMA);
+        const s = next(maker, one, history);
+        work(s, next(maker, two, history), seq);
+        expect(ofLooks(s.doc).length).toBeGreaterThan(0);
+        expect(schemaOf(s.doc)).toBe(4);
+        expect(holdReceivers(history)).toBeGreaterThan(0);
+        // As a version is kept: the document as it is, read back by whoever restores it.
+        const later = fork(s, 50);
+        const version = fork(author, 60);
+        version.replaceAll(later.root());
+        expect(schemaOf(version.doc)).toBe(4);
+      }
+    });
+  }
+
+  it('has nothing of it either when the session had said a lower number and somebody else the higher', () => {
+    // It has a value of its own under the 3, and has to put another under the 4: whoever is missing
+    // the change with the 4 would place the clip otherwise.
+    for (const [one, two] of [
+      [20, 40],
+      [40, 20],
+    ]) {
+      const { author, history } = laidOut();
+      const s = next(author, one, history);
+      const other = next(author, two, history);
+      grade(s, { exposure: 0.5 });
+      sync(s, other);
+      other.commit([{ op: 'updateClip', id: 'v1a', patch: { fit: 'blur' } }]);
+      sync(s, other);
+      s.commit([blurred]);
+      expect([fitOf(s), schemaOf(s.doc)]).toEqual(['blur', 4]);
+      expect(holdReceivers(history)).toBeGreaterThan(0);
+    }
+  });
 });
 
 describe('the number of the layout', () => {
@@ -513,7 +652,7 @@ describe('the number of the layout', () => {
       other.commit([{ op: 'updateClip', id: 'v1a', patch: { opacity: 0.5 } }]);
     };
     expect(saying(other, plain)).toBe(0);
-    expect(schemaOf(other.doc)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(other.doc)).toBe(SETTINGS_SCHEMA);
   });
 
   it('is left standing by everyone who writes after it, and by a change that cannot be placed yet', () => {
@@ -536,11 +675,11 @@ describe('the number of the layout', () => {
       Y.applyUpdate(server.doc, renamed);
       expect(server.doc.store.pendingStructs).not.toBeNull();
       expect(server.doc.getMap('sequences').has(seq)).toBe(true);
-      expect(schemaOf(server.doc)).toBe(SCHEMA_VERSION);
+      expect(schemaOf(server.doc)).toBe(SETTINGS_SCHEMA);
       Y.applyUpdate(server.doc, ordinary);
       expect(server.doc.store.pendingStructs).toBeNull();
       expect(server.root().sequences[seq].name).toBe(name);
-      expect(schemaOf(server.doc)).toBe(SCHEMA_VERSION);
+      expect(schemaOf(server.doc)).toBe(SETTINGS_SCHEMA);
     }
     // And all at once: it is the value the first one wrote, in every document.
     sync(s, ...others);
@@ -566,13 +705,13 @@ describe('the number of the layout', () => {
       sync(a, b, listener);
       for (const step of [() => a.undo(), () => b.undo(), () => b.redo(), () => a.redo()]) {
         step();
-        expect([schemaOf(a.doc), schemaOf(b.doc)]).toEqual([SCHEMA_VERSION, SCHEMA_VERSION]);
+        expect([schemaOf(a.doc), schemaOf(b.doc)]).toEqual([SETTINGS_SCHEMA, SETTINGS_SCHEMA]);
         sync(a, b, listener);
         agree(a, b, listener);
       }
       expect(Object.keys(listener.root().sequences)).toHaveLength(3);
       expect(said.length).toBeGreaterThan(0);
-      expect(said.every((schema) => schema === SCHEMA_VERSION)).toBe(true);
+      expect(said.every((schema) => schema === SETTINGS_SCHEMA)).toBe(true);
     }
   });
 
@@ -653,7 +792,7 @@ describe('the number of the layout', () => {
 
   /**
    * A server that knows only layouts up to `knows`, and puts a higher number back each time, as
-   * `Room.keepSchemaKnown` does. Whoever connects to it hears of everything at once.
+   * `Room.keepSchema` does. Whoever connects to it hears of everything at once.
    */
   class OldServer {
     private readonly peers: Y.Doc[] = [];
@@ -749,9 +888,135 @@ describe('the number of the layout', () => {
     expect(schemaOf(later.doc)).toBe(2);
     s.connectedAnew();
     grade(s, { contrast: 0.2 });
-    expect(schemaOf(later.doc)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(later.doc)).toBe(SETTINGS_SCHEMA);
     expect(ofLayout(later.doc, new Set())).toEqual(['grade.contrast of v2a']);
     expect(s.get().clips.v2a.grade).toMatchObject({ exposure: 1, contrast: 0.2 });
+  });
+
+  it('is the one an edit needs: 3 where that is enough, and it does not come down from 4', () => {
+    const { author, history } = laidOut();
+    const s = next(author, 20, history);
+    const other = next(author, 30, history);
+    group(s, ['v1a']);
+    grade(s, { exposure: 0.5 });
+    sync(s, other);
+    grade(other, { contrast: 0.5 });
+    other.commit([{ op: 'updateClip', id: 'v2a', patch: { fit: 'cover' } }]);
+    s.undo();
+    sync(s, other);
+    expect([s, other].map(({ doc }) => schemaOf(doc))).toEqual([3, 3]);
+    other.commit([blurred]);
+    sync(s, other);
+    expect([s, other].map(({ doc }) => schemaOf(doc))).toEqual([4, 4]);
+    // Everything that needs less leaves it standing, and so does taking the thing itself away.
+    grade(s, { exposure: 0.7 });
+    grade(other, { exposure: 0.8 });
+    s.commit(
+      renameSequence(
+        s.get(),
+        Object.keys(s.get().sequences).find((id) => id !== MAIN)!,
+        'Opening',
+      ),
+    );
+    other.undo();
+    other.undo();
+    expect(fitOf(other)).toBe('cover');
+    other.replaceAll(author.root());
+    sync(s, other);
+    agree(s, other);
+    expect(schemaOf(s.doc)).toBe(4);
+  });
+
+  it('goes by the settings of the project as well, written one by one, whole, or put back', () => {
+    // Nothing in the settings takes more than the first layout yet. A setting with a key of its own
+    // stands in for one that does.
+    const odd = { 'some.day': 1 } as object;
+    const said = (work: (s: ProjectStore) => void): unknown => {
+      const s = scene(20).s;
+      expect(schemaOf(s.doc)).toBe(1);
+      work(s);
+      return schemaOf(s.doc);
+    };
+    expect(said((s) => s.commit([{ op: 'settings', patch: { name: 'Plain', width: 1280 } }]))).toBe(1);
+    expect(said((s) => s.commit([{ op: 'settings', patch: odd }]))).toBe(3);
+    expect(said((s) => s.replaceAll({ ...s.root(), settings: { ...s.root().settings, ...odd } }))).toBe(3);
+    const fresh = open(30);
+    fresh.initIfEmpty(odd);
+    expect(schemaOf(fresh.doc)).toBe(3);
+    // Somebody else has put it there without a word, and this one puts it back.
+    const undone = said((s) => {
+      s.doc.getMap('settings').set('some.day', 1);
+      s.replaceAll(s.root());
+      expect(s.doc.getMap('settings').has('some.day')).toBe(false);
+      expect(schemaOf(s.doc)).toBe(1);
+      s.undo();
+      expect(s.doc.getMap('settings').has('some.day')).toBe(true);
+    });
+    expect(undone).toBe(3);
+  });
+
+  it('is said once to a server that knows 3 and not 4, and settings go on having keys of their own', () => {
+    const server = new OldServer(laidOut().author.doc, 99, SETTINGS_SCHEMA);
+    const people = [30, 20].map((client) => open(client));
+    for (const s of people) server.connect(s);
+    const [a, b] = people;
+    for (let i = 1; i <= 20; i++) {
+      a.commit([{ op: 'updateClip', id: 'v2a', patch: { fit: i % 2 ? 'blur' : 'cover' } }]);
+      b.commit([{ op: 'updateClip', id: 'v1a', patch: { fit: i % 2 ? 'blur' : 'cover' } }]);
+      grade(a, { exposure: i / 20 });
+      grade(b, { contrast: i / 40 });
+    }
+    a.commit([blurred]);
+    expect(server.putBack).toBe(2);
+    expect(schemaOf(server.doc)).toBe(3);
+    agree(a, b);
+    // What there is no other way to write is written as it is.
+    expect(fitOf(b)).toBe('blur');
+    expect(b.get().clips.v2a.grade).toMatchObject({ exposure: 1, contrast: 0.5 });
+    expect(ofLayout(server.doc, new Set()).sort()).toEqual([
+      'grade.contrast of v2a',
+      'grade.exposure of v2a',
+    ]);
+  });
+
+  it('is said again where somebody had said 3 at the same moment, without having heard of it', () => {
+    for (const [one, two] of [
+      [20, 30],
+      [30, 20],
+    ]) {
+      const { author } = laidOut();
+      const a = fork(author, one);
+      const b = fork(author, two);
+      a.commit([blurred]);
+      grade(b, { exposure: 0.5 });
+      sync(a, b);
+      // Whichever of the two stands. Where that is the lower, the server puts the higher back; the
+      // next edit that needs it does so as well.
+      expect(schemaOf(a.doc)).toBe(one > two ? 4 : 3);
+      a.commit([{ op: 'updateClip', id: 'v1a', patch: { fit: 'blur' } }]);
+      expect(schemaOf(a.doc)).toBe(4);
+      sync(a, b);
+      grade(b, { exposure: 0.6 });
+      sync(a, b);
+      agree(a, b);
+      expect(schemaOf(b.doc)).toBe(4);
+    }
+  });
+
+  it('is raised where the server has put back the very number this session had said', () => {
+    // As it does when a change that cannot be placed yet has taken the number away. It is no server
+    // that knows less: a value on top of the own one that says the same is no word against it.
+    const { author } = laidOut();
+    const s = fork(author, 20);
+    const server = fork(author, 30);
+    grade(s, { exposure: 0.5 });
+    sync(s, server);
+    server.doc.getMap('meta').set('schema', SETTINGS_SCHEMA);
+    sync(s, server);
+    s.commit([blurred]);
+    sync(s, server);
+    expect(schemaOf(server.doc)).toBe(4);
+    agree(s, server);
   });
 
   it('is said again where somebody had written a lower one without having heard of it', () => {
@@ -767,9 +1032,9 @@ describe('the number of the layout', () => {
       before.doc.getMap('meta').set('schema', 2);
       sync(s, before);
       grade(s, { exposure: 0.6 });
-      expect(schemaOf(s.doc)).toBe(SCHEMA_VERSION);
+      expect(schemaOf(s.doc)).toBe(SETTINGS_SCHEMA);
       sync(s, before);
-      expect(schemaOf(before.doc)).toBe(SCHEMA_VERSION);
+      expect(schemaOf(before.doc)).toBe(SETTINGS_SCHEMA);
     }
   });
 });

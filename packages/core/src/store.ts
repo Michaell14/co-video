@@ -46,6 +46,7 @@ import {
   MARKER_COLORS,
   RAMP_MEDIA,
   SCHEMA_VERSION,
+  SETTINGS_SCHEMA,
   hasSourceTime,
   mainSequence,
   starterTracks,
@@ -55,6 +56,7 @@ import { conformEasing } from './keyframes';
 import { overlappingPairs, roundedTogether, separateClips } from './overlaps';
 import { clipEnd, inStep } from './query';
 import { conformRamp } from './ramp';
+import { type Around, type LayoutMap, fileSchema, layoutOf, layoutOfProject } from './schema';
 import {
   type Covered,
   beginsAt,
@@ -74,7 +76,6 @@ import {
   viewOf,
 } from './sequences';
 import {
-  type Writes,
   composed,
   fieldOf,
   holderOf,
@@ -277,7 +278,13 @@ const BLEND_MODES: Record<BlendMode, true> = {
   color: true,
   luminosity: true,
 };
-const FIT_MODES: Record<FitMode, true> = { contain: true, cover: true, stretch: true, none: true };
+const FIT_MODES: Record<FitMode, true> = {
+  contain: true,
+  cover: true,
+  stretch: true,
+  none: true,
+  blur: true,
+};
 const SHAPE_KINDS: Record<ShapeKind, true> = {
   rect: true,
   ellipse: true,
@@ -835,6 +842,12 @@ function replacedSince(
   return false;
 }
 
+/**
+ * The last value written under `key` of `map`, also when it or the whole map has been deleted, for as
+ * long as the document has it.
+ */
+const lastUnder = (map: ValueMap, key: string): unknown => map._map.get(key)?.content.getContent().at(-1);
+
 /** The fields that say where a clip is. A change of frame rate writes them whether they change or not. */
 const PLACEMENT: ReadonlySet<string> = new Set(['start', 'duration']);
 
@@ -1054,8 +1067,11 @@ export class ProjectStore {
   private readonly clipSeq = new Map<ID, ID>();
   /** Whether the document says it was written by code newer than this (see `newer`). */
   private isNewer: boolean;
-  /** The value with which this store last saw to it that the document names its layout (see `sayLayout`). */
-  private said: Y.ID | null = null;
+  /**
+   * The value with which this store last saw to it that the document names its layout, and the layout
+   * it names (see `sayLayout`).
+   */
+  private said: { id: Y.ID; layout: number } | null = null;
   /** The clients that have put a lower number in the place of the one this store had said. */
   private readonly unheard = new Set<number>();
   private listeners = new Set<Listener>();
@@ -1101,6 +1117,8 @@ export class ProjectStore {
   private readonly ySequences: Y.Map<Y.Map<unknown>>;
   private readonly ySeqTracks: Y.Map<Y.Map<unknown>>;
   private readonly yMeta: Y.Map<unknown>;
+  /** What each map with values that can take a layout of their own is called (see `schema.ts`). */
+  private readonly layoutMaps: ReadonlyMap<unknown, LayoutMap>;
 
   constructor(doc: Y.Doc = new Y.Doc()) {
     this.doc = doc;
@@ -1113,6 +1131,14 @@ export class ProjectStore {
     this.yMarkers = doc.getMap('markers');
     this.ySequences = doc.getMap('sequences');
     this.ySeqTracks = doc.getMap('seqTracks');
+    this.layoutMaps = new Map<unknown, LayoutMap>([
+      [this.ySettings, 'settings'],
+      [this.yAssets, 'assets'],
+      [this.yTracks, 'tracks'],
+      [this.yClips, 'clips'],
+      [this.ySequences, 'sequences'],
+      [this.ySeqTracks, 'seqTracks'],
+    ]);
 
     this.project = this.readAll();
     this.rate = rateOf(this.project.settings);
@@ -1285,8 +1311,7 @@ export class ProjectStore {
       // Never less than the document says: what is of a newer layout can be on its way here still.
       const schema = this.yMeta.get('schema');
       if (!(typeof schema === 'number' && schema > BASE_SCHEMA)) this.yMeta.set('schema', BASE_SCHEMA);
-      const s = { ...DEFAULT_SETTINGS, ...settings };
-      for (const [k, v] of Object.entries(s)) this.ySettings.set(k, v);
+      this.writeSettings({ ...DEFAULT_SETTINGS, ...settings });
       for (const t of starterTracks()) this.writeTrack(t);
     }, this.systemOrigin);
   }
@@ -1403,7 +1428,7 @@ export class ProjectStore {
     const inside = Object.entries(everySequence(project)).filter(([id]) => id !== MAIN);
     this.undoManager.stopCapturing();
     this.doc.transact(() => {
-      if (holdsCompound(project)) this.sayLayout();
+      this.sayLayout(layoutOfProject(project));
       for (const m of [
         this.ySettings,
         this.yAssets,
@@ -1416,7 +1441,7 @@ export class ProjectStore {
       ]) {
         for (const k of Array.from(m.keys())) m.delete(k);
       }
-      for (const [k, v] of Object.entries(next.settings)) this.ySettings.set(k, v);
+      this.writeSettings(next.settings);
       for (const a of Object.values(next.assets))
         this.writeEntity(this.yAssets, a as unknown as Record<string, unknown>);
       for (const t of Object.values(next.tracks)) this.writeTrack(t);
@@ -1831,8 +1856,8 @@ export class ProjectStore {
   /**
    * The undo manager takes a step back by looking at what stands under each key now, and five
    * things mislead it. They are put right before it looks. And what it puts back is written by this
-   * client, whoever wrote it before: when something is among it that takes the newest layout to
-   * read, the document says first that it is of that layout (`sayLayout`).
+   * client, whoever wrote it before: the document says first that it is of the layout it takes to
+   * read all of it (`sayLayout`).
    *
    * - A value the step wrote may since have been written again by someone else without being
    *   changed: a change of frame rate writes the place of every clip, moved or not, and what it
@@ -1881,7 +1906,7 @@ export class ProjectStore {
       ranges.push({ clock, len });
       retired.clients.set(client, ranges);
     };
-    let newLayout = false;
+    let layout = BASE_SCHEMA;
     this.doc.transact((tr) => {
       eachValue(tr, step.insertions, (mine) => {
         if (Y.isDeleted(step.deletions, mine.id)) return;
@@ -1920,11 +1945,17 @@ export class ProjectStore {
         this.unlinkCollected(was);
         const map = was.parent as ValueMap;
         const key = was.parentSub as string;
-        // What is put back whole is an entry under its id, and that says nothing of what is in it.
         const holder = map._item?.parent as Y.Map<Y.Map<unknown>> | undefined;
-        newLayout ||= holder
-          ? was.content.getContent().some((value) => this.needsNewLayout(holder, key, value))
-          : map === this.ySequences || map === this.ySeqTracks;
+        // What is put back whole is an entry under its id, and that says nothing of what is in it
+        // but, in two of the maps, that it is of a compound clip.
+        if (map === this.ySequences || map === this.ySeqTracks) layout = Math.max(layout, SETTINGS_SCHEMA);
+        else if (holder || map === this.ySettings) {
+          for (const value of was.content.getContent())
+            layout = Math.max(
+              layout,
+              this.layoutOf(holder ?? map, key, value, (name) => lastUnder(map, name)),
+            );
+        }
         // A clip that was deleted and has come back is another map, and what stands is in that one.
         const now = holder && isOwnKey(key) ? this.mapNow(tr, was) : null;
         const head = now?._map.get(key);
@@ -1942,7 +1973,7 @@ export class ProjectStore {
         if (!(was.content instanceof Y.ContentAny) || Y.isDeleted(step.insertions, was.id)) return;
         count(was, 1);
       });
-      if (newLayout) this.sayLayout();
+      this.sayLayout(layout);
     });
     if (retired.clients.size) step.insertions = Y.mergeDeleteSets([step.insertions, retired]);
     this.retired = retired;
@@ -2575,40 +2606,56 @@ export class ProjectStore {
     skipDefaults?: Record<string, unknown>,
   ): void {
     const m = new Y.Map<unknown>();
+    const field = (name: string): unknown => entity[name];
+    let layout = BASE_SCHEMA;
     for (const [k, v] of Object.entries(entity)) {
       if (k === 'id' || v === undefined) continue;
       if (skipDefaults && k in skipDefaults && deepEqual(skipDefaults[k], v)) continue;
-      if (this.needsNewLayout(map, k, v)) this.sayLayout();
+      layout = Math.max(layout, this.layoutOf(map, k, v, field));
       m.set(k, v);
     }
+    this.sayLayout(layout);
     // Only now is anything of it in the document, behind what `sayLayout` has written.
     map.set(entity.id as string, m);
   }
 
+  /** Write these settings of the project, whether they change or not. */
+  private writeSettings(settings: { [K in keyof ProjectSettings]?: unknown }): void {
+    const field = (name: string): unknown =>
+      (settings as Record<string, unknown>)[name] ?? this.ySettings.get(name);
+    for (const [k, v] of Object.entries(settings)) {
+      if (v === undefined) continue;
+      this.sayLayout(this.layoutOf(this.ySettings, k, v, field));
+      this.ySettings.set(k, v);
+    }
+  }
+
+  /** Whether a track is inside a compound clip, or was: the map keeps the key of a deleted entry. */
+  private readonly wasInside = (trackId: ID): boolean => this.ySeqTracks._map.has(trackId);
+
   /**
-   * Whether it takes code that knows the newest layout to read `value`, under the key `key` of an
-   * entity of `map`. That is so of every setting that has a key of its own, and of anything of a
-   * compound clip: of the entry of one or of a track inside one, that a clip shows one (whether
-   * there is such a sequence or not), or that a clip is on a track inside one, or on one that was:
-   * whoever has not heard that the track is gone has the clip in there still.
+   * The layout it takes to read `value`, under the key `key` of an entry of `map` or of the settings
+   * (see `layoutOf` in `schema.ts`). `field` gives the other fields of the same entry.
    */
-  private needsNewLayout(map: Y.Map<Y.Map<unknown>>, key: string, value: unknown): boolean {
-    if (map === this.ySequences || map === this.ySeqTracks || isOwnKey(key)) return true;
-    if (map !== this.yClips) return false;
-    if (key === 'seqId') return value !== null;
-    // The shared map keeps the key of an entry that has been deleted.
-    return key === 'trackId' && typeof value === 'string' && this.ySeqTracks._map.has(value);
+  private layoutOf(
+    map: Y.Map<unknown> | Y.Map<Y.Map<unknown>>,
+    key: string,
+    value: unknown,
+    field: Around['field'],
+  ): number {
+    const name = this.layoutMaps.get(map);
+    if (!name) return BASE_SCHEMA;
+    return layoutOf(name, key, value, { field, inside: this.wasInside });
   }
 
   /**
-   * Have the document say that it is written in the newest layout this code knows, before something
-   * is written that takes it to read (`needsNewLayout`). Code from before that is then kept from the
-   * document. It would take compound clips apart: the tracks inside, which it knows nothing of, and
-   * the clips on them, which it takes for lost. And it would show and copy a clip without the
-   * settings that have keys of their own, and write settings that nobody sees.
-   *
-   * There is one number for both. With two, one person could say the lower for a compound clip at
-   * the moment another says the higher for a setting, and the lower could be what remains.
+   * Have the document say that it is written in `layout` or a newer one, before something is written
+   * that takes that layout to read (`layoutOf`). Code from before it is then kept from the document,
+   * and nobody else is: an edit says the number it needs and no higher one. Code that knows nothing of
+   * compound clips would take them apart: the tracks inside, and the clips on them, which it takes for
+   * lost. Code that knows nothing of settings with keys of their own would show and copy a clip
+   * without them, and write settings that nobody sees. What the later layouts have, code from before
+   * them would show or play as something else, and write back that way.
    *
    * What says so is no part of the undo step it is written in, and stays when the step is undone. It
    * is never lowered.
@@ -2616,35 +2663,51 @@ export class ProjectStore {
    * It is written before the thing it speaks of, in the same transaction. Whoever receives a
    * document change by change, the server among them, may be missing an earlier one, and then places
    * what it can: of one client's changes everything up to the first that builds on what is missing,
-   * and nothing after it. So nothing this client writes of the newest layout is ever placed ahead of
-   * the number.
+   * and nothing after it. So nothing this client writes is ever placed ahead of the number it needs.
    *
    * Where the document says so already, every session that writes such a thing puts one value under
    * the number that builds on it (`standBehind`). What the session writes after that is only placed
-   * by a receiver that has the number, too.
+   * by a receiver that has the number, too. A session that has seen to a lower number this way does it
+   * again for a higher one: who has the lower may not have the higher yet.
+   *
+   * Two things no session can see to. Of two numbers that two people say at the same moment, neither
+   * having heard of the other's, one is left, and that can be the lower. And whoever cannot place the
+   * higher number yet loses the lower one that it replaces. The server, which goes by the number, puts
+   * back the one that was lost (`Room.keepSchema` there).
    *
    * Returns whether the document says so now. It does not when somebody who knew of the number has
-   * put a lower one in its place: a server from before this layout does that every time
-   * (`keepSchemaKnown` there), and would go on for as long as it is answered. It also lets code from
-   * before the layout write to the document, so a setting is then written in a way that such code
-   * reads (`patchNested`). Whoever had not heard of the number when they wrote a lower one, as two
-   * people do at the same moment, is answered.
+   * put a lower one in its place: a server from before this layout does that every time, and would go
+   * on for as long as it is answered. It also lets code from before the layout write to the document,
+   * so a setting is then written in a way that such code reads (`patchNested`). For a value that code
+   * from before cannot read in any way there is no such thing, and it is written as it is. Whoever had
+   * not heard of the number when they wrote a lower one, as two people do at the same moment, is
+   * answered.
    */
-  private sayLayout(): boolean {
+  private sayLayout(layout: number): boolean {
+    if (layout <= BASE_SCHEMA) return true;
+    const { said } = this;
     const { clientID } = this.doc;
     const schema = this.yMeta.get('schema');
-    if (typeof schema === 'number' && schema >= SCHEMA_VERSION) {
-      if (this.said?.client !== clientID) this.said = this.standBehind(this.yMeta, 'schema');
+    if (typeof schema === 'number' && schema >= layout) {
+      if (said?.id.client !== clientID || said.layout < layout) {
+        const id = this.standBehind(this.yMeta, 'schema');
+        this.said = id && { id, layout: schema };
+      }
       return true;
     }
-    // What comes right after a value and builds on it was written in its place by somebody who had it.
-    const mine = this.said && Y.getItem(this.doc.store, this.said);
-    const next = mine instanceof Y.Item ? mine.right : null;
-    if (next && Y.compareIDs(next.origin, this.said)) this.unheard.add(next.id.client);
+    if (said) {
+      // What comes right after a value and builds on it was written in its place by somebody who had
+      // it: a lower number, unless it still stands there and is not.
+      const mine = Y.getItem(this.doc.store, said.id);
+      const next = mine instanceof Y.Item ? mine.right : null;
+      const stands = next !== null && next === this.yMeta._map.get('schema');
+      const raised = stands && typeof schema === 'number' && schema >= said.layout;
+      if (next && !raised && Y.compareIDs(next.origin, said.id)) this.unheard.add(next.id.client);
+    }
     const lower = this.yMeta._map.get('schema');
     if (lower && this.unheard.has(lower.id.client)) return false;
-    this.yMeta.set('schema', SCHEMA_VERSION);
-    this.said = (this.yMeta._map.get('schema') as Y.Item).id;
+    this.yMeta.set('schema', layout);
+    this.said = { id: (this.yMeta._map.get('schema') as Y.Item).id, layout };
     return true;
   }
 
@@ -2734,6 +2797,8 @@ export class ProjectStore {
     const m = map.get(id);
     // What is under the id may be anything, written by hand: only an entity has fields to patch.
     if (!(m instanceof Y.Map)) return;
+    const field = (name: string): unknown =>
+      patch[name] !== undefined ? patch[name] : m.has(name) ? m.get(name) : defaults?.[name];
     // Compare against the live Y.Map (not the snapshot) so several edits to one entity inside a
     // single transaction compose correctly.
     for (const [k, v] of Object.entries(patch)) {
@@ -2745,7 +2810,7 @@ export class ProjectStore {
       }
       const cur = m.has(k) ? m.get(k) : defaults?.[k];
       if (!always?.has(k) && deepEqual(cur, v)) continue;
-      if (this.needsNewLayout(map, k, v)) this.sayLayout();
+      this.sayLayout(this.layoutOf(map, k, v, field));
       m.set(k, v);
     }
   }
@@ -2758,11 +2823,11 @@ export class ProjectStore {
   private patchNested(map: Y.Map<Y.Map<unknown>>, m: ValueMap, field: string, value: unknown): void {
     const flat = m.toJSON();
     const read = FIELD_READERS[field] as Reader;
-    const needs = ({ set }: Writes): boolean =>
-      Array.from(set).some(([key, v]) => this.needsNewLayout(map, key, v));
     let writes = settingWrites(flat, field, value, read);
+    for (const [key, v] of writes.set) this.sayLayout(this.layoutOf(map, key, v, (name) => m.get(name)));
     // Code from before there were own keys may be writing here too, and must not miss any of it.
-    if (needs(writes) && !this.sayLayout()) writes = settingWrites(flat, field, value, read, true);
+    if (Array.from(writes.set.keys()).some(isOwnKey) && !this.sayLayout(SETTINGS_SCHEMA))
+      writes = settingWrites(flat, field, value, read, true);
     for (const key of writes.drop) m.delete(key);
     for (const [key, v] of writes.set) m.set(key, v);
   }
@@ -2793,7 +2858,7 @@ export class ProjectStore {
       if (value === null || !isNested(fieldOf(key)) || !pick(key, value)) continue;
       const held = heldAtRate(key, value, k);
       if (!held || deepEqual(held.now, held.then)) continue;
-      if (isOwnKey(key)) this.sayLayout();
+      this.sayLayout(this.layoutOf(this.yClips, key, held.then, (name) => m.get(name)));
       m.set(key, held.then);
     }
   }
@@ -2808,18 +2873,15 @@ export class ProjectStore {
     switch (e.op) {
       case 'settings': {
         const { fpsNum, fpsDen, ...rest } = e.patch;
-        for (const [k, v] of Object.entries(rest)) {
-          if (v !== undefined && !deepEqual(this.ySettings.get(k), v)) this.ySettings.set(k, v);
-        }
+        const changed = Object.entries(rest).filter(([k, v]) => !deepEqual(this.ySettings.get(k), v));
+        this.writeSettings(Object.fromEntries(changed));
         // The frame rate is one value under two keys. A change writes both, so that of two people
         // who change it at the same moment one wins it whole.
         const rate = {
           fpsNum: fpsNum ?? this.ySettings.get('fpsNum'),
           fpsDen: fpsDen ?? this.ySettings.get('fpsDen'),
         };
-        if (Object.entries(rate).some(([k, v]) => v !== this.ySettings.get(k))) {
-          for (const [k, v] of Object.entries(rate)) if (v !== undefined) this.ySettings.set(k, v);
-        }
+        if (Object.entries(rate).some(([k, v]) => v !== this.ySettings.get(k))) this.writeSettings(rate);
         break;
       }
       case 'addAsset':
@@ -3127,12 +3189,13 @@ export function applyEdits(project: Project, edits: Edit[]): Project {
 }
 
 /**
- * The word a project file says it is one with. A file that holds compound clips says another: a
- * build from before there were any goes by the word alone, would open the file without a word and
- * show the compound clips empty. This way it says that it cannot open it.
+ * The word a project file says it is one with. A file that holds compound clips, or anything newer,
+ * says another: a build from before there were any goes by the word alone, would open the file
+ * without a word and show the compound clips empty. This way it says that it cannot open it. Every
+ * build since then goes by the number as well (`fileSchema`).
  */
 const FILE_FORMAT = 'tandem-project';
-const COMPOUND_FILE_FORMAT = 'tandem-project-2';
+const LATER_FILE_FORMAT = 'tandem-project-2';
 
 /**
  * Serialise a project to a portable JSON file, whichever of its sequences it shows.
@@ -3141,18 +3204,19 @@ const COMPOUND_FILE_FORMAT = 'tandem-project-2';
  * track is in is not written, nor that a clip shows none. A project without compound clips is so
  * exactly the text it always was. The compound clips, when there are any, follow under `sequences`,
  * each with its name, its tracks and its clips, and the file then says that it is of the layout
- * that has them, in its number and in its word (`COMPOUND_FILE_FORMAT`). So does one in which a
- * clip shows a compound clip that is gone.
+ * that has them, in its number and in its word (`LATER_FILE_FORMAT`). So does one in which a
+ * clip shows a compound clip that is gone, and one that holds something a build from before would
+ * lose or show as something else, a clip on a blurred copy of itself for one: every build that does
+ * not read it says so and opens nothing (`fileSchema`).
  */
 export function serializeProject(project: Project): string {
   const { sequences: _, seq: __, ...main } = rootOf(project);
   const tracks = mapRecord(main.tracks, withoutSeq);
-  const { clips, shows } = clipsInFile(main.clips);
+  const clips = clipsInFile(main.clips);
+  const schema = fileSchema(project);
+  const format = schema > BASE_SCHEMA ? LATER_FILE_FORMAT : FILE_FORMAT;
   const inside = Object.entries(everySequence(project)).filter(([id]) => id !== MAIN);
-  if (!inside.length) {
-    const [format, schema] = shows ? [COMPOUND_FILE_FORMAT, FILE_SCHEMA] : [FILE_FORMAT, BASE_SCHEMA];
-    return JSON.stringify({ format, schema, project: { ...main, tracks, clips } }, null, 0);
-  }
+  if (!inside.length) return JSON.stringify({ format, schema, project: { ...main, tracks, clips } }, null, 0);
   const sequences = Object.fromEntries(
     inside.map(([id, s]) => [
       id,
@@ -3160,42 +3224,31 @@ export function serializeProject(project: Project): string {
         name: s.name,
         createdAt: s.createdAt,
         tracks: mapRecord(s.tracks, withoutSeq),
-        clips: clipsInFile(s.clips).clips,
+        clips: clipsInFile(s.clips),
       },
     ]),
   );
   // In one order of keys, whichever sequence the project shows and however it was put together.
   const { settings, assets, folders, markers } = main;
   const file = { settings, assets, tracks, clips, folders, markers, sequences };
-  return JSON.stringify({ format: COMPOUND_FILE_FORMAT, schema: FILE_SCHEMA, project: file }, null, 0);
+  return JSON.stringify({ format, schema, project: file }, null, 0);
 }
 
 /**
  * The clips of a sequence as a file holds them, an ordinary clip without the field that says it
- * shows no sequence, and whether any of them shows one.
+ * shows no sequence.
  *
- * Saving writes every clip of the project, so each is gone over once here. The field is not taken
- * off the copy but set to undefined, which JSON leaves out: V8 copies an object whole in one move,
- * and one with a field left out (`{ seqId, ...rest }`) field by field, which made this take longer
- * than writing the text.
+ * Saving writes every clip of the project. The field is not taken off the copy but set to undefined,
+ * which JSON leaves out: V8 copies an object whole in one move, and one with a field left out
+ * (`{ seqId, ...rest }`) field by field, which made this take longer than writing the text.
  */
-function clipsInFile(record: Readonly<Record<ID, Clip>>): { clips: Record<ID, object>; shows: boolean } {
+function clipsInFile(record: Readonly<Record<ID, Clip>>): Record<ID, object> {
   const clips: Record<ID, object> = {};
-  let shows = false;
   for (const id of Object.keys(record)) {
     const clip = record[id];
-    const plain = clip.seqId == null;
-    clips[id] = plain ? { ...clip, seqId: undefined } : clip;
-    if (!plain) shows = true;
+    clips[id] = clip.seqId == null ? { ...clip, seqId: undefined } : clip;
   }
-  return { clips, shows };
-}
-
-/** Whether a project has a compound clip, or a clip that shows one that is gone. */
-function holdsCompound(project: Project): boolean {
-  return Object.entries(everySequence(project)).some(
-    ([id, s]) => id !== MAIN || Object.values(s.clips).some((c) => c.seqId != null),
-  );
+  return clips;
 }
 
 function mapRecord<T>(record: Readonly<Record<ID, T>>, f: (entity: T) => object): Record<ID, object> {
@@ -3209,10 +3262,10 @@ const isNewerFile = (data: Record<string, unknown>): boolean =>
   typeof data.schema === 'number' && data.schema > FILE_SCHEMA;
 
 /**
- * Read a project file, of the layout from before there were compound clips or of the one with
- * them: a project showing its main timeline, or null for what is no project file. A file of a
- * layout newer than this code knows is not read in part: null as well (`whyNotRead` tells the two
- * apart). There are files with compound clips that have the word of those without.
+ * Read a project file of any layout this code knows: a project showing its main timeline, or null for
+ * what is no project file. A file of a layout newer than that is not read in part: null as well
+ * (`whyNotRead` tells the two apart). There are files with compound clips that have the word of those
+ * without.
  *
  * What is malformed is repaired or left out as it is when read from a document. In a file, a clip
  * whose track is missing can never get it back, so each sequence keeps the clips that are on its
@@ -3222,7 +3275,7 @@ const isNewerFile = (data: Record<string, unknown>): boolean =>
 export function parseProjectFile(text: string): Project | null {
   try {
     const data: unknown = JSON.parse(text);
-    if (!isObj(data) || (data.format !== FILE_FORMAT && data.format !== COMPOUND_FILE_FORMAT)) return null;
+    if (!isObj(data) || (data.format !== FILE_FORMAT && data.format !== LATER_FILE_FORMAT)) return null;
     if (!isObj(data.project) || isNewerFile(data)) return null;
     const p = data.project;
     const tracks = readRecord(p.tracks, readTrack);

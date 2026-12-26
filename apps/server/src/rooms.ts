@@ -52,7 +52,7 @@ import { RoomPresence } from './presence';
 import type { PresenceMember } from './presence';
 import { versionOf, watchAssets } from './references';
 import type { VersionContent } from './references';
-import { OLDEST_SCHEMA, canFallBehind, claimsUnknownSchema, documentSchema } from './schema';
+import { OLDEST_SCHEMA, canFallBehind, claimsUnknownSchema, documentSchema, lostSchema } from './schema';
 import type { ClientSchema } from './schema';
 import {
   RECOUNT_AFTER_STRUCTS,
@@ -402,6 +402,8 @@ export class Room {
    * one layout, which every client reads.
    */
   private schema = OLDEST_SCHEMA;
+  /** The highest layout the document has been said to be of and lost with the message being taken (`keepSchema`). */
+  private lost = OLDEST_SCHEMA;
 
   private constructor(
     readonly projectId: string,
@@ -438,6 +440,7 @@ export class Room {
     this.doc.on('update', this.onDocUpdate);
     if (kind === 'project') {
       this.schema = documentSchema(doc);
+      this.doc.on('afterTransaction', this.onProjectTransaction);
       this.unwatchAssets = watchAssets(doc, (assetIds) => opts.onAssetsTouched(projectId, assetIds));
     }
     if (kind === 'project' && opts.autoSnapshotMs > 0) {
@@ -797,7 +800,7 @@ export class Room {
           Y.applyUpdate(this.doc, update, conn);
         } finally {
           // Where Yjs gives up in the middle of an update, what it took by then is in the document.
-          if (schemaKnown) this.keepSchemaKnown();
+          this.keepSchema(schemaKnown);
         }
         // Deletions that were news after all leave their few bytes in the document.
         if (structs === 0 && this.changes !== changesBefore) this.book(update.byteLength, 0);
@@ -859,21 +862,36 @@ export class Room {
   }
 
   /**
-   * A change just taken may say that the document is now written in a layout this server does not
-   * know of, which would leave it to be looked at and no more for everyone. The number is then put
-   * back at once, by a change of the room's own that is kept and sent to everyone like any other,
-   * whoever sent the first included. It becomes the newest layout the server knows: the document
-   * may have been in that one, or be on its way there by a change that is still set aside, and
-   * nobody who reads the newest is kept out by it.
+   * The document has to go on naming the layout that says whom to keep from it. A message just taken
+   * can leave the wrong number there, or none, and the right one is then written at once, by a change
+   * of the room's own that is kept and sent to everyone like any other, whoever sent the message
+   * included.
    *
-   * It is put back once for each change that raises it, so a client that says it again and again is
-   * answered as often as it says it and no more. Asked only of a document that did not say so
-   * before: one that was read from its files that way is left as it is.
+   * It may say a layout this server does not know of, which would leave the document to be looked at
+   * and no more for everyone. It becomes the newest layout the server knows: the document may have
+   * been in that one, or be on its way there by a change that is still set aside, and nobody who
+   * reads the newest is kept out by it. The number is put back once for each change that raises it,
+   * so a client that says it again and again is answered as often as it says it and no more. Asked
+   * only of a document that did not say so before (`known`): one that was read from its files that
+   * way is left as it is.
+   *
+   * Or a number is lost (`lostSchema`): the higher one of two that were said at the same moment, or
+   * the one that a change still set aside is to replace. What it spoke of is in the document, so it
+   * is put back.
    */
-  private keepSchemaKnown(): void {
-    if (!claimsUnknownSchema(this.doc)) return;
-    this.doc.transact(() => this.doc.getMap('meta').set('schema', SCHEMA_VERSION), this);
+  private keepSchema(known: boolean): void {
+    if (known && claimsUnknownSchema(this.doc)) this.writeSchema(SCHEMA_VERSION);
+    else if (this.lost > documentSchema(this.doc)) this.writeSchema(this.lost);
+    this.lost = OLDEST_SCHEMA;
   }
+
+  private writeSchema(schema: number): void {
+    this.doc.transact(() => this.doc.getMap('meta').set('schema', schema), this);
+  }
+
+  private readonly onProjectTransaction = (tr: Y.Transaction): void => {
+    this.lost = Math.max(this.lost, lostSchema(tr));
+  };
 
   private readonly onDocUpdate = (update: Uint8Array, origin: unknown): void => {
     this.changes++;
@@ -889,15 +907,16 @@ export class Room {
   };
 
   /**
-   * The document changed. If that moved it to a newer layout, everyone who does not read that
-   * layout leaves the room here, before the change that did it is sent to anyone: what such a
-   * client has is the document as it was until now, and nothing of it from now on. That goes for
-   * whoever sent the change as well, should it be one of them. Their places and presence entries
-   * are free at once, and a copy of the document one of them was waiting for is not sent.
+   * The document changed. If that moved it to a newer layout, also to one it is only about to name
+   * (`keepSchema`), everyone who does not read that layout leaves the room here, before the change
+   * that did it is sent to anyone: what such a client has is the document as it was until now, and
+   * nothing of it from now on. That goes for whoever sent the change as well, should it be one of
+   * them. Their places and presence entries are free at once, and a copy of the document one of them
+   * was waiting for is not sent.
    */
   private leaveBehind(): void {
     const before = this.schema;
-    this.schema = documentSchema(this.doc);
+    this.schema = Math.max(documentSchema(this.doc), this.lost);
     if (this.schema <= before) return;
     const behind = Array.from(this.conns).filter((conn) => this.isBeyond(conn.reads));
     // Told and closed first, all of them: a closing socket is sent nothing more, so none of them
@@ -931,6 +950,7 @@ export class Room {
       if (this.idleTimer) clearTimeout(this.idleTimer);
       if (this.autoTimer) clearInterval(this.autoTimer);
       this.doc.off('update', this.onDocUpdate);
+      this.doc.off('afterTransaction', this.onProjectTransaction);
       this.unwatchAssets?.();
       this.presence.close();
       for (const conn of this.conns) leave(conn);

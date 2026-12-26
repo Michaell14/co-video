@@ -265,17 +265,27 @@ compound clip, and `seqTracks` the tracks inside, each with the sequence it is i
 every timeline are in the one map `clips`, and a clip is in the sequence of its track. The first
 compound clip raises the layout number, `meta.schema`, from 1 to 3, and undoing it does not lower it
 again: a build from before would take the clips inside for clips that have lost their track (see
-“Editors of different builds” below). The first setting with a key of its own raises it as well,
-because a build from before would not show it, nor copy it with its clip. There is one number for
-both, since of two that are said at the same moment the lower could be the one that stays. By the
-same rule a store that reads a number above its own `SCHEMA_VERSION` shows what it can and writes
-nothing, no undo and no tidying up either (`ProjectStore.newer`).
+“Editors of different builds” below). The first setting with a key of its own raises it to 3 as well,
+because a build from before would not show it, nor copy it with its clip. Layout 4 is for what a
+build that reads 3 would show or play as something else, such as a clip on a blurred copy of itself
+(`fit: 'blur'`), where that build shows black bars and copies the clip that way.
+
+Which layout a value takes is worked out in one place, `layoutOf` in `packages/core/src/schema.ts`,
+from a small table: whatever is new and would be misread gets an entry there. The store asks it for
+everything it writes, a patch, a pasted clip, the settings of the project, what an undo puts back,
+an opened file or a version, and says the number that is needed and no higher one. So an edit that
+takes 3 says 3, and whoever has a build that reads 3 stays in the project. By the same rule a store
+that reads a number above its own `SCHEMA_VERSION` shows what it can and writes nothing, no undo and
+no tidying up either (`ProjectStore.newer`).
 
 A project file says what it is in one word, `tandem-project`. An older build goes by that word
 alone, and would open a file with compound clips, show them empty and not say why. Such a file
 therefore says `tandem-project-2`, which that build refuses. A project without compound clips is
-written as the text it always was. A file has a number of its own for its layout (`FILE_SCHEMA`),
-which settings with keys of their own do not raise: it holds every value whole.
+written as the text it always was. A file also says its layout in a number, which every build since
+then goes by: 1, 2 with compound clips, and from 4 on that of the document (`fileSchema`). A setting
+with a key of its own does not raise it, since a file holds every value whole. A file that says 4 is
+one that an older build would open with something missing or shown as something else, and save like
+that. That build turns it away instead, with the sentence it has for a file made by a newer version.
 
 A `ramp` is one whole value, and more hangs on it than on most: a clip's length and in point were
 worked out from it. It is written like any other field all the same. `setRamp` puts `ramp`,
@@ -590,7 +600,7 @@ before compound clips reads the project document without them: it would show the
 write it back wrongly. The same goes for settings that have keys of their own. So a connection names
 the newest layout of the project document its build reads (`?schema=`, `WS_SCHEMA_PARAM`; none means
 1), the document says which layout it is written in (`meta.schema`, which the store raises with the
-first compound clip or the first such setting, in the same transaction), and the server keeps the
+first thing that takes a higher one, in the same transaction), and the server keeps the
 project document from every client that reads less (`apps/server/src/schema.ts`, `Room.isBeyond`).
 At connect such a client gets a control message with the code `SCHEMA_TOO_NEW` and close code `4426`
 (`WS_CLOSE_SCHEMA_TOO_NEW`), and nothing of the document. While it is connected, `Room.leaveBehind`
@@ -606,17 +616,26 @@ writes `meta.schema` before anything that needs it in the same transaction (`say
 that brings such a thing back included. Where the number is there already, each session that writes
 such a thing first writes one value that builds on it and leaves it standing (`standBehind`):
 writing the number once more would delete the one that is there, and what a waiting change deletes
-is gone at once. So nothing that needs the number gets into the document ahead of it, and the number
-stays.
+is gone at once. It does so again before the first thing that takes a higher number than the one it
+has seen to. So nothing that needs a number gets into the document ahead of it, and the number stays.
+
+Two things no editor can see to, and the server does (`lostSchema`, `Room.keepSchema`). Of two people
+who have not heard of each other the one can say 3 and the other 4, and the document, which has what
+both have written, keeps one of the numbers. Where that is the 3, the server puts the 4 back, and
+whoever does not read 4 leaves before either change is passed on. And a change that raises 3 to 4
+and has to wait for another takes the 3 away while it waits: the server puts it back. A lower number
+written by somebody who had the higher one is left as it is.
 
 The number shuts people out, so a wrong one would do harm: a client that wrote a number no build
 reads would lock everyone out of the project. No editor does that, since none writes into a document
 newer than it knows. When a change raises the number above the newest layout the server knows, the
-server puts it back to that one (`Room.keepSchemaKnown`), by a change that is kept and sent on like
-any other. It is the one thing the server writes into a project document. A server from before a
+server puts it back to that one (`Room.keepSchema`), by a change that is kept and sent on like any
+other. This number is the one thing the server writes into a project document. A server from before a
 layout does the same to an editor that is newer than it, which somebody can have who works with
-several servers. That editor says its number once more, and from then on it writes settings whole,
-the way the builds that this server lets in read them. When it connects anew it tries again
+several servers. That editor says its number once more and then no more. If the server is from before
+settings had keys of their own, the editor writes them whole from then on, the way the builds that
+this server lets in read them. What those builds cannot read in any way, such as a blurred copy
+behind a clip, is written as it is, and they show something else. When it connects anew it tries again
 (`ProjectStore.connectedAnew`), for the server may be another one by then. The review document and
 presence are not part of any of this. The README of the server has the details, and
 `apps/server/test/schema.test.ts` holds the cases.

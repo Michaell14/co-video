@@ -9,6 +9,7 @@ export * from './glsl';
 export * from './effects';
 export * from './transitions';
 export * from './textAnim';
+export * from './schema';
 export * from './store';
 export * from './query';
 export * from './sequences';

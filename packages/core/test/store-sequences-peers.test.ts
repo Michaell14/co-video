@@ -3,7 +3,7 @@ import * as Y from 'yjs';
 import {
   MAIN,
   ProjectStore,
-  SCHEMA_VERSION,
+  SETTINGS_SCHEMA,
   instanceState,
   makeClip,
   makeTrack,
@@ -124,7 +124,7 @@ describe('a compound clip that arrives in pieces', () => {
           const state = !has.has('entry') ? 'missing' : shown && has.has('moves') ? 'ok' : 'empty';
           expect(instanceState(s.root(), s.root().clips[pictureOf('X')]), said).toBe(state);
         }
-        expect(schemaOf(s), said).toBe(SCHEMA_VERSION);
+        expect(schemaOf(s), said).toBe(SETTINGS_SCHEMA);
         // The tracks of the main timeline and the other compound clip are the objects they were.
         expect(s.root().tracks, said).toBe(main);
         expect(s.root().sequences.Y, said).toBe(other);
@@ -222,7 +222,7 @@ describe('two people at the same moment, one of them making a compound clip', ()
         expect(s.root().clips.v1b.opacity).toBe(0.5);
         expect(instanceState(s.root(), s.root().clips[pictureOf('X')])).toBe('ok');
         expect(hidden(s)).toEqual([]);
-        expect(schemaOf(s)).toBe(SCHEMA_VERSION);
+        expect(schemaOf(s)).toBe(SETTINGS_SCHEMA);
       }
     });
 

@@ -22,14 +22,15 @@ function plain(count: number): Project {
 }
 
 describe('saving a large project without compound clips', () => {
-  it('looks at each clip once for each of its fields, however many clips there are', () => {
+  it('looks at each field of a clip twice at the most, however many clips there are', () => {
     for (const count of [500, 4000]) {
       const p = plain(count);
       const { project, looks } = counting(p);
       expect(serializeProject(project)).toBe(serializeProject(p));
-      // Its id, whether it is a compound clip, and its fields as they are written.
+      // Its id, whether it is a compound clip, which layout its fields take to be read (`schema.ts`
+      // has entries for some of them), and its fields as they are written.
       const fields = Object.keys(Object.values(p.clips)[0]).length;
-      expect(looks()).toBeLessThanOrEqual(count * (fields + 2));
+      expect(looks()).toBeLessThanOrEqual(count * (2 * fields + 2));
     }
   });
 

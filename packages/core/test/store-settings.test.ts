@@ -11,7 +11,7 @@ import {
   FLAT_CURVE,
   IDENTITY_CURVE,
   ProjectStore,
-  SCHEMA_VERSION,
+  SETTINGS_SCHEMA,
   changeFrameRate,
   makeCompound,
   parseProjectFile,
@@ -1028,7 +1028,7 @@ describe('settings at another frame rate', () => {
       sync(a, b);
       expect(clipOf(a).text!.animIn.duration).toBe(15);
       expect(clipOf(a).keyframes.x).toEqual(line(0));
-      expect(schemaOf(a)).toBe(SCHEMA_VERSION);
+      expect(schemaOf(a)).toBe(SETTINGS_SCHEMA);
     });
   });
 });
@@ -1055,7 +1055,7 @@ describe('a project from before settings had keys of their own', () => {
     const before = flat(s);
     change(s, { grade: { ...clipOf(s).grade!, tint: 0.7 } });
     expect(flat(s)).toEqual({ ...before, 'grade.tint': 0.7 });
-    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(s)).toBe(SETTINGS_SCHEMA);
   });
 
   it('takes in what somebody has done with that code meanwhile, under what has been set since', () => {
@@ -1083,7 +1083,7 @@ describe('a project from before settings had keys of their own', () => {
       };
       expect(clipOf(s)).toMatchObject(both);
       expect(clipOf(open(9, Y.encodeStateAsUpdate(s.doc)))).toEqual(clipOf(s));
-      expect(schemaOf(s)).toBe(SCHEMA_VERSION);
+      expect(schemaOf(s)).toBe(SETTINGS_SCHEMA);
       // Taken back, it is what they have.
       while (s.canUndo) expect(s.undo().changed).toBe(true);
       expect(clipOf(s)).toMatchObject({

@@ -6,7 +6,7 @@ import {
   MAIN_NAME,
   ProjectStore,
   addTrack,
-  SCHEMA_VERSION,
+  SETTINGS_SCHEMA,
   applyEdits,
   changeFrameRate,
   framesToSeconds,
@@ -76,7 +76,7 @@ describe('a compound clip in the document', () => {
     s.commit([{ op: 'addSequence', sequence: info('X', 'Titles', 1234) }]);
     expect(mapOf(s, 'sequences').toJSON()).toEqual({ X: { name: 'Titles', createdAt: 1234 } });
     expect(mapOf(s, 'seqTracks').size).toBe(0);
-    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(s)).toBe(SETTINGS_SCHEMA);
     expect(s.get().sequences.X).toEqual({
       id: 'X',
       name: 'Titles',
@@ -92,10 +92,10 @@ describe('a compound clip in the document', () => {
     expect(s.undo()).toEqual({ changed: true, dropped: 0 });
     expect(mapOf(s, 'sequences').size).toBe(0);
     expect(Object.keys(s.get().sequences)).toEqual([MAIN]);
-    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(s)).toBe(SETTINGS_SCHEMA);
     expect(s.redo()).toEqual({ changed: true, dropped: 0 });
     expect(s.get().sequences.X).toMatchObject({ id: 'X', name: 'Titles', createdAt: 1234 });
-    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(s)).toBe(SETTINGS_SCHEMA);
   });
 
   it('says so once: the next compound clip leaves what the document says of itself alone', () => {
@@ -106,7 +106,7 @@ describe('a compound clip in the document', () => {
     s.commit([{ op: 'addSequence', sequence: info('Y') }]);
     s.commit([{ op: 'addSequence', sequence: info('X', 'Again', 5) }]);
     expect(written).toBe(1);
-    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(s)).toBe(SETTINGS_SCHEMA);
     // Added a second time it has the new name, and is the entry it was.
     expect(mapOf(s, 'sequences').toJSON()).toEqual({
       X: { name: 'Again', createdAt: 5 },

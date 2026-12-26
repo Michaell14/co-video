@@ -169,7 +169,8 @@ export type BlendMode =
   | 'color'
   | 'luminosity';
 
-export type FitMode = 'contain' | 'cover' | 'stretch' | 'none';
+/** `blur` is `contain` on a blurred copy of the picture that fills the frame. */
+export type FitMode = 'contain' | 'cover' | 'stretch' | 'none' | 'blur';
 
 export type ParamValue = number | boolean | string | number[];
 

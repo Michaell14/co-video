@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
+  FILE_SCHEMA,
   MAIN,
   ProjectStore,
   SCHEMA_VERSION,
+  SETTINGS_SCHEMA,
   makeClip,
   makeTrack,
   parseProjectFile,
@@ -151,7 +153,7 @@ describe('a project file with compound clips', () => {
     to.replaceAll(parseProjectFile(text)!);
     expect(to.root()).toEqual(s.root());
     expect(hidden(to)).toEqual([]);
-    expect(schemaOf(to)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(to)).toBe(SETTINGS_SCHEMA);
     wellFormed(to);
     expect(parseProjectFile(serializeProject(to.get()))).toEqual(s.root());
   });
@@ -165,7 +167,7 @@ describe('a project file with compound clips', () => {
     expect(fileOf(serializeProject(s.get())).schema).toBe(2);
     s.undo();
     // The document goes on saying that it has had compound clips. The file says what it holds.
-    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(s)).toBe(SETTINGS_SCHEMA);
     const after = serializeProject(s.get());
     expect(fileOf(after).schema).toBe(1);
     expect(Object.keys(fileOf(after).project)).toEqual(Object.keys(fileOf(before).project));
@@ -237,10 +239,10 @@ describe('a project file that someone else wrote', () => {
   it('is refused with the reason: made by a newer version, or no project file at all', () => {
     const { s } = compounds();
     const { project } = fileOf(serializeProject(s.root()));
-    const newer = whyNotRead(file(project, 3));
+    const newer = whyNotRead(file(project, FILE_SCHEMA + 1));
     expect(newer).toContain('newer version of Tandem');
     for (const format of ['tandem-project', 'tandem-project-2', 'tandem-project-3']) {
-      const text = JSON.stringify({ format, schema: 3, project });
+      const text = JSON.stringify({ format, schema: FILE_SCHEMA + 1, project });
       expect(parseProjectFile(text)).toBeNull();
       expect(whyNotRead(text)).toBe(newer);
     }
@@ -250,8 +252,8 @@ describe('a project file that someone else wrote', () => {
       'null',
       '[]',
       '7',
-      '{"schema":3}',
-      JSON.stringify({ format: 'other', schema: 3, project }),
+      `{"schema":${FILE_SCHEMA + 1}}`,
+      JSON.stringify({ format: 'other', schema: FILE_SCHEMA + 1, project }),
       JSON.stringify({ format: 'tandem-project', schema: 1 }),
       JSON.stringify({ format: 'tandem-project-7', schema: 1, project }),
     ]) {
@@ -263,11 +265,13 @@ describe('a project file that someone else wrote', () => {
   it('is not read when it is of a layout newer than this code knows', () => {
     const { s } = compounds();
     const { project } = fileOf(serializeProject(s.get()));
-    expect(parseProjectFile(file(project, 2))).toEqual(s.root());
-    for (const schema of [3, 2.5, 2.000001, 99, 1e308])
+    // No file says 3, and one that does is read: every layout up to the newest is known.
+    for (const schema of [2, 3, FILE_SCHEMA])
+      expect(parseProjectFile(file(project, schema))).toEqual(s.root());
+    for (const schema of [FILE_SCHEMA + 1, FILE_SCHEMA + 0.5, FILE_SCHEMA + 0.000001, 99, 1e308])
       expect(parseProjectFile(file(project, schema))).toBeNull();
     // What is no number names no layout, and the file is read for what it holds.
-    for (const schema of [undefined, null, '3', 'two', true, {}, [], 1, 0, -1]) {
+    for (const schema of [undefined, null, `${FILE_SCHEMA + 1}`, 'five', true, {}, [], 1, 0, -1]) {
       expect(parseProjectFile(file(project, schema))).toEqual(s.root());
     }
   });
@@ -294,7 +298,7 @@ describe('a project file that someone else wrote', () => {
       expect(read).toEqual(plain);
       expect(Object.keys(read.sequences)).toEqual([MAIN]);
     }
-    expect(parseProjectFile(file(project, 3))).toBeNull();
+    expect(parseProjectFile(file(project, FILE_SCHEMA + 1))).toBeNull();
     expect(parseProjectFile(JSON.stringify({ format: 'other', schema: 2, project }))).toBeNull();
     expect(parseProjectFile('{')).toBeNull();
   });
@@ -460,25 +464,26 @@ describe('a document that says how it is laid out', () => {
     ]);
     expect(schemaOf(s)).toBe(1);
     s.commit([{ op: 'addSequence', sequence: { id: 'X', name: 'First', createdAt: 0 } }]);
-    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(s)).toBe(SETTINGS_SCHEMA);
     expect(s.newer).toBe(false);
     s.undo();
     expect(Object.keys(s.get().sequences)).toEqual([MAIN]);
-    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(s)).toBe(SETTINGS_SCHEMA);
     s.commit([{ op: 'removeSequence', id: 'X' }]);
-    expect(schemaOf(s)).toBe(SCHEMA_VERSION);
+    expect(schemaOf(s)).toBe(SETTINGS_SCHEMA);
     expect(s.newer).toBe(false);
   });
 
   it('is raised by a compound clip in a document that says nothing, or nonsense, and left when it says more', () => {
     for (const [was, is] of [
-      [undefined, SCHEMA_VERSION],
-      [0, SCHEMA_VERSION],
-      [-5, SCHEMA_VERSION],
-      ['1', SCHEMA_VERSION],
-      [null, SCHEMA_VERSION],
-      [Number.NaN, SCHEMA_VERSION],
-      [2, SCHEMA_VERSION],
+      [undefined, SETTINGS_SCHEMA],
+      [0, SETTINGS_SCHEMA],
+      [-5, SETTINGS_SCHEMA],
+      ['1', SETTINGS_SCHEMA],
+      [null, SETTINGS_SCHEMA],
+      [Number.NaN, SETTINGS_SCHEMA],
+      [2, SETTINGS_SCHEMA],
+      [SETTINGS_SCHEMA, SETTINGS_SCHEMA],
       [SCHEMA_VERSION, SCHEMA_VERSION],
     ] as const) {
       const s = open(5);
@@ -503,7 +508,7 @@ describe('a document that says how it is laid out', () => {
     b.commit(add('Y'));
     sync(a, b);
     for (const s of [a, b, fork(a, 30)]) {
-      expect(schemaOf(s)).toBe(SCHEMA_VERSION);
+      expect(schemaOf(s)).toBe(SETTINGS_SCHEMA);
       expect(s.newer).toBe(false);
       expect(Object.keys(s.get().sequences).sort()).toEqual(['X', 'Y', MAIN].sort());
     }
