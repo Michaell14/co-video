@@ -175,10 +175,11 @@ describe('the commands', () => {
     expect(ui().selectedTransition).toEqual({ clipId: 's2', side: 'in' });
     expect(said()).toEqual([]);
     // Again: it is there, and keeps what it is.
-    ui().set({ crossfadeSeconds: 1, selection: ['s2'] });
+    ui().set({ crossfadeSeconds: 1, selectedTransition: null, selection: ['s2'] });
     cmd.addDefaultTransition();
     expect(lengths(store.get())).toEqual({ s2: 6 });
     expect(ui().selectedTransition).toEqual({ clipId: 's2', side: 'in' });
+    expect(said()).toEqual([]);
     store.undo();
     expect(lengths(store.get())).toEqual({});
   });
