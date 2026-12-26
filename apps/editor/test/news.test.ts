@@ -60,6 +60,7 @@ describe('news of what somebody did', () => {
 
   it('is heard once from each, however often their pointer moves, and after a reconnection', () => {
     const item: PresenceNews = { id: 'n1', kind: 'restored', name: 'Rough cut' };
+    now(person('Bo', 2));
     now(person('Bo', 2, { news: [item] }));
     now(person('Bo', 2, { news: [item], playhead: 4 }));
     now();
@@ -70,7 +71,17 @@ describe('news of what somebody did', () => {
     expect(hear).toHaveBeenCalledTimes(2);
   });
 
+  it('is no news to somebody who came after it', () => {
+    const before: PresenceNews = { id: 'n1', kind: 'restored', name: 'Rough cut' };
+    now(person('Bo', 2, { news: [before] }));
+    now(person('Bo', 2, { news: [before], playhead: 4 }));
+    expect(hear).not.toHaveBeenCalled();
+    now(person('Bo', 2, { news: [before, { ...before, id: 'n2' }] }));
+    expect(hear).toHaveBeenCalledOnce();
+  });
+
   it('is not believed of somebody who cannot change the project', () => {
+    now(person('Ada', 1));
     const item: PresenceNews = { id: 'n1', kind: 'replaced', name: 'Nonsense' };
     now(
       person('Vic', 2, { role: 'viewer', news: [item] }),

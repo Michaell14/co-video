@@ -604,6 +604,8 @@ describe('a compound clip that stops existing while it is open', () => {
       'The compound clip was removed. You are back on the main timeline.',
     );
     expect(removedNotice('Scene')).toBe('Scene was removed. You are back on the main timeline.');
+    expect(removedNotice('Scene', true, 'Ada')).toBe('Ada removed “Scene”.');
+    expect(removedNotice(undefined, true, 'Ada')).toBe('Ada removed the compound clip.');
   });
 });
 

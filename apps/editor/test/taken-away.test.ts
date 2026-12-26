@@ -14,7 +14,7 @@ import {
 } from '@tandem/core';
 import type { RemotePeer } from '../src/session/presence';
 import { enterSequence, followSequences } from '../src/state/sequences';
-import { lettingGo, NAME_WAIT_MS, watchTaken } from '../src/state/takenAway';
+import { lettingGo, NAME_WAIT_MS, TOGETHER_MOST_MS, TOGETHER_MS, watchTaken } from '../src/state/takenAway';
 import { useUI } from '../src/state/ui';
 import { setTimelineWidth } from '../src/state/view';
 import { toast } from '../src/ui/core';
@@ -28,6 +28,8 @@ vi.mock('../src/ui/core', async (original) => ({
 
 const ui = () => useUI.getState();
 const said = (): string[] => vi.mocked(toast).mock.calls.map(([text]) => String(text));
+/** Nothing more goes with what has gone: it is time to say so. */
+const settle = (): void => void vi.advanceTimersByTime(TOGETHER_MS);
 const fresh = {
   seqPath: [],
   selection: [],
@@ -124,7 +126,7 @@ afterEach(() => {
 });
 
 describe('what somebody else takes away', () => {
-  it('is said at once, by name, when they had it in hand here, and only then', () => {
+  it('is said by name, when they had it in hand here, and only then', () => {
     const { ada, took, stop } = together();
     ui().set({ selection: ['a'] });
     // Nobody has the title in hand: neither side says a word.
@@ -132,6 +134,7 @@ describe('what somebody else takes away', () => {
     expect(took).not.toHaveBeenCalled();
     ada.commit([{ op: 'removeClip', id: 'a' }]);
     expect(took).toHaveBeenCalledExactlyOnceWith(['a']);
+    settle();
     expect(said()).toEqual(['Ada removed “dusk.mp4”.']);
     vi.advanceTimersByTime(5000);
     expect(said()).toHaveLength(1);
@@ -139,10 +142,12 @@ describe('what somebody else takes away', () => {
     ada.undo();
     expect(ui().selection).toEqual(['a']);
     ada.redo();
+    settle();
     expect(said()).toHaveLength(2);
     stop();
     ada.undo();
     ada.redo();
+    settle();
     expect(said()).toHaveLength(2);
   });
 
@@ -154,13 +159,68 @@ describe('what somebody else takes away', () => {
       { op: 'removeClip', id: 'cap' },
       { op: 'removeClip', id: 't' },
     ]);
+    settle();
     expect(said()).toEqual(['Ada removed 2 clips you had selected.']);
+  });
+
+  it('is one notice for ten changes in a second, and does not wait for ever for more', () => {
+    const { ada } = together();
+    const ids = Array.from({ length: 30 }, (_, i) => `s${i}`);
+    ada.commit(
+      ids.map((id, i) => ({
+        op: 'addClip',
+        clip: { ...ada.get().clips.a, id, name: id, start: 2000 + 100 * i },
+      })),
+    );
+    ui().set({ selection: ids });
+    for (const id of ids.slice(0, 10)) {
+      ada.commit([{ op: 'removeClip', id }]);
+      vi.advanceTimersByTime(90);
+    }
+    settle();
+    expect(said()).toEqual(['Ada removed 10 clips you had selected.']);
+    vi.mocked(toast).mockClear();
+    for (const id of ids.slice(10)) {
+      ada.commit([{ op: 'removeClip', id }]);
+      vi.advanceTimersByTime(200);
+    }
+    settle();
+    expect(TOGETHER_MOST_MS).toBe(1000);
+    expect(said()).toHaveLength(4);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('is not said of what is back before a word was lost about it', () => {
+    const { ada } = together();
+    ui().set({ selection: ['a'] });
+    ada.commit([{ op: 'removeClip', id: 'a' }]);
+    ada.undo();
+    vi.advanceTimersByTime(5000);
+    expect(said()).toEqual([]);
+  });
+
+  it('says what became of most of it, and counts files as files', () => {
+    const { ada } = together();
+    ada.commit([{ op: 'addClip', clip: { ...ada.get().clips.a, id: 'a2', name: 'dawn.mp4', start: 3000 } }]);
+    ui().set({ selection: ['a', 'cap', 'a2'] });
+    ada.commit([{ op: 'removeClip', id: 'a' }]);
+    compound(ada, ['cap', 'a2'], 'Words');
+    settle();
+    expect(said()).toEqual(['Ada put 2 clips you had selected inside “Words”.']);
+    vi.mocked(toast).mockClear();
+
+    ada.commit([{ op: 'addAsset', asset: { ...ada.get().assets.spare, id: 'more', name: 'more.mp4' } }]);
+    ui().set({ selection: [], poolSelection: ['spare', 'more'] });
+    for (const id of ['spare', 'more']) ada.commit([{ op: 'removeAsset', id }]);
+    settle();
+    expect(said()).toEqual(['Ada removed 2 files from the project.']);
   });
 
   it('says what became of a clip that is not lost, and leads to it', () => {
     const { ada, bo, host } = together();
     ui().set({ selection: ['cap'] });
     const made = compound(ada, ['cap'], 'Words').seq;
+    settle();
     expect(said()).toEqual(['Ada put “Outside” inside “Words”.']);
     const action = vi.mocked(toast).mock.calls[0][2]!;
     expect(action.label).toBe('Show');
@@ -171,6 +231,7 @@ describe('what somebody else takes away', () => {
     // And back onto the main timeline while they are inside.
     vi.mocked(toast).mockClear();
     ada.commit([{ op: 'updateClip', id: 'cap', patch: { trackId: 'v1' } }]);
+    settle();
     const [text, , back] = vi.mocked(toast).mock.calls.find(([t]) => t.startsWith('Ada'))!;
     expect(text).toBe('Ada took “Outside” out of “Words”.');
     back!.run();
@@ -186,15 +247,18 @@ describe('what somebody else takes away', () => {
     const apart = takeApart(ada.get(), pic);
     if (isRefused(apart)) throw new Error(apart.refused);
     ada.commit(apart.edits);
+    settle();
     expect(said()).toEqual(['Ada took “Scene” apart.']);
     vi.mocked(toast).mock.calls[0][2]!.run();
     expect([...ui().selection].sort()).toEqual([...apart.created].sort());
 
     // Deleted as a whole it is removed.
     ada.undo();
+    settle();
     vi.mocked(toast).mockClear();
     ui().set({ selection: halves.map((c) => c.id) });
     ada.commit(halves.map((c) => ({ op: 'removeClip' as const, id: c.id })));
+    settle();
     expect(said()).toEqual(['Ada removed “Scene”.']);
   });
 
@@ -202,7 +266,9 @@ describe('what somebody else takes away', () => {
     const { ada } = together();
     ui().set({ selection: ['cap'], sourceAsset: 'spare' });
     ada.commit([{ op: 'removeTrack', id: 'v1' }]);
+    settle();
     ada.commit([{ op: 'removeAsset', id: 'spare' }]);
+    settle();
     expect(said()).toEqual([
       'Ada removed the track of “Outside”.',
       'Ada removed “spare.mp4” from the project.',
@@ -215,7 +281,7 @@ describe('what somebody else takes away', () => {
     ui().set({ selection: ['t'] });
     ada.commit(deleteSequence(ada.get(), seq));
     vi.advanceTimersByTime(5000);
-    expect(said()).toEqual(['Scene was removed. You are back on the main timeline.']);
+    expect(said()).toEqual(['Ada removed “Scene”. You are back on the main timeline.']);
   });
 
   it('is left to what says that a version was restored', () => {
@@ -228,6 +294,7 @@ describe('what somebody else takes away', () => {
     ada.undo();
     // That was then. What goes later goes by itself.
     ada.redo();
+    settle();
     expect(said()).toEqual(['Ada removed “dusk.mp4”.']);
   });
 
@@ -268,6 +335,7 @@ describe('what somebody else takes away', () => {
     const { ada } = together({ self: 'ada' });
     ui().set({ selection: ['a'] });
     ada.commit([{ op: 'removeClip', id: 'a' }]);
+    settle();
     expect(said()).toEqual(['You removed “dusk.mp4” in another tab.']);
   });
 

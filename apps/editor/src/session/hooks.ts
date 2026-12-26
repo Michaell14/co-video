@@ -158,13 +158,13 @@ export function useThrottledFrame(hz = 8): number {
 
 export type { RemotePeer } from './presence';
 
-/** The other people in the project, as `readPresence` made sense of what they announce. */
 /** The files others are sending at this moment, by asset (see `Arriving`). */
 export function useArriving(): ReadonlyMap<ID, Arrival> {
   const { arriving } = useSession();
   return useSyncExternalStore(arriving.subscribe, arriving.get);
 }
 
+/** The other people in the project, as `readPresence` made sense of what they announce. */
 export function usePeers(): RemotePeer[] {
   const s = useSession();
   return useSyncExternalStore(s.peers.subscribe, s.peers.get);

@@ -1,10 +1,10 @@
 /** Why the text field of a title went away from under someone who was typing into it. */
 import { findClip, MAIN, type ID } from '@tandem/core';
 import { currentSession } from '../session/hooks';
+import { takenBy } from '../session/news';
 import { refusalNotice } from './access';
 import { LOCKED_TRACK } from './commands';
 import { timelineName } from './sequences';
-import { takenBy } from './takenAway';
 import { useUI } from './ui';
 
 /**

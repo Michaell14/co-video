@@ -10,17 +10,16 @@
 import type * as Y from 'yjs';
 import {
   calledIn,
-  canEdit,
   findClip,
   isCompound,
   isRefused,
   MAIN,
   takeApart,
   type ID,
-  type PresenceNews,
   type Project,
   type ProjectStore,
 } from '@tandem/core';
+import { takenBy } from '../session/news';
 import type { PeerList, RemotePeer } from '../session/presence';
 import { toast } from '../ui/core';
 import { lossIsTold } from '../ui/strayKeys';
@@ -38,6 +37,10 @@ export interface TakenHost extends SequenceHost {
   took(ids: ID[]): void;
 }
 
+/** What goes within this long of what went before it is told of with it, in one notice… */
+export const TOGETHER_MS = 250;
+/** …and nothing waits longer than this for more to go. */
+export const TOGETHER_MOST_MS = 1000;
 /** How long the name of whoever did it is waited for, when the change arrives ahead of it. */
 export const NAME_WAIT_MS = 600;
 /** For how long after everything was replaced clips that are gone are gone because of that. */
@@ -56,12 +59,6 @@ export function lettingGo(hold: Hold): () => void {
   return () => void holds.delete(hold);
 }
 
-/** Whoever is telling right now that they took `id`, by name; null when nobody is. */
-export function takenBy(peers: readonly RemotePeer[], id: ID): RemotePeer | null {
-  const took = (item: PresenceNews): boolean => item.kind === 'took' && item.ids.includes(id);
-  return peers.find((peer) => canEdit(peer.role) && peer.news?.some(took)) ?? null;
-}
-
 type Fate =
   | { kind: 'removed' | 'track' | 'file' }
   /** A compound clip that was taken apart into `clips`. */
@@ -71,6 +68,11 @@ interface Gone {
   id: ID;
   name: string;
   fate: Fate;
+}
+/** Something that is gone and has not been told of yet: from which project, and by whom. */
+interface Loss extends Gone {
+  was: Project;
+  by: RemotePeer | null;
 }
 
 /** The clips a compound clip was taken apart into, or null when that is not what became of it. */
@@ -106,12 +108,14 @@ export function goneFrom(
 
 /** What is said of it: `who` did it to `gone`, on the timeline that `was` shows. */
 export function goneNotice(host: SequenceHost, who: string, was: Project, gone: readonly Gone[]): Notice {
-  const [{ fate }] = gone;
-  // Several can have gone in different ways. What is said is what became of most, and first.
+  // Several can have gone in different ways. What is said is what became of most, or of the first.
+  const count = (kind: Fate['kind']): number => gone.filter((g) => g.fate.kind === kind).length;
+  const { fate } = gone.reduce((a, b) => (count(b.fate.kind) > count(a.fate.kind) ? b : a));
   const alike = gone.filter((g) => g.fate.kind === fate.kind);
   // The picture and the sound of one shot go by one name, and are one thing to whoever had it.
   const names = new Set(alike.map((g) => g.name));
-  const what = names.size > 1 ? `${alike.length} clips you had selected` : `“${alike[0].name}”`;
+  const one = names.size === 1;
+  const what = one ? `“${alike[0].name}”` : `${alike.length} clips you had selected`;
   const show = (ids: ID[]) => ({ label: 'Show', run: () => void showClips(host, ids) });
   const there = alike.map((g) => g.id);
   switch (fate.kind) {
@@ -120,7 +124,7 @@ export function goneNotice(host: SequenceHost, who: string, was: Project, gone: 
     case 'track':
       return { text: `${who} removed the track of ${what}.` };
     case 'file':
-      return { text: `${who} removed ${what} from the project.` };
+      return { text: `${who} removed ${one ? what : `${alike.length} files`} from the project.` };
     case 'inside':
       return {
         text: `${who} put ${what} inside “${timelineName(host.store.get(), fate.seq)}”.`,
@@ -139,7 +143,6 @@ export function goneNotice(host: SequenceHost, who: string, was: Project, gone: 
  */
 export function watchTaken(host: TakenHost): () => void {
   let before: { project: Project; held: ID[] } | null = null;
-  const waiting = new Set<() => void>();
   /** News that everything was replaced, and when it was last heard for the first time. */
   const replaced = new Set<ID>();
   let sweptAt = -Infinity;
@@ -154,25 +157,48 @@ export function watchTaken(host: TakenHost): () => void {
   /** Whether that was just now: it is told by itself, and not clip by clip. */
   const swept = (): boolean => performance.now() - sweptAt < SWEEP_MS;
 
-  const say = (was: Project, gone: Gone[]): void => {
-    const stop = (): void => {
-      clearTimeout(timer);
-      off();
-      waiting.delete(stop);
-    };
-    const look = (last: boolean): void => {
-      const by = takenBy(host.peers.get(), gone[0].id);
-      if (!swept() && !by && !last) return;
-      stop();
-      if (swept()) return;
-      const own = by?.user.id === host.self.id;
-      const { text, action } = goneNotice(host, own ? 'You' : (by?.user.name ?? 'Somebody'), was, gone);
+  /** What is still to be told of, and when the first and the last of it went. */
+  let losses: Loss[] = [];
+  let firstAt = 0;
+  let lastAt = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Tell of what has gone once nothing more goes with it, and it is known who did it. */
+  const look = (): void => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (swept()) losses = [];
+    if (!losses.length) return;
+    const peers = host.peers.get();
+    for (const loss of losses) loss.by ??= takenBy(peers, loss.id);
+    const settled = Math.min(lastAt + TOGETHER_MS, firstAt + TOGETHER_MOST_MS);
+    const due = losses.some((loss) => !loss.by) ? Math.max(settled, firstAt + NAME_WAIT_MS) : settled;
+    const now = performance.now();
+    if (now < due) {
+      timer = setTimeout(look, due - now);
+      return;
+    }
+    const project = host.store.get();
+    // Whoever took it may have given it back by now.
+    const gone = losses.filter(({ id, was, fate }) =>
+      fate.kind === 'file' ? !Object.hasOwn(project.assets, id) : findClip(project, id)?.seq !== was.seq,
+    );
+    losses = [];
+    for (const who of new Set(gone.map(({ by }) => by?.user.id))) {
+      const theirs = gone.filter(({ by }) => by?.user.id === who);
+      const own = who === host.self.id;
+      const name = own ? 'You' : (theirs[0].by?.user.name ?? 'Somebody');
+      const { text, action } = goneNotice(host, name, theirs[0].was, theirs);
       toast(own ? text.replace(/\.$/, ' in another tab.') : text, 'info', action);
-    };
-    const timer = setTimeout(() => look(true), NAME_WAIT_MS);
-    const off = host.peers.subscribe(() => look(false));
-    waiting.add(stop);
-    look(false);
+    }
+  };
+  const note = (was: Project, gone: readonly Gone[]): void => {
+    lastAt = performance.now();
+    if (!losses.length) firstAt = lastAt;
+    const peers = host.peers.get();
+    // The name is asked for now: news is said for some seconds, and only so much of it.
+    losses.push(...gone.map((g) => ({ ...g, was, by: takenBy(peers, g.id) })));
+    look();
   };
 
   const onBefore = (tr: Y.Transaction): void => {
@@ -198,8 +224,11 @@ export function watchTaken(host: TakenHost): () => void {
         const place = findClip(was, id);
         return place !== null && findClip(now, id)?.seq !== place.seq;
       });
-      const files = Object.keys(was.assets).filter((id) => !Object.hasOwn(now.assets, id));
-      if (host.peers.get().length && taken.length + files.length) host.took([...taken, ...files]);
+      // And what they may have open: a file, or the inside of a compound clip.
+      const gone = (of: object, left: object): ID[] =>
+        of === left ? [] : Object.keys(of).filter((id) => !Object.hasOwn(left, id));
+      taken.push(...gone(was.assets, now.assets), ...gone(was.sequences, now.sequences));
+      if (host.peers.get().length && taken.length) host.took(taken);
       return;
     }
     // Where the whole timeline that was open has gone, that is what is said (`followSequences`).
@@ -215,17 +244,20 @@ export function watchTaken(host: TakenHost): () => void {
         if (Object.hasOwn(was.assets, id) && !Object.hasOwn(now.assets, id))
           gone.push({ id, name: was.assets[id].name, fate: { kind: 'file' } });
     // Whoever was typing into the title is told where they typed, with what their keys do now.
-    if (gone.length && !(gone.length === 1 && lossIsTold(document.activeElement))) say(was, gone);
+    if (gone.length && !(gone.length === 1 && lossIsTold(document.activeElement))) note(was, gone);
   };
 
   listen();
-  const deaf = host.peers.subscribe(listen);
+  const deaf = host.peers.subscribe(() => {
+    listen();
+    look();
+  });
   host.doc.on('beforeTransaction', onBefore);
   host.doc.on('afterTransaction', onAfter);
   return () => {
     host.doc.off('beforeTransaction', onBefore);
     host.doc.off('afterTransaction', onAfter);
     deaf();
-    for (const stop of waiting) stop();
+    if (timer) clearTimeout(timer);
   };
 }
