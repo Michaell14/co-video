@@ -135,6 +135,25 @@ interface Hole extends PictureLoss {
  */
 const tolerance = (s: VideoSample): number => Math.min(0.002, Math.max(s.duration, 0.004) * 0.33);
 
+/**
+ * How much later in the file (seconds) a frame lies than `s` says, for a file of `OpenMedia.inOrder`. What reads the file
+ * takes the first frame that is decoded for that of the first packet, the second for that of the second,
+ * and so on: that mends files whose packets do not say when they are shown. A decoder that passes over
+ * a packet, because it is damaged or has no picture to show, then moves every frame behind it. The
+ * frame itself still knows its time.
+ */
+function lateness(s: VideoSample): number {
+  const by = (s.toCanvasImageSource() as VideoFrame).timestamp / 1e6 - s.timestamp;
+  // A frame counts in microseconds, so a time that fits is left as it is.
+  return by > 0.001 ? by : 0;
+}
+
+/**
+ * Some encoders write pictures that are never shown, only drawn on by others, as packets of their own.
+ * Those lie this close (seconds) to the frame before or behind them.
+ */
+const UNSHOWN = 0.004;
+
 /** Where the picture of `s` ends. Some containers give the last frames of a cluster no duration. */
 const endOf = (s: VideoSample): number => s.timestamp + Math.max(s.duration, 0.001);
 
@@ -212,6 +231,8 @@ class VideoCursor {
   private holes: Hole[] = [];
   /** Going backwards: the run being decoded in front of `buffer`, and where it starts. */
   private incoming: { from: number; frames: VideoSample[] } | null = null;
+  /** The frame that came last from the decoder had to be put later than it said: see `lateness`. */
+  private displaced = false;
   /** Start of a buffer in front of which no run could be had: there is none, or it does not decode. */
   private floor = -1;
   private pumpId = 0;
@@ -434,7 +455,8 @@ class VideoCursor {
 
   /** The stretch without a picture that `t` lies in, if it is in one. */
   private holeAt(t: number): Hole | null {
-    for (const h of this.holes) if (t >= h.from - EPS && t + 0.002 < h.to) return h;
+    // Both ends as `covers` has them: a time that no frame covers any more has to lie in the hole.
+    for (const h of this.holes) if (t + 0.002 >= h.from && t + 0.002 < h.to) return h;
     return null;
   }
 
@@ -516,8 +538,12 @@ class VideoCursor {
       return;
     }
     // A seek is already in flight and has not produced anything yet: let it land first so fast
-    // scrubbing always shows *something*. The pump re-checks `want` when its first frame arrives.
-    if (this.pumping && this.buffer.length === 0 && performance.now() - this.pumpStartedAt < 300) return;
+    // scrubbing always shows *something*. The pump re-checks `want` when its first frame arrives, and
+    // when it finds that there is none. It may have found that already, and wait for the playhead.
+    if (this.pumping && this.buffer.length === 0 && performance.now() - this.pumpStartedAt < 300) {
+      this.resume?.();
+      return;
+    }
     if (performance.now() < this.holdUntil) return;
     this.startPump(t);
   }
@@ -632,7 +658,7 @@ class VideoCursor {
 
   /** Frames from `from` on, in presentation order and on this clip's time base, while pump `id` is current. */
   private async *frames(id: number, from: number, until = Infinity): AsyncGenerator<VideoSample, void> {
-    const offset = this.media!.videoStart;
+    const { videoStart: offset, inOrder } = this.media!;
     this.expect(id);
     try {
       for await (const sample of this.sink!.samples(from + offset, until + offset)) {
@@ -642,7 +668,9 @@ class VideoCursor {
           return;
         }
         this.expect(null);
-        sample.setTimestamp(sample.timestamp - offset);
+        const late = inOrder ? lateness(sample) : 0;
+        this.displaced = late > 0;
+        sample.setTimestamp(sample.timestamp + late - offset);
         if (this.raw && !this.rawBroken) {
           await this.capturePlanes(sample);
           if (id !== this.pumpId || this.disposed) {
@@ -687,28 +715,50 @@ class VideoCursor {
    */
   private async pump(id: number, from: number): Promise<void> {
     const current = () => id === this.pumpId && !this.disposed;
+    const asked = this.want;
     let start = from;
     /** The stretch behind which this start was put, until it gives a frame. */
     let hole = null as Hole | null;
     /** A key frame that gives nothing, while the last good frame in front of it is looked for. */
     let dead = null as Hole | null;
+    /** Something was left out where this began, so it was begun again in front of that. */
+    let steppedBack = false;
     for (;;) {
       this.pumpFrom = start;
       this.pumpTo = Math.max(this.pumpTo, start);
       let delivered = false;
       let failure: { err: unknown } | null = null;
+      /** Where to start instead, to see what there is in front of `start`. */
+      let earlier: number | null = null;
       try {
         for await (const sample of this.frames(id, start)) {
           if (!delivered && start + tolerance(sample) < sample.timestamp) {
             // A frame is on screen at any time from the first on, so what should be there has been
-            // left out: a key frame can be so damaged that it is not taken for one any more.
-            hole = { ...hole, from: hole?.from ?? (await this.keyAt(start)), to: sample.timestamp };
+            // left out: a key frame can be so damaged that it is not taken for one any more, or the
+            // decoder has passed over a packet. What stays up there is the last good frame in front
+            // of it, and from there on it shows how much is missing.
+            const key: number = hole?.from ?? (await this.keyAt(start));
+            const front = hole || key < start - EPS ? key : await this.keyAt(key - 0.001);
             if (!current()) {
               sample.close();
               return;
             }
+            if (!hole && !steppedBack && front < start - EPS) {
+              sample.close();
+              earlier = front;
+              break;
+            }
+            hole = { ...hole, from: key, to: sample.timestamp };
             this.holes = [];
             this.passOver(hole);
+          }
+          if (delivered && (this.displaced || steppedBack)) {
+            const from = await this.passedOver(this.buffer[this.buffer.length - 1], sample.timestamp);
+            if (!current()) {
+              sample.close();
+              return;
+            }
+            if (from !== null) this.passOver({ from, to: sample.timestamp });
           }
           delivered = true;
           this.failures = 0;
@@ -739,6 +789,11 @@ class VideoCursor {
         failure = { err };
       }
       if (!current()) return;
+      if (earlier !== null) {
+        start = earlier;
+        steppedBack = true;
+        continue;
+      }
       if (delivered && !failure) {
         // That is the end of the file, unless there should be more of it.
         const cut = await this.cutOffAt();
@@ -817,7 +872,15 @@ class VideoCursor {
       // While frames are asked for in order it is known that the playhead will get there.
       const near = () => this.want >= to - (this.sequential && !this.reverse ? RESUME_LEAD : 0.1);
       this.pumpTo = Math.max(this.pumpTo, to);
-      while (current() && !near()) await this.resumed();
+      while (current()) {
+        // The playhead moved on while this was being found out, to where this pump does not lead.
+        if (this.want !== asked && !this.inRange(this.want)) {
+          this.startPump(this.want);
+          return;
+        }
+        if (near()) break;
+        await this.resumed();
+      }
       if (!current()) return;
       start = to;
     }
@@ -836,6 +899,21 @@ class VideoCursor {
     if (!this.holes.includes(hole)) this.holes.push(hole);
     const { unread, ...loss } = hole;
     if (!unread) this.losses.lose(this.assetId, loss);
+  }
+
+  /**
+   * Where the picture ends that `last` has, when the decoder passed over a packet between it and the
+   * frame at `next` without a word: what lies between them has no picture then. Null when there is none.
+   */
+  private async passedOver(last: VideoSample, next: number): Promise<number | null> {
+    const { timestamp } = last;
+    const from = endOf(last);
+    if (next <= from + tolerance(last)) return null;
+    const { video, videoStart } = this.media!;
+    const packet = await new EncodedPacketSink(video!)
+      .getPacket(next + videoStart - UNSHOWN, { metadataOnly: true })
+      .catch(() => null);
+    return packet && packet.timestamp - videoStart > timestamp + UNSHOWN ? from : null;
   }
 
   /** The key frame at which decoding begins for the frame at `t`. */
@@ -909,9 +987,13 @@ class VideoCursor {
     this.pumping = true;
     void (async () => {
       let complete = false;
+      let gap = false;
       try {
         for await (const sample of this.frames(id, run.from, until)) {
-          if (sample.timestamp >= until - EPS) {
+          const last = run.frames[run.frames.length - 1];
+          // Something is missing in the middle: that is for a pump to look into, and to note.
+          gap = !!last && this.displaced && (await this.passedOver(last, sample.timestamp)) !== null;
+          if (gap || id !== this.pumpId || sample.timestamp >= until - EPS) {
             sample.close();
             break;
           }
@@ -919,7 +1001,7 @@ class VideoCursor {
           // Too long a run loses its far end, and the next one starts that much sooner.
           if (run.frames.length > Math.min(take, this.limit)) run.frames.shift()!.close();
         }
-        complete = true;
+        complete = !gap;
       } catch (err) {
         if (id === this.pumpId && !this.disposed) {
           console.warn('[video] decode error', err);

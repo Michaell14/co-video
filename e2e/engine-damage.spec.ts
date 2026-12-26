@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { damaged, packetsOf } from './damage';
+import { damaged, packetsOf, rewritten, unshown } from './damage';
 import { FIXTURES, openLab } from './helpers';
 
 /**
@@ -73,21 +73,26 @@ async function openWith(page: Page, name: string, bad: Buffer): Promise<void> {
         /** Which frame of the good film this is: -1 for a picture that is none of them. */
         which: (px: Uint8Array): number => want.lastIndexOf(hash(px)),
         /** For every frame asked for, in that order, the one that is shown and what is said of it. */
-        async look(asked: number[], sequential: boolean) {
+        async look(asked: number[], sequential: boolean, direction = 1) {
           lab.init(320, 180);
           lab.sources.sequential = sequential;
+          lab.sources.direction = direction;
           const p = project('bad');
           const shown: number[] = [];
           const said: (string | null)[] = [];
           const started = performance.now();
+          let slowest = 0;
           for (const f of asked) {
+            const before = performance.now();
             const desc = core.resolveFrame(p, f);
             const [problem] = await lab.sources.prepare(p, desc, true);
             lab.compositor.render(p, desc, lab.sources, {});
+            slowest = Math.max(slowest, performance.now() - before);
             shown.push(kit.which(lab.compositor.readPixels()));
             said.push(problem ? `${problem.reason} ${problem.lost}${problem.cut ? ' cut' : ''}` : null);
           }
-          return { shown, said, ms: performance.now() - started, losses: lab.sources.losses.of('bad') };
+          const ms = performance.now() - started;
+          return { shown, said, ms, slowest, losses: lab.sources.losses.of('bad') };
         },
       };
       (window as any).kit = kit;
@@ -165,6 +170,140 @@ test('a damaged key frame costs the time until the next one, at the front of the
   expect(front.shown.slice(0, 30)).toEqual(whole(0, 30).map(() => -1));
   expect(front.losses).toMatchObject([{ from: 0 }]);
   expect(front.losses[0].to).toBeCloseTo(1, 3);
+});
+
+test('a key frame in one second after the other that does not decode holds nobody up', async ({ page }) => {
+  await openWith(
+    page,
+    'testsrc.mp4',
+    await damaged('testsrc.mp4', [
+      [1, 1.01],
+      [2, 2.01],
+    ]),
+  );
+  const r = await page.evaluate(async (all) => {
+    const { kit } = window as any;
+    const back = [...all].reverse();
+    return {
+      played: await kit.look(all, true),
+      back: await kit.look(back, false),
+      rewound: await kit.look(back, false, -1),
+      sought: await kit.look([100, 40, 95, 65, 5, 70, 29, 91], false),
+    };
+  }, whole());
+  for (const [way, { shown, said, slowest }] of Object.entries(r)) {
+    // An engine that waits for what does not come gives up on a frame after eight seconds.
+    expect(slowest, way).toBeLessThan(3000);
+    expect(new Set(said), way).toEqual(new Set([null, 'decode-error stretch']));
+    if (way === 'sought') continue;
+    const frames = way === 'played' ? shown : [...shown].reverse();
+    expect(frames.slice(90), way).toEqual(whole(90));
+    expect(frames.slice(0, 26), way).toEqual(whole(0, 26));
+  }
+  expect(r.sought.shown.filter((_: number, i: number) => ![1, 3, 5, 6].includes(i))).toEqual([
+    100, 95, 5, 91,
+  ]);
+
+  // Times in WebM are rounded: the last good frame of these ends a hair after the next is asked for.
+  await openWith(page, 'testsrc.webm', await damaged('testsrc.webm', [[1.36, 1.38]]));
+  for (const direction of [1, -1]) {
+    const { shown, slowest } = await page.evaluate(
+      ([back, direction]) => (window as any).kit.look(back, false, direction),
+      [whole().reverse(), direction] as const,
+    );
+    expect(slowest).toBeLessThan(3000);
+    expect(shown.reverse()).toEqual([...whole(0, 41), ...whole(41, 60).map(() => 40), ...whole(60)]);
+  }
+});
+
+test('a picture the decoder leaves out without a word costs that picture and no other', async ({ page }) => {
+  // One bit of the key frame at a second says now that it is not to be shown.
+  const file = await rewritten('testsrc.webm', (p, part) => [
+    part === 'video' && Math.abs(p.timestamp - 1) < 0.01 ? unshown(p) : p,
+  ]);
+  await openWith(page, 'testsrc.webm', file);
+  const r = await page.evaluate(async (all) => {
+    const { kit } = window as any;
+    const back = [...all].reverse();
+    const seeks = [30, 31, 29, 100, 30, 59];
+    return {
+      played: await kit.look(all, true),
+      back: await kit.look(back, false),
+      rewound: await kit.look(back, false, -1),
+      seeks,
+      sought: await kit.look(seeks, false),
+    };
+  }, whole());
+  const right = whole().map((f) => (f === 30 ? 29 : f));
+  expect(r.played.shown).toEqual(right);
+  expect(r.played.said).toEqual(whole().map((f) => (f === 30 ? 'decode-error stretch' : null)));
+  expect(r.played.losses).toEqual([{ from: expect.closeTo(1, 3), to: expect.closeTo(31 / 30, 2) }]);
+  for (const way of [r.back, r.rewound]) {
+    expect([...way.shown].reverse()).toEqual(right);
+    expect([...way.said].reverse()).toEqual(r.played.said);
+  }
+  expect(r.sought.shown).toEqual(r.seeks.map((f) => right[f]));
+});
+
+test('pictures a film holds only for others to build on do not put it out of step', async ({ page }) => {
+  // As encoders write them that look ahead: a picture that is never shown, in a packet of its own.
+  const file = await rewritten('testsrc.webm', (p, part) =>
+    part === 'video' && p.type === 'key' ? [unshown(p), p] : [p],
+  );
+  await openWith(page, 'testsrc.webm', file);
+  const r = await page.evaluate(async (all) => {
+    const { kit } = window as any;
+    return { played: await kit.look(all, true), sought: await kit.look([75, 0, 60, 119, 30, 31], false) };
+  }, whole());
+  expect(r.played.shown).toEqual(whole());
+  expect(r.played.said).toEqual(whole().map(() => null));
+  expect(r.played.losses).toEqual([]);
+  expect(r.sought.shown).toEqual([75, 0, 60, 119, 30, 31]);
+});
+
+test('sound behind a gap in the file comes when the file says, in the page and from the worker', async ({
+  page,
+}) => {
+  const file = await rewritten('testsrc.webm', (p, part) =>
+    part === 'audio' && p.timestamp > 1.39 && p.timestamp < 1.999 ? [] : [p],
+  );
+  await openWith(page, 'testsrc.webm', file);
+  const r = await page.evaluate(async (settings) => {
+    const { lab, kit } = window as any;
+    const out = await lab.exportBase64(kit.project('bad'), {
+      ...settings,
+      container: 'wav',
+      audioCodec: 'pcm-s16',
+      includeVideo: false,
+    });
+    const samples = await (await fetch(`data:audio/wav;base64,${out.base64}`)).arrayBuffer();
+    const { length, sampleRate, ...heard } = await new OfflineAudioContext(2, 1, 48000)
+      .decodeAudioData(samples)
+      .then((b) => ({ length: b.length, sampleRate: b.sampleRate, left: b.getChannelData(0) }));
+    const loud: boolean[] = [];
+    for (let at = 0; at + sampleRate / 10 <= length; at += sampleRate / 10)
+      loud.push(heard.left.subarray(at, at + sampleRate / 10).some((x) => Math.abs(x) > 0.02));
+
+    const media = await lab.library.open('bad');
+    const read = async (from: number, to?: number) => {
+      const times: number[] = [];
+      let end = 0;
+      for await (const wb of media.offPage.buffers(from, to)) {
+        times.push(wb.timestamp);
+        end = wb.timestamp + wb.duration;
+      }
+      return { first: times[0], end, count: times.length };
+    };
+    return { loud, warnings: out.warnings, whole: await read(0), behind: await read(2.05, 2.3) };
+  }, EXPORT);
+  // Silent for as long as there is nothing, and heard to the end.
+  expect(r.loud).toEqual(Array.from({ length: 40 }, (_, i) => i < 14 || i > 19));
+  expect(r.warnings).toEqual([]);
+  expect(r.whole.end).toBeCloseTo(4, 1);
+  // A decoder starts on packets from in front of the gap there, and still knows where it is.
+  expect(r.behind.first).toBeGreaterThan(2.02);
+  expect(r.behind.first).toBeLessThanOrEqual(2.05);
+  expect(r.behind.count).toBeGreaterThan(11);
 });
 
 test('the preview plays on past damage, knows where it is, and an export names it once', async ({ page }) => {

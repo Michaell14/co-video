@@ -57,6 +57,8 @@ export interface OpenMedia {
    */
   videoEnds: number | null;
   audioEnds: number | null;
+  /** The decoder of `video` gives the frames in the order of their packets, each with the time of its own. */
+  inOrder: boolean;
   local: boolean;
   /** The file it was opened from, when that is one of this device. */
   file?: Blob;
@@ -72,6 +74,9 @@ function disposeMedia(m: OpenMedia | null): void {
   m?.proxyInput?.dispose();
   m?.offPage?.close();
 }
+
+/** See `OpenMedia.inOrder`: what comes out of the decoders of H.264 and HEVC is in another order. */
+const IN_ORDER: ReadonlySet<string> = new Set(['vp8', 'vp9', 'av1']);
 
 /** A file's time zero in its own timestamps: see `OpenMedia.videoStart`. */
 async function originOf(video: InputVideoTrack | null, audio: InputAudioTrack | null): Promise<number> {
@@ -262,6 +267,7 @@ export class MediaLibrary {
       }
       if (!proxyInput) candidate.dispose();
     }
+    const codec = video ? await video.getCodec().catch(() => null) : null;
     const rotation = video ? await video.getRotation().catch(() => 0 as const) : 0;
     const audioStart = await originOf(original, audio);
     const videoStart = video === original ? audioStart : await originOf(video, null);
@@ -278,6 +284,7 @@ export class MediaLibrary {
       audioStart,
       videoEnds: videoEnds ?? loc.ends?.video ?? null,
       audioEnds: audioEnds ?? loc.ends?.audio ?? null,
+      inOrder: codec !== null && IN_ORDER.has(codec),
       local: !!loc.blob,
       ...(loc.blob && { file: loc.blob }),
       videoScale,

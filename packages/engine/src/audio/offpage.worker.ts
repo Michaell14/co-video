@@ -4,6 +4,7 @@
  */
 import { AudioSampleSink, type AudioSample, type Input, type InputAudioTrack } from 'mediabunny';
 import { inputFor } from '../media/input';
+import { overGaps } from './gaps';
 import { PIECES, type Answer, type Ask, type Decoded, type Errand, type Got, type Hello } from './offpage';
 
 /** Seconds of sound in one answer. */
@@ -13,6 +14,11 @@ const BATCH = 0.2;
  * page can get in one turn, and what a read holds back that the page has no use for yet.
  */
 const AHEAD = 20;
+
+const SAMPLES = {
+  move: (sample: AudioSample, to: number): void => sample.setTimestamp(to),
+  drop: (sample: AudioSample): void => sample.close(),
+};
 
 interface Port {
   postMessage(message: Answer | Hello | Errand, transfer?: Transferable[]): void;
@@ -129,7 +135,8 @@ export function serve(port: Port): (message: Ask) => void {
         if (reads.has(id)) port.postMessage({ read: id, sound, end: true, error: null, unopened: true });
         return;
       }
-      for await (const sample of new AudioSampleSink(track).samples(from, to)) {
+      const sink = new AudioSampleSink(track);
+      for await (const sample of overGaps(track, (a, b) => sink.samples(a, b), from, to, SAMPLES)) {
         if (reads.has(id)) sound.push(decoded(sample));
         seconds += sample.duration;
         sample.close();

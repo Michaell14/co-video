@@ -13,6 +13,7 @@ import { describeCause } from '../media/cause';
 import { CUT_SHORT, lastByIndex } from '../media/cutoff';
 import type { OpenMedia } from '../media/library';
 import { aacByBrowser, type AacByBrowser } from './adts';
+import { overGaps } from './gaps';
 import { OffPageLost, type OffPage } from './offpage';
 
 /** Sound that was asked for and could not be given. */
@@ -68,6 +69,11 @@ export function forgetSound(assetId: string): void {
   known.delete(assetId);
 }
 
+const BUFFERS = {
+  move: (wb: WrappedAudioBuffer, to: number): void => void (wb.timestamp = to),
+  drop: (): void => {},
+};
+
 const disposed = (err: unknown): boolean => (err as Error | null)?.name === 'InputDisposedError';
 
 /** Where the sound of a file that was cut off ends, in the timestamps of its track. Null for one that is whole. */
@@ -97,6 +103,11 @@ export class Sound {
   /** The sample rate the file's sound has been seen to decode to; null until a buffer was. */
   get rate(): number | null {
     return known.get(this.assetId)?.rate ?? null;
+  }
+
+  /** What the WebCodecs decoder gives in the page, at the times it gives. */
+  private decoded(from?: number, to?: number): AsyncIterable<WrappedAudioBuffer> {
+    return (this.sink ??= new AudioBufferSink(this.track)).buffers(from, to);
   }
 
   private byBrowser(): Promise<AacByBrowser | null> {
@@ -182,7 +193,9 @@ export class Sound {
         const source =
           way === 'browser'
             ? (await this.byBrowser())!.buffers(pos, to)
-            : (worker?.usable ? worker : (this.sink ??= new AudioBufferSink(this.track))).buffers(pos, to);
+            : worker?.usable
+              ? worker.buffers(pos, to)
+              : overGaps(this.track, (a, b) => this.decoded(a, b), pos, to, BUFFERS);
         for await (const wb of source) {
           // A decoder started again begins with what it needs to get going, which was given before.
           if (end !== null && wb.timestamp < end - NO_GAP) continue;
