@@ -913,6 +913,33 @@ export function rippleDelete(p: Project, ids: ID[]): RippleResult {
   return { edits: [...removals, ...shiftEdits(q, shifts)], refused: null };
 }
 
+/**
+ * Close the frames `[from, to)`, in which nothing is seen on any track, by pulling up what comes after
+ * them. The gap of one track is not the measure here: a shot on V2 can begin before the one on V1 does,
+ * and only what neither of them covers is closed. What is seen from the frame `to` on has to move by
+ * exactly that much; every other track follows where it can, as in `rippleCloseGap`, so music that
+ * lies across the stretch stays. Nothing is edited where no clip that is shown begins with `to`: then the
+ * stretch is no gap of this timeline, but lies in a clip, or is its end.
+ */
+export function rippleCloseStretch(p: Project, from: number, to: number): RippleResult {
+  const none: RippleResult = { edits: [], refused: null };
+  if (to <= from) return none;
+  const follow = Object.values(p.clips).filter((c) => {
+    const track = p.tracks[c.trackId];
+    return c.start === to && c.enabled && track?.kind === 'video' && !track.hidden;
+  });
+  if (!follow.length) return none;
+  const locked = follow.map((c) => p.tracks[c.trackId]).find((t) => t.locked);
+  if (locked) return { edits: [], refused: `Unlock ${trackName(p, locked)} to close this gap.` };
+  const edited = new Set(follow.map((c) => c.trackId));
+  const shifts = settle(p, edited, (follows) => closeHoles(p, [[from, to]], follows));
+  if (typeof shifts === 'string') return { edits: [], refused: shifts };
+  // A track without room keeps its clips where they are, and here some of them had to move.
+  if (follow.some((c) => shifts.get(c.id) !== from - to))
+    return { edits: [], refused: 'A clip that is not seen lies in the way.' };
+  return { edits: shiftEdits(p, shifts), refused: null };
+}
+
 /** Close the empty gap under `frame` on a track; the other tracks follow where they can. */
 export function rippleCloseGap(p: Project, trackId: ID, frame: number): RippleResult {
   let prevEnd = 0;
