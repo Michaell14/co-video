@@ -414,9 +414,9 @@ Two more fields carry what the document does not say. Neither needs anything of 
 client from before them neither says nor reads them.
 
 - `uploads` is the media somebody is sending, by asset, with the part of each that has arrived.
-  `session/arriving.ts` makes one answer of it for everything that shows a file, and
-  `Session.keep` says it ahead of the import itself, so that a new file is at no moment offline on
-  the screens of others.
+  `session/outgoing.ts` says it, from ahead of the import itself on, so that a new file is at no
+  moment offline on the screens of others, and through an upload that broke off for up to fifteen
+  seconds. `session/arriving.ts` makes one answer of it for everything that shows a file.
 - `news` are the last few things somebody did that others are to be told of (`session/news.ts`): a
   version restored, a file put in the project's place, clips moved to a free track, clips taken
   away. Each has an id and is told once; what was there when somebody joined is not told to them.

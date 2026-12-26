@@ -75,7 +75,8 @@ import {
 } from './place';
 import { fitPoster } from './poster';
 import { News, type Item } from './news';
-import { displayName, MAX_UPLOADS, PeerList, published } from './presence';
+import { Outgoing } from './outgoing';
+import { displayName, PeerList, published } from './presence';
 import {
   arrived,
   createProject,
@@ -363,10 +364,12 @@ export class Session {
   /** Notices of that kind already shown: each is said once, not at every attempt to connect. */
   private readonly told = new Set<string>();
   private readonly transfers: TransferQueue;
-  /** The files that are on their way to the server or waiting for their turn, soonest first. */
-  private outgoing: string[] = [];
-  /** What was last said of them to the others. */
-  private outgoingSaid = '{}';
+  /** What the others are told of the files this person sends. */
+  private readonly outgoing = new Outgoing({
+    status: (id) => this.media.get(id),
+    there: (id) => !!this.store.get().assets[id]?.uploaded,
+    say: (uploads) => this.setPresence({ uploads }),
+  });
   /** Assets the server is known to hold, to notice the moment it holds one more. */
   private readonly uploaded = new Set<string>();
   /**
@@ -710,7 +713,7 @@ export class Session {
         this.store.commit([{ op: 'updateAsset', id: assetId, patch: { uploaded: true } }], {
           undoable: false,
         });
-        this.announceUploads();
+        this.outgoing.look();
       }
     };
     this.media.onLocal = (assetId) => this.refreshMedia(assetId);
@@ -740,7 +743,7 @@ export class Session {
       // the main timeline, the player has the view the store fell back to.
       followSequences(this),
       watchTaken(this),
-      this.media.subscribe(() => this.announceUploads()),
+      this.media.subscribe(this.outgoing.look),
       useUI.subscribe((s, prev) => {
         if (s.preview !== prev.preview) this.pushProjectToPlayer();
         if (s.selection !== prev.selection) {
@@ -1892,6 +1895,7 @@ export class Session {
     for (const p of this.providers) p.destroy();
     this.departed.destroy();
     this.arriving.destroy();
+    this.outgoing.destroy();
     this.news.destroy();
     this.peers.destroy();
     this.awareness.destroy();
@@ -2139,8 +2143,7 @@ export class Session {
   private keep(asset: Asset, file: File): void {
     // Said ahead of the file's card in the pool, which would show as offline until the upload begins.
     if (this.media.connected) {
-      this.outgoing = [asset.id, ...this.outgoing];
-      this.announceUploads();
+      this.outgoing.bring(asset.id);
       this.announcePending();
     }
     void this.media.import(asset.id, file).then((result) => {
@@ -2234,24 +2237,8 @@ export class Session {
       }
     }
     const list = soonestFirst(wanted, p, playhead);
-    this.outgoing = list.filter((t) => t.kind === 'upload').map((t) => t.assetId);
-    this.announceUploads();
+    this.outgoing.want(list.filter((t) => t.kind === 'upload').map((t) => t.assetId));
     this.transfers.want(list);
-  }
-
-  /** Let the others see which files are on their way to them, and how much of each is there. */
-  private announceUploads(): void {
-    const { assets } = this.store.get();
-    const now: Record<string, number> = {};
-    for (const id of this.outgoing.slice(0, MAX_UPLOADS)) {
-      const { uploading, transferError } = this.media.get(id);
-      // One that has stopped is not on its way: it is said again when it goes on.
-      if (!assets[id]?.uploaded && !transferError) now[id] = Math.round((uploading ?? 0) * 100) / 100;
-    }
-    const said = JSON.stringify(now);
-    if (said === this.outgoingSaid) return;
-    this.outgoingSaid = said;
-    this.setPresence({ uploads: said === '{}' ? undefined : now });
   }
 
   /**

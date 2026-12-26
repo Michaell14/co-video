@@ -995,7 +995,10 @@ test.describe('media that has left the server', () => {
     expect(await flags(guest)).toEqual([false]);
     await expect(file.locator('.asset__retry')).toHaveCount(0);
     await file.locator('.asset__status span').hover();
-    await expect(guest.getByRole('tooltip')).toHaveText('Media offline: not on this device or the server');
+    // Whoever brought it is away, and theirs is the device that may still have it.
+    await expect(guest.getByRole('tooltip')).toHaveText(
+      /^Media offline: waiting for .+’s device to send it$/,
+    );
 
     // The owner comes back with the file on their device. It goes up again like a new one, and
     // the guest gets it.
