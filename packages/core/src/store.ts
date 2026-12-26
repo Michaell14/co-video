@@ -1442,28 +1442,43 @@ export class ProjectStore {
   }
 
   /**
-   * Whether a step made after this one has written into something this one has written, or names
-   * it: a clip that plays the file, a clip on the track, the folder a file was put in. Taken back
-   * before that step, this one would leave it with something that is not there.
+   * Whether a step made after this one goes by something in it. It names it, as a clip names the file
+   * it plays and the track it is on, or it has changed it or taken it away. Taken back before that
+   * step, this one would leave a clip without its file, or a file that comes back when the other step
+   * is taken back too.
    */
   private builtOn(step: UndoStep): boolean {
     const { undoStack } = this.undoManager;
     const valuesOf = (of: UndoStep) => (of.meta.get(STEP_VALUES) as StepValues | undefined) ?? [];
-    const maps = new Set<ValueMap>();
-    const names = new Set<unknown>();
+    // By their ids: what was deleted and has come back is another map than it was.
+    const made = new Set<unknown>();
     for (const [map, values] of valuesOf(step)) {
-      if (map._item) {
-        maps.add(map);
-        names.add(map._item.parentSub);
-      } else if (map !== this.ySettings) for (const id of values.keys()) names.add(id);
+      if (map._item) made.add(map._item.parentSub);
+      else if (map !== this.ySettings) for (const id of values.keys()) made.add(id);
     }
-    return undoStack
-      .slice(undoStack.indexOf(step) + 1)
-      .some((later) =>
-        Array.from(valuesOf(later)).some(
-          ([map, values]) => maps.has(map) || Array.from(values.values()).some((value) => names.has(value)),
-        ),
-      );
+    return undoStack.slice(undoStack.indexOf(step) + 1).some((later) => {
+      for (const [map, values] of valuesOf(later)) {
+        if (made.has(map._item?.parentSub)) return true;
+        for (const [key, value] of values) if (made.has(value) || (!map._item && made.has(key))) return true;
+      }
+      return this.deletedBy(later).some((id) => made.has(id));
+    });
+  }
+
+  /** The ids of what a step deleted, or replaced something of. */
+  private deletedBy(step: UndoStep): unknown[] {
+    const ids = new Set<unknown>();
+    for (const [client, ranges] of step.deletions.clients) {
+      const structs = this.doc.store.clients.get(client);
+      if (!structs) continue;
+      for (const { clock, len } of ranges) {
+        for (let i = Y.findIndexSS(structs, clock); structs[i]?.id.clock < clock + len; i++) {
+          const item = structs[i];
+          if (item instanceof Y.Item) ids.add((item.parent as ValueMap)._item?.parentSub ?? item.parentSub);
+        }
+      }
+    }
+    return Array.from(ids);
   }
 
   /**
