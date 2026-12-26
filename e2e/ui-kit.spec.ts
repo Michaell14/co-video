@@ -292,9 +292,23 @@ test.describe('dialogs', () => {
         )
         .toBe(true);
     };
-    await expect(content).toBeFocused();
+    const field = sheet.getByRole('textbox', { name: 'Search shortcuts' });
+    await expect(field).toBeFocused();
     expect(await content.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     await sheet.evaluate((el) => Promise.all(el.getAnimations().map((entrance) => entrance.finished)));
+
+    // From the field over it, which keeps the keyboard and stays in view.
+    await page.keyboard.press('PageDown');
+    await expect.poll(top).toBeGreaterThan(100);
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('PageUp');
+    await expect.poll(top).toBe(0);
+    await rest();
+
+    // And by itself, one stop before.
+    await page.keyboard.press('Shift+Tab');
+    await expect(content).toBeFocused();
 
     await page.keyboard.press('ArrowDown');
     await expect.poll(top).toBeGreaterThan(0);
@@ -305,7 +319,9 @@ test.describe('dialogs', () => {
       .toBeLessThan(2);
     await rest();
 
-    // Tab goes round between the close button and the content, in both directions.
+    // Tab goes round between the close button, the content and its field, in both directions.
+    await page.keyboard.press('Tab');
+    await expect(field).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(close).toBeFocused();
     await page.keyboard.press('Tab');
@@ -315,7 +331,7 @@ test.describe('dialogs', () => {
     await page.keyboard.press('Shift+Tab');
     await expect(close).toBeFocused();
     await page.keyboard.press('Shift+Tab');
-    await expect(content).toBeFocused();
+    await expect(field).toBeFocused();
   });
 
   test('content with nothing to press or to scroll holds the focus without a line round it', async ({
@@ -1546,8 +1562,8 @@ test.describe('tooltips', () => {
     await page.evaluate(() => (window as any).tandem.ui.getState().set({ dialog: 'shortcuts' }));
     const dialog = page.getByRole('dialog');
     const close = dialog.getByRole('button', { name: 'Close' });
-    await expect(dialog).toBeVisible();
-    await page.keyboard.press('Shift+Tab');
+    await expect(dialog.getByRole('textbox', { name: 'Search shortcuts' })).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(close).toBeFocused();
     await expect(tooltip).toHaveText(/Close/);
     await page.keyboard.press('Escape');

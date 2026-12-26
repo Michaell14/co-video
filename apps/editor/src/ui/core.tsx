@@ -1744,6 +1744,7 @@ export function Dialog({
   icon,
   solid,
   describedBy,
+  reads,
 }: {
   title: ReactNode;
   onClose: () => void;
@@ -1757,6 +1758,8 @@ export function Dialog({
   solid?: boolean;
   /** Id of the element that says what the dialog is about, when the title alone does not. */
   describedBy?: string;
+  /** What it holds is there to be read, and is scrolled with the keyboard though there is a field in it too. */
+  reads?: boolean;
 }) {
   const backdrop = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -1787,17 +1790,18 @@ export function Dialog({
   }, []);
 
   // Content that scrolls and holds no control is a stop for Tab itself: nothing else in it could
-  // have focus, and without focus there the keyboard cannot scroll it.
+  // have focus, and without focus there the keyboard cannot scroll it. So is one that is there to
+  // be read (`reads`) under a field or two.
   const [scrolls, setScrolls] = useState(false);
   useLayoutEffect(() => {
     const el = body.current;
     if (!el) return;
     const observer = new ResizeObserver(() =>
-      setScrolls(el.scrollHeight > el.clientHeight && focusables(el).length === 0),
+      setScrolls(el.scrollHeight > el.clientHeight && (!!reads || focusables(el).length === 0)),
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [reads]);
 
   return createPortal(
     <div
