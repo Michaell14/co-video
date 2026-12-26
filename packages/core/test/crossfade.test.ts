@@ -170,6 +170,31 @@ describe('a crossfade with nothing beyond the cut', () => {
     }
   });
 
+  it('begins a file of unknown length no earlier than that begins', () => {
+    for (const [name, a, b, before, after] of [
+      ['at its start', {}, first, 0, 9],
+      ['four frames into it', {}, { sourceIn: 4 / 30 }, 4, 9],
+      ['four frames into it, on a ramp', {}, { sourceIn: 4 / 30, ramp: RAMP }, 4, 9],
+      ['backwards, four frames from its start', { sourceIn: 4 / 30, reverse: true }, {}, 9, 4],
+    ] as const) {
+      const known = two(18, a, b);
+      const assets = Object.fromEntries(
+        Object.entries(known.assets).map(([id, asset]) => [id, { ...asset, duration: 0 }]),
+      );
+      const p = { ...known, assets };
+      expect(at(p), name).toMatchObject({ before, after });
+      // Asked for more than there is, a clip would begin at the start of the file and be late.
+      for (const id of ['a', 'b']) {
+        const [was, is] = [p.clips[id], played(p, id)];
+        for (const frame of [is.start, 160, clipEnd(is)])
+          expect(sourceTimeAt(is, frame - is.start, p), `${name}: ${id}`).toBeCloseTo(
+            sourceTimeAt(was, frame - was.start, p),
+            6,
+          );
+      }
+    }
+  });
+
   it('is counted on the clock of a ramp', () => {
     // At a third of a second before the place where the ramp begins, at the speed of its start.
     const p = two(18, {}, { sourceIn: 4 / 30, ramp: RAMP });
@@ -326,6 +351,19 @@ describe('one take that was cut in two', () => {
     // What nobody can hear is left alone.
     const near = cut({ volume: -6 }, { volume: -6.04 });
     expect(played(near, 'a')).toBe(near.clips.a);
+  });
+
+  it('comes from the level of a piece that has no frame to go anywhere in', () => {
+    // The window of one frame lies behind the cut, and all of the way with it.
+    for (const change of [{ volume: 0, pan: 0.4 }, {}]) {
+      const p = cut({ volume: -6, pan: -0.6 }, { volume: -6, pan: -0.6, ...change, transIn: fade(1) });
+      const [a, b] = [played(p, 'a'), played(p, 'b')];
+      expect(a).toBe(p.clips.a);
+      expect(animated(b, 'volume', 0, b.volume)).toBeCloseTo(-6, 9);
+      expect(animated(b, 'pan', 0, b.pan)).toBeCloseTo(-0.6, 9);
+      expect(animated(b, 'volume', 1, b.volume)).toBeCloseTo(p.clips.b.volume, 9);
+      expect(animated(b, 'pan', 1, b.pan)).toBeCloseTo(p.clips.b.pan, 9);
+    }
   });
 
   it('goes from the one place between left and right to the other in the same way', () => {

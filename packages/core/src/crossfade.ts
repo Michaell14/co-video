@@ -18,12 +18,15 @@
 import { cutTransitionWindow } from './frame';
 import { animated, evalKeyframes } from './keyframes';
 import { retime } from './ops';
-import { clipEnd, clipsOnTrack, handles, sourceTimeAt } from './query';
+import { type MediaExtent, clipEnd, clipsOnTrack, handles, sourceTimeAt } from './query';
 import { rampKey } from './ramp';
 import { mediaExtent, onIdentityClock } from './sequences';
 import { fpsOf, secondsToFrame } from './time';
 import type { Clip, Keyframe, Project } from './types';
 import { clamp, memoByRef } from './util';
+
+/** What a file of unknown length can have: it begins at nought all the same, and nobody knows where it ends. */
+const ENDLESS: MediaExtent = { start: 0, end: 1e9 };
 
 /** What is heard of the crossfade on the cut between two clips that touch. */
 export interface Crossfade {
@@ -71,6 +74,10 @@ export function playsOn(a: Clip, b: Clip, p: Project): boolean {
   return Math.abs(sourceTimeAt(a, a.duration, p) - sourceTimeAt(b, 0, p)) < 1e-4;
 }
 
+/** The frames of sound a clip has beyond its two edges. */
+const beyond = (c: Clip, p: Project): { head: number; tail: number } =>
+  handles(c, mediaExtent(p, c) ?? ENDLESS, p);
+
 /**
  * The crossfade on the cut between `a` and `b`, two clips of one track that follow one another, or
  * null when there is none: `b` has none, or the two do not touch. Of a crossfade that is there and
@@ -83,8 +90,8 @@ export function crossfadeAt(a: Clip, b: Clip, p: Project): Crossfade | null {
   const wanted = { before, after: window.duration - before };
   if (playsOn(a, b, p)) return { ...wanted, through: true, wanted };
   return {
-    before: Math.min(before, handles(b, mediaExtent(p, b), p).head),
-    after: Math.min(wanted.after, handles(a, mediaExtent(p, a), p).tail),
+    before: Math.min(before, beyond(b, p).head),
+    after: Math.min(wanted.after, beyond(a, p).tail),
     through: false,
     wanted,
   };
@@ -128,25 +135,30 @@ type Heard = keyof typeof HEARD;
 
 const valueAt = (c: Clip, path: Heard, frame: number): number => animated(c, path, frame, c[path]);
 
-/** Where one take has two levels or two places on either side of a cut: what the clip has there, and the middle. */
+/** Where one take has two levels or two places on either side of a cut: how the clip comes to where the two meet. */
 interface Glide {
   path: Heard;
   /** At the clip's start, or else at its end. */
   head: boolean;
   /** Frames of the clip it goes over. */
   length: number;
-  middle: number;
+  /** What both have at the cut. */
+  meet: number;
 }
 
-/** What has to be evened out at the cut between `c` and `other`, the clip it goes on in or from. */
-function glidesAt(c: Clip, other: Clip, head: boolean, frames: number): Glide[] {
+/**
+ * What has to be evened out at the cut between `c` and `other`, the clip it goes on in or from. The
+ * two meet half way, or where `other` is when that has no frames to go anywhere in (`alone`).
+ */
+function glidesAt(c: Clip, other: Clip, head: boolean, frames: number, alone = false): Glide[] {
   const length = Math.min(frames, c.duration);
   if (length < 1) return [];
   const out: Glide[] = [];
   for (const path of Object.keys(HEARD) as Heard[]) {
     const here = valueAt(c, path, head ? 0 : c.duration);
     const there = valueAt(other, path, head ? other.duration : 0);
-    if (Math.abs(here - there) > HEARD[path]) out.push({ path, head, length, middle: (here + there) / 2 });
+    if (Math.abs(here - there) > HEARD[path])
+      out.push({ path, head, length, meet: alone ? there : (here + there) / 2 });
   }
   return out;
 }
@@ -155,11 +167,10 @@ function glidesAt(c: Clip, other: Clip, head: boolean, frames: number): Glide[] 
 export const evenAcross = (a: Clip, b: Clip): boolean => !glidesAt(b, a, true, 1).length;
 
 /**
- * The keyframes of a clip that goes to `middle` at one end of it, in a straight line over `length`
- * frames, and is what it was outside of them. The clip on the other side of the cut does the same,
- * so the two meet half way.
+ * The keyframes of a clip that goes to `meet` at one end of it, in a straight line over `length`
+ * frames, and is what it was outside of them. The clip on the other side of the cut does the same.
  */
-function gliding(c: Clip, { path, head, length, middle }: Glide): Clip {
+function gliding(c: Clip, { path, head, length, meet }: Glide): Clip {
   const keys = c.keyframes[path] ?? [];
   const at = head ? length : c.duration - length;
   const own: Keyframe = { t: at, v: valueAt(c, path, at), e: 'linear' };
@@ -167,8 +178,8 @@ function gliding(c: Clip, { path, head, length, middle }: Glide): Clip {
   const on = keys.findLast((k) => k.t <= at);
   if (head && on?.e === 'hold') own.e = 'hold';
   const line: Keyframe[] = head
-    ? [{ t: 0, v: middle, e: 'linear' }, own, ...restOf(keys, at)]
-    : [...wayTo(keys, at), own, { t: c.duration, v: middle, e: 'linear' }];
+    ? [{ t: 0, v: meet, e: 'linear' }, own, ...restOf(keys, at)]
+    : [...wayTo(keys, at), own, { t: c.duration, v: meet, e: 'linear' }];
   return { ...c, keyframes: { ...c.keyframes, [path]: line } };
 }
 
@@ -203,7 +214,8 @@ function playedWith(c: Clip, prev: Clip | null, next: Clip | null, p: Project): 
   };
   if (into?.through) {
     played.fadeIn = 0;
-    played.glides.push(...glidesAt(c, prev!, true, into.after));
+    // A window of one frame lies behind the cut, and the clip before it has nothing of it.
+    played.glides.push(...glidesAt(c, prev!, true, into.after, !into.before));
   } else if (into) {
     played.start -= into.before;
     played.fadeIn = into.before + into.after || bare;
@@ -238,7 +250,7 @@ function copyOf(c: Clip, played: Played, p: Project): Clip {
   if (!known) copies.set(c, (known = new Map()));
   const { start, end, fadeIn, fadeOut, glides } = played;
   const { fpsNum, fpsDen } = p.settings;
-  const lines = glides.map((g) => `${g.path}${g.head}${g.length}:${g.middle}`).join();
+  const lines = glides.map((g) => `${g.path}${g.head}${g.length}:${g.meet}`).join();
   const key = [start, end, fadeIn, fadeOut, lines, fpsNum, fpsDen].join('|');
   let copy = known.get(key);
   // Asked for last is kept longest.
