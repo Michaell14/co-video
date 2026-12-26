@@ -83,6 +83,10 @@ async function writeProgram(path: string, text: string): Promise<void> {
   await chmod(path, 0o755);
 }
 
+const hostOf = (req: IncomingMessage): string => (req.headers.host ?? '').replace(/:\d+$/, '');
+/** Which tunnel a request goes through. */
+const nameOf = (req: IncomingMessage): string => hostOf(req).split('.')[0];
+
 const readLines = async (path: string): Promise<string[]> =>
   (await readFile(path, 'utf8').catch(() => '')).split('\n').filter(Boolean);
 
@@ -98,12 +102,21 @@ export interface Release {
   downloads?: string;
 }
 
+export interface StandInOptions {
+  /** Where it listens. Left out, the system chooses. */
+  port?: number;
+  /** One that is good for the names it is asked by. Left out, it makes one. */
+  certificate?: { cert: string; key: string };
+}
+
 export class StandIn {
   /** Host and path of every request that reached it, besides those through a tunnel. */
   readonly asked: string[] = [];
   release: Release = {};
   /** Names whose tunnel is dead: Cloudflare answers for them itself. */
   readonly dead = new Set<string>();
+  /** Resolves when files go through whole again: see `holdFiles`. */
+  private held: Promise<void> | null = null;
 
   private constructor(
     private readonly dir: string,
@@ -113,15 +126,19 @@ export class StandIn {
     readonly target: number,
   ) {}
 
-  static async start(dir: string, target: number): Promise<StandIn> {
+  static async start(dir: string, target: number, options: StandInOptions = {}): Promise<StandIn> {
     const names = ['*.trycloudflare.com', 'api.github.com', 'github.com', 'objects.example', 'localhost'];
-    const { cert, key } = makeCertificate(names);
+    const { cert, key } = options.certificate ?? makeCertificate(names);
     const certPath = join(dir, 'authority.pem');
     await writeFile(certPath, cert);
     const server = createServer({ cert, key });
     const standIn = new StandIn(dir, server, certPath, target);
     server.on('request', (req: IncomingMessage, res: ServerResponse) => standIn.answer(req, res));
     server.on('upgrade', (req: IncomingMessage, socket, head: Buffer) => {
+      if (standIn.dead.has(nameOf(req))) {
+        socket.end('HTTP/1.1 530 \r\nConnection: close\r\n\r\n');
+        return;
+      }
       const to = connect(target, '127.0.0.1', () => {
         const lines = [`${req.method} ${req.url} HTTP/1.1`];
         for (let i = 0; i < req.rawHeaders.length; i += 2) {
@@ -131,10 +148,13 @@ export class StandIn {
         to.write(head);
         socket.pipe(to).pipe(socket);
       });
+      // The browser answers a goodbye with its own. Unread, it would keep the connection open, and
+      // `close` waiting, for good.
+      to.on('close', () => socket.resume());
       to.on('error', () => socket.destroy());
       socket.on('error', () => to.destroy());
     });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => server.listen(options.port ?? 0, '127.0.0.1', resolve));
     return standIn;
   }
 
@@ -142,10 +162,23 @@ export class StandIn {
     return (this.server.address() as AddressInfo).port;
   }
 
+  /**
+   * From now on the line is so slow that no file gets through a tunnel whole: a first piece of it
+   * arrives, and the rest when what is returned here is called. What asks for a part of a file gets it.
+   */
+  holdFiles(): () => void {
+    let letGo = (): void => undefined;
+    this.held = new Promise((resolve) => (letGo = resolve));
+    return () => {
+      this.held = null;
+      letGo();
+    };
+  }
+
   private answer(req: IncomingMessage, res: ServerResponse): void {
-    const host = (req.headers.host ?? '').replace(/:\d+$/, '');
+    const host = hostOf(req);
     if (host.endsWith('.trycloudflare.com') || host === 'localhost') {
-      this.tunnel(host.split('.')[0], req, res);
+      this.tunnel(nameOf(req), req, res);
       return;
     }
     this.asked.push(`${host}${req.url}`);
@@ -160,7 +193,17 @@ export class StandIn {
     const { method, url: path } = req;
     const on = request({ host: '127.0.0.1', port: this.target, method, path, headers }, (answer) => {
       res.writeHead(answer.statusCode ?? 502, answer.headers);
-      answer.pipe(res);
+      const { held } = this;
+      if (!held || method !== 'GET' || !path?.includes('/media/') || req.headers.range) {
+        answer.pipe(res);
+        return;
+      }
+      answer.once('data', (piece: Buffer) => {
+        answer.pause();
+        res.write(piece);
+        void held.then(() => answer.pipe(res));
+      });
+      res.on('close', () => answer.destroy());
     });
     on.on('error', gone);
     req.pipe(on);

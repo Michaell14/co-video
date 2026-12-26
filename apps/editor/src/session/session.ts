@@ -1497,7 +1497,7 @@ export class Session {
       new SyncProvider(server.room(this.id, kind, token), doc, {
         awareness,
         onStatus: (status) => {
-          this.noteRoom(server, kind, status === 'connected');
+          this.noteRoom(server, kind, status);
           this.onRoomStatus(kind, status);
         },
         onSynced: () => this.onRoomSynced(kind),
@@ -1523,10 +1523,12 @@ export class Session {
     this.scheduleMediaSync();
   }
 
-  /** A room's connection opened or closed. While one is open, contact with the server holds. */
-  private noteRoom(server: Server, kind: DocKind, open: boolean): void {
-    if (open === this.openRoom.has(kind)) return;
-    if (open) {
+  /** A room's connection opened, closed or never came about. While one is open, contact holds. */
+  private noteRoom(server: Server, kind: DocKind, status: SyncStatus): void {
+    const open = status === 'connected';
+    if (open === this.openRoom.has(kind)) {
+      if (status === 'offline') server.roomFailed();
+    } else if (open) {
       this.openRoom.add(kind);
       server.roomOpened();
     } else {
@@ -1563,7 +1565,9 @@ export class Session {
     const settled = connected
       ? { online: true, away: null, busy: false, denied: false, deniedBy: null }
       : null;
-    this.setMeta({ status, synced: connected ? this.meta.synced : false, ...settled });
+    // A server that is back can have another address by then, and says so when it is asked anew.
+    const lost = !connected && this.meta.status === 'connected' ? { publicUrl: null } : null;
+    this.setMeta({ status, synced: connected ? this.meta.synced : false, ...settled, ...lost });
   }
 
   private onRoomSynced(kind: DocKind): void {

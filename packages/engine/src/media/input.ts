@@ -9,7 +9,7 @@ export interface MediaLocation {
   /**
    * How `url` is asked for, where that takes more than `fetch`: a server that may have been replaced
    * by another at the same address is asked who it is before it is sent an address with a key in it.
-   * A function cannot be handed to a worker, so a file with one is read by the page alone.
+   * A function cannot be handed to a worker: one that reads such a file has the page ask for it.
    */
   fetch?: typeof fetch;
   /** A lower-resolution stand-in for the video track (see `media/proxy.ts`). Preview only. */

@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ALL_FORMATS, AudioSample, AudioSampleSink, BlobSource, Input } from 'mediabunny';
-import type { Answer, Ask, Hello } from '../src/audio/offpage';
+import { PIECES, type Answer, type Ask, type Errand, type Hello } from '../src/audio/offpage';
 import { serve } from '../src/audio/offpage.worker';
 import { FakeBuffer } from './fake-audio';
 
@@ -45,7 +45,7 @@ const stage = {
 
 /** `Worker`, with the worker's side of `OffPage` behind it. Messages are copied, and take a turn. */
 class StandIn {
-  onmessage: ((e: { data: Answer | Hello }) => void) | null = null;
+  onmessage: ((e: { data: Answer | Hello | Errand }) => void) | null = null;
   onerror: (() => void) | null = null;
   private up = true;
   private readonly take = serve({
@@ -63,7 +63,7 @@ class StandIn {
     else this.say({ decodes: stage.as !== 'mute' });
   }
 
-  private say(data: Answer | Hello): void {
+  private say(data: Answer | Hello | Errand): void {
     setTimeout(() => this.up && this.onmessage?.({ data }));
   }
 
@@ -127,6 +127,40 @@ async function direct(blob: Blob, from?: number, to?: number) {
   }
   input.dispose();
   return out;
+}
+
+const PIECE = 16_000;
+
+/** A server that has `blob`, and is asked through a `fetch` of the caller's: what it is asked, and gives. */
+function guarded(blob: Blob) {
+  const server = {
+    asked: [] as { url: string; range: string | null; signal: AbortSignal }[],
+    given: 0,
+    answer: null as (() => Response) | null,
+    fetch: vi.fn(async (input: unknown, init?: RequestInit) => {
+      const range = new Headers(init?.headers).get('Range');
+      const signal = init!.signal!;
+      server.asked.push({ url: String(input), range, signal });
+      if (server.answer) return server.answer();
+      let at = Number(/^bytes=(\d+)-$/.exec(range!)![1]);
+      const headers = { 'Content-Range': `bytes ${at}-${blob.size - 1}/${blob.size}` };
+      const body = new ReadableStream<Uint8Array>(
+        {
+          pull: async (c) => {
+            if (signal.aborted) return c.error(signal.reason);
+            const piece = new Uint8Array(await blob.slice(at, at + PIECE).arrayBuffer());
+            if (!piece.length) return c.close();
+            at += PIECE;
+            server.given++;
+            c.enqueue(piece);
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      return new Response(body, { status: 206, headers });
+    }),
+  };
+  return server;
 }
 
 describe('a file’s sound from a worker', () => {
@@ -284,7 +318,87 @@ describe('a file’s sound from a worker', () => {
       from: 1,
       at: { url: 'https://tandem.test/api/media/1', headers: { 'x-token': 'a' } },
     });
-    expect((stage.asks[0] as Ask & { ask: 'read' }).at.proxy).toBeUndefined();
+    expect((stage.asks[0] as Ask & { ask: 'read' }).at).not.toHaveProperty('proxy');
+  });
+
+  it('is that of a file which the page alone can ask for, and the worker asks for nothing', async () => {
+    const byItself = vi.fn(async (_input: unknown) => new Response('no', { status: 500 }));
+    vi.stubGlobal('fetch', byItself);
+    const blob = wav(12);
+    const server = guarded(blob);
+    const file = new OffPage({ url: '/media/1?t=key', fetch: server.fetch as typeof fetch });
+    expect(await all(file.buffers())).toEqual(await direct(blob));
+    expect(await all(file.buffers(3.01, 9.5))).toEqual(await direct(blob, 3.01, 9.5));
+    expect(byItself.mock.calls.filter(([input]) => String(input).includes('/media/1?t=key'))).toEqual([]);
+    for (const { url } of server.asked) expect(url).toBe('https://tandem.test/media/1?t=key');
+  });
+
+  it('has no more of such a file handed over than it has room for, and lets go of it when closed', async () => {
+    const server = guarded(wav(600));
+    const file = new OffPage({ url: '/media/1', fetch: server.fetch as typeof fetch });
+    const read = file.buffers();
+    await read.next();
+    await turns(200);
+    const { given } = server;
+    // What was decoded ahead, what waits to be, and what the reader has asked for beside it.
+    expect(given * PIECE).toBeLessThan(600 * RATE * 2 * 0.5);
+    await turns(200);
+    expect(server.given).toBe(given);
+    const other = new OffPage({ blob: wav(1) });
+    await all(other.buffers());
+    file.close();
+    await turns();
+    expect(server.asked.every(({ signal }) => signal.aborted)).toBe(true);
+    expect(stage.stopped).toBe(0);
+    // The last one takes the worker with it, which can say nothing any more.
+    other.close();
+    const last = new OffPage({ url: '/media/1', fetch: server.fetch as typeof fetch });
+    await last.buffers().next();
+    last.close();
+    expect(stage.stopped).toBe(2);
+    expect(server.asked.every(({ signal }) => signal.aborted)).toBe(true);
+  });
+
+  it('is not cut short by a request of a worker that has gone, which is answered late', async () => {
+    let late = (_: Response): void => {};
+    const slow = vi.fn(() => new Promise<Response>((resolve) => (late = resolve)));
+    const gone = new OffPage({ url: '/media/1', fetch: slow as unknown as typeof fetch });
+    void gone
+      .buffers()
+      .next()
+      .catch(() => {});
+    await turns();
+    expect(slow).toHaveBeenCalledTimes(1);
+    gone.close();
+    // The next worker gives its requests the same numbers.
+    const blob = wav(120);
+    const server = guarded(blob);
+    const read = new OffPage({ url: '/media/2', fetch: server.fetch as typeof fetch }).buffers();
+    const first = await read.next();
+    expect(stage.made).toBe(2);
+    late(Response.json({ error: 'gone' }, { status: 404 }));
+    await turns();
+    const rest = await all(read);
+    expect(rest.length + (first.done ? 0 : 1)).toBe((await direct(blob)).length);
+  }, 20_000);
+
+  it('is left to the page when such a file is refused, and the worker goes on with others', async () => {
+    const gone = Object.assign(guarded(wav(1)), {
+      answer: () => Response.json({ error: 'gone' }, { status: 404 }),
+    });
+    const file = new OffPage({ url: '/media/1', fetch: gone.fetch as typeof fetch });
+    await expect(all(file.buffers())).rejects.toMatchObject({ name: 'OffPageLost' });
+    expect(file.usable).toBe(false);
+    // An answer that a `Response` cannot be made of, with a body, is no answer. It is asked again.
+    const empty = Object.assign(guarded(wav(1)), { answer: () => new Response(null, { status: 204 }) });
+    const waits = new OffPage({ url: '/media/2', fetch: empty.fetch as typeof fetch });
+    const read = waits.buffers().next();
+    await turns();
+    expect(empty.asked).toHaveLength(1);
+    expect((await all(new OffPage({ blob: wav(1) }).buffers())).length).toBeGreaterThan(0);
+    expect(stage.made).toBe(1);
+    waits.close();
+    await expect(read).rejects.toMatchObject({ name: 'InputDisposedError' });
   });
 
   it.each(['none', 'broken', 'mute'] as const)(

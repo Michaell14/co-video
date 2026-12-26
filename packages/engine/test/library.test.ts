@@ -343,18 +343,15 @@ describe('a server that cannot be reached', () => {
     }
   });
 
-  it('is asked by the page alone where that takes more than an address, and by a worker otherwise', async () => {
+  it('has its sound read by a worker as well, also where asking for it takes more than an address', async () => {
     const ask = vi.fn(async (_input: unknown, init?: RequestInit) => served(init));
     vi.stubGlobal('fetch', ask);
-    const opened = async (more: Partial<MediaLocation>) => {
+    for (const more of [{}, { fetch: ask as typeof fetch }] satisfies Partial<MediaLocation>[]) {
       const library = new MediaLibrary(async (id) => ({ ...(await resolver(id)), ...more }));
       const media = await library.get('a');
       expect(media?.audio).toBeTruthy();
-      return media!.offPage;
-    };
-    expect(await opened({})).not.toBeNull();
-    // A function cannot be sent to a worker, which would go to the address by itself.
-    expect(await opened({ fetch: ask as typeof fetch })).toBeNull();
+      expect(media!.offPage?.far).toBe(true);
+    }
   });
 
   it('is told from one that answers and has no such file', async () => {

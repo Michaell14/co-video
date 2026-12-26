@@ -47,6 +47,34 @@ function ask(
 }
 
 describe('the identity of the server', () => {
+  it('is not signed any more once the server is stopping, for the address is somebody else’s next', async () => {
+    const { server } = await start();
+    const address = `http://localhost:${server.port}`;
+    const answer = new Promise<{ status?: number; text: string }>((resolve, reject) => {
+      const req = request(
+        `http://127.0.0.1:${server.port}/api/identity`,
+        { method: 'POST', headers: { Host: `localhost:${server.port}` } },
+        (res) => {
+          let text = '';
+          res.setEncoding('utf8').on('data', (chunk: string) => (text += chunk));
+          res.on('end', () => resolve({ status: res.statusCode, text }));
+        },
+      );
+      req.on('error', reject);
+      // The question is begun while the server runs, and ends when it is about to go.
+      req.write('{', () => {
+        void ask(server, { address, nonce: newNonce() }).then(({ status }) => {
+          expect(status).toBe(200);
+          void server.close();
+          req.end(JSON.stringify({ address, nonce: newNonce() }).slice(1));
+        }, reject);
+      });
+    });
+    const { status, text } = await answer;
+    expect(status).toBe(503);
+    expect(text).not.toContain('signature');
+  });
+
   it('is signed for its public address, whatever Host says', async () => {
     const { server } = await start({ publicUrl: PUBLIC });
     const nonce = newNonce();

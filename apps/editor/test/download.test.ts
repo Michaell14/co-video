@@ -90,6 +90,15 @@ describe('a file on somebody else’s server', () => {
     expect(gone.server.inContact).toBe(false);
   });
 
+  it('keeps nobody waiting who plays it meanwhile', async () => {
+    // Chromium has whoever asks for an address wait, 20 seconds long, while an answer from the same
+    // address is on its way into its cache. The player asks for parts of the file at this address.
+    const { store, net } = await rig(media(() => FILE));
+    expect(await store.download('a1', FILE.length)).toBe('done');
+    const [asked] = net.requests.filter(({ what }) => what === 'GET /api/projects/p1/media/a1');
+    expect(asked!.init.cache).toBe('no-store');
+  });
+
   it('is not asked for at the address of the server when another one is there', async () => {
     const { store, server, net } = await rig(
       media(() => FILE),

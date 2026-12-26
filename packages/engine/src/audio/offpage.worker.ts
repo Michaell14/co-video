@@ -4,7 +4,7 @@
  */
 import { AudioSampleSink, type AudioSample, type Input, type InputAudioTrack } from 'mediabunny';
 import { inputFor } from '../media/input';
-import type { Answer, Ask, Decoded, Hello } from './offpage';
+import { PIECES, type Answer, type Ask, type Decoded, type Errand, type Got, type Hello } from './offpage';
 
 /** Seconds of sound in one answer. */
 const BATCH = 0.2;
@@ -15,7 +15,7 @@ const BATCH = 0.2;
 const AHEAD = 20;
 
 interface Port {
-  postMessage(message: Answer | Hello, transfer?: Transferable[]): void;
+  postMessage(message: Answer | Hello | Errand, transfer?: Transferable[]): void;
 }
 
 function decoded(sample: AudioSample): Decoded {
@@ -27,8 +27,78 @@ function decoded(sample: AudioSample): Decoded {
   return { timestamp: sample.timestamp, rate: sample.sampleRate, channels };
 }
 
+/** Requests that the page makes, and what it says has come of them. */
+class Errands {
+  private last = 0;
+  private readonly under = new Map<number, (got: Got) => void>();
+
+  constructor(private readonly port: Port) {}
+
+  take(errand: number, got: Got): void {
+    this.under.get(errand)?.(got);
+  }
+
+  /** `fetch`, for a file of the page's. What it says of the address goes for nothing: the page knows it. */
+  for(file: number): typeof fetch {
+    return (_, init) =>
+      new Promise((resolve, reject) => {
+        const errand = ++this.last;
+        const { signal } = init ?? {};
+        let came = 0;
+        let room = PIECES;
+        let body!: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>>;
+        const end = (): void => {
+          this.under.delete(errand);
+          signal?.removeEventListener('abort', giveUp);
+        };
+        const fail = (reason: unknown): void => {
+          end();
+          // Whichever of the two is waited for: the other hears nothing of it.
+          reject(reason);
+          body.error(reason);
+        };
+        const enough = (): void => this.port.postMessage({ errand, over: true });
+        const giveUp = (): void => {
+          enough();
+          fail(signal!.reason);
+        };
+        const stream = new ReadableStream<Uint8Array<ArrayBuffer>>(
+          {
+            start: (c) => void (body = c),
+            // Called when a piece has been taken, and when one has come and there is still room.
+            pull: (c) => {
+              const now = came + c.desiredSize!;
+              if (now <= room || !this.under.has(errand)) return;
+              this.port.postMessage({ errand, room: (room = now) });
+            },
+            cancel: () => {
+              end();
+              enough();
+            },
+          },
+          { highWaterMark: PIECES },
+        );
+        this.under.set(errand, (got) => {
+          if ('failed' in got) fail(new TypeError(got.failed));
+          else if ('status' in got) resolve(new Response(stream, got));
+          else if (got.piece) {
+            came++;
+            body.enqueue(got.piece);
+          } else {
+            end();
+            body.close();
+          }
+        });
+        if (signal?.aborted) return fail(signal.reason);
+        signal?.addEventListener('abort', giveUp);
+        this.port.postMessage({ errand, file, headers: Array.from(new Headers(init?.headers)) });
+      });
+  }
+}
+
 /** Answers what the page asks, on `port`. */
 export function serve(port: Port): (message: Ask) => void {
+  const errands = new Errands(port);
   const files = new Map<number, { input: Input; track: Promise<InputAudioTrack | null> }>();
   /** The reads under way: of which file, how many more answers each may give, and what it waits for when none. */
   const reads = new Map<number, { file: number; room: number; wake: () => void }>();
@@ -50,7 +120,8 @@ export function serve(port: Port): (message: Ask) => void {
     try {
       let open = files.get(file);
       if (!open) {
-        const input = inputFor(at);
+        const { byPage, ...where } = at;
+        const input = inputFor({ ...where, ...(byPage && { fetch: errands.for(file) }) });
         files.set(file, (open = { input, track: input.getPrimaryAudioTrack() }));
       }
       const track = await open.track.catch(() => null);
@@ -92,6 +163,7 @@ export function serve(port: Port): (message: Ask) => void {
       files.delete(message.file);
       for (const [id, { file }] of Array.from(reads)) if (file === message.file) stop(id);
     } else if (message.ask === 'stop') stop(message.read);
+    else if (message.ask === 'take') errands.take(message.errand, message.got);
     else {
       const state = reads.get(message.read);
       if (!state) return;

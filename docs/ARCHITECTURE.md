@@ -1225,13 +1225,18 @@ The servers the hosted editor meets are other people's computers, so none of the
 a key before it has shown who it is (`Server.identify`). After that contact holds for as long as a
 connection to it is open, or for ten seconds without one. A request that gets no answer, an answer
 that is not in the server's own words and a connection that closes all end it (`Server.lose`), and
-the next request asks again. `Server.room` hands the sync provider a function in place of an
-address, because it has to ask before every connection. What such a server answers is read up to a
-limit and has to have the shape that was asked for. A player element cannot ask by itself, so it is
-given an address there only while contact holds (`SessionMeta.contact`). Whatever keeps the editor
-from a server has a name (`Trouble`), and none of these says anything about the link: that is judged
-by the right server or not at all. The home server is trusted as the page that came from it is, and
-nothing of this applies to it.
+the next request asks again. So it does after an attempt at a connection that came to nothing
+(`Server.roomFailed`), and a server that is shutting down does not say any more who it is: its
+address is free in a moment. What remains is the moment between the end of a connection and the page
+hearing of it. A request made then goes to whoever has the address, with its token. `Server.room`
+hands the sync provider a function in place of an address, because it has to ask before every
+connection. What such a server answers is read up to a limit and has to have the shape that was
+asked for. A player element cannot ask by itself, so it is given an address there only while contact
+holds (`SessionMeta.contact`). Nor can the worker that decodes sound, which has the page ask for it
+(`Errand` in `audio/offpage.ts`). A file is downloaded past the browser's cache (`Server.getMedia`):
+while Chromium writes an answer to it, the player's requests to the same address wait 20 seconds. Whatever keeps the editor from a server has a name (`Trouble`), and
+none of these says anything about the link: that is judged by the right server or not at all. The
+home server is trusted as the page that came from it is, and nothing of this applies to it.
 
 **The own server.** A project can be shared from the home server, or in the hosted editor from the
 person's own, whose create key this browser holds (`session/ownServer.ts`). The key comes in the
@@ -1366,7 +1371,7 @@ bundle; the editor chunk is warmed in the background while you choose a project.
 | Engine  | all shaders compile and draw, geometry and colour, frame accuracy, HDR code values, memory held, context loss, title wrapping, sound that will not decode, sound along a speed ramp and at kept pitch, compound clips against the clips they were made of, a project from before compound clips against its stored picture and schedule, exports inspected with ffprobe and ffmpeg | `e2e/engine*.spec.ts`, `packages/engine/test`                                                                                                                                                                            |
 | Editor  | the parts that are plain functions: panel layout, layers and focus, access, the transfer queue, timing, shortcuts, the service worker, the title field's geometry, the typing history, the ramp graph's arithmetic, what the lanes draw where; the uploader against a real server; links, servers that are not who they say, connecting, moving to another id                      | `apps/editor/test`                                                                                                                                                                                                       |
 | Product | mouse-driven editing, reload persistence, panels and dialogs from the keyboard, export, multi-user sessions with roles, typing into titles, deleting, speed ramps, compound clips, pages of an older build, the hosted editor with servers that move, end or are somebody else's                                                                                                   | `e2e/editor.spec.ts`, `e2e/collab.spec.ts`, `e2e/text-edit.spec.ts`, `e2e/delete.spec.ts`, `e2e/ramp*.spec.ts`, `e2e/compound*.spec.ts`, `e2e/schema-gate.spec.ts`, `e2e/servers*.spec.ts` and the other specs in `e2e/` |
-| Build   | the production build in a browser: the site, its menu and notices, the editor under `/app/`, security headers, service worker, no network; the free site as GitHub Pages serves it                                                                                                                                                                                                 | `e2e/smoke` (`pnpm test:smoke`), `e2e/hosted` (`pnpm test:hosted`)                                                                                                                                                       |
+| Build   | the production build in a browser: the site, its menu and notices, the editor under `/app/`, security headers, service worker, no network; the free site as GitHub Pages serves it, and on it sharing from start to finish with the real command, through a stand-in for Cloudflare                                                                                                | `e2e/smoke` (`pnpm test:smoke`), `e2e/hosted` (`pnpm test:hosted`)                                                                                                                                                       |
 
 The engine tests run through a bare "lab" page (`apps/editor/lab.html`) that exposes the engine
 without the editor around it. WebGL runs on SwiftShader, so the suite needs no GPU.
