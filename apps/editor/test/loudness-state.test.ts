@@ -145,6 +145,17 @@ describe('measuring', () => {
     expect(loudness.get().running).toBeNull();
   });
 
+  it('keeps nothing of one that was given up and came to its end all the same', async () => {
+    const { loudness } = stage();
+    let finish = (_: MixProfile): void => {};
+    vi.mocked(measureMix).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const given = loudness.measure();
+    loudness.cancel();
+    finish(plain);
+    expect(await given).toBeNull();
+    expect(loudness.get().measured).toBeNull();
+  });
+
   it('holds until the sound changes, and not until the picture or the master does', async () => {
     const { loudness, store } = stage();
     const m = (await loudness.measure())!;
@@ -184,9 +195,9 @@ describe('measuring', () => {
     });
     const m = (await loudness.measure())!;
     expect(isFresh(m, store.get())).toBe(false);
-    // What came before it was begun is part of it.
+    // What came before the next one was begun does not count against that, also where it is gone again.
     vi.mocked(measureMix).mockImplementation(async (_p, _l, o) => {
-      o!.onProblem?.({ clipId: 's', assetId: 'g', reason: 'missing' });
+      o!.onProblem?.({ clipId: 's', assetId: 'f', reason: 'missing' });
       return plain;
     });
     expect(isFresh((await loudness.measure())!, store.get())).toBe(true);

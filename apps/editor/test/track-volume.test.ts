@@ -77,6 +77,7 @@ describe('the volume of a track at a frame', () => {
     const t = track([key(30, 0), key(60, -12), key(90, 0)]);
     expect([-1, 1].map((d) => pointBeside(t, 60, d as -1 | 1, FPS))).toEqual([30, 90]);
     expect([-1, 1].map((d) => pointBeside(t, 95, d as -1 | 1, FPS))).toEqual([90, null]);
+    expect([-1, 1].map((d) => pointBeside(t, 10, d as -1 | 1, FPS))).toEqual([null, 30]);
     expect(pointBeside(track(null), 5, 1, FPS)).toBe(null);
   });
 });
@@ -95,6 +96,21 @@ describe('the volume line on a lane', () => {
     expect(lineHit(t, 30 + 4.9 / PPF, y, BODY, VIEW)).toEqual({ key: t.volumeKeys![0], frame: 30 });
     expect(lineHit(t, 30, y - 4.9, BODY, VIEW)?.key).toBe(t.volumeKeys![0]);
     expect(lineHit(t, 30, y - 5.1, BODY, VIEW)).toBe(null);
+  });
+
+  it('has the nearer of two points that are both in reach under the pointer, whichever comes first', () => {
+    const t = track([key(30, -6), key(32, -6)]);
+    const y = levelY(-6, BODY);
+    expect([30.75, 31.25].map((f) => lineHit(t, f, y, BODY, VIEW)?.frame)).toEqual([30, 32]);
+    expect([30.75, 31.25].map((f) => lineHit(t, f, y, BODY, VIEW)?.key)).toEqual(t.volumeKeys);
+  });
+
+  it('is not there before the beginning of the video, where a point can still be reached', () => {
+    const t = track([key(0, -6), key(30, -6)]);
+    const y = levelY(-6, BODY);
+    expect(lineHit(track(null, { volume: -6 }), -0.5, y, BODY, VIEW)).toBe(null);
+    expect(lineHit(t, -3, y, BODY, VIEW)).toBe(null);
+    expect(lineHit(t, -0.5, y, BODY, VIEW)?.key).toBe(t.volumeKeys![0]);
   });
 
   it('is wider for a finger', () => {
