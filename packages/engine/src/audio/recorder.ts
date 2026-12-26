@@ -18,16 +18,19 @@ const PCM = { codec: 'pcm-s16' } as const;
 
 export class VoiceRecorder {
   /**
-   * Called when the capture fails while a take is being recorded: the microphone was unplugged or
-   * taken away, or its sound could no longer be written. At most once, and not for a take that has
-   * been stopped or thrown away. The take is lost: `stop` rejects with the same error.
+   * Called when the capture ends by itself while a take is being recorded: the microphone was
+   * unplugged or taken away, or its sound could no longer be written. At most once, and not for a
+   * take that has been stopped or thrown away. `take` is what was recorded until then, finished as
+   * `stop` finishes one, or null when nothing of it could be kept.
    */
-  onError: ((err: Error) => void) | null = null;
+  onError: ((err: Error, take: Blob | null) => void) | null = null;
 
   private startedAt = performance.now();
   private readonly meter = new Float32Array(1024);
   private done = false;
   private failure: Error | null = null;
+  /** The end of a take that is being finished, or is. Null while it runs. */
+  private ending: Promise<Blob | null> | null = null;
   /** Resolves once everything the worker has handed over is in the file. */
   private written: Promise<void> = Promise.resolve();
 
@@ -87,7 +90,7 @@ export class VoiceRecorder {
       // everything it is given from then on, and a track that has ended or a worker that broke
       // delivers nothing more: the recording would simply come out short, or empty, without a word.
       const broke = (cause?: unknown): void =>
-        recorder.fail(new Error('The recording failed part-way, so the take was lost.', { cause }));
+        recorder.fail(new Error('The recording broke off.', { cause }));
       if (source instanceof MediaStreamAudioTrackSource) source.errorPromise.catch(broke);
       if (capture && taken) {
         let zero: number | null = null;
@@ -102,7 +105,7 @@ export class VoiceRecorder {
         };
         capture.onError = broke;
       }
-      const gone = (): Error => new Error('The microphone was disconnected, so the take was lost.');
+      const gone = (): Error => new Error('The microphone was disconnected.');
       // It may have gone while the worker was made ready, which is told once and not again.
       if (track.readyState === 'ended') throw gone();
       track.addEventListener('ended', () => recorder.fail(gone()));
@@ -140,30 +143,49 @@ export class VoiceRecorder {
     void this.ctx?.close().catch(() => {});
   }
 
-  /** The capture broke while the take was running: give the microphone back and say so, once. */
+  /** The capture broke while the take was running: finish what there is of it, and hand it over, once. */
   private fail(err: Error): void {
     if (this.done) return;
     this.failure = err;
-    this.release();
-    void this.output.cancel().catch(() => {});
-    this.onError?.(err);
+    this.ending = this.finish().catch(() => null);
+    void this.ending.then((take) => this.onError?.(err, take));
   }
 
-  /** Stop and return the finished WAV. Rejects with the error `onError` was given if the take failed. */
-  async stop(): Promise<Blob> {
-    if (this.failure) throw this.failure;
-    if (this.done) throw new Error('The recording has already ended.');
+  /** End the take and give the microphone back. Null when nothing was recorded. */
+  private async finish(): Promise<Blob | null> {
     // From here on the take is being written out: what was captured is kept, whatever comes next.
     this.done = true;
+    let unwritten: unknown = null;
     try {
       await this.capture?.end();
-      await this.written;
+      // What could not be written is missing at the end. What was written before that is not lost.
+      await this.written.catch((err: unknown) => (unwritten = err));
       await this.output.finalize();
+    } catch (err) {
+      void this.output.cancel().catch(() => {});
+      throw unwritten ?? err;
     } finally {
       this.release();
     }
-    if (!this.target.buffer || this.target.buffer.byteLength <= 44) throw new Error('Nothing was recorded.');
-    return new Blob([this.target.buffer], { type: 'audio/wav' });
+    return this.recorded ? new Blob([this.recorded], { type: 'audio/wav' }) : null;
+  }
+
+  /**
+   * Stop and return the finished WAV. Rejects when nothing was recorded or it could not be written.
+   * A take that broke off is handed over by `onError`, and rejects here with the error given there.
+   */
+  async stop(): Promise<Blob> {
+    if (this.failure) throw this.failure;
+    if (this.done) throw new Error('The recording has already ended.');
+    const take = await (this.ending = this.finish());
+    if (!take) throw new Error('Nothing was recorded.');
+    return take;
+  }
+
+  /** The finished file, or null while there is none, or when it is only a header. */
+  private get recorded(): ArrayBuffer | null {
+    const { buffer } = this.target;
+    return buffer && buffer.byteLength > 44 ? buffer : null;
   }
 
   /** Stop and throw the recording away. */

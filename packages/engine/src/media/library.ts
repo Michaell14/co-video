@@ -44,6 +44,8 @@ export interface OpenMedia {
   videoStart: number;
   audioStart: number;
   local: boolean;
+  /** The file it was opened from, when that is one of this device. */
+  file?: Blob;
   /** Original pixels per decoded pixel: 1, or more when `video` is a proxy of the real track. */
   videoScale: number;
   proxyInput: Input | null;
@@ -74,10 +76,25 @@ const FAILURE_HOLD_MS = 2000;
  */
 export type MediaFault = 'missing' | 'unreadable' | 'unreachable';
 
+/** Whether the bytes of a file of this device can still be had: it may have been moved, changed or deleted. */
+const isReadable = (file: Blob): Promise<boolean> =>
+  file
+    .slice(0, 1)
+    .arrayBuffer()
+    .then(
+      () => true,
+      () => false,
+    );
+
 const found = <T extends object>(answer: T | MediaFault): T | null =>
   typeof answer === 'string' ? null : answer;
 
 export class MediaLibrary {
+  /**
+   * Called when a file of this device that is open cannot be read any more: see `doubt`. The
+   * resolver may know of another copy, for whoever asks it again.
+   */
+  onGone: ((assetId: string) => void) | null = null;
   private readonly opened = new Map<string, Promise<OpenMedia | MediaFault>>();
   private readonly blobs = new Map<string, Promise<Blob | MediaFault>>();
   /** Per asset, what was tried for it and failed with a warning. */
@@ -229,10 +246,24 @@ export class MediaLibrary {
       videoStart,
       audioStart,
       local: !!loc.blob,
+      ...(loc.blob && { file: loc.blob }),
       videoScale,
       proxyInput,
       offPage: audio && !loc.fetch ? new OffPage(loc) : null,
     };
+  }
+
+  /**
+   * Decoding a file broke off. Mostly that is a matter of what is in the file. But one that was on
+   * this device can also have gone from under whoever reads it: the stick it was on was pulled out,
+   * or the copy the browser kept was cleared away. That is looked into here, and said by `onGone`.
+   */
+  doubt(assetId: string): void {
+    const opened = this.opened.get(assetId);
+    void opened?.then(async (media) => {
+      if (typeof media === 'string' || !media.file || (await isReadable(media.file))) return;
+      if (!this.disposed && this.opened.get(assetId) === opened) this.onGone?.(assetId);
+    });
   }
 
   /** Whole-file bytes for small assets (images, LUTs), or why they cannot be had, as for `open`. */

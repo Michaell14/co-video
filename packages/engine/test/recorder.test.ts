@@ -162,6 +162,13 @@ async function heard<T>(promise: Promise<T>): Promise<T> {
   return settled;
 }
 
+/** Every end that a take is told to have come to by itself. */
+function ends(recorder: VoiceRecorder): { err: Error; take: Blob | null }[] {
+  const told: { err: Error; take: Blob | null }[] = [];
+  recorder.onError = (err, take) => told.push({ err, take });
+  return told;
+}
+
 describe('a voiceover take', () => {
   it('is what the microphone gave between its start and its end', async () => {
     const recorder = await heard(VoiceRecorder.start());
@@ -207,17 +214,20 @@ describe('a voiceover take', () => {
     expect(await pieces(file)).toEqual([...range(0, 20), ...Array(7).fill(-1), ...range(27, 47)]);
   });
 
-  it('is told of as lost when the worker breaks, and the microphone is given back', async () => {
+  it('is handed over as far as it went when the worker breaks, and the microphone is given back', async () => {
     const recorder = await heard(VoiceRecorder.start());
-    const told: string[] = [];
-    recorder.onError = (err) => told.push(err.message);
+    const told = ends(recorder);
     await microphone.gives(50);
     stage.breaks();
     stage.breaks();
-    expect(told).toEqual(['The recording failed part-way, so the take was lost.']);
+    await turns();
+    // The worker hands over 0.2 s at a time, and is not there any more for the last of it.
+    expect(told.map(({ err }) => err.message)).toEqual(['The recording broke off.']);
+    expect(await pieces(told[0].take!)).toEqual(range(0, 40));
     expect(microphone.stopped).toBe(true);
     expect(stage.running).toBe(0);
-    await expect(recorder.stop()).rejects.toThrow('The recording failed part-way, so the take was lost.');
+    expect(Piece.open).toBe(10);
+    await expect(recorder.stop()).rejects.toBe(told[0].err);
   });
 
   it('has all that was handed over when the worker breaks while it is being stopped', async () => {
@@ -234,28 +244,40 @@ describe('a voiceover take', () => {
     expect(stage.running).toBe(0);
   });
 
-  it('is told of as lost, and why, when the microphone cannot be read any further', async () => {
+  it('is handed over whole, with the reason, when the microphone cannot be read any further', async () => {
     const recorder = await heard(VoiceRecorder.start());
-    const told: Error[] = [];
-    recorder.onError = (err) => told.push(err);
+    const told = ends(recorder);
     await microphone.gives(50);
     microphone.breaks();
     await turns();
-    expect(told.map((err) => [err.message, (err.cause as Error).message])).toEqual([
-      ['The recording failed part-way, so the take was lost.', 'Device lost.'],
+    expect(told.map(({ err }) => [err.message, (err.cause as Error).message])).toEqual([
+      ['The recording broke off.', 'Device lost.'],
     ]);
+    expect(await pieces(told[0].take!)).toEqual(range(0, 50));
     expect(microphone.stopped).toBe(true);
     expect(stage.running).toBe(0);
-    await expect(recorder.stop()).rejects.toBe(told[0]);
+    await expect(recorder.stop()).rejects.toBe(told[0].err);
   });
 
-  it('is told of as lost when the microphone goes away', async () => {
+  it('is handed over whole when the microphone goes away', async () => {
     const recorder = await heard(VoiceRecorder.start());
-    const told: string[] = [];
-    recorder.onError = (err) => told.push(err.message);
-    await microphone.gives(50);
+    const told = ends(recorder);
+    await microphone.gives(47);
     microphone.dispatchEvent(new Event('ended'));
-    expect(told).toEqual(['The microphone was disconnected, so the take was lost.']);
+    microphone.dispatchEvent(new Event('ended'));
+    await turns();
+    expect(told.map(({ err }) => err.message)).toEqual(['The microphone was disconnected.']);
+    expect(await pieces(told[0].take!)).toEqual(range(0, 47));
+    expect(stage.running).toBe(0);
+    expect(Piece.open).toBe(0);
+  });
+
+  it('is said to have nothing in it when the microphone goes away before a sound came', async () => {
+    const recorder = await heard(VoiceRecorder.start());
+    const told = ends(recorder);
+    microphone.dispatchEvent(new Event('ended'));
+    await turns();
+    expect(told).toEqual([{ err: new Error('The microphone was disconnected.'), take: null }]);
     expect(stage.running).toBe(0);
   });
 
@@ -263,7 +285,7 @@ describe('a voiceover take', () => {
     const early = VoiceRecorder.start();
     microphone.readyState = 'ended';
     microphone.dispatchEvent(new Event('ended'));
-    await expect(heard(early)).rejects.toThrow('The microphone was disconnected, so the take was lost.');
+    await expect(heard(early)).rejects.toThrow('The microphone was disconnected.');
     expect(stage.running).toBe(0);
   });
 
@@ -271,40 +293,50 @@ describe('a voiceover take', () => {
     vi.spyOn(Output.prototype, 'start').mockImplementation(async () => {
       microphone.dispatchEvent(new Event('ended'));
     });
-    await expect(heard(VoiceRecorder.start())).rejects.toThrow(
-      'The microphone was disconnected, so the take was lost.',
-    );
+    await expect(heard(VoiceRecorder.start())).rejects.toThrow('The microphone was disconnected.');
     vi.restoreAllMocks();
     expect(microphone.stopped).toBe(true);
     expect(stage.running).toBe(0);
   });
 
-  it('is told of as lost, once, as soon as it cannot be written', async () => {
+  it('is handed over as far as it was written, once, as soon as it cannot be written', async () => {
     const recorder = await heard(VoiceRecorder.start());
-    const told: Error[] = [];
-    recorder.onError = (err) => told.push(err);
+    const told = ends(recorder);
     await microphone.gives(20);
-    vi.spyOn(Piece.prototype, 'copyTo').mockImplementation(() => {
+    const noRoom = vi.spyOn(Piece.prototype, 'copyTo').mockImplementation(() => {
       throw new Error('No room.');
     });
     await microphone.gives(60);
-    vi.restoreAllMocks();
-    expect(told.map((err) => [err.message, (err.cause as Error).message])).toEqual([
-      ['The recording failed part-way, so the take was lost.', 'No room.'],
+    noRoom.mockRestore();
+    expect(told.map(({ err }) => [err.message, (err.cause as Error).message])).toEqual([
+      ['The recording broke off.', 'No room.'],
     ]);
+    expect(await pieces(told[0].take!)).toEqual(range(0, 20));
     expect(microphone.stopped).toBe(true);
     expect(stage.running).toBe(0);
   });
 
-  it('is told of as lost when it cannot be written, also in the last of it', async () => {
+  it('has what was written before it when the last of it cannot be written', async () => {
     const recorder = await heard(VoiceRecorder.start());
     await microphone.gives(20);
-    vi.spyOn(Piece.prototype, 'copyTo').mockImplementation(() => {
+    const noRoom = vi.spyOn(Piece.prototype, 'copyTo').mockImplementation(() => {
+      throw new Error('No room.');
+    });
+    await microphone.gives(5);
+    expect(await pieces(await heard(recorder.stop()))).toEqual(range(0, 20));
+    noRoom.mockRestore();
+    expect(microphone.stopped).toBe(true);
+    expect(stage.running).toBe(0);
+  });
+
+  it('says why when nothing of it could be written', async () => {
+    const recorder = await heard(VoiceRecorder.start());
+    const noRoom = vi.spyOn(Piece.prototype, 'copyTo').mockImplementation(() => {
       throw new Error('No room.');
     });
     await microphone.gives(5);
     await expect(heard(recorder.stop())).rejects.toThrow('No room.');
-    vi.restoreAllMocks();
+    noRoom.mockRestore();
     expect(microphone.stopped).toBe(true);
     expect(stage.running).toBe(0);
   });
