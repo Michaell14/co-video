@@ -54,6 +54,14 @@ describe('third-party notices', () => {
     });
   }
 
+  it('name nothing that is not built in any more, and say what each library is in', () => {
+    const apps = ['editor', 'server', 'site'].map((app) => ({ app, has: shipped(app) }));
+    for (const [, name, listed] of NOTICES.matchAll(/^(\S+) \([^)]+\), in: (.+)$/gm)) {
+      const actual = apps.filter(({ has }) => has.has(name)).map(({ app }) => app);
+      expect([name, listed]).toEqual([name, actual.join(', ')]);
+    }
+  });
+
   it('carry the text of every licence they name', () => {
     const list = NOTICES.slice(0, NOTICES.indexOf('SIL OPEN FONT LICENSE, Version 1.1'));
     const named = new Set([...list.matchAll(/^\S.* \(([A-Za-z0-9.-]+)\)(?:, in: .*)?$/gm)].map((m) => m[1]));

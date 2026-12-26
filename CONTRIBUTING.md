@@ -184,8 +184,8 @@ and `apps/editor/src/features/share/command.ts` have to give the same one for ea
 Whatever ends up in the editor, the website or the server is somebody's work under somebody's
 licence, and `apps/editor/public/THIRD_PARTY_NOTICES.txt` names all of it: it ships with every
 build. Add the package there, with its licence and copyright line, and the licence's text if the
-file does not have it yet. `pnpm test` fails, and says what is missing, until the notices cover
-every package a build is made from.
+file does not have it yet, and take one out that nothing is built from any more. `pnpm test` fails,
+and says what is wrong, until the notices name what the builds are made from.
 
 The website can be hosted without the editor, so it carries a list of its own,
 `apps/site/public/THIRD_PARTY_NOTICES.txt`, which its footer links to. It names what the website is

@@ -126,12 +126,6 @@ ws (MIT), in: server
     Copyright (c) 2013 Arnout Kazemier and contributors
     Copyright (c) 2016 Luigi Pinca and contributors
 
-y-indexeddb (MIT), in: editor
-    https://github.com/yjs/y-indexeddb
-    Copyright (c) 2014
-      - Kevin Jahns <kevin.jahns@rwth-aachen.de>.
-      - Chair of Computer Science 5 (Databases & Information Systems), RWTH Aachen University, Germany
-
 y-protocols (MIT), in: editor, server
     https://github.com/yjs/y-protocols
     Copyright (c) 2019 Kevin Jahns <kevin.jahns@protonmail.com>.
