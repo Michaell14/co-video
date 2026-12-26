@@ -64,6 +64,26 @@ describe('a document that is stored', () => {
     expect(stored()).toEqual(['new']);
   });
 
+  it('that came with something in it is not said to be stored while none of it is', async () => {
+    const doc = new Y.Doc();
+    say(doc, 'kept after all');
+    const storage = new DocStorage(NAME, doc);
+    const told: [Kept, string[]][] = [];
+    // Once it is open the device takes its time, though not so long that it is slow.
+    let answer = (): void => {};
+    storage.subscribe(() => {
+      told.push([storage.kept, stored()]);
+      if (told.length === 1) disk.quick = new Promise((resolve) => (answer = resolve));
+    });
+    await tick(900);
+    expect(storage.isRead).toBe(true);
+    expect([storage.kept, stored()]).toEqual(['saving', []]);
+    answer();
+    await tick();
+    expect([storage.kept, stored()]).toEqual(['saved', ['kept after all']]);
+    expect(told.filter(([kept, there]) => kept === 'saved' && !there.length)).toEqual([]);
+  });
+
   it('is made into one record now and then, with what another tab has written in it', async () => {
     const { doc, storage } = await open();
     const other = await open();
