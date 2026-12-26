@@ -362,6 +362,7 @@ export function TopBar() {
             { heading: 'Paste' },
             command('choose-attrs', { disabled: !attributes }),
             command('paste-grade', { disabled: !attributes?.look }),
+            command('paste-look', { disabled: !attributes?.look }),
             command('paste-effects', { disabled: !attributes?.look }),
             command('paste-transform', { disabled: !attributes?.look }),
             command('paste-sound', { disabled: !attributes?.sound }),

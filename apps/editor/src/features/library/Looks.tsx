@@ -110,6 +110,7 @@ function LookTile({
     <button
       className="fx"
       aria-pressed={on}
+      aria-description={about}
       {...tooltip}
       {...tried}
       onPointerEnter={(e) => {

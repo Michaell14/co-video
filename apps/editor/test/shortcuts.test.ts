@@ -81,7 +81,8 @@ describe('command catalogue', () => {
   });
 
   it('offers every way of pasting attributes, and the switch for what follows a ripple, in the palette', () => {
-    for (const id of ['paste-attrs', 'paste-grade', 'paste-effects', 'paste-transform', 'paste-sound']) {
+    const ways = ['attrs', 'grade', 'look', 'effects', 'transform', 'sound'].map((way) => `paste-${way}`);
+    for (const id of ways) {
       expect(COMMANDS.find((c) => c.id === id)?.title, id).toMatch(/^Paste attributes/);
     }
     // One switch for comments and markers, named for both. The words it was known by are still in

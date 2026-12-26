@@ -151,6 +151,7 @@ export function EffectsBrowser() {
             <button
               key={e.id}
               className="fx"
+              aria-description={e.description}
               {...tip(e.description)}
               {...tile({ kind: 'effect', type: e.id }, e.name, () => cmd.applyEffect(e.id))}
             >
@@ -179,6 +180,7 @@ export function TransitionsBrowser() {
             <button
               key={t.id}
               className="fx"
+              aria-description={t.description}
               {...tip(`${t.description} Drag onto a cut.`)}
               {...tile({ kind: 'transition', type: t.id }, t.name, () => cmd.applyTransition(t.id))}
             >

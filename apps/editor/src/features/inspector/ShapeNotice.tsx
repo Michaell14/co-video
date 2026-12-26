@@ -85,6 +85,7 @@ export function ShapeNotice({ told }: { told: Told | null }) {
                   key={fit}
                   size="sm"
                   aria-pressed={!!done && chosen === fit}
+                  aria-description={about}
                   {...tip(about)}
                   onClick={() => {
                     fillWith(session, news.bars, fit);
