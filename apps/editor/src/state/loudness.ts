@@ -47,6 +47,12 @@ export const isFresh = (measured: Measured, p: Project): boolean =>
 export const loudnessOf = (measured: Measured, settings: MasterSettings): number =>
   profileThrough(measured.profile, settings).lufs;
 
+/** What is said where the limiter is off and the video goes over: the file cannot hold that. Null where it does not. */
+export function crackles(measured: Measured, settings: MasterSettings): string | null {
+  const over = settings.limiter ? 0 : profileThrough(measured.profile, settings).truePeak;
+  return over < 0.05 ? null : `the loudest moment is ${over.toFixed(1)} dB too loud and will crackle.`;
+}
+
 /** A gain as it is shown and read out, with a real minus sign: `+3.5 dB`, `−9.0 dB`. */
 export const decibels = (db: number): string => {
   const shown = Math.abs(db).toFixed(1);

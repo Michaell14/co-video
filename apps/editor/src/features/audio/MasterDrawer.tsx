@@ -7,10 +7,11 @@ import {
   loudnessTarget,
   loudnessVerdict,
   MAIN,
+  type MasterSettings,
 } from '@tandem/core';
 import { usePlayer, useProject, useSession } from '../../session/hooks';
 import { cmd } from '../../state/commands';
-import { hasSound, isFresh, loudnessOf, lufsText, type LoudnessState } from '../../state/loudness';
+import { crackles, hasSound, isFresh, loudnessOf, lufsText, type LoudnessState } from '../../state/loudness';
 import { Button, Select } from '../../ui/core';
 import { Row } from '../inspector/controls';
 import { setMaster, useLoudnessNow } from './MasterStrip';
@@ -152,15 +153,22 @@ function LoudnessSection({ readOnly }: { readOnly: boolean }) {
   );
 }
 
-/** What the limiter does at this moment. */
-function LimiterNow({ on }: { on: boolean }) {
+/** What the limiter does at this moment, or what comes of it that it is off. */
+function LimiterNow({ settings }: { settings: MasterSettings }) {
+  const session = useSession();
   const player = usePlayer();
+  const { measured } = useSyncExternalStore(session.loudness.subscribe, session.loudness.get);
+  const { masterVolume, limiter: on, ceiling } = settings;
+  const over = useMemo(
+    () => (measured ? crackles(measured, { masterVolume, limiter: on, ceiling }) : null),
+    [measured, masterVolume, on, ceiling],
+  );
   const now = useLoudnessNow(250);
   const reduction = now?.reduction ?? 0;
   return (
     <p className="loud__verdict">
       {!on
-        ? 'Off: loud moments can crackle.'
+        ? `Off: ${over ?? 'loud moments can crackle.'}`
         : player?.limits === false
           ? 'This browser cannot play the limiter. The export has it.'
           : reduction >= 0.1
@@ -171,7 +179,8 @@ function LimiterNow({ on }: { on: boolean }) {
 }
 
 export function MasterDrawer({ onClose, readOnly }: { onClose: () => void; readOnly: boolean }) {
-  const { limiter, ceiling } = useProject((p) => p.settings);
+  const settings = useProject((p) => p.settings);
+  const { limiter, ceiling } = settings;
   return (
     <MixerDrawer tag="MIX" title="Loudness & limiter" name="Loudness and limiter" onClose={onClose}>
       <LoudnessSection readOnly={readOnly} />
@@ -181,7 +190,7 @@ export function MasterDrawer({ onClose, readOnly }: { onClose: () => void; readO
         onSwitch={(on) => setMaster({ limiter: on })}
         label="Limiter"
         inert={readOnly}
-        after={<LimiterNow on={limiter} />}
+        after={<LimiterNow settings={settings} />}
       >
         <DrawerRow
           label="Ceiling"

@@ -16,7 +16,7 @@ import { measureMix } from '@tandem/engine';
 import { voice } from '../../../packages/core/test/signals';
 import { currentSession } from '../src/session/hooks';
 import { cmd } from '../src/state/commands';
-import { decibels, isFresh, Loudness, loudnessOf, lufsText } from '../src/state/loudness';
+import { crackles, decibels, isFresh, Loudness, loudnessOf, lufsText } from '../src/state/loudness';
 import { useUI } from '../src/state/ui';
 import { toast } from '../src/ui/core';
 import { storeOf } from './compound-stage';
@@ -205,6 +205,23 @@ describe('measuring', () => {
         /^The whole video plays at −\d+\.\d LUFS\. \d+\.\d dB quieter than YouTube wants\. YouTube will not turn it up\. Measured without 2 files that are not here\.$/,
       ),
     ]);
+  });
+
+  it('says that the file will crackle where the limiter is off and it goes over', async () => {
+    vi.mocked(measureMix).mockResolvedValue(profileOf(3));
+    const { store, loudness } = stage(
+      project([{ op: 'settings', patch: { limiter: false, masterVolume: 6 } }]),
+    );
+    await cmd.measureLoudness();
+    expect(said()).toEqual([
+      expect.stringMatching(
+        / The limiter is off: the loudest moment is \d\.\d dB too loud and will crackle\.$/,
+      ),
+    ]);
+    const { settings } = store.get();
+    const m = loudness.get().measured!;
+    expect(crackles(m, { ...settings, limiter: true })).toBeNull();
+    expect(crackles(m, { ...settings, masterVolume: -12 })).toBeNull();
   });
 
   it('says where there is nothing to measure, and that it did not work', async () => {

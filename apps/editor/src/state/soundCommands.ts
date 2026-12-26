@@ -35,7 +35,7 @@ import {
 } from './crossfades';
 import { ducks, duckSwitch, duckThis, markSpeech, musicMeant, nobodyFound, soundTracksOf } from './ducking';
 import { unlocked } from './edits';
-import { decibels, hasSound, isFresh, loudnessOf, lufsText, type Measured } from './loudness';
+import { crackles, decibels, hasSound, isFresh, loudnessOf, lufsText, type Measured } from './loudness';
 import { leaveSequence } from './sequences';
 import { pointAt, pointBeside, volumeAt, withPoint } from './trackPoints';
 import { useUI, type MixerDrawer } from './ui';
@@ -267,7 +267,12 @@ export async function measureLoudness(): Promise<void> {
     return;
   }
   const verdict = loudnessVerdict(lufs, loudnessTarget(settings.loudnessTarget));
-  toast(`The whole video plays at ${lufsText(lufs)}. ${verdict}${aside(s, m)}`, 'success');
+  const over = crackles(m, settings);
+  const off = over ? ` The limiter is off: ${over}` : '';
+  toast(
+    `The whole video plays at ${lufsText(lufs)}. ${verdict}${off}${aside(s, m)}`,
+    over ? 'info' : 'success',
+  );
 }
 
 /** Take the playhead to the loudest moment of the video, on the main timeline. */

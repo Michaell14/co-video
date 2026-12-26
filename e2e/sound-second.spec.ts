@@ -54,3 +54,28 @@ test('the length of a crossfade between two songs can be set with the slider, an
   expect((await clip(page, 'two')).transIn.duration).toBe(360);
   expect(problems(errors)).toEqual([]);
 });
+
+test('a video that goes over with the limiter off is told by how much, before anybody exports it', async ({
+  page,
+}) => {
+  const errors = trackErrors(page);
+  await localProject(page);
+  const { 'Loud.wav': loud } = await importSounds(page, { 'Loud.wav': beat(8, 0.9) });
+  await layOut(page, [
+    { id: 'a1', clips: [{ id: 'loud', assetId: loud, name: 'Loud.wav', start: 0, duration: 240 }] },
+  ]);
+  await inPage(page, async (t) => {
+    t.session.store.commit([{ op: 'settings', patch: { limiter: false, masterVolume: 9 } }]);
+    await t.cmd.measureLoudness();
+  });
+  const over = /the loudest moment is \d+\.\d dB too loud and will crackle\./;
+  await expect(page.locator('.toast', { hasText: over })).toBeVisible();
+  const drawer = page.locator('.mixer__fx');
+  await expect(drawer.getByText(over)).toBeVisible();
+  // It follows the fader, and is over with the switch.
+  await inPage(page, (t) => t.session.store.commit([{ op: 'settings', patch: { masterVolume: -20 } }]));
+  await expect(drawer.getByText('Off: loud moments can crackle.')).toBeVisible();
+  await drawer.getByRole('switch', { name: 'Limiter' }).click();
+  await expect(drawer.getByText('Not needed right now.')).toBeVisible();
+  expect(problems(errors)).toEqual([]);
+});
