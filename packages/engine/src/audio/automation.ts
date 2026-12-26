@@ -4,10 +4,7 @@
  * after a jump or with the next chunk of an export, goes along the same ways as whoever began at the
  * start, and the two sound the same.
  */
-import { dbToGain, type Easing, type Line } from '@tandem/core';
-
-/** Seconds a value takes to go to the next point when it is to stand still up to there. A jump clicks. */
-const HOLD_GLIDE = 0.005;
+import { dbToGain, HOLD_GLIDE, type Easing, type Line } from '@tandem/core';
 
 export class Ways {
   /**
