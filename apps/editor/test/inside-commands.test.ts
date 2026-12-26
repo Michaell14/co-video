@@ -159,6 +159,25 @@ describe('the exports, with a compound clip open', () => {
     expect(saved.map((f) => f.name)).toEqual(['Stage-frame-210.png']);
   });
 
+  it('takes the still that is on screen on the very end, which is the last frame', async () => {
+    const { session, store, player } = inside();
+    Object.assign(session, { exportResolver: () => ({}) });
+    downloads();
+    const end = sequenceEnd(store.get());
+    for (const [at, shown] of [
+      [end - 1, end - 1],
+      [end, end - 1],
+      [end + 1, end + 1],
+    ]) {
+      vi.mocked(renderStill)
+        .mockReset()
+        .mockResolvedValue(new Blob(['picture']));
+      player.frame = at;
+      await cmd.captureStill();
+      expect(vi.mocked(renderStill).mock.calls[0][2]).toBe(shown);
+    }
+  });
+
   it('does not write the captions of other tracks for a track inside', async () => {
     const { store } = inside();
     const saved = downloads();

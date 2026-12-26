@@ -242,6 +242,47 @@ test.describe('adding files one after another', () => {
     await expect.poll(() => frame(page)).toBe(360);
   });
 
+  test('the last picture can be clicked and graded on the very end, and nothing past it exports', async ({
+    page,
+  }) => {
+    await threeShots(page);
+    expect(await frame(page)).toBe(360);
+    await page.evaluate(() => (window as any).tandem.ui.getState().clearSelection());
+    const [, , last] = await idsOf(page, 'video');
+    const picture = (await page.locator('.viewer__frame').boundingBox())!;
+    await page.mouse.click(picture.x + picture.width / 2, picture.y + picture.height / 2);
+    expect(await uiState(page, 'selection')).toContain(last);
+
+    // With nothing selected the Colour panel is on the clip that is shown.
+    await page.evaluate(() => {
+      const ui = (window as any).tandem.ui.getState();
+      ui.clearSelection();
+      ui.set({ workspace: 'color' });
+    });
+    await expect(page.locator('.color__clip')).toContainText('testsrc');
+    await seek(page, 361);
+    await expect(page.locator('.color__clip')).toHaveCount(0);
+
+    const exported = async (range: { in: number; out: number }) => {
+      await page.evaluate((range) => {
+        const { session, ui } = (window as any).tandem;
+        session.player.setRange(range);
+        ui.getState().set({ dialog: 'export' });
+      }, range);
+      await expect(page.locator('.exp')).toBeVisible();
+      await expect(page.locator('.exp .spinner')).toHaveCount(0);
+    };
+    const nothing = page.locator('.exp', { hasText: 'There is nothing between the in and the out point' });
+    const start = page.locator('.dialog__foot .btn--primary');
+    await exported({ in: 400, out: 500 });
+    await expect(nothing).toBeVisible();
+    await expect(start).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await exported({ in: 340, out: 500 });
+    await expect(nothing).toHaveCount(0);
+    await expect(start).toBeEnabled();
+  });
+
   test('playing keeps to what there is, from past the end and with a range that reaches past it', async ({
     page,
   }) => {

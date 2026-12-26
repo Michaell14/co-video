@@ -375,6 +375,28 @@ describe('a gap', () => {
     expect(lane(store, 'V1')).toEqual(holes);
   });
 
+  it('that a deleted range leaves is offered, and the one before a first shot that is trimmed', () => {
+    const store = empty();
+    const player = open(store);
+    cmd.addAsset(SHOT);
+    ui().clearSelection();
+    player.getState = () => ({ range: { in: 40, out: 80 }, playing: false });
+    cmd.delete(false);
+    expect(lane(store, 'V1')).toEqual(['shot 0-40', 'shot 80-120']);
+    expect(said()).toEqual(['That left a gap in the picture.']);
+    store.undo();
+
+    vi.mocked(toast).mockClear();
+    const [shot] = clipsOnTrack(store.get(), tracksOf(store.get()).video[0].id);
+    ui().select([shot.id]);
+    cmd.seek(20);
+    cmd.extendEdit();
+    expect(lane(store, 'V1')).toEqual(['shot 20-120']);
+    expect(said()).toEqual(['That left a gap in the picture.']);
+    press();
+    expect(lane(store, 'V1')).toEqual(['shot 0-100']);
+  });
+
   it('stays on a track that somebody has locked meanwhile, and that is the reason given', () => {
     const { store } = holed();
     store.commit([{ op: 'updateTrack', id: tracksOf(store.get()).video[0].id, patch: { locked: true } }]);
@@ -635,5 +657,20 @@ describe('a notice with a way back', () => {
     press();
     expect(other.get().clips).toBe(clips);
     expect(said()).toEqual(['Something was done.']);
+  });
+
+  it('takes back nothing that was done after it', () => {
+    const store = empty();
+    open(store);
+    cmd.addAsset(SHOT);
+    cmd.sayWithUndo('Something was done.');
+    const { clips } = store.get();
+    store.commit([{ op: 'settings', patch: { background: '#111111' } }]);
+    press();
+    expect(said().at(-1)).toBe('Something was changed after that. Undo it first.');
+    expect(store.get().settings.background).toBe('#111111');
+    store.undo();
+    press();
+    expect(store.get().clips).not.toEqual(clips);
   });
 });
