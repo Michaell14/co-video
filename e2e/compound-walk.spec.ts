@@ -79,6 +79,7 @@ const LEFT_OUT = new Set([
   'safe-areas',
   'stats',
   'import',
+  'import-captions',
   'create-proxies',
   'toggle-proxies',
   'sample',
@@ -102,6 +103,13 @@ const REACHES_ELSEWHERE = new Set([
   'deleteSequence',
   'delete-unused-compounds',
   'renameSequence',
+  // The frame is one for the whole film, and what no longer fills it may be on any timeline.
+  'frame-vertical',
+  'frame-square',
+  'frame-portrait',
+  'frame-wide',
+  'fit-all-cover',
+  'fit-all-blur',
 ]);
 
 /** Set the page up for the walk: the catalogue at hand, and one function that makes a step. */
