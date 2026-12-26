@@ -630,12 +630,12 @@ test.describe('compound clips: with someone else in the project', () => {
       await expect.poll(async () => viewOf(await projectOf(p), seq).clips.b.name).toBe('');
     }
     expect(await where(b)).toMatchObject({ looking: seq, path: [seq] });
-    expect(await said(b, 'was removed')).toEqual([]);
+    expect(await said(b, 'removed')).toEqual([]);
 
     // The owner deletes the compound clip from the project: the guest is back on the main
-    // timeline, where the playhead stood before going in, and is told which one went.
+    // timeline, where the playhead stood before going in, and is told which one went, and by whom.
     await commit(page, deleteSequence(await projectOf(page), seq));
-    await expect(toast(b, 'Scene was removed. You are back on the main timeline.')).toBeVisible();
+    await expect(toast(b, 'removed “Scene”. You are back on the main timeline.')).toBeVisible();
     expect(await where(b)).toMatchObject({
       looking: MAIN,
       playing: MAIN,
@@ -645,7 +645,7 @@ test.describe('compound clips: with someone else in the project', () => {
     });
     await expect.poll(() => others(page)).toEqual([null]);
     await expect.poll(async () => (await drawn(b)).includes(pic)).toBe(false);
-    expect(await said(b, 'Scene was removed. You are back on the main timeline.')).toHaveLength(1);
+    expect(await said(b, 'removed “Scene”. You are back on the main timeline.')).toHaveLength(1);
 
     // Taken back by the owner, it is there again; nobody is moved into it.
     await page.evaluate(() => (window as any).tandem.cmd.undo());
@@ -661,7 +661,7 @@ test.describe('compound clips: with someone else in the project', () => {
     await page.locator('.version', { hasText: 'Empty' }).getByRole('button', { name: 'Restore' }).click();
     await page.getByRole('button', { name: 'Restore version' }).click();
     await expect.poll(async () => Object.keys((await projectOf(b)).sequences)).toEqual([MAIN]);
-    await expect.poll(() => said(b, 'Scene was removed. You are back on the main timeline.')).toHaveLength(2);
+    await expect.poll(() => said(b, 'removed “Scene”. You are back on the main timeline.')).toHaveLength(2);
     expect(await where(b)).toMatchObject({ looking: MAIN, playing: MAIN, path: [] });
     expect(Object.keys((await projectOf(b)).clips)).toEqual([]);
     await expect.poll(() => others(page)).toEqual([null]);

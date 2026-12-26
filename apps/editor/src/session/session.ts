@@ -396,9 +396,11 @@ export class Session {
     this.news = new News(
       this.peers,
       (news) => {
-        this.setPresence({ news });
-        // Not with the rest a moment later: it is to be there before what it is about.
-        this.announcePending();
+        // Not with the rest a moment later: it is to be there before what it is about. And without
+        // the rest, which can come of that change: whoever follows this person out of a compound
+        // clip before they hear that it was removed is never told that it was.
+        this.presence = { ...this.presence, news };
+        this.announce();
       },
       (who, item) => this.showNews(who, item),
     );

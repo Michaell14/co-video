@@ -1110,10 +1110,10 @@ test.describe('compound clips: on the server and with someone else', () => {
       '1 clip shows this compound clip. It is removed with it, for everyone working on the project. Undo brings everything back.',
     );
     await question.getByRole('button', { name: 'Delete compound clip' }).click();
-    await expect(toast(b, 'Compound 1 was removed. You are back on the main timeline.')).toBeVisible();
+    await expect(toast(b, 'removed “Compound 1”. You are back on the main timeline.')).toBeVisible();
     expect(await where(b)).toMatchObject({ looking: MAIN, path: [] });
     await expect.poll(() => others(page)).toEqual([null]);
-    expect(await said(b, 'Compound 1 was removed.')).toHaveLength(1);
+    expect(await said(b, 'removed “Compound 1”.')).toHaveLength(1);
     await page.keyboard.press('Control+z');
     await expect.poll(() => compounds(b)).toEqual({ 'Compound 1': seq });
     expect((await where(b)).looking).toBe(MAIN);

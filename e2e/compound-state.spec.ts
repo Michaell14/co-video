@@ -365,7 +365,7 @@ test.describe('compound clips: what others have open', () => {
     await inPage(page, 't.cmd.deleteUnusedSequences();');
     await expect(page.locator('.toast', { hasText: 'Deleted 1 unused compound clip.' })).toBeVisible();
     expect(await compounds()).toEqual([seq]);
-    await expect(guest.locator('.toast', { hasText: 'was removed' })).toHaveCount(0);
+    await expect(guest.locator('.toast', { hasText: 'removed' })).toHaveCount(0);
     expect(errors).toEqual([]);
     expect(guestErrors).toEqual([]);
     await context.close();
@@ -432,7 +432,11 @@ test.describe('compound clips: what others have open', () => {
     await page.keyboard.press('u');
     await expect.poll(() => path(ben.page)).toEqual([outer]);
 
-    // The compound clip that both have open goes. He is told that, and stays with her.
+    // The compound clip that both have open goes. He is told that it was her, and stays with her.
+    await inPage(page, "t.session.renameUser('Ann');");
+    await expect
+      .poll(() => inPage(ben.page, 'return t.session.peers.get().map((p) => p.user.name);'))
+      .toEqual(['Ann']);
     await inPage(
       page,
       `t.session.store.commit([...Object.values(t.session.store.root().clips)
@@ -440,12 +444,12 @@ test.describe('compound clips: what others have open', () => {
         .map((c) => ({ op: 'removeClip', id: c.id })), { op: 'removeSequence', id: ${JSON.stringify(outer)} }]);`,
     );
     await expect.poll(() => path(ben.page)).toEqual([]);
-    await expect(ben.page.locator('.toast', { hasText: 'Compound 2 was removed.' })).toBeVisible();
+    await expect(ben.page.locator('.toast', { hasText: 'Ann removed “Compound 2”.' })).toBeVisible();
     await inPage(page, `t.cmd.openSequence(${JSON.stringify(inner)});`);
     await expect.poll(() => path(ben.page)).toEqual([inner]);
     expect(await inPage(ben.page, 'return t.ui.getState().following;')).toBe(ann);
-    expect((await allSaid(ben.page)).filter((t) => t.includes('was removed'))).toEqual([
-      'Compound 2 was removed.',
+    expect((await allSaid(ben.page)).filter((t) => t.includes('removed'))).toEqual([
+      'Ann removed “Compound 2”.',
     ]);
     expect(errors).toEqual([]);
     expect(ben.errors).toEqual([]);
