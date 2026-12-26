@@ -1,5 +1,5 @@
 import { defineConfig } from '@playwright/test';
-import { certificate, PORT, SITE } from './e2e/hosted/build';
+import { certificate, PORT, SITE, TUNNELS_PORT } from './e2e/hosted/build';
 import { pagesBrowserArgs } from './e2e/hosted/pages';
 import { CHROMIUM_ARGS, REPORTERS, onboarded } from './e2e/run';
 
@@ -27,6 +27,8 @@ export default defineConfig({
     acceptDownloads: true,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
-    launchOptions: { args: [...CHROMIUM_ARGS, ...pagesBrowserArgs(PORT, certificate())] },
+    launchOptions: {
+      args: [...CHROMIUM_ARGS, ...pagesBrowserArgs({ pages: PORT, tunnels: TUNNELS_PORT }, certificate())],
+    },
   },
 });

@@ -200,16 +200,26 @@ export function makeCertificate(names: readonly string[]): Certificate {
 }
 
 /**
- * How Chromium has to be started to meet the site as it would meet Pages.
+ * How Chromium has to be started to meet the site as it would meet Pages, and the addresses of quick
+ * tunnels as it would meet Cloudflare. `ports` are where the two are on this computer.
  *
  * The certificate nobody signed counts as a good one, under any name. A context's
  * `ignoreHTTPSErrors` and `--ignore-certificate-errors` only look away: with those a service worker
  * is not registered, or nothing is put into the browser's cache, and both are what is tested here.
  *
- * And the site's port on this computer counts as one on the internet, so that the browser asks
- * before the page may reach `localhost`.
+ * And the two ports count as places on the internet, so that the browser asks before a page may reach
+ * `localhost`, and does not ask for what is at the end of a tunnel.
+ *
+ * Any other name leads nowhere, whatever a page asks for: no test reaches the real internet.
  */
-export const pagesBrowserArgs = (port: number, certificate: Certificate): string[] => [
+export const pagesBrowserArgs = (
+  ports: { pages: number; tunnels: number },
+  certificate: Certificate,
+): string[] => [
   `--ignore-certificate-errors-spki-list=${certificate.spki}`,
-  `--ip-address-space-overrides=127.0.0.1:${port}=public`,
+  `--ip-address-space-overrides=${[ports.pages, ports.tunnels].map((port) => `127.0.0.1:${port}=public`).join()}`,
+  `--host-resolver-rules=MAP *.trycloudflare.com 127.0.0.1:${ports.tunnels}, MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE *.localhost, EXCLUDE 127.0.0.1`,
+  // Where the system names a proxy, that one would be handed the names as they are, and look for them
+  // on the real internet. `--no-proxy-server` does not keep the headless browser from it.
+  '--proxy-server=direct://',
 ];

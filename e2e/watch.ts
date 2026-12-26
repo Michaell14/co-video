@@ -5,12 +5,13 @@ import type { BrowserContext } from '@playwright/test';
  * Everything a page of a finished build may not do: throw, log an error, ask its own server for a
  * file that is not there, or run into its Content-Security-Policy.
  *
- * `expected` says which addresses may answer with an error. By default those of the API: it says
- * 404 for media a collaborator has not finished uploading, and the editor asks again.
+ * `excused` says what of it is nothing to worry about, by what the browser says (for an answer that
+ * is an error, the number alone) and the address it says it about. By default those are errors of
+ * the API: it says 404 for media a collaborator has not finished uploading, and the editor asks again.
  */
 export async function watch(
   context: BrowserContext,
-  expected: (url: URL) => boolean = (url) => url.pathname.startsWith('/api/'),
+  excused: (what: string, url: string) => boolean = ofTheApi,
 ): Promise<{ problems: string[]; offline: (off: boolean) => Promise<void> }> {
   const problems: string[] = [];
   let offline = false;
@@ -19,15 +20,15 @@ export async function watch(
     if (message.type() !== 'error') return;
     const text = message.text();
     const from = message.location().url;
-    if (text.startsWith('Failed to load resource') && expected(new URL(from))) return;
+    if (excused(text, from)) return;
     if (offline && /ERR_INTERNET_DISCONNECTED|WebSocket/.test(text)) return;
     problems.push(`console: ${text} (${from})`);
   });
   // A path that is right on the dev server and wrong under /app/ shows up here.
   context.on('response', (response) => {
-    const url = new URL(response.url());
-    if (response.status() >= 400 && !expected(url)) {
-      problems.push(`${response.status()} for ${url.pathname}`);
+    const status = response.status();
+    if (status >= 400 && !excused(String(status), response.url())) {
+      problems.push(`${status} for ${new URL(response.url()).pathname}`);
     }
   });
   await context.exposeBinding('reportPolicyViolation', (_source, what: string) => {
@@ -46,3 +47,6 @@ export async function watch(
     },
   };
 }
+
+const ofTheApi = (what: string, url: string): boolean =>
+  /^(Failed to load resource|\d+$)/.test(what) && new URL(url).pathname.startsWith('/api/');

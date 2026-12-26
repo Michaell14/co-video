@@ -109,6 +109,13 @@ it for an address of its own, port 8799 (`TANDEM_PAGES_PORT` changes it), and se
 `e2e/hosted/pages.ts`, which does what Pages does: no headers of ours, a path in front, every file
 kept by the browser for ten minutes, a page of its own for what is not there.
 
+`e2e/hosted/hosted.spec.ts` shares a project from there as a person would: it starts the real
+command (`share.mjs`, without the script that downloads it), opens the page the command opens, and
+lets friends in by the link. Nothing of it goes out to the internet. `e2e/hosted/computer.ts` gives
+the command a stand-in for cloudflared, and what answers at the tunnel's addresses is on the port
+two above that of the site. What the browsers may write to their consoles meanwhile is listed in the
+test, with the reason for each. Anything else fails it.
+
 To see the editor as it is without HTTPS, build and start the server (`pnpm build`, then
 `pnpm start`) and open it under a name that is not `localhost`: a Chromium started with
 `--host-resolver-rules="MAP tandem.test 127.0.0.1"` finds it at `http://tandem.test:8787/app/`. The

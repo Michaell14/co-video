@@ -13,6 +13,8 @@ import { makeCertificate, type Certificate } from './pages';
 export const HOST = 'pages.localhost';
 export const PORT = Number(process.env.TANDEM_PAGES_PORT ?? 8799);
 export const SITE = `https://${HOST}:${PORT}/co-video/`;
+/** Where Cloudflare is for the browsers of a run: every address of a quick tunnel leads here. */
+export const TUNNELS_PORT = PORT + 2;
 
 /**
  * The certificate of the run, for the site and for anything else a test serves over https. The
@@ -20,7 +22,9 @@ export const SITE = `https://${HOST}:${PORT}/co-video/`;
  * worker, and a worker inherits the runner's environment: so a run has one.
  */
 export function certificate(): Certificate {
-  process.env.TANDEM_PAGES_CERTIFICATE ??= JSON.stringify(makeCertificate([HOST, 'localhost']));
+  process.env.TANDEM_PAGES_CERTIFICATE ??= JSON.stringify(
+    makeCertificate([HOST, 'localhost', '*.trycloudflare.com']),
+  );
   return JSON.parse(process.env.TANDEM_PAGES_CERTIFICATE) as Certificate;
 }
 
