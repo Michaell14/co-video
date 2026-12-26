@@ -35,6 +35,7 @@ import { NotAvailable } from '../share/NotAvailable';
 import { ShareDialog } from '../share/ShareDialog';
 import { Timeline } from '../timeline/Timeline';
 import { Viewer } from '../viewer/Viewer';
+import { DropCover, useFileDrop } from './fileDrop';
 import {
   COMMENTS_WIDTH,
   fitPanels,
@@ -166,8 +167,7 @@ function Workspace() {
   const comments = useUI((s) => s.commentsOpen);
   const set = useUI((s) => s.set);
   const { viewport, resizing } = useViewport();
-  const [dropping, setDropping] = useState(false);
-  const dragDepth = useRef(0);
+  const fromComputer = useFileDrop();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => handleKey(e);
@@ -228,21 +228,7 @@ function Workspace() {
       className="app"
       data-workspace={workspace}
       data-only-picture={onlyPicture || undefined}
-      onDragEnter={(e) => {
-        if (!e.dataTransfer.types.includes('Files')) return;
-        dragDepth.current++;
-        setDropping(true);
-      }}
-      onDragLeave={() => {
-        dragDepth.current = Math.max(0, dragDepth.current - 1);
-        if (dragDepth.current === 0) setDropping(false);
-      }}
-      onDrop={(e) => {
-        dragDepth.current = 0;
-        setDropping(false);
-        const files = Array.from(e.dataTransfer.files);
-        if (files.length) void cmd.importFiles(files);
-      }}
+      {...fromComputer.handlers}
     >
       <TopBar />
       <div className="work">
@@ -331,14 +317,7 @@ function Workspace() {
         </section>
       </div>
 
-      {dropping && (
-        <div className="dropzone">
-          <div className="dropzone__card">
-            <div className="dropzone__title">Drop to import</div>
-            <div>Video, audio, images, .cube LUTs and .srt captions</div>
-          </div>
-        </div>
-      )}
+      {fromComputer.held && <DropCover bottom={layout.timeline + 2 * GAP} />}
       <DragLayer />
       {dialog === 'export' && <ExportDialog onClose={closeDialog} />}
       {dialog === 'share' && <ShareDialog onClose={closeDialog} />}

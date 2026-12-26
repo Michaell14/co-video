@@ -76,6 +76,7 @@ import {
   cx,
   hideTip,
 } from '../../ui/core';
+import { useDrag } from '../../ui/dnd';
 import { editEntry, useCanEdit } from './access';
 import { canvasTheme } from './canvasTheme';
 import { shownThrough } from './compoundLook';
@@ -215,15 +216,7 @@ export function Timeline() {
         <Shade left={HEADER_W} width={width} />
         <Playhead left={HEADER_W} width={width} />
         <RemotePlayheads left={HEADER_W} width={width} seq={live.seq} />
-        {end === 0 && live.seq === MAIN && Object.keys(live.assets).length === 0 && (
-          <div className="tl__hint">
-            <Film />
-            <b>Your timeline is empty</b>
-            <span>
-              Import media, then drag it here — or press <kbd className="kbd">T</kbd> to start with a title.
-            </span>
-          </div>
-        )}
+        {end === 0 && live.seq === MAIN && <EmptyHint assets={live.assets} editable={editable} />}
         {end === 0 && live.seq !== MAIN && (
           <div className="tl__hint">
             <SquareStack />
@@ -237,6 +230,47 @@ export function Timeline() {
         <LostClips />
       </div>
       <Scrollbar width={width} end={end} />
+    </div>
+  );
+}
+
+/**
+ * What the timeline says for as long as there is nothing on it: how something gets there. Once
+ * there is media it can be dragged there, and a press puts all of it on, in the order it came.
+ */
+function EmptyHint({ assets, editable }: { assets: Project['assets']; editable: boolean }) {
+  // Over what is about to be dropped it would only be in the way.
+  const carrying = useDrag((d) => d.payload !== null);
+  const media = Object.values(assets)
+    .filter((a) => a.kind !== 'lut')
+    .sort((a, b) => a.createdAt - b.createdAt);
+  const addAll = () => {
+    cmd.seek(0);
+    cmd.addAssets(media);
+    cmd.seek(0);
+  };
+  return (
+    <div className="tl__hint" data-carrying={carrying || undefined}>
+      <Film />
+      <b>{editable ? 'Your timeline is empty' : 'The timeline is empty'}</b>
+      {!editable ? (
+        <span>Nothing has been put on it yet.</span>
+      ) : !media.length ? (
+        <span>
+          Import media, then drag it here — or press <kbd className="kbd">T</kbd> to start with a title.
+        </span>
+      ) : (
+        <>
+          <span>
+            {media.length > 1
+              ? 'Drag your files here, or put them on one after another.'
+              : 'Drag your file here.'}
+          </span>
+          <Button size="sm" onClick={addAll}>
+            {media.length > 1 ? 'Add all to the timeline' : 'Add it to the timeline'}
+          </Button>
+        </>
+      )}
     </div>
   );
 }

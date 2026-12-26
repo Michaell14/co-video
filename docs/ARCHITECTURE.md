@@ -53,6 +53,12 @@ Overwrite semantics, ripple, roll, slip, split, paste, speed changes, speed ramp
 conforming are all implemented once, here, and covered by `packages/core/test`. The operations on
 compound clips are in `compound.ts`, and return edits like the others.
 
+**A link holds what belongs together.** Whatever cuts clips in two (a split, an overwrite, an insert)
+cuts the clips linked to them by the same rule, `linksAfterCuts` in `ops.ts`: each piece stays with
+the partner it shares the most frames with, and a piece that is left without one is linked to
+nothing. So the two halves of a shot are two pairs, also when picture and sound were cut at
+different frames.
+
 **Ripples are sync-locked.** A ripple takes time out of the sequence, or puts it in, and every
 unlocked track follows — not only the one being edited — so picture, sound and titles further down
 keep lining up. Two things never happen: an overlap, and a linked pair drifting apart. A track with
@@ -1115,6 +1121,20 @@ when it starts.
 - **The timeline** is DOM for clips (so hover, selection and drag feedback are just CSS) with one
   canvas per lane underneath for filmstrips and waveforms. Only clips near the viewport exist in the
   DOM; scrolling is a transform on one element; the playhead is moved outside React.
+- **A drop is decided in one place.** `features/timeline/landing.ts` takes the project and what is
+  dropped (clips, copies of them, a file, a compound clip, a title) and returns the edits, the clips
+  they replace, the words for beside the pointer or the reason why nothing can be dropped there. The
+  lanes ask it at every step of the pointer for the preview and once more for the commit, so what is
+  shown is what is done. A drop goes in between where it begins on a cut, and with ripple editing on
+  wherever something is in its way; Ctrl or ⌘ asks for the other. `state/makeWay.ts` clears what is
+  replaced: the sound of a picture that goes is cleared with it, and `cmd.sayReplaced` names what is
+  gone, with an Undo that takes back that step or nothing. Files from the computer have no length
+  while they are held (the browser tells only their types), so their place is kept as a `Spot` and
+  judged again once they are imported. They replace nothing.
+- **A drag holds a clip, not a frame.** Somebody else may move, trim, lock or delete what is being
+  dragged. Every gesture on the lanes counts from where its clip is in the project now, is planned
+  again whenever the store changes, and ends as Escape ends it, with a sentence, when the clip is
+  gone, its track is locked or the person may no longer edit (`features/timeline/holding.ts`).
 - **The lanes are drawn through the clip's map.** Which media a pixel of a lane's canvas shows is
   worked out apart from the drawing, in `features/timeline/laneTimes.ts`: `tileTime` is the second
   of its file a filmstrip tile shows, `tileStep` the spacing its thumbnail is asked in,

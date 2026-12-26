@@ -17,7 +17,9 @@ import {
 } from '@tandem/core';
 import { filesLoad } from '../src/features/library/pool';
 import {
+  filesGoBetween,
   goesBetween,
+  landFiles,
   landMove,
   landNew,
   underIds,
@@ -25,6 +27,7 @@ import {
   type Landing,
   type Load,
   type NewOptions,
+  type Spot,
 } from '../src/features/timeline/landing';
 import { makeWay, replacedNotice, soundTrackUnder } from '../src/state/makeWay';
 
@@ -370,6 +373,72 @@ describe('clips that are moved', () => {
     expect(next.created).toEqual(ids);
     const after = applyEdits(f.p, next.edits);
     expect(next.created.map((id) => after.clips[id].start)).toEqual([140, 140]);
+  });
+});
+
+describe('files from the computer', () => {
+  const files = [film('b', 2), film('c', 1, false)];
+  const drop = (f: Cut, o: Partial<Spot>) => {
+    const spot = { ...plain, seq: f.p.seq, frame: 0, trackId: f.v1.id, ...o };
+    const r = landFiles(f.p, files, spot);
+    return { after: applyEdits(f.p, r.edits), r, between: filesGoBetween(f.p, spot) };
+  };
+
+  it('go in between on a cut, one after another', () => {
+    const f = cut();
+    const { after, r, between } = drop(f, { frame: 120 });
+    expect(between).toBe(true);
+    expect(on(after, f.v1)).toEqual([
+      'one@0-120',
+      'b.mp4@120-180',
+      'c.mp4@180-210',
+      'two@210-330',
+      'three@330-480',
+    ]);
+    expect(on(after, f.a1)).toEqual(['one@0-120', 'b.mp4@120-180', 'two@210-330', 'three@330-480']);
+    expect(r).toMatchObject({ mode: 'Insert', spans: [{ from: 120, by: 90 }] });
+    expect(r.created).toHaveLength(3);
+  });
+
+  it('replace nothing: where there is no room for all of them they go to a free track', () => {
+    const f = cut();
+    const { after, r, between } = drop(f, { frame: 60 });
+    expect(between).toBe(false);
+    expect(on(after, f.v1)).toEqual(on(f.p, f.v1));
+    expect(on(after, f.v2)).toEqual(['b.mp4@60-120', 'c.mp4@120-150']);
+    expect(on(after, f.a2)).toEqual(['b.mp4@60-120']);
+    expect(r).toMatchObject({ mode: null, lost: [], spans: [] });
+    // Behind the last clip the track they were dropped on has that room.
+    expect(on(drop(f, { frame: 400 }).after, f.v1).slice(3)).toEqual(['b.mp4@400-460', 'c.mp4@460-490']);
+  });
+
+  it('go by ripple editing and the key like everything else that is dropped', () => {
+    const f = cut();
+    expect(drop(f, { frame: 60, ripple: true }).between).toBe(true);
+    expect(drop(f, { frame: 60, other: true }).between).toBe(true);
+    expect(drop(f, { frame: 120, other: true }).between).toBe(false);
+    expect(drop(f, { frame: 400, ripple: true }).between).toBe(false);
+    expect(drop(f, { frame: 60, ripple: true, trackId: undefined }).between).toBe(false);
+  });
+
+  it('look again at where they were dropped once they are there', () => {
+    const f = cut();
+    // The cut was closed by somebody, the track was locked, or it is gone.
+    const moved = applyEdits(f.p, [
+      { op: 'updateClip', id: f.shots[1].picture.id, patch: { start: 100 } },
+      { op: 'updateClip', id: f.shots[0].picture.id, patch: { duration: 100 } },
+    ]);
+    const spot = { ...plain, seq: f.p.seq, frame: 120, trackId: f.v1.id };
+    expect(on(applyEdits(moved, landFiles(moved, files, spot).edits), f.v2)).toHaveLength(2);
+    const locked = applyEdits(f.p, [{ op: 'updateTrack', id: f.v1.id, patch: { locked: true } }]);
+    expect(on(applyEdits(locked, landFiles(locked, files, spot).edits), f.v2)).toHaveLength(2);
+    const gone = landFiles(f.p, files, { ...spot, trackId: 'gone' });
+    expect(on(applyEdits(f.p, gone.edits), f.v2)).toHaveLength(2);
+    const held = applyEdits(f.p, [{ op: 'updateTrack', id: f.a1.id, patch: { locked: true } }]);
+    expect(landFiles(held, files, spot)).toMatchObject({
+      edits: [],
+      refused: 'Unlock A1 to insert here: its clips have to move too.',
+    });
   });
 });
 

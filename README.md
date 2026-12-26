@@ -63,9 +63,13 @@ with projects stored in your browser.
   whole edit, and clips, keyframes, markers and comments keep their place in real time
 - Overwrite, insert, **ripple**, **roll**, **slip** and blade edits; magnetic snapping; linked
   audio / video; in / out ranges; J-K-L shuttle; frame-accurate stepping
-- A clip or a file that is dropped overwrites what it lands on; dropped with `Ctrl` held it goes in
-  between, and what follows moves later to make room. `Ctrl+Shift+V` pastes the same way. A roll
-  (`Ctrl`-drag on a cut) moves the cut of linked picture and sound together, and with linked
+- A clip or a file that is dropped on a cut goes in between the two clips, and what follows moves
+  later to make room. Dropped anywhere else it overwrites what it lands on, picture and sound
+  together, and a notice names a clip that is gone, with **Undo**. `Ctrl` held at the drop asks for
+  the other of the two, and what will happen stands beside the pointer. With ripple editing on, a
+  drop makes room wherever something is in its way, and the place a clip came from closes.
+  `Ctrl+Shift+V` pastes and makes room
+- A roll (`Ctrl`-drag on a cut) moves the cut of linked picture and sound together, and with linked
   selection switched off the cut of one of them, for a split edit
 - Markers with a note and a colour, and keys to step from one to the next. Markers and review
   comments move with ripple edits, so each stays on the shot it was put on, and return when the edit
@@ -145,7 +149,8 @@ with projects stored in your browser.
   open from one select to the next, and while the project is open it remembers the marks and the
   position of every file it has shown
 - The media pool has a selection like a file manager's (click, `Shift`, `Ctrl`, `Ctrl+A`, `Space`
-  from the keyboard). A drag or the `+` takes the selected files to the timeline end to end, and
+  from the keyboard). A drag or the `+` takes the selected files to the timeline end to end. Files
+  dropped from the computer onto the timeline are imported and laid down there in one step, and
   `Delete` removes them, after asking when there are several or one is in use. “Remove unused
   media…” clears the pool of every file no clip uses, in one undoable step
 - Replace or relink the file behind any asset; every clip follows, in one undo step. A file dropped

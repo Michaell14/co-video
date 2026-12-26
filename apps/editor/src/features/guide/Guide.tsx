@@ -103,7 +103,7 @@ function FirstEditPage() {
         </li>
         <li>
           <b>Drag them to the timeline,</b> the lower half of the window. It is played from left to right.
-          What is on a higher track covers what is below it.
+          What is on a higher track covers what is below it. Files can also be dropped straight onto it.
         </li>
         <li>
           <b>Watch it.</b> <Kbd keys="space" /> plays and stops, and so does the round button under the

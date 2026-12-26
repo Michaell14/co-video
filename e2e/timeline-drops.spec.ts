@@ -1,5 +1,7 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
-import { importFixtures, newProject, noReloads } from './helpers';
+import { expect, test, type Browser, type JSHandle, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { FIXTURES, importFixtures, newProject, noReloads } from './helpers';
 
 /**
  * What the hand does on the timeline: where a drop goes in between the clips and where it replaces
@@ -84,7 +86,8 @@ async function laneBox(page: Page, label: string): Promise<Box> {
 /** The point of the page over `frame` in the middle of a lane. */
 async function at(page: Page, frame: number, label: string): Promise<[number, number]> {
   const lane = await laneBox(page, label);
-  return [lane.x + frame * (await ppfOf(page)), lane.y + lane.height / 2];
+  const scrolled = await page.evaluate(() => (window as any).tandem.ui.getState().scrollX);
+  return [lane.x + frame * (await ppfOf(page)) - scrolled, lane.y + lane.height / 2];
 }
 
 /** Press at `from` and move to `to`, leaving the button down. */
@@ -150,6 +153,61 @@ const online = (page: Page): Promise<boolean> =>
     const { online, shared } = (window as any).tandem.session.getMeta();
     return online && shared;
   });
+
+const TYPES: Record<string, string> = {
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  ogg: 'audio/ogg',
+  png: 'image/png',
+  cube: '',
+};
+
+/** Files as the browser carries them when they are dragged in from the computer. */
+const fromComputer = (page: Page, names: string[]): Promise<JSHandle<DataTransfer>> =>
+  page.evaluateHandle(
+    (files) => {
+      const carried = new DataTransfer();
+      for (const { name, type, data } of files) {
+        const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+        carried.items.add(new File([bytes], name, { type }));
+      }
+      return carried;
+    },
+    names.map((name) => ({
+      name,
+      type: TYPES[name.split('.').pop()!],
+      data: readFileSync(join(FIXTURES, name)).toString('base64'),
+    })),
+  );
+
+/** One event of such a drag, which the browser sends to what is under the pointer. */
+const carry = (
+  page: Page,
+  type: 'dragenter' | 'dragover' | 'dragleave' | 'drop',
+  files: JSHandle<DataTransfer>,
+  [x, y]: [number, number],
+  ctrlKey = false,
+): Promise<void> =>
+  page.evaluate(
+    ({ type, files, x, y, ctrlKey }) => {
+      const init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, ctrlKey };
+      document.elementFromPoint(x, y)!.dispatchEvent(new DragEvent(type, { ...init, dataTransfer: files }));
+    },
+    { type, files, x, y, ctrlKey },
+  );
+
+const assets = (page: Page): Promise<string[]> =>
+  page.evaluate(() =>
+    (Object.values((window as any).tandem.session.store.get().assets) as any[]).map((a) => a.name).sort(),
+  );
+
+/** The labels of the lanes that show where files would be laid down. */
+const targets = (page: Page): Promise<string[]> =>
+  page.evaluate(() =>
+    Array.from(document.querySelectorAll('.lane')).flatMap((lane, i) =>
+      lane.hasAttribute('data-target') ? [document.querySelectorAll('.th__tag')[i].textContent!] : [],
+    ),
+  );
 
 test.describe('what the hand does on the timeline', () => {
   test.beforeEach(({ page }) => noReloads(page));
@@ -556,6 +614,180 @@ test.describe('what the hand does on the timeline', () => {
     await expect.poll(() => page.locator('.lane[data-locked="true"]').count()).toBe(1);
     await page.mouse.up();
     expect(await page.locator('.toast').count()).toBeLessThanOrEqual(said);
+    await close();
+  });
+});
+
+test.describe('files from the computer', () => {
+  test.beforeEach(({ page }) => noReloads(page));
+
+  test('are laid down on the timeline where they are dropped, in one step with their import', async ({
+    page,
+  }) => {
+    await threeShots(page);
+    const pool = await assets(page);
+    const files = await fromComputer(page, ['tone.ogg', 'green.png']);
+    const cover = page.locator('.dropzone');
+    const cut = await at(page, 121, 'V1');
+
+    await carry(page, 'dragenter', files, cut);
+    await carry(page, 'dragover', files, cut);
+    // What covers the page ends above the timeline, where the frame and the track are shown.
+    await expect(cover).toContainText('Drop to import');
+    const timeline = await box(page, '.panel--timeline');
+    const covered = await box(page, '.dropzone');
+    expect(covered.y + covered.height).toBeLessThanOrEqual(timeline.y);
+    expect(covered.y + covered.height).toBeGreaterThan(timeline.y - 20);
+    await expect.poll(() => mode(page)).toBe('Insert');
+    expect(await targets(page)).toEqual(['V1']);
+    const line = await box(page, '.snapline');
+    expect(line.x).toBeCloseTo((await at(page, 120, 'V1'))[0], 0);
+    // Nothing is carried by the editor: the browser draws the files that are.
+    await expect(page.locator('.drag-ghost')).toHaveCount(0);
+    // In the middle of a clip they would go to a track that is free, and with Ctrl in between.
+    const middle = await at(page, 60, 'V1');
+    await carry(page, 'dragover', files, [middle[0] + 30, middle[1]]);
+    await expect.poll(() => mode(page)).toBe('Add on a free track');
+    expect(await targets(page)).toEqual([]);
+    await carry(page, 'dragover', files, [middle[0] + 30, middle[1]], true);
+    await expect.poll(() => mode(page)).toBe('Insert');
+
+    // Back on the cut they are let go of, and lie there one after another.
+    await carry(page, 'dragover', files, cut);
+    await carry(page, 'drop', files, cut);
+    await expect(cover).toHaveCount(0);
+    expect(await mode(page)).toBeNull();
+    expect(await targets(page)).toEqual([]);
+    await expect(toast(page, 'Added 2 files to the timeline')).toBeVisible();
+    const all = [...(await clipsOn(page, 'V1')), ...(await clipsOn(page, 'A1'))];
+    const tone = all.find((c) => c.name === 'tone.ogg');
+    const still = all.find((c) => c.name === 'green.png');
+    expect(Math.min(tone.start, still.start)).toBe(120);
+    expect(await selected(page)).toEqual([tone.id, still.id].sort());
+    expect((await row(page, 'V1'))[0]).toBe(THREE[0]);
+    expect(await row(page, 'V1')).toHaveLength(4);
+    expect(await assets(page)).toEqual([...pool, 'green.png', 'tone.ogg'].sort());
+    // One step back takes the clips and the files.
+    await call(page, 'undo');
+    expect(await row(page, 'V1')).toEqual(THREE);
+    expect(await row(page, 'A1')).toEqual(THREE);
+    expect(await assets(page)).toEqual(pool);
+
+    // Dropped anywhere else they are imported, and taken away again they leave nothing behind.
+    const picture = await box(page, '.panel--viewer');
+    const away: [number, number] = [picture.x + 100, picture.y + 100];
+    await carry(page, 'dragenter', files, cut);
+    await carry(page, 'dragover', files, cut);
+    await expect.poll(() => mode(page)).toBe('Insert');
+    await carry(page, 'dragover', files, away);
+    await expect.poll(() => mode(page)).toBeNull();
+    await expect(page.locator('.snapline')).toHaveCount(0);
+    await carry(page, 'dragleave', files, away);
+    await expect(cover).toHaveCount(0);
+    await carry(page, 'dragenter', files, away);
+    await carry(page, 'drop', files, away);
+    await expect(toast(page, 'Imported 2 files')).toBeVisible();
+    await expect.poll(() => assets(page)).toHaveLength(4);
+    expect(await row(page, 'V1')).toEqual(THREE);
+  });
+
+  test('lie on an empty timeline, which says until then how something gets there', async ({ page }) => {
+    await newProject(page);
+    const hint = page.locator('.tl__hint');
+    await expect(hint).toContainText('Your timeline is empty');
+    await expect(hint.getByRole('button')).toHaveCount(0);
+    await page.evaluate(() => (window as any).tandem.ui.getState().set({ ppf: 2, scrollX: 0 }));
+    const files = await fromComputer(page, ['testsrc.mp4', 'testsrc.webm']);
+    const start = await at(page, 2, 'V1');
+    await carry(page, 'dragenter', files, start);
+    await carry(page, 'dragover', files, start);
+    await expect.poll(() => mode(page)).toBe('Add here');
+    expect(await targets(page)).toEqual(['V1']);
+    await carry(page, 'drop', files, start);
+    const both = ['testsrc.mp4@0+120', 'testsrc.webm@120+120'];
+    await expect.poll(() => row(page, 'V1')).toEqual(both);
+    expect(await row(page, 'A1')).toEqual(both);
+    await expect(hint).toHaveCount(0);
+    await call(page, 'undo');
+    await expect(hint).toBeVisible();
+    expect(await assets(page)).toEqual([]);
+
+    // Imported and not placed, they can all be put on with one press, from the keyboard too.
+    await importFixtures(page, ['testsrc.mp4', 'testsrc.webm']);
+    await expect(hint).toContainText('Drag your files here, or put them on one after another.');
+    const all = hint.getByRole('button', { name: 'Add all to the timeline' });
+    await all.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => row(page, 'V1')).toEqual(both);
+    await expect(hint).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).tandem.session.player.getFrame())).toBe(0);
+    await call(page, 'undo');
+    expect(await row(page, 'V1')).toEqual([]);
+    expect(await assets(page)).toHaveLength(2);
+    // Something held over the hint is held over the lane behind it.
+    const lane = await laneBox(page, 'V1');
+    const over = await box(page, '.tl__hint b');
+    await dragTo(page, await card(page, 'testsrc.mp4'), [over.x + 10, lane.y + lane.height / 2], 12);
+    expect(await shown(page, 'V1')).toHaveLength(1);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+  });
+
+  test('go into the compound clip that is open, and into the library when another timeline is open by then', async ({
+    page,
+  }) => {
+    await threeShots(page);
+    const [, , third] = await clipsOn(page, 'V1');
+    await select(page, [third.id, (await clipsOn(page, 'A1'))[2].id]);
+    await page.evaluate(() => {
+      const { cmd, session } = (window as any).tandem;
+      cmd.makeCompound();
+      const { clips } = session.store.root();
+      cmd.openSequence((Object.values(clips) as any[]).find((c) => c.seqId).seqId);
+    });
+    await expect.poll(() => row(page, 'V1')).toEqual(['testsrc.mp4@240+120']);
+    const files = await fromComputer(page, ['green.png']);
+    const end = await at(page, 361, 'V1');
+    await carry(page, 'dragenter', files, end);
+    await carry(page, 'dragover', files, end);
+    await carry(page, 'drop', files, end);
+    await expect.poll(() => row(page, 'V1')).toEqual(['testsrc.mp4@240+120', 'green.png@360+150']);
+    await call(page, 'undo');
+    expect(await row(page, 'V1')).toEqual(['testsrc.mp4@240+120']);
+
+    // While they are being read the person goes back to the main timeline. That is another one.
+    await carry(page, 'dragenter', files, end);
+    await carry(page, 'dragover', files, end);
+    await page.evaluate(
+      ({ files, x, y }) => {
+        const init = { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: files };
+        document.elementFromPoint(x, y)!.dispatchEvent(new DragEvent('drop', init));
+        (window as any).tandem.cmd.openSequence('main');
+      },
+      { files, x: end[0], y: end[1] },
+    );
+    await expect(
+      toast(page, 'They were dropped on another timeline, so they were not placed.'),
+    ).toBeVisible();
+    await expect.poll(() => assets(page)).toContain('green.png');
+    expect((await row(page, 'V1')).filter((c) => c.startsWith('green'))).toEqual([]);
+  });
+
+  test('are turned down in words for someone who may only look', async ({ page, browser }) => {
+    await threeShots(page);
+    test.skip(!(await online(page)), 'no collaboration server, or it is not taking new projects');
+    const { other, close } = await joined(page, browser, 'viewer');
+    const files = await fromComputer(other, ['green.png']);
+    const cut = await at(other, 120, 'V1');
+    await carry(other, 'dragenter', files, cut);
+    await carry(other, 'dragover', files, cut);
+    await expect(other.locator('.dropzone')).toContainText('You have view-only access to this project.');
+    expect(await mode(other)).toBeNull();
+    expect(await targets(other)).toEqual([]);
+    await carry(other, 'drop', files, cut);
+    await expect(toast(other, 'You have view-only access to this project.')).toBeVisible();
+    expect(await assets(other)).toHaveLength(2);
+    expect(await row(other, 'V1')).toEqual(THREE);
     await close();
   });
 });

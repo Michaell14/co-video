@@ -94,6 +94,7 @@ import { navigate } from '../App';
 import { fitPanels, windowSize } from '../features/editor/layout';
 import { placeAssets } from '../features/library/pool';
 import { keyframeTimes } from '../features/timeline/keyframes';
+import { landFiles, type Spot } from '../features/timeline/landing';
 import { selectedLayers } from '../features/viewer/selectedLayers';
 import { clipMarks, markedRange, rememberSource } from '../features/viewer/sourceMarks';
 import { currentSession } from '../session/hooks';
@@ -307,6 +308,28 @@ function askedOfCompounds(p: Project, at: number | null = null): boolean {
 function revealImported(assets: readonly Asset[]): void {
   const [newest] = [...assets].sort((a, b) => b.createdAt - a.createdAt || a.name.localeCompare(b.name));
   if (newest) ui().set({ revealAsset: { id: newest.id, mark: false } });
+}
+
+/**
+ * Lay files down on the timeline where they were dropped, now that they have been taken into the
+ * project: with `merge` as part of that step. Returns how many there are to see there; the others
+ * are in the pool, with a word when it is not plain why.
+ */
+function layDown(s: Session, assets: Asset[], spot: Spot, merge: boolean): number {
+  const media = assets.filter((a) => a.kind !== 'lut');
+  if (!media.length || !mayEdit(s.getMeta())) return 0;
+  // As with a recording: the frame is one of the timeline that was open then.
+  if (s.store.looking() !== spot.seq) {
+    toast(DROPPED_ELSEWHERE);
+    return 0;
+  }
+  const p = s.store.get();
+  const landing = landFiles(p, media, spot);
+  if (landing.refused) toast(landing.refused);
+  if (!landing.created.length) return 0;
+  commitEdits(s, withMarkers(p, landing), { merge });
+  ui().select(landing.created);
+  return media.length;
 }
 
 /** What an operation has to tell about what it did, as one notice. */
@@ -665,6 +688,9 @@ let recordedOn: ID = MAIN;
 /** What ending a voiceover says when another timeline is open than the one it was begun on. */
 export const VOICEOVER_ELSEWHERE =
   'Voiceover saved to the library. It was recorded on another timeline, so it was not placed.';
+
+const DROPPED_ELSEWHERE =
+  'The files are in the library. They were dropped on another timeline, so they were not placed.';
 
 export const MEDIA_ACCEPT = 'video/*,audio/*,image/*,.mkv,.mov,.ts,.cube,.srt,.vtt';
 
@@ -2162,16 +2188,28 @@ export const cmd = {
     const files = await pickFiles(MEDIA_ACCEPT, true);
     if (files.length) await cmd.importFiles(files);
   },
-  async importFiles(files: File[]): Promise<Asset[]> {
+  /**
+   * Take files into the project. With `spot`, where they were dropped on the timeline, they are
+   * laid down there as well, in the same undo step.
+   */
+  async importFiles(files: File[], spot?: Spot): Promise<Asset[]> {
     const s = session();
     if (!s) return [];
     const subs = files.filter((f) => /\.(srt|vtt)$/i.test(f.name));
     const media = files.filter((f) => !/\.(srt|vtt)$/i.test(f.name));
     for (const f of subs) cmd.importSubtitles(await f.text());
     if (!media.length) return [];
+    const steps = s.store.undoManager.undoStack.length;
     const assets = await s.importFiles(media);
     revealImported(assets);
-    if (assets.length) toast(`Imported ${assets.length} file${assets.length > 1 ? 's' : ''}`, 'success');
+    // One step with the import, unless something else was done while the files were being read.
+    const alone = s.store.undoManager.undoStack.length === steps + 1;
+    const placed = spot ? layDown(s, assets, spot, alone) : 0;
+    if (placed === assets.length && placed) {
+      toast(placed > 1 ? `Added ${placed} files to the timeline` : 'Added to the timeline', 'success');
+    } else if (assets.length) {
+      toast(`Imported ${assets.length} file${assets.length > 1 ? 's' : ''}`, 'success');
+    }
     // Footage beyond 1080p is where proxies start to pay off: offer, never impose.
     if (assets.some((a) => s.canProxy(a) && Math.min(a.width, a.height) > 1100)) {
       toast('Large footage imported. Proxies make it lighter to edit.', 'info', {

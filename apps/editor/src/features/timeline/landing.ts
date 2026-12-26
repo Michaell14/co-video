@@ -10,6 +10,7 @@ import {
   newId,
   pasteClips,
   placeClips,
+  type Asset,
   type Clip,
   type Edit,
   type ID,
@@ -20,6 +21,7 @@ import {
 } from '@tandem/core';
 import { copyNotes, cutsOn, roomAt, type RippleSpan } from '../../state/edits';
 import { makeWay, soundTrackUnder, type Lost, type Stretch } from '../../state/makeWay';
+import { placeAssets } from '../library/pool';
 import { closesUp, insertMove } from './moves';
 
 /** What the person has switched on, or holds down, as far as a drop goes by it. */
@@ -82,7 +84,7 @@ const modeOf = (rules: DropRules, onCut: boolean, between: boolean, copy: boolea
   return rules.other && (rules.ripple || onCut) ? 'Overwrite' : null;
 };
 
-const NO_ROOM = 'No room to insert';
+export const NO_ROOM = 'No room to insert';
 
 /** Whether two of the placed clips would lie on each other. */
 const collide = (p: Project, placements: readonly Placement[]): boolean =>
@@ -250,6 +252,47 @@ export function landNew(p: Project, load: Load, o: NewOptions): Landing {
     spans: placed.created.length ? spans : [],
     mode,
   };
+}
+
+/**
+ * A place where files from the computer were dropped. How long they are, and whether they can be
+ * read at all, is known once they are in the project, and until then others can go on with it. So
+ * the place is kept with what the person had switched on, and is looked at again then.
+ */
+export interface Spot extends DropRules {
+  /** The timeline that was open. */
+  seq: ID;
+  frame: number;
+  /** The track they were dropped on, when it is one that takes what they are. */
+  trackId?: ID;
+}
+
+/**
+ * Whether files go in between the clips at a place: by the same rule as anything else that is
+ * dropped, though all that is known of what is in their way is whether a clip lies at that frame.
+ */
+export function filesGoBetween(p: Project, spot: Spot): boolean {
+  const onto = spot.trackId && p.tracks[spot.trackId] && !p.tracks[spot.trackId].locked ? spot.trackId : null;
+  return goesBetween(spot, !!onto && cutsOn(p, onto).includes(spot.frame), roomFor(p, spot));
+}
+
+/** Whether there is nothing at the frame of a place on its track. Without a track there never is. */
+export const roomFor = (p: Project, { trackId, frame }: Spot): boolean =>
+  !trackId || !p.tracks[trackId] || isRegionFree(p, trackId, frame, frame + 1);
+
+/**
+ * Lay files down at the place they were dropped, one after another. They replace nothing, because
+ * nobody could see how far they would reach: where they do not go in between, they go to their
+ * track if that is free for all of them, and else to one that is.
+ */
+export function landFiles(p: Project, files: Asset[], spot: Spot): Landing {
+  const between = filesGoBetween(p, spot);
+  const { frame, trackId } = spot;
+  const refused = between ? roomAt(p, frame, 1).refused : null;
+  if (refused) return { ...nothing, mode: NO_ROOM, refused };
+  const target = { frame, videoTrackId: trackId, audioTrackId: trackId };
+  const { edits, created, spans } = placeAssets(p, files, target, between);
+  return { ...nothing, edits, created, spans, mode: between ? 'Insert' : null };
 }
 
 /** `landing` with the clips it makes under the ids in `ids`, which grows as it is needed. */

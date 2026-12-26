@@ -74,6 +74,7 @@ import {
   edgeCuts,
   edgeRange,
   replaceEdits,
+  roomAt,
   transitionTarget,
   trimSpans,
   type Cut,
@@ -105,7 +106,18 @@ import { describeClip, describePlace, describeSelection, rampSpeeds } from './de
 import { EdgeScroller, laneAxis, timeAxis } from './edgeScroll';
 import { slipFrom, stands, whyLost } from './holding';
 import { keyframeRange, keyframeTimes, moveKeyframes, removeKeyframes } from './keyframes';
-import { landMove, landNew, underIds, type DropRules, type Landing, type Load } from './landing';
+import {
+  filesGoBetween,
+  landMove,
+  landNew,
+  NO_ROOM,
+  roomFor,
+  underIds,
+  type DropRules,
+  type Landing,
+  type Load,
+  type Spot,
+} from './landing';
 import { drawLane } from './laneCanvas';
 import {
   clipAt,
@@ -322,12 +334,15 @@ export function focusClip(el: HTMLElement, options?: FocusOptions): void {
   focusing = false;
 }
 if (typeof window !== 'undefined') {
-  const note = (e: KeyboardEvent | PointerEvent) => {
+  const note = (e: KeyboardEvent | PointerEvent | DragEvent) => {
     held.alt = e.altKey;
     held.insert = e.ctrlKey || e.metaKey;
     if (e.type === 'keydown' || e.type === 'pointerdown') presses++;
   };
-  for (const type of ['keydown', 'keyup', 'pointerdown', 'pointermove', 'pointerup'] as const) {
+  // While the browser runs a drag, of files from the computer, there are neither keys nor pointer
+  // events, and it is the events of that drag that say which keys are down.
+  const all = ['keydown', 'keyup', 'pointerdown', 'pointermove', 'pointerup', 'dragover', 'drop'] as const;
+  for (const type of all) {
     window.addEventListener(type, note, true);
   }
 }
@@ -385,7 +400,17 @@ interface DropPlan {
   mode?: string;
   /** Why nothing can be dropped here: said when it is dropped all the same. */
   refused?: string;
+  /** Where files from the computer are to be laid down, and the lane that is to show it. */
+  spot?: Spot;
+  lane?: ID;
 }
+
+/** Whether files of these types belong on a lane. One of a type that nobody knows can be anything. */
+const takes = ({ track }: Lane, types: readonly string[]): boolean => {
+  const known = types.filter((type) => /^(video|audio|image)\//.test(type));
+  const fit = track.kind === 'video' ? /^(video|image)/ : /^(video|audio)/;
+  return !known.length || known.some((type) => fit.test(type));
+};
 
 const isAddTrack = (e: Edit): e is AddTrack => e.op === 'addTrack';
 
@@ -463,6 +488,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
   const modeTip = useRef<HTMLDivElement>(null);
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [dropHint, setDropHint] = useState<DropHint | null>(null);
+  /** The lane that files from the computer, held over it, would be laid down on. */
+  const [dropLane, setDropLane] = useState<ID | null>(null);
   /** The fade handle that is held, and whether it has been taken anywhere yet. */
   const [fading, setFading] = useState<{ id: ID; side: 'in' | 'out'; moved: boolean } | null>(null);
   const selectedSet = useMemo(() => new Set(selection), [selection]);
@@ -1659,7 +1686,19 @@ export function Lanes({ lanes, height, width, live }: Props) {
       const rest = (payload.rest ?? []).flatMap((id) => (p.assets[id] ? [p.assets[id]] : []));
       return land(filesLoad(p, asset, rest, payload));
     }
-    if (payload.kind === 'files') return none;
+    if (payload.kind === 'files') {
+      // They have no length yet, so what is shown is the lane and the frame they begin at.
+      const onto = lane && takes(lane, payload.types) ? target(lane.track.kind) : undefined;
+      const s = snap(p, new Set(), [frame], false, { lands: { frame, onto } });
+      frame = Math.max(0, Math.round(frame + s.adjust));
+      const spot: Spot = { ...rules(held.insert), seq: p.seq, frame, trackId: onto };
+      const between = filesGoBetween(p, spot);
+      const refused = between ? roomAt(p, frame, 1).refused : null;
+      if (refused) return { ...none, mode: NO_ROOM, refused };
+      const here = !!onto && roomFor(p, spot);
+      const mode = between ? 'Insert' : here ? 'Add here' : 'Add on a free track';
+      return { ...none, line: frame, mode, spot, lane: between || here ? onto : undefined };
+    }
     const make = (on: Project, at: { frame: number; videoTrackId?: ID }): OpResult => {
       const o = { frame: at.frame, trackId: at.videoTrackId };
       if (payload.kind === 'text') return addGenerator(on, 'text', { ...o, text: payload.text });
@@ -1677,6 +1716,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     noteScroll();
     setOpened(null);
     setDropHint(null);
+    setDropLane(null);
     setPreview(null);
     showMode(null);
     refuseDrop(false);
@@ -1698,6 +1738,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     drop.current = { tracks: plan.tracks };
     setOpened(plan.opened ?? null);
     setDropHint(plan.hint ?? null);
+    setDropLane(plan.lane ?? null);
     setPreview(plan.edits, plan.line ?? null);
     showMode(plan.mode ?? null, { clientX: s.x, clientY: s.y });
     refuseDrop(plan.refused !== undefined);
@@ -1711,6 +1752,12 @@ export function Lanes({ lanes, height, width, live }: Props) {
     // A track that was scrolled to and is now kept stays in view.
     if (plan.opened) reveal.current = null;
     endDrop();
+    if (payload.kind === 'files') {
+      // They are taken into the project in any case, and stay in the pool where they cannot land.
+      if (plan.refused !== undefined) toast(plan.refused, 'info');
+      void cmd.importFiles(payload.files, plan.spot);
+      return true;
+    }
     if (plan.refused !== undefined) {
       toast(plan.refused, 'info');
       return true;
@@ -1905,6 +1952,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
             data-kind={lane.track.kind}
             data-locked={lane.track.locked}
             data-hidden={lane.track.hidden || lane.track.muted}
+            data-target={lane.track.id === dropLane || undefined}
             style={{ top: lane.top, height: lane.height }}
           >
             <LaneCanvas
