@@ -774,6 +774,11 @@ export const cmd = {
         else if (steps().at(-1) === step) cmd.undo();
         else toast('Something was changed after that. Undo it first.');
       },
+      // Undone some other way, there is nothing left to say of it.
+      watch: (end) =>
+        s.store.subscribe(() => {
+          if (step && !steps().includes(step)) end();
+        }),
     });
   },
   /**
@@ -812,6 +817,12 @@ export const cmd = {
           else if (!closed) toast('There is no gap there any more.', 'info');
         });
       },
+      // Undone, filled or closed some other way: the offer goes. Another timeline says nothing of it.
+      watch: (end) =>
+        s.store.subscribe(() => {
+          const p = s.store.get();
+          if (s.store.looking() === on && !gaps.some(({ after }) => gapBefore(p, after))) end();
+        }),
     });
   },
   redo(): void {

@@ -1704,7 +1704,15 @@ export interface Toast {
   id: number;
   kind: 'info' | 'success' | 'error';
   text: string;
-  action?: { label: string; run: () => void };
+  action?: {
+    label: string;
+    run: () => void;
+    /**
+     * Watches whether there is anything left to offer, and calls `end` when there is not: the toast
+     * goes then. Returns how to stop watching, as an effect does.
+     */
+    watch?: (end: () => void) => () => void;
+  };
   /** It stays until this has come, and for its usual time from then on. */
   until?: Promise<void>;
 }
@@ -1757,6 +1765,8 @@ function ToastCard({
       here = false;
     };
   }, [until]);
+  const watch = t.action?.watch;
+  useEffect(() => watch?.(() => dismiss(t.id)), [watch, dismiss, t.id]);
   const held = hovered || focused || waiting;
   const left = useRef(toastLife(t));
   useEffect(() => {

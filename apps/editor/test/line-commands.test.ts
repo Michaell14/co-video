@@ -141,9 +141,17 @@ describe('adding files at the playhead', () => {
     open(store);
     cmd.addAsset(SHOT);
     cmd.addAsset(SONG);
+    const end = vi.fn();
+    const stop = notices().at(-1)![2]!.watch!(end);
+    store.commit([{ op: 'settings', patch: { background: '#111111' } }]);
+    expect(end).not.toHaveBeenCalled();
+    store.undo();
     press();
     expect(lane(store, 'A2')).toEqual([]);
     expect(lane(store, 'V1')).toEqual(['shot 0-120']);
+    // The notice goes with what it says.
+    expect(end).toHaveBeenCalled();
+    stop();
   });
 
   it('lays sound at the playhead anywhere else, and where there is no picture', () => {
@@ -280,6 +288,19 @@ describe('a gap', () => {
     press();
     expect(said().at(-1)).toBe('There is no gap there any more.');
     expect(lane(store, 'V1')).toEqual(['mute 0-60', 'mute 60-120', 'mute 120-180']);
+  });
+
+  it('is offered for as long as it is there, on the timeline it is on', () => {
+    const { store, last } = holed();
+    const end = vi.fn();
+    const stop = notices().at(-1)![2]!.watch!(end);
+    store.commit([{ op: 'updateClip', id: last.id, patch: { start: 130 } }]);
+    expect(end).not.toHaveBeenCalled();
+    store.undo();
+    store.undo();
+    expect(lane(store, 'V1')).toEqual(['mute 0-60', 'mute 60-120', 'mute 120-180']);
+    expect(end).toHaveBeenCalled();
+    stop();
   });
 
   it('is not there to be closed under ripple editing, nor offered for the track above', () => {

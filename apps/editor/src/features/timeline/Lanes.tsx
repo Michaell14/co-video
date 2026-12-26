@@ -2362,6 +2362,11 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
             disabled: ui.selection.length < 2,
           },
     ),
+    // Only there for picture and sound that have come apart. The clip that was asked goes to the
+    // other one; with several shots selected it is all of their sounds.
+    drift &&
+      edit({ label: 'Move into sync', icon: <Unlink2 />, onSelect: () => cmd.putInSync('move', half) }),
+    drift && edit({ label: 'Slip into sync', onSelect: () => cmd.putInSync('slip', half) }),
     // Turning a clip round is not a change of speed: it leaves a ramp, and every length, alone.
     timed &&
       (!sound || c.reverse) &&
@@ -2389,11 +2394,6 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
     c.type === 'audio' &&
       !sound &&
       edit({ label: 'Normalise loudness (−14 LUFS)', onSelect: () => void cmd.normalizeLoudness(-14) }),
-    // Only there for picture and sound that have come apart. The clip that was asked goes to the
-    // other one; with several shots selected it is all of their sounds.
-    drift &&
-      edit({ label: 'Move into sync', icon: <Unlink2 />, onSelect: () => cmd.putInSync('move', half) }),
-    drift && edit({ label: 'Slip into sync', onSelect: () => cmd.putInSync('slip', half) }),
     // Only there for a clip that shares frames with another: two people placed them at one moment.
     overlappingClips(p).has(id) &&
       edit({ label: 'Move to a free track', onSelect: () => commit(separateClips(p, [id])) }),
