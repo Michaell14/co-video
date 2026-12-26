@@ -151,6 +151,17 @@ export async function openSoundLab(page: Page): Promise<void> {
         return out;
       },
       /**
+       * A render with the last 5 ms before the sample `end` taken down, as they are where a sound
+       * breaks off: what is behind `end` is another matter.
+       */
+      soft(x: Float32Array, end: number, rate: number): Float32Array {
+        const out = x.slice();
+        const ms = 0.005 * rate;
+        for (const base of [0, x.length / 2])
+          for (let i = Math.max(0, Math.ceil(end - ms)); i < end; i++) out[base + i] *= (end - i) / ms;
+        return out;
+      },
+      /**
        * `p` with the compound clip `id` cut at each of `frames`, by the operation an editor cuts
        * with: the project, and the pieces from first to last.
        */

@@ -21,6 +21,7 @@ import {
   type ProjectStore,
   type Span,
 } from '@tandem/core';
+import { ducks } from './ducking';
 
 /** A stretch of a track that something is about to be put on. */
 export interface Stretch {
@@ -205,8 +206,9 @@ export function replacedNotice(p: Project, lost: readonly Lost[]): string | null
 const SAME_LEVEL = 0.5;
 
 /**
- * What becomes of a sound that lies on another track than it did: a track has a fader, and points
- * that move it, and the sound goes by those of the track it is on. Null when nothing is heard of it.
+ * What becomes of a sound that lies on another track than it did: a track has a fader, points that
+ * move it, and a level it goes down to while somebody speaks, and the sound goes by those of the track
+ * it is on. Null when nothing is heard of it.
  */
 function levelNow(p: Project, sound: Clip, from: ID): string | null {
   const { audio } = tracksOf(p);
@@ -229,7 +231,10 @@ function levelNow(p: Project, sound: Clip, from: ID): string | null {
   const louder = by.some((d) => d > SAME_LEVEL);
   const quieter = by.some((d) => d < -SAME_LEVEL);
   if (louder && quieter) return 'has a different volume';
-  return louder ? 'is louder' : quieter ? 'is quieter' : null;
+  if (louder || quieter) return louder ? 'is louder' : 'is quieter';
+  // One of the two goes down while somebody speaks, and the other does not.
+  if (ducks(was) === ducks(is)) return null;
+  return ducks(is) ? 'is lowered for voices' : 'is not lowered for voices';
 }
 
 /**

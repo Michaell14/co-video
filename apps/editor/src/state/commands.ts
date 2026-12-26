@@ -139,6 +139,8 @@ import {
   trimReference,
   unlocked,
 } from './edits';
+import { CROSSFADE, meansCrossfade } from './crossfades';
+import * as sound from './soundCommands';
 import { attributePatch, copiedAttributes, partsFor, partsInWords, pastedNotice } from './attributes';
 import { bringBackComment } from './deletedComment';
 import { commitEdits, withMarkers } from './follow';
@@ -164,6 +166,7 @@ import {
   type CutShort,
   type Retime,
 } from './timing';
+import { heldPoint } from './trackPoints';
 import { ATTRIBUTE_PARTS, FIRST_TRANSITION, useUI, type AttributePart, type Tool } from './ui';
 import { fitView, getTimelineWidth, revealedScroll, setTimelineWidth, stillFits, zoomView } from './view';
 import {
@@ -185,7 +188,7 @@ function session(): Session | null {
 }
 
 /** Run `fn` only when the user may edit; otherwise explain why nothing happened. */
-function editing(fn: (s: Session, p: Project) => void): void {
+export function editing(fn: (s: Session, p: Project) => void): void {
   const s = session();
   if (!s) return;
   if (!mayEdit(s.getMeta())) {
@@ -195,7 +198,8 @@ function editing(fn: (s: Session, p: Project) => void): void {
   fn(s, s.store.get());
 }
 
-function frame(): number {
+/** The frame of the open timeline that the playhead is on. */
+export function frame(): number {
   return Math.floor(session()?.player?.getFrame() ?? 0);
 }
 
@@ -642,7 +646,7 @@ async function measureClip(s: Session, clip: Clip, p: Project): Promise<Loudness
  * Make room for the side panel a command is about to use. In a window too small for a column of
  * comments they stand in for one of the side panels, and give that column back when it is asked for.
  */
-function uncover(side: 'left' | 'right'): void {
+export function uncover(side: 'left' | 'right'): void {
   if (fitPanels(ui(), windowSize()).comments === side) ui().set({ commentsOpen: false });
 }
 
@@ -873,12 +877,12 @@ export const cmd = {
     if (text) cmd.sayWithUndo(text);
   },
   /** Say what the edit that was just made did, with a button that takes it back: that edit, or nothing. */
-  sayWithUndo(text: string): void {
+  sayWithUndo(text: string, kind: 'info' | 'success' = 'info'): void {
     const s = session();
     if (!s) return;
     const steps = () => s.store.undoManager.undoStack;
     const step = steps().at(-1);
-    toast(text, 'info', {
+    toast(text, kind, {
       label: 'Undo',
       run: () => {
         if (session() !== s) return;
@@ -1238,8 +1242,14 @@ export const cmd = {
     editing((s, p) => {
       const tr = ui().selectedTransition;
       if (tr) {
-        s.store.commit(setTransition(p, tr.clipId, tr.side, null));
-        ui().set({ selectedTransition: null });
+        cmd.removeTransition(tr.clipId, tr.side);
+        return;
+      }
+      const point = ui().selectedPoint;
+      if (point) {
+        // As with a gap: one that is gone by now is let go of, and nothing is deleted in its place.
+        if (heldPoint(p, point)) cmd.removeVolumePoint(point.trackId, point.t);
+        else ui().set({ selectedPoint: null });
         return;
       }
       const held = ui().selectedGap;
@@ -1296,8 +1306,8 @@ export const cmd = {
     }
   },
   cut(): void {
-    // There is nothing in a gap to be pasted elsewhere.
-    if (ui().selectedGap) return;
+    // There is nothing in a gap to be pasted elsewhere, and a volume point stays on its track.
+    if (ui().selectedGap || ui().selectedPoint) return;
     cmd.copy();
     cmd.delete(false);
   },
@@ -2169,9 +2179,14 @@ export const cmd = {
   /**
    * Put a transition on one side of `clipId`. Without a clip it goes on the cuts of the selection,
    * else on the cut nearest the playhead (see `transitionTargets`), and becomes the transition
-   * `Add default transition` applies from then on.
+   * `Add default transition` applies from then on. Between two sounds it is a crossfade, which is
+   * asked for by a type of its own and is not kept.
    */
   applyTransition(type: string, clipId?: ID, side: 'in' | 'out' = 'in'): void {
+    if (type === CROSSFADE) {
+      cmd.addCrossfade(clipId);
+      return;
+    }
     editing((s, p) => {
       const def = getTransitionDef(type);
       if (!def) return;
@@ -2207,8 +2222,16 @@ export const cmd = {
       ui().set({ defaultTransition: type });
     });
   },
-  /** Put the transition last chosen (a cross dissolve to begin with) on the selected cuts. */
+  /**
+   * Put the transition last chosen (a cross dissolve to begin with) on the selected cuts, and with
+   * nothing but sounds selected a crossfade on theirs.
+   */
   addDefaultTransition(): void {
+    const s = session();
+    if (s && meansCrossfade(s.store.get(), ui().selection, frame())) {
+      cmd.addCrossfade();
+      return;
+    }
     const last = ui().defaultTransition;
     cmd.applyTransition(getTransitionDef(last) ? last : FIRST_TRANSITION);
   },
@@ -2424,6 +2447,24 @@ export const cmd = {
   voiceoverLevel(): number {
     return take?.recorder.level() ?? 0;
   },
+
+  // ──────────────────────────────────────────────────────────────── sound ──
+  // What these do is in `soundCommands.ts`.
+  addCrossfade: (clipId?: ID): void => sound.addCrossfade(clipId),
+  removeCrossfades: (ids: readonly ID[]): void => sound.removeCrossfades(ids),
+  removeTransition: (clipId: ID, side: 'in' | 'out'): boolean => sound.removeTransition(clipId, side),
+  rememberCrossfade: (clipId: ID): void => sound.rememberCrossfade(clipId),
+  toggleDucking: (ids?: readonly ID[]): void => sound.toggleDucking(ids),
+  showDucking: (trackId: ID): void => sound.showDucking(trackId),
+  setDucking: (trackId: ID, on: boolean): void => sound.setDucking(trackId, on),
+  setSpeaking: (trackId: ID, speaks: boolean, owner: ID): void => sound.setSpeaking(trackId, speaks, owner),
+  showTrackLine: (trackId: ID, on: boolean): void => sound.showTrackLine(trackId, on),
+  toggleVolumePoint: (trackId: ID): void => sound.toggleVolumePoint(trackId),
+  removeVolumePoint: (trackId: ID, t: number): void => sound.removeVolumePoint(trackId, t),
+  clearVolumePoints: (trackId: ID): void => sound.clearVolumePoints(trackId),
+  stepVolumePoint: (trackId: ID, dir: -1 | 1): void => sound.stepVolumePoint(trackId, dir),
+  measureLoudness: (): Promise<void> => sound.measureLoudness(),
+  matchLoudness: (): Promise<void> => sound.matchLoudness(),
 
   /**
    * Loudness normalisation: measure each selected audio clip (ITU-R BS.1770 integrated loudness of

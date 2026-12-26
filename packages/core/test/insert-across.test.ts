@@ -9,6 +9,7 @@ import {
   makeClip,
   makeTrack,
   openGap,
+  setTransition,
   sourceTimeAt,
   splitClips,
 } from '../src';
@@ -186,6 +187,21 @@ describe('room for something that is put in', () => {
       }
       // On the track that something is laid down on they make room like any other.
       expect(row(open(inPieces, 60, ['a2']), 'a2')).toEqual(['music 0-60', 'music 120-240', 'music 240-300']);
+    });
+
+    it('leaves two pieces of a song together that have a crossfade between them, and the crossfade', () => {
+      const p = cutAt(songs(...shots, ['music', 'a2', 0, 240]), 60);
+      const [, second] = clipsOnTrack(p, 'a2');
+      const crossed = applyEdits(
+        p,
+        setTransition(p, second.id, 'in', { type: 'crossfade', duration: 12, params: {} }),
+      );
+      for (const frame of [60, 50, 70]) {
+        const after = open(crossed, frame, ['v1']);
+        expect(row(after, 'a2')).toEqual(['music 0-60', 'music 60-240']);
+        expect(after.clips[second.id]).toBe(crossed.clips[second.id]);
+        expect(after.clips[second.id].transIn?.duration).toBe(12);
+      }
     });
 
     it('takes a piece for another clip when it does not go on where the one before it ends', () => {

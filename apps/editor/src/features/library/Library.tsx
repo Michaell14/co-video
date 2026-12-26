@@ -83,6 +83,8 @@ import { handFocus, usingKeyboard } from '../../ui/layers';
 import { onTabListKey } from '../editor/tabs';
 import type { TimelineMedia } from '../timeline/mediaCache';
 import { decodeNotice, fileNotice } from './fault';
+import { CROSSFADE } from '../../state/crossfades';
+import { CrossfadeTile, findsCrossfade } from './CrossfadeTile';
 import { FxThumb } from './fxPreview';
 import {
   assetUsed,
@@ -1264,6 +1266,8 @@ function TransitionsBrowser() {
   const [cat, setCat] = useState<string>('all');
   const found = useSearch(TRANSITIONS, query);
   const list = cat === 'all' ? found : found.filter((e) => e.category === cat);
+  // The crossfade between two sounds stands after the transitions of pictures.
+  const sound = (cat === 'all' || cat === CROSSFADE) && findsCrossfade(query);
   return (
     <div className="pool">
       <div className="lib__bar">
@@ -1272,7 +1276,7 @@ function TransitionsBrowser() {
             <Search size={13} />
           </span>
           <input
-            placeholder={`Search ${TRANSITIONS.length} transitions`}
+            placeholder={`Search ${TRANSITIONS.length + 1} transitions`}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.stopPropagation()}
@@ -1289,6 +1293,9 @@ function TransitionsBrowser() {
             {c.label}
           </button>
         ))}
+        <button className="chip" aria-pressed={cat === CROSSFADE} onClick={() => setCat(CROSSFADE)}>
+          Sound
+        </button>
       </div>
       <TileGrid className="fx-grid">
         {list.map((t) => (
@@ -1302,7 +1309,12 @@ function TransitionsBrowser() {
             <span>{t.name}</span>
           </button>
         ))}
-        {list.length === 0 && <div className="lib__none">No transitions match.</div>}
+        {sound && (
+          <CrossfadeTile
+            drag={tile({ kind: 'transition', type: CROSSFADE }, 'Crossfade', () => cmd.addCrossfade())}
+          />
+        )}
+        {list.length === 0 && !sound && <div className="lib__none">No transitions match.</div>}
       </TileGrid>
     </div>
   );

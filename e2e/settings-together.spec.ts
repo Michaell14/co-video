@@ -211,7 +211,7 @@ test.describe('a control that is used before its panel has been drawn again', ()
     // The equaliser of a track: they turn up the low band, and the high one is turned up here.
     await page.evaluate(() => (window as any).tandem.ui.getState().set({ workspace: 'audio' }));
     await page
-      .getByRole('button', { name: /^EQ and compressor/ })
+      .getByRole('button', { name: /^EQ, compressor and ducking/ })
       .first()
       .click();
     await expect(page.getByRole('slider', { name: 'EQ high' })).toBeVisible();

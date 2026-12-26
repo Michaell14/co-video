@@ -11,6 +11,9 @@ const FIRST_VISIT = {
   poolSort: 'added',
   compoundsFolded: false,
   defaultTransition: 'crossDissolve',
+  crossfadeSeconds: 0.2,
+  limiterTold: {},
+  trackLines: {},
   leftWidth: 320,
   rightWidth: 316,
   timelineHeight: 320,
@@ -35,6 +38,9 @@ describe('stored interface preferences', () => {
       poolSort: 'length',
       compoundsFolded: true,
       defaultTransition: 'dipToBlack',
+      crossfadeSeconds: 1.5,
+      limiterTold: { 'p-1': true },
+      trackLines: { a1: true },
       leftWidth: 412.5,
       rightWidth: 280,
       timelineHeight: 512,
@@ -74,6 +80,27 @@ describe('stored interface preferences', () => {
       'grade',
       'keyframes',
     ]);
+  });
+
+  it('replace a length of crossfade that is none, or longer than anybody makes one', () => {
+    for (const bad of ['null', '"1"', '0', '-1', '61', '1e999', '{}'])
+      expect(readPrefs(`{"crossfadeSeconds": ${bad}}`).crossfadeSeconds, bad).toBe(0.2);
+  });
+
+  it('keep marks as marks, of ids and no more than there is use for', () => {
+    expect(
+      readPrefs('{"limiterTold": {"a": true, "b": 0, "": true, "__proto__": true}}').limiterTold,
+    ).toEqual({
+      a: true,
+      b: true,
+    });
+    for (const bad of ['null', '"a"', '["a"]', '1']) {
+      expect(readPrefs(`{"limiterTold": ${bad}}`).limiterTold, bad).toEqual({});
+      expect(readPrefs(`{"trackLines": ${bad}}`).trackLines, bad).toEqual({});
+    }
+    const many = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`t${i}`, true]));
+    const kept = Object.keys(readPrefs(JSON.stringify({ limiterTold: many })).limiterTold);
+    expect([kept.length, kept[0], kept.at(-1)]).toEqual([200, 't100', 't299']);
   });
 
   it('replace a default transition that is not the name of one', () => {

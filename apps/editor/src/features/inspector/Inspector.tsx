@@ -138,6 +138,8 @@ import {
 } from './controls';
 import { useLiveClips, useLiveSelect, usePlayheadTick } from './live';
 import { endTogether, PictureTrouble } from './PictureTrouble';
+import { CrossfadeInspector, removeAndShow, setTransitionLength, TogetherHint } from './CrossfadeInspector';
+import { SpeechRow } from './SpeechRow';
 import { ProjectSettingsForm } from './ProjectSettings';
 import { RampChips, RampGraph, type RampGraphHandle } from './RampGraph';
 import { besideOf, pointAt, rampRange, removePoint, shownPoints, type RampRange } from './rampPoints';
@@ -199,10 +201,15 @@ export function Inspector() {
   // The fields of the panel stand for what it shows: these clips, in this order, or this
   // transition. What was typed into one and not applied is not for anything else it comes to show.
   if (selTrans && transClip) {
-    title = 'Transition';
+    const sound = transClip.type === 'audio';
+    title = sound ? 'Crossfade' : 'Transition';
     body = (
       <FieldSubject of={`${transClip.id} ${selTrans.side}`}>
-        <TransitionInspector settings={settings} clip={transClip} side={selTrans.side} />
+        {sound ? (
+          <CrossfadeInspector settings={settings} clip={transClip} />
+        ) : (
+          <TransitionInspector settings={settings} clip={transClip} side={selTrans.side} />
+        )}
       </FieldSubject>
     );
   } else if (clips.length) {
@@ -1292,6 +1299,7 @@ function AudioSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
           label="Mute clip"
         />
       </Row>
+      <SpeechRow clips={clips} />
       {/* Loudness is measured of a file, and a compound clip has none. */}
       {!clips.some(isCompound) && (
         <Row label="Loudness">
@@ -2014,12 +2022,12 @@ function TransitionInspector({
             min={1}
             max={max}
             step={1}
-            onChange={(d) => set({ duration: Math.round(d) }, true)}
+            onChange={(d) => setTransitionLength(clip, side, d)}
             onStart={beginGesture}
           />
           <NumberField
             value={t.duration / fps}
-            onChange={(s) => set({ duration: Math.min(max, Math.max(1, Math.round(s * fps))) }, true)}
+            onChange={(s) => setTransitionLength(clip, side, s * fps)}
             onStart={beginGesture}
             min={1 / fps}
             max={max / fps}
@@ -2037,17 +2045,11 @@ function TransitionInspector({
             onValue={(v, merge) => set({ params: { [p.key]: v } }, merge)}
           />
         ))}
-        <Button
-          variant="danger"
-          icon={<Trash2 />}
-          onClick={() => {
-            patchClips([clip.id], { [field]: null });
-            useUI.getState().set({ selectedTransition: null, selection: [clip.id] });
-          }}
-        >
+        <Button variant="danger" icon={<Trash2 />} onClick={() => removeAndShow(clip, side)}>
           Remove transition
         </Button>
       </Section>
+      <TogetherHint clip={clip} side={side} />
       {short > 0 && (
         <p className="form__hint insp__hint" data-repeats>
           Repeats frames where it is hatched: {TOO_LITTLE[short - 1]} Trim{' '}

@@ -541,6 +541,19 @@
 .fx:active .fx__thumb {
   transform: scale(0.97);
 }
+/* The crossfade has no picture to show: two sounds in the colour of the sound clips, one going, one coming. */
+.fx__curves {
+  background: color-mix(in srgb, var(--clip-audio) 16%, var(--bg-4));
+}
+.fx__curves path {
+  fill: color-mix(in srgb, var(--clip-audio) 26%, transparent);
+}
+.fx__curves path:nth-child(n + 3) {
+  fill: none;
+  stroke: var(--fg-1);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
 /* The picture carries the focus ring: around the whole tile it would run into the names beside it. */
 .fx:focus-visible {
   box-shadow: none;

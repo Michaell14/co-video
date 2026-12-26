@@ -654,7 +654,9 @@ describe('a cut while a compound clip plays', () => {
     expect(valueAt(k.sends.get(D)!.gain.gain, at(160))).toBeCloseTo(dbToGain(-6), 9);
     expect(valueAt(k.sends.get(D)!.gain.gain, at(120))).toBe(0);
     expect(valueAt(k.sends.get(D)!.gain.gain, at(190))).toBe(0);
-    expect(await edit(E, { fadeOut: 15 })).toEqual({ made: [], wrote: [`send ${E}`] });
+    // What is heard to the end of the last piece broke off there, and no longer does.
+    const over = await edit(E, { fadeOut: 15 });
+    expect(over).toEqual({ made: [], wrote: [`send ${E}`, `voice ${C}/y`, `voice ${C}/z`] });
     expect(await edit(C, { fadeIn: 10 })).toEqual({ made: [], wrote: [`send ${C}`] });
     // A pan: its panner comes into its own way out, and no other piece is touched.
     const before = ids.map((id) => k.sends.get(id)!.pan.pan.events.length);

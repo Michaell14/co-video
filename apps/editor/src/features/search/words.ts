@@ -160,6 +160,11 @@ export const WORDS: Record<string, string> = {
   'cmd:freeze-frame': 'still, pause picture, hold, stop motion, photo',
   'cmd:voiceover': 'microphone, narration, voice, speak, sound recording, dub',
   'cmd:default-transition': 'fade, crossfade, dissolve, blend',
+  'cmd:crossfade': 'cross fade, fade, audio, smooth, blend, constant power, click, pop',
+  'cmd:duck':
+    'lower the music, background music, duck, ducking, auto duck, sidechain, side chain, quieter, volume, voice, voiceover, speech, talk',
+  'cmd:loudness':
+    'lufs, loudness, normalise, level, volume, too quiet, too loud, youtube, mastering, limiter',
   'cmd:enable': 'hide, mute clip, show, turn off, deactivate',
   'cmd:unlink': 'separate audio, detach audio, split sound from picture, remove sound',
   'cmd:link': 'join picture and sound, attach, group',

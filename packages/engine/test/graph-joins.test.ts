@@ -228,8 +228,11 @@ function tidy(p: Preview): void {
   }
   // A source that was made too late to be heard is never started: nothing holds it, and it goes.
   const idle = (n: FakeNode): boolean => n.kind === 'splitter' || (n.kind === 'source' && !n.started);
-  const loose = p.ctx.made.filter((n) => n.outs.size > 0 && !idle(n) && !own.has(n));
+  const silence = p.ctx.made.filter((n) => n.kind === 'constant');
+  const loose = p.ctx.made.filter((n) => n.outs.size > 0 && !idle(n) && !own.has(n) && !silence.includes(n));
   expect(loose.length).toBe(0);
+  // Neither does the silence that a preview has under everything hold what is gone.
+  expect(silence.flatMap((n) => [...n.outs]).filter((n) => !own.has(n)).length).toBe(0);
   const sends = new Set(plan.sends.map((s) => s.key));
   const buses = new Set(plan.buses.map((b) => b.key));
   for (const key of k.sends.keys()) expect(sends.has(key), key).toBe(true);

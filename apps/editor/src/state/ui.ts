@@ -1,6 +1,7 @@
 /** Local, per-user interface state. Nothing in here is synced to collaborators. */
 import { create } from 'zustand';
 import type { Clip, FitMode, Grade, EffectInstance, ID, Mask, Project } from '@tandem/core';
+import type { HeldPoint } from './trackPoints';
 
 export type Tool = 'select' | 'blade' | 'slip' | 'hand';
 export type Workspace = 'edit' | 'color' | 'audio';
@@ -103,6 +104,8 @@ export interface UIState {
    * one before it, there is none (see `gapBefore`). Selecting a clip or a transition lets go of it.
    */
   selectedGap: ID | null;
+  /** The volume point of a track that is selected on its line, or null (see `trackPoints.ts`). */
+  selectedPoint: HeldPoint | null;
   /**
    * The compound clips that are open, each inside the one before it: empty on the main timeline.
    * The last one is the timeline being edited, which is the sequence the project store looks at.
@@ -123,6 +126,8 @@ export interface UIState {
   compoundsFolded: boolean;
   /** The transition the `Add default transition` command applies: the last one the user chose. */
   defaultTransition: string;
+  /** Seconds a crossfade between two sounds is made with: what the last one was given by hand. */
+  crossfadeSeconds: number;
   /** Timeline zoom: pixels per frame. */
   ppf: number;
   /**
@@ -142,6 +147,12 @@ export interface UIState {
    */
   laneHeights: Record<string, Record<ID, number>>;
   commentsOpen: boolean;
+  /** What is open under the strips of the mixer: what is done to one track's sound, or to all of it. */
+  mixerDrawer: MixerDrawer | null;
+  /** The projects, by id, in which this person has seen that the limiter now holds loud moments back. */
+  limiterTold: Record<string, true>;
+  /** The tracks whose volume line this person has on the timeline, over the sounds on it. */
+  trackLines: Record<ID, true>;
   /** Uncommitted result of a drag in progress; shown instead of the real project. */
   preview: Project | null;
   /** Frame position of the active snap, for the indicator line. */
@@ -205,6 +216,9 @@ export type Prefs = Pick<
   | 'markersFollow'
   | 'compoundsFolded'
   | 'defaultTransition'
+  | 'crossfadeSeconds'
+  | 'limiterTold'
+  | 'trackLines'
   | 'pasteParts'
   | 'poolSort'
   | 'leftWidth'
@@ -214,8 +228,22 @@ export type Prefs = Pick<
   | 'scopes'
 >;
 
+/**
+ * What the mixer has open under its strips: see `UIState.mixerDrawer`. `at`: it was opened for the
+ * part in which a track goes down while somebody speaks, which is then in view. `asks`: because there
+ * was no telling on which tracks somebody speaks. Ticking one is the answer, and from then on this
+ * track goes down for it.
+ */
+export type MixerDrawer = { kind: 'track'; id: ID; at?: 'ducking'; asks?: true } | { kind: 'master' };
+
 /** The transition `Add default transition` starts out with. */
 export const FIRST_TRANSITION = 'crossDissolve';
+
+/**
+ * Seconds a crossfade has when none has been given a length by hand yet: enough for a cut between two
+ * sounds not to be heard, and too short to bring back a word that was cut out.
+ */
+export const FIRST_CROSSFADE = 0.2;
 
 /** A size a splitter can have left behind, in pixels: the layout fits it to the window later. */
 const PANEL_SIZE = { min: 1, max: 10_000 };
@@ -298,6 +326,15 @@ export function withoutLaneHeights(stored: string | null, project: string): stri
   return JSON.stringify({ ...raw, laneHeights: Object.fromEntries(others) });
 }
 
+/** How many projects or tracks a list of marks remembers. The ones marked longest ago are forgotten. */
+const MARKS = 200;
+
+/** Ids that were marked, as far as what is stored can be trusted. */
+function readMarks(stored: unknown): Record<ID, true> {
+  const ids = Object.keys(isRecord(stored) ? stored : {}).filter((id) => STORED_ID.test(id));
+  return Object.fromEntries(ids.slice(-MARKS).map((id) => [id, true]));
+}
+
 /**
  * The stored preferences, as far as they can be trusted. The entry outlives the version that
  * wrote it and can be edited or damaged, so each field is taken only with the right type and a
@@ -315,6 +352,8 @@ export function readPrefs(stored: string | null): Prefs {
   const flag = (value: unknown, initial: boolean): boolean => (typeof value === 'boolean' ? value : initial);
   const size = (value: unknown, initial: number): number =>
     typeof value === 'number' && value >= PANEL_SIZE.min && value <= PANEL_SIZE.max ? value : initial;
+  const seconds = (value: unknown, initial: number): number =>
+    typeof value === 'number' && value > 0 && value <= 60 ? value : initial;
   // The name of a transition; whether there still is one by that name is checked where it is used.
   const name = (value: unknown, initial: string): string =>
     typeof value === 'string' && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(value) ? value : initial;
@@ -331,6 +370,9 @@ export function readPrefs(stored: string | null): Prefs {
     markersFollow: flag(raw.markersFollow, true),
     compoundsFolded: flag(raw.compoundsFolded, false),
     defaultTransition: name(raw.defaultTransition, FIRST_TRANSITION),
+    crossfadeSeconds: seconds(raw.crossfadeSeconds, FIRST_CROSSFADE),
+    limiterTold: readMarks(raw.limiterTold),
+    trackLines: readMarks(raw.trackLines),
     pasteParts: parts(raw.pasteParts),
     poolSort: POOL_SORTS.find((by) => by === raw.poolSort) ?? 'added',
     leftWidth: size(raw.leftWidth, 320),
@@ -360,12 +402,13 @@ const persisted = readPrefs(
 
 /**
  * A change with what follows from it: a zoom that is not said to be the one that fits is one
- * somebody chose, and selecting something else, or nothing, lets go of a gap.
+ * somebody chose, and selecting something else, or nothing, lets go of a gap and of a volume point.
  */
 function whole(patch: Partial<UIState>): Partial<UIState> {
   const follows: Partial<UIState> = {};
   if (patch.ppf !== undefined) follows.fitted = false;
   if (patch.selection || patch.selectedTransition) follows.selectedGap = null;
+  if (patch.selection || patch.selectedTransition || patch.selectedGap) follows.selectedPoint = null;
   return { ...follows, ...patch };
 }
 
@@ -373,6 +416,7 @@ export const useUI = create<UIState>((set, get) => ({
   selection: [],
   selectedTransition: null,
   selectedGap: null,
+  selectedPoint: null,
   seqPath: [],
   tool: 'select',
   snapping: persisted.snapping,
@@ -381,6 +425,10 @@ export const useUI = create<UIState>((set, get) => ({
   markersFollow: persisted.markersFollow,
   compoundsFolded: persisted.compoundsFolded,
   defaultTransition: persisted.defaultTransition,
+  crossfadeSeconds: persisted.crossfadeSeconds,
+  limiterTold: persisted.limiterTold,
+  trackLines: persisted.trackLines,
+  mixerDrawer: null,
   ppf: 4,
   fitted: true,
   scrollX: 0,
@@ -420,6 +468,7 @@ export const useUI = create<UIState>((set, get) => ({
       selection: additive ? Array.from(new Set([...s.selection, ...ids])) : ids,
       selectedTransition: null,
       selectedGap: null,
+      selectedPoint: null,
     })),
   toggleSelect: (id) => {
     const cur = get().selection;
@@ -427,12 +476,13 @@ export const useUI = create<UIState>((set, get) => ({
       selection: cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id],
       selectedTransition: null,
       selectedGap: null,
+      selectedPoint: null,
     });
   },
   clearSelection: () => {
-    const { selection, selectedTransition, selectedGap } = get();
-    if (selection.length || selectedTransition || selectedGap)
-      set({ selection: [], selectedTransition: null, selectedGap: null });
+    const { selection, selectedTransition, selectedGap, selectedPoint } = get();
+    if (selection.length || selectedTransition || selectedGap || selectedPoint)
+      set({ selection: [], selectedTransition: null, selectedGap: null, selectedPoint: null });
   },
   set: (patch) => set(whole(patch)),
 }));
@@ -455,6 +505,9 @@ useUI.subscribe((s) => {
           markersFollow: s.markersFollow,
           compoundsFolded: s.compoundsFolded,
           defaultTransition: s.defaultTransition,
+          crossfadeSeconds: s.crossfadeSeconds,
+          limiterTold: s.limiterTold,
+          trackLines: s.trackLines,
           pasteParts: s.pasteParts,
           poolSort: s.poolSort,
           leftWidth: s.leftWidth,

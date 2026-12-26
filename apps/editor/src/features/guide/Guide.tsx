@@ -123,6 +123,11 @@ function FirstEditPage() {
           <Kbd keys="escape" />. Double-click it in the picture to change it.
         </li>
         <li>
+          <b>Put music under it.</b> Drag a song to the track below the sound of your video. If somebody
+          speaks in the video, press on the song and switch on <b>Lower this track while somebody speaks</b>{' '}
+          on the right.
+        </li>
+        <li>
           <b>Make the video.</b> Press <b>Export</b> at the top right, and <b>Export</b> again in the window
           that opens. Your computer does the work. Nothing is uploaded for it.
         </li>

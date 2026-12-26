@@ -1,0 +1,254 @@
+/**
+ * Music that goes down while somebody speaks: what the one press comes to on the tracks of the open
+ * timeline, and what is said of a track that goes down. Which tracks are guessed and where they go
+ * down is worked out in the core (`ducking.ts` there).
+ */
+import {
+  applyEdits,
+  DEFAULT_DUCK,
+  duckingOnTrack,
+  duckPress,
+  soundTracks,
+  speechFiles,
+  speechGuess,
+  trackLabel,
+  tracksOf,
+  type Clip,
+  type DuckPress,
+  type Edit,
+  type ID,
+  type Project,
+  type Track,
+} from '@tandem/core';
+import type { SpeechFinder } from '@tandem/engine';
+
+/** Whether the music of a track goes down while somebody speaks. */
+export const ducks = (t: Track | undefined): boolean => !!t?.duck?.enabled;
+
+const setDuck = (t: Track, enabled: boolean): Edit => ({
+  op: 'updateTrack',
+  id: t.id,
+  patch: { duck: { ...(t.duck ?? DEFAULT_DUCK), enabled } },
+});
+const setSpeech = (id: ID, speech: boolean): Edit => ({ op: 'updateTrack', id, patch: { speech } });
+
+/** Tracks in a sentence, each by its name or its place: `Music`, `A1 and A3`, `A1, A2 and Music`. */
+function tracksSaid(p: Project, ids: readonly ID[]): string {
+  const names = ids.map((id) => p.tracks[id].name || trackLabel(p, p.tracks[id]));
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+/** The other tracks that are ticked as those somebody speaks on. */
+const ticked = (p: Project, trackId: ID): ID[] =>
+  tracksOf(p)
+    .audio.filter((t) => t.speech && t.id !== trackId)
+    .map((t) => t.id);
+
+/** The press on one track, as a menu or a row offers it. */
+export interface DuckEntry {
+  label: string;
+  /** It has been made. */
+  on: boolean;
+  /** The tracks that go down with it. */
+  music: ID[];
+  /** It is offered on the track of the person who speaks, and is about the music on the others. */
+  spoken: boolean;
+}
+
+/** What the press is called on the track `trackId`, and whether it has been made. */
+export function duckEntry(p: Project, trackId: ID): DuckEntry {
+  const own = { label: 'Lower while somebody speaks', music: [trackId], spoken: false };
+  if (ducks(p.tracks[trackId])) return { ...own, on: true };
+  const press = duckPress(p, trackId);
+  if ('refused' in press || press.duck.includes(trackId)) return { ...own, on: false };
+  return {
+    label: 'Lower the music while this is speaking',
+    on: p.tracks[trackId].speech && press.duck.every((id) => ducks(p.tracks[id])),
+    music: press.duck,
+    spoken: true,
+  };
+}
+
+/** The audio tracks the clips among `ids` lie on, in their order. */
+export const soundTracksOf = (p: Project, ids: readonly ID[]): ID[] => [
+  ...new Set(
+    ids
+      .map((id) => p.clips[id])
+      .filter((c): c is Clip => c?.type === 'audio')
+      .map((c) => c.trackId),
+  ),
+];
+
+/**
+ * The track that is meant when nobody has pointed at one: the only one that would go down, or the
+ * only one there is.
+ */
+export function musicMeant(p: Project): ID[] {
+  const all = soundTracks(p).map((t) => t.id);
+  if (all.length === 1) return all;
+  const music = all.filter((id) => {
+    const press = duckPress(p, id);
+    return !('refused' in press) && press.duck.includes(id);
+  });
+  return music.length === 1 ? music : [];
+}
+
+type Refused = Extract<DuckPress, { refused: string }>['refused'];
+
+/** What the press does: its edits, and which tracks go down for which, or stay at their level now. */
+export type DuckSwitch =
+  { edits: Edit[]; said: string; down: ID[]; voices: ID[] } | { refused: Refused; trackId: ID; said: string };
+
+const REFUSED: Record<Refused, (p: Project, trackId: ID) => string> = {
+  alone: () =>
+    'The music and the voice are on one track. Move one of them to a track of its own, then try again.',
+  speaks: (p, id) =>
+    `${tracksSaid(p, [id])} is the track somebody speaks on. Do this on the track with the music.`,
+  nobody: () => 'Tick the tracks somebody speaks on.',
+};
+
+const goesDown = (p: Project, music: readonly ID[], speaking: readonly ID[]): string =>
+  `${tracksSaid(p, music)} ${music.length === 1 ? 'goes' : 'go'} down while somebody speaks on ${tracksSaid(p, speaking)}.`;
+
+/**
+ * The one press on the tracks `ids`: on where it has not been made on all of them, else off. The
+ * marks of the tracks somebody speaks on stay when the music comes back, except where the press is
+ * taken back on one of several who speak: then the music stops going down for that one.
+ */
+export function duckSwitch(p: Project, ids: readonly ID[]): DuckSwitch {
+  if (ids.every((id) => duckEntry(p, id).on)) return switchedOff(p, ids);
+  const down = new Set<ID>();
+  const voices = new Set<ID>();
+  let refused: Refused = 'nobody';
+  for (const id of ids) {
+    const press = duckPress(p, id);
+    if ('refused' in press) refused = press.refused;
+    else {
+      press.duck.forEach((other) => down.add(other));
+      press.speech.forEach((other) => voices.add(other));
+    }
+  }
+  // Two that would each go down for the other: there is no telling which of them is the music.
+  if (ids.length > 1) for (const id of voices) down.delete(id);
+  if (!down.size) return { refused, trackId: ids[0], said: REFUSED[refused](p, ids[0]) };
+  const music = [...down];
+  const speaking = [...voices];
+  return {
+    edits: [
+      ...music.filter((id) => !ducks(p.tracks[id])).map((id) => setDuck(p.tracks[id], true)),
+      ...speaking.filter((id) => !p.tracks[id].speech).map((id) => setSpeech(id, true)),
+    ],
+    said: goesDown(p, music, speaking),
+    down: music,
+    voices: speaking,
+  };
+}
+
+function switchedOff(p: Project, ids: readonly ID[]): DuckSwitch {
+  const up = new Set<ID>();
+  const quiet: ID[] = [];
+  for (const id of ids) {
+    if (ducks(p.tracks[id])) up.add(id);
+    // The clip of somebody who speaks: the music goes on going down for the others who do.
+    else if (ticked(p, id).length) quiet.push(id);
+    else {
+      const press = duckPress(p, id);
+      if (!('refused' in press)) press.duck.forEach((other) => up.add(other));
+    }
+  }
+  const back = [...up];
+  const left = tracksOf(p).audio.filter((t) => ducks(t) && !up.has(t.id));
+  const said = back.length
+    ? `${tracksSaid(p, back)} ${back.length === 1 ? 'stays at its' : 'stay at their'} level now.`
+    : `${tracksSaid(
+        p,
+        left.map((t) => t.id),
+      )} no longer ${left.length === 1 ? 'goes' : 'go'} down for ${tracksSaid(p, quiet)}.`;
+  return {
+    edits: [...back.map((id) => setDuck(p.tracks[id], false)), ...quiet.map((id) => setSpeech(id, false))],
+    said,
+    down: [],
+    voices: [],
+  };
+}
+
+/**
+ * The switch in the drawer of a track, which is about that track and no other. Null where there is
+ * no telling who speaks: whoever pressed it has to say.
+ */
+export function duckThis(p: Project, trackId: ID, on: boolean): Edit[] | null {
+  const edits = [setDuck(p.tracks[trackId], on)];
+  if (!on || ticked(p, trackId).length) return edits;
+  const guess = speechGuess(p, trackId);
+  return guess.length ? [...edits, ...guess.map((id) => setSpeech(id, true))] : null;
+}
+
+/** Tick a track as one somebody speaks on, or take the tick away; `duck` goes down from then on. */
+export const markSpeech = (p: Project, trackId: ID, speech: boolean, duck: ID | null): Edit[] => [
+  setSpeech(trackId, speech),
+  ...(speech && duck && p.tracks[duck] ? [setDuck(p.tracks[duck], true)] : []),
+];
+
+/**
+ * The answer that somebody speaks on the very track the press was made on: it is marked, and the
+ * others with sound go down for it. Null where there is no other.
+ */
+export function speaksItself(p: Project, trackId: ID): Extract<DuckSwitch, { edits: Edit[] }> | null {
+  const mark = setSpeech(trackId, true);
+  const press = duckPress(applyEdits(p, [mark]), trackId);
+  if ('refused' in press) return null;
+  const music = press.duck;
+  return {
+    edits: [mark, ...music.filter((id) => !ducks(p.tracks[id])).map((id) => setDuck(p.tracks[id], true))],
+    said: goesDown(p, music, [trackId]),
+    down: music,
+    voices: [trackId],
+  };
+}
+
+/** What a track that goes down comes to, as far as is known. */
+export type DuckNow =
+  /** Nobody has said on which track somebody speaks. */
+  | { kind: 'untold' }
+  /** The voices are being listened to; `part` of it is done. */
+  | { kind: 'listening'; part: number }
+  /** Nothing is said on those tracks. `absent`: or it is not known yet, as a file of theirs is not here. */
+  | { kind: 'none'; absent: boolean }
+  | { kind: 'dips'; times: number };
+
+/** How the track `trackId` goes down now. Asking has the voices listened to: only for one that does. */
+export function duckNow(p: Project, trackId: ID, speech: SpeechFinder): DuckNow {
+  if (!ticked(p, trackId).length) return { kind: 'untold' };
+  const files = speechFiles(p);
+  if (files.some((id) => speech.of(id) === null)) return { kind: 'listening', part: speech.progress() };
+  const times = duckingOnTrack(p, trackId, speech)?.dips.length ?? 0;
+  if (times) return { kind: 'dips', times };
+  return { kind: 'none', absent: files.some((id) => speech.known(id) === null) };
+}
+
+/** The same in words, as a sentence without its full stop. */
+export function duckNowSaid(now: DuckNow): string {
+  switch (now.kind) {
+    case 'untold':
+      return 'Tick the tracks somebody speaks on';
+    case 'listening':
+      return `Listening to the voices… ${Math.round(now.part * 100)} %`;
+    case 'none':
+      return now.absent ? 'A file with a voice is not here yet' : 'No speech found';
+    case 'dips':
+      return `Goes down ${['', 'once', 'twice'][now.times] ?? `${now.times} times`}`;
+  }
+}
+
+/** What is said once when the voices have been listened to and there was nobody in them. */
+export function nobodyFound(p: Project, music: readonly ID[], voices: readonly ID[], speech: SpeechFinder) {
+  const still = music.filter((id) => {
+    if (!ducks(p.tracks[id])) return false;
+    const now = duckNow(p, id, speech);
+    return now.kind === 'none' && !now.absent;
+  });
+  const on = voices.filter((id) => p.tracks[id]?.speech);
+  if (!still.length || !on.length) return null;
+  const stays = still.length === 1 ? 'stays as loud as it is' : 'stay as loud as they are';
+  return `No speech was found on ${tracksSaid(p, on)}, so ${tracksSaid(p, still)} ${stays}.`;
+}

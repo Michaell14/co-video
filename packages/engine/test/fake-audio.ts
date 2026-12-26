@@ -93,6 +93,7 @@ export type NodeKind =
   | 'analyser'
   | 'splitter'
   | 'source'
+  | 'constant'
   | 'worklet'
   | 'destination';
 
@@ -120,6 +121,8 @@ export class FakeNode {
   knee = new FakeParam(30);
   // An analyser's.
   fftSize = 2048;
+  // A constant source's.
+  offset = new FakeParam(1);
   // A source's.
   buffer: FakeBuffer | null = null;
   playbackRate = new FakeParam(1);
@@ -230,6 +233,7 @@ export class FakeContext {
   createAnalyser = (): FakeNode => this.make('analyser');
   createChannelSplitter = (): FakeNode => this.make('splitter');
   createBufferSource = (): FakeNode => this.make('source');
+  createConstantSource = (): FakeNode => this.make('constant');
   createBuffer = (channels: number, length: number, rate: number): FakeBuffer =>
     new FakeBuffer(channels, length, rate);
 

@@ -301,9 +301,23 @@ at the same time.
 
 ### Audio
 
-- Per-clip gain, pan and equal-power fades (all keyframeable); per-track fader, pan, mute, solo,
-  three-band EQ and compressor; live peak meters; waveforms on the timeline, drawn through a clip's
-  speed and its ramp
+- Per-clip gain, pan and equal-power fades (gain and pan keyframeable); per-track fader, pan, mute,
+  solo, three-band EQ and compressor; live peak meters; waveforms on the timeline, drawn through a
+  clip's speed and its ramp
+- **Crossfades**: `Shift+D` on a cut lets one sound go over into the next while both keep their
+  level, along with the dissolve of the picture above it. The tile “Crossfade” can be dropped on a
+  cut as well, or a clip's fade handle dragged over it. The crossfade lies on the cut as a bar with
+  its length, and its edges are dragged. Where a file has nothing left beyond the cut it is shorter,
+  and the timeline shows the part that is missing. A sound that is cut off with nothing behind it
+  does not click: it goes down in its last 5 ms
+- **Music that goes down while somebody speaks**, with one press on the music or on the voice. The
+  voices are listened to beforehand, on your device, so the music is down before the first word. The
+  timeline shows where, and the mixer sets how far and how fast. Where Tandem cannot tell who speaks
+  it asks on which tracks
+- **A track's volume can change over time**: the diamond beside its fader makes a volume point at
+  the playhead, and “Show the volume line of this track” in the menu of the track draws the points
+  as a line across the lane, to be dragged there. The fader moves along while it plays, for a hand to
+  take over
 - A sound clip's level is drawn over its waveform as a line. On a selected clip the line is dragged
   up or down to set the level, a `Ctrl`-click on it makes a volume keyframe, and a keyframe on it is
   dragged like the line
@@ -311,9 +325,12 @@ at the same time.
   (the meter agrees with `ffmpeg -af ebur128` to the tenth of a LU); it measures the sound as it
   plays, through whichever decoder the file is on, and a stretch that would not decode does not
   count. A file with one channel is measured as it is heard, on both sides (`ebur128=dualmono=true`)
-- Every project, one made before as well, ends in a limiter: where the sound would go over full
-  scale and distort, it is turned down for that moment to 1 dB below it, in the preview and in what
-  you export
+- **A master** at the end of the mixer: a fader, a meter and a limiter. Where the sound would go
+  over full scale and distort, it is turned down for that moment to 1 dB below it, in the preview and
+  in what you export. That holds for projects made before as well: the master says so once, and one
+  press switches it off
+- **How loud the video is**: measured in one go, without playing it, and set to what YouTube,
+  podcasts or television ask for with one press, which moves the master fader as one step to undo
 - **Voiceover recording** straight onto the timeline: the take lands on a free track where the
   playhead was, as an uncompressed, sample-accurate WAV. A take is kept whatever ends it: when the
   microphone is unplugged or you leave the project, what was recorded until then is in the project
@@ -468,7 +485,7 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 | Ripple trim the start / end to the playhead     | `Q` `W`                                     |
 | Trim the nearest edge by a frame · by five      | `Ctrl+←` `Ctrl+→` · with `Shift`            |
 | Extend the edit to the playhead                 | `E`                                         |
-| Add the default transition to the selected cuts | `Shift+D`                                   |
+| Transition, or crossfade, on the selected cuts  | `Shift+D`                                   |
 | Close the gap at the playhead                   | `Shift+G`                                   |
 | Paste · paste insert (what follows makes room)  | `Ctrl+V` · `Ctrl+Shift+V`                   |
 | Nudge the selection by a frame · by ten         | `,` `.` · `Shift+,` `Shift+.`               |
@@ -549,6 +566,9 @@ The rest of the editor is within reach of the keyboard as well:
   `Delete` or `Backspace`. A run of presses is one undo step. The colour wheels, the points of a
   curve, the tonal zones and the mixer's faders take the same keys. The splitters between the
   panels are stops for `Tab` as well, and move with the arrows, the page keys, `Home` and `End`
+- The volume points of a track are made and gone through in the menu of its fader (`Shift+F10` on
+  it), and the fader sets the one at the playhead. `Delete` removes the point that is selected. A
+  crossfade is made with `Shift+D` and taken off in the menu of its clip
 - The arrow keys step through the tabs of the library and of the colour page
 - A tooltip shows for the control the keyboard is on as it does under the pointer, and a notice
   that offers something to do (“Undo”, “Try again”) stays for nine seconds and waits while the
@@ -872,6 +892,12 @@ Three ideas carry most of the weight:
 - Loudness normalisation measures the stretch of the file a clip plays as the file has it, not as
   the ramp or Keep pitch plays it: a part the ramp dwells on counts no more than one it runs
   through, and what stretching takes off noise is not counted.
+- Speech is told from other sound by its pitch and its level, so singing and some instruments pass
+  for it. That is why music goes down only for the tracks that are ticked as somebody's voice, and
+  why it cannot for a voice that lies on its own track.
+- A cut straight from one sound to another can click, and so can a clip that begins in the middle of
+  a sound. A crossfade cures the one and a fade of a frame the other. Tandem does not do it by itself,
+  as it would take the attack off a drum that was cut to its beat.
 - An export can lack a stretch of the sound of a clip on a ramp or with Keep pitch just after a
   place where the decoded sound of its file changes sample rate or channel count, when one of the
   export's four-second chunks of sound ends shortly after that place; the preview has the sound. The

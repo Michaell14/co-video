@@ -21,6 +21,7 @@ function open() {
   const speech = { forget: (id: string) => told.push(`speech ${id}`) };
   return Object.assign(Object.create(Session.prototype) as object, {
     speech,
+    loudness: { arrived: (id: string) => told.push(`loudness ${id}`) },
     store: { get: () => emptyProject() },
     thumbs: { refresh: (id: string) => told.push(`library ${id}`), pictures: { files: null } },
     meta: { player: null },
@@ -46,6 +47,6 @@ describe('the one who knows where somebody speaks', () => {
     session.attachCanvas(null);
     told.length = 0;
     session.refreshMedia('x');
-    expect(told).toEqual(['library x', 'speech x', 'player x']);
+    expect(told).toEqual(['library x', 'speech x', 'loudness x', 'player x']);
   });
 });

@@ -35,6 +35,8 @@ import {
   clipEnd,
   clipsOnTrack,
   cutTransitionWindow,
+  duckingOnTrack,
+  fpsOf,
   isRefused,
   LABEL_COLORS,
   MAIN,
@@ -60,6 +62,7 @@ import {
   transitionRepeats,
   withLinked,
   type Clip,
+  type Ducking,
   type ClipType,
   type Edge,
   type Edit,
@@ -68,6 +71,7 @@ import {
   type Placement,
   type Project,
   type RampShape,
+  type Track,
 } from '@tandem/core';
 import { decoderGap } from '@tandem/engine';
 import { useArriving, usePeers, useProject, useSession, useSessionMeta } from '../../session/hooks';
@@ -83,7 +87,27 @@ import {
   type Cut,
   type RippleSpan,
 } from '../../state/edits';
+import {
+  asHeard,
+  CROSSFADE,
+  crossedAt,
+  crossfadeDrop,
+  crossfadeSpoken,
+  crossfadeState,
+  fadeHeld,
+  fadeTakenTo,
+  FOR_PICTURES,
+  FOR_SOUNDS,
+  NO_CUT_TO_FADE,
+  secondsShown,
+  transitionLength,
+  type CrossfadeState,
+  type FadeHeld,
+} from '../../state/crossfades';
+import { duckEntry, ducks, soundTracksOf } from '../../state/ducking';
+import { CrossfadeBar } from './CrossfadeBar';
 import type { Arrival } from '../../session/arriving';
+import { useSpeech } from '../../session/useSpeech';
 import { gapAt, gapBefore } from '../../state/gaps';
 import { driftOf, driftSpoken, driftText } from '../../state/inSync';
 import type { Lost } from '../../state/makeWay';
@@ -115,7 +139,14 @@ import {
 } from './compoundChips';
 import { compoundFit, compoundRefusal } from './compoundDrop';
 import { arrivalFor, filesOf, lacksFile, sameInside } from './compoundLook';
-import { describeClip, describeGap, describePlace, describeSelection, rampSpeeds } from './describe';
+import {
+  describeClip,
+  describeGap,
+  describePlace,
+  describeSelection,
+  describeTransition,
+  rampSpeeds,
+} from './describe';
 import { EdgeScroller, laneAxis, timeAxis } from './edgeScroll';
 import { slipFrom, stands, whyLost } from './holding';
 import { keyframeRange, keyframeTimes, moveKeyframes, removeKeyframes } from './keyframes';
@@ -157,6 +188,17 @@ import {
   type ClipBody,
   type LevelHit,
 } from './levelLine';
+import {
+  lineHeld,
+  lineHit,
+  lineLevel,
+  lineLost,
+  linePatch,
+  lineTaken,
+  type LineHit,
+  type LineHold,
+} from './trackLine';
+import { VolumeLine } from './VolumeLine';
 import { laneShift } from './moves';
 import { renameCompound } from './renameCompound';
 import { gravestGap, type LossKind } from './pictureLoss';
@@ -274,9 +316,16 @@ type Drag =
        */
       from: number;
       moved: boolean;
+      /** The cut at that end as it was, for a fade that is taken over it and becomes a crossfade. */
+      cut: FadeHeld;
+      /** The clip that has the crossfade this drag has made, while it has made one. */
+      crossed: ID | null;
     }
-  /** `f0` counts from the end of the clip the transition is at, as it does for a fade. */
-  | { kind: 'trans'; id: ID; side: 'in' | 'out'; f0: number; base: number }
+  /**
+   * `f0` counts from the end of the clip the transition is at, as it does for a fade. `base` is how
+   * long it was, and `to` how long the drag has made it.
+   */
+  | { kind: 'trans'; id: ID; side: 'in' | 'out'; f0: number; base: number; to: number }
   | {
       kind: 'keyframe';
       id: ID;
@@ -309,6 +358,21 @@ type Drag =
        */
       otherwise: Extract<Drag, { kind: 'move' }> | null;
     }
+  | {
+      /** The volume line of a track, or a point on it. */
+      kind: 'line';
+      hold: LineHold;
+      f0: number;
+      x0: number;
+      y0: number;
+      body: ClipBody;
+      moved: boolean;
+      /**
+       * The press, for when it is a click or goes sideways and so was not for the line, which runs
+       * right across the clips and the space between them. Null when it is on a point.
+       */
+      beside: Pressed | null;
+    }
   | { kind: 'marquee'; x0: number; y0: number; keep: ID[]; moved: boolean; frame: number; gap: ID | null }
   | { kind: 'pan'; x0: number; scroll0: number };
 
@@ -328,6 +392,12 @@ interface Pointer {
   /** Ctrl or ⌘ is down: what is dropped goes in between the clips there instead of over them. */
   insert: boolean;
 }
+
+/** What of a press the lanes go by. */
+type Pressed = Pick<
+  React.PointerEvent,
+  'button' | 'target' | 'clientX' | 'clientY' | 'altKey' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'pointerId'
+> & { currentTarget: Pick<Element, 'setPointerCapture'> };
 
 const pointerOf = (e: React.PointerEvent): Pointer => ({
   clientX: e.clientX,
@@ -472,6 +542,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
   const tool = useUI((s) => s.tool);
   const snapLine = useUI((s) => s.snapLine);
   const selectedGap = useUI((s) => s.selectedGap);
+  const selectedPoint = useUI((s) => s.selectedPoint);
+  const trackLines = useUI((s) => s.trackLines);
   const everyone = usePeers();
   // Of the others the ones on this timeline: what someone does on another has no place here.
   const peers = useMemo(
@@ -696,7 +768,10 @@ export function Lanes({ lanes, height, width, live }: Props) {
     else delete el.dataset.or;
     // To the right of the pointer, for as long as there is room for all of it.
     const x = Math.min(at.clientX - r.left + 14, r.width - el.offsetWidth - 4);
-    el.style.transform = `translate3d(${x}px, ${at.clientY - r.top + 18}px, 0)`;
+    // Under it, or over it where the lanes are cut off just below: on the last one in view.
+    const cut = body()?.getBoundingClientRect().bottom ?? Infinity;
+    const y = at.clientY + 18 + el.offsetHeight > cut ? -8 - el.offsetHeight : 18;
+    el.style.transform = `translate3d(${x}px, ${at.clientY - r.top + y}px, 0)`;
     el.style.visibility = 'visible';
   };
 
@@ -711,14 +786,17 @@ export function Lanes({ lanes, height, width, live }: Props) {
    * of a clip that is not selected is left alone, so that a clip is taken from anywhere on it as
    * it always was, and selected first to work on its level.
    */
-  const levelUnder = (e: React.PointerEvent): { id: ID; hit: LevelHit; body: ClipBody } | null => {
+  const levelUnder = (e: Pressed | React.PointerEvent): { id: ID; hit: LevelHit; body: ClipBody } | null => {
     if (tool !== 'select' || !session.canEdit) return null;
     const id = (e.target as HTMLElement).closest<HTMLElement>('[data-clip]')?.dataset.clip;
     const clip = id ? store().clips[id] : undefined;
     const lane = clip && lanes.find((l) => l.track.id === clip.trackId);
     if (!clip || !lane || lane.track.locked || !selectedSet.has(clip.id)) return null;
+    if (ui().trackLines[clip.trackId]) return null;
     const body = clipBody(lane.height);
-    const hit = levelHit(clip, toFrame(e.clientX) - clip.start, toY(e.clientY) - lane.top, body, ui().ppf);
+    const row = clipsOnTrack(store(), clip.trackId);
+    const heard = asHeard(row, row.indexOf(clip));
+    const hit = levelHit(heard, toFrame(e.clientX) - clip.start, toY(e.clientY) - lane.top, body, ui().ppf);
     return hit && { id: clip.id, hit, body };
   };
 
@@ -731,6 +809,66 @@ export function Lanes({ lanes, height, width, live }: Props) {
     if (!el) return;
     if (on) el.dataset.level = adding ? 'add' : 'move';
     else delete el.dataset.level;
+  };
+
+  /**
+   * What of the volume line of a track is under the pointer, where the line is shown and can be taken
+   * hold of. A handle of a clip comes before the line, which can be had anywhere else, but not before
+   * a point, which cannot.
+   */
+  const lineUnder = (
+    e: Pick<React.MouseEvent, 'target' | 'clientX' | 'clientY' | 'shiftKey'>,
+    touch = false,
+  ): { track: Track; hit: LineHit; body: ClipBody } | null => {
+    if (tool !== 'select' || !session.canEdit) return null;
+    const y = toY(e.clientY);
+    const lane = lanes.find((l) => y >= l.top && y <= l.top + l.height);
+    if (!lane || lane.track.locked || !ui().trackLines[lane.track.id]) return null;
+    const p = store();
+    const track = p.tracks[lane.track.id];
+    if (!track) return null;
+    const body = clipBody(lane.height);
+    const view = { ppf: ui().ppf, fps: fpsOf(p.settings) };
+    const hit = lineHit(track, toFrame(e.clientX), y - lane.top, body, view, touch);
+    if (!hit || (!hit.key && (e.shiftKey || (e.target as HTMLElement).closest('[data-handle]')))) return null;
+    return { track, hit, body };
+  };
+
+  /** Let the pointer show what a press on the volume line of a track does there. */
+  const showLine = (what: 'point' | 'move' | 'add' | 'held' | null) => {
+    const el = ref.current;
+    if (!el) return;
+    if (what) el.dataset.line = what;
+    else delete el.dataset.line;
+  };
+
+  /** Take hold of the volume line of a track, or of a point on it, which is then the one selected. */
+  const holdLine = (e: Pressed, { track, hit, body }: NonNullable<ReturnType<typeof lineUnder>>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const fps = fpsOf(store().settings);
+    const hold = lineHeld(track, hit, fps, e.ctrlKey || e.metaKey);
+    const { button, target, clientX, clientY, altKey, shiftKey, ctrlKey, metaKey, pointerId } = e;
+    const pressed = { button, target, clientX, clientY, altKey, shiftKey, ctrlKey, metaKey, pointerId };
+    drag.current = {
+      kind: 'line',
+      hold,
+      f0: toFrame(clientX),
+      x0: clientX,
+      y0: clientY,
+      body,
+      moved: false,
+      // The lanes hold the pointer already when it is taken for a press beside the line.
+      beside: hold.point ? null : { ...pressed, currentTarget: { setPointerCapture: () => {} } },
+    };
+    showLine(hold.point ? 'held' : 'move');
+    if (!hold.point) return;
+    ui().set({
+      selection: [],
+      selectedTransition: null,
+      selectedPoint: { trackId: track.id, t: hold.keys[0].t },
+    });
+    const made = hold.added && linePatch(track, hold, fps);
+    if (made) setPreview([{ op: 'updateTrack', id: track.id, patch: made.patch }]);
   };
 
   /** What decides whether a drop makes room or replaces, with `other` for whether Ctrl or ⌘ is down. */
@@ -844,13 +982,19 @@ export function Lanes({ lanes, height, width, live }: Props) {
   const endOf = (c: Clip, side: 'in' | 'out'): number => (side === 'in' ? c.start : clipEnd(c));
   const takeOut = (ids: ID[]): void => ui().select(ui().selection.filter((id) => !ids.includes(id)));
 
-  const press = (e: React.PointerEvent) => {
+  /** `beside`: it lies on the volume line of a track, and turned out not to be for it. */
+  const press = (e: Pressed, beside = false) => {
     if (e.button === 1 || (e.button === 0 && tool === 'hand')) {
       e.currentTarget.setPointerCapture(e.pointerId);
       drag.current = { kind: 'pan', x0: e.clientX, scroll0: ui().scrollX };
       return;
     }
     if (e.button !== 0) return;
+    const line = beside ? null : lineUnder(e, (e as React.PointerEvent).pointerType === 'touch');
+    if (line) {
+      holdLine(e, line);
+      return;
+    }
     const target = e.target as HTMLElement;
     const clipEl = target.closest<HTMLElement>('[data-clip]');
     const p = store();
@@ -890,7 +1034,14 @@ export function Lanes({ lanes, height, width, live }: Props) {
         const t = side === 'in' ? clip.transIn : clip.transOut;
         if (editable && t && target.closest('[data-trans-edge]')) {
           session.store.beginGesture();
-          drag.current = { kind: 'trans', id: clip.id, side, f0: f - endOf(clip, side), base: t.duration };
+          drag.current = {
+            kind: 'trans',
+            id: clip.id,
+            side,
+            f0: f - endOf(clip, side),
+            base: t.duration,
+            to: t.duration,
+          };
         }
         return;
       }
@@ -920,6 +1071,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
           x0: e.clientX,
           from: Math.max(side === 'in' ? clip.fadeIn : clip.fadeOut, FADE_INSET / ui().ppf),
           moved: false,
+          cut: fadeHeld(p, clip, side),
+          crossed: null,
         };
         setFading({ id: clip.id, side, moved: false });
         return;
@@ -1127,10 +1280,16 @@ export function Lanes({ lanes, height, width, live }: Props) {
           setFading({ id: d.id, side: d.side, moved: true });
         }
         const df = toFrame(e.clientX) - endOf(c, d.side) - d.f0;
-        const v = clamp(Math.round(d.side === 'in' ? d.from + df : d.from - df), 0, c.duration);
-        commit(
-          [{ op: 'updateClip', id: d.id, patch: d.side === 'in' ? { fadeIn: v } : { fadeOut: v } }],
-          true,
+        const length = d.side === 'in' ? d.from + df : d.from - df;
+        const { edits, crossfade } = fadeTakenTo(p, c, d.side, length, d.cut, !!d.crossed);
+        commit(edits, true);
+        d.crossed = crossfade === null ? null : d.cut.later;
+        const v = clamp(Math.round(length), 0, c.duration);
+        showMode(
+          crossfade === null
+            ? `Fade ${secondsShown(v, p.settings)}`
+            : `Crossfade ${secondsShown(crossfade, p.settings)}`,
+          e,
         );
         return 'time';
       }
@@ -1167,6 +1326,30 @@ export function Lanes({ lanes, height, width, live }: Props) {
         showMode(levelText(d.db), e);
         return 'none';
       }
+      case 'line': {
+        const dy = e.clientY - d.y0;
+        const { trackId, point } = d.hold;
+        if (!d.moved) {
+          const dx = e.clientX - d.x0;
+          if (Math.hypot(dx, dy) < 4) return 'none';
+          if (d.beside && Math.abs(dx) > Math.abs(dy)) {
+            drag.current = null;
+            showLine(null);
+            press(d.beside, true);
+            holding.current = heldBy(drag.current).map((id) => p.clips[id]);
+            return drag.current ? dragTo(e) : 'none';
+          }
+          d.moved = true;
+        }
+        const dx = (toFrame(e.clientX) - d.f0) * ui().ppf;
+        d.hold = lineTaken(d.hold, dx, dy, d.body, ui().ppf, e.shiftKey);
+        const made = linePatch(p.tracks[trackId], d.hold, fpsOf(p.settings));
+        if (!made) return 'none';
+        if (made.t !== null) ui().set({ selectedPoint: { trackId, t: made.t } });
+        setPreview([{ op: 'updateTrack', id: trackId, patch: made.patch }]);
+        showMode(levelText(lineLevel(d.hold)), e);
+        return point ? 'time' : 'none';
+      }
       case 'trans': {
         const c = p.clips[d.id];
         const t = c && (d.side === 'in' ? c.transIn : c.transOut);
@@ -1174,17 +1357,10 @@ export function Lanes({ lanes, height, width, live }: Props) {
         const df = Math.round(toFrame(e.clientX) - endOf(c, d.side) - d.f0);
         const twoSided = d.side === 'in' && !!adjacentPrev(p, c);
         const raw = d.side === 'in' ? d.base + df * (twoSided ? 2 : 1) : d.base - df;
-        const duration = clamp(raw, 1, maxTransitionDuration(p, c, d.side));
-        commit(
-          [
-            {
-              op: 'updateClip',
-              id: d.id,
-              patch: d.side === 'in' ? { transIn: { ...t, duration } } : { transOut: { ...t, duration } },
-            },
-          ],
-          true,
-        );
+        d.to = clamp(raw, 1, maxTransitionDuration(p, c, d.side));
+        // With linked selection on, what goes over together stays together, as with every edge.
+        commit(transitionLength(p, d.id, d.side, d.to, ui().linkedSelection), true);
+        showMode(secondsShown(d.to, p.settings), e);
         return 'time';
       }
       case 'marquee': {
@@ -1233,8 +1409,16 @@ export function Lanes({ lanes, height, width, live }: Props) {
    */
   const lostHold = (): boolean => {
     const d = drag.current;
-    if (!d || !holding.current.length) return false;
     const p = store();
+    if (d?.kind === 'line') {
+      const say = session.canEdit ? lineLost(p, d.hold) : refusalNotice(session.getMeta());
+      if (!say) return false;
+      const elsewhere = p.seq !== shown.current;
+      finish(null, true, elsewhere);
+      if (d.moved && !elsewhere) toast(`${say} Nothing was changed.`);
+      return true;
+    }
+    if (!d || !holding.current.length) return false;
     const cuts = d.kind === 'trim' ? d.roll : null;
     const why = session.canEdit
       ? whyLost(p, holding.current, cuts)
@@ -1259,6 +1443,13 @@ export function Lanes({ lanes, height, width, live }: Props) {
     if (tool === 'blade') showCut(e);
     if (!drag.current) {
       // The pointer says what a press here would take hold of.
+      const line = lineUnder(e);
+      const makes = e.ctrlKey || e.metaKey;
+      showLine(line && (line.hit.key ? 'point' : makes ? 'add' : 'move'));
+      if (line) {
+        showLevel(false);
+        return;
+      }
       const level = (e.target as HTMLElement).closest('[data-handle]') || e.shiftKey ? null : levelUnder(e);
       const adding = e.ctrlKey || e.metaKey;
       const keyed = !!level && !!store().clips[level.id]?.keyframes.volume?.length;
@@ -1272,6 +1463,13 @@ export function Lanes({ lanes, height, width, live }: Props) {
   /** End the drag in progress. `elsewhere` when another timeline is open by now: see `letGo`. */
   const finish = (e: React.PointerEvent | null, cancelled: boolean, elsewhere = false) => {
     if (!cancelled && lostHold()) return;
+    showLine(null);
+    const line = drag.current;
+    if (line?.kind === 'line' && line.beside && !line.moved && !cancelled) {
+      // A press on the volume line that went nowhere was a click on what lies under it.
+      drag.current = null;
+      press(line.beside, true);
+    }
     let d = drag.current;
     drag.current = null;
     holding.current = [];
@@ -1340,6 +1538,16 @@ export function Lanes({ lanes, height, width, live }: Props) {
         if (!cancelled) commit(slipClips(slipFrom(p, d.from), d.ids, d.delta));
         if (!elsewhere) session.player?.seek(d.restore);
         break;
+      case 'fade':
+        // The fade has become a crossfade: that is what there is to adjust now.
+        if (d.crossed && p.clips[d.crossed]?.transIn) {
+          cmd.rememberCrossfade(d.crossed);
+          ui().set({ selectedTransition: { clipId: d.crossed, side: 'in' }, selection: [] });
+        }
+        break;
+      case 'trans':
+        if (d.to !== d.base) cmd.rememberCrossfade(d.id);
+        break;
       case 'keyframe':
         if (!d.moved && !cancelled && p.clips[d.id]) cmd.seek(p.clips[d.id].start + d.t, false);
         break;
@@ -1350,6 +1558,21 @@ export function Lanes({ lanes, height, width, live }: Props) {
         // is where the playhead goes; one the press made is kept as it was made.
         if (d.moved || d.added) commit([{ op: 'updateClip', id: d.id, patch: levelPatch(c, d.t, d.db) }]);
         else if (d.t !== null) cmd.seek(c.start + d.t, false);
+        break;
+      }
+      case 'line': {
+        // Planned again on the track as it is now, as a level is. A point that was only pressed is
+        // where the playhead goes; one the press made is kept as it was made.
+        const { hold } = d;
+        const { trackId } = hold;
+        const fps = fpsOf(p.settings);
+        const track = p.tracks[trackId];
+        const made = cancelled || !track ? null : linePatch(track, hold, fps);
+        if (!made) {
+          const back = hold.point && !hold.added ? { trackId, t: hold.keys[0].t } : null;
+          ui().set({ selectedPoint: back });
+        } else if (d.moved || hold.added) commit([{ op: 'updateTrack', id: trackId, patch: made.patch }]);
+        else if (made.t !== null) cmd.seek(Math.round(made.t * fps), false);
         break;
       }
       case 'marquee':
@@ -1634,6 +1857,19 @@ export function Lanes({ lanes, height, width, live }: Props) {
     setSaid(usingKeyboard() && !onClip ? describeSelection(store(), selection) : '');
   }, [selection, live.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A transition or a crossfade that a key has made is selected in place of its clips.
+  const heldTransition = useRef(selectedTransition);
+  useEffect(() => {
+    const before = heldTransition.current;
+    heldTransition.current = selectedTransition;
+    if (before === selectedTransition || !usingKeyboard()) return;
+    const p = store();
+    const said = describeTransition(p, selectedTransition ?? before!);
+    if (selectedTransition) setSaid(said ?? '');
+    else if (!said && !selection.length)
+      setSaid(p.clips[before!.clipId]?.type === 'audio' ? 'Crossfade removed' : 'Transition removed');
+  }, [selectedTransition]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // A gap is selected by the pointer, and what can be done with it is not to be seen on it when it
   // is narrow.
   useEffect(() => {
@@ -1661,9 +1897,15 @@ export function Lanes({ lanes, height, width, live }: Props) {
       return { ...none, hint: { clipId: over.id, side: 'all' } };
     }
     if (payload.kind === 'transition') {
-      if (!over || over.type === 'audio') return none;
+      // A crossfade goes between two sounds, and every other transition between two pictures.
+      if (!over) return none;
+      if ((over.type === 'audio') !== (payload.type === CROSSFADE))
+        return { ...none, refused: over.type === 'audio' ? FOR_PICTURES : FOR_SOUNDS };
       const mid = (over.start + over.duration / 2) * ui().ppf - ui().scrollX + view.left;
-      return { ...none, hint: transitionTarget(p, over.id, x < mid ? 'in' : 'out') };
+      const side = x < mid ? 'in' : 'out';
+      if (payload.type !== CROSSFADE) return { ...none, hint: transitionTarget(p, over.id, side) };
+      const onto = crossfadeDrop(p, over.id, side);
+      return onto ? { ...none, hint: { clipId: onto, side: 'in' } } : { ...none, refused: NO_CUT_TO_FADE };
     }
     const placed = (place: (on: Project) => OpResult, line: number | null): DropPlan => {
       // Where the plan needs a new track it takes the one this drag opened before. Making a fresh
@@ -1935,6 +2177,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     }
     return cannot;
   };
+  const speech = useSpeech();
   const cursor =
     tool === 'blade' ? 'crosshair' : tool === 'hand' ? 'grab' : tool === 'slip' ? 'ew-resize' : undefined;
 
@@ -1960,11 +2203,18 @@ export function Lanes({ lanes, height, width, live }: Props) {
       onPointerLeave={() => {
         session.setPresence({ cursor: null });
         if (blade.current) blade.current.style.visibility = 'hidden';
-        if (!drag.current) showLevel(false);
+        if (drag.current) return;
+        showLevel(false);
+        showLine(null);
       }}
       onDoubleClick={(e) => {
         // The lanes hold the pointer from the press on, so the event is aimed at them, not at the
         // clip: look up what lies under it.
+        const line = lineUnder(e);
+        if (line?.hit.key && !e.ctrlKey && !e.metaKey) {
+          cmd.removeVolumePoint(line.track.id, line.hit.key.t);
+          return;
+        }
         const hit = document.elementFromPoint(e.clientX, e.clientY);
         const id = hit?.closest<HTMLElement>('[data-clip]')?.dataset.clip;
         if (tool !== 'select' || !id || hit?.closest('[data-handle]')) return;
@@ -1979,6 +2229,32 @@ export function Lanes({ lanes, height, width, live }: Props) {
         if (clipEl && id && e.button !== 2 && !e.ctrlKey && document.activeElement === clipEl) {
           e.preventDefault();
           openClipMenu(clipEl, id);
+          return;
+        }
+        const line = lineUnder(e);
+        if (line?.hit.key) {
+          const { track, hit } = line;
+          const { t } = line.hit.key;
+          ui().set({
+            selection: [],
+            selectedTransition: null,
+            selectedPoint: { trackId: track.id, t },
+          });
+          openContextMenu(e, [
+            { label: 'Go to this volume point', onSelect: () => cmd.seek(hit.frame, false) },
+            'separator',
+            {
+              label: 'Remove volume point',
+              keys: shortcutOf('delete'),
+              danger: true,
+              onSelect: () => cmd.removeVolumePoint(track.id, t),
+            },
+            {
+              label: 'Remove all volume points',
+              danger: true,
+              onSelect: () => cmd.clearVolumePoints(track.id),
+            },
+          ]);
           return;
         }
         const mark = (e.target as HTMLElement).closest<HTMLElement>('[data-handle="keyframe"]');
@@ -2028,6 +2304,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
               scrollX={scrollX}
               ppf={ppf}
               offline={offline}
+              ducking={ducks(lane.track) ? duckingOnTrack(live, lane.track.id, speech) : null}
+              levels={!trackLines[lane.track.id]}
             />
             {hole && (
               <div
@@ -2055,6 +2333,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
                 const prev = i > 0 && clipEnd(clips[i - 1]) === c.start ? clips[i - 1] : null;
                 const win = prev && c.transIn ? cutTransitionWindow(prev, c) : null;
                 const still = win && transitionRepeats(live, c);
+                const cross = c.type === 'audio' ? crossfadeState(live, clips, i) : null;
                 const peer = peerSel.get(c.id);
                 const compound = compoundFacts(live, c);
                 const fault = c.assetId ? session.thumbs.fault(c.assetId) : null;
@@ -2081,8 +2360,21 @@ export function Lanes({ lanes, height, width, live }: Props) {
                     focused={focus?.id === c.id && focus.keyboard}
                     selected={selectedSet.has(c.id)}
                     transSel={selectedTransition?.clipId === c.id ? selectedTransition.side : null}
-                    transBefore={win ? win.before : 0}
-                    transLen={win ? win.duration : c.transIn ? Math.min(c.transIn.duration, c.duration) : 0}
+                    transBefore={cross ? cross.wanted.before : win ? win.before : 0}
+                    transLen={
+                      cross
+                        ? cross.wanted.before + cross.wanted.after
+                        : win
+                          ? win.duration
+                          : c.transIn
+                            ? Math.min(c.transIn.duration, c.duration)
+                            : 0
+                    }
+                    cross={cross?.state ?? null}
+                    crossBefore={cross?.before ?? 0}
+                    crossAfter={cross?.after ?? 0}
+                    crossedIn={crossedAt(clips, i, 'in')}
+                    crossedOut={crossedAt(clips, i, 'out')}
                     peerColor={peer?.color ?? null}
                     peerName={peer?.name ?? null}
                     hint={dropHint?.clipId === c.id ? dropHint.side : null}
@@ -2106,10 +2398,23 @@ export function Lanes({ lanes, height, width, live }: Props) {
                     silent={compound?.silent ?? false}
                     unheard={compound?.unheard ?? false}
                     part={compound?.part ?? null}
+                    ducked={c.type === 'audio' && ducks(lane.track)}
                   />
                 );
               })}
             </div>
+            {lane.track.kind === 'audio' && trackLines[lane.track.id] && (
+              <VolumeLine
+                volumeKeys={lane.track.volumeKeys}
+                volume={lane.track.volume}
+                width={width}
+                height={lane.height}
+                scrollX={scrollX}
+                ppf={ppf}
+                fps={fpsOf(live.settings)}
+                selected={selectedPoint?.trackId === lane.track.id ? selectedPoint.t : null}
+              />
+            )}
           </div>
         );
       })}
@@ -2269,6 +2574,10 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
   // The sound of a compound clip has no speed but the normal one. All there is to offer on it is
   // the way back there.
   const sound = c.seqId != null && c.type === 'audio';
+  // The music goes down by the track: on those of all the selected sounds.
+  const music =
+    c.type === 'audio' ? soundTracksOf(p, [id, ...(ui.selection.includes(id) ? ui.selection : [])]) : [];
+  const duck = music.map((track) => duckEntry(p, track));
   // The copied attributes as the menu has them when it is opened, not as they were under this one.
   const attributes = (): MenuEntry[] => {
     const { attributes: copied, pasteParts: chosen } = useUI.getState();
@@ -2441,6 +2750,12 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
     c.type === 'audio' &&
       !sound &&
       edit({ label: 'Normalise loudness (−14 LUFS)', onSelect: () => void cmd.normalizeLoudness(-14) }),
+    duck.length > 0 &&
+      edit({
+        label: duck[0].label,
+        checked: duck.every(({ on }) => on),
+        onSelect: () => cmd.toggleDucking(music),
+      }),
     // Only there for a clip that shares frames with another: two people placed them at one moment.
     overlappingClips(p).has(id) &&
       edit({ label: 'Move to a free track', onSelect: () => commit(separateClips(p, [id])) }),
@@ -2451,6 +2766,20 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
         keys: shortcutOf('default-transition'),
         onSelect: cmd.addDefaultTransition,
       }),
+    // For the selected sounds alone, whatever is linked to them: the key goes by the pictures when
+    // there are any among what is selected.
+    !picture &&
+      !c.transIn &&
+      edit({
+        label: 'Add crossfade',
+        keys: ui.selection.some((other) => p.clips[other] && p.clips[other].type !== 'audio')
+          ? undefined
+          : shortcutOf('default-transition'),
+        onSelect: () => cmd.addCrossfade(),
+      }),
+    !picture &&
+      !!c.transIn &&
+      edit({ label: 'Remove crossfade', onSelect: () => cmd.removeCrossfades([...ui.selection, c.id]) }),
     edit({ label: 'Extend edit to playhead', keys: shortcutOf('extend-edit'), onSelect: cmd.extendEdit }),
     // Kept a step away, so that the menu stays short enough to take in at a glance.
     further('In and out…', at, range),
@@ -2501,6 +2830,10 @@ interface LaneCanvasProps {
   scrollX: number;
   ppf: number;
   offline: ReadonlySet<ID>;
+  /** Where the track goes down while somebody speaks: the same object until that changes. */
+  ducking: Ducking | null;
+  /** The clips show their own level lines. They do not while the line of their track is shown. */
+  levels: boolean;
 }
 
 /**
@@ -2531,6 +2864,8 @@ function sameLanePicture(a: LaneCanvasProps, b: LaneCanvasProps): boolean {
     a.height === b.height &&
     a.scrollX === b.scrollX &&
     a.ppf === b.ppf &&
+    a.ducking === b.ducking &&
+    a.levels === b.levels &&
     a.project.settings === b.project.settings &&
     a.clips.length === b.clips.length &&
     a.clips.every((c, i) => c === b.clips[i]) &&
@@ -2546,6 +2881,8 @@ const LaneCanvas = memo(function LaneCanvas({
   scrollX,
   ppf,
   offline,
+  ducking,
+  levels,
 }: LaneCanvasProps) {
   const session = useSession();
   const ref = useRef<HTMLCanvasElement>(null);
@@ -2570,8 +2907,15 @@ const LaneCanvas = memo(function LaneCanvas({
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
     const ctx = canvas.getContext('2d');
-    if (ctx) drawLane(ctx, project, clips, { scrollX, ppf, width, height, dpr, offline }, session.thumbs);
-  }, [project, clips, width, height, scrollX, ppf, offline, bump, session]);
+    if (ctx)
+      drawLane(
+        ctx,
+        project,
+        clips,
+        { scrollX, ppf, width, height, dpr, offline, ducking, levels },
+        session.thumbs,
+      );
+  }, [project, clips, width, height, scrollX, ppf, offline, ducking, levels, bump, session]);
 
   if (!hasMedia) return null;
   return <canvas ref={ref} className="lane__canvas" style={{ width, height }} />;
@@ -2597,6 +2941,16 @@ interface ClipViewProps {
   /** Frames of the incoming transition that sit before this clip's start (two-sided cuts). */
   transBefore: number;
   transLen: number;
+  /**
+   * What is heard of the crossfade at the head of a sound (see `CrossfadeState`), and in how many
+   * frames either side of the cut. Null without one.
+   */
+  cross: CrossfadeState['state'] | null;
+  crossBefore: number;
+  crossAfter: number;
+  /** A crossfade is at that edge of a sound: the fade there is not heard, and has no handle. */
+  crossedIn: boolean;
+  crossedOut: boolean;
   peerColor: string | null;
   peerName: string | null;
   hint: 'in' | 'out' | 'all' | null;
@@ -2636,6 +2990,8 @@ interface ClipViewProps {
   silent: boolean;
   unheard: boolean;
   part: string | null;
+  /** It is a sound on a track that goes down while somebody speaks. */
+  ducked: boolean;
 }
 
 const ClipView = memo(function ClipView({
@@ -2651,6 +3007,11 @@ const ClipView = memo(function ClipView({
   transSel,
   transBefore,
   transLen,
+  cross,
+  crossBefore,
+  crossAfter,
+  crossedIn,
+  crossedOut,
   peerColor,
   peerName,
   hint,
@@ -2674,8 +3035,15 @@ const ClipView = memo(function ClipView({
   silent,
   unheard,
   part,
+  ducked,
 }: ClipViewProps) {
   const w = clipWidth(clip.duration, ppf);
+  const heard: CrossfadeState | null = cross && {
+    state: cross,
+    before: crossBefore,
+    after: crossAfter,
+    wanted: { before: transBefore, after: transLen - transBefore },
+  };
   const compound: CompoundFacts | null =
     compoundName === null ? null : { name: compoundName, state: compoundState, uses, silent, unheard, part };
   const Icon = compound ? SquareStack : ICONS[clip.type];
@@ -2716,6 +3084,7 @@ const ClipView = memo(function ClipView({
           repeats: repeatsHead + repeatsTail > 0,
         },
         compound,
+        { crossfade: heard && crossfadeSpoken(heard, settings), ducked },
       )}
       aria-selected={selected}
       aria-disabled={locked || undefined}
@@ -2839,7 +3208,10 @@ const ClipView = memo(function ClipView({
           )}
         </div>
       )}
-      {clip.transIn && transLen > 0 && (
+      {heard && (
+        <CrossfadeBar heard={heard} ppf={ppf} grip={grip} selected={transSel === 'in'} settings={settings} />
+      )}
+      {!heard && clip.transIn && transLen > 0 && (
         <div
           className="clip__trans clip__trans--in"
           data-handle="trans-in"
@@ -2862,21 +3234,21 @@ const ClipView = memo(function ClipView({
           <i data-trans-edge />
         </div>
       )}
-      {clip.type === 'audio' && roomy && (
-        <>
-          <div
-            className="clip__fade clip__fade--in"
-            data-handle="fade-in"
-            data-held={fading === 'in'}
-            style={{ left: fadeHandleAt(clip.fadeIn * ppf, fading === 'in' && fadeMoved) }}
-          />
-          <div
-            className="clip__fade clip__fade--out"
-            data-handle="fade-out"
-            data-held={fading === 'out'}
-            style={{ right: fadeHandleAt(clip.fadeOut * ppf, fading === 'out' && fadeMoved) }}
-          />
-        </>
+      {clip.type === 'audio' && roomy && !crossedIn && (
+        <div
+          className="clip__fade clip__fade--in"
+          data-handle="fade-in"
+          data-held={fading === 'in'}
+          style={{ left: fadeHandleAt(clip.fadeIn * ppf, fading === 'in' && fadeMoved) }}
+        />
+      )}
+      {clip.type === 'audio' && roomy && !crossedOut && (
+        <div
+          className="clip__fade clip__fade--out"
+          data-handle="fade-out"
+          data-held={fading === 'out'}
+          style={{ right: fadeHandleAt(clip.fadeOut * ppf, fading === 'out' && fadeMoved) }}
+        />
       )}
       <div className="clip__trim clip__trim--l" data-handle="start" />
       <div className="clip__trim clip__trim--r" data-handle="end" />

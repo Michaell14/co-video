@@ -1,5 +1,6 @@
 /** Canvas painting for a track lane: filmstrips for picture clips, waveforms for sound. */
-import { animated, clipColor, dbToGain, hexToRgb, type Clip, type Project } from '@tandem/core';
+import { animated, clipColor, dbToGain, hexToRgb, type Clip, type Ducking, type Project } from '@tandem/core';
+import { asHeard } from '../../state/crossfades';
 import { canvasTheme, type CanvasTheme } from './canvasTheme';
 import { emptyStretches, lacksFile, soundColumns, tilePicture, type Stretch } from './compoundLook';
 import { columnPeak, loadedEdge, tileStep, tileTime } from './laneTimes';
@@ -15,6 +16,10 @@ export interface LaneView {
   dpr: number;
   /** The assets whose file cannot be had right now: their clips are marked like those without one. */
   offline: ReadonlySet<string>;
+  /** Where the track goes down while somebody speaks, if it does. */
+  ducking?: Ducking | null;
+  /** False where the clips do not show their level lines, because that of their track lies over them. */
+  levels?: boolean;
 }
 
 /** `hex` at `alpha`, darkened towards black by `keep` (1 leaves it as it is). */
@@ -30,7 +35,7 @@ export function drawLane(
   view: LaneView,
   media: TimelineMedia,
 ): void {
-  const { scrollX, ppf, width, height, dpr, offline } = view;
+  const { scrollX, ppf, width, height, dpr, offline, ducking, levels = true } = view;
   const theme = canvasTheme(ctx.canvas);
   media.film.viewing(scrollX, ppf);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -39,7 +44,7 @@ export function drawLane(
   const { top, height: bodyH } = clipBody(height);
   const compact = top === 0;
 
-  for (const clip of clips) {
+  for (const [i, clip] of clips.entries()) {
     if (clip.type !== 'video' && clip.type !== 'image' && clip.type !== 'audio') continue;
     const x0 = clip.start * ppf - scrollX;
     const w = clip.duration * ppf;
@@ -73,17 +78,22 @@ export function drawLane(
     }
 
     if (clip.type === 'audio') {
+      // A fade that a crossfade covers is not heard, and is not drawn.
+      const heard = asHeard(clips, i);
       drawWaveform(
         ctx,
         project,
         clip,
+        heard,
         asset?.duration ?? 0,
         { x0, visL, visR, top, bodyH, fps, ppf },
         media,
         color,
         theme,
       );
-      if (bodyH >= LEVEL_MIN_H) drawLevel(ctx, clip, { x0, visL, visR, top, bodyH, ppf }, theme);
+      if (ducking?.dips.length && bodyH >= 6)
+        drawDips(ctx, clip, ducking, { x0, visL, visR, top, bodyH, fps, ppf }, theme);
+      if (levels && bodyH >= LEVEL_MIN_H) drawLevel(ctx, heard, { x0, visL, visR, top, bodyH, ppf }, theme);
     } else if (clip.seqId != null) {
       if (bodyH > 8)
         drawInside(ctx, project, clip, empties, { x0, visL, visR, top, bodyH, ppf }, media, theme);
@@ -245,6 +255,7 @@ function drawWaveform(
   ctx: CanvasRenderingContext2D,
   project: Project,
   clip: Clip,
+  fades: Pick<Clip, 'fadeIn' | 'fadeOut'>,
   assetDuration: number,
   g: { x0: number; visL: number; visR: number; top: number; bodyH: number; fps: number; ppf: number },
   media: TimelineMedia,
@@ -288,8 +299,8 @@ function drawWaveform(
 
   // Fades: shade the attenuated region.
   ctx.fillStyle = theme.fadeShade;
-  if (clip.fadeIn > 0) {
-    const fw = clip.fadeIn * g.ppf;
+  if (fades.fadeIn > 0) {
+    const fw = fades.fadeIn * g.ppf;
     ctx.beginPath();
     ctx.moveTo(g.x0, g.top);
     ctx.lineTo(g.x0 + fw, g.top);
@@ -297,9 +308,9 @@ function drawWaveform(
     ctx.closePath();
     ctx.fill();
   }
-  if (clip.fadeOut > 0) {
+  if (fades.fadeOut > 0) {
     const end = g.x0 + clip.duration * g.ppf;
-    const fw = clip.fadeOut * g.ppf;
+    const fw = fades.fadeOut * g.ppf;
     ctx.beginPath();
     ctx.moveTo(end, g.top);
     ctx.lineTo(end - fw, g.top);
@@ -332,6 +343,30 @@ function drawWaveform(
       ctx.fillRect(Math.max(g.visL, loadedX), g.top, g.visR - Math.max(g.visL, loadedX), g.bodyH);
     }
   }
+}
+
+/**
+ * Where the track goes down while somebody speaks: shaded from the top as a fade is, down to what
+ * is left of the level. It lies over the clip and belongs to the track: there is nothing to take
+ * hold of.
+ */
+function drawDips(
+  ctx: CanvasRenderingContext2D,
+  clip: Clip,
+  { line }: Ducking,
+  g: { x0: number; visL: number; visR: number; top: number; bodyH: number; fps: number; ppf: number },
+  theme: CanvasTheme,
+): void {
+  const secondAt = (x: number): number => (clip.start + (x - g.x0) / g.ppf) / g.fps;
+  const depthAt = (x: number): number => g.bodyH * (1 - dbToGain(line.at(secondAt(x))));
+  ctx.beginPath();
+  ctx.moveTo(g.visL, g.top);
+  for (let x = g.visL; x < g.visR; x += 2) ctx.lineTo(x, g.top + depthAt(x));
+  ctx.lineTo(g.visR, g.top + depthAt(g.visR));
+  ctx.lineTo(g.visR, g.top);
+  ctx.closePath();
+  ctx.fillStyle = theme.fadeShade;
+  ctx.fill();
 }
 
 /**

@@ -420,7 +420,8 @@ async function dropOnWindow(page: Page, names: string[], place?: [number, number
     ({ files, place }) => {
       const data = new DataTransfer();
       for (const { name, bytes } of files) {
-        const type = name.endsWith('.png') ? 'image/png' : name.endsWith('.ogg') ? 'audio/ogg' : 'video/webm';
+        const type =
+          { png: 'image/png', ogg: 'audio/ogg', mp4: 'video/mp4' }[name.split('.').at(-1)!] ?? 'video/webm';
         data.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], name, { type }));
       }
       const at = place ? document.elementFromPoint(...place)! : document.querySelector('.topbar')!;
@@ -642,6 +643,25 @@ test.describe('the guide', () => {
     await page.keyboard.type('Our holiday');
     await page.keyboard.press('Escape');
     expect(await written()).toEqual(['Our holiday']);
+
+    says('Put music under it. Drag a song to the track below the sound of your video.');
+    // The video from before has no sound: one that has goes behind it.
+    const behind = (await page.locator('.clip', { hasText: 'red' }).boundingBox())!;
+    await dropOnWindow(page, ['testsrc.mp4'], [behind.x + behind.width + 60, await lane('V1')]);
+    await expect.poll(async () => (await clips(page)).filter((c) => c.startsWith('audio@')).length).toBe(1);
+    expect((await clips(page)).filter((c) => c.startsWith('video@'))).toHaveLength(2);
+    await drag('tone.ogg', 'A2');
+    await expect.poll(() => clips(page)).toContainEqual(expect.stringMatching(/^audio@0\+/));
+    says(
+      'If somebody speaks in the video, press on the song and switch on Lower this track while somebody speaks on the right.',
+    );
+    await page.mouse.click(lanes.x + 20, await lane('A2'));
+    const lower = page
+      .locator('[aria-label="Inspector"]')
+      .getByRole('switch', { name: 'Lower this track while somebody speaks' });
+    await lower.click();
+    await expect(lower).toBeChecked();
+    await expect(page.getByText('A2 goes down while somebody speaks on A1.')).toBeVisible();
 
     says('There is no need to save: every change is kept at once.');
     const made = await clips(page);

@@ -59,6 +59,7 @@ import {
   type TrackKind,
   type Transition,
 } from '@tandem/core';
+import { crossfadesWith } from './crossfades';
 import { mainPicture } from './gaps';
 
 /** The ids that name a clip on a track that is not locked. A lock protects a track from every edit. */
@@ -815,38 +816,17 @@ export function transitionTargets(p: Project, selection: ID[], frame: number): I
   return nearest ? [nearest.id] : [];
 }
 
-/** Frames of fade the sound either side of a cut gets under a picture transition. */
-export const CUT_FADE = 3;
-
 /**
- * Put the transition `t` on one side of each of `ids`, as long as the clips there allow. A
- * transition into a clip at a cut mixes two pictures while the sound still cuts hard, which clicks.
- * So where the clip's linked sound is cut at the same frame, the sound either side of that cut gets
- * a fade of `CUT_FADE` frames, unless it has a longer one already.
+ * Put the transition `t` on one side of each of `ids`, as long as the clips there allow. On a cut it
+ * mixes two pictures, and their sound goes over from one to the other in the same time: where the
+ * linked sound is cut at the same frame it gets a crossfade as long (see `crossfadesWith`).
  */
 export function transitionEdits(p: Project, ids: ID[], side: 'in' | 'out', t: Transition): Edit[] {
-  const edits: Edit[] = [];
-  const fades = new Map<ID, Partial<Clip>>();
-  const fade = (c: Clip, key: 'fadeIn' | 'fadeOut'): void => {
-    const frames = Math.min(CUT_FADE, c.duration);
-    if (c[key] < frames) fades.set(c.id, { ...fades.get(c.id), [key]: frames });
-  };
-  for (const id of new Set(ids)) {
-    const clip = p.clips[id];
-    if (!clip) continue;
-    edits.push(...setTransition(p, id, side, t));
-    if (side !== 'in' || !adjacentPrev(p, clip)) continue;
-    for (const partner of linkedIds(p, id)) {
-      const sound = p.clips[partner];
-      if (sound.type !== 'audio' || sound.start !== clip.start || p.tracks[sound.trackId]?.locked) continue;
-      const before = adjacentPrev(p, sound);
-      if (!before) continue;
-      fade(before, 'fadeOut');
-      fade(sound, 'fadeIn');
-    }
-  }
-  for (const [id, patch] of fades) edits.push({ op: 'updateClip', id, patch });
-  return edits;
+  const all = [...new Set(ids)];
+  return [
+    ...all.flatMap((id) => setTransition(p, id, side, t)),
+    ...(side === 'in' ? crossfadesWith(p, all, t.duration) : []),
+  ];
 }
 
 // ───────────────────────────────────────────────────────── replacing media ──

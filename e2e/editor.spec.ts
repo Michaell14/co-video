@@ -1117,7 +1117,7 @@ test.describe('editing from the keyboard', () => {
     await expect(toast(page, 'Select a clip to trim its nearest edge.')).toBeVisible();
   });
 
-  test('Shift+D puts the default transition on every selected cut, with a short fade for the sound', async ({
+  test('Shift+D puts the default transition on every selected cut, with a crossfade for the sound', async ({
     page,
   }) => {
     await syncSequence(page);
@@ -1128,9 +1128,9 @@ test.describe('editing from the keyboard', () => {
       for (const id of pictures) list.push((await clip(page, id)).transIn?.type ?? null);
       return list;
     };
-    const fades = async () => {
+    const crossfades = async () => {
       const list = [];
-      for (const id of sounds) list.push([(await clip(page, id)).fadeIn, (await clip(page, id)).fadeOut]);
+      for (const id of sounds) list.push((await clip(page, id)).transIn);
       return list;
     };
 
@@ -1138,20 +1138,15 @@ test.describe('editing from the keyboard', () => {
     await page.keyboard.press('Shift+d');
     // Both cuts, and nothing before the first clip.
     expect(await transitions()).toEqual([null, 'crossDissolve', 'crossDissolve']);
-    expect(await fades()).toEqual([
-      [0, 3],
-      [3, 3],
-      [3, 0],
-    ]);
+    // Picture and sound go over together, and take as long.
+    const { duration } = (await clip(page, pictures[1])).transIn;
+    const crossfade = expect.objectContaining({ type: 'crossfade', duration });
+    expect(await crossfades()).toEqual([null, crossfade, crossfade]);
     await expect(toast(page, 'Cross Dissolve added to 2 clips')).toBeVisible();
     expect(await selected(page)).toHaveLength(6);
     await page.keyboard.press('Control+z');
     expect(await transitions()).toEqual([null, null, null]);
-    expect(await fades()).toEqual([
-      [0, 0],
-      [0, 0],
-      [0, 0],
-    ]);
+    expect(await crossfades()).toEqual([null, null, null]);
 
     // With nothing selected it is the cut nearest the playhead, selected for adjusting.
     await page.keyboard.press('Escape');

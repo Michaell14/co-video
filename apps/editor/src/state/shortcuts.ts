@@ -424,6 +424,24 @@ export const COMMANDS: Command[] = [
     run: () => cmd.addDefaultTransition(),
   },
   {
+    id: 'crossfade',
+    title: 'Add crossfade between sounds',
+    group: 'Timeline',
+    run: () => cmd.addCrossfade(),
+  },
+  {
+    id: 'duck',
+    title: 'Lower a track while somebody speaks',
+    group: 'Timeline',
+    run: () => cmd.toggleDucking(),
+  },
+  {
+    id: 'loudness',
+    title: 'Measure how loud the video is',
+    group: 'Timeline',
+    run: () => void cmd.measureLoudness(),
+  },
+  {
     id: 'close-gap',
     title: 'Close gap at playhead',
     group: 'Timeline',
@@ -827,8 +845,14 @@ const FOCUS_KEYS = new Set([
  * or Enter and hands it back, or the window comes to the front again. The control it returns to is
  * then what it was the last time it had the focus, so a button that was clicked before the palette
  * opened is not operated by the Space that follows, and one that was reached with Tab still is.
+ *
+ * `bring` moves the focus for whoever has just pressed something, and it counts as brought by the
+ * keyboard unless that was the pointer: a command that ends at a question has its first answer
+ * ready for Space.
  */
-export function watchFocus(target: Pick<Window, 'addEventListener'>): () => boolean {
+export function watchFocus(
+  target: Pick<Window, 'addEventListener'>,
+): (() => boolean) & { bring(el: { focus(o?: FocusOptions): void }, o?: FocusOptions): void } {
   // What focus that arrives now follows from: a key that moves it, a press of the pointer, or
   // neither of them.
   let cause: 'key' | 'pointer' | null = null;
@@ -875,10 +899,18 @@ export function watchFocus(target: Pick<Window, 'addEventListener'>): () => bool
     },
     true,
   );
-  return () => byKeyboard;
+  return Object.assign(() => byKeyboard, {
+    bring(el: { focus(o?: FocusOptions): void }, o?: FocusOptions) {
+      if (cause !== 'pointer') cause = 'key';
+      el.focus(o);
+    },
+  });
 }
 
-const focusedByKeyboard = typeof window === 'undefined' ? () => false : watchFocus(window);
+const focusedByKeyboard = watchFocus(typeof window === 'undefined' ? { addEventListener() {} } : window);
+
+/** Move the focus to `el` as what the last press leads to (see `watchFocus`). */
+export const bringFocus = focusedByKeyboard.bring;
 
 /**
  * Whether Space belongs to the control it was pressed on. A button, switch, tab or option that the

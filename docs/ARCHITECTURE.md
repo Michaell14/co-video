@@ -1133,6 +1133,11 @@ sound has its first sample as in an export. The tracks of the timeline stay acro
 of compound clips go with what they play and are made anew, for at the next place they have other
 levels (`AudioGraph.leave`).
 
+Under every track and every voice of a preview runs a source of silence (`AudioGraph.silence`). A
+browser does no work for a node that nothing plays into, and a level that was written to it for that
+time never takes hold: music whose volume line came down between two clips came back as loud as
+before. An export has everything it plays connected before it begins, and needs none.
+
 What the graph is built from is a plan that core makes of the project (`audioPlan`, `mixdown.ts`):
 voices (clips that play a file), buses (tracks) and, for each compound clip, a send. A compound
 clip is not mixed first and then played. The clips inside it are voices of their own on the
@@ -1162,6 +1167,16 @@ the same sound twice at equal power would be 3 dB louder in the middle, so nothi
 the sound goes on, and where the pieces have two levels or two places in the stereo picture the one
 glides to the other. A clip's own fade at such an edge is not heard (`heardFades` says so to whoever
 draws it), and a crossfade that no clip touches is not heard either.
+
+**Sounds that break off.** A sound cut off in the middle of a wave clicks. `AudioPlan.stops` names the
+voices to which that happens: their clip, or the compound clip they are heard through, ends without a
+fade, and nothing on the same track goes on from there. The graph takes these down in the last 5 ms
+(`SOFT_END` in `audio/graph.ts`), in a preview and in an export alike, and wherever playing begins. For
+a tone of 110 Hz that ends at its crest the corner is 48 dB softer than the step was. The clip has no
+fade because of it, and nothing draws one. A cut from one sound to another is left as hard as it was
+made, which is what `Add crossfade` is for. So is the beginning of a clip: a drum that was cut to its
+attack begins as far from zero as a sound cut open in the middle does, nothing in the wave tells the
+one from the other, and a fade of 2 to 5 ms takes 2 to 12 dB off the beat.
 
 The sound of a compound clip plays at normal speed and forwards, or not at all (`onIdentityClock`).
 The operations refuse a change of speed that would reach it. Where a document has it otherwise all
@@ -1552,6 +1567,26 @@ when it starts.
   drawn by the arithmetic the canvas had before there were ramps, expression for expression:
   `apps/editor/test/lane-times.test.ts` holds a copy of it and compares with `Object.is`, so a
   project without ramps paints the pixels it painted.
+- **What is drawn of a sound is what is heard.** `state/crossfades.ts` reads crossfades from the core
+  for whoever shows them: `crossfadeState` is what the bar on a cut (`CrossfadeBar.tsx`) draws and
+  says, and `asHeard` the clip without the fades a crossfade covers, from which the lane shades and
+  the handles are placed. `Shift+D`, the tile, the menu and a fade handle taken over the cut end in
+  the same `crossfadeEdits`. The shading where music goes down is `duckingOnTrack`'s own line,
+  carried in the picture of a lane (`laneCanvas.ts`) and compared by identity there.
+- **One press decides who speaks, or asks.** `duckSwitch` (`state/ducking.ts`) makes one step of what
+  `duckPress` of the core knows: which tracks go down, and which are ticked for it. Where that cannot
+  tell, nothing changes, and the drawer of the track opens at the question (`ui.mixerDrawer` with
+  `asks`); the tick that answers it is the step.
+- **The fader of a track with volume points moves without a render.** `useTrackVolume`
+  (`features/audio/TrackVolume.tsx`) follows `player.onFrame` and moves the fader and its number by
+  hand. A hand on the fader holds the frame it took hold on, so that it makes one point and no trail.
+  The line across a lane (`features/timeline/VolumeLine.tsx`, its arithmetic in `trackLine.ts`) is an
+  element above the canvas, as it changes with every drag and the picture of the lane does not.
+  Points stand in seconds (`volumeKeys`), and a drag of one is a preview until it is let go of.
+- **How loud the video is stays true to the project it was measured on.** `session.loudness`
+  (`state/loudness.ts`) keeps one `MixProfile` and the plan it was made from. `isFresh` asks the core
+  whether the project still sounds the same, and a number for which it does not is greyed. The fader
+  and the limiter lie behind what is measured, so moving them needs no second measuring.
 - **The ramp graph says what the points should be, and the planner plans.** The graph in the
   inspector's Speed section (`features/inspector/RampGraph.tsx`, with its arithmetic in
   `rampPoints.ts`) writes nothing: a drag of a point or a run of keys on one enters the planner

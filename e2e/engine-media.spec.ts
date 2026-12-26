@@ -1083,11 +1083,13 @@ test.describe('media engine', () => {
       const out = await render(clip, 0, 4);
       const from = (7 / fps) * 48000;
       const to = (107 / fps) * 48000;
+      // Nothing goes on where it ends, so it goes down in the 5 ms before that.
+      const soft = to - 0.005 * 48000;
       const zero = from - (5 / fps) * 48000;
       const differing = (shift: number) => {
         let wrong = 0;
         for (let i = 0; i < out.length; i++) {
-          const inside = i >= from + 2 && i < to - 2;
+          const inside = i >= from + 2 && i < soft - 2;
           if (!inside && i > from - 2 && i < to + 2) continue;
           if (Math.abs(out[i] - (inside ? noise[i - shift] / 32768 : 0)) > 1e-7) wrong++;
         }

@@ -194,11 +194,15 @@ test.describe('the sound of compound clips', () => {
         const trimmed = await kit.render(t, 0, 6);
         const moved = kit.edit(t, core.placeClips(t, [{ id: C, start: 75, trackId: 'a0' }]));
         const later = await kit.render(moved, 0, 6);
-        const there = kit.only(whole, 42 * per, 113 * per, 33 * per);
+        const there = kit.soft(kit.only(whole, 42 * per, 113 * per, 33 * per), 146 * per, rate);
+        // It breaks off where it was trimmed, and goes down in the 5 ms before that.
+        const soft = Math.floor(113 * per - 0.005 * rate);
+        const shown = kit.only(whole, 42 * per, 113 * per);
         const even = {
           shown: [t.clips[C].start, core.clipEnd(t.clips[C])],
           peak: kit.peak(trimmed),
-          apart: kit.apart(trimmed, kit.only(whole, 42 * per, 113 * per)),
+          apart: kit.apart(trimmed, shown, 0, soft),
+          end: kit.apart(trimmed, kit.soft(shown, 113 * per, rate), soft),
           moved: kit.apart(later, there),
           // Frames 60 to 70 of the first clip, between its fades, 33 frames later.
           movedSteady: kit.apart(later, there, 94 * per, 102 * per),
@@ -214,7 +218,7 @@ test.describe('the sound of compound clips', () => {
         const [from, to] = [42 * frame, 113 * frame];
         const odd = {
           peak: kit.peak(cut, Math.ceil(from) + 1, Math.floor(to) - 1),
-          apart: kit.apart(cut, all, Math.ceil(from) + 1, Math.floor(to) - 1),
+          apart: kit.apart(cut, all, Math.ceil(from) + 1, Math.floor(to - 0.005 * rate) - 1),
           before: kit.peak(cut, 0, Math.floor(from) - 1),
           after: kit.peak(cut, Math.ceil(to) + 1),
         };
@@ -230,6 +234,7 @@ test.describe('the sound of compound clips', () => {
       expect(even.shown).toEqual([42, 113]);
       expect(even.peak).toBeGreaterThan(0.1);
       expect(even.apart, `${rate}: ${db(even.apart)}`).toBe(0);
+      expect(even.end, `${rate}: ${db(even.end)}`).toBeLessThan(1e-6);
       // Moved, it plays the same samples that much later. Under a fade each is the sample times
       // a level the browser works out from the time, and at another time that comes out a last
       // bit or two apart; between the fades it is the same number.
@@ -554,7 +559,8 @@ test.describe('the sound of compound clips', () => {
       // The timeline shows A, A shows B and B shows A again: each is played once, and A inside B
       // not at all. A plays `x`; B plays `y`, which A shows from its frame 60 on.
       const x = { id: 'x', assetId: 'mono', start: 10, duration: 40 };
-      const y = { id: 'y', assetId: 'mono', start: 20, duration: 20, sourceIn: 3 };
+      // `y` has a fade, as the clip that shows A lies over its end, which nobody can hear is silent.
+      const y = { id: 'y', assetId: 'mono', start: 20, duration: 20, sourceIn: 3, fadeOut: 4 };
       const round = project([
         sequence('main', [{ id: 'top', seqId: 'A', start: 0, duration: 150 }]),
         sequence('A', [x, { id: 'AB', seqId: 'B', start: 60, duration: 60 }]),
@@ -602,7 +608,9 @@ test.describe('the sound of compound clips', () => {
       // An asset of the project with no file behind it.
       const ghost = { ...assets[0], id: 'ghost', name: 'ghost.wav' };
       const clips = [
-        { id: 'a', assetId: 'mono', start: 10, duration: 50 },
+        // With a fade: without one it would break off where there is no clip behind it, and be cut
+        // to the one whose file is missing.
+        { id: 'a', assetId: 'mono', start: 10, duration: 50, fadeOut: 6 },
         { id: 'g', assetId: 'ghost', start: 60, duration: 30 },
         { id: 'b', assetId: 'stereo', start: 90, duration: 30 },
       ];
@@ -1423,7 +1431,8 @@ test.describe('the sound of compound clips', () => {
       return {
         last: !!gone.clips[last],
         runs: core.audioPlan(gone).sends.filter((s: any) => s.mix !== undefined).length,
-        before: kit.apart(whole, without, 0, out),
+        // To where it goes down, as it breaks off now.
+        before: kit.apart(whole, without, 0, out - 241),
         after: kit.apart(by, without, back),
         // The compressor has not heard what came before, so this is not what the whole clip plays.
         anew: kit.apart(whole, without, back, back + 2000),
@@ -1555,12 +1564,16 @@ test.describe('the sound of compound clips', () => {
           };
           const t = trim(q, C);
           const trimmed = await kit.render(t, 0, 4);
+          const before = kit.only(await kit.render(flat, 0, 4), 42 * per, 83 * per);
+          // It breaks off where it was trimmed, and goes down in the 5 ms before that.
+          const soft = Math.floor(83 * per - 0.005 * rate);
           out[`${name} at ${rate} Hz`] = {
             shown: [t.clips[C].start, core.clipEnd(t.clips[C])],
             peak: kit.peak(trimmed),
             // Against that stretch of the clip as it sounded before, and against the clip itself
             // trimmed as much.
-            apart: kit.apart(trimmed, kit.only(await kit.render(flat, 0, 4), 42 * per, 83 * per)),
+            apart: kit.apart(trimmed, before, 0, soft),
+            end: kit.apart(trimmed, kit.soft(before, 83 * per, rate), soft),
             itself: kit.apart(trimmed, await kit.render(trim(flat, 'a'), 0, 4)),
             outside: Math.max(kit.peak(trimmed, 0, 42 * per), kit.peak(trimmed, 83 * per)),
             // In chunks with borders at 2 s, inside what is shown, with the decodes carried along
@@ -1600,10 +1613,12 @@ test.describe('the sound of compound clips', () => {
       const converted = name.startsWith('converted');
       if (converted) expect(m.apart, `${name}: ${db(m.apart)}`).toBeLessThan(5e-7);
       else expect(m.apart, `${name}: ${db(m.apart)}`).toBe(0);
+      expect(m.end, `${name}, its end: ${db(m.end)}`).toBeLessThan(1e-6);
       expect(m.itself, `${name}, the clip itself: ${db(m.itself)}`).toBeLessThan(converted ? 5e-7 : 1e-10);
-      // Chunks join as they do without a compound clip (see the test of the chunks above).
+      // Chunks join as they do without a compound clip (see the test of the chunks above). In the
+      // last 5 ms the level is worked out from the time, which rounds as it does under a fade.
       for (const apart of [m.carried, m.chunks])
-        expect(apart, `${name} in chunks: ${db(apart)}`).toBeLessThan(converted ? 5e-7 : 1e-10);
+        expect(apart, `${name} in chunks: ${db(apart)}`).toBeLessThan(5e-7);
     }
     expect(errors).toEqual([]);
   });

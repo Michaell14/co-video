@@ -715,6 +715,8 @@ interface NumberFieldProps extends GestureProps {
   style?: CSSProperties;
   mixed?: boolean;
   ariaLabel?: string;
+  /** The value at this moment, where it moves without the field being drawn again. */
+  now?: () => number;
 }
 
 /** A numeric input you can drag sideways to scrub, like every pro creative tool. */
@@ -735,6 +737,7 @@ export function NumberField({
   style,
   mixed,
   ariaLabel,
+  now,
 }: NumberFieldProps) {
   const [scrubbing, setScrubbing] = useState(false);
   const drag = useRef<{ x: number; v: number; moved: boolean } | null>(null);
@@ -785,7 +788,7 @@ export function NumberField({
             const dir = e.key === 'ArrowUp' ? 1 : -1;
             entry.edit(null);
             onStart?.();
-            onChange(clampV(value + dir * step * mult));
+            onChange(clampV((now?.() ?? value) + dir * step * mult));
             onEnd?.();
           }
           e.stopPropagation();
@@ -793,7 +796,7 @@ export function NumberField({
         onPointerDown={(e) => {
           if (e.button !== 0 || document.activeElement === inputRef.current) return;
           e.preventDefault();
-          drag.current = { x: e.clientX, v: value, moved: false };
+          drag.current = { x: e.clientX, v: now?.() ?? value, moved: false };
           e.currentTarget.setPointerCapture(e.pointerId);
         }}
         onPointerMove={(e) => {

@@ -20,11 +20,11 @@ export const LEVEL_MIN_H = 18;
  * The levels at the bottom and at the top of a clip's body, in decibels: the range of the Volume
  * slider in the inspector, which shows the same value.
  */
-const LEVEL_FLOOR = -48;
-const LEVEL_CEILING = 12;
+export const LEVEL_FLOOR = -48;
+export const LEVEL_CEILING = 12;
 /** How near the line, in CSS pixels, a pointer takes hold of it; and how near a keyframe on it. */
-const LINE_REACH = 3;
-const POINT_REACH = 5;
+export const LINE_REACH = 3;
+export const POINT_REACH = 5;
 /** The line keeps this far from the top and the bottom of the body. */
 const INSET = 2;
 
@@ -40,10 +40,10 @@ export function clipBody(laneHeight: number): ClipBody {
   return { top, height: laneHeight - top };
 }
 
-/** How far up a clip's body the level line runs for a gain: 0 at the floor, 1 at the ceiling. */
-function levelHeight(gain: number): number {
-  const db = clamp(gainToDb(gain), LEVEL_FLOOR, LEVEL_CEILING);
-  return (db - LEVEL_FLOOR) / (LEVEL_CEILING - LEVEL_FLOOR);
+/** How far below the lane's top a level of `db` decibels is drawn: the floor at the bottom of the body. */
+export function levelY(db: number, body: ClipBody): number {
+  const up = (clamp(db, LEVEL_FLOOR, LEVEL_CEILING) - LEVEL_FLOOR) / (LEVEL_CEILING - LEVEL_FLOOR);
+  return body.top + INSET + (body.height - INSET * 2) * (1 - up);
 }
 
 /**
@@ -53,9 +53,7 @@ function levelHeight(gain: number): number {
  */
 export function levelCurve(clip: Clip, body: ClipBody): (frame: number) => number {
   const heard = clip.enabled && !clip.audioMuted ? clip : { ...clip, enabled: true, audioMuted: false };
-  const room = body.height - INSET * 2;
-  return (frame) =>
-    body.top + INSET + room * (1 - levelHeight(clipGainAt(heard, clamp(frame, 0, clip.duration))));
+  return (frame) => levelY(gainToDb(clipGainAt(heard, clamp(frame, 0, clip.duration))), body);
 }
 
 export interface LevelHit {

@@ -224,6 +224,93 @@ test.describe('crossfades', () => {
   });
 });
 
+test.describe('a sound that breaks off', () => {
+  test('does not click, and is itself to the last few milliseconds', async ({ page }) => {
+    const errors = trackErrors(page);
+    await open(page);
+    const m: Record<string, Record<string, number>> = await page.evaluate(async () => {
+      const { core, kit } = window as any;
+      const rate = 48000;
+      const tone = (hz: number) =>
+        Float32Array.from({ length: 8 * rate }, (_, i) => 0.5 * Math.cos((2 * Math.PI * hz * i) / rate));
+      const assets = [
+        await kit.add('low', [tone(110)]),
+        await kit.add('high', [tone(523)]),
+        await kit.add('drum', [
+          Float32Array.from({ length: 8 * rate }, (_, i) => 0.8 * Math.exp(-i / 900) * (i % 3 ? 1 : -1)),
+        ]),
+      ];
+      /** How sharply the sound bends at the most between two samples: hardly for a low tone, and a lot at a click. */
+      const click = (x: Float32Array, from: number, to: number): number => {
+        let most = 0;
+        for (let i = from; i < to; i++) most = Math.max(most, Math.abs(x[i - 1] - 2 * x[i] + x[i + 1]));
+        return most;
+      };
+      const clip = (id: string, assetId: string, start: number, duration: number, more = {}) => ({
+        id,
+        assetId,
+        start,
+        duration,
+        ...more,
+      });
+      const out: Record<string, Record<string, number>> = {};
+      // The tone ends at its crest after one second, with nothing behind it.
+      const end = rate;
+      const soft = Math.round(0.005 * rate);
+      for (const [name, id] of [
+        ['a low tone', 'low'],
+        ['a higher tone', 'high'],
+      ]) {
+        const alone = kit.project(assets, [{}], [clip('a', id, 0, 30)]);
+        const on = kit.project(assets, [{}], [clip('a', id, 0, 60)]);
+        const x = await kit.render(alone, 0, 2);
+        const whole = await kit.render(on, 0, 2);
+        const cut = whole.slice();
+        cut.fill(0, end, 2 * rate);
+        out[name] = {
+          click: click(x, end - 1000, end + 1000),
+          tone: click(whole, end - 1000, end + 1000),
+          asItWas: click(cut, end - 1000, end + 1000),
+          kept: kit.apart(x, whole, 0, end - soft - 2),
+          after: kit.peak(x, end),
+          chunks: kit.apart(await kit.chunked(alone, 2, 0.4985, true), x),
+        };
+      }
+      // Two sounds that touch are cut as hard as they were made to be, and a beat begins with all it has.
+      const beat = kit.project(assets, [{}], [clip('a', 'low', 0, 30), clip('b', 'drum', 30, 30)]);
+      const x = await kit.render(beat, 0, 2);
+      const low = await kit.render(kit.project(assets, [{}], [clip('a', 'low', 0, 60)]), 0, 2);
+      const drum = await kit.render(kit.project(assets, [{}], [clip('b', 'drum', 30, 60)]), 0, 2);
+      out['a cut to a beat'] = {
+        before: kit.apart(x, low, 0, end),
+        beat: kit.apart(x, drum, end, end + rate / 2),
+        attack: kit.peak(drum, end, end + 4),
+      };
+      return out;
+    });
+    for (const [name, say] of Object.entries(m))
+      console.log(
+        `[breaks off] ${name}: ${Object.entries(say)
+          .map(([k, v]) => `${k} ${db(v)}`)
+          .join(', ')}`,
+      );
+    for (const name of ['a low tone', 'a higher tone']) {
+      const { click, tone, asItWas, kept, after, chunks } = m[name];
+      expect(asItWas, name).toBeGreaterThan(0.05);
+      // The corners of a line that goes down in 5 ms, against a step to nothing.
+      expect(click, name).toBeLessThan(Math.max(0.01, 1.5 * tone));
+      expect(kept, name).toBeLessThan(SAME);
+      expect(after, name).toBeLessThan(SAME);
+      expect(chunks, name).toBeLessThan(SAME);
+    }
+    const cut = m['a cut to a beat'];
+    expect(cut.before).toBeLessThan(SAME);
+    expect(cut.beat).toBeLessThan(SAME);
+    expect(cut.attack).toBeGreaterThan(0.79);
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe('music that goes down while somebody speaks', () => {
   test('goes by the line that is drawn, from wherever it is rendered', async ({ page }) => {
     const errors = trackErrors(page);
@@ -436,6 +523,47 @@ test.describe('the master', () => {
     // Blocks a busy machine drops are silence in it: it may be a little lower, and not higher.
     expect(r.loudness.integrated!).toBeLessThan(r.mix - 6 + 0.3);
     expect(r.loudness.integrated!).toBeGreaterThan(r.mix - 6 - 1);
+    expect(errors).toEqual([]);
+  });
+
+  test('has the level of the line again after a stretch without a sound', async ({ page }) => {
+    const errors = trackErrors(page);
+    await open(page);
+    // The line of the track comes down while nothing is on it, and longer than a preview schedules
+    // ahead: a browser leaves out what is written to a gain that nothing plays into.
+    const r = await page.evaluate(async () => {
+      const { lab, kit } = window as any;
+      const { engine } = lab;
+      const rate = 48000;
+      const assets = [await kit.add('A', [kit.hiss(rate, 8, 1, 0.1), kit.hiss(rate, 8, 2, 0.1)])];
+      const volumeKeys = [
+        { t: 0.5, v: 0, e: 'linear' },
+        { t: 2, v: -20, e: 'linear' },
+      ];
+      const p = kit.project(
+        assets,
+        [{ volumeKeys }],
+        [
+          { id: 'a', assetId: 'A', start: 0, duration: 30 },
+          { id: 'b', assetId: 'A', start: 132, duration: 90, sourceIn: 4 },
+        ],
+      );
+      const mix = await kit.render(p, 0, 6);
+      const player = new engine.Player(new OffscreenCanvas(160, 90), p, lab.resolver);
+      const fader = () => [...player.graph.tracks.values()][0].fader.gain.value;
+      player.play();
+      const began = performance.now();
+      while (player.frame < 155 && performance.now() - began < 30_000)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      const heard = fader();
+      player.pause();
+      player.dispose();
+      const loud = (from: number, to: number): number =>
+        kit.level(mix, Math.round(from * rate), Math.round(to * rate));
+      return { heard, file: 10 ** ((loud(4.6, 5.6) - loud(0, 0.5)) / 20) };
+    });
+    expect(r.file).toBeCloseTo(0.1, 2);
+    expect(r.heard).toBeCloseTo(0.1, 3);
     expect(errors).toEqual([]);
   });
 

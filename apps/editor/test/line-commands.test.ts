@@ -8,6 +8,7 @@ import {
   applyEdits,
   clipEnd,
   clipsOnTrack,
+  DEFAULT_DUCK,
   tracksOf,
   type Asset,
   type Clip,
@@ -790,6 +791,16 @@ describe('an undo that finds the place of a clip taken', () => {
     expect(backOnA2({}, { muted: true })).toBe(`${now} It is not heard there.`);
     expect(backOnA2({ muted: true }, {})).toBe(`${now} It is heard there.`);
     expect(backOnA2({ muted: true }, { muted: true, volume: -9 })).toBe(now);
+  });
+
+  it('says whether the sound goes down for a voice on the other track', () => {
+    const now = 'There is something else where “voice.ogg” was, so it is on A2 now.';
+    const down = (enabled: boolean): Partial<Track> => ({ duck: { ...DEFAULT_DUCK, enabled } });
+    expect(backOnA2(down(true), {})).toBe(`${now} It is not lowered for voices there.`);
+    expect(backOnA2(down(false), down(true))).toBe(`${now} It is lowered for voices there.`);
+    expect(backOnA2(down(true), down(true))).toBe(now);
+    // How loud it is comes first: that is heard all the time.
+    expect(backOnA2(down(true), { volume: -6 })).toBe(`${now} It is quieter there.`);
   });
 
   it('names the track of the sound where it is not that of the picture', () => {
