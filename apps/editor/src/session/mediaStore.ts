@@ -496,14 +496,15 @@ export class MediaStore {
 
   /**
    * How far that is: the files that are still to be written, those that another tab writes among
-   * them, and which part (0…1) of all that came in together is there. `null` when nothing is.
+   * them, and which part (0…1) of all that came in together is there, or `null` when only another tab
+   * knows. `null` when nothing is.
    */
-  savingProgress(): { files: number; share: number } | null {
+  savingProgress(): { files: number; share: number | null } | null {
     const writing = this.writing();
     const files = writing.length + Array.from(this.lent.values()).filter(({ failed }) => !failed).length;
     if (!files) return null;
     const done = this.batch.done + writing.reduce((sum, held) => sum + held.written, 0);
-    return { files, share: this.batch.bytes ? Math.min(1, done / this.batch.bytes) : 0 };
+    return { files, share: this.batch.bytes ? Math.min(1, done / this.batch.bytes) : null };
   }
 
   /** How many files of the project this device did not take, and no server has. */

@@ -102,12 +102,14 @@ const lockOf = (id: string): string => OPEN + id;
  * Say that this tab has a project open, until the function that comes back is called. Browsers keep
  * such locks for pages from HTTPS or from this computer; elsewhere nothing is said.
  */
-export function holdOpen(id: string): () => void {
+export const holdOpen = (id: string): (() => void) => hold(lockOf(id));
+
+function hold(name: string): () => void {
   if (typeof navigator === 'undefined' || !navigator.locks) return () => {};
   let release = (): void => {};
   let done = false;
   void navigator.locks
-    .request(lockOf(id), { mode: 'shared' }, () =>
+    .request(name, { mode: 'shared' }, () =>
       done ? undefined : new Promise<void>((resolve) => (release = resolve)),
     )
     .catch(() => {});
@@ -150,6 +152,17 @@ export async function openElsewhere(): Promise<string[]> {
   if (typeof navigator === 'undefined' || !navigator.locks) return [];
   const { held = [] } = await navigator.locks.query().catch(() => ({ held: [] as LockInfo[] }));
   return held.flatMap(({ name }) => (name?.startsWith(OPEN) ? [name.slice(OPEN.length)] : []));
+}
+
+const tabLock = (client: number): string => `tandem.tab.${client}`;
+
+/** Say that a tab is there, by the client it writes documents as. A tab that crashes says no goodbye. */
+export const holdTab = (client: number): (() => void) => hold(tabLock(client));
+
+/** Call `fn` once that tab is gone, however it went, unless `signal` comes first. */
+export function onceTabGone(client: number, fn: () => void, signal: AbortSignal): void {
+  if (typeof navigator === 'undefined' || !navigator.locks) return;
+  void navigator.locks.request(tabLock(client), { mode: 'exclusive', signal }, fn).catch(() => {});
 }
 
 /** Run `fn` while no other tab is running one under the same name. */

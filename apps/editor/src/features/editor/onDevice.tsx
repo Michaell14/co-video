@@ -27,12 +27,14 @@ export function useOnDevice(): { state: 'saved' | 'saving' | 'failed'; label: st
           ? 'There is no room left on this device.'
           : 'The browser does not take your changes.',
     };
-  if (saving)
+  if (saving) {
+    const { files, share } = saving;
     return {
       state: 'saving',
-      label: `Saving ${saving.files} ${saving.files === 1 ? 'file' : 'files'}… ${Math.floor(saving.share * 100)}%`,
+      label: `Saving ${files} ${files === 1 ? 'file' : 'files'}…${share === null ? '' : ` ${Math.floor(share * 100)}%`}`,
       tip: 'Your media is being copied to this device. You can go on editing, but keep this page open.',
     };
+  }
   if (media.unkept)
     return {
       state: 'failed',

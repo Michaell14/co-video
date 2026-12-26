@@ -300,7 +300,7 @@ describe('two tabs', () => {
     // In a page of its own the other tab knows nothing of what this one is writing.
     b.hear({ what: 'lent', assetId: 'x', file: file('x.png') }, 7);
     expect(b.get('x')).toMatchObject({ local: true, unsaved: 'saving' });
-    expect(b.savingProgress()).toEqual({ files: 1, share: 0 });
+    expect(b.savingProgress()).toEqual({ files: 1, share: null });
     expect(await localBlob(b, 'x')).toBe('xxxxxxxxxx');
     device.files.set('x', new Loose(['stored'], 'x'));
     b.hear({ what: 'media', assetId: 'x' }, 7);

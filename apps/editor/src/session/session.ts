@@ -1668,6 +1668,8 @@ export class Session {
 
   /** What was done here and is not on this device yet, or could not be stored: see `guardLeaving`. */
   private unsavedHere(): Stake | null {
+    // Not even open yet, with a database that does not answer: nobody has done anything.
+    if (!this.opened && this.store.isEmpty()) return null;
     if (isUnkept(this.meta)) return 'unsaved';
     // It is on its way to the id the project has now.
     if (this.meta.movedTo !== null && !this.carried) return 'saving';

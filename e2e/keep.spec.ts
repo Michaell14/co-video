@@ -161,30 +161,33 @@ test.describe('two tabs with the same project', () => {
     expect(errors.filter((e) => !e.includes('net::ERR_FAILED'))).toEqual([]);
   });
 
-  test('a tab goes on with a file that the other one was still saving when it was closed', async ({
-    page,
-  }) => {
-    await page.addInitScript(() => {
-      const real = FileSystemFileHandle.prototype.createWritable;
-      FileSystemFileHandle.prototype.createWritable = async function (...args) {
-        if ((window as any).__never) await new Promise(() => {});
-        return real.apply(this, args);
-      };
+  for (const [how, to] of [
+    ['closed', 'about:blank'],
+    ['crashed', 'chrome://crash'],
+  ])
+    test(`a tab goes on with a file that the other one was still saving when it ${how}`, async ({ page }) => {
+      await page.addInitScript(() => {
+        const real = FileSystemFileHandle.prototype.createWritable;
+        FileSystemFileHandle.prototype.createWritable = async function (...args) {
+          if ((window as any).__never) await new Promise(() => {});
+          return real.apply(this, args);
+        };
+      });
+      await localProject(page);
+      const other = await secondTab(page);
+      await page.evaluate(() => ((window as any).__never = true));
+      await importFixtures(page, ['tone.ogg']);
+      await expect(conn(page)).toHaveText('Saving 1 file… 0%');
+      await expect.poll(() => files(other)).toEqual(['tone.ogg:local:saving']);
+      await expect(conn(other)).toHaveText('Saving 1 file…');
+      // One that crashes says nothing to anybody.
+      await page.goto(to).catch(() => {});
+      await expect.poll(() => files(other)).toEqual(['tone.ogg:local:null']);
+      await expect(conn(other)).toHaveText('Saved on this device');
+      await other.reload();
+      await ready(other);
+      expect(await files(other)).toEqual(['tone.ogg:local:null']);
     });
-    await localProject(page);
-    const other = await secondTab(page);
-    await page.evaluate(() => ((window as any).__never = true));
-    await importFixtures(page, ['tone.ogg']);
-    await expect(conn(page)).toHaveText('Saving 1 file… 0%');
-    await expect.poll(() => files(other)).toEqual(['tone.ogg:local:saving']);
-    await expect(conn(other)).toContainText('Saving 1 file…');
-    await page.goto('about:blank');
-    await expect.poll(() => files(other)).toEqual(['tone.ogg:local:null']);
-    await expect(conn(other)).toHaveText('Saved on this device');
-    await other.reload();
-    await ready(other);
-    expect(await files(other)).toEqual(['tone.ogg:local:null']);
-  });
 });
 
 test.describe('a project that is deleted while another tab has it open', () => {

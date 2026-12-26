@@ -6,6 +6,7 @@
  * A project that is on a server is kept in step there, its files too, and its tabs go by that.
  */
 import type { DocKind } from '@tandem/core';
+import { holdTab, onceTabGone } from './moves';
 
 export type TabNews =
   /** A tab that has the project open has stored something in a document. */
@@ -23,7 +24,7 @@ export type TabNews =
   | { what: 'hello' }
   /** A tab has it open, and the changes of this client are its own. */
   | { what: 'here' }
-  /** A tab has left the project. */
+  /** A tab has left the project, or is gone without a word. */
   | { what: 'bye' };
 
 interface Letter {
@@ -41,6 +42,8 @@ export class Tabs {
   /** The other tabs that have the project open, by the client they write the documents as. */
   readonly others = new Set<number>();
   private line: BroadcastChannel | null = null;
+  private letGo = (): void => {};
+  private readonly closing = new AbortController();
   private readonly goodbye = (): void => this.say({ what: 'bye' });
   private readonly hello = (e: PageTransitionEvent): void => {
     if (e.persisted) this.say({ what: 'hello' });
@@ -56,13 +59,25 @@ export class Tabs {
       const { from, news } = e.data;
       if (news.what === 'hello') this.say({ what: 'here' });
       if (news.what === 'bye') this.others.delete(from);
-      else if (from) this.others.add(from);
+      else if (from) this.meet(from);
       this.onNews(news, from);
     };
+    // Before the first word to the others, who look for it when they hear one.
+    this.letGo = holdTab(me);
     this.say({ what: 'hello' });
     // A page that is left says so, and one that the browser brings back as it was is there again.
     window.addEventListener('pagehide', this.goodbye);
     window.addEventListener('pageshow', this.hello);
+  }
+
+  /** Note a tab that has said something. When it crashes nobody says goodbye for it but this. */
+  private meet(from: number): void {
+    if (this.others.has(from)) return;
+    this.others.add(from);
+    const gone = (): void => {
+      if (this.others.delete(from)) this.onNews({ what: 'bye' }, from);
+    };
+    onceTabGone(from, gone, this.closing.signal);
   }
 
   say(news: TabNews): void {
@@ -81,6 +96,8 @@ export class Tabs {
     window.removeEventListener('pageshow', this.hello);
     this.line.close();
     this.line = null;
+    this.closing.abort();
+    this.letGo();
   }
 }
 
