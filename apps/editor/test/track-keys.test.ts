@@ -5,6 +5,7 @@ import {
   clipAtFps,
   clipEnd,
   emptyProject,
+  freezeFrame,
   makeClip,
   makeCompound,
   makeTrack,
@@ -18,10 +19,15 @@ import {
   type Track,
   type TrackKey,
 } from '@tandem/core';
+import { closeAllBlack } from '../src/features/export/blackRepairs';
+import { insertMove } from '../src/features/timeline/moves';
 import {
+  closeGapOn,
+  duplicateClips,
   openGapAt,
   rippleDeleteClips,
   rippleDeleteRange,
+  roomAt,
   trimEdge,
   type RippleSpan,
 } from '../src/state/edits';
@@ -288,6 +294,121 @@ describe('the volume points of a track under a ripple', () => {
       }
     }
     expect(Math.min(seen.stayed, seen.moved)).toBeGreaterThan(400);
+  });
+
+  it('go along with a clip that is put in between others, past the points of those', () => {
+    const p = film(song, { M: points([5, -6], [15, 0], [22, -8], [28, -3], [40, -20]) });
+    const after = rippled(p, insertMove(p, [{ id: 'two', trackId: 'M', start: 0 }]));
+    expect([after.clips.two.start, after.clips.one.start]).toEqual([0, 10 * FPS]);
+    for (const id of ['one', 'two', 'three']) sameLine(over(after, id), over(p, id));
+    expect(keysOf(after).filter(([t]) => [2, 8, 15, 25, 40].includes(t))).toEqual([
+      [2, -8],
+      [8, -3],
+      [15, -6],
+      [25, 0],
+      [40, -20],
+    ]);
+  });
+
+  it('are not left under a clip that is put into the pause they were in', () => {
+    const p = film(
+      [
+        ['one', 'M', 0, 10],
+        ['two', 'M', 10, 15],
+        ['three', 'M', 30, 40],
+      ],
+      {
+        M: points([4, -6], [12, 0], [20, -30], [35, -3]),
+      },
+    );
+    const after = rippled(p, insertMove(p, [{ id: 'one', trackId: 'M', start: 18 * FPS }], 18 * FPS));
+    expect(after.clips.one.start).toBe(8 * FPS);
+    for (const id of ['one', 'two', 'three']) sameLine(over(after, id), over(p, id));
+  });
+
+  /** How loud the tracks make every frame of their sound, by the frame of the file it plays. */
+  const heard = (p: Project, but: readonly ID[]): Map<string, number> => {
+    const sounds = Object.values(p.clips).filter((c) => c.type === 'audio' && !but.includes(c.id));
+    return new Map(
+      sounds.flatMap((c) =>
+        over(p, c.id).map((v, f) => [`${c.trackId} ${Math.round(c.sourceIn * FPS) + f}`, v] as const),
+      ),
+    );
+  };
+
+  it('leave every frame of sound as loud as it was, whatever goes in between or closes up', () => {
+    const random = seeded(23);
+    const whole = (from: number, to: number): number => from + Math.floor(random() * (to - from));
+    const row = (name: string, track: string): Placing[] => {
+      let at = whole(0, 5);
+      return Array.from({ length: 5 }, (_, i) => {
+        const from = at;
+        const to = from + whole(1, 12);
+        at = to + (random() < 0.6 ? 0 : whole(1, 8));
+        return [`${name}${i}`, track, from, to];
+      });
+    };
+    const line = (): TrackKey[] =>
+      points(
+        ...[...new Set(Array.from({ length: 7 }, () => whole(0, 600)))]
+          .sort((a, b) => a - b)
+          .map((t): [number, number, TrackKey['e']] => [
+            t / 10,
+            -whole(0, 30),
+            random() < 0.3 ? 'hold' : 'linear',
+          ]),
+      );
+    const moved = (p: Project, ids: ID[]): Rippled => {
+      const by = whole(-20, 20) * FPS;
+      return insertMove(
+        p,
+        ids.map((id) => ({ id, trackId: p.clips[id].trackId, start: p.clips[id].start + by })),
+      );
+    };
+    const edits: ((p: Project) => Rippled & { created?: ID[] })[] = [
+      (p) => moved(p, [`${['s', 'a', 'm'][whole(0, 3)]}${whole(0, 5)}`]),
+      // On two tracks where others lie beside them: room is made, and a clip can be cut for it.
+      (p) => moved(p, [`s${whole(0, 5)}`, `a${whole(0, 5)}`]),
+      (p) => roomAt(p, whole(0, 60) * FPS, whole(1, 200)),
+      (p) => closeGapOn(p, ['V', 'A', 'M'][whole(0, 3)], whole(0, 50) * FPS),
+      (p) => {
+        const shots = Object.values(p.clips).filter((c) => c.type === 'video');
+        const blacks = shots.slice(1).map((c, i) => ({
+          from: clipEnd(shots[i]),
+          to: c.start,
+          start: clipEnd(shots[i]),
+          end: c.start,
+          place: 'middle' as const,
+          cause: { kind: 'gap' as const },
+        }));
+        return closeAllBlack(p, blacks);
+      },
+      (p) => duplicateClips(p, [`s${whole(0, 5)}`, `m${whole(0, 5)}`]),
+      (p) => {
+        const { id, start, duration } = p.clips[`s${whole(0, 5)}`];
+        const at = start + Math.floor(duration / 2);
+        return { edits: freezeFrame(p, id, at, 60).edits, spans: [{ from: at, by: 60 }] };
+      },
+    ];
+    const ran = edits.map(() => 0);
+    for (let n = 0; n < 700; n++) {
+      const clips = [...row('s', 'V'), ...row('a', 'A'), ...row('m', 'M')];
+      const p = applyEdits(
+        film(clips, { A: line(), M: line() }),
+        // Every clip plays another stretch of the file, so that a frame of it is known again.
+        clips.map(([id], i): Edit => ({ op: 'updateClip', id, patch: { sourceIn: i * 40 } })),
+      );
+      const kind = n % edits.length;
+      const r = edits[kind](p);
+      if (r.refused || !r.edits.length) continue;
+      ran[kind]++;
+      const then = heard(p, []);
+      let worst = 0;
+      for (const [frame, v] of heard(rippled(p, r), r.created ?? []))
+        worst = Math.max(worst, Math.abs(v - (then.get(frame) ?? v)));
+      expect(worst, `${n}`).toBeLessThan(0.011);
+    }
+    expect(Math.min(...ran)).toBeGreaterThan(10);
   });
 
   it('go on along their way where that came by a level at which the line would wait', () => {

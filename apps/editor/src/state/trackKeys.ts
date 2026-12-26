@@ -92,7 +92,8 @@ function heldAt(list: readonly TrackKey[], places: readonly Place[]): TrackKey[]
  *    removed, and in a pause, it goes with time.
  *  - A point in time that was taken out is dropped.
  *  - A point in a pause that would come to lie over the clip before or after it, or beyond it, is
- *    dropped as well: that clip did not go with time, and the point was never over it.
+ *    dropped as well: that clip did not go with time, and the point was never over it. So is one
+ *    under a clip that is put into the pause from between others, which takes its own points along.
  *  - Where time was taken out or put in, the line is what it was up to the last frame before that
  *    place, and goes on behind it with the level it had there. A clip that kept its length has the
  *    levels it had. So the sound to both sides is as loud as it was, also where a line ran across
@@ -144,12 +145,10 @@ function followed(
     const now = after.clips[c.id];
     return now?.trackId === trackId ? [{ from: c, to: now }] : [];
   });
-  /** Where what stands at a frame of this track comes to stand, or null for nowhere. */
-  const goes = (frame: number): number | null => {
-    const on = clipAt(p, trackId, frame);
-    if (on && !cut.has(on.id)) return frame + (moved.get(on.id) ?? 0);
+  /** Where what stands in a pause, or over a clip that is gone, comes to stand. */
+  const inPause = (frame: number): number | null => {
     // A pause before a clip that stayed where it was is a stretch in which this track has not moved.
-    const next = on ? undefined : was.find((c) => c.start > frame);
+    const next = clipAt(p, trackId, frame) ? undefined : was.find((c) => c.start > frame);
     if (next && !cut.has(next.id) && !moved.has(next.id)) return frame;
     const to = through(frame, spans);
     if (to === null || to === frame) return to;
@@ -157,8 +156,18 @@ function followed(
     const right = still.find((c) => c.from.start > frame);
     return (left && clipEnd(left.to) > to) || (right && right.to.start <= to) ? null : to;
   };
+  /** Where what stands at a frame of this track comes to stand, or null for nowhere. */
+  const goes = (frame: number): number | null => {
+    const on = clipAt(p, trackId, frame);
+    if (on && !cut.has(on.id)) return frame + (moved.get(on.id) ?? 0);
+    const isThere = !!on && still.some((c) => c.from === on);
+    const to = isThere ? through(frame, spans) : inPause(frame);
+    // A clip that has been put in there, from between others, has a line of its own.
+    const over = to === null ? undefined : clipAt(after, trackId, to);
+    return over && p.clips[over.id] && !cut.has(over.id) ? null : to;
+  };
 
-  const list: TrackKey[] = [];
+  const all: TrackKey[] = [];
   for (const key of old) {
     const frame = Math.round(key.t * fps);
     const to = goes(frame);
@@ -166,9 +175,10 @@ function followed(
     // On a frame it stays on one: a rounding behind it, that frame would have the level before it.
     const rest = key.t - frame / fps;
     const t = to / fps + (Math.abs(rest) < 1e-6 ? 0 : rest);
-    const moves = to === frame ? key : { ...key, t: Math.max(0, t) };
-    if (!list.length || list[list.length - 1].t < moves.t) list.push(moves);
+    all.push(to === frame ? key : { ...key, t: Math.max(0, t) });
   }
+  // A clip that was put in between others has taken its points past theirs.
+  const list = all.sort((a, b) => a.t - b.t).filter((k, i) => !i || all[i - 1].t < k.t);
 
   const pointAt = (frame: number): TrackKey | undefined =>
     list.find((k) => Math.abs(k.t - frame / fps) < 1e-6);
@@ -182,7 +192,12 @@ function followed(
     places.set(frame, { sec: pointAt(frame)?.t ?? frame / fps, v: evalKeyframes(old, sec), e });
   };
   for (const { from, to } of still) {
-    if (cut.has(from.id)) continue;
+    if (cut.has(from.id)) {
+      // What there still is of its two ends. Another clip can have gone in between them.
+      want(goes(from.start), from.start);
+      want(goes(clipEnd(from) - 1), clipEnd(from) - 1, true);
+      continue;
+    }
     want(to.start, from.start);
     // Where the next clip begins at once, or a point stands, it is the last frame that has the level.
     const last = clipAt(after, trackId, clipEnd(to)) || pointAt(clipEnd(to)) ? 1 : 0;

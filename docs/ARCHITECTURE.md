@@ -82,9 +82,10 @@ compound clip moves time there and none outside, so nothing follows it.
 
 The volume points of an audio track (`Track.volumeKeys`) follow too, by a rule of their own
 (`trackKeyEdits`, `state/trackKeys.ts`), whatever the switch says and inside compound clips as well,
-because they belong to the sound they lie over. A point goes with the clip of its own track, and in
-a pause with time. One in time that was taken out is dropped, and so is one of a pause that would
-land on a clip that did not go with time, or beyond it. A clip that kept its length is as loud as it
+because they belong to the sound they lie over. A point goes with the clip of its own track, also
+where that is put in between others, past the points of those, and in a pause with time. One in time
+that was taken out is dropped, and so is one of a pause that would land on a clip that did not go
+with time, or beyond it, and one of a pause into which a clip is put. A clip that kept its length is as loud as it
 was all along, whether it moved or stayed: where the line would be another, because it ran across the
 place where time went or came, it gets a point on each side of that place. Inside an eased way that
 makes two eased ways of one, and only its ends are what they were. The points are the one thing in the
