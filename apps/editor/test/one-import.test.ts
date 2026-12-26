@@ -7,8 +7,10 @@ import { setCurrentSession } from '../src/session/hooks';
 import { atStake } from '../src/session/leaving';
 import { Session } from '../src/session/session';
 import { cmd } from '../src/state/commands';
+import { setFrame } from '../src/state/shape';
 import { useUI } from '../src/state/ui';
 import { toast } from '../src/ui/core';
+import { fakeType } from '../../../packages/engine/test/fake-type';
 
 vi.mock('../src/ui/core', async (original) => ({
   ...(await original<typeof import('../src/ui/core')>()),
@@ -246,6 +248,59 @@ describe('files dropped on the timeline', () => {
     store.undo();
     expect(pool()).toEqual([]);
     expect(Object.keys(store.get().clips)).toEqual([title]);
+  });
+
+  it('come with captions that are made to fit when the frame gets another shape meanwhile', async () => {
+    fakeType();
+    const { store, session, laid } = open();
+    const words = 'A line that is a good deal too long for an upright frame to have it';
+    const srt = new File([`1\n00:00:01,000 --> 00:00:02,000\n${words}\n`], 'x.srt');
+    /** The frame, the size of the caption in it, and the files on the timeline. */
+    const now = () => {
+      const caption = Object.values(store.get().clips).find((c) => c.text?.content === words);
+      const { width, height } = store.get().settings;
+      return [`${width}x${height}`, caption && +caption.text!.size.toFixed(3), laid()];
+    };
+    const wide = '1920x1080';
+    const tall = '1080x1920';
+    const drop = async (at?: ReturnType<typeof spot>) => {
+      const done = cmd.importFiles([srt, ...files('a.png')], at);
+      await vi.waitFor(() => expect(now()).toEqual([wide, 0.05, []]));
+      expect(await setFrame(session as unknown as Session, { width: 1080, height: 1920 })).toMatchObject({
+        titles: 1,
+      });
+      await read('a.png');
+      await done;
+      return now()[1] as number;
+    };
+    const back = () => (store.undo(), now());
+    const again = () => (store.redo(), now());
+
+    // Dropped, they are laid down by the new frame: the import is the last step then.
+    const small = await drop(spot(store));
+    expect(small).toBeLessThan(0.045);
+    expect(now()).toEqual([tall, small, ['a.png']]);
+    expect([back(), back()]).toEqual([
+      [tall, undefined, []],
+      [wide, undefined, []],
+    ]);
+    expect([again(), again()]).toEqual([
+      [tall, undefined, []],
+      [tall, small, ['a.png']],
+    ]);
+    back();
+    back();
+
+    // Taken into the pool alone, the import stays the step it was, before the frame.
+    expect(await drop()).toBe(small);
+    expect([back(), back()]).toEqual([
+      [wide, 0.05, []],
+      [wide, undefined, []],
+    ]);
+    expect([again(), again()]).toEqual([
+      [wide, 0.05, []],
+      [tall, small, []],
+    ]);
   });
 
   it('are laid down without those that are of no use, which are named once and leave nothing to undo', async () => {

@@ -19,7 +19,7 @@ import {
   type Track,
   type TrackKey,
 } from '@tandem/core';
-import { closeAllBlack } from '../src/features/export/blackRepairs';
+import { closeAllBlack, closeBlack } from '../src/features/export/blackRepairs';
 import { insertMove } from '../src/features/timeline/moves';
 import {
   closeGapOn,
@@ -559,14 +559,49 @@ describe('the volume points of a track under a ripple', () => {
     ]);
   });
 
-  it('come back as they were with one undo', () => {
+  /** The film in a document. */
+  const stored = (p: Project): ProjectStore => {
     const store = new ProjectStore();
-    const p = film([...shots(5), ...song], { M: points([12, 0], [22, -8], [35, -20]) });
     store.commit([
       ...Object.values(p.assets).map((asset): Edit => ({ op: 'addAsset', asset })),
       ...Object.values(p.tracks).map((track): Edit => ({ op: 'addTrack', track })),
       ...Object.values(p.clips).map((clip): Edit => ({ op: 'addClip', clip })),
     ]);
+    return store;
+  };
+
+  it('follow on the main timeline when a gap of it is closed while a compound clip is open', () => {
+    const cut: Placing[] = [
+      ['s0', 'V', 0, 10],
+      ['s1', 'V', 14, 30],
+    ];
+    const sound: Placing[] = [
+      ['one', 'M', 0, 10],
+      ['two', 'M', 14, 30],
+      ['say', 'A', 14, 20],
+    ];
+    const store = stored(film([...cut, ...sound], { M: points([5, -6], [14, 0], [20, -12]) }));
+    const made = makeCompound(store.get(), ['say'], { now: 0, name: 'Scene' });
+    if ('refused' in made) throw new Error(made.refused);
+    store.commit(made.edits);
+    store.look(made.seq);
+    // As the export dialog does it, which goes by the main timeline whatever is open.
+    const p = store.root();
+    store.commit(withMarkers(p, closeBlack(p, { start: 10 * FPS, end: 14 * FPS })));
+    expect(store.looking()).toBe(made.seq);
+    expect(store.root().clips.two.start).toBe(10 * FPS);
+    expect(keysOf(store.root()).slice(-2)).toEqual([
+      [10, 0],
+      [16, -12],
+    ]);
+    for (const id of ['one', 'two']) sameLine(over(store.root(), id), over(p, id));
+    store.undo();
+    expect(keysOf(store.root())).toEqual(keysOf(p));
+  });
+
+  it('come back as they were with one undo', () => {
+    const p = film([...shots(5), ...song], { M: points([12, 0], [22, -8], [35, -20]) });
+    const store = stored(p);
     const was = store.get().tracks.M.volumeKeys;
     expect(was).toEqual(p.tracks.M.volumeKeys);
     store.commit(withMarkers(store.get(), rippleDeleteClips(store.get(), ['s2', 'two'])));
