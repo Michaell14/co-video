@@ -21,6 +21,7 @@ import {
   type ConversionVideoOptions,
   type VideoCodec,
 } from 'mediabunny';
+import { describeCause } from './cause';
 
 export interface ProxyOptions {
   /** Length of the picture's short side, in pixels. */
@@ -160,7 +161,11 @@ export async function createProxy(
       await conversion.execute();
     } catch (err) {
       if (opts.signal?.aborted) throw new ProxyCancelled();
-      throw err;
+      // A file that is damaged in one place already has none. What the browser says of it is only the cause.
+      throw new Error(
+        `No proxy could be made of this video. The preview uses the original. Cause: ${describeCause(err)}`,
+        { cause: err },
+      );
     } finally {
       opts.signal?.removeEventListener('abort', abort);
     }

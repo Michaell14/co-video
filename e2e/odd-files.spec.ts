@@ -417,6 +417,21 @@ test('a damaged stretch is marked at the other end of a clip that plays backward
   await expect(notice).toHaveCount(0);
 });
 
+test('a damaged video that no proxy can be made of says so in plain words', async ({ page }) => {
+  await newProject(page);
+  await bring(page, [given('tape.mp4', 'video/mp4', await damaged('testsrc.mp4', [[1.2, 1.3]]))]);
+  await expect.poll(() => names(page)).toEqual(['tape.mp4']);
+  await page.evaluate(() => {
+    const { session } = (window as any).tandem;
+    void session.media.buildProxy(Object.keys(session.store.get().assets)[0]);
+  });
+  const card = page.getByRole('gridcell', { name: /tape\.mp4/ });
+  await card.locator('.asset__status span').hover();
+  await expect(page.getByRole('tooltip')).toHaveText(
+    /^No proxy could be made of this video\. The preview uses the original\. Cause: \w/,
+  );
+});
+
 test.describe('a proxy of a video that is see-through in places', () => {
   /** A green picture with the overlay on the track above: clear, half red and red, a third each. */
   async function over(page: Page): Promise<void> {
