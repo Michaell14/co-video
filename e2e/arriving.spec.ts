@@ -126,6 +126,32 @@ test.describe('a file somebody has just brought', () => {
     }
   });
 
+  test('is what an export is told to wait for, and it goes on when the file has come', async ({
+    browser,
+  }) => {
+    const ada = await owner(browser);
+    const bo = await joins(browser, ada.page, 'Bo');
+    const upload = await slowly(ada, 1);
+    await brings(ada.page, 'dusk.mp4');
+    await expect(bo.page.locator('.clip [data-chip="arriving"]').first()).toContainText('25%');
+    await bo.page.evaluate(() => (window as any).tandem.ui.getState().set({ dialog: 'export' }));
+    const dialog = bo.page.getByRole('dialog', { name: 'Export' });
+    const problems = dialog.locator('.exp__problems li');
+    await expect(problems).toHaveCount(1);
+    await expect(problems).toContainText(
+      'Ada is uploading “dusk.mp4” (25%). Wait for it, or export without it.',
+    );
+    await expect(dialog.getByRole('button', { name: 'Export anyway' })).toBeEnabled();
+    await shot(bo.page, 'arriving-export');
+    upload.goOn();
+    await expect(problems).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Export', exact: true })).toBeEnabled();
+    for (const one of [ada, bo]) {
+      expect(one.errors).toEqual([]);
+      await one.leave();
+    }
+  });
+
   test('is said so of a compound clip that has it inside', async ({ browser }) => {
     const ada = await owner(browser);
     const bo = await joins(browser, ada.page, 'Bo');

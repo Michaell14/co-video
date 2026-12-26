@@ -1,6 +1,7 @@
 /** Decisions of the export dialog that need no browser to make, so they can be tested without one. */
-import { clipLabel, isCompound, type Project } from '@tandem/core';
+import { clipLabel, isCompound, type ID, type Project } from '@tandem/core';
 import { describeProblem, type ExportWarning } from '@tandem/engine';
+import type { Arrival } from '../../session/arriving';
 import type { MissingPart } from '../timeline/missingParts';
 
 /**
@@ -27,6 +28,8 @@ export interface ProblemGroup {
   places: ProblemPlace[];
   /** What the decoder said, where it said anything: each different answer once. */
   causes: string[];
+  /** Somebody is sending the file at this moment, and the sentence says how far it is. */
+  coming?: true;
 }
 
 /**
@@ -36,13 +39,38 @@ export interface ProblemGroup {
 const kindOf = (w: ExportWarning): string =>
   `${w.assetId}|${w.part}|${w.reason}${w.lost ? `|${w.lost}` : ''}`;
 
-/** Export problems with the clips that share a file and a fault gathered under one sentence. */
-export function groupProblems(warnings: readonly ExportWarning[]): ProblemGroup[] {
+/**
+ * What is said of a file that is nowhere yet because somebody is sending it: before an export that it
+ * can be waited for, and with one (`exported`) why it is not in it. Null for any other problem.
+ */
+export const comingNotice =
+  (project: Project, arriving: ReadonlyMap<ID, Arrival>, exported = false) =>
+  (w: ExportWarning): string | null => {
+    const from = w.reason === 'missing' ? arriving.get(w.assetId) : undefined;
+    const asset = project.assets[w.assetId];
+    if (!from || !asset) return null;
+    return exported
+      ? `${from.who} was still uploading “${asset.name}”, so it is missing from the export.`
+      : `${from.who} is uploading “${asset.name}” (${from.percent}%). Wait for it, or export without it.`;
+  };
+
+/**
+ * Export problems with the clips that share a file and a fault gathered under one sentence. `coming`
+ * has the sentence for a file that is on its way (see `comingNotice`), picture and sound in one.
+ */
+export function groupProblems(
+  warnings: readonly ExportWarning[],
+  coming: (w: ExportWarning) => string | null = () => null,
+): ProblemGroup[] {
   const groups = new Map<string, ProblemGroup>();
   for (const w of warnings) {
-    const key = kindOf(w);
+    const onItsWay = coming(w);
+    const key = onItsWay ? `${w.assetId}|coming` : kindOf(w);
     let g = groups.get(key);
-    if (!g) groups.set(key, (g = { key, message: w.message, places: [], causes: [] }));
+    if (!g) {
+      g = { key, message: onItsWay ?? w.message, places: [], causes: [], ...(onItsWay && { coming: true }) };
+      groups.set(key, g);
+    }
     if (!g.places.some((p) => p.clipId === w.clipId)) g.places.push({ clipId: w.clipId, frame: w.frame });
     if (w.cause && !g.causes.includes(w.cause)) g.causes.push(w.cause);
   }

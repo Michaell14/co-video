@@ -351,7 +351,8 @@ at the same time.
 - Media syncs itself — originals upload in resumable chunks and collaborators stream them
   immediately while a local copy downloads in the background. Until a file has arrived the others
   see who is uploading it and how far it is (“Ada is uploading this, 35%”) in the pool, on its clips
-  and in the viewer. A transfer the network interrupted is tried again by itself, or at once from the
+  and in the viewer. The export dialog says so too, and that one can wait for it: the sentence goes
+  when the file has come. A transfer the network interrupted is tried again by itself, or at once from the
   media pool
 - The top bar says “All changes synced” only when the server has confirmed that it has them, and
   “Syncing…” before that. A connection that has died is noticed within half a minute even when the

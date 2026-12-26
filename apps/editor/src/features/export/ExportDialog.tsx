@@ -30,7 +30,7 @@ import {
   type ExportSettings,
   type ExportWarning,
 } from '@tandem/engine';
-import { usePlayerState, useProject, useServerName, useSession } from '../../session/hooks';
+import { useArriving, usePlayerState, useProject, useServerName, useSession } from '../../session/hooks';
 import { guardLeaving } from '../../session/leaving';
 import { atStart } from '../../session/serverName';
 import { cmd, downloadBlob } from '../../state/commands';
@@ -48,6 +48,7 @@ import { findBlack, type Black } from './black';
 import { BlackNotice } from './BlackNotice';
 import { askEncoder, encodingKey } from './encoder';
 import {
+  comingNotice,
   compoundAt,
   groupProblems,
   hasUnseen,
@@ -99,11 +100,14 @@ const isUnreachable = (w: ExportWarning): boolean => w.reason === 'unreachable';
 function ProblemList({
   warnings,
   project,
+  coming,
   onShow,
 }: {
   warnings: ExportWarning[];
   /** The main timeline: the clips the problems are named by are on it. */
   project: Project;
+  /** What is said of a file that is on its way (see `comingNotice`). */
+  coming: (w: ExportWarning) => string | null;
   /** Go to a clip. Left out while an export is running, when leaving would throw it away. */
   onShow?: (place: ProblemPlace) => void;
 }) {
@@ -120,9 +124,10 @@ function ProblemList({
   };
   return (
     <ul className="exp__problems">
-      {groupProblems(warnings).map((g) => (
+      {groupProblems(warnings, coming).map((g) => (
         <li key={g.key}>
-          <span>{g.message}</span>
+          {/* It is read out once with the notice, and not again at every percent. */}
+          <span aria-live={g.coming && 'off'}>{g.message}</span>
           {g.causes.slice(0, MAX_CAUSES).map((cause) => (
             <span key={cause} className="exp__cause">
               Cause: <span className="mono">{cause}</span>
@@ -189,6 +194,9 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   /** Whether the browser keeps the screen on while the export runs. Null while it has not said. */
   const [awake, setAwake] = useState<boolean | null>(null);
   const abort = useRef<AbortController | null>(null);
+  /** The files that were on their way when the last export began, which it is without. */
+  const [late, setLate] = useState(session.arriving.get);
+  const arriving = useArriving();
   const closed = useRef(false);
   const update = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
   const content = useRef<HTMLDivElement>(null);
@@ -377,6 +385,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     // `faults` says that the thumbnails have news of the files.
     [project, session, span.in, span.out, audioOnly, problems, faults],
   );
+  const coming = comingNotice(project, arriving);
   const blacks = useMemo(
     () => (audioOnly ? [] : findBlack(project, span.in, span.out)),
     [project, span.in, span.out, audioOnly],
@@ -467,6 +476,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     }
 
     session.player?.pause();
+    setLate(session.arriving.get());
     const ctrl = new AbortController();
     abort.current = ctrl;
     setPhase({
@@ -659,7 +669,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               <TriangleAlert />
               <div>
                 <b>This export will have gaps.</b>
-                <ProblemList warnings={phase.warnings} project={project} />
+                <ProblemList
+                  warnings={phase.warnings}
+                  project={project}
+                  coming={comingNotice(project, late, true)}
+                />
                 {gapsAdvice}
               </div>
             </div>
@@ -721,7 +735,12 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               <TriangleAlert />
               <div>
                 <b>The file was written, but not everything is in it.</b>
-                <ProblemList warnings={phase.warnings} project={project} onShow={show} />
+                <ProblemList
+                  warnings={phase.warnings}
+                  project={project}
+                  coming={comingNotice(project, late, true)}
+                  onShow={show}
+                />
                 Pick a timecode to go to that clip.
               </div>
             </div>
@@ -818,7 +837,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             <TriangleAlert />
             <div>
               <b>Not everything can be exported.</b>
-              <ProblemList warnings={gaps} project={project} onShow={show} />
+              <ProblemList warnings={gaps} project={project} coming={coming} onShow={show} />
               Pick a timecode to go to that clip, or export anyway.
               {gaps.some(isUnreachable) && ` ${atStart(server.short)} is asked again every few seconds.`}
             </div>

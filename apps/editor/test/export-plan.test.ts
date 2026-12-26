@@ -11,6 +11,7 @@ import {
 import type { ExportWarning } from '@tandem/engine';
 import type { MissingPart } from '../src/features/timeline/missingParts';
 import {
+  comingNotice,
   describeBitrate,
   groupProblems,
   hasUnseen,
@@ -232,6 +233,41 @@ describe('knownLosses', () => {
     const gone = [warning('pic', 'film', 100)];
     const parts = [lost({ cut: true }), lost({ part: 'sound', clipId: 'snd', cut: true })];
     expect(knownLosses(project, parts, gone).map((w) => w.clipId)).toEqual(['snd']);
+  });
+});
+
+describe('a file that somebody is sending', () => {
+  const project: Project = applyEdits(emptyProject(), [
+    { op: 'addAsset', asset: { ...ASSET_DEFAULTS, id: 'dusk', name: 'dusk.mp4', kind: 'video' } },
+    { op: 'addAsset', asset: { ...ASSET_DEFAULTS, id: 'dawn', name: 'dawn.mp4', kind: 'video' } },
+  ]);
+  const arriving = new Map([['dusk', { who: 'Ada', percent: 35 }]]);
+
+  it('can be waited for, which is said once for its picture and its sound', () => {
+    const found = [
+      warning('c1', 'dusk', 30),
+      warning('c2', 'dusk', 30, { part: 'audio' }),
+      warning('c3', 'dawn', 90),
+    ];
+    const [coming, lost, ...more] = groupProblems(found, comingNotice(project, arriving));
+    expect(more).toEqual([]);
+    expect(coming).toMatchObject({
+      message: 'Ada is uploading “dusk.mp4” (35%). Wait for it, or export without it.',
+      places: [{ clipId: 'c1' }, { clipId: 'c2' }],
+      coming: true,
+    });
+    // The other one nobody is sending: that one is nowhere.
+    expect(lost.message).toBe(found[2].message);
+    expect(lost.coming).toBeUndefined();
+  });
+
+  it('is named as what an export was without, and not as lost', () => {
+    const said = comingNotice(project, arriving, true);
+    expect(said(warning('c1', 'dusk', 30))).toBe(
+      'Ada was still uploading “dusk.mp4”, so it is missing from the export.',
+    );
+    // What is wrong with a file that is here has nothing to do with its upload.
+    expect(said(warning('c1', 'dusk', 30, { reason: 'undecodable' }))).toBeNull();
   });
 });
 
