@@ -13,7 +13,9 @@ import {
   everyClip,
   everySequence,
   getEffectDef,
+  getLook,
   getTransitionDef,
+  isLook,
   resolveFrame,
   secondsToFrames,
   sequenceEnd,
@@ -22,17 +24,21 @@ import {
   framesToSeconds,
   upcomingVideo,
   type EffectDef,
+  type FrameDesc,
+  type ID,
   type Project,
   type TransitionDef,
 } from '@tandem/core';
 import { AudioGraph, type AudioProblem } from './audio/graph';
-import { Compositor, type RenderOptions } from './gl/compositor';
+import { Compositor, type LookTrial, type RenderOptions } from './gl/compositor';
 import { warmNext } from './gl/effectRunner';
 import { MediaLibrary, type MediaResolver } from './media/library';
 import { SourceManager, type UpcomingClip } from './media/sources';
 
 /** At rest, decoders nothing has used for a while are looked for this often (milliseconds). */
 const IDLE_SWEEP_MS = 1000;
+/** How wide `Player.picture` is: the width of the tiles it is for on a screen of two pixels a point. */
+const PICTURE_WIDTH = 192;
 
 export type PreviewQuality = 'auto' | 1 | 0.5 | 0.25;
 
@@ -103,6 +109,10 @@ export class Player {
   private anchorKind: 'audio' | 'perf' = 'perf';
   private lastDrawn = -1;
   private drawn = 0;
+  /** The frame that was drawn last, for `picture`. */
+  private onView: { project: Project; desc: FrameDesc } | null = null;
+  /** The look that is tried on. Kept here since the compositor goes with a lost graphics context. */
+  private trial: LookTrial | null = null;
   /** Playhead at which the clips coming up were last looked for, or -1 when they have to be now. */
   private warmedAt = -1;
   private sweptAt = 0;
@@ -292,8 +302,11 @@ export class Player {
       const transitions = new Set<TransitionDef>();
       for (const clip of everyClip(project)) {
         for (const inst of clip.effects) {
-          const def = getEffectDef(inst.type);
-          if (def) effects.add(def);
+          // A look brings effects of its own.
+          for (const { type } of isLook(inst) ? (getLook(inst.params.look)?.effects ?? []) : [inst]) {
+            const def = getEffectDef(type);
+            if (def) effects.add(def);
+          }
         }
         for (const t of [clip.transIn, clip.transOut]) {
           const def = t ? getTransitionDef(t.type) : undefined;
@@ -587,7 +600,47 @@ export class Player {
   }
 
   private renderOptions(): RenderOptions {
-    return { falseColor: this.state.falseColor, fast: this.state.playing };
+    return { falseColor: this.state.falseColor, fast: this.state.playing, trial: this.trial };
+  }
+
+  /**
+   * Show `clips` as if they had been given the look `look`, or as they are without one when it is
+   * null. Only this preview shows it: nothing is written, nobody else sees it and no export holds it.
+   * A clip that has a look already shows the other one as strong as its own is, as `withLook` would
+   * have it. The clips are those of the timeline that is open.
+   *
+   * It lasts until `endTry`, which whoever began it has to call; another `tryLook` replaces it.
+   */
+  tryLook(clips: Iterable<ID>, look: string | null): void {
+    this.trial = { clips: new Set(clips), look };
+    this.dirty = true;
+  }
+
+  /** Show every clip with its own look again. */
+  endTry(): void {
+    if (!this.trial) return;
+    this.trial = null;
+    this.dirty = true;
+  }
+
+  /**
+   * The frame that was drawn last, 192 pixels wide and as the viewer shows it, but with the clips
+   * `bare` without their look: what a look that is chosen for them would be put over. Nothing of it
+   * is seen. Null while that cannot be said: nothing has been drawn yet, a picture in the frame is
+   * still being fetched, there is nothing in the frame, or the graphics card is not to be had. It
+   * may be had after the next frame that is drawn (`drawnFrames`).
+   */
+  async picture(bare: Iterable<ID>): Promise<ImageData | null> {
+    if (!this.onView || this.disposed) return null;
+    const { project, desc } = this.onView;
+    const trial: LookTrial = { clips: new Set(bare), look: null };
+    return this.compositor.picture(
+      project,
+      desc,
+      this.sources,
+      { ...this.renderOptions(), trial },
+      PICTURE_WIDTH,
+    );
   }
 
   private tick = (): void => {
@@ -643,6 +696,7 @@ export class Player {
     const desc = resolveFrame(this.project, display);
     void this.sources.prepare(this.project, desc, false);
     const st = this.compositor.render(this.project, desc, this.sources, this.renderOptions());
+    this.onView = { project: this.project, desc };
     this.drawn++;
     this.sources.collect();
     const now = performance.now();

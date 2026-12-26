@@ -182,6 +182,28 @@ void main() {
     texture(u_tex, v_uv - d) + texture(u_tex, v_uv + u_spread));
 }`;
 
+/** One picture on its way to another. Both are premultiplied, so what is clear in both stays clear. */
+export const MIX_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform sampler2D u_from;
+uniform sampler2D u_to;
+uniform float u_amount;
+void main() { outColor = mix(texture(u_from, v_uv), texture(u_to, v_uv), u_amount); }`;
+
+/** A picture with `u_light` of its light, as much of it there as before. */
+export const BACKDROP_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform sampler2D u_tex;
+uniform float u_light;
+void main() {
+  vec4 c = texture(u_tex, v_uv);
+  outColor = vec4(c.rgb * u_light, c.a);
+}`;
+
 export const BLEND_MODE_IDS: Record<string, number> = {
   normal: 0,
   multiply: 1,

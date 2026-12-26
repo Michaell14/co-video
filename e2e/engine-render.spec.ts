@@ -1079,6 +1079,76 @@ test.describe('render engine: effect library', () => {
     // Color Overlay tints the picture instead of replacing it with a white tile.
     expect(Math.max(...r.fill) - Math.min(...r.fill)).toBeGreaterThan(40);
   });
+
+  test('an effect that shows nothing yet says so, and so does one that can leave holes in a picture', async ({
+    page,
+  }) => {
+    await openLab(page);
+    const r = await page.evaluate(() => {
+      const { lab } = window as any;
+      const { core, engine } = lab;
+      const [W, H] = [160, 90];
+      const sample = new OffscreenCanvas(W, H);
+      const g = sample.getContext('2d')!;
+      const sky = g.createLinearGradient(0, 0, 0, H);
+      sky.addColorStop(0, '#1b2a6b');
+      sky.addColorStop(0.55, '#e0568a');
+      sky.addColorStop(1, '#ffb347');
+      g.fillStyle = sky;
+      g.fillRect(0, 0, W, H);
+      g.fillStyle = '#00c800';
+      g.fillRect(100, 20, 40, 40);
+      g.fillStyle = '#000';
+      g.fillRect(20, 20, 40, 40);
+      const gl = new OffscreenCanvas(W, H).getContext('webgl2')!;
+      const glx = new engine.Glx(gl, false);
+      const upload = () => {
+        const tex = glx.createTexture();
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, sample);
+        return { tex, before: g.getImageData(0, 0, W, H).data };
+      };
+      const filled = upload();
+      // With nothing around it, where a shadow or an outline is seen.
+      g.clearRect(0, 0, W, 10);
+      g.clearRect(0, 0, 10, H);
+      g.clearRect(0, H - 10, W, 10);
+      g.clearRect(W - 10, 0, 10, H);
+      const alone = upload();
+      const draw = ({ tex, before }: typeof filled, def: any, values: object): Uint8Array => {
+        const params = core.resolveParams(def.params, { ...core.defaultParams(def.params), ...values });
+        const from = { tex, width: W, height: H };
+        const at = { px: (H / 1080) * 4, time: 0.6, frame: 14, seed: 0.37, lumaW: [0.2126, 0.7152, 0.0722] };
+        const out = engine.runEffect(glx, def, params, from, at);
+        const px = new Uint8Array(W * H * 4);
+        if (!out) return px.map((_, i) => before[i]);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, out.fbo);
+        gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        glx.release(out);
+        return px;
+      };
+      const idle: string[] = [];
+      const holes: string[] = [];
+      for (const def of core.EFFECTS) {
+        if ([filled, alone].every((s) => draw(s, def, {}).every((v, i) => v === s.before[i])))
+          idle.push(def.id);
+        if (def.space === 'frame') continue;
+        // As it is added, as its tile shows it, and with every control moved up.
+        const far: Record<string, unknown> = {};
+        for (const q of def.params)
+          if (q.type === 'float') far[q.key] = q.min + (q.max - q.min) * 0.6;
+          else if (q.type === 'angle') far[q.key] = 30;
+          else if (q.type === 'bool') far[q.key] = !q.default;
+        const shots = [{}, def.preview ?? {}, far].map((values) => draw(filled, def, values));
+        if (shots.some((px) => px.some((v, i) => i % 4 === 3 && v < 250))) holes.push(def.id);
+      }
+      const said = (flag: string) => core.EFFECTS.filter((e: any) => e[flag]).map((e: any) => e.id);
+      return { idle, neutral: said('neutral'), holes, clears: said('clears') };
+    });
+    expect(r.neutral).toEqual(r.idle);
+    expect(r.idle).toHaveLength(5);
+    expect(r.clears).toEqual(r.holes);
+    expect(r.holes).toHaveLength(7);
+  });
 });
 
 test.describe('render engine: losing the graphics context', () => {

@@ -71,6 +71,7 @@ describe('the looks', () => {
       for (const { type, params } of effects) {
         const def = getEffectDef(type)!;
         expect(def, `${id}: ${type}`).toBeDefined();
+        expect(def.clears, `${id}: ${type} leaves holes in the picture`).toBeUndefined();
         expect(Object.keys(params).sort(), `${id}: ${type}`).toEqual(
           Object.keys(defaultParams(def.params)).sort(),
         );
