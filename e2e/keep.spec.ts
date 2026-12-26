@@ -151,6 +151,12 @@ test.describe('two tabs with the same project', () => {
 
     // Opening the project a third time tidies nothing away from under the two that have it open.
     await other.evaluate(() => (window as any).tandem.cmd.undo());
+    // Until this tab has heard that no clip uses the file any more, it asks before it removes it.
+    const used = () =>
+      page.evaluate(() =>
+        Object.values((window as any).tandem.session.store.get().clips).some((c: any) => c.type === 'image'),
+      );
+    await expect.poll(used).toBe(false);
     await page.locator('.asset').click();
     await page.keyboard.press('Delete');
     await expect.poll(() => files(other)).toEqual([]);
