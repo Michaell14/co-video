@@ -35,6 +35,8 @@ import {
   type ProjectStore,
 } from '@tandem/core';
 import { usesIn } from '../features/timeline/compoundChips';
+import { takenBy } from '../session/news';
+import type { RemotePeer } from '../session/presence';
 import { toast } from '../ui/core';
 import { clampPpf, useUI, type SeqLevel } from './ui';
 import { getTimelineWidth, revealedScroll, revealMargin } from './view';
@@ -66,8 +68,12 @@ export interface SequenceHost {
     setRange(range: MarkedRange | null): void;
     pause?(): void;
   } | null;
-  readonly peers?: { get(): readonly (Followed & { clientId: number })[] };
+  readonly peers?: {
+    get(): readonly (Followed & { clientId: number } & Partial<Pick<RemotePeer, 'user' | 'role' | 'news'>>)[];
+  };
   readonly canEdit?: boolean;
+  /** Who this person is: they can have the project open in another tab as well. */
+  readonly self?: { readonly id: string };
 }
 
 /** The sequence a step of the path was gone into from. */
@@ -327,11 +333,14 @@ export function goToPeer(host: SequenceHost, peer: Followed): boolean {
 }
 
 /**
- * What is said when a compound clip that was open is no more. Someone who follows another person
- * is where that person is, on the main timeline or not, and is told so by the viewer.
+ * What is said when a compound clip that was open is no more, and who removed it where that is
+ * known. Someone who follows another person is where that person is, on the main timeline or not,
+ * and is told so by the viewer.
  */
-export const removedNotice = (name: string | undefined, following = false): string => {
-  const gone = `${name ?? 'The compound clip'} was removed.`;
+export const removedNotice = (name: string | undefined, following = false, who?: string): string => {
+  const gone = who
+    ? `${who} removed ${name ? `“${name}”` : 'the compound clip'}.`
+    : `${name ?? 'The compound clip'} was removed.`;
   return following ? gone : `${gone} You are back on the main timeline.`;
 };
 
@@ -396,9 +405,11 @@ export function followSequences(host: SequenceHost): () => void {
     host.player?.setRange(first.range);
     host.player?.seek(first.frame);
     const { following } = useUI.getState();
-    const peer = host.peers?.get().find(({ clientId }) => clientId === following);
+    const peers = host.peers?.get() ?? [];
+    const peer = peers.find(({ clientId }) => clientId === following);
     if (peer) goToPeer(host, peer);
-    toast(removedNotice(name, !!peer));
+    const by = takenBy(peers, gone.seq)?.user;
+    toast(removedNotice(name, !!peer, by && by.id !== host.self?.id ? by.name : undefined));
   });
 }
 

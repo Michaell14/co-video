@@ -21,6 +21,7 @@ import {
   type ControlMessage,
   type DocKind,
   type Edit,
+  type PresenceNews,
   type PresenceState,
   type PresenceUser,
   type Project,
@@ -36,6 +37,9 @@ import {
   selectedElsewhere,
   showsTheSame,
 } from '../state/sequences';
+import { watchReplaced } from '../state/replaced';
+import { watchTaken } from '../state/takenAway';
+import { noticeOf, trackChanges } from '../state/told';
 import { useUI, type SeqLevel } from '../state/ui';
 import { confirm } from '../ui/confirm';
 import { toast } from '../ui/core';
@@ -53,12 +57,15 @@ import {
   type Server,
   type Trouble,
 } from './api';
-import { deletions } from './deletions';
-import { DeviceCopy } from './deviceCopy';
-import type { Kept } from './docStorage';
+import { moveDrafts } from '../features/collab/drafts';
 import { retimeView, withFrameRate } from '../features/inspector/frameRate';
 import { assetsUsedBy } from '../features/library/pool';
 import { TimelineMedia } from '../features/timeline/mediaCache';
+import { Arriving } from './arriving';
+import { deletions } from './deletions';
+import { Departed } from './departed';
+import { DeviceCopy } from './deviceCopy';
+import type { Kept } from './docStorage';
 import { guardLeaving, type Stake } from './leaving';
 import type { ProjectLink } from './links';
 import { broughtBack, LostAssets } from './lostAssets';
@@ -74,11 +81,14 @@ import {
   type Whereabouts,
 } from './place';
 import { fitPoster } from './poster';
+import { News, type Item } from './news';
+import { Outgoing } from './outgoing';
 import { displayName, PeerList, published } from './presence';
 import { arrived, createProject, deleteLocalProject, deleteMoved, mergeStored, storedDoc } from './projects';
 import { getUser, isPoster, ownsProject, registry, setUser, type ProjectEntry } from './registry';
 import { availabilityOf, tooLargeNotice, turnedAwayNotice } from './saving';
 import { makeInvite } from './invite';
+import { Live } from './live';
 import { COPIES_OF_OTHERS_MAX, withinRoom } from './roomHere';
 import { atStart, cannotReach, nameServer, type ServerName } from './serverName';
 import { NEEDS_NEWER_VERSION, SyncProvider, type SyncStatus } from './sync';
@@ -281,9 +291,17 @@ export class Session {
   readonly awareness: Awareness;
   /** The other people in the project. */
   readonly peers: PeerList;
+  /** Those of them who left a moment ago, and may be back in another. */
+  readonly departed: Departed;
+  /** The files others are sending to the server right now. */
+  readonly arriving: Arriving;
+  /** What each of them did to the project that the others are to know. */
+  private readonly news: News;
   readonly media: MediaStore;
   /** Filmstrip and waveform caches for the timeline. */
   readonly thumbs: TimelineMedia;
+  /** Whether the server has said that it has everything this client made, of the project and its comments. */
+  readonly settled = new Live(false);
   /** The token this session talks to the server with. */
   token: string | null = null;
   /** Called when the local copy was thrown away and the project has to be opened afresh. */
@@ -395,6 +413,12 @@ export class Session {
   /** Notices of that kind already shown: each is said once, not at every attempt to connect. */
   private readonly told = new Set<string>();
   private readonly transfers: TransferQueue;
+  /** What the others are told of the files this person sends. */
+  private readonly outgoing = new Outgoing({
+    status: (id) => this.media.get(id),
+    there: (id) => !!this.store.get().assets[id]?.uploaded,
+    say: (uploads) => this.setPresence({ uploads }),
+  });
   /** Assets the server is known to hold, to notice the moment it holds one more. */
   private readonly uploaded = new Set<string>();
   /**
@@ -409,10 +433,26 @@ export class Session {
   private constructor(readonly id: string) {
     this.letGo = holdOpen(id);
     this.store = new ProjectStore(this.doc);
+    // What somebody adds to either document is signed with one number, the one presence goes by, so
+    // the others can tell who did it (`authorOf`).
+    this.reviewDoc.clientID = this.doc.clientID;
     this.review = new ReviewStore(this.reviewDoc);
     this.lostAssets = new LostAssets(this.store);
     this.awareness = new Awareness(this.doc);
     this.peers = new PeerList(this.awareness);
+    this.departed = new Departed(this.peers);
+    this.arriving = new Arriving(this.peers);
+    this.news = new News(
+      this.peers,
+      (news) => {
+        // Not with the rest a moment later: it is to be there before what it is about. And without
+        // the rest, which can come of that change: whoever follows this person out of a compound
+        // clip before they hear that it was removed is never told that it was.
+        this.presence = { ...this.presence, news };
+        this.announce();
+      },
+      (who, item) => this.showNews(who, item),
+    );
     this.media = new MediaStore(id);
     this.thumbs = new TimelineMedia(this.previewResolver());
     this.transfers = new TransferQueue((t) =>
@@ -673,13 +713,14 @@ export class Session {
       // Only those who are here can move a clip, so the choice is made among them: this session, the
       // other tabs that have the project open and everyone presence shows with a role that edits.
       const editors = this.peers.get().filter((peer) => canEdit(peer.role));
+      const was = this.store.get();
       const moved = this.store.resolveOverlaps([
         this.doc.clientID,
         ...(this.device?.tabs.others ?? []),
         ...editors.map((peer) => peer.clientId),
       ]);
-      if (moved === 1) toast('A clip that landed on another clip was moved to a free track.');
-      else if (moved > 1) toast(`${moved} clips that landed on other clips were moved to free tracks.`);
+      // One session moves them, and everybody who edits is told: it may be the clip of any of them.
+      if (moved) this.tell({ kind: 'moved', ids: trackChanges(was, this.store.get()) });
     }, OVERLAPS_SETTLE_MS);
   }
 
@@ -746,6 +787,7 @@ export class Session {
         this.store.commit([{ op: 'updateAsset', id: assetId, patch: { uploaded: true } }], {
           undoable: false,
         });
+        this.outgoing.look();
       }
     };
     this.media.onLocal = (assetId) => this.refreshMedia(assetId);
@@ -780,6 +822,9 @@ export class Session {
       // After the session's own: by the time a compound clip that went takes the person back to
       // the main timeline, the player has the view the store fell back to.
       followSequences(this),
+      watchTaken(this),
+      watchReplaced(this),
+      this.media.subscribe(this.outgoing.look),
       useUI.subscribe((s, prev) => {
         if (s.preview !== prev.preview) this.pushProjectToPlayer();
         if (s.selection !== prev.selection) {
@@ -1535,9 +1580,10 @@ export class Session {
   /**
    * Merge both documents, as this session has them, into what is stored under another id. When this
    * device cannot store that, the session that opens the project there gets it from this page's
-   * memory, and has the server to give it to.
+   * memory, and has the server to give it to. Drafts go along.
    */
   private async carryDocs(to: string): Promise<void> {
+    moveDrafts(this.id, to);
     try {
       await mergeStored(to, 'project', this.doc);
       await mergeStored(to, 'review', this.reviewDoc);
@@ -1742,6 +1788,7 @@ export class Session {
           this.onRoomStatus(kind, status);
         },
         onSynced: () => this.onRoomSynced(kind),
+        onSettled: () => this.settled.set(!!this.providers.length && this.providers.every((p) => p.settled)),
         onControl: (msg) => this.onControl(kind, msg),
         onRefused: () => void this.whyRefused(kind),
         onDisplaced: () => this.waitFor(kind, DISPLACED),
@@ -1782,6 +1829,7 @@ export class Session {
     const rooms = this.providers;
     this.providers = [];
     for (const p of rooms) p.destroy();
+    this.settled.set(false);
     this.media.setRemote(null);
     if (isHosted()) this.setMeta({ contact: false });
     this.turnedDown.clear();
@@ -2093,6 +2141,10 @@ export class Session {
     this.stopFollowingServer();
     this.meta.player?.dispose();
     for (const p of this.providers) p.destroy();
+    this.departed.destroy();
+    this.arriving.destroy();
+    this.outgoing.destroy();
+    this.news.destroy();
     this.peers.destroy();
     this.awareness.destroy();
     // What is under way comes to its end. Until then the files of the project are in use, and other
@@ -2188,11 +2240,58 @@ export class Session {
    * loaded over it. Every such replacement goes through here, because more than the document has
    * to come out right. It is one undo step; where the frame rate changes with it, comments and
    * this device's view follow, as they do for a rate set in the project settings; and media the
-   * server already holds stays known as uploaded, whatever the incoming project remembers.
+   * server already holds stays known as uploaded, whatever the incoming project remembers. Everybody
+   * else in the project is told who did it: with the version of this name, or with a project file.
    */
-  replaceProject(next: Project): void {
+  replaceProject(next: Project, version?: string): void {
     const project = keepUploads(next, this.store.get());
+    // Told first: whoever misses a clip after that knows what it went with (`watchTaken`).
+    this.tell(
+      version === undefined
+        ? { kind: 'replaced', name: next.settings.name }
+        : { kind: 'restored', name: version },
+    );
     withFrameRate(this, () => this.store.replaceAll(project));
+  }
+
+  /**
+   * Resolves true once the server has everything this person made, and false when it has not said
+   * so within `ms`, or the project is closed before that.
+   */
+  whenSettled(ms: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const done = (): void => {
+        const settled = this.settled.get();
+        clearTimeout(timer);
+        stop();
+        this.closing.signal.removeEventListener('abort', done);
+        resolve(settled);
+      };
+      const timer = setTimeout(done, ms);
+      const stop = this.settled.subscribe(done);
+      this.closing.signal.addEventListener('abort', done);
+      if (this.settled.get() || this.destroyed) done();
+    });
+  }
+
+  /** Let everybody in the project know of something this person did, once, and this person too. */
+  private tell(item: Item): void {
+    this.showNews(null, this.news.tell(item));
+  }
+
+  /** Tell whoever has `ids` in hand that this person took them away: see `watchTaken`. */
+  took(ids: string[]): void {
+    this.news.tell({ kind: 'took', ids });
+  }
+
+  /** This person, as the others know them: by the same id in every tab. */
+  get self(): PresenceUser {
+    return this.meta.user;
+  }
+
+  private showNews(who: string | null, item: PresenceNews): void {
+    const notice = noticeOf(this, who, item);
+    if (notice) toast(notice.text, 'info', notice.action);
   }
 
   // ────────────────────────────────────────────────────────────── player ──
@@ -2248,16 +2347,19 @@ export class Session {
   setPresence(patch: Partial<PresenceState>): void {
     Object.assign(this.pendingPresence, patch);
     if (this.presenceTimer || this.destroyed) return;
-    this.presenceTimer = setTimeout(() => {
-      this.presenceTimer = null;
-      // Someone on the main timeline says nothing about it, as a client from before there were
-      // compound clips does not.
-      const { seq, ...rest } = { ...this.presence, ...this.pendingPresence };
-      this.presence = seq === undefined ? rest : { ...rest, seq };
-      this.pendingPresence = {};
-      this.announce();
-    }, 80);
+    this.presenceTimer = setTimeout(this.announcePending, 80);
   }
+
+  private announcePending = (): void => {
+    if (this.presenceTimer) clearTimeout(this.presenceTimer);
+    this.presenceTimer = null;
+    // Someone on the main timeline says nothing about it, as a client from before there were
+    // compound clips does not.
+    const { seq, ...rest } = { ...this.presence, ...this.pendingPresence };
+    this.presence = seq === undefined ? rest : { ...rest, seq };
+    this.pendingPresence = {};
+    this.announce();
+  };
 
   private announce(): void {
     if (!this.destroyed) this.awareness.setLocalState(published(this.presence));
@@ -2312,6 +2414,11 @@ export class Session {
 
   /** Hand an imported file to the media store, and say so if the device cannot keep it. */
   private keep(asset: Asset, file: File): void {
+    // Said ahead of the file's card in the pool, which would show as offline until the upload begins.
+    if (this.media.connected) {
+      this.outgoing.bring(asset.id);
+      this.announcePending();
+    }
     void this.media.import(asset.id, file).then((result) => {
       if (result === 'saved' || !this.store.get().assets[asset.id]) return;
       if (result === 'changed') {
@@ -2428,6 +2535,7 @@ export class Session {
     };
     const downloads = queue.flatMap((t) => (t.kind === 'download' ? [t.assetId] : []));
     const copied = withinRoom(downloads, p.assets, isHere, most);
+    this.outgoing.want(queue.filter((t) => t.kind === 'upload').map((t) => t.assetId));
     this.transfers.want(queue.filter((t) => t.kind !== 'download' || copied.has(t.assetId)));
   }
 

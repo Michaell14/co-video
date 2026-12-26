@@ -11,11 +11,35 @@ import { refuseEdit } from '../../state/access';
 import { confirm } from '../../ui/confirm';
 import { Button, Dialog, TextField, toast } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
+import { namesIn, othersHere } from './people';
 import './collab.css';
 
 /** When a version was saved: the day, and the time to the minute. */
 const savedAt = (time: number): string =>
   new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+/** How long restoring waits for the server to have the last changes of this person. */
+const SETTLE_MS = 8000;
+/** As long as the server lets the name of a version be. */
+const MAX_VERSION_NAME = 200;
+
+/**
+ * What the project is saved as before the version `name` takes its place. Going back and forth
+ * restores what was itself saved like this, and does not make the name longer each time.
+ */
+export const beforeRestoring = (name: string): string => {
+  const said = (what: string) => `Before restoring “${what}”`;
+  if (name.startsWith('Before restoring ')) return 'Before restoring an earlier state';
+  return said(name.slice(0, MAX_VERSION_NAME - said('').length));
+};
+
+/** What restoring does, and to whom of the people who are here. */
+export const restoreQuestion = (others: readonly string[]): string =>
+  'The project as it is now is saved as a version first, and then replaced for everyone in it. ' +
+  (others.length
+    ? `${namesIn(others)} ${others.length === 1 ? 'is' : 'are'} here right now and will be told that it was you. `
+    : '') +
+  'You can undo it.';
 
 export function VersionsDialog({ onClose }: { onClose: () => void }) {
   const session = useSession();
@@ -71,24 +95,41 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
 
   const restore = async (v: VersionInfo) => {
     if (!token || !server) return;
+    const others = othersHere(session.peers.get(), meta.user.id);
     const go = await confirm({
       title: `Restore “${v.name}”?`,
-      message: 'The current state of the project is replaced for everyone in it. You can undo it.',
+      message: restoreQuestion(others),
       confirmLabel: 'Restore version',
     });
     if (!go) return;
     setRestoring(v.id);
     try {
       const data = await server.versionData(session.id, token, v.id);
+      const project = projectOfVersion(data);
       // The question stood and the version was fetched: the project may no longer take edits
       // from this person, and then nothing was restored.
-      if (!session.canEdit) {
-        refuseEdit(session.getMeta(), 'error');
+      const refused = (): boolean => {
+        if (!session.canEdit) refuseEdit(session.getMeta(), 'error');
+        return !session.canEdit;
+      };
+      if (refused()) return;
+      // What is replaced is saved first, and it is the server's copy that is saved: what was made
+      // here a moment ago has to be in it. Without that nothing is replaced.
+      if (!(await session.whenSettled(SETTLE_MS))) {
+        toast('Nothing was restored: your last changes have not reached the server yet. Try again.', 'error');
         return;
       }
+      try {
+        await server.saveVersion(session.id, token, beforeRestoring(v.name), meta.user.name);
+      } catch (err) {
+        const why = whyFailed(err, where, 'Could not save version');
+        toast(`Nothing was restored, for the project as it is now could not be saved first. ${why}`, 'error');
+        return;
+      }
+      if (refused()) return;
       // All of the version takes the place of all of the project, whichever timeline is open.
-      session.replaceProject(projectOfVersion(data));
-      toast(`Restored “${v.name}”`, 'success');
+      session.replaceProject(project, v.name);
+      toast(`Restored “${v.name}”. The project as it was before is kept as a version.`, 'success');
       onClose();
     } catch (err) {
       toast(whyFailed(err, where, 'Could not restore version'), 'error');

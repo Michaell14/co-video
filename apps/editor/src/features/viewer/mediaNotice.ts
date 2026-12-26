@@ -11,14 +11,17 @@ import {
   type Project,
 } from '@tandem/core';
 import { decoderGap, type DecoderGap } from '@tandem/engine';
+import type { Arrival } from '../../session/arriving';
+import { arrivalNotice } from '../../state/media';
 import { inside } from '../collab/place';
 import { undecodable } from '../library/fault';
 
 /**
  * Why a file has no picture to give: it is on neither this device nor the server, it was on this
- * device and can no longer be read, or this page cannot decode it.
+ * device and can no longer be read, this page cannot decode it, or somebody else is sending it at
+ * this moment.
  */
-export type PictureFault = 'offline' | 'unreadable' | 'undecodable';
+export type PictureFault = 'offline' | 'unreadable' | 'undecodable' | Arrival;
 
 export interface MissingPicture {
   /** What the file is called. */
@@ -94,12 +97,16 @@ function missingFrom(
  * the page has no video decoder at all (`gap`): the words are those the pool and the inspector use.
  */
 export const pictureNotice = (
-  missing: Pick<MissingPicture, 'name' | 'why'>,
+  missing: Pick<MissingPicture, 'name' | 'why'> & Partial<Pick<MissingPicture, 'within'>>,
   gap: DecoderGap | null = decoderGap('video'),
-): string =>
-  missing.why === 'undecodable'
+): string => {
+  // How far a file has got comes last, after the compound clip it is in.
+  if (typeof missing.why === 'object')
+    return arrivalNotice(missing.why, `${missing.name}${inside(missing.within)}`);
+  return missing.why === 'undecodable'
     ? undecodable(missing.name, 'video', gap)
     : `Media offline: ${missing.name}${missing.why === 'unreadable' ? ' can no longer be read' : ''}`;
+};
 
 /** What is added to that line for a file inside a compound clip: which one it is in. */
 export const pictureWithin = (missing: Pick<MissingPicture, 'within'>): string => inside(missing.within);

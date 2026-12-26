@@ -405,17 +405,21 @@ describe('how much is looked through to put files in order', () => {
       { op: 'addClip', clip: makeClip('video', 'v', { assetId: 'near', start: 90, duration: 30 }) },
     ]);
     const want = vi.fn<(wanted: Transfer[]) => void>();
+    const told = vi.fn<(files: string[]) => void>();
     const session = Object.assign(Object.create(Session.prototype) as object, {
       store: { get: () => p },
       media: { connected: true, get: (id: string) => ({ local: id !== 'near', downloading: null }) },
       meta: { player: { getFrame: () => 100 }, role: 'owner', newer: false },
       notHeld: new Set<string>(),
       transfers: { want },
+      outgoing: { want: told },
     });
     (session as unknown as { syncMedia(): void }).syncMedia();
     expect(want.mock.calls.map(([wanted]) => wanted.map((t) => `${t.kind} ${t.assetId}`))).toEqual([
       ['check near', 'upload far', 'upload deep', 'upload pool'],
     ]);
+    // The others are told of what goes up, and of what waits for its turn as well.
+    expect(told.mock.calls).toEqual([[['far', 'deep', 'pool']]]);
   });
 });
 
@@ -459,6 +463,7 @@ describe('copies of the files of a project', () => {
         meta: { player: null, role: 'viewer', newer: false },
         notHeld: new Set<string>(),
         transfers: { want },
+        outgoing: { want: vi.fn() },
       });
       Object.defineProperty(session, 'whereabouts', { value: { whose, by: null } });
       (session as unknown as { syncMedia(): void }).syncMedia();

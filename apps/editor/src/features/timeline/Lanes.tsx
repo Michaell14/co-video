@@ -2,6 +2,7 @@ import {
   AudioLines,
   Blend,
   CircleAlert,
+  CloudUpload,
   Copy,
   FileWarning,
   Film,
@@ -68,7 +69,7 @@ import {
   type RampShape,
 } from '@tandem/core';
 import { decoderGap } from '@tandem/engine';
-import { usePeers, useProject, useSession, useSessionMeta } from '../../session/hooks';
+import { useArriving, usePeers, useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { cmd, effectiveSelection, revealFrame, withMarkers } from '../../state/commands';
 import {
   copyNotes,
@@ -81,10 +82,12 @@ import {
   type Cut,
   type RippleSpan,
 } from '../../state/edits';
-import { mediaAvailable } from '../../state/media';
+import type { Arrival } from '../../session/arriving';
+import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { commit } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { shortcutOf, spaceOperates } from '../../state/shortcuts';
+import { lettingGo } from '../../state/takenAway';
 import { useUI } from '../../state/ui';
 import { cx, openContextMenu, tip, toast, type MenuEntry } from '../../ui/core';
 import { insideRect, onDrop, refuseDrop, useDrag, type DragPayload } from '../../ui/dnd';
@@ -100,12 +103,13 @@ import {
   type CompoundFacts,
 } from './compoundChips';
 import { compoundFit, compoundRefusal } from './compoundDrop';
-import { filesOf, lacksFile, sameInside } from './compoundLook';
+import { arrivalFor, filesOf, lacksFile, sameInside } from './compoundLook';
 import { describeClip, describePlace, describeSelection, rampSpeeds } from './describe';
 import { EdgeScroller, laneAxis, timeAxis } from './edgeScroll';
 import { keyframeRange, keyframeTimes, moveKeyframes, removeKeyframes } from './keyframes';
 import { drawLane } from './laneCanvas';
 import {
+  ARRIVAL_MIN_W,
   clipAt,
   clipWidth,
   LABEL_MIN_W,
@@ -147,6 +151,7 @@ const CHIP_ICONS: Record<ChipId, typeof Film> = {
   deep: TriangleAlert,
   part: TriangleAlert,
   offline: CircleAlert,
+  arriving: CloudUpload,
   undecodable: FileWarning,
   overlap: Layers2,
   silent: VolumeX,
@@ -402,7 +407,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
   /** The fade handle that is held, and whether it has been taken anywhere yet. */
   const [fading, setFading] = useState<{ id: ID; side: 'in' | 'out'; moved: boolean } | null>(null);
   const selectedSet = useMemo(() => new Set(selection), [selection]);
-  const offline = useOfflineAssets(live.assets);
+  const { offline, awaited } = useAwayAssets(live.assets);
   useSyncExternalStore(session.thumbs.subscribeFaults, session.thumbs.getFaultsVersion);
   // Empty unless two people placed clips on the same frames at the same moment.
   const overlapping = useMemo(() => overlappingClips(live), [live.clips, live.tracks]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1182,6 +1187,16 @@ export function Lanes({ lanes, height, width, live }: Props) {
     endDrop();
     hover();
   };
+  // What is dragged can be taken away by somebody else meanwhile. Who did is said by the watch.
+  useEffect(() =>
+    lettingGo({
+      ids: () => {
+        const d = drag.current;
+        return d ? ('ids' in d ? d.ids : 'id' in d ? [d.id] : []) : [];
+      },
+      letGo: () => finish(null, true),
+    }),
+  );
   const shown = useRef(live.seq);
   useLayoutEffect(() => {
     if (shown.current === live.seq) return;
@@ -1801,6 +1816,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
                 const missing = compound
                   ? lacksFile(live, c, offline)
                   : !!c.assetId && (!live.assets[c.assetId] || offline.has(c.assetId));
+                const arrival = missing ? null : arrivalFor(live, c, awaited);
                 const undecodable = compound
                   ? cannotDecode(live, c)
                   : !!fault && (c.type === 'audio' ? fault.sound : fault.picture);
@@ -1827,6 +1843,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
                     fading={fading?.id === c.id ? fading.side : null}
                     fadeMoved={fading?.id === c.id && fading.moved}
                     missing={missing}
+                    arrival={arrival}
                     undecodable={undecodable}
                     soundLost={lost?.lost ?? null}
                     soundLostAt={lost?.frame ?? null}
@@ -1913,24 +1930,42 @@ export function Lanes({ lanes, height, width, live }: Props) {
 }
 
 /**
- * The assets whose file cannot be had right now (see `mediaAvailable`). The set is the same object
- * for as long as it holds the same assets: the status of the media changes with every step of an
- * upload, and the lanes are painted again only when what they show does.
+ * The assets whose file cannot be had right now (see `mediaAvailable`): those that are offline, and
+ * those that somebody is sending, with who does and how far they are. With the latter nothing is
+ * wrong. Each is the same object for as long as it holds the same: the status of the media changes
+ * with every step of an upload, and the lanes are painted again only when what they show does.
  */
-function useOfflineAssets(assets: Project['assets']): ReadonlySet<ID> {
+function useAwayAssets(assets: Project['assets']): {
+  offline: ReadonlySet<ID>;
+  awaited: ReadonlyMap<ID, Arrival>;
+} {
   const session = useSession();
   const { shared } = useSessionMeta();
+  const arriving = useArriving();
   const version = useSyncExternalStore(session.media.subscribe, session.media.getVersion);
-  const last = useRef<ReadonlySet<ID>>(new Set());
+  const last = useRef({ offline: new Set<ID>(), awaited: new Map<ID, Arrival>() });
   return useMemo(() => {
-    const now = new Set<ID>();
+    const offline = new Set<ID>();
+    const awaited = new Map<ID, Arrival>();
     for (const a of Object.values(assets)) {
-      if (a.kind !== 'lut' && !mediaAvailable(a, session.media.get(a.id), shared)) now.add(a.id);
+      if (a.kind === 'lut' || mediaAvailable(a, session.media.get(a.id), shared)) continue;
+      const arrival = arriving.get(a.id);
+      if (arrival) awaited.set(a.id, arrival);
+      else offline.add(a.id);
     }
-    const same = now.size === last.current.size && [...now].every((id) => last.current.has(id));
-    if (!same) last.current = now;
+    const was = last.current;
+    last.current = {
+      offline:
+        offline.size === was.offline.size && [...offline].every((id) => was.offline.has(id))
+          ? was.offline
+          : offline,
+      awaited:
+        awaited.size === was.awaited.size && [...awaited].every(([id, a]) => was.awaited.get(id) === a)
+          ? was.awaited
+          : awaited,
+    };
     return last.current;
-  }, [assets, shared, version, session]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [assets, arriving, shared, version, session]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 // ───────────────────────────────────────────────────────────────── menus ──
@@ -2297,6 +2332,8 @@ interface ClipViewProps {
   fadeMoved: boolean;
   /** The media is not in the project any more, or its file is on neither this device nor the server. */
   missing: boolean;
+  /** Somebody else is sending that file, or one inside this compound clip, at this moment. */
+  arrival: Arrival | null;
   /** What the clip shows of its media cannot be decoded on this page. */
   undecodable: boolean;
   /** The preview played the clip without a part of its sound, which would not decode. */
@@ -2336,6 +2373,7 @@ const ClipView = memo(function ClipView({
   fading,
   fadeMoved,
   missing,
+  arrival,
   undecodable,
   soundLost,
   soundLostAt,
@@ -2378,6 +2416,7 @@ const ClipView = memo(function ClipView({
         settings,
         {
           offline: missing,
+          arrival,
           undecodable,
           gap,
           soundLost: soundLost && { lost: soundLost, frame: soundLostAt },
@@ -2414,6 +2453,7 @@ const ClipView = memo(function ClipView({
           width={w}
           settings={settings}
           missing={missing}
+          arrival={arrival}
           undecodable={undecodable}
           soundLost={soundLost}
           overlapping={overlapping}
@@ -2427,6 +2467,17 @@ const ClipView = memo(function ClipView({
             <span className="clip__chip">
               <CircleAlert />
               Offline
+            </span>
+          )}
+          {arrival && (
+            // A share by itself could be taken for a speed: it can be asked what it is of.
+            <span
+              className="clip__chip clip__chip--tip"
+              data-chip="arriving"
+              {...tip(arrivalNotice(arrival))}
+            >
+              <CloudUpload />
+              {w > ARRIVAL_MIN_W ? arrivalNotice(arrival) : `${arrival.percent}%`}
             </span>
           )}
           {undecodable && !missing && (
@@ -2537,16 +2588,21 @@ function CompoundLabel({
   width,
   settings,
   missing,
+  arrival,
   undecodable,
   soundLost,
   overlapping,
-}: Pick<ClipViewProps, 'clip' | 'settings' | 'missing' | 'undecodable' | 'soundLost' | 'overlapping'> & {
+}: Pick<
+  ClipViewProps,
+  'clip' | 'settings' | 'missing' | 'arrival' | 'undecodable' | 'soundLost' | 'overlapping'
+> & {
   facts: CompoundFacts;
   width: number;
 }) {
   const back = clip.reverse ? '−' : '';
   const chips = chipsOf(clip, facts, {
     missing,
+    arrival,
     undecodable,
     gap: undecodable ? decoderGap(clip.type === 'audio' ? 'audio' : 'video') : null,
     soundLost,

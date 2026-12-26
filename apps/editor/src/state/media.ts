@@ -1,5 +1,6 @@
 /** What the interface says about an asset's file, where more than one place has to say the same. */
 import type { Asset } from '@tandem/core';
+import type { Arrival } from '../session/arriving';
 import type { MediaStatus } from '../session/mediaStore';
 
 /**
@@ -10,4 +11,20 @@ import type { MediaStatus } from '../session/mediaStore';
  */
 export function mediaAvailable(asset: Asset, status: Pick<MediaStatus, 'local'>, shared: boolean): boolean {
   return status.local || (asset.uploaded && shared);
+}
+
+/** What is said of a file that somebody else is sending: it is on its way, and nothing is wrong. */
+export const arrivalNotice = ({ who, percent }: Arrival, file = 'this'): string =>
+  `${who} is uploading ${file}, ${percent}%`;
+
+/**
+ * What is said of a file that is nowhere to be had. One that never got to the server is on the
+ * device of whoever brought it, and comes when that is here again: `here` are the names of the
+ * people in a shared project, this person's own among them.
+ */
+export function offlineNotice(asset: Asset, places: string, here: readonly string[] | null): string {
+  const maker = asset.createdBy;
+  return here && maker && !asset.uploaded && !here.includes(maker)
+    ? `Media offline: waiting for ${maker}’s device to send it`
+    : `Media offline: not on ${places}`;
 }

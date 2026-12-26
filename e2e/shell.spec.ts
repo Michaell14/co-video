@@ -474,6 +474,9 @@ test.describe('top bar', () => {
     const why =
       'This project has reached the size the server allows. Changes made here are kept on this device but are not being saved to the server.';
     await tandem(page, (t) => t.session.setMeta({ refusedLink: null, shared: true, status: 'connected' }));
+    // Connected is not synced: that is for the server to say, and here it is said for it.
+    await expect(status).toHaveText('Syncing…');
+    await tandem(page, (t) => t.session.settled.set(true));
     await expect(status).toHaveText('All changes synced');
     await page.evaluate((why) => (window as any).tandem.session.setMeta({ notSaving: why }), why);
     await expect(status).toHaveText('Not saving to the server');
@@ -2060,7 +2063,8 @@ test.describe('shared project', () => {
       );
       expect(await tandem(guest, (t) => t.session.getMeta().role)).toBe(role);
       // The owner sees who has come in, and with which access.
-      await page.locator('.avatars .avatar:not(.avatar--me)').hover();
+      // The one before them has left, and is there for a while longer with nothing to press.
+      await page.locator('.avatars button.avatar:not(.avatar--me)').hover();
       await expect(page.getByRole('tooltip')).toContainText(
         role === 'commenter' ? ' · can comment · ' : ' · can view · ',
       );

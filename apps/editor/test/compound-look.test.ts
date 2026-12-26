@@ -27,6 +27,7 @@ import {
 } from '@tandem/core';
 import {
   emptyStretches,
+  arrivalFor,
   filesOf,
   insideOf,
   lacksFile,
@@ -191,6 +192,27 @@ describe('what is inside a compound clip', () => {
     ]);
     expect(insideOf(loop, 'outer').records).toHaveLength(4);
     expect(insideOf(loop, 'nowhere').records).toEqual([]);
+  });
+
+  it('says of a clip how far its file is that somebody sends: of several inside, the last to come', () => {
+    const { store, pic, snd } = staged();
+    const p = store.get();
+    const inner = { who: 'Ada', percent: 60 };
+    const outer = { who: 'Bo', percent: 5 };
+    const awaited = new Map([
+      ['outer', outer],
+      ['inner', inner],
+    ]);
+    expect(arrivalFor(p, p.clips[pic], new Map())).toBeNull();
+    // One on the timeline goes by its own file, and a compound clip by those inside it.
+    expect(arrivalFor(p, p.clips.a, awaited)).toBe(outer);
+    expect(arrivalFor(p, p.clips[pic], awaited)).toBe(inner);
+    store.commit([{ op: 'updateClip', id: 's', patch: { assetId: 'spare' } }]);
+    const parted = store.get();
+    const spare = { who: 'Ada', percent: 10 };
+    awaited.set('spare', spare);
+    expect(arrivalFor(parted, parted.clips[snd], awaited)).toBe(spare);
+    expect(arrivalFor(parted, parted.clips[pic], awaited)).toBe(inner);
   });
 
   it('says which clips lack a file: each half by the files of its own kind', () => {

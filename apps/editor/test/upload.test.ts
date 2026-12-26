@@ -12,6 +12,14 @@ import type { Api, Project } from '../../server/test/helpers';
 import { MediaStore } from '../src/session/mediaStore';
 import type { MediaStatus, TransferResult } from '../src/session/mediaStore';
 
+// Every request carries as much as the last here. How that goes by the line is for `pace.test.ts`.
+vi.mock('../src/session/pace', () => ({
+  Pace: class {
+    size = 8 * 1024 * 1024;
+    took(): void {}
+  },
+}));
+
 const { start } = useServers();
 /** `fetch` as it is before a test stands in for it: how the tests reach the server themselves. */
 const realFetch = globalThis.fetch;

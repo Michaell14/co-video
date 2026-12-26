@@ -14,6 +14,7 @@ import {
   type Project,
 } from '@tandem/core';
 import type { DecoderGap } from '@tandem/engine';
+import type { Arrival } from '../../session/arriving';
 import { faultSpoken, soundLossSpoken } from '../library/fault';
 import { compoundFacts, STATE_SPOKEN, type CompoundFacts } from './compoundChips';
 import type { SoundGap } from './soundLoss';
@@ -50,6 +51,8 @@ export function rampSpeeds(clip: Clip, settings: Project['settings']): string {
 export interface ClipTrouble {
   /** Its media cannot be had, on this device or from the server. */
   offline?: boolean;
+  /** Somebody else is sending its media at this moment, or that of a clip inside it. */
+  arrival?: Arrival | null;
   /** Its picture, or its sound, cannot be decoded on this page. */
   undecodable?: boolean;
   /** What keeps the page from decoding any picture, or any sound, where that is why. */
@@ -82,6 +85,8 @@ export function describeClip(
   if (compound && compound.state !== 'ok') parts.push(STATE_SPOKEN[compound.state]);
   if (compound?.part) parts.push(`part of it is not ${clip.type === 'audio' ? 'heard' : 'shown'}`);
   if (trouble.offline && compound?.state !== 'missing') parts.push('media offline');
+  // Without how far it has got: the name of a clip is not to change with every second.
+  if (trouble.arrival) parts.push(`${trouble.arrival.who} is uploading its media`);
   if (trouble.undecodable) {
     parts.push(faultSpoken(clip.type === 'audio' ? 'audio' : 'video', trouble.gap ?? null));
   }

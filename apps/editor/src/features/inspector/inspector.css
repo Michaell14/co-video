@@ -46,6 +46,10 @@
   margin-top: 2px;
   color: var(--amber);
 }
+/* A file that is on its way is no trouble. */
+.insp__trouble[data-coming] svg {
+  color: var(--fg-3);
+}
 /* What can be done about it, under the words. */
 .insp__trouble .btn {
   display: flex;

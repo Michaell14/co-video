@@ -206,18 +206,19 @@ at the same time.
   done to the clip, as does “Replace selected clip with this” in the file's menu. “Reveal in media
   pool” finds the file behind a clip, and a video can be added as picture only or sound only
 - A clip says what is wrong with it where it lies: **Offline** when its file is on neither this
-  device nor the server, **Unsupported** when this browser cannot decode it (**No decoder** where
-  the browser has no decoder at all, **Needs HTTPS** on an address that is neither HTTPS nor
-  `localhost`), **Overlap** when it shares frames with another clip of its track (its menu has “Move
-  to a free track”). The viewer says in a line why the picture under the playhead is black, the
-  inspector says it of the selected clip, and the media pool marks a file this browser cannot
-  decode. A clip whose sound has a decoder that gives nothing is marked **Unsupported** as well, and
-  the inspector says under its sentence what the decoder said. A clip that the preview has played
-  without a part of its sound, because a stretch of its file would not decode or its decoder stopped
-  part-way, plays on and is marked **Sound gap** or **Sound stops**, a warning like **Overlap**: its
-  read-out says from when, and the inspector says it in a sentence with the timecode, which moves
-  the playhead there, and the cause. The mark lasts until the clip no longer plays that place or its
-  file is read anew or replaced
+  device nor the server (the media pool and the inspector then say when it waits for the device of
+  someone who is away and has not finished uploading it), **Unsupported** when this browser cannot
+  decode it (**No decoder** where the browser has no decoder at all, **Needs HTTPS** on an address
+  that is neither HTTPS nor `localhost`), **Overlap** when it shares frames with another clip of
+  its track (its menu has “Move to a free track”). The viewer says in a line why the picture under
+  the playhead is black, the inspector says it of the selected clip, and the media pool marks a
+  file this browser cannot decode. A clip whose sound has a decoder that gives nothing is marked
+  **Unsupported** as well, and the inspector says under its sentence what the decoder said. A clip
+  that the preview has played without a part of its sound, because a stretch of its file would not
+  decode or its decoder stopped part-way, plays on and is marked **Sound gap** or **Sound stops**,
+  a warning like **Overlap**: its read-out says from when, and the inspector says it in a sentence
+  with the timecode, which moves the playhead there, and the cause. The mark lasts until the clip
+  no longer plays that place or its file is read anew or replaced
 - Sound is not lost at the first error: a damaged stretch of a file costs that stretch (about 70 ms
   for one bad AAC packet) and the rest of the clip plays. AAC that the browser's WebCodecs decoder
   will not decode (AAC-LC at any rate, HE-AAC and HE-AAC v2) is decoded by the browser's other
@@ -279,24 +280,41 @@ at the same time.
   click. People can work in different compound clips of a project at once. You see the cursor and
   the playhead of those who are on the timeline you have open, pointing at anyone in the top bar
   says which compound clip they are in, and following them goes in and out with them. When someone
-  deletes the compound clip you have open, you are back on the main timeline and a notice says why
+  deletes the compound clip you have open, you are back on the main timeline and a notice says why.
+  Someone whose connection drops stays in the row of faces, faded, for a quarter of a minute, and is
+  followed on when they are back within that time
+- What someone else does to the clip you are dragging, have selected or are typing in is said in a
+  notice: who removed it, put it into a compound clip or took it apart, with **Show** where there is
+  something to go to. A drag of it ends
 - Time-coded comments with replies and resolve. A comment stays on its shot when the cut is
-  rippled: whoever makes the edit moves it, for everyone, and undoing the edit brings it back
+  rippled: whoever makes the edit moves it, for everyone, and undoing the edit brings it back.
+  Deleting one can be undone from its notice or with Ctrl+Z right after it, replies and all, and asks
+  first when others have replied. What you are writing is kept until the tab is closed, also when the
+  panel is, or when the comment you are replying to is deleted meanwhile
 - Share links with **editor**, **commenter** and **viewer** roles, enforced by the server. For
   someone who may not edit, the inspector, the colour page and the mixer say “Read only”, and their
   controls and the timeline's editing buttons are out of reach. What they select is outlined in the
   viewer without the handles to move it by, and the track heights they set are their own, kept per
   project on the device
 - Named versions plus automatic snapshots; restoring one is a single undoable step, and the owner
-  and editors can delete a version in the version history
+  and editors can delete a version in the version history. Before a version is restored the project
+  as it is gets saved as one (“Before restoring …”); the question names who else is in the project,
+  and they are told who did it. Somebody who was not connected is told when they are back, and can
+  save the project as they had it as a file
 - Offline-first: the editor is an installable web app that opens with no network, projects and
   media live on your device, and changes merge when you reconnect
 - A project can be shared from a computer at home as well as from a server: one line starts a small
   server there and gets it a web address. The [guide](docs/GUIDE.md#edit-with-friends) has the steps
 - Media syncs itself — originals upload in resumable chunks and collaborators stream them
-  immediately while a local copy downloads in the background. A transfer the network interrupted is
-  tried again by itself, or at once from the media pool
-- The top bar says how the project stands with the server, also when it does not: “Not syncing: link
+  immediately while a local copy downloads in the background. Until a file has arrived the others
+  see who is uploading it and how far it is (“Ada is uploading this, 35%”) in the pool, on its clips
+  and in the viewer. A transfer the network interrupted is tried again by itself, or at once from the
+  media pool
+- The top bar says “All changes synced” only when the server has confirmed that it has them, and
+  “Syncing…” before that. A connection that has died is noticed within half a minute even when the
+  browser says nothing, and at once when it does: “Reconnecting…”, and after a few seconds
+  “Offline” in amber, with one notice then and one when it is back
+- It also says how the project stands with the server when it does not sync: “Not syncing: link
   refused” for a project whose link the server no longer accepts (Share has “Try again”), “Waiting
   for the server” while a server that answers has no place for the project yet, and “Not saving to
   the server” when the server has stopped taking changes, with the reason, such as a project that
@@ -305,8 +323,9 @@ at the same time.
   was updated, in a project that a newer version has changed: “Needs a newer version of Tandem” when
   the project is no longer synced, and “Newer version: view only” when it cannot be edited here
   either. Reloading the page brings the newer version
-- Clips that two people put on the same frames are moved apart, and clips whose track someone else
-  removed are kept: a notice in the timeline restores them to a new track or discards them
+- Clips that two people put on the same frames are moved apart, and everyone who edits is told which
+  clip went to which track, with **Show**. Clips whose track someone else removed are kept: a notice
+  in the timeline restores them to a new track or discards them
 - The home screen marks a project whose link was refused and says when the browser has no room left
   to save the list of projects. The screen that stands in for a project that is not available offers
   “Try again”, except for one its owner deleted: that screen says so, says that nothing of it is
@@ -863,6 +882,12 @@ Three ideas carry most of the weight:
   the two clips is then moved to a free track, a moment after the edits meet, by the session that
   placed it. If that session has gone by then, the clips stay on top of each other, marked in the
   timeline, until someone moves one (“Move to a free track” in the clip's menu).
+- Edits merge clip by clip and field by field, and no further. Someone who goes on cutting offline
+  while others ripple the same timeline comes back to clips that lie where each edit put them: the
+  documents are the same for everyone and nothing is lost, but the cut can have gaps, and clips on
+  tracks nobody expects. Two people who cut the same clip at the same moment both succeed, and the
+  end of it is then there twice, the second one on a free track. The notice about clips that were
+  moved is all that is said of it; a look over the timeline after longer work offline is worthwhile.
 - Two changes of frame rate made at the same moment: one of them decides where every clip is, but
   fades, keyframes, transition lengths and review comments can end up timed for the other.
 - Whose comment is whose is kept by the editor, not by the server, which knows roles and not

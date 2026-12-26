@@ -1149,7 +1149,8 @@ test.describe('typing into a title is one step, seen by everyone', () => {
     await page.keyboard.type('x');
     await write(guest, [{ op: 'removeClip', id }]);
     await expect(field(page)).toHaveCount(0);
-    await expect(toast(page, 'This title was removed.')).toBeVisible();
+    // By name, once the other has heard what is held here.
+    await expect(toast(page, /This title was removed\.|removed this title\./)).toBeVisible();
     expect(await typing(page)).toBeNull();
     expect(await editor(page)).toMatchObject({ clips: 0 });
     // A letter typed on is nobody's. From Escape on the keys are the editor's again, and nothing
@@ -1208,6 +1209,7 @@ test.describe('typing on after the title has gone', () => {
     await seek(ben, 60);
     const start = await project(page);
     const track = start[MAIN].clips.title.trackId;
+    const ann: string = await page.evaluate(() => (window as any).tandem.session.getMeta().user.name);
 
     const inTheViewer = async () => {
       await ben.evaluate(() => (window as any).tandem.cmd.editText('title'));
@@ -1227,13 +1229,13 @@ test.describe('typing on after the title has gone', () => {
           await select(page, ['solid', 'title']);
           await page.keyboard.press('Alt+g');
         },
-        'This title is now inside “Compound 1”.',
+        `${ann} put this title inside “Compound 1”.`,
       ],
-      ['deleted', () => commit(page, [{ op: 'removeClip', id: 'title' }]), 'This title was removed.'],
+      ['deleted', () => commit(page, [{ op: 'removeClip', id: 'title' }]), `${ann} removed this title.`],
       [
         'its track removed',
         () => commit(page, [{ op: 'removeTrack', id: track }]),
-        'The track of this title was removed.',
+        `${ann} removed the track of this title.`,
       ],
       [
         'its track locked',

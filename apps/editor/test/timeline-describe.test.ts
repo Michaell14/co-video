@@ -67,6 +67,14 @@ describe('what the timeline says about clips', () => {
     ).toBe('dawn.mp4, V1, 0:05.10 to 0:06.10, disabled, media offline, overlaps another clip');
   });
 
+  it('says who is sending the media of a clip, and not how far it is: that changes all the time', () => {
+    const p = project();
+    const arrival = { who: 'Ada', percent: 35 };
+    expect(describeClip(p.clips.dawn, 'V1', p.settings, { arrival })).toBe(
+      'dawn.mp4, V1, 0:05.10 to 0:06.10, Ada is uploading its media',
+    );
+  });
+
   it('says of a clip that cannot be decoded whether it is the file, the browser or the address', () => {
     const p = project();
     const said = (id: string, gap?: 'absent' | 'insecure' | null) =>

@@ -20,6 +20,8 @@ export const LABEL_H = 17;
 export const LABEL_TINT = 0.62;
 /** A clip no wider than this, in CSS pixels, has no room for its name. */
 export const LABEL_MIN_W = 44;
+/** From this width on a clip has room to say who is uploading its file, beside a name. */
+export const ARRIVAL_MIN_W = 260;
 /** Below this width a clip is a sliver: it gets tighter corners and no grips. */
 export const NARROW_W = 16;
 

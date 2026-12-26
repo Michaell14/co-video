@@ -180,6 +180,8 @@ export class TestClient {
   synced = false;
   /** How many times the server sent its state in answer to a sync step 1. */
   answers = 0;
+  /** How large the last of these answers was, its type and its length included. */
+  answerBytes = 0;
   /** How many presence messages the server sent, and how many of them ahead of its state. */
   presenceMessages = 0;
   presenceBeforeSync = 0;
@@ -249,6 +251,7 @@ export class TestClient {
         if (type === syncProtocol.messageYjsSyncStep2) {
           this.synced = true;
           this.answers++;
+          this.answerBytes = message.byteLength;
         }
         break;
       }
@@ -271,9 +274,14 @@ export class TestClient {
 
   /** Ask for the document once more, as the handshake does when the connection opens. */
   requestSync(): void {
+    this.ask(this.doc);
+  }
+
+  /** The same for a client that has what `doc` holds. */
+  ask(doc: Y.Doc): void {
     const encoder = encoding.createEncoder();
     encoding.writeVarUint(encoder, WS_MSG_SYNC);
-    syncProtocol.writeSyncStep1(encoder, this.doc);
+    syncProtocol.writeSyncStep1(encoder, doc);
     this.send(encoding.toUint8Array(encoder));
   }
 

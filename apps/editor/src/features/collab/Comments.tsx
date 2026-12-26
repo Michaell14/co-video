@@ -9,21 +9,27 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { formatTimecode, initials, MAIN, type Comment, type ProjectSettings } from '@tandem/core';
+import { memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { formatTimecode, initials, MAIN, type Comment, type ID, type ProjectSettings } from '@tandem/core';
 import {
   useComments,
+  useDeparted,
   useFrame,
+  usePeers,
   usePlayer,
   useProject,
   useSession,
   useSessionMeta,
 } from '../../session/hooks';
 import { cmd, MAIN_ONLY } from '../../state/commands';
+import { commentDeleted } from '../../state/deletedComment';
 import { useUI } from '../../state/ui';
+import { confirm } from '../../ui/confirm';
 import { Button, cx, IconButton, tip, toast } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { TO_MAIN } from '../timeline/crumbTrail';
+import { draftComment, draftReply, draftsOf, useDrafts, type ReplyDraft } from './drafts';
+import { namesIn } from './people';
 import './collab.css';
 
 function ago(t: number): string {
@@ -69,15 +75,16 @@ function PlayheadTimecode({ settings }: { settings: ProjectSettings }) {
 /**
  * Where the keyboard goes on from an action that takes its own comment out of the list: to the
  * comment that moves up into its place, else to the one before it, else to the box for writing a
- * new one.
+ * new one. With `stays`, to the comment itself if it is still there.
  */
-function handOn(action: HTMLElement): void {
+function handOn(action: HTMLElement, stays = false): void {
   const panel = action.closest('.panel');
   const cards = () => Array.from(panel?.querySelectorAll<HTMLElement>('.comment') ?? []);
   const index = cards().findIndex((card) => card.contains(action));
+  const own = cards()[index];
   handFocus(action, () => {
     const left = cards();
-    const card = left[index] ?? left[index - 1];
+    const card = stays && own?.isConnected ? own : (left[index] ?? left[index - 1]);
     return (
       card?.querySelector<HTMLElement>('.comment__actions button') ??
       panel?.querySelector<HTMLElement>('.composer textarea')
@@ -90,11 +97,19 @@ export function CommentsPanel() {
   const meta = useSessionMeta();
   const settings = useProject((p) => p.settings);
   const comments = useComments();
-  const [text, setText] = useState('');
+  const drafts = useDrafts(session.id);
+  const text = drafts.comment;
+  const setText = (comment: string) => draftComment(session.id, comment);
   const [showResolved, setShowResolved] = useState(false);
   const canComment = session.canComment;
   const open = useMemo(() => comments.filter((c) => !c.resolved), [comments]);
-  const list = showResolved ? comments : open;
+  // A comment somebody is answering stays where it is, whoever resolves it meanwhile: the words
+  // belong to it, and they are not taken from under the hands that write them.
+  const list = useMemo(
+    () => (showResolved ? comments : comments.filter((c) => !c.resolved || c.id in drafts.replies)),
+    [showResolved, comments, drafts.replies],
+  );
+  const lost = useLostReplies(comments, drafts.replies);
   const pinned = usePinnedFrame(list);
   const box = useRef<HTMLTextAreaElement>(null);
   const inside = useProject((p) => p.seq !== MAIN);
@@ -153,7 +168,23 @@ export function CommentsPanel() {
         </IconButton>
       </div>
       <div className="panel__body comments">
-        {list.length === 0 ? (
+        {canComment &&
+          lost.map(([id, reply]) => (
+            <LostReply
+              key={id}
+              text={reply}
+              onUse={() => {
+                setText(text.trim() ? `${text.trimEnd()}\n${reply}` : reply);
+                draftReply(session.id, id, { text: '', open: false });
+                box.current?.focus();
+              }}
+              onDiscard={(button) => {
+                handOn(button);
+                draftReply(session.id, id, { text: '', open: false });
+              }}
+            />
+          ))}
+        {list.length === 0 && lost.length === 0 ? (
           <div className="empty">
             <MessageSquarePlus />
             <b>{comments.length ? 'All caught up' : 'No comments yet'}</b>
@@ -168,6 +199,7 @@ export function CommentsPanel() {
               comment={c}
               current={pinned !== null && Math.abs(c.frame - pinned) < 1}
               tc={formatTimecode(c.frame, settings)}
+              draft={drafts.replies[c.id]}
             />
           ))
         )}
@@ -241,33 +273,131 @@ export function CommentsPanel() {
   );
 }
 
-/** Rendered again only when its comment, its timecode or its place under the playhead changes. */
+const noSeen: ReadonlySet<ID> = new Set();
+
+/**
+ * Replies in the writing whose comment has gone, with what they say. Only once it is certain that
+ * it has: a project that is being loaded has none of its comments for a moment.
+ */
+function useLostReplies(comments: Comment[], replies: Readonly<Record<ID, ReplyDraft>>): [ID, string][] {
+  const session = useSession();
+  const { shared } = useSessionMeta();
+  const settled = useSyncExternalStore(session.settled.subscribe, session.settled.get);
+  const [whole, setWhole] = useState(false);
+  if (settled && !whole) setWhole(true);
+  const seen = useRef(noSeen);
+  return useMemo(() => {
+    const here = new Set(comments.map((c) => c.id));
+    const were = seen.current;
+    seen.current = new Set([...were, ...here]);
+    return Object.entries(replies)
+      .filter(([id, r]) => r.text.trim() && !here.has(id) && (!shared || whole || were.has(id)))
+      .map(([id, r]) => [id, r.text]);
+  }, [comments, replies, shared, whole]);
+}
+
+/** What was being written in reply to a comment that somebody has deleted: not lost with it. */
+function LostReply({
+  text,
+  onUse,
+  onDiscard,
+}: {
+  text: string;
+  onUse: () => void;
+  onDiscard: (button: HTMLElement) => void;
+}) {
+  return (
+    <div className="comment comment--resolved">
+      <div className="comment__note">The comment you were replying to was deleted. Your reply:</div>
+      <div className="comment__text">{text}</div>
+      <div className="comment__actions">
+        <button onClick={onUse}>Use as a new comment</button>
+        <button className="comment__del" onClick={(e) => onDiscard(e.currentTarget)}>
+          <Trash2 /> Discard
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Who resolved the comment that is being answered here, while it was: "Ada resolved this." */
+function ResolvedMeanwhile({ id }: { id: ID }) {
+  const session = useSession();
+  const peers = usePeers();
+  const departed = useDeparted();
+  const by = session.review.settledBy(id);
+  // Whoever is to be told of it did not do it themselves.
+  if (by === session.awareness.clientID) return null;
+  const who = [...peers, ...departed].find((p) => p.clientId === by);
+  return <>{who ? `${who.user.name} resolved this.` : 'This was resolved.'} You can still reply.</>;
+}
+
+/** Rendered again only when its comment, its timecode, its reply or its place under the playhead changes. */
 const CommentCard = memo(function CommentCard({
   comment: c,
   current,
   tc,
+  draft,
 }: {
   comment: Comment;
   current: boolean;
   tc: string;
+  /** What is being written in reply, from `drafts.ts`. */
+  draft: ReplyDraft | undefined;
 }) {
   const session = useSession();
   const meta = useSessionMeta();
-  const [reply, setReply] = useState('');
-  const [replying, setReplying] = useState(false);
+  const reply = draft?.text ?? '';
   const mine = c.authorId === meta.user.id;
   const canComment = session.canComment;
+  const replying = canComment && !!draft?.open;
+  // The box takes the keyboard when it was asked for, and not when the panel comes back with it.
+  const asked = useRef(false);
+  const write = (patch: Partial<ReplyDraft>) => draftReply(session.id, c.id, patch);
+  useEffect(
+    () => () => {
+      // A box with nothing in it is not kept once its card has gone.
+      if (!draftsOf(session.id).replies[c.id]?.text.trim())
+        draftReply(session.id, c.id, { text: '', open: false });
+    },
+    [session.id, c.id],
+  );
   const send = () => {
     const body = reply.trim();
-    if (!body) return;
+    // With nothing written, Enter gives the reply up as Escape does.
+    if (!body) return write({ text: '', open: false });
     session.review.reply(c.id, {
       text: body,
       authorId: meta.user.id,
       authorName: meta.user.name,
       authorColor: meta.user.color,
     });
-    setReply('');
-    setReplying(false);
+    write({ text: '', open: false });
+  };
+  const remove = async (button: HTMLElement) => {
+    const answered = new Map(
+      c.replies
+        .filter((r) => r.authorId !== meta.user.id)
+        .map((r) => [r.authorId || r.authorName, r.authorName]),
+    );
+    if (answered.size) {
+      const sure = await confirm({
+        title: 'Delete this comment and its replies?',
+        message: `${namesIn([...answered.values()])} replied to it. The replies are deleted as well, for everyone.`,
+        confirmLabel: 'Delete comment',
+        danger: true,
+      });
+      if (!sure) return;
+    }
+    handOn(button);
+    const taken = session.review.remove(c.id);
+    if (!taken) return;
+    const putBack = () => session.canComment && session.review.putBack(taken);
+    commentDeleted(session.doc, putBack);
+    toast(taken.replies.length ? 'Comment and replies deleted.' : 'Comment deleted.', 'info', {
+      label: 'Undo',
+      run: putBack,
+    });
   };
   return (
     <div className={cx('comment', c.resolved && 'comment--resolved')} data-current={current}>
@@ -304,29 +434,40 @@ const CommentCard = memo(function CommentCard({
       ))}
       {replying ? (
         <div className="comment__replybox">
+          {/* Always there while a reply is written, so that a screen reader says what appears in it. */}
+          <div className="comment__note" role="status">
+            {c.resolved && <ResolvedMeanwhile id={c.id} />}
+          </div>
           <input
-            autoFocus
+            autoFocus={asked.current}
             value={reply}
             aria-label="Reply"
             placeholder="Reply…"
-            onChange={(e) => setReply(e.target.value)}
+            onChange={(e) => write({ text: e.target.value })}
             onKeyDown={(e) => {
               e.stopPropagation();
               if (e.key !== 'Enter' && e.key !== 'Escape') return;
               e.preventDefault();
               // Sent or given up, the field goes: the keyboard returns to the comment's actions.
-              const card = e.currentTarget.closest('.comment');
-              handFocus(e.currentTarget, () => card?.querySelector<HTMLElement>('.comment__actions button'));
+              // One that was resolved meanwhile leaves the list with that, and hands it on.
+              handOn(e.currentTarget, true);
               if (e.key === 'Enter') send();
-              else setReplying(false);
+              else write({ open: false });
             }}
-            onBlur={() => !reply.trim() && setReplying(false)}
+            onBlur={() => !reply.trim() && write({ text: '', open: false })}
           />
         </div>
       ) : (
         canComment && (
           <div className="comment__actions">
-            <button onClick={() => setReplying(true)}>Reply</button>
+            <button
+              onClick={() => {
+                asked.current = true;
+                write({ open: true });
+              }}
+            >
+              {reply.trim() ? 'Go on with your reply' : 'Reply'}
+            </button>
             <button
               onClick={(e) => {
                 // Resolved comments leave the list unless they are being shown.
@@ -345,13 +486,7 @@ const CommentCard = memo(function CommentCard({
               )}
             </button>
             {(mine || meta.role === 'owner') && (
-              <button
-                className="comment__del"
-                onClick={(e) => {
-                  handOn(e.currentTarget);
-                  session.review.remove(c.id);
-                }}
-              >
+              <button className="comment__del" onClick={(e) => void remove(e.currentTarget)}>
                 <Trash2 /> Delete
               </button>
             )}

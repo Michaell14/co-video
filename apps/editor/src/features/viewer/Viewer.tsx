@@ -3,6 +3,7 @@ import {
   ChevronFirst,
   ChevronLast,
   CircleAlert,
+  CloudUpload,
   Eraser,
   FileWarning,
   Gauge,
@@ -47,8 +48,10 @@ import {
 } from '@tandem/core';
 import { fontEpoch, layerAtRest, layerCorners, onFontsLoaded, type Player } from '@tandem/engine';
 import {
+  useArriving,
   useFrame,
   useLiveProject,
+  useOfflineNotice,
   usePeers,
   usePlayer,
   usePlayerState,
@@ -59,7 +62,7 @@ import {
 } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { eventKeys } from '../../state/keys';
-import { mediaAvailable } from '../../state/media';
+import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { beginGesture, setClipValues } from '../../state/props';
 import { goToPeer } from '../../state/sequences';
 import { isTyping, shortcutOf, spaceOperates } from '../../state/shortcuts';
@@ -93,6 +96,7 @@ import {
 } from './sourceMarks';
 import { SourceTransport } from './sourceTransport';
 import { TitleEditor } from './TitleEditor';
+import { useFollowed } from './useFollowed';
 import './viewer.css';
 
 /** How far the rotation handle stands off the edge of the box, in CSS pixels. */
@@ -541,7 +545,8 @@ function MediaNotice() {
     if (!player) return;
     const faultOf = (asset: Asset): PictureFault | null => {
       const held = session.media.get(asset.id);
-      if (!mediaAvailable(asset, held, shared)) return held.unreadable ? 'unreadable' : 'offline';
+      if (!mediaAvailable(asset, held, shared))
+        return session.arriving.get().get(asset.id) ?? (held.unreadable ? 'unreadable' : 'offline');
       return session.thumbs.fault(asset.id)?.picture ? 'undecodable' : null;
     };
     const look = () => {
@@ -569,6 +574,7 @@ function MediaNotice() {
       player.subscribe(look),
       session.store.subscribe(look),
       session.media.subscribe(look),
+      session.arriving.subscribe(look),
       session.thumbs.subscribeFaults(look),
     ];
     return () => offs.forEach((off) => off());
@@ -582,6 +588,14 @@ function MediaNotice() {
       </div>
     );
   if (!missing) return null;
+  if (typeof missing.why === 'object')
+    return (
+      // How far it has got is there to be seen, and is not read out with every percent.
+      <div className="viewer__media viewer__media--long" role="status" aria-live="off">
+        <CloudUpload />
+        <span>{pictureNotice(missing)}</span>
+      </div>
+    );
   return (
     <div className={cx('viewer__media', missing.why === 'unreadable' && 'viewer__media--long')} role="status">
       {missing.why === 'undecodable' ? <FileWarning /> : <CircleAlert />}
@@ -643,12 +657,8 @@ function PeerCursors() {
 function FollowSync() {
   const session = useSession();
   const player = usePlayer();
-  const peers = usePeers();
-  const following = useUI((s) => s.following);
-  const peer = following === null ? null : peers.find((p) => p.clientId === following);
-  useEffect(() => {
-    if (following !== null && !peer) useUI.getState().set({ following: null });
-  }, [following, peer]);
+  const followed = useFollowed();
+  const peer = followed?.here ? followed.peer : null;
   // Word of where someone is can be here before the compound clip they have made and opened is:
   // they are gone to once it has arrived, also if they stay where they are.
   const known = useProject((p) => peer?.seq === undefined || sequenceOf(p, peer.seq) !== null);
@@ -656,10 +666,17 @@ function FollowSync() {
     if (peer && player) goToPeer(session, peer);
   }, [session, peer, peer?.playhead, peer?.seq, known, player]);
   const place = useProject((p) => (peer ? openedBy(p, peer) : null));
-  if (!peer) return null;
+  if (!followed) return null;
+  const { user } = followed.peer;
   return (
-    <div className="following" style={{ ['--c' as string]: peer.user.color }}>
-      <span className="following__who">Following {peer.user.name}</span>
+    <div className="following" data-waiting={!peer} style={{ ['--c' as string]: user.color }}>
+      <span className="following__who" role={peer ? undefined : 'status'}>
+        {peer
+          ? `Following ${user.name}`
+          : followed.offline
+            ? `Following ${user.name} once you are connected`
+            : `${user.name} is reconnecting…`}
+      </span>
       {place && <span className="following__place">{inside(place)}</span>}
       <button onClick={() => useUI.getState().set({ following: null })} aria-label="Stop following">
         <X size={12} />
@@ -1034,6 +1051,14 @@ function SourceMonitor({ assetId }: { assetId: string }) {
   const cue = useUI((s) => (s.sourceCue?.assetId === assetId ? s.sourceCue : null));
   const marks = useUI((s) => s.sourceMarks[assetId]) ?? UNMARKED;
   const [url, setUrl] = useState<string | null>(null);
+  // A file that is not here has nothing to load: it is said why, and it is shown once it has come.
+  const { shared } = useSessionMeta();
+  const away = useSyncExternalStore(
+    session.media.subscribe,
+    () => !!asset && !mediaAvailable(asset, session.media.get(assetId), shared),
+  );
+  const arrival = useArriving().get(assetId);
+  const offline = useOfflineNotice(asset);
   const [transport] = useState(() => new SourceTransport());
   const length = asset?.duration ?? 0;
   // Where the file goes on from, decided as the monitor opens. A match frame asks for a frame of
@@ -1085,7 +1110,7 @@ function SourceMonitor({ assetId }: { assetId: string }) {
       cancelled = true;
       if (revoke) URL.revokeObjectURL(revoke);
     };
-  }, [assetId, session, reach]);
+  }, [assetId, session, reach, away]);
 
   useEffect(() => () => transport.dispose(), [transport]);
 
@@ -1241,7 +1266,12 @@ function SourceMonitor({ assetId }: { assetId: string }) {
         </IconButton>
       </div>
       <div className="source__body">
-        {!url ? (
+        {!url && away ? (
+          <span className="source__away" role="status" aria-live={arrival ? 'off' : undefined}>
+            {arrival ? <CloudUpload /> : <CircleAlert />}
+            {arrival ? arrivalNotice(arrival, 'this file') : offline}
+          </span>
+        ) : !url ? (
           <span className="spinner" />
         ) : asset.kind === 'image' ? (
           <img src={url} alt={asset.name} draggable={false} />

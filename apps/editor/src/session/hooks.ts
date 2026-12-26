@@ -7,12 +7,14 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import type { Clip, Comment, Project } from '@tandem/core';
+import type { Asset, Clip, Comment, ID, Project } from '@tandem/core';
 import type { Player, PlayerState } from '@tandem/engine';
 import { useUI } from '../state/ui';
+import { offlineNotice } from '../state/media';
+import type { Arrival } from './arriving';
 import type { MediaStatus } from './mediaStore';
 import type { RemotePeer } from './presence';
-import type { ServerName } from './serverName';
+import { placesOfFiles, type ServerName } from './serverName';
 import type { Session, SessionMeta } from './session';
 
 export const SessionContext = createContext<Session | null>(null);
@@ -156,10 +158,22 @@ export function useThrottledFrame(hz = 8): number {
 
 export type { RemotePeer } from './presence';
 
+/** The files others are sending at this moment, by asset (see `Arriving`). */
+export function useArriving(): ReadonlyMap<ID, Arrival> {
+  const { arriving } = useSession();
+  return useSyncExternalStore(arriving.subscribe, arriving.get);
+}
+
 /** The other people in the project, as `readPresence` made sense of what they announce. */
 export function usePeers(): RemotePeer[] {
   const s = useSession();
   return useSyncExternalStore(s.peers.subscribe, s.peers.get);
+}
+
+/** Those of them who left a moment ago. */
+export function useDeparted(): RemotePeer[] {
+  const s = useSession();
+  return useSyncExternalStore(s.departed.subscribe, s.departed.get);
 }
 
 export function useComments(): Comment[] {
@@ -171,4 +185,19 @@ export function useMediaStatus(assetId: string): MediaStatus {
   const s = useSession();
   useSyncExternalStore(s.media.subscribe, s.media.getVersion);
   return s.media.get(assetId);
+}
+
+/** Why a file that is not here and that nobody is sending cannot be had, in words. */
+export function useOfflineNotice(asset: Asset | undefined): string {
+  const s = useSession();
+  const { shared, user } = useSessionMeta();
+  const places = placesOfFiles(useServerName());
+  return useSyncExternalStore(s.peers.subscribe, () => {
+    if (!asset) return 'Media offline: its file is no longer in the project';
+    return offlineNotice(
+      asset,
+      places,
+      shared ? [user.name, ...s.peers.get().map((p) => p.user.name)] : null,
+    );
+  });
 }

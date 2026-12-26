@@ -136,6 +136,75 @@ describe('ReviewStore merging', () => {
     }
   });
 
+  it('puts a removed comment back as it was, with what somebody said to it meanwhile', () => {
+    const { a, b, sync } = reviewers();
+    const id = a.add({ ...ana, frame: 10, text: 'Too dark', x: 0.25, y: 0.5 });
+    a.add({ ...ana, frame: 20, text: 'Other', x: null, y: null });
+    sync();
+    b.reply(id, { ...ben, text: 'one' });
+    sync();
+    b.reply(id, { ...ben, text: 'two' });
+    a.update(id, { text: 'Far too dark', resolved: true });
+    a.move(new Map([[id, 15]]));
+    sync();
+    const before = a.get();
+    expect(before[0]).toMatchObject({ text: 'Far too dark', frame: 15, resolved: true });
+    expect(before[0].replies).toHaveLength(2);
+
+    let told = 0;
+    b.subscribe(() => told++);
+    const taken = a.remove(id)!;
+    sync();
+    expect(b.get().map((c) => c.text)).toEqual(['Other']);
+    expect(a.putBack(taken)).toBe(true);
+    sync();
+    expect(a.get()).toEqual(before);
+    expect(b.get()).toEqual(before);
+    // It went and it came, each at once.
+    expect(told).toBe(2);
+    // Once is enough: it is there, and what is said to it from here on stays.
+    b.reply(id, { ...ben, text: 'three' });
+    sync();
+    expect(a.putBack(taken)).toBe(false);
+    expect(
+      a
+        .get()[0]
+        .replies.map((r) => r.text)
+        .sort(),
+    ).toEqual(['one', 'three', 'two']);
+
+    // Somebody answers before they hear that it has gone.
+    const again = a.remove(id)!;
+    b.reply(id, { ...ben, text: 'crossed' });
+    sync();
+    expect(b.get().map((c) => c.text)).toEqual(['Other']);
+    a.putBack(again);
+    sync();
+    for (const s of [a, b])
+      expect(
+        s
+          .get()[0]
+          .replies.map((r) => r.text)
+          .sort(),
+      ).toEqual(['crossed', 'one', 'three', 'two']);
+    expect(a.remove('missing')).toBeNull();
+  });
+
+  it('puts back a comment from before edits had keys of their own', () => {
+    const s = new ReviewStore();
+    s.doc.getMap('comments').set('old', {
+      frame: 5,
+      text: 'From before',
+      replies: [{ id: 'r', text: 'Agreed', createdAt: 1 }],
+    });
+    s.doc.getMap('commentFields').set('old/frame', 8);
+    const before = s.get();
+    s.putBack(s.remove('old')!);
+    expect(s.get()).toEqual(before);
+    expect(s.get()[0].frame).toBe(8);
+    expect(s.doc.getArray('commentFrames').length).toBe(0);
+  });
+
   it('notifies once per change and ignores edits to comments that do not exist', () => {
     const s = new ReviewStore();
     let calls = 0;

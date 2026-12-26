@@ -28,6 +28,9 @@ export function whenLost(field: Element, reason: () => string | null): void {
   reasons.set(field, reason);
 }
 
+/** Whether somebody typing into `field` is told so why it went, if it goes. */
+export const lossIsTold = (field: Element | null): boolean => field !== null && reasons.has(field);
+
 /** Of a key press, what tells apart typing, leaving a field, and asking for something else. */
 export type Pressed = Pick<
   KeyboardEvent,

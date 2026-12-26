@@ -338,6 +338,10 @@
   background: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
+/* Something is on its way. No pulse: it comes and goes with every edit. */
+.conn[data-syncing='true'] i {
+  background: var(--fg-3);
+}
 .conn[data-status='connecting'] i,
 .conn[data-status='waiting'] i {
   background: var(--amber);
@@ -351,18 +355,21 @@
   background: var(--amber);
   box-shadow: none;
 }
-.conn[data-status='readonly'] {
+/* Access that is as it was given is nothing to warn of. A project this version does not write is. */
+.conn[data-newer='true'] {
   color: var(--amber);
 }
 /* The work that seems to be shared is not reaching the server: said in the warning colour. */
 .conn[data-status='refused'],
 .conn[data-status='away'],
+.conn[data-status='offline'],
 .conn[data-status='unsaved'],
 .conn[data-device='failed'] {
   color: var(--amber);
 }
 .conn[data-status='refused'] i,
 .conn[data-status='away'] i,
+.conn[data-status='offline'] i,
 .conn[data-status='unsaved'] i,
 .conn[data-device='failed'] i {
   background: var(--amber);
@@ -422,6 +429,15 @@ button.conn:hover {
   border-radius: 50%;
   background: var(--accent);
   border: 2px solid var(--bg-0);
+}
+/* Somebody who left a moment ago. They fade where they were, and do not jump in as a new face does. */
+.avatar[data-left] {
+  opacity: 0.4;
+  filter: saturate(0.4);
+  animation: none;
+}
+.avatar[data-left]:hover {
+  transform: none;
 }
 .avatar--me {
   outline: 1px dashed var(--line-3);

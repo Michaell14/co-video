@@ -827,6 +827,10 @@ test.describe('sharing and review', () => {
     await page.keyboard.press('Enter');
     await expect.poll(loads.asked).toBe(2);
     loads.answer();
+    // What it replaces is saved first. The button is at work until that is through as well.
+    await expect.poll(saves.asked).toBe(4);
+    await expect(restore).toHaveAttribute('aria-busy', 'true');
+    saves.answer();
     // Restored, the dialog closes: the keyboard is back at the menu it was called from.
     await expect(page.locator('.toast', { hasText: 'Restored' })).toBeVisible();
     await expect(versions).toHaveCount(0);

@@ -15,6 +15,20 @@ export interface PresenceCursor {
   y: number | string;
 }
 
+/**
+ * Something this user just did to the project that everybody in it is told of, once: `id` tells one
+ * piece of news from another. It is said for some seconds and then taken back.
+ *
+ *  - `restored`: the version `name` took the place of the project.
+ *  - `replaced`: the project file `name` did.
+ *  - `moved`: `ids` are clips that had landed on others and were moved to tracks that are free there.
+ *  - `took`: `ids` are clips and media that others had in hand and that this user took away: removed,
+ *    or put on another timeline. It is said ahead of the change, for the name of who did it.
+ */
+export type PresenceNews = { id: ID } & (
+  { kind: 'restored' | 'replaced'; name: string } | { kind: 'moved' | 'took'; ids: ID[] }
+);
+
 export interface PresenceState {
   user: PresenceUser;
   role: Role;
@@ -32,6 +46,13 @@ export interface PresenceState {
    * a timeline `cursor` and `dragging` count in the frames of this timeline.
    */
   seq?: ID;
+  /** Absent when there is none, and from a client that tells none. */
+  news?: PresenceNews[];
+  /**
+   * The media this user is sending to the server, and how far each file has got, 0…1. Absent when
+   * nothing is on its way, and from a client that does not say.
+   */
+  uploads?: Record<ID, number>;
 }
 
 export type Role = 'owner' | 'editor' | 'commenter' | 'viewer';

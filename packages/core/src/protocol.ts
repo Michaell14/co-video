@@ -60,7 +60,13 @@
  * Type 2 is the server's own: a JSON `ControlMessage`. `hello` greets a connection with its role and
  * `readonly` says that an edit was dropped. `error` comes in two kinds. Followed by a close it is
  * the reason for the close. Without one it is a notice, and the connection goes on: its message
- * then begins with `PRESENCE_IGNORED` and says why a presence update was not relayed.
+ * then begins with `PRESENCE_IGNORED` and says why a presence update was not relayed. `coming` goes
+ * ahead of a large message and says how large it is: a browser tells a page of a message only when
+ * all of it has arrived, and a client that waits for a sign of life on a slow line has to know that
+ * one is under way. A server from before it sends none, and a client from before it passes over it.
+ *
+ * A client can ask with a sync step 1 at any time whether the server is there and has what it was
+ * sent: messages keep their order, and every step 1 is answered with a step 2, for every role.
  *
  * Close codes the server uses (apps/server/README.md, "HTTP details", has them with the upgrade
  * refusals): 1001 shutting down, 1007 malformed message, 1009 the document is full, the server
@@ -144,9 +150,11 @@ export interface IdentityAnswer {
 }
 
 export interface ControlMessage {
-  type: 'hello' | 'error' | 'readonly';
+  type: 'hello' | 'error' | 'readonly' | 'coming';
   role?: Role;
   message?: string;
+  /** With `coming`: how large the message behind it is. */
+  bytes?: number;
   /** On an `error` that a client is meant to act on by itself: which one it is. */
   code?: typeof SCHEMA_TOO_NEW;
 }

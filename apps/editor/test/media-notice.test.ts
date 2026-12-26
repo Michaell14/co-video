@@ -126,6 +126,15 @@ describe('the picture that is missing', () => {
     }
   });
 
+  it('says who is sending a file that is on its way, whatever the page can decode', () => {
+    const coming = { name: 'dusk.mp4', why: { who: 'Ada', percent: 35 } };
+    expect(pictureNotice(coming, null)).toBe('Ada is uploading dusk.mp4, 35%');
+    expect(pictureNotice(coming, 'absent')).toBe('Ada is uploading dusk.mp4, 35%');
+    expect(pictureNotice({ ...coming, within: 'Scene' }, null)).toBe(
+      'Ada is uploading dusk.mp4 in “Scene”, 35%',
+    );
+  });
+
   it('sees both clips of a transition, the incoming one first', () => {
     const f = fixture();
     let p = add(f.p, f.v1, 'odd', 0);

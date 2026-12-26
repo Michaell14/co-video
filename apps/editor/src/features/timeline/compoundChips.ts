@@ -17,6 +17,8 @@ import {
   type Sequence,
 } from '@tandem/core';
 import type { DecoderGap } from '@tandem/engine';
+import type { Arrival } from '../../session/arriving';
+import { arrivalNotice } from '../../state/media';
 import { faultChip, soundLossChip, undecodable } from '../library/fault';
 import { atAnotherSpeed, faultInside, faultSentence, heardInside } from './compoundLook';
 import type { SoundLossKind } from './soundLoss';
@@ -104,6 +106,7 @@ export type ChipId =
   | 'deep'
   | 'part'
   | 'offline'
+  | 'arriving'
   | 'undecodable'
   | 'overlap'
   | 'silent'
@@ -131,6 +134,8 @@ export interface Chip {
 export interface ChipFacts {
   /** What is behind it cannot be had: a file inside, or the sequence itself. */
   missing: boolean;
+  /** A file inside that somebody else is sending at this moment. */
+  arrival?: Arrival | null;
   undecodable: boolean;
   gap: DecoderGap | null;
   soundLost: SoundLossKind | null;
@@ -180,6 +185,12 @@ export function chipsOf(clip: Clip, facts: CompoundFacts, more: ChipFacts): Chip
       id: 'offline',
       texts: ['Offline', ''],
       tip: 'A file inside this compound clip is offline; relink it in the media pool.',
+    });
+  if (more.arrival)
+    chips.push({
+      id: 'arriving',
+      texts: [`Uploading, ${more.arrival.percent}%`, `${more.arrival.percent}%`, ''],
+      tip: `${arrivalNotice(more.arrival, 'a file inside this compound clip')}.`,
     });
   if (more.undecodable && !more.missing)
     chips.push({

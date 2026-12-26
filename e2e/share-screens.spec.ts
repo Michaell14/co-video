@@ -149,8 +149,9 @@ test.describe('the Share dialog', () => {
     await look(owner, 'pill-host');
     await pill(owner).hover();
     await expect(owner.getByRole('tooltip')).toContainText('your friends cannot reach this project');
-    const news = owner.locator('.topbar [role="status"]');
-    await expect(news).toContainText('Sharing is not running');
+    await expect(owner.locator('.toast', { hasText: 'Sharing is not running' })).toBeVisible();
+    // It stays there to be read as well.
+    await expect(owner.locator('.topbar').getByRole('status')).toHaveText('Not shared right now');
     await pill(owner).click();
     const off = dialog(owner, 'Sharing is not running');
     await expect(off.locator('.line__text')).toHaveText('curl -fsSL https://tandem.example/share.sh | sh');
@@ -167,7 +168,7 @@ test.describe('the Share dialog', () => {
     await expect(button(back, 'Copy new link')).toBeFocused();
     // Said once, and by the dialog that is open.
     await expect(back.getByRole('status').first()).toHaveText('This project is shared.');
-    await expect(news).toHaveText('');
+    await expect(owner.locator('.toast', { hasText: 'Connected again.' })).toHaveCount(0);
     await look(owner, 'share-6-address-changed');
     await owner.keyboard.press('Enter');
     await expect(back).not.toContainText('Your address has changed');
@@ -283,7 +284,11 @@ test.describe('the Share dialog', () => {
       'Not connected: changes kept here',
       'You can go on editing. Your changes are kept in this browser',
     ],
-    ['commenter', 'Not connected', 'You see the project as it was when you were last connected.'],
+    [
+      'commenter',
+      'Not connected · comment only',
+      'You see the project as it was when you were last connected.',
+    ],
   ] as const) {
     test(`tells a guest who is ${role} what holds while the host is away`, async ({ browser }) => {
       const port = await freePort();
@@ -301,7 +306,7 @@ test.describe('the Share dialog', () => {
       await way.stop();
       await expect(pill(page)).toHaveText(label);
       await look(page, `pill-${role}`);
-      await expect(page.locator('.topbar [role="status"]')).toContainText('Mia’s computer is not reachable.');
+      await expect(page.locator('.toast', { hasText: 'Mia’s computer is not reachable.' })).toBeVisible();
       // The versions are out of reach, which is not to say that there are none.
       const versions = dialog(page, 'Version history');
       await page.evaluate(() => (window as any).tandem.ui.setState({ dialog: 'versions' }));

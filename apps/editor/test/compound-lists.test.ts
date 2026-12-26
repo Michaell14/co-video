@@ -107,6 +107,15 @@ describe('the chips of a compound clip', () => {
     expect(chipIds(viewOf(p, seq), { ...p.clips[pic], linkId: null })).toEqual(['loop']);
   });
 
+  it('say of a file inside that somebody is sending how far it is, and not that anything is wrong', () => {
+    const more = { ...well, arrival: { who: 'Ada', percent: 35 } };
+    const [chip] = chipsOf(p.clips[pic], compoundFacts(p, p.clips[pic])!, more);
+    expect(chip.id).toBe('arriving');
+    expect(chip.texts).toEqual(['Uploading, 35%', '35%', '']);
+    expect(chip.tip).toBe('Ada is uploading a file inside this compound clip, 35%.');
+    expect(chip.warn).toBeFalsy();
+  });
+
   it('each have a sentence, and the ones that are wrong are marked as that', () => {
     const chips = chipsOf(
       p.clips[snd],

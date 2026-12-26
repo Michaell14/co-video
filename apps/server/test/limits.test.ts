@@ -13,7 +13,16 @@ import { ProjectStore as ProjectFiles } from '../src/projects';
 import { VERSIONS_PER_HOUR } from '../src/server';
 import { DiskSpace } from '../src/space';
 import { VersionStore } from '../src/versions';
-import { SilentPeer, awarenessFrame, sleep, tempDir, upgradeStatus, useServers, waitFor } from './helpers';
+import {
+  SilentPeer,
+  awarenessFrame,
+  content,
+  sleep,
+  tempDir,
+  upgradeStatus,
+  useServers,
+  waitFor,
+} from './helpers';
 import type { Api, Project, TestClient } from './helpers';
 
 const { start, connect } = useServers();
@@ -502,6 +511,73 @@ describe('sync answers', () => {
     stalled.drop();
     await waitFor(() => waiting.synced, 'the next in line is served', 15_000);
     expect((waiting.map.get('blob') as string).length).toBe(24 * MIB);
+  });
+});
+
+describe('a question whether the server is there', () => {
+  it('is answered with nothing when nothing is lacking, whatever was deleted in the project', async () => {
+    const { api } = await start();
+    const project = await api.createProject();
+    const a = await connect(api, project, 'project').whenSynced();
+    const b = await connect(api, project, 'project').whenSynced();
+    for (let i = 0; i < 400; i++) a.map.set(`k${i % 40}`, i);
+    for (let i = 0; i < 40; i += 2) a.map.delete(`k${i}`);
+    a.requestSync();
+    await waitFor(() => a.answers === 2, 'the answer that says it has all arrived');
+    expect(a.answerBytes).toBe(5);
+    await waitFor(() => b.map.size === 20, 'the others have it');
+
+    // Also while changes are on their way to the one who asks: they are sent anyway.
+    for (let i = 0; i < 20; i++) {
+      const answers = b.answers;
+      a.map.set('late', i);
+      b.requestSync();
+      await waitFor(() => b.answers > answers, 'an answer');
+      expect(b.answerBytes).toBe(5);
+    }
+    await waitFor(() => b.map.get('late') === 19, 'the last change');
+    expect(content(b.doc)).toEqual(content(a.doc));
+
+    // Whoever is new gets the document.
+    const c = await connect(api, project, 'project').whenSynced();
+    expect(c.answerBytes).toBeGreaterThan(200);
+    expect(content(c.doc)).toEqual(content(a.doc));
+  });
+
+  it('still brings what has gone missing', async () => {
+    const { api } = await start();
+    const project = await api.createProject();
+    const a = await connect(api, project, 'project').whenSynced();
+    a.map.set('title', 'Rough cut');
+    const b = connect(api, project, 'project');
+    // Whatever the reason, the document is not where the client has kept it.
+    const lost = new Y.Doc();
+    await b.whenSynced();
+    b.ask(lost);
+    await waitFor(() => b.answers === 2, 'the document once more');
+    expect(b.answerBytes).toBeGreaterThan(20);
+  });
+
+  it('is told of a large message before it begins to arrive, and of no other', async () => {
+    const { api } = await start();
+    const project = await api.createProject();
+    const viewer = await api.invite(project, 'viewer');
+    const a = await connect(api, project, 'project').whenSynced();
+    const b = await connect(api, project, 'project', viewer).whenSynced();
+    a.map.set('small', blob(10 * KIB));
+    await waitFor(() => b.map.has('small'), 'the small change');
+    expect(b.hasControl('coming')).toBe(false);
+    const announced: boolean[] = [];
+    b.doc.on('update', () => announced.push(b.hasControl('coming')));
+    a.map.set('large', blob(MIB));
+    await waitFor(() => b.map.has('large'), 'the large change');
+    expect(announced).toEqual([true]);
+    const [said] = b.controls.filter(({ type }) => type === 'coming');
+    expect(said.bytes).toBeGreaterThan(MIB);
+    expect(said.bytes).toBeLessThan(MIB + KIB);
+    // The document itself is one, for whoever joins.
+    const c = await connect(api, project, 'project', viewer).whenSynced();
+    expect(c.controls.map(({ type }) => type)).toEqual(['hello', 'coming']);
   });
 });
 
