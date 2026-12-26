@@ -155,15 +155,127 @@ export function cutEdges(clip: Clip, head: boolean, tail: boolean): Partial<Clip
   return patch;
 }
 
+/** What cuts leave of a clip: the stretches of the timeline it still covers, first to last. */
+interface Piece {
+  /** The first piece goes on as the clip that was cut, each of the others is a clip of its own. */
+  id: ID;
+  span: Span;
+}
+
+interface Cuts {
+  /** The clips that were cut, by id, with what is left of them (nothing when the list is empty). */
+  pieces: Map<ID, Piece[]>;
+  /** By the link of clips that were cut in two, the link that one side of them can have. */
+  spare: Map<ID, ID>;
+}
+
+const noCuts = (): Cuts => ({ pieces: new Map(), spare: new Map() });
+
+const shared = (a: Span, b: Span): number => Math.min(a[1], b[1]) - Math.max(a[0], b[0]);
+
+/** The one of `pieces` that `span` shares the most frames with, or the nearest if it touches none. */
+function bestPiece(pieces: readonly Piece[], span: Span): number {
+  let best = 0;
+  for (let i = 1; i < pieces.length; i++) {
+    if (shared(pieces[i].span, span) > shared(pieces[best].span, span)) best = i;
+  }
+  return best;
+}
+
 /**
- * The links of the pieces that cuts leave of linked clips. The first piece of a clip stays in the
- * clip's group. The pieces that begin where a cut ends form a group of their own, the way the right
- * halves of a split do, so picture and sound after the cut still belong together.
+ * Who is linked with whom after cuts. Picture and sound do not have to begin and end together, so
+ * a cut through one of them can miss the other. A piece therefore stays with the partner it lies
+ * over: the clip of the group with the most pieces leads, and each of its pieces takes from every
+ * other member what shares the most frames with it. The link itself stays where a partner is that
+ * nothing touched, or with the first pieces that belong together. The others that do get a link of
+ * their own, and a piece that is alone gets none.
  */
-type PieceLinks = Map<string, ID>;
+function linksAfterCuts(p: Project, { pieces: cut, spare }: Cuts): Map<ID, ID | null> {
+  const links = new Map<ID, ID | null>();
+  const done = new Set<ID>();
+  for (const [id, own] of cut) {
+    const link = p.clips[id].linkId;
+    if (!link || own.length < 2 || done.has(link)) continue;
+    done.add(link);
+    const members = linkedIds(p, id).map((m) => {
+      const c = p.clips[m];
+      return { whole: !cut.has(m), pieces: cut.get(m) ?? [{ id: m, span: [c.start, clipEnd(c)] as Span }] };
+    });
+    const lead = members.reduce((a, b) => (b.pieces.length > a.pieces.length ? b : a));
+    const groups = lead.pieces.map((piece) => ({ ids: [piece.id], whole: 0 }));
+    for (const member of members) {
+      if (member === lead) continue;
+      // Two pieces of one clip never share a group: the one that fits it better has the place.
+      const taken = new Map<number, Piece>();
+      for (const piece of member.pieces) {
+        const at = bestPiece(lead.pieces, piece.span);
+        const other = taken.get(at);
+        const over = lead.pieces[at].span;
+        if (other && shared(other.span, over) >= shared(piece.span, over)) links.set(piece.id, null);
+        else {
+          if (other) links.set(other.id, null);
+          taken.set(at, piece);
+        }
+      }
+      for (const [at, piece] of taken) {
+        groups[at].ids.push(piece.id);
+        if (member.whole) groups[at].whole++;
+      }
+    }
+    const keeps = groups.reduce((a, b) =>
+      (b.whole - a.whole || Math.min(b.ids.length, 2) - Math.min(a.ids.length, 2)) > 0 ? b : a,
+    );
+    for (const group of groups) {
+      let next: ID | null = null;
+      if (group === keeps) next = link;
+      else if (group.ids.length > 1) {
+        next = spare.get(link) ?? newId();
+        spare.delete(link);
+      }
+      for (const m of group.ids) links.set(m, group.ids.length > 1 ? next : null);
+    }
+  }
+  return links;
+}
+
+/** `edits` with the links of what they cut put right (see `linksAfterCuts`). */
+function relinked(p: Project, edits: Edit[], cuts: Cuts): Edit[] {
+  const links = linksAfterCuts(p, cuts);
+  if (!links.size) return edits;
+  const out = edits.map((e): Edit => {
+    const linkId = e.op === 'addClip' ? links.get(e.clip.id) : undefined;
+    return e.op === 'addClip' && linkId !== undefined ? { ...e, clip: { ...e.clip, linkId } } : e;
+  });
+  for (const [id, linkId] of links) {
+    if (p.clips[id] && p.clips[id].linkId !== linkId) out.push({ op: 'updateClip', id, patch: { linkId } });
+  }
+  return out;
+}
+
+/** Cut a clip in two at `frame`, which is inside it, and note that in `cuts` for `relinked`. */
+function cutInTwo(p: Project, c: Clip, frame: number, cuts: Cuts): { edits: Edit[]; right: Clip } {
+  const end = clipEnd(c);
+  if (c.linkId && !cuts.spare.has(c.linkId)) cuts.spare.set(c.linkId, newId());
+  const right: Clip = { ...c, ...retime(c, frame, end, p), ...cutEdges(c, true, false), id: newId() };
+  cuts.pieces.set(c.id, [
+    { id: c.id, span: [c.start, frame] },
+    { id: right.id, span: [frame, end] },
+  ]);
+  return {
+    right,
+    edits: [
+      {
+        op: 'updateClip',
+        id: c.id,
+        patch: { ...retime(c, c.start, frame, p), ...cutEdges(c, false, true) },
+      },
+      { op: 'addClip', clip: right },
+    ],
+  };
+}
 
 /** Edits that remove the parts of `clip` covered by `regions` (trimming, splitting or deleting it). */
-function carve(p: Project, clip: Clip, regions: Span[], links: PieceLinks): Edit[] {
+function carve(p: Project, clip: Clip, regions: Span[], cuts: Cuts): Edit[] {
   const end = clipEnd(clip);
   const pieces: Span[] = [];
   let cursor = clip.start;
@@ -176,32 +288,22 @@ function carve(p: Project, clip: Clip, regions: Span[], links: PieceLinks): Edit
   }
   if (cursor < end) pieces.push([cursor, end]);
   if (pieces.length === 1 && pieces[0][0] === clip.start && pieces[0][1] === end) return [];
-  if (pieces.length === 0) return [{ op: 'removeClip', id: clip.id }];
+  const left = pieces.map((span, i): Piece => ({ id: i === 0 ? clip.id : newId(), span }));
+  cuts.pieces.set(clip.id, left);
+  if (left.length === 0) return [{ op: 'removeClip', id: clip.id }];
 
-  const edits: Edit[] = [];
-  pieces.forEach(([s, e], i) => {
+  return left.map(({ id, span: [s, e] }, i): Edit => {
     const patch = { ...retime(clip, s, e, p), ...cutEdges(clip, s !== clip.start, e !== end) };
-    if (i === 0) {
-      edits.push({ op: 'updateClip', id: clip.id, patch });
-      return;
-    }
-    let linkId: ID | null = null;
-    if (clip.linkId) {
-      const key = `${clip.linkId}:${s}`;
-      linkId = links.get(key) ?? newId();
-      links.set(key, linkId);
-    }
-    edits.push({ op: 'addClip', clip: { ...clip, ...patch, id: newId(), linkId } });
+    return i === 0 ? { op: 'updateClip', id, patch } : { op: 'addClip', clip: { ...clip, ...patch, id } };
   });
-  return edits;
 }
 
 /**
  * Make room on several tracks at once: everything overlapping a track's regions (except `exclude`)
- * is overwritten. Linked clips that are cut at the same frame stay linked on both sides of it.
+ * is overwritten. What is left of linked clips stays linked where it belongs together.
  */
 function clearTracks(p: Project, regions: Map<ID, Span[]>, exclude: ReadonlySet<ID> = new Set()): Edit[] {
-  const links: PieceLinks = new Map();
+  const cuts = noCuts();
   const edits: Edit[] = [];
   for (const [trackId, spans] of regions) {
     const merged = mergeSpans(spans);
@@ -212,19 +314,10 @@ function clearTracks(p: Project, regions: Map<ID, Span[]>, exclude: ReadonlySet<
       if (exclude.has(c.id)) continue;
       if (c.start >= hi) break;
       if (clipEnd(c) <= lo) continue;
-      edits.push(...carve(p, c, merged, links));
+      edits.push(...carve(p, c, merged, cuts));
     }
   }
-  // A link group of one is not a link: the partner was on a track that was not cut.
-  const counts = new Map<ID, number>();
-  for (const e of edits) {
-    if (e.op === 'addClip' && e.clip.linkId) counts.set(e.clip.linkId, (counts.get(e.clip.linkId) ?? 0) + 1);
-  }
-  return edits.map((e) =>
-    e.op === 'addClip' && e.clip.linkId && counts.get(e.clip.linkId) === 1
-      ? { ...e, clip: { ...e.clip, linkId: null } }
-      : e,
-  );
+  return relinked(p, edits, cuts);
 }
 
 /** Make room on a track: everything overlapping `regions` (except `exclude`) is overwritten. */
@@ -308,38 +401,20 @@ export function rippleShift(
  */
 export function openGap(p: Project, trackIds: Iterable<ID>, frame: number, length: number): Edit[] {
   const edits: Edit[] = [];
-  // Right halves of clips that were linked stay linked to each other.
-  const linkMap = new Map<ID, ID>();
+  const cuts = noCuts();
   for (const trackId of new Set(trackIds)) {
     for (const c of clipsOnTrack(p, trackId)) {
-      const end = clipEnd(c);
-      if (end <= frame) continue;
+      if (clipEnd(c) <= frame) continue;
       if (c.start >= frame) {
         edits.push({ op: 'updateClip', id: c.id, patch: { start: c.start + length } });
       } else {
-        let linkId: ID | null = null;
-        if (c.linkId) {
-          linkId = linkMap.get(c.linkId) ?? newId();
-          linkMap.set(c.linkId, linkId);
-        }
-        const right: Clip = {
-          ...c,
-          ...retime(c, frame, end, p),
-          ...cutEdges(c, true, false),
-          id: newId(),
-          linkId,
-        };
-        right.start = frame + length;
-        edits.push({
-          op: 'updateClip',
-          id: c.id,
-          patch: { ...retime(c, c.start, frame, p), ...cutEdges(c, false, true) },
-        });
-        edits.push({ op: 'addClip', clip: right });
+        const two = cutInTwo(p, c, frame, cuts);
+        two.right.start = frame + length;
+        edits.push(...two.edits);
       }
     }
   }
-  return edits;
+  return relinked(p, edits, cuts);
 }
 
 // ──────────────────────────────────────────────────── creating from media ──
@@ -652,37 +727,22 @@ export function slipClips(p: Project, ids: ID[], delta: number): Edit[] {
 
 // ───────────────────────────────────────────────────────── split / delete ──
 
-/** Split clips at `frame`. Linked partners split together and the right halves stay linked. */
+/**
+ * Split clips at `frame`. The halves of linked clips stay linked, each side with its own, and a
+ * partner that is not cut keeps the half it lies under (see `linksAfterCuts`).
+ */
 export function splitClips(p: Project, ids: ID[], frame: number): OpResult {
   const edits: Edit[] = [];
   const created: ID[] = [];
-  const linkMap = new Map<ID, ID>();
-  for (const id of ids) {
+  const cuts = noCuts();
+  for (const id of new Set(ids)) {
     const c = p.clips[id];
-    if (!c) continue;
-    const end = clipEnd(c);
-    if (frame <= c.start || frame >= end) continue;
-    let linkId: ID | null = null;
-    if (c.linkId) {
-      linkId = linkMap.get(c.linkId) ?? newId();
-      linkMap.set(c.linkId, linkId);
-    }
-    const right: Clip = {
-      ...c,
-      ...retime(c, frame, end, p),
-      ...cutEdges(c, true, false),
-      id: newId(),
-      linkId,
-    };
-    edits.push({
-      op: 'updateClip',
-      id,
-      patch: { ...retime(c, c.start, frame, p), ...cutEdges(c, false, true) },
-    });
-    edits.push({ op: 'addClip', clip: right });
-    created.push(right.id);
+    if (!c || frame <= c.start || frame >= clipEnd(c)) continue;
+    const two = cutInTwo(p, c, frame, cuts);
+    edits.push(...two.edits);
+    created.push(two.right.id);
   }
-  return { edits, created };
+  return { edits: relinked(p, edits, cuts), created };
 }
 
 /** Every clip under `frame` on unlocked tracks. */

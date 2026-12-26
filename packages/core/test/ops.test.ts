@@ -358,7 +358,7 @@ describe('split & delete', () => {
     expect(linkedIds(q, audio.id).sort()).toEqual([video.id, audio.id].sort());
   });
 
-  it('links the pieces that begin at the same cut, also when the clips are cut differently', () => {
+  it('links the pieces that lie over each other, also when the clips are cut differently', () => {
     const f = fixture();
     // The sound runs on after the picture, and the picture begins inside the first cut.
     const video = makeClip('video', f.v1.id, { assetId: 'asset1', start: 25, duration: 65, linkId: 'take' });
@@ -389,12 +389,14 @@ describe('split & delete', () => {
     ]);
     // The first piece of each clip is the clip itself.
     expect([v1.id, a1.id]).toEqual([video.id, audio.id]);
-    expect([v1.linkId, a1.linkId]).toEqual(['take', 'take']);
+    // What is left of the picture first lies over the second piece of the sound.
+    expect([v1.linkId, a2.linkId]).toEqual(['take', 'take']);
     // Picture and sound that begin at frame 60 belong together.
     expect(v2.linkId).toBeTruthy();
+    expect(v2.linkId).not.toBe('take');
     expect(a3.linkId).toBe(v2.linkId);
-    // Nothing else begins where these two do.
-    expect([a2.linkId, a4.linkId]).toEqual([null, null]);
+    // No picture is left over these two.
+    expect([a1.linkId, a4.linkId]).toEqual([null, null]);
   });
 
   it('keeps a sync clip linked on both sides of a clip dropped into its middle', () => {
