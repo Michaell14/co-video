@@ -3,8 +3,8 @@
  * them: on shots whose picture and sound are cut at different frames, some of them inside a compound
  * clip, with a title above and music below. Whatever comes after whatever, no two clips may lie on
  * each other, no picture may lose its sound or go out of sync with it, what makes room may lose
- * nothing, music and titles stay whole where nothing is laid down on their own track, and one step
- * back has to bring back all of what was there before.
+ * nothing, music and titles stay whole where nothing is laid down on their own track, and music that
+ * was cut goes on there all the same, and one step back has to bring back all of what was there before.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -344,6 +344,30 @@ function touched(before: Project, after: Project, laid: readonly ID[]): string[]
     .map((was) => `${was.id} was cut for what was put beside it`);
 }
 
+/** Two clips that lie together and are one song that was cut there: it goes on where it was cut. */
+const goOn = (p: Project, a: Clip | undefined, b: Clip | undefined): boolean =>
+  !!a &&
+  !!b &&
+  a.trackId === b.trackId &&
+  clipEnd(a) === b.start &&
+  Math.abs(sourceTimeAt(a, a.duration, p) - sourceTimeAt(b, 0, p)) < 0.01;
+
+/**
+ * The songs in which there is a pause now that was not there, although what was laid down went on
+ * other tracks.
+ */
+function broken(before: Project, after: Project, laid: readonly ID[]): string[] {
+  const own = new Set([...laid, ...laid.map((id) => after.clips[id]?.trackId)]);
+  const songs = Object.values(before.clips).filter(
+    (c) => before.assets[c.assetId ?? '']?.kind === 'audio' && !own.has(c.id) && !own.has(c.trackId),
+  );
+  return songs.flatMap((a) =>
+    songs
+      .filter((b) => goOn(before, a, b) && !goOn(after, after.clips[a.id], after.clips[b.id]))
+      .map((b) => `there is a pause between ${a.id} and ${b.id}, where a song was cut`),
+  );
+}
+
 /** What is wrong after a step that made `after` out of `before`. */
 function wrong(before: Project, after: Project, { moved, left, adds, laid }: Step): string[] {
   const found: string[] = [];
@@ -354,7 +378,8 @@ function wrong(before: Project, after: Project, { moved, left, adds, laid }: Ste
   if (adds !== null && frames(after) !== frames(before) + adds)
     found.push(`${frames(before)} frames became ${frames(after)}`);
   for (const it of otherwiseLoud(before, after, left)) found.push(it);
-  if (laid) for (const it of touched(before, after, laid)) found.push(it);
+  if (laid)
+    for (const it of [...touched(before, after, laid), ...broken(before, after, laid)]) found.push(it);
   // A partner on a locked track is left out when its clip is dragged, as the number on both says.
   // What is out of sync then stays so in every piece of it.
   const parted = moved.filter((id) =>

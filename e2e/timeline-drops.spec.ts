@@ -337,6 +337,46 @@ test.describe('what the hand does on the timeline', () => {
     await second?.close();
   });
 
+  test('a shot that goes in where S cut everything leaves no hole in the music', async ({ page }) => {
+    await threeShots(page, ['tone.ogg']);
+    await page.evaluate(() => {
+      const { session, cmd, ui } = (window as any).tandem;
+      const { assets, tracks } = session.store.get();
+      const music = (Object.values(assets) as any[]).find((a) => a.name === 'tone.ogg');
+      const a2 = (Object.values(tracks) as any[]).find((t) => t.kind === 'audio' && t.order === 1);
+      cmd.addAsset(music, { frame: 150, trackId: a2.id });
+      ui.getState().clearSelection();
+      cmd.seek(180);
+    });
+    await page.keyboard.press('s');
+    // S goes through the shot, its sound and the music under it.
+    const halves = ['testsrc.webm@120+60', 'testsrc.webm@180+60'];
+    expect(await row(page, 'V1')).toEqual([THREE[0], ...halves, THREE[2]]);
+    const music = ['tone.ogg@150+30', 'tone.ogg@180+60'];
+    expect(await row(page, 'A2')).toEqual(music);
+    await call(page, 'seek', 60);
+
+    await dragTo(page, await card(page, 'testsrc.mp4'), await at(page, 181, 'V1'), 14);
+    expect(await mode(page)).toBe('Insert');
+    const between = [
+      THREE[0],
+      halves[0],
+      'testsrc.mp4@180+120',
+      'testsrc.webm@300+60',
+      'testsrc.mp4@360+120',
+    ];
+    expect(await shown(page, 'V1')).toEqual(between);
+    expect(await shown(page, 'A2')).toEqual(music);
+    await shot(page, 'cut-music-stays-held');
+    await page.mouse.up();
+    expect(await row(page, 'V1')).toEqual(between);
+    expect(await row(page, 'A1')).toEqual(between);
+    expect(await row(page, 'A2')).toEqual(music);
+    await call(page, 'undo');
+    expect(await row(page, 'V1')).toEqual([THREE[0], ...halves, THREE[2]]);
+    expect(await row(page, 'A2')).toEqual(music);
+  });
+
   test('a drop that begins where a shot does makes room, also behind a gap, and one that ends there fills that', async ({
     page,
   }) => {

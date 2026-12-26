@@ -7,6 +7,7 @@ import {
   makeTrack,
   overlappingClips,
   sequenceEnd,
+  splitClips,
   type Clip,
   type Placement,
   type Project,
@@ -178,6 +179,32 @@ describe('a move that inserts', () => {
     const parted = applyEdits(p, over.edits);
     expect(on(parted, f.a1)).toEqual(['10+110', '120+120', '240+60', '300+90']);
     expect(overlappingClips(parted).size).toBe(0);
+  });
+
+  it('leaves music together that is cut at the place, or anywhere else', () => {
+    const f = cut();
+    const [first, second, third] = f.shots;
+    const music = makeClip('audio', f.a1.id, { assetId: 'song', start: 130, duration: 170 });
+    const song = { ...ASSET_DEFAULTS, id: 'song', name: 'song.mp3', duration: 60, hasAudio: true };
+    const whole = applyEdits(f.p, [
+      { op: 'addAsset', asset: { ...song, kind: 'audio' } },
+      { op: 'removeClip', id: second.sound.id },
+      { op: 'updateClip', id: third.sound.id, patch: { start: 300, duration: 90 } },
+      { op: 'updateClip', id: first.sound.id, patch: { trackId: f.a2.id } },
+      { op: 'addClip', clip: music },
+    ]);
+    for (const [at, pieces] of [
+      [240, ['130+110', '240+60']],
+      [200, ['130+70', '200+100']],
+      [270, ['130+140', '270+30']],
+    ] as const) {
+      const p = applyEdits(whole, splitClips(whole, [music.id], at).edits);
+      const clips = [p.clips[first.picture.id], p.clips[first.sound.id]];
+      const after = applyEdits(p, insertMove(p, dragged(clips, 240), 240).edits);
+      expect(on(after, f.v1)).toEqual(['0+120', '120+120', '240+150']);
+      expect(on(after, f.a1)).toEqual([...pieces, '300+90']);
+      expect(on(after, f.a2)).toEqual(['120+120']);
+    }
   });
 
   it('keeps a pair in sync whose sound ends at the place while its picture goes on above', () => {

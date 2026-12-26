@@ -155,15 +155,9 @@ export function insertMove(p: Project, placements: readonly Placement[], cut?: n
   // What lies across the place and is not cut does not move at all: neither when the old place closes
   // nor when room is made. Only a clip whose other half ends in front of the place, and comes earlier
   // with everything there, goes along with it.
-  const inTwo = new Set(cutAt(at).map((c) => c.id));
   const comeEarlier = new Set(behind.filter((c) => clipEnd(c) - length <= at).map((c) => c.linkId));
-  const stays = new Set(
-    rest.filter((c) => {
-      const { start } = shut.clips[c.id];
-      const across = start < at && start + c.duration > at;
-      return across && !inTwo.has(c.id) && !(c.linkId && comeEarlier.has(c.linkId));
-    }),
-  );
+  const { whole } = insertedInto(shut, tracks, at, onto);
+  const stays = new Set(whole.flatMap((c) => (c.linkId && comeEarlier.has(c.linkId) ? [] : p.clips[c.id])));
   const closing = behind.filter((c) => !stays.has(c)).map(earlier);
   const closed = applyEdits(without, [
     ...closing,

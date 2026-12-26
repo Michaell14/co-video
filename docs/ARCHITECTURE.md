@@ -67,6 +67,10 @@ stays as it is, neither cut nor moved: music, a title, an overlay with its own s
 the frame or behind it moves on, on every unlocked track. It began behind the clips that stayed, so
 it can only get further away from them. Without a track being named, `insertTrack` takes the one the
 film is on, and the sound of a picture goes where there is room for it, so it cuts nothing.
+A song that was cut into pieces counts as one there (`piecesAcross`): they touch, and each goes on in
+the file where the one before it ends. `S` with nothing selected cuts every track, so without that a
+shot put in at the same cut would tear a hole into the music. A title or a still in pieces that look
+the same is treated alike, and a ripple that makes a shot longer goes by the same rule.
 
 **Ripples are sync-locked.** A ripple takes time out of the sequence, or puts it in, and every
 unlocked track follows — not only the one being edited — so picture, sound and titles further down

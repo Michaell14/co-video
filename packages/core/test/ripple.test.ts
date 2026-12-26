@@ -15,6 +15,7 @@ import {
   rippleTrim,
   rippleTrimTo,
   sourceTimeAt,
+  splitClips,
   trackLabel,
   trimClips,
   trimRange,
@@ -285,6 +286,26 @@ describe('ripple trim', () => {
     expect(starts(q, one.v, three.v, three.a, overBody, caption)).toEqual([0, 220, 220, 160, 240]);
     expect(syncOffsets(q)).toEqual(before);
     expect(overlaps(q)).toEqual([]);
+  });
+
+  it('leaves music whole that was cut where a shot gets longer, and moves what is not the same song', () => {
+    const { s, two, three, bed } = cut();
+    const song = { ...s.p.assets.asset1, id: 'song', kind: 'audio', hasVideo: false } as const;
+    const whole = applyEdits(s.p, [
+      { op: 'addAsset', asset: song },
+      { op: 'updateClip', id: bed.id, patch: { assetId: 'song' } },
+    ]);
+    const p = applyEdits(whole, splitClips(whole, [bed.id], 200).edits);
+    const [first, second] = clipsOnTrack(p, s.a2.id);
+    const longer = (q: Project, shot: { v: Clip; a: Clip }, edge: 'start' | 'end', delta: number) =>
+      applyEdits(q, rippleTrim(q, [shot.v.id, shot.a.id], edge, delta).edits);
+    const after = longer(p, two, 'end', 30);
+    expect(starts(after, three.v, three.a, first, second)).toEqual([230, 230, 0, 200]);
+    // Another place in the file: it was put there, and goes with the shot it begins with.
+    const other = applyEdits(p, [{ op: 'updateClip', id: second.id, patch: { sourceIn: 1 } }]);
+    expect(starts(longer(other, two, 'end', 30), three.v, first, second)).toEqual([230, 0, 230]);
+    // The head of the second shot brings time in at 100, which is in the middle of the first piece.
+    expect(starts(longer(p, two, 'start', -20), three.v, first, second)).toEqual([220, 0, 200]);
   });
 
   it('refuses to ripple one half of a linked pair out of sync, and stops a drag there', () => {

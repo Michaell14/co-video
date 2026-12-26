@@ -407,10 +407,63 @@ export function rippleShift(
   return edits;
 }
 
-/** The clips an insert at a frame has to do with: those it cuts in two there, and those that move on. */
+/** What the two halves of a clip that was cut in two can differ in without looking different. */
+const PLACE = {
+  id: '',
+  name: '',
+  label: null,
+  start: 0,
+  duration: 0,
+  sourceIn: 0,
+  keyframes: {},
+  transIn: null,
+  transOut: null,
+};
+
+/** What a title, a still or a layer looks like, without how it comes and goes. */
+const lookOf = (c: Clip): string =>
+  JSON.stringify({ ...c, ...PLACE, text: c.text && { ...c.text, animIn: null, animOut: null } });
+
+/**
+ * Whether `b` goes on where `a` ends, as the second half does of a clip that was cut in two. Of a
+ * sound its file says so, however loud either half is, since that is what music is cut for.
+ *
+ * Linked clips go with their partners and are never asked about here. Nor is a film that has sound:
+ * its picture and its sound may be unlinked, and still lie on two tracks and belong together.
+ */
+function goesOn(p: Project, a: Clip, b: Clip): boolean {
+  if (clipEnd(a) !== b.start || a.type !== b.type || a.assetId !== b.assetId) return false;
+  if (a.linkId || b.linkId || a.seqId != null || b.seqId != null) return false;
+  if (!hasSourceTime(a.type)) return a.text?.content === b.text?.content && lookOf(a) === lookOf(b);
+  const file = a.assetId ? p.assets[a.assetId] : undefined;
+  if (!file || (file.hasVideo && file.hasAudio) || a.speed !== b.speed || a.reverse !== b.reverse)
+    return false;
+  const apart = sourceTimeAt(a, a.duration, p) - sourceTimeAt(b, 0, p);
+  return Math.abs(apart) < 0.5 / fpsOf(p.settings);
+}
+
+/**
+ * The clips of a track that go on in one another (see `goesOn`) and together lie across `frame`: a
+ * song that was cut into pieces and is heard all through. None where a single clip lies there.
+ */
+function piecesAcross(p: Project, trackId: ID, frame: number): Clip[] {
+  const list = clipsOnTrack(p, trackId);
+  let first = findIndexAtOrBefore(list, frame - 1);
+  if (first < 0 || clipEnd(list[first]) < frame) return [];
+  let last = first;
+  while (last + 1 < list.length && goesOn(p, list[last], list[last + 1])) last++;
+  while (first > 0 && goesOn(p, list[first - 1], list[first])) first--;
+  return last > first && clipEnd(list[last]) > frame ? list.slice(first, last + 1) : [];
+}
+
+/**
+ * What an insert has to do with: the clips it cuts in two, those that move on, and those that lie
+ * across the frame and stay as they are.
+ */
 export interface InsertedInto {
   cut: Clip[];
   behind: Clip[];
+  whole: Clip[];
 }
 
 /**
@@ -418,7 +471,11 @@ export interface InsertedInto {
  * tracks `onto`. Whatever begins there or later moves on. A clip that lies across the frame is cut
  * only where it has to be: on a track that something is laid down on, because it is in the way, and
  * where it is linked to a clip that is cut or moves on, because the two would come apart. Music,
- * a title or an overlay with its own sound that lies across is in neither list: it stays as it is.
+ * a title or an overlay with its own sound that lies across stays whole.
+ *
+ * So does one that lies there in pieces which go on in one another, also when one of its cuts is at
+ * the frame: a cut through every track goes through the music as well, and what is then put in
+ * between the shots there is not to tear a hole into it.
  */
 export function insertedInto(
   p: Project,
@@ -427,15 +484,17 @@ export function insertedInto(
   onto: Iterable<ID>,
 ): InsertedInto {
   const lands = new Set(onto);
-  const [across, behind]: Clip[][] = [[], []];
+  const [across, behind, whole]: Clip[][] = [[], [], []];
   for (const trackId of new Set(trackIds)) {
-    for (const c of clipsOnTrack(p, trackId)) {
-      if (clipEnd(c) > frame) (c.start < frame ? across : behind).push(c);
-    }
+    const pieces = lands.has(trackId) ? [] : piecesAcross(p, trackId, frame);
+    for (const c of clipsOnTrack(p, trackId))
+      if (clipEnd(c) > frame && !pieces.includes(c)) (c.start < frame ? across : behind).push(c);
+    whole.push(...pieces);
   }
   const inTheWay = across.filter((c) => lands.has(c.trackId));
   const links = new Set([...inTheWay, ...behind].flatMap((c) => c.linkId ?? []));
-  return { cut: across.filter((c) => lands.has(c.trackId) || (c.linkId && links.has(c.linkId))), behind };
+  const isCut = (c: Clip): boolean => lands.has(c.trackId) || (!!c.linkId && links.has(c.linkId));
+  return { cut: across.filter(isCut), behind, whole: [...whole, ...across.filter((c) => !isCut(c))] };
 }
 
 /**
@@ -453,11 +512,11 @@ export function openGap(
   const edits: Edit[] = [];
   const cuts = noCuts();
   const tracks = new Set(trackIds);
-  const inTwo = new Set(insertedInto(p, tracks, frame, onto).cut);
+  const { cut, behind } = insertedInto(p, tracks, frame, onto);
+  const [inTwo, later] = [new Set(cut), new Set(behind)];
   for (const trackId of tracks) {
     for (const c of clipsOnTrack(p, trackId)) {
-      if (clipEnd(c) <= frame) continue;
-      if (c.start >= frame) {
+      if (later.has(c)) {
         edits.push({ op: 'updateClip', id: c.id, patch: { start: c.start + length } });
       } else if (inTwo.has(c)) {
         const two = cutInTwo(p, c, frame, cuts);
@@ -1120,7 +1179,9 @@ function planRippleTrim(p: Project, ids: ID[], edge: Edge, d: number): TrimPlan 
       const own = edited.has(track.id);
       const list = clipsOnTrack(p, track.id);
       const from = own ? firstEnd : cut;
-      const moves = (c: Clip): boolean => c.start >= from && !patches.has(c.id);
+      // A song that was cut there plays on, as one that was not cut does (see `insertedInto`).
+      const pieces = own || by < 0 ? [] : piecesAcross(p, track.id, cut);
+      const moves = (c: Clip): boolean => c.start >= from && !patches.has(c.id) && !pieces.includes(c);
       let clear = true;
       if (by < 0) {
         let reach = 0;

@@ -10,6 +10,7 @@ import {
   makeTrack,
   openGap,
   sourceTimeAt,
+  splitClips,
 } from '../src';
 import type { Clip, ClipType, Edit, ID, Project } from '../src';
 import { fixture, overlaps } from './helpers';
@@ -139,6 +140,88 @@ describe('room for something that is put in', () => {
     const after = open(p, 120, ['v1'], ['a2']);
     expect(after.clips.over).toBe(p.clips.over);
     expect(after.clips['over-s']).toBe(p.clips['over-s']);
+  });
+
+  describe('of what lies across in pieces', () => {
+    /** Everything is cut at `frame`, as by S with nothing selected. */
+    const cutAt = (p: Project, frame: number): Project =>
+      applyEdits(p, splitClips(p, Object.keys(p.clips), frame).edits);
+    /** The song is a file of nothing but sound, and the overlay one without any. */
+    const songs = (...rows: Row[]): Project => {
+      const p = film(...rows);
+      const files = (['song', 'mute'] as const).map((id): Edit => {
+        const [hasVideo, hasAudio] = [id === 'mute', id === 'song'];
+        const kind = hasVideo ? 'video' : 'audio';
+        return { op: 'addAsset', asset: { ...p.assets.asset1, id, kind, hasVideo, hasAudio } };
+      });
+      const uses = Object.values(p.clips).flatMap((c): Edit[] =>
+        c.name === 'music' || c.name === 'mute'
+          ? [{ op: 'updateClip', id: c.id, patch: { assetId: c.name === 'music' ? 'song' : 'mute' } }]
+          : [],
+      );
+      return applyEdits(p, [...files, ...uses]);
+    };
+
+    it('leaves the pieces together, also when one of their cuts is at the place', () => {
+      const p = songs(
+        ...shots,
+        ['music', 'a2', 0, 240],
+        ['title', 'v2', 30, 200],
+        ['still', 'v3', 10, 100],
+        ['mute', 'v3', 100, 240],
+      );
+      const inPieces = cutAt(cutAt(p, 60), 180);
+      const over = ['a2', 'v2', 'v3'].map((id) => row(inPieces, id));
+      expect(over).toEqual([
+        ['music 0-60', 'music 60-180', 'music 180-240'],
+        ['title 30-60', 'title 60-180', 'title 180-200'],
+        ['still 10-60', 'still 60-100', 'mute 100-180', 'mute 180-240'],
+      ]);
+      for (const frame of [60, 50, 70]) {
+        const after = open(inPieces, frame, ['v1']);
+        expect(row(after, 'v1').at(-1)).toBe('two 240-300');
+        expect(['a2', 'v2'].map((id) => row(after, id))).toEqual(over.slice(0, 2));
+        // The still and the film after it are two things, and the second began behind the place.
+        expect(row(after, 'v3')).toEqual(['still 10-60', 'still 60-100', 'mute 160-240', 'mute 240-300']);
+      }
+      // On the track that something is laid down on they make room like any other.
+      expect(row(open(inPieces, 60, ['a2']), 'a2')).toEqual(['music 0-60', 'music 120-240', 'music 240-300']);
+    });
+
+    it('takes a piece for another clip when it does not go on where the one before it ends', () => {
+      const p = cutAt(songs(...shots, ['music', 'a2', 0, 240]), 60);
+      const [, second] = clipsOnTrack(p, 'a2');
+      const moved = ['music 0-60', 'music 120-300'];
+      const other = (patch: Partial<Clip>) => applyEdits(p, [{ op: 'updateClip', id: second.id, patch }]);
+      // Another place in the song, another speed, or a pause of one frame between the two.
+      expect(row(open(other({ sourceIn: 9 }), 60, ['v1']), 'a2')).toEqual(moved);
+      expect(row(open(other({ speed: 2 }), 60, ['v1']), 'a2')).toEqual(moved);
+      expect(row(open(other({ start: 61 }), 60, ['v1']), 'a2')).toEqual(['music 0-60', 'music 121-301']);
+      // How loud it is does not make it another one: that is what a song is cut for.
+      expect(row(open(other({ volume: -12, fadeIn: 5 }), 60, ['v1']), 'a2')).toEqual([
+        'music 0-60',
+        'music 60-240',
+      ]);
+    });
+
+    it('moves the second half of a title on that says or looks like something else', () => {
+      const p = cutAt(songs(...shots, ['title', 'v2', 0, 240]), 60);
+      const [, second] = clipsOnTrack(p, 'v2');
+      const other = applyEdits(p, [{ op: 'updateClip', id: second.id, patch: { y: 0.3 } }]);
+      expect(row(open(p, 60, ['v1']), 'v2')).toEqual(['title 0-60', 'title 60-240']);
+      expect(row(open(other, 60, ['v1']), 'v2')).toEqual(['title 0-60', 'title 120-300']);
+    });
+
+    it('moves the second half of a shot on with its sound, linked or not', () => {
+      const p = cutAt(songs(...shots), 60);
+      const after = ['one-s 0-60', 'one-s 120-180', 'two-s 180-300'];
+      expect(row(open(p, 60, ['v1']), 'a1')).toEqual(after);
+      const loose = applyEdits(
+        p,
+        Object.keys(p.clips).map((id): Edit => ({ op: 'updateClip', id, patch: { linkId: null } })),
+      );
+      expect(row(open(loose, 60, ['v1']), 'a1')).toEqual(after);
+    });
   });
 
   it('says what it would cut and what moves on', () => {
