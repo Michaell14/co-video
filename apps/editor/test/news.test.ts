@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MAIN, type ID, type PresenceNews, type PresenceState } from '@tandem/core';
-import { News, NEWS_MS } from '../src/session/news';
+import { MAIN, type ID, type PresenceNews, type PresenceState, type Role } from '@tandem/core';
+import { News, NEWS_MS, takenBy } from '../src/session/news';
 import { MAX_NEWS, MAX_SELECTION, published, readPresence, type RemotePeer } from '../src/session/presence';
 import { noticeOf, showClips, trackChanges } from '../src/state/told';
 import { useUI } from '../src/state/ui';
@@ -69,6 +69,19 @@ describe('news of what somebody did', () => {
     const other: PresenceNews = { ...item, id: 'n2' };
     now(person('Bo', 2, { news: [item, other] }));
     expect(hear).toHaveBeenCalledTimes(2);
+  });
+
+  it('is the newest there is where there is more than the others read', () => {
+    const items = Array.from({ length: MAX_NEWS + 3 }, (_, i) => news.tell({ kind: 'took', ids: [`c${i}`] }));
+    expect(publish).toHaveBeenLastCalledWith(items.slice(-MAX_NEWS));
+  });
+
+  it('says who took something away, and is not believed of who cannot', () => {
+    const took = (name: string, role: Role): RemotePeer =>
+      person(name, 1, { role, news: [{ id: name, kind: 'took', ids: ['a'] }] });
+    expect(takenBy([took('Vic', 'viewer'), took('Bo', 'editor')], 'a')?.user.name).toBe('Bo');
+    expect(takenBy([took('Vic', 'viewer')], 'a')).toBeNull();
+    expect(takenBy([took('Bo', 'editor')], 'b')).toBeNull();
   });
 
   it('is no news to somebody who came after it', () => {
@@ -187,6 +200,8 @@ describe('what is said of the news', () => {
     );
     expect(noticeOf({ ...h, canEdit: false }, 'Bo', { id: 'n', kind: 'moved', ids })).toBeNull();
     expect(noticeOf(h, 'Bo', { id: 'n', kind: 'moved', ids: ['gone'] })).toBeNull();
+    // Who took something away is said where it is missed.
+    expect(noticeOf(h, 'Bo', { id: 'n', kind: 'took', ids })).toBeNull();
     expect(showClips(h, ['gone'])).toBe(false);
   });
 

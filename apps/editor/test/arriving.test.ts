@@ -68,6 +68,8 @@ describe('the files that others are sending', () => {
   it('are those of the person who is furthest when two send the same, and nothing a viewer claims', () => {
     now(person('Ada', { dusk: 0.2 }), person('Bo', { dusk: 0.6 }), person('Vic', { dusk: 0.9 }, 'viewer'));
     expect([...arriving.get()]).toEqual([['dusk', { who: 'Bo', percent: 60 }]]);
+    now(person('Bo', { dusk: 0.6 }), person('Ada', { dusk: 0.3 }));
+    expect([...arriving.get()]).toEqual([['dusk', { who: 'Bo', percent: 60 }]]);
   });
 });
 

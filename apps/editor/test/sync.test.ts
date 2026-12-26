@@ -805,6 +805,45 @@ describe('SyncProvider and a connection nothing comes through any more', () => {
     expect(FakeSocket.made).toBe(1);
   });
 
+  it('gives a question that is on its way its time when the network comes back', () => {
+    vi.advanceTimersByTime(QUIET_MS + LOST_MS - 1);
+    browser.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(LOST_SOON_MS - 1);
+    expect(provider.status).toBe('connected');
+    expect(socket.questions()).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(provider.status).toBe('offline');
+  });
+
+  it('is not misled by a clock that is put back', () => {
+    edit();
+    vi.setSystemTime(Date.now() - 3_600_000);
+    vi.advanceTimersByTime(2 * ASK_AFTER_MS);
+    expect(socket.questions()).toBe(1);
+    socket.document(server);
+    expect(provider.settled).toBe(true);
+    vi.setSystemTime(Date.now() - 3_600_000);
+    vi.advanceTimersByTime(2 * QUIET_MS + LOST_MS);
+    expect(provider.status).toBe('offline');
+  });
+
+  it('ends for good what it has given up, and is not synced from then on', () => {
+    vi.advanceTimersByTime(QUIET_MS + DOUBT_MS);
+    const { onclose } = socket;
+    expect(onclose).not.toBeNull();
+    settled.mockClear();
+    vi.advanceTimersByTime(LOST_MS);
+    expect(socket.onclose).toBeNull();
+    expect(socket.onmessage).toBeNull();
+    const next = FakeSocket.last;
+    next.open();
+    next.document(server);
+    expect(provider.settled).toBe(true);
+    // And one the browser says is closed is not synced either.
+    next.shut(1006);
+    expect(provider.settled).toBe(false);
+  });
+
   it('does not hold it against a slow link that the document takes long to arrive', () => {
     vi.advanceTimersByTime(QUIET_MS + LOST_MS);
     vi.advanceTimersByTime(1000);
@@ -812,10 +851,10 @@ describe('SyncProvider and a connection nothing comes through any more', () => {
     expect(next).not.toBe(socket);
     next.open();
     next.greet(server);
+    // The network comes and goes meanwhile, which says nothing about how much is still to come.
+    browser.dispatchEvent(new Event('offline'));
     vi.advanceTimersByTime(LOST_FIRST_MS - 1);
     expect(provider.status).toBe('connected');
-    // The network came and went meanwhile, which says nothing about how much is still to come.
-    browser.dispatchEvent(new Event('offline'));
     next.document(server);
     expect(provider.synced).toBe(true);
   });
@@ -952,6 +991,15 @@ describe('SyncProvider and a connection nothing comes through any more', () => {
     socket.document(server);
     expect(provider.settled).toBe(true);
     expect(settled.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it('does not say so of a change that is made while it is asked for a sign of life', () => {
+    vi.advanceTimersByTime(QUIET_MS);
+    expect(provider.settled).toBe(true);
+    edit();
+    expect(provider.settled).toBe(false);
+    socket.document(server);
+    expect(provider.settled).toBe(false);
   });
 
   it('asks now and then through a drag, not at every move of it', () => {

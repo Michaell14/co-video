@@ -78,10 +78,14 @@ test.describe('a connection that goes', () => {
     await expect(status(vic.page)).toHaveText('View-only access');
     await expect(status(ada.page)).toHaveText('All changes synced');
 
-    for (const { page } of [vic, cleo]) {
-      await cutWire(page);
-      await saysOffline(page);
-    }
+    for (const { page } of [vic, cleo]) await cutWire(page);
+    // A comment is on its way like any change, though it travels on a line of its own.
+    await cleo.page.evaluate(() => {
+      const { review } = (window as any).tandem.session;
+      review.add({ text: 'Louder', frame: 0, authorId: 'cleo', authorName: 'Cleo', authorColor: '#4dabf7' });
+    });
+    await expect(status(cleo.page)).toHaveText('Syncing… · comment only');
+    for (const { page } of [vic, cleo]) await saysOffline(page);
     await expect(status(vic.page)).toHaveText('Reconnecting… · view only', { timeout: 8000 });
     await expect(status(vic.page)).toHaveText('Offline, showing the last state · view only');
     await expect(status(cleo.page)).toHaveText('Offline — comments will sync · comment only');

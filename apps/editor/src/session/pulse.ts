@@ -143,8 +143,7 @@ export class Pulse {
   probe(): void {
     if (!this.running || !this.known) return;
     this.heardAt = Date.now();
-    if (this.asked) this.asked.at = this.heardAt;
-    else this.put(LOST_SOON_MS);
+    if (!this.asked) this.put(LOST_SOON_MS);
     this.patience = LOST_SOON_MS;
     this.turn();
   }
@@ -169,8 +168,10 @@ export class Pulse {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     const now = Date.now();
-    // The clock of the device may have been put back. Nothing has been heard later than now.
+    // The clock of the device may have been put back. Nothing has been heard or sent later than now.
     this.heardAt = Math.min(this.heardAt, now);
+    const { unasked } = this;
+    if (unasked && unasked.last > now) unasked.first = unasked.last = now;
     if (!this.asked) {
       const due = this.unasked
         ? Math.min(this.unasked.last + ASK_AFTER_MS, this.unasked.first + ASK_LATEST_MS)

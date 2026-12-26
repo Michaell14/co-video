@@ -179,9 +179,8 @@ export function watchTaken(host: TakenHost): () => void {
   const note = (was: Project, gone: readonly Gone[]): void => {
     lastAt = performance.now();
     if (!losses.length) firstAt = lastAt;
-    const peers = host.peers.get();
-    // The name is asked for now: news is said for some seconds, and only so much of it.
-    losses.push(...gone.map((g) => ({ ...g, was, by: takenBy(peers, g.id) })));
+    losses.push(...gone.map((g) => ({ ...g, was, by: null })));
+    // The name is looked for now: news is told for some seconds, and only so much of it.
     look();
   };
 

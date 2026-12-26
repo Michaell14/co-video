@@ -152,9 +152,13 @@ describe('a project that was replaced', () => {
   it('is nothing smaller, and no riddle when it was oneself in another tab', () => {
     const { ada, away, pull, stop } = together('ada');
     away();
+    // Every setting by itself, and by itself every track there was.
+    const settings = ada.doc.getMap('settings');
+    ada.doc.transact(() => settings.forEach((value, key) => void settings.set(key, value)));
+    pull();
     ada.commit([
-      { op: 'settings', patch: { ...ada.root().settings, name: 'New', fpsNum: 24, background: '#111111' } },
-      ...Object.keys(ada.root().clips).map((id) => ({ op: 'removeClip' as const, id })),
+      ...Object.keys(ada.root().tracks).map((id) => ({ op: 'removeTrack' as const, id })),
+      { op: 'addTrack', track: { ...ada.root().tracks.v1, id: 'v9' } },
     ]);
     pull();
     wait();

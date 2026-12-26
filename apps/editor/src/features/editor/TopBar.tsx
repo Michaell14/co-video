@@ -190,7 +190,7 @@ export function TopBar() {
           : status === 'unsaved'
             ? (meta.notSaving ?? statusLabel)
             : uploads === 'stopped'
-              ? `Your edits are synced, but some media has not reached ${server.short}. The media pool marks the files; click a mark to try again.`
+              ? `Some media has not reached ${server.short}. The media pool marks the files; click a mark to try again.`
               : uploads === 'running'
                 ? 'Collaborators see the media as soon as its upload is through. Your edits reach them at once.'
                 : (lineTip(connection, meta.role, server) ?? statusLabel);

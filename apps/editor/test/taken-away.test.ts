@@ -66,6 +66,7 @@ function together({ slow = false, silent = false, self = 'bo' } = {}) {
   const listeners = new Set<() => void>();
   let news: PresenceNews[] = [];
   let late: PresenceNews[] = [];
+  let alone = false;
   const arrive = (): void => {
     news = [...news, ...late];
     late = [];
@@ -101,13 +102,26 @@ function together({ slow = false, silent = false, self = 'bo' } = {}) {
       self: { id: 'ada' },
       took,
       // What Bo has in hand, as Ada's screen has it from his presence.
-      peers: { get: () => [person('Bo', 2, { selection: ui().selection })], ...none },
+      peers: { get: () => (alone ? [] : [person('Bo', 2, { selection: ui().selection })]), ...none },
     }),
   ];
   ada.doc.on('update', (update: Uint8Array, origin: unknown) => {
     if (origin !== 'remote') Y.applyUpdate(doc, update, 'remote');
   });
-  return { ada, bo, host, seq, pic, took, tell, arrive, stop: () => stops.forEach((fn) => fn()) };
+  return {
+    ada,
+    bo,
+    host,
+    seq,
+    pic,
+    took,
+    tell,
+    arrive,
+    /** What Ada told has been told for long enough. */
+    forget: () => void (news = []),
+    leave: () => void (alone = true),
+    stop: () => stops.forEach((fn) => fn()),
+  };
 }
 
 beforeEach(() => {
@@ -289,7 +303,7 @@ describe('what somebody else takes away', () => {
     const empty = { ...ada.root(), clips: {}, assets: {} };
     const hold = { ids: () => ['a'], letGo: vi.fn() };
     const stop = lettingGo(hold);
-    ui().set({ selection: ['a'], sourceAsset: 'spare' });
+    ui().set({ selection: ['a', 'cap'], sourceAsset: 'spare' });
     ada.commit([{ op: 'removeClip', id: 'cap' }]);
     ada.replaceAll(empty);
     vi.advanceTimersByTime(5000);
@@ -333,6 +347,26 @@ describe('what somebody else takes away', () => {
     vi.advanceTimersByTime(5000);
     expect(said()).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('has the name of whoever told it at the time, and not only for as long as it is told', () => {
+    const { ada, forget } = together();
+    ui().set({ selection: ['a'] });
+    ada.commit([{ op: 'removeClip', id: 'a' }]);
+    forget();
+    settle();
+    expect(said()).toEqual(['Ada removed “dusk.mp4”.']);
+  });
+
+  it('is told of nobody to nobody', () => {
+    const { ada, took, leave } = together();
+    ui().set({ selection: ['a'] });
+    leave();
+    ada.commit([
+      { op: 'removeClip', id: 'a' },
+      { op: 'removeAsset', id: 'spare' },
+    ]);
+    expect(took).not.toHaveBeenCalled();
   });
 
   it('is no riddle when it was oneself, in another tab', () => {
