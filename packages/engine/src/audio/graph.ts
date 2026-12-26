@@ -85,6 +85,12 @@ const KEPT_BACK = 0.15;
 /** For so long (seconds) after its first sound came nothing can be said of how a decoder gets on. */
 const JUST_BEGUN = 0.04;
 /**
+ * For so long (seconds) a page has to be found short of turns, at every look, before a voice is
+ * taken from a decoder that has given nothing yet: one that is busy for a moment only, as a play
+ * begins, has the turns soon enough that its decoder needs to give its first.
+ */
+const UNHEARD = 1;
+/**
  * How many turns a page has in the time that a voice is watched, at the least, that is not short
  * of them. A decoder in the page gives one packet a turn, about 20 ms of sound: with fewer turns
  * than this it hardly gains on the playhead.
@@ -552,6 +558,11 @@ interface Voice {
   warming: Warming | null;
   /** Since when it is watched, being behind the playhead; null while it is not. */
   behind: Behind | null;
+  /**
+   * While its decoder has given nothing: the context time since which every look at the voice has
+   * found the page short of turns. Null where the last one did not.
+   */
+  starved: number | null;
   /** Its decoder has failed, and nothing was decoded since (see `Sound.buffers`). */
   failing: boolean;
 }
@@ -1224,6 +1235,7 @@ export class AudioGraph {
       far: null,
       warming: null,
       behind: null,
+      starved: null,
       failing: false,
     };
   }
@@ -1532,11 +1544,19 @@ export class AudioGraph {
    * and any other is watched from one look to the next. The page has to be short of turns meanwhile,
    * and that because something other than sound held it, and the voice must not be about to catch
    * up. What it has read counts for that, whether any of it is scheduled or not.
+   *
+   * A decoder takes some twenty turns to give its first, for the file has to be read and the decoder
+   * set up. On a page that takes half a second over each frame that is ten seconds, and a short clip
+   * is over by then. So a voice whose decoder has given nothing is left behind as well, once the page
+   * has been short of turns for long enough (`UNHEARD`), and at more than one look: a page can stand
+   * still once and have all the time it needs from then on. That goes for a file on this device
+   * alone. One that is read from a server may be what the voice waits for, however busy the page is,
+   * and a worker would ask for it once more.
    */
   private leftBehind(v: Voice): boolean {
     const now = this.ctx.currentTime;
     if (v.due === null || !v.feeding || now < v.due || now <= v.scheduledUntil) {
-      v.behind = null;
+      v.behind = v.starved = null;
       // It has caught up, and the worker is ready for a place that it is past: no use any more.
       if (v.warming?.there && v.readTo > v.warming.to) {
         v.warming.stop();
@@ -1550,15 +1570,17 @@ export class AudioGraph {
     const short = this.short(v);
     v.behind = { at: now, short, turns: this.turns, held: this.held };
     this.countTurns();
-    if (!seen || (v.begun === null ? !v.failing : now - v.begun < JUST_BEGUN)) return false;
+    if (!seen) return false;
     const watched = now - seen.at;
+    const busy = this.turns - seen.turns < TURNS && this.held - seen.held > (watched * 1000 * 2) / 3;
+    if (v.begun === null && !v.failing) {
+      const since = v.starved;
+      v.starved = busy && !v.far ? (since ?? seen.at) : null;
+      return v.starved !== null && since !== null && now - since >= UNHEARD;
+    }
+    if (v.begun !== null && now - v.begun < JUST_BEGUN) return false;
     const gained = seen.short - short;
-    return (
-      this.turns - seen.turns < TURNS &&
-      this.held - seen.held > (watched * 1000 * 2) / 3 &&
-      gained * SOON < short &&
-      gained < watched * FAST
-    );
+    return busy && gained * SOON < short && gained < watched * FAST;
   }
 
   /**
