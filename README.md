@@ -290,6 +290,8 @@ at the same time.
 - 16-bit float compositing end to end
 - Lift / gamma / gain / offset wheels, 12 primary sliders, RGB curves, hue-vs-sat, hue-vs-hue and
   luma-vs-sat curves, six-zone tonal exposure, 3D `.cube` LUTs
+- Several selected shots are graded together, in one undo step. A click on a shot takes the playhead
+  there, so what you change is what you see, and the panel says when it is not in the picture
 - Waveform, RGB parade, vectorscope and histogram scopes that never stall playback
 - Camera log inputs: Sony S-Log3, ARRI LogC3, Panasonic V-Log
 - **HDR timelines** (Rec.2100 PQ and HLG) on a Rec.2020 working space, with 10- and 12-bit sources

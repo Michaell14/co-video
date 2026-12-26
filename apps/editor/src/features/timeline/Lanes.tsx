@@ -90,6 +90,7 @@ import { gapAt, gapBefore } from '../../state/gaps';
 import { driftOf, driftSpoken, driftText } from '../../state/inSync';
 import type { Lost } from '../../state/makeWay';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
+import { hasPicture } from '../../state/looks';
 import { commit } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { shortcutOf, spaceOperates } from '../../state/shortcuts';
@@ -850,7 +851,26 @@ export function Lanes({ lanes, height, width, live }: Props) {
   const endOf = (c: Clip, side: 'in' | 'out'): number => (side === 'in' ? c.start : clipEnd(c));
   const takeOut = (ids: ID[]): void => ui().select(ui().selection.filter((id) => !ids.includes(id)));
 
+  /** The clip that was pressed in the Colour workspace, and the frame under the pointer. */
+  const toGrade = useRef<{ id: ID; at: number } | null>(null);
+  /**
+   * A click on a shot in the Colour workspace takes the playhead along: a grade is judged by eye, so
+   * the shot that is changed is to be the one that is seen. Where it is in the picture already, the
+   * playhead stays. In the other workspaces a click only selects.
+   */
+  const lookAtPressed = (): void => {
+    const pressed = toGrade.current;
+    toGrade.current = null;
+    const d = drag.current;
+    const clip = pressed && store().clips[pressed.id];
+    if (!pressed || !clip || !hasPicture(clip) || (d && begun(d))) return;
+    const now = playhead();
+    if (now < clip.start || now >= clipEnd(clip))
+      cmd.seek(clamp(Math.floor(pressed.at), clip.start, clipEnd(clip) - 1), false);
+  };
+
   const press = (e: React.PointerEvent) => {
+    toGrade.current = null;
     if (e.button === 1 || (e.button === 0 && tool === 'hand')) {
       e.currentTarget.setPointerCapture(e.pointerId);
       drag.current = { kind: 'pan', x0: e.clientX, scroll0: ui().scrollX };
@@ -987,6 +1007,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
       // what a click does to the selection waits until the press has turned out to be one.
       let click: 'only' | 'remove' | null = null;
       const several = e.shiftKey || e.metaKey || e.ctrlKey;
+      if (ui().workspace === 'color' && !several && !e.altKey) toGrade.current = { id: clip.id, at: f };
       if (!selectedSet.has(clip.id)) ui().select(group, several);
       else if (!several) click = 'only';
       else if (editable) click = 'remove';
@@ -1404,6 +1425,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     const onKey = (e: KeyboardEvent) => {
       if (e.type === 'keydown' && e.key === 'Escape' && drag.current) {
         e.stopPropagation();
+        toGrade.current = null;
         finish(null, true);
         return;
       }
@@ -1960,8 +1982,14 @@ export function Lanes({ lanes, height, width, live }: Props) {
         holding.current = session.canEdit ? heldBy(drag.current).map((id) => p.clips[id]) : [];
       }}
       onPointerMove={onPointerMove}
-      onPointerUp={(e) => finish(e, false)}
-      onPointerCancel={(e) => finish(e, true)}
+      onPointerUp={(e) => {
+        lookAtPressed();
+        finish(e, false);
+      }}
+      onPointerCancel={(e) => {
+        toGrade.current = null;
+        finish(e, true);
+      }}
       onPointerLeave={() => {
         session.setPresence({ cursor: null });
         if (blade.current) blade.current.style.visibility = 'hidden';

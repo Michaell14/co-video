@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -20,24 +21,19 @@ import {
   type KeyboardEvent,
 } from 'react';
 import {
-  clipEnd,
   clipLabel,
   DEFAULT_GRADE,
   FLAT_CURVE,
   IDENTITY_CURVE,
   INPUT_COLOR_SPACES,
   isCompound,
-  pictureFrame,
   resolveInputSpace,
   trackLabel,
-  tracksOf,
-  clipsOnTrack,
   type Clip,
   type CurvePoint,
   type Grade,
   type ID,
   type InputColorSpace,
-  type Project,
   type Wheel,
 } from '@tandem/core';
 import { sampleCurve } from '@tandem/engine';
@@ -54,6 +50,16 @@ import { FieldSubject, NumberField, Row } from '../inspector/controls';
 import { useLiveSelect } from '../inspector/live';
 import { ProjectSettingsForm } from '../inspector/ProjectSettings';
 import { isShortcut, keepKey, useFaderKeys, useKeyRun } from '../inspector/sliderKeys';
+import {
+  awayNotice,
+  calledGraded,
+  graded,
+  heldGraded,
+  lockedNotice,
+  NOTHING_GRADED,
+  sameGraded,
+  type Graded,
+} from './graded';
 import './color.css';
 
 type Tab = 'wheels' | 'curves' | 'hdr' | 'lut';
@@ -65,37 +71,26 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'lut', label: 'LUT & Input' },
 ];
 
-/** The clip to grade: the first picture clip of the selection, or else whatever is shown with the playhead at `playhead`. */
-function activeClip(project: Project, selection: readonly ID[], playhead: number): Clip | null {
-  for (const id of selection) {
-    const c = project.clips[id];
-    if (c && c.type !== 'audio') return c;
-  }
-  const frame = pictureFrame(project, playhead);
-  const { video } = tracksOf(project);
-  for (let i = video.length - 1; i >= 0; i--) {
-    if (video[i].hidden) continue;
-    for (const c of clipsOnTrack(project, video[i].id)) {
-      if (c.start > frame) break;
-      if (frame < clipEnd(c) && c.enabled) return c;
-    }
-  }
-  return null;
-}
-
 /**
- * The clip the Colour workspace is working on. The panel is told only when that clip changes or
- * becomes another one: the playhead passes over it and other clips are edited without the wheels
- * and sliders being drawn again.
+ * What the Colour workspace is working on (see `graded`). The panel is told only when that changes: the
+ * playhead passes over it and other clips are edited without the wheels and sliders being drawn
+ * again.
+ *
+ * While something in the panel is held down (`hold`), it stays what it was at the press. The playhead
+ * can go on to the next shot meanwhile, and a slider that is being dragged is not to be handed over.
  */
-function useActiveClip(): Clip | null {
+function useGraded(): { now: Graded; hold: () => void } {
   const session = useSession();
   const player = usePlayer();
   const selection = useUI((s) => s.selection);
   const frame = useRef<number | null>(null);
   frame.current ??= Math.floor(player?.getFrame() ?? 0);
+  const last = useRef(NOTHING_GRADED);
+  const held = useRef<Graded | null>(null);
+  const heard = useRef<() => void>(() => {});
   const subscribe = useCallback(
     (notify: () => void) => {
+      heard.current = notify;
       frame.current = Math.floor(player?.getFrame() ?? 0);
       const offs = [
         session.store.subscribe(notify),
@@ -111,25 +106,53 @@ function useActiveClip(): Clip | null {
     },
     [session, player],
   );
-  return useSyncExternalStore(subscribe, () =>
-    activeClip(useUI.getState().preview ?? session.store.get(), selection, frame.current ?? 0),
-  );
+  const now = useSyncExternalStore(subscribe, () => {
+    const p = useUI.getState().preview ?? session.store.get();
+    const next = (held.current && heldGraded(p, held.current)) ?? graded(p, selection, frame.current ?? 0);
+    if (!sameGraded(last.current, next)) last.current = next;
+    return last.current;
+  });
+
+  const release = useRef<() => void>(() => {});
+  useEffect(() => () => release.current(), []);
+  const hold = useCallback(() => {
+    release.current();
+    held.current = last.current;
+    const over = () => {
+      release.current();
+      heard.current();
+    };
+    // The control hears of its release first: what it does then is still about the same clips.
+    const later = () => setTimeout(over);
+    window.addEventListener('pointerup', later);
+    window.addEventListener('pointercancel', later);
+    release.current = () => {
+      held.current = null;
+      window.removeEventListener('pointerup', later);
+      window.removeEventListener('pointercancel', later);
+      release.current = () => {};
+    };
+  }, []);
+  return { now, hold };
 }
 
 export function ColorPanel() {
   const readOnly = !useSession().canEdit;
   // Access can change while the panel is open.
   useSessionMeta();
-  const clip = useActiveClip();
+  const { now, hold } = useGraded();
+  const { shown: clip, ids } = now;
   const attributes = useUI((s) => s.attributes);
-  // With the clip among several selected ones, a pasted grade goes onto all of them.
-  const withSelection = useUI((s) => !!clip && s.selection.length > 1 && s.selection.includes(clip.id));
+  const several = ids.length > 1;
   // The clip under the playhead is shown whether or not its track is locked; a lock keeps every
   // control off it all the same.
-  const track = useLiveSelect((p) => (clip ? p.tracks[clip.trackId] : undefined));
-  const trackName = useLiveSelect((p) => (track ? track.name || trackLabel(p, track) : ''));
-  const locked = !!track?.locked;
-  const called = useLiveSelect((p) => (clip ? clipLabel(p, clip) : ''));
+  const trackName = useLiveSelect((p) => {
+    const track = clip ? p.tracks[clip.trackId] : undefined;
+    return track ? track.name || trackLabel(p, track) : '';
+  });
+  const locked = !!clip && !ids.length;
+  // A grade that is one of several is bypassed and reset with them, though it may have none itself.
+  const anyGrade = useLiveSelect((p) => ids.some((id) => !!p.clips[id]?.grade));
   const [tab, setTab] = useState<Tab>('wheels');
   const tabsRef = useRef<HTMLDivElement>(null);
   const [ink, setInk] = useState({ x: 0, w: 0 });
@@ -141,11 +164,10 @@ export function ColorPanel() {
 
   const grade = clip?.grade ?? DEFAULT_GRADE;
   const set: SetGrade = (parts, merge = true) => {
-    if (!clip) return;
     patchClips(
-      [clip.id],
-      ({ grade: now }) => {
-        const was = now ?? DEFAULT_GRADE;
+      ids,
+      ({ grade: has }) => {
+        const was = has ?? DEFAULT_GRADE;
         return { grade: withParts(was, typeof parts === 'function' ? parts(was) : parts) };
       },
       merge,
@@ -189,9 +211,13 @@ export function ColorPanel() {
             <IconButton
               small
               label={grade.enabled ? 'Bypass grade' : 'Enable grade'}
-              disabled={!clip?.grade || locked}
+              disabled={!anyGrade}
               active={!!clip?.grade && !grade.enabled}
-              onClick={() => set({ enabled: !grade.enabled }, false)}
+              onClick={() =>
+                patchClips(ids, ({ grade: has }) =>
+                  has ? { grade: { ...has, enabled: !grade.enabled } } : {},
+                )
+              }
             >
               {grade.enabled ? <Eye /> : <EyeOff />}
             </IconButton>
@@ -205,24 +231,30 @@ export function ColorPanel() {
             </IconButton>
             <IconButton
               small
-              label={withSelection ? 'Paste grade onto the selected clips' : 'Paste grade'}
-              disabled={!clip || !attributes?.look || locked}
-              onClick={() => clip && cmd.pasteAttributes(['grade'], withSelection ? undefined : [clip.id])}
+              label={several ? 'Paste grade onto the selected clips' : 'Paste grade'}
+              disabled={!ids.length || !attributes?.look}
+              onClick={() => cmd.pasteAttributes(['grade'], ids)}
             >
               <ClipboardPaste />
             </IconButton>
             <IconButton
               small
               label="Reset grade"
-              disabled={!clip?.grade || locked}
-              onClick={() => clip && patchClips([clip.id], { grade: null })}
+              disabled={!anyGrade}
+              onClick={() => patchClips(ids, ({ grade: has }) => (has ? { grade: null } : {}))}
             >
               <RotateCcw />
             </IconButton>
           </>
         )}
       </div>
-      <div className="panel__body color" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
+      <div
+        className="panel__body color"
+        role="tabpanel"
+        id={`${id}-panel`}
+        aria-labelledby={`${id}-${tab}`}
+        onPointerDownCapture={hold}
+      >
         {!clip ? (
           <div className="empty">
             <Palette />
@@ -231,33 +263,69 @@ export function ColorPanel() {
           </div>
         ) : (
           <>
-            <button
-              className="color__clip"
-              onClick={() => useUI.getState().select([clip.id])}
-              {...tip('Click to select this clip')}
-            >
-              <i style={{ background: 'var(--accent)' }} />
-              <span>{called}</span>
-              {!grade.enabled && <span className="badge badge--amber">Bypassed</span>}
-            </button>
+            <GradedChip now={now} readOnly={readOnly} />
             {locked && (
               <div className="color__locked">
                 <Lock />
                 <span>{trackName} is locked. Unlock the track to grade this clip.</span>
               </div>
             )}
+            {!locked && now.locked > 0 && (
+              <div className="color__locked">
+                <Lock />
+                <span>{lockedNotice(now.locked)}</span>
+              </div>
+            )}
             {/* The panel moves on to another clip with the selection, and with the playhead while
                 nothing is selected. A number typed for one clip is not carried over to the next. */}
-            <FieldSubject of={clip.id}>
+            <FieldSubject of={ids.join() || clip.id}>
               {tab === 'wheels' && <WheelsTab grade={grade} set={set} frozen={frozen} />}
               {tab === 'curves' && <CurvesTab grade={grade} set={set} frozen={frozen} />}
               {tab === 'hdr' && <HdrTab grade={grade} set={set} frozen={frozen} />}
-              {tab === 'lut' && <LutTab grade={grade} set={set} clip={clip} frozen={frozen} />}
+              {tab === 'lut' && <LutTab grade={grade} set={set} clip={clip} ids={ids} frozen={frozen} />}
             </FieldSubject>
           </>
         )}
       </div>
     </>
+  );
+}
+
+/**
+ * What the panel is changing, by name, and whether it is in the picture: a grade is judged by eye, and
+ * wheels that change a clip nobody is looking at seem to be broken. The row is as high with its second
+ * line as without, so that nothing below it moves when the playhead leaves the clip.
+ */
+function GradedChip({ now, readOnly }: { now: Graded; readOnly: boolean }) {
+  const { shown, ids, away } = now;
+  const called = useLiveSelect((p) => (shown ? clipLabel(p, shown) : ''));
+  const notice = useLiveSelect((p) => awayNotice(p, now));
+  if (!shown) return null;
+  const hint =
+    away === 'time'
+      ? 'The picture shows another moment. Click to go to this clip.'
+      : ids.length > 1 && !readOnly
+        ? `What you change here changes all ${ids.length} clips, in one step.`
+        : 'Click to select this clip';
+  return (
+    <button
+      className="color__clip"
+      data-away={away ?? undefined}
+      onClick={() => {
+        // At its first frame there may be a transition or a fade: the middle shows it as it is.
+        if (away === 'time') cmd.seek(shown.start + Math.floor(shown.duration / 2), true);
+        else useUI.getState().select([shown.id]);
+      }}
+      {...tip(hint)}
+    >
+      <i />
+      <span className="color__called">
+        <span>{calledGraded(called, ids.length)}</span>
+        {notice && <small>{notice}</small>}
+      </span>
+      {ids.length > 1 && <span className="badge">{ids.length} clips</span>}
+      {shown.grade?.enabled === false && <span className="badge badge--amber">Bypassed</span>}
+    </button>
   );
 }
 
@@ -1104,7 +1172,7 @@ function VFader({
 
 // ─────────────────────────────────────────────────────────── LUT & input ──
 
-function LutTab({ grade, set, clip, frozen }: TabProps & { clip: Clip }) {
+function LutTab({ grade, set, clip, ids, frozen }: TabProps & { clip: Clip; ids: ID[] }) {
   const assets = useProject((p) => p.assets);
   const luts = Object.values(assets).filter((a) => a.kind === 'lut');
   const asset = clip.assetId ? assets[clip.assetId] : undefined;
@@ -1131,7 +1199,7 @@ function LutTab({ grade, set, clip, frozen }: TabProps & { clip: Clip }) {
               const file = input.files?.[0];
               if (!file) return;
               const [a] = await cmd.importFiles([file]);
-              if (a) cmd.applyLut(a.id, clip.id);
+              if (a) cmd.applyLut(a.id, ids);
             };
             input.click();
           }}

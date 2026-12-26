@@ -150,6 +150,7 @@ import { commitEdits, keeperOf, withMarkers } from './follow';
 import { mark } from './keepMarks';
 import { gapBefore, gapsLeft, joinsRow } from './gaps';
 import { driftOf, syncEdits, type SyncHow } from './inSync';
+import { lookTargets } from './looks';
 import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
 import { patchClips } from './props';
 import { say } from './said';
@@ -229,6 +230,20 @@ export { getTimelineWidth, setTimelineWidth };
 
 /** Take the playhead somewhere the way a key does: what is there is heard as well as seen. */
 const goTo = (f: number): void => cmd.seek(f, true, true);
+
+/**
+ * In the Colour workspace the shot one arrives at from edit to edit is the one to grade: it is
+ * selected, and where there is none, nothing is. Several that are selected stay so for as long as one
+ * walks among them, because they are graded together.
+ */
+function selectToGrade(): void {
+  const s = session();
+  if (!s || ui().workspace !== 'color') return;
+  const p = s.store.get();
+  const [shot] = lookTargets(p, [], frame()).clips;
+  if (!shot) ui().clearSelection();
+  else if (!ui().selection.includes(shot)) ui().select(effectiveSelection(p, [shot]));
+}
 
 /** What a mark is set on: the picture that is seen, or the timeline also when that is hidden. */
 type MarkedOn = 'seen' | 'line';
@@ -1075,6 +1090,7 @@ export const cmd = {
     const start = timelineStart(p);
     const pts = editPoints(p).filter((at) => at < f && at >= start);
     goTo(pts.length ? pts[pts.length - 1] : start);
+    selectToGrade();
   },
   nextEdit(): void {
     const s = session();
@@ -1083,6 +1099,7 @@ export const cmd = {
     const next = editPoints(s.store.get()).find((p) => p > f);
     // A playhead that was put past the end has no edit after it, and is not taken back to one.
     goTo(next ?? Math.max(f, sequenceEnd(s.store.get())));
+    selectToGrade();
   },
   /** Move the playhead to the nearest keyframe of the selected clips after (`1`) or before (`-1`) it. */
   goToKeyframe(dir: 1 | -1): void {
@@ -2351,16 +2368,17 @@ export const cmd = {
     cmd.applyTransition(getTransitionDef(last) ? last : FIRST_TRANSITION);
   },
   /**
-   * Put a LUT on the selected clips. `clipId` puts it on that clip alone, on whichever timeline it
-   * is: importing the file took a while, and another timeline can have been opened since. It comes
-   * from the grade of that clip, which stays bypassed if it is; the clips of the selection show the
-   * LUT they were asked to.
+   * Put a LUT on the selected clips. `onto` names the clips instead, on whichever timeline they are:
+   * importing the file took a while, and another timeline can have been opened since. It comes from
+   * the grade of those clips, which stays bypassed if it is; the clips of the selection show the LUT
+   * they were asked to.
    */
-  applyLut(assetId: ID, clipId?: ID): void {
+  applyLut(assetId: ID, onto?: ID | readonly ID[]): void {
     editing((s, p) => {
-      const named = clipId === undefined ? null : findClip(p, clipId);
-      if (clipId !== undefined && !named) return;
-      const clips = named ? [named.clip] : selectedClips(p).filter((c) => c.type !== 'audio');
+      const ids = typeof onto === 'string' ? [onto] : onto;
+      const named = ids?.flatMap((id) => findClip(p, id)?.clip ?? []);
+      if (named && !named.length) return;
+      const clips = named ?? selectedClips(p).filter((c) => c.type !== 'audio');
       if (!clips.length) {
         toast('Select a clip to apply the LUT to.', 'info');
         return;

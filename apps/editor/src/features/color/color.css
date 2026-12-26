@@ -40,8 +40,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 40px;
   margin: 8px var(--panel-pad, 10px) 0;
-  padding: 6px 10px;
+  padding: 3px 10px;
   border-radius: var(--r-md);
   background: var(--bg-3);
   font-size: var(--text-sm);
@@ -54,15 +55,32 @@
   background: var(--bg-4);
 }
 .color__clip i {
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  background: var(--accent);
 }
-.color__clip span:first-of-type {
+.color__clip[data-away] i {
+  background: var(--amber);
+}
+.color__clip .badge {
+  flex: none;
+}
+.color__called {
   flex: 1;
+  display: grid;
+  min-width: 0;
+}
+.color__called > * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.color__called small {
+  color: var(--amber);
+  font-size: var(--text-xs);
+  font-weight: 500;
 }
 .color__scroll {
   padding: 12px var(--panel-pad, 10px) 16px;

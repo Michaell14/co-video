@@ -1566,6 +1566,12 @@ when it starts.
   drawn by the arithmetic the canvas had before there were ramps, expression for expression:
   `apps/editor/test/lane-times.test.ts` holds a copy of it and compares with `Object.is`, so a
   project without ramps paints the pixels it painted.
+- **A grade goes on the clips a look goes on.** `features/color/graded.ts` says which they are and
+  which of them the panel shows, by the rule of `lookTargets`; where shots are selected together with
+  titles and layers, only the shots are meant. While something in the panel is held, the clips stay
+  those it was taken hold of over: a film that plays on would hand the slider to the next shot. In
+  this workspace the playhead goes along with a click on a shot, and the selection with stepping
+  from edit to edit.
 - **The ramp graph says what the points should be, and the planner plans.** The graph in the
   inspector's Speed section (`features/inspector/RampGraph.tsx`, with its arithmetic in
   `rampPoints.ts`) writes nothing: a drag of a point or a run of keys on one enters the planner
