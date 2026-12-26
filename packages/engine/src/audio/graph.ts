@@ -4,7 +4,15 @@
  *
  *   clip voice:  buffer sources ─► gain (volume · fades · keyframes) ─► pan ─┐
  *   track:       ◄──────────────────────────────────────────────────────────┘
- *                input ─► [3-band EQ] ─► [compressor ─► make-up] ─► fader ─► pan ─► meter ─► master
+ *                input ─► [3-band EQ] ─► [compressor ─► make-up] ─► [duck] ─► fader ─► pan ─► meter ─► master
+ *
+ * `duck` is there on a track that goes down while somebody speaks. It lies behind the compressor, which
+ * would work against it, and before the fader, so that the track's meter shows what is heard. Its gain
+ * and that of a fader with volume points are lines written beforehand (see `follow`).
+ *
+ * In a preview the master is the project's fader, the limiter and the volume somebody listens at
+ * (`master.ts`). An offline mix ends with the sum of the tracks: whoever wants the finished sound
+ * passes it through a `MasterChain`, as an export does (`mastered.ts`).
  *
  * What is built is the project's plan (`audioPlan`): a voice for each of its voices, a track for
  * each bus, and everything is kept by the plan's keys. A compound clip plays the clips of its
@@ -30,6 +38,7 @@ import {
   clipEnd,
   clipGainAt,
   dbToGain,
+  duckingOf,
   framesToSeconds,
   gainBreakpoints,
   memoByRef,
@@ -37,18 +46,24 @@ import {
   rampKey,
   sourcePerFrame,
   timeMap,
+  trackLine,
   tracksOf,
   type AudioBus,
   type AudioPlan,
   type AudioSend,
   type AudioVoice,
   type Clip,
+  type Hearing,
+  type Line,
+  type MasterReading,
   type Project,
   type Track,
 } from '@tandem/core';
 import { describeCause } from '../media/cause';
 import type { MediaFault, MediaLibrary } from '../media/library';
 import { ConnectionLost, type Patience } from '../media/patience';
+import { Ways, gainOf, keysOf } from './automation';
+import { Master } from './master';
 import { warm, type OffPage, type Warming } from './offpage';
 import { FULL_KERNEL_STEP, Resampler, resampleReach, type Resampled } from './resample';
 import { Retimed, type Sounding } from './retimed';
@@ -75,6 +90,15 @@ const SLICE_MS = 6;
 const PIECES_WITHIN = 30;
 /** How many seconds of timeline a preview plays before it looks anew what is that near. */
 const PIECES_EVERY = 5;
+/**
+ * How far ahead of what plays (seconds of timeline) a preview writes the lines of its gains, and with
+ * how much left it writes on. A film of an hour in which somebody speaks all the time has tens of
+ * thousands of ways to write for every track that goes down, and most jumps come long before its end.
+ */
+const LINES_AHEAD = 60;
+const LINES_LEFT = 30;
+/** Seconds in which a gain glides to another line while it plays, so that nothing clicks. */
+const LINE_GLIDE = 0.03;
 /**
  * A voice of a preview is late when it begins, by what it takes to open its file and to start a
  * decoder, and after the page was held up. A decoder that works at its own pace has made up for
@@ -177,7 +201,7 @@ async function* inSequence(
  * The sound of a file on the server, for a render that has only so much patience with that: what a
  * read waits for in vain ends it with a `ConnectionLost`.
  */
-class Patiently implements Sounding {
+export class Patiently implements Sounding {
   constructor(
     private readonly sound: Sounding,
     private readonly patience: Patience,
@@ -410,6 +434,17 @@ interface Conversion {
   next: number;
 }
 
+/** A gain that follows a line: what `follow` has written of it. */
+interface Followed {
+  /** The line, or the gain at which it stands still since it stopped following one. */
+  of: Line | number;
+  ways: Ways;
+  /** The second of the timeline up to which it is written. */
+  written: number;
+  /** While it glides from the line before to this one: between which context times, and from which gain. */
+  glide: { from: number; to: number; gain: number } | null;
+}
+
 interface TrackNodes {
   input: GainNode;
   low: BiquadFilterNode;
@@ -417,10 +452,15 @@ interface TrackNodes {
   high: BiquadFilterNode;
   comp: DynamicsCompressorNode;
   makeup: GainNode;
+  /** What goes down while somebody speaks. Made for a track that does, and in the path from then on. */
+  duck: GainNode | null;
   fader: GainNode;
   pan: StereoPannerNode;
   analyser: AnalyserNode | null;
   wiring: string;
+  /** The lines that `duck` and `fader` follow; null for one that stands still. */
+  ducking: Followed | null;
+  riding: Followed | null;
   /**
    * For a track of a compound clip, the key of the compound clip its sound goes on into, as the
    * plan has it: for a track of a run the first of its pieces, and the sound goes into the gain of
@@ -595,8 +635,15 @@ const voicesOf = memoByRef(
 );
 
 export class AudioGraph {
+  /** What every track plays into: in a preview the project's fader, offline the end of the mix. */
   readonly master: GainNode;
-  readonly masterAnalysers: [AnalyserNode, AnalyserNode] | null;
+  /** What a preview has behind that: the limiter, the meters and the volume at which somebody listens. */
+  private readonly end: Master | null;
+  /**
+   * What is known of where somebody speaks. Without it no track goes down. Set it before the mix is
+   * started; when it has found out more, `listened` has the mix follow.
+   */
+  hearing: Hearing | null = null;
   /** By the keys of the plan's buses: the tracks of the timeline, and those of compound clips that sound. */
   private readonly tracks = new Map<string, TrackNodes>();
   /**
@@ -648,18 +695,43 @@ export class AudioGraph {
     /** Decoders carried over from the chunk rendered before this one, and on to the next. */
     private readonly runs: AudioRuns | null = null,
   ) {
-    this.master = ctx.createGain();
-    if (realtime) {
-      const split = ctx.createChannelSplitter(2);
-      const l = ctx.createAnalyser();
-      const r = ctx.createAnalyser();
-      l.fftSize = r.fftSize = 1024;
-      this.master.connect(split);
-      split.connect(l, 0);
-      split.connect(r, 1);
-      this.masterAnalysers = [l, r];
-    } else this.masterAnalysers = null;
-    this.master.connect(ctx.destination);
+    this.end = realtime ? new Master(ctx) : null;
+    this.master = this.end?.input ?? ctx.createGain();
+    if (!this.end) this.master.connect(ctx.destination);
+  }
+
+  /** The volume at which somebody listens to a preview: the last gain before the speakers. */
+  get monitor(): GainNode | null {
+    return this.end?.monitor ?? null;
+  }
+
+  /** Settled when a preview can begin to play (see `Master.ready`): never later than after a moment. */
+  get ready(): Promise<void> {
+    return this.end?.ready ?? Promise.resolve();
+  }
+
+  get isReady(): boolean {
+    return this.end?.settled ?? true;
+  }
+
+  /** Whether what is heard of a preview goes through the limiter. */
+  get limits(): boolean {
+    return this.end?.limits ?? false;
+  }
+
+  /** Seconds between the mix and what leaves the master: what the limiter holds back. */
+  get latency(): number {
+    return this.end?.latency ?? 0;
+  }
+
+  /** Told ten times a second what has gone through the master, while `count` is on. */
+  set onReading(fn: ((reading: MasterReading) => void) | null) {
+    if (this.end) this.end.onReading = fn;
+  }
+
+  /** Whether what plays from now on is part of what is measured. */
+  count(on: boolean): void {
+    this.end?.count(on);
   }
 
   // ─────────────────────────────────────────────────────────────── tracks ──
@@ -681,10 +753,13 @@ export class AudioGraph {
         high: ctx.createBiquadFilter(),
         comp: ctx.createDynamicsCompressor(),
         makeup: ctx.createGain(),
+        duck: null,
         fader: ctx.createGain(),
         pan: ctx.createStereoPanner(),
         analyser: this.realtime && into === null ? ctx.createAnalyser() : null,
         wiring: '',
+        ducking: null,
+        riding: null,
         into,
         panned: null,
       };
@@ -705,19 +780,33 @@ export class AudioGraph {
     return n;
   }
 
-  private syncTrack(track: Track, audible: boolean, immediate: boolean): void {
-    this.syncNodes(track.id, this.trackNodes(track), track, audible, immediate);
-  }
-
-  /** Bring the nodes `n` of a track, kept by `key`, in line with the track as it is now. */
-  private syncNodes(key: string, n: TrackNodes, track: Track, audible: boolean, immediate: boolean): void {
+  /**
+   * Bring the nodes `n` of a track, kept by `key`, in line with the track as it is now. `bus` is the
+   * track's place in the plan, which it has while it is audible.
+   */
+  private syncNodes(
+    key: string,
+    n: TrackNodes,
+    track: Track,
+    bus: AudioBus | null,
+    immediate: boolean,
+  ): void {
     const ctx = this.ctx;
     const eqOn = !!track.eq?.enabled;
     const compOn = !!track.compressor?.enabled;
-    const wiring = `${eqOn}|${compOn}`;
+    // One that stops going down while it plays glides back to its level first, and is taken out of
+    // the path when the mix is begun anew.
+    const ducks = !!bus && !!track.duck?.enabled;
+    if (ducks) n.duck ??= ctx.createGain();
+    else if (n.duck && immediate) {
+      n.duck.disconnect();
+      n.duck = null;
+      n.ducking = null;
+    }
+    const wiring = `${eqOn}|${compOn}|${n.duck !== null}`;
     if (wiring !== n.wiring) {
       // Re-patch the insert chain so disabled processors are truly out of the signal path.
-      for (const node of [n.input, n.low, n.mid, n.high, n.comp, n.makeup]) node.disconnect();
+      for (const node of [n.input, n.low, n.mid, n.high, n.comp, n.makeup, n.duck]) node?.disconnect();
       let tail: AudioNode = n.input;
       if (eqOn) {
         tail.connect(n.low);
@@ -729,6 +818,10 @@ export class AudioGraph {
         tail.connect(n.comp);
         n.comp.connect(n.makeup);
         tail = n.makeup;
+      }
+      if (n.duck) {
+        tail.connect(n.duck);
+        tail = n.duck;
       }
       tail.connect(n.fader);
       n.wiring = wiring;
@@ -774,25 +867,127 @@ export class AudioGraph {
       set(n.comp.knee, c.knee);
       set(n.makeup.gain, dbToGain(c.makeup));
     }
-    set(n.fader.gain, audible ? dbToGain(track.volume) : 0);
+    const volume = bus ? dbToGain(track.volume) : 0;
+    const points = bus && track.volumeKeys?.length ? trackLine(track.volumeKeys, bus.by, this.fps) : null;
+    n.riding = this.follow(n.fader.gain, points ?? volume, n.riding, immediate);
+    if (!n.riding) set(n.fader.gain, volume);
+    if (n.duck) this.duckNodes(n, bus, immediate);
     set(n.pan.pan, Math.max(-1, Math.min(1, track.pan)));
   }
 
+  /** The gain of a track that goes down, in line with what is known of where somebody speaks. */
+  private duckNodes(n: TrackNodes, bus: AudioBus | null, immediate: boolean): void {
+    const ducking = bus && this.hearing ? duckingOf(this.project!, bus, this.hearing) : null;
+    n.ducking = this.follow(n.duck!.gain, ducking?.line ?? 1, n.ducking, immediate);
+  }
+
+  /**
+   * More has been found out about where somebody speaks: every track that goes down for it follows
+   * from here on, gliding there where the mix is playing.
+   */
+  listened(): void {
+    if (!this.project || !this.session) return;
+    const buses = busesOf(audioPlan(this.project));
+    for (const [key, n] of this.tracks) if (n.duck) this.duckNodes(n, buses.get(key) ?? null, false);
+  }
+
+  /**
+   * Have a gain follow a line from now on, or stand still at a gain. `was` is what it has followed
+   * until now. Returns what it follows from here on: null for one that stands still and has followed
+   * nothing since the mix was begun, which is left to whoever sets it.
+   *
+   * Nothing is written while the line stays the same object, which it does until something moves it
+   * (see `duckingOf` and `trackLine`). A preview gets a minute of it, and more as it plays on.
+   */
+  private follow(
+    param: AudioParam,
+    of: Line | number,
+    was: Followed | null,
+    immediate: boolean,
+  ): Followed | null {
+    if (!immediate && was && was.of === of) return was;
+    const still = typeof of === 'number';
+    if (still && !was) return null;
+    const from = this.realtime ? this.ctx.currentTime : 0;
+    // What was written for the time to come is void.
+    param.cancelScheduledValues(from);
+    if (still && immediate) {
+      param.setValueAtTime(of, from);
+      return null;
+    }
+    const f: Followed = {
+      of,
+      ways: still
+        ? new Ways(
+            [],
+            () => of,
+            () => 1,
+          )
+        : gainOf(of),
+      written: this.timelineSec(from),
+      glide: null,
+    };
+    if (immediate) param.setValueAtTime(f.ways.at(f.written), from);
+    else {
+      // From where it is now, which is on the line it followed, or on the way to that.
+      f.glide = { from, to: from + LINE_GLIDE, gain: was ? this.gainAt(was, from) : param.value };
+      f.written = this.timelineSec(f.glide.to);
+      param.setValueAtTime(f.glide.gain, from);
+      param.linearRampToValueAtTime(f.ways.at(f.written), f.glide.to);
+    }
+    this.write(param, f);
+    return f;
+  }
+
+  /** The gain that is written of a line at a context time. */
+  private gainAt({ ways, glide }: Followed, time: number): number {
+    if (!glide || time >= glide.to) return ways.at(this.timelineSec(time));
+    const there = ways.at(this.timelineSec(glide.to));
+    return glide.gain + ((there - glide.gain) * (time - glide.from)) / (glide.to - glide.from);
+  }
+
+  /** Write on what a gain follows: offline to the end of what is rendered, in a preview as far as need be. */
+  private write(param: AudioParam, f: Followed): void {
+    const { endSec } = this.session!;
+    const until = this.realtime
+      ? Math.min(endSec, this.timelineSec(this.ctx.currentTime) + LINES_AHEAD)
+      : endSec;
+    while (f.written < until) {
+      const next = f.ways.after(f.written);
+      if (next === null) {
+        // It is level from here on, for good.
+        f.written = Infinity;
+        return;
+      }
+      param.linearRampToValueAtTime(f.ways.at(next), this.ctxTime(next));
+      f.written = next;
+    }
+  }
+
+  /** A preview has played on: write on the lines that are coming to an end. */
+  private writeOn(nowTl: number): void {
+    for (const n of this.tracks.values()) {
+      if (n.duck && n.ducking && n.ducking.written < nowTl + LINES_LEFT) this.write(n.duck.gain, n.ducking);
+      if (n.riding && n.riding.written < nowTl + LINES_LEFT) this.write(n.fader.gain, n.riding);
+    }
+  }
+
   private syncTracks(project: Project, immediate: boolean): void {
-    const audible = audibleTracks(project);
+    this.end?.sync(project, immediate);
     const { audio } = tracksOf(project);
+    const buses = busesOf(audioPlan(project));
     const seen = new Set<string>();
     for (const t of audio) {
       seen.add(t.id);
-      this.syncTrack(t, audible.has(t.id), immediate);
+      this.syncNodes(t.id, this.trackNodes(t), t, buses.get(t.id) ?? null, immediate);
     }
     for (const [id, n] of this.tracks) {
       if (seen.has(id)) continue;
       // The tracks of a compound clip are not among the project's own. They stay, and follow
       // their tracks' settings, for as long as the plan has them (and see `letGo`).
-      const bus = n.into !== null ? busesOf(audioPlan(project)).get(id) : undefined;
+      const bus = n.into !== null ? buses.get(id) : undefined;
       if (bus && bus.into !== null) {
-        this.syncNodes(id, n, bus.track, true, immediate);
+        this.syncNodes(id, n, bus.track, bus, immediate);
         continue;
       }
       this.dropTrack(id, n);
@@ -800,7 +995,8 @@ export class AudioGraph {
   }
 
   private dropTrack(key: string, n: TrackNodes): void {
-    for (const node of [n.input, n.low, n.mid, n.high, n.comp, n.makeup, n.fader, n.pan]) node.disconnect();
+    for (const node of [n.input, n.low, n.mid, n.high, n.comp, n.makeup, n.duck, n.fader, n.pan])
+      node?.disconnect();
     this.tracks.delete(key);
     this.fed.delete(key);
   }
@@ -836,7 +1032,7 @@ export class AudioGraph {
     const into = sendsOf(audioPlan(this.project!)).get(bus.into);
     if (!into || (this.wanted(into) && !this.sendNodes(into.key))) return null;
     const n = this.trackNodes(bus.track, key, bus.into);
-    this.syncNodes(key, n, bus.track, true, true);
+    this.syncNodes(key, n, bus.track, bus, true);
     this.patchTrack(key, n);
     return n;
   }
@@ -1152,17 +1348,20 @@ export class AudioGraph {
       g.linearRampToValueAtTime(clipGainAt(clip, Math.min(f, clip.duration - 1e-3)), t);
     }
     if (heard) this.cutTo(param, noted, Math.max(0, from), heard);
-    v.pan.pan.setValueAtTime(
-      Math.max(-1, Math.min(1, animated(clip, 'pan', f0, clip.pan))),
-      Math.max(0, from),
-    );
-    for (const k of clip.keyframes.pan ?? []) {
-      if (k.t <= f0) continue;
-      v.pan.pan.linearRampToValueAtTime(
-        Math.max(-1, Math.min(1, k.v)),
-        this.ctxTime(startSec + k.t / this.fps),
-      );
+    const pan = v.pan.pan;
+    const side = (f: number): number => Math.max(-1, Math.min(1, animated(clip, 'pan', f, clip.pan)));
+    const keys = clip.keyframes.pan;
+    if (!keys?.length) {
+      pan.setValueAtTime(side(f0), Math.max(0, from));
+      return;
     }
+    // The same for the pan: it begins where the clip does, and goes the way its keyframes say.
+    const ways = keysOf(keys, this.fps, side);
+    const timeOf = (f: number): number => this.ctxTime(startSec + f / this.fps);
+    pan.setValueAtTime(ways.at(f0), Math.max(0, from));
+    if (f0 <= 0 && timeOf(0) > from) pan.setValueAtTime(ways.at(0), timeOf(0));
+    for (let f = ways.after(f0); f !== null; f = f < clip.duration ? ways.after(f) : null)
+      pan.linearRampToValueAtTime(ways.at(f), timeOf(f));
   }
 
   /**
@@ -1912,6 +2111,7 @@ export class AudioGraph {
       this.letGo();
       this.patchTracks();
     }
+    if (this.realtime) this.writeOn(nowTl);
     const jobs: Promise<void>[] = [];
     for (const entry of audioPlan(project).voices) {
       const a = framesToSeconds(entry.from, project.settings);
@@ -1994,8 +2194,9 @@ export class AudioGraph {
 
   /** Peak level (linear) of the master bus, per channel. */
   masterLevels(): [number, number] {
-    if (!this.masterAnalysers) return [0, 0];
-    return [this.peak(this.masterAnalysers[0]), this.peak(this.masterAnalysers[1])];
+    if (!this.end) return [0, 0];
+    const [left, right] = this.end.analysers;
+    return [this.peak(left), this.peak(right)];
   }
 
   trackLevel(trackId: string): number {
@@ -2016,6 +2217,7 @@ export class AudioGraph {
   dispose(): void {
     this.stop();
     this.master.disconnect();
+    this.end?.dispose();
     this.tracks.clear();
     this.sends.clear();
     this.fed.clear();
@@ -2077,6 +2279,10 @@ function unlessAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
  *
  * With a `library` that has patience, sound whose server cannot be reached is given up on, and
  * reported. Aborting `signal` ends the render with its reason, whatever it is waiting for.
+ *
+ * Tracks that go down while somebody speaks do so by what `hearing` knows: have it know the
+ * `speechFiles` of the project first. The result is the mix before the master, without the project's
+ * fader and its limiter (see `mastered.ts`).
  */
 export async function renderAudioChunk(
   project: Project,
@@ -2088,6 +2294,7 @@ export async function renderAudioChunk(
   onProblem?: (problem: AudioProblem) => void,
   runs?: AudioRuns,
   signal?: AbortSignal,
+  hearing?: Hearing,
 ): Promise<AudioBuffer> {
   // A whole number of samples of pre-roll, so that sample 0 of the result is the one at `startSec`
   // even when there is less than `preRollSec` of timeline before it.
@@ -2097,6 +2304,7 @@ export async function renderAudioChunk(
   const ctx = new OfflineAudioContext(2, skip + length, sampleRate);
   if (runs) runs.lookBack = preRollSec;
   const graph = new AudioGraph(ctx, library, false, runs);
+  graph.hearing = hearing ?? null;
   // A clip that ends where the result begins is in the pre-roll only, played for what it leaves
   // in filters and compressors. Not a sample of it is in the result, so none is missing from it.
   graph.onProblem = (problem, end) => {

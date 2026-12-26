@@ -248,6 +248,11 @@ export class MasterChain {
     this.energy.push(channels);
   }
 
+  /** Whether a tenth of a second has gone by since the last `take`. */
+  get due(): boolean {
+    return this.energies.length > 0;
+  }
+
   /** What has been measured of the sound that came out since the last call. */
   take(): MasterReading {
     const reading: MasterReading = {

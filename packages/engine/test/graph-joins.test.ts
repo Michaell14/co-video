@@ -213,7 +213,7 @@ const same = (a: readonly unknown[], b: readonly unknown[]): boolean =>
 function tidy(p: Preview): void {
   const k = kept(p.graph);
   const plan = audioPlan(p.project);
-  const own = new Set<unknown>([p.graph.master]);
+  const own = new Set<unknown>([p.graph.master, p.graph.monitor]);
   for (const n of k.tracks.values()) for (const node of Object.values(n)) own.add(node);
   for (const s of k.sends.values()) own.add(s.gain).add(s.pan);
   for (const v of k.voices.values()) {

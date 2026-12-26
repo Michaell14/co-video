@@ -37,6 +37,7 @@ import { clip, make, put, stage } from '../../core/test/compound-helpers';
 import { int, pick, randomProject, resetIds, seeded, some } from '../../core/test/compound-random';
 import { runsAmong } from '../../core/test/mixdown-helpers';
 import { Sound, type SoundTrouble } from '../src/audio/sound';
+import { SpeechFinder } from '../src/audio/speech';
 import {
   ExportCancelled,
   checkExportMedia,
@@ -103,7 +104,8 @@ beforeEach(() => {
       assetId,
       video: { canDecode: async () => true },
       videoDecodable: true,
-      audio: wrong === 'silent' ? null : { getSampleRate: async () => RATE },
+      audio:
+        wrong === 'silent' ? null : { getSampleRate: async () => RATE, computeDuration: async () => 700 },
       audioDecodable: wrong !== 'undecodable',
       audioStart: 0,
     } as unknown as OpenMedia;
@@ -1063,4 +1065,123 @@ describe('projects put together at random', () => {
     expect(lost).toBeGreaterThan(SEEDS / 3);
     expect(lostInside).toBeGreaterThan(SEEDS / 5);
   }, 120_000);
+});
+
+describe('two sounds that cross', () => {
+  /** `x` over frames 0 to 100 and `y` from there to 200, with a crossfade of 18 frames between them. */
+  const cross = (one: string, other: string): Project =>
+    put(
+      withFiles(stage(), one, other),
+      snd('x', 'a1', one, 0, 100, { sourceIn: 10 }),
+      snd('y', 'a1', other, 100, 100, {
+        sourceIn: 10,
+        transIn: { type: 'crossfade', duration: 18, params: {} },
+      }),
+    );
+
+  it('are told of where they are first heard, which is before the later one begins', async () => {
+    const p = cross('fine', 'gone');
+    expect(await looked(p)).toEqual(['y gone audio:missing@91']);
+    expect((await exported(p)).map(line)).toEqual(['y gone audio:missing@91']);
+  });
+
+  it('are both in a range that only the crossfade reaches into', async () => {
+    const p = cross('gone', 'torn');
+    const first = { range: { in: 0, out: 95 } };
+    expect((await looked(p, first)).sort()).toEqual(['x gone audio:missing@0', 'y torn audio:unreadable@91']);
+    expect((await exported(p, first)).map(line).sort()).toEqual(await looked(p, first));
+    const second = { range: { in: 105, out: 200 } };
+    expect((await looked(p, second)).sort()).toEqual([
+      'x gone audio:missing@105',
+      'y torn audio:unreadable@105',
+    ]);
+    expect((await exported(p, second)).map(line).sort()).toEqual(await looked(p, second));
+    const behind = { range: { in: 109, out: 200 } };
+    expect(await looked(p, behind)).toEqual(['y torn audio:unreadable@109']);
+  });
+});
+
+describe('an export with music that goes down while somebody speaks', () => {
+  const p = patchTrack(
+    patchTrack(
+      put(
+        withFiles(stage(), 'voice', 'music'),
+        snd('v', 'a1', 'voice', 0, 60),
+        snd('m', 'a2', 'music', 0, 60),
+      ),
+      'a1',
+      { speech: true },
+    ),
+    'a2',
+    { duck: { enabled: true, amount: -12, down: 0.3, up: 0.6 } },
+  );
+  const seen: string[] = [];
+  const onProgress = ({ phase, listening }: { phase: string; listening?: number }): void => {
+    const step = listening === undefined ? phase : `${phase} ${listening === 1 ? 'heard' : 'listens'}`;
+    if (seen.at(-1) !== step) seen.push(step);
+  };
+  beforeEach(() => {
+    seen.length = 0;
+    // The file is short, or listening to it here would take seconds.
+    breaks = { file: 'voice', where: 6, lost: 'rest' };
+  });
+
+  /** How often the voice has been read. */
+  const reads = (): number =>
+    (vi.mocked(Sound.prototype.buffers).mock.contexts as Sound[]).filter((s) => s.assetId === 'voice').length;
+
+  it('listens for that first, to the file of whoever speaks, and says so', async () => {
+    const listened = vi.spyOn(SpeechFinder.prototype, 'of');
+    await exportProject(p, resolver, settings(), { onProgress });
+    expect(seen).toEqual([
+      'preparing',
+      'preparing listens',
+      'preparing heard',
+      'rendering',
+      'finalizing',
+      'done',
+    ]);
+    expect(new Set(listened.mock.calls.map(([id]) => id))).toEqual(new Set(['voice']));
+  });
+
+  it('does not listen to what the open project has listened to', async () => {
+    const speech = new SpeechFinder(new MediaLibrary(resolver));
+    await speech.ready(['voice']);
+    const before = reads();
+    await exportProject(p, resolver, settings(), { onProgress, speech });
+    expect(seen).toEqual(['preparing', 'rendering', 'finalizing', 'done']);
+    // Read once more, to be heard in the export itself.
+    expect(reads()).toBe(before + 1);
+  });
+
+  it('can be cancelled while it listens', async () => {
+    vi.mocked(Sound.prototype.buffers).mockImplementation(async function* () {
+      await new Promise(() => {});
+      yield* [];
+    });
+    const cancel = new AbortController();
+    const out = exportProject(p, resolver, settings(), { onProgress, signal: cancel.signal });
+    const end = expect(out).rejects.toBeInstanceOf(ExportCancelled);
+    await new Promise((r) => setTimeout(r, 20));
+    cancel.abort();
+    await end;
+  });
+
+  it('has the mix follow what was heard', async () => {
+    const made: FakeContext[] = [];
+    vi.stubGlobal(
+      'OfflineAudioContext',
+      class extends Offline {
+        constructor(channels: number, length: number, rate: number) {
+          super(channels, length, rate);
+          made.push(this);
+        }
+      },
+    );
+    const speech = new SpeechFinder(new MediaLibrary(resolver));
+    vi.spyOn(speech, 'known').mockReturnValue([[1, 1.5]]);
+    await exportProject(p, resolver, settings(), { speech });
+    const down = made[0].made.filter((n) => n.gain.events.some((e) => e[0] === 'ramp' && e[1] < 0.26));
+    expect(down).toHaveLength(1);
+  });
 });

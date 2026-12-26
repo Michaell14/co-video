@@ -22,10 +22,14 @@ import {
   framesToSeconds,
   upcomingVideo,
   type EffectDef,
+  type Hearing,
   type Project,
   type TransitionDef,
 } from '@tandem/core';
 import { AudioGraph, type AudioProblem } from './audio/graph';
+import { LoudnessLog, type LoudnessNow } from './audio/loudnessLog';
+import { fetchMaster } from './audio/master';
+import { SpeechFinder } from './audio/speech';
 import { Compositor, type RenderOptions } from './gl/compositor';
 import { warmNext } from './gl/effectRunner';
 import { MediaLibrary, type MediaResolver } from './media/library';
@@ -96,6 +100,11 @@ export class Player {
   private audioCtx: AudioContext | null = null;
   private graph: AudioGraph | null = null;
   private pumpTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly log = new LoudnessLog();
+  /** Who knows where somebody speaks: one that was given, or one of the player's own (see `speech`). */
+  private finder: SpeechFinder | null = null;
+  private ownFinder: SpeechFinder | null = null;
+  private unlisten: (() => void) | null = null;
 
   /** Clock anchor: at `anchorTime` (seconds on the active clock) the playhead was at `anchorFrame`. */
   private anchorFrame = 0;
@@ -135,6 +144,7 @@ export class Player {
     this.applySize();
     this.raf = requestAnimationFrame(this.tick);
     this.scheduleWarm();
+    fetchMaster();
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisibility);
   }
 
@@ -313,6 +323,7 @@ export class Player {
   refreshAsset(assetId: string): void {
     this.sources.resetAsset(assetId);
     this.graph?.forget(assetId);
+    this.finder?.forget(assetId);
     if (this.state.playing) this.restartAudio();
   }
 
@@ -365,17 +376,20 @@ export class Player {
 
   // ──────────────────────────────────────────────────────────── transport ──
 
+  /** The sound is the clock once it runs, and once it is known whether there is a limiter (`AudioGraph.ready`). */
   private clockKind(): 'audio' | 'perf' {
-    return this.audioCtx && this.audioCtx.state === 'running' ? 'audio' : 'perf';
+    return this.audioCtx?.state === 'running' && this.graph?.isReady ? 'audio' : 'perf';
   }
 
   /**
    * Read a clock in seconds. The audio clock is offset by output latency so that the frame on
-   * screen matches the sound leaving the speakers, not the sound entering the audio pipeline.
+   * screen matches the sound leaving the speakers, not the sound entering the audio pipeline. What
+   * the limiter holds back is part of that.
    */
   private readClock(kind: 'audio' | 'perf'): number {
     if (kind === 'audio' && this.audioCtx) {
-      const latency = (this.audioCtx.outputLatency || 0) + (this.audioCtx.baseLatency || 0);
+      const latency =
+        (this.audioCtx.outputLatency || 0) + (this.audioCtx.baseLatency || 0) + (this.graph?.latency ?? 0);
       return this.audioCtx.currentTime - Math.min(latency, 0.25);
     }
     return performance.now() / 1000;
@@ -412,7 +426,7 @@ export class Player {
   pause(): void {
     if (!this.state.playing) return;
     this.syncFrameToClock();
-    this.graph?.stop();
+    this.silence();
     this.setState({ playing: false, rate: 1 });
     this.syncTransport();
     this.frame = Math.round(this.frame);
@@ -484,10 +498,11 @@ export class Player {
     this.dirty = true;
   }
 
+  /** How loud somebody listens. It lies behind the meters, and no export hears of it. */
   private applyVolume(): void {
     if (!this.graph || !this.audioCtx) return;
     const silent = this.state.muted || Math.abs(this.state.rate) > 2 || this.state.rate < 0;
-    this.graph.master.gain.setTargetAtTime(silent ? 0 : this.state.volume, this.audioCtx.currentTime, 0.01);
+    this.graph.monitor?.gain.setTargetAtTime(silent ? 0 : this.state.volume, this.audioCtx.currentTime, 0.01);
   }
 
   private reanchor(): void {
@@ -531,6 +546,61 @@ export class Player {
     }
     this.graph = new AudioGraph(this.audioCtx, this.library, true);
     this.graph.onProblem = (problem) => this.onAudioProblem?.(problem);
+    this.graph.onReading = (reading) => this.log.push(reading);
+  }
+
+  /** No sound from here on, and none of what still comes out is measured. */
+  private silence(): void {
+    this.graph?.stop();
+    this.graph?.count(false);
+  }
+
+  /**
+   * Who listens to the files for where somebody speaks, for the tracks that go down for it. Whoever
+   * shows that as well gives the player the one it asks itself, so that each file is listened to
+   * once. Without one the player has one of its own.
+   */
+  get speech(): SpeechFinder {
+    if (!this.finder) this.speech = this.ownFinder ??= new SpeechFinder(this.library);
+    return this.finder!;
+  }
+
+  set speech(finder: SpeechFinder) {
+    if (finder === this.finder) return;
+    this.unlisten?.();
+    this.finder = finder;
+    this.unlisten = finder.subscribe(() => {
+      if (this.state.playing) this.graph?.listened();
+    });
+    if (this.graph) {
+      this.graph.hearing = finder;
+      if (this.state.playing) this.graph.listened();
+    }
+    if (finder !== this.ownFinder) {
+      this.ownFinder?.dispose();
+      this.ownFinder = null;
+    }
+  }
+
+  /**
+   * How loud what has been played is: now, over the last seconds, and all of it since `resetLoudness`.
+   * Only what plays forwards at normal speed counts. Cheap enough to be asked for every frame.
+   */
+  loudness(): LoudnessNow {
+    return this.log.now();
+  }
+
+  /** Forget how loud what was played until now has been. */
+  resetLoudness(): void {
+    this.log.reset();
+  }
+
+  /**
+   * Whether what is heard here goes through the limiter, as an export always does. Null while that is
+   * not known: it is asked for when something is played for the first time.
+   */
+  get limits(): boolean | null {
+    return this.graph?.isReady ? this.graph.limits : null;
   }
 
   private restartAudio(): void {
@@ -539,12 +609,14 @@ export class Player {
     const rate = this.state.rate;
     if (rate <= 0 || rate > 2 || this.anchorKind !== 'audio') {
       // No sound when shuttling fast or backwards, or until the audio clock is actually running.
-      graph.stop();
+      this.silence();
       this.applyVolume();
       return;
     }
     const s = this.project.settings;
     const { end } = this.bounds();
+    graph.hearing = this.speech;
+    graph.count(rate === 1);
     // `anchorTime` is on the latency-compensated clock, so scheduling against it directly makes
     // sound emerge exactly when its frame is on screen.
     graph.start(this.project, {
@@ -608,7 +680,7 @@ export class Player {
           this.restartAudio();
         } else {
           this.frame = forward ? end : start;
-          this.graph?.stop();
+          this.silence();
           this.setState({ playing: false, rate: 1 });
           this.syncTransport();
           this.dirty = true;
@@ -758,6 +830,8 @@ export class Player {
     if (this.pumpTimer) clearInterval(this.pumpTimer);
     if (this.warmTimer) clearTimeout(this.warmTimer);
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility);
+    this.unlisten?.();
+    this.ownFinder?.dispose();
     this.graph?.dispose();
     void this.audioCtx?.close().catch(() => {});
     this.sources.dispose();

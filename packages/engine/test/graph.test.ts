@@ -106,6 +106,8 @@ const cut = (m: Map<number, number>, from: number, to: number, by = 0): Map<numb
   new Map([...m].filter(([n]) => n >= from && n < to).map(([n, v]): [number, number] => [n + by, v]));
 
 const way = (...kindsOf: string[]): string => kindsOf.join(' > ');
+/** A way out, in a preview: the volume somebody listens at comes last. */
+const listenedTo = (out: string): string => out.replace(/destination$/, 'gain > destination');
 /** From a clip of the timeline to the speakers: its gain and pan, its track's input, fader and pan, the master. */
 const FLAT = way('source', 'gain', 'panner', 'gain', 'gain', 'panner', 'gain', 'destination');
 /** The same from inside a plain compound clip: its track's input and fader and its own gain come first. */
@@ -148,7 +150,7 @@ describe('the mix of a project without compound clips', () => {
     await vi.waitFor(() => expect(ctx.playing().length).toBeGreaterThan(0));
     expect(ctx.count().analyser).toBe(2 + 2);
     expect(ctx.count().splitter).toBe(1);
-    expect(kinds(wayOut(ctx.playing()[0]))).toBe(FLAT);
+    expect(kinds(wayOut(ctx.playing()[0]))).toBe(listenedTo(FLAT));
     graph.dispose();
   });
 });
@@ -190,7 +192,7 @@ describe('a compound clip in the mix', () => {
     graph.start(q, session(3, 60));
     void graph.pump();
     await vi.waitFor(() => expect(ctx.playing().length).toBeGreaterThan(0));
-    expect(kinds(wayOut(ctx.playing()[0]))).toBe(INSIDE);
+    expect(kinds(wayOut(ctx.playing()[0]))).toBe(listenedTo(INSIDE));
     expect(ctx.count().analyser).toBe(2 + 2);
     graph.dispose();
   });
