@@ -561,7 +561,7 @@ export class Session {
       this.uploaded.add(a.id);
       if (!first && !this.media.get(a.id).local) this.refreshMedia(a.id);
     }
-    this.media.noteAssets(assets);
+    this.media.noteAssets(assets, this.meta.shared);
     if (this.offDevice && this.meta.shared) this.leaveDeviceOnceUploaded();
   }
 
@@ -2123,7 +2123,10 @@ export class Session {
   private setMeta(patch: Partial<SessionMeta>): void {
     const { shared } = this.meta;
     this.meta = { ...this.meta, ...patch };
-    if (shared !== this.meta.shared) this.followTabs(shared);
+    if (shared !== this.meta.shared) {
+      this.followTabs(shared);
+      this.media.noteAssets(this.store.get().assets, this.meta.shared);
+    }
     for (const fn of Array.from(this.listeners)) fn();
   }
 

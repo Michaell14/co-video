@@ -92,6 +92,10 @@ async function deleteAtHome(home: Page, entry = /^Delete/): Promise<void> {
     .click();
 }
 
+/** Whether the browser would ask now before the page goes. */
+const asks = (page: Page): Promise<boolean> =>
+  page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+
 /** Leave the page or stay on it, as the browser's own question is answered, and note that it was asked. */
 function prompts(page: Page): string[] {
   const asked: string[] = [];
@@ -283,6 +287,7 @@ test.describe('a project that is deleted while another tab has it open', () => {
     await addTitle(page, 'With the server');
     await expect(conn(page)).toHaveText('All changes synced');
     // It was never meant to be stored here, so nobody is told that it could not be.
+    await page.waitForTimeout(500);
     await expect(page.locator('.toast', { hasText: 'could not be saved' })).toHaveCount(0);
     await expect(page.locator('.work__notice')).toHaveCount(0);
 
@@ -301,9 +306,68 @@ test.describe('a project that is deleted while another tab has it open', () => {
     await page.context().setOffline(false);
     await expect(conn(page)).toHaveText('All changes synced', { timeout: 40_000 });
     await expect(notice).toHaveCount(0);
+    // The server says what the link is worth whenever the project is connected to anew, and that does
+    // not put it back on the list.
+    await page.evaluate(() => (window as any).tandem.session.applyRole('owner'));
     expect(await listed(home)).toEqual([]);
     await page.getByRole('button', { name: 'All projects' }).click();
     await expect(page.locator('.home__hero')).toBeVisible();
+  });
+
+  test('is asked about when its server does not take the link any more, and keeps what is left', async ({
+    page,
+  }) => {
+    await noReloads(page);
+    // Sockets to the server fail to open while `__refuse` is set, as when it turns them away.
+    await page.addInitScript(() => {
+      window.WebSocket = new Proxy(window.WebSocket, {
+        construct(target, args) {
+          if (!(window as any).__refuse || !String(args[0]).includes('/ws/'))
+            return new target(...(args as [string]));
+          const dead: any = { readyState: 3, send() {}, close() {} };
+          setTimeout(() => dead.onclose?.({ code: 1006 }), 5);
+          return dead;
+        },
+      });
+    });
+    await newProject(page);
+    await addTitle(page, 'Shared until now');
+    await importFixtures(page, ['green.png']);
+    const uploaded = () =>
+      page.waitForFunction(() =>
+        (Object.values((window as any).tandem.session.store.get().assets) as any[]).every((a) => a.uploaded),
+      );
+    await uploaded();
+    const id: string = await page.evaluate(() => (window as any).tandem.session.id);
+    const home = await page.context().newPage();
+    await home.goto('/#/');
+    await deleteAtHome(home, /^Delete from this device/);
+    await expect.poll(() => files(page)).toEqual(['green.png:away:null']);
+    await importFixtures(page, ['tone.ogg']);
+    await uploaded();
+    expect(await asks(page)).toBe(false);
+
+    await page
+      .context()
+      .route(`**/api/projects/${id}**`, (route) =>
+        route.fulfill({ status: 401, json: { error: 'invalid token' } }),
+      );
+    await page.evaluate(() => {
+      (window as any).__refuse = true;
+      for (const { ws } of (window as any).tandem.session.providers) ws?.close();
+    });
+    await expect(page.getByText('This tab still has it, but not all of its media')).toBeVisible({
+      timeout: 30_000,
+    });
+    // The sound is only in the memory of this page now, whatever a server once had.
+    expect(await asks(page)).toBe(true);
+    await page.getByRole('button', { name: 'Keep it' }).click();
+    await expect.poll(() => files(page)).toEqual(['green.png:away:null', 'tone.ogg:local:null']);
+    expect(await asks(page)).toBe(false);
+    await page.reload();
+    await ready(page);
+    expect(await titles(page)).toEqual(['Shared until now']);
+    expect(await files(page)).toEqual(['green.png:away:null', 'tone.ogg:local:null']);
   });
 });
 
@@ -410,14 +474,13 @@ test.describe('a device that does not do its part', () => {
     await page.evaluate(() => ((window as any).__storage = 'slow'));
     await page.getByRole('button', { name: 'Keep it' }).click();
     await expect(page.locator('.tl')).toBeVisible();
+    await expect(conn(page)).toHaveText('Saving…');
     await addTitle(page, 'Last');
     await page.getByRole('button', { name: 'All projects' }).click();
     await expect(page.locator('.home__hero')).toBeVisible();
     // Closing the page now would lose it.
-    const asks = () =>
-      page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
-    expect(await asks()).toBe(true);
-    await expect.poll(asks).toBe(false);
+    expect(await asks(page)).toBe(true);
+    await expect.poll(() => asks(page)).toBe(false);
     await page.goto(`/#/p/${id}`);
     await expect(page.locator('.tl')).toBeVisible();
     expect(await titles(page)).toEqual(['Last', 'Stored']);
@@ -488,9 +551,7 @@ test.describe('a device that does not do its part', () => {
     await expect(page.locator('.work__notice')).toHaveCount(0);
     // What the page would take with it is asked about, and staying keeps it.
     await page.locator('.viewer').first().click();
-    expect(
-      await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))),
-    ).toBe(true);
+    expect(await asks(page)).toBe(true);
     await page.evaluate(() => ((window as any).__noRoom = false));
     await page.clock.runFor(61_000);
     await expect(conn(page)).toHaveText('Saved on this device');
@@ -507,6 +568,10 @@ test.describe('a device that does not do its part', () => {
     await addTitle(page, 'Still there');
     await page.evaluate(() => sessionStorage.setItem('storage', 'broken'));
     await page.reload();
+    // Nobody has done anything yet, so nothing is lost by leaving again.
+    await expect(page.getByText('Opening project')).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(await asks(page)).toBe(false);
     await expect(page.getByText('This project could not be read from this device')).toBeVisible();
     await expect(page.locator('.tl')).toHaveCount(0);
     await page.getByRole('button', { name: 'Try again' }).click();

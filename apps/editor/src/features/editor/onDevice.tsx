@@ -118,11 +118,14 @@ export function Unread() {
 /** Another tab deleted the project, and this one has the last copy: see `SessionMeta.offDevice`. */
 export function OffDevice() {
   const session = useSession();
+  const { media, store } = session;
+  // A project that was shared until just now had left its files to the server.
+  const isWhole = Object.keys(store.root().assets).every((id) => media.get(id).local);
   return (
     <div className="splash" role="alert">
       <div className="splash__title">This project was deleted from this device</div>
       <p className="splash__text">
-        You deleted it in another tab. This tab still has all of it, until you leave.
+        {`You deleted it in another tab. This tab still has ${isWhole ? 'all of it' : 'it, but not all of its media'}, until you leave.`}
       </p>
       <div className="splash__actions">
         <Button variant="primary" onClick={() => session.keepOnDevice()}>

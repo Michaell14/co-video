@@ -463,9 +463,12 @@ export class MediaStore {
     if (this.retry || this.destroyed) return;
     this.retry = setTimeout(() => {
       this.retry = null;
-      if (this.destroyed || this.left) return;
-      for (const [assetId, held] of this.own()) if (!held.saving) void this.write(assetId, held);
+      if (!this.destroyed && !this.left) this.tryAgain();
     }, SAVE_AGAIN_MS);
+  }
+
+  private tryAgain(): void {
+    for (const [assetId, held] of this.own()) if (!held.saving) void this.write(assetId, held);
   }
 
   /** The files of this project that only this page has, by asset. */
@@ -591,13 +594,18 @@ export class MediaStore {
 
   /**
    * What the project says of its files now. Leaving the page asks about those that only the page
-   * has: not about one that was taken out of the project, or that has reached the server.
+   * has: not about one that was taken out of the project, or that has reached the server. A project
+   * that is not shared any more (`isShared`) has no server to have it from.
    */
-  noteAssets(assets: Readonly<Record<string, { uploaded: boolean }>>): void {
+  noteAssets(assets: Readonly<Record<string, { uploaded: boolean }>>, isShared = true): void {
+    let changed = false;
     for (const [assetId, held] of this.own()) {
       const asset = assets[assetId];
-      held.atStake = !!asset && !asset.uploaded;
+      const atStake = !!asset && !(isShared && asset.uploaded);
+      changed ||= atStake !== held.atStake;
+      held.atStake = atStake;
     }
+    if (changed) this.tell();
   }
 
   // ───────────────────────────────────────────────────────── other tabs ──
@@ -676,10 +684,11 @@ export class MediaStore {
     }
   }
 
-  /** It is kept on this device after all, with whatever of its files is still there. */
+  /** It is kept on this device after all, with whatever of its files is still there or in memory. */
   returnToDevice(): void {
     this.left = false;
     this.dir = null;
+    this.tryAgain();
     for (const assetId of Array.from(this.files.keys())) void this.readChecked(assetId);
   }
 

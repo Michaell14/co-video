@@ -117,6 +117,9 @@ describe('files that are being saved', () => {
     store.noteAssets({ a: { uploaded: true } });
     expect(store.unkept).toBe(0);
     expect(leaving()).toBe(false);
+    // Until the project is not on the server any more.
+    store.noteAssets({ a: { uploaded: true } }, false);
+    expect([store.unkept, leaving()]).toEqual([1, true]);
     device.full = false;
     await vi.advanceTimersByTimeAsync(61_000);
     vi.useRealTimers();
@@ -371,8 +374,11 @@ it('leaves a device that the project was deleted from, and comes back to it when
   await settle();
   expect([...device.files.keys()]).toEqual(['a']);
   store.returnToDevice();
-  await store.init(['a']);
+  await store.init(['a', 'b']);
+  await settle();
   expect(store.get('a').local).toBe(true);
+  // What came meanwhile is stored at once.
+  expect(store.get('b')).toMatchObject({ local: true, unsaved: null });
   // Somebody deleted them before the person had decided to keep the project.
   await device.removeEntry('a');
   store.returnToDevice();
