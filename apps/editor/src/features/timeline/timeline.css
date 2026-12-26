@@ -1139,6 +1139,13 @@ button.crumb:hover {
   pointer-events: none;
   visibility: hidden;
 }
+/* Which key would do the other thing, for as long as it is not held down. */
+.drop-mode[data-or]::after {
+  margin-left: 6px;
+  font-weight: 500;
+  opacity: 0.75;
+  content: attr(data-or);
+}
 /* Shown and taken away as the drag snaps: it is part of the drag and does not fade. */
 .snapline {
   position: absolute;

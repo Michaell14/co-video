@@ -40,15 +40,41 @@ const NONE: ReadonlySet<ID> = new Set();
 const overlap = (c: Clip, [from, to]: Span): number => Math.min(clipEnd(c), to) - Math.max(c.start, from);
 const meets = (a: Span, b: Span): boolean => a[0] < b[1] && b[0] < a[1];
 
-/** What is left of a clip once `spans` have been taken out of the track it is on. */
+/** Stretches of one track in order, and as one where they meet: how the functions below want them. */
+function inOrder(spans: readonly Span[]): Span[] {
+  const out: Span[] = [];
+  for (const [from, to] of [...spans].sort((a, b) => a[0] - b[0])) {
+    const last = out[out.length - 1];
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else out.push([from, to]);
+  }
+  return out;
+}
+
+/**
+ * Those of `spans`, which are in order, that a clip has frames in. They are looked up and not gone
+ * through: with some thousand clips in the hand there are as many of them, and this is asked for
+ * every clip at every step of the pointer.
+ */
+function over(c: Clip, spans: readonly Span[]): Span[] {
+  let [lo, hi] = [0, spans.length];
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (spans[mid][1] <= c.start) lo = mid + 1;
+    else hi = mid;
+  }
+  const found: Span[] = [];
+  for (let i = lo; i < spans.length && spans[i][0] < clipEnd(c); i++) found.push(spans[i]);
+  return found;
+}
+
+/** What is left of a clip once `spans`, in order, have been taken out of the track it is on. */
 function leftOf(c: Clip, spans: readonly Span[]): Span[] {
   const pieces: Span[] = [];
   let cursor = c.start;
-  for (const [from, to] of [...spans].sort((a, b) => a[0] - b[0])) {
-    if (to <= cursor) continue;
-    if (from >= clipEnd(c)) break;
+  for (const [from, to] of over(c, spans)) {
     if (from > cursor) pieces.push([cursor, from]);
-    cursor = Math.max(cursor, to);
+    cursor = to;
   }
   if (cursor < clipEnd(c)) pieces.push([cursor, clipEnd(c)]);
   return pieces;
@@ -70,28 +96,28 @@ export function makeWay(
   onto: readonly Stretch[],
   { linked, moving = NONE }: { linked: boolean; moving?: ReadonlySet<ID> },
 ): MadeWay {
-  const regions = new Map<ID, Span[]>();
+  const asked = new Map<ID, Span[]>();
   const clear = (trackId: ID, span: Span): void => {
-    regions.set(trackId, [...(regions.get(trackId) ?? []), span]);
+    const spans = asked.get(trackId);
+    if (spans) spans.push(span);
+    else asked.set(trackId, [span]);
   };
   for (const { trackId, start, end } of onto) if (end > start) clear(trackId, [start, end]);
 
   if (linked) {
-    const given = new Map(regions);
+    const given = new Map(Array.from(asked, ([trackId, spans]) => [trackId, inOrder(spans)]));
     for (const [trackId, spans] of given) {
       if (p.tracks[trackId]?.kind !== 'video') continue;
       for (const picture of clipsOnTrack(p, trackId)) {
-        if (moving.has(picture.id) || !spans.some((span) => overlap(picture, span) > 0)) continue;
+        if (moving.has(picture.id) || !over(picture, spans).length) continue;
         // Whatever is left of the shot in the picture, on this track or on another.
         const pieces = linkedIds(p, picture.id)
           .map((id) => p.clips[id])
           .filter((c) => c.type !== 'audio')
           .flatMap((c) => leftOf(c, given.get(c.trackId) ?? []));
         for (const sound of soundsOf(p, picture, moving)) {
-          for (const [from, to] of spans) {
-            if (overlap(sound, [from, to]) > 0)
-              clear(sound.trackId, [Math.max(from, sound.start), Math.min(to, clipEnd(sound))]);
-          }
+          for (const [from, to] of over(sound, spans))
+            clear(sound.trackId, [Math.max(from, sound.start), Math.min(to, clipEnd(sound))]);
           for (const rest of leftOf(sound, spans)) {
             if (!pieces.some((piece) => meets(piece, rest))) clear(sound.trackId, rest);
           }
@@ -100,6 +126,7 @@ export function makeWay(
     }
   }
 
+  const regions = new Map(Array.from(asked, ([trackId, spans]) => [trackId, inOrder(spans)]));
   const lost: Lost[] = [];
   for (const [trackId, spans] of regions) {
     for (const clip of clipsOnTrack(p, trackId)) {

@@ -4,6 +4,7 @@
  */
 import {
   applyEdits,
+  clamp,
   clipEnd,
   clipsOnTrack,
   openGap,
@@ -12,6 +13,7 @@ import {
   type ID,
   type Placement,
   type Project,
+  type Track,
 } from '@tandem/core';
 import { lockedInsert, roomAt, type RippleSpan } from '../../state/edits';
 
@@ -23,6 +25,19 @@ export interface InsertMove {
   at: number;
   /** Why the clips cannot go in between here. Nothing is changed then. */
   refused: string | null;
+}
+
+/**
+ * By how many lanes clips that are dragged `wanted` lanes away can go: `tracks` are those of the
+ * kind that is held, in the order they are drawn. They keep their distance to one another, so they
+ * go as far as the outermost of them can, and nowhere when one would come onto a locked track. Were
+ * it alone to stay behind, another could land on top of it.
+ */
+export function laneShift(tracks: readonly Track[], clips: readonly Clip[], wanted: number): number {
+  const from = clips.map((c) => tracks.findIndex((t) => t.id === c.trackId)).filter((i) => i >= 0);
+  if (!from.length) return 0;
+  const shift = clamp(wanted, -Math.min(...from), tracks.length - 1 - Math.max(...from));
+  return from.some((i) => tracks[i + shift].locked) ? 0 : shift;
 }
 
 /**

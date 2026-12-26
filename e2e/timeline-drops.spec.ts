@@ -265,6 +265,53 @@ test.describe('what the hand does on the timeline', () => {
     expect(await row(page, 'V1')).toEqual(THREE);
   });
 
+  test('shots change places from one end of the film to the other, and none is lost', async ({ page }) => {
+    await threeShots(page);
+    /** Take a shot by a point of it and bring its beginning to `frame`, or as near as it can go. */
+    const take = async (index: number, frame: number): Promise<void> => {
+      const { id, start } = (await clipsOn(page, 'V1'))[index];
+      const from = await boxOf(page, id);
+      // The timeline stays fitted to its view, so its scale changes with its length.
+      const ppf = await ppfOf(page);
+      await dragTo(page, [from.x + 30, from.y + 8], [from.x + 30 + (frame - start) * ppf, from.y + 8]);
+    };
+
+    // To the very front, further than there is: it goes before the first shot, which makes room.
+    await take(2, -40);
+    expect(await mode(page)).toBe('Insert');
+    // Nobody would look for the key that replaces, so it stands beside the word until it is held.
+    const tip = page.locator('.drop-mode');
+    await expect(tip).toHaveAttribute('data-or', /^(Ctrl|⌘) overwrites$/);
+    await page.keyboard.down('Control');
+    await expect.poll(() => mode(page)).toBe('Overwrite');
+    await expect(tip).not.toHaveAttribute('data-or');
+    await page.keyboard.up('Control');
+    await expect.poll(() => mode(page)).toBe('Insert');
+    await page.mouse.up();
+    const front = ['testsrc.mp4@0+120', 'testsrc.mp4@120+120', 'testsrc.webm@240+120'];
+    expect(await row(page, 'V1')).toEqual(front);
+    expect(await row(page, 'A1')).toEqual(front);
+    await expect(toast(page, 'replaced')).toHaveCount(0);
+    await call(page, 'undo');
+    expect(await row(page, 'V1')).toEqual(THREE);
+
+    // To the end: the others stay where they are, and the place it leaves can be closed at once.
+    await take(0, 360);
+    await page.mouse.up();
+    expect(await row(page, 'V1')).toEqual([...THREE.slice(1), 'testsrc.mp4@360+120']);
+    await toast(page, 'That left a gap in the picture.').getByRole('button', { name: 'Close gap' }).click();
+    const end = ['testsrc.webm@0+120', 'testsrc.mp4@120+120', 'testsrc.mp4@240+120'];
+    expect(await row(page, 'V1')).toEqual(end);
+    expect(await row(page, 'A1')).toEqual(end);
+
+    // A shot that is pulled away from the others is to have the room: nothing is offered.
+    await expect(toast(page, 'That left a gap')).toHaveCount(0);
+    await take(2, 300);
+    await page.mouse.up();
+    expect((await row(page, 'V1'))[2]).toBe('testsrc.mp4@300+120');
+    await expect(toast(page, 'That left a gap')).toHaveCount(0);
+  });
+
   test('a shot that is replaced is named, with a way back, and leaves no sound behind', async ({ page }) => {
     await threeShots(page);
     const [, second, third] = await clipsOn(page, 'V1');

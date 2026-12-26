@@ -138,7 +138,7 @@ import {
 } from './edits';
 import { attributePatch, copiedAttributes, partsFor, partsInWords, pastedNotice } from './attributes';
 import { commitEdits, withMarkers } from './follow';
-import { gapBefore, gapsLeft } from './gaps';
+import { gapBefore, gapsLeft, joinsRow } from './gaps';
 import { driftOf, syncEdits, type SyncHow } from './inSync';
 import { makeWay, replacedNotice, type Lost } from './makeWay';
 import { patchClips } from './props';
@@ -339,7 +339,7 @@ function layDown(s: Session, assets: Asset[], spot: Spot, merge: boolean): numbe
   if (landing.refused) toast(landing.refused);
   if (!landing.created.length) return 0;
   commitEdits(s, withMarkers(p, landing), { merge });
-  ui().select(landing.created);
+  cmd.selectAdded(p, landing.created);
   return media.length;
 }
 
@@ -770,6 +770,7 @@ export const cmd = {
     toast(text, 'info', {
       label: 'Undo',
       run: () => {
+        if (session() !== s) return;
         if (!step || !steps().includes(step)) toast('That is undone already.');
         else if (steps().at(-1) === step) cmd.undo();
         else toast('Something was changed after that. Undo it first.');
@@ -784,12 +785,15 @@ export const cmd = {
   /**
    * Offer to close the gaps that a delete or a trim has just left on the main picture track:
    * without ripple editing what follows stays where it is, and there is black in the film. `before`
-   * is the project as it was. The offer is about those gaps, wherever they are by the time it is
-   * taken up, and about none that has been filled or closed by then.
+   * is the project as it was. After a drag, which `moved` clips, it is offered only when they have
+   * changed places in their row (see `joinsRow`): whoever pulls shots apart wants the room. The
+   * offer is about those gaps, wherever they are by the time it is taken up, and about none that
+   * has been filled or closed by then.
    */
-  offerToClose(before: Project): void {
+  offerToClose(before: Project, moved?: ReadonlySet<ID>): void {
     const s = session();
     if (!s) return;
+    if (moved && !joinsRow(before, s.store.get(), moved)) return;
     const gaps = gapsLeft(before, s.store.get());
     if (!gaps.length) return;
     const on = s.store.looking();
@@ -1087,6 +1091,12 @@ export const cmd = {
         return;
       }
       const hold = Math.max(1, Math.round(fpsOf(p.settings) * 2));
+      // Everything from here on moves later, so what is linked to it has to be able to come along.
+      const { refused } = roomAt(p, f, hold);
+      if (refused) {
+        toast(refused, 'info');
+        return;
+      }
       const r = freezeFrame(p, pick, f, hold);
       if (!r.edits.length) return;
       commitEdits(s, withMarkers(p, { edits: r.edits, spans: [{ from: f, by: hold }] }));
@@ -1570,7 +1580,7 @@ export const cmd = {
       const r = placeAssets(p, files, { frame: under ? timelineStart(p) : frame() });
       if (!r.created.length) return;
       s.store.commit(r.edits);
-      ui().select(r.created);
+      cmd.selectAdded(p, r.created);
       if (under) {
         sayUnder(files);
         return;
@@ -1579,6 +1589,17 @@ export const cmd = {
       const pictures = r.created.filter((id) => after.clips[id].type !== 'audio');
       cmd.seek(endOf(after, pictures.length ? pictures : r.created));
     });
+  },
+  /**
+   * Select what was just added, to go on with it. Several files that have made the beginning of a
+   * film are not selected: what comes next is to take one of them somewhere else, and that would
+   * take all the others along. `before` is the project as it was.
+   */
+  selectAdded(before: Project, created: ID[]): void {
+    const { clips } = session()?.store.get() ?? before;
+    const files = new Set(created.map((id) => clips[id]?.linkId ?? id));
+    if (files.size > 1 && !Object.keys(before.clips).length) ui().clearSelection();
+    else ui().select(created);
   },
   addText(text: Partial<TextProps> = {}, init: Partial<Clip> = {}): void {
     editing((s, p) => {

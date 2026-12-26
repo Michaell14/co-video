@@ -13,6 +13,7 @@ import {
   type ID,
   type Placement,
   type Project,
+  type Span,
   type Track,
 } from '@tandem/core';
 import { filesLoad } from '../src/features/library/pool';
@@ -156,12 +157,35 @@ describe('something new on the timeline', () => {
     expect(r.mode).toBe('Overwrite');
   });
 
-  it('the very beginning and the end of the last clip are no cuts', () => {
+  it('goes before the first shot at the very start, and behind the last one at the end', () => {
     const f = cut();
-    expect(drop(f, { frame: 0 }).r.mode).toBeNull();
-    const { after, r } = drop(f, { frame: 390 });
-    expect(r).toMatchObject({ mode: null, spans: [] });
-    expect(on(after, f.v1).at(-1)).toBe('new.mp4@390-450');
+    const { after, r } = drop(f, { frame: 0 });
+    expect(r).toMatchObject({ mode: 'Insert', orReplaces: true, lost: [], spans: [{ from: 0, by: 60 }] });
+    expect(on(after, f.v1)).toEqual(['new.mp4@0-60', 'one@60-180', 'two@180-300', 'three@300-450']);
+    expect(on(after, f.a1)).toEqual(on(after, f.v1));
+    const over = drop(f, { frame: 0, other: true });
+    expect(over.r).toMatchObject({ mode: 'Overwrite', orReplaces: false });
+    expect(on(over.after, f.v1)[1]).toBe('one@60-120');
+    // Behind the last one nothing is in its way.
+    const last = drop(f, { frame: 390 });
+    expect(last.r).toMatchObject({ mode: null, orReplaces: false, spans: [] });
+    expect(on(last.after, f.v1).at(-1)).toBe('new.mp4@390-450');
+    // Where the film begins with nothing, what begins at the start fills that.
+    const p = applyEdits(f.p, [
+      { op: 'removeClip', id: f.shots[0].picture.id },
+      { op: 'removeClip', id: f.shots[0].sound.id },
+    ]);
+    expect(drop({ ...f, p }, { frame: 0 }).r.mode).toBeNull();
+  });
+
+  it('does not push the film along when it is music that begins at the start', () => {
+    const f = cut();
+    const song = { ...film('song', 20), kind: 'audio' as const, hasVideo: false };
+    const p = applyEdits(f.p, [{ op: 'addAsset', asset: song }]);
+    const on1 = { frame: 0, videoTrackId: undefined, audioTrackId: f.a1.id };
+    const { after, r } = drop({ ...f, p }, on1, filesLoad(p, song, []));
+    expect(r.mode).toBeNull();
+    expect(on(after, f.v1)).toEqual(on(f.p, f.v1));
   });
 
   it('inserts wherever something is in the way with ripple editing on', () => {
@@ -296,6 +320,45 @@ describe('clips that are moved', () => {
     expect(back.r).toMatchObject({ edits: [], mode: null, lost: [] });
   });
 
+  it('go before the first shot at the very start, whichever half is held', () => {
+    const f = cut();
+    const third = f.shots[2];
+    const row = ['three@0-150', 'one@150-270', 'two@270-390'];
+    for (const clips of [
+      [third.picture, third.sound],
+      [third.sound, third.picture],
+    ]) {
+      const { after, r } = move(f, dragged(clips, -240), { byPicture: clips[0] === third.picture });
+      expect(on(after, f.v1)).toEqual(row);
+      expect(on(after, f.a1)).toEqual(row);
+      expect(r).toMatchObject({ mode: 'Insert', orReplaces: true, at: 0, lost: [] });
+    }
+    // A sound that is held alone is laid over the one there: the shots do not change places for it.
+    const alone = move(f, dragged([third.sound], -240), { linked: false, byPicture: false });
+    expect(alone.r.mode).toBeNull();
+    expect(on(alone.after, f.v1)).toEqual(on(f.p, f.v1));
+    // A copy goes before the shot it is of as well.
+    const first = f.shots[0];
+    const copied = move(f, dragged([first.picture, first.sound], 0), { copy: true });
+    expect(copied.r).toMatchObject({ mode: 'Insert a copy', at: 0 });
+    expect(on(copied.after, f.v1)).toEqual(['one@0-120', 'one@120-240', 'two@240-360', 'three@360-510']);
+  });
+
+  it('go before the first shot too where the sound leads and keeps the picture from the start', () => {
+    const f = cut();
+    const third = f.shots[2];
+    // The sound of the third shot begins 12 frames before its picture, over the end of the second.
+    const p = applyEdits(f.p, [
+      { op: 'updateClip', id: f.shots[1].sound.id, patch: { duration: 108 } },
+      { op: 'updateClip', id: third.sound.id, patch: { start: 228, duration: 162 } },
+    ]);
+    const clips = [p.clips[third.picture.id], p.clips[third.sound.id]];
+    const { after, r } = move({ ...f, p }, dragged(clips, -228));
+    expect(r).toMatchObject({ mode: 'Insert', at: 0, lost: [] });
+    expect(on(after, f.v1)).toEqual(['three@12-162', 'one@162-282', 'two@282-402']);
+    expect(on(after, f.a1)).toEqual(['three@0-162', 'one@162-282', 'two@282-390']);
+  });
+
   it('replace a pair as a pair, also from another track', () => {
     const f = cut();
     const pair = {
@@ -376,6 +439,21 @@ describe('clips that are moved', () => {
     expect(on(over.after, f.a1)).toEqual(on(over.after, f.v1));
     expect(over.r).toMatchObject({ mode: 'Duplicate', at: null });
     expect(replacedNotice(f.p, over.r.lost)).toBe('Most of “two” was replaced.');
+  });
+
+  it('make room with ripple editing on wherever another clip is in the way', () => {
+    const f = cut();
+    const third = f.shots[2];
+    // Into the middle of the first shot: it goes to the nearest cut, and nothing is lost.
+    const { after, r } = move(f, dragged([third.picture, third.sound], -170), { ripple: true });
+    expect(r).toMatchObject({ mode: 'Insert', at: 120, lost: [] });
+    expect(on(after, f.v1)).toEqual(['one@0-120', 'three@120-270', 'two@270-390']);
+    // It is a clip on any of the tracks that is in the way, and not only on the one that is held.
+    const title = makeClip('text', f.v2.id, { name: 'title', start: 400, duration: 60 });
+    const p = applyEdits(f.p, [{ op: 'addClip', clip: title }]);
+    const both = move({ ...f, p }, dragged([title, third.picture], -20), { ripple: true });
+    expect(both.r.mode).toBe('Insert');
+    expect(both.r.lost).toEqual([]);
   });
 
   it('have the same copies from one step of the pointer to the next', () => {
@@ -465,6 +543,32 @@ describe('making way', () => {
     const after = applyEdits(p, way.edits);
     expect(on(after, f.v1)).toEqual(['one@0-120', 'three@240-390']);
     expect(on(after, f.a1)).toEqual(on(p, f.a1));
+  });
+
+  it('takes stretches in any order, also where they meet or share frames', () => {
+    const f = cut();
+    const way = (stretches: Span[]) => {
+      const onto = stretches.map(([start, end]) => ({ trackId: f.v1.id, start, end }));
+      return makeWay(f.p, onto, { linked: true });
+    };
+    const { edits, lost } = way([
+      [200, 260],
+      [100, 130],
+      [130, 160],
+      [150, 210],
+      [120, 140],
+    ]);
+    const after = applyEdits(f.p, edits);
+    expect(on(after, f.v1)).toEqual(['one@0-100', 'three@260-390']);
+    expect(on(after, f.a1)).toEqual(on(after, f.v1));
+    expect(replacedNotice(f.p, lost)).toBe('“two” was replaced.');
+    // One inside another takes nothing back of what the longer one takes.
+    const most = way([
+      [140, 150],
+      [130, 230],
+    ]);
+    expect(on(applyEdits(f.p, most.edits), f.v1)[1]).toBe('two@120-130');
+    expect(replacedNotice(f.p, most.lost)).toBe('Most of “two” was replaced.');
   });
 
   it('names a shot once, two by their names, and counts more', () => {

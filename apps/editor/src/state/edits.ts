@@ -291,7 +291,8 @@ export interface Duplicated extends OpResult {
  *
  * The copy of a compound clip shows the same compound clip. One that shows a compound clip which
  * no longer exists is not copied, and `notes` says so; when nothing can be copied, nothing is
- * moved to make room either.
+ * moved to make room either. Nor is anything copied where a locked track keeps the room from being
+ * made (see `roomAt`).
  */
 export function duplicateClips(p: Project, ids: ID[]): Duplicated {
   const clips = unlocked(p, ids).map((id) => p.clips[id]);
@@ -300,7 +301,8 @@ export function duplicateClips(p: Project, ids: ID[]): Duplicated {
   const end = Math.max(...clips.map(clipEnd));
   const by = end - start;
   const free = clips.every((c) => isRegionFree(p, c.trackId, c.start + by, clipEnd(c) + by));
-  const room = free ? [] : openGap(p, unlockedTracks(p), end, by);
+  const { edits: room, refused } = free ? NOT_RIPPLED : roomAt(p, end, by);
+  if (refused) return { edits: [], created: [], spans: [], notes: [refused] };
   const copies = pasteClips(room.length ? applyEdits(p, room) : p, clips, end);
   const notes = copyNotes(copies.notes);
   if (!copies.created.length) return { edits: [], created: [], spans: [], notes };
@@ -394,12 +396,16 @@ export function lockedInsert(p: Project, trackId: ID): string {
 }
 
 /**
- * The frames at which one clip of a track ends and another begins, in order. The clips in `without`
- * are not counted: those that are being moved are not there to be put something between.
+ * The frames at which something can go in between the clips of a track, in order: where one ends
+ * and another begins, and on a picture track the very start when a clip begins there, since what
+ * is put there is to come before the first shot. On a sound track that is where the music for the
+ * whole film goes, which is not to push the film along. The clips in `without` are not counted:
+ * those that are being moved are not there to be put something between.
  */
 export function cutsOn(p: Project, trackId: ID, without?: ReadonlySet<ID>): number[] {
   const clips = clipsOnTrack(p, trackId).filter((c) => !without?.has(c.id));
-  return clips.filter((c, i) => i > 0 && clipEnd(clips[i - 1]) === c.start).map((c) => c.start);
+  const first = p.tracks[trackId]?.kind === 'video' ? 0 : null;
+  return clips.filter((c, i) => c.start === (i > 0 ? clipEnd(clips[i - 1]) : first)).map((c) => c.start);
 }
 
 /**

@@ -92,7 +92,7 @@ import { commit } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { shortcutOf, spaceOperates } from '../../state/shortcuts';
 import { ATTRIBUTE_PARTS, useUI } from '../../state/ui';
-import { cx, openContextMenu, tip, toast, type MenuEntry } from '../../ui/core';
+import { cx, isMac, openContextMenu, tip, toast, type MenuEntry } from '../../ui/core';
 import { insideRect, onDrop, refuseDrop, useDrag, type DragPayload } from '../../ui/dnd';
 import { isTextEntry, usingKeyboard } from '../../ui/layers';
 import { faultChip, soundLossChip } from '../library/fault';
@@ -146,6 +146,7 @@ import {
   type ClipBody,
   type LevelHit,
 } from './levelLine';
+import { laneShift } from './moves';
 import { renameCompound } from './renameCompound';
 import { gravest, type SoundLossKind } from './soundLoss';
 
@@ -405,6 +406,8 @@ interface DropPlan {
   lost?: Lost[];
   /** What kind of drop this is, when it is not the plain one that overwrites. */
   mode?: string;
+  /** It makes room, and with Ctrl or ⌘ it would replace what is there. */
+  orReplaces?: boolean;
   /** Why nothing can be dropped here: said when it is dropped all the same. */
   refused?: string;
   /** Where files from the computer are to be laid down, and the lane that is to show it. */
@@ -672,8 +675,11 @@ export function Lanes({ lanes, height, width, live }: Props) {
     return best ?? { adjust: 0, line: null };
   };
 
-  /** Show beside the pointer what the drop in progress would do, or with `null` take that away. */
-  const showMode = (text: string | null, at?: { clientX: number; clientY: number }) => {
+  /**
+   * Show beside the pointer what the drop in progress would do, or with `null` take that away. One
+   * that makes room says too, more quietly, which key replaces instead: nobody would look for it.
+   */
+  const showMode = (text: string | null, at?: { clientX: number; clientY: number }, orReplaces = false) => {
     const el = modeTip.current;
     const r = ref.current?.getBoundingClientRect();
     if (!el || !r) return;
@@ -682,6 +688,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
       return;
     }
     el.textContent = text;
+    if (orReplaces) el.dataset.or = `${isMac ? '⌘' : 'Ctrl'} overwrites`;
+    else delete el.dataset.or;
     el.style.transform = `translate3d(${at.clientX - r.left + 14}px, ${at.clientY - r.top + 18}px, 0)`;
     el.style.visibility = 'visible';
   };
@@ -767,17 +775,11 @@ export function Lanes({ lanes, height, width, live }: Props) {
     // Sound just under its last lane, not yet far enough out to open a track, still means that
     // lane. Otherwise the clip would go back to its own track for the pixel or two in between.
     else if (!over && kind === 'audio' && last && y >= last.top + last.height) toIdx = tracks.length - 1;
-    let shift = toIdx - fromIdx;
-    // Keep every moving clip of that kind on an existing, unlocked track.
-    for (const c of clips) {
-      if (trackKindFor(c.type) !== kind) continue;
-      const i = tracks.findIndex((t) => t.id === c.trackId);
-      shift = clamp(shift, -i, tracks.length - 1 - i);
-    }
+    // Every moving clip of that kind goes by the same number of lanes, or stays on its own.
+    const shift = laneShift(tracks, clips, toIdx - fromIdx);
     const trackOf = (c: Clip): ID => {
-      if (trackKindFor(c.type) !== kind || shift === 0) return c.trackId;
-      const target = tracks[tracks.findIndex((t) => t.id === c.trackId) + shift];
-      return target && !target.locked ? target.id : c.trackId;
+      const i = tracks.findIndex((t) => t.id === c.trackId);
+      return i < 0 ? c.trackId : tracks[i + shift].id;
     };
 
     // Along time the clip that is held stays under the pointer, where it was taken hold of, and
@@ -1046,7 +1048,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
         if (!plan) return 'none';
         setOpened(plan.opened);
         setPreview(plan.preview, plan.line);
-        showMode(plan.landing.mode, e);
+        showMode(plan.landing.mode, e, plan.landing.orReplaces);
         session.setPresence({
           dragging: plan.placements.map((m) => ({
             id: m.id,
@@ -1295,6 +1297,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
             commit(withMarkers(p, { edits: plan.commit, spans: landing.spans }));
             if (landing.created.length) ui().select(landing.created);
             cmd.sayReplaced(p, landing.lost);
+            if (!landing.created.length && !landing.lost.length) cmd.offerToClose(p, new Set(d.ids));
           }
         }
         session.setPresence({ dragging: null });
@@ -1683,9 +1686,10 @@ export function Lanes({ lanes, height, width, live }: Props) {
         audioTrackId: target('audio'),
       };
       const landing = landNew(p, load, o);
-      const { mode, refused, spans, lost } = landing;
+      const { mode, refused, spans, lost, orReplaces } = landing;
       if (refused) return { ...none, mode: mode ?? undefined, refused };
-      return { ...placed((on) => landNew(on, load, o), s.line), mode: mode ?? undefined, spans, lost };
+      const plan = placed((on) => landNew(on, load, o), s.line);
+      return { ...plan, mode: mode ?? undefined, spans, lost, orReplaces };
     };
     if (payload.kind === 'compound') {
       const refused = compoundRefusal(p, payload.seq, lane);
@@ -1781,7 +1785,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     setDropHint(plan.hint ?? null);
     setDropLane(plan.lane ?? null);
     setPreview(plan.edits, plan.line ?? null);
-    showMode(plan.mode ?? null, { clientX: s.x, clientY: s.y });
+    showMode(plan.mode ?? null, { clientX: s.x, clientY: s.y }, plan.orReplaces);
     refuseDrop(plan.refused !== undefined);
     scroller.track(s.x, plan.opened ? null : s.y);
   };
@@ -1822,7 +1826,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
       commit(withMarkers(before, { edits: plan.edits, spans: plan.spans ?? [] }));
       cmd.sayReplaced(before, plan.lost ?? []);
       if (payload.kind === 'text' && plan.select?.length) cmd.editText(plan.select[0]);
-      else if (plan.select) ui().select(plan.select);
+      else if (plan.select) cmd.selectAdded(before, plan.select);
     }
     return true;
   };

@@ -1125,8 +1125,9 @@ when it starts.
   dropped (clips, copies of them, a file, a compound clip, a title) and returns the edits, the clips
   they replace, the words for beside the pointer or the reason why nothing can be dropped there. The
   lanes ask it at every step of the pointer for the preview and once more for the commit, so what is
-  shown is what is done. A drop goes in between where it begins on a cut, and with ripple editing on
-  wherever something is in its way; Ctrl or ⌘ asks for the other. `state/makeWay.ts` clears what is
+  shown is what is done. A drop goes in between where it begins on a cut (`cutsOn`, which counts the
+  very start of a picture track that begins with a clip), and with ripple editing on wherever
+  something is in its way; Ctrl or ⌘ asks for the other. `state/makeWay.ts` clears what is
   replaced: the sound of a picture that goes is cleared with it, and `cmd.sayReplaced` names what is
   gone, with an Undo that takes back that step or nothing. Files from the computer have no length
   while they are held (the browser tells only their types), so their place is kept as a `Spot` and
@@ -1139,7 +1140,8 @@ when it starts.
 - **A gap is a clip with nothing before it.** `state/gaps.ts` finds gaps, and the selected one is kept
   as the id of the clip that comes after it (`selectedGap`), so it follows that clip and goes when
   somebody fills it. Any other selection lets go of it. `gapsLeft` compares two projects, and
-  `cmd.offerToClose` offers to close what a delete or a trim has opened on the main picture track.
+  `cmd.offerToClose` offers to close what a delete or a trim has opened on the main picture track,
+  or a drag that took a shot to the end of its row.
 - **What is out of sync is worked out, not stored**: `driftOf` (`state/inSync.ts`) compares which
   second of the shared file each half of a pair shows at the same frame. `transitionRepeats` in the
   core counts the frames of a transition that a file is too short for.

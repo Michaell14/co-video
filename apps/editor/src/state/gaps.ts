@@ -1,6 +1,5 @@
 /**
- * The empty stretches of a track: the one a press selects, and those a delete or a trim leaves
- * behind. Pure functions of the project.
+ * The empty stretches of a track: the one a press selects, and those that an edit leaves behind. Pure functions of the project.
  */
 import { clipEnd, clipsOnTrack, tracksOf, type ID, type Project } from '@tandem/core';
 
@@ -51,5 +50,18 @@ export function gapsLeft(before: Project, after: Project): Gap[] {
     if (!gap) return [];
     const was = gapBefore(before, c.id);
     return was && was.before === gap.before ? [] : [gap];
+  });
+}
+
+/**
+ * Whether an edit has put clips of a row right behind another clip of the same row, which none of
+ * the `moved` ones is: a shot that is taken to the end of the film, and not one that is pulled away
+ * from the others to leave room.
+ */
+export function joinsRow(before: Project, after: Project, moved: ReadonlySet<ID>): boolean {
+  return Array.from(moved).some((id) => {
+    const [was, is] = [before.clips[id], after.clips[id]];
+    if (!was || !is || was.trackId !== is.trackId || was.start === is.start) return false;
+    return clipsOnTrack(after, is.trackId).some((c) => !moved.has(c.id) && clipEnd(c) === is.start);
   });
 }

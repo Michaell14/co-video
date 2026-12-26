@@ -10,7 +10,7 @@ import {
   type Project,
   type Track,
 } from '@tandem/core';
-import { gapAt, gapBefore, gapsLeft } from '../src/state/gaps';
+import { gapAt, gapBefore, gapsLeft, joinsRow } from '../src/state/gaps';
 
 const v1 = makeTrack('video', 0);
 const v2 = makeTrack('video', 1);
@@ -89,5 +89,25 @@ describe('the gaps an edit leaves', () => {
     // Pictures that are all on a track further up are the main ones.
     const above = project(on(v2, { a: [0, 50], b: [50, 100] }));
     expect(left(deleteClips(above, ['a']), above)).toEqual(['b']);
+  });
+});
+
+describe('a clip that is taken somewhere else in its row', () => {
+  const p = project(on(v1, { a: [0, 60], b: [60, 90], c: [90, 150] }), on(v2, { title: [0, 40] }));
+  const moved = (patches: Record<string, { start?: number; trackId?: string }>): boolean => {
+    const edits = Object.entries(patches).map(([id, patch]): Edit => ({ op: 'updateClip', id, patch }));
+    return joinsRow(p, applyEdits(p, edits), new Set(Object.keys(patches)));
+  };
+
+  it('has changed places when it stands right behind another one', () => {
+    expect(moved({ a: { start: 150 } })).toBe(true);
+    expect(moved({ a: { start: 150 }, b: { start: 210 } })).toBe(true);
+  });
+
+  it('has not when it was pulled away, or goes to another track', () => {
+    expect(moved({ c: { start: 100 } })).toBe(false);
+    expect(moved({ b: { start: 200 }, c: { start: 230 } })).toBe(false);
+    expect(moved({ a: { start: 40, trackId: v2.id } })).toBe(false);
+    expect(moved({ b: {} })).toBe(false);
   });
 });

@@ -7,24 +7,18 @@ import {
   applyEdits,
   clipEnd,
   clipsOnTrack,
-  keptPlayhead,
-  playheadLimit,
-  ReviewStore,
   tracksOf,
   type Asset,
   type Clip,
   type ID,
   type ProjectStore,
-  type Role,
 } from '@tandem/core';
-import { setCurrentSession } from '../src/session/hooks';
-import type { Session } from '../src/session/session';
-import { mayEdit } from '../src/state/access';
 import { cmd } from '../src/state/commands';
 import { ATTRIBUTE_PARTS, useUI } from '../src/state/ui';
 import { setTimelineWidth } from '../src/state/view';
 import { toast } from '../src/ui/core';
 import { compound, plain, storeOf } from './compound-stage';
+import { open } from './session-stage';
 
 vi.mock('../src/ui/core', async (original) => ({
   ...(await original<typeof import('../src/ui/core')>()),
@@ -39,39 +33,6 @@ const press = (): void =>
   notices()
     .findLast(([, , action]) => action)![2]!
     .run();
-
-/** A session with a store and a playhead that keeps to the rules of the player's own. */
-function open(store: ProjectStore, frame = 0, role: Role = 'owner') {
-  const player = {
-    frame,
-    getFrame: () => player.frame,
-    getState: () => ({ range: null, playing: false }),
-    getProject: () => store.get(),
-    seek: (f: number): void => {
-      player.frame = Math.max(0, Math.min(Math.round(f), playheadLimit(store.get())));
-    },
-    setRange: () => {},
-    pause: () => {},
-  } as { frame: number; getFrame(): number } & Record<string, unknown>;
-  let was = store.get();
-  store.subscribe(() => {
-    player.frame = keptPlayhead(was, store.get(), player.frame);
-    was = store.get();
-  });
-  const meta = { role, newer: false, shared: false };
-  setCurrentSession({
-    id: 'stage',
-    store,
-    review: new ReviewStore(),
-    player,
-    getMeta: () => meta,
-    get canEdit() {
-      return mayEdit(meta);
-    },
-    peers: { get: () => [] },
-  } as unknown as Session);
-  return player;
-}
 
 /** `name start-end` of the clips of a track, in order; “V1” is the lowest picture track. */
 function lane(store: ProjectStore, name: string): string[] {
@@ -259,6 +220,55 @@ describe('pasting', () => {
   });
 });
 
+describe('where a locked track holds one half of a pair', () => {
+  /** A shot whose sound is on a locked track, with another one behind it and the playhead inside. */
+  function held() {
+    const store = empty();
+    open(store);
+    cmd.addAsset(SHOT);
+    cmd.addAsset(SHOT);
+    const { video, audio } = tracksOf(store.get());
+    store.commit([{ op: 'updateTrack', id: audio[0].id, patch: { locked: true } }]);
+    ui().select([clipsOnTrack(store.get(), video[0].id)[0].id]);
+    cmd.seek(60);
+    vi.mocked(toast).mockClear();
+    return store;
+  }
+  const REFUSED = ['Unlock A1 to insert here: its clips have to move too.'];
+
+  it('no frame is held: what follows would go later without its sound', () => {
+    const store = held();
+    const before = store.get();
+    cmd.freezeFrame();
+    expect(store.get()).toBe(before);
+    expect(said()).toEqual(REFUSED);
+  });
+
+  it('nothing is duplicated between the shots either', () => {
+    const store = held();
+    const before = store.get();
+    cmd.duplicate();
+    expect(store.get()).toBe(before);
+    expect(said()).toEqual(REFUSED);
+  });
+});
+
+describe('what was just added', () => {
+  it('is selected, but not where several files make the beginning of the film', () => {
+    const store = empty();
+    open(store);
+    cmd.addAssets([SHOT, MUTE]);
+    // To be put into another order one at a time: a drag of one would take the others along.
+    expect(ui().selection).toEqual([]);
+    cmd.addAssets([SHOT, MUTE]);
+    expect(ui().selection).toHaveLength(3);
+    const one = empty();
+    open(one);
+    cmd.addAssets([SHOT]);
+    expect(ui().selection).toHaveLength(2);
+  });
+});
+
 describe('a gap', () => {
   /** Three clips of two seconds in a row, with the middle one taken away. */
   function holed(ripple = false) {
@@ -319,6 +329,25 @@ describe('a gap', () => {
     cmd.setDuration(100);
     cmd.setDuration(90);
     expect(said()).toEqual(['That left a gap in the picture.']);
+  });
+
+  it('is offered to be closed when a shot is taken to the end, and not when it is pulled away', () => {
+    const store = empty();
+    open(store);
+    for (let i = 0; i < 3; i++) cmd.addAsset(MUTE);
+    const [first, , last] = clipsOnTrack(store.get(), tracksOf(store.get()).video[0].id);
+    const drag = (id: ID, start: number): void => {
+      const before = store.get();
+      store.commit([{ op: 'updateClip', id, patch: { start } }]);
+      cmd.offerToClose(before, new Set([id]));
+    };
+    drag(last.id, 150);
+    expect(said()).toEqual([]);
+    store.undo();
+    drag(first.id, 180);
+    expect(said()).toEqual(['That left a gap in the picture.']);
+    press();
+    expect(lane(store, 'V1')).toEqual(['mute 0-60', 'mute 60-120', 'mute 120-180']);
   });
 
   it('that is selected is closed by Delete, and one that somebody else closed is only let go of', () => {
@@ -507,5 +536,21 @@ describe('inside a compound clip', () => {
     press();
     expect(store.looking()).toBe(inside);
     expect(lane(store, 'V1')).toEqual(['mute 0-60', 'mute 60-120']);
+  });
+});
+
+describe('a notice with a way back', () => {
+  it('leaves another project alone that was opened meanwhile', () => {
+    open(empty());
+    cmd.addAsset(SHOT);
+    cmd.sayWithUndo('Something was done.');
+    const other = empty();
+    open(other);
+    cmd.addAsset(SHOT);
+    const { clips } = other.get();
+    vi.mocked(toast).mock.calls.length = 1;
+    press();
+    expect(other.get().clips).toBe(clips);
+    expect(said()).toEqual(['Something was done.']);
   });
 });

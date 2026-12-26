@@ -13,7 +13,7 @@ import {
   type Track,
 } from '@tandem/core';
 import { markerEdits } from '../src/state/edits';
-import { closesUp, insertMove } from '../src/features/timeline/moves';
+import { closesUp, insertMove, laneShift } from '../src/features/timeline/moves';
 
 interface Cut {
   p: Project;
@@ -240,5 +240,29 @@ describe('the place that moved clips came from', () => {
     expect(closesUp(p, dragged([title], 300))).toBe(false);
     const locked = applyEdits(f.p, [{ op: 'updateTrack', id: f.a1.id, patch: { locked: true } }]);
     expect(closesUp(locked, dragged([f.shots[0].picture], 600))).toBe(false);
+  });
+});
+
+describe('clips dragged to other lanes', () => {
+  const lanes = (locked: number | null = null): Track[] =>
+    [0, 1, 2].map((i) => ({ ...makeTrack('video', i), id: `v${i}`, locked: i === locked }));
+  const on = (i: number): Clip => makeClip('video', `v${i}`, { start: 0, duration: 30 });
+
+  it('go together, as far as the outermost of them can', () => {
+    expect(laneShift(lanes(), [on(0), on(1)], 1)).toBe(1);
+    expect(laneShift(lanes(), [on(0), on(1)], 2)).toBe(1);
+    expect(laneShift(lanes(), [on(1), on(2)], -5)).toBe(-1);
+  });
+
+  it('stay where they are when one of them would come onto a locked track', () => {
+    // The lower one alone would come to lie on the one that has to stay behind.
+    expect(laneShift(lanes(2), [on(0), on(1)], 1)).toBe(0);
+    expect(laneShift(lanes(2), [on(0)], 1)).toBe(1);
+  });
+
+  it('are not asked where they are of another kind', () => {
+    const sound = makeClip('audio', 'a0', { start: 0, duration: 30 });
+    expect(laneShift(lanes(), [on(0), sound], 1)).toBe(1);
+    expect(laneShift(lanes(), [sound], 1)).toBe(0);
   });
 });

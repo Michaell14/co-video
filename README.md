@@ -64,8 +64,9 @@ with projects stored in your browser.
 - Overwrite, insert, **ripple**, **roll**, **slip** and blade edits; magnetic snapping; linked
   audio / video; in / out ranges; J-K-L shuttle; frame-accurate stepping
 - A clip or a file that is dropped on a cut goes in between the two clips, and what follows moves
-  later to make room. Dropped anywhere else it overwrites what it lands on, picture and sound
-  together, and a notice names a clip that is gone, with **Undo**. `Ctrl` held at the drop asks for
+  later to make room. At the very start a shot goes before the first one in the same way. Dropped
+  anywhere else it overwrites what it lands on, picture and sound together, and a notice names a
+  clip that is gone, with **Undo**. `Ctrl` held at the drop asks for
   the other of the two, and what will happen stands beside the pointer. With ripple editing on, a
   drop makes room wherever something is in its way, and the place a clip came from closes.
   `Ctrl+Shift+V` pastes and makes room

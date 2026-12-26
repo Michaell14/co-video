@@ -6,6 +6,8 @@
  */
 import {
   applyEdits,
+  clipEnd,
+  clipsOnTrack,
   isRegionFree,
   newId,
   pasteClips,
@@ -46,6 +48,8 @@ export interface Landing {
   at: number | null;
   /** What is said beside the pointer, when it is not the plain drop that lies over what is there. */
   mode: string | null;
+  /** It makes room, and with Ctrl or ⌘ it would replace what is there instead. */
+  orReplaces: boolean;
   /** Why nothing can be dropped here. */
   refused: string | null;
   /** What did not come along, in sentences. */
@@ -59,14 +63,16 @@ const nothing: Landing = {
   spans: [],
   at: null,
   mode: null,
+  orReplaces: false,
   refused: null,
   notes: [],
 };
 
 /**
  * Whether what is dropped goes in between the clips that are there. It does where it begins on a
- * cut between two of them, which is where someone aims who wants to put it between them, and with
- * ripple editing on wherever something is in its way. The key asks for the other one.
+ * cut between two of them, or at the very start before the first shot (see `cutsOn`), which is
+ * where someone aims who wants to put it there, and with ripple editing on wherever something is
+ * in its way. The key asks for the other one.
  */
 export function goesBetween(
   { ripple, other }: Pick<DropRules, 'ripple' | 'other'>,
@@ -86,18 +92,41 @@ const modeOf = (rules: DropRules, onCut: boolean, between: boolean, copy: boolea
 
 export const NO_ROOM = 'No room to insert';
 
+/**
+ * The placed clips of each track in order, to be gone through once however many there are: this is
+ * asked at every step of the pointer, with everything that is selected in the hand.
+ */
+function inRows(p: Project, placements: readonly Placement[]): Map<ID, Span[]> {
+  const rows = new Map<ID, Span[]>();
+  for (const { id, start, trackId } of placements) {
+    const span: Span = [start, start + p.clips[id].duration];
+    const row = rows.get(trackId);
+    if (row) row.push(span);
+    else rows.set(trackId, [span]);
+  }
+  for (const row of rows.values()) row.sort((a, b) => a[0] - b[0]);
+  return rows;
+}
+
 /** Whether two of the placed clips would lie on each other. */
 const collide = (p: Project, placements: readonly Placement[]): boolean =>
-  placements.some((a, i) =>
-    placements
-      .slice(i + 1)
-      .some(
-        (b) =>
-          a.trackId === b.trackId &&
-          a.start < b.start + p.clips[b.id].duration &&
-          b.start < a.start + p.clips[a.id].duration,
-      ),
+  Array.from(inRows(p, placements).values()).some((row) =>
+    row.some(([start], i) => i > 0 && start < row[i - 1][1]),
   );
+
+/** Whether nothing but clips that are `moving` themselves lies where the clips are placed. */
+function isFree(p: Project, placements: readonly Placement[], moving: ReadonlySet<ID>): boolean {
+  for (const [trackId, row] of inRows(p, placements)) {
+    let i = 0;
+    for (const c of clipsOnTrack(p, trackId)) {
+      if (moving.has(c.id)) continue;
+      while (i < row.length && row[i][1] <= c.start) i++;
+      if (i === row.length) break;
+      if (row[i][0] < clipEnd(c)) return false;
+    }
+  }
+  return true;
+}
 
 /**
  * `placements` with the sound of every picture that is taken to another track, and lands on a shot
@@ -109,12 +138,14 @@ function soundUnderPicture(
   placements: readonly Placement[],
   moving: ReadonlySet<ID>,
 ): Placement[] {
+  const pictures = new Map<ID, Placement>();
+  for (const m of placements) {
+    const { linkId, type } = p.clips[m.id];
+    if (linkId && type !== 'audio' && !pictures.has(linkId)) pictures.set(linkId, m);
+  }
   const out = placements.map((m) => {
     const sound = p.clips[m.id];
-    if (sound.type !== 'audio' || !sound.linkId) return m;
-    const over = placements.find(
-      (x) => p.clips[x.id].linkId === sound.linkId && p.clips[x.id].type !== 'audio',
-    );
+    const over = sound.type === 'audio' && sound.linkId ? pictures.get(sound.linkId) : null;
     if (!over || over.trackId === p.clips[over.id].trackId) return m;
     const picture = { ...over, end: over.start + p.clips[over.id].duration };
     const trackId = soundTrackUnder(p, picture, [m.start, m.start + sound.duration], moving);
@@ -134,23 +165,44 @@ export interface MoveOptions extends DropRules {
   byPicture: boolean;
 }
 
+/**
+ * Whether clips are moved to the very start, where a shot is that would be under them: they go
+ * before it, like anything that begins at the start (see `cutsOn`). It need not be the picture that
+ * is held, nor the picture that begins first: where the sound of a pair leads, the picture cannot
+ * come any nearer to the start than that.
+ */
+function goesFirst(p: Project, placements: readonly Placement[], moving: ReadonlySet<ID>): boolean {
+  const leading = placements.filter((m) => m.start === 0).map((m) => p.clips[m.id]);
+  return placements.some(({ id, start, trackId }) => {
+    const { type, linkId } = p.clips[id];
+    if (type === 'audio' || !leading.some((c) => c.id === id || (linkId && c.linkId === linkId)))
+      return false;
+    const first = clipsOnTrack(p, trackId).find((c) => !moving.has(c.id));
+    return first?.start === 0 && start < clipEnd(first);
+  });
+}
+
 /** Move clips to `placements`, or put copies of them there. */
 export function landMove(p: Project, placements: readonly Placement[], o: MoveOptions): Landing {
   if (!placements.length) return nothing;
   // A copy leaves the clip it is of behind, and that is one of those it can land on.
   const moving = new Set(o.copy ? [] : placements.map((m) => m.id));
-  const end = (m: Placement): number => m.start + p.clips[m.id].duration;
-  const free = placements.every((m) => isRegionFree(p, m.trackId, m.start, end(m), moving));
-  const onCut = cutsOn(p, o.onto, moving).includes(o.begins);
+  const free = isFree(p, placements, moving);
+  let cut: number | null = null;
+  if (cutsOn(p, o.onto, moving).includes(o.begins)) cut = o.begins;
+  else if (goesFirst(p, placements, moving)) cut = 0;
+  const onCut = cut !== null;
   const between = goesBetween(o, onCut, free);
   const mode = modeOf(o, onCut, between, o.copy);
+  const orReplaces = between && !o.other;
   const asPairs = o.linked && o.byPicture && !between;
   const placed = asPairs ? soundUnderPicture(p, placements, moving) : placements;
 
   if (o.copy) {
     const from = Math.min(...placements.map((m) => m.start));
-    const at = between && onCut ? o.begins : from;
-    const room = between ? roomAt(p, at, Math.max(...placements.map(end)) - from) : null;
+    const to = Math.max(...placements.map((m) => m.start + p.clips[m.id].duration));
+    const at = between && cut !== null ? cut : from;
+    const room = between ? roomAt(p, at, to - from) : null;
     if (room?.refused) return { ...nothing, mode: NO_ROOM, refused: room.refused };
     const way = room ? { edits: room.edits, lost: [] } : over(p, placed, moving, o.linked);
     const copies = placed.map((m) => ({ ...p.clips[m.id], start: m.start, trackId: m.trackId }));
@@ -163,6 +215,7 @@ export function landMove(p: Project, placements: readonly Placement[], o: MoveOp
       created: pasted.created,
       at: between ? at : null,
       mode,
+      orReplaces,
       notes: pasted.leftOut ? copyNotes(pasted.notes) : [],
     };
   }
@@ -170,11 +223,11 @@ export function landMove(p: Project, placements: readonly Placement[], o: MoveOp
   if (between || (o.ripple && !o.other && free && closesUp(p, placements))) {
     // Without a cut under it, it goes to the nearest one. Where nothing is in its way it stays.
     const first = Math.min(...placements.map((m) => m.start));
-    const at = onCut ? o.begins : between ? undefined : first;
+    const at = cut ?? (between ? undefined : first);
     const { edits, spans, at: landed, refused } = insertMove(p, placements, at);
     return refused
       ? { ...nothing, mode: NO_ROOM, refused }
-      : { ...nothing, edits, spans, at: landed, mode: edits.length ? mode : null };
+      : { ...nothing, edits, spans, at: landed, ...(edits.length ? { mode, orReplaces } : {}) };
   }
   const way = over(p, placed, moving, o.linked);
   const edits = [...way.edits, ...placeClips(applyEdits(p, way.edits), [...placed])];
@@ -253,6 +306,7 @@ export function landNew(p: Project, load: Load, o: NewOptions): Landing {
     lost: placed.created.length ? lost : [],
     spans: placed.created.length ? spans : [],
     mode,
+    orReplaces: between && !o.other,
   };
 }
 
