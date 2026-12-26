@@ -61,8 +61,8 @@ describe('files that are being saved', () => {
     void store.import('film', file('film.mp4', 900));
     await settle();
     void store.import('clip', file('clip.mp4', 500));
-    void store.import('photo', file('photo.png', 100));
     void store.import('epic', file('epic.mp4', 2000));
+    void store.import('photo', file('photo.png', 100));
     await settle();
     // The film is under way, and what is smaller goes beside it, one at a time.
     expect([...device.held.keys()]).toEqual(['film', 'clip']);

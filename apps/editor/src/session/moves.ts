@@ -136,8 +136,9 @@ export async function onceClosed(id: string, fn: () => Promise<void>, now = fals
  */
 export async function openInOtherTabs(id: string): Promise<boolean | null> {
   if (typeof navigator === 'undefined' || !navigator.locks) return null;
-  const { held = [], pending = [] } = await navigator.locks.query().catch(() => ({ held: [], pending: [] }));
-  const all: LockInfo[] = [...held, ...pending];
+  const now = await navigator.locks.query().catch(() => null);
+  if (!now) return null;
+  const all = [...(now.held ?? []), ...(now.pending ?? [])];
   return all.filter((lock) => lock.name === lockOf(id) && lock.mode === 'shared').length > 1;
 }
 

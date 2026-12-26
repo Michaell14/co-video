@@ -43,7 +43,7 @@ const place = (store: ProjectStore): void => {
 };
 
 describe('a file that is deleted while somebody else uses it', () => {
-  it('comes back for both, as it was, and is nobody’s step to undo', () => {
+  it('comes back for both, as it was', () => {
     const { a, b, meet } = two();
     a.store.commit(removalEdits(a.store.get(), ['x']));
     place(b.store);
@@ -60,6 +60,14 @@ describe('a file that is deleted while somebody else uses it', () => {
       expect(store.get().assets).toEqual({ x: picture('x') });
       expect(lost.bringBack()).toEqual([]);
     }
+  });
+
+  it('is nobody’s step to undo: that takes back what the person did last', () => {
+    const { a, b, meet } = two();
+    a.store.commit(removalEdits(a.store.get(), ['x']));
+    place(b.store);
+    meet();
+    b.lost.bringBack();
     b.store.undo();
     expect(Object.keys(b.store.get().assets)).toEqual(['x']);
     expect(Object.keys(b.store.get().clips)).toEqual([]);
