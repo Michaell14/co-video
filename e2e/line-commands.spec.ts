@@ -241,6 +241,37 @@ test.describe('adding files one after another', () => {
     await page.keyboard.press('Control+z');
     await expect.poll(() => frame(page)).toBe(360);
   });
+
+  test('playing keeps to what there is, from past the end and with a range that reaches past it', async ({
+    page,
+  }) => {
+    await threeShots(page);
+    const player = (what: 'play' | 'range') =>
+      page.evaluate((what) => {
+        const { player } = (window as any).tandem.session;
+        if (what === 'play') return player.play();
+        player.setRange({ in: 345, out: 500 });
+        player.seek(345);
+      }, what);
+    const playing = () =>
+      page.evaluate(() => (window as any).tandem.session.player.getState().playing as boolean);
+
+    // Backwards from past the end it begins at the end, and not with black that nobody has put there.
+    await seek(page, 900);
+    await page.locator('.tl').focus();
+    await page.keyboard.press('j');
+    expect(await frame(page)).toBeLessThanOrEqual(360);
+    // A click on the ruler past the end, while it plays, is the end.
+    await seek(page, 900);
+    expect(await frame(page)).toBeLessThanOrEqual(360);
+    await page.keyboard.press('k');
+    expect(await playing()).toBe(false);
+
+    await player('range');
+    await player('play');
+    await expect.poll(playing, { timeout: 30_000 }).toBe(false);
+    expect(await frame(page)).toBe(360);
+  });
 });
 
 test.describe('pasting', () => {

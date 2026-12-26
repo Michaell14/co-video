@@ -81,6 +81,27 @@ describe('picture and sound of one take', () => {
     expect(drift(take({ ramp }, { ...later, ramp }), 'sound')).toBe(0);
   });
 
+  it('of a sound that is cut, the picture counts from the piece that is nearest to it', () => {
+    const cut = (first: number, second: number) =>
+      applyEdits(take({}, { start: 100 + first, duration: 50 }), [
+        {
+          op: 'addClip',
+          clip: makeClip('audio', 'a1', {
+            id: 'rest',
+            assetId: 'take',
+            linkId: 'pair',
+            start: 150 + second,
+            duration: 50,
+            sourceIn: 2 + 50 / 30,
+          }),
+        },
+      ]);
+    for (const p of [cut(0, 9), cut(-9, 0)]) expect(driftOf(p, p.clips.picture)).toBeNull();
+    expect(driftOf(cut(-9, 4), cut(-9, 4).clips.picture)).toEqual({ frames: -4, other: 'rest' });
+    expect(driftOf(cut(-3, 4), cut(-3, 4).clips.picture)).toEqual({ frames: 3, other: 'sound' });
+    expect(drift(cut(-9, 0), 'sound')).toBe(-9);
+  });
+
   it('follow the frame rate: the same half second is twice the frames at 60', () => {
     const p = take({}, { sourceIn: 2.5 });
     expect(drift(p, 'sound')).toBe(-15);

@@ -810,7 +810,11 @@ export const cmd = {
           for (const { after } of [...gaps].reverse()) {
             const p = s.store.get();
             const gap = gapBefore(p, after);
-            if (!gap || p.tracks[gap.trackId]?.locked) continue;
+            if (!gap) continue;
+            if (p.tracks[gap.trackId]?.locked) {
+              refused.add(LOCKED_TRACK);
+              continue;
+            }
             const r = closeGapOn(p, gap.trackId, gap.start);
             if (r.refused) refused.add(r.refused);
             if (!r.edits.length) continue;

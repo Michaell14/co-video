@@ -13,7 +13,7 @@ import {
   type ID,
   type ProjectStore,
 } from '@tandem/core';
-import { cmd } from '../src/state/commands';
+import { cmd, LOCKED_TRACK } from '../src/state/commands';
 import { ATTRIBUTE_PARTS, useUI } from '../src/state/ui';
 import { setTimelineWidth } from '../src/state/view';
 import { toast } from '../src/ui/core';
@@ -135,6 +135,18 @@ describe('adding files at the playhead', () => {
     expect(said()).toEqual([]);
   });
 
+  it('puts what is marked in the source monitor where the playhead stands, sound as well', () => {
+    const store = empty();
+    const player = open(store);
+    cmd.addAsset(SHOT);
+    ui().set({ sourceAsset: SONG.id, sourceMarks: { [SONG.id]: { in: 1, out: 3 } } });
+    cmd.addFromSource(false);
+    expect(lane(store, 'A1')).toEqual(['shot 0-120', 'song 120-180']);
+    expect(player.frame).toBe(180);
+    expect(said()).toEqual([]);
+    ui().set({ sourceAsset: null, sourceMarks: {} });
+  });
+
   it('puts pictures end to end and the sound under them, from one start', () => {
     const store = empty();
     const player = open(store);
@@ -160,6 +172,34 @@ describe('adding files at the playhead', () => {
     // Undo takes the clip away and the playhead back to the end there was.
     store.undo();
     expect(player.frame).toBe(60);
+  });
+});
+
+describe('a timeline that nobody has zoomed', () => {
+  it('stays in view as it grows, until somebody zooms, and from “Fit” on again', () => {
+    const store = empty();
+    open(store);
+    const long = file('long', 30);
+    const inView = (): boolean => {
+      const end = Math.max(...Object.values(store.get().clips).map(clipEnd));
+      return ui().scrollX === 0 && end * ui().ppf <= 1000;
+    };
+    cmd.zoomFit();
+    cmd.addAsset(long);
+    expect(inView()).toBe(false);
+    cmd.keepFitted();
+    expect(inView()).toBe(true);
+
+    cmd.zoom(2);
+    const chosen = ui().ppf;
+    cmd.addAsset(long);
+    cmd.keepFitted();
+    expect(ui().ppf).toBe(chosen);
+
+    cmd.zoomFit();
+    cmd.addAsset(long);
+    cmd.keepFitted();
+    expect(inView()).toBe(true);
   });
 });
 
@@ -203,6 +243,23 @@ describe('pasting', () => {
     expect(said().at(-1)).toMatch(/shot.* was replaced\.$/);
     press();
     expect(lane(store, 'V1')).toEqual(['mute 0-60', 'mute 60-120', 'shot 120-180']);
+  });
+
+  it('takes the sound of a shot along that it goes over, and not with linked selection off', () => {
+    for (const linked of [true, false]) {
+      const store = empty();
+      open(store);
+      cmd.addAsset(SHOT);
+      cmd.addAsset(MUTE);
+      const [, second] = clipsOnTrack(store.get(), tracksOf(store.get()).video[0].id);
+      ui().select([second.id]);
+      cmd.copy();
+      cmd.seek(0);
+      ui().set({ linkedSelection: linked });
+      cmd.paste();
+      expect(lane(store, 'V1')).toEqual(['mute 0-60', 'shot 60-120', 'mute 120-180']);
+      expect(lane(store, 'A1')).toEqual([linked ? 'shot 60-120' : 'shot 0-120']);
+    }
   });
 
   it('is refused, with the reason, where an insert would tear a pair apart', () => {
@@ -298,6 +355,32 @@ describe('a gap', () => {
     press();
     expect(said().at(-1)).toBe('There is no gap there any more.');
     expect(lane(store, 'V1')).toEqual(['mute 0-60', 'mute 60-120', 'mute 120-180']);
+  });
+
+  it('that leaves more than one is closed in one step, and only one that is still there', () => {
+    const store = empty();
+    open(store);
+    for (let i = 0; i < 5; i++) cmd.addAsset(MUTE);
+    const row = clipsOnTrack(store.get(), tracksOf(store.get()).video[0].id);
+    ui().select([row[1].id, row[3].id]);
+    cmd.delete(false);
+    const holes = ['mute 0-60', 'mute 120-180', 'mute 240-300'];
+    expect(lane(store, 'V1')).toEqual(holes);
+    expect(notices().map(([text, , action]) => [text, action?.label])).toEqual([
+      ['That left gaps in the picture.', 'Close gaps'],
+    ]);
+    press();
+    expect(lane(store, 'V1')).toEqual(['mute 0-60', 'mute 60-120', 'mute 120-180']);
+    store.undo();
+    expect(lane(store, 'V1')).toEqual(holes);
+  });
+
+  it('stays on a track that somebody has locked meanwhile, and that is the reason given', () => {
+    const { store } = holed();
+    store.commit([{ op: 'updateTrack', id: tracksOf(store.get()).video[0].id, patch: { locked: true } }]);
+    press();
+    expect(lane(store, 'V1')).toEqual(['mute 0-60', 'mute 120-180']);
+    expect(said().at(-1)).toBe(LOCKED_TRACK);
   });
 
   it('is offered for as long as it is there, on the timeline it is on', () => {

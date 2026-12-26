@@ -263,6 +263,28 @@ describe('something new on the timeline', () => {
     expect(on(after, f.a2)).toEqual(['new.mp4@90-150']);
   });
 
+  it('puts the sound where the sound of the shot it covers is, also when a track above is free', () => {
+    const f = cut();
+    const p = applyEdits(f.p, [{ op: 'updateClip', id: f.shots[1].sound.id, patch: { trackId: f.a2.id } }]);
+    const { after } = drop({ ...f, p }, { frame: 130 });
+    expect(on(after, f.a2)).toEqual(['two@120-130', 'new.mp4@130-190', 'two@190-240']);
+    expect(on(after, f.a1)).toEqual(['one@0-120', 'three@240-390']);
+  });
+
+  it('changes nothing where it cannot be put down after all', () => {
+    const f = cut();
+    const none: Load = {
+      length: 60,
+      first: 60,
+      picture: true,
+      sound: true,
+      place: () => ({ edits: [], created: [] }),
+    };
+    for (const frame of [120, 130]) {
+      expect(drop(f, { frame }, none).r).toMatchObject({ edits: [], created: [], lost: [], spans: [] });
+    }
+  });
+
   it('makes room for all the files that are dropped together', () => {
     const f = cut();
     const load = filesLoad(f.p, f.p.assets.new, [f.p.assets.mute, f.p.assets.new]);
@@ -391,6 +413,26 @@ describe('clips that are moved', () => {
     expect(on(apart.after, f.a2)).toEqual(['cutaway@120-240']);
   });
 
+  it('take their sound to no track where something else goes that is moved with them', () => {
+    const f = cut();
+    const pair = { name: 'cutaway', assetId: 'long', start: 500, duration: 120, linkId: 'link-cutaway' };
+    const picture = makeClip('video', f.v2.id, pair);
+    const sound = makeClip('audio', f.a2.id, pair);
+    const music = makeClip('audio', f.a1.id, { name: 'music', start: 520, duration: 50 });
+    const p = applyEdits(
+      f.p,
+      [picture, sound, music].map((clip) => ({ op: 'addClip', clip })),
+    );
+    const all = dragged([picture, sound, music], -380, f.v1.id);
+    const { after } = move({ ...f, p }, all, { other: true });
+    expect(on(after, f.v1)).toEqual(['one@0-120', 'cutaway@120-240', 'three@240-390']);
+    expect(on(after, f.a1)).toEqual(['one@0-120', 'music@140-190', 'three@240-390']);
+    expect(on(after, f.a2)).toEqual(['cutaway@120-240']);
+    // Held by its sound, it is that which says where it goes.
+    const held = move({ ...f, p }, all.slice(0, 2), { other: true, byPicture: false });
+    expect(on(held.after, f.a2)).toEqual(['cutaway@120-240']);
+  });
+
   it('leave their sound on its track when they stay on theirs', () => {
     const f = cut();
     // The sound of the second shot is on a track of its own.
@@ -422,6 +464,34 @@ describe('clips that are moved', () => {
     // With the key they are only laid down there.
     const only = move(f, away, { ripple: true, other: true }).after;
     expect(on(only, f.v1)).toEqual(['two@120-240', 'three@240-390', 'one@390-510']);
+  });
+
+  it('close nothing behind them that stood by themselves', () => {
+    const f = cut();
+    const title = makeClip('text', f.v2.id, { name: 'title', start: 10, duration: 60 });
+    const next = makeClip('text', f.v2.id, { name: 'next', start: 200, duration: 60 });
+    const p = applyEdits(f.p, [
+      { op: 'addClip', clip: title },
+      { op: 'addClip', clip: next },
+    ]);
+    const { after, r } = move({ ...f, p }, dragged([title], 300), { ripple: true });
+    expect(on(after, f.v2)).toEqual(['next@200-260', 'title@310-370']);
+    expect(r.spans).toEqual([]);
+  });
+
+  it('stay where they are, with the reason, where what is there cannot make room', () => {
+    const f = cut();
+    const third = f.shots[2];
+    const p = applyEdits(f.p, [
+      { op: 'updateTrack', id: f.a1.id, patch: { locked: true } },
+      { op: 'updateClip', id: third.picture.id, patch: { linkId: null } },
+    ]);
+    const { r } = move({ ...f, p }, dragged([third.picture], -120));
+    expect(r).toMatchObject({
+      edits: [],
+      mode: 'No room to insert',
+      refused: 'Unlock A1 to insert here: its clips have to move too.',
+    });
   });
 
   it('go in as copies on a cut, and over what is there elsewhere', () => {
@@ -543,6 +613,14 @@ describe('making way', () => {
     const after = applyEdits(p, way.edits);
     expect(on(after, f.v1)).toEqual(['one@0-120', 'three@240-390']);
     expect(on(after, f.a1)).toEqual(on(p, f.a1));
+  });
+
+  it('leaves the sound of a picture that is moved itself, over the place it came from', () => {
+    const f = cut();
+    const { picture } = f.shots[1];
+    const moving = new Set([picture.id]);
+    const way = makeWay(f.p, [{ trackId: f.v1.id, start: 140, end: 260 }], { linked: true, moving });
+    expect(on(applyEdits(f.p, way.edits), f.a1)).toEqual(['one@0-120', 'two@120-240', 'three@260-390']);
   });
 
   it('takes stretches in any order, also where they meet or share frames', () => {

@@ -175,6 +175,12 @@ describe('a move that inserts', () => {
       { op: 'updateClip', id: third.picture.id, patch: { linkId: null } },
       { op: 'updateClip', id: third.sound.id, patch: { linkId: null } },
     ]);
+    // Also where nothing lies alongside, and the others would only have to close up.
+    const alone = applyEdits(unlinked, [{ op: 'removeClip', id: third.sound.id }]);
+    expect(insertMove(alone, dragged([third.picture], -240))).toMatchObject({
+      edits: [],
+      refused: 'Unlock A1 to insert here: its clips have to move too.',
+    });
     // The other shots are linked to sound on the locked track, which would have to shift with them.
     const r = insertMove(unlinked, dragged([third.picture], -240));
     expect(r.edits).toEqual([]);
@@ -240,6 +246,12 @@ describe('the place that moved clips came from', () => {
     expect(closesUp(p, dragged([title], 300))).toBe(false);
     const locked = applyEdits(f.p, [{ op: 'updateTrack', id: f.a1.id, patch: { locked: true } }]);
     expect(closesUp(locked, dragged([f.shots[0].picture], 600))).toBe(false);
+    // Also when its own sound is not there: that of the others would have to move up with them.
+    const alone = applyEdits(f.p, [{ op: 'removeClip', id: f.shots[0].sound.id }]);
+    const away = dragged([f.shots[0].picture], 600);
+    expect(closesUp(alone, away)).toBe(true);
+    const held = applyEdits(alone, [{ op: 'updateTrack', id: f.a1.id, patch: { locked: true } }]);
+    expect(closesUp(held, away)).toBe(false);
   });
 });
 
