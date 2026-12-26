@@ -1643,8 +1643,11 @@ test.describe('effect thumbnails', () => {
       'Outline',
       'Drop Shadow',
     ];
-    for (const name of names)
+    // A thumbnail is drawn when it is seen, and keeps its picture then.
+    for (const name of names) {
+      await page.locator('.fx', { has: page.getByText(name, { exact: true }) }).scrollIntoViewIfNeeded();
       await expect.poll(() => picture(page, name), { timeout: 30_000 }).not.toBe(blank);
+    }
     const pictures = await Promise.all(names.map((name) => picture(page, name)));
     expect(new Set(pictures).size).toBe(names.length);
 

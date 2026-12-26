@@ -12,6 +12,7 @@ import {
   resolveParams,
 } from '@tandem/core';
 import { COPY_FS, Glx, PRESENT_VS, runEffect, transitionProgram } from '@tandem/engine';
+import { useDrawnTile, type Drawn } from './drawQueue';
 
 const W = 160;
 const H = 90;
@@ -43,7 +44,8 @@ function surface(): Surface {
     : Object.assign(document.createElement('canvas'), { width: W, height: H });
 }
 
-function sample(variant: 0 | 1): Surface {
+/** One of two landscapes the thumbnails are made of, `W` by `H`. */
+export function sample(variant: 0 | 1): Surface {
   const c = surface();
   const g = c.getContext('2d') as CanvasRenderingContext2D;
   const sky = g.createLinearGradient(0, 0, 0, H);
@@ -127,19 +129,13 @@ function getStage(): Stage | null {
   return stage;
 }
 
-/**
- * How a thumbnail came out: `lost` means the graphics context went away under it, which says nothing
- * about the effect, so it is worth another try.
- */
-type Rendered = 'drawn' | 'failed' | 'lost';
-
 /** Draw a preview into `target`. `t` is 0…1 (transition progress, or animation phase for effects). */
 function render(
   kind: 'effect' | 'transition',
   id: string,
   t: number,
   target: CanvasRenderingContext2D,
-): Rendered {
+): Drawn {
   const s = getStage();
   if (!s) return 'failed';
   const { glx } = s;
@@ -212,42 +208,33 @@ function render(
 const REST = { effect: 0.3, transition: 0.35 };
 
 const stills = new Map<string, ImageBitmap | 'failed'>();
-/** How often one thumbnail is drawn again after losing the context, a second apart. */
-const LOST_RETRIES = 3;
 
 export function FxThumb({ kind, id }: { kind: 'effect' | 'transition'; id: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [hover, setHover] = useState(false);
-  const [retry, setRetry] = useState(0);
 
-  // Resting state: a cached still.
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas || hover) return;
-    const ctx = canvas.getContext('2d')!;
-    const key = `${kind}:${id}`;
-    const cached = stills.get(key);
-    if (cached && cached !== 'failed') {
-      ctx.drawImage(cached, 0, 0);
-      return;
-    }
-    if (cached === 'failed') return;
-    // Stagger first-time renders so opening the panel never janks.
-    let again: ReturnType<typeof setTimeout> | undefined;
-    const handle = setTimeout(
-      () => {
-        const result = render(kind, id, REST[kind], ctx);
-        if (result === 'drawn') void createImageBitmap(canvas).then((bmp) => stills.set(key, bmp));
-        else if (result === 'failed') stills.set(key, 'failed');
-        else if (retry < LOST_RETRIES) again = setTimeout(() => setRetry(retry + 1), 1000);
-      },
-      20 + Math.random() * 180,
-    );
-    return () => {
-      clearTimeout(handle);
-      clearTimeout(again);
-    };
-  }, [kind, id, hover, retry]);
+  // Resting state: a still, drawn when the tile is first seen and kept.
+  useDrawnTile(
+    ref,
+    () => {
+      const canvas = ref.current;
+      // Under the pointer it plays, and what that draws is not the still.
+      if (!canvas || hover) return 'drawn';
+      const ctx = canvas.getContext('2d')!;
+      const key = `${kind}:${id}`;
+      const kept = stills.get(key);
+      if (kept === 'failed') return 'failed';
+      if (kept) {
+        ctx.drawImage(kept, 0, 0);
+        return 'drawn';
+      }
+      const result = render(kind, id, REST[kind], ctx);
+      if (result === 'drawn') void createImageBitmap(canvas).then((bmp) => stills.set(key, bmp));
+      else if (result === 'failed') stills.set(key, 'failed');
+      return result;
+    },
+    `${kind}:${id} ${hover}`,
+  );
 
   // Hover: play it.
   useEffect(() => {
