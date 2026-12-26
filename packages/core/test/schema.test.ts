@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  ASSET_DEFAULTS,
   BASE_SCHEMA,
   DEFAULT_COMPRESSOR,
   DEFAULT_DUCK,
@@ -29,7 +30,7 @@ import {
   serializeProject,
   whyNotRead,
 } from '../src';
-import type { Clip, ClipType, Edit, LayoutMap, Project } from '../src';
+import type { Asset, Clip, ClipType, Edit, LayoutMap, Project } from '../src';
 import { randomProject, seeded } from './compound-random';
 import { compound, scene } from './store-sequences-helpers';
 
@@ -165,6 +166,16 @@ describe('the layout a value takes', () => {
       // That somebody speaks on a track changes nothing until another one goes by it.
       expect(asks(map, 'speech', true)).toBe(least);
     }
+  });
+
+  it('is the first for what a file says of itself: until when it has a picture and a sound, and its age', () => {
+    // A build that does not read it shows the last frame and plays silence there all the same.
+    const ends = { videoEnds: 20, audioEnds: 21.5, recordedAt: 1 };
+    const file: Asset = { ...ASSET_DEFAULTS, id: 'short', name: 'short.mp4', kind: 'video', ...ends };
+    expect(asksWhole('assets', file)).toBe(BASE_SCHEMA);
+    const p = after({ op: 'addAsset', asset: file });
+    expect(p.assets.short).toMatchObject(ends);
+    expect([layoutOfProject(p), fileSchema(p)]).toEqual([1, 1]);
   });
 
   it('is found for anything that can stand in a document', () => {
