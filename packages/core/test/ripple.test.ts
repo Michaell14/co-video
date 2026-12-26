@@ -571,10 +571,31 @@ describe('closing a stretch in which nothing is seen', () => {
       refused: 'Unlock V1 to close this gap.',
     });
     // A clip that is switched off lies in the gap on the track that has to move.
-    add(s, makeClip('video', s.v1.id, { assetId: 'asset1', start: 110, duration: 30, enabled: false }));
+    const off = { start: 110, duration: 30, enabled: false };
+    add(s, makeClip('video', s.v1.id, { assetId: 'asset1', name: 'Take 2', ...off }));
     expect(rippleCloseStretch(s.p, 100, 160)).toEqual({
       edits: [],
-      refused: 'A clip that is not seen lies in the way.',
+      refused: '“Take 2” on V1 lies in the way.',
+    });
+  });
+
+  it('does not leave a title behind that lies on what moves', () => {
+    const s = scene();
+    pair(s, 0, 100);
+    pair(s, 160, 100);
+    const caption = title(s, 170, 20);
+    const off = makeClip('text', s.v2.id, { name: 'Old title', start: 90, duration: 40, enabled: false });
+    const old = add(s, off);
+    expect(rippleCloseStretch(s.p, 100, 160)).toEqual({
+      edits: [],
+      refused: '“Old title” on V2 lies in the way.',
+    });
+    const free = applyEdits(s.p, [{ op: 'removeClip', id: old.id }]);
+    expect(starts(applyEdits(free, rippleCloseStretch(free, 100, 160).edits), caption)).toEqual([110]);
+    const locked = applyEdits(free, [{ op: 'updateTrack', id: s.v2.id, patch: { locked: true } }]);
+    expect(rippleCloseStretch(locked, 100, 160)).toEqual({
+      edits: [],
+      refused: 'Unlock V2 to close this gap.',
     });
   });
 
@@ -811,9 +832,8 @@ describe('ripple invariants', () => {
         const q = applyEdits(p, r.edits);
         expect(overlaps(q), label).toEqual([]);
         expect(syncOffsets(q), label).toEqual(syncOffsets(p));
-        // The picture is the one there was, less the frames that had none. Another track can have had
-        // no room to follow, and then shows more than it did behind the stretch, and never less in it.
-        expect(seenAt(q)[from], label).toBe(true);
+        // The picture is the one there was, less the frames that had none.
+        expect(seenAt(q), label).toEqual(seenAt(p).filter((_, f) => f < from || f >= to));
         closed++;
         p = q;
       }
