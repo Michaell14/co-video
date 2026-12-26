@@ -191,6 +191,7 @@ describe('the loudness of what has been played', () => {
 
   it('is told for the last moment, the last seconds and all of it', () => {
     const log = new LoudnessLog();
+    log.measuring = true;
     log.push(steps(100, -14));
     log.push(steps(20, -20));
     const now = log.now();
@@ -206,6 +207,26 @@ describe('the loudness of what has been played', () => {
     log.reset();
     expect(log.now().integrated).toBeNull();
     expect(log.now().seconds).toBe(0);
+  });
+
+  it('says nothing of this moment while nothing is measured', () => {
+    const log = new LoudnessLog();
+    log.measuring = true;
+    const loud: MasterReading = { ...steps(40, -10), least: 0.5 };
+    log.push(loud);
+    log.measuring = false;
+    // One that was on its way when the sound stopped counts, but is not of now.
+    log.push(loud);
+    expect(log.now()).toMatchObject({ momentary: -Infinity, reduction: 0, seconds: 8 });
+    expect(log.now().shortTerm).toBeCloseTo(-10, 6);
+    log.measuring = true;
+    expect(log.now().momentary).toBe(-Infinity);
+    // What was played before the pause is no part of the last 0.4 seconds.
+    log.push(steps(1, -30));
+    expect(log.now().momentary).toBeCloseTo(-30, 6);
+    log.reset();
+    log.push(steps(4, -20));
+    expect(log.now().momentary).toBeCloseTo(-20, 6);
   });
 
   it('is worked out anew once a second at the most, over all of it', () => {

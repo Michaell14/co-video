@@ -2,7 +2,7 @@
 import { type MasterReading, gainToDb, integratedOf, momentaryOf, shortTermOf } from '@tandem/core';
 
 export interface LoudnessNow {
-  /** The loudness of the last 0.4 seconds, in LUFS; −Infinity while there is nothing. */
+  /** The loudness of the last 0.4 seconds, in LUFS; −Infinity while there is nothing or nothing is measured. */
   momentary: number;
   /** Of the last 3 seconds. */
   shortTerm: number;
@@ -10,7 +10,7 @@ export interface LoudnessNow {
   integrated: number | null;
   /** How much was played since then. */
   seconds: number;
-  /** By how many dB the limiter turns down now: 0 when it has nothing to do. */
+  /** By how many dB the limiter turns down now: 0 when it has nothing to do or nothing is measured. */
   reduction: number;
   /** The highest sample since the log was begun, in dB below full scale; −Infinity for silence. */
   peak: number;
@@ -28,6 +28,17 @@ export class LoudnessLog {
   private integrated: number | null = null;
   /** How many tenths there were when `integrated` was worked out. */
   private at = 0;
+  /** How many there were when measuring last began, or null while it rests. */
+  private from: number | null = null;
+
+  /**
+   * Whether what is heard is being measured. What the last readings said of this moment is over with
+   * the moment, also when one of them is still on its way.
+   */
+  set measuring(on: boolean) {
+    if (on !== (this.from !== null)) this.from = on ? this.count : null;
+    if (!on) this.least = 1;
+  }
 
   push({ energies, peaks, least }: MasterReading): void {
     if (this.count + energies.length > this.energies.length) {
@@ -37,12 +48,13 @@ export class LoudnessLog {
     }
     this.energies.set(energies, this.count);
     this.count += energies.length;
-    this.least = least;
+    if (this.from !== null) this.least = least;
     this.peak = Math.max(this.peak, ...peaks);
   }
 
   reset(): void {
     this.count = this.at = 0;
+    if (this.from !== null) this.from = 0;
     this.least = 1;
     this.peak = 0;
     this.integrated = null;
@@ -57,7 +69,7 @@ export class LoudnessLog {
       this.at = count;
     }
     return {
-      momentary: momentaryOf(all),
+      momentary: this.from === null ? -Infinity : momentaryOf(all.subarray(this.from)),
       shortTerm: shortTermOf(all),
       integrated: this.integrated,
       seconds: count / 10,

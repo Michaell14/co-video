@@ -155,13 +155,15 @@ describe('the sound of a player', () => {
     await on(0.1);
     const told = (): unknown[] => worklet().told.filter((t) => 'counting' in (t as object));
     expect(told()).toEqual([{ counting: true }]);
-    const reading: MasterReading = { energies: [0.05, 0.05, 0.05, 0.05], peaks: [0.5, 0.2], least: 1 };
+    const reading: MasterReading = { energies: [0.05, 0.05, 0.05, 0.05], peaks: [0.5, 0.2], least: 0.5 };
     worklet().port.onmessage!({ data: reading });
+    expect(p.loudness().reduction).toBeCloseTo(6.02, 2);
     expect(p.loudness().seconds).toBeCloseTo(0.4, 9);
     expect(p.loudness().integrated).toBeCloseTo(-0.691 + 10 * Math.log10(0.05), 6);
     p.pause();
     expect(told()).toHaveLength(2);
     expect(told().at(-1)).toEqual({ counting: false });
+    expect(p.loudness()).toMatchObject({ momentary: -Infinity, reduction: 0 });
     p.play();
     expect(told().at(-1)).toEqual({ counting: true });
     p.shuttle(1);

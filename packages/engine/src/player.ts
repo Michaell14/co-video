@@ -552,7 +552,13 @@ export class Player {
   /** No sound from here on, and none of what still comes out is measured. */
   private silence(): void {
     this.graph?.stop();
-    this.graph?.count(false);
+    this.measure(false);
+  }
+
+  /** Whether what is heard from here on counts for how loud it was. */
+  private measure(on: boolean): void {
+    this.graph?.count(on);
+    this.log.measuring = on;
   }
 
   /**
@@ -616,7 +622,7 @@ export class Player {
     const s = this.project.settings;
     const { end } = this.bounds();
     graph.hearing = this.speech;
-    graph.count(rate === 1);
+    this.measure(rate === 1);
     // `anchorTime` is on the latency-compensated clock, so scheduling against it directly makes
     // sound emerge exactly when its frame is on screen.
     graph.start(this.project, {
