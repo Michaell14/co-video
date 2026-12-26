@@ -1452,7 +1452,9 @@ test.describe('editing from the keyboard', () => {
     await expect(page.getByRole('menu')).toHaveCount(0);
   });
 
-  test('a voiceover whose microphone goes away stops with the reason and adds nothing', async ({ page }) => {
+  test('a voiceover whose microphone goes away stops with the reason and keeps what was said until then', async ({
+    page,
+  }) => {
     const errors = trackErrors(page);
     // Keep hold of the stream the recorder is given, to end its track the way an unplugged device does.
     await page.addInitScript(() => {
@@ -1471,11 +1473,19 @@ test.describe('editing from the keyboard', () => {
       (window as any).__microphone.getAudioTracks()[0].dispatchEvent(new Event('ended')),
     );
     await expect(
-      toast(page, 'The recording stopped. The microphone was disconnected, so the take was lost.'),
+      toast(page, 'The microphone was disconnected. What was recorded until then is on the timeline.'),
     ).toBeVisible();
     await expect(page.locator('.rec')).toHaveCount(0);
     expect(await page.evaluate(() => (window as any).tandem.session.player.getState().playing)).toBe(false);
-    expect(await rows(page)).toEqual({});
+    expect(Object.keys(await rows(page))).toEqual(['A1']);
+    // What is kept is what was said, and not only a clip of some length.
+    const seconds = await page.evaluate(async () => {
+      const { session } = (window as any).tandem;
+      const [asset] = Object.values(session.store.get().assets) as any[];
+      const { blob } = await session.exportResolver()(asset.id);
+      return (await new AudioContext().decodeAudioData(await blob.arrayBuffer())).duration;
+    });
+    expect(seconds).toBeGreaterThan(0.5);
 
     // The next take records as usual.
     await page.keyboard.press('Shift+r');
@@ -1483,7 +1493,10 @@ test.describe('editing from the keyboard', () => {
     await page.waitForTimeout(1200);
     await page.keyboard.press('Shift+r');
     await expect(toast(page, 'Voiceover added to the timeline.')).toBeVisible({ timeout: 30_000 });
-    expect(Object.keys(await rows(page))).toEqual(['A1']);
+    const takes = await page.evaluate(() =>
+      Object.values((window as any).tandem.session.store.get().assets).map((a: any) => a.name),
+    );
+    expect(takes.sort()).toEqual(['Voiceover 1.wav', 'Voiceover 2.wav']);
     // The refused health check of a local project is the one failure that is meant.
     expect(errors.filter((e) => !e.includes('net::ERR_FAILED'))).toEqual([]);
   });

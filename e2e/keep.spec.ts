@@ -1,0 +1,637 @@
+/**
+ * Nothing is lost on this device: what is not stored is said and tried again, two tabs with the same
+ * project follow each other, a project that is deleted under an open tab can be kept, what cannot be
+ * read is never shown as nothing, and what is under way when somebody leaves is kept or asked about.
+ */
+import { expect, test, type Browser, type Page } from '@playwright/test';
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join as joinPath } from 'node:path';
+import { FIXTURES, importFixtures, newProject, noReloads, trackErrors } from './helpers';
+
+const toast = (page: Page, text: string) => page.locator('.toast', { hasText: text }).last();
+const ready = (page: Page) => page.waitForFunction(() => !!(window as any).tandem?.session?.player);
+const conn = (page: Page) => page.locator('.topbar .conn');
+
+/** A project that is only on this device, whether or not a server is there. */
+async function localProject(page: Page): Promise<string> {
+  await noReloads(page);
+  await page.context().route('**/api/health', (route) => route.abort());
+  await newProject(page);
+  return page.evaluate(() => (window as any).tandem.session.id);
+}
+
+/** The same browser opens the project in another tab. */
+async function secondTab(page: Page): Promise<Page> {
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await ready(other);
+  return other;
+}
+
+/** What the text clips say, in the order they are on the timeline. */
+const titles = (page: Page): Promise<string[]> =>
+  page.evaluate(() =>
+    (Object.values((window as any).tandem.session.store.get().clips) as any[])
+      .filter((c) => c.text)
+      .sort((a, b) => a.start - b.start || (a.text.content < b.text.content ? -1 : 1))
+      .map((c) => c.text.content),
+  );
+
+const addTitle = (page: Page, content: string): Promise<void> =>
+  page.evaluate((content) => void (window as any).tandem.cmd.addText({ content }), content);
+
+/** How each file of the pool stands on this device, as `name:local:unsaved`. */
+const files = (page: Page): Promise<string[]> =>
+  page.evaluate(() => {
+    const { store, media } = (window as any).tandem.session;
+    return (Object.values(store.get().assets) as any[])
+      .map((a) => `${a.name}:${media.get(a.id).local ? 'local' : 'away'}:${media.get(a.id).unsaved}`)
+      .sort();
+  });
+
+/** The colour in the middle of the viewer: what the engine really draws. */
+const middle = (page: Page): Promise<number[]> =>
+  page.evaluate(() => {
+    const { compositor } = (window as any).tandem.session.player;
+    const d: Uint8Array = compositor.readPixels();
+    const at = 4 * (compositor.width * Math.floor(compositor.height / 2) + Math.floor(compositor.width / 2));
+    return Array.from(d.slice(at, at + 3));
+  });
+
+/** Put the playhead on the one clip that has a picture of a file. */
+const toPicture = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    const { session, cmd } = (window as any).tandem;
+    const clip = (Object.values(session.store.get().clips) as any[]).find((c) => c.type === 'image');
+    cmd.seek(clip.start + 5);
+  });
+
+/** What the project list holds, by id. */
+const listed = (page: Page): Promise<string[]> =>
+  page.evaluate(() =>
+    JSON.parse(localStorage.getItem('tandem.projects.v1') ?? '[]').map((p: { id: string }) => p.id),
+  );
+
+const databases = (page: Page, id: string): Promise<string[]> =>
+  page.evaluate(
+    async (id) => (await indexedDB.databases()).map((db) => db.name!).filter((name) => name.includes(id)),
+    id,
+  );
+
+/** Leave the page or stay on it, as the browser's own question is answered, and note that it was asked. */
+function prompts(page: Page): string[] {
+  const asked: string[] = [];
+  page.on('dialog', (d) => {
+    asked.push(d.type());
+    void d.accept();
+  });
+  return asked;
+}
+
+test.describe('two tabs with the same project', () => {
+  test('show the same, keep their own undo, and have each other’s files', async ({ page }) => {
+    const errors = trackErrors(page);
+    await localProject(page);
+    await addTitle(page, 'One');
+    const other = await secondTab(page);
+    expect(await titles(other)).toEqual(['One']);
+
+    await page.evaluate(() => (window as any).tandem.cmd.seek(300));
+    await addTitle(page, 'Two');
+    await expect.poll(() => titles(other)).toEqual(['One', 'Two']);
+    await other.evaluate(() => (window as any).tandem.cmd.seek(600));
+    await addTitle(other, 'Three');
+    await expect.poll(() => titles(page)).toEqual(['One', 'Two', 'Three']);
+
+    // Undo takes back what was done in this tab, and in both.
+    await page.evaluate(() => (window as any).tandem.cmd.undo());
+    await expect.poll(() => titles(other)).toEqual(['One', 'Three']);
+    await other.evaluate(() => (window as any).tandem.cmd.undo());
+    await expect.poll(() => titles(page)).toEqual(['One']);
+    await other.evaluate(() => (window as any).tandem.cmd.redo());
+    await expect.poll(() => titles(page)).toEqual(['One', 'Three']);
+
+    // A file that comes in here is there at once, and plays.
+    await importFixtures(page, ['green.png']);
+    await expect.poll(() => files(other)).toEqual(['green.png:local:null']);
+    await other.evaluate(() => {
+      const { session, cmd } = (window as any).tandem;
+      cmd.addAsset(Object.values(session.store.get().assets)[0]);
+    });
+    await toPicture(other);
+    await expect.poll(async () => (await middle(other))[1]).toBeGreaterThan(90);
+    await toPicture(page);
+    await expect.poll(async () => (await middle(page))[1]).toBeGreaterThan(90);
+
+    // A file whose import is taken back in one tab while the other one uses it stays. The tab that
+    // hears of it last looks after it, so the one that takes it back is left to have heard everything.
+    await page.waitForTimeout(600);
+    await page.evaluate(() => (window as any).tandem.cmd.undo());
+    await expect(toast(other, '“green.png” was deleted while a clip used it')).toBeVisible();
+    await expect.poll(() => files(page)).toEqual(['green.png:local:null']);
+    expect(await files(other)).toEqual(['green.png:local:null']);
+
+    // Opening the project a third time tidies nothing away from under the two that have it open.
+    await other.evaluate(() => (window as any).tandem.cmd.undo());
+    await page.locator('.asset').click();
+    await page.keyboard.press('Delete');
+    await expect.poll(() => files(other)).toEqual([]);
+    const third = await secondTab(page);
+    await third.close();
+    await page.evaluate(() => (window as any).tandem.cmd.undo());
+    await expect.poll(() => files(other)).toEqual(['green.png:local:null']);
+    await other.reload();
+    await ready(other);
+    expect(await files(other)).toEqual(['green.png:local:null']);
+    expect(await titles(other)).toEqual(['One', 'Three']);
+    expect(errors.filter((e) => !e.includes('net::ERR_FAILED'))).toEqual([]);
+  });
+
+  test('a tab goes on with a file that the other one was still saving when it was closed', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const real = FileSystemFileHandle.prototype.createWritable;
+      FileSystemFileHandle.prototype.createWritable = async function (...args) {
+        if ((window as any).__never) await new Promise(() => {});
+        return real.apply(this, args);
+      };
+    });
+    await localProject(page);
+    const other = await secondTab(page);
+    await page.evaluate(() => ((window as any).__never = true));
+    await importFixtures(page, ['tone.ogg']);
+    await expect(conn(page)).toHaveText('Saving 1 file… 0%');
+    await expect.poll(() => files(other)).toEqual(['tone.ogg:local:saving']);
+    await expect(conn(other)).toContainText('Saving 1 file…');
+    await page.goto('about:blank');
+    await expect.poll(() => files(other)).toEqual(['tone.ogg:local:null']);
+    await expect(conn(other)).toHaveText('Saved on this device');
+    await other.reload();
+    await ready(other);
+    expect(await files(other)).toEqual(['tone.ogg:local:null']);
+  });
+});
+
+test.describe('a project that is deleted while another tab has it open', () => {
+  test('is kept by that tab when the person says so, with its files', async ({ page }) => {
+    const id = await localProject(page);
+    await addTitle(page, 'Worth keeping');
+    await importFixtures(page, ['green.png']);
+    await expect.poll(() => files(page)).toEqual(['green.png:local:null']);
+    const home = await page.context().newPage();
+    await home.goto('/#/');
+    await home
+      .locator('.pcard')
+      .getByRole('button', { name: /^Options for/ })
+      .click();
+    await home.getByRole('menuitem', { name: /^Delete/ }).click();
+    await home
+      .getByRole('dialog')
+      .getByRole('button', { name: /^Delete/ })
+      .click();
+    await expect(home.locator('.pcard')).toHaveCount(0);
+
+    await expect(page.getByText('This project was deleted from this device')).toBeVisible();
+    // No key changes what is not on the screen.
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Delete');
+    expect(await titles(page)).toEqual(['Worth keeping']);
+    const [file] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Save project file' }).click(),
+    ]);
+    expect(file.suggestedFilename()).toMatch(/\.tandem$/);
+
+    // With the keyboard alone.
+    await page.getByRole('button', { name: 'Keep it' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.tl')).toBeVisible();
+    await expect(home.locator('.pcard')).toHaveCount(1);
+    await addTitle(page, 'And more');
+    await expect.poll(() => listed(home)).toEqual([id]);
+    await page.goto('/#/');
+    await expect(page.locator('.home__hero')).toBeVisible();
+    await page.waitForTimeout(1500);
+    await page.goto(`/#/p/${id}`);
+    await ready(page);
+    expect((await titles(page)).sort()).toEqual(['And more', 'Worth keeping']);
+    expect(await files(page)).toEqual(['green.png:local:null']);
+  });
+
+  test('is gone once that tab has left it', async ({ page }) => {
+    const id = await localProject(page);
+    await addTitle(page, 'Not missed');
+    await importFixtures(page, ['green.png']);
+    await expect.poll(() => files(page)).toEqual(['green.png:local:null']);
+    const other = await secondTab(page);
+    const home = await page.context().newPage();
+    await home.goto('/#/');
+    await home
+      .locator('.pcard')
+      .getByRole('button', { name: /^Options for/ })
+      .click();
+    await home.getByRole('menuitem', { name: /^Delete/ }).click();
+    await home
+      .getByRole('dialog')
+      .getByRole('button', { name: /^Delete/ })
+      .click();
+    for (const tab of [page, other]) await expect(tab.getByText('This project was deleted')).toBeVisible();
+    await page.getByRole('button', { name: 'Back to projects' }).click();
+    await expect(page.locator('.home__hero')).toBeVisible();
+    // The other tab still holds it.
+    expect((await databases(home, id)).length).toBe(2);
+    await other.close();
+    await expect.poll(() => databases(home, id)).toEqual([]);
+    expect(await listed(home)).toEqual([]);
+  });
+});
+
+test.describe('a device that does not do its part', () => {
+  /** The databases of projects do as `window.__storage` says: `full`, `broken`, or answer `late`. */
+  async function unlucky(page: Page): Promise<void> {
+    await page.addInitScript(() => {
+      const how = (): string | null => (window as any).__storage ?? sessionStorage.getItem('storage');
+      const add = IDBObjectStore.prototype.add;
+      IDBObjectStore.prototype.add = function (...args) {
+        if (how() === 'full') throw new DOMException('No room.', 'QuotaExceededError');
+        return add.apply(this, args as any);
+      };
+      const open = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function (name, version) {
+        if (!name.startsWith('tandem:') || !['broken', 'late'].includes(how() ?? ''))
+          return open.call(this, name, version);
+        const late = how() === 'late';
+        const request: any = {};
+        setTimeout(
+          () => {
+            if (!late) {
+              request.error = new DOMException('Internal error.', 'UnknownError');
+              request.onerror?.();
+              return;
+            }
+            const real = open.call(this, name, version);
+            real.onupgradeneeded = (e) => {
+              request.result = real.result;
+              request.onupgradeneeded?.(e);
+            };
+            real.onsuccess = (e) => {
+              request.result = real.result;
+              request.onsuccess?.(e);
+            };
+          },
+          late ? 7000 : 50,
+        );
+        return request;
+      };
+    });
+  }
+
+  test('that is full says so until there is room, and then stores everything', async ({ page }) => {
+    await unlucky(page);
+    const asked = prompts(page);
+    await localProject(page);
+    await addTitle(page, 'Stored');
+    await page.evaluate(() => ((window as any).__storage = 'full'));
+    await page.locator('.viewer').first().click();
+    await page.evaluate(() => (window as any).tandem.cmd.seek(300));
+    await addTitle(page, 'Not stored');
+    const notice = page.getByRole('alert').filter({ hasText: 'There is no room left on this device' });
+    await expect(notice).toBeVisible();
+    await expect(conn(page)).toHaveText('Not saved on this device');
+    const [file] = await Promise.all([
+      page.waitForEvent('download'),
+      notice.getByRole('button', { name: 'Save project file' }).click(),
+    ]);
+    expect(file.suggestedFilename()).toMatch(/\.tandem$/);
+
+    // Going to the projects would lose it: that is asked, and staying is the answer of Enter.
+    await page.getByRole('button', { name: 'All projects' }).click();
+    const question = page.getByRole('dialog', { name: 'Leave without your last changes?' });
+    await expect(question.getByRole('button', { name: 'Stay' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(question).toHaveCount(0);
+    expect(page.url()).toContain('#/p/');
+    await expect(page.locator('.tl')).toBeVisible();
+
+    // There is room again: it is stored without anybody doing anything.
+    await page.evaluate(() => ((window as any).__storage = null));
+    await expect(notice).toHaveCount(0, { timeout: 30_000 });
+    await expect(toast(page, 'Your changes are saved on this device again.')).toBeVisible();
+    await expect(conn(page)).toHaveText('Saved on this device');
+    await page.reload();
+    await ready(page);
+    expect(asked).toEqual([]);
+    expect(await titles(page)).toEqual(['Stored', 'Not stored']);
+
+    // While it is not, the browser asks before the page goes.
+    await page.evaluate(() => ((window as any).__storage = 'full'));
+    await page.locator('.viewer').first().click();
+    await addTitle(page, 'Lost');
+    await expect(notice).toBeVisible();
+    await page.reload();
+    await ready(page);
+    expect(asked).toEqual(['beforeunload']);
+  });
+
+  test('that has no room for a file says that of the file, and takes it once there is', async ({ page }) => {
+    await page.addInitScript(() => {
+      const real = StorageManager.prototype.estimate;
+      StorageManager.prototype.estimate = async function () {
+        return (window as any).__noRoom ? { quota: 1000, usage: 1000 } : real.call(this);
+      };
+    });
+    const asked = prompts(page);
+    await localProject(page);
+    await page.clock.install();
+    await page.evaluate(() => ((window as any).__noRoom = true));
+    await importFixtures(page, ['green.png']);
+    await expect(conn(page)).toHaveText('1 file not saved on this device');
+    expect(await files(page)).toEqual(['green.png:local:failed']);
+    // The edit is stored, so there is nothing to say of it.
+    await expect(page.locator('.work__notice')).toHaveCount(0);
+    // What the page would take with it is asked about, and staying keeps it.
+    await page.locator('.viewer').first().click();
+    expect(
+      await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))),
+    ).toBe(true);
+    await page.evaluate(() => ((window as any).__noRoom = false));
+    await page.clock.runFor(61_000);
+    await expect(conn(page)).toHaveText('Saved on this device');
+    expect(await files(page)).toEqual(['green.png:local:null']);
+    await page.reload();
+    await ready(page);
+    expect(asked).toEqual([]);
+    expect(await files(page)).toEqual(['green.png:local:null']);
+  });
+
+  test('that cannot read a project says so, and opens it when it can', async ({ page }) => {
+    await unlucky(page);
+    const id = await localProject(page);
+    await addTitle(page, 'Still there');
+    await page.evaluate(() => sessionStorage.setItem('storage', 'broken'));
+    await page.reload();
+    await expect(page.getByText('This project could not be read from this device')).toBeVisible();
+    await expect(page.locator('.tl')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByText('This project could not be read from this device')).toBeVisible();
+    await page.evaluate(() => sessionStorage.removeItem('storage'));
+    // By itself, as soon as the browser hands it over.
+    await ready(page);
+    await expect(page.locator('.tl')).toBeVisible({ timeout: 30_000 });
+    expect(await titles(page)).toEqual(['Still there']);
+
+    // An answer that comes late opens it as well.
+    await page.evaluate(() => sessionStorage.setItem('storage', 'late'));
+    await page.reload();
+    await expect(page.getByText('This project could not be read from this device')).toBeVisible();
+    await page.evaluate(() => sessionStorage.removeItem('storage'));
+    await expect(page.locator('.tl')).toBeVisible({ timeout: 30_000 });
+    expect(await titles(page)).toEqual(['Still there']);
+    expect(await listed(page)).toEqual([id]);
+  });
+
+  test('that has nothing of a project on the list any more does not show it as an empty one', async ({
+    page,
+  }) => {
+    const id = await localProject(page);
+    await addTitle(page, 'Cleared away');
+    await page.goto('/#/');
+    await expect(page.locator('.pcard')).toHaveCount(1);
+    await page.evaluate(async (id) => {
+      for (const kind of ['project', 'review'])
+        await new Promise<void>((resolve) => {
+          const request = indexedDB.deleteDatabase(`tandem:${id}:${kind}`);
+          request.onsuccess = request.onerror = () => resolve();
+        });
+    }, id);
+    await page.locator('.pcard__open').click();
+    await expect(page.getByText('Nothing of this project is stored on this device')).toBeVisible();
+    await expect(page.locator('.tl')).toHaveCount(0);
+  });
+});
+
+test.describe('leaving while something is under way', () => {
+  test('a recording is stopped and kept when the project is left', async ({ page }) => {
+    const id = await localProject(page);
+    await addTitle(page, 'Said over this');
+    await page.evaluate(() => (window as any).tandem.cmd.seek(30));
+    await page.keyboard.press('Shift+r');
+    await expect(page.locator('.rec')).toBeVisible();
+    await page.waitForTimeout(1200);
+    await page.getByRole('button', { name: 'All projects' }).click();
+    await expect(page.locator('.home__hero')).toBeVisible();
+    await expect(toast(page, 'It is on the timeline of “')).toBeVisible();
+    await page.goto(`/#/p/${id}`);
+    await ready(page);
+    const clips = await page.evaluate(() =>
+      Object.values((window as any).tandem.session.store.get().clips)
+        .filter((c: any) => c.assetId)
+        .map((c: any) => [c.name, c.start]),
+    );
+    expect(clips).toEqual([['Voiceover 1.wav', 30]]);
+    expect(await files(page)).toEqual(['Voiceover 1.wav:local:null']);
+  });
+
+  test('a reload during a recording asks first', async ({ page }) => {
+    const asked = prompts(page);
+    await localProject(page);
+    await page.locator('.viewer').first().click();
+    await page.keyboard.press('Shift+r');
+    await expect(page.locator('.rec')).toBeVisible();
+    await page.reload();
+    await ready(page);
+    expect(asked).toEqual(['beforeunload']);
+  });
+
+  test('an export asks, goes on when the person stays, and ends when they go', async ({ page }) => {
+    const asked = prompts(page);
+    const id = await localProject(page);
+    await importFixtures(page, ['testsrc.mp4']);
+    await page.evaluate(() => {
+      const { session, cmd } = (window as any).tandem;
+      const [asset] = Object.values(session.store.get().assets);
+      for (let i = 0; i < 12; i++) {
+        cmd.seek(i * 120);
+        cmd.addAsset(asset);
+      }
+    });
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: /Export/ });
+    await dialog
+      .getByRole('button', { name: /^Export/ })
+      .last()
+      .click();
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeVisible();
+    await expect(dialog.getByRole('progressbar')).toBeVisible();
+
+    await page.goBack();
+    const question = page.getByRole('dialog', { name: 'Stop the export?' });
+    await expect(question.getByRole('button', { name: 'Keep exporting' })).toBeFocused();
+    expect(page.url()).toContain(id);
+    await page.keyboard.press('Escape');
+    await expect(question).toHaveCount(0);
+    await expect(dialog.getByRole('progressbar')).toBeVisible();
+    expect(page.url()).toContain(id);
+
+    await page.reload();
+    await ready(page);
+    expect(asked).toEqual(['beforeunload']);
+
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await dialog
+      .getByRole('button', { name: /^Export/ })
+      .last()
+      .click();
+    await expect(dialog.getByRole('progressbar')).toBeVisible();
+    await page.evaluate(() => (location.hash = '#/'));
+    await question.getByRole('button', { name: 'Stop and leave' }).click();
+    await expect(page.locator('.home__hero')).toBeVisible();
+    await expect(toast(page, 'The export was stopped.')).toBeVisible();
+    // Nothing is left that would ask again.
+    await page.locator('.home__hero').click();
+    await page.reload();
+    await expect(page.locator('.home__hero')).toBeVisible();
+    expect(asked).toEqual(['beforeunload']);
+  });
+});
+
+test.describe('files that go away', () => {
+  test('one that is changed while it is imported is said to be, and not called saved', async ({ page }) => {
+    const folder = mkdtempSync(joinPath(tmpdir(), 'tandem-keep-'));
+    try {
+      await page.addInitScript(() => {
+        const real = FileSystemDirectoryHandle.prototype.getFileHandle;
+        FileSystemDirectoryHandle.prototype.getFileHandle = async function (name, options) {
+          if (options?.create) await new Promise<void>((go) => ((window as any).__go = go));
+          return real.call(this, name, options);
+        };
+      });
+      await localProject(page);
+      const path = joinPath(folder, 'shot.png');
+      copyFileSync(joinPath(FIXTURES, 'green.png'), path);
+      const [chooser] = await Promise.all([
+        page.waitForEvent('filechooser'),
+        page.evaluate(() => void (window as any).tandem.cmd.importMedia()),
+      ]);
+      await chooser.setFiles([path]);
+      await expect(page.locator('.asset')).toHaveCount(1);
+      await page.waitForFunction(() => !!(window as any).__go);
+      writeFileSync(path, 'something else');
+      await page.evaluate(() => (window as any).__go());
+      await expect(toast(page, 'was changed or moved while it was being imported')).toBeVisible();
+      await expect.poll(() => files(page)).toEqual(['shot.png:away:null']);
+      await page.evaluate(() => {
+        const { session, cmd } = (window as any).tandem;
+        cmd.seek(0);
+        cmd.addAsset(Object.values(session.store.get().assets)[0]);
+        cmd.seek(5);
+      });
+      await expect(page.locator('.viewer__media')).toHaveText(
+        'Media offline: shot.png can no longer be read',
+      );
+      // Relinked, it is whole again.
+      const [again] = await Promise.all([
+        page.waitForEvent('filechooser'),
+        page.evaluate(
+          () =>
+            void (window as any).tandem.cmd.replaceMedia(
+              Object.keys((window as any).tandem.session.store.get().assets)[0],
+            ),
+        ),
+      ]);
+      await page.evaluate(() => delete (window as any).__go);
+      await again.setFiles([joinPath(FIXTURES, 'green.png')]);
+      await page.waitForFunction(() => !!(window as any).__go);
+      await page.evaluate(() => (window as any).__go());
+      await expect(page.locator('.viewer__media')).toHaveCount(0);
+      await expect.poll(async () => (await middle(page))[1]).toBeGreaterThan(90);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  test('one that the browser cleared away comes back from the server', async ({ page }) => {
+    await noReloads(page);
+    await newProject(page);
+    const { shared } = await page.evaluate(() => (window as any).tandem.session.getMeta());
+    test.skip(!shared, 'no collaboration server, or it is not taking new projects');
+    await importFixtures(page, ['testsrc.mp4']);
+    await page.waitForFunction(() =>
+      (Object.values((window as any).tandem.session.store.get().assets) as any[]).every((a) => a.uploaded),
+    );
+    await page.evaluate(() => {
+      const { session, cmd } = (window as any).tandem;
+      cmd.seek(0);
+      cmd.addAsset(Object.values(session.store.get().assets)[0]);
+      cmd.seek(5);
+    });
+    await expect.poll(async () => Math.max(...(await middle(page)))).toBeGreaterThan(40);
+    await page.evaluate(async () => {
+      const { session } = (window as any).tandem;
+      const root = await navigator.storage.getDirectory();
+      const all = await root.getDirectoryHandle('tandem');
+      await all.removeEntry(session.id, { recursive: true });
+    });
+    // Whoever reads it finds out: the picture goes on from the server, and the copy is fetched again.
+    await page.evaluate(() => (window as any).tandem.cmd.seek(90));
+    await expect.poll(async () => Math.max(...(await middle(page)))).toBeGreaterThan(40);
+    await expect(page.locator('.viewer__media')).toHaveCount(0);
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async () => {
+            const { session } = (window as any).tandem;
+            const [id] = Object.keys(session.store.get().assets);
+            const loc = await session.exportResolver()(id);
+            return loc?.blob ? (await loc.blob.arrayBuffer()).byteLength > 1000 : false;
+          }),
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+  });
+
+  /** A second person, in a browser of their own. */
+  async function guestOf(page: Page, browser: Browser): Promise<Page> {
+    const link: string = await page.evaluate(() => (window as any).tandem.session.inviteLink('editor'));
+    const guest = await (await browser.newContext()).newPage();
+    await guest.goto(link);
+    await ready(guest);
+    return guest;
+  }
+
+  test('one that somebody deletes while somebody else uses it comes back', async ({ page, browser }) => {
+    await noReloads(page);
+    await newProject(page);
+    const { shared } = await page.evaluate(() => (window as any).tandem.session.getMeta());
+    test.skip(!shared, 'no collaboration server, or it is not taking new projects');
+    await importFixtures(page, ['green.png']);
+    await page.waitForFunction(() =>
+      (Object.values((window as any).tandem.session.store.get().assets) as any[]).every((a) => a.uploaded),
+    );
+    const guest = await guestOf(page, browser);
+    await expect(guest.locator('.asset')).toHaveCount(1);
+
+    // Neither knows of the other: the guest is without a connection for a moment.
+    await guest.context().setOffline(true);
+    await guest.evaluate(() => {
+      for (const p of (window as any).tandem.session.providers) p.ws?.close();
+    });
+    await expect(conn(guest)).not.toHaveText('All changes synced');
+    await guest.evaluate(() => {
+      const { session, cmd } = (window as any).tandem;
+      cmd.addAsset(Object.values(session.store.get().assets)[0]);
+    });
+    await page.locator('.asset').first().click();
+    await page.keyboard.press('Delete');
+    await expect(page.locator('.asset')).toHaveCount(0);
+    await guest.context().setOffline(false);
+    for (const person of [page, guest]) {
+      await expect(person.locator('.asset')).toHaveCount(1, { timeout: 40_000 });
+      await expect(person.locator('.clip')).toHaveCount(1);
+    }
+    await expect(guest.locator('.clip')).not.toContainText('Offline');
+    await guest.context().close();
+  });
+});
