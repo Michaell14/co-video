@@ -328,6 +328,58 @@ test('where nothing comes of the last packets of a file the picture ends, and th
   expect(r.warnings[0].cut).toBeUndefined();
 });
 
+test('a stretch that is not in the file any more is told from a picture that stands still', async ({
+  page,
+}) => {
+  // What is left of a damaged WebM: nothing from there to the next place at which it can be read.
+  const between = (at: number) => at > 1.21 && at < 1.99;
+  const gone = await rewritten('testsrc.webm', (p) => (between(p.timestamp) ? [] : [p]));
+  await openWith(page, 'testsrc.webm', gone);
+  const look = async (all: number[]) => {
+    const { kit } = window as any;
+    const back = [...all].reverse();
+    return {
+      played: await kit.look(all, true),
+      back: await kit.look(back, false),
+      rewound: await kit.look(back, false, -1),
+      sought: await kit.look([100, 50, 10], false),
+    };
+  };
+  const r = await page.evaluate(look, whole());
+  const right = whole().map((f) => (f > 36 && f < 60 ? 36 : f));
+  const said = whole().map((f) => (f > 36 && f < 60 ? 'decode-error stretch' : null));
+  expect(r.played.shown).toEqual(right);
+  expect(r.played.said).toEqual(said);
+  expect(r.played.losses).toEqual([{ from: expect.closeTo(37 / 30, 2), to: expect.closeTo(2, 2) }]);
+  for (const way of [r.back, r.rewound]) {
+    expect([...way.shown].reverse()).toEqual(right);
+    expect([...way.said].reverse()).toEqual(said);
+  }
+  expect(r.sought.shown).toEqual([100, 36, 10]);
+  expect(r.sought.said).toEqual([null, 'decode-error stretch', null]);
+  // Wherever the runs join in which a film is decoded that goes backwards: from 83 on, at frame 60.
+  for (const from of [76, 82, 83, 84]) {
+    const { said: told } = await page.evaluate(
+      (frames) => (window as any).kit.look(frames, false, -1),
+      whole(40, from + 1).reverse(),
+    );
+    expect([...told].reverse(), `from ${from}`).toEqual(said.slice(40, from + 1));
+  }
+
+  // A recording of a screen on which nothing moves has no pictures for a while either. Its sound goes on.
+  // Or it is over at that very place.
+  for (const soundEnds of [4, 1.21]) {
+    const still = await rewritten('testsrc.webm', (p, part) =>
+      part === 'video' ? (between(p.timestamp) ? [] : [p]) : p.timestamp < soundEnds ? [p] : [],
+    );
+    await openWith(page, 'testsrc.webm', still);
+    for (const way of Object.values(await page.evaluate(look, whole()))) {
+      expect(new Set(way.said)).toEqual(new Set([null]));
+      expect(way.losses).toEqual([]);
+    }
+  }
+});
+
 test('pictures a film holds only for others to build on do not put it out of step', async ({ page }) => {
   // As encoders write them that look ahead: a picture that is never shown, in a packet of its own.
   const file = await rewritten('testsrc.webm', (p, part) =>

@@ -754,8 +754,9 @@ class VideoCursor {
             this.holes = [];
             this.passOver(hole);
           }
-          if (delivered && (this.displaced || steppedBack)) {
-            const from = await this.passedOver(this.buffer[this.buffer.length - 1], sample.timestamp);
+          const last = this.buffer[this.buffer.length - 1];
+          if (delivered && (steppedBack || this.suspect(last, sample))) {
+            const from = await this.passedOver(last, sample.timestamp);
             if (!current()) {
               sample.close();
               return;
@@ -903,19 +904,42 @@ class VideoCursor {
     if (!unread) this.losses.lose(this.assetId, loss);
   }
 
+  /** Whether it is worth asking for what lies between two frames that follow one another: see `passedOver`. */
+  private suspect(last: VideoSample, next: VideoSample): boolean {
+    return this.displaced || next.timestamp - endOf(last) > CUT_SHORT;
+  }
+
   /**
-   * Where the picture ends that `last` has, when the decoder passed over a packet between it and the
-   * frame at `next` without a word: what lies between them has no picture then. Null when there is none.
+   * Where the picture ends that `last` has, when something is missing between it and the frame at
+   * `next`: the decoder has passed over a packet without a word, or the packets are not in the file any
+   * more. Null when `last` is simply up for that long.
    */
   private async passedOver(last: VideoSample, next: number): Promise<number | null> {
-    const { timestamp } = last;
     const from = endOf(last);
     if (next <= from + tolerance(last)) return null;
     const { video, videoStart } = this.media!;
     const packet = await new EncodedPacketSink(video!)
       .getPacket(next + videoStart - UNSHOWN, { metadataOnly: true })
       .catch(() => null);
-    return packet && packet.timestamp - videoStart > timestamp + UNSHOWN ? from : null;
+    if (packet && packet.timestamp - videoStart > last.timestamp + UNSHOWN) return from;
+    return next - from > CUT_SHORT && (await this.soundBreaksOff(from, next)) ? from : null;
+  }
+
+  /**
+   * Whether the file has sound up to `from` and from `to` on, and none in between. Of a damaged WebM
+   * everything is left out up to the next place that can be read. A film in which nothing moves for
+   * a while has no pictures there either, but its sound goes on.
+   */
+  private async soundBreaksOff(from: number, to: number): Promise<boolean> {
+    const { audio, videoStart } = this.media!;
+    if (!audio) return false;
+    const packets = new EncodedPacketSink(audio);
+    const metadataOnly = true;
+    const near = CUT_SHORT / 2;
+    const last = await packets.getPacket(to + videoStart - near, { metadataOnly }).catch(() => null);
+    if (!last || Math.abs(last.timestamp - videoStart - from) > near) return false;
+    const next = await packets.getNextPacket(last, { metadataOnly }).catch(() => null);
+    return !!next && Math.abs(next.timestamp - videoStart - to) <= near;
   }
 
   /** The key frame at which decoding begins for the frame at `t`. */
@@ -1025,7 +1049,8 @@ class VideoCursor {
         for await (const sample of this.frames(id, run.from, until)) {
           const last = run.frames[run.frames.length - 1];
           // Something is missing in the middle: that is for a pump to look into, and to note.
-          gap = !!last && this.displaced && (await this.passedOver(last, sample.timestamp)) !== null;
+          gap =
+            !!last && this.suspect(last, sample) && (await this.passedOver(last, sample.timestamp)) !== null;
           if (gap || id !== this.pumpId || sample.timestamp >= until - EPS) {
             sample.close();
             break;
@@ -1034,6 +1059,10 @@ class VideoCursor {
           // Too long a run loses its far end, and the next one starts that much sooner.
           if (run.frames.length > Math.min(take, this.limit)) run.frames.shift()!.close();
         }
+        const last = run.frames[run.frames.length - 1];
+        // Or between the run and what it leads up to.
+        if (!gap && last && id === this.pumpId && until - endOf(last) > CUT_SHORT)
+          gap = (await this.passedOver(last, until)) !== null;
         complete = !gap;
       } catch (err) {
         if (id === this.pumpId && !this.disposed) {
