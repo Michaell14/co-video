@@ -4,6 +4,7 @@ import {
   answerLocal,
   button,
   clipboard,
+  closeQuestion,
   connected,
   connectTo,
   dialog,
@@ -207,6 +208,8 @@ test.describe('connecting', () => {
     await button(page, 'Connect over the internet instead').click();
     await expect(page.locator('.screen__host')).toHaveText('quiet-lake.example');
     await expect(button(page, 'Connect to quiet-lake.example')).toBeVisible();
+    // The window shows the whole address of this page, and that name is a part of it.
+    await expect(page.getByText('Connect only if this name is in the address that')).toBeVisible();
     await look(page, 'connect-12-internet');
     expect(asked.filter((url) => url.includes('quiet-lake'))).toEqual([]);
     await button(page, 'Back').click();
@@ -217,6 +220,30 @@ test.describe('connecting', () => {
     await button(page, 'Try again').click();
     await expect(heading(page, 'Your computer is connected')).toBeFocused();
     expect((await stored(page)).base).toBe(server.address);
+  });
+
+  test('says what is needed when the question was closed, and goes on by itself once it is answered', async ({
+    browser,
+  }) => {
+    const server = await startServer(undefined, undefined, undefined, WEBSITE);
+    const { page } = await somebody(browser);
+    await localAnswer(page, 'prompt');
+    await page.goto(server.connect);
+    await button(page, 'Connect').click();
+    await expect(heading(page, 'Your browser is asking')).toBeFocused();
+    await closeQuestion(page);
+    // The program may be running or not: the page cannot know, and does not say.
+    await expect(heading(page, 'Not connected yet')).toBeFocused();
+    await expect(page.getByText('does not answer')).toHaveCount(0);
+    await expect(page.locator('.steps__list li')).toHaveCount(2);
+    await expect(page.locator('.steps__list')).toContainText('If the question is gone, press Try again.');
+    await look(page, 'connect-19-unanswered');
+    await button(page, 'Try again').click();
+    await expect(heading(page, 'Your browser is asking')).toBeFocused();
+    await closeQuestion(page);
+    await expect(heading(page, 'Not connected yet')).toBeFocused();
+    await answerLocal(page, 'granted');
+    await expect(heading(page, 'Your computer is connected')).toBeFocused();
   });
 
   test('goes over the internet in Safari, which lets no website reach this computer', async ({ browser }) => {
@@ -251,6 +278,20 @@ test.describe('connecting', () => {
     await button(question, 'Share from there').click();
     await expect(heading(page, 'Your computer is connected')).toBeVisible();
     expect((await stored(page)).serverId).toBe(second.id);
+
+    // One that keeps its projects somewhere else is another one, also at the same place: there are no
+    // two names to tell them apart by then.
+    await second.stop();
+    const third = await startServer(undefined, second.port);
+    await page.goto(third.connect);
+    await button(page, 'Connect').click();
+    await expect(question).toContainText('Share from this program from now on?');
+    await expect(question).toContainText('It is not the sharing program this browser was connected to');
+    await expect(question).not.toContainText(String(third.port));
+    await look(page, 'connect-20-replace-same-place');
+    await button(question, 'Share from this one').click();
+    await expect(heading(page, 'Your computer is connected')).toBeVisible();
+    expect((await stored(page)).serverId).toBe(third.id);
   });
 
   test('without a link the screen says how things stand, and hears of changes by itself', async ({
@@ -270,7 +311,33 @@ test.describe('connecting', () => {
     await page.reload();
     await expect(heading(page, 'Sharing is not running')).toBeVisible();
     await look(page, 'connect-16-away');
+    const again = await startServer(server, server.port);
+    await expect(heading(page, 'Your computer is connected')).toBeFocused();
+
+    // The page the program opens is left open for days. It does not go on saying so.
+    await again.stop();
+    await expect(heading(page, 'Sharing is not running')).toBeFocused({ timeout: 20_000 });
     await startServer(server, server.port);
+    await expect(heading(page, 'Your computer is connected')).toBeFocused();
+  });
+
+  test('the page that has just connected notices when sharing stops, and a no to the browser', async ({
+    browser,
+  }) => {
+    const server = await startServer(undefined, undefined, undefined, WEBSITE);
+    const { page } = await somebody(browser);
+    await localAnswer(page, 'granted');
+    await connectTo(page, server);
+    await server.stop();
+    // It looks again as soon as somebody comes back to it.
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(heading(page, 'Sharing is not running')).toBeFocused();
+    await answerLocal(page, 'denied');
+    await expect(heading(page, 'The browser does not allow it yet')).toBeFocused();
+    await expect(button(page, 'Try again')).toBeVisible();
+    await expect(page.getByText('Waiting for your computer')).toHaveCount(0);
+    await answerLocal(page, 'granted');
+    await startServer(server, server.port, undefined, WEBSITE);
     await expect(heading(page, 'Your computer is connected')).toBeFocused();
   });
 
@@ -444,7 +511,20 @@ test.describe('a phone', () => {
     await page.reload();
     await connected(page);
     expect(await list(page)).toHaveLength(1);
+    // The picture is what there is to look at, and it has the width of the screen.
+    const viewer = page.getByRole('region', { name: 'Viewer' });
+    expect((await viewer.boundingBox())!.width).toBeGreaterThan(360);
+    await expect(viewer.getByRole('button', { name: 'Play', exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('region', { name: 'Library' })).toHaveCount(0);
     await look(page, 'phone-3-editor');
+    // Comments are drawn over it. Only the top bar is moved to get to them, and the rest stays.
+    await page.locator('.topbar').getByRole('button', { name: 'Comments' }).tap();
+    const comments = page.getByRole('region', { name: 'Comments' });
+    await expect(comments).toBeInViewport({ ratio: 1 });
+    await look(page, 'phone-7-comments');
+    await comments.getByRole('button', { name: 'Close comments' }).tap();
+    await expect(viewer.getByRole('button', { name: 'Play', exact: true })).toBeInViewport({ ratio: 1 });
+    expect(await page.locator('.shell__screen').evaluate((el) => el.scrollWidth)).toBe(390);
   });
 
   test('finds joining first on the home screen, and has room for the dialogs', async ({ browser }) => {

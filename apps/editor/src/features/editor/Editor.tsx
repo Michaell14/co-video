@@ -30,6 +30,7 @@ import { ProjectSettingsDialog } from '../inspector/ProjectSettings';
 import { Library } from '../library/Library';
 import { Mixer } from '../audio/Mixer';
 import { CommandPalette, ShortcutsDialog } from '../palette/Palette';
+import { isPhone } from '../share/device';
 import { NotAvailable } from '../share/NotAvailable';
 import { ShareDialog } from '../share/ShareDialog';
 import { Timeline } from '../timeline/Timeline';
@@ -39,6 +40,7 @@ import {
   fitPanels,
   GAP,
   resizePanel,
+  SIDE_PANELS_FROM,
   windowSize,
   type Splitter,
   type Viewport,
@@ -73,9 +75,10 @@ export function Editor({ link }: { link: ProjectLink }) {
         setSession(s);
         // A small console / automation hook: `tandem.session.store.get()`, `tandem.cmd.split()`, …
         (window as unknown as { tandem?: unknown }).tandem = { session: s, ui: useUI, cmd };
-        // Keep capability tokens out of the address bar (and so out of screenshots and history),
-        // but not before the server has judged this one: until then the address is the only place
-        // it is kept, and a reload or a restored tab has to find it there.
+        // Keep capability tokens out of the address bar, and so out of screenshots and of what is
+        // copied from there (the browser's history has the address as it was opened). But not before
+        // the server has judged this one: until then the address is the only place it is kept, and a
+        // reload or a restored tab has to find it there.
         const hideToken = (): void => history.replaceState(null, '', `#/p/${projectId}`);
         if (s.linkPending) s.onLinkJudged = hideToken;
         else if (token) hideToken();
@@ -206,6 +209,9 @@ function Workspace() {
     viewport,
   );
   const commentsColumn = layout.comments === 'column';
+  // On a phone somebody has asked to look all the same: at the picture, which gets the whole row.
+  // Comments are drawn over it while they are open.
+  const onlyPicture = isPhone() && viewport.width < SIDE_PANELS_FROM;
   // What each splitter sizes, by the name of the panel that stands there.
   const leftPanel = layout.comments === 'left' ? 'Comments' : workspace === 'color' ? 'Scopes' : 'Library';
   const rightPanel =
@@ -221,6 +227,7 @@ function Workspace() {
     <div
       className="app"
       data-workspace={workspace}
+      data-only-picture={onlyPicture || undefined}
       onDragEnter={(e) => {
         if (!e.dataTransfer.types.includes('Files')) return;
         dragDepth.current++;
@@ -257,36 +264,42 @@ function Workspace() {
           className="work__top"
           data-resizing={resizing || undefined}
           style={{
-            gridTemplateColumns: `${layout.left}px minmax(0, 1fr) ${layout.right}px${commentsColumn ? ` ${COMMENTS_WIDTH}px` : ''}`,
+            gridTemplateColumns: onlyPicture
+              ? 'minmax(0, 1fr)'
+              : `${layout.left}px minmax(0, 1fr) ${layout.right}px${commentsColumn ? ` ${COMMENTS_WIDTH}px` : ''}`,
           }}
         >
-          {layout.comments !== 'left' && (
+          {!onlyPicture && layout.comments !== 'left' && (
             <section className="panel" aria-label={workspace === 'color' ? 'Scopes' : 'Library'}>
               {workspace === 'color' ? <Scopes /> : <Library />}
             </section>
           )}
-          <Resizer
-            axis="x"
-            label={`${leftPanel} width`}
-            size={layout.left}
-            limits={layout.limits.left}
-            grows={1}
-            onDrag={(d) => dragPanel('left', d)}
-            style={{ left: layout.left }}
-          />
+          {!onlyPicture && (
+            <Resizer
+              axis="x"
+              label={`${leftPanel} width`}
+              size={layout.left}
+              limits={layout.limits.left}
+              grows={1}
+              onDrag={(d) => dragPanel('left', d)}
+              style={{ left: layout.left }}
+            />
+          )}
           <section className="panel panel--viewer" aria-label="Viewer">
             <Viewer />
           </section>
-          <Resizer
-            axis="x"
-            label={`${rightPanel} width`}
-            size={layout.right}
-            limits={layout.limits.right}
-            grows={-1}
-            onDrag={(d) => -dragPanel('right', -d)}
-            style={{ right: layout.right + (commentsColumn ? COMMENTS_WIDTH + GAP : 0) }}
-          />
-          {layout.comments !== 'right' && (
+          {!onlyPicture && (
+            <Resizer
+              axis="x"
+              label={`${rightPanel} width`}
+              size={layout.right}
+              limits={layout.limits.right}
+              grows={-1}
+              onDrag={(d) => -dragPanel('right', -d)}
+              style={{ right: layout.right + (commentsColumn ? COMMENTS_WIDTH + GAP : 0) }}
+            />
+          )}
+          {!onlyPicture && layout.comments !== 'right' && (
             <section className="panel" aria-label="Inspector">
               {workspace === 'color' ? <ColorPanel /> : workspace === 'audio' ? <Mixer /> : <Inspector />}
             </section>
@@ -295,7 +308,10 @@ function Workspace() {
               half-written comment is still there when the window or the workspace moves them. */}
           {layout.comments && (
             <section
-              className={cx('panel panel--enter', layout.comments === 'left' && 'panel--first')}
+              className={cx(
+                'panel panel--enter',
+                !onlyPicture && layout.comments === 'left' && 'panel--first',
+              )}
               aria-label="Comments"
             >
               <CommentsPanel />

@@ -54,6 +54,24 @@
 .work__top:has(> .resizer[data-active='true']) {
   transition: none;
 }
+/* A phone that somebody looks at the project on: the picture, or the comments on top of it. What a
+   workspace changes are the panels beside it, so there is nothing to choose between. The top bar is
+   wider than the screen all the same: its two sides stand in a row, and it is moved by itself. */
+.app[data-only-picture] .work__top > .panel {
+  grid-area: 1 / 1;
+}
+.app[data-only-picture] .topbar__center {
+  display: none;
+}
+.app[data-only-picture] .topbar {
+  /* What is there for screen readers only is placed in the bar, and moves with it. */
+  position: relative;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.app[data-only-picture] .topbar > * {
+  flex: none;
+}
 .panel {
   position: relative;
   display: flex;
