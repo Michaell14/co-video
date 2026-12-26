@@ -426,6 +426,11 @@ export class Session {
   private readonly unsaved: Record<DocKind, string | null> = { project: null, review: null };
   /** Notices of that kind already shown: each is said once, not at every attempt to connect. */
   private readonly told = new Set<string>();
+  /**
+   * Something was done here, or was stored on this device, and the server has not said that it has it.
+   * False goes on being true when the connection is lost: whoever has done nothing since loses nothing.
+   */
+  private owing = true;
   private readonly transfers: TransferQueue;
   /** What the others are told of the files this person sends. */
   private readonly outgoing = new Outgoing({
@@ -451,6 +456,10 @@ export class Session {
     // the others can tell who did it (`authorOf`).
     this.reviewDoc.clientID = this.doc.clientID;
     this.review = new ReviewStore(this.reviewDoc);
+    for (const doc of [this.doc, this.reviewDoc])
+      doc.on('update', (_update: Uint8Array, origin: unknown) => {
+        if (!(origin instanceof SyncProvider)) this.owing = true;
+      });
     this.lostAssets = new LostAssets(this.store);
     this.awareness = new Awareness(this.doc);
     this.peers = new PeerList(this.awareness);
@@ -1514,7 +1523,7 @@ export class Session {
     this.transfers.want([]);
     this.media.cancelTransfers();
     if (this.offDevice) {
-      this.nothingLeft();
+      this.nothingMore();
       toast(said, 'error');
       return;
     }
@@ -1557,7 +1566,7 @@ export class Session {
    * Keep up with the project list, which other tabs write as well. An entry that goes while this
    * session has the project open is another tab deleting the project from this device, and is
    * remembered as that. A project that its owner deleted from the server has nothing left
-   * anywhere by then, which is shown at once.
+   * anywhere by then, which is shown at once (`nothingMore`).
    */
   private followList(): void {
     const entry = registry.get(this.id);
@@ -1571,7 +1580,7 @@ export class Session {
       return;
     }
     this.offDevice = true;
-    if (this.deleted) this.nothingLeft();
+    if (this.deleted) this.nothingMore();
     else if (this.meta.shared) this.leaveDeviceOnceUploaded();
     else this.askWhetherToKeep();
   }
@@ -1639,6 +1648,20 @@ export class Session {
   /** The id to go to, once everything this tab had of the project is there: see `onMoved`. */
   get movedTo(): string | null {
     return this.carried ? this.moved : null;
+  }
+
+  /**
+   * The project is gone from the server and from this device. Where something was done here that never
+   * got to the server, this tab alone has that, and the person says what is to become of it.
+   */
+  private nothingMore(): void {
+    if (!this.owing || this.store.isEmpty()) {
+      this.nothingLeft();
+      return;
+    }
+    this.setMeta({ shared: false, refusedLink: null, deleted: true });
+    this.applyRole('owner');
+    this.askWhetherToKeep();
   }
 
   /**
@@ -1754,7 +1777,7 @@ export class Session {
 
   /** The server has said that it has everything that was done here, for everyone in the project to have. */
   private get isConfirmed(): boolean {
-    return this.meta.shared && this.meta.notSaving === null && this.settled.get();
+    return this.meta.shared && this.meta.notSaving === null && !this.owing;
   }
 
   /** What was done here and is not on this device yet, or could not be stored: see `guardLeaving`. */
@@ -1865,7 +1888,9 @@ export class Session {
     const { providers: rooms } = this;
     const behind = !rooms.length || rooms.some((p) => p.behind);
     if (behind !== this.meta.behind) this.setMeta({ behind });
-    this.settled.set(!!rooms.length && rooms.every((p) => p.settled));
+    const settled = !!rooms.length && rooms.every((p) => p.settled);
+    if (settled) this.owing = false;
+    this.settled.set(settled);
   }
 
   private closeRooms(): void {

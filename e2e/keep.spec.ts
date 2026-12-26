@@ -318,9 +318,12 @@ test.describe('a project that is deleted while another tab has it open', () => {
     await page.evaluate(() => {
       for (const { ws } of (window as any).tandem.session.providers) ws?.close();
     });
-    await addTitle(page, 'Nowhere');
     const notice = page.getByRole('alert').filter({ hasText: 'This project was deleted from this device' });
     await expect(notice).toBeVisible();
+    // The server had everything when it was last there: whoever goes now loses nothing.
+    expect(await asks(page)).toBe(false);
+    await addTitle(page, 'Nowhere');
+    expect(await asks(page)).toBe(true);
     await expect(conn(page)).toHaveText('Not saved on this device');
     await page.getByRole('button', { name: 'All projects' }).click();
     const question = page.getByRole('dialog', { name: 'Leave without your last changes?' });
@@ -335,6 +338,31 @@ test.describe('a project that is deleted while another tab has it open', () => {
     expect(await listed(home)).toEqual([]);
     await page.getByRole('button', { name: 'All projects' }).click();
     await expect(page.locator('.home__hero')).toBeVisible();
+  });
+
+  test('for everyone is asked about where a tab without a connection has changes that nobody else has', async ({
+    browser,
+  }) => {
+    const { page, leave } = await owner(browser);
+    await addTitle(page, 'One');
+    await expect(conn(page)).toHaveText('All changes synced');
+    await cutWire(page);
+    await addTitle(page, 'On a train');
+    const home = await page.context().newPage();
+    await home.goto('/#/');
+    await deleteAtHome(home, /^Delete for everyone/);
+    await expect.poll(() => listed(home)).toEqual([]);
+    await expect(conn(page)).toHaveText('Not saved on this device', { timeout: 15_000 });
+
+    await mendWire(page);
+    await expect(page.getByText('This tab still has all of it')).toBeVisible({ timeout: 40_000 });
+    await page.getByRole('button', { name: 'Keep it' }).click();
+    await expect(conn(page)).toHaveText('Saved on this device');
+    await page.reload();
+    await ready(page);
+    expect(await titles(page)).toEqual(['On a train', 'One']);
+    expect(await listed(home)).toHaveLength(1);
+    await leave();
   });
 
   test('is asked about when its server does not take the link any more, and keeps what is left', async ({

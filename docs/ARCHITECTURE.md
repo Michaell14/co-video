@@ -1438,18 +1438,20 @@ note (`session/deletions.ts`) and deletes the files once it gets the lock `tande
 A tab that has the project open sees it leave the list and asks whether to keep it
 (`SessionMeta.offDevice`), and so does one that is reloaded meanwhile, which finds the note. A
 project that is on a server goes on from there without asking (`SessionMeta.leftDevice`): what is
-done in it is at stake while the server is out of reach. “Keep it” puts it back on the list and
-stores it anew, and whoever then gets the lock finds it there and leaves its files alone. The note
-lets the next start finish the deletion when no tab was left to do it.
+done in it is at stake while the server is out of reach. Is it deleted from the server as well,
+nothing is left of it, and the tab asks only where it has changes that never got there
+(`Session.owing`). “Keep it” puts it back on the list and stores it anew, and whoever then gets the
+lock finds it there and leaves its files alone. The note lets the next start finish the deletion
+when no tab was left to do it.
 
 **Leaving.** Whoever has something under way that a page takes with it says so to `guardLeaving`
 (`session/leaving.ts`): a change that is not stored, an import, a recording, an export, an upload.
-The page has one `beforeunload` handler for all of them. Going to another screen is asked about
-only when that loses something (`features/editor/leaveProject.ts`): an export, or changes that no
-device and no server has. For these the word of the server counts to the last change
-(`SyncProvider.settled`), so whoever leaves right after one waits for it, a second and a half at
-most, and is asked only when it does not come. Copies go on in the background, and a recording is
-ended and kept.
+The page has one `beforeunload` handler for all of them. Going to another screen is asked about only
+when that loses something (`features/editor/leaveProject.ts`): an export, or changes that no device
+and no server has. For these the word of the server counts to the last change
+(`SyncProvider.settled`), and goes on counting when the connection is lost after it. So whoever
+leaves right after one waits for it, a second and a half at most, and is asked only when it does not
+come. Copies go on in the background, and a recording is ended and kept.
 
 **The hosted build.** `pnpm build:hosted --url <address>` (`scripts/build-hosted.mjs`) makes one
 folder that any host of plain files can serve: the website, the hosted editor under `app/`, the
