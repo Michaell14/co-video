@@ -4,12 +4,20 @@ import type { Clip, FitMode, Grade, EffectInstance, ID, Mask, Project } from '@t
 
 export type Tool = 'select' | 'blade' | 'slip' | 'hand';
 export type Workspace = 'edit' | 'color' | 'audio';
-export type LibraryTab = 'media' | 'text' | 'effects' | 'transitions';
+export type LibraryTab = 'media' | 'text' | 'looks' | 'effects' | 'transitions';
 export type DialogId =
   'export' | 'share' | 'shortcuts' | 'versions' | 'palette' | 'project' | 'profile' | 'attributes' | null;
 
 /** What `Paste attributes…` can be told to paste, each part by itself, in the order it lists them. */
-export const ATTRIBUTE_PARTS = ['grade', 'effects', 'transform', 'mask', 'sound', 'keyframes'] as const;
+export const ATTRIBUTE_PARTS = [
+  'grade',
+  'look',
+  'effects',
+  'transform',
+  'mask',
+  'sound',
+  'keyframes',
+] as const;
 
 /** One of them. The keyframes are those of the other parts that are pasted with them. */
 export type AttributePart = (typeof ATTRIBUTE_PARTS)[number];
@@ -321,8 +329,14 @@ export function readPrefs(stored: string | null): Prefs {
   const name = (value: unknown, initial: string): string =>
     typeof value === 'string' && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(value) ? value : initial;
   // The parts there are, in their order. A list that names none of them is no choice.
-  const parts = (value: unknown): AttributePart[] => {
-    const known = ATTRIBUTE_PARTS.filter((part) => Array.isArray(value) && value.includes(part));
+  const parts = (value: unknown, offered: unknown): AttributePart[] => {
+    const chosen = Array.isArray(value) ? value : [];
+    // Looks came later than the other parts. Whoever has never been asked about them has them with
+    // the effects, which is what they are among on the clip.
+    const asked = Array.isArray(offered) && offered.includes('look');
+    const known = ATTRIBUTE_PARTS.filter((part) =>
+      chosen.includes(part === 'look' && !asked ? 'effects' : part),
+    );
     return known.length ? known : [...ATTRIBUTE_PARTS];
   };
   const scopes = (raw.scopes && typeof raw.scopes === 'object' ? raw.scopes : {}) as Record<string, unknown>;
@@ -333,7 +347,7 @@ export function readPrefs(stored: string | null): Prefs {
     markersFollow: flag(raw.markersFollow, true),
     compoundsFolded: flag(raw.compoundsFolded, false),
     defaultTransition: name(raw.defaultTransition, FIRST_TRANSITION),
-    pasteParts: parts(raw.pasteParts),
+    pasteParts: parts(raw.pasteParts, raw.partsOffered),
     poolSort: POOL_SORTS.find((by) => by === raw.poolSort) ?? 'added',
     leftWidth: size(raw.leftWidth, 320),
     rightWidth: size(raw.rightWidth, 316),
@@ -459,6 +473,7 @@ useUI.subscribe((s) => {
           compoundsFolded: s.compoundsFolded,
           defaultTransition: s.defaultTransition,
           pasteParts: s.pasteParts,
+          partsOffered: ATTRIBUTE_PARTS,
           poolSort: s.poolSort,
           leftWidth: s.leftWidth,
           rightWidth: s.rightWidth,

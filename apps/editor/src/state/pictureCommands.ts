@@ -1,15 +1,35 @@
 /**
  * The commands about the shape of the picture and what lies over it: the frame of the project, how
- * clips fit into it, titles that suit it. They are part of `cmd`, which spreads them in, and take from
+ * clips fit into it, titles that suit it, looks. They are part of `cmd`, which spreads them in, and take from
  * there what they share with the others: this file imports nothing of `commands.ts`.
  */
-import { DEFAULT_TEXT, isCompound, type Clip, type Edit, type ID, type Project } from '@tandem/core';
+import {
+  clipLabel,
+  DEFAULT_TEXT,
+  getLook,
+  isCompound,
+  LOOK_ID,
+  lookOf,
+  type Clip,
+  type Edit,
+  type ID,
+  type Project,
+} from '@tandem/core';
 import { titleFonts } from '@tandem/engine';
 import { titleFor, type TextPreset } from '../features/library/titles';
 import type { Session } from '../session/session';
 import { toast, type ToastAction } from '../ui/core';
 import { unlocked } from './edits';
-import { isFilm } from './looks';
+import {
+  hasOthersForLook,
+  hasPicture,
+  isFilm,
+  lookEdits,
+  lookForAll,
+  lookForAllNotice,
+  lookNotice,
+  lookTargets,
+} from './looks';
 import {
   barsIn,
   filledNotice,
@@ -25,7 +45,7 @@ import {
   type ShapeNews,
   type ShapeOffer,
 } from './shape';
-import { useUI } from './ui';
+import { useUI, type LibraryTab } from './ui';
 
 /** What the commands here have of those they stand among. */
 export interface Shared {
@@ -65,6 +85,18 @@ export function fillWith(s: Session, bars: readonly ID[], fit: Filling): string 
   const r = fitEdits(s.store.root(), bars, fit);
   if (r.edits.length) s.store.commit(r.edits);
   return filledNotice(fit, r.clips, r.locked);
+}
+
+/** The sentence for a look that has nothing to go on. */
+export const NO_CLIP_FOR_LOOK = 'Select a clip, or move the playhead onto one, to give it a look.';
+
+/** Put the keyboard into the search of the library, once the tab that was asked for has been drawn. */
+function focusSearch(tries = 12): void {
+  requestAnimationFrame(() => {
+    const field = document.querySelector<HTMLInputElement>('.lib__search input');
+    if (field) field.focus();
+    else if (tries > 0) focusSearch(tries - 1);
+  });
 }
 
 /** The longest a title waits for its typeface before it is made, in milliseconds. */
@@ -214,6 +246,77 @@ export function pictureCommands(shared: Shared) {
         if (!fonts) put();
         else void Promise.race([fonts, new Promise((done) => setTimeout(done, PATIENCE))]).then(put);
       });
+    },
+
+    /**
+     * Give clips a look, or take theirs off with null: `clipIds`, or else what `lookTargets` finds for
+     * the selection and the playhead. A clip that was only found is selected with it. The notice of
+     * the next look takes the place of this one, since looks are tried one after the other.
+     */
+    applyLook(look: string | null, clipIds?: ID[]): void {
+      editing((s, p) => {
+        if (look !== null && !getLook(look)) return;
+        if (clipIds && !clipIds.some((id) => p.clips[id] && hasPicture(p.clips[id]))) return;
+        const { clips, found, locked } = lookTargets(p, clipIds ?? ui().selection, shared.frame());
+        if (!clips.length) {
+          toast(locked ? shared.locked : NO_CLIP_FOR_LOOK, 'info');
+          return;
+        }
+        const edits = lookEdits(p, clips, look);
+        if (!edits.length) {
+          if (look === null) toast(clips.length > 1 ? 'These clips have no look.' : 'This clip has no look.');
+          return;
+        }
+        s.store.commit(edits);
+        if (found) ui().select(clips);
+        if (look !== null) ui().set({ revealEffects: [LOOK_ID] });
+        const [clip] = clips;
+        const more = look !== null && clips.length === 1 && hasOthersForLook(s.store.get(), clip);
+        toast(
+          lookNotice(look, edits.length, found ? clipLabel(p, p.clips[clip]) : undefined),
+          'success',
+          more
+            ? {
+                label: 'Use for all clips',
+                run: () => {
+                  if (session() === s) this.lookForAll(clip);
+                },
+                // Undone, or another look is on it by now: there is nothing left to pass on.
+                watch: (end) =>
+                  s.store.subscribe(() => {
+                    const now = s.store.get().clips[clip];
+                    if (!now || lookOf(now)?.params.look !== look) end();
+                  }),
+              }
+            : undefined,
+          undefined,
+          'look',
+        );
+      });
+    },
+
+    /** Give every other video, picture and compound clip of the timeline the look of `clipId`, as strong as it is there. */
+    lookForAll(clipId: ID): void {
+      editing((s, p) => {
+        const has = p.clips[clipId] && lookOf(p.clips[clipId]);
+        if (!has?.enabled) return;
+        const r = lookForAll(p, clipId);
+        if (r.edits.length) {
+          s.store.commit(r.edits);
+          // Most of them are not to be seen from here, so what was done can be taken back at once.
+          shared.sayWithUndo(lookForAllNotice(String(has.params.look), r));
+        } else if (r.locked) toast(shared.locked, 'info');
+        else toast('All clips have this look already.', 'info');
+      });
+    },
+
+    /** Open a tab of the library with all it has, and with `typing` go straight to its search. */
+    openLibrary(libraryTab: LibraryTab, typing = false): void {
+      // Only the colour workspace has no library.
+      const workspace = ui().workspace === 'color' ? 'edit' : ui().workspace;
+      ui().set({ workspace, libraryTab, librarySearch: '' });
+      shared.uncover('left');
+      if (typing) focusSearch();
     },
 
     /** Take captions out of a subtitle file, chosen here. */

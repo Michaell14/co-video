@@ -1,7 +1,7 @@
 import { Search } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { EFFECTS, formatTimecode, rootOf, TRANSITIONS } from '@tandem/core';
+import { EFFECTS, formatTimecode, LOOKS, rootOf, TRANSITIONS } from '@tandem/core';
 import { useProject } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { COMMANDS, type Command } from '../../state/shortcuts';
@@ -9,7 +9,7 @@ import { cx, Dialog, Kbd } from '../../ui/core';
 import { useLayer } from '../../ui/layers';
 import { TEXT_PRESETS } from '../library/titles';
 import { find, type Findable } from '../search/find';
-import { asCommand, asEffect, asTitle, asTransition, noMatch } from '../search/things';
+import { asCommand, asEffect, asLook, asTitle, asTransition, noMatch } from '../search/things';
 import { shortcutsFor } from './shortcutList';
 import './palette.css';
 
@@ -24,7 +24,7 @@ interface Item {
 }
 
 /** What is listed only once it is looked for: the things of the library. */
-const LATER = /^(fx|tr|title):/;
+const LATER = /^(look|fx|tr|title):/;
 /** How many are shown: whoever has not found it among these types another word. */
 const MOST = 60;
 
@@ -73,6 +73,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     return [
       ...base,
       ...mk,
+      ...LOOKS.map((l) => thing(asLook(l), 'look', 'Looks', () => cmd.applyLook(l.id))),
       ...EFFECTS.map((e) => thing(asEffect(e), 'effect', 'Effects', () => cmd.applyEffect(e.id))),
       ...TRANSITIONS.map((t) =>
         thing(asTransition(t), 'transition', 'Transitions', () => cmd.applyTransition(t.id)),

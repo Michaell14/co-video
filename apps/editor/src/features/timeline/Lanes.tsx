@@ -1,4 +1,5 @@
 import {
+  Aperture,
   AudioLines,
   Blend,
   CircleAlert,
@@ -35,8 +36,10 @@ import {
   clipEnd,
   clipsOnTrack,
   cutTransitionWindow,
+  effectsOf,
   isRefused,
   LABEL_COLORS,
+  lookOf,
   MAIN,
   maxTransitionDuration,
   missesSound,
@@ -191,6 +194,7 @@ const CHIP_ICONS: Record<ChipId, typeof Film> = {
   uses: Copy,
   linked: Link2,
   effects: Sparkles,
+  look: Aperture,
   graded: Blend,
 };
 
@@ -1662,7 +1666,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     // before this one cuts into a clip, what it would drop lies over that part of the clip, and
     // a modifier pressed there to do something to the clip instead would find no clip.
     const over = clipAt(p, committed, toFrame(x) * ui().ppf, laneY(y), ui().ppf);
-    if (payload.kind === 'effect') {
+    if (payload.kind === 'effect' || payload.kind === 'look') {
       if (!over || over.type === 'audio') return none;
       return { ...none, hint: { clipId: over.id, side: 'all' } };
     }
@@ -1838,6 +1842,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     }
     if (plan.hint) {
       if (payload.kind === 'effect') cmd.applyEffect(payload.type, [plan.hint.clipId]);
+      else if (payload.kind === 'look') cmd.applyLook(payload.look, [plan.hint.clipId]);
       else if (payload.kind === 'transition')
         cmd.applyTransition(payload.type, plan.hint.clipId, plan.hint.side === 'out' ? 'out' : 'in');
       else if (payload.kind === 'asset') {
@@ -2305,6 +2310,11 @@ function clipMenu(p: Project, id: ID, at: MenuAt, editable: boolean): MenuEntry[
       'separator',
       edit({ label: 'Grade only', onSelect: () => cmd.pasteAttributes(['grade']), disabled: !copied?.look }),
       edit({
+        label: 'Look only',
+        onSelect: () => cmd.pasteAttributes(['look', 'keyframes']),
+        disabled: !copied?.look,
+      }),
+      edit({
         label: 'Effects only',
         onSelect: () => cmd.pasteAttributes(['effects', 'keyframes']),
         disabled: !copied?.look,
@@ -2691,7 +2701,8 @@ const ClipView = memo(function ClipView({
   // The least a transition is drawn at, so it can be grabbed. On a short clip that would leave
   // nothing of the clip itself to take hold of, so there it gives way.
   const grip = Math.min(6, w * 0.3);
-  const fx = clip.effects.length > 0;
+  const effects = effectsOf(clip).length;
+  const look = lookOf(clip);
   const graded = !!clip.grade && clip.grade.enabled;
   // A page with no decoder at all is not said to lack the one this file needs.
   const gap = undecodable ? decoderGap(clip.type === 'audio' ? 'audio' : 'video') : null;
@@ -2838,10 +2849,11 @@ const ClipView = memo(function ClipView({
             </span>
           )}
           {graded && <Blend className="clip__flag" />}
-          {fx && (
+          {look?.enabled && <Aperture className="clip__flag" />}
+          {effects > 0 && (
             <span className="clip__chip">
               <Sparkles />
-              {clip.effects.length}
+              {effects}
             </span>
           )}
         </div>

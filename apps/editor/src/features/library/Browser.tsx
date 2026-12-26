@@ -9,6 +9,7 @@ import { countIn, SEARCHED, type SearchedTab } from '../search/things';
 /** The tabs as the way on to them names them. */
 const TAB_NAMES: Record<SearchedTab, string> = {
   text: 'Titles',
+  looks: 'Looks',
   effects: 'Effects',
   transitions: 'Transitions',
 };

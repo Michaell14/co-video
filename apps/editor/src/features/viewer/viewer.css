@@ -289,6 +289,39 @@ textarea.title-edit::selection {
   background: color-mix(in srgb, var(--accent-ink) 32%, transparent);
 }
 
+/* The look that is being tried on: in the lower left corner, above the transport bar. It stays there
+   when the stage scrolls. */
+.viewer__trying {
+  position: absolute;
+  left: 8px;
+  bottom: 52px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 16px);
+  height: 24px;
+  padding: 0 9px 0 7px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--bg-0) 78%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--fg-1);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}
+.viewer__trying svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--accent);
+}
+.viewer__trying span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Which compound clip the viewer shows. It lies in the margin a fitted frame leaves above itself,
    low enough to clear a handle on the frame's corner, and ends before the middle, where the handle
    that turns a clip stands. */

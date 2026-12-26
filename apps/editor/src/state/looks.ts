@@ -49,8 +49,9 @@ export function lookTargets(p: Project, selection: readonly ID[], frame: number)
   const seen = clipsAtFrame(p, pictureFrame(p, frame)).filter(
     (c) => hasPicture(c) && c.enabled && !p.tracks[c.trackId]?.hidden,
   );
-  const open = seen.filter(free);
-  const clip = open.find(isFilm) ?? open[0];
+  // Where the film is there and its tracks are locked, the title over it is still not what is meant.
+  const meant = seen.some(isFilm) ? seen.filter(isFilm) : seen;
+  const clip = meant.find(free);
   return { clips: clip ? [clip.id] : [], found: true, locked: !clip && seen.length > 0 };
 }
 
@@ -78,13 +79,11 @@ export function lookEdits(p: Project, ids: readonly ID[], look: string | null): 
   return patches(p, ids, (clip) => withLook(clip, look));
 }
 
-/** The edits that switch the look of clips on or off. It stays theirs, and as strong as it was. */
-export function lookSwitchEdits(p: Project, ids: readonly ID[], on: boolean): Edit[] {
-  return patches(p, ids, (clip) => {
-    const has = lookOf(clip);
-    if (!has || has.enabled === on) return {};
-    return { effects: clip.effects.map((e) => (e === has ? { ...e, enabled: on } : e)) };
-  });
+/** What switches the look of a clip on or off. It stays its own, and as strong as it was. */
+export function lookSwitched(clip: Clip, on: boolean): Partial<Clip> {
+  const has = lookOf(clip);
+  if (!has || has.enabled === on) return {};
+  return { effects: clip.effects.map((e) => (e === has ? { ...e, enabled: on } : e)) };
 }
 
 /**
@@ -128,11 +127,14 @@ function patches(p: Project, ids: readonly ID[], patch: (clip: Clip) => Partial<
 /** What a look is called. One that came with a newer version of the editor has no name here. */
 export const lookName = (id: string): string => getLook(id)?.name ?? 'A newer look';
 
-/** What is told once `clips` clips were given the look `look`, or were freed of theirs with null. */
-export function lookNotice(look: string | null, clips: number): string {
-  const many = clips > 1;
-  if (look === null) return many ? `Look removed from ${clips} clips` : 'Look removed';
-  return many ? `${lookName(look)} added to ${clips} clips` : `${lookName(look)} added`;
+/**
+ * What is told once `clips` clips were given the look `look`, or were freed of theirs with null. The
+ * one clip that was not selected but found under the playhead is named, by `found`.
+ */
+export function lookNotice(look: string | null, clips: number, found?: string): string {
+  const which = clips > 1 ? `${clips} clips` : found && `“${found}”`;
+  if (look === null) return which ? `Look removed from ${which}` : 'Look removed';
+  return which ? `${lookName(look)} added to ${which}` : `${lookName(look)} added`;
 }
 
 /** What is told once a look went on the other clips, by what `lookForAll` answered. */

@@ -5,8 +5,12 @@ import {
   ASSET_DEFAULTS,
   DEFAULT_TEXT,
   emptyProject,
+  LOOK_AMOUNT_PATH,
+  lookOf,
+  lookStrength,
   makeClip,
   makeTrack,
+  writeProp,
   type Asset,
   type Clip,
   type Edit,
@@ -18,6 +22,7 @@ import { captionEdge, letterShare } from '@tandem/engine';
 import { fakeType } from '../../../packages/engine/test/fake-type';
 import { TEXT_PRESETS } from '../src/features/library/titles';
 import { cmd, LOCKED_TRACK } from '../src/state/commands';
+import { NO_CLIP_FOR_LOOK } from '../src/state/pictureCommands';
 import { useUI } from '../src/state/ui';
 import { toast, type ToastAction } from '../src/ui/core';
 import { staged, storeOf } from './compound-stage';
@@ -257,5 +262,108 @@ describe('titles', () => {
     cmd.addShape({ kind: 'star' });
     const { w, h } = Object.values(store.get().clips)[0].shape!;
     expect(w * TALL.width).toBeCloseTo(h * TALL.height, 0);
+  });
+});
+
+describe('looks', () => {
+  /** Two shots after one another, a third on a locked track, and a title over the first. */
+  const film = (): ProjectStore =>
+    storeOf(
+      applyEdits(
+        project([
+          shot('one'),
+          shot('two', 60),
+          shot('kept', 0, { name: 'Kept' }, 'v3'),
+          title('t', 'The sea', 0.12),
+        ]),
+        [
+          { op: 'updateTrack', id: 'v3', patch: { locked: true, hidden: true } },
+          { op: 'updateClip', id: 'one', patch: { name: 'beach.mp4' } },
+        ],
+      ),
+    );
+  const looks = (store: ProjectStore): (string | null)[] =>
+    ['one', 'two', 'kept', 't'].map((id) => {
+      const inst = lookOf(store.get().clips[id]);
+      return inst ? `${inst.params.look as string} ${lookStrength(inst)}` : null;
+    });
+
+  it('go on the film under the playhead when nothing is selected, which is selected and named', () => {
+    const store = film();
+    open(store, 10);
+    cmd.applyLook('goldenHour');
+    expect(looks(store)).toEqual(['goldenHour 1', null, null, null]);
+    expect(said()).toEqual(['Golden Hour added to “beach.mp4”']);
+    expect(useUI.getState()).toMatchObject({ selection: ['one'], revealEffects: ['look'] });
+
+    // The same one again is nothing, and none of it is said.
+    cmd.applyLook('goldenHour');
+    expect(said()).toHaveLength(1);
+    cmd.applyLook(null);
+    expect(looks(store)).toEqual([null, null, null, null]);
+    expect(said().at(-1)).toBe('Look removed');
+    cmd.applyLook(null);
+    expect(said().at(-1)).toBe('This clip has no look.');
+    store.undo();
+    expect(looks(store)[0]).toBe('goldenHour 1');
+  });
+
+  it('offer to go on all clips after one has it, for as long as it has it', () => {
+    const store = film();
+    open(store);
+    select('one');
+    cmd.applyLook('winter');
+    expect(offered().label).toBe('Use for all clips');
+    const end = vi.fn();
+    offered().watch!(end);
+    store.commit([
+      { op: 'updateClip', id: 'one', patch: writeProp(store.get().clips.one, LOOK_AMOUNT_PATH, 0.5, 0) },
+    ]);
+    expect(end).not.toHaveBeenCalled();
+    offered().run();
+    // The title is not part of the film, and a locked track keeps what it has.
+    expect(looks(store)).toEqual(['winter 0.5', 'winter 0.5', null, null]);
+    expect(said().at(-1)).toBe('Winter is now on 2 clips. 1 more is on a locked track and stays as it is.');
+    expect(offered().label).toBe('Undo');
+    offered().run();
+    expect(looks(store)).toEqual(['winter 0.5', null, null, null]);
+    cmd.applyLook('vivid');
+    expect(end).toHaveBeenCalled();
+
+    // With both selected there is nobody left to give it to.
+    select('one', 'two');
+    cmd.applyLook('silver');
+    expect(notices().at(-1)!.slice(0, 3)).toEqual(['Silver added to 2 clips', 'success', undefined]);
+  });
+
+  it('go on nothing that is locked or sound, and not at all for somebody who may only look', () => {
+    const store = film();
+    open(store, 500);
+    cmd.applyLook('winter');
+    expect(said()).toEqual([NO_CLIP_FOR_LOOK]);
+    select('kept');
+    cmd.applyLook('winter');
+    expect(said().at(-1)).toBe(LOCKED_TRACK);
+    cmd.applyLook('from-tomorrow');
+    cmd.applyLook('winter', ['gone']);
+    expect(said()).toHaveLength(2);
+    expect(looks(store)).toEqual([null, null, null, null]);
+
+    open(store, 0, 'viewer');
+    select('one');
+    cmd.applyLook('winter');
+    cmd.lookForAll('one');
+    expect(looks(store)).toEqual([null, null, null, null]);
+  });
+
+  it('are browsed from any workspace, with all of them to be seen', () => {
+    vi.stubGlobal('window', { innerWidth: 1366, innerHeight: 650 });
+    open(film());
+    useUI.getState().set({ workspace: 'color', librarySearch: 'spin', libraryTab: 'effects' });
+    cmd.openLibrary('looks');
+    expect(useUI.getState()).toMatchObject({ workspace: 'edit', librarySearch: '', libraryTab: 'looks' });
+    useUI.getState().set({ workspace: 'audio' });
+    cmd.openLibrary('effects');
+    expect(useUI.getState().workspace).toBe('audio');
   });
 });

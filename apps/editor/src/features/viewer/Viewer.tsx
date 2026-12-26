@@ -107,6 +107,7 @@ import {
 } from './sourceMarks';
 import { SourceTransport } from './sourceTransport';
 import { TitleEditor } from './TitleEditor';
+import { Trying } from './Trying';
 import { useFollowed } from './useFollowed';
 import './viewer.css';
 
@@ -224,6 +225,7 @@ export function Viewer() {
       </div>
       {/* Beside the stage, not in it: the stage scrolls when the picture is larger than it. */}
       {!sourceAsset && <InsideChip />}
+      <Trying />
       <Transport />
     </div>
   );

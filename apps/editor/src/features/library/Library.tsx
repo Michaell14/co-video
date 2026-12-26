@@ -1,4 +1,5 @@
 import {
+  Aperture,
   ArrowDownNarrowWide,
   AudioLines,
   Blend,
@@ -83,15 +84,21 @@ import {
 import { CompoundCard } from './CompoundCard';
 import { compoundsOf, hasUnused, type PoolCompound } from './compounds';
 import { EffectsBrowser, Titles, TransitionsBrowser } from './Browsers';
+import { LooksBrowser } from './Looks';
 import { TileGrid, tilesIn } from './TileGrid';
 import './library.css';
 
 const TABS: { id: LibraryTab; label: string; icon: typeof Film }[] = [
   { id: 'media', label: 'Media', icon: Film },
   { id: 'text', label: 'Titles', icon: Type },
+  { id: 'looks', label: 'Looks', icon: Aperture },
   { id: 'effects', label: 'Effects', icon: Sparkles },
   { id: 'transitions', label: 'Transitions', icon: Blend },
 ];
+
+/** How the row of tabs is drawn, by the class it wears: from the widest to the narrowest. */
+const STAGES = ['', 'tabs--words', 'tabs--compact'] as const;
+type Stage = (typeof STAGES)[number];
 
 /** Go to a tab to see all it has. The way on from a search keeps what was typed: see `LeadsOn`. */
 const openTab = (libraryTab: LibraryTab): void => {
@@ -104,8 +111,9 @@ export function Library() {
   const headRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
   const [ink, setInk] = useState({ x: 0, w: 0 });
-  // In a panel too narrow for four labels, only the open tab keeps its own.
-  const [compact, setCompact] = useState(false);
+  // What the panel has room for: the labels with their icons, the labels, or the icons and the
+  // label of the open tab.
+  const [stage, setStage] = useState<Stage>('');
   const id = useId();
   // A tile on its way to the timeline passes over the others: they stay as they are meanwhile.
   const dragging = useDrag((d) => d.payload !== null);
@@ -114,21 +122,27 @@ export function Library() {
     const tabs = tabsRef.current;
     if (!head || !tabs) return;
     const fit = () => {
-      // With every label showing, the row is as wide as it needs to be. A folded row is unfolded
-      // for the measurement, within this one layout pass: what it needed when it folded may no
-      // longer hold, since the labels are set in a font that can arrive after them.
-      const folded = tabs.classList.contains('tabs--compact');
-      if (folded) tabs.classList.remove('tabs--compact');
-      const fullWidth = tabs.scrollWidth;
-      if (folded) tabs.classList.add('tabs--compact');
       const style = getComputedStyle(head);
       const room = head.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-      setCompact(fullWidth > room);
+      // The first stage that fits, each tried on the row itself within this one layout pass: what a
+      // row needed earlier may no longer hold, since the labels are set in a font that can arrive
+      // after them. The last one has to do, whatever the room.
+      const was = STAGES.filter((s) => s && tabs.classList.contains(s));
+      const wear = (s: Stage): void => {
+        for (const other of STAGES) if (other) tabs.classList.toggle(other, other === s);
+      };
+      const fits =
+        STAGES.find((s) => {
+          wear(s);
+          return tabs.scrollWidth <= room;
+        }) ?? 'tabs--compact';
       const el = tabs.querySelector<HTMLElement>('[aria-selected="true"]');
       if (el) {
         const next = { x: el.offsetLeft, w: el.offsetWidth };
         setInk((prev) => (prev.x === next.x && prev.w === next.w ? prev : next));
       }
+      wear(was[0] ?? '');
+      setStage(fits);
     };
     fit();
     // The panel is resized by its splitter and by the window, and labels change width with the font.
@@ -141,7 +155,7 @@ export function Library() {
     <>
       <div className="panel__head" ref={headRef}>
         <div
-          className={cx('tabs lib__tabs', compact && 'tabs--compact')}
+          className={cx('tabs lib__tabs', stage)}
           role="tablist"
           aria-label="Library"
           ref={tabsRef}
@@ -151,7 +165,7 @@ export function Library() {
             // A tab folded down to its icon names itself on hover and under the keyboard. The
             // handlers that take the name away stay on, so it cannot outlive the fold.
             const name = tip(t.label);
-            const folded = compact && tab !== t.id;
+            const folded = stage === 'tabs--compact' && tab !== t.id;
             return (
               <button
                 key={t.id}
@@ -187,6 +201,7 @@ export function Library() {
       >
         {tab === 'media' && <MediaPool />}
         {tab === 'text' && <Titles />}
+        {tab === 'looks' && <LooksBrowser />}
         {tab === 'effects' && <EffectsBrowser />}
         {tab === 'transitions' && <TransitionsBrowser />}
       </div>

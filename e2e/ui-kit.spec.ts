@@ -1435,7 +1435,7 @@ test.describe('tooltips', () => {
     await effect.hover();
     await expect(tooltip).toBeVisible();
     const said = (await tooltip.textContent())!;
-    await page.locator('.fx-grid').evaluate((el) => (el.scrollTop += 60));
+    await page.locator('.lib__scroll').evaluate((el) => (el.scrollTop += 60));
     await expect(page.locator('.tooltip', { hasText: said })).toHaveCount(0);
 
     // A key pressed, and the window losing the keyboard.
@@ -1455,7 +1455,7 @@ test.describe('tooltips', () => {
     await rest();
     await home.hover();
     await expect(tooltip).toBeVisible();
-    await page.locator('.fx-grid').evaluate(
+    await page.locator('.lib__scroll').evaluate(
       (el) =>
         new Promise<void>((scrolled) => {
           el.addEventListener('scroll', () => scrolled(), { once: true });

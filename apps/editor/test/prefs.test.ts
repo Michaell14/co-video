@@ -7,7 +7,7 @@ const FIRST_VISIT = {
   linkedSelection: true,
   markersFollow: true,
   rippleMode: false,
-  pasteParts: ['grade', 'effects', 'transform', 'mask', 'sound', 'keyframes'],
+  pasteParts: ['grade', 'look', 'effects', 'transform', 'mask', 'sound', 'keyframes'],
   poolSort: 'added',
   compoundsFolded: false,
   defaultTransition: 'crossDissolve',
@@ -74,6 +74,15 @@ describe('stored interface preferences', () => {
       'grade',
       'keyframes',
     ]);
+  });
+
+  it('have looks among the parts for whoever chose effects before looks were a part', () => {
+    const chosen = (offered: string): string[] =>
+      readPrefs(`{"pasteParts": ["grade", "effects"]${offered}}`).pasteParts;
+    expect(chosen('')).toEqual(['grade', 'look', 'effects']);
+    // Whoever has been asked and left them out did not want them.
+    expect(chosen(', "partsOffered": ["grade", "look", "effects"]')).toEqual(['grade', 'effects']);
+    expect(readPrefs('{"pasteParts": ["grade"]}').pasteParts).toEqual(['grade']);
   });
 
   it('replace a default transition that is not the name of one', () => {

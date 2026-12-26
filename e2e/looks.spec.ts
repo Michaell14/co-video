@@ -241,13 +241,271 @@ test.describe('titles in an upright frame', () => {
   });
 });
 
+const look = (page: Page, name: string): Locator =>
+  page.getByRole('group', { name: 'Looks' }).getByRole('button', { name, exact: true });
+/** The looks of the clips with a picture, in their order on the timeline, and how strong each is. */
+const looks = (page: Page): Promise<string[]> =>
+  editor(page, ({ session }) =>
+    (Object.values(session.store.get().clips) as any[])
+      .filter((c) => c.type !== 'audio')
+      .sort((a, b) => a.start - b.start)
+      .map((c) => {
+        const inst = c.effects.find((e: any) => e.id === 'look');
+        const { look, amount } = inst?.params ?? {};
+        return !inst ? '' : amount === 1 ? look : `${look} ${Math.round(amount * 100)}`;
+      }),
+  );
+/** How colourful the picture in the viewer is, from 0 for shades of grey. */
+const colour = (page: Page): Promise<number> =>
+  page.evaluate(async () => {
+    const read = await (window as any).tandem.session.player.readScope(48);
+    if (!read) return -1;
+    const data = read.data as Uint8ClampedArray;
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 4)
+      sum += Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]);
+    return sum / (data.length / 4);
+  });
+/** What the document has got from everybody so far. */
+const written = (page: Page): Promise<string> =>
+  editor(page, ({ session }) =>
+    JSON.stringify(
+      [...session.doc.store.clients].map(([id, items]: any) => [id, items.at(-1).id.clock]).sort(),
+    ),
+  );
+const away = (page: Page): Promise<void> => page.mouse.move(700, 640);
+
+test.describe('looks', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await sample(page);
+    await tab(page, 'Looks').click();
+  });
+
+  test('are found by what they are like, put on the film with a press, and taken back', async ({ page }) => {
+    const errors = trackErrors(page);
+    await expect(look(page, 'Original')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByLabel('Search looks').fill('vintage');
+    await expect(page.getByRole('status').filter({ hasText: /^5 looks$/ })).toHaveCount(1);
+    await expect(look(page, 'Original')).toHaveCount(0);
+    // Nothing is selected. The title lies over the clip, and it is the film that is meant.
+    await look(page, 'Seventies').click();
+    expect(await looks(page)).toEqual(['seventies', '', '', '']);
+    await expect(toast(page, 'Seventies added to “dusk.mp4”')).toBeVisible();
+    await expect(look(page, 'Seventies')).toHaveAttribute('aria-pressed', 'true');
+    const section = inspector(page).locator('.section', {
+      has: page.getByRole('button', { name: 'Look', exact: true }),
+    });
+    await expect(section.getByRole('button', { name: 'Look Seventies' })).toBeInViewport();
+    // It is not one of the effects, which are counted.
+    await expect(page.locator('.clip', { hasText: 'dusk' }).locator('.clip__chip')).toHaveText('1');
+
+    // The next one takes its place, on the clip and in the notice, and keeps the strength.
+    const strength = page.locator('.lib__strength').getByRole('textbox', { name: 'Strength' });
+    await strength.fill('40');
+    await page.keyboard.press('Enter');
+    await page.getByLabel('Search looks').fill('');
+    await look(page, 'Winter').click();
+    expect(await looks(page)).toEqual(['winter 40', '', '', '']);
+    await expect(toast(page, 'Winter added')).toBeVisible();
+    await expect(toast(page, 'Seventies')).toHaveCount(0);
+
+    await undo(page);
+    await expect(toast(page, 'Winter added')).toHaveCount(0);
+    await undo(page);
+    await undo(page);
+    expect(await looks(page)).toEqual(['', '', '', '']);
+    await expect(look(page, 'Original')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.lib__strength')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('are chosen with the keyboard alone', async ({ page }) => {
+    await palette(page, 'filter', 'Browse looks');
+    await expect(page.getByLabel('Search looks')).toBeFocused();
+    await page.keyboard.type('black and white');
+    await expect(page.getByRole('status').filter({ hasText: /^3 looks$/ })).toHaveCount(1);
+    const first = look(page, 'Classic Black & White');
+    for (let i = 0; i < 9 && !(await first.evaluate((el) => el === document.activeElement)); i++)
+      await page.keyboard.press('Tab');
+    await expect(first).toBeFocused();
+    // The keyboard resting on a tile tries it on, and Escape has that over and nothing else.
+    const plain = await colour(page);
+    await expect(page.locator('.viewer__trying')).toHaveText('Trying Classic Black & White');
+    await expect.poll(() => colour(page)).toBeLessThan(plain / 4);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.viewer__trying')).toHaveCount(0);
+    await expect(first).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');
+    expect(await looks(page)).toEqual(['boldMono', '', '', '']);
+    await palette(page, 'no filter', 'Remove the look');
+    expect(await looks(page)).toEqual(['', '', '', '']);
+    await expect(toast(page, 'Look removed')).toBeVisible();
+  });
+
+  test('are tried on under the pointer, on this screen and nowhere else', async ({ page }) => {
+    await expect.poll(() => colour(page)).toBeGreaterThan(20);
+    const plain = await colour(page);
+    const before = await written(page);
+    await page.locator('.clip', { hasText: 'dusk' }).click();
+    const grey = look(page, 'Silver');
+    await look(page, 'Bold Black & White').hover();
+    const label = page.locator('.viewer__trying');
+    await expect(label).toHaveText('Trying Bold Black & White');
+    await expect.poll(() => colour(page)).toBeLessThan(plain / 4);
+    await grey.hover();
+    await expect(label).toHaveText('Trying Silver');
+    await away(page);
+    await expect(label).toHaveCount(0);
+    await expect.poll(async () => Math.abs((await colour(page)) - plain)).toBeLessThan(1);
+
+    // Whoever selects something else, or drags the tile away, is done trying.
+    await grey.hover();
+    await expect(label).toBeVisible();
+    await page.evaluate(() => (window as any).tandem.ui.getState().clearSelection());
+    await expect(label).toHaveCount(0);
+    await away(page);
+    await grey.hover();
+    await expect(label).toBeVisible();
+    await page.mouse.down();
+    await page.mouse.move(500, 300, { steps: 4 });
+    await expect(label).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    // A clip that is not in the frame cannot show it, and the label says what to do.
+    await page.locator('.clip', { hasText: 'aurora' }).click();
+    await look(page, 'Winter').hover();
+    await expect(label).toHaveText('Move the playhead onto the clip to see the look.');
+    await tab(page, 'Effects').click();
+    await expect(label).toHaveCount(0);
+    expect(await written(page)).toBe(before);
+  });
+
+  test('come back after the graphics card was lost while one was tried on', async ({ page }) => {
+    await allDrawn(page);
+    await look(page, 'Bold Black & White').hover();
+    await expect(page.locator('.viewer__trying')).toBeVisible();
+    await page.evaluate(() => {
+      const { player } = (window as any).tandem.session;
+      const lose = player.compositor.gl.getExtension('WEBGL_lose_context');
+      lose.loseContext();
+      setTimeout(() => lose.restoreContext(), 300);
+    });
+    await expect.poll(() => editor(page, ({ session }) => session.player.contextLost)).toBe(false);
+    await expect.poll(() => colour(page)).toBeGreaterThanOrEqual(0);
+    // Still tried on, on the new one.
+    await expect.poll(() => colour(page)).toBeLessThan(5);
+    await away(page);
+    await expect.poll(() => colour(page), { timeout: 20_000 }).toBeGreaterThan(20);
+  });
+
+  test('go on all clips from the notice, except where a track is locked', async ({ page }) => {
+    await page.locator('.clip', { hasText: 'fractal' }).click();
+    await look(page, 'Golden Hour').click();
+    expect(await looks(page)).toEqual(['', '', 'goldenHour', '']);
+    await toast(page, 'Golden Hour added').getByRole('button', { name: 'Use for all clips' }).click();
+    // The title is not part of the film.
+    expect(await looks(page)).toEqual(['goldenHour', '', 'goldenHour', 'goldenHour']);
+    const told = toast(page, 'Golden Hour is now on all 3 clips.');
+    await told.getByRole('button', { name: 'Undo' }).click();
+    expect(await looks(page)).toEqual(['', '', 'goldenHour', '']);
+
+    // Several clips at once, which have different looks: none is pressed until they have the same.
+    await page.locator('.clip', { hasText: 'aurora' }).click({ modifiers: ['Shift'] });
+    await expect(page.locator('.fx[aria-pressed="true"]')).toHaveCount(0);
+    await expect(inspector(page).getByRole('button', { name: 'Look Mixed' })).toHaveCount(1);
+    await look(page, 'Winter').click();
+    await expect(toast(page, 'Winter added to 2 clips')).toBeVisible();
+    await expect(look(page, 'Winter')).toHaveAttribute('aria-pressed', 'true');
+    expect(await looks(page)).toEqual(['', '', 'winter', 'winter']);
+
+    await page.evaluate(() => {
+      const { session } = (window as any).tandem;
+      const p = session.store.get();
+      const { trackId } = (Object.values(p.clips) as any[]).find((c) => c.type === 'video');
+      session.store.commit([{ op: 'updateTrack', id: trackId, patch: { locked: true } }]);
+    });
+    await look(page, 'Vivid').click();
+    await expect(toast(page, 'locked')).toBeVisible();
+    expect(await looks(page)).toEqual(['', '', 'winter', 'winter']);
+  });
+
+  test('are dropped on the clip they are for, and lie over the grade in the colour workspace', async ({
+    page,
+  }) => {
+    const from = (await look(page, 'Vivid').boundingBox())!;
+    const onto = (await page.locator('.clip', { hasText: 'aurora' }).boundingBox())!;
+    await page.mouse.move(from.x + 20, from.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(onto.x + 60, onto.y + 30, { steps: 8 });
+    await page.mouse.up();
+    expect(await looks(page)).toEqual(['', '', '', 'vivid']);
+    await page.locator('.clip', { hasText: 'aurora' }).click();
+    await page.getByRole('button', { name: 'Open in Colour workspace' }).click();
+    const line = page.locator('.color__look');
+    await expect(line).toContainText('Vivid lies over this grade.');
+    await line.getByRole('switch', { name: 'Look on or off' }).click();
+    await expect(line).toContainText('Vivid is switched off.');
+    const off = await editor(page, ({ session }) =>
+      (Object.values(session.store.get().clips) as any[])
+        .flatMap((c) => c.effects)
+        .filter((e: any) => e.type === 'look')
+        .map((e: any) => e.enabled),
+    );
+    expect(off).toEqual([false]);
+  });
+
+  test('may be tried on by whoever may only look, and a press says why no more is possible', async ({
+    page,
+    browser,
+  }) => {
+    const link: string = await page.evaluate(() => (window as any).tandem.session.inviteLink('viewer'));
+    const context = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+    const guest = await context.newPage();
+    await noReloads(guest);
+    await guest.goto(link);
+    await expect(guest.locator('.clip')).toHaveCount(5, { timeout: 30_000 });
+    await tab(guest, 'Looks').click();
+    // The film begins with a fade, and a black picture would tell nothing.
+    await guest.evaluate(() => (window as any).tandem.cmd.seek(40));
+    await expect.poll(() => colour(guest), { timeout: 30_000 }).toBeGreaterThan(20);
+    const before = await written(guest);
+    await look(guest, 'Bold Black & White').hover();
+    await expect(guest.locator('.viewer__trying')).toBeVisible();
+    await expect.poll(() => colour(guest)).toBeLessThan(5);
+    await look(guest, 'Bold Black & White').click();
+    await expect(guest.locator('.toast')).toHaveCount(1);
+    expect(await written(guest)).toBe(before);
+    expect(await looks(page)).toEqual(['', '', '', '']);
+    await context.close();
+  });
+});
+
 test.describe('library', () => {
+  test('has a tab for looks, and none of the five is cut off in a narrow panel', async ({ page }) => {
+    await newProject(page);
+    const names = ['Media', 'Titles', 'Looks', 'Effects', 'Transitions'];
+    for (const width of [240, 320, 420]) {
+      await page.evaluate((leftWidth) => (window as any).tandem.ui.getState().set({ leftWidth }), width);
+      for (const name of names) {
+        await tab(page, name).click();
+        const head = (await page.locator('.panel__head', { has: tab(page, 'Media') }).boundingBox())!;
+        for (const other of names) {
+          const box = (await tab(page, other).boundingBox())!;
+          expect(box.width, `${other} at ${width}`).toBeGreaterThan(20);
+          expect(box.x + box.width, `${other} at ${width}`).toBeLessThanOrEqual(head.x + head.width);
+        }
+      }
+    }
+  });
+
   test('draws the tiles that are on the screen, and each of them once', async ({ page }) => {
     const errors = trackErrors(page);
     await page.setViewportSize({ width: 1366, height: 650 });
     await newProject(page);
     await tab(page, 'Effects').click();
-    const grid = page.locator('.fx-grid');
+    const grid = page.locator('.lib__scroll');
     const all = await grid.locator('.fx').count();
     const first = await allDrawn(page);
     expect(first).toBeLessThan(all / 2);

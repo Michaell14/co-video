@@ -16,10 +16,13 @@ import {
   lookForAll,
   lookForAllNotice,
   lookNotice,
-  lookSwitchEdits,
+  lookSwitched,
   lookTargets,
   sharedLook,
 } from '../src/state/looks';
+
+const switched = (p: Project, id: string, on: boolean): Project =>
+  applyEdits(p, [{ op: 'updateClip', id, patch: lookSwitched(p.clips[id], on) }]);
 
 /**
  * From the top: a title over the first clip, a logo, an adjustment layer, two videos one after the
@@ -100,11 +103,10 @@ describe('the clips a look goes on', () => {
       locked: false,
     });
     expect(lookTargets(lock(p, below.id), ['one'], 0)).toEqual({ clips: [], found: false, locked: true });
-    expect(lookTargets(lock(p, below.id, layer.id), [], 150)).toEqual({
-      clips: [],
-      found: true,
-      locked: true,
-    });
+    const nothing = { clips: [], found: true, locked: true };
+    expect(lookTargets(lock(p, below.id, layer.id), [], 150)).toEqual(nothing);
+    // The title over a locked film is not what somebody means either.
+    expect(lookTargets(lock(p, below.id), [], 10)).toEqual(nothing);
   });
 });
 
@@ -138,12 +140,13 @@ describe('switching a look off', () => {
   it('leaves it and its strength on the clip, and writes only where something changes', () => {
     const { p } = film();
     const given = applyEdits(p, lookEdits(p, ['one', 'two'], 'winter'));
-    const off = applyEdits(given, lookSwitchEdits(given, ['one', 'title', 'gone'], false));
+    const off = switched(given, 'one', false);
     expect(looks(off)).toEqual(['winter', 'winter', null, null, null]);
     expect([off.clips.one, off.clips.two].map((c) => lookOf(c)!.enabled)).toEqual([false, true]);
-    expect(lookSwitchEdits(off, ['one', 'title'], false)).toEqual([]);
-    expect(applyEdits(off, lookSwitchEdits(off, ['one', 'two'], true)).clips).toEqual(given.clips);
-    expect(lookSwitchEdits(off, ['one', 'two'], true)).toHaveLength(1);
+    expect(lookSwitched(off.clips.one, false)).toEqual({});
+    expect(lookSwitched(off.clips.title, false)).toEqual({});
+    expect(lookSwitched(off.clips.two, true)).toEqual({});
+    expect(switched(off, 'one', true).clips).toEqual(given.clips);
   });
 });
 
@@ -154,6 +157,9 @@ describe('what is said of it', () => {
     expect(lookNotice(null, 1)).toBe('Look removed');
     expect(lookNotice(null, 2)).toBe('Look removed from 2 clips');
     expect(lookNotice('from-tomorrow', 1)).toBe('A newer look added');
+    // One that nobody had selected is named.
+    expect(lookNotice('goldenHour', 1, 'beach.mp4')).toBe('Golden Hour added to “beach.mp4”');
+    expect(lookNotice(null, 1, 'beach.mp4')).toBe('Look removed from “beach.mp4”');
   });
 
   it('says "all" only when none was left out', () => {
@@ -205,7 +211,7 @@ describe('one look for all clips', () => {
     expect(lookForAll(p, 'gone').edits).toEqual([]);
     // Nor from one whose look is switched off: the others would show what it does not.
     const given = applyEdits(p, lookEdits(p, ['one'], 'winter'));
-    const off = applyEdits(given, lookSwitchEdits(given, ['one'], false));
+    const off = switched(given, 'one', false);
     expect(lookForAll(off, 'one')).toEqual({ edits: [], clips: 0, locked: 0 });
     expect(hasOthersForLook(off, 'one')).toBe(false);
   });

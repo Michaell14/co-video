@@ -23,6 +23,8 @@ export type DragPayload =
    */
   | { kind: 'files'; files: File[]; types: string[] }
   | { kind: 'effect'; type: string }
+  /** A look, or none in place of the one a clip has. */
+  | { kind: 'look'; look: string | null }
   | { kind: 'transition'; type: string }
   /** A title, with where it stands and what else its clip begins with. */
   | { kind: 'text'; text: Partial<TextProps>; init: Partial<Clip> }

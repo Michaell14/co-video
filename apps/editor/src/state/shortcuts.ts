@@ -114,6 +114,13 @@ const PICTURE_COMMANDS: Command[] = [
     group: 'Picture',
     run: () => cmd.fitAll('blur'),
   },
+  {
+    id: 'open-looks',
+    title: 'Browse looks',
+    group: 'Picture',
+    run: () => cmd.openLibrary('looks', true),
+  },
+  { id: 'look-none', title: 'Remove the look', group: 'Picture', run: () => cmd.applyLook(null) },
 ];
 
 export const COMMANDS: Command[] = [

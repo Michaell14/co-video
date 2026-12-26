@@ -1870,6 +1870,8 @@ export interface Toast {
   action?: ToastAction;
   /** It stays until this has come, and for its usual time from then on. */
   until?: Promise<void>;
+  /** What it is about, where only the last word on that counts: it takes the place of the one before it. */
+  about?: string;
 }
 
 let pushToast: (t: Toast) => void = () => {};
@@ -1880,8 +1882,9 @@ export function toast(
   kind: Toast['kind'] = 'info',
   action?: Toast['action'],
   until?: Toast['until'],
+  about?: string,
 ): void {
-  pushToast({ id: ++toastId, kind, text, action, until });
+  pushToast({ id: ++toastId, kind, text, action, until, about });
 }
 
 if (typeof window !== 'undefined') guardTyping((text, until) => toast(text, 'info', undefined, until));
@@ -2023,11 +2026,9 @@ export function ToastLayer() {
   useEffect(() => {
     // An offer that is made again takes the place of the earlier one: two buttons with the same
     // words would leave a person guessing which of them is about now.
-    pushToast = (t) =>
-      setList((l) => [
-        ...l.filter((other) => !(other.action && t.action && other.text === t.text)).slice(-3),
-        t,
-      ]);
+    const outdated = (other: Toast, t: Toast): boolean =>
+      (!!t.about && other.about === t.about) || (!!other.action && !!t.action && other.text === t.text);
+    pushToast = (t) => setList((l) => [...l.filter((other) => !outdated(other, t)).slice(-3), t]);
     return () => {
       pushToast = () => {};
     };

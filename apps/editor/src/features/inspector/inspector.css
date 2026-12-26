@@ -15,6 +15,10 @@
 .form[inert] {
   opacity: 0.7;
 }
+/* Holds the rows of a section together for the code, and is not there for the layout. */
+.insp__whole {
+  display: contents;
+}
 /* What the panel shows when it is not sections: the same side margins as their rows. */
 .insp__project {
   padding: 12px var(--panel-pad, 10px);

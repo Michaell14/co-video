@@ -144,21 +144,23 @@ export function EffectsBrowser() {
   return (
     <div className="pool">
       <SearchBar things="effects" count={EFFECTS.length} />
-      <KindChips kinds={EFFECT_CATEGORIES} value={kind} onChange={setKind} />
-      <TileGrid className="fx-grid">
-        {list.map((e) => (
-          <button
-            key={e.id}
-            className="fx"
-            {...tip(e.description)}
-            {...tile({ kind: 'effect', type: e.id }, e.name, () => cmd.applyEffect(e.id))}
-          >
-            <FxThumb kind="effect" id={e.id} />
-            <span>{e.name}</span>
-          </button>
-        ))}
-        {list.length === 0 && <div className="lib__none">{noMatch('effects', query)}</div>}
-      </TileGrid>
+      <div className="lib__scroll">
+        <KindChips kinds={EFFECT_CATEGORIES} value={kind} onChange={setKind} />
+        <TileGrid className="fx-grid">
+          {list.map((e) => (
+            <button
+              key={e.id}
+              className="fx"
+              {...tip(e.description)}
+              {...tile({ kind: 'effect', type: e.id }, e.name, () => cmd.applyEffect(e.id))}
+            >
+              <FxThumb kind="effect" id={e.id} />
+              <span>{e.name}</span>
+            </button>
+          ))}
+          {list.length === 0 && <div className="lib__none">{noMatch('effects', query)}</div>}
+        </TileGrid>
+      </div>
       <LeadsOn tab="effects" />
       <FoundStatus said={narrowed ? `${list.length} ${list.length === 1 ? 'effect' : 'effects'}` : null} />
     </div>
@@ -170,21 +172,23 @@ export function TransitionsBrowser() {
   return (
     <div className="pool">
       <SearchBar things="transitions" count={TRANSITIONS.length} />
-      <KindChips kinds={TRANSITION_CATEGORIES} value={kind} onChange={setKind} />
-      <TileGrid className="fx-grid">
-        {list.map((t) => (
-          <button
-            key={t.id}
-            className="fx"
-            {...tip(`${t.description} Drag onto a cut.`)}
-            {...tile({ kind: 'transition', type: t.id }, t.name, () => cmd.applyTransition(t.id))}
-          >
-            <FxThumb kind="transition" id={t.id} />
-            <span>{t.name}</span>
-          </button>
-        ))}
-        {list.length === 0 && <div className="lib__none">{noMatch('transitions', query)}</div>}
-      </TileGrid>
+      <div className="lib__scroll">
+        <KindChips kinds={TRANSITION_CATEGORIES} value={kind} onChange={setKind} />
+        <TileGrid className="fx-grid">
+          {list.map((t) => (
+            <button
+              key={t.id}
+              className="fx"
+              {...tip(`${t.description} Drag onto a cut.`)}
+              {...tile({ kind: 'transition', type: t.id }, t.name, () => cmd.applyTransition(t.id))}
+            >
+              <FxThumb kind="transition" id={t.id} />
+              <span>{t.name}</span>
+            </button>
+          ))}
+          {list.length === 0 && <div className="lib__none">{noMatch('transitions', query)}</div>}
+        </TileGrid>
+      </div>
       <LeadsOn tab="transitions" />
       <FoundStatus
         said={narrowed ? `${list.length} ${list.length === 1 ? 'transition' : 'transitions'}` : null}

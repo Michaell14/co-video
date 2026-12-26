@@ -5,6 +5,7 @@ import {
   emptyProject,
   LOOK_AMOUNT_PATH,
   lookOf,
+  lookStrength,
   makeClip,
   makeEffect,
   makeTrack,
@@ -103,14 +104,44 @@ describe('copied attributes', () => {
     const plain = picture({ effects: [makeEffect('filmGrain')] });
     const golden = { ...plain, ...withLook(plain, 'goldenHour') };
     const target = { ...plain, ...withLook(plain, 'winter') };
-    const { effects } = patchOf(target, copiedAttributes([golden], 30)!, ['effects'])!;
+    const { effects } = patchOf(target, copiedAttributes([golden], 30)!, ['look', 'effects'])!;
     const pasted = { ...target, effects: effects! };
     expect(lookOf(pasted)).toEqual(lookOf(golden));
     expect(effects!.filter((e) => e.type === 'look')).toHaveLength(1);
     // The others are effects of their own on the clip they are pasted on.
     expect(effects![0].id).not.toBe(plain.effects[0].id);
-    const none = patchOf(pasted, copiedAttributes([plain], 30)!, ['effects'])!;
+    const none = patchOf(pasted, copiedAttributes([plain], 30)!, ['look', 'effects'])!;
     expect(lookOf({ ...pasted, effects: none.effects! })).toBeUndefined();
+  });
+
+  it('pastes a look and the effects each by itself, with the keyframes of its own', () => {
+    const plain = picture({ effects: [makeEffect('filmGrain')] });
+    const strength = key([0, 0.2], [30, 1]);
+    const golden: Clip = {
+      ...plain,
+      ...withLook(plain, 'goldenHour'),
+      keyframes: { [LOOK_AMOUNT_PATH]: strength, [`fx:${plain.effects[0].id}:amount`]: strength },
+    };
+    const blurred = picture({ effects: [makeEffect('gaussianBlur')] });
+    const target = { ...blurred, ...withLook(blurred, 'winter') };
+    const from = copiedAttributes([golden], 30)!;
+    const types = (c: Partial<Clip>) => c.effects!.map((e) => (e.type === 'look' ? e.params.look : e.type));
+
+    const look = attributePatch(p, target, from, ['look', 'keyframes'])!;
+    expect(look.parts).toEqual(['look', 'keyframes']);
+    expect(types(look.patch)).toEqual(['gaussianBlur', 'goldenHour']);
+    expect(look.patch.effects![0]).toBe(target.effects[0]);
+    expect(look.patch.keyframes).toEqual({ [LOOK_AMOUNT_PATH]: strength });
+    // Without the keyframes it is as strong as it is at the start.
+    const still = attributePatch(p, target, from, ['look'])!;
+    expect(lookStrength(lookOf({ ...target, ...still.patch })!)).toBe(0.2);
+
+    const effects = attributePatch(p, target, from, ['effects', 'keyframes'])!;
+    expect(effects.parts).toEqual(['effects', 'keyframes']);
+    expect(types(effects.patch)).toEqual(['filmGrain', 'winter']);
+    expect(Object.keys(effects.patch.keyframes!)).toEqual([`fx:${effects.patch.effects![0].id}:amount`]);
+    // Nothing is said to be pasted where both have the same look.
+    expect(attributePatch(p, { ...target, ...look.patch }, from, ['look', 'keyframes'])!.parts).toEqual([]);
   });
 
   it('takes flip, fit, anchor and mask along, and a clip that had a mask loses it to one without', () => {
@@ -276,10 +307,11 @@ describe('what is said of pasted attributes', () => {
   it('offers the parts that the copy holds for the kinds of clip that are selected', () => {
     const c = copied();
     const zoom = copiedAttributes([picture({ keyframes: { scaleX: key([0, 1], [30, 2]) } })], 30)!;
-    expect(partsFor(c.both, [false])).toEqual(['grade', 'effects', 'transform', 'mask']);
+    const seen = ['grade', 'look', 'effects', 'transform', 'mask'];
+    expect(partsFor(c.both, [false])).toEqual(seen);
     expect(partsFor(c.both, [true])).toEqual(['sound']);
-    expect(partsFor(c.both, [true, false])).toEqual(['grade', 'effects', 'transform', 'mask', 'sound']);
-    expect(partsFor(zoom, [false])).toEqual(['grade', 'effects', 'transform', 'mask', 'keyframes']);
+    expect(partsFor(c.both, [true, false])).toEqual([...seen, 'sound']);
+    expect(partsFor(zoom, [false])).toEqual([...seen, 'keyframes']);
     expect(partsFor(zoom, [true])).toEqual([]);
     expect(partsInWords(['mask', 'grade'])).toBe('Grade and mask');
   });

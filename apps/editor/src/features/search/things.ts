@@ -1,5 +1,5 @@
 /** Everything of the editor that can be looked for, as `find` takes it: the keys of the word list are made here. */
-import { EFFECTS, TRANSITIONS, type EffectDef, type LookDef, type TransitionDef } from '@tandem/core';
+import { EFFECTS, LOOKS, TRANSITIONS, type EffectDef, type LookDef, type TransitionDef } from '@tandem/core';
 import type { FontChoice } from '../../fonts';
 import {
   GENERATORS,
@@ -54,7 +54,7 @@ export const asFont = (f: Pick<FontChoice, 'family' | 'label'>): Findable => ({
 });
 
 /** The tabs of the library that share one search, in the order they stand in. */
-export const SEARCHED = ['text', 'effects', 'transitions'] as const;
+export const SEARCHED = ['text', 'looks', 'effects', 'transitions'] as const;
 export type SearchedTab = (typeof SEARCHED)[number];
 
 /** How many things a tab of the library has for a query. */
@@ -66,6 +66,8 @@ export function countIn(tab: SearchedTab, query: string): number {
         find(SHAPES, query, asShape).length +
         find(GENERATORS, query, asGenerator).length
       );
+    case 'looks':
+      return find(LOOKS, query, asLook).length;
     case 'effects':
       return find(EFFECTS, query, asEffect).length;
     case 'transitions':

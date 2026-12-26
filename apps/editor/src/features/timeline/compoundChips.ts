@@ -5,9 +5,11 @@
  */
 import {
   clipLabel,
+  effectsOf,
   everySequence,
   instanceState,
   instancesIn,
+  lookOf,
   MAX_NEST,
   memoByRef,
   missesSound,
@@ -119,6 +121,7 @@ export type ChipId =
   | 'uses'
   | 'linked'
   | 'effects'
+  | 'look'
   | 'graded';
 
 export interface Chip {
@@ -275,11 +278,18 @@ export function chipsOf(clip: Clip, facts: CompoundFacts, more: ChipFacts): Chip
       texts: [''],
       tip: `Linked to its ${sound ? 'picture' : 'sound'}, so that both move together; unlink them to move one alone.`,
     });
-  if (clip.effects.length)
+  const effects = effectsOf(clip).length;
+  if (effects)
     chips.push({
       id: 'effects',
-      texts: [String(clip.effects.length)],
-      tip: `${clip.effects.length === 1 ? 'One effect' : `${clip.effects.length} effects`} on the compound clip as a whole; the inspector has them.`,
+      texts: [String(effects)],
+      tip: `${effects === 1 ? 'One effect' : `${effects} effects`} on the compound clip as a whole; the inspector has them.`,
+    });
+  if (lookOf(clip))
+    chips.push({
+      id: 'look',
+      texts: [''],
+      tip: 'A look on the compound clip as a whole; the inspector has it.',
     });
   if (clip.grade?.enabled)
     chips.push({

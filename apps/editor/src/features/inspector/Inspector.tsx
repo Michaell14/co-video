@@ -45,11 +45,14 @@ import {
   DEFAULT_MASK,
   DEFAULT_SHAPE,
   DEFAULT_TEXT,
+  effectsOf,
   formatTimecode,
   fxPath,
   getEffectDef,
   getTransitionDef,
   isCompound,
+  LOOK_ID,
+  lookOf,
   maxTransitionDuration,
   transitionRepeats,
   meanSpeed,
@@ -144,6 +147,7 @@ import {
 } from './controls';
 import { useLiveClips, useLiveSelect, usePlayheadTick } from './live';
 import { endTogether, PictureTrouble } from './PictureTrouble';
+import { LookSection } from './LookSection';
 import { ProjectSettingsForm } from './ProjectSettings';
 import { RampChips, RampGraph, type RampGraphHandle } from './RampGraph';
 import { besideOf, pointAt, rampRange, removePoint, shownPoints, type RampRange } from './rampPoints';
@@ -189,8 +193,9 @@ export function Inspector() {
   const visual = clips.filter((c) => c.type !== 'audio');
   const shows =
     !(selTrans && transClip) &&
-    visual.length === 1 &&
-    visual[0].effects.some((fx) => revealed.includes(fx.id));
+    (visual.length === 1
+      ? visual[0].effects.some((fx) => revealed.includes(fx.id))
+      : visual.length > 0 && revealed.includes(LOOK_ID) && visual.every((c) => lookOf(c)));
   useEffect(() => {
     if (revealed.length && !shows) useUI.getState().set({ revealEffects: [] });
   }, [revealed, shows]);
@@ -288,6 +293,7 @@ function ClipInspector({ settings, clips }: { settings: ProjectSettings; clips: 
       {timed.length > 0 && <SpeedSection clips={timed} settings={settings} />}
       {audio.length > 0 && <AudioSection clips={audio} settings={settings} />}
       {visual.length > 0 && <ColorSummary clips={visual} />}
+      {visual.length > 0 && <LookSection clips={visual} />}
       {visual.length === 1 && <EffectsSection key={visual[0].id} clip={visual[0]} />}
     </div>
   );
@@ -1351,6 +1357,8 @@ function ColorSummary({ clips }: { clips: Clip[] }) {
 
 function EffectsSection({ clip }: { clip: Clip }) {
   const ids = [clip.id];
+  // The look of the clip is one of its effects as well, and has a section of its own.
+  const effects = effectsOf(clip);
   // An effect slides into the list when it is added. Those the clip had when it was selected are
   // simply there: a press that starts a drag in the timeline selects, and nothing else may move.
   const [had] = useState(() => new Set(clip.effects.map((fx) => fx.id)));
@@ -1359,7 +1367,7 @@ function EffectsSection({ clip }: { clip: Clip }) {
   // into it, where its controls and its arrival can be seen. Only what was asked for here moves
   // the panel: an effect a collaborator adds, or one an undo brings back, leaves it where it is.
   const asked = useUI((s) => s.revealEffects);
-  const shown = clip.effects.find((fx) => asked.includes(fx.id))?.id;
+  const shown = effects.find((fx) => asked.includes(fx.id))?.id;
   const reveal = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
     el.scrollIntoView({ block: 'nearest' });
@@ -1368,9 +1376,12 @@ function EffectsSection({ clip }: { clip: Clip }) {
   const move = (id: ID, dir: -1 | 1) =>
     patchClips(ids, (c) => {
       const list = c.effects.slice();
+      // Past the next one that is listed: a look between the two is not to be seen here.
+      const seen = effectsOf(c);
+      const other = seen[seen.findIndex((fx) => fx.id === id) + dir];
       const i = list.findIndex((fx) => fx.id === id);
-      const j = i + dir;
-      if (i < 0 || j < 0 || j >= list.length) return {};
+      const j = other ? list.indexOf(other) : -1;
+      if (i < 0 || j < 0) return {};
       [list[i], list[j]] = [list[j], list[i]];
       return { effects: list };
     });
@@ -1381,36 +1392,29 @@ function EffectsSection({ clip }: { clip: Clip }) {
       title={
         <>
           Effects{' '}
-          {clip.effects.length > 0 && (
+          {effects.length > 0 && (
             <span className="badge badge--accent" style={{ marginLeft: 4 }}>
-              {clip.effects.length}
+              {effects.length}
             </span>
           )}
         </>
       }
       actions={
-        <IconButton
-          small
-          label="Browse effects"
-          onClick={() => useUI.getState().set({ workspace: 'edit', libraryTab: 'effects' })}
-        >
+        <IconButton small label="Browse effects" onClick={() => cmd.openLibrary('effects')}>
           <Sparkles />
         </IconButton>
       }
     >
-      {clip.effects.length === 0 && (
+      {effects.length === 0 && (
         <div className="insp__empty">
           Drag an effect from the library onto a clip, or
-          <button
-            className="insp__linkbtn"
-            onClick={() => useUI.getState().set({ workspace: 'edit', libraryTab: 'effects' })}
-          >
+          <button className="insp__linkbtn" onClick={() => cmd.openLibrary('effects')}>
             browse effects
           </button>
           .
         </div>
       )}
-      {clip.effects.map((fx, i) => {
+      {effects.map((fx, i) => {
         const def = getEffectDef(fx.type);
         return (
           <div
@@ -1437,7 +1441,7 @@ function EffectsSection({ clip }: { clip: Clip }) {
               <IconButton
                 small
                 label="Move down"
-                disabled={i === clip.effects.length - 1}
+                disabled={i === effects.length - 1}
                 onClick={() => move(fx.id, 1)}
               >
                 <ArrowDown />

@@ -16,8 +16,6 @@ const TO_COME = [
   'edit-crop',
   'edit-speed',
   'edit-volume',
-  'look-none',
-  'open-looks',
   // Of the viewer: playing round a cut, three-point editing, slipping and sliding by keys.
   'play-range',
   'play-around',
