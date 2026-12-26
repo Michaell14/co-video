@@ -2723,11 +2723,11 @@ const ClipView = memo(function ClipView({
           )}
           {drift !== 0 && (
             <span className="clip__chip clip__chip--warn clip__chip--tip" {...tip(driftTip(clip, drift))}>
-              <Unlink2 />
+              {w >= DRIFT_W && <Unlink2 />}
               {driftText(drift, settings)}
             </span>
           )}
-          {clip.linkId && <Link2 className="clip__flag" />}
+          {clip.linkId && (drift === 0 || w >= DRIFT_W) && <Link2 className="clip__flag" />}
           {clip.freeze && (
             <span className="clip__chip">
               <Snowflake />
@@ -2807,6 +2807,9 @@ const ClipView = memo(function ClipView({
     </div>
   );
 });
+
+/** Under this width a clip that is out of sync keeps the number and leaves the signs beside it out. */
+const DRIFT_W = 90;
 
 /** What the chip of a clip that is out of sync means, and where it is put right. */
 const driftTip = (clip: Clip, drift: number): string =>
