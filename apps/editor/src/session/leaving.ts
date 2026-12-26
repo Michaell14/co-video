@@ -6,10 +6,11 @@
 
 /**
  * Something that a page takes with it: a change that is on its way to the device (`saving`) or that
- * the device did not take (`unsaved`), an imported file that is not on the device, a voiceover that
- * is being recorded, an export that is being written, or an upload that others are waiting for.
+ * the device did not take (`unsaved`, and `comments` as well where it can only be those), an
+ * imported file that is not on the device, a voiceover that is being recorded, an export that is
+ * being written, or an upload that others are waiting for.
  */
-export type Stake = 'saving' | 'unsaved' | 'import' | 'recording' | 'export' | 'upload';
+export type Stake = 'saving' | 'unsaved' | 'comments' | 'import' | 'recording' | 'export' | 'upload';
 
 const checks = new Map<() => Stake | null, (() => Promise<void>) | undefined>();
 

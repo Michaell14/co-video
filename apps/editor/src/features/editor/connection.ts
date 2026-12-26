@@ -33,7 +33,7 @@ export const roleBehind = (role: Role): string =>
   canEdit(role) ? '' : ` · ${canComment(role) ? 'comment' : 'view'} only`;
 
 /** What of this person's is kept here until there is a connection again. */
-const kept = (role: Role): string => (canEdit(role) ? 'changes' : 'comments');
+export const kept = (role: Role): string => (canEdit(role) ? 'changes' : 'comments');
 
 /** The words of the top bar for the connection, with the role behind them where it is not to edit. */
 export function lineLabel({ line, been, settled }: Connection, role: Role, server: ServerName): string {

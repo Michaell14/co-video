@@ -8,11 +8,21 @@ import { confirm, type ConfirmOptions } from '../../ui/confirm';
  */
 export function whyStay(): ConfirmOptions | null {
   const stakes = atStake();
+  // A project file, the way out for whoever edits, does not hold any comments.
+  if (stakes.includes('comments'))
+    return {
+      title: 'Leave without your last comments?',
+      message:
+        'Your last comments could not be saved on this device, and are lost if you leave the project now. To keep them, stay until they are saved or sent.',
+      confirmLabel: 'Leave without them',
+      cancelLabel: 'Stay',
+      danger: true,
+    };
   if (stakes.includes('unsaved'))
     return {
       title: 'Leave without your last changes?',
       message:
-        'Your last changes could not be saved on this device, and are lost if you leave the project now. To keep them, stay and choose Save project file.',
+        'Your last changes could not be saved on this device, and are lost if you leave the project now. To keep them, stay and choose Save project file. Comments are not in it.',
       confirmLabel: 'Leave without them',
       cancelLabel: 'Stay',
       danger: true,

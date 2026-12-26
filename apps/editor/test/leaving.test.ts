@@ -34,6 +34,10 @@ describe('leaving', () => {
     // What was done cannot be done again as an export can.
     say('unsaved');
     expect(whyStay()).toMatchObject({ title: 'Leave without your last changes?', danger: true });
+    // A project file does not hold comments, and is no way to keep them.
+    say('comments');
+    expect(whyStay()).toMatchObject({ title: 'Leave without your last comments?', danger: true });
+    expect(whyStay()?.message).not.toContain('project file');
   });
 });
 

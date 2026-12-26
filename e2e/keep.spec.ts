@@ -8,7 +8,7 @@ import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { FIXTURES, importFixtures, newProject, noReloads, trackErrors } from './helpers';
-import { cutWire, mendWire, owner } from './people';
+import { cutWire, joins, mendWire, owner } from './people';
 
 const toast = (page: Page, text: string) => page.locator('.toast', { hasText: text }).last();
 const ready = (page: Page) => page.waitForFunction(() => !!(window as any).tandem?.session?.player);
@@ -575,6 +575,59 @@ test.describe('a device that does not do its part', () => {
     await expect(page.locator('.pcard')).toHaveCount(1);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await leave();
+  });
+
+  test('that is full says what becomes of comments, and promises no copy that it does not take', async ({
+    browser,
+  }) => {
+    const ada = await owner(browser);
+    await addTitle(ada.page, 'One');
+    const cam = await joins(browser, ada.page, 'Cam', 'commenter');
+    const vic = await joins(browser, ada.page, 'Vic', 'viewer');
+    const notice = (page: Page) => page.locator('.work__notice');
+    for (const { page } of [cam, vic]) {
+      await unlucky(page);
+      await page.evaluate(() => sessionStorage.setItem('storage', 'full'));
+      await page.reload();
+      await expect(conn(page)).toHaveText(/^(Comment|View)-only access$/);
+    }
+    await addTitle(ada.page, 'Two');
+    for (const { page } of [cam, vic]) {
+      await expect.poll(() => titles(page)).toHaveLength(2);
+      await expect
+        .poll(() => page.evaluate(() => (window as any).tandem.session.getMeta().kept))
+        .toBe('failed');
+      // The server has it all.
+      await expect(notice(page)).toHaveCount(0);
+      expect(await asks(page)).toBe(false);
+    }
+
+    const { page } = cam;
+    await cutWire(page);
+    await page.evaluate(() => {
+      const { session } = (window as any).tandem;
+      const { id, name, color } = session.getMeta().user;
+      session.review.add({ frame: 0, text: 'Nowhere', authorId: id, authorName: name, authorColor: color });
+    });
+    await expect(notice(page)).toContainText(/our comments (are not saved|cannot be saved)/);
+    await expect(notice(page)).toContainText('or the server has them');
+    await page.getByRole('button', { name: 'All projects' }).click();
+    // A project file would not have them.
+    const question = page.getByRole('dialog', { name: 'Leave without your last comments?' });
+    await expect(question).not.toContainText('project file');
+    await question.getByRole('button', { name: 'Stay' }).click();
+    await mendWire(page);
+    await expect(notice(page)).toHaveCount(0, { timeout: 40_000 });
+
+    await ada.page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await ada.page.getByRole('menuitem', { name: 'Delete for everyone…' }).click();
+    await ada.page.getByRole('dialog').getByRole('button', { name: 'Delete for everyone' }).click();
+    for (const { page } of [cam, vic]) {
+      await expect(toast(page, 'by its owner. Your copy is no longer shared.')).toBeVisible();
+      await expect(notice(page)).toBeVisible();
+      expect(await asks(page)).toBe(true);
+    }
+    for (const one of [ada, cam, vic]) await one.leave();
   });
 
   test('that takes its time still gets what was done right before the project was left', async ({ page }) => {

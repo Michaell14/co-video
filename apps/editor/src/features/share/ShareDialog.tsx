@@ -740,7 +740,7 @@ function RefusedLink({ content }: { content: RefObject<HTMLElement | null> }) {
     const sure = await confirm({
       title: 'Forget the link to the shared project?',
       message:
-        'This copy stays on this device as a project of its own. ' +
+        'This copy is a project of its own from then on. ' +
         (meta.refusedLink === 'owner'
           ? 'The link is the owner link of the shared project, and no other can be made: without it nobody is its owner any more.'
           : 'To join the shared project again you will need a new link from someone in it.'),
@@ -755,7 +755,7 @@ function RefusedLink({ content }: { content: RefObject<HTMLElement | null> }) {
   return (
     <State icon={<CloudOff />} title={`${atStart(server.short)} did not accept this project’s link`}>
       <p>
-        Your copy stays on this device and does not sync. The link is kept, because{' '}
+        Your copy {!isUnkept(meta) && 'stays on this device and '}does not sync. The link is kept, because{' '}
         {server.full === server.short ? server.short : 'a server'} can be wrong for a while: after a restart,
         or when it has moved.{' '}
         {meta.refusedLink && canEdit(meta.refusedLink)

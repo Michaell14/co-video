@@ -247,6 +247,9 @@ type Deleted = 'deleted';
 const DISPLACED =
   'This project is full, and your place went to someone with more access. Rejoining as soon as there is room…';
 const deletedFrom = ({ full }: ServerName): string => `This project was deleted from ${full} by its owner.`;
+/** Of a copy that goes on without a server: that it stays here is said only where this device takes it. */
+const yourCopy = (m: SessionMeta, what: string): string =>
+  isRefusedHere(m) ? ` Your copy ${what}.` : ` Your copy stays on this device and ${what}.`;
 const INCOMPLETE_LINK =
   'This link is not complete: the part that says whose computer the project is on is missing. Ask for it again and copy all of it.';
 const OTHER_COMPUTER =
@@ -508,6 +511,7 @@ export class Session {
         // On a line that is well the server has it in a moment, and there is nothing to ask.
         async () => void (this.meta.shared && !this.meta.behind && (await this.whenSettled(CONFIRM_MS))),
       ),
+      guardLeaving(() => (!this.canEdit && this.unsavedHere() === 'unsaved' ? 'comments' : null)),
       guardLeaving(() => this.uploading()),
     );
     this.presence = {
@@ -1456,7 +1460,7 @@ export class Session {
       this.applyRole('owner');
       toast(
         `${server} no longer accepts your link to this project.` +
-          (this.offDevice ? '' : ' Your copy stays on this device and does not sync.') +
+          (this.offDevice ? '' : yourCopy(this.meta, 'does not sync')) +
           (aside ? ' The link is kept, and you can try it again under Share.' : ''),
         'error',
       );
@@ -1533,7 +1537,7 @@ export class Session {
     this.setMeta({ shared: false, refusedLink: null, deleted: true });
     if (isHosted()) void this.lookAtPlace();
     this.applyRole('owner');
-    toast(owners ? said : `${said} Your copy stays on this device and is no longer shared.`, 'error');
+    toast(owners ? said : said + yourCopy(this.meta, 'is no longer shared'), 'error');
   }
 
   /** A room was closed because the project was deleted. Its other room hears the same. */

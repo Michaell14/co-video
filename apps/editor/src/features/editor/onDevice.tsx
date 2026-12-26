@@ -10,6 +10,7 @@ import { useSession, useSessionMeta } from '../../session/hooks';
 import { isShown, isUnkept } from '../../session/session';
 import { cmd } from '../../state/commands';
 import { Button, toast } from '../../ui/core';
+import { kept as theirs } from './connection';
 
 /** What the top bar says of a project that only this device has. */
 export function useOnDevice(): { state: 'saved' | 'saving' | 'failed'; label: string; tip: string } {
@@ -50,17 +51,21 @@ export function useOnDevice(): { state: 'saved' | 'saving' | 'failed'; label: st
 export function UnkeptNotice() {
   const session = useSession();
   const meta = useSessionMeta();
+  const server = session.serverName.short;
+  const mine = theirs(meta.role);
   // A shared project has two places to be kept in, and either will do.
-  const orThere = meta.shared ? ` or ${session.serverName.short} has them` : '';
+  const orThere = meta.shared ? ` or ${server} has them` : '';
   return (
     <p className="callout callout--warn work__notice" role="alert">
       <TriangleAlert />
       <span>
         {meta.leftDevice
-          ? 'This project was deleted from this device, and its server is out of reach. Keep this page open until it is connected again, or your changes are lost.'
+          ? meta.notSaving === null
+            ? `This project was deleted from this device, and its server is out of reach. Keep this page open until it is connected again, or your ${mine} are lost.`
+            : `This project was deleted from this device, and your ${mine} are not being saved to ${server} either. Keep this page open, or they are lost.`
           : meta.noRoom
-            ? `There is no room left on this device, so your changes are not saved. Free some space and keep this page open: they are saved as soon as there is room${orThere}.`
-            : `Your changes cannot be saved on this device at the moment. Keep this page open: they are saved as soon as it works again${orThere}.`}
+            ? `There is no room left on this device, so your ${mine} are not saved. Free some space and keep this page open: they are saved as soon as there is room${orThere}.`
+            : `Your ${mine} cannot be saved on this device at the moment. Keep this page open: they are saved as soon as it works again${orThere}.`}
       </span>
       {session.canEdit && (
         <Button size="sm" onClick={() => cmd.saveProjectFile()}>
@@ -78,7 +83,7 @@ export function useUnkept(): boolean {
   const was = useRef(false);
   useEffect(() => {
     if (was.current && meta.kept === 'saved' && !meta.leftDevice && isShown(meta))
-      toast('Your changes are saved on this device again.', 'success');
+      toast(`Your ${theirs(meta.role)} are saved on this device again.`, 'success');
     was.current = unkept;
   }, [unkept]); // eslint-disable-line react-hooks/exhaustive-deps
   return unkept;
