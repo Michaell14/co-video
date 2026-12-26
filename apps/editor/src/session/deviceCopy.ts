@@ -74,6 +74,12 @@ export class DeviceCopy {
     return Object.values(this.storages).some((storage) => storage === origin);
   }
 
+  /** Wait for the last changes of the documents to be stored: see `DocStorage.finish`. */
+  async finish(): Promise<boolean> {
+    const stored = await Promise.all(Object.values(this.storages).map((storage) => storage.finish()));
+    return stored.every(Boolean);
+  }
+
   /** Write no more. Resolves when what is under way has ended. */
   async rest(): Promise<void> {
     await Promise.all(Object.values(this.storages).map((storage) => storage.close()));

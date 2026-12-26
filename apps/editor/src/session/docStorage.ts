@@ -27,6 +27,8 @@ const COMPACT_AT = 500;
 const COMPACT_AFTER_MS = 1000;
 /** A write under way for longer than this is said. Most take a few milliseconds. */
 const SLOW_MS = 1000;
+/** One that has not come to an end by then counts as failed, until it does. A browser can stop answering. */
+const STUCK_MS = 10_000;
 /** What failed is tried again after this long, and after a longer while each time up to the most. */
 const RETRY_MS = 2000;
 const RETRY_MOST_MS = 15_000;
@@ -52,6 +54,8 @@ export class DocStorage {
   private writes = 0;
   /** One of them has been under way for a while. */
   private isLong = false;
+  /** The database does not answer: it was opened or written to long ago, and nothing has come of that. */
+  private isStuck = false;
   private failed = false;
   private noRoom = false;
   /** The document holds more than is stored, and is to be stored as a whole. */
@@ -82,7 +86,7 @@ export class DocStorage {
   }
 
   get kept(): Kept {
-    if (this.failed) return 'failed';
+    if (this.failed || this.isStuck) return 'failed';
     return this.isLong || (this.behind && !this.read) ? 'saving' : 'saved';
   }
 
@@ -115,8 +119,9 @@ export class DocStorage {
 
   /** Wait for the writes that are under way. Returns whether all of the document is stored. */
   settled(): Promise<boolean> {
-    const isDone = (): boolean => this.closed || this.failed || (this.read && !this.writes && !this.behind);
-    const answer = (): boolean => !this.failed && !this.behind;
+    const isStored = (): boolean => this.read && !this.writes && !this.behind;
+    const isDone = (): boolean => this.closed || this.kept === 'failed' || isStored();
+    const answer = (): boolean => this.kept !== 'failed' && isStored();
     if (isDone()) return Promise.resolve(answer());
     return new Promise((resolve) => {
       const stop = this.subscribe(() => {
@@ -157,6 +162,14 @@ export class DocStorage {
     });
   }
 
+  /**
+   * Nobody changes the document any more. Wait until what was changed is stored, which has not even
+   * begun where the database is still being opened. Returns whether it is.
+   */
+  finish(): Promise<boolean> {
+    return this.behind || this.writes ? this.settled() : Promise.resolve(true);
+  }
+
   /** Write no more. Resolves once what is under way has ended. Nothing is deleted. */
   close(): Promise<void> {
     if (!this.closed) {
@@ -176,6 +189,7 @@ export class DocStorage {
 
   private open(): void {
     let request: IDBOpenDBRequest;
+    this.watch(READ_MS);
     try {
       request = indexedDB.open(this.name);
     } catch (err) {
@@ -264,6 +278,7 @@ export class DocStorage {
     this.read = true;
     this.failed = false;
     this.wait = RETRY_MS;
+    this.answered();
     if (this.behind) this.storeWhole();
     this.tell();
     this.readNew();
@@ -276,7 +291,9 @@ export class DocStorage {
     // Until the database has been read, and while it does not take anything, the whole document is
     // what there is to store.
     if (!this.read || this.failed || !this.db) {
+      if (this.behind) return;
       this.behind = true;
+      this.tell();
       return;
     }
     this.write((store) => {
@@ -366,26 +383,40 @@ export class DocStorage {
   }
 
   private begin(): void {
-    if (!this.writes++) this.watch();
+    if (!this.writes++) this.watch(SLOW_MS);
   }
 
   private end(): void {
-    this.writes--;
-    // One that takes long is what counts, and not many short ones after one another.
-    this.isLong = false;
-    if (this.slow) clearTimeout(this.slow);
-    this.slow = null;
-    if (!this.writes) for (const resolve of this.waiting.splice(0)) resolve();
-    else if (!this.closed) this.watch();
+    if (!--this.writes) {
+      this.answered();
+      for (const resolve of this.waiting.splice(0)) resolve();
+      return;
+    }
+    // One that takes long is what counts, and not many short ones after one another. What waited
+    // behind one that did is not there yet.
+    this.isLong ||= this.isStuck;
+    this.isStuck = false;
+    if (!this.closed) this.watch(this.isLong ? STUCK_MS : SLOW_MS);
   }
 
-  /** Say so when what is under way now is still under way after a while. */
-  private watch(): void {
+  /** Say so when what is under way now is still under way after a while, and when it is after long. */
+  private watch(ms: number): void {
+    if (this.slow) clearTimeout(this.slow);
     this.slow = setTimeout(() => {
       this.slow = null;
-      this.isLong = true;
+      if (this.writes && !this.isLong) {
+        this.isLong = true;
+        this.watch(STUCK_MS - SLOW_MS);
+      } else this.isStuck = true;
       this.tell();
-    }, SLOW_MS);
+    }, ms);
+  }
+
+  /** The database has done what it was asked for: whatever comes next has all the time again. */
+  private answered(): void {
+    this.isLong = this.isStuck = false;
+    if (this.slow) clearTimeout(this.slow);
+    this.slow = null;
   }
 
   private fail(err: unknown): void {
@@ -395,6 +426,7 @@ export class DocStorage {
     this.noRoom = isNoRoom(err);
     // What was read of it is there. What came since may not be.
     if (this.read) this.behind = true;
+    if (!this.writes) this.answered();
     this.tell();
     if (this.retry) return;
     this.retry = setTimeout(() => {

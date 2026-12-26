@@ -193,13 +193,15 @@ export class FakeDisk {
       },
       deleteDatabase: (name: string) => {
         const request: FakeRequest = {};
-        void Promise.resolve().then(() => {
-          for (const db of [...this.open]) if (db.name === name) db.onversionchange?.();
-          this.databases.delete(name);
-          this.keys.delete(name);
-          this.deleted.push(name);
-          request.onsuccess?.();
-        });
+        void Promise.resolve()
+          .then(() => this.quick)
+          .then(() => {
+            for (const db of [...this.open]) if (db.name === name) db.onversionchange?.();
+            this.databases.delete(name);
+            this.keys.delete(name);
+            this.deleted.push(name);
+            request.onsuccess?.();
+          });
         return request;
       },
     });

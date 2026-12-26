@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { DeviceCopy } from '../src/session/deviceCopy';
-import { changeStored } from '../src/session/projects';
+import { changeStored, createProject, deleteLocalProject } from '../src/session/projects';
 import type { TabNews } from '../src/session/tabs';
 import { FakeDisk } from './disk';
 
@@ -134,5 +134,34 @@ describe('changing a project that is not open here', () => {
     vi.useRealTimers();
     await done;
     expect(change).not.toHaveBeenCalled();
+  });
+
+  it('is given up where the browser stops answering, as is making and deleting a project', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+    const change = (doc: Y.Doc): unknown => doc.getMap('words').set('one', true);
+    let asked = false;
+    const done = expect(
+      changeStored('p1', 'project', (doc) => {
+        // It opened, and from now on nothing comes back.
+        disk.quick = new Promise(() => {});
+        asked = true;
+        return change(doc);
+      }),
+    ).rejects.toThrow('could not store the project');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(asked).toBe(true);
+    await done;
+
+    const making = expect(createProject({ name: 'New' }, undefined, true)).rejects.toThrow(
+      'This device could not store the project.',
+    );
+    await vi.advanceTimersByTimeAsync(10_000);
+    await making;
+    const deleted = vi.fn();
+    void deleteLocalProject('p1').then(deleted);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(deleted).toHaveBeenCalled();
+    vi.useRealTimers();
   });
 });

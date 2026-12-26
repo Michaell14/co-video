@@ -67,7 +67,8 @@ export async function changeStored<T>(
     if (isNew) tellTabs(projectId, kind);
     return result;
   } finally {
-    await storage.close();
+    // Nothing is under way any more, unless the browser does not answer, which is not waited for.
+    void storage.close();
     doc.destroy();
   }
 }
@@ -111,7 +112,7 @@ export async function createProject(
     // It would open as an empty project, and what a file brought into it would be lost.
     console.warn('[project] a new project could not be stored', err);
     if (token) void place?.server?.deleteProject(id, token).catch(() => {});
-    await deleteLocalProject(id);
+    void deleteLocalProject(id);
     throw new Error(NO_ROOM);
   }
   const s = store.get().settings;
@@ -265,12 +266,20 @@ async function wipeUnlessKept(id: string, now = false): Promise<boolean> {
   return done !== false;
 }
 
+/** How long a browser gets to delete a database before what waits for that goes on. */
+const WIPE_MS = 4000;
+
 async function wipe(id: string): Promise<void> {
   await deleteProjectMedia(id);
   for (const name of ['project', 'review']) {
     await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, WIPE_MS);
+      const done = (): void => {
+        clearTimeout(timer);
+        resolve();
+      };
       const req = indexedDB.deleteDatabase(idbName(id, name));
-      req.onsuccess = req.onerror = req.onblocked = () => resolve();
+      req.onsuccess = req.onerror = req.onblocked = done;
     });
   }
 }

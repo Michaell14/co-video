@@ -185,6 +185,52 @@ describe('a slow device', () => {
     expect(stored()).toEqual(['one']);
     expect(told).toEqual(['saved', 'saving']);
   });
+
+  it('that never answers has not stored it, until it does after all', async () => {
+    const { doc, storage, told } = await open();
+    let answer = (): void => {};
+    disk.quick = new Promise((resolve) => (answer = resolve));
+    say(doc, 'one');
+    const settled = storage.settled();
+    await tick(9000);
+    expect(storage.kept).toBe('saving');
+    await tick(1000);
+    expect([storage.kept, storage.isFull]).toEqual(['failed', false]);
+    // Whoever waits for it is told, and does not wait for ever.
+    expect(await settled).toBe(false);
+    expect(await storage.settled()).toBe(false);
+    say(doc, 'two');
+    answer();
+    await tick();
+    expect(storage.kept).toBe('saved');
+    expect(await storage.settled()).toBe(true);
+    expect(stored()).toEqual(['one', 'two']);
+    // The first of the two came late, and the second may as well.
+    expect(told).toEqual(['saved', 'saving', 'failed', 'saving', 'saved']);
+  });
+
+  it('with one write after another that takes long has not stored the later ones', async () => {
+    const { doc, storage } = await open();
+    const answers: (() => void)[] = [];
+    for (const word of ['one', 'two']) {
+      disk.quick = new Promise((resolve) => answers.push(resolve));
+      say(doc, word);
+      // The write has begun, and waits for its own answer.
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    await tick(10_000);
+    expect(storage.kept).toBe('failed');
+    answers[0]();
+    await tick();
+    expect(stored()).toEqual(['one']);
+    expect(storage.kept).toBe('saving');
+    await tick(10_000);
+    expect(storage.kept).toBe('failed');
+    answers[1]();
+    await tick();
+    expect([storage.kept, stored()]).toEqual(['saved', ['one', 'two']]);
+  });
 });
 
 describe('a database that is not read', () => {
@@ -211,6 +257,21 @@ describe('a database that is not read', () => {
     expect(stored()).toEqual(['here all along', 'meanwhile']);
   });
 
+  it('says that what is done meanwhile is not stored', async () => {
+    let answer = (): void => {};
+    disk.quick = new Promise((resolve) => (answer = resolve));
+    const { doc, storage, told } = await open();
+    expect(storage.kept).toBe('saved');
+    say(doc, 'meanwhile');
+    expect(told).toEqual(['saving']);
+    await tick(4000);
+    expect(told).toEqual(['saving', 'failed']);
+    answer();
+    await tick();
+    expect(told).toEqual(['saving', 'failed', 'saved']);
+    expect(stored()).toEqual(['meanwhile']);
+  });
+
   it('is tried again when it did not open', async () => {
     const before = new Y.Doc();
     say(before, 'here all along');
@@ -229,6 +290,33 @@ describe('a database that is not read', () => {
     const { storage } = await open();
     expect([storage.isRead, storage.kept]).toEqual([false, 'failed']);
     void storage.close();
+  });
+});
+
+describe('a document that is left', () => {
+  it('gets its last changes stored, also those from before the database was open', async () => {
+    let answer = (): void => {};
+    disk.quick = new Promise((resolve) => (answer = resolve));
+    const { doc, storage } = await open();
+    say(doc, 'at the last moment');
+    const finished = storage.finish();
+    doc.destroy();
+    await tick(1000);
+    answer();
+    await tick();
+    expect(await finished).toBe(true);
+    await storage.close();
+    expect(stored()).toEqual(['at the last moment']);
+  });
+
+  it('says when that comes to nothing, and waits for nothing when there is nothing to store', async () => {
+    disk.quick = new Promise(() => {});
+    const { doc, storage } = await open();
+    expect(await storage.finish()).toBe(true);
+    say(doc, 'lost');
+    const finished = storage.finish();
+    await tick(4000);
+    expect(await finished).toBe(false);
   });
 });
 
