@@ -76,7 +76,7 @@ const undo = (page: Page): Promise<void> => page.evaluate(() => (window as any).
 test.describe('the shape of the picture', () => {
   test('two clicks make a film upright and fill it, and each is taken back by itself', async ({ page }) => {
     const errors = trackErrors(page);
-    await page.setViewportSize({ width: 1366, height: 650 });
+    await page.setViewportSize({ width: 1366, height: 580 });
     await sample(page);
     const size = await titleSize(page);
     const panel = inspector(page);
@@ -429,6 +429,13 @@ test.describe('looks', () => {
     for (let i = 0; i < 9 && !(await first.evaluate((el) => el === document.activeElement)); i++)
       await page.keyboard.press('Tab');
     await expect(first).toBeFocused();
+    // Tab goes through the filters. Enter and the arrow go straight to what was found, and put on nothing.
+    for (const key of ['Enter', 'ArrowDown']) {
+      await page.getByLabel('Search looks').focus();
+      await page.keyboard.press(key);
+      await expect(first).toBeFocused();
+    }
+    expect(await looks(page)).toEqual(['', '', '', '']);
     // The keyboard resting on a tile tries it on, and Escape has that over and nothing else.
     const plain = await colour(page);
     await expect(page.locator('.viewer__trying')).toHaveText('Trying Classic Black & White');
@@ -442,6 +449,29 @@ test.describe('looks', () => {
     await palette(page, 'no filter', 'Remove the look');
     expect(await looks(page)).toEqual(['', '', '', '']);
     await expect(toast(page, 'Look removed')).toBeVisible();
+  });
+
+  test('are not tried on when a search brings them under a pointer that rests', async ({ page }) => {
+    const label = page.locator('.viewer__trying');
+    await look(page, 'Golden Hour').hover();
+    await expect(label).toHaveText('Trying Golden Hour');
+    await page.getByLabel('Search looks').focus();
+    await page.keyboard.type('vintage');
+    await expect(look(page, 'Original')).toHaveCount(0);
+    await page.waitForTimeout(400);
+    await expect(label).toHaveCount(0);
+    // It is the tile that came. As soon as the pointer goes onto one, that is tried on.
+    await look(page, 'Seventies').hover();
+    await expect(label).toHaveText('Trying Seventies');
+    // The wheel is the pointer's as well.
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Delete');
+    await expect(look(page, 'Original')).toHaveCount(1);
+    await look(page, 'Winter').hover();
+    await expect(label).toHaveText('Trying Winter');
+    await page.mouse.wheel(0, 90);
+    await expect(label).not.toHaveText('Trying Winter');
+    await expect(label).toHaveText(/^Trying /);
   });
 
   test('are tried on under the pointer, on this screen and nowhere else', async ({ page }) => {
@@ -785,6 +815,10 @@ test.describe('the inspector', () => {
     await expect.poll(() => focused(page)).toContain('Opacity & Blend / Blend mode');
     await palette(page, 'position', 'Move the selected clips in the frame');
     await expect.poll(() => focused(page)).toBe('Transform / Position X / true');
+    await page.keyboard.press('Escape');
+    await palette(page, 'winter', 'Winter');
+    await palette(page, 'filter strength', 'Change the strength of the look');
+    await expect.poll(() => focused(page)).toBe('Look / Strength / true');
   });
 
   test('has the sliders of an effect that shows nothing yet, and says so', async ({ page }) => {

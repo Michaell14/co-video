@@ -120,6 +120,12 @@ const PICTURE_COMMANDS: Command[] = [
     group: 'Picture',
     run: () => cmd.openLibrary('looks', true),
   },
+  {
+    id: 'look-all',
+    title: 'Use the look for all clips',
+    group: 'Picture',
+    run: () => cmd.lookForAll(),
+  },
   { id: 'look-none', title: 'Remove the look', group: 'Picture', run: () => cmd.applyLook(null) },
 ];
 
@@ -159,6 +165,12 @@ const ROW_COMMANDS: Command[] = [
     title: 'Blend the selected clips with what is below',
     group: 'Picture',
     run: () => cmd.showRow('blend'),
+  },
+  {
+    id: 'edit-look',
+    title: 'Change the strength of the look',
+    group: 'Picture',
+    run: () => cmd.showRow('fx:look:amount'),
   },
   { id: 'edit-mask', title: 'Mask the selected clips', group: 'Picture', run: () => cmd.showRow('mask') },
   { id: 'edit-crop', title: 'Crop the selected clips', group: 'Picture', run: () => cmd.showRow('cropL') },

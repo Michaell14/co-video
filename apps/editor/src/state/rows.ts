@@ -2,7 +2,16 @@
  * Rows of the inspector that can be asked for by name: the palette finds "volume" and "crop", and
  * the panel then opens at that row with the keyboard in it. Nothing about the film changes by that.
  */
-import { clipAt, linkedIds, pictureFrame, tracksOf, type Clip, type ID, type Project } from '@tandem/core';
+import {
+  clipAt,
+  linkedIds,
+  lookOf,
+  pictureFrame,
+  tracksOf,
+  type Clip,
+  type ID,
+  type Project,
+} from '@tandem/core';
 import { hasPicture, isFilm, lookTargets } from './looks';
 
 interface Row {
@@ -12,6 +21,8 @@ interface Row {
   has: (c: Clip) => boolean;
   /** What is said when there is no clip to show it for. */
   without: string;
+  /** The inspector has it only where every selected clip does, so the others are left out. */
+  shared?: true;
 }
 
 const placed = (c: Clip): boolean => hasPicture(c) && c.type !== 'adjustment';
@@ -41,6 +52,12 @@ export const ROWS = {
     without: 'Select a clip with a picture to blend it with what is below.',
   },
   mask: { section: 'mask', has: hasPicture, without: 'Select a clip with a picture to mask it.' },
+  'fx:look:amount': {
+    section: 'look',
+    has: (c) => !!lookOf(c),
+    without: 'Select a clip that has a look to change how strong it is.',
+    shared: true,
+  },
   cropL: { section: 'crop', has: isFilm, without: 'Select a video or a picture to crop it.' },
   speed: {
     section: 'speed',
@@ -66,14 +83,15 @@ export type RowTargets = { select: ID[] } | { locked: boolean };
  * the one sound that is heard there, where it is one.
  */
 export function rowTargets(p: Project, row: RowName, selection: readonly ID[], frame: number): RowTargets {
-  const { has } = ROWS[row];
+  const { has, shared }: Row = ROWS[row];
   const withSound = (ids: readonly ID[]): ID[] => {
     if (row !== 'volume' || ids.some((id) => has(p.clips[id]))) return [...ids];
     const sounds = ids.flatMap((id) => linkedIds(p, id)).filter((id) => has(p.clips[id]));
     return [...new Set([...ids, ...sounds])];
   };
   const chosen = withSound(selection.filter((id) => p.clips[id]));
-  if (chosen.length) return chosen.some((id) => has(p.clips[id])) ? { select: chosen } : { locked: false };
+  const having = chosen.filter((id) => has(p.clips[id]));
+  if (chosen.length) return having.length ? { select: shared ? having : chosen } : { locked: false };
   const { clips, locked } = lookTargets(p, [], frame);
   const found = withSound(clips);
   if (found.some((id) => has(p.clips[id]))) return { select: found };

@@ -62,6 +62,14 @@ export function SearchBar({ things, count }: { things: string; count?: number })
           onChange={(e) => search(e.target.value)}
           onKeyDown={(e) => {
             e.stopPropagation();
+            // On to the first of what was found, over the filters, which Tab goes through.
+            if ((e.key === 'ArrowDown' || e.key === 'Enter') && !e.nativeEvent.isComposing) {
+              const first = e.currentTarget.closest('.pool')?.querySelector<HTMLElement>('[data-tile]');
+              // The same press would go on to the tile, and apply it.
+              if (first) e.preventDefault();
+              first?.focus();
+              return;
+            }
             // Escape empties the field first, and then leaves it.
             if (e.key !== 'Escape') return;
             if (query) search('');

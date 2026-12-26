@@ -223,20 +223,26 @@ export function pictureCommands(shared: Shared) {
       });
     },
 
-    /** Another way to fit, for the selected videos and pictures. A compound clip has the size of the frame. */
+    /**
+     * Another way to fit, for the selected videos and pictures, or with nothing selected for the one a
+     * look would go on, which is selected with it. A compound clip has the size of the frame.
+     */
     fitSelected(fit: 'contain' | Filling): void {
       editing((s, p) => {
-        const chosen = ui()
-          .selection.map((id) => p.clips[id])
+        const { selection } = ui();
+        const under = selection.length ? null : lookTargets(p, [], shared.frame());
+        const chosen = (under?.clips ?? selection)
+          .map((id) => p.clips[id])
           .filter((c) => c && isFilm(c) && !isCompound(c));
         const ids = unlocked(
           p,
           chosen.map((c) => c.id),
         );
         if (!ids.length) {
-          toast(chosen.length ? shared.locked : 'Select the clips first.', 'info');
+          toast(chosen.length || under?.locked ? shared.locked : 'Select the clips first.', 'info');
           return;
         }
+        if (under) ui().select(ids);
         const edits = ids
           .filter((id) => p.clips[id].fit !== fit)
           .map((id): Edit => ({ op: 'updateClip', id, patch: { fit } }));
@@ -333,12 +339,22 @@ export function pictureCommands(shared: Shared) {
       });
     },
 
-    /** Give every other video, picture and compound clip of the timeline the look of `clipId`, as strong as it is there. */
-    lookForAll(clipId: ID): void {
+    /**
+     * Give every other video, picture and compound clip of the timeline the look of `clipId`, as strong
+     * as it is there. Without a clip it is that of the selection, or of the film under the playhead.
+     */
+    lookForAll(clipId?: ID): void {
       editing((s, p) => {
-        const has = p.clips[clipId] && lookOf(p.clips[clipId]);
+        const from =
+          clipId ??
+          lookTargets(p, ui().selection, shared.frame()).clips.find((id) => lookOf(p.clips[id])?.enabled);
+        if (from === undefined) {
+          toast('Select a clip that has a look to give it to the others.', 'info');
+          return;
+        }
+        const has = p.clips[from] && lookOf(p.clips[from]);
         if (!has?.enabled) return;
-        const r = lookForAll(p, clipId);
+        const r = lookForAll(p, from);
         if (r.edits.length) {
           s.store.commit(r.edits);
           // Most of them are not to be seen from here, so what was done can be taken back at once.

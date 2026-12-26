@@ -10,6 +10,7 @@ import {
   lookStrength,
   makeClip,
   makeTrack,
+  withLook,
   writeProp,
   type Asset,
   type Clip,
@@ -168,7 +169,7 @@ describe('another way to fit', () => {
       { op: 'updateTrack', id: 'v3', patch: { locked: true } },
     ]);
     const store = storeOf(locked);
-    open(store);
+    open(store, 500);
     cmd.fitSelected('blur');
     expect(said()).toEqual(['Select the clips first.']);
     select('kept');
@@ -186,6 +187,19 @@ describe('another way to fit', () => {
     cmd.fitSelected('cover');
     cmd.fitSelected('contain');
     expect(said().at(-1)).toBe('1 clip now fits inside the frame.');
+  });
+
+  it('goes on the film under the playhead when nothing is selected, and selects it', () => {
+    const store = storeOf(project([shot('one'), shot('two', 60)], TALL));
+    open(store, 70);
+    cmd.fitSelected('cover');
+    expect(fits(store)).toEqual({ one: 'contain', two: 'cover' });
+    expect(said()).toEqual(['1 clip now fills the frame.']);
+    expect(useUI.getState().selection).toEqual(['two']);
+    select();
+    store.commit([{ op: 'updateTrack', id: 'v1', patch: { locked: true } }]);
+    cmd.fitSelected('blur');
+    expect(said().at(-1)).toBe(LOCKED_TRACK);
   });
 
   it('leaves out compound clips, which have the size of the frame', () => {
@@ -472,6 +486,21 @@ describe('looks', () => {
     expect(copy.get()).toBe(before);
   });
 
+  it('go from the clip that is selected or under the playhead to all, when nobody says from which', () => {
+    const store = film();
+    open(store, 70);
+    cmd.lookForAll();
+    expect(said()).toEqual(['Select a clip that has a look to give it to the others.']);
+    cmd.applyLook('winter', ['two']);
+    select('one', 'two');
+    cmd.lookForAll();
+    expect(looks(store)).toEqual(['winter 1', 'winter 1', null, null]);
+    store.undo();
+    select();
+    cmd.lookForAll();
+    expect(looks(store)).toEqual(['winter 1', 'winter 1', null, null]);
+  });
+
   it('say why when there is nothing to give to the others', () => {
     const lock = (id: ID): Edit => ({ op: 'updateTrack', id, patch: { locked: true } });
     const store = storeOf(applyEdits(project([shot('one'), shot('two', 0, {}, 'v2')]), [lock('v2')]));
@@ -639,6 +668,17 @@ describe('a row of the inspector that is asked for by name', () => {
     const off: Edit = { op: 'updateClip', id: 'wind', patch: { enabled: false } };
     expect(targets(applyEdits(two, [off]), 'volume', [], 70)).toEqual({ select: ['music'] });
     expect(targets(p, 'volume', [], 120)).toEqual({ select: ['music'] });
+  });
+
+  it('is for those of the selected clips that have a look, where its strength is asked for', () => {
+    const given = applyEdits(film(), [
+      { op: 'updateClip', id: 'two', patch: withLook(film().clips.two, 'winter') },
+    ]);
+    // The inspector shows the strength only for clips that all have a look.
+    expect(targets(given, 'fx:look:amount', ['one', 'two', 'music'])).toEqual({ select: ['two'] });
+    expect(targets(given, 'fx:look:amount', ['one'])).toEqual({ locked: false });
+    expect(targets(given, 'fx:look:amount', [], 70)).toEqual({ select: ['two'] });
+    expect(targets(given, 'fx:look:amount', [], 10)).toEqual({ locked: false });
   });
 
   it('opens where the inspector is, or says what to select first', () => {

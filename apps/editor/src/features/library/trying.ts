@@ -18,6 +18,19 @@ const KEYBOARD_REST = 250;
 /** From one tile to the next there is a gap. The picture must not go back and forth over it. */
 const GAP = 90;
 
+/** Where the pointer was moved to last, or null once its wheel has moved the tiles instead. */
+let pointer: { x: number; y: number } | null = null;
+if (typeof window !== 'undefined') {
+  const watch = { capture: true, passive: true };
+  window.addEventListener('pointermove', (e) => (pointer = { x: e.screenX, y: e.screenY }), watch);
+  window.addEventListener('wheel', () => (pointer = null), watch);
+}
+/**
+ * Whether a tile has come under a pointer that rests, and not the pointer onto a tile: somebody types
+ * into the search, and other tiles take the places of those that were there.
+ */
+const resting = (e: React.PointerEvent): boolean => e.screenX === pointer?.x && e.screenY === pointer.y;
+
 export interface Trial {
   /** The look that is tried on, or null for the clips without one. */
   look: string | null;
@@ -129,7 +142,7 @@ export function useTryingOn(
 
   const tried = (look: string | null) => ({
     onPointerEnter: (e: React.PointerEvent): void => {
-      if (e.pointerType === 'mouse' && !e.buttons) begin(look, POINTER_REST);
+      if (e.pointerType === 'mouse' && !e.buttons && !resting(e)) begin(look, POINTER_REST);
     },
     onPointerLeave: leave,
     onFocus: (): void => {

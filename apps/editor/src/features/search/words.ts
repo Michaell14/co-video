@@ -247,9 +247,11 @@ export const WORDS: Record<string, string> = {
   'cmd:edit-crop': 'cut edges, trim edges, cut off, frame, remove border',
   'cmd:edit-speed':
     'slow motion, slow down, slower, faster, speed up, fast forward, time lapse, tempo, velocity, reverse, backwards, slowmo, slow mo, time remapping',
+  'cmd:look-all': 'same look, same filter, copy look, copy filter, apply to others, whole film, every clip',
+  'cmd:edit-look':
+    'look strength, filter strength, filter intensity, filter opacity, weaker, stronger, less filter, subtle, too strong',
   'cmd:look-none': 'remove filter, no filter, original, reset look, undo filter',
-  'cmd:open-looks':
-    'filter, filters, preset, colour, vintage, black and white, warm, cinematic, mood, style, filter strength, filter intensity, filter opacity',
+  'cmd:open-looks': 'filter, filters, preset, colour, vintage, black and white, warm, cinematic, mood, style',
   'cmd:safe-areas': 'guides, margins, title safe, overlay, borders',
   'cmd:create-proxies': 'slow, stutter, lag, smooth playback, faster, low resolution copies, choppy',
   'cmd:toggle-proxies': 'slow, stutter, lag, smooth playback, low quality',
