@@ -12,7 +12,7 @@ import {
 } from '../../session/hooks';
 import type { ProjectLink } from '../../session/links';
 import { takeShareRequest } from '../../session/moves';
-import { Session } from '../../session/session';
+import { isShown, Session } from '../../session/session';
 import { NEWER_NOTICE } from '../../state/access';
 import { cmd } from '../../state/commands';
 import { handleKey } from '../../state/shortcuts';
@@ -176,9 +176,9 @@ function Workspace() {
   const dragDepth = useRef(0);
 
   useEffect(() => {
-    // While a question about the project stands in its place, no key changes what is not shown.
+    // While another screen stands in the place of the project, no key changes what is not shown.
     const onKey = (e: KeyboardEvent) => {
-      if (!session.getMeta().offDevice) handleKey(e);
+      if (isShown(session.getMeta())) handleKey(e);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

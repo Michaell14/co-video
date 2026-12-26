@@ -127,7 +127,7 @@ describe('a voiceover that nobody stopped', () => {
     expect(recorder.cancel).not.toHaveBeenCalled();
     expect(takes(store)).toEqual([230]);
     expect(said()).toEqual([
-      `The recording was stopped, as you left the project. It is on the timeline of “${store.root().settings.name}”.`,
+      `The recording was stopped. It is on the timeline of “${store.root().settings.name}”.`,
     ]);
     // Nothing of a project that is not on the screen is selected.
     expect(useUI.getState().selection).toEqual([]);

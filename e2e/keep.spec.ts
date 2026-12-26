@@ -79,6 +79,19 @@ const databases = (page: Page, id: string): Promise<string[]> =>
     id,
   );
 
+/** Delete the only project there is, on the projects page of this tab, by the entry of its menu. */
+async function deleteAtHome(home: Page, entry = /^Delete/): Promise<void> {
+  await home
+    .locator('.pcard')
+    .getByRole('button', { name: /^Options for/ })
+    .click();
+  await home.getByRole('menuitem', { name: entry }).click();
+  await home
+    .getByRole('dialog')
+    .getByRole('button', { name: /^Delete/ })
+    .click();
+}
+
 /** Leave the page or stay on it, as the browser's own question is answered, and note that it was asked. */
 function prompts(page: Page): string[] {
   const asked: string[] = [];
@@ -182,15 +195,7 @@ test.describe('a project that is deleted while another tab has it open', () => {
     await expect.poll(() => files(page)).toEqual(['green.png:local:null']);
     const home = await page.context().newPage();
     await home.goto('/#/');
-    await home
-      .locator('.pcard')
-      .getByRole('button', { name: /^Options for/ })
-      .click();
-    await home.getByRole('menuitem', { name: /^Delete/ }).click();
-    await home
-      .getByRole('dialog')
-      .getByRole('button', { name: /^Delete/ })
-      .click();
+    await deleteAtHome(home);
     await expect(home.locator('.pcard')).toHaveCount(0);
 
     await expect(page.getByText('This project was deleted from this device')).toBeVisible();
@@ -228,15 +233,7 @@ test.describe('a project that is deleted while another tab has it open', () => {
     const other = await secondTab(page);
     const home = await page.context().newPage();
     await home.goto('/#/');
-    await home
-      .locator('.pcard')
-      .getByRole('button', { name: /^Options for/ })
-      .click();
-    await home.getByRole('menuitem', { name: /^Delete/ }).click();
-    await home
-      .getByRole('dialog')
-      .getByRole('button', { name: /^Delete/ })
-      .click();
+    await deleteAtHome(home);
     for (const tab of [page, other]) await expect(tab.getByText('This project was deleted')).toBeVisible();
     await page.getByRole('button', { name: 'Back to projects' }).click();
     await expect(page.locator('.home__hero')).toBeVisible();
@@ -246,10 +243,72 @@ test.describe('a project that is deleted while another tab has it open', () => {
     await expect.poll(() => databases(home, id)).toEqual([]);
     expect(await listed(home)).toEqual([]);
   });
+
+  test('is not put back on the list by a tab that is reloaded, which asks as well', async ({ page }) => {
+    const id = await localProject(page);
+    await addTitle(page, 'Not decided yet');
+    const other = await secondTab(page);
+    const home = await page.context().newPage();
+    await home.goto('/#/');
+    await deleteAtHome(home);
+    const question = other.getByText('This project was deleted from this device');
+    await expect(question).toBeVisible();
+    await other.reload();
+    await expect(question).toBeVisible();
+    await expect(page.getByText('This project was deleted from this device')).toBeVisible();
+    expect(await listed(home)).toEqual([]);
+    // Kept in one of them, it is kept in both.
+    await other.getByRole('button', { name: 'Keep it' }).click();
+    for (const tab of [page, other]) await expect(tab.locator('.tl')).toBeVisible();
+    await expect.poll(() => listed(home)).toEqual([id]);
+    await addTitle(page, 'Kept');
+    await expect.poll(() => titles(other)).toHaveLength(2);
+  });
+
+  test('goes on from its server when it has one, and says so while that is out of reach', async ({
+    page,
+  }) => {
+    await noReloads(page);
+    await newProject(page);
+    await expect(conn(page)).toHaveText('All changes synced');
+    const home = await page.context().newPage();
+    await home.goto('/#/');
+    await deleteAtHome(home, /^Delete from this device/);
+    await expect.poll(() => listed(home)).toEqual([]);
+    await importFixtures(page, ['green.png']);
+    await expect.poll(() => files(page)).toEqual(['green.png:local:failed']);
+    await addTitle(page, 'With the server');
+    await expect(conn(page)).toHaveText('All changes synced');
+    // It was never meant to be stored here, so nobody is told that it could not be.
+    await expect(page.locator('.toast', { hasText: 'could not be saved' })).toHaveCount(0);
+    await expect(page.locator('.work__notice')).toHaveCount(0);
+
+    await page.context().setOffline(true);
+    await page.evaluate(() => {
+      for (const { ws } of (window as any).tandem.session.providers) ws?.close();
+    });
+    await addTitle(page, 'Nowhere');
+    const notice = page.getByRole('alert').filter({ hasText: 'This project was deleted from this device' });
+    await expect(notice).toBeVisible();
+    await expect(conn(page)).toHaveText('Not saved on this device');
+    await page.getByRole('button', { name: 'All projects' }).click();
+    const question = page.getByRole('dialog', { name: 'Leave without your last changes?' });
+    await question.getByRole('button', { name: 'Stay' }).click();
+
+    await page.context().setOffline(false);
+    await expect(conn(page)).toHaveText('All changes synced', { timeout: 40_000 });
+    await expect(notice).toHaveCount(0);
+    expect(await listed(home)).toEqual([]);
+    await page.getByRole('button', { name: 'All projects' }).click();
+    await expect(page.locator('.home__hero')).toBeVisible();
+  });
 });
 
 test.describe('a device that does not do its part', () => {
-  /** The databases of projects do as `window.__storage` says: `full`, `broken`, or answer `late`. */
+  /**
+   * The databases of projects do as `window.__storage` says: `full`, `broken`, open after a while
+   * (`slow`) or after a long one (`late`), or open and never come to the end of a write (`stuck`).
+   */
   async function unlucky(page: Page): Promise<void> {
     await page.addInitScript(() => {
       const how = (): string | null => (window as any).__storage ?? sessionStorage.getItem('storage');
@@ -258,31 +317,33 @@ test.describe('a device that does not do its part', () => {
         if (how() === 'full') throw new DOMException('No room.', 'QuotaExceededError');
         return add.apply(this, args as any);
       };
+      const begin = IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction = function (stores, mode, options) {
+        if (how() !== 'stuck' || mode !== 'readwrite') return begin.call(this, stores, mode, options);
+        return { objectStore: () => ({ add: () => ({}), delete: () => ({}) }) } as any;
+      };
       const open = IDBFactory.prototype.open;
       IDBFactory.prototype.open = function (name, version) {
-        if (!name.startsWith('tandem:') || !['broken', 'late'].includes(how() ?? ''))
+        if (!name.startsWith('tandem:') || !['broken', 'slow', 'late'].includes(how() ?? ''))
           return open.call(this, name, version);
-        const late = how() === 'late';
+        const after = { slow: 2000, late: 7000 }[how()!];
         const request: any = {};
-        setTimeout(
-          () => {
-            if (!late) {
-              request.error = new DOMException('Internal error.', 'UnknownError');
-              request.onerror?.();
-              return;
-            }
-            const real = open.call(this, name, version);
-            real.onupgradeneeded = (e) => {
-              request.result = real.result;
-              request.onupgradeneeded?.(e);
-            };
-            real.onsuccess = (e) => {
-              request.result = real.result;
-              request.onsuccess?.(e);
-            };
-          },
-          late ? 7000 : 50,
-        );
+        setTimeout(() => {
+          if (!after) {
+            request.error = new DOMException('Internal error.', 'UnknownError');
+            request.onerror?.();
+            return;
+          }
+          const real = open.call(this, name, version);
+          real.onupgradeneeded = (e) => {
+            request.result = real.result;
+            request.onupgradeneeded?.(e);
+          };
+          real.onsuccess = (e) => {
+            request.result = real.result;
+            request.onsuccess?.(e);
+          };
+        }, after ?? 50);
         return request;
       };
     });
@@ -333,6 +394,77 @@ test.describe('a device that does not do its part', () => {
     await page.reload();
     await ready(page);
     expect(asked).toEqual(['beforeunload']);
+  });
+
+  test('that takes its time still gets what was done right before the project was left', async ({ page }) => {
+    await unlucky(page);
+    const id = await localProject(page);
+    await addTitle(page, 'Stored');
+    const home = await page.context().newPage();
+    await home.goto('/#/');
+    await deleteAtHome(home);
+    // Kept after all, its databases are opened anew, and nothing can be stored until they are.
+    await page.evaluate(() => ((window as any).__storage = 'slow'));
+    await page.getByRole('button', { name: 'Keep it' }).click();
+    await expect(page.locator('.tl')).toBeVisible();
+    await addTitle(page, 'Last');
+    await page.getByRole('button', { name: 'All projects' }).click();
+    await expect(page.locator('.home__hero')).toBeVisible();
+    // Closing the page now would lose it.
+    const asks = () =>
+      page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    expect(await asks()).toBe(true);
+    await expect.poll(asks).toBe(false);
+    await page.goto(`/#/p/${id}`);
+    await expect(page.locator('.tl')).toBeVisible();
+    expect(await titles(page)).toEqual(['Last', 'Stored']);
+
+    // Where nothing comes of it, that is said on the projects page.
+    await page.evaluate(() => ((window as any).__storage = 'stuck'));
+    await addTitle(page, 'Lost');
+    await page.getByRole('button', { name: 'All projects' }).click();
+    await expect(toast(page, 'Your last changes to “Untitled project” could not be saved')).toBeVisible({
+      timeout: 15_000,
+    });
+  });
+
+  test('that stops answering has not saved anything, and nobody waits for it for ever', async ({ page }) => {
+    await unlucky(page);
+    const id = await localProject(page);
+    await addTitle(page, 'Stored');
+    await page.waitForTimeout(500);
+    await page.evaluate(() => ((window as any).__storage = 'stuck'));
+    await addTitle(page, 'Not stored');
+    await expect(conn(page)).toHaveText('Saving…');
+    await expect(conn(page)).toHaveText('Not saved on this device', { timeout: 15_000 });
+    await expect(page.getByRole('alert')).toContainText('Your changes cannot be saved on this device');
+    await page.getByRole('button', { name: 'All projects' }).click();
+    await page.getByRole('button', { name: 'Leave without them' }).click();
+    await page.locator('.starter').first().click();
+    await expect(toast(page, 'This device could not store the project.')).toBeVisible({ timeout: 15_000 });
+    expect(await listed(page)).toEqual([id]);
+  });
+
+  test('that is full loses nothing when another tab puts the project on a server', async ({ page }) => {
+    await unlucky(page);
+    let isThere = false;
+    await noReloads(page);
+    await page.context().route('**/api/health', (route) => (isThere ? route.continue() : route.abort()));
+    await newProject(page);
+    await addTitle(page, 'Stored');
+    const other = await secondTab(page);
+    await page.evaluate(() => ((window as any).__storage = 'full'));
+    await addTitle(page, 'Only in this tab');
+    await expect(conn(page)).toHaveText('Not saved on this device');
+    isThere = true;
+    await other.evaluate(async () => {
+      location.hash = `#/p/${await (window as any).tandem.session.publish()}`;
+    });
+    // Nobody is asked anything: it goes along, and the server has it.
+    await expect(conn(page)).toHaveText('All changes synced', { timeout: 40_000 });
+    expect(page.url()).toBe(other.url());
+    for (const tab of [page, other])
+      await expect.poll(() => titles(tab)).toEqual(['Only in this tab', 'Stored']);
   });
 
   test('that has no room for a file says that of the file, and takes it once there is', async ({ page }) => {
@@ -431,7 +563,8 @@ test.describe('leaving while something is under way', () => {
         .map((c: any) => [c.name, c.start]),
     );
     expect(clips).toEqual([['Voiceover 1.wav', 30]]);
-    expect(await files(page)).toEqual(['Voiceover 1.wav:local:null']);
+    // On a busy machine it is still being written.
+    await expect.poll(() => files(page)).toEqual(['Voiceover 1.wav:local:null']);
   });
 
   test('a reload during a recording asks first', async ({ page }) => {

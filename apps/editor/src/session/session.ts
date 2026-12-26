@@ -53,6 +53,7 @@ import {
   type Server,
   type Trouble,
 } from './api';
+import { deletions } from './deletions';
 import { DeviceCopy } from './deviceCopy';
 import type { Kept } from './docStorage';
 import { retimeView, withFrameRate } from '../features/inspector/frameRate';
@@ -169,6 +170,11 @@ export interface SessionMeta {
    * tab holds what there was of it until the person has said what is to become of that.
    */
   offDevice: boolean;
+  /**
+   * The same of a project that is on a server: it goes on from there, and nothing that is done here
+   * is stored on this device any more.
+   */
+  leftDevice: boolean;
   /** Preview from proxy media where it exists (a per-device preference). */
   proxies: boolean;
   /**
@@ -184,7 +190,17 @@ const isWithServer = (m: SessionMeta): boolean =>
 
 /** What this person did is stored nowhere: this device does not take it, and no server has it. */
 export const isUnkept = (m: SessionMeta): boolean =>
-  m.kept === 'failed' && !m.unread && !m.offDevice && canComment(m.role) && !isWithServer(m);
+  (m.kept === 'failed' || m.leftDevice) && isShown(m) && canComment(m.role) && !isWithServer(m);
+
+/** The project is there to work on, and no screen stands in its place that has something to say of it. */
+export const isShown = (m: SessionMeta): boolean => !m.unread && !m.offDevice && !m.denied && !m.movedTo;
+
+/**
+ * What a session could not store under the id its project has gone to, by that id, for the session
+ * that opens it there: see `Session.carryDocs`.
+ */
+const alongInMemory = new Map<string, Record<DocKind, Uint8Array>>();
+guardLeaving(() => (alongInMemory.size ? 'saving' : null));
 
 const PROXY_PREF = 'tandem.proxies';
 /** How long the server gets to say what a token is worth before the attempt counts as failed. */
@@ -429,6 +445,7 @@ export class Session {
       noRoom: false,
       unread: null,
       offDevice: false,
+      leftDevice: false,
       proxies: readProxyPref(),
       newer: this.store.newer,
     };
@@ -685,6 +702,7 @@ export class Session {
     const device = this.openDevice();
     const isRead = await device.whenRead();
     if (this.destroyed) return;
+    this.takeUp();
 
     // A link is a claim until the server confirms it. Until then the session runs on what this
     // device already knows: the stored token and the role it was last confirmed to carry.
@@ -775,6 +793,12 @@ export class Session {
 
     // Published in another tab while this one was still opening it.
     if (this.followMove()) return;
+    // Deleted from this device, and there only for as long as a tab has it open: this one is
+    // to ask as that tab does, and not to put it back on the list by opening it.
+    if (!entry && !this.hasLink && !this.store.isEmpty() && deletions.has(this.id)) {
+      this.offDevice = true;
+      this.askWhetherToKeep();
+    }
     this.opened = true;
     if (this.hasLink) {
       const attempt = this.connect(false);
@@ -1498,10 +1522,32 @@ export class Session {
     return true;
   }
 
-  /** Merge both documents, as this session has them, into what is stored under another id. */
+  /**
+   * Merge both documents, as this session has them, into what is stored under another id. When this
+   * device cannot store that, the session that opens the project there gets it from this page's
+   * memory, and has the server to give it to.
+   */
   private async carryDocs(to: string): Promise<void> {
-    await mergeStored(to, 'project', this.doc);
-    await mergeStored(to, 'review', this.reviewDoc);
+    try {
+      await mergeStored(to, 'project', this.doc);
+      await mergeStored(to, 'review', this.reviewDoc);
+      alongInMemory.delete(to);
+    } catch (err) {
+      console.warn('[session] what could not be stored goes along in memory', err);
+      alongInMemory.set(to, {
+        project: Y.encodeStateAsUpdate(this.doc),
+        review: Y.encodeStateAsUpdate(this.reviewDoc),
+      });
+    }
+  }
+
+  /** Take in what the session before this one could not store: see `carryDocs`. */
+  private takeUp(): void {
+    const along = alongInMemory.get(this.id);
+    if (!along) return;
+    alongInMemory.delete(this.id);
+    Y.applyUpdate(this.doc, along.project);
+    Y.applyUpdate(this.reviewDoc, along.review);
   }
 
   /** The id to go to, once everything this tab had of the project is there: see `onMoved`. */
@@ -1517,7 +1563,14 @@ export class Session {
   private nothingLeft(): void {
     this.leaveDevice();
     this.meta.player?.pause();
-    this.setMeta({ shared: false, refusedLink: null, denied: true, unlisted: true, deleted: true });
+    this.setMeta({
+      shared: false,
+      refusedLink: null,
+      leftDevice: false,
+      denied: true,
+      unlisted: true,
+      deleted: true,
+    });
   }
 
   // ─────────────────────────────────────────────────────── on this device ──
@@ -1526,14 +1579,18 @@ export class Session {
   private openDevice(): DeviceCopy {
     const device = new DeviceCopy(this.id, { project: this.doc, review: this.reviewDoc });
     this.device = device;
+    const noteKept = (): void => {
+      const { kept, noRoom } = device.state;
+      if (kept !== this.meta.kept || noRoom !== this.meta.noRoom) this.setMeta({ kept, noRoom });
+    };
     device.onChange = () => {
       if (this.destroyed || this.device !== device) return;
       // What this device has stored came after all: now there is something to open.
       const { unread, denied } = this.meta;
       if (device.isRead && (unread === 'unread' || (denied && !this.store.isEmpty()))) this.onReload();
-      const { kept, noRoom } = device.state;
-      if (kept !== this.meta.kept || noRoom !== this.meta.noRoom) this.setMeta({ kept, noRoom });
+      noteKept();
     };
+    noteKept();
     device.onMediaNews = (news, from) => {
       if (!this.meta.shared) this.media.hear(news, from);
     };
@@ -1557,7 +1614,7 @@ export class Session {
     void this.device?.rest();
     void this.finishTake();
     this.meta.player?.pause();
-    this.setMeta({ offDevice: true });
+    this.setMeta({ offDevice: true, leftDevice: false });
   }
 
   /**
@@ -1567,7 +1624,7 @@ export class Session {
   keepOnDevice(): void {
     if (!this.meta.offDevice) return;
     this.offDevice = false;
-    this.setMeta({ offDevice: false, kept: 'saved', noRoom: false });
+    this.setMeta({ offDevice: false });
     // On the list first: whoever is waiting to delete its files leaves them alone then.
     this.listed = true;
     this.flushRegistry();
@@ -1591,6 +1648,7 @@ export class Session {
    */
   private leaveDeviceOnceUploaded(): void {
     void this.device?.rest();
+    if (!this.meta.leftDevice) this.setMeta({ leftDevice: true });
     const assets = Object.values(this.store.root().assets);
     if (this.canEdit && assets.some((a) => !a.uploaded && this.media.get(a.id).local)) return;
     this.media.leaveDevice();
@@ -1611,6 +1669,8 @@ export class Session {
   /** What was done here and is not on this device yet, or could not be stored: see `guardLeaving`. */
   private unsavedHere(): Stake | null {
     if (isUnkept(this.meta)) return 'unsaved';
+    // It is on its way to the id the project has now.
+    if (this.meta.movedTo !== null && !this.carried) return 'saving';
     return this.meta.kept === 'saving' && !isWithServer(this.meta) ? 'saving' : null;
   }
 
@@ -1651,7 +1711,7 @@ export class Session {
       this.announce();
     }
     if (!this.token) return;
-    if (registry.get(this.id)?.role !== role) registry.upsert({ id: this.id, role });
+    if (!this.offDevice && registry.get(this.id)?.role !== role) registry.upsert({ id: this.id, role });
     if (this.media.connected && this.at) {
       const canWrite = canEdit(role);
       this.media.setRemote({ projectId: this.id, token: this.token, canWrite, server: this.at });
@@ -1956,7 +2016,7 @@ export class Session {
       }
     } catch (err) {
       console.warn('[session] the project could not be stored under its new id', err);
-      await deleteLocalProject(id);
+      void deleteLocalProject(id);
       takeBack();
       throw new Error(NO_ROOM_TO_PUBLISH);
     }
@@ -1981,10 +2041,8 @@ export class Session {
     // While the list is not stored, the old project is the one that is there after a reload, and it
     // keeps its files.
     await moveProjectMedia(this.id, id, !registry.saved());
-    // What was changed here since it was copied. If it finds no room, it stays where it is.
-    await this.carryDocs(id).catch((err: unknown) =>
-      console.warn('[session] a late change stays behind', err),
-    );
+    // What was changed here since it was copied.
+    await this.carryDocs(id);
     void deleteMoved(this.id, id);
     return id;
   }
@@ -2023,7 +2081,9 @@ export class Session {
     // What is under way comes to its end. Until then the files of the project are in use, and other
     // tabs hear of what becomes of it.
     const { device } = this;
-    void Promise.allSettled([this.carrying, device?.rest(), this.media.savesSettled()]).then(() => {
+    const storing = this.offDevice || this.moved ? device?.rest() : this.storeTheLast();
+    void Promise.allSettled([this.carrying, storing, this.media.savesSettled()]).then(async () => {
+      await device?.rest();
       device?.leave();
       this.letGo();
     });
@@ -2034,6 +2094,19 @@ export class Session {
     this.doc.destroy();
     this.reviewDoc.destroy();
     this.listeners.clear();
+  }
+
+  /**
+   * The project is left, and what was just changed may still be on its way to this device. Where
+   * that comes to nothing after all, the person has not been asked, and is told.
+   */
+  private async storeTheLast(): Promise<void> {
+    const matters = canComment(this.meta.role) && !isWithServer(this.meta) && !isUnkept(this.meta);
+    const { name } = this.store.root().settings;
+    const stop = matters ? guardLeaving(() => 'saving') : null;
+    if (!(await this.device?.finish()) && this.device && matters)
+      toast(`Your last changes to “${name}” could not be saved on this device.`, 'error');
+    stop?.();
   }
 
   // ──────────────────────────────────────────────────────────────── meta ──
@@ -2228,6 +2301,9 @@ export class Session {
         );
         return;
       }
+      // The project is not kept here, or it is at another id by now, where the file goes along. The
+      // server gets it either way, and leaving the page asks until it has.
+      if (this.meta.leftDevice || this.meta.movedTo) return;
       toast(
         (result === 'no-space'
           ? `There is no room on this device to keep “${asset.name}”.`

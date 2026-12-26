@@ -39,6 +39,7 @@ import {
 import { isHosted } from '../../session/api';
 import { registry } from '../../session/registry';
 import { atStart, type ServerName } from '../../session/serverName';
+import { isUnkept } from '../../session/session';
 import { NEEDS_NEWER_VERSION } from '../../session/sync';
 import { NEWER_NOTICE } from '../../state/access';
 import { cmd } from '../../state/commands';
@@ -140,7 +141,10 @@ export function TopBar() {
   // The project is on somebody's computer, and that is out of reach: a matter of its own, which the
   // Share dialog has the way out of.
   const away = isHosted() && meta.shared && meta.away !== null && meta.notSaving === null;
-  const status = !meta.shared
+  // Work that is stored nowhere is not on its way to the others either: what this device says of it
+  // comes before what the connection does, which would promise that it is kept here meanwhile.
+  const shared = meta.shared && !isUnkept(meta);
+  const status = !shared
     ? meta.refusedLink !== null
       ? 'refused'
       : outdated

@@ -36,7 +36,14 @@ describe('leaving', () => {
 
 describe('what was done and is stored nowhere', () => {
   const meta = (m: Partial<SessionMeta>): SessionMeta =>
-    ({ role: 'owner', kept: 'failed', shared: false, notSaving: null, ...m }) as SessionMeta;
+    ({
+      role: 'owner',
+      kept: 'failed',
+      leftDevice: false,
+      shared: false,
+      notSaving: null,
+      ...m,
+    }) as SessionMeta;
   const connected = { shared: true, synced: true, status: 'connected' } as const;
 
   it('is a project that this device does not take', () => {
@@ -52,10 +59,18 @@ describe('what was done and is stored nowhere', () => {
     expect(isUnkept(meta({ ...connected, notSaving: 'It is full.' }))).toBe(true);
   });
 
+  it('is a shared project that was deleted from this device, while its server is out of reach', () => {
+    const left = { kept: 'saved', leftDevice: true } as const;
+    expect(isUnkept(meta({ ...connected, ...left }))).toBe(false);
+    expect(isUnkept(meta({ ...connected, ...left, status: 'offline' }))).toBe(true);
+  });
+
   it('is nothing of somebody who can only look, nor of a project that is not on the screen', () => {
     expect(isUnkept(meta({ shared: true, role: 'viewer' }))).toBe(false);
     expect(isUnkept(meta({ shared: true, role: 'commenter' }))).toBe(true);
     expect(isUnkept(meta({ unread: 'unread' }))).toBe(false);
     expect(isUnkept(meta({ offDevice: true }))).toBe(false);
+    expect(isUnkept(meta({ denied: true }))).toBe(false);
+    expect(isUnkept(meta({ movedTo: 'new' }))).toBe(false);
   });
 });

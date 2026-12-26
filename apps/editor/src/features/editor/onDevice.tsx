@@ -7,21 +7,25 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { navigate } from '../../App';
 import { useSession, useSessionMeta } from '../../session/hooks';
-import { isUnkept } from '../../session/session';
+import { isShown, isUnkept } from '../../session/session';
 import { cmd } from '../../state/commands';
 import { Button, toast } from '../../ui/core';
 
 /** What the top bar says of a project that only this device has. */
 export function useOnDevice(): { state: 'saved' | 'saving' | 'failed'; label: string; tip: string } {
   const { media } = useSession();
-  const { kept, noRoom } = useSessionMeta();
+  const { kept, noRoom, leftDevice } = useSessionMeta();
   useSyncExternalStore(media.subscribe, media.getVersion);
   const saving = media.savingProgress();
-  if (kept === 'failed')
+  if (kept === 'failed' || leftDevice)
     return {
       state: 'failed',
       label: 'Not saved on this device',
-      tip: noRoom ? 'There is no room left on this device.' : 'The browser does not take your changes.',
+      tip: leftDevice
+        ? 'This project was deleted from this device.'
+        : noRoom
+          ? 'There is no room left on this device.'
+          : 'The browser does not take your changes.',
     };
   if (saving)
     return {
@@ -48,9 +52,11 @@ export function UnkeptNotice() {
     <p className="callout callout--warn work__notice" role="alert">
       <TriangleAlert />
       <span>
-        {meta.noRoom
-          ? 'There is no room left on this device, so your changes are not saved. Free some space and keep this page open: they are saved as soon as there is room.'
-          : 'Your changes cannot be saved on this device at the moment. Keep this page open: they are saved as soon as it works again.'}
+        {meta.leftDevice
+          ? 'This project was deleted from this device, and its server is out of reach. Keep this page open until it is connected again, or your changes are lost.'
+          : meta.noRoom
+            ? 'There is no room left on this device, so your changes are not saved. Free some space and keep this page open: they are saved as soon as there is room.'
+            : 'Your changes cannot be saved on this device at the moment. Keep this page open: they are saved as soon as it works again.'}
       </span>
       {session.canEdit && (
         <Button size="sm" onClick={() => cmd.saveProjectFile()}>
@@ -64,10 +70,10 @@ export function UnkeptNotice() {
 /** Whether `UnkeptNotice` is due. Tells the person when what it was about is over. */
 export function useUnkept(): boolean {
   const meta = useSessionMeta();
-  const unkept = isUnkept(meta) && !meta.offDevice;
+  const unkept = isUnkept(meta);
   const was = useRef(false);
   useEffect(() => {
-    if (was.current && meta.kept === 'saved' && !meta.offDevice)
+    if (was.current && meta.kept === 'saved' && !meta.leftDevice && isShown(meta))
       toast('Your changes are saved on this device again.', 'success');
     was.current = unkept;
   }, [unkept]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -88,7 +94,7 @@ export function Unread() {
       </div>
       <p className="splash__text">
         {empty
-          ? 'It is on your list of projects, but the browser has nothing of it. That is so after the data of this site was cleared. If you saved a project file, you can open it from the projects page.'
+          ? 'It is on your list of projects, but the browser has nothing of it. This happens when the data of this site is cleared. If you saved a project file, you can open it from the projects page.'
           : 'The browser has it, but did not hand it over. Nothing of it was changed. Closing other tabs of Tandem can help.'}
       </p>
       {!empty && (

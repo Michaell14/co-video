@@ -683,7 +683,7 @@ export const VOICEOVER_ELSEWHERE =
 function sayTake({ session: s, left }: Take, placed: boolean, broke: Error | null): void {
   const where = placed ? 'on the timeline' : 'in the library';
   if (left) {
-    const why = broke?.message ?? 'The recording was stopped, as you left the project.';
+    const why = broke?.message ?? 'The recording was stopped.';
     toast(`${why} It is ${where} of “${s.store.root().settings.name}”.`, broke ? 'error' : 'info');
   } else if (broke) toast(`${broke.message} What was recorded until then is ${where}.`, 'error');
   else if (placed) toast('Voiceover added to the timeline.', 'success');
