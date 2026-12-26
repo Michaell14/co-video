@@ -85,6 +85,59 @@ describe('the profile of a mix', () => {
     }
   });
 
+  it('tells for how much of the time the limiter takes more than six decibels', () => {
+    for (const every of [2400, 9600]) {
+      // Knocks of two samples on a faint tone, 7 dB too high.
+      const x = sine(RATE * 4, 300, RATE, 0.05);
+      for (let i = 1000; i < x.length; i += every) x.set([1.8, -1.8], i);
+      // What the limiter does is read off the other channel, which is the same all the time.
+      const flat = new Float32Array(x.length).fill(0.01);
+      const chain = new MasterChain(RATE);
+      const planes = [Float32Array.from(x), flat];
+      for (let i = 0; i < x.length; i += 128) chain.process(planes.map((p) => p.subarray(i, i + 128)));
+      const hard = flat.subarray(chain.latency).filter((v) => v < 0.01 * dbToGain(-6)).length;
+      const { squashed } = profileThrough(profileOf(x), { masterVolume: 0, limiter: true, ceiling: -1 });
+      expect(Math.abs(squashed - hard / (x.length - chain.latency)), `${every}`).toBeLessThan(0.008);
+    }
+  });
+
+  it('sees a knock wherever it lies, with quiet all around it', () => {
+    // Half a minute in thousandths of a second, and one of them twice as high as the ceiling lets by.
+    const at = (step: number) => {
+      const peaks = new Float32Array(30_000).fill(0.1);
+      peaks[step] = 2 * dbToGain(-1);
+      return profileThrough(
+        { peaks, energies: peaks.map((p) => p * p * 0.1) },
+        { masterVolume: 0, limiter: true, ceiling: -1 },
+      );
+    };
+    const one = at(12_350);
+    expect(one.reduction).toBeCloseTo(6.02, 2);
+    expect(one.truePeak).toBeCloseTo(-1, 6);
+    for (const step of [0, 1, 4, 5, 99, 100, 12_300, 12_301, 12_304, 12_305, 12_394, 12_399, 29_999]) {
+      const { lufs, ...rest } = at(step);
+      expect(rest, `${step}`).toEqual({ ...one, lufs: undefined, squashed: rest.squashed });
+      expect(Math.abs(lufs - one.lufs)).toBeLessThan(0.02);
+    }
+  });
+
+  it('counts only where there is sound, to say how much of it is squashed', () => {
+    const squashed = (steps: number, sound: (i: number) => boolean): number => {
+      const peaks = Float32Array.from({ length: steps }, (_, i) => (sound(i) ? 0.5 : 1e-4));
+      // A moment that is far too loud, near the end.
+      peaks.fill(4, steps - 5000, steps - 4900);
+      const profile = { peaks, energies: peaks.map((p) => p * p * 0.1) };
+      return profileThrough(profile, { masterVolume: 0, limiter: true, ceiling: 0 }).squashed;
+    };
+    // Ten seconds with next to nothing in them, ten in which every other moment has sound, ten full.
+    const some = squashed(30_000, (i) => i >= 20_000 || (i >= 10_000 && i % 2 === 0));
+    expect(some).toBeCloseTo(
+      squashed(15_000, () => true),
+      10,
+    );
+    expect(some * 15).toBeGreaterThan(0.1);
+  });
+
   it('is the mix itself where the limiter has nothing to do, or is switched off', () => {
     const mix = broughtTo(music, -30);
     const profile = profileOf(mix);

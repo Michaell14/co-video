@@ -14,7 +14,7 @@ import { type LoudnessTarget, WeightedEnergy, integratedOf } from './loudness';
 import { TruePeak } from './masterChain';
 import type { AudioBus, AudioPlan, AudioSend, AudioVoice } from './mixdown';
 import type { ProjectSettings, Track } from './types';
-import { deepEqual } from './util';
+import { deepEqual, memoByRef } from './util';
 
 /** A mix before the master's fader, in thousandths of a second. */
 export interface MixProfile {
@@ -109,12 +109,43 @@ const HARD = 10 ** (-6 / 20);
 /** What is quieter than 60 dB below full scale is no sound to be squashed. */
 const SOUND = 1e-6;
 
+/** Steps of a tenth of a second, which is what the loudness is made of. */
+const TENTH = 100;
+
+/**
+ * What a profile comes to over each tenth of a second, and over all of it. Most of a video asks
+ * nothing of the limiter, and that is gone through by these, a hundred steps at once: whoever moves
+ * the fader sees the loudness of the whole video at every step.
+ */
+const tenths = memoByRef(({ peaks, energies }: MixProfile) => {
+  const n = Math.floor(peaks.length / TENTH);
+  const highest = new Float32Array(n + 1);
+  const sums = new Float64Array(n);
+  // The least and the most energy of a step.
+  const least = new Float32Array(n).fill(Infinity);
+  const most = new Float32Array(n);
+  let all = 0;
+  for (let i = 0; i < peaks.length; i++) {
+    const t = Math.floor(i / TENTH);
+    const e = energies[i];
+    all += e;
+    if (peaks[i] > highest[t]) highest[t] = peaks[i];
+    if (t === n) continue;
+    sums[t] += e;
+    if (e < least[t]) least[t] = e;
+    if (e > most[t]) most[t] = e;
+  }
+  return { highest, sums, least, most, all };
+});
+
 /** What comes out of the master with these settings, by the profile of the mix alone. */
-export function profileThrough({ peaks, energies }: MixProfile, o: MasterSettings): Mastered {
+export function profileThrough(profile: MixProfile, o: MasterSettings): Mastered {
+  const { peaks, energies } = profile;
+  const whole = tenths(profile);
   const n = peaks.length;
   const volume = 10 ** (o.masterVolume / 20);
   const ceiling = 10 ** (o.ceiling / 20);
-  const steps = new Float64Array(Math.floor(n / 100));
+  const steps = new Float64Array(whole.sums.length);
   let highest = 0;
   let least = 1;
   let hard = 0;
@@ -127,6 +158,23 @@ export function profileThrough({ peaks, energies }: MixProfile, o: MasterSetting
   /** Up to which step something is wanted, or still on its way back up. */
   let busy = -1;
   for (let i = 0; i < n + LOOK; i++) {
+    // At the start of a tenth, with nothing left to do: those that ask for nothing, and in front of
+    // which nothing does, are taken whole.
+    if (i > busy && gain === 1 && i >= LOOK && (i - LOOK) % TENTH === 0) {
+      let t = (i - LOOK) / TENTH;
+      for (; t < steps.length; t++) {
+        const height = whole.highest[t] * volume;
+        if (o.limiter && Math.max(height, whole.highest[t + 1] * volume) > ceiling) break;
+        if (height > highest) highest = height;
+        if (whole.least[t] * volume * volume > SOUND) sounding += TENTH;
+        else if (whole.most[t] * volume * volume > SOUND)
+          for (let k = t * TENTH; k < (t + 1) * TENTH; k++)
+            if (energies[k] * volume * volume > SOUND) sounding++;
+        steps[t] = (whole.sums[t] / TENTH) * volume * volume;
+      }
+      i = t * TENTH + LOOK;
+      if (i >= n + LOOK) break;
+    }
     const slot = i % (LOOK + 1);
     const height = i < n ? peaks[i] * volume : 0;
     const want = o.limiter && height > ceiling ? ceiling / height : 1;
@@ -157,15 +205,13 @@ export function profileThrough({ peaks, energies }: MixProfile, o: MasterSetting
       if (g < HARD) hard++;
     }
     sum += energies[at] * g * g;
-    if (at % 100 === 99) {
-      steps[(at / 100) | 0] = (sum / 100) * volume * volume;
+    if (at % TENTH === TENTH - 1) {
+      steps[(at / TENTH) | 0] = (sum / TENTH) * volume * volume;
       sum = 0;
     }
   }
   // Shorter than it takes to tell what is quiet and what is not: all of it counts.
-  let all = 0;
-  for (const e of energies) all += e;
-  const plain = n && all > 0 ? -0.691 + 10 * Math.log10((all / n) * volume * volume) : -Infinity;
+  const plain = n && whole.all > 0 ? -0.691 + 10 * Math.log10((whole.all / n) * volume * volume) : -Infinity;
   return {
     lufs: integratedOf(steps) ?? plain,
     truePeak: toDb(highest),
