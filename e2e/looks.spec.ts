@@ -307,6 +307,7 @@ test.describe('looks', () => {
     await page.getByLabel('Search looks').fill('');
     await look(page, 'Winter').click();
     expect(await looks(page)).toEqual(['winter 40', '', '', '']);
+    await expect(look(page, 'Winter')).toBeInViewport({ ratio: 1 });
     await expect(toast(page, 'Winter added')).toBeVisible();
     await expect(toast(page, 'Seventies')).toHaveCount(0);
 
@@ -356,6 +357,24 @@ test.describe('looks', () => {
     await box.evaluate((el) => (el.scrollTop = el.scrollHeight));
     await page.getByLabel('Search looks').fill('film');
     await expect.poll(() => box.evaluate((el) => el.scrollTop)).toBe(0);
+  });
+
+  test('have room in a low window, for what was found and for the one that was pressed', async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 650 });
+    const chips = page.locator('.lib__scroll .chips');
+    await expect(chips).toBeVisible();
+    // The strength takes the lowest line of the list, where the pressed tile was.
+    await look(page, 'Bright & Airy').click();
+    await expect(page.locator('.lib__strength')).toBeVisible();
+    await expect(look(page, 'Bright & Airy').locator('canvas')).toBeInViewport({ ratio: 1 });
+    await page.getByLabel('Search looks').fill('vintage');
+    await expect(chips).toBeHidden();
+    await expect(look(page, 'Seventies').locator('canvas')).toBeInViewport({ ratio: 1 });
+    // A filter that is chosen stays in sight: it is why there is so little.
+    await page.getByLabel('Search looks').fill('');
+    await chips.getByRole('button', { name: 'Warm' }).click();
+    await page.getByLabel('Search looks').fill('sun');
+    await expect(chips).toBeVisible();
   });
 
   test('are chosen with the keyboard alone', async ({ page }) => {

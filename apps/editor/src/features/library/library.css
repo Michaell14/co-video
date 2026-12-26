@@ -56,6 +56,18 @@
   /* The focus ring of a chip in the first row needs the padding of the list. */
   padding: 0 0 10px;
 }
+/* In a low window what was searched for has the room of the filters, unless one of them is chosen. */
+@media (max-height: 700px) {
+  .lib__scroll[data-searched] > .chips:has(> :first-child[aria-pressed='true']) {
+    display: none;
+  }
+}
+/* In a very low one the strength is left to the inspector while the way to the other tabs is shown. */
+@media (max-height: 620px) {
+  .pool:has(> .lib__also) > .lib__strength {
+    display: none;
+  }
+}
 .pool:has(> .lib__also) > .lib__scroll {
   flex: 0 1 auto;
 }

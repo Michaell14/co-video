@@ -1,6 +1,6 @@
 /** The looks in the library: finished styles on tiles that show the person's own picture. */
 import { Check } from 'lucide-react';
-import { useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import {
   LOOK_AMOUNT_PATH,
   LOOK_GROUPS,
@@ -131,13 +131,28 @@ function LookTile({
   );
 }
 
+/** Longer than the two presses of a double-click are apart, in milliseconds. */
+const AFTER_PRESS = 500;
+
 /** How strong the look is, beside the tiles, so that nobody has to cross the screen for it. */
 function Strength({ clips: ids }: { clips: ID[] }) {
   const clips = useLiveClips(ids);
   usePlayheadTick(clips.some((c) => c.keyframes[LOOK_AMOUNT_PATH]?.length > 0));
   const readOnly = !useSession().canEdit;
+  // The row takes its room from the tiles. The one that was just pressed may have been the last that
+  // was seen: it comes back into view, once a second press of a double-click cannot meet another.
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const pressed = row.current?.closest('.pool')?.querySelector('.fx[aria-pressed="true"]');
+      if (!pressed?.matches(':hover, :focus')) return;
+      const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      pressed.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' });
+    }, AFTER_PRESS);
+    return () => clearTimeout(timer);
+  }, []);
   return (
-    <div className="lib__strength" inert={readOnly}>
+    <div className="lib__strength" ref={row} inert={readOnly}>
       <NumericRow
         clips={clips}
         path={LOOK_AMOUNT_PATH}

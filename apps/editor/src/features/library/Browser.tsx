@@ -102,7 +102,7 @@ export function Results({ children }: { children: ReactNode }) {
     if (box.current) box.current.scrollTop = 0;
   }, [query]);
   return (
-    <div className="lib__scroll" ref={box}>
+    <div className="lib__scroll" ref={box} data-searched={query.trim() ? '' : undefined}>
       {children}
     </div>
   );
