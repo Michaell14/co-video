@@ -877,13 +877,14 @@ their own: it fills the tile, and of a tall frame shows the part where faces are
 that picture is about to offer the looks, so from then on the shaders of all of them are made ready
 in idle moments.
 
-In the editor `state/looks.ts` says which clips a look goes on (`lookTargets`): the selected ones, or
-the film under the playhead and not the title that lies over it. The library, the palette, the
-inspector and a drop all go by it. `features/library/lookTiles.ts` asks for the picture once the
-playhead has rested, and hands the tiles the same one as long as its pixels are the same, so that
-nothing is drawn twice. `features/library/trying.ts` says when a look is being tried on: a pointer or
-the keyboard that rests on a tile begins it, and a selection, a drag, another timeline or `Esc` ends
-it.
+In the editor `state/looks.ts` says which clips a look goes on (`lookTargets`): the selected ones,
+or the film under the playhead and not the title that lies over it. The library, the palette, the
+inspector and a drop all go by it, and so do effects and another way to fit when nothing is
+selected. `features/library/lookTiles.ts` asks for the picture once the playhead has rested, and
+hands the tiles the same one as long as its pixels are the same, so that nothing is drawn twice.
+`features/library/trying.ts` says when a look is being tried on: a pointer or the keyboard that
+rests on a tile begins it, though not a tile that a search brings under the pointer, and a
+selection, a drag, another timeline or `Esc` ends it.
 
 ### Titles and the shape of the frame
 
