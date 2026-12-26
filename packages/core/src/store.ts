@@ -1508,10 +1508,11 @@ export class ProjectStore {
 
   /**
    * Take back the last step that still has something to take back. Steps whose every change someone
-   * else has since replaced or removed are passed over, and the outcome says how many.
+   * else has since replaced or removed are passed over, and the outcome says how many. With `only`
+   * it is the last step or none: the one before it stays when nothing is left of that.
    */
-  undo(): StepOutcome {
-    return this.isNewer ? { changed: false, dropped: 0 } : this.step('undo');
+  undo({ only = false } = {}): StepOutcome {
+    return this.isNewer ? { changed: false, dropped: 0 } : this.step('undo', only);
   }
 
   /** Make the last undone step again, passing over steps like `undo` does. */
@@ -1875,8 +1876,8 @@ export class ProjectStore {
     });
   }
 
-  /** Take steps off the undo or the redo stack until one of them leaves something changed. */
-  private step(type: 'undo' | 'redo'): StepOutcome {
+  /** Take steps, or `only` one, off the undo or the redo stack until one of them leaves something changed. */
+  private step(type: 'undo' | 'redo', only = false): StepOutcome {
     const um = this.undoManager;
     const from = type === 'undo' ? um.undoStack : um.redoStack;
     const to = type === 'undo' ? um.redoStack : um.undoStack;
@@ -1884,7 +1885,7 @@ export class ProjectStore {
     let dropped = 0;
     this.stepping = true;
     try {
-      while (!changed && from.length > 0) {
+      while (!changed && from.length > 0 && !(only && dropped)) {
         this.prepare(from[from.length - 1], type);
         // Left to itself the undo manager goes straight on to the next step when one comes to
         // nothing, and that one has not been looked at yet. So it is given one step at a time. The

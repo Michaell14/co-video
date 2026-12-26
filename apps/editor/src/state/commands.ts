@@ -822,11 +822,19 @@ export const MEDIA_ACCEPT = 'video/*,audio/*,image/*,.mkv,.mov,.ts,.cube,.srt,.v
 export const cmd = {
   // ───────────────────────────────────────────────────────────── history ──
   undo(): void {
-    if (bringBackComment(session()?.doc)) return;
+    if (!bringBackComment(session()?.doc)) cmd.undoStep();
+  },
+  /**
+   * Take back the last step. With `only` it is that one or none, for a button beside what it did:
+   * other than the keys, which mean the last thing that still can be taken back, or the comment
+   * that was deleted just now.
+   */
+  undoStep(only = false): void {
     editing((s, before) => {
       const open = ui().seqPath.map((level) => level.seq);
-      const out = s.store.undo();
-      saySteps(out, 'undo', 'undone');
+      const out = s.store.undo({ only });
+      if (only && out.dropped) toast('Nothing is left of it to undo: someone else has changed it since.');
+      else saySteps(out, 'undo', 'undone');
       if (out.changed) sayElsewhere(before, s.store.get(), open, 'undo');
     });
   },
@@ -850,7 +858,7 @@ export const cmd = {
       run: () => {
         if (session() !== s) return;
         if (!step || !steps().includes(step)) toast('That is undone already.');
-        else if (steps().at(-1) === step) cmd.undo();
+        else if (steps().at(-1) === step) cmd.undoStep(true);
         else toast('Something was changed after that. Undo it first.');
       },
       // Undone some other way, there is nothing left to say of it.
