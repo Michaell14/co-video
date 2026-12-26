@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { joins, notice, owner, shot, status } from './people';
+import { addTitle, hasTitle, joins, notice, owner, shot, status } from './people';
 
 const panel = (page: Page): Locator => page.locator('section[aria-label="Comments"]');
 const card = (page: Page, text: string): Locator => page.locator('.comment', { hasText: text });
@@ -17,6 +17,8 @@ const write = async (page: Page, text: string): Promise<void> => {
 };
 const ids = (page: Page): Promise<string[]> =>
   page.evaluate(() => (window as any).tandem.session.review.get().map((c: any) => c.id));
+const titles = (page: Page): Promise<number> =>
+  page.evaluate(() => Object.keys((window as any).tandem.session.store.get().clips).length);
 
 test.describe('comments', () => {
   test('a deleted comment comes back from its notice, and one that others answered is asked about', async ({
@@ -42,6 +44,22 @@ test.describe('comments', () => {
     await expect(card(ada.page, 'Hold this shot')).toBeVisible();
     await expect(card(cleo.page, 'Hold this shot')).toBeVisible();
     expect((await ids(cleo.page)).sort()).toEqual([...before].sort());
+
+    // Ctrl+Z means the same right after it, for a commenter as well, and never the timeline.
+    await addTitle(ada.page, 'Opening');
+    await hasTitle(cleo.page, 'Opening');
+    await act(card(ada.page, 'Hold this shot'), 'Delete').click();
+    await expect(card(ada.page, 'Hold this shot')).toHaveCount(0);
+    await ada.page.keyboard.press('Control+z');
+    await expect(card(ada.page, 'Hold this shot')).toBeVisible();
+    await hasTitle(ada.page, 'Opening');
+    await ada.page.keyboard.press('Control+z');
+    await expect.poll(() => titles(ada.page)).toBe(0);
+    await write(cleo.page, 'Louder');
+    await act(card(cleo.page, 'Louder'), 'Delete').click();
+    await expect(card(cleo.page, 'Louder')).toHaveCount(0);
+    await cleo.page.keyboard.press('Control+z');
+    await expect(card(ada.page, 'Louder')).toBeVisible();
 
     // Cleo has answered the other one: that is said first, and nothing happens on No.
     await act(card(cleo.page, 'Too dark'), 'Reply').click();

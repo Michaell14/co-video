@@ -22,6 +22,7 @@ import {
   useSessionMeta,
 } from '../../session/hooks';
 import { cmd, MAIN_ONLY } from '../../state/commands';
+import { commentDeleted } from '../../state/deletedComment';
 import { useUI } from '../../state/ui';
 import { confirm } from '../../ui/confirm';
 import { Button, cx, IconButton, tip, toast } from '../../ui/core';
@@ -391,9 +392,11 @@ const CommentCard = memo(function CommentCard({
     handOn(button);
     const taken = session.review.remove(c.id);
     if (!taken) return;
-    toast(c.replies.length ? 'Comment and replies deleted.' : 'Comment deleted.', 'info', {
+    const putBack = () => session.canComment && session.review.putBack(taken);
+    commentDeleted(session.doc, putBack);
+    toast(taken.replies.length ? 'Comment and replies deleted.' : 'Comment deleted.', 'info', {
       label: 'Undo',
-      run: () => session.canComment && session.review.putBack(taken),
+      run: putBack,
     });
   };
   return (

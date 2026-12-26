@@ -233,8 +233,8 @@ with projects stored in your browser.
   something to go to. A drag of it ends
 - Time-coded comments with replies and resolve. A comment stays on its shot when the cut is
   rippled: whoever makes the edit moves it, for everyone, and undoing the edit brings it back.
-  Deleting one can be undone from its notice, replies and all, and asks first when others have
-  replied. What you are writing is kept until the tab is closed, also when the panel is, or when the
+  Deleting one can be undone from its notice or with Ctrl+Z right after it, replies and all, and asks
+  first when others have replied. What you are writing is kept until the tab is closed, also when the panel is, or when the
   comment you are replying to is deleted meanwhile
 - Share links with **editor**, **commenter** and **viewer** roles, enforced by the server. For
   someone who may not edit, the inspector, the colour page and the mixer say “Read only”, and their

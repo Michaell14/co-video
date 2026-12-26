@@ -135,6 +135,7 @@ import {
   unlocked,
   type AttributeMode,
 } from './edits';
+import { bringBackComment } from './deletedComment';
 import { commitEdits, withMarkers } from './follow';
 import { patchClips } from './props';
 import {
@@ -670,6 +671,7 @@ export const MEDIA_ACCEPT = 'video/*,audio/*,image/*,.mkv,.mov,.ts,.cube,.srt,.v
 export const cmd = {
   // ───────────────────────────────────────────────────────────── history ──
   undo(): void {
+    if (bringBackComment(session()?.doc)) return;
     editing((s, before) => {
       const open = ui().seqPath.map((level) => level.seq);
       const out = s.store.undo();
