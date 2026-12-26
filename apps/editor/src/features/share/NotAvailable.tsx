@@ -1,30 +1,17 @@
 /** What stands in the place of the editor when a project cannot be opened, and what can be done. */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect } from 'react';
 import { navigate } from '../../App';
 import { isHosted } from '../../session/api';
 import { useServerName, useSession, useSessionMeta } from '../../session/hooks';
-import { ownServer } from '../../session/ownServer';
+import { isOverInternet, ownServer } from '../../session/ownServer';
 import { atStart } from '../../session/serverName';
 import { NEEDS_NEWER_VERSION } from '../../session/sync';
 import { Button } from '../../ui/core';
 import { copyText } from './copy';
-import { JoinDialog } from './JoinDialog';
-import { Asking, BrowserFirst, Screen, ToProjects } from './parts';
+import { PasteALink } from './JoinDialog';
+import { Asking, BrowserFirst, OUT_OF_REACH, OutOfReach, Screen, ToProjects } from './parts';
 import { CommandLine } from './Steps';
 import { useConnecting } from './useConnecting';
-
-/** A button that asks for another link, which is what most of these screens come down to. */
-function PasteALink({ children, primary }: { children: ReactNode; primary?: boolean }) {
-  const [pasting, setPasting] = useState(false);
-  return (
-    <>
-      <Button variant={primary ? 'primary' : 'default'} size="lg" onClick={() => setPasting(true)}>
-        {children}
-      </Button>
-      {pasting && <JoinDialog onClose={() => setPasting(false)} />}
-    </>
-  );
-}
 
 /** While a screen says that it keeps trying, it does so every few seconds. */
 function useWaiting(): void {
@@ -184,13 +171,20 @@ function OwnAway() {
     );
   if (meta.away === 'ask' || meta.away === 'refused')
     return <BrowserFirst place={meta.away} connecting={state.step} onConnect={press} />;
+  const overInternet = isOverInternet(own);
   return (
-    <Screen at="own-away" title="Sharing is not running">
-      <p className="steps__text">
-        This project is on your computer, and not in this browser. Open the command window, paste this line
-        and press Enter.
-      </p>
-      <CommandLine />
+    <Screen at="own-away" title={overInternet ? OUT_OF_REACH : 'Sharing is not running'}>
+      {overInternet ? (
+        <OutOfReach />
+      ) : (
+        <>
+          <p className="steps__text">
+            This project is on your computer, and not in this browser. Open the command window, paste this
+            line and press Enter.
+          </p>
+          <CommandLine />
+        </>
+      )}
       <p className="steps__live">Waiting for your computer.</p>
       <div className="sharing__actions">
         <ToProjects />

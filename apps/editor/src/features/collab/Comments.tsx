@@ -159,7 +159,7 @@ export function CommentsPanel() {
             <b>{comments.length ? 'All caught up' : 'No comments yet'}</b>
             {inside
               ? 'Comments live on the main timeline. Go back to leave one at the playhead there.'
-              : 'Leave a note at the playhead. Comments are pinned to a timecode and sync to everyone instantly.'}
+              : 'Write something about this moment. The comment stays at the place of the green line, and everyone sees it at once.'}
           </div>
         ) : (
           list.map((c) => (

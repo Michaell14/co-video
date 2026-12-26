@@ -29,17 +29,17 @@ import { usePeers, useServerName, useSession, useSessionMeta } from '../../sessi
 import { onlyOnThisComputer } from '../../session/links';
 import { pageIsLocal } from '../../session/localNetwork';
 import { openShareAt } from '../../session/moves';
-import { ownServer, type OwnServer } from '../../session/ownServer';
+import { isOverInternet, ownServer, type OwnServer } from '../../session/ownServer';
 import { registry, typedName } from '../../session/registry';
 import { atStart, cannotReach, nameServer, whyFailed } from '../../session/serverName';
 import type { SessionMeta } from '../../session/session';
 import { confirm } from '../../ui/confirm';
 import { Button, Dialog, Segmented, TextField, toast } from '../../ui/core';
 import { focusables, handFocus } from '../../ui/layers';
-import { ROLE_COPY, roleLabel, type LinkRole } from '../collab/roles';
+import { linkCopied, ROLE_COPY, roleLabel, type LinkRole } from '../collab/roles';
 import { toClipboard } from './copy';
 import { JoinDialog } from './JoinDialog';
-import { Asking, HowToAllow, NOT_YET, NotYet } from './parts';
+import { Asking, HowToAllow, NOT_YET, NotYet, OUT_OF_REACH, OutOfReach } from './parts';
 import { CommandLine, Steps } from './Steps';
 import { useConnecting, type Connecting } from './useConnecting';
 import { useLasting } from './useLasting';
@@ -91,6 +91,12 @@ const WAITS = new Set<Stage>([
   'no-server',
   'guest-away',
 ]);
+
+/**
+ * How often it is asked what address the project's server has, while links to it can be made. A
+ * tunnel can get another one at any time, and the links there are lead nowhere from then on.
+ */
+const LOOK_AT_ADDRESS_MS = 3000;
 
 /** The project that was shared from here a moment ago, under the id it got: its dialog goes on. */
 let justShared: string | null = null;
@@ -171,7 +177,7 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
     'refused-link': 'Share project',
     looking: 'Share project',
     steps: 'Edit this with friends',
-    away: 'Sharing is not running',
+    away: isOverInternet(own) ? OUT_OF_REACH : 'Sharing is not running',
     ask: 'Connect this browser to your computer',
     asking: 'Your browser is asking',
     unanswered: NOT_YET,
@@ -228,11 +234,17 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
     case 'away':
       body = (
         <div className="sharing">
-          <p className="steps__text">
-            Friends cannot open the project or send you changes until you start it again. Open the command
-            window, paste this line and press Enter.
-          </p>
-          <CommandLine />
+          {isOverInternet(own) ? (
+            <OutOfReach />
+          ) : (
+            <>
+              <p className="steps__text">
+                Friends cannot open the project or send you changes until you start it again. Open the command
+                window, paste this line and press Enter.
+              </p>
+              <CommandLine />
+            </>
+          )}
           {meta.shared && (
             <p className="steps__text">Afterwards your friends need a new link. You get it here.</p>
           )}
@@ -504,7 +516,10 @@ function Shared({ host }: { host: boolean }) {
   const peers = usePeers();
   const server = useServerName();
   const [role, setRole] = useState<LinkRole>('editor');
-  const [link, setLink] = useState<string | null>(null);
+  /** The link that was made last, and the address the server had then. */
+  const [made, setMade] = useState<{ link: string; at: string | null } | null>(null);
+  // Once the server has another address the link opens nothing, and nobody is to copy it from here.
+  const link = made && (!meta.publicUrl || made.at === meta.publicUrl) ? made.link : null;
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const canInvite = canEdit(meta.role);
@@ -528,15 +543,26 @@ function Shared({ host }: { host: boolean }) {
     justShared = null;
   }, [fresh]);
   const connected = meta.status === 'connected';
-  // Whoever runs the server may have started it again a moment ago, with another address.
+  // Whoever runs the server may have started it again a moment ago, and its tunnel can take longer to
+  // get an address than the program takes to be there.
   useEffect(() => {
-    if (connected && canInvite) session.lookAtAddress();
+    if (!connected || !canInvite) return;
+    const look = (): void => {
+      if (!document.hidden) session.lookAtAddress();
+    };
+    look();
+    const timer = setInterval(look, LOOK_AT_ADDRESS_MS);
+    document.addEventListener('visibilitychange', look);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', look);
+    };
   }, [connected, canInvite, session]);
   useEffect(() => {
     if (!fresh || !connected) return;
     let left = false;
     session.inviteLink('editor').then(
-      (made) => !left && setLink((shown) => shown ?? made),
+      (first) => !left && setMade((shown) => shown ?? { link: first, at: session.getMeta().publicUrl }),
       // The button asks again, and says what is the matter.
       () => {},
     );
@@ -547,11 +573,11 @@ function Shared({ host }: { host: boolean }) {
     setBusy(true);
     try {
       const url = await session.inviteLink(role);
-      setLink(url);
+      setMade({ link: url, at: session.getMeta().publicUrl });
       const done = await toClipboard(url);
       setCopied(done);
       setRefusals(done ? 0 : (n) => n + 1);
-      if (done) toast(`${ROLE_COPY[role].label} link copied`, 'success');
+      if (done) toast(linkCopied(role), 'success');
       else toast(SELECTED_IN_FIELD, 'info');
     } catch (err) {
       toast(whyFailed(err, server, 'Could not create a link'), 'error');
@@ -589,7 +615,7 @@ function Shared({ host }: { host: boolean }) {
             }))}
             onChange={(r) => {
               setRole(r);
-              setLink(null);
+              setMade(null);
               setCopied(false);
             }}
           />

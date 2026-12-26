@@ -115,6 +115,7 @@ test.describe('the Share dialog', () => {
     await look(page, 'share-4-shared');
     await page.keyboard.press('Enter');
     await expect(button(done, 'Copy again')).toBeFocused();
+    await expect(page.locator('.toast')).toHaveText('Link copied. Whoever has it can edit.');
     expect(await clipboard(page)).toContain('&by=Mia');
     expect(await list(page)).toHaveLength(1);
     // The dialog that was opened from the keyboard hands it back to its button in the new top bar.
@@ -171,6 +172,39 @@ test.describe('the Share dialog', () => {
     await expect(back).not.toContainText('Your address has changed');
     expect(await clipboard(owner)).toContain(encodeURIComponent(`http://localhost:${second}`));
     await expect(button(back, 'Copy again')).toBeFocused();
+  });
+
+  test('left open, it hears of a new address, and shows no link that leads to the old one', async ({
+    browser,
+  }) => {
+    const server = await startServer(undefined, undefined, 'https://first-lake.example');
+    const { page } = await somebody(browser);
+    // The tunnel of a program that goes on running: it is lost for a while, and then another one.
+    let outside: string | null = 'https://first-lake.example';
+    await page.route(`${server.address}/api/health`, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), publicUrl: outside } });
+    });
+    await connectTo(page, server);
+    await newHostedProject(page);
+    await openShare(page);
+    await shareThis(page);
+    const open = dialog(page, 'Share project');
+    const field = open.getByLabel('Share link');
+    await button(open, 'Copy link').click();
+    await expect(field).toHaveValue(/first-lake/);
+
+    outside = null;
+    await page.waitForTimeout(3500);
+    outside = 'https://second-lake.example';
+    await expect(open).toContainText('Your address has changed. Links you sent before no longer open.');
+    await expect(field).toHaveValue('');
+    await look(page, 'share-6-address-changed-while-open');
+    await button(open, 'Copy new link').click();
+    await expect(field).toHaveValue(/second-lake/);
+    expect(await clipboard(page)).toContain('second-lake');
+    await expect(open).not.toContainText('Your address has changed');
+    await expect(button(open, 'Copy again')).toBeVisible();
   });
 
   test('with a project that is not shared yet, waits for the computer that was connected before', async ({

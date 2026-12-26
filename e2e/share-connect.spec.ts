@@ -31,6 +31,7 @@ import {
   startServer,
   startStranger,
   startTunnel,
+  titles,
   WEBSITE,
 } from './own-servers';
 
@@ -73,6 +74,7 @@ test.describe('connecting', () => {
     await page.keyboard.press('Enter');
     await expect(heading(page, 'Your computer is connected')).toBeFocused();
     await expect(page.getByText('There are no projects in this browser.')).toBeVisible();
+    await expect(button(page, 'Go to your projects')).toHaveCount(0);
     // The key is out of the address, and there is no way back to it by the arrow of the browser.
     await expect.poll(() => hash(page)).toBe('#/connect');
     await look(page, 'connect-2-no-projects');
@@ -108,12 +110,22 @@ test.describe('connecting', () => {
     await expect(projects.filter({ hasText: 'Birthday' })).toContainText('Open in another tab');
     await expect(second.getByText('Go back to the tab with your project')).toBeVisible();
     await look(second, 'connect-3-projects');
+    await expect(second.getByText('A link from here lets people change everything.')).toBeVisible();
+    await expect(button(second, 'Go to your projects')).toBeVisible();
+    await expect(button(second, 'Start a new project')).toHaveCount(0);
     await button(second, 'Copy new link to Holiday').click();
     await expect(second.locator('.toast')).toContainText(
       'Link to “Holiday” copied. Whoever has it can edit.',
     );
+    const link = await clipboard(second);
+    // The project that is to be gone on with is one press away, unless it is open already.
+    await expect(projects.filter({ hasText: 'Birthday' }).getByRole('button')).toHaveCount(0);
+    await button(second, 'Open Holiday').click();
+    await connected(second);
+    await second.goto('about:blank');
+    await second.goto(`${HOSTED}#/connect`);
     const { page: friend } = await person(browser);
-    await friend.goto(await clipboard(second));
+    await friend.goto(link);
     await connected(friend);
     // On the friend's own list it is not something of theirs to share.
     await friend.goto(server.connect);
@@ -121,6 +133,71 @@ test.describe('connecting', () => {
     await expect(heading(friend, 'Your computer is connected')).toBeVisible();
     // It is on the very computer that is connected now, so here it is.
     await expect(friend.locator('.sharing__project')).toHaveCount(1);
+  });
+
+  test('a new browser gets a project of one’s own back with a link that was sent', async ({ browser }) => {
+    // The address in the link is an old one, where nobody has answered for long.
+    const server = await startServer(undefined, undefined, 'https://quiet-lake.example');
+    const owner = await shared(browser, server);
+    const link = await invite(owner);
+    expect(link).toContain('quiet-lake');
+    const { page } = await person(browser);
+    await page.route('https://quiet-lake.example/**', (route) => route.abort());
+    await connectTo(page, server);
+    await expect(page.getByText('Paste a link you sent to a friend, also an old one')).toBeVisible();
+    await button(page, 'Paste a link').click();
+    await page.keyboard.insertText(link);
+    await page.keyboard.press('Enter');
+    await connected(page);
+    expect(await titles(page)).toEqual(['First']);
+    await settled(page);
+    await page.goto(`${HOSTED}#/connect`);
+    await expect(page.locator('.sharing__project')).toHaveCount(1);
+    await expect(heading(page, 'Your computer is connected')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Shared before' })).toBeVisible();
+  });
+
+  test('a computer that is reached over the internet is not said to have stopped sharing', async ({
+    browser,
+  }) => {
+    const server = await startServer();
+    const owner = await shared(browser, server);
+    await settled(owner);
+    const id = await idOf(owner);
+    await owner.goto(HOSTED);
+    await server.stop();
+    // The same as if it had been connected at the address of its tunnel, which is another one now.
+    const lake = 'https://quiet-lake.example';
+    await owner.route(`${lake}/**`, (route) => route.abort());
+    await owner.evaluate((lake) => {
+      const move = (key: string, change: (value: any) => any): void =>
+        localStorage.setItem(key, JSON.stringify(change(JSON.parse(localStorage.getItem(key)!))));
+      move('tandem.own-server.v1', (own) => ({ ...own, base: lake }));
+      move('tandem.projects.v1', (all) => all.map((p: any) => ({ ...p, server: lake })));
+    }, lake);
+    const title = 'Your computer cannot be reached';
+    const advice = 'Then sharing may have a new address.';
+    await owner.goto(`${HOSTED}#/connect`);
+    await owner.reload();
+    await expect(heading(owner, title)).toBeVisible();
+    await expect(owner.getByText(advice)).toBeVisible();
+    await look(owner, 'connect-21-out-of-reach');
+
+    await owner.goto(`${HOSTED}#/p/${id}`);
+    await ready(owner);
+    const pill = owner.locator('.conn');
+    await expect(pill).toHaveText('Not connected: changes kept here');
+    await pill.click();
+    await expect(dialog(owner, title)).toContainText(advice);
+    await look(owner, 'share-14-out-of-reach');
+    await owner.goto(HOSTED);
+    await settled(owner);
+    await owner.evaluate(async () => {
+      for (const { name } of await indexedDB.databases()) indexedDB.deleteDatabase(name!);
+    });
+    await owner.goto(`${HOSTED}#/p/${id}`);
+    await expect(heading(owner, title)).toBeVisible({ timeout: 40_000 });
+    await expect(owner.getByText('Sharing is not running')).toHaveCount(0);
   });
 
   test('says each thing that can go wrong, and what to do then', async ({ browser }) => {

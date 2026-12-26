@@ -21,6 +21,13 @@ export interface OwnServer {
   publicUrl: string | null;
 }
 
+/**
+ * Whether this browser reaches it over the internet. It has the address then that sharing had when it
+ * was connected, and a new start usually comes with another one. So when nobody answers there,
+ * sharing may well be running.
+ */
+export const isOverInternet = (own: OwnServer | null): boolean => !!own?.base && !isLocalAddress(own.base);
+
 const KEY = 'tandem.own-server.v1';
 
 type Listener = () => void;

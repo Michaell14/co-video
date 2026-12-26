@@ -51,8 +51,11 @@ function OpenIt({ system }: { system: System }) {
         Press Cmd+Space, type <b>Terminal</b>, press Return.
       </>
     );
-  return <>Open a terminal.</>;
+  return <>On Linux it is called a terminal.</>;
 }
+
+/** The keys that paste in that window. */
+const PASTES: Record<System, string> = { windows: 'Ctrl+V', mac: 'Cmd+V', linux: 'Ctrl+Shift+V' };
 
 /**
  * The numbered steps, one system at a time. Below them stands whether this browser is connected yet,
@@ -78,6 +81,10 @@ export function Steps({ inGuide }: { inGuide?: boolean }) {
       )}
       <ol className="steps__list">
         <li>
+          <b>Copy this line.</b>
+          <CommandLine system={system} />
+        </li>
+        <li>
           {anywhere ? (
             <>
               <b>Open the command window.</b> <OpenIt system={system} />
@@ -89,8 +96,9 @@ export function Steps({ inGuide }: { inGuide?: boolean }) {
           )}
         </li>
         <li>
-          <b>Paste this line there and press {enter}.</b>
-          <CommandLine system={system} />
+          <b>
+            Paste the line there with {PASTES[system]} and press {enter}.
+          </b>{' '}
           The first time it asks if it may download what it needs. Press {enter} for yes.
         </li>
         <li>

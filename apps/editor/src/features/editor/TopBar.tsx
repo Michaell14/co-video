@@ -37,6 +37,7 @@ import {
   useUndoState,
 } from '../../session/hooks';
 import { isHosted } from '../../session/api';
+import { isOverInternet, ownServer } from '../../session/ownServer';
 import { registry } from '../../session/registry';
 import { atStart, type ServerName } from '../../session/serverName';
 import { NEEDS_NEWER_VERSION } from '../../session/sync';
@@ -69,12 +70,12 @@ function command(id: string, more: { disabled?: boolean } = {}): MenuEntry {
   return c && { label: c.title, keys: c.keys?.[0], onSelect: c.run, ...more };
 }
 
-/** What the top bar says while the computer that a project is on is out of reach. */
-const awayLabel = (host: boolean, edits: boolean): string =>
-  host ? 'Not shared right now' : edits ? 'Not connected: changes kept here' : 'Not connected';
+/** What the top bar says while the computer that a project is on is out of reach. `stopped`: it is this one. */
+const awayLabel = (stopped: boolean, edits: boolean): string =>
+  stopped ? 'Not shared right now' : edits ? 'Not connected: changes kept here' : 'Not connected';
 
-const awayTip = (host: boolean, edits: boolean, { full }: ServerName): string =>
-  host
+const awayTip = (stopped: boolean, edits: boolean, { full }: ServerName): string =>
+  stopped
     ? 'Sharing is not running, and your friends cannot reach this project. Open Share to start it again.'
     : `${atStart(full)} is not reachable. ${
         edits
@@ -163,11 +164,14 @@ export function TopBar() {
     meta.notSaving === NEEDS_NEWER_VERSION
       ? 'Needs a newer version of Tandem'
       : `Not saving to ${server.short}`;
+  // Sharing is known not to run only on this very computer. One that is reached over the internet
+  // can have another address since, and is out of reach from here alone.
+  const stopped = session.whereabouts?.whose === 'mine' && !isOverInternet(ownServer.get());
   const statusLabel =
     status === 'local'
       ? 'Saved on this device'
       : status === 'away'
-        ? awayLabel(session.whereabouts?.whose === 'mine', canEdit(meta.role))
+        ? awayLabel(stopped, canEdit(meta.role))
         : status === 'refused'
           ? 'Not syncing: link refused'
           : status === 'unsaved'
@@ -195,7 +199,7 @@ export function TopBar() {
     status === 'refused'
       ? `${atStart(server.short)} did not accept this project’s link. Open Share to try it again.`
       : status === 'away'
-        ? awayTip(session.whereabouts?.whose === 'mine', canEdit(meta.role), server)
+        ? awayTip(stopped, canEdit(meta.role), server)
         : status === 'readonly' && outdated
           ? NEWER_NOTICE
           : status === 'unsaved'

@@ -13,6 +13,7 @@ import { isLocalAddress, localPermission, pageIsLocal } from '../../session/loca
 import { openShareAt } from '../../session/moves';
 import {
   connectsByItself,
+  isOverInternet,
   mayGoOverInternet,
   ownServer,
   targetHere,
@@ -26,7 +27,19 @@ import { nameServer, whyFailed } from '../../session/serverName';
 import { Button, toast } from '../../ui/core';
 import { copyText, SELECTED_INSTEAD, toClipboard } from './copy';
 import { browserHere } from './device';
-import { Asking, BrowserFirst, HowToAllow, NOT_YET, NotYet, Screen, ToProjects } from './parts';
+import { linkCopied } from '../collab/roles';
+import { PasteALink } from './JoinDialog';
+import {
+  Asking,
+  BrowserFirst,
+  HowToAllow,
+  NOT_YET,
+  NotYet,
+  OUT_OF_REACH,
+  OutOfReach,
+  Screen,
+  ToProjects,
+} from './parts';
 import { CommandLine, Steps } from './Steps';
 import { useConnecting } from './useConnecting';
 import { useOpenElsewhere } from './useOpenElsewhere';
@@ -287,6 +300,16 @@ function HowItStands({ connected }: { connected: boolean }) {
   if (own && place === 'ready') return <Connected own={own} />;
   if (own && (place === 'ask' || place === 'refused'))
     return <BrowserFirst place={place} connecting={state.step} onConnect={() => void connect(own)} />;
+  if (own && place === 'away' && isOverInternet(own))
+    return (
+      <Screen at="out-of-reach" title={OUT_OF_REACH}>
+        <OutOfReach />
+        <p className="steps__live">Waiting for your computer.</p>
+        <div className="sharing__actions">
+          <ToProjects />
+        </div>
+      </Screen>
+    );
   if (own && place === 'away')
     return (
       <Screen at="away" title="Sharing is not running">
@@ -370,9 +393,15 @@ function Connected({ own }: { own: OwnServer }) {
       {shared.length > 0 && (
         <Projects heading="Shared before">
           {shared.map((p) => (
-            <SharedProject key={p.id} project={p} />
+            <SharedProject key={p.id} project={p} elsewhere={elsewhere.has(p.id)} />
           ))}
         </Projects>
+      )}
+      {shared.length > 0 && (
+        <p className="screen__small">
+          A link from here lets people change everything. For somebody who should only comment or watch, open
+          the project, press <b>Share</b> and choose first.
+        </p>
       )}
       {local.length > 0 && (
         <Projects heading="Only on this computer">
@@ -391,19 +420,30 @@ function Connected({ own }: { own: OwnServer }) {
         </Projects>
       )}
       {projects.length === 0 && (
-        <p className="steps__text">
-          There are no projects in this browser. If you made yours in another browser, open this page there.{' '}
-          <CopyAddress address={addressOf(own)} />
-        </p>
+        <>
+          <p className="steps__text">
+            There are no projects in this browser. If you made yours in another browser, open this page there.{' '}
+            <CopyAddress address={addressOf(own)} />
+          </p>
+          <p className="steps__text">
+            Have you shared projects from this computer before? They are still on it. Paste a link you sent to
+            a friend, also an old one, and the project is in this browser again.
+          </p>
+        </>
       )}
       <div className="sharing__actions">
-        <Button
-          variant={projects.length === 0 ? 'primary' : 'default'}
-          size="lg"
-          onClick={() => navigate(null)}
-        >
-          Start a new project
-        </Button>
+        {projects.length === 0 ? (
+          <>
+            <Button variant="primary" size="lg" onClick={() => navigate(null)}>
+              Start a new project
+            </Button>
+            <PasteALink>Paste a link</PasteALink>
+          </>
+        ) : (
+          <Button size="lg" onClick={() => navigate(null)}>
+            Go to your projects
+          </Button>
+        )}
       </div>
       <p className="screen__small">
         Keep the command window open and the computer awake while you work together. Closing the window stops
@@ -421,7 +461,7 @@ const Projects = ({ heading, children }: { heading: string; children: ReactNode 
 );
 
 /** One that friends know already. Its address may be a new one since, so the link is made afresh. */
-function SharedProject({ project: p }: { project: ProjectEntry }) {
+function SharedProject({ project: p, elsewhere }: { project: ProjectEntry; elsewhere: boolean }) {
   const [busy, setBusy] = useState(false);
   // Shown only where the browser does not copy it: it can be copied from there by hand.
   const [link, setLink] = useState<string | null>(null);
@@ -439,7 +479,7 @@ function SharedProject({ project: p }: { project: ProjectEntry }) {
       const made = await makeInvite(server, p.id, p.token, 'editor', name);
       const copied = await toClipboard(made.link);
       setLink(copied ? null : made.link);
-      if (copied) toast(`Link to “${p.name}” copied. Whoever has it can edit.`, 'success');
+      if (copied) toast(linkCopied('editor', p.name), 'success');
       else toast(SELECTED_INSTEAD);
     } catch (err) {
       toast(whyFailed(err, name, 'Could not create a link'), 'error');
@@ -454,6 +494,13 @@ function SharedProject({ project: p }: { project: ProjectEntry }) {
       <Button aria-label={`Copy new link to ${p.name}`} busy={busy} onClick={() => void copy()}>
         Copy new link
       </Button>
+      {elsewhere ? (
+        <span className="sharing__note">Open in another tab</span>
+      ) : (
+        <Button aria-label={`Open ${p.name}`} onClick={() => navigate(p.id)}>
+          Open
+        </Button>
+      )}
       {link && (
         <code className="line__text sharing__link" ref={text}>
           {link}

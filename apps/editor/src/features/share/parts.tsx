@@ -104,6 +104,29 @@ export function HowToAllow() {
   );
 }
 
+/** The heading over `OutOfReach`. */
+export const OUT_OF_REACH = 'Your computer cannot be reached';
+
+/**
+ * Nobody answers where this browser is connected to over the internet. Sharing may have stopped, or
+ * have another address since: that cannot be told apart from here, so both are said.
+ */
+export function OutOfReach() {
+  return (
+    <ol className="steps__list">
+      <li>
+        Is the command window still open? Then sharing may have a new address. Copy the one that it shows and
+        open it in this browser.
+      </li>
+      <li>
+        If it is closed, open one on your computer, paste this line and press Enter. Then open the address
+        that it shows.
+        <CommandLine aside />
+      </li>
+    </ol>
+  );
+}
+
 /**
  * The screen for when only the browser stands between this page and the person's computer: it has a
  * question to ask first (`ask`), or has had a no for an answer (`refused`).
