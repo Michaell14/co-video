@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { LoudnessMeter, normalizationGain } from '../src';
+import {
+  LoudnessMeter,
+  WeightedEnergy,
+  integratedOf,
+  momentaryOf,
+  normalizationGain,
+  shortTermOf,
+} from '../src';
 
 function sine(freq: number, dbfs: number, seconds: number, rate: number): Float32Array {
   const amp = Math.pow(10, dbfs / 20);
@@ -79,5 +86,71 @@ describe('BS.1770 loudness', () => {
     // Dynamic material: +9 dB would clip, so stop 1 dB short of full scale.
     expect(normalizationGain({ lufs: -23, peakDb: -4, seconds: 1 }, -14)).toBeCloseTo(3);
     expect(normalizationGain({ lufs: -9, peakDb: -1, seconds: 1 }, -14)).toBeCloseTo(-5);
+  });
+});
+
+/** The energies of the tenths of a second of a stereo tone at 1 kHz that has these levels for so long. */
+function steps(...parts: [dbfs: number, seconds: number][]): number[] {
+  const rate = 48000;
+  const out: number[] = [];
+  const meter = new WeightedEnergy(rate, 2, 10, (e) => out.push(e));
+  for (const [level, seconds] of parts) {
+    const tone = sine(1000, level, seconds, rate);
+    meter.push([tone, tone]);
+  }
+  return out;
+}
+
+describe('the loudness of a list of tenths of a second', () => {
+  // A stereo tone at 1 kHz reads the same in LUFS as it has in dB below full scale.
+  it('is that of the whole for the whole, without what is far below the rest', () => {
+    expect(integratedOf(steps([-23, 20]))).toBeCloseTo(-23, 1);
+    expect(integratedOf(steps([-36, 10], [-23, 60], [-36, 10]))).toBeCloseTo(-23, 1);
+    expect(integratedOf(steps([-72, 10], [-36, 10], [-23, 60], [-36, 10], [-72, 10]))).toBeCloseTo(-23, 1);
+    // Ten decibels below what is there at first and not at last: all of it counts.
+    expect(integratedOf(steps([-26, 20], [-20, 20.1], [-26, 20]))).toBeCloseTo(-23, 1);
+    expect(integratedOf(steps([-200, 1]))).toBe(-Infinity);
+    expect(integratedOf(steps([-23, 0.3]))).toBeNull();
+  });
+
+  it('is that of the last three seconds, and of the last four tenths of one', () => {
+    const swinging = steps(
+      ...Array.from({ length: 5 }, (): [number, number][] => [
+        [-20, 1.34],
+        [-30, 1.66],
+      ]).flat(),
+    );
+    for (let n = 30; n <= swinging.length; n++)
+      expect(Math.abs(shortTermOf(swinging.slice(0, n)) + 23), `${n}`).toBeLessThan(0.15);
+    const flicker = steps(
+      ...Array.from({ length: 10 }, (): [number, number][] => [
+        [-20, 0.18],
+        [-30, 0.22],
+      ]).flat(),
+    );
+    for (let n = 10; n <= flicker.length; n++)
+      expect(Math.abs(momentaryOf(flicker.slice(0, n)) + 23), `${n}`).toBeLessThan(0.15);
+    expect(shortTermOf([])).toBe(-Infinity);
+    expect(momentaryOf(steps([-23, 0.2]))).toBeCloseTo(-23, 0);
+  });
+
+  it('is what the meter says, and one bad sample does not end it', () => {
+    const tone = sine(440, -18, 5, 48000);
+    const bad = tone.slice();
+    bad[1000] = NaN;
+    bad[2000] = Infinity;
+    const clean = measure([tone, tone], 48000);
+    const r = measure([bad, bad], 48000);
+    expect(r.lufs).toBeCloseTo(clean.lufs, 1);
+    expect(r.peakDb).toBeCloseTo(-18, 1);
+  });
+
+  it('has as many tenths in a second at every rate, also at one that does not divide', () => {
+    for (const rate of [11025, 22050, 44100, 48000]) {
+      let count = 0;
+      const meter = new WeightedEnergy(rate, 1, 1000, () => count++);
+      meter.push([new Float32Array(rate * 3)]);
+      expect(count, `${rate}`).toBe(3000);
+    }
   });
 });

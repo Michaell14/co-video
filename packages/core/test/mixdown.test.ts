@@ -238,7 +238,9 @@ describe('the plan of a project without compound clips', () => {
       });
       const audible = audibleTracks(p);
       const heard = tracksOf(p).audio.filter((t) => audible.has(t.id));
-      expect(plan.buses).toEqual(heard.map((t) => ({ key: t.id, track: t, by: 0, into: null })));
+      expect(plan.buses).toEqual(
+        heard.map((t) => ({ key: t.id, track: t, by: 0, marked: false, into: null })),
+      );
       plan.buses.forEach((b, i) => expect(b.track).toBe(heard[i]));
       expect(plan.sends).toEqual([]);
     }

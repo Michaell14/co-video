@@ -45,6 +45,8 @@ export interface AudioBus {
    * 0 for a track of that timeline.
    */
   by: number;
+  /** Whether a track of its sequence is marked as one somebody speaks on, be it this one, another or a muted one. */
+  marked: boolean;
   /**
    * The key of the send it plays into: the compound clip this is a track of. For a track of a run
    * that is the run's first piece, and every piece of the run takes the sound from here (see
@@ -135,6 +137,11 @@ export function heardTracks(view: Project): Track[] {
   }
   return list;
 }
+
+/** Whether one of the audio tracks among `tracks` is marked as one somebody speaks on. */
+const anyMarked = memoByRef((tracks: Project['tracks']): boolean =>
+  Object.values(tracks).some((t) => t.kind === 'audio' && t.speech),
+);
 
 /**
  * Whether a clip can sound at all, wherever it is shown from: sound that is switched on, not muted,
@@ -408,7 +415,7 @@ function enter(plan: Draft, p: Project, run: Run, into: string, path: readonly I
     const bus = `${key}/${track.id}`;
     if (!free(plan.busKeys, bus)) continue;
     plan.room--;
-    plan.buses.push({ key: bus, track, by, into: key });
+    plan.buses.push({ key: bus, track, by, marked: anyMarked(view.tracks), into: key });
     const list = within(playedOn(view, track.id), from - by, to - by);
     // The compound clips on the track are gone into run by run, each run where its first piece lies.
     const runs = runsOn(plan, p, list, by, from, to, `${key}/`, inside);
@@ -514,7 +521,7 @@ export function audioPlan(p: Project): AudioPlan {
   const longer = new Map<ID, Clip>();
   for (const track of heardTracks(p)) {
     audible.add(track.id);
-    buses.push({ key: track.id, track, by: 0, into: null });
+    buses.push({ key: track.id, track, by: 0, marked: anyMarked(p.tracks), into: null });
     const list = clipsOnTrack(p, track.id);
     const played = withCrossfades(list, p);
     if (played !== list) for (const c of played) longer.set(c.id, c);
