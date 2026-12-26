@@ -4,7 +4,9 @@ import {
   applyEdits,
   ASSET_DEFAULTS,
   emptyProject,
+  isRefused,
   makeClip,
+  makeCompound,
   makeTrack,
   MixProfiler,
   type Edit,
@@ -348,6 +350,11 @@ describe('making the video as loud as a place wants it', () => {
     action!.run();
     expect(player.frame).toBe(75);
 
+    // Not in another project that has been opened since.
+    const other = stage();
+    action!.run();
+    expect(other.player.frame).toBe(0);
+
     // Switched on for it, it is said as well.
     vi.mocked(toast).mockClear();
     const off = stage(project([{ op: 'settings', patch: { limiter: false } }]));
@@ -356,6 +363,26 @@ describe('making the video as loud as a place wants it', () => {
     expect(said()).toEqual([
       expect.stringMatching(/^It now plays at −\d+\.\d LUFS, with the limiter on\. Louder/),
     ]);
+  });
+
+  it('shows the loudest moment on the main timeline, also from inside a compound clip', async () => {
+    const x = new Float32Array(RATE * 6).map((_, i) => (i % 800 < 4 ? 0.5 * (i % 2 ? 1 : -1) : 0));
+    x[RATE * 2.5] = 0.9;
+    const profiler = new MixProfiler(RATE, 6);
+    profiler.push([x, x]);
+    vi.mocked(measureMix).mockResolvedValue(profiler.profile());
+    const { store, player } = stage(
+      project([{ op: 'updateClip', id: 's', patch: { start: 30, duration: 180 } }]),
+    );
+    const made = makeCompound(store.get(), ['s'], { name: 'Scene' });
+    if (isRefused(made)) throw new Error(made.refused);
+    store.commit(made.edits);
+    cmd.openCompound(Object.keys(store.get().clips)[0]);
+    expect(useUI.getState().seqPath).toHaveLength(1);
+    await cmd.matchLoudness();
+    vi.mocked(toast).mock.calls.at(-1)![2]!.run();
+    expect(useUI.getState().seqPath).toEqual([]);
+    expect(player.frame).toBe(75);
   });
 
   it('says that a very quiet project has to be turned up elsewhere, and that silence has no loudness', async () => {
@@ -370,7 +397,8 @@ describe('making the video as loud as a place wants it', () => {
     const silent = stage();
     await cmd.matchLoudness();
     expect(silent.settings().masterVolume).toBe(0);
-    expect(said()).toEqual(['There is no sound to measure.']);
+    await cmd.measureLoudness();
+    expect(said()).toEqual(['There is no sound to measure.', 'There is no sound to measure.']);
   });
 
   it('is not for somebody who may only look', async () => {
