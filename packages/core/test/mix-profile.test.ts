@@ -150,6 +150,22 @@ describe('the profile of a mix', () => {
     expect(off.truePeak).toBeCloseTo(quiet.truePeak + 40, 4);
   });
 
+  it('has a peak in the thousandth of a second it is in, and a loudness for less than it takes to measure one', () => {
+    // On the last sample of a step: what the measure knows only later belongs to the time before.
+    const knock = new Float32Array(RATE);
+    knock[48 * 501 - 1] = 0.5;
+    const { peaks } = profileOf(knock);
+    expect(peaks.indexOf(Math.max(...peaks))).toBe(500);
+    // A quarter of a second has no block of 400 ms.
+    const x = sine(RATE / 4, 1000, RATE, 0.1);
+    const meter = new LoudnessMeter(RATE, 2);
+    meter.push([x, x]);
+    expect(
+      profileThrough(profileOf(x), { masterVolume: 6, limiter: true, ceiling: -1 }).lufs -
+        meter.result().lufs,
+    ).toBeCloseTo(6, 1);
+  });
+
   it('does not hear how the mix comes, and keeps the time at rates that do not divide', () => {
     expect(profileOf(speech, speech, RATE, 777)).toEqual(profileOf(speech, speech, RATE, speech.length));
     const late = new Float32Array(44100 * 3);
@@ -268,6 +284,12 @@ describe('whether a measurement still holds', () => {
     expect(same(p, { ...p, clips: { ...p.clips, v: { ...p.clips.v, scale: 2 } as Clip } })).toBe(true);
     // Settings of what is switched off are not heard.
     expect(same(p, project({}, { duck: { enabled: false, amount: -3, down: 1, up: 1 } }))).toBe(true);
+    // A clip that was taken out and put back stands behind the others in the document.
+    const later = makeClip('audio', 'a1', { id: 'later', assetId: 'tune', start: 90 });
+    const both = { ...p, clips: { ...p.clips, later } };
+    expect(audioPlan(both).voices.at(-1)!.key).toBe('later');
+    expect(same(both, { ...p, clips: { later, ...p.clips } })).toBe(true);
+    expect(same(both, p)).toBe(false);
   });
 
   it('does not after anything that is heard', () => {
@@ -298,5 +320,12 @@ describe('whether a measurement still holds', () => {
       { duck: { enabled: true, amount: -12, down: 0.3, up: 0.6 } },
     ];
     for (const change of set) expect(same(p, project({}, change)), JSON.stringify(change)).toBe(false);
+    // One more track somebody speaks on, and one that is marked and muted, which says that others are not.
+    const marks = (...tracks: Partial<Track>[]): Project => ({
+      ...p,
+      tracks: Object.fromEntries(tracks.map((t, i) => [`a${i + 1}`, track(`a${i + 1}`, 'audio', i, t)])),
+    });
+    expect(same(marks({}, { speech: true }), marks({ speech: true }, { speech: true }))).toBe(false);
+    expect(same(marks({}, { muted: true }), marks({}, { muted: true, speech: true }))).toBe(false);
   });
 });

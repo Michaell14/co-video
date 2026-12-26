@@ -557,6 +557,7 @@ describe('which files are listened to', () => {
     expect(speechFiles(p)).toEqual([MEDIA.id]);
     expect(speechFiles({ ...scene({}, { a2: { duck: null } }), assets: files })).toEqual([]);
     expect(speechFiles({ ...scene({}, { a1: { muted: true } }), assets: files })).toEqual([]);
+    expect(speechFiles({ ...scene({ freeze: true }), assets: files })).toEqual([]);
     // One that is not in the project any more is not waited for.
     expect(speechFiles({ ...scene(), assets: {} })).toEqual([]);
     const { q } = make(p, ['said', 'music']);
