@@ -1868,7 +1868,7 @@ export interface ToastAction {
 }
 
 /** What a toast goes on with after one of its buttons: other words, and what can be pressed now. */
-export type ToastNews = Pick<Toast, 'text' | 'action'>;
+export type ToastNews = Pick<Toast, 'text' | 'action' | 'watch'>;
 
 export interface Toast {
   id: number;
@@ -1879,6 +1879,11 @@ export interface Toast {
   until?: Promise<void>;
   /** What it is about, where only the last word on that counts: it takes the place of the one before it. */
   about?: string;
+  /**
+   * Watches whether what it says is still so, as `watch` of an action does for what is offered: what
+   * it tells of can be undone, and the words on the screen go with that.
+   */
+  watch?: (end: () => void) => () => void;
 }
 
 let pushToast: (t: Toast) => void = () => {};
@@ -1890,8 +1895,9 @@ export function toast(
   action?: Toast['action'],
   until?: Toast['until'],
   about?: string,
+  watch?: Toast['watch'],
 ): void {
-  pushToast({ id: ++toastId, kind, text, action, until, about });
+  pushToast({ id: ++toastId, kind, text, action, until, about, watch });
 }
 
 if (typeof window !== 'undefined') guardTyping((text, until) => toast(text, 'info', undefined, until));
@@ -1947,8 +1953,9 @@ function ToastCard({
   }, [dismiss, t.id]);
   // One that is leaving has been pressed, and the keyboard was dealt with then. A key that comes
   // after a press with the pointer would bring it back to where nobody is any more.
-  const watch = leaving ? undefined : t.action?.watch;
-  useEffect(() => watch?.(go), [watch, go]);
+  const [stands, offers] = leaving ? [] : [t.watch, t.action?.watch];
+  useEffect(() => stands?.(go), [stands, go]);
+  useEffect(() => offers?.(go), [offers, go]);
   const held = hovered || focused || waiting;
   const left = useRef(0);
   // What it says next has to be read as well.
@@ -2028,7 +2035,7 @@ export function ToastLayer() {
     setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), TOAST_EXIT_MS);
   }, []);
   const goOn = useCallback((id: number, news: ToastNews) => {
-    setList((l) => l.map((t) => (t.id === id ? { ...t, action: undefined, ...news } : t)));
+    setList((l) => l.map((t) => (t.id === id ? { ...t, action: undefined, watch: undefined, ...news } : t)));
   }, []);
   useEffect(() => {
     // An offer that is made again takes the place of the earlier one: two buttons with the same

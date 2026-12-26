@@ -33,6 +33,7 @@ import {
   lookTargets,
 } from './looks';
 import { ROWS, rowTargets, type RowName } from './rows';
+import { sayDone, whileDone } from './said';
 import {
   barsIn,
   filledNotice,
@@ -154,6 +155,7 @@ export function pictureCommands(shared: Shared) {
   /** Tell of a new frame, and offer to fill it: two buttons that are a choice and can be changed. */
   const sayShape = (s: Session, news: ShapeNews | null): void => {
     const { width, height } = frameOf(s.store.root());
+    const sameFrame = whileFrame(s);
     const choice = (chosen: Filling | null): ToastAction => {
       const [first, second] = FILLINGS.map(({ fit, label, tip }) => {
         let now: string | null = null;
@@ -164,16 +166,27 @@ export function pictureCommands(shared: Shared) {
           run: () => {
             if (session() === s && s.canEdit && news) now = fillWith(s, news.bars, fit);
           },
-          next: () => (now === null ? null : { text: now, action: choice(fit) }),
+          next: () => {
+            if (now === null) return null;
+            const done = whileDone(s);
+            const watch = (end: () => void) => {
+              const stop = [sameFrame, done].map((begin) => begin(end));
+              return () => stop.forEach((leave) => leave());
+            };
+            return { text: now, action: choice(fit), watch };
+          },
         };
       });
-      return { ...first, or: second, watch: whileFrame(s) };
+      return { ...first, or: second };
     };
     const text = news && shapeNotice(news);
     toast(
       text ?? `The project is now ${width} × ${height}.`,
       'info',
       news?.bars.length ? choice(null) : undefined,
+      undefined,
+      undefined,
+      sameFrame,
     );
   };
 
@@ -215,7 +228,7 @@ export function pictureCommands(shared: Shared) {
       const s = session();
       const offer = s && offerShape(before, s.store.get(), created);
       if (!s || !offer) return false;
-      toast(offer.text, 'info', {
+      sayDone(s, offer.text, 'info', {
         label: offer.button,
         run: () => {
           if (session() === s && s.canEdit) void change(s, offer.to);
@@ -248,8 +261,11 @@ export function pictureCommands(shared: Shared) {
         const edits = ids
           .filter((id) => p.clips[id].fit !== fit)
           .map((id): Edit => ({ op: 'updateClip', id, patch: { fit } }));
-        if (edits.length) s.store.commit(edits);
-        toast(filledNotice(fit, ids.length, chosen.length - ids.length));
+        const said = filledNotice(fit, ids.length, chosen.length - ids.length);
+        if (edits.length) {
+          s.store.commit(edits);
+          sayDone(s, said, 'info');
+        } else toast(said);
       });
     },
 
@@ -317,7 +333,8 @@ export function pictureCommands(shared: Shared) {
         if (look !== null) ui().set({ revealEffects: [LOOK_ID] });
         const [clip] = clips;
         const more = look !== null && clips.length === 1 && hasOthersForLook(s.store.get(), clip);
-        toast(
+        sayDone(
+          s,
           lookNotice(look, edits.length, doubtful(p, clips, found)),
           'success',
           more
@@ -335,7 +352,6 @@ export function pictureCommands(shared: Shared) {
                   }),
               }
             : undefined,
-          undefined,
           'look',
         );
       });

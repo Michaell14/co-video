@@ -101,23 +101,27 @@ describe('giving the project another shape', () => {
     or!.run();
     expect(fits(store)).toEqual({ one: 'blur', two: 'blur' });
     const next = or!.next!()!;
+    const [undone, reshaped] = [vi.fn(), vi.fn()];
+    next.watch!(undone);
+    notices()[0][5]!(reshaped);
     expect(next.text).toBe('2 clips are now on blurred copies of themselves.');
     expect([next.action!.pressed, next.action!.or!.pressed]).toEqual([false, true]);
     next.action!.run();
     expect(fits(store)).toEqual({ one: 'cover', two: 'cover' });
     expect(next.action!.next!()!.text).toBe('2 clips now fill the frame.');
 
-    // The shape and each way to fill it are a step of their own.
+    // The shape and each way to fill it are a step of their own, and what is said of each goes with it.
     store.undo();
+    expect(undone).not.toHaveBeenCalled();
     store.undo();
+    expect(undone).toHaveBeenCalledOnce();
     expect(fits(store)).toEqual({ one: 'contain', two: 'contain' });
     expect(frame(store)).toEqual(TALL);
-    const end = vi.fn();
-    offered().watch!(end);
+    expect(reshaped).not.toHaveBeenCalled();
     store.undo();
     expect(frame(store)).toEqual(WIDE);
     expect(store.get().clips.t.text!.size).toBe(0.12);
-    expect(end).toHaveBeenCalled();
+    expect(reshaped).toHaveBeenCalled();
   });
 
   it('says the new size when everything fits, and that there is nothing to do', async () => {
@@ -127,8 +131,13 @@ describe('giving the project another shape', () => {
     await settled();
     expect(said()).toEqual(['The project is now 2160 × 3840.']);
     expect(notices()[0][2]).toBeUndefined();
+    const end = vi.fn();
+    notices()[0][5]!(end);
     cmd.makeShape('vertical');
     expect(said().at(-1)).toBe('The project has this shape already.');
+    expect(end).not.toHaveBeenCalled();
+    store.undo();
+    expect(end).toHaveBeenCalled();
   });
 
   it('says only what came of the last of two that were asked for one after the other', async () => {
@@ -465,7 +474,7 @@ describe('looks', () => {
     open(alone);
     cmd.applyLook('winter');
     // The notice of the next look takes its place.
-    expect(notices()[0].slice(2)).toEqual([undefined, undefined, 'look']);
+    expect(notices()[0].slice(2, 5)).toEqual([undefined, undefined, 'look']);
 
     const store = film();
     open(store);

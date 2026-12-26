@@ -45,6 +45,7 @@ import {
 } from './ducking';
 import { unlocked } from './edits';
 import { crackles, decibels, hasSound, isFresh, loudnessOf, lufsText, type Measured } from './loudness';
+import { sayDone } from './said';
 import { leaveSequence } from './sequences';
 import { pointAt, pointBeside, volumeAt, withPoint } from './trackPoints';
 import { useUI, type MixerDrawer } from './ui';
@@ -81,14 +82,14 @@ export function addCrossfade(clipId?: ID): void {
     // One is selected, ready to be adjusted, also when it was there. Several leave their clips selected.
     if (targets.length === 1) {
       ui().set({ selectedTransition: { clipId: targets[0], side: 'in' }, selection: [] });
-      if (bare) toast(NOTHING_BEYOND, 'info');
+      if (bare) sayDone(s, NOTHING_BEYOND, 'info');
       return;
     }
     const said = `Crossfade added to ${fresh.length} cut${fresh.length === 1 ? '' : 's'}`;
-    if (!bare) toast(said, 'success');
+    if (!bare) sayDone(s, said);
     else {
       const some = bare === fresh.length ? 'There is' : `At ${bare} of them there is`;
-      toast(`${said}. ${some} no sound beyond the cut, so it only softens it.`, 'info');
+      sayDone(s, `${said}. ${some} no sound beyond the cut, so it only softens it.`, 'info');
     }
   });
 }
@@ -172,14 +173,14 @@ export function toggleDucking(ids?: readonly ID[]): void {
     }
     s.store.commit(step.edits);
     if (step.down.length) sayGoesDown(s, step);
-    else toast(step.said, 'success');
+    else sayDone(s, step.said);
   });
 }
 
 /** Say which tracks go down for whom from now on, with the way to where that is set. */
 function sayGoesDown(s: Session, step: { said: string; down: ID[]; voices: ID[] }): void {
   const [first] = step.down;
-  toast(step.said, 'success', {
+  sayDone(s, step.said, 'success', {
     label: 'Change',
     run: () => showDucking(first),
     // Taken back, or switched off some other way, there is nothing left to change.
@@ -339,7 +340,8 @@ export async function matchLoudness(): Promise<void> {
   const loud = lufsText(place.lufs);
   if (place.held === 'limiter') {
     const at = formatClock(loudestMoment(m.profile));
-    toast(
+    sayDone(
+      s,
       `It now plays at ${loud}${switchedOn ? ', with the limiter on' : ''}. Louder would squash the loudest moments. Turn those clips down, or use the compressor (FX) of their track, then try again. The loudest moment is at ${at}.${aside(s, m)}`,
       'info',
       { label: 'Show', run: () => showLoudest(s, m) },

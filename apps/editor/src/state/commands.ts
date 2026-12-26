@@ -160,6 +160,7 @@ import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
 import { lookTargets } from './looks';
 import { doubtful, effectNotice, NO_CLIP_FOR_EFFECT, pictureCommands } from './pictureCommands';
 import { patchClips } from './props';
+import { sayDone } from './said';
 import {
   addPointChange,
   durationEdits,
@@ -365,9 +366,9 @@ function layDown(s: Session, assets: Asset[], spot: Spot, into: OpenStep): numbe
   return media.length;
 }
 
-/** What an operation has to tell about what it did, as one notice. */
-function sayNotes(notes: readonly string[]): void {
-  if (notes.length) toast(notes.join(' '));
+/** What the operation that was just made has to tell about what it did, as one notice. */
+function sayNotes(s: Session, notes: readonly string[]): void {
+  if (notes.length) sayDone(s, notes.join(' '), 'info');
 }
 
 /**
@@ -569,12 +570,13 @@ const percent = (speed: number): string => `${Math.round(speed * 100)}%`;
  * Say so when a clip that was put on a ramp from one speed could not keep that speed: a ramp does
  * not go as slow or as fast as one speed can, and the clip now plays at the nearest it reaches.
  */
-function sayRampLimit(p: Project, groups: ID[][]): void {
+function sayRampLimit(s: Session, p: Project, groups: ID[][]): void {
   for (const group of groups) {
     const lead = p.clips[rampLead(p, group)];
     if (!lead || lead.ramp || (lead.speed >= RAMP_MIN && lead.speed <= RAMP_MAX)) continue;
     const now = percent(clamp(lead.speed, RAMP_MIN, RAMP_MAX));
-    toast(
+    sayDone(
+      s,
       `A ramp runs between ${percent(RAMP_MIN)} and ${percent(RAMP_MAX)}, so the clip now plays at ${now}.`,
       'info',
     );
@@ -595,10 +597,21 @@ function saySteps(out: StepOutcome, verb: 'undo' | 'redo', done: 'undone' | 'red
   );
 }
 
-/** Say so when a clip that an undo or a redo brought back is not where it was: its place is taken. */
+/**
+ * Say so when a clip that an undo or a redo brought back is not where it was: its place is taken. It
+ * is so for as long as one of them is on the track it came to.
+ */
 function sayGaveWay(s: Session): void {
-  const text = gaveWayNotice(s.store.get(), s.store.gaveWay);
-  if (text) toast(text);
+  const { store } = s;
+  const text = gaveWayNotice(store.get(), store.gaveWay);
+  if (!text) return;
+  const trackOf = (id: ID) => findClip(store.get(), id)?.clip.trackId;
+  const came = store.gaveWay.map(({ id }) => ({ id, to: trackOf(id) }));
+  toast(text, 'info', undefined, undefined, undefined, (end) =>
+    store.subscribe(() => {
+      if (!came.some(({ id, to }) => to !== undefined && trackOf(id) === to)) end();
+    }),
+  );
 }
 
 /** Let the user pick a `.tandem` file and read it. Says why when it cannot be read. */
@@ -708,7 +721,7 @@ function pasteClipboard(insert: boolean): void {
     // not have has been deleted since.
     const at = frame();
     const plain = pasteClips(p, clips, at);
-    if (plain.leftOut) sayNotes(ui().clipboardFrom === s.id ? copyNotes(plain.notes) : plain.notes);
+    if (plain.leftOut) toast((ui().clipboardFrom === s.id ? copyNotes(plain.notes) : plain.notes).join(' '));
     if (!plain.created.length) return;
     const onto = addedBy(plain);
     const end = Math.max(...onto.map(clipEnd));
@@ -812,7 +825,7 @@ function sayTake({ session: s, left }: Take, placed: boolean, broke: Error | nul
     const why = broke?.message ?? 'The recording was stopped.';
     toast(`${why} It is ${where} of “${s.store.root().settings.name}”.`, broke ? 'error' : 'info');
   } else if (broke) toast(`${broke.message} What was recorded until then is ${where}.`, 'error');
-  else if (placed) toast('Voiceover added to the timeline.', 'success');
+  else if (placed) sayDone(s, 'Voiceover added to the timeline.');
   else toast(VOICEOVER_ELSEWHERE);
 }
 
@@ -918,7 +931,7 @@ export const cmd = {
     if (!s) return;
     const steps = () => s.store.undoManager.undoStack;
     const step = steps().at(-1);
-    toast(text, kind, {
+    sayDone(s, text, kind, {
       label: 'Undo',
       run: () => {
         if (session() !== s) return;
@@ -926,11 +939,6 @@ export const cmd = {
         else if (steps().at(-1) === step) cmd.undoStep(true);
         else toast('Something was changed after that. Undo it first.');
       },
-      // Undone some other way, there is nothing left to say of it.
-      watch: (end) =>
-        s.store.subscribe(() => {
-          if (step && !steps().includes(step)) end();
-        }),
     });
   },
   /**
@@ -972,7 +980,7 @@ export const cmd = {
             commitEdits(s, withMarkers(p, r), { merge: closed > 0 });
             closed++;
           }
-          if (refused.size) sayNotes([...refused]);
+          if (refused.size) toast([...refused].join(' '));
           else if (!closed) toast('There is no gap there any more.', 'info');
         });
       },
@@ -1357,7 +1365,7 @@ export const cmd = {
   duplicate(): void {
     editing((s, p) => {
       const r = duplicateClips(p, effectiveSelection(p));
-      sayNotes(r.notes);
+      sayNotes(s, r.notes);
       if (!r.edits.length) return;
       commitEdits(s, withMarkers(p, r));
       ui().select(r.created);
@@ -1519,7 +1527,7 @@ export const cmd = {
       }
       const change = shapeChange(p, groups, shape);
       if (!change) toast(TOO_SHORT_TO_RAMP, 'info');
-      else if (retimeClips(s, p, ids, change) && shape === 'custom') sayRampLimit(p, groups);
+      else if (retimeClips(s, p, ids, change) && shape === 'custom') sayRampLimit(s, p, groups);
     });
   },
   /**
@@ -1564,7 +1572,7 @@ export const cmd = {
       }
       if (!retimeClips(s, p, group, point.change)) return;
       added = point.m;
-      sayRampLimit(p, [group]);
+      sayRampLimit(s, p, [group]);
     });
     return added;
   },
@@ -1649,7 +1657,7 @@ export const cmd = {
       if (r.shortened) {
         // Taken from an in point, a file as long as the clip still runs out before the clip does.
         const media = sourceIn > 0 ? `What is left of “${asset.name}” after its in point` : `“${asset.name}”`;
-        toast(`${media} is shorter than the clip was, so the clip now ends earlier.`, 'info');
+        sayDone(s, `${media} is shorter than the clip was, so the clip now ends earlier.`, 'info');
       }
     });
   },
@@ -1938,7 +1946,7 @@ export const cmd = {
       }
       s.store.commit(made.edits);
       ui().select(made.created);
-      sayNotes(made.notes);
+      sayNotes(s, made.notes);
     });
   },
   /**
@@ -1983,7 +1991,7 @@ export const cmd = {
     }
     s.store.commit(apart.edits);
     ui().select(apart.created);
-    sayNotes(apart.notes);
+    sayNotes(s, apart.notes);
   },
   /**
    * Open a compound clip: the timeline and the viewer show its inside, and every edit is made
@@ -2055,7 +2063,7 @@ export const cmd = {
       }
       s.store.commit(made.edits);
       const name = sequenceOf(s.store.get(), made.seq)?.name;
-      if (name) toast(`This clip now shows its own copy, “${name}”.`, 'success');
+      if (name) sayDone(s, `This clip now shows its own copy, “${name}”.`);
     });
   },
   /**
@@ -2076,7 +2084,7 @@ export const cmd = {
       }
       s.store.commit(r.edits);
       ui().select(r.created);
-      sayNotes(r.notes);
+      sayNotes(s, r.notes);
     });
   },
   /** Give a compound clip another name, in the library and on every clip that shows it. */
@@ -2158,7 +2166,7 @@ export const cmd = {
         return;
       }
       s.store.commit(unused.edits);
-      toast(`Deleted ${count(unused.count, 'unused compound clip')}.`, 'success');
+      sayDone(s, `Deleted ${count(unused.count, 'unused compound clip')}.`);
     });
   },
   /**
@@ -2220,7 +2228,7 @@ export const cmd = {
       // Dropped on a clip it is seen at once, unless there is nothing to see yet.
       if (!clipIds || def.neutral) {
         const named = doubtful(p, ids, !!under);
-        toast(effectNotice(p, def, ids, ui().selection, named), 'success');
+        sayDone(s, effectNotice(p, def, ids, ui().selection, named));
       }
     });
   },
@@ -2255,16 +2263,16 @@ export const cmd = {
       // One transition is selected, ready to be adjusted. Several leave their clips selected.
       if (targets.length === 1) {
         ui().set({ selectedTransition: { clipId: targets[0], side: at }, selection: [] });
-        if (still) toast(`This transition repeats frames. ${MAKE_ROOM}`, 'info');
+        if (still) sayDone(s, `This transition repeats frames. ${MAKE_ROOM}`, 'info');
       } else {
         const said = `${def.name} added to ${count(targets.length, 'clip')}`;
-        if (!still) toast(said, 'success');
+        if (!still) sayDone(s, said);
         else {
           const some =
             still === targets.length
               ? 'They repeat'
               : `${still} of them ${still === 1 ? 'repeats' : 'repeat'}`;
-          toast(`${said}. ${some} frames. ${MAKE_ROOM}`, 'info');
+          sayDone(s, `${said}. ${some} frames. ${MAKE_ROOM}`, 'info');
         }
       }
       ui().set({ defaultTransition: type });
@@ -2368,7 +2376,7 @@ export const cmd = {
         return;
       }
       s.store.commit(changed.map(({ id, patch }): Edit => ({ op: 'updateClip', id, patch })));
-      toast(pastedNotice(changed), 'info');
+      sayDone(s, pastedNotice(changed), 'info');
     });
   },
   /** Choose which of the copied attributes to paste. The choice holds for the next time (see `pasteParts`). */
@@ -2557,12 +2565,12 @@ export const cmd = {
     const live = edits.filter((e) => e.op === 'updateClip' && findClip(now, e.id));
     if (live.length) s.store.commit(live);
     const done = live.length;
-    toast(
-      done
-        ? `Normalised ${done === 1 ? 'the clip' : `${done} clips`} to ${target} LUFS${skipped ? ` (${skipped} skipped)` : ''}.`
-        : 'Nothing to normalise: the selection is silent, offline, or has a volume envelope.',
-      done ? 'success' : 'info',
-    );
+    if (done)
+      sayDone(
+        s,
+        `Normalised ${done === 1 ? 'the clip' : `${done} clips`} to ${target} LUFS${skipped ? ` (${skipped} skipped)` : ''}.`,
+      );
+    else toast('Nothing to normalise: the selection is silent, offline, or has a volume envelope.');
   },
 
   /** Make preview proxies for every large video that has none. */
@@ -2641,16 +2649,23 @@ export const cmd = {
     const placed = spot ? layDown(s, assets, spot, step) : 0;
     // Where there was something to say of a file, the message about that says how many came in.
     const told = importReports.hasToldOf(step);
+    // Other steps can have been made while the files were read: this is about the one of the import.
+    const here = (end: () => void) =>
+      s.store.subscribeUndo(() => {
+        if (s.store.takenBack(step)) end();
+      });
     if (placed && (told || placed === assets.length)) {
-      toast(placed > 1 ? `Added ${placed} files to the timeline` : 'Added to the timeline', 'success');
+      sayDone(s, placed > 1 ? `Added ${placed} files to the timeline` : 'Added to the timeline');
     } else if (assets.length && !told) {
-      toast(`Imported ${assets.length} file${assets.length > 1 ? 's' : ''}`, 'success');
+      const text = `Imported ${assets.length} file${assets.length > 1 ? 's' : ''}`;
+      toast(text, 'success', undefined, undefined, undefined, here);
     }
     // Footage beyond 1080p is where proxies start to pay off: offer, never impose.
     if (assets.some((a) => s.canProxy(a) && Math.min(a.width, a.height) > 1100)) {
       toast('Large footage imported. Proxies make it lighter to edit.', 'info', {
         label: 'Create proxies',
         run: () => cmd.createProxies(),
+        watch: here,
       });
     }
     return assets;
@@ -2764,7 +2779,7 @@ export const cmd = {
     s.store.commit(edits);
     cmd.seek(Math.round(1.5 * fps));
     cmd.zoomFit();
-    toast('Sample project loaded — press Space to play', 'success');
+    sayDone(s, 'Sample project loaded — press Space to play');
   },
   /**
    * Captions from a subtitle file, as titles on a track of their own. They are the programme's, and
@@ -2807,7 +2822,7 @@ export const cmd = {
         working = applyPreview(working, r.edits);
       }
       s.store.commit(edits, { into: step, last: true });
-      toast(`Added ${cues.length} captions${inside ? ' to the main timeline' : ''}`, 'success');
+      sayDone(s, `Added ${cues.length} captions${inside ? ' to the main timeline' : ''}`);
     });
   },
   /** A CMX 3600 edit decision list of the cut, for conforming in another editor. */

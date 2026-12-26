@@ -1620,6 +1620,10 @@ when it starts.
   selects what is meant, unfolds the section and puts the keyboard into the number (`cmd.showRow`).
   A numeric row is marked with the property it sets (`data-row`), and needs no more than an entry
   there to be asked for. A row of buttons is given a `name`, and the first of them gets the keyboard.
+- **What a notice says of an edit stands for as long as the edit does.** `sayDone` (`state/said.ts`)
+  tells of the step that was just made and lets the notice go when that step leaves the history, however
+  it was undone and on whichever timeline it was. Anything else that can stop being so while it is
+  read gives `toast` a `watch` of its own.
 - **Tiles with a picture to draw are drawn by one queue** (`features/library/drawQueue.ts`): when
   they are on the screen or nearly, one in each animation frame, the ones in the middle first, and
   not again until what they show has changed. `useDrawnTile` is all a tile needs.

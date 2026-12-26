@@ -178,10 +178,17 @@ test.describe('the shape of the picture', () => {
     await now.getByRole('button', { name: 'Blurred copy' }).click();
     await expect(toast(page, 'on blurred copies of themselves')).toBeVisible();
     expect(await fits(page)).toEqual(['blur', 'blur', 'blur']);
-    // Whoever takes the shape back is not asked about it any more.
-    for (let i = 0; i < 3; i++) await undo(page);
-    expect(await frame(page)).toBe('1920x1080');
+    // Undone, that is not said any more, though the pointer rests on the notice and it would stay.
+    await undo(page);
     await expect(page.locator('.toast', { hasText: 'Blurred copy' })).toHaveCount(0);
+    expect([await frame(page), await fits(page)]).toEqual(['1080x1920', ['cover', 'cover', 'cover']]);
+    // Whoever takes the shape back is not asked about it any more.
+    for (let i = 0; i < 2; i++) await undo(page);
+    expect(await frame(page)).toBe('1920x1080');
+    await palette(page, 'phone', 'Make the project vertical (9:16)');
+    await notice.hover();
+    await undo(page);
+    await expect(notice).toHaveCount(0);
   });
 
   test('the first clip offers its shape when it has another, and nothing changes without a press', async ({

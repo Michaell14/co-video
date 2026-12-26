@@ -147,7 +147,7 @@ describe('adding files at the playhead', () => {
     cmd.addAsset(SHOT);
     cmd.addAsset(SONG);
     const end = vi.fn();
-    const stop = notices().at(-1)![2]!.watch!(end);
+    const stop = notices().at(-1)![5]!(end);
     store.commit([{ op: 'settings', patch: { background: '#111111' } }]);
     expect(end).not.toHaveBeenCalled();
     store.undo();
