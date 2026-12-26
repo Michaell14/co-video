@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { damaged, packetsOf, rewritten, unshown } from './damage';
+import { damaged, packetsOf, rewritten, unreadable, unshown } from './damage';
 import { FIXTURES, openLab } from './helpers';
 
 /**
@@ -164,12 +164,55 @@ test('a damaged key frame costs the time until the next one, at the front of the
   expect(inside.losses[0].to).toBeCloseTo(2, 3);
 
   await openWith(page, 'testsrc.webm', await damaged('testsrc.webm', [[0, 0.01]]));
-  const front = await page.evaluate((all) => (window as any).kit.look(all, true), whole());
+  const [front, sought] = await page.evaluate(async (all) => {
+    const { kit } = window as any;
+    return [await kit.look(all, true), await kit.look([100, 12, 31, 5, 100], false)];
+  }, whole());
   expect(front.shown.slice(30)).toEqual(whole(30));
   // There is no good frame before it, so there is none to hold.
   expect(front.shown.slice(0, 30)).toEqual(whole(0, 30).map(() => -1));
   expect(front.losses).toMatchObject([{ from: 0 }]);
   expect(front.losses[0].to).toBeCloseTo(1, 3);
+  // Nor is one from later in the film to be seen there, whatever was looked at before.
+  expect(sought.shown).toEqual([100, -1, 31, -1, 100]);
+});
+
+test('damage to the file around the pictures costs no more than damage to a picture', async ({ page }) => {
+  await openWith(page, 'testsrc.webm', await unreadable('testsrc.webm', 1.4));
+  const r = await page.evaluate(
+    async ([all, settings]) => {
+      const { lab, kit } = window as any;
+      const out = await lab.exportBase64(kit.project('bad'), settings);
+      const bytes = await (await fetch(`data:video/webm;base64,${out.base64}`)).arrayBuffer();
+      const heard = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(bytes);
+      return {
+        played: await kit.look(all, true),
+        rewound: await kit.look([...all].reverse(), false, -1),
+        seeks: await kit.look([45, 70, 119, 45, 5], false),
+        frames: out.frames,
+        lost: out.warnings.map((w: any) => `${w.part} ${w.lost}`),
+        end: heard
+          .getChannelData(0)
+          .slice(3.5 * 48000)
+          .some((x: number) => Math.abs(x) > 0.02),
+      };
+    },
+    [whole(), EXPORT] as const,
+  );
+  const { shown, losses } = r.played;
+  // None of the pictures that lie together with that one can be got at, and those the decoder was still
+  // at work on when that turned out are gone with them. What comes behind is there.
+  const last = shown.findIndex((f: number, i: number) => f !== i) - 1;
+  expect(last).toBeGreaterThanOrEqual(0);
+  expect(last).toBeLessThan(30);
+  expect(shown).toEqual([...whole(0, last + 1), ...whole(last + 1, 60).map(() => last), ...whole(60)]);
+  expect([...r.rewound.shown].reverse().slice(60)).toEqual(whole(60));
+  expect(r.seeks.shown.filter((_: number, i: number) => i !== 0 && i !== 3)).toEqual([70, 119, 5]);
+  expect(losses).toHaveLength(1);
+  expect(losses[0].to).toBeCloseTo(2, 2);
+  expect(r.frames).toBe(FRAMES);
+  expect(r.lost.sort()).toEqual(['audio stretch', 'video stretch']);
+  expect(r.end).toBe(true);
 });
 
 test('a key frame in one second after the other that does not decode holds nobody up', async ({ page }) => {
@@ -203,6 +246,9 @@ test('a key frame in one second after the other that does not decode holds nobod
   expect(r.sought.shown.filter((_: number, i: number) => ![1, 3, 5, 6].includes(i))).toEqual([
     100, 95, 5, 91,
   ]);
+  // In the damage it is the last good frame or none, and not what happened to be looked at before.
+  for (const i of [1, 3, 5])
+    expect(r.sought.shown[i] === -1 || Math.abs(r.sought.shown[i] - 28) < 4, `seek ${i}`).toBe(true);
 
   // Times in WebM are rounded: the last good frame of these ends a hair after the next is asked for.
   await openWith(page, 'testsrc.webm', await damaged('testsrc.webm', [[1.36, 1.38]]));
@@ -243,6 +289,43 @@ test('a picture the decoder leaves out without a word costs that picture and no 
     expect([...way.said].reverse()).toEqual(r.played.said);
   }
   expect(r.sought.shown).toEqual(r.seeks.map((f) => right[f]));
+});
+
+test('where nothing comes of the last packets of a file the picture ends, and that is said', async ({
+  page,
+}) => {
+  // The decoder takes them all and gives no picture and no error, as AV1's does with zeros.
+  let key: Parameters<typeof unshown>[0];
+  const file = await rewritten('testsrc.webm', (p, part) => {
+    if (part === 'audio') return [p];
+    if (p.type === 'key') key = p;
+    return [p.timestamp < 3.39 ? p : unshown(key.clone({ timestamp: p.timestamp, type: 'delta' }))];
+  });
+  await openWith(page, 'testsrc.webm', file);
+  const r = await page.evaluate(
+    async ([all, settings]) => {
+      const { lab, kit } = window as any;
+      const out = await lab.exportBase64(kit.project('bad'), { ...settings, includeAudio: false });
+      return {
+        played: await kit.look(all, true),
+        sought: await kit.look([110, 20, 119], false),
+        frames: out.frames,
+        warnings: out.warnings,
+      };
+    },
+    [whole(), EXPORT] as const,
+  );
+  const ends = r.played.shown.findIndex((f: number, i: number) => f !== i);
+  expect(ends).toBeGreaterThan(100);
+  expect(ends).toBeLessThan(104);
+  expect(r.played.said.slice(ends)).toEqual(whole(ends).map(() => 'decode-error rest'));
+  expect(r.played.losses).toEqual([{ from: expect.closeTo(ends / 30, 2), to: Infinity }]);
+  expect(r.sought.shown).toEqual([ends - 1, 20, ends - 1]);
+  expect(r.sought.said).toEqual(['decode-error rest', null, 'decode-error rest']);
+  expect(r.frames).toBe(FRAMES);
+  // Not that the file was cut off: its packets are all there.
+  expect(r.warnings).toMatchObject([{ part: 'video', lost: 'rest', frame: ends }]);
+  expect(r.warnings[0].cut).toBeUndefined();
 });
 
 test('pictures a film holds only for others to build on do not put it out of step', async ({ page }) => {

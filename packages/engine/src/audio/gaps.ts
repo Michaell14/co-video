@@ -14,10 +14,17 @@
 import { EncodedPacketSink, type EncodedPacket, type InputAudioTrack } from 'mediabunny';
 
 /**
- * A gap shorter than this (seconds) is let be: times in a file are rounded, and a recorder takes them
- * from a clock that is not that of its samples. Sound this much out of step with its picture passes.
+ * As long as sound is out of step with its file by less than this (seconds), it is let be: times in a
+ * file are rounded, and a recorder takes them from a clock that is not that of its samples. Nobody
+ * sees that much on a picture.
  */
 const GAP = 0.04;
+
+/**
+ * Where this much of a packet is missing between two, one was lost. Single ones are short, but they add
+ * up, and the place to make good for all so far is where the sound is broken anyway.
+ */
+const LOST = 0.75;
 
 /** Gaps in a row that are gone back over: where a recorder leaves out silence there is a packet now and then. */
 const MOST_LOOKS = 64;
@@ -79,6 +86,8 @@ export async function* overGaps<T extends Timed>(
   let end = -Infinity;
   let lasted = 0;
   let by = 0;
+  /** By how much what is given is early still. */
+  let early = 0;
   try {
     for await (const item of read(start, to)) {
       const { duration } = item;
@@ -87,16 +96,18 @@ export async function* overGaps<T extends Timed>(
         const first = await sink.getPacket(at + duration / 2, TIMES);
         packets = sink.packets(first ?? undefined, undefined, TIMES);
       } else {
-        while (next < end - lasted / 2) {
+        while (next < end + early - lasted / 2) {
           last = next;
           next = (await packets.next()).value?.timestamp ?? Infinity;
         }
-        const gap = next < Infinity && Math.min(next - end, next - last - lasted) >= GAP;
-        // Unless it is there already: some decoders give the times of the packets themselves.
-        if (gap && at < next) {
+        // Not where it is there already: some decoders give the times of the packets themselves.
+        const lost = next < Infinity && next - last - lasted >= Math.min(GAP, LOST * lasted);
+        if (lost) early = Math.max(0, next - at);
+        if (early >= GAP) {
           const rate = await track.getSampleRate();
-          by += Math.round((next - at) * rate) / rate;
+          by += Math.round(early * rate) / rate;
           at = item.timestamp + by;
+          early = 0;
         }
       }
       end = at + duration;

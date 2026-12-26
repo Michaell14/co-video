@@ -20,14 +20,15 @@ interface Fake {
   /** The browser's own decoder for the track: absent, or the packets it fails on. */
   other: Set<number> | null;
   otherStarts: number[];
-  /** The packet in front of which the file has a gap, and how many packets long that is. */
-  gap: [packet: number, long: number];
+  /** The packets in front of which the file has a gap, and how many packets long each is. */
+  gaps: [packet: number, long: number][];
   /** The decoder takes the time of its first packet and counts from there, as Chromium's does. */
   counts: boolean;
 }
 
 /** When a packet is played by what the file says, in packets from time 0. */
-const placeOf = ({ origin, gap }: Fake, packet: number) => packet - origin + (packet >= gap[0] ? gap[1] : 0);
+const placeOf = ({ origin, gaps }: Fake, packet: number) =>
+  gaps.reduce((place, [at, long]) => place + (packet >= at ? long : 0), packet - origin);
 
 /** One packet decoded, with its number in place of samples. */
 const buffer = (packet: number, place: number): WrappedAudioBuffer => ({
@@ -111,7 +112,7 @@ function track(init: Partial<Fake> = {}) {
     starts: [],
     other: null,
     otherStarts: [],
-    gap: [Infinity, 0],
+    gaps: [],
     counts: true,
     ...init,
   };
@@ -417,7 +418,7 @@ describe('Sound', () => {
 
     it('puts what lies behind it where the file has it, for a decoder that only counts as for one that does not', async () => {
       for (const counts of [true, false]) {
-        const fake = track({ gap: [100, 30], counts });
+        const fake = track({ gaps: [[100, 30]], counts });
         expect(await placed(fake)).toEqual(range(0, 400));
         // As far as it was asked for: up to the packet at that time, of which there are fewer.
         expect(await placed(fake, 0, 200 * PACKET)).toEqual(range(0, 170));
@@ -428,7 +429,7 @@ describe('Sound', () => {
       'gives what there is from packet %i of the time on, in and around the gap',
       async (at) => {
         for (const counts of [true, false]) {
-          const fake = track({ gap: [100, 30], counts });
+          const fake = track({ gaps: [[100, 30]], counts });
           const first = at < 100 ? at : Math.max(100, at - 30);
           expect(await placed(fake, at * PACKET, 260 * PACKET)).toEqual(range(first, 230));
           expect(fake.starts).toHaveLength(1);
@@ -437,15 +438,31 @@ describe('Sound', () => {
     );
 
     it('leaves alone what is only a packet that came a little late', async () => {
-      const late = track({ gap: [100, 1] });
+      const late = track({ gaps: [[100, 1]] });
       const times: number[] = [];
       const sound = new Sound('file', late as unknown as InputAudioTrack);
       for await (const wb of sound.buffers(undefined, undefined, () => {})) times.push(wb.timestamp / PACKET);
       expect(times.map((t) => Math.round(t))).toEqual(range(0, 400));
     });
 
+    it('does not let one lost packet after the other add up', async () => {
+      const lost = range(1, 20).map((n): [number, number] => [n * 20, 1]);
+      const fake = track({ gaps: lost });
+      const sound = new Sound('file', fake as unknown as InputAudioTrack);
+      let last = -Infinity;
+      for await (const wb of sound.buffers(undefined, undefined, () => {})) {
+        const { packet } = wb.buffer as unknown as { packet: number };
+        // Never as much early as anybody would see, and never one over the other.
+        const early = placeOf(fake, packet) - wb.timestamp / PACKET;
+        expect(early, `packet ${packet}`).toBeGreaterThan(-0.01);
+        expect(early * PACKET, `packet ${packet}`).toBeLessThan(0.04);
+        expect(wb.timestamp).toBeGreaterThan(last + PACKET * 0.99);
+        last = wb.timestamp;
+      }
+    });
+
     it('goes on behind damage on either side of it', async () => {
-      const fake = track({ gap: [100, 30], bad: new Set([98, 200]) });
+      const fake = track({ gaps: [[100, 30]], bad: new Set([98, 200]) });
       const given = await placed(fake);
       // A new start steps on in time, so in the gap a few of them come to nothing.
       const back = given[98];

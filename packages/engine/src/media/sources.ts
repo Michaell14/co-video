@@ -36,7 +36,7 @@ import type { SourceProvider, TextureSource } from '../gl/compositor';
 import { parseCubeLut } from '../gl/grade';
 import { fontEpoch, fontSpec, generatorKey, onFontsLoaded, rasterizeGenerator } from '../generators';
 import { describeCause, isReadFailure } from './cause';
-import { CUT_SHORT, lastByIndex } from './cutoff';
+import { CUT_SHORT } from './cutoff';
 import type { MediaFault, MediaLibrary, OpenMedia } from './library';
 import { PictureLosses, type PictureLoss } from './losses';
 import { isVector, openStill } from './stills';
@@ -253,6 +253,8 @@ class VideoCursor {
   /** Where the file was given up on, or the time a viewer at rest has asked for last since then. */
   private gaveUpAt = 0;
   private uploadedTs = NaN;
+  /** The picture last uploaded is not to be seen, and there is no other. */
+  private blank = false;
   private waiters: (() => void)[] = [];
   private resume: (() => void) | null = null;
   private opening = false;
@@ -379,7 +381,7 @@ class VideoCursor {
   }
 
   get hasPicture(): boolean {
-    return this.width > 0;
+    return this.width > 0 && !this.blank;
   }
 
   /** How many decoded pictures of this size fit in this cursor's share of `bytes`. */
@@ -796,9 +798,9 @@ class VideoCursor {
       }
       if (delivered && !failure) {
         // That is the end of the file, unless there should be more of it.
-        const cut = await this.cutOffAt();
+        const missing = await this.missingAtEnd();
         if (!current()) return;
-        if (cut !== null) this.passOver({ from: cut, to: Infinity, cut: true });
+        if (missing) this.passOver(missing);
         this.pumpEnded = true;
         break;
       }
@@ -929,24 +931,55 @@ class VideoCursor {
   private async keyAfter(t: number, least = t): Promise<number> {
     const { video, videoStart, videoEnds } = this.media!;
     const packets = new EncodedPacketSink(video!);
+    const from = Math.max(t, least);
+    let at: number;
     try {
       const metadataOnly = true;
-      let packet = await packets.getPacket(Math.max(t, least) + videoStart + EPS, { metadataOnly });
+      let packet = await packets.getPacket(from + videoStart + EPS, { metadataOnly });
       packet &&= await packets.getNextKeyPacket(packet, { metadataOnly });
-      const at = packet ? packet.timestamp - videoStart : Infinity;
-      return videoEnds !== null && at >= videoEnds - EPS ? Infinity : at;
-    } catch {
-      return Infinity;
+      at = packet ? packet.timestamp - videoStart : Infinity;
+    } catch (err) {
+      at = isReadFailure(err) ? Infinity : await this.keyBeyond(from);
     }
+    return videoEnds !== null && at >= videoEnds - EPS ? Infinity : at;
   }
 
-  /** Decoding came to the end of the file: where that is, when it is earlier than the file itself says. */
-  private async cutOffAt(): Promise<number | null> {
+  /**
+   * The first key frame after `from` that can be got at, where the way there cannot be walked from
+   * packet to packet: what is damaged is not a picture but how the file holds them. One that has a
+   * list of its key frames leads past that when it is asked for a later time.
+   */
+  private async keyBeyond(from: number): Promise<number> {
+    const { video, videoStart } = this.media!;
+    const packets = new EncodedPacketSink(video!);
+    const keyAt = async (t: number): Promise<number> => {
+      const key = await packets.getKeyPacket(t + videoStart, { metadataOnly: true }).catch(() => null);
+      return key && key.timestamp - videoStart > from + EPS ? key.timestamp - videoStart : Infinity;
+    };
+    let last = await keyAt(Infinity);
+    for (let least = from; last < Infinity && last - least > 0.1;) {
+      const middle = (least + last) / 2;
+      const key = await keyAt(middle);
+      if (key < last) last = key;
+      else least = middle;
+    }
+    return last;
+  }
+
+  /**
+   * Decoding came to the end of the file. What it should have had pictures for behind the last, or null
+   * when that is simply where it ends. The packets can be missing, and then the file was cut off. Or
+   * they are there and hold nothing, and some decoders pass over that without a word.
+   */
+  private async missingAtEnd(): Promise<Hole | null> {
     const { video, videoStart, videoEnds } = this.media!;
-    if (videoEnds !== null) return videoEnds;
-    const last = this.buffer[this.buffer.length - 1];
-    const listed = await lastByIndex(video!).catch(() => null);
-    return listed !== null && listed - videoStart > endOf(last) + CUT_SHORT ? endOf(last) : null;
+    if (videoEnds !== null) return { from: videoEnds, to: Infinity, cut: true };
+    const from = endOf(this.buffer[this.buffer.length - 1]);
+    const packets = new EncodedPacketSink(video!);
+    const last = await packets.getPacket(Infinity, { metadataOnly: true }).catch(() => null);
+    if (!last || last.timestamp - videoStart <= from + CUT_SHORT) return null;
+    const there = await packets.getPacket(Infinity).catch(() => null);
+    return { from, to: Infinity, ...(!there && { cut: true }) };
   }
 
   /**
@@ -1092,7 +1125,18 @@ class VideoCursor {
   upload(t: number): boolean {
     this.lastUsed = performance.now();
     const s = this.choose(t);
-    if (!s || s.timestamp === this.uploadedTs) return this.hasPicture;
+    if (!s) {
+      // There is no picture at `t`, nor was one found in front of it that could stand in. What is up
+      // is from elsewhere in the file, and an export would leave the clip out there. Where the file
+      // could not be read, that is as much as there is.
+      const hole = this.holeAt(t);
+      if (hole && !hole.unread) {
+        this.uploadedTs = NaN;
+        this.blank = true;
+      }
+      return this.hasPicture;
+    }
+    if (s.timestamp === this.uploadedTs) return this.hasPicture;
     const gl = this.glx.gl;
     const planes = this.raw && !this.rawBroken ? this.planes.get(s) : undefined;
     if (planes) this.uploadPlanes(planes);
@@ -1118,6 +1162,7 @@ class VideoCursor {
     this.width = s.squarePixelWidth;
     this.height = s.squarePixelHeight;
     this.uploadedTs = s.timestamp;
+    this.blank = false;
     this.version++;
     return true;
   }

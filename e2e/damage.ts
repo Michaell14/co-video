@@ -60,6 +60,19 @@ export async function damaged(
   return file;
 }
 
+/**
+ * A copy of a WebM fixture in which not a picture is damaged but the file around it: what stands in front
+ * of the picture at `at` (seconds) now says that it is a number, and one longer than there can be.
+ */
+export async function unreadable(name: string, at: number): Promise<Buffer> {
+  const file = Buffer.from(readFileSync(join(FIXTURES, name)));
+  const { offset } = (await packetsOf(file)).find((p) => p.part === 'video' && p.at >= at - 1e-3)!;
+  const block = file.lastIndexOf(0xa3, offset);
+  if (offset - block > 8) throw new Error('The picture does not lie in a block of its own.');
+  file.set([0xe7, 0xc2], block);
+  return file;
+}
+
 type EncodedPacket = import('../packages/engine/node_modules/mediabunny').EncodedPacket;
 
 /**
