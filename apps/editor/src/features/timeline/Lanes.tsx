@@ -2470,7 +2470,12 @@ const ClipView = memo(function ClipView({
             </span>
           )}
           {arrival && (
-            <span className="clip__chip" data-chip="arriving">
+            // A share by itself could be taken for a speed: it can be asked what it is of.
+            <span
+              className="clip__chip clip__chip--tip"
+              data-chip="arriving"
+              {...tip(arrivalNotice(arrival))}
+            >
               <CloudUpload />
               {w > ARRIVAL_MIN_W ? arrivalNotice(arrival) : `${arrival.percent}%`}
             </span>

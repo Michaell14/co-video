@@ -111,7 +111,7 @@ describe('the chips of a compound clip', () => {
     const more = { ...well, arrival: { who: 'Ada', percent: 35 } };
     const [chip] = chipsOf(p.clips[pic], compoundFacts(p, p.clips[pic])!, more);
     expect(chip.id).toBe('arriving');
-    expect(chip.texts[0]).toBe('35%');
+    expect(chip.texts).toEqual(['Uploading, 35%', '35%', '']);
     expect(chip.tip).toBe('Ada is uploading a file inside this compound clip, 35%.');
     expect(chip.warn).toBeFalsy();
   });

@@ -189,7 +189,7 @@ export function chipsOf(clip: Clip, facts: CompoundFacts, more: ChipFacts): Chip
   if (more.arrival)
     chips.push({
       id: 'arriving',
-      texts: [`${more.arrival.percent}%`, ''],
+      texts: [`Uploading, ${more.arrival.percent}%`, `${more.arrival.percent}%`, ''],
       tip: `${arrivalNotice(more.arrival, 'a file inside this compound clip')}.`,
     });
   if (more.undecodable && !more.missing)

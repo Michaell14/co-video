@@ -84,6 +84,13 @@ test.describe('a file somebody has just brought', () => {
       'aria-label',
       /Ada is uploading its media/,
     );
+    // On a clip with no room for a sentence there is the share, and the sentence when it is asked.
+    const zoom = await bo.page.evaluate(() => (window as any).tandem.ui.getState().ppf as number);
+    await bo.page.evaluate((ppf) => (window as any).tandem.ui.getState().set({ ppf }), zoom / 4);
+    await expect(chips.first()).toHaveText('25%');
+    await chips.first().hover();
+    await expect(bo.page.getByRole('tooltip')).toHaveText(line);
+    await bo.page.evaluate((ppf) => (window as any).tandem.ui.getState().set({ ppf }), zoom);
     for (const { page } of [bo, vic]) {
       await page.evaluate(() => (window as any).tandem.cmd.seek(5, false));
       await expect(page.locator('.viewer__media')).toHaveText('Ada is uploading dusk.mp4, 25%');
