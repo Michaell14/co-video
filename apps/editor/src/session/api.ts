@@ -542,9 +542,13 @@ export class Server {
   private readonly asked: typeof fetch = (input, init) =>
     this.dial(input instanceof Request ? input.url : String(input), init ?? {}, true);
 
-  /** The bytes of a file, from the first to the last. */
+  /**
+   * The bytes of a file, from the first to the last. They are to go past the browser's cache: while
+   * an answer is being written to it, Chromium has everybody else who asks for the same address wait,
+   * 20 seconds long, and that is the player, for the part it is to play now.
+   */
   getMedia(id: string, assetId: string, token: string, signal: AbortSignal): Promise<Response> {
-    return this.dial(this.mediaUrl(id, assetId, token), { signal }, true);
+    return this.dial(this.mediaUrl(id, assetId, token), { signal, cache: 'no-store' }, true);
   }
 
   /** Ask how much of a file the server holds. It answers for one that is not there, too. */
