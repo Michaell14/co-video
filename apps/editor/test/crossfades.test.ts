@@ -147,6 +147,7 @@ describe('which cuts a crossfade goes on', () => {
     expect(meansCrossfade(p, [], 0)).toBe(false);
     const heard = apply(p, ...['v1', 'v2', 'v3'].map((id): Edit => ({ op: 'removeClip', id })));
     expect(meansCrossfade(heard, [], 0)).toBe(true);
+    expect(meansCrossfade(emptyProject(), [], 0)).toBe(false);
   });
 
   it('dropped on a sound it takes the nearer cut, or the only one', () => {
@@ -190,6 +191,21 @@ describe('the commands', () => {
     expect(ui().selectedTransition).toEqual({ clipId: 'v2', side: 'in' });
     store.undo();
     expect(lengths(store.get())).toEqual({});
+  });
+
+  it('leaves the sound alone that is locked, has a crossfade, or is cut elsewhere', () => {
+    const dissolve = (p: Project): Record<ID, number> => {
+      const { store } = stage(p);
+      cmd.applyTransition('crossDissolve', 'v2');
+      expect(store.get().clips.v2.transIn?.type).toBe('crossDissolve');
+      const { s2 } = lengths(store.get());
+      return s2 === undefined ? {} : { s2 };
+    };
+    expect(dissolve(film())).toEqual({ s2: 18 });
+    expect(dissolve(apply(film(), { op: 'updateTrack', id: 'a', patch: { locked: true } }))).toEqual({});
+    expect(dissolve(apply(film(), set('s2', { transIn: fade(6) })))).toEqual({ s2: 6 });
+    // Nothing touches the sound at its head: a crossfade there would wait for whatever comes to lie there.
+    expect(dissolve(apply(film(), set('s1', { duration: 50 })))).toEqual({});
   });
 
   it('says on how many cuts, and where there is no sound beyond one', () => {
@@ -281,6 +297,10 @@ describe('a picture and its sound going over together', () => {
     expect(transitionPartners(p, 's2', 'in')).toEqual(['v2']);
     expect(transitionPartners(p, 'v2', 'out')).toEqual([]);
     expect(transitionPartners(p, 'v3', 'in')).toEqual([]);
+    // At the other end they have to end together.
+    const out = apply(p, set('v1', { transOut: fade(6) }), set('s1', { transOut: fade(6) }));
+    expect(transitionPartners(out, 'v1', 'out')).toEqual(['s1']);
+    expect(transitionPartners(apply(out, set('s1', { duration: 50 })), 'v1', 'out')).toEqual([]);
     expect(
       transitionPartners(apply(p, { op: 'updateTrack', id: 'a', patch: { locked: true } }), 'v2', 'in'),
     ).toEqual([]);
