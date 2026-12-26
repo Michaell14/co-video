@@ -192,12 +192,17 @@ export function useOfflineNotice(asset: Asset | undefined): string {
   const s = useSession();
   const { shared, user } = useSessionMeta();
   const places = placesOfFiles(useServerName());
+  const unreadable = useSyncExternalStore(
+    s.media.subscribe,
+    () => !!asset && s.media.get(asset.id).unreadable,
+  );
   return useSyncExternalStore(s.peers.subscribe, () => {
     if (!asset) return 'Media offline: its file is no longer in the project';
     return offlineNotice(
       asset,
       places,
       shared ? [user.name, ...s.peers.get().map((p) => p.user.name)] : null,
+      unreadable,
     );
   });
 }

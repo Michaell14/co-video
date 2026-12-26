@@ -118,4 +118,10 @@ describe('what is said of a file that is not here', () => {
     expect(offlineNotice(asset({ createdBy: '' }), PLACES, ['Bo'])).toBe(nowhere);
     expect(offlineNotice(asset({}), PLACES, null)).toBe(nowhere);
   });
+
+  it('is what to do about it where it was here and can no longer be read', () => {
+    const lost = 'Media offline: its file can no longer be read. Relink it in the media pool';
+    for (const here of [null, ['Ada'], ['Bo']])
+      expect(offlineNotice(asset({}), PLACES, here, true)).toBe(lost);
+  });
 });

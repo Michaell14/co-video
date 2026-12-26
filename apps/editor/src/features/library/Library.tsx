@@ -71,7 +71,7 @@ import { Button, cx, hideTip, IconButton, openContextMenu, tip, toast } from '..
 import { beginDrag, useDrag, type DragPayload } from '../../ui/dnd';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { onTabListKey } from '../editor/tabs';
-import { decodeNotice, UNREADABLE } from './fault';
+import { decodeNotice } from './fault';
 import { FxThumb } from './fxPreview';
 import {
   assetUsed,
@@ -810,8 +810,7 @@ function AssetCard({
   // Somebody else is sending it: it is on its way, and not offline.
   const arriving = useArriving().get(asset.id);
   const arrival = available ? undefined : arriving;
-  const lacking = useOfflineNotice(asset);
-  const offline = status.unreadable ? UNREADABLE : lacking;
+  const offline = useOfflineNotice(asset);
   // A file this device could not keep goes with the page, unless the server has it by then: it is
   // asked whether the file could be had without the copy here.
   const unkept = status.unsaved === 'failed' && !mediaAvailable(asset, { local: false }, meta.shared);

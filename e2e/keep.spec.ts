@@ -846,6 +846,13 @@ test.describe('files that go away', () => {
       await expect(page.locator('.viewer__media')).toHaveText(
         'Media offline: shot.png can no longer be read',
       );
+      // Its card, its clip and the source monitor say the same of it.
+      const lost = 'Media offline: its file can no longer be read. Relink it in the media pool';
+      await expect(page.locator('.asset').getByLabel(lost)).toBeVisible();
+      await expect(page.locator('.insp__trouble')).toHaveText(lost);
+      await page.locator('.asset').dblclick();
+      await expect(page.locator('.source__away')).toHaveText(lost);
+      await page.keyboard.press('Escape');
       // Relinked, it is whole again.
       const [again] = await Promise.all([
         page.waitForEvent('filechooser'),

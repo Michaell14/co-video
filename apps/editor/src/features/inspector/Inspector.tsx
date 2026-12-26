@@ -117,7 +117,7 @@ import {
 } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { usesText } from '../library/compounds';
-import { decodeNotice, soundLossNotice, UNREADABLE } from '../library/fault';
+import { decodeNotice, soundLossNotice } from '../library/fault';
 import { clipName } from '../timeline/describe';
 import { compoundTrouble, speedGates, TROUBLE_SAID, troubleInside } from './compound';
 import {
@@ -499,10 +499,6 @@ function MediaTrouble({ assetId, clips }: { assetId: string; clips: Clip[] }) {
     session.media.subscribe,
     () => !asset || !mediaAvailable(asset, session.media.get(assetId), shared),
   );
-  const unreadable = useSyncExternalStore(
-    session.media.subscribe,
-    () => session.media.get(assetId).unreadable,
-  );
   const arriving = useArriving().get(assetId);
   const arrival = asset && offline ? arriving : undefined;
   const lacking = useOfflineNotice(asset);
@@ -531,11 +527,9 @@ function MediaTrouble({ assetId, clips }: { assetId: string; clips: Clip[] }) {
           <span>
             {arrival
               ? `${arrivalNotice(arrival, 'this file')}. It appears here by itself.`
-              : asset && offline && unreadable
-                ? UNREADABLE
-                : !asset || offline
-                  ? lacking
-                  : decodeNotice(asset, undecodable)}
+              : !asset || offline
+                ? lacking
+                : decodeNotice(asset, undecodable)}
             {!offline && undecodable.sound && fault?.cause && (
               <span className="insp__cause">
                 Cause: <span className="mono">{fault.cause}</span>
