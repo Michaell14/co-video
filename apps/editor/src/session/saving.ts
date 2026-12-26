@@ -14,8 +14,8 @@ import {
 } from '@tandem/core';
 import { atStart, type ServerName } from './serverName';
 
-/** What is kept here and not there, for each document. */
-const KEPT: Record<DocKind, string> = {
+/** What does not get there, for each document. */
+const MADE: Record<DocKind, string> = {
   project: 'Changes made here',
   review: 'Comments made here',
 };
@@ -44,15 +44,21 @@ const LIMIT_SETTING: Record<DocKind, string> = {
 /**
  * The notice for a connection the server ended over what this client sent. `said` is the reason
  * it gave in its own words, or `null`: a message over the size it reads is cut off without one.
+ * `isKept` says whether this device keeps what is made here.
  */
-export function turnedAwayNotice(kind: DocKind, said: string | null, { short: server }: ServerName): string {
+export function turnedAwayNotice(
+  kind: DocKind,
+  said: string | null,
+  { short: server }: ServerName,
+  isKept = true,
+): string {
   let what: string;
   if (said === null) what = `${ONE_MESSAGE[kind]} larger than ${server} takes in one piece.`;
   else if (said === docFullMessage(kind)) what = `${FULL[kind]} ${server} allows.`;
   else if (said === NO_DOC_MEMORY)
     what = `${atStart(server)} has no memory to spare for ${DOCUMENT[kind]} right now.`;
   else what = `${atStart(server)} did not take what was sent to it: ${said}.`;
-  return `${what} ${KEPT[kind]} are kept on this device but are not being saved to ${server}.`;
+  return `${what} ${MADE[kind]} are ${isKept ? 'kept on this device but are ' : ''}not being saved to ${server}.`;
 }
 
 /**

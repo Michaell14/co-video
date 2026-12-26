@@ -1944,7 +1944,7 @@ export class Session {
   private onTurnedAway(kind: DocKind, said: string | null): void {
     if (this.destroyed) return;
     if (canWriteDoc(this.meta.role, kind))
-      this.setNotSaving(kind, turnedAwayNotice(kind, said, this.serverName));
+      this.setNotSaving(kind, turnedAwayNotice(kind, said, this.serverName, !isRefusedHere(this.meta)));
     else void this.discardLocalCopy(kind);
   }
 

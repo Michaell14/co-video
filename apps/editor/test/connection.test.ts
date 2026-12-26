@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Role } from '@tandem/core';
-import { backNews, goneNews, lineLabel, lineTip, type Connection } from '../src/features/editor/connection';
+import {
+  awayTip,
+  backNews,
+  goneNews,
+  lineLabel,
+  lineTip,
+  type Connection,
+} from '../src/features/editor/connection';
 
 const server = { full: 'the collaboration server', short: 'the server' };
 const at = (more: Partial<Connection>): Connection => ({
@@ -60,6 +67,16 @@ describe('the words for the connection of a shared project', () => {
     expect(goneNews('commenter', server, true)).toBe(
       'The collaboration server cannot be reached right now. Your comments stay on this device and sync later.',
     );
+    // What this device does not take does not stay on it, and is said elsewhere for as long as it is so.
+    expect(goneNews('editor', server, false, true)).toBe('You are offline.');
+    expect(goneNews('commenter', server, true, true)).toBe(
+      'The collaboration server cannot be reached right now.',
+    );
+    const mia = { full: 'Mia’s computer', short: 'Mia’s computer' };
+    expect(awayTip(false, true, false, mia)).toBe(
+      'Mia’s computer is not reachable. Your changes are kept in this browser and sent when you are connected again.',
+    );
+    expect(awayTip(false, true, true, mia)).toBe('Mia’s computer is not reachable.');
     expect(backNews('owner')).toBe('Connected again. Your changes are synced.');
     expect(backNews('commenter')).toBe('Connected again. Your comments are synced.');
   });

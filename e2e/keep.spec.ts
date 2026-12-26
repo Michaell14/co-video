@@ -506,6 +506,7 @@ test.describe('a device that does not do its part', () => {
     expect(await asks(page)).toBe(true);
     await expect(conn(page)).toHaveText('Syncing…');
     await expect(notice).toBeVisible({ timeout: 10_000 });
+    await expect(notice).toContainText('or the server has them');
     await expect(conn(page)).toHaveText('Not saved on this device');
     // As far as the browser can tell, the page is connected all the while.
     expect((await meta()).status).toBe('connected');
@@ -513,6 +514,10 @@ test.describe('a device that does not do its part', () => {
     const question = page.getByRole('dialog', { name: 'Leave without your last changes?' });
     await question.getByRole('button', { name: 'Stay' }).click();
     expect(await asks(page)).toBe(true);
+    // Later the line counts as lost. What is said of that promises nothing either.
+    await expect.poll(async () => (await meta()).status, { timeout: 40_000 }).not.toBe('connected');
+    await expect(toast(page, 'cannot be reached right now.')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('.toast', { hasText: 'stay on this device' })).toHaveCount(0);
     const said: string[] = await page.evaluate(() => (window as any).__said);
     expect(Array.from(new Set(said))).toEqual(['Syncing…', 'Not saved on this device']);
 

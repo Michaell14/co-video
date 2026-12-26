@@ -32,7 +32,7 @@ import { openShareAt } from '../../session/moves';
 import { isOverInternet, ownServer, type OwnServer } from '../../session/ownServer';
 import { registry, typedName } from '../../session/registry';
 import { atStart, cannotReach, nameServer, whyFailed } from '../../session/serverName';
-import type { SessionMeta } from '../../session/session';
+import { isUnkept, type SessionMeta } from '../../session/session';
 import { confirm } from '../../ui/confirm';
 import { Button, Dialog, Segmented, TextField, toast } from '../../ui/core';
 import { focusables, handFocus } from '../../ui/layers';
@@ -463,7 +463,8 @@ function Publish({ onClose }: { onClose: () => void }) {
 /** The project is on somebody else's computer, and that one is off or does not share any more. */
 function GuestAway({ onClose }: { onClose: () => void }) {
   const session = useSession();
-  const { role } = useSessionMeta();
+  const meta = useSessionMeta();
+  const { role } = meta;
   const by = session.whereabouts?.by;
   const mine = role === 'owner';
   const [pasting, setPasting] = useState(false);
@@ -472,8 +473,9 @@ function GuestAway({ onClose }: { onClose: () => void }) {
       {canEdit(role) ? (
         <>
           <p className="steps__text">
-            You can go on editing. Your changes are kept in this browser and sent when you are connected
-            again.
+            {isUnkept(meta)
+              ? 'Keep this page open. Your last changes are only in it, and are sent when you are connected again.'
+              : 'You can go on editing. Your changes are kept in this browser and sent when you are connected again.'}
           </p>
           {/* The owner has nobody to ask: it is their own, from a program this browser has let go of. */}
           <p className="steps__text">

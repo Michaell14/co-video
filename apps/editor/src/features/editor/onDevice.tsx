@@ -50,6 +50,8 @@ export function useOnDevice(): { state: 'saved' | 'saving' | 'failed'; label: st
 export function UnkeptNotice() {
   const session = useSession();
   const meta = useSessionMeta();
+  // A shared project has two places to be kept in, and either will do.
+  const orThere = meta.shared ? ` or ${session.serverName.short} has them` : '';
   return (
     <p className="callout callout--warn work__notice" role="alert">
       <TriangleAlert />
@@ -57,8 +59,8 @@ export function UnkeptNotice() {
         {meta.leftDevice
           ? 'This project was deleted from this device, and its server is out of reach. Keep this page open until it is connected again, or your changes are lost.'
           : meta.noRoom
-            ? 'There is no room left on this device, so your changes are not saved. Free some space and keep this page open: they are saved as soon as there is room.'
-            : 'Your changes cannot be saved on this device at the moment. Keep this page open: they are saved as soon as it works again.'}
+            ? `There is no room left on this device, so your changes are not saved. Free some space and keep this page open: they are saved as soon as there is room${orThere}.`
+            : `Your changes cannot be saved on this device at the moment. Keep this page open: they are saved as soon as it works again${orThere}.`}
       </span>
       {session.canEdit && (
         <Button size="sm" onClick={() => cmd.saveProjectFile()}>

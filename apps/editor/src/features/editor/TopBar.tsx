@@ -40,7 +40,7 @@ import {
 import { isHosted } from '../../session/api';
 import { isOverInternet, ownServer } from '../../session/ownServer';
 import { registry } from '../../session/registry';
-import { atStart, type ServerName } from '../../session/serverName';
+import { atStart } from '../../session/serverName';
 import { isUnkept } from '../../session/session';
 import { NEEDS_NEWER_VERSION } from '../../session/sync';
 import { NEWER_NOTICE } from '../../state/access';
@@ -53,7 +53,15 @@ import { usingKeyboard } from '../../ui/layers';
 import { inside, openedBy } from '../collab/place';
 import { openGuide } from '../guide/state';
 import { askToDeleteForEveryone, ownsProject } from '../home/deletion';
-import { lineLabel, lineTip, roleBehind, useConnection, useConnectionNews } from './connection';
+import {
+  awayLabel,
+  awayTip,
+  lineLabel,
+  lineTip,
+  roleBehind,
+  useConnection,
+  useConnectionNews,
+} from './connection';
 import { useOnDevice } from './onDevice';
 
 /** What a person in the project may do, as the Share dialog words the access a link gives. */
@@ -72,19 +80,6 @@ function command(id: string, more: { disabled?: boolean } = {}): MenuEntry {
   const c = COMMANDS.find((entry) => entry.id === id);
   return c && { label: c.title, keys: c.keys?.[0], onSelect: c.run, ...more };
 }
-
-/** What the top bar says while the computer that a project is on is out of reach. `stopped`: it is this one. */
-const awayLabel = (stopped: boolean, edits: boolean): string =>
-  stopped ? 'Not shared right now' : edits ? 'Not connected: changes kept here' : 'Not connected';
-
-const awayTip = (stopped: boolean, edits: boolean, { full }: ServerName): string =>
-  stopped
-    ? 'Sharing is not running, and your friends cannot reach this project. Open Share to start it again.'
-    : `${atStart(full)} is not reachable. ${
-        edits
-          ? 'Your changes are kept in this browser and sent when you are connected again.'
-          : 'You see the project as it was when you were last connected.'
-      }`;
 
 export function TopBar() {
   const session = useSession();
@@ -147,7 +142,8 @@ export function TopBar() {
   const { line } = connection;
   // Work that is stored nowhere is not on its way to the others either: what this device says of it
   // comes before what the connection does, which would promise that it is kept here meanwhile.
-  const shared = meta.shared && !isUnkept(meta);
+  const unkept = isUnkept(meta);
+  const shared = meta.shared && !unkept;
   const status = !shared
     ? meta.refusedLink !== null
       ? 'refused'
@@ -174,6 +170,7 @@ export function TopBar() {
   // Sharing is known not to run only on this very computer. One that is reached over the internet
   // can have another address since, and is out of reach from here alone.
   const stopped = session.whereabouts?.whose === 'mine' && !isOverInternet(ownServer.get());
+  const gone = awayTip(stopped, canEdit(meta.role), unkept, server);
   const statusLabel =
     status === 'local'
       ? device.label + roleBehind(meta.role)
@@ -194,7 +191,7 @@ export function TopBar() {
     status === 'refused'
       ? `${atStart(server.short)} did not accept this project’s link. Open Share to try it again.`
       : status === 'away'
-        ? awayTip(stopped, canEdit(meta.role), server)
+        ? gone
         : status === 'readonly' && outdated
           ? NEWER_NOTICE
           : status === 'unsaved'
@@ -206,7 +203,7 @@ export function TopBar() {
                 : status === 'local'
                   ? device.tip
                   : (lineTip(connection, meta.role, server) ?? statusLabel);
-  useConnectionNews(connection, away ? statusTip : null, sharing);
+  useConnectionNews(connection, away ? gone : null, sharing);
 
   return (
     <header className="topbar">

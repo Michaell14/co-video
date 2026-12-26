@@ -10,6 +10,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { canComment, canEdit, type Role } from '@tandem/core';
 import { useSession, useSessionMeta } from '../../session/hooks';
 import { atStart, cannotReach, type ServerName } from '../../session/serverName';
+import { isUnkept } from '../../session/session';
 import { toast } from '../../ui/core';
 import { useLasting } from '../share/useLasting';
 
@@ -64,9 +65,28 @@ export function lineTip({ line, settled }: Connection, role: Role, server: Serve
   return mine ? `${rest} you are connected again.` : rest;
 }
 
-/** What a person is told once when the connection has been gone for a while. */
-export function goneNews(role: Role, server: ServerName, network: boolean): string {
+/** What the top bar says while the computer that a project is on is out of reach. `stopped`: it is this one. */
+export const awayLabel = (stopped: boolean, edits: boolean): string =>
+  stopped ? 'Not shared right now' : edits ? 'Not connected: changes kept here' : 'Not connected';
+
+/** The same at greater length. `unkept`: the changes of this person are not kept here, as is said elsewhere. */
+export const awayTip = (stopped: boolean, edits: boolean, unkept: boolean, { full }: ServerName): string => {
+  if (stopped)
+    return 'Sharing is not running, and your friends cannot reach this project. Open Share to start it again.';
+  const what = `${atStart(full)} is not reachable.`;
+  if (!edits) return `${what} You see the project as it was when you were last connected.`;
+  return unkept
+    ? what
+    : `${what} Your changes are kept in this browser and sent when you are connected again.`;
+};
+
+/**
+ * What a person is told once when the connection has been gone for a while. `unkept`: this device
+ * does not take their changes either, which `UnkeptNotice` says for as long as it is so.
+ */
+export function goneNews(role: Role, server: ServerName, network: boolean, unkept = false): string {
   const what = network ? cannotReach(server) : 'You are offline.';
+  if (unkept) return what;
   return `${what} ${
     canComment(role)
       ? `Your ${kept(role)} stay on this device and sync later.`
@@ -98,13 +118,14 @@ export function useConnection(): Connection {
  */
 export function useConnectionNews({ line, settled }: Connection, why: string | null, quiet: boolean): void {
   const session = useSession();
-  const { shared, notSaving, role } = useSessionMeta();
+  const meta = useSessionMeta();
+  const { shared, notSaving, role } = meta;
   const gone = shared && line === 'offline' && notSaving === null;
   const told = useRef(false);
   useEffect(() => {
     if (!gone || told.current) return;
     told.current = true;
-    if (!quiet) toast(why ?? goneNews(role, session.serverName, navigator.onLine));
+    if (!quiet) toast(why ?? goneNews(role, session.serverName, navigator.onLine, isUnkept(meta)));
   }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
   // Not at once: what was made here meanwhile is on its way for another moment.
   const back = line === 'connected' && settled;

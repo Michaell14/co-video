@@ -20,6 +20,12 @@ describe('turnedAwayNotice', () => {
     );
   });
 
+  it('promises nothing that a device does not keep', () => {
+    expect(turnedAwayNotice('project', docFullMessage('project'), HOME, false)).toBe(
+      'This project has reached the size the server allows. Changes made here are not being saved to the server.',
+    );
+  });
+
   it('tells a server short of memory from a full document', () => {
     expect(turnedAwayNotice('project', NO_DOC_MEMORY, HOME)).toMatch(
       /^The server has no memory to spare for this project right now\. Changes made here are kept /,
