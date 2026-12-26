@@ -148,6 +148,15 @@ test.describe('the shape of the picture', () => {
     await expect.poll(() => titleSize(page)).toBeLessThan(size);
     await undo(page);
     expect([await frame(page), await titleSize(page)]).toEqual(['1920x1080', size]);
+
+    // A size from the list does the same. The way back is told from the frame there is by then.
+    await dialog.getByRole('button', { name: /^Resolution / }).click();
+    await page.getByRole('option', { name: 'Vertical 1080p · 1080×1920' }).click();
+    await expect(dialog.getByRole('status')).toContainText('3 clips do not fill the new frame.');
+    expect(await titleSize(page)).toBeLessThan(size);
+    await width.fill('3414');
+    await page.keyboard.press('Enter');
+    expect([await frame(page), await titleSize(page)]).toEqual(['3414x1920', size]);
   });
 
   test('the same from the palette, with the two buttons in the notice', async ({ page }) => {
@@ -373,6 +382,12 @@ test.describe('looks', () => {
     await expect(look(page, 'Silver')).toHaveAttribute('aria-pressed', 'true');
     await page.waitForTimeout(900);
     expect(far(await settled('Original'), dusk)).toBeLessThan(3);
+    // So it is while a clip is selected that is somewhere else on the timeline.
+    await page.locator('.clip', { hasText: 'aurora' }).click();
+    await expect(look(page, 'Original')).toHaveAttribute('aria-pressed', 'true');
+    await page.waitForTimeout(900);
+    expect(far(await settled('Original'), dusk)).toBeLessThan(3);
+    await page.evaluate(() => (window as any).tandem.ui.getState().clearSelection());
     // The film begins in black, on which all looks are alike: there it is the landscape of the effects.
     await seek(0);
     await expect.poll(() => shown('Original').then((c) => far(c, dusk))).toBeGreaterThan(10);
@@ -413,11 +428,69 @@ test.describe('looks', () => {
     await page.getByLabel('Search looks').fill('vintage');
     await expect(chips).toBeHidden();
     await expect(look(page, 'Seventies').locator('canvas')).toBeInViewport({ ratio: 1 });
+    // The way to the other tabs stands under what was found. In a very low window the strength goes for it.
+    const also = page.getByRole('group', { name: 'Also found in' });
+    await expect(also).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.lib__strength')).toBeVisible();
+    await page.setViewportSize({ width: 1366, height: 600 });
+    await expect(also).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.lib__strength')).toBeHidden();
+    const gap = async (): Promise<number> => {
+      const list = (await page.locator('.lib__scroll').boundingBox())!;
+      return (await also.boundingBox())!.y - (list.y + list.height);
+    };
+    await page.setViewportSize({ width: 1366, height: 1000 });
+    await page.getByLabel('Search looks').fill('grain');
+    await expect(also).toBeVisible();
+    expect(await gap()).toBeLessThan(2);
+    const last = page.locator('.lib__scroll [data-tile]').last();
+    expect((await also.boundingBox())!.y - (await last.boundingBox())!.y).toBeLessThan(160);
+    await page.setViewportSize({ width: 1366, height: 650 });
     // A filter that is chosen stays in sight: it is why there is so little.
     await page.getByLabel('Search looks').fill('');
     await chips.getByRole('button', { name: 'Warm' }).click();
     await page.getByLabel('Search looks').fill('sun');
     await expect(chips).toBeVisible();
+
+    // A look that comes from elsewhere does not move the list from where somebody is in it.
+    await page.getByLabel('Search looks').fill('');
+    await chips.getByRole('button', { name: 'All' }).click();
+    await page.evaluate(() => (window as any).tandem.cmd.applyLook(null));
+    await expect(page.locator('.lib__strength')).toHaveCount(0);
+    await away(page);
+    const box = page.locator('.lib__scroll');
+    await box.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await page.evaluate(() => (window as any).tandem.cmd.applyLook('vivid'));
+    await expect(page.locator('.lib__strength')).toBeVisible();
+    await page.waitForTimeout(900);
+    expect(await box.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+  });
+
+  test('are found from another tab, with the keyboard, and Escape empties the search first', async ({
+    page,
+  }) => {
+    await tab(page, 'Effects').click();
+    const field = page.getByLabel('Search effects');
+    await field.focus();
+    await page.keyboard.type('vintage');
+    await page.getByRole('group', { name: 'Also found in' }).getByRole('button', { name: 'Looks 5' }).focus();
+    await page.keyboard.press('Enter');
+    // The words came along, and the keyboard is on the first of what they found.
+    await expect(look(page, 'Faded Film')).toBeFocused();
+    const there = page.getByLabel('Search looks');
+    await expect(there).toHaveValue('vintage');
+    // Somebody who goes to a tab by itself begins there anew.
+    await tab(page, 'Effects').click();
+    await expect(field).toHaveValue('');
+    await tab(page, 'Looks').click();
+    await there.fill('vintage');
+    expect(await looks(page)).toEqual(['', '', '', '']);
+    await there.focus();
+    await page.keyboard.press('Escape');
+    await expect(there).toHaveValue('');
+    await expect(there).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(there).not.toBeFocused();
   });
 
   test('are chosen with the keyboard alone', async ({ page }) => {
@@ -681,6 +754,27 @@ test.describe('looks', () => {
         .map((e: any) => e.enabled),
     );
     expect(off).toEqual([false]);
+    // A lock holds the switch as well. It takes the clip out of the selection: here it is under the playhead.
+    await expect(line.locator('[inert]')).toHaveCount(0);
+    const lock = (locked: boolean) =>
+      page.evaluate((locked) => {
+        const { cmd, session } = (window as any).tandem;
+        const c = (Object.values(session.store.get().clips) as any[]).find((c) => c.name === 'aurora.mp4');
+        cmd.seek(c.start + 40);
+        session.store.commit([{ op: 'updateTrack', id: c.trackId, patch: { locked } }]);
+      }, locked);
+    await lock(true);
+    await expect(line.locator('[inert]')).toHaveCount(1);
+    await lock(false);
+    // The clip does not show the look that is off, and is not without one either.
+    await page.evaluate(() => (window as any).tandem.ui.getState().set({ workspace: 'edit' }));
+    await expect(look(page, 'Vivid')).toHaveAttribute('aria-pressed', 'false');
+    await expect(look(page, 'Original')).toHaveAttribute('aria-pressed', 'false');
+    // The strength is there for clips that all have a look, and not where one has none.
+    await expect(page.locator('.lib__strength')).toHaveCount(1);
+    await page.locator('.clip', { hasText: 'aurora' }).click();
+    await page.locator('.clip', { hasText: 'dusk' }).click({ modifiers: ['Shift'] });
+    await expect(page.locator('.lib__strength')).toHaveCount(0);
   });
 
   test('may be tried on by whoever may only look, and a press says why no more is possible', async ({
@@ -705,6 +799,9 @@ test.describe('looks', () => {
     await expect(guest.locator('.toast')).toHaveCount(1);
     expect(await written(guest)).toBe(before);
     expect(await looks(page)).toEqual(['', '', '', '']);
+    // How strong a look is can be read there, and not be changed.
+    await page.evaluate(() => (window as any).tandem.cmd.applyLook('winter'));
+    await expect(guest.locator('.lib__strength')).toHaveAttribute('inert', '');
     await context.close();
   });
 });
