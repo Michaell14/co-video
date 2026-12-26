@@ -926,20 +926,24 @@ class VideoCursor {
   }
 
   /**
-   * Whether the file has sound up to `from` and from `to` on, and none in between. Of a damaged WebM
-   * everything is left out up to the next place that can be read. A film in which nothing moves for
-   * a while has no pictures there either, but its sound goes on.
+   * Whether the sound of the file breaks off with the picture at `from` and comes back with it at `to`.
+   * Of a damaged WebM everything is left out up to the next place that can be read. A film in which
+   * nothing moves for a while has no pictures there either, but its sound goes on.
    */
   private async soundBreaksOff(from: number, to: number): Promise<boolean> {
     const { audio, videoStart } = this.media!;
     if (!audio) return false;
     const packets = new EncodedPacketSink(audio);
     const metadataOnly = true;
-    const near = CUT_SHORT / 2;
-    const last = await packets.getPacket(to + videoStart - near, { metadataOnly }).catch(() => null);
-    if (!last || Math.abs(last.timestamp - videoStart - from) > near) return false;
-    const next = await packets.getNextPacket(last, { metadataOnly }).catch(() => null);
-    return !!next && Math.abs(next.timestamp - videoStart - to) <= near;
+    const middle = (from + to) / 2 + videoStart;
+    const last = await packets.getPacket(middle, { metadataOnly }).catch(() => null);
+    const next = last && (await packets.getNextPacket(last, { metadataOnly }).catch(() => null));
+    if (!next) return false;
+    const start = last.timestamp + last.duration - videoStart;
+    const end = next.timestamp - videoStart;
+    // Sound lies some frames ahead of its picture in a file whose pictures are not in their order.
+    const near = Math.abs(start - from) <= CUT_SHORT && Math.abs(end - to) <= CUT_SHORT;
+    return near && end - start > (to - from) / 2;
   }
 
   /** The key frame at which decoding begins for the frame at `t`. */

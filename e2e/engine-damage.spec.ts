@@ -366,12 +366,26 @@ test('a stretch that is not in the file any more is told from a picture that sta
     expect([...told].reverse(), `from ${from}`).toEqual(said.slice(40, from + 1));
   }
 
-  // A recording of a screen on which nothing moves has no pictures for a while either. Its sound goes on.
-  // Or it is over at that very place.
-  for (const soundEnds of [4, 1.21]) {
-    const still = await rewritten('testsrc.webm', (p, part) =>
-      part === 'video' ? (between(p.timestamp) ? [] : [p]) : p.timestamp < soundEnds ? [p] : [],
-    );
+  // Where a file holds its pictures in another order than they are shown in, sound lies ahead of them.
+  const ahead = await rewritten('testsrc.webm', (p, part) =>
+    p.timestamp > (part === 'audio' ? 1.01 : 1.21) && p.timestamp < 1.99 ? [] : [p],
+  );
+  await openWith(page, 'testsrc.webm', ahead);
+  const { played } = await page.evaluate(look, whole());
+  expect(played.shown).toEqual(right);
+  expect(played.said).toEqual(said);
+
+  // A recording of a screen on which nothing moves has no pictures for a while either. Its sound goes on,
+  // or it is over at that very place.
+  for (const [stillFrom, soundEnds] of [
+    [1.21, 4],
+    [1.72, 4],
+    [1.21, 1.21],
+  ]) {
+    const still = await rewritten('testsrc.webm', (p, part) => {
+      if (part === 'audio') return p.timestamp < soundEnds ? [p] : [];
+      return p.timestamp > stillFrom && p.timestamp < 1.99 ? [] : [p];
+    });
     await openWith(page, 'testsrc.webm', still);
     for (const way of Object.values(await page.evaluate(look, whole()))) {
       expect(new Set(way.said)).toEqual(new Set([null]));
