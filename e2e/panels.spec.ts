@@ -2284,8 +2284,13 @@ test.describe('export', () => {
       .poll(() => page.evaluate(() => (window as any).held.flushes), { timeout: 60_000 })
       .toBeGreaterThan(0);
 
-    // Back in the browser leaves the project, and the dialog goes with it.
+    // Back in the browser leaves the project once the person has said that the export may end, and
+    // the dialog goes with it.
     await page.goBack();
+    await page
+      .getByRole('dialog', { name: 'Stop the export?' })
+      .getByRole('button', { name: 'Stop and leave' })
+      .click();
     await expect(page.locator('.home__hero')).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.evaluate(() => (window as any).held.letGo());
