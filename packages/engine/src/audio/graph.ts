@@ -703,6 +703,14 @@ export class AudioGraph {
       n.mid.type = 'peaking';
       n.high.type = 'highshelf';
       n.mid.Q.value = 0.9;
+      // Everything arrives here in stereo, from a panner. Left to themselves these nodes would go
+      // over to one channel when the last sound on the track has ended, and a filter that changes
+      // the number of its channels begins anew: what the EQ still had to give was cut off, a step
+      // from 0.04 to nothing in noise at full level, or a little later, as the browser found time.
+      for (const node of [n.input, n.low, n.mid, n.high, n.comp]) {
+        node.channelCount = 2;
+        node.channelCountMode = 'explicit';
+      }
       if (into === null) {
         n.fader.connect(n.pan);
         n.pan.connect(this.master);

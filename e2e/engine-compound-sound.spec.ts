@@ -1592,7 +1592,10 @@ test.describe('the sound of compound clips', () => {
         after: kit.apart(by, without, back),
         // The compressor has not heard what came before, so this is not what the whole clip plays.
         anew: kit.apart(whole, without, back, back + 2000),
-        // What the EQ and the compressor give out after the first piece, and then nothing.
+        // The compressor gives everything out 6 ms late, 288 samples. What comes after that, once the
+        // first piece has ended, is the EQ ringing on.
+        ringing: kit.peak(without, out + 340, out + 600),
+        // By half a second later the EQ and the compressor have nothing left to give.
         between: kit.peak(without, out + 24000, back),
         peak: kit.peak(without, back),
         same,
@@ -1605,7 +1608,10 @@ test.describe('the sound of compound clips', () => {
     expect(r.after).toBe(0);
     expect(r.anew).toBeGreaterThan(0.01);
     expect(r.between).toBeLessThan(1e-3);
-    expect(r.same).toEqual({ 'switched off': 0, muted: 0 });
+    expect(r.ringing).toBeGreaterThan(1e-3);
+    // The browser stops a filter that has nothing more to do, at the one moment or a few hundredths
+    // of a second later, when what it still gives is about 80 dB below full level.
+    for (const [name, apart] of Object.entries(r.same)) expect(apart, name).toBeLessThan(2e-4);
     expect(errors).toEqual([]);
   });
 
