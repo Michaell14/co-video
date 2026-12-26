@@ -67,7 +67,8 @@ You need a computer with **Chrome** or **Edge**. There is nothing to install and
 8. Press **Export** at the top right, then **Export** at the bottom of the window that opens.
 
    Chrome and Edge ask where to put the file. When it is done you read “Export complete”. That file
-   is your video.
+   is your video. If the picture is black somewhere, the window says where before you start, with a
+   button that repairs it.
 
 Did something go wrong? <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back the last step, and the one before it
 when you press it again (<kbd>Cmd</kbd>+<kbd>Z</kbd> on a Mac). You never have to save. Everything
