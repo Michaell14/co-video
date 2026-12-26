@@ -80,6 +80,13 @@ const EXCUSED: {
   },
   {
     why:
+      'A command that is just stopping says no more who it is: in a moment somebody else may have its ' +
+      'address, and would be sent the links.',
+    what: /^503$|status of 503 /,
+    at: (computer, said) => [...computer.silent].some((address) => said.includes(`${address}/api/identity`)),
+  },
+  {
+    why:
       'A browser that was told not to let the website reach programs on this computer says so at ' +
       'every request to one. The first is the press on Connect, which finds that out.',
     what: /Permission was denied for this request to access the `loopback` address space|ERR_FAILED/,
