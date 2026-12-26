@@ -74,6 +74,7 @@ const LEFT_OUT = new Set([
   'ws-audio',
   'palette',
   'shortcuts',
+  'guide',
   'comments',
   'safe-areas',
   'stats',
