@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyEdits, dbToGain, type Clip, type Project } from '@tandem/core';
 import { MEDIA, clip, make, put, stage } from '../../core/test/compound-helpers';
-import { AudioGraph } from '../src/audio/graph';
+import { AudioGraph, type AudioProblem } from '../src/audio/graph';
 import { Sound } from '../src/audio/sound';
 import { FakeContext, countingSound, curveOf, fakeLibrary, wayOut, type FakeNode } from './fake-audio';
 
@@ -195,6 +195,29 @@ describe('a preview that ends', () => {
     );
     expect(lasts(m.voice.sources)).toBeCloseTo(2 + SOFT, 4);
     m.graph.dispose();
+  });
+
+  it('says nothing of what does not decode behind the end of a range, which nobody was to hear', async () => {
+    const plain = countingSound(RATE, MEDIA.duration);
+    // `x` plays its file from second 10 on, a second into the timeline. The range ends at 13 of the file.
+    const told = async (where: number, speed = 1): Promise<number> => {
+      vi.mocked(Sound.prototype.buffers).mockImplementation(async function* (from, to, report) {
+        yield* plain(from, to, report);
+        // A decoder is given a packet or two more than it is asked for.
+        if (where <= to! + 0.05) report({ lost: 'stretch', from: where, cause: 'broken' });
+      });
+      const m = new Mix(applyEdits(two(), [{ op: 'updateClip', id: 'x', patch: { speed } }]));
+      const problems: AudioProblem[] = [];
+      m.graph.onProblem = (problem) => problems.push(problem);
+      await m.play(0, 4);
+      m.graph.dispose();
+      return problems.length;
+    };
+    expect(await told(13 - 0.002)).toBe(1);
+    expect(await told(13 + 0.002)).toBe(0);
+    expect(await told(13 + 0.02)).toBe(0);
+    expect(await told(16 - 0.002, 2)).toBe(1);
+    expect(await told(16 + 0.002, 2)).toBe(0);
   });
 
   it('plays nothing behind the end of a clip, whether a range ends there or not', async () => {

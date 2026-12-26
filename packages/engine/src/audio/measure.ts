@@ -46,11 +46,14 @@ export async function measureMix(
   try {
     const files = speechFiles(project);
     if (!files.every((id) => speech.known(id))) {
-      const heard = speech.subscribe(() => o.onProgress?.(speech.progress(), 'listening'));
+      const tell = (): void => o.onProgress?.(speech.progress(), 'listening');
+      const off = speech.subscribe(tell);
       try {
-        await speech.ready(files, o.signal);
+        const ready = speech.ready(files, o.signal);
+        tell();
+        await ready;
       } finally {
-        heard();
+        off();
       }
     }
     for (let from = 0; from < seconds; from += CHUNK_SECONDS) {

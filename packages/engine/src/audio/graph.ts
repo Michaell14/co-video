@@ -2089,8 +2089,10 @@ export class AudioGraph {
       // Where what is played of the clip ends in its file: what this voice plays, or in a render
       // made in chunks all that the render plays, which one decode serves. A decoder reads a few
       // packets beyond what it is asked for, and can fail on one behind that end. Nothing that is
-      // played is lost to that, and a play that goes so far meets it again and says where.
-      const reach = this.runs ? high - around : srcTo + opened.start;
+      // played is lost to that, and a play that goes so far meets it again and says where. Nor is
+      // what a preview goes down in behind the end of its range missed by anybody.
+      const behind = clip.reverse ? 0 : Math.max(0, toTl - session.endSec) * per;
+      const reach = this.runs ? high - around : srcTo - behind + opened.start;
       const report: Report = ({ lost: said, from: source, cause }) => {
         if (v.cancelled || !assetId) return;
         // Less than half a sample short of that end is the end, rounded.

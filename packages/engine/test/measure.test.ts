@@ -101,12 +101,17 @@ it('says how far the listening is, and then how far the measuring is', async () 
     onProgress: (part, phase) => told.push([part, phase]),
   });
   await vi.waitFor(() => expect(l.asked).toHaveLength(1));
+  // At once, and not only when there is something new.
+  expect(told).toEqual([[0, 'listening']]);
   l.gets(0.4);
-  expect(told).toEqual([[0.4, 'listening']]);
+  expect(told.splice(0)).toEqual([
+    [0, 'listening'],
+    [0.4, 'listening'],
+  ]);
   expect(renderAudioChunk).not.toHaveBeenCalled();
   l.gets(1);
   await measured;
-  expect(told.slice(1).map(([part, phase]) => [Number(part.toFixed(2)), phase])).toEqual([
+  expect(told.map(([part, phase]) => [Number(part.toFixed(2)), phase])).toEqual([
     [1, 'listening'],
     [0, 'measuring'],
     [0.4, 'measuring'],
