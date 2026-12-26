@@ -57,6 +57,13 @@ describe('who was here a moment ago', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('does not take somebody for gone who goes by another id on the same connection', () => {
+    now(list[0], person('someone else', 2));
+    expect(names()).toEqual([]);
+    now(list[0]);
+    expect(names()).toEqual(['someone else']);
+  });
+
   it('forgets it when they are back, also with a new connection', () => {
     const [ada, bo] = list;
     now(ada);

@@ -40,9 +40,12 @@ export class Departed {
     const now = Date.now();
     const here = new Map<string, RemotePeer>();
     for (const peer of this.peers.get()) if (!here.has(peer.user.id)) here.set(peer.user.id, peer);
+    // Nobody has left through a connection that is still there and says it is somebody else now.
+    const open = new Set(Array.from(this.peers.get(), (peer) => peer.clientId));
     for (const [id, peer] of this.here)
       if (!here.has(id)) this.gone.set(id, { peer, until: now + DEPARTED_MS });
-    for (const [id, { until }] of this.gone) if (here.has(id) || until <= now) this.gone.delete(id);
+    for (const [id, { peer, until }] of this.gone)
+      if (here.has(id) || open.has(peer.clientId) || until <= now) this.gone.delete(id);
     this.here = here;
 
     if (this.timer) clearTimeout(this.timer);
