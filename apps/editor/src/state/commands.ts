@@ -556,7 +556,10 @@ function withUploads(project: Project, onServer: (asset: Asset) => boolean): Pro
   return { ...project, assets: Object.fromEntries(assets) };
 }
 
-/** Integrated loudness of the stretch of source audio a clip plays. */
+/**
+ * Integrated loudness of the stretch of source audio a clip plays, as it is heard: a file with one
+ * channel comes out of both loudspeakers, which is 3 dB more than one of them alone.
+ */
 async function measureClip(s: Session, clip: Clip, p: Project): Promise<LoudnessResult | null> {
   if (!clip.assetId) return null;
   const media = await s.thumbs.library.get(clip.assetId);
@@ -575,13 +578,14 @@ async function measureClip(s: Session, clip: Clip, p: Project): Promise<Loudness
   let meter: LoudnessMeter | null = null;
   let lastYield = performance.now();
   for await (const { buffer, timestamp } of sound.buffers(start, end, () => {})) {
-    meter ??= new LoudnessMeter(buffer.sampleRate, buffer.numberOfChannels);
+    meter ??= new LoudnessMeter(buffer.sampleRate, Math.max(2, buffer.numberOfChannels));
     const from = Math.max(0, Math.round((start - timestamp) * buffer.sampleRate));
     const to = Math.min(buffer.length, Math.round((end - timestamp) * buffer.sampleRate));
     if (to <= from) continue;
     const planes: Float32Array[] = [];
     for (let c = 0; c < Math.min(meter.channels, buffer.numberOfChannels); c++)
       planes.push(buffer.getChannelData(c).subarray(from, to));
+    if (planes.length === 1) planes.push(planes[0]);
     meter.push(planes);
     if (performance.now() - lastYield > 12) {
       await new Promise((r) => setTimeout(r, 0));
