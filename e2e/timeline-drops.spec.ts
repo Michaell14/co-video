@@ -480,6 +480,36 @@ test.describe('what the hand does on the timeline', () => {
     expect((await clipsOn(page, 'V1')).filter((c) => c.transIn || c.transOut)).toHaveLength(1);
   });
 
+  test('a shot that is cut where its sound has not begun keeps the sound with the piece it is under', async ({
+    page,
+  }) => {
+    await threeShots(page);
+    const [first, second] = await clipsOn(page, 'V1');
+    const sound = (await clipsOn(page, 'A1'))[1];
+    // The picture of the second shot begins under the last words of the first.
+    await commit(page, [
+      { op: 'updateClip', id: first.id, patch: { duration: 90 } },
+      { op: 'updateClip', id: second.id, patch: { start: 90 } },
+      { op: 'updateClip', id: sound.id, patch: { duration: 90, sourceIn: 1 } },
+    ]);
+    const press = async (frame: number) => {
+      const [x, y] = await at(page, frame, 'V1');
+      await page.mouse.click(x, y - 20);
+    };
+    await press(150);
+    await call(page, 'seek', 105);
+    await page.keyboard.press('s');
+    expect((await row(page, 'V1')).slice(1, 3)).toEqual(['testsrc.webm@90+15', 'testsrc.webm@105+105']);
+    // The piece before the sound is a clip of its own, and takes nothing along when it goes.
+    await press(97);
+    expect(await selected(page)).toHaveLength(1);
+    await page.keyboard.press('Delete');
+    expect((await row(page, 'A1'))[1]).toBe('testsrc.webm@120+90');
+    const rest = (await clipsOn(page, 'V1'))[1];
+    await press(150);
+    expect(await selected(page)).toEqual([rest.id, sound.id].sort());
+  });
+
   test('a drag goes by where the clip is, and not by where it was when it was taken', async ({ page }) => {
     await threeShots(page);
     const [first, second, third] = await clipsOn(page, 'V1');
@@ -523,6 +553,23 @@ test.describe('what the hand does on the timeline', () => {
     expect((await row(page, 'A1'))[2]).toBe('testsrc.mp4@250+70');
     await call(page, 'undo');
     await call(page, 'undo');
+
+    // Held over a track that somebody removes: what is shown then is where it would land.
+    const tracks: any[] = await page.evaluate(() =>
+      Object.values((window as any).tandem.session.store.get().tracks),
+    );
+    const v2 = tracks.find((t) => t.kind === 'video' && t.order === 1);
+    const above = await laneBox(page, 'V2');
+    await dragTo(page, grip, [grip[0] + 40 * ppf, above.y + above.height / 2]);
+    expect(await shown(page, 'V2')).toEqual(['testsrc.mp4@280+120']);
+    await commit(page, [{ op: 'removeTrack', id: v2.id }]);
+    const lands = await shown(page, 'V1');
+    expect(lands).toEqual([...THREE.slice(0, 2), 'testsrc.mp4@280+120']);
+    await page.mouse.up();
+    expect(await row(page, 'V1')).toEqual(lands);
+    await call(page, 'undo');
+    await call(page, 'undo');
+    expect(await row(page, 'V1')).toEqual(THREE);
 
     // Slipped: the clip shows what the pointer has asked for, and not that and somebody else's.
     await commit(
