@@ -5,6 +5,7 @@ import {
   ASSET_DEFAULTS,
   CLIP_DEFAULTS,
   DEFAULT_COMPRESSOR,
+  DEFAULT_DUCK,
   DEFAULT_EQ,
   DEFAULT_GRADE,
   DEFAULT_MASK,
@@ -460,6 +461,12 @@ describe('ProjectStore', () => {
       pan: -0.5,
       eq: { ...DEFAULT_EQ, enabled: true, mid: 4 },
       compressor: { ...DEFAULT_COMPRESSOR, enabled: true, ratio: 6 },
+      speech: true,
+      duck: { ...DEFAULT_DUCK, enabled: true, amount: -15 },
+      volumeKeys: [
+        { t: 0.25, v: -6, e: 'easeInOut' },
+        { t: 3, v: 0, e: 'hold' },
+      ],
     };
     const asset: Asset = {
       id: 'asset9',
@@ -526,6 +533,10 @@ describe('ProjectStore', () => {
       toneMap: 'bt2390',
       peakNits: 4000,
       refWhiteNits: 100,
+      masterVolume: -2.5,
+      limiter: false,
+      ceiling: -1.5,
+      loudnessTarget: 'podcast',
     };
     s.commit([
       { op: 'settings', patch: settings },
@@ -867,6 +878,9 @@ describe('ProjectStore', () => {
       ['track.compressor.release', 0, 1],
       ['track.compressor.knee', 0, 40],
       ['track.compressor.makeup', -24, 24],
+      ['track.duck.amount', -48, 0],
+      ['track.duck.down', 0.02, 10],
+      ['track.duck.up', 0.02, 10],
       ['clip.volume', -60, 24],
       ['clip.pan', -1, 1],
       ['clip.text.size', 0, 100],
@@ -903,7 +917,12 @@ describe('ProjectStore', () => {
     const reading = (where: string, value: unknown) => {
       const [entity, ...path] = where.split('.');
       const entities: Record<string, unknown> = {
-        track: { ...makeTrack('audio', 0), eq: DEFAULT_EQ, compressor: DEFAULT_COMPRESSOR },
+        track: {
+          ...makeTrack('audio', 0),
+          eq: DEFAULT_EQ,
+          compressor: DEFAULT_COMPRESSOR,
+          duck: DEFAULT_DUCK,
+        },
         clip: makeClip('text', 'v', { duration: 30, text: DEFAULT_TEXT, shape: DEFAULT_SHAPE }),
       };
       entities[entity] = withValue(entities[entity], path, value);
@@ -2222,9 +2241,9 @@ describe('the project a store shows', () => {
     };
     byHand.transact(() => {
       byHand.getMap('meta').set('schema', 1);
-      for (const [k, v] of Object.entries({ ...DEFAULT_SETTINGS, name: 'Bytes' })) {
-        byHand.getMap('settings').set(k, v);
-      }
+      // Without the settings of the sound, which stand at what they are for every project without them.
+      const { masterVolume: _, limiter: __, ceiling: ___, loudnessTarget: ____, ...rest } = DEFAULT_SETTINGS;
+      for (const [k, v] of Object.entries({ ...rest, name: 'Bytes' })) byHand.getMap('settings').set(k, v);
       const starters = Object.values(s.get().tracks).filter((t) => t.id !== added.id);
       expect(starters).toHaveLength(4);
       // In the order the store wrote them: pictures first, each kind from the bottom up.
@@ -2498,7 +2517,9 @@ describe('a project from before there were sequences', () => {
   /** The project of a file as a store shows it now: every track on the main timeline, no clip showing a sequence. */
   const withNewFields = (file: string): unknown => {
     const p = JSON.parse(asWrittenNow(file)).project;
-    for (const t of Object.values(p.tracks) as Record<string, unknown>[]) t.seq = MAIN;
+    for (const t of Object.values(p.tracks) as Record<string, unknown>[])
+      Object.assign(t, { seq: MAIN, speech: false, duck: null, volumeKeys: null });
+    Object.assign(p.settings, { masterVolume: 0, limiter: true, ceiling: -1, loudnessTarget: 'youtube' });
     for (const c of Object.values(p.clips) as Record<string, unknown>[]) c.seqId = null;
     return p;
   };

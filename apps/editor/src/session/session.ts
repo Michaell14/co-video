@@ -34,6 +34,7 @@ import {
   Player,
   probeFile,
   proxySize,
+  SpeechFinder,
   type MediaLocation,
   type MediaResolver,
 } from '@tandem/engine';
@@ -336,6 +337,12 @@ export class Session {
   readonly thumbs: TimelineMedia;
   /** Whether the server has said that it has everything this client made, of the project and its comments. */
   readonly settled = new Live(false);
+  /**
+   * Who knows where in the files somebody speaks, for music that goes down for it: the one the
+   * player asks, whatever is drawn of it asks, and an export begins with. Each file is listened to
+   * once, and only when somebody asks for it.
+   */
+  readonly speech: SpeechFinder;
   /** The token this session talks to the server with. */
   token: string | null = null;
   /** Called when the local copy was thrown away and the project has to be opened afresh. */
@@ -503,6 +510,7 @@ export class Session {
     );
     this.media = new MediaStore(id);
     this.thumbs = new TimelineMedia(this.previewResolver());
+    this.speech = new SpeechFinder(this.thumbs.library);
     this.transfers = new TransferQueue((t) =>
       t.kind === 'upload'
         ? this.media.upload(t.assetId, this.store.get().assets[t.assetId]?.mime ?? '')
@@ -639,8 +647,10 @@ export class Session {
   }
 
   private refreshMedia(assetId: string): void {
-    this.meta.player?.refreshAsset(assetId);
+    // First what the player's mixer asks where somebody speaks: it asks again at once.
     this.thumbs.refresh(assetId);
+    this.speech.forget(assetId);
+    this.meta.player?.refreshAsset(assetId);
   }
 
   /**
@@ -2289,6 +2299,7 @@ export class Session {
       this.letGo();
     });
     this.media.destroy();
+    this.speech.dispose();
     this.thumbs.dispose();
     this.store.destroy();
     this.review.destroy();
@@ -2437,6 +2448,7 @@ export class Session {
     this.meta.player?.dispose();
     const found = this.thumbs.pictures.files;
     const player = new Player(canvas, this.effectiveProject(), this.previewResolver(), found);
+    player.speech = this.speech;
     let last = -1;
     player.onFrame((frame) => {
       // Presence updates are throttled; a frame-accurate playhead is not needed by peers.

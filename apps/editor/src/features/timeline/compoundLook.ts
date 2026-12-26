@@ -16,6 +16,7 @@ import {
   dbToGain,
   everySequence,
   findIndexAtOrBefore,
+  fpsOf,
   framesShown,
   heardThrough,
   innerFrameAt,
@@ -30,6 +31,7 @@ import {
   sequenceSpan,
   soundInside,
   tracksOf,
+  trackVolumeAt,
   viewOf,
   within,
   type Asset,
@@ -42,6 +44,7 @@ import {
   type ID,
   type Project,
   type Sequence,
+  type Track,
 } from '@tandem/core';
 import type { Arrival } from '../../session/arriving';
 import { tileStep, tileTime } from './laneTimes';
@@ -579,6 +582,8 @@ export const soundsIn = (p: Project, c: Clip): readonly HeardVoice[] => heardOf(
 interface Way {
   /** The faders of the tracks on the way, as one gain. */
   faders: number;
+  /** The tracks on the way whose volume has points, each with how many frames later it lies here. */
+  lines: { track: Track; by: number }[];
   /** The compound clips on the way, each as the pieces it is in. */
   through: (readonly AudioSend[])[];
 }
@@ -590,12 +595,13 @@ function wayOut(plan: AudioPlan, key: string): Way {
   if (!known) ways.set(plan, (known = new Map()));
   let way = known.get(key);
   if (way) return way;
-  way = { faders: 1, through: [] };
+  way = { faders: 1, lines: [], through: [] };
   const buses = busesOf(plan);
   let bus = buses.get(key);
   // No way out is longer than compound clips nest; a bus into the master is one of the timeline's own.
   for (let steps = 0; bus && bus.into !== null && steps < 64; steps++) {
-    way.faders *= dbToGain(bus.track.volume);
+    if (bus.track.volumeKeys?.length) way.lines.push(bus);
+    else way.faders *= dbToGain(bus.track.volume);
     const pieces = piecesOf(plan, bus.into);
     const next: AudioBus | undefined = pieces.length ? buses.get(pieces[0].into) : undefined;
     // The last one is the clip on the timeline, whose own volume and fades are drawn as any clip's.
@@ -615,9 +621,10 @@ function busesOf(plan: AudioPlan): Map<string, AudioBus> {
 }
 
 /** How loud a voice is at `frame` of the timeline by the time it comes to the compound clip it is heard through. */
-function gainAt(plan: AudioPlan, voice: AudioVoice, frame: number): number {
+function gainAt(plan: AudioPlan, voice: AudioVoice, frame: number, fps: number): number {
   const way = wayOut(plan, voice.bus);
   let gain = way.faders * clipGainAt(voice.clip, frame - voice.clip.start);
+  for (const { track, by } of way.lines) gain *= dbToGain(trackVolumeAt(track, (frame - by) / fps));
   for (const pieces of way.through) {
     if (gain === 0) return 0;
     // The piece in whose frames this one lies: the first that ends after it.
@@ -690,6 +697,7 @@ export function soundColumns(
   const pending = new Uint8Array(width);
   const plan = planWith(p, c);
   const begins = c.start;
+  const fps = fpsOf(p.settings);
   // Where on the timeline the left edge of a column lies.
   const frameAt = (x: number): number => begins + (x - x0) / ppf;
   for (const { voice, from, to } of heardOf(plan, c.id)) {
@@ -709,7 +717,7 @@ export function soundColumns(
       const i = x - first;
       const peak = peakOver(voice.clip, p, a - start, b - start, wave);
       if (peak > 0) {
-        const heard = peak * gainAt(plan, voice, (a + b) / 2);
+        const heard = peak * gainAt(plan, voice, (a + b) / 2, fps);
         if (heard > peaks[i]) peaks[i] = heard;
       }
       if (!wave.done) {

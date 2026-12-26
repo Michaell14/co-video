@@ -25,6 +25,7 @@
  */
 import {
   DEFAULT_COMPRESSOR,
+  DEFAULT_DUCK,
   DEFAULT_EQ,
   DEFAULT_GRADE,
   DEFAULT_MASK,
@@ -54,6 +55,7 @@ const SHAPED: Readonly<Record<string, object>> = {
   shape: DEFAULT_SHAPE,
   eq: DEFAULT_EQ,
   compressor: DEFAULT_COMPRESSOR,
+  duck: DEFAULT_DUCK,
 };
 
 /**

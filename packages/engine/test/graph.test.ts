@@ -106,6 +106,9 @@ const cut = (m: Map<number, number>, from: number, to: number, by = 0): Map<numb
   new Map([...m].filter(([n]) => n >= from && n < to).map(([n, v]): [number, number] => [n + by, v]));
 
 const way = (...kindsOf: string[]): string => kindsOf.join(' > ');
+/** A way out, in a preview: the door of the voice comes first, and the volume somebody listens at last. */
+const listenedTo = (out: string): string =>
+  out.replace(/^source/, 'source > gain').replace(/destination$/, 'gain > destination');
 /** From a clip of the timeline to the speakers: its gain and pan, its track's input, fader and pan, the master. */
 const FLAT = way('source', 'gain', 'panner', 'gain', 'gain', 'panner', 'gain', 'destination');
 /** The same from inside a plain compound clip: its track's input and fader and its own gain come first. */
@@ -139,6 +142,17 @@ describe('the mix of a project without compound clips', () => {
     expect(heard.get(at(200) - 1)).toBe(100 * RATE + at(50));
   });
 
+  it('keeps everything on a track that remembers on two channels, whatever plays into it', async () => {
+    // Else the filter would begin anew when the last sound ends, and cut off what it still rings.
+    const { ctx } = await mixed(pair().p);
+    const nodes = ctx.made.filter((n) => n.kind === 'biquad' || n.kind === 'compressor');
+    // The input of a track is the fourth on the way (see `FLAT`). Both clips lie on one track.
+    const inputs = new Set(ctx.playing().map((n) => wayOut(n)[3]));
+    expect([nodes.length, inputs.size]).toEqual([8, 1]);
+    for (const n of [...nodes, ...inputs])
+      expect([n.channelCount, n.channelCountMode], n.kind).toEqual([2, 'explicit']);
+  });
+
   it('has a meter on each track and on the master when it is a preview', async () => {
     const { p } = pair();
     const ctx = new FakeContext(RATE);
@@ -148,7 +162,7 @@ describe('the mix of a project without compound clips', () => {
     await vi.waitFor(() => expect(ctx.playing().length).toBeGreaterThan(0));
     expect(ctx.count().analyser).toBe(2 + 2);
     expect(ctx.count().splitter).toBe(1);
-    expect(kinds(wayOut(ctx.playing()[0]))).toBe(FLAT);
+    expect(kinds(wayOut(ctx.playing()[0]))).toBe(listenedTo(FLAT));
     graph.dispose();
   });
 });
@@ -190,7 +204,7 @@ describe('a compound clip in the mix', () => {
     graph.start(q, session(3, 60));
     void graph.pump();
     await vi.waitFor(() => expect(ctx.playing().length).toBeGreaterThan(0));
-    expect(kinds(wayOut(ctx.playing()[0]))).toBe(INSIDE);
+    expect(kinds(wayOut(ctx.playing()[0]))).toBe(listenedTo(INSIDE));
     expect(ctx.count().analyser).toBe(2 + 2);
     graph.dispose();
   });

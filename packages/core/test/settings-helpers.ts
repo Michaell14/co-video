@@ -1,4 +1,12 @@
-import { DEFAULT_COMPRESSOR, DEFAULT_EQ, DEFAULT_GRADE, ProjectStore, makeClip, tracksOf } from '../src';
+import {
+  DEFAULT_COMPRESSOR,
+  DEFAULT_DUCK,
+  DEFAULT_EQ,
+  DEFAULT_GRADE,
+  ProjectStore,
+  makeClip,
+  tracksOf,
+} from '../src';
 import type { Clip, ClipType, ID, Track } from '../src';
 import { mapOf, open } from './store-sequences-helpers';
 
@@ -40,9 +48,9 @@ const isPlain = (v: unknown): v is Record<string, unknown> =>
 /**
  * Every setting inside the nested values of a clip and its track, as text, by a name of its own.
  *
- * A grade, an equaliser or a compressor that is not there reads like a neutral one. A title, a mask,
- * a shape and an effect have an entry besides that says whether there is one, and a transition is
- * one value.
+ * A grade, an equaliser, a compressor or ducking that is not there reads like a neutral one. A
+ * title, a mask, a shape and an effect have an entry besides that says whether there is one, and a
+ * transition is one value.
  */
 export function settingsIn({ clip, track }: Subject): Map<string, string> {
   const out = new Map<string, string>();
@@ -53,6 +61,7 @@ export function settingsIn({ clip, track }: Subject): Map<string, string> {
   walk('grade', clip.grade ?? DEFAULT_GRADE);
   walk('eq', track.eq ?? DEFAULT_EQ);
   walk('compressor', track.compressor ?? DEFAULT_COMPRESSOR);
+  walk('duck', track.duck ?? DEFAULT_DUCK);
   for (const field of ['text', 'mask', 'shape'] as const) {
     out.set(field, String(clip[field] !== null));
     if (clip[field]) walk(field, clip[field]);

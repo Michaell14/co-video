@@ -46,12 +46,15 @@ import {
   resolveFrame,
   rootOf,
   sequenceEnd,
+  speechFiles,
   viewOf,
   type Clip,
   type ID,
   type Project,
 } from '@tandem/core';
 import { AudioRuns, hasAudibleAudio, renderAudioChunk, type AudioProblem } from './audio/graph';
+import { Mastering } from './audio/mastered';
+import { SpeechFinder } from './audio/speech';
 import { Compositor } from './gl/compositor';
 import { MediaLibrary, type MediaResolver } from './media/library';
 import { Patience } from './media/patience';
@@ -86,6 +89,11 @@ export interface ExportProgress {
    * is being put in place, and from this report on the export can no longer be cancelled.
    */
   phase: 'preparing' | 'rendering' | 'finalizing' | 'saving' | 'done';
+  /**
+   * While it is `preparing` and first listens to files for where somebody speaks in them, because a
+   * track goes down for that: how far that is, from 0 to 1. Not set at any other time.
+   */
+  listening?: number;
   /** How far the export is, out of `totalFrames`. Without picture: the frames whose sound is mixed. */
   frame: number;
   totalFrames: number;
@@ -447,6 +455,8 @@ export interface ExportHandle {
    * said, and `null` where there is none.
    */
   serverName?: string | null;
+  /** What the open project knows of where somebody speaks, so that no file is listened to a second time. */
+  speech?: SpeechFinder;
   /** Called as soon as a problem is met, with the same objects that end up in `ExportResult.warnings`. */
   onWarning?: (w: ExportWarning) => void;
 }
@@ -672,8 +682,9 @@ function soundUses(project: Project, from: number, to: number): Map<ID, Uses> {
     const assetId = voice.clip.assetId;
     if (!assetId || voice.from >= to || voice.to <= from) continue;
     const at = Math.max(voice.from, from);
-    // A voice of the main timeline has the id of its clip for a key.
-    const clip = outermostAt(plan, voice, at)?.clip ?? project.clips[voice.key];
+    // A voice of the main timeline has the id of its clip for a key. It is the clip of the project
+    // that is told of, not the longer one that is played where two sounds cross.
+    const clip = project.clips[outermostAt(plan, voice, at)?.clip.id ?? voice.key];
     if (!clip) continue;
     let own = uses.get(clip.id);
     if (!own) uses.set(clip.id, (own = new Map()));
@@ -709,17 +720,24 @@ function soundPlaces(project: Project, startFrame: number, endFrame: number) {
   };
   /** For each clip inside a compound clip and each way its sound was lost, the clip it was first reported under. */
   const under = new Map<string, string>();
-  let voices: Map<string, number> | null = null;
+  let begins: Map<string, number> | null = null;
+  /** The frame from which on a voice or a compound clip is heard: at a crossfade before its clip begins. */
+  const heardFrom = (key: string): number | undefined => {
+    if (!begins) {
+      const { sends, voices } = audioPlan(project);
+      begins = new Map([...sends, ...voices].map((v) => [v.key, v.from]));
+    }
+    return begins.get(key);
+  };
   return (p: AudioProblem, chunkFrame: number): number | null => {
-    let enters = project.clips[p.clipId]?.start ?? 0;
+    let enters = heardFrom(p.clipId) ?? project.clips[p.clipId]?.start ?? 0;
     if (p.key !== undefined) {
       if (p.reason !== 'decode-error') return neededAt(p.clipId, p.assetId) ?? null;
       const loss = `${p.key}|${p.lost ?? ''}`;
       const first = under.get(loss);
       if (first === undefined) under.set(loss, p.clipId);
       else if (first !== p.clipId) return null;
-      voices ??= new Map(audioPlan(project).voices.map((v) => [v.key, v.from]));
-      enters = Math.max(enters, voices.get(p.key) ?? 0);
+      enters = Math.max(enters, heardFrom(p.key) ?? 0);
     }
     // Where the sound is lost, when the mixer can say; else where the clip enters the chunk.
     return p.at === undefined
@@ -866,13 +884,15 @@ function usesOf(project: Project, scope: ReturnType<typeof exportScope>): MediaU
     top: null,
   };
   for (const clip of Object.values(project.clips)) {
-    if (!clip.enabled || clip.start >= endFrame || clipEnd(clip) <= startFrame) continue;
+    if (!clip.enabled) continue;
     if (clip.type === 'audio') {
-      // Its own file, or for the sound of a compound clip the files that are heard through it.
+      // Its own file, or for the sound of a compound clip the files that are heard through it. A
+      // crossfade at the edge of the range has it heard in the range when it lies outside.
       const heard = project.tracks[clip.trackId] && sound?.get(clip.id);
       if (heard) for (const use of heard.values()) addUse(search.uses, use);
       continue;
     }
+    if (clip.start >= endFrame || clipEnd(clip) <= startFrame) continue;
     if (audioOnly || !isDrawn(project, clip)) continue;
     pictureUses(search, project, clip, range);
     if (search.looks < 0 && clip.type === 'video' && isCompound(clip))
@@ -1024,7 +1044,7 @@ export async function exportProject(
   }
 
   const t0 = performance.now();
-  const report = (phase: ExportProgress['phase'], frame: number) => {
+  const report = (phase: ExportProgress['phase'], frame: number, listening?: number) => {
     if (!onProgress) return;
     const elapsed = (performance.now() - t0) / 1000;
     const speed = frame > 0 ? frame / Math.max(elapsed, 1e-3) : 0;
@@ -1035,6 +1055,7 @@ export async function exportProject(
       speed,
       etaSeconds: speed > 0 ? (totalFrames - frame) / speed : 0,
       elapsedSeconds: elapsed,
+      ...(listening !== undefined && { listening }),
     });
   };
 
@@ -1047,6 +1068,8 @@ export async function exportProject(
     .sort((a, b) => a.at - b.at);
   // Sound is rendered a few seconds at a time, and decoded in one pass all the same.
   const audioRuns = new AudioRuns(startSec + durationSec);
+  const mastering = new Mastering(project, project.settings.sampleRate);
+  const speech = new SpeechFinder(library, handle.speech ?? null);
   let audioRenderedTo = 0;
   const pumpAudio = async (upToSec: number, flush: boolean) => {
     if (!audioSource) return;
@@ -1078,17 +1101,33 @@ export async function exportProject(
         },
         audioRuns,
         signal,
+        speech,
       ).catch((err: unknown) => {
         check();
         throw err;
       });
-      await audioSource.add(buf);
       audioRenderedTo += len;
+      const mastered = mastering.pass(buf, audioRenderedTo >= durationSec);
+      if (mastered) await audioSource.add(mastered);
+    }
+  };
+
+  /** Tracks that go down while somebody speaks have to know when that is, from the first sample on. */
+  const listen = async () => {
+    const files = wantAudio ? speechFiles(project) : [];
+    if (files.every((id) => speech.known(id))) return;
+    const off = speech.subscribe(() => report('preparing', 0, speech.progress()));
+    try {
+      await speech.ready(files, signal);
+    } finally {
+      off();
+      check();
     }
   };
 
   try {
     report('preparing', 0);
+    await listen();
     await output.start();
     check();
 
@@ -1185,6 +1224,7 @@ export async function exportProject(
     throw err;
   } finally {
     audioRuns.dispose();
+    speech.dispose();
     sources?.dispose();
     compositor?.dispose();
     library.dispose();

@@ -74,6 +74,18 @@ describe('making a clip as loud as the others, and the open timeline', () => {
     expect(volumeOf(store, seq)).toBe(0);
   });
 
+  it('measures a file with one channel as it is heard, from both loudspeakers', async () => {
+    const { store, seq, pic } = staged();
+    open(store);
+    cmd.openCompound(pic);
+    ui().set({ selection: ['s'] });
+    // A tone that goes up to 0.05 has half its power in its mean square. The weighting of the
+    // measure takes back at 1 kHz what its own offset adds, so each loudspeaker has -29.0 LUFS.
+    const both = 10 * Math.log10(0.05 ** 2 / 2) + 10 * Math.log10(2);
+    await cmd.normalizeLoudness(-14);
+    expect(Math.abs(volumeOf(store, seq) - (-14 - both))).toBeLessThan(0.15);
+  });
+
   it('leaves alone a clip that was deleted meanwhile, and says that nothing was done', async () => {
     const { store, seq, pic } = staged();
     open(store);

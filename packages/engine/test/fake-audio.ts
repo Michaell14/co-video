@@ -86,7 +86,15 @@ export function curveOf(param: FakeParam): (time: number) => number {
 export const valueAt = (param: FakeParam, time: number): number => curveOf(param)(time);
 
 export type NodeKind =
-  'gain' | 'biquad' | 'compressor' | 'panner' | 'analyser' | 'splitter' | 'source' | 'destination';
+  | 'gain'
+  | 'biquad'
+  | 'compressor'
+  | 'panner'
+  | 'analyser'
+  | 'splitter'
+  | 'source'
+  | 'worklet'
+  | 'destination';
 
 export class FakeNode {
   /** The nodes this one plays into. */
@@ -119,6 +127,8 @@ export class FakeNode {
   /** `start(when, offset, duration)` as it was called; null until it is. */
   started: { when: number; offset: number; duration: number | undefined } | null = null;
   stopped = false;
+  /** The context time it was told to stop at; 0 for at once. */
+  stopsAt = Infinity;
 
   constructor(
     readonly kind: NodeKind,
@@ -139,8 +149,9 @@ export class FakeNode {
   start(when = 0, offset = 0, duration?: number): void {
     this.started = { when, offset, duration };
   }
-  stop(): void {
+  stop(when = 0): void {
     this.stopped = true;
+    this.stopsAt = Math.min(this.stopsAt, when);
   }
   getFloatTimeDomainData(into: Float32Array): void {
     into.fill(0);
@@ -169,8 +180,40 @@ export class FakeBuffer {
   }
 }
 
+/** The node of a script on the audio thread: what it was made with, and what it has been told. */
+export class FakeWorklet extends FakeNode {
+  readonly told: unknown[] = [];
+  readonly port = {
+    onmessage: null as ((e: { data: unknown }) => void) | null,
+    postMessage: (message: unknown): void => void this.told.push(message),
+  };
+  onprocessorerror: (() => void) | null = null;
+  constructor(
+    context: FakeContext,
+    readonly name: string,
+    readonly options: { processorOptions?: unknown } = {},
+  ) {
+    super('worklet', context);
+    if (!context.modules.length) throw new Error(`${name} is not registered`);
+    context.made.push(this);
+  }
+}
+
+/** Gives a context the worklets of a browser. `load` says what comes of asking for a file, and when. */
+export function withWorklets(ctx: FakeContext, load: (url: string) => Promise<void> = async () => {}): void {
+  ctx.audioWorklet = {
+    addModule: async (url) => {
+      await load(url);
+      ctx.modules.push(url);
+    },
+  };
+}
+
 export class FakeContext {
   currentTime = 0;
+  /** The files of worklets that have been loaded; without `audioWorklet` it is an old browser. */
+  readonly modules: string[] = [];
+  audioWorklet: { addModule(url: string): Promise<void> } | undefined;
   readonly made: FakeNode[] = [];
   readonly destination = new FakeNode('destination', this);
   constructor(readonly sampleRate = 48000) {}

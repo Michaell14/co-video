@@ -14,6 +14,7 @@ import type {
   TextProps,
   Track,
   TrackCompressor,
+  TrackDuck,
   TrackEQ,
   TrackKind,
 } from './types';
@@ -65,6 +66,12 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
   toneMap: 'none',
   peakNits: 1000,
   refWhiteNits: 203,
+  // The sound of every project from before these goes by them as well: at full level, with nothing
+  // above -1 dBTP let through.
+  masterVolume: 0,
+  limiter: true,
+  ceiling: -1,
+  loudnessTarget: 'youtube',
 };
 
 export const DEFAULT_TRACK_HEIGHT: Record<TrackKind, number> = { video: 64, audio: 52 };
@@ -95,6 +102,15 @@ export const DEFAULT_COMPRESSOR: TrackCompressor = {
   makeup: 0,
 };
 
+export const DEFAULT_DUCK: TrackDuck = { enabled: false, amount: -12, down: 0.3, up: 0.6 };
+
+/**
+ * The fields of a track that are not written while nobody has set them, in a document or a file.
+ * Tracks from before there were such fields have none of them, and a track nobody has given one
+ * is written the way it always was.
+ */
+export const TRACK_DEFAULTS = { speech: false, duck: null, volumeKeys: null } satisfies Partial<Track>;
+
 /**
  * A new track of the sequence `seq`. An edit that adds a track to the timeline someone is working
  * on makes it with `trackFor`, which knows which sequence that is.
@@ -114,6 +130,7 @@ export function makeTrack(kind: TrackKind, order: number, name?: string, seq: ID
     pan: 0,
     eq: null,
     compressor: null,
+    ...TRACK_DEFAULTS,
     seq,
   };
 }

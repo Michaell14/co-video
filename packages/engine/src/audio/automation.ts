@@ -1,0 +1,98 @@
+/**
+ * Values that change over time, as they are written to a parameter of the mixer: straight ways
+ * between places that hang on what the value is and on nothing else. Whoever begins in the middle,
+ * after a jump or with the next chunk of an export, goes along the same ways as whoever began at the
+ * start, and the two sound the same.
+ */
+import { dbToGain, HOLD_GLIDE, type Easing, type Line } from '@tandem/core';
+
+export class Ways {
+  /**
+   * `marks` are the places at which the value bends, in order; before the first and after the last it
+   * is level. `steps` says into how many straight ways the stretch from the mark `i` to the one after
+   * it is divided.
+   */
+  constructor(
+    private readonly marks: readonly number[],
+    private readonly value: (place: number) => number,
+    private readonly steps: (i: number) => number,
+  ) {}
+
+  /** The first mark after `place`: `marks.length` when there is none. */
+  private next(place: number): number {
+    let lo = 0;
+    let hi = this.marks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.marks[mid] > place) hi = mid;
+      else lo = mid + 1;
+    }
+    return lo;
+  }
+
+  /** The straight way that `place` lies on, for a place between the first mark and the last. */
+  private way(i: number, place: number): [from: number, to: number] {
+    const [a, b] = [this.marks[i - 1], this.marks[i]];
+    const n = this.steps(i - 1);
+    const at = (k: number): number => (k >= n ? b : a + ((b - a) * k) / n);
+    let k = Math.min(n, Math.floor(((place - a) / (b - a)) * n) + 1);
+    // Rounding must not name the place itself, or whoever goes on from there would never get on.
+    if (at(k) <= place) k++;
+    else if (k > 1 && at(k - 1) > place) k--;
+    return [at(k - 1), at(k)];
+  }
+
+  /** The end of the way that `place` lies on, or null where nothing changes any more. */
+  after(place: number): number | null {
+    const i = this.next(place);
+    if (i === this.marks.length) return null;
+    return i === 0 ? this.marks[0] : this.way(i, place)[1];
+  }
+
+  /** The value at `place`, on the straight way it lies on. */
+  at(place: number): number {
+    const { marks } = this;
+    if (!marks.length) return this.value(place);
+    const i = this.next(place);
+    if (i === 0) return this.value(marks[0]);
+    if (i === marks.length) return this.value(marks[marks.length - 1]);
+    const [from, to] = this.way(i, place);
+    const [a, b] = [this.value(from), this.value(to)];
+    return a === b ? a : a + ((b - a) * (place - from)) / (to - from);
+  }
+}
+
+/** A line of decibels as a gain, in seconds of the timeline: ways short enough that nobody hears that they are straight. */
+export function gainOf(line: Line): Ways {
+  const { marks } = line;
+  return new Ways(
+    marks,
+    (sec) => dbToGain(line.at(sec)),
+    (i) => {
+      const by = Math.abs(line.at(marks[i + 1]) - line.at(marks[i]));
+      return by === 0 ? 1 : Math.max(12, Math.ceil(by));
+    },
+  );
+}
+
+/** Keyframes of a value that is not a gain, in frames of their clip; `value` is what they come to at a frame. */
+export function keysOf(
+  keys: readonly { t: number; v: number; e: Easing }[],
+  fps: number,
+  value: (frame: number) => number,
+): Ways {
+  const marks: number[] = [];
+  const steps: number[] = [];
+  keys.forEach((k, i) => {
+    const before = keys[i - 1];
+    if (before?.e === 'hold') {
+      marks.push(Math.max(before.t, k.t - HOLD_GLIDE * fps));
+      steps.push(1);
+    }
+    marks.push(k.t);
+    const next = keys[i + 1];
+    // Straight is what a way is. Every other easing is followed in as many as nobody can tell from it.
+    steps.push(!next || k.e === 'linear' || k.e === 'hold' || next.v === k.v ? 1 : 24);
+  });
+  return new Ways(marks, value, (i) => steps[i]);
+}

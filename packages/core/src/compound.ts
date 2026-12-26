@@ -10,6 +10,7 @@
  * An operation that cannot be carried out returns no edits and the sentence that says why
  * (`Refused`). The sentences are for the person editing and are shown as they are.
  */
+import { type Crossfade, crossfadeAt, evenAcross, heardFades, playsOn } from './crossfade';
 import { DEFAULT_GRADE, MAIN, MAX_NEST, isVisual, makeClip } from './defaults';
 import { derivedId, newId } from './ids';
 import { cutTransitionWindow } from './frame';
@@ -44,7 +45,8 @@ import {
   viewOf,
 } from './sequences';
 import { framesToSeconds, secondsToFrame } from './time';
-import type { Clip, Edit, ID, Project, Sequence, Track, Transition } from './types';
+import { movedTrackKeys } from './trackLine';
+import type { Clip, Edit, ID, Project, Sequence, Track, TrackDuck, Transition } from './types';
 import { deepEqual, memoByRef } from './util';
 
 /** An operation that was not carried out: no edits, and why, for the person who asked for it. */
@@ -65,6 +67,14 @@ export const MAKE_NOTHING_SELECTED = 'Select the clips to make a compound clip f
 export const NOTE_OWN_CONTENTS =
   'Adjustment layers and blend modes inside a compound clip act only on its own contents.';
 export const NOTE_EDGE_TRANSITION = 'The transition at the edge of the compound clip holds its edge frame.';
+/** What to say of a crossfade between the compound clip and a clip beside it that had more to fade over before. */
+export const NOTE_EDGE_CROSSFADE =
+  'A crossfade at the edge of the compound clip is shorter now: there is no sound beyond the edge.';
+/** What to say of a crossfade between a clip inside and one outside that no longer touch. */
+export const NOTE_EDGE_CUT = 'A crossfade at the edge of the compound clip is a hard cut now.';
+/** What to say when music goes inside that went down for a voice, and the voice stays outside. */
+export const NOTE_DUCK_LEFT =
+  'The music in the compound clip no longer goes down while somebody speaks outside it.';
 /**
  * Solo is a way of listening and is not carried into a compound clip. While a track is soloed, what
  * is heard of the clips that went inside can differ from what was heard of them before.
@@ -181,17 +191,27 @@ function nextName(p: Project): string {
  * over those frames, else on a new track directly above the highest one they were on. The sound
  * goes back on the track the clips' sound was on, when that was one track with nothing else there
  * over those frames; the sequence's sound track is then a plain one, and the outer track goes on
- * shaping the sound. Otherwise the sequence's sound tracks take the level, pan, EQ, compressor and
- * mute of the tracks the sound was on, and the compound clip's sound goes where nothing is done to
- * it a second time. That is the first track that is plain, not locked and holds nothing else over
- * those frames, looked for among those tracks and then among the others that are not soloed (one
- * that is would let sound be heard that the solo keeps silent); else it is a new track below all of
- * them, which is often out of sight. Clips that were not chosen stay where they are.
+ * shaping the sound. Otherwise the sequence's sound tracks take the level, the volume points, pan,
+ * EQ, compressor, ducking, mark for speech and mute of the tracks the sound was on, and the compound
+ * clip's sound goes where nothing is done to it a second time. That is the first track that is
+ * plain, not locked and holds nothing else over those frames, looked for among those tracks and then
+ * among the others that are not soloed (one that is would let sound be heard that the solo keeps
+ * silent); else it is a new track below all of them, which is often out of sight. Clips that were
+ * not chosen stay where they are.
+ *
+ * Music that goes down while somebody speaks outside has to go on doing so. Inside there is nobody
+ * to hear, so where all of the sound that goes in went down in one way and none of it is speech, the
+ * track that takes the sound of the compound clip goes down in that way. Where the tracks went down
+ * in different ways, `notes` says that the music no longer does.
  *
  * A transition across a cut between a chosen clip and one that was not is kept when the picture of
  * the compound clip comes to stand on that track with its edge on that cut. It is then the
  * compound clip's transition. Where that is not so the whole operation is refused: a transition is
  * never left with one of its two clips.
+ *
+ * A crossfade between two sounds goes by the same rule, but nothing is refused for one: where the
+ * sound of the compound clip does not come to stand at that cut, it is a hard cut from then on, and
+ * `notes` says so. Between two pieces of one take it is taken off. A hard cut there is what was heard.
  */
 export function makeCompound(p: Project, ids: ID[], o: MakeCompoundOptions): MadeCompound | Refused {
   const chosen = withLinked(p, ids)
@@ -222,11 +242,12 @@ export function makeCompound(p: Project, ids: ID[], o: MakeCompoundOptions): Mad
   const usedAudio = audio.filter((t) => used.has(t.id));
   const wantPicture = chosen.some((c) => isVisual(c.type));
   const wantSound = chosen.some((c) => c.type === 'audio');
-  const pairs = new Map(video.map((t) => [t.id, transitionPairs(p, t.id)]));
+  const pairs = new Map([...video, ...audio].map((t) => [t.id, transitionPairs(p, t.id)]));
 
   // The picture's track. A track is no place for it either when a clip that follows on it fades in
   // from nothing: with the compound clip before it, that would turn into a transition out of the
-  // compound clip, and the picture would change.
+  // compound clip, and the picture would change. For the sound it is the same with a crossfade that
+  // no clip touches, which is not heard.
   const turnsFade = (t: Track): boolean =>
     clipsOnTrack(p, t.id).some(
       (c) =>
@@ -275,7 +296,8 @@ export function makeCompound(p: Project, ids: ID[], o: MakeCompoundOptions): Mad
   const seq = newId();
   const within = viewOf(p, seq);
   // One track of sound with nothing else on it over these frames can go on carrying the sound.
-  const soundStays = usedAudio.length === 1 && isRegionFree(p, usedAudio[0].id, S, E, selected);
+  const soundStays =
+    usedAudio.length === 1 && isRegionFree(p, usedAudio[0].id, S, E, selected) && !turnsFade(usedAudio[0]);
   const inner = new Map<ID, Track>();
   for (const t of [...usedVideo, ...usedAudio]) {
     const made: Track = { ...trackFor(within, t.kind, t.order, t.name), height: t.height };
@@ -286,18 +308,60 @@ export function makeCompound(p: Project, ids: ID[], o: MakeCompoundOptions): Mad
       made.eq = t.eq;
       made.compressor = t.compressor;
       made.muted = t.muted;
+      made.speech = t.speech;
+      made.duck = t.duck;
+      // A frame inside is the frame of this timeline that it was, so the points are where they were.
+      made.volumeKeys = t.volumeKeys;
     }
     inner.set(t.id, made);
   }
+  const speaking = usedAudio.some((t) => t.speech);
+  // How all of the sound that goes inside goes down while somebody speaks out here.
+  const ducked = usedAudio.length && !speaking ? duckOf(usedAudio[0]) : null;
+  const duck = usedAudio.every((t) => deepEqual(duckOf(t), ducked)) ? ducked : null;
+  /** Whether the sound of the compound clip is on this track what it was on the tracks it was on. */
+  const carries = (t: Track): boolean =>
+    plainSound({ ...t, duck: null }) && deepEqual(duckOf(t), duck) && (!t.speech || speaking);
   let soundTrack: Track | null = null;
   if (wantSound) {
     soundTrack =
       [...usedAudio, ...audio.filter((t) => !t.solo)].find(
-        (t) => !t.locked && (soundStays || plainSound(t)) && isRegionFree(p, t.id, S, E, selected),
+        (t) =>
+          !t.locked && (soundStays || carries(t)) && isRegionFree(p, t.id, S, E, selected) && !turnsFade(t),
       ) ?? null;
     if (!soundTrack) {
-      soundTrack = trackFor(p, 'audio', nextOrder(p, 'audio'));
+      soundTrack = { ...trackFor(p, 'audio', nextOrder(p, 'audio')), duck };
       outer.push(soundTrack);
+    }
+  }
+
+  // Crossfades between a sound that goes inside and one that stays out here.
+  let fadesIn: Transition | null = null;
+  const crossfadeNotes = new Set<string>();
+  /** What else is written to clips at such a cut, inside and out here. */
+  const atCut = new Map<ID, Partial<Clip>>();
+  const alsoWrite = (c: Clip, patch: Partial<Clip>): void =>
+    void atCut.set(c.id, { ...atCut.get(c.id), ...patch });
+  for (const t of usedAudio) {
+    for (const [from, into] of pairs.get(t.id) ?? []) {
+      const comesIn = selected.has(into.id);
+      if (selected.has(from.id) === comesIn) continue;
+      const fade = crossfadeAt(from, into, p) as Crossfade;
+      if (fade.through) {
+        // One take, which simply went on, and goes on where nothing fades. The fades that the two
+        // pieces have at the cut were not heard, and would be without the crossfade that covered them.
+        if (from.fadeOut) alsoWrite(from, { fadeOut: 0 });
+        alsoWrite(into, { transIn: null, fadeIn: 0 });
+        if (!evenAcross(from, into)) crossfadeNotes.add(NOTE_EDGE_CUT);
+      } else if (soundTrack?.id === t.id && (comesIn ? into.start === S : clipEnd(from) === E)) {
+        // The compound clip crossfades in place of the clip that did, and that clip does nothing by
+        // itself there. It has nothing beyond its edge, on whichever side of the cut it is.
+        if (comesIn) {
+          fadesIn = into.transIn;
+          alsoWrite(into, { transIn: null, fadeIn: 0 });
+        } else if (from.fadeOut) alsoWrite(from, { fadeOut: 0 });
+        if (comesIn ? fade.before : fade.after) crossfadeNotes.add(NOTE_EDGE_CROSSFADE);
+      } else crossfadeNotes.add(NOTE_EDGE_CUT);
     }
   }
 
@@ -313,7 +377,7 @@ export function makeCompound(p: Project, ids: ID[], o: MakeCompoundOptions): Mad
   };
   const halves: Clip[] = [];
   if (pictureTrack) halves.push(makeClip('video', pictureTrack.id, { ...half, transIn }));
-  if (soundTrack) halves.push(makeClip('audio', soundTrack.id, half));
+  if (soundTrack) halves.push(makeClip('audio', soundTrack.id, { ...half, transIn: fadesIn }));
 
   const edits: Edit[] = [
     { op: 'addSequence', sequence: { id: seq, name: o.name ?? nextName(p), createdAt: o.now } },
@@ -323,8 +387,9 @@ export function makeCompound(p: Project, ids: ID[], o: MakeCompoundOptions): Mad
   for (const c of chosen) {
     const patch: Partial<Clip> = { trackId: (inner.get(c.trackId) as Track).id };
     if (handedOver.has(c.id)) patch.transIn = null;
-    edits.push({ op: 'updateClip', id: c.id, patch });
+    edits.push({ op: 'updateClip', id: c.id, patch: { ...patch, ...atCut.get(c.id) } });
   }
+  for (const [id, patch] of atCut) if (!selected.has(id)) edits.push({ op: 'updateClip', id, patch });
   for (const clip of halves) edits.push({ op: 'addClip', clip });
 
   const notes: string[] = [];
@@ -335,9 +400,20 @@ export function makeCompound(p: Project, ids: ID[], o: MakeCompoundOptions): Mad
       notes.push(`“${calledIn(p, between)}” was between the selected clips; check the stacking order.`);
   }
   if (kept) notes.push(NOTE_EDGE_TRANSITION);
+  notes.push(...crossfadeNotes);
+  if (!soundStays && !duck && usedAudio.some(duckOf) && speaksBeside(p, selected, S, E))
+    notes.push(NOTE_DUCK_LEFT);
   if (wantSound && audio.some((t) => t.solo)) notes.push(NOTE_SOLO);
   return { edits, seq, created: halves.map((c) => c.id), notes };
 }
+
+/** Whether a clip that was not chosen is on a track somebody speaks on, over the frames [S, E). */
+const speaksBeside = (p: Project, selected: ReadonlySet<ID>, S: number, E: number): boolean =>
+  heardTracks(p).some(
+    (t) =>
+      t.speech &&
+      clipsOnTrack(p, t.id).some((c) => !selected.has(c.id) && canSound(c) && c.start < E && clipEnd(c) > S),
+  );
 
 /**
  * The first clip that was not chosen, drawn over the frames [S, E), which the compound clip changes
@@ -416,7 +492,8 @@ const OWN: [string, (c: Clip) => boolean][] = [
   ['effects', (c) => c.effects.length > 0],
   ['grade', (c) => c.grade !== null && !deepEqual(c.grade, DEFAULT_GRADE)],
   ['keyframes', (c) => Object.values(c.keyframes).some((list) => list.length > 0)],
-  ['transitions', (c) => c.transIn !== null || c.transOut !== null],
+  ['transitions', (c) => c.type !== 'audio' && (c.transIn !== null || c.transOut !== null)],
+  ['crossfades', (c) => c.type === 'audio' && c.transIn !== null],
   ['volume', (c) => c.volume !== 0],
   ['mute', (c) => c.audioMuted],
   ['pan', (c) => c.pan !== 0],
@@ -460,7 +537,11 @@ function edgeThrough(c: Clip, { prev, next }: Beside, from: number, until: numbe
   const tail = Math.max(0, clipEnd(c) - until);
   /** Whether a fade of `length` frames at an end that loses `off` of them comes out otherwise. */
   const changes = (length: number, off: number): boolean => length > (off || left(c));
-  if (c.type === 'audio' && (changes(c.fadeIn, head) || changes(c.fadeOut, tail))) return true;
+  if (c.type === 'audio') {
+    // A fade under a crossfade was not heard. The crossfade itself is gone through below.
+    const heard = heardFades(c, prev ?? null, next ?? null);
+    if (changes(heard.fadeIn, head) || changes(heard.fadeOut, tail)) return true;
+  }
   if (c.text) {
     const { animIn, animOut } = c.text;
     if (head > 0 && animIn.type !== 'none' && animIn.duration > head) return true;
@@ -470,16 +551,40 @@ function edgeThrough(c: Clip, { prev, next }: Beside, from: number, until: numbe
   if (prev && into) {
     if (from >= c.start ? into.duration - into.before > head : into.duration > Math.min(left(prev), left(c)))
       return true;
-  } else if (c.transIn && changes(Math.min(c.transIn.duration, c.duration), head)) return true;
+  } else if (c.transIn && c.type !== 'audio' && changes(Math.min(c.transIn.duration, c.duration), head))
+    return true;
   // The clip after it, when that does not come out: the transition into it begins before the cut.
   const out = next ? cutTransitionWindow(c, next) : null;
   if (out) return until <= clipEnd(c) && out.before > tail;
-  return !!c.transOut && changes(Math.min(c.transOut.duration, c.duration), tail);
+  // Without a clip beside it, a picture fades here. A sound has a crossfade there and nothing to hear of it.
+  return !!c.transOut && c.type !== 'audio' && changes(Math.min(c.transOut.duration, c.duration), tail);
 }
 
-/** Whether a track of sound changes what goes through it: by its level, its pan, its EQ or its compressor. */
+/**
+ * What a sound comes out of a compound clip without where the crossfade at its edge stays behind: the
+ * fade that it has there itself was not heard under the crossfade, and would be now.
+ */
+function withoutCovered(c: Clip, { prev, next }: Beside, from: number, until: number): Partial<Clip> {
+  const { fadeIn, fadeOut } = heardFades(c, prev ?? null, next ?? null);
+  const patch: Partial<Clip> = {};
+  if (c.start === from && fadeIn !== c.fadeIn) patch.fadeIn = 0;
+  if (clipEnd(c) === until && fadeOut !== c.fadeOut) patch.fadeOut = 0;
+  return patch;
+}
+
+/** How a track goes down while somebody speaks, or null when it does not. */
+const duckOf = (t: Track): TrackDuck | null => (t.duck?.enabled ? t.duck : null);
+
+/**
+ * Whether a track of sound changes what goes through it: by its level or its volume points, its pan,
+ * its EQ, its compressor, or by going down while somebody speaks.
+ */
 const shapesSound = (t: Track): boolean =>
-  t.volume !== 0 || t.pan !== 0 || !!t.eq?.enabled || !!t.compressor?.enabled;
+  (t.volumeKeys?.length ? true : t.volume !== 0) ||
+  t.pan !== 0 ||
+  !!t.eq?.enabled ||
+  !!t.compressor?.enabled ||
+  !!duckOf(t);
 
 /** Whether a track of sound leaves the sound as it is: the settings a new track has. */
 const plainSound = (t: Track): boolean => !shapesSound(t) && !t.muted;
@@ -504,9 +609,9 @@ const plainSound = (t: Track): boolean => !shapesSound(t) && !t.muted;
  * sequence always gets a new hidden track of its own, and so does every track above the lowest when
  * the compound clip is itself on a hidden track. The first track of sound with plain settings goes
  * onto the track of the sound; every other gets a new track with its level, pan, EQ, compressor and
- * mute, muted as well when the track of the sound is. The track of the sound shaped all of it while
- * it was one clip, and does not shape what is now on tracks of their own: where it has a level, a
- * pan, an EQ or a compressor to shape sound with, `notes` says so. Solo is a way of listening, and no
+ * mute, its volume points, its ducking and its mark for speech, muted as well when the track of the
+ * sound is. The track of the sound shaped all of it while it was one clip, and does not shape what is
+ * now on tracks of their own: where it has anything to shape sound with, `notes` says so. Solo is a way of listening, and no
  * track gets it: `notes` says so where other sounds are heard for it.
  *
  * The copies, their links and the tracks made for them have ids worked out from the ids of the
@@ -607,6 +712,7 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
           // What it came in from, or went out into, does not come out with it.
           ...(c.start === n0 && beside.get(c.id)?.prev ? { transIn: null } : {}),
           ...(clipEnd(c) === until && beside.get(c.id)?.next ? { transOut: null } : {}),
+          ...(picture ? {} : withoutCovered(c, beside.get(c.id) ?? {}, n0, until)),
           id: derivedId(h.id, c.id),
           start: h.start + (s - n0),
           enabled: c.enabled && h.enabled,
@@ -631,7 +737,18 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
     };
 
     if (!picture) {
-      const home = own?.kind === 'audio' ? from.find(({ t }) => plainSound(t)) : undefined;
+      // On a track somebody speaks on, all of a compound clip counted as speech, unless somebody had
+      // marked tracks inside it.
+      const marked = tracksOf(contents).audio.some((t) => t.speech);
+      const speaks = (t: Track): boolean => (marked ? t.speech : !!own?.speech);
+      /** What of the track of the sound a track of the sequence does not have as well. */
+      const besides = (t: Track): Track | undefined =>
+        own && { ...own, duck: deepEqual(duckOf(own), duckOf(t)) ? null : own.duck };
+      const goesHome = (t: Track): boolean =>
+        plainSound({ ...t, duck: null }) &&
+        speaks(t) === own?.speech &&
+        (!duckOf(t) || deepEqual(duckOf(t), duckOf(own)));
+      const home = own?.kind === 'audio' ? from.find(({ t }) => goesHome(t)) : undefined;
       const heardOutside = audibleTracks(p);
       const heardInside = heardTracks(contents);
       const soloed = tracksOf(p).audio.some((t) => t.solo);
@@ -654,11 +771,16 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
         made.pan = entry.t.pan;
         made.eq = entry.t.eq;
         made.compressor = entry.t.compressor;
+        made.speech = speaks(entry.t);
+        made.duck = entry.t.duck;
+        // The points are where they were in the sequence, which now lies elsewhere.
+        made.volumeKeys =
+          entry.t.volumeKeys && movedTrackKeys(entry.t.volumeKeys, framesToSeconds(h.start - n0, p.settings));
         // What was silent stays silent: on a muted track the compound clip made no sound at all.
         made.muted = entry.t.muted || (own?.kind === 'audio' && own.muted);
         land(made, entry.clips);
         sayHeard(entry, made);
-        if (own?.kind === 'audio' && shapesSound(own))
+        if (own?.kind === 'audio' && shapesSound(besides(entry.t)!))
           note(
             `The settings of track ${trackName(p, own)} no longer shape the sound that moved to new tracks.`,
           );
@@ -704,10 +826,12 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
   }
 
   // On the track of a picture its copies have the neighbours that it had. It hid a fade from nothing
-  // at its first frame from the clip before it, and was itself what a clip after it came in from.
+  // at its first frame from the clip before it, and was itself what a clip after it came in from. With
+  // a sound it is the same for a crossfade that no clip touched.
   for (const h of halves) {
     const own = p.tracks[h.trackId] as Track | undefined;
-    if (h.type === 'audio' || own?.kind !== 'video' || own.hidden) continue;
+    const sound = h.type === 'audio';
+    if (own?.kind !== (sound ? 'audio' : 'video') || (sound ? own.muted : own.hidden)) continue;
     const mine = new Set(
       (placed.get(own.id) ?? []).filter((c) => c.start >= h.start && clipEnd(c) <= clipEnd(h)),
     );
@@ -715,13 +839,21 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
     for (const c of mine) {
       for (const x of others) {
         const [from, into] = joins(x, c) ? [x, c] : joins(c, x) ? [c, x] : [];
-        if (from && into)
+        if (!from || !into) continue;
+        if (!sound)
           note(`The fade at the start of “${calledIn(p, into)}” now dissolves from “${calledIn(p, from)}”.`);
+        // The clip after the compound clip goes on crossfading, and two pieces of one take go on.
+        else if (!joins(h, x) && !(playsOn(from, into, p) && evenAcross(from, into)))
+          note(`“${calledIn(p, into)}” now crossfades from “${calledIn(p, from)}”.`);
       }
     }
     const next = others.find((x) => joins(h, x));
     if (next && ![...mine].some((c) => joins(c, next)))
-      note(`“${calledIn(p, next)}” now fades in from nothing.`);
+      note(
+        sound
+          ? `Nothing touches “${calledIn(p, next)}” now, so its crossfade is not heard.`
+          : `“${calledIn(p, next)}” now fades in from nothing.`,
+      );
   }
 
   // Inside, an adjustment layer or a blend mode had nothing under it but the clips it was there with.

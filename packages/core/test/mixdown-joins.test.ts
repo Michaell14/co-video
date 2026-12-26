@@ -26,7 +26,7 @@ import {
 } from '../src';
 import type { AudioPlan, Clip, Edit, ID, Project, Sequence } from '../src';
 import { MEDIA, NOW, RATES } from './compound-helpers';
-import { pick, randomProject, resetIds, seeded, some } from './compound-random';
+import { int, pick, randomProject, resetIds, seeded, some } from './compound-random';
 import { shuffled, wild, wildProject } from './mixdown-wild';
 
 /** How many documents the random tests try. They are the same on every run; `FUZZ_SEEDS` asks for more. */
@@ -117,6 +117,32 @@ describe('documents no one edited by hand', () => {
     expect(joined).toBeGreaterThan(SEEDS / 2);
     expect(inside).toBeGreaterThan(SEEDS / 20);
     expect(compared).toBeGreaterThan(SEEDS * 10);
+  });
+
+  it('are heard over all of their own frames with crossfades at any of them, and through one piece at a time', () => {
+    const within = (list: string[]): string[] => list.map((way) => way.replace(/ at -?[\d.]+$/, ''));
+    let joined = 0;
+    let more = 0;
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const rnd = seeded(seed * 86028121);
+      const fps = pick(rnd, RATES);
+      const sequences = wild(rnd, fps, false);
+      for (const { clips } of Object.values(sequences))
+        for (const c of Object.values(clips))
+          if (rnd() < 0.5) c.transIn = { type: 'crossfade', duration: 1 + int(rnd, 12), params: {} };
+      const p = wildProject(sequences, fps);
+      const plan = audioPlan(p);
+      joined += plan.sends.filter((s) => s.next !== undefined).length;
+      for (let frame = 0; frame < 90; frame++) {
+        const want = within(sounding(p, frame));
+        const got = within(planned(plan, frame));
+        expect(got, `seed ${seed} frame ${frame}`).toEqual(expect.arrayContaining(want));
+        more += got.length - want.length;
+      }
+    }
+    expect(joined).toBeGreaterThan(SEEDS / 2);
+    // And some of them beyond those, where they fade.
+    expect(more).toBeGreaterThan(SEEDS);
   });
 
   it('have one plan for everyone, and one thing to each key, also where ids look like keys', () => {

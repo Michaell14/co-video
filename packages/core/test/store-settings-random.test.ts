@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
   DEFAULT_COMPRESSOR,
+  DEFAULT_DUCK,
   DEFAULT_EQ,
   DEFAULT_GRADE,
   DEFAULT_MASK,
@@ -150,6 +151,13 @@ const TO_TRACK: Record<string, (r: Rnd, t: Track) => Partial<Track>> = {
     compressor: { ...(t.compressor ?? DEFAULT_COMPRESSOR), threshold: -20 * num(r) },
   }),
   ratio: (r, t) => ({ compressor: { ...(t.compressor ?? DEFAULT_COMPRESSOR), ratio: 2 + num(r) } }),
+  ducking: (r, t) => ({
+    duck: {
+      ...(t.duck ?? DEFAULT_DUCK),
+      ...pick(r, [{ enabled: r() < 0.5 }, { amount: -20 * num(r) }, { up: 0.5 + num(r) }]),
+    },
+  }),
+  'the ducking gone': () => ({ duck: null }),
 };
 const DEEDS = [...Object.keys(TO_CLIP), ...Object.keys(TO_TRACK)];
 
@@ -269,7 +277,8 @@ describe('several people changing settings of one clip apart from each other', (
       check(merge(), null, 'made again');
     }
     expect(seen.alone).toBeGreaterThan(SEEDS * 20);
-    expect(seen.order).toBeGreaterThan(SEEDS / 20);
+    // About one session in sixteen has a single mover.
+    expect(seen.order).toBeGreaterThan(SEEDS / 50);
     expect(seen.undone).toBeGreaterThan(SEEDS);
     expect(seen.redone).toBeGreaterThan(SEEDS);
   });

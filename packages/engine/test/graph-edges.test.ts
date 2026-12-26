@@ -281,6 +281,7 @@ describe('what the mixer keeps for compound clips', () => {
     const k = kept(m.graph);
     const plan = audioPlan(project);
     const own = new Set<FakeNode>([m.graph.master as unknown as FakeNode]);
+    if (m.graph.monitor) own.add(m.graph.monitor as unknown as FakeNode);
     for (const n of k.tracks.values())
       for (const node of Object.values(n)) if (node && typeof node === 'object') own.add(node);
     for (const s of k.sends.values()) own.add(s.gain).add(s.pan);
@@ -740,7 +741,7 @@ describe('the stretch a compound clip shows of a clip', () => {
   });
 });
 
-describe('the pan of a compound clip', () => {
+describe('the pan of a clip and of a compound clip', () => {
   const keys = (...points: [number, number][]): Clip['keyframes'] => ({
     pan: points.map(([t, v]) => ({ t, v, e: 'linear' as const })),
   });
@@ -762,23 +763,36 @@ describe('the pan of a compound clip', () => {
     expect(m.ctx.playing().length).toBe(sources);
   });
 
+  it('leaves nothing of the way a clip was going when that is given another', async () => {
+    const p = put(stage(), clip('x', 'audio', 'a1', 0, 300, { keyframes: keys([0, -1], [200, 1]) }));
+    const m = await previewed(p, 0);
+    const { events } = kept(m.graph).voices.get('x')!.pan.pan;
+    expect(events.some((e) => e[0] === 'ramp')).toBe(true);
+    const from = events.length;
+    expect(m.graph.update(patch(p, 'x', { keyframes: {}, pan: 0.25 }))).toBe(false);
+    expect(events[from]).toEqual(['cancel', m.ctx.currentTime]);
+    expect(events.slice(from + 1).every((e) => e[1] === 0.25)).toBe(true);
+    m.graph.dispose();
+  });
+
   it('is written over what was written for it before, when it changes and when the mix begins anew', async () => {
     const { q, C } = scene();
     const m = await mixed(patch(q, C, { keyframes: keys([0, -1], [50, 1]) }));
     const events = send(m, C).pan.pan.events;
     expect(events.filter((e) => e[0] === 'ramp')).toEqual([['ramp', 1, framesToSeconds(150, q.settings)]]);
-    // Other keyframes: what was written for the first is taken back from now on, then these.
+    // Other keyframes: what was written for the first is taken back from now on, then these. The pan
+    // is set for now and for where the compound clip begins, and only from there does it move.
     let from = events.length;
     const other = patch(q, C, { keyframes: keys([10, 0.5]) });
     expect(m.graph.update(other)).toBe(false);
-    expect(events.slice(from).map((e) => e[0])).toEqual(['cancel', 'set', 'ramp']);
+    expect(events.slice(from).map((e) => e[0])).toEqual(['cancel', 'set', 'set', 'ramp']);
     expect(events[from]).toEqual(['cancel', 0]);
     expect(events.at(-1)!.slice(0, 2)).toEqual(['ramp', 0.5]);
     expect(events.at(-1)![2]).toBeCloseTo(framesToSeconds(110, q.settings), 9);
     // And once more for the mix that begins after this one.
     from = events.length;
     m.graph.start(other, session());
-    expect(events.slice(from).map((e) => e[0])).toEqual(['cancel', 'set', 'ramp']);
+    expect(events.slice(from).map((e) => e[0])).toEqual(['cancel', 'set', 'set', 'ramp']);
   });
 });
 

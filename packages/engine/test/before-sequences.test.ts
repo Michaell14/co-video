@@ -5,12 +5,16 @@
  * which is stored beside this file: at one moment after the other which place of its file each clip
  * plays, how loud and where between left and right, the samples it begins and ends on, and all that
  * its sound goes through. None of it is a browser's: see `fake-audio.ts`.
+ *
+ * One thing has changed since, and is held against what is drawn instead: a pan that moves went on
+ * from wherever playing began then, so that it was heard at other places than the clip's keyframes say.
  */
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   DEFAULT_COMPRESSOR,
   DEFAULT_EQ,
+  animated,
   applyEdits,
   makeClip,
   parseProjectFile,
@@ -130,22 +134,30 @@ function placeAt(source: FakeNode, time: number): number | null {
   return a + (b - a) * (at - i);
 }
 
-/** All that `ctx` plays, clip by clip, in the order in which they begin. `ways` has the way out of each. */
+/**
+ * All that `ctx` plays, clip by clip, in the order in which they begin. `ways` has, for what the
+ * buffers of each play into, the way out from the clip's own gain on.
+ */
 function heard(ctx: FakeContext, ways: Map<FakeNode, FakeNode[]>): Heard[] {
   const sample = (time: number): number => Math.round(time * RATE);
   return [...ways]
-    .map(([gain, [, pan, ...rest]]) => {
-      const sources = ctx.playing().filter((s) => s.outs.has(gain));
+    .map(([into, [gain, pan, ...rest]]) => {
+      const sources = ctx.playing().filter((s) => s.outs.has(into));
       const stretches: Heard['stretches'] = [];
       for (const { started, playbackRate } of sources) {
         const { when, duration } = started!;
-        const [from, to] = [sample(when), sample(when + duration! / playbackRate.value)];
+        // A preview has a few milliseconds more, in which it goes down (see `graph-soft.test.ts`).
+        const end = Math.min(PLAYED, when + duration! / playbackRate.value);
+        const [from, to] = [sample(when), sample(end)];
         const last = stretches.at(-1);
         // What a stretched buffer ends on and the next begins on may be one sample apart.
         if (last && from - last[1] <= 1) last[1] = to;
         else stretches.push([from, to]);
       }
-      const [level, side] = [curveOf(gain.gain), curveOf(pan.pan)];
+      const [own, side] = [curveOf(gain.gain), curveOf(pan.pan)];
+      // The door in front of it, in a preview, is open for as long as it plays.
+      const door = into === gain ? () => 1 : curveOf(into.gain);
+      const level = (time: number): number => own(time) * door(time);
       const moments: Heard['moments'] = [];
       for (let k = 0; k * STEP < PLAYED; k++) {
         const place = sources.map((s) => placeAt(s, k * STEP)).find((at) => at !== null);
@@ -193,7 +205,15 @@ async function played(realtime: boolean): Promise<Heard[]> {
     else await looked;
     // Taken while it plays: a preview takes apart what is over.
     for (const { outs } of ctx.playing())
-      for (const gain of outs) if (!ways.has(gain)) ways.set(gain, wayOut(gain));
+      for (const into of outs)
+        if (!ways.has(into))
+          // Without the volume at which somebody listens to a preview: the master did that then.
+          ways.set(
+            into,
+            wayOut(into)
+              .slice(realtime ? 1 : 0)
+              .filter((n) => (n as unknown) !== graph.monitor),
+          );
     ctx.currentTime += 0.1;
   }
   expect(problems).toEqual([]);
@@ -208,6 +228,9 @@ it.each([
 ])('a project from before there were compound clips sounds in %s as it did', async (_name, realtime) => {
   const now = await played(realtime);
   const then = JSON.parse(read('./fixtures/before-sequences-sound.json')) as Heard[];
+  const { clips, settings } = project();
+  const moving = Object.values(clips).find((c) => c.keyframes.pan)!;
+  const frame = (sec: number): number => (sec * settings.fpsNum) / settings.fpsDen - moving.start;
   expect(now.map((h) => h.through)).toEqual(then.map((h) => h.through));
   for (const [i, { stretches, moments }] of now.entries()) {
     expect(stretches.length, `clip ${i}`).toBe(then[i].stretches.length);
@@ -215,11 +238,13 @@ it.each([
       for (const k of [0, 1])
         expect(Math.abs(ends[k] - then[i].stretches[j][k]), `clip ${i}`).toBeLessThan(2);
     expect(moments.map(([k]) => k)).toEqual(then[i].moments.map(([k]) => k));
+    const moves = new Set(then[i].moments.map(([, , , pan]) => pan)).size > 1;
     for (const [n, [k, place, level, pan]] of moments.entries()) {
       const [, wasPlace, wasLevel, wasPan] = then[i].moments[n];
       expect(place, `clip ${i} at ${k}`).toBeCloseTo(wasPlace, 0);
       expect(level, `clip ${i} at ${k}`).toBeCloseTo(wasLevel, 3);
-      expect(pan, `clip ${i} at ${k}`).toBeCloseTo(wasPan, 3);
+      const drawn = moves ? animated(moving, 'pan', frame(k * STEP), moving.pan) : wasPan;
+      expect(pan, `clip ${i} at ${k}`).toBeCloseTo(drawn, 3);
     }
   }
 });

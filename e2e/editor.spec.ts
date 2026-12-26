@@ -386,8 +386,9 @@ test.describe('editor', () => {
       page.evaluate(
         () => (Object.values((window as any).tandem.session.store.get().clips)[0] as any).volume as number,
       );
-    // `ffmpeg -af ebur128` measures this fixture at −21.1 LUFS, so −14 needs +7.1 dB.
-    expect(await volume()).toBeCloseTo(7.1, 1);
+    // The fixture has one channel, which is heard on both sides. `ffmpeg -af ebur128=dualmono=true`
+    // measures it so, at −18.1 LUFS, and −14 needs +4.1 dB.
+    expect(await volume()).toBeCloseTo(4.1, 1);
     await page.keyboard.press('Control+z');
     expect(await volume()).toBe(0);
     expect(errors).toEqual([]);
