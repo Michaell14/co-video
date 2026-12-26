@@ -51,7 +51,8 @@ test.describe('what somebody else takes away', () => {
     await page.mouse.up();
     await page.waitForTimeout(700);
     expect(await start(other)).toBe(260);
-    expect(await noticed(page, 'removed')).toHaveLength(1);
+    // One notice, and no second one from the drag that ended.
+    expect(await noticed(page)).toEqual(['Ada removed “Opening”.']);
     // Ada knows what she did.
     expect(await noticed(ada.page, 'removed')).toEqual([]);
 

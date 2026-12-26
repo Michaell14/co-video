@@ -731,9 +731,8 @@ test.describe('what the hand does on the timeline', () => {
       ui.getState().select([id]);
       cmd.delete();
     }, third.id);
-    await expect(
-      toast(page, '“testsrc.mp4” is no longer on this timeline. Nothing was changed.'),
-    ).toBeVisible();
+    // That is told by the one notice that knows who did it.
+    await expect(toast(page, /^\S.* removed “testsrc.mp4”\.$/)).toBeVisible();
     expect(await shown(page, 'V1')).toBeNull();
     await page.mouse.up();
     expect(await row(page, 'V1')).toEqual(THREE.slice(0, 2));

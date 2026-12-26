@@ -1227,14 +1227,17 @@ export function Lanes({ lanes, height, width, live }: Props) {
   /**
    * End the drag in progress when what it holds is no longer there to be changed: a clip is gone,
    * its track was locked, or this person may not edit any more. It ends as Escape ends it, and
-   * with a word, because it was somebody else who did that. True when there is no drag to go on with.
+   * with a word, because it was somebody else who did that. Of a clip that is gone another notice
+   * tells, by the name of who took it (`watchTaken`). True when there is no drag to go on with.
    */
   const lostHold = (): boolean => {
     const d = drag.current;
     if (!d || !holding.current.length) return false;
     const p = store();
     const cuts = d.kind === 'trim' ? d.roll : null;
-    const why = session.canEdit ? whyLost(p, holding.current, cuts) : refusalNotice(session.getMeta());
+    const why = session.canEdit
+      ? whyLost(p, holding.current, cuts)
+      : { say: refusalNotice(session.getMeta()) };
     if (!why) {
       holding.current = holding.current.map((c) => p.clips[c.id]);
       return false;
@@ -1242,7 +1245,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     // With the timeline itself gone it is `letGo` that ends the drag, and there is no word to add.
     const elsewhere = p.seq !== shown.current;
     finish(null, true, elsewhere);
-    if (begun(d) && !elsewhere) toast(writes(d) ? why : `${why} Nothing was changed.`);
+    if (why.say && begun(d) && !elsewhere) toast(writes(d) ? why.say : `${why.say} Nothing was changed.`);
     return true;
   };
 
@@ -1379,10 +1382,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
   // What is dragged can be taken away by somebody else meanwhile. Who did is said by the watch.
   useEffect(() =>
     lettingGo({
-      ids: () => {
-        const d = drag.current;
-        return d ? ('ids' in d ? d.ids : 'id' in d ? [d.id] : []) : [];
-      },
+      ids: () => heldBy(drag.current),
       letGo: () => finish(null, true),
     }),
   );

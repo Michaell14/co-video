@@ -46,16 +46,16 @@ describe('what a drag holds', () => {
     // Moved, trimmed or renamed by somebody else, it is still the clip that is held.
     const moved = after({ op: 'updateClip', id: f.left.id, patch: { start: 300, duration: 20 } });
     expect(whyLost(moved, held)).toBeNull();
-    expect(whyLost(after({ op: 'removeClip', id: f.left.id }), held)).toBe(
-      '“left” is no longer on this timeline.',
-    );
-    // A title is known by its words.
-    expect(whyLost(after({ op: 'removeClip', id: f.title.id }), held)).toBe(
-      '“Hello there” is no longer on this timeline.',
-    );
+    // Of a clip that is gone the drag says nothing: who took it is told by `watchTaken`.
+    for (const { id } of held) expect(whyLost(after({ op: 'removeClip', id }), held)).toEqual({ say: null });
     const lock = (id: string) => after({ op: 'updateTrack', id, patch: { locked: true } });
-    expect(whyLost(lock(f.v1.id), held)).toBe('V1 is locked now.');
-    expect(whyLost(lock(f.v2.id), held)).toBe('Titles is locked now.');
+    expect(whyLost(lock(f.v1.id), held)).toEqual({ say: 'V1 is locked now.' });
+    expect(whyLost(lock(f.v2.id), held)).toEqual({ say: 'Titles is locked now.' });
+    // One that is still there, and has only gone to a track that is locked, is not told of elsewhere.
+    const away = applyEdits(lock(f.v2.id), [
+      { op: 'updateClip', id: f.left.id, patch: { trackId: f.v2.id, start: 300 } },
+    ]);
+    expect(whyLost(away, [f.left])).toEqual({ say: 'Titles is locked now.' });
     expect(whyLost(lock(f.v2.id), [f.left])).toBeNull();
   });
 
@@ -66,7 +66,7 @@ describe('what a drag holds', () => {
     expect(whyLost(f.p, [f.right], cuts)).toBeNull();
     const apart = applyEdits(f.p, [{ op: 'updateClip', id: f.right.id, patch: { start: 120 } }]);
     expect(stands(apart, cuts[0])).toBe(false);
-    expect(whyLost(apart, [f.right], cuts)).toBe('That cut is no longer there.');
+    expect(whyLost(apart, [f.right], cuts)).toEqual({ say: 'That cut is no longer there.' });
     expect(whyLost(apart, [f.right])).toBeNull();
     const alone = applyEdits(f.p, [{ op: 'removeClip', id: f.left.id }]);
     expect(stands(alone, cuts[0])).toBe(false);

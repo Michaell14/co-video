@@ -5,7 +5,6 @@
  */
 import {
   applyEdits,
-  calledIn,
   clipEnd,
   deepEqual,
   trackLabel,
@@ -17,15 +16,22 @@ import {
 import type { Cut } from '../../state/edits';
 
 /**
+ * What ends a drag, and the word the drag has for it. There is none where a clip has gone: who took
+ * it away and what became of it is known elsewhere, and told there (`watchTaken`).
+ */
+export interface Loss {
+  say: string | null;
+}
+
+/**
  * Why a drag cannot go on with the clips it holds, `held` as they were when it last could, or null
  * when it can. `cuts` are those that a roll moves: with none of them left there is nothing to roll.
  */
-export function whyLost(p: Project, held: readonly Clip[], cuts?: readonly Cut[] | null): string | null {
-  const gone = held.find((c) => !p.clips[c.id]);
-  if (gone) return `“${calledIn(p, gone)}” is no longer on this timeline.`;
+export function whyLost(p: Project, held: readonly Clip[], cuts?: readonly Cut[] | null): Loss | null {
+  if (held.some((c) => !p.clips[c.id])) return { say: null };
   const locked = held.map((c) => p.tracks[p.clips[c.id].trackId]).find((t) => t.locked);
-  if (locked) return `${locked.name || trackLabel(p, locked)} is locked now.`;
-  if (cuts && !cuts.some((cut) => stands(p, cut))) return 'That cut is no longer there.';
+  if (locked) return { say: `${locked.name || trackLabel(p, locked)} is locked now.` };
+  if (cuts && !cuts.some((cut) => stands(p, cut))) return { say: 'That cut is no longer there.' };
   return null;
 }
 
