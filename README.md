@@ -419,9 +419,11 @@ at the same time.
   project it comes only when the server does not have your changes either. The editor tries again
   by itself, and “Save project file” gives you a copy meanwhile
 - Imported files are usable at once and are copied to the device in the background, the smallest
-  first, with the progress in the top bar. One that finds no room is marked and tried again. One that
-  is moved or changed before it is copied is said to be, and can be relinked. One that another program
-  writes to while it is copied is said to be as well, as its copy may be damaged
+  first, with the progress in the top bar. Those that find no room are marked, named in one notice and
+  tried again. One that is moved or changed before it is copied is said to be, and can be relinked. One
+  that another program writes to while it is copied is said to be as well, as its copy may be damaged
+- A duplicated project, or one opened from a project file, brings its media along as far as the device
+  has room, and says how many files did not fit
 - Closing or reloading the page asks first while something is not saved, or is being imported,
   recorded, exported or uploaded for others
 - The same project open in two tabs of one browser is one project: each tab shows what the other

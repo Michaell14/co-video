@@ -1515,8 +1515,12 @@ original is moved while it is copied, or the browser clears the device. A copy t
 used also when the original has gone since; one whose original was written to meanwhile is
 `changed`, and is told of. So the store reads a byte of a file before it hands it out
 (`readChecked`), and looks for the stored copy, then for the server. A decoder that fails on a file
-has the same asked (`MediaLibrary.doubt`). A file that is nowhere any more is `unreadable`, which is
-said apart from one that has not arrived. What a clip refers to is in use, also when the list of
+has the same asked (`MediaLibrary.doubt`). A copy that cannot be read is fetched from the server anew,
+three times at most (`FETCHES_MAX`), and the file is streamed after that. A file that is nowhere any
+more is `unreadable`, which is said apart from one that has not arrived. What went wrong with the files
+of an import is gathered before it is said (`session/unstored.ts`), so that a full device gives one
+notice and not one for every file. A file that takes the place of another counts as an import for as
+long as it is read (`Session.whileRead`): publishing waits for it, and leaving the page asks. What a clip refers to is in use, also when the list of
 files no longer has it: such a file stays on the device, and `LostAssets` puts it back on the list
 when somebody deleted it while somebody else placed it. Files that nothing refers to are deleted as
 a project opens, unless another tab has it open (`openInOtherTabs`).
