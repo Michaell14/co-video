@@ -60,6 +60,8 @@ export class DocStorage {
   private noRoom = false;
   /** The document holds more than is stored, and is to be stored as a whole. */
   private behind = false;
+  /** It is being stored as a whole right now. What is there until then can be nothing at all. */
+  private catchingUp = false;
   private wait = RETRY_MS;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private slow: ReturnType<typeof setTimeout> | null = null;
@@ -87,7 +89,7 @@ export class DocStorage {
 
   get kept(): Kept {
     if (this.failed || this.isStuck) return 'failed';
-    return this.isLong || (this.behind && !this.read) ? 'saving' : 'saved';
+    return this.isLong || this.catchingUp || (this.behind && !this.read) ? 'saving' : 'saved';
   }
 
   /** With `failed`: there is no room left on this device, which the person can do something about. */
@@ -276,7 +278,8 @@ export class DocStorage {
     this.records += keys.length;
     if (this.read) return;
     this.read = true;
-    this.failed = false;
+    // Where there is something to store, having failed is not over before that is there.
+    this.failed = this.behind && this.kept === 'failed';
     this.wait = RETRY_MS;
     this.answered();
     if (this.behind) this.storeWhole();
@@ -324,7 +327,10 @@ export class DocStorage {
    * what is stored when this fails.
    */
   private storeWhole(instead?: () => void): void {
-    if (!instead) this.behind = false;
+    if (!instead) {
+      this.behind = false;
+      this.catchingUp = true;
+    }
     this.write(
       (store) => {
         const later = IDBKeyRange.lowerBound(this.last, true);
@@ -343,7 +349,7 @@ export class DocStorage {
         };
       },
       () => {
-        this.failed = false;
+        this.failed = this.catchingUp = false;
         this.wait = RETRY_MS;
         // Changed again since it was written, or written to by another tab.
         if (this.behind) this.storeWhole();
@@ -423,6 +429,7 @@ export class DocStorage {
     if (this.closed) return;
     if (!this.failed) console.warn('[storage] the project could not be stored', this.name, err);
     this.failed = true;
+    this.catchingUp = false;
     this.noRoom = isNoRoom(err);
     // What was read of it is there. What came since may not be.
     if (this.read) this.behind = true;
