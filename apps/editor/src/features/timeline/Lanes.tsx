@@ -98,6 +98,8 @@ import {
   crossfadeState,
   fadeHeld,
   fadeTakenTo,
+  FOR_PICTURES,
+  FOR_SOUNDS,
   NO_CUT_TO_FADE,
   secondsShown,
   transitionLength,
@@ -1902,7 +1904,9 @@ export function Lanes({ lanes, height, width, live }: Props) {
     }
     if (payload.kind === 'transition') {
       // A crossfade goes between two sounds, and every other transition between two pictures.
-      if (!over || (over.type === 'audio') !== (payload.type === CROSSFADE)) return none;
+      if (!over) return none;
+      if ((over.type === 'audio') !== (payload.type === CROSSFADE))
+        return { ...none, refused: over.type === 'audio' ? FOR_PICTURES : FOR_SOUNDS };
       const mid = (over.start + over.duration / 2) * ui().ppf - ui().scrollX + view.left;
       const side = x < mid ? 'in' : 'out';
       if (payload.type !== CROSSFADE) return { ...none, hint: transitionTarget(p, over.id, side) };

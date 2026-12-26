@@ -307,6 +307,9 @@ export const secondsShown = (frames: number, s: ProjectSettings): string =>
   `${framesToSeconds(frames, s).toFixed(2)} s`;
 
 export const NO_CUT_TO_FADE = 'A crossfade goes where two sound clips touch. Move them together first.';
+/** What is said where a crossfade is dropped on a picture, and any other transition on a sound. */
+export const FOR_SOUNDS = 'A crossfade goes between two sounds. For two pictures take Cross Dissolve.';
+export const FOR_PICTURES = 'This one goes between two pictures. For two sounds take Crossfade.';
 export const NOTHING_BEYOND =
   'There is no sound beyond this cut, so it only softens the cut. Trim one of the clips to make room.';
 export const NO_CLIP_BEFORE =

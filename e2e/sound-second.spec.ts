@@ -187,3 +187,33 @@ test('music is not taken for the voice where the press was made on the voice', a
   await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
   expect(problems(errors)).toEqual([]);
 });
+
+test('a transition dropped on what it is not for says which one is', async ({ page }) => {
+  const errors = trackErrors(page);
+  await songs(page);
+  await inPage(page, (t) => t.cmd.addSolid());
+  await page.getByRole('tab', { name: 'Transitions' }).click();
+  const drop = async (name: string, onto: string) => {
+    const tile = (await page.locator('.fx', { hasText: name }).first().boundingBox())!;
+    const clip = (await page.locator(onto).boundingBox())!;
+    await page.mouse.move(tile.x + tile.width / 2, tile.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(clip.x + 12, clip.y + 30, { steps: 8 });
+    await page.mouse.up();
+  };
+  const said = (text: string) => page.locator('.toast', { hasText: text });
+  await drop('Cross Dissolve', '[data-clip="two"]');
+  await expect(said('For two sounds take Crossfade.')).toBeVisible();
+  await page.getByRole('button', { name: 'Sound', exact: true }).click();
+  await drop('Crossfade', '.clip:not([data-clip="one"]):not([data-clip="two"])');
+  await expect(said('For two pictures take Cross Dissolve.')).toBeVisible();
+  expect(
+    await inPage(page, (t) =>
+      Object.values(t.session.store.get().clips).filter((c: any) => c.transIn || c.transOut),
+    ),
+  ).toEqual([]);
+  // And on a cut between two sounds it is made.
+  await drop('Crossfade', '[data-clip="two"]');
+  await expect.poll(async () => (await clip(page, 'two')).transIn?.type).toBe('crossfade');
+  expect(problems(errors)).toEqual([]);
+});
