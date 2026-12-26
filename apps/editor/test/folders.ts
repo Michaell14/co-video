@@ -62,7 +62,7 @@ export class Folder {
         if (this.slow) await new Promise<void>((go) => this.held.set(name, go));
         this.held.delete(name);
         const pieces: Uint8Array<ArrayBuffer>[] = [];
-        return new WritableStream<Uint8Array<ArrayBuffer>>({
+        const stream = new WritableStream<Uint8Array<ArrayBuffer>>({
           write: (piece) => {
             if (this.full) throw new DOMException('No room.', 'QuotaExceededError');
             pieces.push(piece);
@@ -72,6 +72,12 @@ export class Folder {
             this.files.set(name, new Loose(pieces, name));
           },
         });
+        /** A stream into a file can also be written to piece by piece, without a writer of its own. */
+        const write = async (piece: Uint8Array<ArrayBuffer>): Promise<void> => {
+          const writer = stream.getWriter();
+          await writer.write(piece).finally(() => writer.releaseLock());
+        };
+        return Object.assign(stream, { write });
       },
     };
   };

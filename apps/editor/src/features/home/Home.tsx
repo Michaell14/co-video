@@ -29,6 +29,7 @@ import {
 } from '@tandem/core';
 import { Logo, navigate } from '../../App';
 import { isHosted } from '../../session/api';
+import { notCopied } from '../../session/mediaStore';
 import { ownServer } from '../../session/ownServer';
 import { answers, publishPlace, whereabouts, type PlaceState } from '../../session/place';
 import { getUser, registry, setUser, typedName, type ProjectEntry } from '../../session/registry';
@@ -387,13 +388,15 @@ function ProjectCard({ project: p, index }: { project: ProjectEntry; index: numb
     setBusy(true);
     toast(`Duplicating “${p.name}”…`);
     try {
-      await duplicateProject(p);
-      toast(
-        p.token
-          ? `Duplicated “${p.name}”. Media that was never downloaded to this device shows as offline in the copy.`
-          : `Duplicated “${p.name}”.`,
-        'success',
-      );
+      const { missed } = await duplicateProject(p);
+      if (missed) toast(`Duplicated “${p.name}”, but ${notCopied(missed)}`, 'error');
+      else
+        toast(
+          p.token
+            ? `Duplicated “${p.name}”. Media that was never downloaded to this device shows as offline in the copy.`
+            : `Duplicated “${p.name}”.`,
+          'success',
+        );
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not duplicate the project', 'error');
     } finally {

@@ -154,3 +154,11 @@ export function refusalNotice(
     return `This browser has no ${asked.hardware === 'prefer-software' ? 'software' : 'GPU'} encoder for ${asked.codec} at ${asked.size}. Set Acceleration to Automatic.`;
   return `This browser’s ${asked.codec} encoder does not take ${asked.size} at ${describeBitrate(asked.bitrate)}. Choose another codec, size or frame rate.`;
 }
+
+/** Why an export ended without a file, for the person whose it was. */
+export function whyExportFailed(err: unknown): string {
+  // Only a file that was picked is written as the export goes, and the browser has its own words for this.
+  if ((err as { name?: string } | null)?.name === 'QuotaExceededError')
+    return 'The disk you are saving to is full. Make room on it or choose another one, then export again.';
+  return err instanceof Error && err.message ? err.message : 'The browser gave no reason.';
+}

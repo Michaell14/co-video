@@ -52,19 +52,19 @@ export async function renameProject(entry: ProjectEntry, name: string): Promise<
 }
 
 /**
- * Copy a project, with the media this device holds for it, into a new project of its own. Returns
- * the copy's id.
+ * Copy a project, with the media this device holds for it, into a new project of its own. `missed` is
+ * how many of the files that are here could not be copied.
  */
-export async function duplicateProject(entry: ProjectEntry): Promise<string> {
+export async function duplicateProject(entry: ProjectEntry): Promise<{ id: string; missed: number }> {
   // All of it: the main timeline and the inside of every compound clip.
   const source = await lookUp(entry.id, (store) => (store.isEmpty() ? null : store.root()));
   if (!source) throw new Error(NEVER_OPENED);
   const copy = copyOfProject(source);
   const id = await createProject(copy.settings, copy);
   const media = Object.keys(copy.assets);
-  if (media.length) await copyProjectMedia(entry.id, id, media);
+  const missed = await copyProjectMedia(entry.id, id, media);
   registry.upsert({ id, thumb: entry.thumb, duration: entry.duration });
-  return id;
+  return { id, missed };
 }
 
 /** Make a project from a `.tandem` file. Why one cannot be read is thrown as a sentence for the person. */
