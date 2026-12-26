@@ -760,6 +760,34 @@ describe('ProjectStore', () => {
     }
   });
 
+  it('keeps the date and the end of a file through a project file, a version and two joined documents', () => {
+    const known = { recordedAt: 1_700_000_000_000, videoEnds: 4.25, audioEnds: 9.5 };
+    const one = new ProjectStore();
+    one.initIfEmpty();
+    const other = new ProjectStore();
+    Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(one.doc));
+    const asset = (id: string): Asset => ({
+      ...ASSET_DEFAULTS,
+      ...known,
+      id,
+      kind: 'video',
+      name: id,
+      duration: 20,
+    });
+    // Each of two people brings a file that was cut off while they are apart.
+    one.commit([{ op: 'addAsset', asset: asset('mine') }]);
+    other.commit([{ op: 'addAsset', asset: asset('theirs') }]);
+    Y.applyUpdate(one.doc, Y.encodeStateAsUpdate(other.doc));
+    Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(one.doc));
+    // What a version holds is put in the place of a project the way a project file is.
+    const version = parseProjectFile(serializeProject(one.get()))!;
+    const restored = new ProjectStore();
+    restored.initIfEmpty();
+    restored.replaceAll(version);
+    for (const p of [one.get(), other.get(), version, restored.get()])
+      for (const id of ['mine', 'theirs']) expect(p.assets[id]).toMatchObject(known);
+  });
+
   it('cuts names to a length that can be drawn, and leaves the text of a title alone', () => {
     const s = new ProjectStore();
     s.initIfEmpty();
