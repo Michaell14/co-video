@@ -17,6 +17,12 @@ export function setTransitionLength(clip: Clip, side: 'in' | 'out', frames: numb
   if (p) commit(transitionLength(p, clip.id, side, frames, useUI.getState().linkedSelection), true);
 }
 
+/**
+ * The longest crossfade the slider sets, in seconds. Two songs have room for half a minute of it, and a
+ * slider over all of that jumps a quarter of a second a pixel: the number beside it goes the whole way.
+ */
+const SLIDER_SECONDS = 5;
+
 /** Take a transition off and show the clip it was on. */
 export function removeAndShow(clip: Clip, side: 'in' | 'out'): void {
   if (cmd.removeTransition(clip.id, side)) useUI.getState().set({ selection: [clip.id] });
@@ -40,7 +46,15 @@ export function CrossfadeInspector({ settings, clip }: { settings: ProjectSettin
     <div className="rows">
       <Section id="transition" title="Crossfade">
         <Row label="Duration">
-          <Slider value={t.duration} min={1} max={max} step={1} onChange={lasts} onStart={beginGesture} />
+          <Slider
+            value={t.duration}
+            min={1}
+            max={Math.min(max, Math.round(SLIDER_SECONDS * fps))}
+            step={1}
+            onChange={lasts}
+            onStart={beginGesture}
+            valueText={(frames) => `${(frames / fps).toFixed(2)} s`}
+          />
           <NumberField
             value={t.duration / fps}
             onChange={(s) => lasts(s * fps)}
