@@ -19,6 +19,7 @@ import {
   type Project,
   type ProjectStore,
 } from '@tandem/core';
+import { assetUsed } from '../features/library/pool';
 import { takenBy } from '../session/news';
 import type { PeerList, RemotePeer } from '../session/presence';
 import { toast } from '../ui/core';
@@ -171,9 +172,12 @@ export function watchTaken(host: TakenHost): () => void {
       return;
     }
     const project = host.store.get();
-    // Whoever took it may have given it back by now.
+    // Whoever took it may have given it back by now. A file that a clip still shows comes back by
+    // itself, and is told of then (`LostAssets`).
     const gone = losses.filter(({ id, was, fate }) =>
-      fate.kind === 'file' ? !Object.hasOwn(project.assets, id) : findClip(project, id)?.seq !== was.seq,
+      fate.kind === 'file'
+        ? !Object.hasOwn(project.assets, id) && !assetUsed(project, id)
+        : findClip(project, id)?.seq !== was.seq,
     );
     losses = [];
     const doer = (loss: Loss): string | undefined => (loss.own ? host.self.id : loss.by?.user.id);

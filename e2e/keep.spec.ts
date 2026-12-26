@@ -8,7 +8,7 @@ import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { FIXTURES, importFixtures, newProject, noReloads, trackErrors } from './helpers';
-import { cutWire, joins, mendWire, owner } from './people';
+import { cutWire, joins, mendWire, noticed, owner, watchNotices } from './people';
 
 const toast = (page: Page, text: string) => page.locator('.toast', { hasText: text }).last();
 const ready = (page: Page) => page.waitForFunction(() => !!(window as any).tandem?.session?.player);
@@ -1051,6 +1051,9 @@ test.describe('files that go away', () => {
       const { session, cmd } = (window as any).tandem;
       cmd.addAsset(Object.values(session.store.get().assets)[0]);
     });
+    // The guest has it in hand in the media pool as well.
+    await guest.locator('.asset').first().click();
+    await watchNotices(guest);
     await page.locator('.asset').first().click();
     await page.keyboard.press('Delete');
     await expect(page.locator('.asset')).toHaveCount(0);
@@ -1060,6 +1063,9 @@ test.describe('files that go away', () => {
       await expect(person.locator('.clip')).toHaveCount(1);
     }
     await expect(guest.locator('.clip')).not.toContainText('Offline');
+    // What became of it is said once, and not that it was removed as well.
+    await expect.poll(() => noticed(guest, 'so it is back in the media pool')).toHaveLength(1);
+    expect(await noticed(guest, 'removed')).toEqual([]);
     await guest.context().close();
   });
 });

@@ -292,6 +292,16 @@ describe('what somebody else takes away', () => {
     ]);
   });
 
+  it('is not a file that a clip here still shows: that comes back, and is told of then', () => {
+    const { ada, bo } = together();
+    ui().set({ poolSelection: ['spare'] });
+    // Ada cannot know yet that Bo has just placed it.
+    bo.commit([{ op: 'addClip', clip: { ...bo.get().clips.a, id: 'new', assetId: 'spare', start: 5000 } }]);
+    ada.commit([{ op: 'removeAsset', id: 'spare' }]);
+    vi.advanceTimersByTime(5000);
+    expect(said()).toEqual([]);
+  });
+
   it('is left to what says that the whole compound clip was removed', () => {
     const { ada, host, seq, pic } = together();
     enterSequence(host, seq, pic);
