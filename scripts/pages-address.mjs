@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * For the job in .github/workflows/ci.yml that publishes the free site: asks GitHub whether Pages is
+ * For the job in .github/workflows/ci.yml that builds the free site: asks GitHub whether Pages is
  * switched on for this repository and at which address, which is a different one in every fork.
  *
  * Writes `address=…` for the steps after it. Pages that are off are no failure: a fork that nobody
@@ -14,7 +14,7 @@ const { GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY, G
 const SWITCH_ON =
   'The free site was not published, because GitHub Pages is not set up for it. ' +
   'To publish it: open Settings, Pages, and choose "GitHub Actions" as the Source. ' +
-  'Then come back to this run and press "Re-run" on the job "Publish the free site" alone.';
+  'Then come back to this run and press "Re-run" on the job "Build the free site".';
 
 const answer = await fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/pages`, {
   headers: {

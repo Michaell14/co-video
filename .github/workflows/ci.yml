@@ -111,20 +111,19 @@ jobs:
       # that is here, once with none, so that the script fetches its own from nodejs.org.
       - run: pnpm try:share --from-nodejs-org
 
-  pages:
-    # The website, the editor that needs no server, and the scripts of the one line, on GitHub Pages.
+  site:
+    # The website, the editor that needs no server, and the scripts of the one line, for GitHub Pages.
     #
     # Whoever can publish here can change what every host's computer runs, so this happens only for
-    # what is on main, after the tests, and never for a pull request. It is a job of this workflow
-    # and not a workflow of its own that waits for this one: such a one goes by the name of the
-    # branch, and a fork can call its branch main as well.
+    # what is on main, after the tests, and never for a pull request. The job "share" is among those:
+    # nowhere else are the scripts tried on a Mac and on Windows. These are jobs of this workflow and
+    # not a workflow of its own that waits for this one: such a one goes by the name of the branch,
+    # and a fork can call its branch main as well.
     #
-    # All project pages of one GitHub account share one origin, and so the storage of the browser:
-    # another page of this account could read the projects and the links the editor keeps there. As
-    # long as the site has no domain of its own, no other repository of the account should have
-    # Pages switched on.
-    name: Publish the free site
-    needs: [check, e2e, smoke]
+    # The site is built here and published by the job after this one. What is installed for the build
+    # runs with no right to publish anything itself, neither now nor later.
+    name: Build the free site
+    needs: [check, e2e, smoke, share]
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
@@ -132,17 +131,11 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      pages: write
-      # How GitHub makes sure that the deployment comes from this workflow.
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    # One deployment at a time. A newer push to main ends this whole run, as for every other job (see
-    # the top): the site then stays as it was, and the newer run publishes it once its tests are through.
-    concurrency:
-      group: pages
-      cancel-in-progress: false
+      # To ask whether Pages is switched on, and at which address.
+      pages: read
+    outputs:
+      address: ${{ steps.site.outputs.address }}
+      artifact: github-pages-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -155,9 +148,10 @@ jobs:
       # From here on nothing happens while Pages is switched off. The notice on the run says what to
       # press.
       #
-      # Only GitHub's own actions run in this job: whoever can change an action it uses can publish.
-      # So pnpm comes from Corepack here, which Node brings along (the last to do so is Node 24), in
-      # the version package.json names. And nothing is taken from the cache other jobs write.
+      # Only GitHub's own actions run in these two jobs: whoever can change an action they use can
+      # change the site. So pnpm comes from Corepack here, which Node brings along (the last to do so
+      # is Node 24), in the version package.json names. And nothing is taken from the cache other jobs
+      # write.
       - uses: actions/setup-node@v4
         if: steps.site.outputs.address
         with:
@@ -171,17 +165,42 @@ jobs:
         env:
           ADDRESS: ${{ steps.site.outputs.address }}
       # The name says which attempt it is: the deployment refuses to choose between two of the same
-      # name, and pressing "Re-run" would make a second one.
+      # name, and pressing "Re-run" would make a second one. It is among the outputs, because the job
+      # below can be run again alone, and then takes what an earlier attempt has built.
       - uses: actions/upload-pages-artifact@v3
         if: steps.site.outputs.address
         with:
           name: github-pages-${{ github.run_attempt }}
           path: dist-hosted
+
+  pages:
+    # All project pages of one GitHub account share one origin, and so the storage of the browser:
+    # another page of this account could read the projects and the links the editor keeps there. As
+    # long as the site has no domain of its own, no other repository of the account should have
+    # Pages switched on.
+    name: Publish the free site
+    needs: site
+    if: needs.site.outputs.address
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      # How GitHub makes sure that the deployment comes from this workflow.
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    # One deployment at a time. A newer push to main ends this whole run, as for every other job (see
+    # the top): the site then stays as it was, and the newer run publishes it once its tests are through.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      # The one step of this job: whatever ran beside it could publish as well.
       - uses: actions/deploy-pages@v4
         id: deploy
-        if: steps.site.outputs.address
         with:
-          artifact_name: github-pages-${{ github.run_attempt }}
+          artifact_name: ${{ needs.site.outputs.artifact }}
 
   docker:
     name: Docker image builds and serves
