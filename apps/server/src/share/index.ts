@@ -1,4 +1,5 @@
 /** Process entry point of the share command: arguments, signals, the last line, the exit code. */
+import { existsSync } from 'node:fs';
 import { PlainError } from './arguments';
 import { ShareLog } from './log';
 import { Share, VERSION, helpText, homeOf, readArguments, say } from './share';
@@ -58,13 +59,13 @@ async function main(): Promise<void> {
   };
   // SIGHUP is the window being closed, on Windows as well. SIGBREAK is Ctrl+Break there. All of
   // this before the first word: from then on somebody may change their mind.
-  let first = 0;
+  let first = -Infinity;
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] as const) {
     process.on(signal, () => {
       // When a window is closed the system tells us, and the shell we were started from does so
       // as well. That is one wish, not somebody who has lost patience.
-      if (ending && Date.now() - first < SAME_SIGNAL_MS) return;
-      first = Date.now();
+      if (ending && performance.now() - first < SAME_SIGNAL_MS) return;
+      first = performance.now();
       end(0);
     });
   }
@@ -76,7 +77,11 @@ async function main(): Promise<void> {
     }
     // What fails while everything is being ended is ended already, or `stop` reports it.
     if (ending) return;
-    say(plain ?? texts.fileTrouble(err) ?? texts.brokeDown(messageOf(err), log.path));
+    say(
+      plain ??
+        texts.fileTrouble(err) ??
+        texts.brokeDown(messageOf(err), existsSync(log.path) ? log.path : null),
+    );
     end(1);
   };
   process.on('uncaughtException', breakDown);

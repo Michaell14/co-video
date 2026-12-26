@@ -26,6 +26,12 @@ const WAITS_S = [2, 5, 15, 30, 60, 120];
 /** An address that held for this long was no failure, whatever comes after it. */
 const STEADY_MS = 2 * 60_000;
 
+/**
+ * For how long something has lasted. The time of day would not do: it is put right while this runs,
+ * by hours when the computer had it wrong, and everything here would wait until it is back there.
+ */
+const now = (): number => performance.now();
+
 export interface KeeperOptions {
   tunnel: Tunnel;
   /** Tell the server under which address it is reached from now on. */
@@ -41,8 +47,11 @@ export interface KeeperOptions {
   onReady(address: string): void;
   /** The person's own address did not lead here in time. It stands all the same. Said once. */
   onUnreached(address: string): void;
-  /** There is no address, or the one there was has stopped working. Said once, until it works again. */
-  onTrouble(kind: 'none' | 'lost'): void;
+  /**
+   * There is no address, or the one there was has stopped working. Said once, until it works again.
+   * `why`: what the tunnel itself blames for it, when it does.
+   */
+  onTrouble(kind: 'none' | 'lost', why: string | null): void;
   onAsks(text: string): void;
 }
 
@@ -65,8 +74,8 @@ export class Keeper {
       this.announced = null;
       failures = heldMs >= STEADY_MS ? 0 : failures + 1;
       const wait = WAITS_S[Math.min(Math.max(failures - 1, 0), WAITS_S.length - 1)];
-      const until = Date.now() + wait * 1000;
-      while (!this.stopped && Date.now() < until) await this.pause(until - Date.now());
+      const until = now() + wait * 1000;
+      while (!this.stopped && now() < until) await this.pause(until - now());
     }
   }
 
@@ -79,19 +88,28 @@ export class Keeper {
   /** One tunnel from its start to its end. Resolves to how long its address has held. */
   private async keepOne(): Promise<number> {
     const { tunnel, setPublicUrl, leadsHere, isOnline } = this.options;
-    const said = { address: null as string | null, at: 0, ended: false, asked: '' };
+    const said = {
+      address: null as string | null,
+      at: 0,
+      ended: false,
+      asked: '',
+      why: null as string | null,
+    };
     let mine = true;
     const running = tunnel.start({
       address: (address) => {
         if (!mine || said.address === address) return;
         said.address = address;
-        said.at = Date.now();
+        said.at = now();
         this.wake();
       },
       asks: (text) => {
         if (!mine || said.asked === text) return;
         said.asked = text;
         this.options.onAsks(text);
+      },
+      blames: (text) => {
+        said.why = text;
       },
       ended: () => {
         said.ended = true;
@@ -103,22 +121,22 @@ export class Keeper {
     /** Over with this tunnel, for the reason given. */
     const giveUp = async (kind: 'none' | 'lost'): Promise<number> => {
       mine = false;
-      if (!this.stopped) this.complain(kind);
+      if (!this.stopped) this.complain(kind, said.why);
       setPublicUrl(null);
       await running.stop();
-      return heldSince === null ? 0 : Date.now() - heldSince;
+      return heldSince === null ? 0 : now() - heldSince;
     };
 
     for (;;) {
       // Until an address leads here.
-      let since = Date.now();
+      let since = now();
       let address: string | null = null;
       let reached = true;
       while (address === null) {
         if (this.stopped || said.ended) return giveUp(heldSince === null ? 'none' : 'lost');
         // While the person is asked for something, the time that takes is theirs.
-        if (said.asked && said.address === null) since = Date.now();
-        if (Date.now() - since > READY_MS) {
+        if (said.asked && said.address === null) since = now();
+        if (now() - since > READY_MS) {
           // Starting it again is what helps a tunnel. The person's own address has nothing to start.
           if (tunnel.restartable || said.address === null)
             return giveUp(heldSince === null ? 'none' : 'lost');
@@ -126,7 +144,7 @@ export class Keeper {
           reached = false;
           break;
         }
-        const settled = said.address !== null && Date.now() - said.at >= tunnel.settleMs;
+        const settled = said.address !== null && now() - said.at >= tunnel.settleMs;
         if (said.address !== null && settled) {
           const candidate = said.address;
           setPublicUrl(candidate);
@@ -135,7 +153,7 @@ export class Keeper {
         if (address === null && !this.stopped && !said.ended) await this.pause(ATTEMPT_MS);
       }
       if (this.stopped) return giveUp('lost');
-      heldSince ??= Date.now();
+      heldSince ??= now();
       if (reached) this.announce(address);
       else {
         // That says all there is to say about this trouble, until it is over.
@@ -145,19 +163,22 @@ export class Keeper {
 
       // As long as it does.
       let misses = 0;
-      let last = Date.now();
+      let last = now();
+      let lastDate = Date.now();
       while (said.address === address) {
         // Looked at before the pause as well: it may have ended while the address was asked.
         if (!this.stopped && !said.ended) await this.pause(CHECK_MS);
         if (this.stopped || said.ended) return giveUp('lost');
         if (said.address !== address) break;
-        // Woken for another reason.
-        if (Date.now() - last < CHECK_MS) continue;
+        // Woken for another reason. A timer may be early by a moment.
+        if (now() - last < CHECK_MS - 100) continue;
         // A computer that slept all night has an address that did not answer all night. It is
         // given as long as any other to come back, so neither the misses from before count nor
-        // the one there may be right after waking.
-        const slept = Date.now() - last > SLEPT_MS;
-        last = Date.now();
+        // the one there may be right after waking. On some systems only the time of day goes on
+        // while the computer sleeps. When that was put right instead, a few misses are forgiven.
+        const slept = Math.max(now() - last, Math.abs(Date.now() - lastDate)) > SLEPT_MS;
+        last = now();
+        lastDate = Date.now();
         if (await leadsHere(address)) {
           misses = 0;
           this.announce(address);
@@ -168,7 +189,7 @@ export class Keeper {
           if (misses >= MISSES && tunnel.restartable) return giveUp('lost');
           if (misses === MISSES) {
             this.announced = null;
-            this.complain('lost');
+            this.complain('lost', said.why);
           }
         }
       }
@@ -182,10 +203,10 @@ export class Keeper {
     this.options.onReady(address);
   }
 
-  private complain(kind: 'none' | 'lost'): void {
+  private complain(kind: 'none' | 'lost', why: string | null): void {
     if (this.complained) return;
     this.complained = true;
-    this.options.onTrouble(kind);
+    this.options.onTrouble(kind, why);
   }
 
   /** Resolves after `ms`, or earlier when something has happened. */

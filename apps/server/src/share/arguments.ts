@@ -86,7 +86,7 @@ export function readArguments(argv: readonly string[]): ShareArguments {
     editor = editorAddress(editor);
     if (editor === null) {
       throw new PlainError(
-        '--editor needs the address of a hosted editor that begins with https://, or "own".',
+        '--editor needs the address of a hosted editor that begins with https://,\nor "own".',
       );
     }
   }
@@ -96,7 +96,7 @@ export function readArguments(argv: readonly string[]): ShareArguments {
     url = serverOrigin(values.url);
     if (url === null) {
       throw new PlainError(
-        '--url needs the web address at which others reach this computer: https:// and a name, with nothing after it.',
+        '--url needs the web address at which others reach this computer:\nhttps:// and a name, with nothing after it.',
       );
     }
     if (values.tunnel !== undefined && values.tunnel !== 'none') {

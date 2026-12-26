@@ -142,8 +142,10 @@ describe('sharing on this computer alone', () => {
     const program = share(args, { HOME: dir, TANDEM_HOME: home, PATH: '' }, join(app, 'share.mjs'));
     await program.says('To stop sharing');
     expect(program.output.startsWith('Starting. The first time this can take a minute.\n')).toBe(true);
-    expect(program.output).toContain('1. Copy this into the browser you edit in, and press Connect there.');
-    expect(program.output).toContain('links only work on this computer');
+    expect(program.output).toContain(
+      '1. Copy this into the browser you edit in. Press Connect if it asks you to.',
+    );
+    expect(program.output).toContain('Links only work on this computer');
 
     const { address, words } = connectLink(program.output);
     expect(address).toBe(`${EDITOR}#/connect`);
@@ -162,6 +164,7 @@ describe('sharing on this computer alone', () => {
     const nonce = newNonce();
     const answer = await fetch(`${local}/api/identity`, {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ address: local, nonce }),
     });
     expect(await checkIdentity(await answer.json(), local, nonce)).toBe(words.v);
@@ -293,7 +296,7 @@ describe.skipIf(windows)('bad luck', { concurrent: true }, () => {
     const project = (await (await create(port, k)).json()) as { id: string; token: string };
     const client = await new TestClient(api.wsUrl(project.id, 'project', project.token)).whenSynced();
     client.doc.getText('script').insert(0, 'A film. '.repeat(10_000));
-    await program.says('Changes to your projects cannot be saved on this computer at the moment: EFBIG');
+    await program.says('Changes to your projects cannot be saved on this computer at the moment:\nEFBIG');
     // It is tried every few seconds, and said once.
     await new Promise((resolve) => setTimeout(resolve, 3000));
     expect(program.output.split('cannot be saved')).toHaveLength(2);
@@ -449,6 +452,27 @@ describe('sharing from a clone', () => {
     expect((await rawGet(local, '/app/')).headers.location).toBe(EDITOR);
     expect((await rawGet(local, '/')).headers.location).toBe(`${EDITOR}#/shared`);
     await hosted.end('SIGKILL');
+
+    // A disk without room for the files of the projects. It is said once, not with every attempt.
+    const full = run(process.execPath, [join(dist, 'share.js'), ...args], {
+      env: { ...env, KEEP_FREE_BYTES: String(Number.MAX_SAFE_INTEGER) },
+      cwd: dir,
+    });
+    await full.says('To stop sharing');
+    const project = (await (await create(port, words.k)).json()) as { id: string; token: string };
+    const api = new Api(local);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await api.fetch(`/api/projects/${project.id}/media/asset_one`, {
+        method: 'PUT',
+        token: project.token,
+        headers: { 'Upload-Offset': '0', 'Upload-Length': '4' },
+        body: 'film',
+      });
+      expect(res.status).toBe(507);
+    }
+    await full.says('There is not enough room on your disk');
+    expect(full.output.split('There is not enough room')).toHaveLength(2);
+    await full.end('SIGKILL');
   });
 
   it('has an editor of its own only there', async () => {
@@ -491,7 +515,9 @@ describe('an address of one’s own (--url)', () => {
     delete env.DISPLAY;
     // A clock on which a minute is over in three seconds.
     const quick = `const { setTimeout: wait, Date: { now } } = globalThis, from = now();
+      const steady = performance.now.bind(performance), begun = steady();
       Date.now = () => from + (now() - from) * 20;
+      performance.now = () => begun + (steady() - begun) * 20;
       globalThis.setTimeout = (after, ms, ...more) => wait(after, ms / 20, ...more);`;
     env.NODE_OPTIONS += ` --import=data:text/javascript,${encodeURIComponent(quick)}`;
     const program = share(['--url', own, '--port', String(port)], env);
@@ -501,15 +527,16 @@ describe('an address of one’s own (--url)', () => {
         "Starting. The first time this can take a minute.
         Looking whether your web address leads here. This can take a minute.
 
-        Your web address (--url) could not be reached from this computer. Your friends may still reach
-        it: many routers do not lead back in to their own address. Ask one of them to try.
-        If it does not open for them either: it has to pass everything on to http://127.0.0.1:PORT,
-        WebSockets included.
+        Your web address (--url) could not be reached from this computer. Your friends
+        may still reach it: many routers do not lead back in to their own address. Ask
+        one of them to try.
+        If it does not open for them either: it has to pass everything on to
+        http://127.0.0.1:PORT, WebSockets included.
 
         Tandem is sharing from this computer.
 
-        1. Copy this into the browser you edit in, and press Connect there.
-        2. Press Share in the editor. The link for your friends comes from there.
+        1. Copy this into the browser you edit in. Press Connect if it asks you to.
+        2. In your project, press Share. The link for your friends comes from there.
 
         This is your key: do not send it to anyone.
         THE LINK
@@ -559,8 +586,8 @@ describe.skipIf(windows)('sharing through cloudflared', { concurrent: true }, ()
 
       Tandem is sharing from this computer.
 
-      1. A page has opened in your browser. Press Connect there.
-      2. Press Share in the editor. The link for your friends comes from there.
+      1. A page has opened in your browser. Press Connect if it asks you to.
+      2. In your project, press Share. The link for your friends comes from there.
 
       No page, or the wrong browser? Copy this into the browser you edit in.
       It is your key: do not send it to anyone.
@@ -760,6 +787,16 @@ describe.skipIf(windows)('getting cloudflared', { concurrent: true }, () => {
     expect(renewed.output).toContain('It could not be checked further this time.');
     await renewed.end('SIGTERM');
     expect(Date.now() - (await stat(ours)).mtimeMs).toBeLessThan(60_000);
+
+    // One that came along from a computer of another kind does not run here, and is got again.
+    await writeFile(ours, Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 1]));
+    const moved = share(['--port', String(port)], env);
+    expect(await moved.end()).toBe(1);
+    expect(moved.output).toContain('there is nobody here to ask');
+    const again = share(['--port', String(port), '--yes'], env);
+    await again.says('To stop sharing');
+    expect(again.output).toContain('Downloading cloudflared...');
+    await again.end('SIGTERM');
   });
 
   it('keeps nothing of a file that is not the published one', async () => {

@@ -1,4 +1,5 @@
 /** Finding programs on this computer. */
+import { spawn } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 
@@ -41,4 +42,29 @@ export function findProgram(
     .filter((folder) => paths.isAbsolute(folder));
   const found = [...folders.map((folder) => paths.join(folder, file)), ...others].find(isProgram);
   return found ?? null;
+}
+
+/** Long enough for any program to say its version. One that takes longer has at least started. */
+const SAYS_VERSION_MS = 10_000;
+
+/** Whether a program is one for this computer: it says its version when it is asked. */
+export function runsHere(file: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    // Refused with an exception or by an event, or handed to a shell that makes nothing of it.
+    try {
+      const child = spawn(file, ['--version'], { stdio: 'ignore', windowsHide: true });
+      const patience = setTimeout(() => {
+        child.kill('SIGKILL');
+        resolve(true);
+      }, SAYS_VERSION_MS);
+      const done = (runs: boolean): void => {
+        clearTimeout(patience);
+        resolve(runs);
+      };
+      child.on('error', () => done(false));
+      child.on('exit', (code) => done(code === 0));
+    } catch {
+      resolve(false);
+    }
+  });
 }

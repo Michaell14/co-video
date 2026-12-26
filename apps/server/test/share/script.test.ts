@@ -485,7 +485,7 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     for (const refused of [pipe(shell, ['--port', '9000']), await file(shell, ['--port', '9000'])]) {
       expect(await refused.end()).toBe(1);
       expect(refused.output).toBe(
-        'Tandem needs Node.js, and there is nobody here to ask whether it may be downloaded.\n' +
+        'Tandem needs Node.js, and there is nobody here to ask whether it may be\ndownloaded.\n' +
           `To allow it: ${again} --yes\nThe options you have given go behind that.\n`,
       );
     }
@@ -679,7 +679,7 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
       expect(await refused.end()).toBe(1);
       expect(refused.output).toBe(words);
     };
-    const own = 'Install Node.js 20 or newer yourself (https://nodejs.org), then start this again.\n';
+    const own = 'Install Node.js 20 or newer yourself (https://nodejs.org), then try again.\n';
     const uname = (name: string, kind: string): Promise<void> => program('uname', unameOf(name, kind));
     await uname('Linux', 'armv7l');
     await says(`This script has no Node.js for this kind of computer (armv7l).\n${own}`);
@@ -687,7 +687,7 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     await says(`This script has no Node.js for this kind of system (FreeBSD).\n${own}`);
     await uname('MINGW64_NT-10.0', 'x86_64');
     await says(
-      'This is the line for Mac and Linux. On Windows, open PowerShell and enter this one:\n' +
+      'This is the line for Mac and Linux. On Windows, open PowerShell and enter\nthis one:\n' +
         `  irm ${site}/share.ps1 | iex\n`,
     );
     await uname('Linux', 'aarch64');
@@ -697,7 +697,7 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     await program('ldd', 'echo "musl libc (x86_64)" >&2; exit 1');
     await says(
       'The Node.js from nodejs.org does not run on this system (musl).\n' +
-        'Install the one of your system, version 20 or newer, then start this again. On Alpine Linux:\n' +
+        'Install the one of your system, version 20 or newer, then start this again.\nOn Alpine Linux:\n' +
         '  apk add nodejs\n',
     );
     expect(asked).toEqual([]);
@@ -778,7 +778,7 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     internet.set(APP, `${'//\n'.repeat(1000)}${TANDEM}`);
     const full = ['/bin/sh', '-c', `trap '' XFSZ; ulimit -f 1; exec "$@"`, 'sh', ...shell];
     const words =
-      'What was downloaded could not be written to the disk. Is it full? Make some room, and start\nthis again.\n';
+      'What was downloaded could not be written to the disk. Is it full? Make some\nroom, and start this again.\n';
     const noNode = pipe(full, ['--yes']);
     expect(await noNode.end()).toBe(1);
     expect(noNode.output).toBe(`Downloading Node.js...\n${words}`);
@@ -830,7 +830,7 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
       for (const started of [pipe(shell, ['--yes']), pipe([...shell, '-f'], ['--yes'])]) {
         expect(await started.end(), place).toBe(1);
         expect(started.output).toBe(
-          `There are other things in ${name} already, and Tandem needs a folder of its own.\n` +
+          `There are other things in ${name} already,\nand Tandem needs a folder of its own.\n` +
             'Set TANDEM_HOME to one that is empty, or that does not exist yet.\n',
         );
       }
@@ -985,7 +985,7 @@ describe.concurrent.each(SHELLS)('share.sh with $name', ({ shell }) => {
     expect(await refused.end()).toBe(1);
     // The line to start it again is one that works here.
     const again = `${only === 'curl' ? 'curl -fsSL' : 'wget -qO-'} ${site}/share.sh | sh -s --`;
-    expect(refused.output).toMatch(/there is nobody here to ask .*\nTo allow it: .* --yes\n$/);
+    expect(refused.output).toMatch(/there is nobody here to ask .*\ndownloaded\.\nTo allow it: .* --yes\n$/);
     expect(refused.output).toContain(`To allow it: ${again} --yes\n`);
 
     internet.set(ARCHIVE, cutOff(nodeArchive()));
@@ -1068,8 +1068,8 @@ exec ${quoted(system('wget')!)} "$@"`,
     const alone = await snap(TOOLS.replace('curl', ''));
     expect(alone.code).toBe(1);
     expect(alone.started.output).toBe(
-      'The curl of this computer came as a snap, and may not write where Tandem is kept. Install\n' +
-        'another one (sudo apt install curl), then start this again.\n',
+      'The curl of this computer came as a snap, and may not write where Tandem is\n' +
+        'kept. Install another one (sudo apt install curl), then start this again.\n',
     );
     expect(await readdir(alone.userHome)).toEqual([]);
     if (!system('wget')) return;
@@ -1093,7 +1093,7 @@ exec ${quoted(system('wget')!)} "$@"`,
     const program = pipe(shell, ['--yes']);
     expect(await program.end()).toBe(1);
     expect(program.output).toBe(
-      'This copy of the script does not know its site. Get it from there, or set TANDEM_SITE.\n',
+      'This copy of the script does not know its site. Get it from there, or set\nTANDEM_SITE.\n',
     );
     expect(asked).toEqual([]);
     expect(await readdir(userHome)).toEqual([]);
@@ -1256,10 +1256,10 @@ describe.concurrent.each(python ? SHELLS : [])('share.sh in a terminal, with $na
   const FOR_BOTH = (folder: string): string => `
 Tandem needs two programs, once. Both are free and need no account:
 - Node.js, which runs it, from nodejs.org. About 50 MB.
-- cloudflared, from Cloudflare. It gives this computer a web address that your friends can
-  open. About 40 MB.
-While you share, what you and your friends send each other passes through Cloudflare, under
-its terms: https://www.cloudflare.com/website-terms/
+- cloudflared, from Cloudflare. It gives this computer a web address that your
+  friends can open. About 40 MB.
+While you share, what you and your friends send each other passes through
+Cloudflare, under its terms: https://www.cloudflare.com/website-terms/
 
 Everything goes into ${folder}, your projects as well.
 Nothing else on your computer changes. To remove it later, delete that folder.
@@ -1268,8 +1268,8 @@ Download them? Press Enter for yes, or type n for no: `;
     folder: string,
     where = `Everything goes into ${folder}, your projects as well.`,
   ): string => `
-Tandem needs one more program, once: Node.js, which runs it. It is free, needs no account
-and comes from nodejs.org. About 50 MB.
+Tandem needs one more program, once: Node.js, which runs it.
+It comes from nodejs.org, is free and needs no account. About 50 MB.
 
 ${where}
 Nothing else on your computer changes. To remove it later, delete that folder.
@@ -1306,8 +1306,8 @@ Download it? Press Enter for yes, or type n for no: `;
     expect(await window.end()).toBe(code);
     if (code === 1) {
       expect(shown()).toContain(
-        '\nNothing was downloaded. You can install Node.js yourself (https://nodejs.org), and then\n' +
-          'start this again.\n',
+        '\nNothing was downloaded. You can install Node.js yourself (https://nodejs.org),\n' +
+          'and then start this again.\n',
       );
     }
     expect(asked).toEqual(['/site/share.sh']);

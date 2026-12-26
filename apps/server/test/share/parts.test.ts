@@ -1,7 +1,8 @@
 /** The parts of the share command by themselves, and what it does on systems other than this one. */
 import { createServer, isIP } from 'node:net';
 import type { AddressInfo } from 'node:net';
-import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import files, { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -9,7 +10,12 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { PlainError, editorAddress, readArguments } from '../../src/share/arguments';
 import { askYes } from '../../src/share/ask';
 import { browserOpener, openBrowser } from '../../src/share/browser';
-import { cloudflaredEnvironment, prepareCloudflared, quickTunnelAddress } from '../../src/share/cloudflared';
+import {
+  cloudflareTunnel,
+  cloudflaredEnvironment,
+  prepareCloudflared,
+  quickTunnelAddress,
+} from '../../src/share/cloudflared';
 import type { PrepareOptions } from '../../src/share/cloudflared';
 import { cloudflaredAsset, fileFromTar } from '../../src/share/download';
 import { loadCreateKey, openHome, swapLastAddress } from '../../src/share/home';
@@ -18,6 +24,7 @@ import { findProgram } from '../../src/share/programs';
 import { LANDMARKS, freshLookup, isOnline } from '../../src/share/reach';
 import { funnelAddress, tailscaleFunnel, tailscalePage } from '../../src/share/tailscale';
 import * as texts from '../../src/share/texts';
+import type { TunnelEvents } from '../../src/share/tunnel';
 import { startProgram } from '../../src/share/tunnel';
 import { removeTempDirs, tempDir } from '../helpers';
 import { tarWith } from './standin';
@@ -138,7 +145,32 @@ describe('what the system refuses', () => {
       expect(texts.fileTrouble(other)).toBeNull();
     }
     expect(texts.cannotSave(refusal('ENOSPC'))).toContain('The disk is full');
-    expect(texts.cannotSave(refusal('EIO'))).toContain('at the moment: EIO: words');
+    expect(texts.cannotSave(refusal('EIO'))).toContain('at the moment:\nEIO: words');
+  });
+
+  it('is asked of the system again where Node only says that a folder is not there', async () => {
+    // As on a disk that is only for reading. The whole path at once: ENOENT, whatever the reason.
+    const dir = await tempDir();
+    const mkdirs = vi.spyOn(files, 'mkdir').mockImplementation((path, options) => {
+      const whole = (options as { recursive: boolean }).recursive;
+      return Promise.reject(refusal(whole ? 'ENOENT' : 'EROFS', String(path)));
+    });
+    syncBuiltinESMExports();
+    try {
+      for (const make of [
+        () => openHome({ TANDEM_HOME: join(dir, 'a/b') }),
+        () => loadCreateKey(join(dir, 'a/b'), false),
+      ]) {
+        const err: unknown = await make().then(
+          () => null,
+          (reason: unknown) => reason,
+        );
+        expect(texts.fileTrouble(err)).toContain(`Tandem may not write to ${join(dir, 'a')}\n`);
+      }
+    } finally {
+      mkdirs.mockRestore();
+      syncBuiltinESMExports();
+    }
   });
 
   it('is a port now and then, and the one that is proposed is far from it', () => {
@@ -146,6 +178,48 @@ describe('what the system refuses', () => {
     expect(texts.portForbidden(80, line)).toContain('the line --port 8080');
     expect(texts.portForbidden(8788, line)).toContain('the line --port 10788');
     expect(texts.portForbidden(65_535, line)).toContain('the line --port 63535');
+  });
+});
+
+describe('a text', () => {
+  it('has no line that a window of 80 columns would break', () => {
+    const again = (options: string) => `node share.mjs ${options}`;
+    const error = Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO', path: '/x' });
+    const all: Record<string, unknown[]> = {
+      stoppedBadly: ['/log'],
+      brokeDown: ['It broke.', '/log'],
+      fileTrouble: [{ ...error, code: 'EROFS' }],
+      cannotSave: [{ ...error, code: 'ENOSPC' }],
+      noAddressYet: ['/log'],
+      addressLost: ['/log', texts.WRONG_CLOCK],
+      ownAddressUnreached: [8788],
+      ownAddressSilent: [8788],
+      askForCloudflared: ['/home/someone/.tandem/bin'],
+      nobodyToAsk: [again],
+      otherWays: ['linux', again],
+      noCloudflared: ['freebsd', 'x64', again],
+      noDownload: ['win32', again],
+      tailscaleAsks: ['https://login.tailscale.com/x'],
+      runsAlready: [8788],
+      serverRunsAlready: [8788],
+      runsSilently: [8788],
+      portTaken: [8788, again],
+      portForbidden: [8788, again],
+      help: [{ port: 8788, data: '~/.tandem/data', editor: 'https://a.example/app/' }],
+    };
+    const steps = {
+      link: 'https://a.example/#/connect',
+      opened: true,
+      changed: true,
+      local: true,
+      ownEditor: true,
+    };
+    const said = [texts.steps(steps), texts.steps({ ...steps, opened: false })];
+    for (const [name, text] of Object.entries(texts)) {
+      if (typeof text === 'string') said.push(text);
+      else if (name !== 'steps') said.push(String((text as (...args: unknown[]) => unknown)(...all[name])));
+    }
+    expect(said.flatMap((text) => text.split('\n')).filter((line) => line.length > 79)).toEqual([]);
   });
 });
 
@@ -375,10 +449,13 @@ describe('cloudflared', () => {
     await expect(prepareCloudflared(given)).rejects.toThrow('There are other ways:');
     expect(question.replace(given.home.bin, '<folder>')).toMatchInlineSnapshot(`
       "
-      Tandem needs one more program, once: cloudflared. It gives this computer a web address that your
-      friends can open. It is free, needs no account and comes from Cloudflare. It takes about 40 MB in
-      <folder>. While you share, what you and your friends send each other passes through Cloudflare,
-      under its terms: https://www.cloudflare.com/website-terms/
+      Tandem needs one more program, once: cloudflared, from Cloudflare.
+      It gives this computer a web address that your friends can open.
+      It is free and needs no account. About 40 MB.
+      While you share, what you and your friends send each other passes through
+      Cloudflare, under its terms: https://www.cloudflare.com/website-terms/
+
+      It goes into <folder>
       Download it? Press Enter for yes, or type n for no: "
     `);
     for (const [platform, words] of [
@@ -403,6 +480,25 @@ describe('cloudflared', () => {
     expect(said('INF Requesting new quick Tunnel on trycloudflare.com...')).toBeNull();
     expect(said('see https://www.cloudflare.com/website-terms/')).toBeNull();
     expect(said('https://a.trycloudflare.com.evil.example/')).toBeNull();
+  });
+
+  it.skipIf(windows)('says when the clock of the computer is what is in its way', async () => {
+    const dir = await tempDir();
+    const file = join(dir, 'cloudflared');
+    const said =
+      'ERR failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel": tls: failed to ' +
+      'verify certificate: x509: certificate has expired or is not yet valid: current time ' +
+      '2019-01-01T00:00:00Z is before 2025-11-02T00:00:00Z';
+    await writeFile(file, `#!/bin/sh\necho '${said}' >&2\n`, { mode: 0o755 });
+    const home = await openHome({ TANDEM_HOME: join(dir, 'home') });
+    const events = { address: vi.fn(), asks: vi.fn(), blames: vi.fn() };
+    await new Promise<void>((ended) => {
+      const given: TunnelEvents = { ...events, ended };
+      const log = new ShareLog(home.log);
+      cloudflareTunnel(file, { port: 1, home, env: process.env, log }).start(given);
+    });
+    expect(events.blames.mock.calls).toEqual([[texts.WRONG_CLOCK]]);
+    expect(events.address).not.toHaveBeenCalled();
   });
 
   it('is not turned into another tunnel by what is set for that one', () => {
@@ -446,6 +542,7 @@ exec sleep 60
       const running = tunnel.start({
         address: (found) => void running.stop().then(() => resolve(found)),
         asks: (text) => said.push(text),
+        blames: (text) => said.push(text),
         ended: () => said.push('ended'),
       });
     });

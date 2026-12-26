@@ -44,7 +44,7 @@ function play({ restartable = true, settleMs = 0 }: Partial<Tunnel> = {}) {
     isOnline: () => Promise.resolve(world.online),
     onReady: (address) => happened.push(`ready ${address}`),
     onUnreached: (address) => happened.push(`unreached ${address}`),
-    onTrouble: (kind) => happened.push(`trouble ${kind}`),
+    onTrouble: (kind, why) => happened.push(`trouble ${kind}${why === null ? '' : `, ${why}`}`),
     onAsks: (text) => happened.push(`asks ${text}`),
   });
   void keeper.run();
@@ -108,6 +108,14 @@ describe('an address', () => {
     game.tunnel.address(SECOND);
     await seconds(0);
     expect(game.since()).toEqual([`public ${SECOND}`, `ready ${SECOND}`]);
+  });
+
+  it('that there is none of is said with what the tunnel blames for it', async () => {
+    const game = play();
+    game.tunnel.blames('the clock');
+    game.tunnel.ended();
+    await seconds(0);
+    expect(game.since()).toEqual(['start', 'trouble none, the clock', 'stop']);
   });
 
   it('is waited for as long as the person is asked for something', async () => {
@@ -254,6 +262,29 @@ describe('an address that stops answering', () => {
     expect(game.since()).toEqual([]);
     await seconds(15);
     expect(game.since()).toEqual(['trouble lost', 'public null', 'stop']);
+  });
+
+  it('is watched as before when the clock of the computer is put back', async () => {
+    const game = await playing();
+    await seconds(20);
+    vi.setSystemTime(Date.now() - 5 * 3600 * 1000);
+    await seconds(25);
+    const { asked } = game.world;
+    await seconds(60);
+    expect(game.world.asked).toBe(asked + 4);
+    game.world.leadsHere = false;
+    await seconds(15 * 8);
+    expect(game.since()).toEqual(['trouble lost', 'public null', 'stop']);
+    // Nor does it wait for hours before it tries again.
+    vi.setSystemTime(Date.now() - 5 * 3600 * 1000);
+    await seconds(2);
+    expect(game.since()).toEqual(['start']);
+    // The minute of an address that never leads here is a minute, too.
+    game.tunnel.address(SECOND);
+    await seconds(20);
+    vi.setSystemTime(Date.now() - 5 * 3600 * 1000);
+    await seconds(43);
+    expect(game.since()).toEqual([`public ${SECOND}`, 'public null', 'stop']);
   });
 
   it('is only waited for when it is the person’s own', async () => {

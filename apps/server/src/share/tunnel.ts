@@ -13,6 +13,8 @@ export interface TunnelEvents {
   address(address: string): void;
   /** The person has to do something first, said in `text`. Waiting for that takes as long as it takes. */
   asks(text: string): void;
+  /** What it says points to a reason why there is no address, and `text` is something to do about it. */
+  blames(text: string): void;
   /** It has ended by itself, or could not be started at all. */
   ended(): void;
 }

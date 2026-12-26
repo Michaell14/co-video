@@ -127,7 +127,8 @@ export class Share {
   private server: Promise<TandemServer> | null = null;
   private keeper: Keeper | null = null;
   private stopping = false;
-  private warnedAt = -Infinity;
+  /** When each warning was said last. */
+  private readonly warnedAt = new Map<string, number>();
 
   constructor(
     private readonly args: ShareArguments,
@@ -179,7 +180,8 @@ export class Share {
         // Only where something adds the visitor's address for certain. Elsewhere a visitor could
         // write that header, and be somebody else to every limit with each request.
         trustProxy: args.url === null ? args.tunnel !== 'none' : args.behindProxy,
-        onSaveFailed: (err) => this.warnUnsaved(err),
+        onSaveFailed: (err) => this.warn('unsaved', texts.cannotSave(err)),
+        onNoRoom: () => this.warn('room', texts.NO_ROOM),
       });
     };
     try {
@@ -259,9 +261,9 @@ export class Share {
         isOnline: () => isOnline(),
         onReady: (address) => announce(address, true),
         onUnreached: (address) => announce(address, false),
-        onTrouble: (kind) => {
+        onTrouble: (kind, why) => {
           if (args.url !== null) say(texts.ownAddressSilent(server.port));
-          else say(kind === 'none' ? texts.noAddressYet(log.path) : texts.addressLost(log.path));
+          else say(kind === 'none' ? texts.noAddressYet(log.path, why) : texts.addressLost(log.path, why));
         },
         onAsks: say,
       });
@@ -296,10 +298,11 @@ export class Share {
   }
 
   /** Said once, and again when it still is so after some time: it is tried every few seconds. */
-  private warnUnsaved(err: unknown): void {
-    if (Date.now() - this.warnedAt < WARN_AGAIN_MS) return;
-    this.warnedAt = Date.now();
-    say(texts.cannotSave(err));
+  private warn(about: 'unsaved' | 'room', text: string): void {
+    const now = performance.now();
+    if (now - (this.warnedAt.get(about) ?? -Infinity) < WARN_AGAIN_MS) return;
+    this.warnedAt.set(about, now);
+    say(text);
   }
 
   /** End the tunnel and the server. Rejects when something could not be saved. */

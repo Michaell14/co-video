@@ -1,11 +1,11 @@
 /** The folder the share command keeps its things in: `~/.tandem`, or `TANDEM_HOME`. */
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdir } from 'node:fs/promises';
+import { chmod, mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { isCreateKey } from '@tandem/core';
 import { loadOrCreatePrivateFile } from '../auth';
-import { atomicWrite, readFileIfExists } from '../util';
+import { atomicWrite, errorCode, readFileIfExists } from '../util';
 import { PlainError } from './arguments';
 
 export interface Home {
@@ -28,13 +28,33 @@ export function homeOf(env: NodeJS.ProcessEnv): Home {
   };
 }
 
+/** Make a folder that only its owner may look into, unless it is there. */
+async function makeFolder(path: string): Promise<void> {
+  const make = (dir: string, recursive: boolean) => mkdir(dir, { recursive, mode: 0o700 });
+  try {
+    await make(path, true);
+  } catch (err) {
+    if (errorCode(err) !== 'ENOENT') throw err;
+    // Node looks at a disk that is only for reading, and says that the folder is not there. By
+    // itself the first one that is missing brings the reason of the system.
+    let missing = path;
+    while (dirname(missing) !== missing && !(await stat(dirname(missing)).catch(() => null))) {
+      missing = dirname(missing);
+    }
+    await make(missing, false).catch((reason: unknown) => {
+      if (errorCode(reason) !== 'EEXIST') throw reason;
+    });
+    await make(path, true);
+  }
+}
+
 /**
  * Make the folder, unless it is there. Projects, keys and logs of one person are in it, so nobody
  * else on this computer has business there.
  */
 export async function openHome(env: NodeJS.ProcessEnv): Promise<Home> {
   const home = homeOf(env);
-  await mkdir(home.dir, { recursive: true, mode: 0o700 });
+  await makeFolder(home.dir);
   // `~/.tandem` is ours, whoever made it. A folder that somebody named and that was there before may
   // hold more than ours, and others may work in it: its rights are the person's own choice. What must
   // stay secret in there is closed to others file by file.
@@ -51,7 +71,7 @@ const newCreateKey = (): Buffer => Buffer.from(randomBytes(32).toString('base64u
 export async function loadCreateKey(dataDir: string, renew: boolean): Promise<string> {
   // With `--data` it may be where others on this computer can look in. Closed to them when it is
   // made here; the rights of a folder that is there already are the person's own choice.
-  await mkdir(dataDir, { recursive: true, mode: 0o700 });
+  await makeFolder(dataDir);
   const path = join(dataDir, 'create-key');
   if (renew) await atomicWrite(path, newCreateKey(), 0o600);
   const key = (await loadOrCreatePrivateFile(path, newCreateKey)).toString('utf8').trim();

@@ -5,7 +5,7 @@ import { PlainError } from './arguments';
 import { WrongFileError, cloudflaredAsset, downloadCloudflared } from './download';
 import type { Home } from './home';
 import type { ShareLog } from './log';
-import { findProgram, isProgram } from './programs';
+import { findProgram, isProgram, runsHere } from './programs';
 import * as texts from './texts';
 import { startProgram } from './tunnel';
 import type { Tunnel } from './tunnel';
@@ -61,7 +61,8 @@ export async function prepareCloudflared(options: PrepareOptions): Promise<strin
 
   const ours = join(home.bin, platform === 'win32' ? 'cloudflared.exe' : 'cloudflared');
   const asset = cloudflaredAsset(platform, arch);
-  if (isProgram(ours)) {
+  // Ours may have come along with the whole folder from another computer, of another kind.
+  if (isProgram(ours) && (await runsHere(ours))) {
     const age = Date.now() - (await stat(ours)).mtimeMs;
     if (age > RENEW_AFTER_MS && asset) {
       say(texts.RENEWING);
@@ -122,6 +123,8 @@ export function cloudflareTunnel(
         env: cloudflaredEnvironment(env),
         log,
         onLine(line) {
+          if (/x509: certificate has expired or is not yet valid/.test(line))
+            events.blames(texts.WRONG_CLOCK);
           // Only the first, as it keeps that one for as long as it runs. Its later lines are about
           // requests, and what a visitor put into one must not become the address of this computer.
           const address = known ? null : quickTunnelAddress(line);

@@ -65,8 +65,8 @@ download() {
   ended=$!
   # The code that says that the file could not be written. Its folder was made a moment ago.
   if [ "$code" = "$no_room" ]; then
-    fail 'What was downloaded could not be written to the disk. Is it full? Make some room, and start' \
-      'this again.'
+    fail 'What was downloaded could not be written to the disk. Is it full? Make some' \
+      'room, and start this again.'
   fi
   # wget cannot be told where not to go. But it has written down where it was sent.
   if [ "$loader" = wget ]; then
@@ -125,14 +125,14 @@ is_node() {
 
 # Sets `target` to what nodejs.org calls this kind of computer, or says why there is nothing.
 find_target() {
-  own='Install Node.js 20 or newer yourself (https://nodejs.org), then start this again.'
+  own='Install Node.js 20 or newer yourself (https://nodejs.org), then try again.'
   system=$(uname -s)
   machine=$(uname -m)
   case $system in
     Darwin) system=darwin ;;
     Linux) system=linux ;;
     MINGW* | MSYS* | CYGWIN*)
-      fail 'This is the line for Mac and Linux. On Windows, open PowerShell and enter this one:' \
+      fail 'This is the line for Mac and Linux. On Windows, open PowerShell and enter' 'this one:' \
         "  irm $site/share.ps1 | iex"
       ;;
     *) fail "This script has no Node.js for this kind of system ($system)." "$own" ;;
@@ -152,7 +152,8 @@ find_target() {
     # Alpine and its like. The programs from nodejs.org do not run on them.
     case $(ldd --version 2>&1 </dev/null) in
       *musl*) fail 'The Node.js from nodejs.org does not run on this system (musl).' \
-        'Install the one of your system, version 20 or newer, then start this again. On Alpine Linux:' \
+        'Install the one of your system, version 20 or newer, then start this again.' \
+        'On Alpine Linux:' \
         '  apk add nodejs' ;;
     esac
   fi
@@ -184,7 +185,7 @@ ask() {
     esac
   done
   if [ "$terminal" = no ]; then
-    say 'Tandem needs Node.js, and there is nobody here to ask whether it may be downloaded.' \
+    say 'Tandem needs Node.js, and there is nobody here to ask whether it may be' 'downloaded.' \
       "To allow it: $TANDEM_AGAIN --yes" >&2
     if [ $# -gt 0 ]; then say 'The options you have given go behind that.' >&2; fi
     exit 1
@@ -194,15 +195,15 @@ ask() {
       say '' \
         'Tandem needs two programs, once. Both are free and need no account:' \
         '- Node.js, which runs it, from nodejs.org. About 50 MB.' \
-        '- cloudflared, from Cloudflare. It gives this computer a web address that your friends can' \
-        '  open. About 40 MB.' \
-        'While you share, what you and your friends send each other passes through Cloudflare, under' \
-        'its terms: https://www.cloudflare.com/website-terms/'
+        '- cloudflared, from Cloudflare. It gives this computer a web address that your' \
+        '  friends can open. About 40 MB.' \
+        'While you share, what you and your friends send each other passes through' \
+        'Cloudflare, under its terms: https://www.cloudflare.com/website-terms/'
       question='Download them?'
     else
       say '' \
-        'Tandem needs one more program, once: Node.js, which runs it. It is free, needs no account' \
-        'and comes from nodejs.org. About 50 MB.'
+        'Tandem needs one more program, once: Node.js, which runs it.' \
+        'It comes from nodejs.org, is free and needs no account. About 50 MB.'
       question='Download it?'
     fi
     say '' "$where" \
@@ -213,8 +214,8 @@ ask() {
   read -r answer </dev/tty || answer=n
   case $answer in
     '' | [Yy] | [Yy][Ee][Ss]) ;;
-    *) fail '' 'Nothing was downloaded. You can install Node.js yourself (https://nodejs.org), and then' \
-      'start this again.' ;;
+    *) fail '' 'Nothing was downloaded. You can install Node.js yourself (https://nodejs.org),' \
+      'and then start this again.' ;;
   esac
 }
 
@@ -237,8 +238,9 @@ get_node() {
   arrived=$(sha256 "$part/$archive")
   [ -n "$arrived" ] || fail 'Nothing here can check the file that arrived, so nothing of it was kept.' "$own"
   if [ "$arrived" != "$published" ]; then
-    fail 'The file that arrived is not the one nodejs.org has published, so nothing of it was kept.' \
-      'Try again in a moment. If it happens again, something on the way changes your downloads.'
+    fail 'The file that arrived is not the one nodejs.org has published, so nothing of it' \
+      'was kept. Try again in a moment. If it happens again, something on the way' \
+      'changes your downloads.'
   fi
   # Of all that is in there only the program itself, which is most of it, and its licence.
   # `o`: root would otherwise give them to the user who has the number of their owner at nodejs.org,
@@ -247,7 +249,8 @@ get_node() {
   tar -xzof "$part/$archive" -C "$part" "$folder/bin/node" "$folder/LICENSE" </dev/null ||
     fail "Node.js could not be unpacked into $home. Is the disk full?"
   is_node "$part/$folder/bin/node" ||
-    fail 'The Node.js from nodejs.org does not run on this computer. The system may be too old for it.' \
+    fail 'The Node.js from nodejs.org does not run on this computer. The system may be' \
+      'too old for it.' \
       'Install Node.js 20 or newer in another way, then start this again.'
   # Each file in one step, in the place of what may be there. Another start of this may be doing the
   # same at the same time, or be about to run what is there.
@@ -278,7 +281,8 @@ main() {
   site=${TANDEM_SITE:-@TANDEM_SITE@}
   site=${site%/}
   case $site in
-    @*) fail 'This copy of the script does not know its site. Get it from there, or set TANDEM_SITE.' ;;
+    @*) fail 'This copy of the script does not know its site. Get it from there, or set' \
+      'TANDEM_SITE.' ;;
   esac
   if [ -z "${TANDEM_HOME:-${HOME-}}" ]; then fail 'HOME is not set, so there is nowhere to put anything.'; fi
   home=${TANDEM_HOME:-$HOME/.tandem}
@@ -288,7 +292,7 @@ main() {
       'Set TANDEM_HOME to another one.' ;;
   esac
   if [ -n "${TANDEM_HOME-}" ] && ! is_ours; then
-    fail "There are other things in $home already, and Tandem needs a folder of its own." \
+    fail "There are other things in $home already," 'and Tandem needs a folder of its own.' \
       'Set TANDEM_HOME to one that is empty, or that does not exist yet.'
   fi
   # Ubuntu offers a curl that comes as a snap first. That one may not write into a folder whose name
@@ -299,8 +303,8 @@ main() {
   esac
   if [ "$loader" = wget ] && ! have wget; then
     if have curl; then
-      fail 'The curl of this computer came as a snap, and may not write where Tandem is kept. Install' \
-        'another one (sudo apt install curl), then start this again.'
+      fail 'The curl of this computer came as a snap, and may not write where Tandem is' \
+        'kept. Install another one (sudo apt install curl), then start this again.'
     fi
     fail 'This needs curl or wget. Install one of them, then start this again.'
   fi

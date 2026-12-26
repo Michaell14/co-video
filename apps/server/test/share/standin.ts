@@ -51,6 +51,7 @@ const { runs, starts } = JSON.parse(process.env.FAKE_CLOUDFLARED);
 let before = 0;
 try { before = readFileSync(starts, 'utf8').split('\\n').length - 1; } catch {}
 const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('cloudflared version 2026.1.0'); process.exit(0); }
 const set = Object.keys(process.env).filter((name) => name.startsWith('TUNNEL_'));
 appendFileSync(starts, JSON.stringify({ pid: process.pid, args, set }) + '\\n');
 const run = runs[Math.min(before, runs.length - 1)];

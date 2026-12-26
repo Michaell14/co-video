@@ -47,19 +47,30 @@ describe('the scripts', () => {
       ),
     );
     for (const words of [
-      'There are other things in $home already, and Tandem needs a folder of its own.',
+      'There are other things in $home already,',
+      'and Tandem needs a folder of its own.',
       'Set TANDEM_HOME to one that is empty, or that does not exist yet.',
       'Everything goes into $home, your projects as well.',
       'Everything but your projects goes into $home.',
       'Nothing else on your computer changes. To remove it later, delete that folder.',
       'The options you have given go behind that.',
       'The newest Tandem could not be fetched. This starts the one from last time.',
-      'its terms: https://www.cloudflare.com/website-terms/',
+      'Cloudflare, under its terms: https://www.cloudflare.com/website-terms/',
     ]) {
       expect(sh).toContain(words);
       expect(ps1).toContain(words);
     }
   });
+
+  it.each(['share.sh', 'share.ps1'])(
+    '%s says nothing that a window of 80 columns would break',
+    async (name) => {
+      const code = (await readScript(name)).replaceAll('\r\n', '\n').replace(/^\s*#.*\n/gm, '');
+      // A folder or an address of the person's own can make a line longer, and is left out here.
+      const said = [...code.matchAll(/'([^'\n]*)'|"([^"\n]*)"/g)].map(([, plain, open]) => plain ?? open);
+      expect(said.filter((text) => /^[\w ,.:?()-]+ /.test(text) && text.length > 79)).toEqual([]);
+    },
+  );
 
   it('share.ps1 has looked whose folder it is before it removes anything', async () => {
     const code = (await readScript('share.ps1')).replace(/^\s*#.*$/gm, '');

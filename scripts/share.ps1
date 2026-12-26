@@ -95,7 +95,8 @@
   }
 
   if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) {
-    Write-Host 'This is the line for Windows. On a Mac or on Linux, enter this one in a terminal:'
+    Write-Host 'This is the line for Windows. On a Mac or on Linux, enter this one in a'
+    Write-Host 'terminal:'
     Write-Host '  curl -fsSL @TANDEM_SITE@/share.sh | sh'
     return
   }
@@ -107,7 +108,8 @@
   if ($env:TANDEM_SITE) { $site = $env:TANDEM_SITE }
   $site = $site.TrimEnd('/')
   if ($site.StartsWith('@')) {
-    Write-Host 'This copy of the script does not know its site. Get it from there, or set TANDEM_SITE.'
+    Write-Host 'This copy of the script does not know its site. Get it from there, or set'
+    Write-Host 'TANDEM_SITE.'
     return
   }
 
@@ -116,7 +118,8 @@
   if ($env:TANDEM_HOME) {
     $folder = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:TANDEM_HOME)
     if (-not (Test-Ours $folder)) {
-      Write-Host "There are other things in $folder already, and Tandem needs a folder of its own."
+      Write-Host "There are other things in $folder already,"
+      Write-Host 'and Tandem needs a folder of its own.'
       Write-Host 'Set TANDEM_HOME to one that is empty, or that does not exist yet.'
       return
     }
@@ -168,14 +171,14 @@
         if ($both) {
           Write-Host 'Tandem needs two programs, once. Both are free and need no account:'
           Write-Host '- Node.js, which runs it, from nodejs.org. About 50 MB.'
-          Write-Host '- cloudflared, from Cloudflare. It gives this computer a web address that your friends can'
-          Write-Host '  open. About 40 MB.'
-          Write-Host 'While you share, what you and your friends send each other passes through Cloudflare, under'
-          Write-Host 'its terms: https://www.cloudflare.com/website-terms/'
+          Write-Host '- cloudflared, from Cloudflare. It gives this computer a web address that your'
+          Write-Host '  friends can open. About 40 MB.'
+          Write-Host 'While you share, what you and your friends send each other passes through'
+          Write-Host 'Cloudflare, under its terms: https://www.cloudflare.com/website-terms/'
           $question = 'Download them?'
         } else {
-          Write-Host 'Tandem needs one more program, once: Node.js, which runs it. It is free, needs no account'
-          Write-Host 'and comes from nodejs.org. About 50 MB.'
+          Write-Host 'Tandem needs one more program, once: Node.js, which runs it.'
+          Write-Host 'It comes from nodejs.org, is free and needs no account. About 50 MB.'
           $question = 'Download it?'
         }
         Write-Host ''
@@ -198,8 +201,8 @@
           return
         }
         if ($answer.Trim() -notmatch '^(y|yes)?$') {
-          Write-Host 'Nothing was downloaded. You can install Node.js yourself (https://nodejs.org), and then'
-          Write-Host 'start this again.'
+          Write-Host 'Nothing was downloaded. You can install Node.js yourself (https://nodejs.org),'
+          Write-Host 'and then start this again.'
           return
         }
       }
@@ -242,8 +245,9 @@
         return
       }
       if ((Get-Sha256 $zipFile) -ne $published) {
-        Write-Host 'The file that arrived is not the one nodejs.org has published, so nothing of it was kept.'
-        Write-Host 'Try again in a moment. If it happens again, something on the way changes your downloads.'
+        Write-Host 'The file that arrived is not the one nodejs.org has published, so nothing of it'
+        Write-Host 'was kept. Try again in a moment. If it happens again, something on the way'
+        Write-Host 'changes your downloads.'
         return
       }
       # Another window may have been quicker. Its Node.js is running by then, and Windows lets nobody
@@ -270,8 +274,9 @@
         }
       }
       if (-not (Test-Node $ours)) {
-        Write-Host 'The Node.js from nodejs.org does not run on this computer. The system may be too old for it.'
-        Write-Host 'Install Node.js 20 or newer in another way (https://nodejs.org), then start this again.'
+        Write-Host 'The Node.js from nodejs.org does not run on this computer. The system may be'
+        Write-Host 'too old for it.'
+        Write-Host 'Install Node.js 20 or newer yourself (https://nodejs.org), then try again.'
         return
       }
       $node = $ours
