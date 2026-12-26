@@ -379,8 +379,8 @@ the step still means:
 - A marker or a folder that someone else deleted stays deleted. Undoing your earlier change to it
   does not bring it back; that is theirs to undo.
 - A clip that returns onto frames another clip has taken since moves to a free track of its kind,
-  or to a new one, within the same step. A person working alone always gets back exactly the state
-  before the step.
+  or to a new one, within the same step. `gaveWay` names it, and the editor says where it is now. A
+  person working alone always gets back exactly the state before the step.
 - Undoing the making of a compound clip gives the timeline its clips back, also those that someone
   has since moved to another track inside (`bringHome`). What others have added inside has never
   been anywhere else, so it waits without a track, and their clips of the compound clip show

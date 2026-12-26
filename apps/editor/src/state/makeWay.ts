@@ -10,6 +10,7 @@ import {
   clipEnd,
   clipsOnTrack,
   linkedIds,
+  trackLabel,
   type Clip,
   type Edit,
   type ID,
@@ -169,20 +170,46 @@ export function soundTrackUnder(
 }
 
 /**
- * The sentence that says which clips are gone, or null when none are. A shot is named once, by its
- * picture, however many clips it is made of, and a sound whose picture is still there as its sound.
+ * The shots that `clips` are, and their names in one phrase. A shot is named once, by its picture,
+ * however many clips it is made of, and a sound whose picture is not among them as its sound.
  */
-export function replacedNotice(p: Project, lost: readonly Lost[]): string | null {
-  const pictures = new Set(lost.flatMap(({ clip }) => (clip.type !== 'audio' ? linkedIds(p, clip.id) : [])));
-  const shots = lost.filter(({ clip }) => clip.type !== 'audio' || !pictures.has(clip.id));
-  if (!shots.length) return null;
-  const names = shots.map(({ clip }) => {
+function shotsOf(p: Project, clips: readonly Clip[]): { shots: Clip[]; named: string } {
+  const pictures = new Set(clips.flatMap((clip) => (clip.type !== 'audio' ? linkedIds(p, clip.id) : [])));
+  const shots = clips.filter((clip) => clip.type !== 'audio' || !pictures.has(clip.id));
+  const names = shots.map((clip) => {
     const name = `“${calledIn(p, clip)}”`;
     const partners = clip.type === 'audio' ? linkedIds(p, clip.id) : [];
     return partners.some((id) => p.clips[id].type !== 'audio') ? `the sound of ${name}` : name;
   });
-  const said = names.length < 3 ? names.join(' and ') : `${names[0]} and ${names.length - 1} other clips`;
-  if (!shots.some(({ whole }) => whole)) return `Most of ${said} was replaced.`;
-  const were = names.length === 1 ? 'was' : 'were';
-  return `${said[0].toUpperCase()}${said.slice(1)} ${were} replaced.`;
+  const named = names.length < 3 ? names.join(' and ') : `${names[0]} and ${names.length - 1} other clips`;
+  return { shots, named };
+}
+
+/** The sentence that says which clips are gone, or null when none are. */
+export function replacedNotice(p: Project, lost: readonly Lost[]): string | null {
+  const { shots, named } = shotsOf(
+    p,
+    lost.map(({ clip }) => clip),
+  );
+  if (!shots.length) return null;
+  if (!lost.some(({ clip, whole }) => whole && shots.includes(clip))) return `Most of ${named} was replaced.`;
+  const were = shots.length === 1 ? 'was' : 'were';
+  return `${named[0].toUpperCase()}${named.slice(1)} ${were} replaced.`;
+}
+
+/**
+ * The sentence for clips that an undo or a redo brought back to frames that somebody else has put
+ * something on since, or null when there are none. `p` is the project with them where they are now.
+ */
+export function gaveWayNotice(p: Project, ids: readonly ID[]): string | null {
+  const { shots, named } = shotsOf(
+    p,
+    ids.flatMap((id) => (Object.hasOwn(p.clips, id) ? [p.clips[id]] : [])),
+  );
+  if (!shots.length) return null;
+  const to =
+    shots.length === 1
+      ? `was, so it is on ${trackLabel(p, p.tracks[shots[0].trackId])} now.`
+      : 'were, so they are on other tracks now.';
+  return `There is something else where ${named} ${to}`;
 }

@@ -144,7 +144,7 @@ import { bringBackComment } from './deletedComment';
 import { commitEdits, withMarkers } from './follow';
 import { gapBefore, gapsLeft, joinsRow } from './gaps';
 import { driftOf, syncEdits, type SyncHow } from './inSync';
-import { makeWay, replacedNotice, type Lost } from './makeWay';
+import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
 import { patchClips } from './props';
 import {
   addPointChange,
@@ -577,6 +577,12 @@ function saySteps(out: StepOutcome, verb: 'undo' | 'redo', done: 'undone' | 'red
   );
 }
 
+/** Say so when a clip that an undo or a redo brought back is not where it was: its place is taken. */
+function sayGaveWay(s: Session): void {
+  const text = gaveWayNotice(s.store.get(), s.store.gaveWay);
+  if (text) toast(text);
+}
+
 /** Let the user pick a `.tandem` file and read it. Says why when it cannot be read. */
 async function pickProjectFile(): Promise<Project | null> {
   const [file] = await pickFiles('.tandem,application/json', false);
@@ -836,6 +842,7 @@ export const cmd = {
       if (only && out.dropped) toast('Nothing is left of it to undo: someone else has changed it since.');
       else saySteps(out, 'undo', 'undone');
       if (out.changed) sayElsewhere(before, s.store.get(), open, 'undo');
+      sayGaveWay(s);
     });
   },
   /**
@@ -925,6 +932,7 @@ export const cmd = {
       const out = s.store.redo();
       saySteps(out, 'redo', 'redone');
       if (out.changed) sayElsewhere(before, s.store.get(), open, 'redo');
+      sayGaveWay(s);
     });
   },
 

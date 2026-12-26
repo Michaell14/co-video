@@ -1096,6 +1096,11 @@ export class ProjectStore {
   private readonly unheard = new Set<number>();
   private listeners = new Set<Listener>();
   private metaListeners = new Set<Listener>();
+  /**
+   * The clips that the last undo or redo put on another track than they had been on, because
+   * somebody else has put something on their frames since (see `makeRoom`).
+   */
+  gaveWay: readonly ID[] = [];
   /** Bumps whenever the undo / redo stacks change. */
   undoVersion = 0;
   private dirty = false;
@@ -1883,6 +1888,7 @@ export class ProjectStore {
     const to = type === 'undo' ? um.redoStack : um.undoStack;
     let changed = false;
     let dropped = 0;
+    this.gaveWay = [];
     this.stepping = true;
     try {
       while (!changed && from.length > 0 && !(only && dropped)) {
@@ -2749,6 +2755,7 @@ export class ProjectStore {
       edits.push(...separateClips(view, moving));
     }
     if (!edits.length) return;
+    this.gaveWay = edits.flatMap((e) => (e.op === 'updateClip' ? [e.id] : []));
     this.doc.transact(() => {
       for (const e of edits) this.apply(e, null);
     }, this.origin);
