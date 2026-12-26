@@ -123,6 +123,9 @@ interface Unsaved {
  */
 const unsaved = new Map<string, Unsaved>();
 
+/** How long after a file could not be saved that is tried again. */
+const SAVE_AGAIN_MS = 60_000;
+
 /** A copy that waits to be written, or is being written. */
 interface Save {
   size: number;
@@ -249,6 +252,9 @@ export class MediaStore {
   /** Of the copies that are being written since the last time none was: all their bytes, and those of the ones done. */
   private batch = { bytes: 0, done: 0 };
   private toldAt = 0;
+  private retry: ReturnType<typeof setTimeout> | null = null;
+  /** Nothing of the project is to be on this device any more: see `leaveDevice`. */
+  private left = false;
   private destroyed = false;
   private version = 0;
 
@@ -398,21 +404,28 @@ export class MediaStore {
    * that survives a reload is written in the background, and the promise tells how that went.
    */
   import(assetId: string, file: File): Promise<SaveResult> {
-    const key = this.saveKey(assetId);
-    const cancel = new AbortController();
-    const dir = this.directory();
-    const held: Unsaved = {
+    this.lent.delete(assetId);
+    return this.write(assetId, {
       file,
       done: Promise.resolve('failed'),
-      cancel,
+      cancel: new AbortController(),
       saving: true,
       written: 0,
       atStake: true,
-    };
+    });
+  }
+
+  /** Copy a file that only this page has to the device. */
+  private write(assetId: string, held: Unsaved): Promise<SaveResult> {
+    const key = this.saveKey(assetId);
+    const { file, cancel } = held;
+    const dir = this.directory();
     const written = (bytes: number): void => {
       held.written += bytes;
       this.tellNowAndThen();
     };
+    held.saving = true;
+    held.written = 0;
     held.done = save(file.size, () => saveToDevice(dir, assetId, file, cancel.signal, written));
     unsaved.set(key, held);
     void held.done.then((result) => {
@@ -421,10 +434,27 @@ export class MediaStore {
       // cannot be read any more is of no use to anyone.
       if ((result === 'saved' || result === 'unreadable') && unsaved.get(key) === held) unsaved.delete(key);
     });
-    this.lent.delete(assetId);
     this.follow(assetId, held);
     this.onNews({ what: 'lent', assetId, file });
     return held.done;
+  }
+
+  /** The device did not take a file. It may have room for it later, so it is asked again now and then. */
+  private tryAgainLater(): void {
+    if (this.retry || this.destroyed) return;
+    this.retry = setTimeout(() => {
+      this.retry = null;
+      if (this.destroyed || this.left) return;
+      for (const [assetId, held] of this.own()) if (!held.saving) void this.write(assetId, held);
+    }, SAVE_AGAIN_MS);
+  }
+
+  /** The files of this project that only this page has, by asset. */
+  private own(): [string, Unsaved][] {
+    const prefix = unsavedPrefix(this.projectId);
+    return Array.from(unsaved).flatMap(([key, held]) =>
+      key.startsWith(prefix) ? [[key.slice(prefix.length), held]] : [],
+    );
   }
 
   /** What is written changes many times a second, and is drawn a few times. */
@@ -437,10 +467,7 @@ export class MediaStore {
 
   /** The copies of this project's imported files that are still being written to the device. */
   private writing(): Unsaved[] {
-    const prefix = unsavedPrefix(this.projectId);
-    return Array.from(unsaved)
-      .filter(([key, held]) => held.saving && key.startsWith(prefix))
-      .map(([, held]) => held);
+    return this.own().flatMap(([, held]) => (held.saving ? [held] : []));
   }
 
   /** An imported file of this project is still being written to the device. */
@@ -460,6 +487,12 @@ export class MediaStore {
     return { files, share: this.batch.bytes ? Math.min(1, done / this.batch.bytes) : 0 };
   }
 
+  /** How many files of the project this device did not take, and no server has. */
+  get unkept(): number {
+    const failed = this.own().filter(([, held]) => !held.saving && held.atStake).length;
+    return failed + Array.from(this.lent.values()).filter((held) => held.failed).length;
+  }
+
   /** Resolves once none is: every copy has by then landed on the device, or failed and said so. */
   async savesSettled(): Promise<void> {
     for (let writing = this.writing(); writing.length; writing = this.writing())
@@ -471,7 +504,10 @@ export class MediaStore {
     this.files.set(assetId, held.file);
     if (held.saving) this.batch.bytes += held.file.size;
     this.patch(assetId, { local: true, unsaved: held.saving ? 'saving' : 'failed', unreadable: false });
-    if (!held.saving) return;
+    if (!held.saving) {
+      this.tryAgainLater();
+      return;
+    }
     void held.done.then(async (result) => {
       this.batch.done += held.file.size;
       if (!this.writing().length) this.batch = { bytes: 0, done: 0 };
@@ -486,7 +522,10 @@ export class MediaStore {
       if (stored) {
         this.files.set(assetId, stored);
         this.onNews({ what: 'media', assetId });
-      } else this.onNews({ what: 'lent', assetId, file: held.file, failed: true });
+      } else {
+        this.onNews({ what: 'lent', assetId, file: held.file, failed: true });
+        this.tryAgainLater();
+      }
       this.patch(assetId, { unsaved: stored ? null : 'failed' });
       // The picture and the sound were read from the original so far, and that may have been
       // changed or deleted once it was copied.
@@ -498,6 +537,8 @@ export class MediaStore {
   private lose(assetId: string): void {
     this.files.delete(assetId);
     this.lent.delete(assetId);
+    // The folder may have gone with it, and is made anew then.
+    if (!this.left) this.dir = null;
     this.patch(assetId, { local: false, unsaved: null, unreadable: true });
     this.onLost(assetId);
   }
@@ -524,10 +565,8 @@ export class MediaStore {
    * has: not about one that was taken out of the project, or that has reached the server.
    */
   noteAssets(assets: Readonly<Record<string, { uploaded: boolean }>>): void {
-    const prefix = unsavedPrefix(this.projectId);
-    for (const [key, held] of unsaved) {
-      if (!key.startsWith(prefix)) continue;
-      const asset = assets[key.slice(prefix.length)];
+    for (const [assetId, held] of this.own()) {
+      const asset = assets[assetId];
       held.atStake = !!asset && !asset.uploaded;
     }
   }
@@ -544,11 +583,8 @@ export class MediaStore {
 
   /** Offer a tab that has just come what the device does not have yet. */
   private lend(): void {
-    const prefix = unsavedPrefix(this.projectId);
-    for (const [key, { file, saving }] of unsaved) {
-      if (!key.startsWith(prefix)) continue;
-      this.onNews({ what: 'lent', assetId: key.slice(prefix.length), file, failed: !saving });
-    }
+    for (const [assetId, { file, saving }] of this.own())
+      this.onNews({ what: 'lent', assetId, file, failed: !saving });
   }
 
   /** Use a file from memory that another tab has, and is still writing to the device or could not. */
@@ -597,6 +633,7 @@ export class MediaStore {
    * has are left as they are.
    */
   leaveDevice(): void {
+    this.left = true;
     this.dir = Promise.resolve(null);
     for (const assetId of Array.from(this.files.keys())) {
       if (this.get(assetId).unsaved) continue;
@@ -612,6 +649,7 @@ export class MediaStore {
 
   /** It is kept on this device after all. */
   returnToDevice(): void {
+    this.left = false;
     this.dir = null;
   }
 
@@ -937,6 +975,7 @@ export class MediaStore {
 
   destroy(): void {
     this.destroyed = true;
+    if (this.retry) clearTimeout(this.retry);
     for (const c of this.uploads.values()) c.abort();
     for (const c of this.downloads.values()) c.abort();
     for (const c of this.proxyJobs.values()) c.abort();

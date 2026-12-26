@@ -5,6 +5,7 @@ import { GuideLayer } from './features/guide/Guide';
 import { Home } from './features/home/Home';
 import { ConnectScreen } from './features/share/ConnectScreen';
 import { SharedScreen, UntestedBrowser, useInTheWay } from './features/share/screens';
+import { atStake } from './session/leaving';
 import { readRoute, type Route } from './session/links';
 import { sweepLeftovers } from './session/projects';
 import { ContextMenuLayer, ToastLayer, TooltipLayer } from './ui/core';
@@ -122,12 +123,13 @@ function InsecureNotice() {
 
 /**
  * Last line of defence. Project data lives in IndexedDB and on the server, written continuously, so
- * a crash in the interface never costs work — reloading picks up exactly where things were.
+ * a crash in the interface never costs work: reloading picks up exactly where things were. Unless
+ * the device had stopped taking what was done, which is asked while the project is still there.
  */
-class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
-  override state = { error: null as Error | null };
+class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null; unsaved: boolean }> {
+  override state = { error: null as Error | null, unsaved: false };
   static getDerivedStateFromError(error: Error) {
-    return { error };
+    return { error, unsaved: atStake().includes('unsaved') };
   }
   override componentDidCatch(error: Error) {
     console.error('[tandem] interface crashed', error);
@@ -139,7 +141,9 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
         <Logo size={40} />
         <div className="splash__title">Something went wrong</div>
         <p className="splash__text">
-          Your project is safe — every edit is saved as you make it. Reloading will bring you right back.
+          {this.state.unsaved
+            ? 'Your last changes could not be saved on this device. Reloading brings back the project as it was before them.'
+            : 'Your project is safe — every edit is saved as you make it. Reloading will bring you right back.'}
         </p>
         <code className="splash__detail">{this.state.error.message.split('\n')[0]}</code>
         <div className="splash__actions">

@@ -1567,6 +1567,7 @@ export class Session {
   keepOnDevice(): void {
     if (!this.meta.offDevice) return;
     this.offDevice = false;
+    this.setMeta({ offDevice: false, kept: 'saved', noRoom: false });
     // On the list first: whoever is waiting to delete its files leaves them alone then.
     this.listed = true;
     this.flushRegistry();
@@ -1574,7 +1575,6 @@ export class Session {
     this.hasLetGo = false;
     this.device?.leave();
     this.openDevice();
-    this.setMeta({ offDevice: false, kept: 'saved', noRoom: false });
     this.media.returnToDevice();
     this.followTabs(true);
   }

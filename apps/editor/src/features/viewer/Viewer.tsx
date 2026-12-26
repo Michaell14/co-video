@@ -583,7 +583,7 @@ function MediaNotice() {
     );
   if (!missing) return null;
   return (
-    <div className="viewer__media" role="status">
+    <div className={cx('viewer__media', missing.why === 'unreadable' && 'viewer__media--long')} role="status">
       {missing.why === 'undecodable' ? <FileWarning /> : <CircleAlert />}
       <span>{pictureNotice(missing)}</span>
       {missing.within && <span className="viewer__media-in">{pictureWithin(missing)}</span>}

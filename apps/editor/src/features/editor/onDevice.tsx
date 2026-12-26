@@ -29,6 +29,12 @@ export function useOnDevice(): { state: 'saved' | 'saving' | 'failed'; label: st
       label: `Saving ${saving.files} ${saving.files === 1 ? 'file' : 'files'}… ${Math.floor(saving.share * 100)}%`,
       tip: 'Your media is being copied to this device. You can go on editing, but keep this page open.',
     };
+  if (media.unkept)
+    return {
+      state: 'failed',
+      label: `${media.unkept} ${media.unkept === 1 ? 'file' : 'files'} not saved on this device`,
+      tip: 'Your edit is saved, but some media could not be. The media pool marks the files. Keep this page open: it is tried again now and then.',
+    };
   if (kept === 'saving')
     return { state: 'saving', label: 'Saving…', tip: 'Your changes are being saved on this device.' };
   return { state: 'saved', label: 'Saved on this device', tip: 'Saved on this device' };
@@ -108,7 +114,7 @@ export function OffDevice() {
     <div className="splash" role="alert">
       <div className="splash__title">This project was deleted from this device</div>
       <p className="splash__text">
-        You deleted it in another tab. This tab still has all of it, until you leave it.
+        You deleted it in another tab. This tab still has all of it, until you leave.
       </p>
       <div className="splash__actions">
         <Button variant="primary" onClick={() => session.keepOnDevice()}>

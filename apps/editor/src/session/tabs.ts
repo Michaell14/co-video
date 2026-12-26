@@ -66,7 +66,12 @@ export class Tabs {
   }
 
   say(news: TabNews): void {
-    this.line?.postMessage({ from: this.me, news } satisfies Letter);
+    try {
+      this.line?.postMessage({ from: this.me, news } satisfies Letter);
+    } catch (err) {
+      // Whatever this tab was doing goes on. The others hear of it when it is on the device.
+      console.warn('[tabs] nothing could be said to the other tabs', err);
+    }
   }
 
   close(): void {
