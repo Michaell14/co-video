@@ -512,8 +512,9 @@ test.describe('top bar', () => {
     ])
       await expect(entry(name)).toBeEnabled();
     // Nothing has been copied yet, so there is nothing to paste a part of.
-    for (const part of ['grade', 'effects', 'transform and crop', 'volume, pan and fades'])
+    for (const part of ['grade', 'effects', 'transform', 'volume, pan and fades'])
       await expect(entry(`Paste attributes: ${part} only`)).toBeDisabled();
+    await expect(entry('Paste attributes: choose which…')).toBeDisabled();
     // The whole menu fits the window it opens in, and so does the file menu beside it.
     const fits = () =>
       menu.evaluate((el) => {
@@ -1216,7 +1217,8 @@ test.describe('library', () => {
     const kept = async () => (await clips()).filter((c) => there.some((o) => o.id === c.id));
 
     // Three files are added at the playhead. The first alone would fit in front of the clip that
-    // is there; together they take a track that has room for all of them, and nothing is cut.
+    // is there; together they take a track that has room for all of them, and nothing is cut. They
+    // go there as the pool lists them, whichever was picked first.
     await card('red.webm').click();
     await card('green.png').click({ modifiers: ['ControlOrMeta'] });
     await card('testsrc.mp4').click({ modifiers: ['ControlOrMeta'] });
@@ -1227,9 +1229,9 @@ test.describe('library', () => {
     expect(await kept()).toEqual(there);
     const pictures = (await clips()).filter((c) => c.type !== 'audio' && !there.some((o) => o.id === c.id));
     expect(pictures.map((c) => `${c.name}@${c.start}+${c.duration}`)).toEqual([
-      'red.webm@0+60',
-      'green.png@60+150',
-      'testsrc.mp4@210+120',
+      'testsrc.mp4@0+120',
+      'red.webm@120+60',
+      'green.png@180+150',
     ]);
     expect(new Set(pictures.map((c) => c.trackId)).size).toBe(1);
     expect(await undoSteps(page)).toBe(steps + 1);
