@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
+  DEFAULT_DUCK,
   DEFAULT_EQ,
   DEFAULT_GRADE,
   DEFAULT_MASK,
@@ -22,6 +23,7 @@ import {
   makeCompound,
   makeIndependent,
   makeTrack,
+  makeTransition,
   parseProjectFile,
   pasteClips,
   placeClips,
@@ -32,7 +34,7 @@ import {
   tracksOf,
   viewOf,
 } from '../src';
-import type { Edit, Grade, ID, Keyframe, Project } from '../src';
+import type { Edit, Grade, ID, Keyframe, Project, Track, TrackDuck } from '../src';
 import { type Rnd, int, pick, randomProject, resetIds, seeded } from './compound-random';
 import { ACTS, NOW, act, done, sameIds } from './compound-store-helpers';
 import { agree, fork, open, scene, sync, written } from './store-sequences-helpers';
@@ -72,8 +74,21 @@ function ofLayout(doc: Y.Doc, inside: ReadonlySet<ID>): string[] {
 function ofLooks(doc: Y.Doc): string[] {
   const out: string[] = [];
   doc.getMap('clips').forEach((clip, id) => {
-    if (clip instanceof Y.Map && clip.get('fit') === 'blur') out.push(`the clip ${id} on a blurred copy`);
+    if (!(clip instanceof Y.Map)) return;
+    if (clip.get('fit') === 'blur') out.push(`the clip ${id} on a blurred copy`);
+    if (clip.get('type') === 'audio' && clip.get('transIn')) out.push(`the crossfade of ${id}`);
   });
+  for (const name of ['tracks', 'seqTracks']) {
+    doc.getMap(name).forEach((track, id) => {
+      if (!(track instanceof Y.Map)) return;
+      if (track.get('duck.enabled') || (track.get('duck') as TrackDuck | null | undefined)?.enabled)
+        out.push(`the ducking of ${id}`);
+      if (track.get('volumeKeys')) out.push(`the points of ${id}`);
+    });
+  }
+  const settings = doc.getMap('settings');
+  if (settings.get('masterVolume')) out.push('the fader of the project');
+  if (settings.get('limiter') === false) out.push('the limiter of the project');
   return out;
 }
 
@@ -500,6 +515,17 @@ describe('a receiver of a project that has no compound clip', () => {
 
 /** A clip on a blurred copy of itself, which takes layout 4 to read. */
 const blurred: Edit = { op: 'updateClip', id: 'v2a', patch: { fit: 'blur' } };
+const POINTS = [
+  { t: 0, v: 0, e: 'linear' as const },
+  { t: 2, v: -12, e: 'linear' as const },
+];
+/** The track of the music, whichever timeline the store shows. */
+const music = (s: ProjectStore): Track => tracksOf(s.root()).audio[1];
+const ducking = (s: ProjectStore): Edit => ({
+  op: 'updateTrack',
+  id: music(s).id,
+  patch: { duck: { ...DEFAULT_DUCK, ...music(s).duck, enabled: true } },
+});
 const fitOf = (s: ProjectStore, id = 'v2a'): string => s.get().clips[id].fit;
 
 /**
@@ -569,6 +595,43 @@ const LATER: Record<string, (s: ProjectStore, other: ProjectStore, seq: ID) => v
       clips: { ...p.clips, v2a: { ...p.clips.v2a, fit: 'blur' } },
     });
     s.replaceAll(parseProjectFile(file)!);
+  },
+  'putting a crossfade on a sound': (s) => {
+    const { id } = Object.values(s.get().clips).find((c) => c.type === 'audio')!;
+    s.commit([{ op: 'updateClip', id, patch: { transIn: makeTransition('dissolve', 6) } }]);
+  },
+  'having the music go down while somebody speaks': (s) => s.commit([ducking(s)]),
+  'having it go down, taking that back and doing it again': (s) => {
+    s.commit([ducking(s)]);
+    s.undo();
+    s.redo();
+  },
+  'moving how far it goes down, and then having it go down': (s) => {
+    s.commit([{ op: 'updateTrack', id: music(s).id, patch: { duck: { ...DEFAULT_DUCK, amount: -20 } } }]);
+    expect(schemaOf(s.doc)).toBe(SETTINGS_SCHEMA);
+    s.commit([ducking(s)]);
+  },
+  'adding a track with points': (s) =>
+    s.commit([{ op: 'addTrack', track: { ...makeTrack('audio', 9), id: 'new', volumeKeys: POINTS } }]),
+  'drawing the volume of a track inside a compound clip': (s, _, seq) => {
+    s.look(seq);
+    s.commit([{ op: 'updateTrack', id: tracksOf(s.get()).audio[0].id, patch: { volumeKeys: POINTS } }]);
+  },
+  'moving the fader of the project': (s) => s.commit([{ op: 'settings', patch: { masterVolume: 3 } }]),
+  'moving the fader of the project back while somebody else moves it, and taking that back': (s, other) => {
+    other.commit([{ op: 'settings', patch: { masterVolume: 3 } }]);
+    sync(s, other);
+    s.commit([{ op: 'settings', patch: { masterVolume: 0 } }]);
+    s.undo();
+  },
+  'opening a file with nothing but the fader of the project': (s) => {
+    const p = s.root();
+    const file = serializeProject({ ...p, settings: { ...p.settings, masterVolume: -2 } });
+    s.replaceAll(parseProjectFile(file)!);
+  },
+  'opening a version with nothing but the limiter switched off': (s) => {
+    const p = s.root();
+    s.replaceAll({ ...p, settings: { ...p.settings, limiter: false } });
   },
 };
 

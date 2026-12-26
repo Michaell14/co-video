@@ -34,6 +34,7 @@ import {
   CLIP_DEFAULTS,
   CLIP_TYPE_COLORS,
   DEFAULT_COMPRESSOR,
+  DEFAULT_DUCK,
   DEFAULT_EQ,
   DEFAULT_GRADE,
   DEFAULT_MASK,
@@ -47,6 +48,7 @@ import {
   RAMP_MEDIA,
   SCHEMA_VERSION,
   SETTINGS_SCHEMA,
+  TRACK_DEFAULTS,
   hasSourceTime,
   mainSequence,
   starterTracks,
@@ -111,6 +113,7 @@ import type {
   ShapeKind,
   ToneMapOp,
   Track,
+  TrackKey,
   Transition,
 } from './types';
 import { clamp, deepEqual, hexColor } from './util';
@@ -517,6 +520,34 @@ function readClip(id: ID, json: unknown): Clip | null {
 const hertz = within(20, 20000);
 const eqGain = within(-24, 24);
 
+/** The most points the volume line of a track has. Nobody draws one a second for three hours. */
+const MAX_TRACK_KEYS = 10_000;
+/** The latest second a point of a track can be at: eleven days into the timeline. */
+const trackTime = within(0, 1e6);
+
+function readTrackKey(k: unknown): TrackKey | undefined {
+  if (!isObj(k) || !isNum(k.t) || !isNum(k.v)) return undefined;
+  const t = trackTime(k.t) as number;
+  const v = decibels(k.v) as number;
+  const e = conformEasing(k.e);
+  return t === k.t && v === k.v && e === k.e && Object.keys(k).length === 3
+    ? (k as unknown as TrackKey)
+    : { t, v, e };
+}
+
+/**
+ * The volume line of a track: its points in order of time, no two of them at one time. Of two that
+ * are, the one that comes later in the list stays. No points is no line.
+ */
+function readTrackKeys(v: unknown): TrackKey[] | null | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const read = conformList(v, readTrackKey);
+  const list = inOrder(read.length > MAX_TRACK_KEYS ? read.slice(0, MAX_TRACK_KEYS) : read, (k) => k.t);
+  const apart = list.every((k, i) => i === 0 || list[i - 1].t < k.t);
+  const keys = apart ? list : list.filter((k, i) => i === list.length - 1 || k.t < list[i + 1].t);
+  return keys.length ? keys : null;
+}
+
 /** The fields a track's map holds. Which sequence the track is in is not one of them. */
 type TrackFields = Omit<Track, 'id' | 'kind' | 'seq'>;
 
@@ -545,6 +576,10 @@ const TRACK_READERS: Readers<TrackFields> = {
       makeup: eqGain,
     }),
   ),
+  duck: nullable(
+    shaped(DEFAULT_DUCK, { amount: within(-48, 0), down: within(0.02, 10), up: within(0.02, 10) }),
+  ),
+  volumeKeys: nullable(readTrackKeys),
 };
 
 /** The readers of the fields of a clip and of a track. A field that both have has the same one in both. */
@@ -569,6 +604,7 @@ function readTrack(id: ID, json: unknown, seq: ID = MAIN): Track | null {
     pan: 0,
     eq: null,
     compressor: null,
+    ...TRACK_DEFAULTS,
   };
   return { ...conform(base, json, TRACK_READERS), id, kind: json.kind, seq };
 }
@@ -660,6 +696,9 @@ const SETTINGS_READERS: Readers<ProjectSettings> = {
   background: color,
   colorMode: oneOf(COLOR_MODES),
   toneMap: oneOf(TONE_MAP_OPS),
+  masterVolume: decibels,
+  ceiling: within(-12, 0),
+  loudnessTarget: nameText,
 };
 
 function readSettings(json: unknown): ProjectSettings {
@@ -1311,7 +1350,7 @@ export class ProjectStore {
       // Never less than the document says: what is of a newer layout can be on its way here still.
       const schema = this.yMeta.get('schema');
       if (!(typeof schema === 'number' && schema > BASE_SCHEMA)) this.yMeta.set('schema', BASE_SCHEMA);
-      this.writeSettings({ ...DEFAULT_SETTINGS, ...settings });
+      this.writeSettings(settingsSet({ ...DEFAULT_SETTINGS, ...settings }));
       for (const t of starterTracks()) this.writeTrack(t);
     }, this.systemOrigin);
   }
@@ -1441,7 +1480,7 @@ export class ProjectStore {
       ]) {
         for (const k of Array.from(m.keys())) m.delete(k);
       }
-      this.writeSettings(next.settings);
+      this.writeSettings(settingsSet(next.settings));
       for (const a of Object.values(next.assets))
         this.writeEntity(this.yAssets, a as unknown as Record<string, unknown>);
       for (const t of Object.values(next.tracks)) this.writeTrack(t);
@@ -2739,7 +2778,7 @@ export class ProjectStore {
    * tracks in this map are the main timeline's, and each is stored as it always was.
    */
   private writeTrack(track: Track): void {
-    this.writeEntity(this.yTracks, withoutSeq(track));
+    this.writeEntity(this.yTracks, withoutSeq(track), TRACK_DEFAULTS);
   }
 
   /**
@@ -2747,7 +2786,7 @@ export class ProjectStore {
    * is written here and nowhere else: a track stays in the sequence it was made in.
    */
   private writeInnerTrack(track: Track, seq: ID): void {
-    this.writeEntity(this.ySeqTracks, { ...withoutSeq(track), seq });
+    this.writeEntity(this.ySeqTracks, { ...withoutSeq(track), seq }, TRACK_DEFAULTS);
   }
 
   /**
@@ -2924,7 +2963,12 @@ export class ProjectStore {
       }
       case 'updateTrack':
         // A track stays in the sequence it was made in.
-        this.patchEntity(this.shownInside(e.id) ? this.ySeqTracks : this.yTracks, e.id, withoutSeq(e.patch));
+        this.patchEntity(
+          this.shownInside(e.id) ? this.ySeqTracks : this.yTracks,
+          e.id,
+          withoutSeq(e.patch),
+          TRACK_DEFAULTS,
+        );
         break;
       case 'removeTrack':
         this.yTracks.delete(e.id);
@@ -3211,25 +3255,27 @@ const LATER_FILE_FORMAT = 'tandem-project-2';
  */
 export function serializeProject(project: Project): string {
   const { sequences: _, seq: __, ...main } = rootOf(project);
-  const tracks = mapRecord(main.tracks, withoutSeq);
+  const tracks = mapRecord(main.tracks, trackInFile);
   const clips = clipsInFile(main.clips);
   const schema = fileSchema(project);
   const format = schema > BASE_SCHEMA ? LATER_FILE_FORMAT : FILE_FORMAT;
   const inside = Object.entries(everySequence(project)).filter(([id]) => id !== MAIN);
-  if (!inside.length) return JSON.stringify({ format, schema, project: { ...main, tracks, clips } }, null, 0);
+  const settings = settingsSet(main.settings);
+  if (!inside.length)
+    return JSON.stringify({ format, schema, project: { ...main, settings, tracks, clips } }, null, 0);
   const sequences = Object.fromEntries(
     inside.map(([id, s]) => [
       id,
       {
         name: s.name,
         createdAt: s.createdAt,
-        tracks: mapRecord(s.tracks, withoutSeq),
+        tracks: mapRecord(s.tracks, trackInFile),
         clips: clipsInFile(s.clips),
       },
     ]),
   );
   // In one order of keys, whichever sequence the project shows and however it was put together.
-  const { settings, assets, folders, markers } = main;
+  const { assets, folders, markers } = main;
   const file = { settings, assets, tracks, clips, folders, markers, sequences };
   return JSON.stringify({ format, schema, project: file }, null, 0);
 }
@@ -3249,6 +3295,31 @@ function clipsInFile(record: Readonly<Record<ID, Clip>>): Record<ID, object> {
     clips[id] = clip.seqId == null ? { ...clip, seqId: undefined } : clip;
   }
   return clips;
+}
+
+/** A track as a file holds it: without its sequence, and without what nobody has set (`TRACK_DEFAULTS`). */
+function trackInFile(track: Track): object {
+  const { speech, duck, volumeKeys } = track;
+  return {
+    ...track,
+    seq: undefined,
+    speech: speech || undefined,
+    duck: duck ?? undefined,
+    volumeKeys: volumeKeys ?? undefined,
+  };
+}
+
+/** The settings that every project from before them is without, and is read as having its default for. */
+const LEFT_OUT = ['masterVolume', 'limiter', 'ceiling', 'loudnessTarget'] as const;
+
+/**
+ * The settings of a project as they are written whole, to a file or a new document: without those of
+ * `LEFT_OUT` that nobody has set.
+ */
+function settingsSet(settings: ProjectSettings): { [K in keyof ProjectSettings]?: unknown } {
+  const out: { [K in keyof ProjectSettings]?: unknown } = { ...settings };
+  for (const key of LEFT_OUT) if (settings[key] === DEFAULT_SETTINGS[key]) out[key] = undefined;
+  return out;
 }
 
 function mapRecord<T>(record: Readonly<Record<ID, T>>, f: (entity: T) => object): Record<ID, object> {

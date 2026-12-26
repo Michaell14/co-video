@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BASE_SCHEMA,
   DEFAULT_COMPRESSOR,
+  DEFAULT_DUCK,
   DEFAULT_EQ,
   DEFAULT_GRADE,
   DEFAULT_MASK,
@@ -120,9 +121,43 @@ describe('the layout a value takes', () => {
     }
   });
 
+  it('is 4 for the sound of the whole project where it is not what older builds play', () => {
+    for (const [key, value] of [
+      ['masterVolume', 3],
+      ['masterVolume', -0.1],
+      ['limiter', false],
+      ['ceiling', -2],
+    ] as const) {
+      expect(asks('settings', key, value), `${key} ${value}`).toBe(4);
+      expect(asks('settings', key, DEFAULT_SETTINGS[key])).toBe(BASE_SCHEMA);
+    }
+    // Which number the loudness is held against changes nothing that is heard.
+    expect(asks('settings', 'loudnessTarget', 'podcast')).toBe(BASE_SCHEMA);
+  });
+
+  it('is 4 for a track that goes down while somebody speaks, and for one with points', () => {
+    const on = { ...DEFAULT_DUCK, enabled: true };
+    for (const map of ['tracks', 'seqTracks'] as const) {
+      const least = map === 'tracks' ? BASE_SCHEMA : SETTINGS_SCHEMA;
+      expect(asks(map, 'duck', on)).toBe(4);
+      expect(asks(map, 'duck.enabled', true)).toBe(4);
+      expect(asks(map, 'volumeKeys', [{ t: 0, v: -6, e: 'linear' }])).toBe(4);
+      // What is switched off, or set beside the switch, is heard by nobody.
+      expect(asks(map, 'duck', DEFAULT_DUCK)).toBe(least);
+      expect(asks(map, 'duck', null)).toBe(least);
+      expect(asks(map, 'duck.amount', -20)).toBe(SETTINGS_SCHEMA);
+      expect(asks(map, 'duck.enabled', false)).toBe(SETTINGS_SCHEMA);
+      expect(asks(map, 'volumeKeys', null)).toBe(least);
+      expect(asks(map, 'volumeKeys', [])).toBe(least);
+      // That somebody speaks on a track changes nothing until another one goes by it.
+      expect(asks(map, 'speech', true)).toBe(least);
+    }
+  });
+
   it('is found for anything that can stand in a document', () => {
     const odd = [undefined, null, 0, NaN, '', 'blur', true, [], [null], [LOOK, 7], {}, { type: 'look' }];
     const keys = ['fit', 'effects', 'fx.look', 'fx.', 'fx.a.params.', 'transIn', 'seqId', 'trackId', 'eq'];
+    keys.push('masterVolume', 'limiter', 'ceiling', 'duck', 'duck.enabled', 'volumeKeys');
     keys.push('__proto__', 'constructor', 'toString', 'constructor.name', '__proto__.x', '.', '', 'nobody.x');
     for (const map of ['settings', 'assets', 'tracks', 'clips', 'sequences', 'seqTracks'] as const) {
       for (const key of keys) {

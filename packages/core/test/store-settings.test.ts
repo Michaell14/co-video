@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
   DEFAULT_COMPRESSOR,
+  DEFAULT_DUCK,
   DEFAULT_EQ,
   DEFAULT_GRADE,
   DEFAULT_MASK,
@@ -12,6 +13,7 @@ import {
   IDENTITY_CURVE,
   ProjectStore,
   SETTINGS_SCHEMA,
+  TRACK_DEFAULTS,
   changeFrameRate,
   makeCompound,
   parseProjectFile,
@@ -686,6 +688,7 @@ describe('the keys of the settings', () => {
     expect(keys('compressor', DEFAULT_COMPRESSOR)).toEqual(
       under('compressor', 'enabled threshold ratio attack release knee makeup'),
     );
+    expect(keys('duck', DEFAULT_DUCK)).toEqual(under('duck', 'enabled amount down up'));
   });
 
   it('hold what was changed and nothing else, whichever setting it is', () => {
@@ -1047,7 +1050,9 @@ describe('a project from before settings had keys of their own', () => {
     Y.applyUpdate(s.doc, bytes(BEFORE.start), 'remote');
     s.doc.on('update', () => updates++);
     const { clips, tracks } = new ProjectStore(s.doc).get();
-    expect({ clips, tracks }).toEqual(BEFORE.project);
+    // Whatever has come to a track since, it has none of.
+    const were = Object.values(BEFORE.project.tracks).map((t) => [t.id, { ...t, ...TRACK_DEFAULTS }]);
+    expect({ clips, tracks }).toEqual({ clips: BEFORE.project.clips, tracks: Object.fromEntries(were) });
     expect(s.get().clips).toEqual(BEFORE.project.clips);
     expect(updates).toBe(0);
     expect(schemaOf(s)).toBe(1);

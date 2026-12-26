@@ -32,7 +32,7 @@
  *   redo, a project written over this one, files, versions and pasted clips all come through here.
  *   Only folders and markers do not, which are written as they are.
  */
-import { BASE_SCHEMA, MAIN, SETTINGS_SCHEMA } from './defaults';
+import { BASE_SCHEMA, DEFAULT_SETTINGS, MAIN, SETTINGS_SCHEMA } from './defaults';
 import { everySequence } from './sequences';
 import { composed, fieldOf, isOwnKey } from './settings';
 import type { ID, Project } from './types';
@@ -66,11 +66,26 @@ const isThere = (v: unknown): boolean => v !== null && v !== undefined;
 /** Builds from before play a hard cut: for them a transition is a matter of pictures. */
 const crossfade: Rule = (v, { field }) => isThere(v) && field('type') === 'audio' && LOOKS_AND_SOUND;
 
+/** Builds from before play the whole project as if this setting of its sound stood at `neutral`. */
+const unless =
+  (neutral: number | boolean): Rule =>
+  (v) =>
+    typeof v === typeof neutral && v !== neutral && LOOKS_AND_SOUND;
+
 /** What takes a layout of its own, by map and field. The tracks inside compound clips go by `tracks`. */
 const RULES: Record<'settings' | 'assets' | 'tracks' | 'clips', Readonly<Record<string, Rule>>> = {
-  settings: {},
+  settings: {
+    masterVolume: unless(DEFAULT_SETTINGS.masterVolume),
+    limiter: unless(DEFAULT_SETTINGS.limiter),
+    ceiling: unless(DEFAULT_SETTINGS.ceiling),
+  },
   assets: {},
-  tracks: {},
+  tracks: {
+    /** Builds from before leave the music at full level while somebody speaks. */
+    duck: (v) => isObj(v) && v.enabled === true && LOOKS_AND_SOUND,
+    /** Builds from before play the whole track at its one volume, and leave the points behind at a cut. */
+    volumeKeys: (v) => Array.isArray(v) && v.length > 0 && LOOKS_AND_SOUND,
+  },
   clips: {
     /** A clip that shows a compound clip, whether there is such a one or not. */
     seqId: (v) => isThere(v) && SETTINGS_SCHEMA,

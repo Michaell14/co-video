@@ -35,6 +35,14 @@ export interface ProjectSettings {
   peakNits: number;
   /** Luminance of working-space 1.0 ("diffuse white") in HDR modes (nits). BT.2408 recommends 203. */
   refWhiteNits: number;
+  /** The fader of the whole project, in dB (see `masterChain.ts`). */
+  masterVolume: number;
+  /** Whether the sound of the whole project is kept below `ceiling`. */
+  limiter: boolean;
+  /** The highest true peak the limiter lets through, in dB under full level (dBTP). */
+  ceiling: number;
+  /** What the loudness of the project is held against: the id of an entry of `LOUDNESS_TARGETS`. */
+  loudnessTarget: string;
 }
 
 // ─────────────────────────────────────────────────────────────────── assets ──
@@ -121,6 +129,30 @@ export interface TrackCompressor {
   makeup: number;
 }
 
+/** How a track goes down while somebody speaks on the tracks marked as speech (see `ducking.ts`). */
+export interface TrackDuck {
+  enabled: boolean;
+  /** Decibels it goes down by: never above 0. */
+  amount: number;
+  /** Seconds it takes to go down, before the first word. */
+  down: number;
+  /** Seconds it takes to come back, after the last word. */
+  up: number;
+}
+
+/**
+ * A point of the volume line of a track. The time is in seconds of the sequence and not in frames,
+ * unlike every other time on the timeline: a change of the frame rate leaves the line where it is.
+ */
+export interface TrackKey {
+  /** Seconds. */
+  t: number;
+  /** dB */
+  v: number;
+  /** The way from this point to the next. */
+  e: Easing;
+}
+
 export interface Track {
   id: ID;
   kind: TrackKind;
@@ -138,6 +170,11 @@ export interface Track {
   pan: number;
   eq: TrackEQ | null;
   compressor: TrackCompressor | null;
+  /** Somebody speaks on this track: the tracks that duck go by it. */
+  speech: boolean;
+  duck: TrackDuck | null;
+  /** The volume of the track over time, in order of time. With points here, `volume` is not heard. */
+  volumeKeys: TrackKey[] | null;
   /**
    * The sequence the track belongs to: `MAIN` for a track of the main timeline. It is settled when
    * the track is made and never changes. The document does not hold it for a main track.
@@ -380,6 +417,10 @@ export interface Clip {
   grade: Grade | null;
   mask: Mask | null;
   keyframes: Record<string, Keyframe[]>;
+  /**
+   * How the clip comes in over the cut to the clip before it. On a sound it is a crossfade, whatever
+   * its type is, and is heard while another clip touches this one there (see `crossfade.ts`).
+   */
   transIn: Transition | null;
   transOut: Transition | null;
 
