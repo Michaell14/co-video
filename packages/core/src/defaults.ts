@@ -18,13 +18,21 @@ import type {
   TrackKind,
 } from './types';
 
-/** The newest layout of the shared document that this code reads. */
-export const SCHEMA_VERSION = 2;
+/**
+ * The newest layout of the shared document that this code reads. 2 came with compound clips, and 3
+ * with keys of their own for the settings inside a grade, a title and the like (see `settings.ts`).
+ */
+export const SCHEMA_VERSION = 3;
 /**
  * The layout a new project is written in, and a file. Nothing that such a project holds needs
  * more, so code that only knows this layout reads it whole.
  */
 export const BASE_SCHEMA = 1;
+/**
+ * The newest layout of a project file: the one of a file that holds compound clips. A file has every
+ * value whole, so what is new in the document since then is nothing to it.
+ */
+export const FILE_SCHEMA = 2;
 
 /** The id of the main timeline among the sequences of a project. No other sequence can have it. */
 export const MAIN = 'main';
@@ -54,6 +62,12 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
 
 export const DEFAULT_TRACK_HEIGHT: Record<TrackKind, number> = { video: 64, audio: 52 };
 
+/**
+ * The neutral equaliser, compressor and grade are more than what a new one starts with. The document
+ * holds the settings of one that somebody has changed, and every other setting of it is read from
+ * here. To change a value here changes how finished projects look and sound. A better starting point
+ * belongs to whoever makes a new one.
+ */
 export const DEFAULT_EQ: TrackEQ = {
   enabled: false,
   low: 0,
@@ -107,6 +121,7 @@ export const FLAT_CURVE: [number, number][] = [
   [1, 0.5],
 ];
 
+/** What a setting nobody has changed is, in every project there is (see `DEFAULT_EQ`). */
 export const DEFAULT_GRADE: Grade = {
   enabled: true,
   exposure: 0,
