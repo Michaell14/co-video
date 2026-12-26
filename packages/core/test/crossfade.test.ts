@@ -404,6 +404,9 @@ describe('crossfades in the plan of what a project sounds like', () => {
     // Plans that are made in turns, as for playing and for drawing, do not take each other's away.
     expect(audioPlan({ ...p }).voices.map((v) => v.clip)).toEqual(was.map((v) => v.clip));
     audioPlan({ ...p }).voices.forEach((v, i) => expect(v.clip).toBe(was[i].clip));
+    // Nor is the list made anew for whoever asks for it again.
+    const list = clipsOnTrack(p, 'a1');
+    expect(withCrossfades(list, { ...p })).toBe(withCrossfades(list, p));
   });
 
   it('are heard inside a compound clip as they are outside, and only within what it shows', () => {

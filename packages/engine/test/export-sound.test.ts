@@ -1101,6 +1101,39 @@ describe('two sounds that cross', () => {
   });
 });
 
+describe('the sound of the file', () => {
+  it('has been through the fader and the limiter of the project, and is as long as the mix', async () => {
+    // A mix that goes twice as high as a file can hold.
+    vi.stubGlobal(
+      'OfflineAudioContext',
+      class extends Offline {
+        override startRendering = async (): Promise<Rendered> => {
+          const out = new Rendered({ numberOfChannels: 2, length: this.length, sampleRate: this.sampleRate });
+          for (const plane of out.data) plane.forEach((_, i) => (plane[i] = 2 * Math.sin(i / 40)));
+          return out;
+        };
+      },
+    );
+    /** The samples of the file that is written of two seconds. */
+    const written = async (sound: Partial<Project['settings']>): Promise<Int16Array> => {
+      const plain = put(withFiles(stage(), 'a'), snd('a', 'a1', 'a', 0, 60));
+      const p = applyEdits(plain, [{ op: 'settings', patch: sound }]);
+      const { blob } = await exportProject(p, resolver, settings());
+      const bytes = await blob!.arrayBuffer();
+      const at = Buffer.from(bytes).indexOf('data') + 8;
+      return new Int16Array(bytes.slice(at, at + 4 * 2 * RATE));
+    };
+    const highest = (x: Int16Array): number =>
+      20 * Math.log10(x.subarray(9600).reduce((a, b) => Math.max(a, b)) / 32768);
+    const held = await written({});
+    expect(held.length).toBe(2 * 2 * RATE);
+    expect(highest(held)).toBeCloseTo(-1, 1);
+    expect(highest(await written({ ceiling: -3 }))).toBeCloseTo(-3, 1);
+    expect(highest(await written({ masterVolume: -12 }))).toBeCloseTo(-12 + 6.02, 1);
+    expect(highest(await written({ limiter: false }))).toBeCloseTo(0, 1);
+  });
+});
+
 describe('an export with music that goes down while somebody speaks', () => {
   const p = patchTrack(
     patchTrack(

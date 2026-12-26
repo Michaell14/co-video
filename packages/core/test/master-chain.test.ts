@@ -56,6 +56,13 @@ describe('how high the wave goes', () => {
     }
   });
 
+  it('finds the top between two of the points it looks at', () => {
+    // Twelve points to a turn of a sine of a third of the rate, the top half way between two: the
+    // highest of them is 0.3 dB below it.
+    const x = soft(sine(RATE, RATE / 3, RATE, 0.5, 15));
+    expect(Math.abs(db(highest(x)) + 6.02)).toBeLessThan(0.05);
+  });
+
   it('is no higher than the sample where nothing else is, and says it at the sample', () => {
     const x = new Float32Array(200);
     x[100] = -0.8;
@@ -92,6 +99,26 @@ describe('the limiter of the master', () => {
     expect(apart(later[0].subarray(0, 4800), left.subarray(0, 4800))).toBeGreaterThan(0.1);
   });
 
+  it('keeps nothing of what it had to do, however often that was', () => {
+    const quiet = scaled(music.subarray(0, RATE * 1.5), 0.3);
+    const chain = new MasterChain(RATE);
+    for (let k = 1; k <= 12; k++) {
+      // A knock of another height each time, and then a second and a half that needs nothing.
+      const planes = [new Float32Array(quiet.length), new Float32Array(quiet.length)];
+      for (const plane of planes) {
+        plane.set(quiet);
+        plane.set(scaled(quiet.subarray(0, 3000), 10 + k * 1.37));
+      }
+      const from = RATE * 1.4;
+      chain.process(planes.map((x) => x.subarray(0, from)));
+      expect(chain.take().least).toBeLessThan(0.7);
+      chain.process(planes.map((x) => x.subarray(from)));
+      expect(chain.take().least, `knock ${k}`).toBe(1);
+      const late = chain.latency;
+      expect(apart(planes[0].subarray(from), quiet.subarray(from - late, -late)), `knock ${k}`).toBe(0);
+    }
+  });
+
   it.each([
     ['music', music, -0.9],
     ['speech', speech, -0.9],
@@ -126,13 +153,18 @@ describe('the limiter of the master', () => {
 
   it('turns both sides down alike, so that nothing moves to one of them', () => {
     const quiet = sine(RATE, 440, RATE, 0.1);
-    const { out } = through(scaled(music, 3), quiet);
-    const alone = through(scaled(music, 3)).out[0];
+    const loud = scaled(music.subarray(0, RATE), 3);
+    const { out } = through(loud, quiet);
+    const alone = through(loud).out[0];
     expect(apart(out[0], alone)).toBe(0);
+    // The other way round it is the other way round.
+    const turned = through(quiet, loud).out;
+    expect(apart(turned[1], out[0])).toBe(0);
+    expect(apart(turned[0], out[1])).toBe(0);
     // The quiet side goes down by what the loud one does: the ratio of the two is what it was.
     for (let i = 5000; i < RATE; i += 997) {
       if (Math.abs(quiet[i]) < 0.01 || Math.abs(music[i]) < 0.01) continue;
-      expect(out[1][i] / quiet[i]).toBeCloseTo(out[0][i] / (music[i] * 3), 4);
+      expect(out[1][i] / quiet[i]).toBeCloseTo(out[0][i] / loud[i], 4);
     }
   });
 

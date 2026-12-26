@@ -137,6 +137,21 @@ describe('listening for somebody who speaks', () => {
     ]);
   });
 
+  it('does not listen through a hole of months, which a broken file can have', async () => {
+    files.a = {
+      parts: [
+        { at: 0, x: talk(2, [[0.5, 1.5]]) },
+        { at: 1e7, x: talk(2, [[0.5, 1.5]]) },
+      ],
+    };
+    const finder = new SpeechFinder(library);
+    await finder.ready(['a']);
+    expectSpans(finder.of('a'), [
+      [0.5, 1.5],
+      [1e7 + 0.5, 1e7 + 1.5],
+    ]);
+  });
+
   it('finds nobody in a file without sound, or that cannot be had, and does not try that all the time', async () => {
     files = { mute: 'silent', odd: 'undecodable', torn: 'unreadable' };
     const finder = new SpeechFinder(library);
@@ -154,6 +169,22 @@ describe('listening for somebody who speaks', () => {
     expect(finder.of('gone')).toBeNull();
     await finder.ready(['gone']);
     expectSpans(finder.of('gone'), [[0.5, 1.5]]);
+  });
+
+  it('looks again after a while for a file that was not there', async () => {
+    const finder = new SpeechFinder(library);
+    await finder.ready(['late']);
+    files.late = { parts: [{ at: 0, x: talk(2, [[0.5, 1.5]]) }] };
+    const { now } = performance;
+    let later = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now.call(performance) + later);
+    expect(finder.of('late')).toEqual([]);
+    expect(finder.progress()).toBe(1);
+    later = 6000;
+    // Until it is known, nobody speaks in it, as before.
+    expect(finder.of('late')).toEqual([]);
+    await vi.waitFor(() => expectSpans(finder.of('late'), [[0.5, 1.5]]));
+    expect(read).toEqual(['late']);
   });
 
   it('begins again with a file that changes while it is listened to', async () => {

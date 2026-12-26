@@ -143,6 +143,22 @@ describe('where somebody speaks in a sound', () => {
       [4, 5],
     ]);
   });
+
+  it('takes along the s and the t around a vowel, and no word made of them alone', () => {
+    const notes = (...steps: [n: number, level: number, pitch: number][]) => {
+      const all = steps.flatMap(([n, level, pitch]) => Array.from({ length: n }, () => [level, pitch]));
+      return { levels: all.map(([l]) => l), pitches: all.map(([, p]) => p) };
+    };
+    // Fifteen steps of hiss, of which ten go along, a vowel, and five that all do.
+    const word = notes([20, -90, 0], [15, -25, 0], [20, -20, 0.9], [5, -25, 0], [20, -90, 0]);
+    expect(speechIn(word)).toEqual([[0.5, 1.2]]);
+    // Loud all the time, and now and then a moment that has a pitch: a tenth of it is too little.
+    const rattle = Array.from({ length: 12 }, (): [number, number, number][] => [
+      [1, -20, 0.9],
+      [9, -20, 0],
+    ]);
+    expect(speechIn(notes(...rattle.flat()))).toEqual([]);
+  });
 });
 
 // ───────────────────────────────────────────────────────────────── dips ──
@@ -440,7 +456,12 @@ describe('the line of a track that goes down', () => {
     const moved = applyEdits(p, [{ op: 'updateClip', id: 'said', patch: { start: 3 } }]);
     expect(duckingOf(moved, bus(moved), TALK)).not.toBe(was);
     // When more has been listened to, it is looked at again.
-    expect(duckingOf(p, bus(p), knows({}, 2))!.dips).toEqual([]);
+    const files: Record<ID, Spans> = {};
+    const finder = { of: (id: ID) => files[id] ?? null, version: 1 };
+    expect(duckingOf(p, bus(p), finder)!.dips).toEqual([]);
+    files[MEDIA.id] = SAID;
+    finder.version++;
+    expect(duckingOf(p, bus(p), finder)!.dips).toEqual(was.dips);
   });
 
   it('is worked out quickly for a long film cut out of one long recording', () => {

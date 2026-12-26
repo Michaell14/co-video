@@ -141,6 +141,17 @@ describe('the mix of a project without compound clips', () => {
     expect(heard.get(at(200) - 1)).toBe(100 * RATE + at(50));
   });
 
+  it('keeps everything on a track that remembers on two channels, whatever plays into it', async () => {
+    // Else the filter would begin anew when the last sound ends, and cut off what it still rings.
+    const { ctx } = await mixed(pair().p);
+    const nodes = ctx.made.filter((n) => n.kind === 'biquad' || n.kind === 'compressor');
+    // The input of a track is the fourth on the way (see `FLAT`). Both clips lie on one track.
+    const inputs = new Set(ctx.playing().map((n) => wayOut(n)[3]));
+    expect([nodes.length, inputs.size]).toEqual([8, 1]);
+    for (const n of [...nodes, ...inputs])
+      expect([n.channelCount, n.channelCountMode], n.kind).toEqual([2, 'explicit']);
+  });
+
   it('has a meter on each track and on the master when it is a preview', async () => {
     const { p } = pair();
     const ctx = new FakeContext(RATE);
