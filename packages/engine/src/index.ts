@@ -13,6 +13,7 @@ export * from './media/losses';
 export { Refusal, type RefusalKind } from './media/refusal';
 export { isVector } from './media/stills';
 export * from './audio/graph';
+export { SoundPieces } from './audio/pieces';
 export { Stretcher } from './audio/stretch';
 export * from './audio/speech';
 export * from './audio/measure';

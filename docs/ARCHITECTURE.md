@@ -1123,6 +1123,19 @@ sound has its first sample as in an export. The tracks of the timeline stay acro
 of compound clips go with what they play and are made anew, for at the next place they have other
 levels (`AudioGraph.leave`).
 
+**Sound in pieces.** The graph plays forwards. What is heard of a single frame, backwards, slowed down
+or under a playhead that is dragged comes from `SoundPieces` (`audio/pieces.ts`) instead. It draws the
+finished mix a quarter of a second at a time with the export's own `renderAudioChunk` and plays
+pieces of it, so mute, effects, fades and music that goes down for speech are right without being
+known there. A block is drawn with a tenth of a second in front of it that is thrown away, or two
+tenths where a compressor is on, and with 5 ms more on either side, in which one fades into the next.
+Twelve are kept. One is drawn at a time, and one that nobody waits for any more is not begun: with an
+arrow held down on a heavy timeline fewer frames are heard, and none late. How a piece begins and ends
+is in its samples, and a gain behind it only ends it sooner. No `AudioRuns` is passed on: it is made
+for chunks that follow each other and would decode everything between two places. A file that does not
+come within 300 ms is left out of the block, and that block is drawn again when it is there. An edit
+that is to be heard drops the blocks, and what goes on without a gap begins anew where it is.
+
 What the graph is built from is a plan that core makes of the project (`audioPlan`, `mixdown.ts`):
 voices (clips that play a file), buses (tracks) and, for each compound clip, a send. A compound
 clip is not mixed first and then played. The clips inside it are voices of their own on the
