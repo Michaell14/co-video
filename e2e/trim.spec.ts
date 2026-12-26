@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import { countDrawings, drawings, drawingsAtRest } from './drawings';
 import { importFixtures, newProject, noReloads, openLab, trackErrors } from './helpers';
 
 /**
@@ -303,59 +304,23 @@ test.describe('trimming with the mouse', () => {
   });
 
   test('the viewer is laid out anew twice for a drag, however long it goes on', async ({ page }) => {
-    // React tells whoever is there of every tree it has put on the page, and of each part of it that
-    // was drawn for that: the parts are looked through for the viewer.
-    await page.addInitScript(() => {
-      const w = window as any;
-      w.__viewer = 0;
-      let last: unknown = null;
-      const find = (fiber: any): any => {
-        for (let f = fiber; f; f = f.sibling) {
-          if (typeof f.type === 'function' && f.type.name === 'Viewer') return f;
-          const inside = find(f.child);
-          if (inside) return inside;
-        }
-        return null;
-      };
-      w.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
-        renderers: new Map(),
-        supportsFiber: true,
-        inject: () => 1,
-        onScheduleFiberRoot() {},
-        onCommitFiberUnmount() {},
-        onCommitFiberRoot(_: number, root: any) {
-          const viewer = find(root.current);
-          if (!viewer) return;
-          // A part that was only passed by is another object too, but without this flag.
-          if (viewer !== last && viewer.flags & 1) w.__viewer++;
-          last = viewer;
-        },
-      };
-    });
+    await countDrawings(page, 'Viewer');
     await threeShots(page);
     const [, second] = await clipsOn(page, 'V1');
     await page.evaluate((id) => (window as any).tandem.ui.getState().select([id]), second.id);
     await tool(page, 'slip');
     const { body } = await grips(page, second.id);
-    const drawn = (): Promise<number> => page.evaluate(() => (window as any).__viewer);
-    await expect
-      .poll(async () => {
-        const was = await drawn();
-        await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
-        return (await drawn()) - was;
-      })
-      .toBe(0);
-    const was = await drawn();
+    const was = await drawingsAtRest(page);
     expect(was).toBeGreaterThan(0);
     await drag(page, body, -20, 20);
     await expect.poll(() => titles(page)).not.toBeNull();
     await page.mouse.move(body[0] - 40, body[1], { steps: 20 });
     await expect.poll(() => label(page)).toBe('Slip: 10 frames later in the file');
-    expect((await drawn()) - was).toBe(1);
+    expect((await drawings(page)) - was).toBe(1);
     await page.mouse.up();
     await expect.poll(() => titles(page)).toBeNull();
     // The project has changed with the release, and the viewer goes by the project as ever.
-    expect((await drawn()) - was).toBeLessThanOrEqual(3);
+    expect((await drawings(page)) - was).toBeLessThanOrEqual(3);
   });
 });
 

@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { countDrawings, drawings, drawingsAtRest } from './drawings';
 import { clips, ffprobe, FIXTURES, hasFfprobe, importFixtures, newProject, markRange } from './helpers';
 
 const SAMPLE = ['audio@0+360', 'text@18+90', 'video@0+120', 'video@120+120', 'video@240+120'];
@@ -1127,6 +1128,40 @@ test.describe('colour', () => {
     await patch(fractal.trackId, { hidden: true });
     await expect(chip).toHaveText('fractal.mp4Not in the picture: V1 is hidden');
     await patch(fractal.trackId, { hidden: false });
+  });
+
+  test('the panel is drawn again when the playhead comes to another shot, and not on the way there', async ({
+    page,
+  }) => {
+    await countDrawings(page, 'ColorPanel');
+    await sample(page);
+    await set(page, { workspace: 'color', selection: [] });
+    const [first, second] = [await clip(page, 'dusk.mp4'), await clip(page, 'fractal.mp4')];
+    /** Go through the frames from `from` on, each long enough to be drawn. */
+    const walk = (from: number, frames: number): Promise<void> =>
+      page.evaluate(
+        async ([from, frames]) => {
+          const { player } = (window as any).tandem.session;
+          for (let f = from; f < from + frames; f++) {
+            player.seek(f);
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          }
+        },
+        [from, frames],
+      );
+    // Past the title that lies over the beginning, so that there is nothing but the one shot.
+    const title = await clip(page, 'title');
+    const from = Math.max(first.start, title.start + title.duration);
+    expect(second.start - from).toBeGreaterThan(5);
+    await walk(from, 1);
+    await expect(page.locator('.color__clip')).toContainText('dusk.mp4');
+    const was = await drawingsAtRest(page);
+    expect(was).toBeGreaterThan(0);
+    await walk(from + 1, second.start - from - 1);
+    expect(await drawings(page)).toBe(was);
+    await walk(second.start, 5);
+    await expect(page.locator('.color__clip')).toContainText('fractal.mp4');
+    expect(await drawings(page)).toBe(was + 1);
   });
 
   test('a control that is held stays on the shot it was taken hold of over', async ({ page }) => {

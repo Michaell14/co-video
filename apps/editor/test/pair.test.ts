@@ -92,9 +92,15 @@ describe('what is shown on both sides', () => {
     const [first, last] = endsPair(p, [scene.id])!.pictures;
     const inner = (one: typeof first) => {
       const layer = resolveFrame(one!.project, one!.frame).layers[0];
-      return layer.kind === 'clip' ? layer.layer.inner?.layers.length : null;
+      const within = layer.kind === 'clip' ? (layer.layer.inner?.layers ?? []) : [];
+      return within.map((l) => (l.kind === 'clip' ? [l.layer.clip.id, l.layer.key] : null));
     };
-    expect([inner(first), inner(last)]).toEqual([1, 1]);
+    // What is inside has a decoder of its own on each side as well.
+    const [[b, one]] = inner(first) as [string, string][];
+    const [[c, two]] = inner(last) as [string, string][];
+    expect([b, c]).toEqual(['b', 'c']);
+    expect(one.startsWith(`${scene.id}|1`)).toBe(true);
+    expect(two.startsWith(`${scene.id}|2`)).toBe(true);
     expect(last!.frame).toBe(clipEnd(scene) - 1);
     store.look(seq);
     expect(cutPair(store.get(), [['b', 'c']])).not.toBeNull();
