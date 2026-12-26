@@ -7,6 +7,7 @@ export * from './keyframes';
 export * from './ramp';
 export * from './glsl';
 export * from './effects';
+export * from './looks';
 export * from './transitions';
 export * from './textAnim';
 export * from './schema';

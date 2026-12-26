@@ -83,6 +83,11 @@ const RULES: Record<'settings' | 'assets' | 'tracks' | 'clips', Readonly<Record<
     fit: (v) => v === 'blur' && LOOKS_AND_SOUND,
     /** Builds from before show the clip without its look. */
     effects: (v) => Array.isArray(v) && v.some((e) => isObj(e) && e.type === 'look') && LOOKS_AND_SOUND,
+    /**
+     * Builds from before put the middle of a text where the lower edge of one that grows upwards
+     * belongs, and forget what a title was before the frame got another shape.
+     */
+    text: (v) => isObj(v) && (v.grow === 'up' || isThere(v.fitted)) && LOOKS_AND_SOUND,
     transIn: crossfade,
     transOut: crossfade,
   },

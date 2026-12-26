@@ -20,6 +20,7 @@ import {
   duplicateSequence,
   makeClip,
   makeCompound,
+  makeEffect,
   makeIndependent,
   makeTrack,
   parseProjectFile,
@@ -31,8 +32,9 @@ import {
   takeApart,
   tracksOf,
   viewOf,
+  withLook,
 } from '../src';
-import type { Edit, Grade, ID, Keyframe, Project } from '../src';
+import type { Edit, Grade, ID, Keyframe, Project, TextProps } from '../src';
 import { type Rnd, int, pick, randomProject, resetIds, seeded } from './compound-random';
 import { ACTS, NOW, act, done, sameIds } from './compound-store-helpers';
 import { agree, fork, open, scene, sync, written } from './store-sequences-helpers';
@@ -71,8 +73,15 @@ function ofLayout(doc: Y.Doc, inside: ReadonlySet<ID>): string[] {
 /** What a document holds that code from before layout 4 shows or plays as something else. */
 function ofLooks(doc: Y.Doc): string[] {
   const out: string[] = [];
+  const isLook = (e: unknown): boolean => (e as { type?: unknown } | null)?.type === 'look';
   doc.getMap('clips').forEach((clip, id) => {
-    if (clip instanceof Y.Map && clip.get('fit') === 'blur') out.push(`the clip ${id} on a blurred copy`);
+    if (!(clip instanceof Y.Map)) return;
+    const { effects, text } = clip.toJSON();
+    if (clip.get('fit') === 'blur') out.push(`the clip ${id} on a blurred copy`);
+    if (isLook(clip.get('fx.look')) || (Array.isArray(effects) && effects.some(isLook)))
+      out.push(`the look of ${id}`);
+    if (clip.get('text.grow') === 'up' || text?.grow === 'up') out.push(`the title ${id}, growing upwards`);
+    if (clip.get('text.fitted') || text?.fitted) out.push(`what the title ${id} was in another frame`);
   });
   return out;
 }
@@ -502,6 +511,26 @@ describe('a receiver of a project that has no compound clip', () => {
 const blurred: Edit = { op: 'updateClip', id: 'v2a', patch: { fit: 'blur' } };
 const fitOf = (s: ProjectStore, id = 'v2a'): string => s.get().clips[id].fit;
 
+/** Put a look on v2a, or take the one it has off with null. */
+const look = (s: ProjectStore, id: string | null): void =>
+  s.commit([{ op: 'updateClip', id: 'v2a', patch: withLook(s.get().clips.v2a, id) }]);
+
+/** Add a title above the clip v2a. */
+const title = (s: ProjectStore, text: Partial<TextProps>): void =>
+  s.commit([
+    {
+      op: 'addClip',
+      clip: makeClip('text', s.get().clips.v2a.trackId, {
+        id: 'title',
+        start: 500,
+        duration: 40,
+        text: { ...DEFAULT_TEXT, ...text },
+      }),
+    },
+  ]);
+const retitle = (s: ProjectStore, text: Partial<TextProps>): void =>
+  s.commit([{ op: 'updateClip', id: 'title', patch: { text: { ...s.get().clips.title.text!, ...text } } }]);
+
 /**
  * The ways something comes to be written that takes the layout after that of own keys. `other` has
  * the project too, and what `s` does to it is heard by the others without the rest of `history`.
@@ -569,6 +598,38 @@ const LATER: Record<string, (s: ProjectStore, other: ProjectStore, seq: ID) => v
       clips: { ...p.clips, v2a: { ...p.clips.v2a, fit: 'blur' } },
     });
     s.replaceAll(parseProjectFile(file)!);
+  },
+  'putting a look on a clip': (s) => look(s, 'goldenHour'),
+  'putting a look on a clip that has an effect with keys of its own': (s, other) => {
+    other.commit([{ op: 'updateClip', id: 'v2a', patch: { effects: [makeEffect('gaussianBlur')!] } }]);
+    sync(s, other);
+    look(s, 'goldenHour');
+  },
+  'putting another look on a clip, and taking that back': (s, other) => {
+    look(other, 'goldenHour');
+    sync(s, other);
+    look(s, 'winter');
+    s.undo();
+  },
+  'taking a look off, and taking that back': (s, other) => {
+    look(other, 'goldenHour');
+    sync(s, other);
+    look(s, null);
+    s.undo();
+  },
+  'pasting a clip that brings its look': (s) => {
+    const clip = s.get().clips.v2a;
+    s.commit(pasteClips(s.get(), [{ ...clip, ...withLook(clip, 'silver') }], 300).edits);
+  },
+  'adding a title that grows upwards': (s) => title(s, { grow: 'up' }),
+  'letting a title grow upwards': (s) => {
+    title(s, {});
+    retitle(s, { grow: 'up' });
+  },
+  'fitting a title into another frame': (s, other) => {
+    title(other, {});
+    sync(s, other);
+    retitle(s, { size: 0.05, fitted: [1920, 1080, 0.09, 0, 0, 0.05, 0, 0] });
   },
 };
 

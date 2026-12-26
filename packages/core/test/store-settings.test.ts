@@ -666,7 +666,7 @@ describe('the keys of the settings', () => {
     expect(keys('text', DEFAULT_TEXT)).toEqual(
       under(
         'text',
-        'content font size weight italic uppercase color align lineHeight letterSpacing boxWidth ' +
+        'content font size weight italic uppercase color align lineHeight letterSpacing grow boxWidth fitted ' +
           'gradient.enabled gradient.from gradient.to gradient.angle ' +
           'stroke.enabled stroke.color stroke.width ' +
           'shadow.enabled shadow.color shadow.blur shadow.x shadow.y shadow.opacity ' +
@@ -1040,6 +1040,8 @@ describe('a project from before settings had keys of their own', () => {
     readFileSync(new URL('./fixtures/before-settings.json', import.meta.url), 'utf8'),
   ) as { start: string; work: string; project: { clips: Record<ID, Clip>; tracks: Record<ID, Track> } };
   const bytes = (text: string): Uint8Array => new Uint8Array(Buffer.from(text, 'base64'));
+  // What a title says of itself only now, as it is for one that does not say it.
+  for (const c of Object.values(BEFORE.project.clips)) if (c.text) c.text = { ...DEFAULT_TEXT, ...c.text };
 
   it('reads as it did, and is not written to for being opened', () => {
     const s = open(9);

@@ -456,7 +456,9 @@ const CLIP_READERS: Readers<typeof CLIP_DEFAULTS> = {
       align: oneOf({ left: true, center: true, right: true }),
       lineHeight: extent,
       letterSpacing: within(-1, 100),
+      grow: oneOf({ middle: true, up: true }),
       boxWidth: nullable(extent),
+      fitted: nullable((v) => (Array.isArray(v) && v.length === 8 && v.every(isNum) ? v : undefined)),
       gradient: shaped(DEFAULT_TEXT.gradient, { from: color, to: color }),
       stroke: shaped(DEFAULT_TEXT.stroke, { color, width: extent }),
       shadow: shaped(DEFAULT_TEXT.shadow, {

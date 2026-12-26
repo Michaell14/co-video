@@ -110,6 +110,19 @@ describe('the layout a value takes', () => {
     expect(asks('clips', 'effects', [blur])).toBe(1);
   });
 
+  it('is 4 for a title that grows upwards and for one that was fitted, whole or under a key of its own', () => {
+    const fitted = [1920, 1080, 0.09, 0, 0, 0.05, 0, 0];
+    expect(asks('clips', 'text', { ...DEFAULT_TEXT, grow: 'up' })).toBe(4);
+    expect(asks('clips', 'text', { ...DEFAULT_TEXT, fitted })).toBe(4);
+    expect(asks('clips', 'text.grow', 'up')).toBe(4);
+    expect(asks('clips', 'text.fitted', fitted)).toBe(4);
+    // As every title was before, and the words of one that does grow upwards.
+    expect(asks('clips', 'text', DEFAULT_TEXT)).toBe(1);
+    expect(asks('clips', 'text.grow', 'middle')).toBe(3);
+    expect(asks('clips', 'text.fitted', null)).toBe(3);
+    expect(asks('clips', 'text.content', 'Hello', { text: { ...DEFAULT_TEXT, grow: 'up' } })).toBe(3);
+  });
+
   it('is 4 for a transition on a sound, and not for one on a picture or for none', () => {
     const fade = makeTransition('dissolve', 6);
     for (const key of ['transIn', 'transOut']) {
@@ -122,7 +135,20 @@ describe('the layout a value takes', () => {
 
   it('is found for anything that can stand in a document', () => {
     const odd = [undefined, null, 0, NaN, '', 'blur', true, [], [null], [LOOK, 7], {}, { type: 'look' }];
-    const keys = ['fit', 'effects', 'fx.look', 'fx.', 'fx.a.params.', 'transIn', 'seqId', 'trackId', 'eq'];
+    const keys = [
+      'fit',
+      'effects',
+      'text',
+      'text.grow',
+      'text.fitted',
+      'fx.look',
+      'fx.',
+      'fx.a.params.',
+      'transIn',
+      'seqId',
+      'trackId',
+      'eq',
+    ];
     keys.push('__proto__', 'constructor', 'toString', 'constructor.name', '__proto__.x', '.', '', 'nobody.x');
     for (const map of ['settings', 'assets', 'tracks', 'clips', 'sequences', 'seqTracks'] as const) {
       for (const key of keys) {

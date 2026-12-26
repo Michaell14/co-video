@@ -2359,7 +2359,6 @@ describe('a project from before there were sequences', () => {
   const BEFORE = JSON.parse(
     readFileSync(new URL('./fixtures/before-sequences.json', import.meta.url), 'utf8'),
   ) as { update: string; file: string };
-  const base64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64');
   /** The same text, said without printing two long texts when it is not. */
   const sameText = (now: string, then: string, what: string): void =>
     expect(now === then, `${what}: ${now.length} characters now, ${then.length} then`).toBe(true);
@@ -2430,23 +2429,44 @@ describe('a project from before there were sequences', () => {
     return s;
   }
 
+  /** The file as it is written now: a title says of itself how it grows, and what it was in another frame. */
+  const asWrittenNow = (file: string): string =>
+    file
+      .replace(/"letterSpacing":[^,]+,/g, '$&"grow":"middle",')
+      .replace(/"boxWidth":[^,]+,/g, '$&"fitted":null,');
+
+  /**
+   * Every change in an update as text, in the order it is written in: whose it is, what it is of and
+   * what it writes, a title without what it says of itself only now.
+   */
+  const changesIn = (update: Uint8Array): string[] =>
+    Y.decodeUpdate(update).structs.map((struct) => {
+      const { id, length, parentSub, content } = struct as Y.Item & { content?: { arr?: unknown[] } };
+      const written = JSON.stringify(content?.arr, (key, value) =>
+        key === 'grow' || key === 'fitted' ? undefined : value,
+      );
+      return `${id.client}:${id.clock}+${length} ${parentSub} ${content?.constructor.name} ${written}`;
+    });
+
   /** The project of a file as a store shows it now: every track on the main timeline, no clip showing a sequence. */
   const withNewFields = (file: string): unknown => {
-    const p = JSON.parse(file).project;
+    const p = JSON.parse(asWrittenNow(file)).project;
     for (const t of Object.values(p.tracks) as Record<string, unknown>[]) t.seq = MAIN;
     for (const c of Object.values(p.clips) as Record<string, unknown>[]) c.seqId = null;
     return p;
   };
 
-  it('is written byte for byte as it was then, to the document and to a file', () => {
+  it('is written as it was then, to the document and to a file, but for what a title says only now', () => {
     const restore = fixedIds();
     try {
       const s = sessionBefore();
       expect(Object.keys(s.get().tracks)).toHaveLength(8);
       expect(Object.keys(s.get().clips)).toHaveLength(10);
-      expect(JSON.parse(serializeProject(s.get()))).toEqual(JSON.parse(BEFORE.file));
-      sameText(serializeProject(s.get()), BEFORE.file, 'the file');
-      sameText(base64(Y.encodeStateAsUpdate(s.doc)), BEFORE.update, 'the document');
+      expect(JSON.parse(serializeProject(s.get()))).toEqual(JSON.parse(asWrittenNow(BEFORE.file)));
+      sameText(serializeProject(s.get()), asWrittenNow(BEFORE.file), 'the file');
+      const before = changesIn(Buffer.from(BEFORE.update, 'base64'));
+      expect(before.length).toBeGreaterThan(100);
+      expect(changesIn(Y.encodeStateAsUpdate(s.doc))).toEqual(before);
     } finally {
       restore();
     }
@@ -2464,11 +2484,11 @@ describe('a project from before there were sequences', () => {
     expect(p.sequences[MAIN].tracks).toBe(p.tracks);
     expect(p.sequences[MAIN].clips).toBe(p.clips);
     expect(p.sequences[MAIN].markers).toBe(p.markers);
-    // What it had then, and the two fields that are new.
+    // What it had then, and the fields that are new.
     const { sequences: _, seq: __, ...records } = p;
     expect(JSON.parse(JSON.stringify(records))).toEqual(withNewFields(BEFORE.file));
     expect(s.hiddenClips()).toEqual([]);
-    sameText(serializeProject(p), BEFORE.file, 'the file');
+    sameText(serializeProject(p), asWrittenNow(BEFORE.file), 'the file');
     s.initIfEmpty();
     expect(written).toBe(0);
     expect(doc.getMap('meta').get('schema')).toBe(1);
@@ -2482,16 +2502,17 @@ describe('a project from before there were sequences', () => {
     expect(p.sequences[MAIN].clips).toBe(p.clips);
     const { sequences: _, seq: __, ...records } = p;
     expect(JSON.parse(JSON.stringify(records))).toEqual(withNewFields(BEFORE.file));
-    sameText(serializeProject(p), BEFORE.file, 'the file');
+    sameText(serializeProject(p), asWrittenNow(BEFORE.file), 'the file');
     // Put into a document, it is the project the document had.
     const s = new ProjectStore();
     s.replaceAll(p);
     expect(s.get()).toEqual(p);
-    sameText(serializeProject(s.get()), BEFORE.file, 'the file');
+    sameText(serializeProject(s.get()), asWrittenNow(BEFORE.file), 'the file');
     const was = new Y.Doc();
     Y.applyUpdate(was, Buffer.from(BEFORE.update, 'base64'));
     for (const map of ['settings', 'assets', 'tracks', 'clips', 'folders', 'markers']) {
-      expect(s.doc.getMap(map).toJSON()).toEqual(was.getMap(map).toJSON());
+      const then = asWrittenNow(JSON.stringify(was.getMap(map).toJSON()));
+      expect(JSON.parse(JSON.stringify(s.doc.getMap(map).toJSON()))).toEqual(JSON.parse(then));
     }
   });
 });
