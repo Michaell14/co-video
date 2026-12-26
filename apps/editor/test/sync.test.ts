@@ -22,10 +22,12 @@ import {
   ASK_AFTER_MS,
   ASK_LATEST_MS,
   DOUBT_MS,
+  LOST_FIRST_MOST_MS,
   LOST_FIRST_MS,
   LOST_MS,
   LOST_SOON_MS,
   QUIET_MS,
+  SLOWEST_LINE,
 } from '../src/session/pulse';
 import {
   NEEDS_NEWER_VERSION,
@@ -816,6 +818,79 @@ describe('SyncProvider and a connection nothing comes through any more', () => {
     browser.dispatchEvent(new Event('offline'));
     next.document(server);
     expect(provider.synced).toBe(true);
+  });
+
+  it('waits longer each time the document did not arrive in time, and not for ever', () => {
+    let next = socket;
+    /** How long the connection that is open is waited for without a word. */
+    const waited = (): number => {
+      let ms = 0;
+      for (; provider.status === 'connected'; ms += 1000) vi.advanceTimersByTime(1000);
+      return ms;
+    };
+    const again = (): void => {
+      while (FakeSocket.last === next) vi.advanceTimersByTime(500);
+      next = FakeSocket.last;
+      next.open();
+      next.greet(server);
+    };
+    socket.shut(1006);
+    for (let ms = LOST_FIRST_MS; ms < LOST_FIRST_MOST_MS; ms *= 2) {
+      again();
+      expect(waited()).toBe(ms);
+    }
+    for (let i = 0; i < 2; i++) {
+      again();
+      expect(waited()).toBe(LOST_FIRST_MOST_MS);
+    }
+    // Once it has arrived, the line is not that bad after all.
+    again();
+    next.document(server);
+    next.shut(1006);
+    again();
+    expect(waited()).toBe(LOST_FIRST_MS);
+  });
+
+  it('gives a slow line the time that what the server announces takes, and no longer', () => {
+    const large = 200 * SLOWEST_LINE;
+    socket.control({ type: 'coming', bytes: large });
+    vi.advanceTimersByTime(QUIET_MS);
+    expect(socket.questions()).toBe(1);
+    browser.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(200_000);
+    expect(provider.status).toBe('connected');
+    // All of it is there, and the answer comes behind it.
+    socket.receive(update([[4242, 1, { user: { id: 'p' } }]]));
+    socket.document(server);
+    expect(provider.settled).toBe(true);
+    vi.advanceTimersByTime(QUIET_MS + LOST_MS);
+    expect(provider.status).toBe('offline');
+
+    vi.advanceTimersByTime(1000);
+    const next = FakeSocket.last;
+    next.open();
+    next.document(server);
+    // What nobody honest says is no reason to wait.
+    for (const bytes of [-5, 0, Number.NaN, '9' as unknown as number])
+      next.control({ type: 'coming', bytes });
+    next.control({ type: 'coming' });
+    vi.advanceTimersByTime(QUIET_MS + LOST_MS);
+    expect(provider.status).toBe('offline');
+  });
+
+  it('gives a slow line the time that what was sent takes, also when none of it waits here', () => {
+    doc.getMap('clips').set('large', 'x'.repeat(100 * SLOWEST_LINE));
+    vi.advanceTimersByTime(ASK_AFTER_MS);
+    expect(socket.questions()).toBe(1);
+    // It left the browser at once, and is in the buffers of this machine for a while.
+    vi.advanceTimersByTime(110_000);
+    expect(provider.status).toBe('connected');
+    expect(provider.settled).toBe(false);
+    socket.document(server);
+    expect(provider.settled).toBe(true);
+    // What the server has confirmed is waited for no more.
+    vi.advanceTimersByTime(QUIET_MS + LOST_MS);
+    expect(provider.status).toBe('offline');
   });
 
   it('does not give up while what it was handed is still leaving', () => {

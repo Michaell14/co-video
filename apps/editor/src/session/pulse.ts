@@ -10,6 +10,10 @@
  *
  * A server that is asked twice before it gets to answer answers once. So one question is on its
  * way at a time, and whatever is sent meanwhile is asked about afterwards.
+ *
+ * A page is told of a message once all of it is there, and never how much of one has left the
+ * machine. So a slow line that carries a large change looks like a dead one for as long as that
+ * takes. It is given the time: for what was sent here, and for what the server says is coming.
  */
 
 /** How long nothing may arrive before the server is asked for a sign of life. */
@@ -23,6 +27,17 @@ export const LOST_SOON_MS = 5000;
  * one piece, and on a slow link nothing is seen of it until all of it is here.
  */
 export const LOST_FIRST_MS = 90_000;
+/**
+ * Each time that was not enough, the next connection has twice as long, up to this. A server from
+ * before it announced large messages does not say how much is coming, and a document that takes
+ * longer than the wait would otherwise begin again for ever.
+ */
+export const LOST_FIRST_MOST_MS = 16 * LOST_FIRST_MS;
+/**
+ * A line that carries less than this many bytes a second may be taken for a dead one. Every byte
+ * that is known to be on its way, there or back, is waited for as long as this makes it.
+ */
+export const SLOWEST_LINE = 16 * 1024;
 /** How long a question is on its way before it is no longer said that all is well. */
 export const DOUBT_MS = 2000;
 /** The server is asked whether it has a change this long after the last one… */
@@ -50,12 +65,19 @@ export class Pulse {
   private known = false;
   /** When something arrived last. */
   private heardAt = 0;
-  /** When the question that is on its way was asked, and what was waiting to leave at the last look. */
-  private asked: { at: number; waiting: number } | null = null;
+  /**
+   * The question that is on its way: when it was asked, how much of what was sent ahead of it the
+   * server has not confirmed, and what was waiting to leave at the last look.
+   */
+  private asked: { at: number; bytes: number; waiting: number } | null = null;
   /** How long to wait for a sign of life once a question is on its way. */
   private patience = LOST_MS;
-  /** Something the question on its way says nothing about: when the first and the last of it were sent. */
-  private unasked: { first: number; last: number } | null = null;
+  /** How long the first question of the next connection is waited for. */
+  private first = LOST_FIRST_MS;
+  /** What the question on its way says nothing about: when the first and the last of it were sent. */
+  private unasked: { first: number; last: number; bytes: number } | null = null;
+  /** How large the next message from the server is, when it has said so. */
+  private coming = 0;
   /** The question on its way is about something, not only a sign of life. */
   private about = false;
 
@@ -66,7 +88,7 @@ export class Pulse {
     this.stop();
     this.running = true;
     this.heardAt = Date.now();
-    this.put(LOST_FIRST_MS);
+    this.put(this.first);
     this.turn();
   }
 
@@ -74,16 +96,18 @@ export class Pulse {
   stop(): void {
     this.running = this.known = this.about = false;
     this.asked = this.unasked = null;
+    this.coming = 0;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.judge(false);
   }
 
-  /** Something the server is to have was sent. */
-  sent(): void {
+  /** Something the server is to have was sent, this large. */
+  sent(bytes: number): void {
     if (!this.running) return;
     const now = Date.now();
-    this.unasked = { first: this.unasked?.first ?? now, last: now };
+    const { first, bytes: before } = this.unasked ?? { first: now, bytes: 0 };
+    this.unasked = { first, last: now, bytes: before + bytes };
     this.turn();
   }
 
@@ -91,6 +115,14 @@ export class Pulse {
   heard(): void {
     if (!this.running) return;
     this.heardAt = Date.now();
+    this.coming = 0;
+    this.turn();
+  }
+
+  /** The server says that its next message is this large. */
+  expect(bytes: number): void {
+    if (!this.running) return;
+    this.coming = bytes;
     this.turn();
   }
 
@@ -98,6 +130,7 @@ export class Pulse {
   answered(): void {
     if (!this.running) return;
     this.known = true;
+    this.first = LOST_FIRST_MS;
     this.asked = null;
     this.about = false;
     this.heard();
@@ -119,9 +152,10 @@ export class Pulse {
   private put(patience: number): void {
     this.patience = patience;
     this.about = this.unasked !== null;
+    const bytes = this.unasked?.bytes ?? 0;
     this.unasked = null;
     this.wire.ask();
-    this.asked = { at: Date.now(), waiting: this.wire.waiting() };
+    this.asked = { at: Date.now(), bytes, waiting: this.wire.waiting() };
   }
 
   private judge(settled: boolean): void {
@@ -155,13 +189,15 @@ export class Pulse {
     if (waiting < asked.waiting) this.heardAt = now;
     asked.waiting = waiting;
     const silent = now - Math.max(Math.min(asked.at, now), this.heardAt);
-    if (silent >= this.patience) {
+    const patience = this.patience + ((asked.bytes + this.coming) / SLOWEST_LINE) * 1000;
+    if (silent >= patience) {
+      if (!this.known) this.first = Math.min(2 * this.first, LOST_FIRST_MOST_MS);
       this.wire.onLost();
       return;
     }
     const doubted = silent >= DOUBT_MS;
     this.judge(this.known && !this.unasked && !this.about && !doubted);
-    this.wake(Math.min(doubted ? QUIET_MS : DOUBT_MS - silent, this.patience - silent));
+    this.wake(Math.min(doubted ? QUIET_MS : DOUBT_MS - silent, patience - silent));
   }
 
   private wake(after: number): void {

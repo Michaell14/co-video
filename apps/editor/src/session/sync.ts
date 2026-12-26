@@ -368,7 +368,7 @@ export class SyncProvider {
       if (encoding.length(enc) > 1) {
         // The server has asked what it lacks. What was made here while it was away goes with this.
         this.ws?.send(encoding.toUint8Array(enc));
-        this.pulse.sent();
+        this.pulse.sent(encoding.length(enc));
       }
       if (msgType === syncProtocol.messageYjsSyncStep2) {
         this.pulse.answered();
@@ -395,6 +395,10 @@ export class SyncProvider {
       }
       // A control frame that cannot be read says nothing.
       if (typeof msg !== 'object' || msg === null) return;
+      if (msg.type === 'coming') {
+        if (typeof msg.bytes === 'number' && msg.bytes > 0) this.pulse.expect(msg.bytes);
+        return;
+      }
       if (msg.type === 'error' && typeof msg.message === 'string') {
         // An error is either a notice about presence, after which the connection goes on, or the
         // reason for the close that follows it.
@@ -488,7 +492,7 @@ export class SyncProvider {
     encoding.writeVarUint(enc, WS_MSG_SYNC);
     syncProtocol.writeUpdate(enc, update);
     this.ws.send(encoding.toUint8Array(enc));
-    this.pulse.sent();
+    this.pulse.sent(update.byteLength);
   };
 
   private onAwarenessUpdate = (

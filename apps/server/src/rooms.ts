@@ -98,6 +98,11 @@ const BACKLOG_ALLOWANCE_BYTES = 32 * MIB;
  * stand between it and the document.
  */
 const PRESENCE_HOLD_BYTES = 256 * 1024;
+/**
+ * A message from this size on is announced to the client (`coming`), which sees nothing of it until
+ * all of it is there. Smaller ones pass over any line that is worth the name within seconds.
+ */
+const ANNOUNCED_BYTES = 64 * 1024;
 /** At most one notice of each kind per connection in this interval. */
 const NOTICE_INTERVAL_MS = 1000;
 /** A refusal that repeats with every reconnect is logged once in this interval. */
@@ -172,6 +177,27 @@ function syncStep2Frame(doc: Y.Doc, stateVector: Uint8Array): Uint8Array {
   return encoding.toUint8Array(encoder);
 }
 
+/** The answer to somebody who lacks nothing: no changes and no deletions. */
+const NOTHING_NEW = ((): Uint8Array => {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, WS_MSG_SYNC);
+  encoding.writeVarUint(encoder, syncProtocol.messageYjsSyncStep2);
+  encoding.writeVarUint8Array(encoder, Uint8Array.of(0, 0));
+  return encoding.toUint8Array(encoder);
+})();
+
+type StateVector = Map<number, number>;
+
+function stateOf(doc: Y.Doc): StateVector {
+  return new Map(Array.from(doc.store.clients.keys(), (client) => [client, Y.getState(doc.store, client)]));
+}
+
+/** Whether somebody who is at `theirs` has everything there was at `state`. */
+function covers(theirs: StateVector, state: StateVector): boolean {
+  for (const [client, clock] of state) if (clock > (theirs.get(client) ?? 0)) return false;
+  return true;
+}
+
 function updateFrame(update: Uint8Array): Uint8Array {
   const encoder = encoding.createEncoder();
   encoding.writeVarUint(encoder, WS_MSG_SYNC);
@@ -214,6 +240,8 @@ class Connection implements PresenceMember {
   syncRequest: Uint8Array | undefined;
   /** Size of the document copy that is on its way to this client; 0 when none is. */
   syncBytes = 0;
+  /** Where the document was when this client was last answered; undefined before the first copy. */
+  given: StateVector | undefined;
   /**
    * Presence entries whose latest state this client has yet to be sent: everyone who was here
    * when it joined, until it has the document, and whatever changed while it was behind.
@@ -274,6 +302,8 @@ class Connection implements PresenceMember {
       this.ws.terminate();
       return;
     }
+    if (frame.byteLength >= ANNOUNCED_BYTES)
+      this.ws.send(controlFrame({ type: 'coming', bytes: frame.byteLength }), { binary: true }, () => {});
     this.ws.send(frame, { binary: true }, (err) => {
       if (err) {
         this.ws.terminate();
@@ -815,6 +845,13 @@ export class Room {
    * then the request waits, and only the latest one counts. A client that asks again and again
    * without reading therefore holds one copy of the document, not one per request, and each
    * answer costs one encoding of the document, not one per request either.
+   *
+   * Most requests are no request for the document at all: a client asks for a sign of life now and
+   * then, and after its own changes, whether they have arrived. Since its first copy it is sent
+   * every change, in order. So when it has what there was at the last answer, whatever it may still
+   * lack is on its way to it, and it is answered with nothing, in five bytes. Any other answer
+   * carries the list of all deletions, which in a project that was worked on for a while is tens of
+   * kilobytes, and to make that list the whole document is gone through.
    */
   private sync(conn: Connection): void {
     if (!this.trySync(conn)) this.manager.syncWhenThereIsRoom(conn, this);
@@ -828,6 +865,12 @@ export class Room {
     const stateVector = conn.syncRequest;
     if (stateVector === undefined || conn.syncBytes > 0 || !conn.open || this.closed) return true;
     const { syncBacklog } = this.manager;
+    if (conn.given && covers(Y.decodeStateVector(stateVector), conn.given)) {
+      conn.syncRequest = undefined;
+      conn.given = stateOf(this.doc);
+      conn.send(NOTHING_NEW);
+      return true;
+    }
     // The copy is at most the whole document. One at a time is always possible.
     if (syncBacklog.used > 0 && !syncBacklog.fits(this.bytes)) return false;
     conn.syncRequest = undefined;
@@ -839,6 +882,7 @@ export class Room {
       this.kind === 'project' && canFallBehind(conn.reads)
         ? withoutSetAside(this.doc, () => syncStep2Frame(this.doc, stateVector))
         : syncStep2Frame(this.doc, stateVector);
+    conn.given = stateOf(this.doc);
     conn.syncBytes = frame.byteLength;
     syncBacklog.add(frame.byteLength);
     conn.send(frame, () => {

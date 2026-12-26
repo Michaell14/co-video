@@ -635,6 +635,18 @@ made anew, and the browser's `online` and `offline` events ask at once. The same
 after a change has been sent, and its answer is what “All changes synced” rests on: the server has
 taken everything that was sent before it.
 
+A page hears of a message only when all of it has arrived, and not at all of how much of one has
+left the machine, so a slow line with a large change on it looks like a dead one. It is not cut for
+that: every byte known to be on its way, there or back, adds to the time an answer may take
+(`SLOWEST_LINE`, 16 KiB a second). What was sent the client knows itself; a message of 64 KiB or
+more to it the server announces with its size (the control message `coming`). A server from before
+that announces nothing, and there a document that did not arrive within the first wait has twice as
+long on the next connection.
+
+The questions are cheap. A client that was given the document is sent every change after it in
+order, so when its state vector covers the last answer, the next is empty, five bytes, and the
+document is not gone through for it (`Room.trySync`). Otherwise the answer is what it always was.
+
 ## 3. The render engine (`packages/engine`)
 
 ### Compositor
