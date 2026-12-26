@@ -33,11 +33,11 @@ interface Heard {
 
 /**
  * Plays a clip of the sample's music, eleven seconds long, twice over, while every frame of the
- * page takes 40 ms. A play is over once `enough` seconds were heard without a break.
+ * page takes `frame` ms. A play is over once `enough` seconds were heard without a break.
  */
-function playBusy(page: Page, change: object, rate: number, enough = 2): Promise<Heard[]> {
+function playBusy(page: Page, change: object, rate: number, frame = 40, enough = 2): Promise<Heard[]> {
   return page.evaluate(
-    async ({ change, rate, enough }) => {
+    async ({ change, rate, frame, enough }) => {
       const { lab } = window as any;
       const { core, engine } = lab;
       const asset = await lab.addFile('music', '/samples/pulse.ogg', 'pulse.ogg');
@@ -73,7 +73,7 @@ function playBusy(page: Page, change: object, rate: number, enough = 2): Promise
       let busy = true;
       const draw = (): void => {
         const began = performance.now();
-        while (performance.now() - began < 40);
+        while (performance.now() - began < frame);
         if (busy) requestAnimationFrame(draw);
       };
       requestAnimationFrame(draw);
@@ -101,7 +101,7 @@ function playBusy(page: Page, change: object, rate: number, enough = 2): Promise
       await ctx.close();
       return heard;
     },
-    { change, rate, enough },
+    { change, rate, frame, enough },
   );
 }
 
@@ -130,6 +130,14 @@ for (const [name, change, rate] of WAYS) {
     }
   });
 }
+
+test('a clip is heard on a page that takes a third of a second over each frame', async ({ page }) => {
+  // The page's decoder takes some twenty turns to give its first: most of the clip is over by then.
+  for (const { longest, level } of await playBusy(page, {}, 48000, 350)) {
+    expect(longest).toBeGreaterThanOrEqual(2);
+    expect(level).toBeGreaterThan(0.01);
+  }
+});
 
 /** A minute of a mono tone as a WAV file. */
 function minute(): Buffer {
