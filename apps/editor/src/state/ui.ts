@@ -133,6 +133,8 @@ export interface UIState {
   scrollX: number;
   workspace: Workspace;
   libraryTab: LibraryTab;
+  /** What is searched for in the library. The tabs with a search share it: see `LeadsOn`. */
+  librarySearch: string;
   leftWidth: number;
   rightWidth: number;
   timelineHeight: number;
@@ -386,6 +388,7 @@ export const useUI = create<UIState>((set, get) => ({
   scrollX: 0,
   workspace: 'edit',
   libraryTab: 'media',
+  librarySearch: '',
   leftWidth: persisted.leftWidth,
   rightWidth: persisted.rightWidth,
   timelineHeight: persisted.timelineHeight,

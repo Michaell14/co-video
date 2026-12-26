@@ -94,6 +94,15 @@
   text-align: center;
   font-size: var(--text-sm);
 }
+/* Stays while the list goes by under it. */
+.shortcuts__search {
+  position: sticky;
+  top: -4px;
+  z-index: 1;
+  margin: -4px -20px 8px;
+  padding: 8px 20px;
+  background: var(--bg-3);
+}
 .shortcuts {
   columns: 2;
   column-gap: 32px;

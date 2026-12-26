@@ -1,5 +1,5 @@
 /* Design-system primitives. Small, dependency-free and keyboard friendly. */
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, Search } from 'lucide-react';
 import {
   createContext,
   useCallback,
@@ -960,8 +960,12 @@ export function Popover(props: PopoverProps) {
   return props.anchor ? <PopoverPanel {...props} anchor={props.anchor} /> : null;
 }
 
-/** The entries of a menu or listbox that can be chosen. */
-const MENU_ITEM = ':is([role="menuitem"], [role="menuitemradio"], [role="option"]):not(:disabled)';
+/**
+ * The entries of a menu or listbox that can be chosen. Those of a list that is walked from a field
+ * over it (`SearchList`) are the field's: it keeps the keyboard, and says which of them it is on.
+ */
+const MENU_ITEM =
+  ':is([role="menuitem"], [role="menuitemradio"], [role="option"]):not(:disabled):not([data-typed] *)';
 const menuItems = (el: HTMLElement) => Array.from(el.querySelectorAll<HTMLElement>(MENU_ITEM));
 const itemLabel = (el: HTMLElement) =>
   el.getAttribute('aria-label') ?? el.querySelector('.menu-item__label')?.textContent ?? el.textContent ?? '';
@@ -1016,7 +1020,7 @@ function PopoverPanel({
         e.stopPropagation();
         // A menu is left with Tab, which lands on the control that opened it; a panel of fields
         // keeps Tab to itself.
-        if (items.length) {
+        if (items.length || el.querySelector('[data-typed]')) {
           e.preventDefault();
           onClose();
         } else trapTab(el, e);
@@ -1083,7 +1087,9 @@ function PopoverPanel({
     const el = ref.current;
     if (!el || !placed || el.contains(document.activeElement)) return;
     const items = menuItems(el);
-    const chosen = items.find((i) => i.getAttribute('aria-selected') === 'true');
+    const chosen =
+      el.querySelector<HTMLElement>('[data-first]') ??
+      items.find((i) => i.getAttribute('aria-selected') === 'true');
     const target = chosen ?? (items.length ? (usingKeyboard() ? items[0] : el) : (focusables(el)[0] ?? el));
     target.focus({ preventScroll: target === el });
   }, [placed]);
@@ -1333,6 +1339,128 @@ export interface SelectOption<T extends string | number> {
   style?: CSSProperties;
 }
 
+export interface OptionSearch<T extends string | number> {
+  /** What the field is called, such as "Search fonts". */
+  label: string;
+  /** The options somebody means by `query`, the likeliest first. */
+  find: (query: string) => SelectOption<T>[];
+  /** What is said when there are none. */
+  none: (query: string) => string;
+}
+
+/** The open list of a `Select` that is searched: the field keeps the keyboard and walks the list. */
+function SearchList<T extends string | number>({
+  value,
+  options,
+  onPick,
+  search,
+}: {
+  value: T | null | undefined;
+  options: SelectOption<T>[];
+  onPick: (value: T) => void;
+  search: OptionSearch<T>;
+}) {
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(() =>
+    Math.max(
+      0,
+      options.findIndex((o) => o.value === value),
+    ),
+  );
+  const box = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const shown = query.trim() ? search.find(query) : options;
+  const at = Math.min(active, shown.length - 1);
+
+  /** The list keeps the width it opened with, and upwards of its button the height: it would come away from it. */
+  const hold = (): void => {
+    const el = box.current!;
+    el.style.minWidth ||= `${el.offsetWidth}px`;
+    const up = getComputedStyle(el.closest('.popover')!).transformOrigin.split(' ')[1] !== '0px';
+    if (up) el.style.minHeight ||= `${el.offsetHeight}px`;
+  };
+  useLayoutEffect(() => {
+    box.current!.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [at, query]);
+
+  let lastGroup: string | undefined;
+  return (
+    <div className="search-list" ref={box}>
+      <div className="search-list__field">
+        <div className="field">
+          <span className="field__prefix">
+            <Search size={13} />
+          </span>
+          <input
+            data-first
+            role="combobox"
+            aria-label={search.label}
+            aria-autocomplete="list"
+            aria-expanded
+            aria-controls={listId}
+            aria-activedescendant={at < 0 ? undefined : `${listId}-${at}`}
+            placeholder={search.label}
+            spellCheck={false}
+            value={query}
+            onChange={(e) => {
+              hold();
+              setQuery(e.target.value);
+              setActive(0);
+            }}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              // Enter and the arrows belong to the input method while it is composing.
+              if (e.nativeEvent.isComposing) return;
+              const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key];
+              if (step) {
+                e.preventDefault();
+                setActive(Math.max(0, Math.min(shown.length - 1, at + step)));
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                if (at >= 0) onPick(shown[at].value);
+              }
+            }}
+          />
+        </div>
+      </div>
+      <div role="listbox" id={listId} aria-label={search.label} data-typed>
+        {shown.map((o, i) => {
+          // What was searched for comes by how well it fits, across the groups.
+          const heading = !query.trim() && o.group && o.group !== lastGroup ? o.group : null;
+          lastGroup = o.group;
+          return (
+            <div key={String(o.value)}>
+              {heading && <div className="menu-label">{heading}</div>}
+              <button
+                type="button"
+                role="option"
+                id={`${listId}-${i}`}
+                tabIndex={-1}
+                aria-selected={o.value === value}
+                className="menu-item"
+                data-active={i === at}
+                // A press leaves the keyboard in the field until the list has gone.
+                onPointerDown={(e) => e.preventDefault()}
+                onPointerMove={() => setActive(i)}
+                onClick={() => onPick(o.value)}
+              >
+                <span className="menu-item__check">{o.value === value && <Check />}</span>
+                <span className="menu-item__label" style={o.style}>
+                  {o.label}
+                </span>
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      {shown.length === 0 && <div className="search-list__none">{search.none(query)}</div>}
+      <div className="sr-only" role="status">
+        {shown.length === 0 && search.none(query)}
+      </div>
+    </div>
+  );
+}
+
 export function Select<T extends string | number>({
   value,
   options,
@@ -1340,6 +1468,7 @@ export function Select<T extends string | number>({
   placeholder,
   style,
   ariaLabel,
+  search,
 }: {
   value: T | null | undefined;
   options: SelectOption<T>[];
@@ -1347,6 +1476,8 @@ export function Select<T extends string | number>({
   placeholder?: string;
   style?: CSSProperties;
   ariaLabel?: string;
+  /** A field at the top of the open list, for one too long to read through. */
+  search?: OptionSearch<T>;
 }) {
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -1361,6 +1492,10 @@ export function Select<T extends string | number>({
   const valueId = useId();
   const named = ariaLabel ? id : row;
   let lastGroup: string | undefined;
+  const pick = (chosen: T): void => {
+    close();
+    onChange(chosen);
+  };
   return (
     <>
       <button
@@ -1380,7 +1515,12 @@ export function Select<T extends string | number>({
         </span>
         <ChevronDown />
       </button>
-      {anchor && (
+      {anchor && search && (
+        <Popover anchor={anchor} onClose={close} matchWidth trigger={button}>
+          <SearchList value={value} options={options} onPick={pick} search={search} />
+        </Popover>
+      )}
+      {anchor && !search && (
         <Popover anchor={anchor} onClose={close} matchWidth trigger={button}>
           <div role="listbox" aria-label={ariaLabel} aria-labelledby={ariaLabel ? undefined : row}>
             {options.map((o) => {
@@ -1395,10 +1535,7 @@ export function Select<T extends string | number>({
                     tabIndex={-1}
                     aria-selected={o.value === value}
                     className="menu-item"
-                    onClick={() => {
-                      close();
-                      onChange(o.value);
-                    }}
+                    onClick={() => pick(o.value)}
                   >
                     <span className="menu-item__check">{o.value === value && <Check />}</span>
                     <span className="menu-item__label" style={o.style}>

@@ -9,11 +9,10 @@ import { cmd } from './commands';
 import { eventKeys } from './keys';
 import { useUI } from './ui';
 
+/** What people look for a command by besides its title stands in `features/search/words.ts`. */
 export interface Command {
   id: string;
   title: string;
-  /** Words the palette finds it by that its title does not have. */
-  also?: string;
   group: 'Playback' | 'Edit' | 'Timeline' | 'Tools' | 'View' | 'File' | 'Insert' | 'Markers';
   /** One or more shortcuts, e.g. `mod+shift+z`. */
   keys?: string[];
@@ -405,14 +404,12 @@ export const COMMANDS: Command[] = [
   {
     id: 'move-into-sync',
     title: 'Move into sync',
-    also: 'out of sync picture sound lip sync',
     group: 'Edit',
     run: () => cmd.putInSync('move'),
   },
   {
     id: 'slip-into-sync',
     title: 'Slip into sync',
-    also: 'out of sync picture sound lip sync',
     group: 'Edit',
     run: () => cmd.putInSync('slip'),
   },
@@ -488,7 +485,6 @@ export const COMMANDS: Command[] = [
   {
     id: 'make-compound',
     title: 'Make compound clip',
-    also: 'nest nested sequence group combine precompose pre-comp',
     group: 'Timeline',
     keys: ['alt+g'],
     run: () => cmd.makeCompound(),
@@ -496,7 +492,6 @@ export const COMMANDS: Command[] = [
   {
     id: 'take-apart',
     title: 'Take apart compound clip',
-    also: 'unnest ungroup break apart decompose',
     group: 'Timeline',
     keys: ['alt+shift+g'],
     run: () => void cmd.takeApart(),
@@ -507,7 +502,6 @@ export const COMMANDS: Command[] = [
   {
     id: 'back-to-parent',
     title: 'Back to the timeline outside',
-    also: 'main timeline parent timeline leave compound clip',
     group: 'Timeline',
     keys: ['u'],
     run: () => cmd.backToParent(),
@@ -515,7 +509,6 @@ export const COMMANDS: Command[] = [
   {
     id: 'make-independent',
     title: 'Make independent copy',
-    also: 'of compound clip',
     group: 'Timeline',
     run: () => cmd.makeIndependent(),
   },
@@ -535,7 +528,6 @@ export const COMMANDS: Command[] = [
   {
     id: 'ripple-mode',
     title: 'Toggle ripple editing',
-    also: 'close gaps automatically what follows moves along',
     group: 'Timeline',
     keys: ['r'],
     run: () => ui().set({ rippleMode: !ui().rippleMode }),
@@ -680,7 +672,6 @@ export const COMMANDS: Command[] = [
   {
     id: 'guide',
     title: 'Guide',
-    also: 'help how to tutorial getting started edit with friends join backup',
     group: 'View',
     run: () => openGuide(),
   },

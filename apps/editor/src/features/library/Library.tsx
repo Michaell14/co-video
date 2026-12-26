@@ -14,7 +14,6 @@ import {
   Gauge,
   HardDriveDownload,
   Image as ImageIcon,
-  Layers,
   MonitorPlay,
   Plus,
   RefreshCw,
@@ -22,7 +21,6 @@ import {
   RotateCw,
   Search,
   Sparkles,
-  Square,
   Trash2,
   Type,
   Wand2,
@@ -36,20 +34,8 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type HTMLAttributes,
-  type ReactNode,
 } from 'react';
-import {
-  EFFECT_CATEGORIES,
-  EFFECTS,
-  formatBytes,
-  formatClock,
-  TRANSITION_CATEGORIES,
-  TRANSITIONS,
-  type Asset,
-  type ID,
-  type Project,
-} from '@tandem/core';
+import { formatBytes, formatClock, type Asset, type ID } from '@tandem/core';
 import { NO_CLEAR_PROXY } from '@tandem/engine';
 import {
   currentSession,
@@ -70,7 +56,6 @@ import { confirm } from '../../ui/confirm';
 import {
   Button,
   cx,
-  hideTip,
   IconButton,
   MenuButton,
   openContextMenu,
@@ -78,12 +63,13 @@ import {
   toast,
   type MenuEntry,
 } from '../../ui/core';
-import { beginDrag, useDrag, type DragPayload } from '../../ui/dnd';
-import { handFocus, usingKeyboard } from '../../ui/layers';
+import { beginDrag, useDrag } from '../../ui/dnd';
+import { handFocus } from '../../ui/layers';
 import { onTabListKey } from '../editor/tabs';
 import type { TimelineMedia } from '../timeline/mediaCache';
+import { holds } from '../search/find';
+import { noMatch } from '../search/things';
 import { decodeNotice, fileNotice } from './fault';
-import { FxThumb } from './fxPreview';
 import {
   assetUsed,
   picked,
@@ -96,9 +82,8 @@ import {
 } from './pool';
 import { CompoundCard } from './CompoundCard';
 import { compoundsOf, hasUnused, type PoolCompound } from './compounds';
-import { search } from './search';
-import { tileToward } from './tiles';
-import { SHAPES, TEXT_PRESETS } from './titles';
+import { EffectsBrowser, Titles, TransitionsBrowser } from './Browsers';
+import { TileGrid, tilesIn } from './TileGrid';
 import './library.css';
 
 const TABS: { id: LibraryTab; label: string; icon: typeof Film }[] = [
@@ -108,140 +93,14 @@ const TABS: { id: LibraryTab; label: string; icon: typeof Film }[] = [
   { id: 'transitions', label: 'Transitions', icon: Blend },
 ];
 
-/**
- * What makes a library tile both something to drag and a button. The pointer drags it to the
- * timeline or clicks it: `beginDrag` tells the two apart and takes a double-click as one click.
- * A click the keyboard makes has no press of the pointer before it and applies the tile directly.
- */
-function tile(payload: DragPayload, label: string, apply: () => void) {
-  return {
-    'data-tile': true,
-    onPointerDown: (e: React.PointerEvent) => {
-      hideTip();
-      beginDrag(e, payload, label, apply);
-    },
-    onClick: (e: React.MouseEvent) => {
-      if (e.detail === 0) apply();
-    },
-  };
-}
-
-const tilesIn = (grid: HTMLElement): HTMLElement[] =>
-  Array.from(grid.querySelectorAll<HTMLElement>('[data-tile]'));
-
-/**
- * A grid of library tiles (the elements marked `data-tile`). Tab stops at it once, on the tile that
- * was last in use, and the arrow keys, Home and End move between the tiles, so that the keyboard
- * does not have to walk through fifty effects to get past them. A button inside a tile is reached
- * with Tab from that tile.
- */
-function TileGrid({
-  className,
-  children,
-  onSpace,
-  onKeyDown,
-  ...rest
-}: {
-  className: string;
-  children: ReactNode;
-  /** Space on a tile that is being worked from the keyboard, where it does more than press it. */
-  onSpace?: (tile: HTMLElement) => void;
-  /**
-   * A key pressed in the grid, and whether its tiles are being worked from the keyboard: false
-   * while the tile that has the focus only kept it from a click.
-   */
-  onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>, worked: boolean) => void;
-} & Pick<HTMLAttributes<HTMLDivElement>, 'role' | 'aria-label' | 'aria-multiselectable'>) {
-  const grid = useRef<HTMLDivElement>(null);
-  const stop = useRef<HTMLElement | null>(null);
-  const space = useRef(onSpace);
-  useLayoutEffect(() => {
-    space.current = onSpace;
-  });
-  // A tile that was clicked keeps the focus, and whoever clicked it goes on to step through frames
-  // with the arrow keys: those stay the editor's until the tile is worked from the keyboard.
-  const byPointer = useRef(false);
-  useLayoutEffect(() => {
-    const el = grid.current;
-    if (!el) return;
-    const keepOneStop = (): void => {
-      const tiles = tilesIn(el);
-      const current = tiles.find((t) => t === stop.current) ?? tiles[0];
-      for (const t of tiles) {
-        const tabIndex = t === current ? 0 : -1;
-        t.tabIndex = tabIndex;
-        for (const inner of t.querySelectorAll<HTMLElement>('button')) inner.tabIndex = tabIndex;
-      }
-    };
-    keepOneStop();
-    // Tiles come and go with the search and the filters, and their buttons with what they report.
-    const observer = new MutationObserver(keepOneStop);
-    observer.observe(el, { childList: true, subtree: true });
-    const onFocus = (e: FocusEvent): void => {
-      const tile = (e.target as HTMLElement).closest<HTMLElement>('[data-tile]');
-      if (!tile) return;
-      byPointer.current = !usingKeyboard();
-      if (tile === stop.current) return;
-      stop.current = tile;
-      keepOneStop();
-    };
-    // The keys that move between tiles are also the transport's, and the source monitor takes
-    // them on the document for as long as it is open. Heard on the window, ahead of both, they
-    // have one owner while a tile shows the focus ring.
-    const onKey = (e: KeyboardEvent): void => {
-      // A key heard on the window was not always pressed on an element: with nothing focused in
-      // the page it is pressed on the document, or on the window itself.
-      const from = e.target;
-      if (!(from instanceof HTMLElement) || byPointer.current) return;
-      if (!el.contains(from) || !from.matches('[data-tile]')) return;
-      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      if (e.key === ' ' && space.current) {
-        e.preventDefault();
-        e.stopPropagation();
-        space.current(from);
-        return;
-      }
-      const tiles = tilesIn(el);
-      const to = tileToward(
-        tiles.map((t) => t.getBoundingClientRect()),
-        tiles.indexOf(from),
-        e.key,
-      );
-      if (to === undefined) return;
-      e.preventDefault();
-      e.stopPropagation();
-      tiles[to].focus();
-    };
-    el.addEventListener('focusin', onFocus);
-    window.addEventListener('keydown', onKey, true);
-    return () => {
-      observer.disconnect();
-      el.removeEventListener('focusin', onFocus);
-      window.removeEventListener('keydown', onKey, true);
-    };
-  }, []);
-  return (
-    <div
-      {...rest}
-      className={className}
-      ref={grid}
-      onPointerDown={() => {
-        byPointer.current = true;
-      }}
-      onClick={(e) => {
-        // A click that no pointer made comes from Enter or Space.
-        if (e.detail === 0) byPointer.current = false;
-      }}
-      onKeyDown={onKeyDown && ((e) => onKeyDown(e, !byPointer.current))}
-    >
-      {children}
-    </div>
-  );
-}
+/** Go to a tab to see all it has. The way on from a search keeps what was typed: see `LeadsOn`. */
+const openTab = (libraryTab: LibraryTab): void => {
+  const { libraryTab: open, set } = useUI.getState();
+  if (libraryTab !== open) set({ libraryTab, librarySearch: '' });
+};
 
 export function Library() {
   const tab = useUI((s) => s.libraryTab);
-  const set = useUI((s) => s.set);
   const headRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
   const [ink, setInk] = useState({ x: 0, w: 0 });
@@ -286,7 +145,7 @@ export function Library() {
           role="tablist"
           aria-label="Library"
           ref={tabsRef}
-          onKeyDown={(e) => onTabListKey(e, (i) => set({ libraryTab: TABS[i].id }))}
+          onKeyDown={(e) => onTabListKey(e, (i) => openTab(TABS[i].id))}
         >
           {TABS.map((t) => {
             // A tab folded down to its icon names itself on hover and under the keyboard. The
@@ -303,7 +162,7 @@ export function Library() {
                 aria-label={t.label}
                 tabIndex={tab === t.id ? 0 : -1}
                 className="tab"
-                onClick={() => set({ libraryTab: t.id })}
+                onClick={() => openTab(t.id)}
                 onPointerEnter={folded ? name.onPointerEnter : undefined}
                 onPointerLeave={name.onPointerLeave}
                 onPointerDown={name.onPointerDown}
@@ -479,7 +338,7 @@ function MediaPool() {
     const asset = assets[reveal.id];
     if (!asset) return;
     if (filter !== 'all' && filter !== asset.kind) setFilter('all');
-    if (!asset.name.toLowerCase().includes(query.trim().toLowerCase())) setQuery('');
+    if (!holds(asset.name, query)) setQuery('');
     setRevealed(reveal);
   }, [reveal, assets, filter, query]);
   useEffect(() => {
@@ -498,19 +357,14 @@ function MediaPool() {
   }, [assets, selection]);
 
   const list = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    // The files stay in the order the pool has: this narrows the list and does not rank it.
     return sorted(
-      Object.values(assets).filter(
-        (a) => (filter === 'all' || a.kind === filter) && (!q || a.name.toLowerCase().includes(q)),
-      ),
+      Object.values(assets).filter((a) => (filter === 'all' || a.kind === filter) && holds(a.name, query)),
       sort,
     );
   }, [assets, query, filter, sort]);
   const shownCompounds = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return filter === 'all' || filter === 'compound'
-      ? compounds.filter((c) => !q || c.name.toLowerCase().includes(q))
-      : [];
+    return filter === 'all' || filter === 'compound' ? compounds.filter((c) => holds(c.name, query)) : [];
   }, [compounds, query, filter]);
   const pickCompound = useCallback((seq: ID) => {
     useUI.getState().set({ poolSelection: [] });
@@ -649,7 +503,7 @@ function MediaPool() {
         })}
       </div>
       {list.length + shownCompounds.length === 0 ? (
-        <div className="lib__none">Nothing matches “{query}”.</div>
+        <div className="lib__none">{noMatch('files', query)}</div>
       ) : (
         <TileGrid
           className="pool__grid"
@@ -1114,191 +968,6 @@ function AssetCard({
           <span>{formatBytes(asset.size)}</span>
         </div>
       </div>
-    </div>
-  );
-}
-
-// ──────────────────────────────────────────────────────────────── titles ──
-
-function Titles() {
-  return (
-    <div className="lib__scroll">
-      <div className="lib__heading">Text</div>
-      <TileGrid className="presets">
-        {TEXT_PRESETS.map((p) => (
-          <button
-            key={p.name}
-            className="preset"
-            aria-label={p.name}
-            {...tip(`${p.name} — click to add, or drag to the timeline`)}
-            {...tile({ kind: 'text', text: p.text }, p.name, () =>
-              cmd.addTitle(p.text, p.y ? { y: p.y } : {}),
-            )}
-          >
-            <span style={p.style}>{p.sample}</span>
-          </button>
-        ))}
-      </TileGrid>
-      <div className="lib__heading">Shapes</div>
-      <TileGrid className="shapes">
-        {SHAPES.map((s) => {
-          const shape = {
-            kind: s.kind,
-            ...(s.kind === 'line' || s.kind === 'arrow'
-              ? { w: 0.4, h: 0.08, strokeWidth: 0.008, stroke: '#ffffff' }
-              : s.kind === 'rect'
-                ? { w: 0.4, h: 0.3 }
-                : { w: 0.25, h: 0.444 }),
-          };
-          return (
-            <button
-              key={s.kind}
-              className="shape"
-              aria-label={s.label}
-              {...tip(s.label)}
-              {...tile({ kind: 'shape', shape }, s.label, () => cmd.addShape(shape))}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill={s.kind === 'line' || s.kind === 'arrow' ? 'none' : 'currentColor'}
-                stroke="currentColor"
-                strokeWidth={s.kind === 'line' || s.kind === 'arrow' ? 2 : 0}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d={s.path} />
-              </svg>
-            </button>
-          );
-        })}
-      </TileGrid>
-      <div className="lib__heading">Generators</div>
-      <TileGrid className="gens">
-        <button
-          className="gen"
-          {...tile({ kind: 'generator', type: 'solid' }, 'Solid colour', () => cmd.addSolid())}
-        >
-          <Square />
-          <div>
-            <b>Solid colour</b>
-            <span>A flat or gradient background</span>
-          </div>
-        </button>
-        <button
-          className="gen"
-          {...tile({ kind: 'generator', type: 'adjustment' }, 'Adjustment layer', () => cmd.addAdjustment())}
-        >
-          <Layers />
-          <div>
-            <b>Adjustment layer</b>
-            <span>Grade or add effects to everything below</span>
-          </div>
-        </button>
-      </TileGrid>
-    </div>
-  );
-}
-
-// ─────────────────────────────────────────────────────────────── effects ──
-
-function useSearch<T extends { name: string; description: string }>(items: T[], query: string): T[] {
-  return useMemo(() => search(items, query), [items, query]);
-}
-
-function EffectsBrowser() {
-  const [query, setQuery] = useState('');
-  const [cat, setCat] = useState<string>('all');
-  const found = useSearch(EFFECTS, query);
-  const list = cat === 'all' ? found : found.filter((e) => e.category === cat);
-  return (
-    <div className="pool">
-      <div className="lib__bar">
-        <div className="field lib__search">
-          <span className="field__prefix">
-            <Search size={13} />
-          </span>
-          <input
-            placeholder={`Search ${EFFECTS.length} effects`}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.stopPropagation()}
-            aria-label="Search effects"
-          />
-        </div>
-      </div>
-      <div className="chips">
-        <button className="chip" aria-pressed={cat === 'all'} onClick={() => setCat('all')}>
-          All
-        </button>
-        {EFFECT_CATEGORIES.map((c) => (
-          <button key={c.id} className="chip" aria-pressed={cat === c.id} onClick={() => setCat(c.id)}>
-            {c.label}
-          </button>
-        ))}
-      </div>
-      <TileGrid className="fx-grid">
-        {list.map((e) => (
-          <button
-            key={e.id}
-            className="fx"
-            {...tip(e.description)}
-            {...tile({ kind: 'effect', type: e.id }, e.name, () => cmd.applyEffect(e.id))}
-          >
-            <FxThumb kind="effect" id={e.id} />
-            <span>{e.name}</span>
-          </button>
-        ))}
-        {list.length === 0 && <div className="lib__none">No effects match.</div>}
-      </TileGrid>
-    </div>
-  );
-}
-
-function TransitionsBrowser() {
-  const [query, setQuery] = useState('');
-  const [cat, setCat] = useState<string>('all');
-  const found = useSearch(TRANSITIONS, query);
-  const list = cat === 'all' ? found : found.filter((e) => e.category === cat);
-  return (
-    <div className="pool">
-      <div className="lib__bar">
-        <div className="field lib__search">
-          <span className="field__prefix">
-            <Search size={13} />
-          </span>
-          <input
-            placeholder={`Search ${TRANSITIONS.length} transitions`}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.stopPropagation()}
-            aria-label="Search transitions"
-          />
-        </div>
-      </div>
-      <div className="chips">
-        <button className="chip" aria-pressed={cat === 'all'} onClick={() => setCat('all')}>
-          All
-        </button>
-        {TRANSITION_CATEGORIES.map((c) => (
-          <button key={c.id} className="chip" aria-pressed={cat === c.id} onClick={() => setCat(c.id)}>
-            {c.label}
-          </button>
-        ))}
-      </div>
-      <TileGrid className="fx-grid">
-        {list.map((t) => (
-          <button
-            key={t.id}
-            className="fx"
-            {...tip(`${t.description} Drag onto a cut.`)}
-            {...tile({ kind: 'transition', type: t.id }, t.name, () => cmd.applyTransition(t.id))}
-          >
-            <FxThumb kind="transition" id={t.id} />
-            <span>{t.name}</span>
-          </button>
-        ))}
-        {list.length === 0 && <div className="lib__none">No transitions match.</div>}
-      </TileGrid>
     </div>
   );
 }

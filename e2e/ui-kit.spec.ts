@@ -1631,12 +1631,12 @@ test.describe('command palette', () => {
     expect(await rootInert(page)).toBe(true);
 
     // Even with focus knocked off the field, keys are text for it and never editor shortcuts
-    // (N toggles snapping, B is the blade tool).
+    // (B is the blade tool, L plays).
     await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-    await page.keyboard.press('n');
     await page.keyboard.press('b');
+    await page.keyboard.press('l');
     await expect(input).toBeFocused();
-    await expect(input).toHaveValue('nb');
+    await expect(input).toHaveValue('bl');
     await page.keyboard.press('Tab');
     await expect(input).toBeFocused();
     expect(await uiState(page)).toEqual({ ...before, dialog: 'palette' });

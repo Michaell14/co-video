@@ -44,6 +44,25 @@
   padding: 4px var(--panel-pad, 10px) 14px;
   overflow: auto;
 }
+/* The way on to what the other tabs have. The grid above is as high as what was found, up to the
+   room there is, so this stands right under it and never out of sight. */
+.lib__also {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 8px var(--panel-pad, 10px) 10px;
+  border-top: 1px solid var(--line-1);
+  color: var(--fg-3-raised);
+  font-size: var(--text-xs);
+  flex: none;
+}
+.lib__also > span {
+  margin-right: 4px;
+}
+.pool:has(> .lib__also) > :is(.fx-grid, .lib__scroll) {
+  flex: 0 1 auto;
+}
 .lib__heading {
   margin: 12px 0 8px;
   color: var(--fg-3);

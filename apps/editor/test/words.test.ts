@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LOOK_GROUPS } from '@tandem/core';
-import { find, fold, type Findable } from '../src/features/search/find';
+import { fold, type Findable } from '../src/features/search/find';
 import { WORDS } from '../src/features/search/words';
-import { COMMANDS } from '../src/state/shortcuts';
 import { commands, effects, fonts, generators, looks, shapes, titles, transitions } from './search-things';
 
 const listed = [...looks, ...effects, ...transitions, ...titles, ...shapes, ...generators, ...fonts];
@@ -29,6 +28,25 @@ const TO_COME = [
   'edit-volume',
   'look-none',
   'open-looks',
+  // Of the viewer: playing round a cut, three-point editing, slipping and sliding by keys.
+  'play-range',
+  'play-around',
+  'step-sound',
+  'source-over',
+  'source-free',
+  'source-close',
+  'slip-left',
+  'slip-right',
+  'slip-left-10',
+  'slip-right-10',
+  'slide-left',
+  'slide-right',
+  'slide-left-10',
+  'slide-right-10',
+  // Of the sound: crossfades, music that gives way to a voice, how loud a video is.
+  'crossfade',
+  'duck',
+  'loudness',
 ].map((id) => `cmd:${id}`);
 
 describe('the words things are found by', () => {
@@ -55,16 +73,5 @@ describe('the words things are found by', () => {
       });
     }
     expect(twice).toEqual([]);
-  });
-
-  it('hold what a command says it is also found by', () => {
-    // These two say nothing about what is looked for, and are not looked for.
-    const words = (also = '') => also.split(' ').filter((w) => w && !['of', 'with'].includes(w));
-    for (const { id, also } of COMMANDS)
-      for (const word of words(also))
-        expect(
-          find(commands, word, (c) => c).map((c) => c.key),
-          `${word} for ${id}`,
-        ).toContain(`cmd:${id}`);
   });
 });

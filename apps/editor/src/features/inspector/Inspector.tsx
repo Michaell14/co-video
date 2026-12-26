@@ -74,7 +74,7 @@ import {
   type Transition,
 } from '@tandem/core';
 import { isNeutralGrade } from '@tandem/engine';
-import { FONTS, fontByFamily } from '../../fonts';
+import { FONTS, fontByFamily, type FontChoice } from '../../fonts';
 import {
   currentSession,
   useArriving,
@@ -116,10 +116,14 @@ import {
   TextField,
   tip,
   toast,
+  type OptionSearch,
+  type SelectOption,
 } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { usesText } from '../library/compounds';
 import { decodeNotice, soundLossNotice } from '../library/fault';
+import { find } from '../search/find';
+import { asFont, noMatch } from '../search/things';
 import { clipName } from '../timeline/describe';
 import { compoundTrouble, speedGates, TROUBLE_SAID, troubleInside } from './compound';
 import {
@@ -1488,6 +1492,19 @@ function EffectsSection({ clip }: { clip: Clip }) {
 
 // ────────────────────────────────────────────────────────────────── text ──
 
+const fontOption = (f: FontChoice): SelectOption<string> => ({
+  value: f.family,
+  label: f.label,
+  group: f.category,
+  style: { fontFamily: `"${f.family}"` },
+});
+const FONT_OPTIONS = FONTS.map(fontOption);
+const FONT_SEARCH: OptionSearch<string> = {
+  label: 'Search fonts',
+  find: (query) => find(FONTS, query, asFont).map(fontOption),
+  none: (query) => noMatch('fonts', query),
+};
+
 function TextSection({ clip }: { clip: Clip }) {
   const t = clip.text!;
   const seq = useLiveSelect((p) => p.seq);
@@ -1542,12 +1559,8 @@ function TextSection({ clip }: { clip: Clip }) {
         <Row label="Font">
           <Select
             value={font.family}
-            options={FONTS.map((f) => ({
-              value: f.family,
-              label: f.label,
-              group: f.category,
-              style: { fontFamily: `"${f.family}"` },
-            }))}
+            options={FONT_OPTIONS}
+            search={FONT_SEARCH}
             onChange={(family) => {
               const next = fontByFamily(family)!;
               const nearest = (a: number, b: number) =>

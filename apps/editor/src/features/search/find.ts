@@ -23,19 +23,36 @@ const WEAK = new Set(['clip', 'clips', 'video', 'videos', 'selected']);
 
 /** Text as it is compared: small letters, no accents, `&` for and, one spelling where British and American differ. */
 export function fold(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\bb\s*[&/]\s*w\b/g, 'bw')
-    .replace(/&/g, ' and ')
-    .replace(/colour/g, 'color')
-    .replace(/centre/g, 'center')
-    .replace(/grey/g, 'gray')
-    .replace(/analogue/g, 'analog')
-    .replace(/is(e|ed|er|ing|ation)\b/g, 'iz$1')
-    .replace(/[^\p{L}\p{N}:]+/gu, ' ')
-    .trim();
+  return (
+    text
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\bb\s*[&/]\s*w\b/g, 'bw')
+      .replace(/&/g, ' and ')
+      .replace(/colour/g, 'color')
+      .replace(/centre/g, 'center')
+      .replace(/grey/g, 'gray')
+      .replace(/analogue/g, 'analog')
+      .replace(/is(e|ed|er|ing|ation)\b/g, 'iz$1')
+      .replace(/[^\p{L}\p{N}:]+/gu, ' ')
+      // In "9:16" a colon says something, after a word it does not.
+      .replace(/:(?!\d)/g, ' ')
+      .replace(/ +/g, ' ')
+      .trim()
+  );
+}
+
+/**
+ * Whether a name has what was typed in it, whatever the accents and in either spelling. For a list
+ * that is narrowed and keeps its order, such as the files of a project: `find` puts the likeliest first.
+ */
+export function holds(name: string, query: string): boolean {
+  const typed = query.trim().toLowerCase();
+  // As typed too: half a word ("colou") is not yet a spelling to fold.
+  if (!typed || name.toLowerCase().includes(typed)) return true;
+  const folded = fold(typed);
+  return !!folded && fold(name).includes(folded);
 }
 
 const words = (text: string): string[] => fold(text).split(' ').filter(Boolean);
