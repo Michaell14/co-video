@@ -70,7 +70,10 @@ film is on, and the sound of a picture goes where there is room for it, so it cu
 A song that was cut into pieces counts as one there (`piecesAcross`): they touch, and each goes on in
 the file where the one before it ends. `S` with nothing selected cuts every track, so without that a
 shot put in at the same cut would tear a hole into the music. A title or a still in pieces that look
-the same is treated alike, and a ripple that makes a shot longer goes by the same rule.
+the same is treated alike, and a ripple that makes a shot longer goes by the same rule. Music that
+begins with the film stays too when something is put before the first shot (`playsOnOver`): it is the
+music of the whole film, and would otherwise come in only after what is new. It has to be heard on past
+the first shot and be a file of sound alone; a noise as short as the shot moves on with it.
 
 **Ripples are sync-locked.** A ripple takes time out of the sequence, or puts it in, and every
 unlocked track follows — not only the one being edited — so picture, sound and titles further down

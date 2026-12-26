@@ -289,7 +289,7 @@ describe('ripple trim', () => {
   });
 
   it('leaves music whole that was cut where a shot gets longer, and moves what is not the same song', () => {
-    const { s, two, three, bed } = cut();
+    const { s, one, two, three, bed } = cut();
     const song = { ...s.p.assets.asset1, id: 'song', kind: 'audio', hasVideo: false } as const;
     const whole = applyEdits(s.p, [
       { op: 'addAsset', asset: song },
@@ -306,6 +306,12 @@ describe('ripple trim', () => {
     expect(starts(longer(other, two, 'end', 30), three.v, first, second)).toEqual([230, 0, 230]);
     // The head of the second shot brings time in at 100, which is in the middle of the first piece.
     expect(starts(longer(p, two, 'start', -20), three.v, first, second)).toEqual([220, 0, 200]);
+    // That of the first one brings it in at the start of the film, and so of the music.
+    const later = applyEdits(p, [
+      { op: 'updateClip', id: one.v.id, patch: { sourceIn: 1 } },
+      { op: 'updateClip', id: one.a.id, patch: { sourceIn: 1 } },
+    ]);
+    expect(starts(longer(later, one, 'start', -20), two.v, first, second)).toEqual([120, 0, 200]);
   });
 
   it('refuses to ripple one half of a linked pair out of sync, and stops a drag there', () => {

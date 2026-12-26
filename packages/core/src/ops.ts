@@ -56,6 +56,7 @@ import {
   rootOf,
   sequenceOf,
   sourceInFor,
+  timelineStart,
   trackFor,
 } from './sequences';
 import { applyEdits } from './store';
@@ -457,6 +458,28 @@ function piecesAcross(p: Project, trackId: ID, frame: number): Clip[] {
 }
 
 /**
+ * The clips of a track that something put in at `frame` leaves where they are, although one of them
+ * begins there: those of `piecesAcross`, and at the very start of the timeline a song that begins
+ * with the film. That one is the music of all of it, also of a shot that is put before the first, and
+ * would otherwise begin only after that. It is heard on past the first shot: a noise or a voice that
+ * is not belongs to that shot and moves on with it, and so does the sound of a film.
+ */
+function playsOnOver(p: Project, trackId: ID, frame: number): Clip[] {
+  const pieces = piecesAcross(p, trackId, frame);
+  if (pieces.length || frame !== timelineStart(p)) return pieces;
+  const list = clipsOnTrack(p, trackId);
+  const [song] = list;
+  if (song?.start !== frame || song.type !== 'audio' || song.linkId || !song.assetId) return [];
+  if (p.assets[song.assetId]?.hasVideo !== false) return [];
+  const opening = tracksOf(p)
+    .video.map((t) => clipsOnTrack(p, t.id)[0])
+    .find((c) => c?.start === frame);
+  let last = 0;
+  while (last + 1 < list.length && goesOn(p, list[last], list[last + 1])) last++;
+  return opening && clipEnd(list[last]) > clipEnd(opening) ? list.slice(0, last + 1) : [];
+}
+
+/**
  * What an insert has to do with: the clips it cuts in two, those that move on, and those that lie
  * across the frame and stay as they are.
  */
@@ -475,7 +498,8 @@ export interface InsertedInto {
  *
  * So does one that lies there in pieces which go on in one another, also when one of its cuts is at
  * the frame: a cut through every track goes through the music as well, and what is then put in
- * between the shots there is not to tear a hole into it.
+ * between the shots there is not to tear a hole into it. And so does the music that begins with the
+ * film when something is put before the first shot (see `playsOnOver`).
  */
 export function insertedInto(
   p: Project,
@@ -486,10 +510,10 @@ export function insertedInto(
   const lands = new Set(onto);
   const [across, behind, whole]: Clip[][] = [[], [], []];
   for (const trackId of new Set(trackIds)) {
-    const pieces = lands.has(trackId) ? [] : piecesAcross(p, trackId, frame);
+    const stay = lands.has(trackId) ? [] : playsOnOver(p, trackId, frame);
     for (const c of clipsOnTrack(p, trackId))
-      if (clipEnd(c) > frame && !pieces.includes(c)) (c.start < frame ? across : behind).push(c);
-    whole.push(...pieces);
+      if (clipEnd(c) > frame && !stay.includes(c)) (c.start < frame ? across : behind).push(c);
+    whole.push(...stay);
   }
   const inTheWay = across.filter((c) => lands.has(c.trackId));
   const links = new Set([...inTheWay, ...behind].flatMap((c) => c.linkId ?? []));
@@ -1179,9 +1203,9 @@ function planRippleTrim(p: Project, ids: ID[], edge: Edge, d: number): TrimPlan 
       const own = edited.has(track.id);
       const list = clipsOnTrack(p, track.id);
       const from = own ? firstEnd : cut;
-      // A song that was cut there plays on, as one that was not cut does (see `insertedInto`).
-      const pieces = own || by < 0 ? [] : piecesAcross(p, track.id, cut);
-      const moves = (c: Clip): boolean => c.start >= from && !patches.has(c.id) && !pieces.includes(c);
+      // Music plays on there, also when it was cut at that frame (see `insertedInto`).
+      const stay = own || by < 0 ? [] : playsOnOver(p, track.id, cut);
+      const moves = (c: Clip): boolean => c.start >= from && !patches.has(c.id) && !stay.includes(c);
       let clear = true;
       if (by < 0) {
         let reach = 0;

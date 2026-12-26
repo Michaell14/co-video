@@ -142,26 +142,26 @@ describe('room for something that is put in', () => {
     expect(after.clips['over-s']).toBe(p.clips['over-s']);
   });
 
-  describe('of what lies across in pieces', () => {
-    /** Everything is cut at `frame`, as by S with nothing selected. */
-    const cutAt = (p: Project, frame: number): Project =>
-      applyEdits(p, splitClips(p, Object.keys(p.clips), frame).edits);
-    /** The song is a file of nothing but sound, and the overlay one without any. */
-    const songs = (...rows: Row[]): Project => {
-      const p = film(...rows);
-      const files = (['song', 'mute'] as const).map((id): Edit => {
-        const [hasVideo, hasAudio] = [id === 'mute', id === 'song'];
-        const kind = hasVideo ? 'video' : 'audio';
-        return { op: 'addAsset', asset: { ...p.assets.asset1, id, kind, hasVideo, hasAudio } };
-      });
-      const uses = Object.values(p.clips).flatMap((c): Edit[] =>
-        c.name === 'music' || c.name === 'mute'
-          ? [{ op: 'updateClip', id: c.id, patch: { assetId: c.name === 'music' ? 'song' : 'mute' } }]
-          : [],
-      );
-      return applyEdits(p, [...files, ...uses]);
-    };
+  /** Everything is cut at `frame`, as by S with nothing selected. */
+  const cutAt = (p: Project, frame: number): Project =>
+    applyEdits(p, splitClips(p, Object.keys(p.clips), frame).edits);
+  /** The song is a file of nothing but sound, and the overlay one without any. */
+  const songs = (...rows: Row[]): Project => {
+    const p = film(...rows);
+    const files = (['song', 'mute'] as const).map((id): Edit => {
+      const [hasVideo, hasAudio] = [id === 'mute', id === 'song'];
+      const kind = hasVideo ? 'video' : 'audio';
+      return { op: 'addAsset', asset: { ...p.assets.asset1, id, kind, hasVideo, hasAudio } };
+    });
+    const uses = Object.values(p.clips).flatMap((c): Edit[] =>
+      c.name === 'music' || c.name === 'mute'
+        ? [{ op: 'updateClip', id: c.id, patch: { assetId: c.name === 'music' ? 'song' : 'mute' } }]
+        : [],
+    );
+    return applyEdits(p, [...files, ...uses]);
+  };
 
+  describe('of what lies across in pieces', () => {
     it('leaves the pieces together, also when one of their cuts is at the place', () => {
       const p = songs(
         ...shots,
@@ -221,6 +221,42 @@ describe('room for something that is put in', () => {
         Object.keys(p.clips).map((id): Edit => ({ op: 'updateClip', id, patch: { linkId: null } })),
       );
       expect(row(open(loose, 60, ['v1']), 'a1')).toEqual(after);
+    });
+  });
+
+  describe('before the first shot', () => {
+    it('leaves the music that begins with the film at its start, whole or in pieces', () => {
+      const p = songs(...shots, ['music', 'a2', 0, 240]);
+      const after = open(p, 0, ['v1']);
+      expect(row(after, 'v1')).toEqual(['one 60-180', 'two 180-300']);
+      expect(row(after, 'a2')).toEqual(['music 0-240']);
+      expect(row(open(cutAt(p, 60), 0, ['v1']), 'a2')).toEqual(['music 0-60', 'music 60-240']);
+    });
+
+    it('moves on what belongs to the first shot, and all of it where something is laid down', () => {
+      // As long as the shot, longer but with the picture of a film, and linked to something.
+      const noise = songs(...shots, ['music', 'a2', 0, 120]);
+      expect(row(open(noise, 0, ['v1']), 'a2')).toEqual(['music 60-180']);
+      const loose = film(...shots, ['voice', 'a2', 0, 200]);
+      expect(row(open(loose, 0, ['v1']), 'a2')).toEqual(['voice 60-260']);
+      const linked = songs(
+        ['one', 'v1', 0, 120, 'p1'],
+        ['two', 'v1', 120, 240],
+        ['music', 'a2', 0, 240, 'p1'],
+      );
+      expect(row(open(linked, 0, ['v1']), 'a2')).toEqual(['music 60-300']);
+      const p = songs(...shots, ['music', 'a2', 0, 240]);
+      expect(row(open(p, 0, ['v1', 'a2']), 'a2')).toEqual(['music 60-300']);
+      // Music that comes in later than the film does, and where there is no shot at the start.
+      const later = songs(...shots, ['music', 'a2', 10, 240]);
+      expect(row(open(later, 0, ['v1']), 'a2')).toEqual(['music 70-300']);
+      const alone = songs(['two', 'v1', 120, 240], ['music', 'a2', 0, 240]);
+      expect(row(open(alone, 0, ['v1']), 'a2')).toEqual(['music 60-300']);
+    });
+
+    it('moves on music that begins with a later shot', () => {
+      const p = songs(...shots, ['music', 'a2', 120, 400]);
+      expect(row(open(p, 120, ['v1']), 'a2')).toEqual(['music 180-460']);
     });
   });
 

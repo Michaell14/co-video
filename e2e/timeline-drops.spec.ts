@@ -377,6 +377,37 @@ test.describe('what the hand does on the timeline', () => {
     expect(await row(page, 'A2')).toEqual(music);
   });
 
+  test('a shot that goes in before the first one leaves the music at the start of the film', async ({
+    page,
+  }) => {
+    await threeShots(page, ['tone.ogg']);
+    // Music that is heard on past the first shot, which is cut down for that.
+    await page.evaluate(() => {
+      const { session, cmd, ui } = (window as any).tandem;
+      const { assets, tracks, clips } = session.store.get();
+      const music = (Object.values(assets) as any[]).find((a) => a.name === 'tone.ogg');
+      const a2 = (Object.values(tracks) as any[]).find((t) => t.kind === 'audio' && t.order === 1);
+      const first = (Object.values(clips) as any[]).filter((c) => c.start === 0);
+      session.store.commit(first.map((c) => ({ op: 'updateClip', id: c.id, patch: { duration: 60 } })));
+      cmd.addAsset(music, { frame: 0, trackId: a2.id });
+      ui.getState().clearSelection();
+      cmd.seek(200);
+    });
+    const music = ['tone.ogg@0+90'];
+    expect(await row(page, 'A2')).toEqual(music);
+    await dragTo(page, await card(page, 'testsrc.webm'), await at(page, 1, 'V1'), 14);
+    expect(await mode(page)).toBe('Insert');
+    const film = ['testsrc.webm@0+120', 'testsrc.mp4@120+60', 'testsrc.webm@240+120', 'testsrc.mp4@360+120'];
+    expect([await shown(page, 'V1'), await shown(page, 'A2')]).toEqual([film, music]);
+    await shot(page, 'music-from-the-start');
+    await page.mouse.up();
+    expect([await row(page, 'V1'), await row(page, 'A1'), await row(page, 'A2')]).toEqual([
+      film,
+      film,
+      music,
+    ]);
+  });
+
   test('a drop that begins where a shot does makes room, also behind a gap, and one that ends there fills that', async ({
     page,
   }) => {

@@ -126,7 +126,8 @@ at the same time.
 - What is put in cuts only what is in its way: the clip under it on its own track, and what is linked
   to that. Music, a title or a picture on another track that lies across the place stays whole and
   where it is, and what begins after the place moves later on every unlocked track. Music that was cut
-  there itself, by `S` for example, plays on without a hole as well
+  there itself, by `S` for example, plays on without a hole as well, and music that begins with the
+  film still does when a shot is put before the first one
 - Files are added one after another: the playhead goes to the end of what was added or pasted, and the
   viewer shows the last frame there. A sound that is added at the end goes under the film from its
   start, and the first picture goes over music that was there before it, both with a notice and
