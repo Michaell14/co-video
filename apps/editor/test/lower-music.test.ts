@@ -226,6 +226,29 @@ describe('the one press', () => {
     expect(useUI.getState().mixerDrawer).toEqual({ kind: 'track', id: 'a2', at: 'ducking' });
   });
 
+  it('does not take one of two for the voice of the other where both can be it', () => {
+    // Two shots with their sound, on two tracks.
+    const picture = (id: ID, linkId: string): Edit => ({
+      op: 'addClip',
+      clip: makeClip('solid', 'v1', { id, linkId, start: id === 'p1' ? 0 : 60, duration: 60 }),
+    });
+    const { tracks, steps } = stage(
+      project(
+        ['', ''],
+        [
+          picture('p1', 'L1'),
+          picture('p2', 'L2'),
+          { op: 'updateClip', id: 's1', patch: { linkId: 'L1' } },
+          { op: 'updateClip', id: 's2', patch: { linkId: 'L2' } },
+        ],
+      ),
+    );
+    const before = steps();
+    cmd.toggleDucking(['a1', 'a2']);
+    expect(said()).toEqual(['Tick the tracks somebody speaks on.']);
+    expect([steps(), tracks().a1.duck, tracks().a2.duck]).toEqual([before, null, null]);
+  });
+
   it('says why where it cannot be done', () => {
     stage(project(['']));
     cmd.toggleDucking(['a1']);
@@ -246,6 +269,10 @@ describe('the one press', () => {
     stage(emptyProject());
     cmd.toggleDucking();
     expect(said().at(-1)).toBe('There is no sound on the timeline yet.');
+    // The only one there is is the one that is meant, also where it cannot be done on it.
+    stage(project(['']));
+    cmd.toggleDucking();
+    expect(said().at(-1)).toMatch(/^The music and the voice are on one track\./);
   });
 
   it('is not for somebody who may only look', () => {
@@ -280,11 +307,30 @@ describe('the switch in the drawer', () => {
     expect(tracks().a1.duck?.enabled).toBe(false);
   });
 
+  it('switches off without a question, whoever is marked by then', () => {
+    const { tracks } = stage(project(['', ''], [mark('a2', DOWN)]));
+    cmd.setDucking('a2', false);
+    expect(tracks().a2.duck?.enabled).toBe(false);
+    expect([said(), useUI.getState().mixerDrawer]).toEqual([[], null]);
+  });
+
   it('asks as well where nobody is marked and nobody can be guessed', () => {
     const { tracks } = stage(project(['', '']));
     cmd.setDucking('a2', true);
     expect(tracks().a2.duck).toBeNull();
     expect(useUI.getState().mixerDrawer).toMatchObject({ id: 'a2', asks: true });
+  });
+});
+
+describe('the answer to who speaks', () => {
+  it('has a track go down for itself in no case', () => {
+    const { store, tracks } = stage(project(['', '']));
+    cmd.setDucking('a1', true);
+    expect(useUI.getState().mixerDrawer).toMatchObject({ id: 'a1', asks: true });
+    // Somebody else takes the only other sound away before the question is answered.
+    store.commit([{ op: 'removeClip', id: 's2' }]);
+    cmd.setSpeaking('a1', true, 'a1');
+    expect([tracks().a1.speech, tracks().a1.duck]).toEqual([true, null]);
   });
 });
 

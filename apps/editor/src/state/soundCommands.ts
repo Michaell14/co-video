@@ -228,7 +228,7 @@ export function setSpeaking(trackId: ID, speaks: boolean, owner: ID): void {
       sayGoesDown(s, others);
       return;
     }
-    s.store.commit(markSpeech(p, trackId, speaks, asked ? owner : null));
+    s.store.commit(markSpeech(p, trackId, speaks, asked && trackId !== owner ? owner : null));
     if (asked && speaks) ui().set({ mixerDrawer: { kind: 'track', id: owner } });
   });
 }
