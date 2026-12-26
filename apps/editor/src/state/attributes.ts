@@ -16,6 +16,7 @@ import {
   type Keyframe,
   type Project,
 } from '@tandem/core';
+import { listed } from '../ui/listed';
 import { ATTRIBUTE_PARTS, type AttributeClipboard, type AttributePart } from './ui';
 
 type Keyframes = Record<string, Keyframe[]>;
@@ -274,8 +275,7 @@ function changes(
 
 /** Some parts in words, such as "Grade, transform and keyframes". */
 export function partsInWords(parts: readonly AttributePart[]): string {
-  const names: string[] = ATTRIBUTE_PARTS.filter((part) => parts.includes(part));
-  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
+  const list = listed(ATTRIBUTE_PARTS.filter((part) => parts.includes(part)));
   return list.charAt(0).toUpperCase() + list.slice(1);
 }
 

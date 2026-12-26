@@ -21,6 +21,7 @@ import {
   type Track,
 } from '@tandem/core';
 import type { SpeechFinder } from '@tandem/engine';
+import { listed } from '../ui/listed';
 
 /** Whether the music of a track goes down while somebody speaks. */
 export const ducks = (t: Track | undefined): boolean => !!t?.duck?.enabled;
@@ -34,8 +35,7 @@ const setSpeech = (id: ID, speech: boolean): Edit => ({ op: 'updateTrack', id, p
 
 /** Tracks in a sentence, each by its name or its place: `Music`, `A1 and A3`, `A1, A2 and Music`. */
 function tracksSaid(p: Project, ids: readonly ID[]): string {
-  const names = ids.map((id) => p.tracks[id].name || trackLabel(p, p.tracks[id]));
-  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  return listed(ids.map((id) => p.tracks[id].name || trackLabel(p, p.tracks[id])));
 }
 
 /** The other tracks that are ticked as those somebody speaks on. */

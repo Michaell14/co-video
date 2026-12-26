@@ -298,7 +298,7 @@ describe('taking a compound clip apart', () => {
 
   it('asks first when the compound clip has something of its own, in the words for what it has', async () => {
     const { store, pic } = staged();
-    store.commit([{ op: 'updateClip', id: pic, patch: { opacity: 0.5, fadeIn: 10 } }]);
+    store.commit([{ op: 'updateClip', id: pic, patch: { opacity: 0.5, fadeIn: 10, blend: 'add' } }]);
     open(store);
     ui().select([pic]);
     const before = store.root();
@@ -306,7 +306,7 @@ describe('taking a compound clip apart', () => {
     await cmd.takeApart();
     expect(asked()).toHaveLength(1);
     expect(asked()[0].message).toBe(
-      'This compound clip has its own opacity, fades. The clips inside come out without them.',
+      'This compound clip has its own opacity, blend mode and fades. The clips inside come out without them.',
     );
     expect(asked()[0].title).toBe('Take apart “Scene”?');
     // The answer was no.
@@ -335,7 +335,7 @@ describe('taking a compound clip apart', () => {
       ],
       [
         { opacity: 0.5, effects: [], blend: 'add' },
-        'opacity, blend mode. The clips inside come out without them.',
+        'opacity and blend mode. The clips inside come out without them.',
       ],
     ];
     vi.mocked(confirm).mockResolvedValue(false);

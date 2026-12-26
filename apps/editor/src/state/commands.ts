@@ -118,6 +118,7 @@ import { createProject } from '../session/projects';
 import type { Session } from '../session/session';
 import { confirm } from '../ui/confirm';
 import { toast } from '../ui/core';
+import { listed } from '../ui/listed';
 import { spendKeys } from '../ui/layers';
 import { mayEdit, refusalNotice, refuseEdit } from './access';
 import {
@@ -1966,7 +1967,7 @@ export const cmd = {
     if (plan.dropped.length) {
       const go = await confirm({
         title: `Take apart “${clipLabel(s.store.get(), clip)}”?`,
-        message: `This compound clip has its own ${plan.dropped.join(', ')}. The clips inside come out without ${oneThing(plan.dropped) ? 'it' : 'them'}.`,
+        message: `This compound clip has its own ${listed(plan.dropped)}. The clips inside come out without ${oneThing(plan.dropped) ? 'it' : 'them'}.`,
         confirmLabel: 'Take apart',
       });
       // The question was about that clip in the project that was open when it was asked.
