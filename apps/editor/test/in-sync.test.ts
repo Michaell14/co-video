@@ -134,6 +134,11 @@ describe('back into sync', () => {
     expect(r.p.clips['next a1']).toMatchObject({ start: 205, duration: 15 });
     expect(r.p.clips['next v1']).toMatchObject({ start: 200, duration: 20 });
     expect(r.lost).toEqual([]);
+    // A picture that moves leaves the sound of the next one, or there would be a hole in that.
+    const late = after(applyEdits(take({}, { sourceIn: 2 - 5 / 30 }), next), ['picture'], 'move');
+    expect(late.p.clips.picture.start).toBe(105);
+    expect(late.p.clips['next v1']).toMatchObject({ start: 205, duration: 15 });
+    expect(late.p.clips['next a1']).toMatchObject({ start: 200, duration: 20 });
     const far = after(applyEdits(take({}, { sourceIn: 3 }), next), ['sound'], 'move');
     expect(far.lost.map(({ clip, whole }) => [clip.id, whole])).toEqual([['next a1', true]]);
   });
