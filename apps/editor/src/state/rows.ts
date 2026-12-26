@@ -23,12 +23,24 @@ export const ROWS = {
     has: placed,
     without: 'Select a clip with a picture to change its size.',
   },
+  x: {
+    section: 'transform',
+    has: placed,
+    without: 'Select a clip with a picture to move it in the frame.',
+  },
+  flip: { section: 'transform', has: placed, without: 'Select a clip with a picture to flip it.' },
   rotation: { section: 'transform', has: placed, without: 'Select a clip with a picture to rotate it.' },
   opacity: {
     section: 'composite',
     has: hasPicture,
     without: 'Select a clip with a picture to change its opacity.',
   },
+  blend: {
+    section: 'composite',
+    has: placed,
+    without: 'Select a clip with a picture to blend it with what is below.',
+  },
+  mask: { section: 'mask', has: hasPicture, without: 'Select a clip with a picture to mask it.' },
   cropL: { section: 'crop', has: isFilm, without: 'Select a video or a picture to crop it.' },
   speed: {
     section: 'speed',

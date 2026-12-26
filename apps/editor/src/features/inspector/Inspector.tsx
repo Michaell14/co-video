@@ -280,8 +280,11 @@ function useAskedRow(): void {
         return;
       }
       const why = found.closest<HTMLElement>('.withheld[data-off]');
-      const others = found.closest('.section__body')?.querySelectorAll<HTMLElement>('button, [tabindex="0"]');
-      (why ?? [...(others ?? [])].find((el) => !el.closest('[inert]')))?.focus();
+      // A row without a number has buttons of its own. After those come the others of its section.
+      const others = [found, found.closest('.section__body')].flatMap((el) => [
+        ...(el?.querySelectorAll<HTMLElement>('button, [tabindex="0"]') ?? []),
+      ]);
+      (why ?? others.find((el) => !el.closest('[inert]')))?.focus();
     };
     waiting = requestAnimationFrame(look);
     return () => cancelAnimationFrame(waiting);
@@ -801,7 +804,7 @@ function TransformSection({ clips, settings }: { clips: Clip[]; settings: Projec
           )}
         </Row>
       )}
-      <Row label="Flip">
+      <Row label="Flip" name="flip">
         <IconButton
           label="Flip horizontally"
           active={first.flipH}
@@ -898,7 +901,7 @@ function CompositeSection({ clips }: { clips: Clip[] }) {
         max={1}
       />
       {clips[0].type !== 'adjustment' && (
-        <Row label="Blend mode">
+        <Row label="Blend mode" name="blend">
           <Select<BlendMode>
             value={clips[0].blend}
             options={BLEND_MODES}
@@ -961,7 +964,7 @@ function MaskSection({ clips }: { clips: Clip[] }) {
   );
   return (
     <Section id="mask" title="Mask" defaultCollapsed>
-      <Row label="Shape" stack="auto">
+      <Row label="Shape" stack="auto" name="mask">
         <Segmented
           block
           value={mask ? mask.type : 'none'}

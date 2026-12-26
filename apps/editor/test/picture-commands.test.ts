@@ -417,6 +417,15 @@ describe('a row of the inspector that is asked for by name', () => {
     expect(targets(p, 'opacity', ['music'])).toEqual({ locked: false });
     const still = applyEdits(p, [{ op: 'updateClip', id: 'two', patch: { freeze: true } }]);
     expect(targets(still, 'speed', ['two'])).toEqual({ locked: false });
+    // What can be placed can be flipped and blended. An adjustment layer can only be masked.
+    const layer = makeClip('adjustment', 'v3', { id: 'layer', start: 0, duration: 60 });
+    const over = applyEdits(p, [{ op: 'addClip', clip: layer }]);
+    for (const row of ['x', 'flip', 'blend'] as const) {
+      expect(targets(over, row, ['t'])).toEqual({ select: ['t'] });
+      expect(targets(over, row, ['layer'])).toEqual({ locked: false });
+    }
+    expect(targets(over, 'mask', ['layer'])).toEqual({ select: ['layer'] });
+    expect(targets(over, 'mask', ['music'])).toEqual({ locked: false });
   });
 
   it('is for the film under the playhead when nothing is selected', () => {

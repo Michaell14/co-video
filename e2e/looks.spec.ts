@@ -626,6 +626,27 @@ test.describe('the inspector', () => {
     expect(errors).toEqual([]);
   });
 
+  test('opens at buttons too, and is found by what they are for', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 600 });
+    await sample(page);
+    await palette(page, 'flip video', 'Flip the selected clips');
+    await expect.poll(() => focused(page)).toBe('Transform / Flip / false');
+    await expect(inspector(page).locator('button:focus')).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Enter');
+    const flipped = await editor(page, ({ session }) =>
+      (Object.values(session.store.get().clips) as any[]).filter((c) => c.flipH).map((c) => c.name),
+    );
+    expect(flipped).toEqual(['dusk.mp4']);
+    // The section of the mask is folded until it is asked for.
+    await palette(page, 'mask', 'Mask the selected clips');
+    await expect.poll(() => focused(page)).toBe('Mask / Shape / false');
+    await expect(inspector(page).locator('button:focus')).toHaveText('None');
+    await palette(page, 'blend mode', 'Blend the selected clips with what is below');
+    await expect.poll(() => focused(page)).toContain('Opacity & Blend / Blend mode');
+    await palette(page, 'position', 'Move the selected clips in the frame');
+    await expect.poll(() => focused(page)).toBe('Transform / Position X / true');
+  });
+
   test('has the sliders of an effect that shows nothing yet, and says so', async ({ page }) => {
     await sample(page);
     await page.locator('.clip', { hasText: 'dusk' }).click();

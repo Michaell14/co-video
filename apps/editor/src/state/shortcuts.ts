@@ -136,17 +136,31 @@ const ROW_COMMANDS: Command[] = [
     run: () => cmd.showRow('scaleX'),
   },
   {
+    id: 'edit-position',
+    title: 'Move the selected clips in the frame',
+    group: 'Picture',
+    run: () => cmd.showRow('x'),
+  },
+  {
     id: 'edit-rotation',
     title: 'Rotate the selected clips',
     group: 'Picture',
     run: () => cmd.showRow('rotation'),
   },
+  { id: 'edit-flip', title: 'Flip the selected clips', group: 'Picture', run: () => cmd.showRow('flip') },
   {
     id: 'edit-opacity',
     title: 'Change the opacity of the selected clips',
     group: 'Picture',
     run: () => cmd.showRow('opacity'),
   },
+  {
+    id: 'edit-blend',
+    title: 'Blend the selected clips with what is below',
+    group: 'Picture',
+    run: () => cmd.showRow('blend'),
+  },
+  { id: 'edit-mask', title: 'Mask the selected clips', group: 'Picture', run: () => cmd.showRow('mask') },
   { id: 'edit-crop', title: 'Crop the selected clips', group: 'Picture', run: () => cmd.showRow('cropL') },
   {
     id: 'edit-speed',

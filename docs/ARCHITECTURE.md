@@ -1541,14 +1541,15 @@ when it starts.
   point is gone simply ends.
 - **One search** (`features/search/find.ts`) finds things by their name, by what else people call
   them (`words.ts`, one line to a thing) and by their description, in that order. It takes either
-  spelling, plurals, words that say nothing and those nearly everything is about ("cut clip") in its
-  stride, and allows for a slip of the hand only where nothing was found as typed.
+  spelling, plurals, two words written as one or one as two, words that say nothing and those nearly
+  everything is about ("cut clip") in its stride, and allows for a slip of the hand only where
+  nothing was found as typed.
   `apps/editor/test/words.test.ts` fails when something new has no words, or words are left of
   something that is gone.
 - **A row of the inspector has a name** (`state/rows.ts`), so the palette can lead to it: “volume”
   selects what is meant, unfolds the section and puts the keyboard into the number (`cmd.showRow`).
   A numeric row is marked with the property it sets (`data-row`), and needs no more than an entry
-  there to be asked for.
+  there to be asked for. A row of buttons is given a `name`, and the first of them gets the keyboard.
 - **Tiles with a picture to draw are drawn by one queue** (`features/library/drawQueue.ts`): when
   they are on the screen or nearly, one in each animation frame, the ones in the middle first, and
   not again until what they show has changed. `useDrawnTile` is all a tile needs.

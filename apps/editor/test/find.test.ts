@@ -97,6 +97,33 @@ describe('finding things by what someone types', () => {
       ['all', 'add text', 1, 'Add text'],
       ['all', 'subtitles', 3, 'Export captions (.srt)', 'Caption'],
       ['all', 'exposre', 1, 'Exposure'],
+      ['all', 'make video shorter', 2, 'Ripple trim start to playhead', 'Ripple trim end to playhead'],
+      ['all', 'remove part', 1, 'Split at playhead'],
+      ['all', 'flip video', 1, 'Flip the selected clips'],
+      ['all', 'position', 1, 'Move the selected clips in the frame'],
+      [
+        'all',
+        'split screen',
+        2,
+        'Change the size of the selected clips',
+        'Move the selected clips in the frame',
+      ],
+      ['all', 'blend mode', 1, 'Blend the selected clips with what is below'],
+      ['all', 'mask', 1, 'Mask the selected clips'],
+      ['all', 'change font', 1, 'Type into the selected title'],
+      ['all', 'background music', 1, 'Import media…'],
+      ['all', 'fade in audio', 1, 'Change the volume of the selected clips'],
+      ['all', 'loud', 1, 'Change the volume of the selected clips'],
+      ['all', 'portrait mode', 2, 'Make the project vertical (9:16)'],
+      ['all', 'fit to screen', 1, 'Fit the selected clips inside the frame'],
+      ['all', 'filter strength', 1, 'Browse looks'],
+      ['all', 'my video is too dark', 2, 'Brightness & Contrast', 'Exposure'],
+      ['all', "it's too dark", 2, 'Brightness & Contrast', 'Exposure'],
+      ['all', 'sequence settings', 1, 'Project settings…'],
+      ['all', 'scopes', 1, 'Colour workspace'],
+      ['all', 'missing file', 1, 'Guide'],
+      ['all', 'j cut', 1, 'Toggle linked selection'],
+      ['all', 'cozy', 4, 'Golden Hour', 'Candlelight', 'Autumn'],
       ['looks', 'warm', 3, 'Golden Hour', 'Candlelight', 'Autumn'],
       ['looks', 'cold', 3, 'Winter', 'Cool Morning', 'Moonlight'],
       ['looks', 'bright', 2, 'Bright & Airy', 'Vivid'],
@@ -110,6 +137,9 @@ describe('finding things by what someone types', () => {
       ['looks', 'birthday', 1, 'Party Snapshot'],
       ['looks', '80s', 2, 'Neon Night', 'Home Video'],
       ['looks', 'sepia', 1, 'Old Photograph'],
+      ['looks', 'cozy', 3, 'Golden Hour', 'Candlelight', 'Autumn'],
+      ['looks', 'cooler', 3, 'Winter', 'Cool Morning', 'Moonlight'],
+      ['looks', 'scary', 1, 'Moonlight'],
       ['looks', 'noir', 1, 'Bold Black & White'],
       ['effects', 'old tv', 2, 'CRT Monitor', 'Scanlines'],
       ['effects', 'blurry', 1, 'Gaussian Blur'],
@@ -123,6 +153,8 @@ describe('finding things by what someone types', () => {
       ['transitions', 'swipe', 4, 'Slide', 'Push'],
       ['titles', 'name', 2, 'Lower third'],
       ['titles', 'end credits', 1, 'Subtitle'],
+      ['titles', 'outro', 1, 'Subtitle'],
+      ['titles', 'lyrics', 1, 'Caption'],
       ['titles', 'box', 1, 'Rectangle'],
       ['fonts', 'serif', 2, 'Playfair Display', 'DM Serif Display'],
       ['fonts', 'sans-serif', 3, 'Inter', 'Montserrat', 'Space Grotesk'],
@@ -135,6 +167,33 @@ describe('finding things by what someone types', () => {
     expect(wrong).toEqual([]);
   });
 
+  it('takes for one word what is two, and for two what is one', () => {
+    const all = [...palette, ...shapes].map(bare);
+    const first = (query: string): string => names(all, query)[0];
+    const speed = 'Change the speed of the selected clips';
+    for (const query of ['slow motion', 'slowmotion', 'time lapse', 'timelapse', 'time-lapse'])
+      expect(first(query), query).toBe(speed);
+    expect(first('dropshadow')).toBe('Drop Shadow');
+    expect(first('water mark')).toBe('Import media…');
+    expect(first('voice over')).toBe('Record voiceover (start / stop)');
+    expect(first('splitscreen')).toBe(first('split screen'));
+    expect(names(looks, 'blackandwhite')).toEqual(expect.arrayContaining(['Classic Black & White']));
+    // What is called that comes before what only has both words in it.
+    const over = ['Voice that is moved over the rest', 'Voiceover'].map((name, i) => ({
+      key: `x:${i}`,
+      name,
+    }));
+    expect(names(over, 'voice over')).toEqual(['Voiceover', 'Voice that is moved over the rest']);
+  });
+
+  it('takes a year or a size for itself and not for a slip of the hand', () => {
+    expect(names(looks, '1980s').sort()).toEqual(['Home Video', 'Neon Night']);
+    expect(names(looks, '1970s')).toEqual(['Seventies']);
+    expect(names(looks, '1950s')).toEqual([]);
+    expect(names(palette, '1080x1920')).toEqual(['Make the project vertical (9:16)']);
+    expect(names(palette, '1080x1820')).toEqual([]);
+  });
+
   it('needs no word that nearly everything is about, and heeds it where it stands', () => {
     const items: Findable[] = [
       { key: 'x:1', name: 'Turn' },
@@ -144,6 +203,11 @@ describe('finding things by what someone types', () => {
     expect(names(items, 'turn clip')).toEqual(['Turn the clip', 'Turn']);
     expect(names(items, 'clip video')).toEqual(['Turn the clip', 'Another clip']);
     expect(names(items.slice(1), 'the clip')).toEqual(['Turn the clip', 'Another clip']);
+    // Nor one for what is done with everything here.
+    for (const doing of ['change', 'edit', 'apply', 'create', 'use']) {
+      expect(names(looks, `${doing} a filter`), doing).toHaveLength(20);
+      expect(names([...items, { key: 'x:4', name: `To ${doing}` }], doing), doing).toEqual([`To ${doing}`]);
+    }
   });
 
   it('puts the name before the other words, and those before the description', () => {
@@ -188,6 +252,10 @@ describe('finding things by what someone types', () => {
     expect(names(titles, 'subtitels')).toEqual(names(titles, 'subtitle'));
     expect(names([...later, ...palette], 'vertcal')[0]).toBe('Make the project vertical (9:16)');
     expect(names(palette, 'colour gradng')).toEqual(names(palette, 'colour grading'));
+    // The whole word before the beginning of another, and of two names the one that says less besides.
+    const blade: Findable = { key: 'x:1', name: 'Blade' };
+    expect(names([blade, { key: 'x:2', name: 'Black' }], 'blak')).toEqual(['Black', 'Blade']);
+    expect(names(palette, 'voulme')[0]).toBe('Change the volume of the selected clips');
     // "Tile" is there: "title" is not looked for as well.
     const both: Findable[] = [
       { key: 'x:1', name: 'Title' },
