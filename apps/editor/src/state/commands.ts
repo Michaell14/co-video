@@ -13,6 +13,7 @@ import {
   clipEnd,
   clipLabel,
   clipsUnderFrame,
+  closedRange,
   COMPOUND_MISSING,
   deleteClips,
   deleteRange,
@@ -36,6 +37,8 @@ import {
   makeIndependent,
   makeTransition,
   MARKER_COLORS,
+  markedIn,
+  markedOut,
   newId,
   NOT_A_COMPOUND,
   parseProjectFile,
@@ -141,7 +144,8 @@ import {
 } from './edits';
 import { attributePatch, copiedAttributes, partsFor, partsInWords, pastedNotice } from './attributes';
 import { bringBackComment } from './deletedComment';
-import { commitEdits, withMarkers } from './follow';
+import { commitEdits, keeperOf, withMarkers } from './follow';
+import { mark } from './keepMarks';
 import { gapBefore, gapsLeft, joinsRow } from './gaps';
 import { driftOf, syncEdits, type SyncHow } from './inSync';
 import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
@@ -290,6 +294,9 @@ export const CAPTIONS_ON_MAIN =
 
 /** What going back says on the main timeline, which nothing leads back from. */
 export const ON_MAIN = 'You are on the main timeline.';
+
+/** What going to the marks, or playing between them, says while nothing is marked. */
+const NO_RANGE = 'There is no range yet. Press I and O to mark one, or X to mark a clip.';
 
 /** What a command for the file behind a clip says of a compound clip. */
 export const NO_FILE_OF_ITS_OWN =
@@ -1022,21 +1029,17 @@ export const cmd = {
     if (p) p.setLoop(!p.getState().loop);
   },
   markIn(): void {
-    const p = session()?.player;
+    const s = session();
+    const p = s?.player;
     if (!p) return;
-    const f = frame();
-    const r = p.getState().range;
-    const end = sequenceEnd(p.getProject());
-    p.setRange({ in: f, out: r && r.out > f ? r.out : Math.max(f + 1, end) });
+    mark(s, markedIn(p.getState().range, frame()), 'in');
   },
   markOut(): void {
-    const p = session()?.player;
+    const s = session();
+    const p = s?.player;
     if (!p) return;
-    const f = frame() + 1;
-    const r = p.getState().range;
-    // Without an in point the range begins where the timeline does, if that is before the playhead.
-    const start = timelineStart(p.getProject());
-    p.setRange({ in: r && r.in < f ? r.in : start < f ? start : 0, out: f });
+    // The frame that is seen is the last one in it. A playhead at the end shows the frame before it.
+    mark(s, markedOut(p.getState().range, pictureFrame(p.getProject(), frame())), 'out');
   },
   clearRange(): void {
     session()?.player?.setRange(null);
@@ -1046,14 +1049,27 @@ export const cmd = {
     const s = session();
     if (!s?.player) return;
     const extent = clipExtent(s.store.get(), frame(), ui().selection);
-    if (extent) s.player.setRange(extent);
+    if (extent) mark(s, extent, 'in', 'out');
     else toast('Select a clip, or put the playhead on one, to mark it.', 'info');
   },
-  /** Move the playhead to the in point, or to the last frame of the marked range. */
+  /**
+   * Move the playhead to the in point, or to the last frame of the marked range. An end that is not
+   * marked is that of the timeline.
+   */
   goToRange(end: 'in' | 'out'): void {
-    const range = session()?.player?.getState().range;
-    if (range) cmd.seek(end === 'in' ? range.in : range.out - 1);
-    else toast('There is no range yet. Press I and O to mark one, or X to mark a clip.', 'info');
+    const s = session();
+    const range = s?.player?.getState().range;
+    if (!range) toast(NO_RANGE, 'info');
+    else if (end === 'in') cmd.seek(range.in ?? timelineStart(s!.store.get()));
+    else cmd.seek((range.out ?? sequenceEnd(s!.store.get())) - 1);
+  },
+  /** Play what is marked, once, from its beginning. */
+  playRange(): void {
+    if (session()?.player?.playRange() === false) toast(NO_RANGE, 'info');
+  },
+  /** Play the moments before and after the playhead and come back to it. */
+  playAround(): void {
+    session()?.player?.playAround();
   },
   /**
    * Match frame: open the source monitor on the media under the playhead, at the frame the
@@ -1238,17 +1254,27 @@ export const cmd = {
       }
       const ids = effectiveSelection(p);
       if (!ids.length) {
-        // No selection: delete the marked range, if any.
+        // No selection: delete the marked range, if any. With one end marked that would be all there
+        // is on the other side of it, most of it out of sight.
         const range = s.player?.getState().range;
-        if (range && ripple) {
+        if (!range) return;
+        if (range.in === null || range.out === null) {
+          toast(
+            range.in === null
+              ? 'Mark an in point too (I), then Delete takes that stretch out.'
+              : 'Mark an out point too (O), then Delete takes that stretch out.',
+            'info',
+          );
+        } else if (ripple) {
           const r = rippleDeleteRange(p, range.in, range.out);
           if (r.refused) {
             toast(r.refused);
             return;
           }
           commitEdits(s, withMarkers(p, r));
-          s.player?.setRange(null);
-        } else if (range) {
+          // What was marked is gone, and comes back marked when this is undone.
+          if (s.store.get() !== p) keeperOf(s).used();
+        } else {
           const tracks = Object.values(p.tracks)
             .filter((t) => !t.locked)
             .map((t) => t.id);
@@ -2319,7 +2345,7 @@ export const cmd = {
     const clips = ui()
       .selection.map((id) => p.clips[id])
       .filter(Boolean);
-    const range = s.player?.getState().range;
+    const range = closedRange(p, s.player?.getState().range ?? null);
     if (clips.length) {
       ui().set(
         fitView(Math.min(...clips.map((c) => c.start)), Math.max(...clips.map(clipEnd)), getTimelineWidth()),

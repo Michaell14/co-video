@@ -6,7 +6,7 @@ import { clamp, sourceSpan, type Clip, type ID, type Project } from '@tandem/cor
 import { useUI, type SourceMarks } from '../../state/ui';
 
 /** A file the monitor has not shown yet: all of it, from the top. */
-export const UNMARKED: SourceMarks = { in: 0, out: null, at: null };
+export const UNMARKED: SourceMarks = { in: null, out: null, at: null };
 
 /** What is left of a file, in seconds, when going on from where it was left is not worth it. */
 const END_SLACK = 0.1;
@@ -17,10 +17,10 @@ export function withIn(marks: SourceMarks, time: number, length: number): Source
   return { ...marks, in: at, out: marks.out !== null && marks.out <= at ? null : marks.out };
 }
 
-/** `marks` with the out point at `time`. An in point at or after it goes back to the top. */
+/** `marks` with the out point at `time`. An in point at or after it no longer marks anything. */
 export function withOut(marks: SourceMarks, time: number, length: number): SourceMarks {
   const at = clamp(time, 0, length);
-  return { ...marks, in: marks.in < at ? marks.in : 0, out: at };
+  return { ...marks, in: marks.in !== null && marks.in < at ? marks.in : null, out: at };
 }
 
 /**
@@ -58,18 +58,6 @@ export function clipMarks(clip: Clip, p: Project): Pick<SourceMarks, 'in' | 'out
 export function resumeAt(marks: SourceMarks | undefined, length: number): number | null {
   const at = marks?.at ?? null;
   return at !== null && at > 0 && at < length - END_SLACK ? at : null;
-}
-
-/** The entries of `marks` whose file is still in the project: `marks` itself when all of them are. */
-export function marksOfKnown(
-  marks: Record<ID, SourceMarks>,
-  assets: Project['assets'],
-): Record<ID, SourceMarks> {
-  const gone = Object.keys(marks).filter((id) => !assets[id]);
-  if (!gone.length) return marks;
-  const kept = { ...marks };
-  for (const id of gone) delete kept[id];
-  return kept;
 }
 
 /** Keep `patch` for the file `assetId`, whatever else is known about it already. */

@@ -1,6 +1,6 @@
 /** Local, per-user interface state. Nothing in here is synced to collaborators. */
 import { create } from 'zustand';
-import type { Clip, FitMode, Grade, EffectInstance, ID, Mask, Project } from '@tandem/core';
+import type { Clip, FitMode, Grade, EffectInstance, ID, MarkedRange, Mask, Project } from '@tandem/core';
 
 export type Tool = 'select' | 'blade' | 'slip' | 'hand';
 export type Workspace = 'edit' | 'color' | 'audio';
@@ -59,7 +59,8 @@ export interface AttributeClipboard {
 
 /** What the source monitor keeps of a file between two looks at it, in seconds into the file. */
 export interface SourceMarks {
-  in: number;
+  /** Null while no in point is marked: the file then runs from its beginning. */
+  in: number | null;
   /** Null while no out point is marked: the file then runs to its end. */
   out: number | null;
   /** Where the file was being watched when the monitor last left it; null until it has. */
@@ -78,7 +79,7 @@ export interface SeqLevel {
   /** The playhead of the timeline it was opened from, as it stood then. */
   frame: number;
   /** That timeline's marked range. */
-  range: { in: number; out: number } | null;
+  range: MarkedRange | null;
   /** Its scroll and its zoom. */
   scrollX: number;
   ppf: number;
@@ -223,8 +224,8 @@ const PANEL_SIZE = { min: 1, max: 10_000 };
 export const LANE_HEIGHT = { min: 26, max: 220 };
 /** How many projects keep lane heights of their own. The ones set longest ago make room. */
 const LANE_HEIGHT_PROJECTS = 50;
-/** What a project or a track can be called by. */
-const STORED_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/** What a project, a track or a file can be called by. */
+export const STORED_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);

@@ -592,6 +592,24 @@ ripple it has under ripple editing, as long as the clips are still as the change
 ripple is not refused. `Room.from` is the project the result is a ripple of, so markers and
 comments follow as they do under the ripple itself.
 
+**The marked range follows too, for whoever marked it.** In and out points are a person's own, like
+the playhead, and are in no document (`packages/core/src/marks.ts`). Either end can be missing and is
+then that of the timeline as it is by now (`closedRange`). When an edit of one's own ripples,
+`commitEdits` hands the marks of the open timeline to `MarkKeeper` with the rule of that ripple
+(`rangeFollower` in `state/edits.ts`), and the note of what it did is kept in the meta of the undo
+step (`tandem.marks`), as the mover does it for comments. Taking the step back puts the marks back
+only while they stand where the step left them: marked anew since, they stay. A ripple somebody else
+makes does not move them. The rule goes by the pictures. Each end stays with the clip it stands on,
+and the last frame in the range decides for the out point, because the frame behind it can belong to
+another clip. An end over empty time, or under nothing but a title, keeps its distance to the nearest
+shot of the lowest track in the range and never reaches over one that was not in it.
+
+They are remembered on the device by project, with the marks of the files in the source monitor
+(`state/marks.ts` is what is stored, `state/keepMarks.ts` what puts it back and writes it). What is
+remembered goes back once the project and the player are there, unless something has been marked by
+then. The export takes a range by itself only when both ends were marked in this visit
+(`markedInThisVisit`), because marks from last week would otherwise send part of a film.
+
 ### The server (`apps/server`)
 
 Plain `node:http` and `ws`. Rooms hold a `Y.Doc` and awareness per (project, document). State is

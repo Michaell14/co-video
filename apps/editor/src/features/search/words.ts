@@ -169,6 +169,8 @@ export const WORDS: Record<string, string> = {
   'cmd:next-keyframe': 'animation, animate',
   'cmd:mark-in': 'start of range, set start, in point',
   'cmd:mark-out': 'end of range, set end, out point',
+  'cmd:play-range': 'play range, play selection, preview range',
+  'cmd:play-around': 'preview the cut, pre-roll, preroll, review edit',
   'cmd:normalize-14': 'same volume, even volume, louder, quiet, level, too quiet, sound level',
   'cmd:normalize-16': 'same volume, even volume, louder, level, voice, speech',
   'cmd:normalize-23': 'same volume, even volume, level, tv, television, radio',

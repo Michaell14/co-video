@@ -61,6 +61,9 @@ describe('command catalogue', () => {
     expect(keysOf('mark-clip')).toEqual(['x']);
     expect(keysOf('go-in')).toEqual(['shift+i']);
     expect(keysOf('go-out')).toEqual(['shift+o']);
+    expect(keysOf('play-range')).toEqual(['p']);
+    // The second key is Premiere's, the third Resolve's.
+    expect(keysOf('play-around')).toEqual(['shift+p', 'shift+k', 'slash']);
     expect(keysOf('trim-edge-left')).toEqual(['mod+arrowleft']);
     expect(keysOf('trim-edge-right')).toEqual(['mod+arrowright']);
     expect(keysOf('trim-edge-left-5')).toEqual(['mod+shift+arrowleft']);

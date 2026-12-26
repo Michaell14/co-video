@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { clips, ffprobe, FIXTURES, hasFfprobe, importFixtures, newProject } from './helpers';
+import { clips, ffprobe, FIXTURES, hasFfprobe, importFixtures, newProject, markRange } from './helpers';
 
 const SAMPLE = ['audio@0+360', 'text@18+90', 'video@0+120', 'video@120+120', 'video@240+120'];
 
@@ -1733,9 +1733,9 @@ test.describe('export', () => {
         { op: 'addClip', clip: { ...lost, id: 'lost1', start: 360 } },
         { op: 'addClip', clip: { ...lost, id: 'lost2', start: 390 } },
       ]);
-      session.player.setRange({ in: 350, out: 410 });
-      ui.getState().set({ dialog: 'export' });
     });
+    await markRange(page, { in: 350, out: 410 });
+    await set(page, { dialog: 'export' });
     const warning = page.locator('.exp .callout--warn');
     await expect(warning).toContainText('Not everything can be exported.');
     await expect(warning.locator('.exp__problems li')).toHaveCount(1);
@@ -1768,7 +1768,7 @@ test.describe('export', () => {
     await done.getByRole('button', { name: 'Done' }).click();
 
     // A range that needs nothing but what is there exports without a warning.
-    await page.evaluate(() => (window as any).tandem.session.player.setRange({ in: 100, out: 110 }));
+    await markRange(page, { in: 100, out: 110 });
     await set(page, { dialog: 'export' });
     await expect(page.locator('.exp')).toBeVisible();
     await probed(page);

@@ -10,6 +10,7 @@
  * timeline's own.
  */
 import {
+  closedRange,
   everyClip,
   everySequence,
   getEffectDef,
@@ -31,6 +32,7 @@ import {
   type FrameDesc,
   type Hearing,
   type ID,
+  type MarkedRange,
   type Project,
   type TransitionDef,
 } from '@tandem/core';
@@ -56,8 +58,10 @@ export interface PlayerState {
   /** Playback rate; negative plays backwards. */
   rate: number;
   loop: boolean;
-  /** In / out range in frames (out is exclusive), or null. */
-  range: { in: number; out: number } | null;
+  /** What is marked for editing and for the export, in frames. Playing passes it, unless `loop` is on. */
+  range: MarkedRange | null;
+  /** What is played instead of the timeline: the marked range, or a moment around the playhead. */
+  within: 'range' | 'around' | null;
   quality: PreviewQuality;
   muted: boolean;
   volume: number;
@@ -92,12 +96,18 @@ export class Player {
     rate: 1,
     loop: false,
     range: null,
+    within: null,
     quality: 'auto',
     muted: false,
     volume: 1,
     falseColor: false,
   };
   private frame = 0;
+  /**
+   * A stretch that is played once, and the frame the playhead stands on after it. With `back` that
+   * is where it stood before, and it goes back there also when playing is stopped in between.
+   */
+  private passage: { start: number; end: number; rest: number; back: boolean } | null = null;
   /** Everything that lives on the graphics context; rebuilt when the context comes back after a loss. */
   private stage: { compositor: Compositor; sources: SourceManager };
   private lost = false;
@@ -280,6 +290,8 @@ export class Player {
     const prev = this.project;
     this.project = project;
     this.dirty = true;
+    // Another timeline has other frames.
+    if (prev.seq !== project.seq) this.dropPassage();
     if (prev.settings.width !== project.settings.width || prev.settings.height !== project.settings.height)
       this.applySize();
     if (this.state.playing && this.graph) {
@@ -430,25 +442,68 @@ export class Player {
     return this.project.settings.fpsNum / this.project.settings.fpsDen;
   }
 
-  /** Last frame that playback may reach in the current direction. */
+  /**
+   * The frames playing goes from and to. The marks are for editing and for the export, so it passes
+   * them; only with Loop on does it go round between them, as far as there is something to play.
+   */
   private bounds(): { start: number; end: number } {
-    const r = this.state.range;
     const end = sequenceEnd(this.project);
-    // A range can be marked past the end, where there is nothing to play: it counts as far as there is.
-    if (r && Math.min(r.out, end) > r.in) return { start: r.in, end: Math.min(r.out, end) };
+    if (this.passage) return { start: this.passage.start, end: Math.min(this.passage.end, end) };
+    const marked = this.state.loop ? closedRange(this.project, this.state.range) : null;
+    if (marked) return { start: marked.in, end: marked.out };
     // Inside a compound clip that is where its contents begin, not the empty time before them.
     return { start: timelineStart(this.project), end };
   }
 
+  /** Play on as usual from here, wherever the playhead is by now. */
+  private dropPassage(): void {
+    if (!this.passage) return;
+    this.passage = null;
+    this.setState({ within: null });
+  }
+
+  /** Play the marked range from its beginning and stop on its last frame. False: nothing is marked. */
+  playRange(): boolean {
+    const marked = closedRange(this.project, this.state.range);
+    if (!marked || this.disposed) return false;
+    this.playWithin('range', { start: marked.in, end: marked.out, rest: marked.out - 1, back: false });
+    return true;
+  }
+
+  /**
+   * Play from `seconds` before the playhead to as long after it, and put the playhead back where it
+   * was: what a cut is judged by. Asked again meanwhile, it begins again around the same place.
+   */
+  playAround(seconds = 2): void {
+    if (this.disposed) return;
+    const first = this.passage?.back ? this.passage.rest : Math.floor(this.frame);
+    const n = Math.max(1, Math.round(seconds * this.fps()));
+    const start = Math.max(timelineStart(this.project), first - n);
+    const end = Math.min(sequenceEnd(this.project), first + n + 1);
+    if (end > start) this.playWithin('around', { start, end, rest: first, back: true });
+  }
+
+  private playWithin(within: 'range' | 'around', passage: NonNullable<Player['passage']>): void {
+    this.passage = passage;
+    this.frame = passage.start;
+    this.begin(1, within);
+    this.emitFrame();
+  }
+
   play(rate = 1): void {
     if (this.disposed) return;
+    this.dropPassage();
+    this.begin(rate);
+  }
+
+  private begin(rate: number, within: PlayerState['within'] = null): void {
     const { start, end } = this.bounds();
     if (rate > 0 && this.frame >= end) this.frame = start;
     // From past the end backwards too, there is nothing to play before the end.
     if (rate < 0 && (this.frame <= start || this.frame > end)) this.frame = end;
     this.ensureAudio();
     void this.audioCtx?.resume().catch(() => {});
-    this.setState({ playing: true, rate });
+    this.setState({ playing: true, rate, within });
     this.syncTransport();
     this.adaptSince = performance.now();
     this.lastDrawn = -1;
@@ -461,9 +516,12 @@ export class Player {
     if (!this.state.playing) return;
     this.syncFrameToClock();
     this.silence();
-    this.setState({ playing: false, rate: 1 });
+    // Whoever has looked at a cut is back at it, however the look at it ended.
+    const { back = false, rest = Infinity } = this.passage ?? {};
+    this.frame = back ? rest : Math.min(Math.round(this.frame), rest);
+    this.passage = null;
+    this.setState({ playing: false, rate: 1, within: null });
     this.syncTransport();
-    this.frame = Math.round(this.frame);
     this.dirty = true;
     this.emitFrame();
   }
@@ -476,6 +534,7 @@ export class Player {
   /** J / K / L style shuttle. */
   shuttle(dir: -1 | 0 | 1): void {
     if (dir === 0) return this.pause();
+    this.dropPassage();
     const cur = this.state.playing ? this.state.rate : 0;
     let next: number;
     if (dir > 0) next = cur <= 0 ? 1 : Math.min(8, cur * 2);
@@ -496,6 +555,7 @@ export class Player {
   seek(frame: number): void {
     const last = this.state.playing ? sequenceEnd(this.project) : playheadLimit(this.project);
     const f = Math.max(0, Math.min(Math.round(frame), last));
+    this.dropPassage();
     this.frame = f;
     this.dirty = true;
     // A jump is not a run of dropped frames.
@@ -517,8 +577,9 @@ export class Player {
     this.setState({ loop });
   }
 
-  setRange(range: { in: number; out: number } | null): void {
-    this.setState({ range });
+  /** Mark a range, or with null nothing. One without either end is none. */
+  setRange(range: MarkedRange | null): void {
+    this.setState({ range: range && (range.in !== null || range.out !== null) ? range : null });
   }
 
   setMuted(muted: boolean): void {
@@ -767,16 +828,18 @@ export class Player {
       this.syncFrameToClock();
       const { start, end } = this.bounds();
       const forward = this.state.rate > 0;
-      if (forward ? this.frame >= end : this.frame <= start) {
+      // As the picture counts below: a hair before the end is the frame after the last one already.
+      if (forward ? this.frame + 1e-6 >= end : this.frame <= start) {
         if (this.state.loop && end > start) {
           this.frame = forward ? start : end - 1;
           this.lastDrawn = -1;
           this.reanchor();
           this.restartAudio();
         } else {
-          this.frame = forward ? end : start;
+          this.frame = this.passage?.rest ?? (forward ? end : start);
+          this.passage = null;
           this.silence();
-          this.setState({ playing: false, rate: 1 });
+          this.setState({ playing: false, rate: 1, within: null });
           this.syncTransport();
           this.dirty = true;
         }

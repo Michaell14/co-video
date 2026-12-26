@@ -7,6 +7,7 @@ import {
   ffprobe,
   hasFfprobe,
   importFixtures,
+  markRange,
   newProject,
   noReloads,
   trackErrors,
@@ -537,11 +538,13 @@ test.describe('editor', () => {
       cmd.applyTransition('crossZoom', vids[1].id, 'in');
       // Small frame so software encoding on CI stays quick.
       session.store.commit([{ op: 'settings', patch: { width: 320, height: 180 } }]);
-      session.player.setRange({ in: 100, out: 145 });
     });
+    await markRange(page, { in: 100, out: 145 });
     await page.keyboard.press('Control+e');
     await expect(page.locator('.exp')).toBeVisible();
-    await expect(page.getByText('In – Out')).toBeVisible();
+    // Both ends have been marked just now: that is what is to be exported.
+    await expect(page.getByRole('button', { name: 'In to out' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.exp__range')).toContainText('In to out: 0:01.5 of ');
     const download = page.waitForEvent('download');
     await page.locator('.dialog__foot .btn--primary').click();
     const file = await download;

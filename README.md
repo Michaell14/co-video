@@ -116,6 +116,9 @@ at the same time.
   whole edit, and clips, keyframes, markers and comments keep their place in real time
 - Overwrite, insert, **ripple**, **roll**, **slip** and blade edits; magnetic snapping; linked
   audio / video; in / out ranges; J-K-L shuttle; frame-accurate stepping
+- In and out points are yours alone and stay on their shots when you ripple the edit. They are kept
+  on this device, so they are there after a reload; the export says how much of the film they cover
+  and takes them by itself only when you have just marked both
 - A clip or a file that is dropped on a cut goes in between the two clips, and what follows moves
   later to make room. At the very start a shot goes before the first one in the same way. Dropped
   anywhere else it overwrites what it lands on, picture and sound together, and a notice names a
@@ -141,7 +144,7 @@ at the same time.
 - Markers with a note and a colour, and keys to step from one to the next. Markers and review
   comments move with ripple edits, so each stays on the shot it was put on, and return when the edit
   is undone; one switch, “Comments and markers follow ripple edits” in the timeline's toolbar, the
-  edit commands menu and the palette, keeps both where they are instead
+  edit commands menu and the palette, keeps both where they are instead, and your in and out points
 - A drag that reaches the edge of the timeline scrolls it, and the timeline's menus act where you
   click: “Add marker here”, “Close gap here”
 - **Keyframes on every numeric property** — transform, opacity, crop, volume, pan and every effect
@@ -445,6 +448,7 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 | Previous / next edit · start / end              | `↑` `↓` · `Home` `End`                      |
 | Mark in / out · mark the clip · clear the range | `I` `O` · `X` · `Alt+X`                     |
 | Go to the in / out point                        | `Shift+I` `Shift+O`                         |
+| Play in to out · play around the playhead       | `P` · `Shift+P`                             |
 | Previous / next keyframe of the selected clips  | `[` `]`                                     |
 | Match frame                                     | `F`                                         |
 | Source monitor: insert · add on a free track    | `F9` · `F10`                                |
@@ -497,6 +501,11 @@ marked (the whole file when nothing is) on the timeline at the playhead. `,` ins
 unlocked track is cut at the playhead and what follows moves later to make room. `.` adds it on a
 free track and leaves every other clip where it is. The monitor stays open after either, and `Esc`
 closes it.
+
+`Space` plays past the in and out points: they are for editing and for the export. `Ctrl+L` goes
+round between them, `P` plays them once. An end you have not marked is the start or the end of the
+timeline. “Play around the playhead” begins two seconds before it, ends two seconds after it and
+puts it back, which is how a cut is judged.
 
 The points of a speed ramp, in the graph of the inspector's Speed section, are stops for `Tab`. On
 a point, and with the pointer in the graph:

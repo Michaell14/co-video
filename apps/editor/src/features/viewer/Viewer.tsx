@@ -70,6 +70,7 @@ import {
   useThrottledFrame,
 } from '../../session/hooks';
 import { cmd } from '../../state/commands';
+import { keepMarks } from '../../state/keepMarks';
 import { eventKeys } from '../../state/keys';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { beginGesture, setClipValues } from '../../state/props';
@@ -94,15 +95,7 @@ import {
 } from './mediaNotice';
 import { boxOf, hides, shownAt, type Shown } from './picking';
 import { selectedLayers } from './selectedLayers';
-import {
-  marksOfKnown,
-  markedRange,
-  rememberSource,
-  resumeAt,
-  UNMARKED,
-  withIn,
-  withOut,
-} from './sourceMarks';
+import { markedRange, rememberSource, resumeAt, UNMARKED, withIn, withOut } from './sourceMarks';
 import { SourceTransport } from './sourceTransport';
 import { TitleEditor } from './TitleEditor';
 import { useFollowed } from './useFollowed';
@@ -133,7 +126,6 @@ export function Viewer() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 640, h: 360, scale: 1 });
-  useSourceMarksOfProject();
 
   // The canvas belongs to the session's Player for as long as this panel is mounted.
   useEffect(() => {
@@ -141,6 +133,7 @@ export function Viewer() {
     session.attachCanvas(canvas);
     return () => session.detachCanvas();
   }, [session]);
+  useEffect(() => keepMarks(session), [session]);
 
   useLayoutEffect(() => {
     const stage = stageRef.current!;
@@ -1045,22 +1038,6 @@ function sourceClock(seconds: number): string {
   return `${Math.floor(hundredths / 6000)}:${((hundredths % 6000) / 100).toFixed(2).padStart(5, '0')}`;
 }
 
-/**
- * The monitor keeps marks and a position for every file it has shown. Those of a file that has
- * left the project go with it: nothing else would ever let go of them. And all of it belongs to
- * the project that is open: the next one starts with nothing kept.
- */
-function useSourceMarksOfProject(): void {
-  const session = useSession();
-  const assets = useProject((p) => p.assets);
-  useEffect(() => () => useUI.getState().set({ sourceMarks: {} }), [session]);
-  useEffect(() => {
-    const { sourceMarks, set } = useUI.getState();
-    const kept = marksOfKnown(sourceMarks, assets);
-    if (kept !== sourceMarks) set({ sourceMarks: kept });
-  }, [assets]);
-}
-
 /** The whole of a file on the server, or null if it is not to be had. */
 const fetched = (loc: MediaLocation): Promise<Blob | null> =>
   (loc.fetch ?? fetch)(loc.url!, { headers: loc.headers })
@@ -1182,7 +1159,7 @@ function SourceMonitor({ assetId }: { assetId: string }) {
   };
   const markIn = () => changeMarks((m) => withIn(m, transport.time, length));
   const markOut = () => changeMarks((m) => withOut(m, transport.time, length));
-  const clearMarks = () => changeMarks(() => ({ in: 0, out: null }));
+  const clearMarks = () => changeMarks(() => ({ in: null, out: null }));
 
   // While the monitor is open the transport and marking keys are its own, and comma and period
   // put what is marked on the timeline; the programme keeps every other shortcut. Listening on

@@ -15,7 +15,6 @@ import {
 import {
   clipMarks,
   markedRange,
-  marksOfKnown,
   rememberSource,
   resumeAt,
   UNMARKED,
@@ -36,10 +35,10 @@ describe('marking a source', () => {
     expect(withIn({ in: 0, out: 6, at: null }, 8, 10)).toEqual({ in: 8, out: null, at: null });
   });
 
-  it('sets the out point, and puts an in point that no longer comes before it back at the top', () => {
+  it('sets the out point, and lets go of an in point that no longer comes before it', () => {
     expect(withOut({ in: 2, out: null, at: null }, 5, 10)).toEqual({ in: 2, out: 5, at: null });
-    expect(withOut({ in: 5, out: 8, at: null }, 5, 10)).toEqual({ in: 0, out: 5, at: null });
-    expect(withOut({ in: 5, out: 8, at: null }, 3, 10)).toEqual({ in: 0, out: 3, at: null });
+    expect(withOut({ in: 5, out: 8, at: null }, 5, 10)).toEqual({ in: null, out: 5, at: null });
+    expect(withOut({ in: 5, out: 8, at: null }, 3, 10)).toEqual({ in: null, out: 3, at: null });
   });
 
   it('keeps a mark inside the file', () => {
@@ -85,7 +84,7 @@ describe('clipMarks', () => {
     expect(marks.in).toBe(2);
     expect(marks.out).toBeCloseTo(2 + 60 / 30);
     // Put back on the timeline, that stretch is as long as the clip it was taken from.
-    expect(secondsToFrame(marks.out! - marks.in, p.settings)).toBe(60);
+    expect(secondsToFrame(marks.out! - marks.in!, p.settings)).toBe(60);
   });
 
   it('follows the speed of the clip, and is the same stretch when the clip plays backwards', () => {
@@ -163,19 +162,10 @@ describe('what the monitor keeps', () => {
     rememberSource('a', { at: 3 });
     expect(useUI.getState().sourceMarks).toEqual({
       a: { in: 1, out: 2, at: 3 },
-      b: { in: 0, out: null, at: 7 },
+      b: { in: null, out: null, at: 7 },
     });
     rememberSource('a', { in: 0, out: null });
     expect(useUI.getState().sourceMarks.a).toEqual({ in: 0, out: null, at: 3 });
-  });
-
-  it('lets go of the files that have left the project, and only of those', () => {
-    const asset: Asset = { ...ASSET_DEFAULTS, id: 'a', name: 'a.mp4', kind: 'video' };
-    const marks = { a: { in: 1, out: 2, at: 3 }, b: { in: 0, out: null, at: 7 } };
-    expect(marksOfKnown(marks, { a: asset })).toEqual({ a: { in: 1, out: 2, at: 3 } });
-    expect(marksOfKnown(marks, {})).toEqual({});
-    // Nothing gone: the very same object, so that nobody is told of a change.
-    expect(marksOfKnown(marks, { a: asset, b: { ...asset, id: 'b' } })).toBe(marks);
   });
 });
 

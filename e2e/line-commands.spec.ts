@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import { importFixtures, markRange, newProject, noReloads, trackErrors } from './helpers';
 
 /**
  * What the commands of the timeline leave behind: where the playhead stands after adding and
@@ -264,11 +264,8 @@ test.describe('adding files one after another', () => {
     await expect(page.locator('.color__clip')).toHaveCount(0);
 
     const exported = async (range: { in: number; out: number }) => {
-      await page.evaluate((range) => {
-        const { session, ui } = (window as any).tandem;
-        session.player.setRange(range);
-        ui.getState().set({ dialog: 'export' });
-      }, range);
+      await markRange(page, range);
+      await page.evaluate(() => (window as any).tandem.ui.getState().set({ dialog: 'export' }));
       await expect(page.locator('.exp')).toBeVisible();
       await expect(page.locator('.exp .spinner')).toHaveCount(0);
     };

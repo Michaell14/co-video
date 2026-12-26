@@ -31,6 +31,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import {
   clamp,
   editPoints,
+  firstMarked,
   formatTimecode,
   framesToSeconds,
   MAIN,
@@ -40,6 +41,7 @@ import {
   snapTo,
   tracksOf,
   type ID,
+  type MarkedRange,
   type Marker,
   type Project,
   type Track,
@@ -55,6 +57,7 @@ import {
 } from '../../session/hooks';
 import { cmd, getTimelineWidth, setTimelineWidth } from '../../state/commands';
 import { gapBefore } from '../../state/gaps';
+import { mark } from '../../state/keepMarks';
 import { beginGesture, commit } from '../../state/props';
 import { shortcutOf } from '../../state/shortcuts';
 import {
@@ -547,11 +550,43 @@ interface RulerProps {
   inside: boolean;
 }
 
+/**
+ * The marked range on the ruler. An end that is not marked is that of the timeline: the bar runs out
+ * there, without a line and without a handle. While playing goes round in it, the bar has an edge.
+ */
+function RangeBar({
+  range,
+  loop,
+  ppf,
+  scrollX,
+}: {
+  range: MarkedRange;
+  loop: boolean;
+  ppf: number;
+  scrollX: number;
+}) {
+  // Only what of the project moves the bar: this is not drawn again for every edit.
+  const start = useProject((p) => range.in ?? firstMarked(p, range.out ?? Infinity));
+  const end = useProject((p) => range.out ?? Math.max(sequenceEnd(p), start + 1));
+  const open = range.in === null ? 'in' : range.out === null ? 'out' : undefined;
+  return (
+    <div
+      className="ruler__range"
+      data-open={open}
+      data-loop={loop || undefined}
+      style={{ left: start * ppf - scrollX, width: Math.max(2, (end - start) * ppf) }}
+    >
+      {range.in !== null && <i data-range="in" />}
+      {range.out !== null && <i data-range="out" />}
+    </div>
+  );
+}
+
 const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside }: RulerProps) {
   const session = useSession();
   const editable = useCanEdit();
   const player = usePlayer();
-  const range = usePlayerState().range;
+  const { range, loop } = usePlayerState();
   const ppf = useUI((s) => s.ppf);
   const scrollX = useUI((s) => s.scrollX);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -671,11 +706,11 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
       const now = player.getState().range;
       if (!now) return;
       const f = frameAt(at.clientX, true);
-      player.setRange(
+      const to =
         s.edge === 'in'
-          ? { in: Math.min(f, now.out - 1), out: now.out }
-          : { in: now.in, out: Math.max(f, now.in + 1) },
-      );
+          ? { in: now.out === null ? f : Math.min(f, now.out - 1), out: now.out }
+          : { in: now.in, out: Math.max(f, (now.in ?? 0) + 1) };
+      if (to.in !== now.in || to.out !== now.out) mark(session, to, s.edge);
     }
   };
   rerun.current = () => {
@@ -760,13 +795,19 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
           { label: 'Mark out', keys: shortcutOf('mark-out'), onSelect: () => cmd.markOut() },
           { label: 'Mark clip', keys: shortcutOf('mark-clip'), onSelect: () => cmd.markClip() },
           {
-            label: 'Clear in / out',
+            label: 'Clear in and out',
             keys: shortcutOf('clear-range'),
             onSelect: () => cmd.clearRange(),
             disabled: !range,
           },
           { label: 'Go to in', keys: shortcutOf('go-in'), onSelect: () => cmd.goToRange('in') },
           { label: 'Go to out', keys: shortcutOf('go-out'), onSelect: () => cmd.goToRange('out') },
+          { label: 'Play in to out', keys: shortcutOf('play-range'), onSelect: () => cmd.playRange() },
+          {
+            label: 'Play around the playhead',
+            keys: shortcutOf('play-around'),
+            onSelect: () => cmd.playAround(),
+          },
           'separator',
           edit({
             label: 'Add default transition',
@@ -783,15 +824,7 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
     >
       <canvas ref={canvasRef} style={{ width, height: RULER_H }} />
       {inside && <NotShown width={width} />}
-      {range && (
-        <div
-          className="ruler__range"
-          style={{ left: range.in * ppf - scrollX, width: Math.max(2, (range.out - range.in) * ppf) }}
-        >
-          <i data-range="in" />
-          <i data-range="out" />
-        </div>
-      )}
+      {range && <RangeBar range={range} loop={loop} ppf={ppf} scrollX={scrollX} />}
       {markers.map((m) => (
         <button
           key={m.id}

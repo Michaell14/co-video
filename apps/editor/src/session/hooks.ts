@@ -104,6 +104,7 @@ const IDLE_STATE: PlayerState = {
   rate: 1,
   loop: false,
   range: null,
+  within: null,
   quality: 'auto',
   muted: false,
   volume: 1,

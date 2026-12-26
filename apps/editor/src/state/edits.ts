@@ -32,6 +32,7 @@ import {
   rampTable,
   rippleCloseGap,
   rippleDelete,
+  rippledEnd,
   rippleTrim,
   rippleTrimTo,
   rollEdit,
@@ -51,6 +52,7 @@ import {
   type Edit,
   type ID,
   type Keyframe,
+  type MarksFollow,
   type OpResult,
   type Project,
   type RippleResult,
@@ -126,24 +128,106 @@ export function rippleFollower(
   edits: readonly Edit[],
   spans: readonly RippleSpan[],
 ): (frame: number) => number {
-  if (p.seq !== MAIN) return (frame) => frame;
-  const moved = new Map<ID, number>();
-  const cut = new Set<ID>();
-  for (const e of edits) {
-    if (e.op === 'removeClip') cut.add(e.id);
-    if (e.op !== 'updateClip' || !p.clips[e.id]) continue;
-    const before = p.clips[e.id];
-    if (e.patch.duration !== undefined && e.patch.duration !== before.duration) cut.add(e.id);
-    if (e.patch.start !== undefined) moved.set(e.id, e.patch.start - before.start);
-  }
+  if (p.seq !== MAIN || !spans.length) return (frame) => frame;
+  const clipUnder = clipHolding(p);
+  const shift = clipShift(p, edits);
+  return (frame) => {
+    const by = shift(clipUnder(frame));
+    return Math.max(0, by === null ? rippledFrame(frame, spans) : frame + by);
+  };
+}
+
+/**
+ * The clip that what stands at a frame belongs to: on the lowest picture track that has one there,
+ * else on the first sound track that has.
+ */
+function clipHolding(p: Project): (frame: number) => Clip | null {
   const { video, audio } = tracksOf(p);
   const tracks = [...video, ...audio];
   return (frame) => {
-    if (!spans.length) return frame;
-    let on: Clip | null = null;
-    for (const t of tracks) if ((on = clipAt(p, t.id, frame))) break;
-    const to = on && !cut.has(on.id) ? frame + (moved.get(on.id) ?? 0) : rippledFrame(frame, spans);
-    return Math.max(0, to);
+    for (const t of tracks) {
+      const on = clipAt(p, t.id, frame);
+      if (on) return on;
+    }
+    return null;
+  };
+}
+
+/** Where a clip lies after `edits`, and whether they cut or remove it. */
+function clipsAfter(
+  p: Project,
+  edits: readonly Edit[],
+): (clip: Clip) => { start: number; end: number } & Kept {
+  const patches = new Map<ID, Partial<Clip>>();
+  const gone = new Set<ID>();
+  for (const e of edits) {
+    if (e.op === 'removeClip') gone.add(e.id);
+    if (e.op === 'updateClip' && p.clips[e.id]) patches.set(e.id, { ...patches.get(e.id), ...e.patch });
+  }
+  return (clip) => {
+    const { start = clip.start, duration = clip.duration } = patches.get(clip.id) ?? {};
+    return { start, end: start + duration, gone: gone.has(clip.id), cut: duration !== clip.duration };
+  };
+}
+interface Kept {
+  gone: boolean;
+  cut: boolean;
+}
+
+/** How far a clip moves with `edits`. Null where that says nothing: no clip, or one they cut or remove. */
+function clipShift(p: Project, edits: readonly Edit[]): (clip: Clip | null) => number | null {
+  const after = clipsAfter(p, edits);
+  return (clip) => {
+    const now = clip && after(clip);
+    return now && !now.gone && !now.cut ? now.start - clip.start : null;
+  };
+}
+
+/**
+ * Where the marked range of the timeline that is open goes when a ripple has been through: it stays
+ * on the pictures it was put around. Each end goes along with the clip it stands on, as a marker
+ * does. The last frame in the range decides for the out point, since the frame behind it can belong
+ * to another clip.
+ *
+ * An end over empty time, or over something that lies above the film alone, goes by the film: it
+ * keeps its distance to the nearest shot in the range, but does not reach over a shot that was not
+ * in it. When a gap closes or a title goes, it is the shots that say what has moved.
+ *
+ * Null when nothing of the range is left. Unlike markers, a range follows inside a compound clip as
+ * well: it is one of the timeline that is open.
+ */
+export function rangeFollower(p: Project, edits: readonly Edit[], spans: readonly RippleSpan[]): MarksFollow {
+  if (!spans.length) return (range) => range;
+  const shift = clipShift(p, edits);
+  const after = clipsAfter(p, edits);
+  const clipUnder = clipHolding(p);
+  const film = tracksOf(p).video[0]?.id;
+  const shots = film === undefined ? [] : clipsOnTrack(p, film);
+  const left = (c: Clip): boolean => !after(c).gone;
+  return (range) => {
+    const { in: from, out: to } = range;
+    const marked = shots.filter((c) => clipEnd(c) > (from ?? 0) && c.start < (to ?? Infinity));
+    let start = from;
+    if (from !== null) {
+      const on = clipUnder(from);
+      const free = on?.trackId !== film && marked.length > 0;
+      const by = shift(free ? marked[0] : on);
+      start = by === null ? rippledFrame(from, spans) : from + by;
+      const before = free && shots.findLast((c) => clipEnd(c) <= from && left(c));
+      if (before) start = Math.max(start, after(before).end);
+    }
+    let end = to;
+    if (to !== null) {
+      const on = clipUnder(to - 1);
+      const free = on?.trackId !== film && marked.length > 0;
+      const by = shift(free ? marked.at(-1)! : on);
+      end = by === null ? rippledEnd(to, spans) : to + by;
+      const behind = free && shots.find((c) => c.start >= to && left(c));
+      if (behind) end = Math.min(end, after(behind).start);
+    }
+    start = start && Math.max(0, start);
+    end = end && Math.max(0, end);
+    return start !== null && end !== null && end <= start ? null : { in: start, out: end };
   };
 }
 

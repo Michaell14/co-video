@@ -2625,7 +2625,15 @@ test.describe('timeline: keyboard, drops and marks', () => {
     const ruler = await box(guest, '.ruler');
     await guest.mouse.click(ruler.x + 700, ruler.y + 8, { button: 'right' });
     await expect(menuItem(guest, 'Add marker here')).toBeDisabled();
-    expect(await entries()).toEqual(['Mark in', 'Mark out', 'Mark clip', 'Go to in', 'Go to out']);
+    expect(await entries()).toEqual([
+      'Mark in',
+      'Mark out',
+      'Mark clip',
+      'Go to in',
+      'Go to out',
+      'Play in to out',
+      'Play around the playhead',
+    ]);
     await guest.keyboard.press('Escape');
     await guest
       .locator('.th[data-kind="video"]')
