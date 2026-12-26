@@ -402,6 +402,31 @@ test.describe('a gap', () => {
     await expect(gap).toHaveCount(0);
   });
 
+  test('can be closed with the keyboard alone, which is back at the clips then', async ({ page }) => {
+    await threeShots(page);
+    const [first, , last] = await idsOf(page, 'video');
+    const clip = (id: string) => page.locator(`.clip[data-clip="${id}"]`);
+    // The lanes are one stop, a Tab after the last button of the track headers.
+    await page.getByRole('button', { name: 'Lock track' }).last().focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Home');
+    await expect(clip(first)).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Delete');
+    expect(await row(page, 'V1')).toEqual(['testsrc@0+120', 'testsrc@240+120']);
+    await expect(clip(last)).toBeFocused();
+    // The offer is one Tab from there.
+    const offer = toast(page, 'That left a gap in the picture.');
+    await page.keyboard.press('Tab');
+    await expect(offer.getByRole('button', { name: 'Close gap' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    expect(await row(page, 'V1')).toEqual(['testsrc@0+120', 'testsrc@120+120']);
+    await expect(offer).toHaveCount(0);
+    await expect(clip(last)).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await expect(clip(first)).toBeFocused();
+  });
+
   test('a second gap makes the offer once more, and not twice', async ({ page }) => {
     await threeShots(page);
     const offer = toast(page, 'That left a gap in the picture.');
