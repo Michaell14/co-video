@@ -209,7 +209,8 @@ describe('the volume points of a track under a ripple', () => {
       const times = [...pauses, ...Array.from({ length: 4 }, () => whole(0, 600) / 10)];
       const keys = [...new Set(times)].sort((a, b) => a - b).map((t): [number, number] => [t, -whole(0, 30)]);
       const p = film([...shots(6), ...sound], { M: points(...keys) });
-      const r = n % 3 ? rippleDeleteClips(p, [`s${whole(0, 6)}`]) : openGapAt(p, whole(1, 60) * FPS, 95);
+      const r: Rippled =
+        n % 3 ? rippleDeleteClips(p, [`s${whole(0, 6)}`]) : openGapAt(p, whole(1, 60) * FPS, 95);
       if (r.refused || !r.edits.length) continue;
       const after = rippled(p, r);
       for (const [id] of sound) {
