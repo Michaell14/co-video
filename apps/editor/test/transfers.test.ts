@@ -11,6 +11,7 @@ import {
 } from '@tandem/core';
 import type { TransferResult } from '../src/session/mediaStore';
 import { Session } from '../src/session/session';
+import { withinRoom } from '../src/session/roomHere';
 import {
   byUrgency,
   keepUploads,
@@ -406,7 +407,7 @@ describe('how much is looked through to put files in order', () => {
     const want = vi.fn<(wanted: Transfer[]) => void>();
     const session = Object.assign(Object.create(Session.prototype) as object, {
       store: { get: () => p },
-      media: { connected: true, get: (id: string) => ({ local: id !== 'near' }) },
+      media: { connected: true, get: (id: string) => ({ local: id !== 'near', downloading: null }) },
       meta: { player: { getFrame: () => 100 }, role: 'owner', newer: false },
       notHeld: new Set<string>(),
       transfers: { want },
@@ -415,6 +416,57 @@ describe('how much is looked through to put files in order', () => {
     expect(want.mock.calls.map(([wanted]) => wanted.map((t) => `${t.kind} ${t.assetId}`))).toEqual([
       ['check near', 'upload far', 'upload deep', 'upload pool'],
     ]);
+  });
+});
+
+describe('copies of the files of a project', () => {
+  const GIB = 1024 ** 3;
+  const file = (id: string, gib: number): Asset => ({
+    ...ASSET_DEFAULTS,
+    kind: 'video',
+    id,
+    name: id,
+    size: gib * GIB,
+    uploaded: true,
+  });
+  const files = Object.fromEntries(
+    [file('here', 3), file('soon', 3), file('large', 3.9), file('small', 1), file('late', 3)].map((a) => [
+      a.id,
+      a,
+    ]),
+  );
+  const wanted = ['soon', 'large', 'small', 'late'];
+
+  it('are made of the most urgent ones, for as much as is to be taken up here', () => {
+    const isHere = (id: string): boolean => id === 'here';
+    expect([...withinRoom(wanted, files, isHere, 10 * GIB)]).toEqual(['soon', 'large']);
+    // One that is too large leaves the room to a smaller one.
+    expect([...withinRoom(wanted, files, isHere, 8 * GIB)]).toEqual(['soon', 'small']);
+    expect([...withinRoom(wanted, files, isHere, Infinity)]).toEqual(wanted);
+    // Whoever wrote the project wrote the sizes, too.
+    const lies = { ...files, small: file('small', -1000), soon: file('soon', 0) };
+    expect([...withinRoom(['small', 'soon', 'large'], lies, isHere, 10 * GIB)]).toEqual(['small']);
+  });
+
+  it('are bounded in a project from somebody else’s computer, and not in one’s own', () => {
+    const many = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`f${i}`, file(`f${i}`, 3)]));
+    const p = { ...emptyProject(), assets: many };
+    const wantedFrom = (whose: 'mine' | 'theirs' | 'home'): number => {
+      const want = vi.fn<(wanted: Transfer[]) => void>();
+      const session = Object.assign(Object.create(Session.prototype) as object, {
+        store: { get: () => p },
+        media: { connected: true, get: () => ({ local: false, downloading: null }) },
+        meta: { player: null, role: 'viewer', newer: false },
+        notHeld: new Set<string>(),
+        transfers: { want },
+      });
+      Object.defineProperty(session, 'whereabouts', { value: { whose, by: null } });
+      (session as unknown as { syncMedia(): void }).syncMedia();
+      return want.mock.lastCall![0].length;
+    };
+    expect(wantedFrom('mine')).toBe(9);
+    expect(wantedFrom('home')).toBe(9);
+    expect(wantedFrom('theirs')).toBe(3);
   });
 });
 

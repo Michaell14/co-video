@@ -82,6 +82,7 @@ import {
 import { getUser, isPoster, ownsProject, registry, setUser, type ProjectEntry } from './registry';
 import { availabilityOf, tooLargeNotice, turnedAwayNotice } from './saving';
 import { makeInvite } from './invite';
+import { COPIES_OF_OTHERS_MAX, withinRoom } from './roomHere';
 import { atStart, cannotReach, nameServer, type ServerName } from './serverName';
 import { NEEDS_NEWER_VERSION, SyncProvider, type SyncStatus } from './sync';
 import { keepUploads, repointEdits, soonestFirst, TransferQueue, type Transfer } from './transfers';
@@ -2146,7 +2147,16 @@ export class Session {
         wanted.push({ kind: 'check', assetId: a.id });
       }
     }
-    this.transfers.want(soonestFirst(wanted, p, playhead));
+    const queue = soonestFirst(wanted, p, playhead);
+    // Whoever sent the link says which files there are and how large they are.
+    const most = this.whereabouts?.whose === 'theirs' ? COPIES_OF_OTHERS_MAX : Infinity;
+    const isHere = (id: string): boolean => {
+      const { local, downloading } = this.media.get(id);
+      return local || downloading !== null;
+    };
+    const downloads = queue.flatMap((t) => (t.kind === 'download' ? [t.assetId] : []));
+    const copied = withinRoom(downloads, p.assets, isHere, most);
+    this.transfers.want(queue.filter((t) => t.kind !== 'download' || copied.has(t.assetId)));
   }
 
   /**

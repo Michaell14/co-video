@@ -502,7 +502,7 @@ export class Server {
   async versionData(id: string, token: string, versionId: string): Promise<Uint8Array> {
     const signal = this.limited(undefined, VERSION_MS);
     const res = await this.dial(
-      `${this.base}/api/projects/${id}/versions/${versionId}`,
+      `${this.base}/api/projects/${id}/versions/${step(versionId)}`,
       { headers: { Authorization: `Bearer ${token}` }, ...(signal && { signal }) },
       true,
     );
@@ -517,13 +517,13 @@ export class Server {
 
   /** Delete a version. One that is already gone is deleted all the same. */
   async deleteVersion(id: string, token: string, versionId: string): Promise<void> {
-    await this.send(`/api/projects/${id}/versions/${versionId}`, token, { method: 'DELETE' });
+    await this.send(`/api/projects/${id}/versions/${step(versionId)}`, token, { method: 'DELETE' });
   }
 
   // ───────────────────────────────────────────────── media and rooms ──
 
   private mediaPath(id: string, assetId: string): string {
-    return `${this.base}/api/projects/${id}/media/${assetId}`;
+    return `${this.base}/api/projects/${id}/media/${step(assetId)}`;
   }
 
   /**
@@ -609,6 +609,13 @@ export class Server {
 
 const isProjectId = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value);
+
+/**
+ * An id as a part of an address. The ids of files stand in the project, where anybody who may edit
+ * can write what they like, and `../` in one would lead the request, with the link in it, somewhere
+ * else on the server. No server keeps anything under such an id, nor under this name for it.
+ */
+const step = (id: string): string => (isProjectId(id) ? id : '-');
 
 /** Whether a text is written like a token. It goes into addresses and into links to other people. */
 const isToken = (value: unknown): value is string =>

@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NO_ROOM_ON_DISK } from '@tandem/core';
 import type { Whereabouts } from '../src/session/place';
 import { standInPage } from './strangers';
 
@@ -85,7 +86,13 @@ describe('what a server is called', () => {
   it('passes on what a server says itself, and never what a browser says of silence', async () => {
     const { ApiError, nameServer, whyFailed } = await load(false);
     const home = nameServer(null);
-    expect(whyFailed(new ApiError('The disk is full', 507, true), home, 'x')).toBe('The disk is full');
+    expect(whyFailed(new ApiError('The disk is tired', 500, true), home, 'x')).toBe('The disk is tired');
+    // Of a full disk it is said whose it is.
+    const full = new ApiError(NO_ROOM_ON_DISK, 507, true);
+    expect(whyFailed(full, home, 'x')).toBe('There is no room left on the server.');
+    expect(whyFailed(full, nameServer({ whose: 'theirs', by: 'Jon', host: null }), 'x')).toBe(
+      'There is no room left on Jon’s computer.',
+    );
     for (const silence of [new TypeError('Failed to fetch'), new DOMException('late', 'TimeoutError')])
       expect(whyFailed(silence, home, 'x')).toBe('The collaboration server cannot be reached right now.');
     expect(whyFailed('what', home, 'Could not save version')).toBe('Could not save version');

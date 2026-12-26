@@ -5,6 +5,7 @@
  * whose computer this is could be saved.
  */
 import { statfs } from 'node:fs/promises';
+import { NO_ROOM_ON_DISK } from '@tandem/core';
 import { HttpError } from './http';
 import { errorCode } from './util';
 
@@ -13,9 +14,6 @@ const MIB = 1024 ** 2;
 export const keptFree = (size: number): number => Math.min(2048 * MIB, size * 0.05);
 /** While something of unknown or large size is being written, the disk is looked at again this often. */
 export const LOOK_EVERY_BYTES = 16 * MIB;
-
-/** What a request gets when there is no room for what it brings. */
-export const NO_ROOM = 'the server is out of disk space';
 
 /** Whether writing failed because there is no room, on the disk or in what this user may have of it. */
 export const isFull = (err: unknown): boolean => ['ENOSPC', 'EDQUOT'].includes(errorCode(err) ?? '');
@@ -42,6 +40,6 @@ export class DiskSpace {
   /** The refusal, also for a write that has found the disk full. Whoever is to know is told. */
   noRoom(): HttpError {
     this.onNoRoom();
-    return new HttpError(507, NO_ROOM);
+    return new HttpError(507, NO_ROOM_ON_DISK);
   }
 }

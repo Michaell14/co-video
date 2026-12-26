@@ -10,6 +10,7 @@
 import type { MediaLocation, MediaResolver } from '@tandem/engine';
 import { errorIn, homeServer, isRefusal, type Server } from './api';
 import { oneAtATime } from './moves';
+import { COPY_MAX, LOOK_EVERY_BYTES, hasRoomFor } from './roomHere';
 
 export interface MediaStatus {
   /** A full local copy exists. */
@@ -56,6 +57,9 @@ type Listener = () => void;
 export type TransferResult = 'done' | 'retry' | 'failed';
 
 class TransferRefused extends Error {}
+
+/** Said of a file that is not copied to this device. It plays all the same. */
+const NO_ROOM_HERE = 'No room on this device for a copy, so it plays from where it is';
 
 /** Where an upload stands on the server. */
 interface UploadState {
@@ -150,9 +154,6 @@ export interface RemoteAccess {
   /** The server that has the project. The home server when it is not said. */
   server?: Server;
 }
-
-/** Whoever has the project states how large its files are. Without a word on it, this is the most. */
-const DOWNLOAD_MAX = 4 * 1024 ** 3;
 
 export class MediaStore {
   private readonly files = new Map<string, File>();
@@ -551,7 +552,9 @@ export class MediaStore {
           continue;
         }
         if (!res.ok) {
-          const message = `Upload failed (${res.status})`;
+          const place = server.explicit ? 'computer this project is on' : 'server';
+          const message =
+            res.status === 507 ? `There is no room left on the ${place}` : `Upload failed (${res.status})`;
           throw isRefusal(res.status) ? new TransferRefused(message) : new Error(message);
         }
         state = heard(res);
@@ -617,7 +620,12 @@ export class MediaStore {
         throw isRefusal(res.status) ? new TransferRefused(message) : new Error(message);
       }
       const total = Number(res.headers.get('Content-Length') ?? 0);
-      const most = server.explicit ? size || DOWNLOAD_MAX : Infinity;
+      const most = server.explicit ? size || COPY_MAX : Infinity;
+      const expected = size || total;
+      if (!(await hasRoomFor(expected))) {
+        void res.body.cancel().catch(() => {});
+        throw new TransferRefused(NO_ROOM_HERE);
+      }
       const handle = await dir.getFileHandle(assetId, { create: true });
       // Written in place: until the stream is closed the file reads as empty, which `readStored`
       // treats as absent, so a partial download is never mistaken for the asset.
@@ -625,6 +633,7 @@ export class MediaStore {
       const reader = res.body.getReader();
       let got = 0;
       let lastReport = 0;
+      let lookedAt = 0;
       for (;;) {
         const { done, value } = await reader.read().catch((err: unknown) => {
           // The connection broke off, and somebody else may be there next. A device that has no room
@@ -639,6 +648,13 @@ export class MediaStore {
           throw new TransferRefused('Download failed (the file is larger than the project says)');
         }
         await writable.write(value);
+        if (got - lookedAt >= LOOK_EVERY_BYTES) {
+          lookedAt = got;
+          if (!(await hasRoomFor(Math.max(0, expected - got)))) {
+            void reader.cancel().catch(() => {});
+            throw new TransferRefused(NO_ROOM_HERE);
+          }
+        }
         const now = performance.now();
         if (total && now - lastReport > 200) {
           lastReport = now;

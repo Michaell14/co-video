@@ -1,0 +1,52 @@
+/**
+ * Room on this device for copies of files that a server has. A copy makes playing smoother and is
+ * no more than that: without one the file is streamed. All the projects of this browser share the
+ * room the browser gives the site, though, and in the end their own edits need it. So the copies
+ * leave some of it alone, and a project from somebody else's computer, whose link anybody can have
+ * sent, gets a part of it and not all.
+ */
+import type { Asset } from '@tandem/core';
+
+const GIB = 1024 ** 3;
+
+/** Whoever has the project states how large its files are. Without a word on it, this is the most. */
+export const COPY_MAX = 4 * GIB;
+/** What the files of one project from somebody else's computer may come to here. */
+export const COPIES_OF_OTHERS_MAX = 10 * GIB;
+/** How often it is looked again while a file arrives: others come in at the same time. */
+export const LOOK_EVERY_BYTES = 32 * 1024 ** 2;
+
+/** What stays free of a browser's `quota`. */
+const keptFree = (quota: number): number => Math.min(2 * GIB, quota / 10);
+
+/** Whether `bytes` more would leave enough. A browser that does not say how much there is lets us try. */
+export async function hasRoomFor(bytes: number): Promise<boolean> {
+  const { quota, usage } = (await navigator.storage.estimate?.().catch(() => null)) ?? {};
+  if (quota === undefined || usage === undefined) return true;
+  return quota - usage - bytes >= keptFree(quota);
+}
+
+/**
+ * Which of the files that are `wanted` here, the most urgent first, are to be copied so that those
+ * of the project come to no more than `most`. `isHere` says which of them are here or on their way.
+ */
+export function withinRoom(
+  wanted: readonly string[],
+  assets: Record<string, Asset>,
+  isHere: (assetId: string) => boolean,
+  most: number,
+): Set<string> {
+  const sizeOf = (asset: Asset): number => (asset.size > 0 ? asset.size : COPY_MAX);
+  let left = most;
+  for (const asset of Object.values(assets)) if (isHere(asset.id)) left -= sizeOf(asset);
+  const chosen = new Set<string>();
+  for (const id of wanted) {
+    const asset = assets[id];
+    if (!asset || isHere(id)) continue;
+    // One that is too large does not keep a smaller one behind it from being copied.
+    if (sizeOf(asset) > left) continue;
+    left -= sizeOf(asset);
+    chosen.add(id);
+  }
+  return chosen;
+}

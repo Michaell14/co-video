@@ -3,6 +3,7 @@
  * no server: for them a project is on a computer, theirs or somebody else's. Only an editor that
  * belongs to a server speaks of one. Every sentence a person can see gets the name from here.
  */
+import { NO_ROOM_ON_DISK } from '@tandem/core';
 import { homeServer } from './api';
 import type { Whereabouts } from './place';
 
@@ -34,6 +35,9 @@ export const atStart = (name: string): string => name.charAt(0).toUpperCase() + 
 /** Said of a server that gives no answer, whoever's it is. */
 export const cannotReach = ({ full }: ServerName): string => `${atStart(full)} cannot be reached right now.`;
 
+/** Said of a server whose disk is full. */
+export const noRoomOn = ({ short }: ServerName): string => `There is no room left on ${short}.`;
+
 /**
  * Why a request to the server came to nothing, as a sentence. The server's own words are passed on.
  * What a browser says of a request that got no answer ("Failed to fetch") tells nobody anything.
@@ -41,5 +45,6 @@ export const cannotReach = ({ full }: ServerName): string => `${atStart(full)} c
 export function whyFailed(err: unknown, server: ServerName, otherwise: string): string {
   if (err instanceof TypeError || (err instanceof DOMException && err.name === 'TimeoutError'))
     return cannotReach(server);
+  if (err instanceof Error && err.message === NO_ROOM_ON_DISK) return noRoomOn(server);
   return err instanceof Error ? err.message : otherwise;
 }

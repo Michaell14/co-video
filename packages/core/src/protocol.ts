@@ -178,6 +178,8 @@ export const WS_CLOSE_PROJECT_DELETED = 4410;
  * get before they are closed with `WS_CLOSE_PROJECT_DELETED`.
  */
 export const PROJECT_DELETED = 'this project was deleted by its owner';
+/** What a request gets, with a 507, when the server has no room on its disk for what it brings. */
+export const NO_ROOM_ON_DISK = 'the server is out of disk space';
 
 /**
  * The query parameter of a WebSocket URL in which a client names the newest layout of the project

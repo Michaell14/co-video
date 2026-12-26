@@ -16,7 +16,7 @@ async function rig(answer: Answer, identity = right) {
   vi.resetModules();
   standInPage('https://editor.example/', true);
   /** What was written to the device, and whether it was kept. */
-  const device = { bytes: 0, kept: false, full: false };
+  const device = { bytes: 0, kept: false, full: false, quota: undefined as number | undefined };
   const file = {
     getFile: async () => new File([], 'a1'),
     createWritable: async () => ({
@@ -31,7 +31,10 @@ async function rig(answer: Answer, identity = right) {
   const dir = { getFileHandle: async () => file, removeEntry: async () => {} };
   const app = { getDirectoryHandle: async () => dir };
   vi.stubGlobal('navigator', {
-    storage: { getDirectory: async () => ({ getDirectoryHandle: async () => app }) },
+    storage: {
+      getDirectory: async () => ({ getDirectoryHandle: async () => app }),
+      estimate: async () => ({ quota: device.quota, usage: device.bytes }),
+    },
   });
   const net = new FakeNetwork();
   net.put(HERE, identity, answer);
@@ -97,6 +100,44 @@ describe('a file on somebody else’s server', () => {
     expect(await store.download('a1', FILE.length)).toBe('done');
     const [asked] = net.requests.filter(({ what }) => what === 'GET /api/projects/p1/media/a1');
     expect(asked!.init.cache).toBe('no-store');
+  });
+
+  it('is not copied into the last of the room there is here, and plays from where it is', async () => {
+    const MIB = 1024 ** 2;
+    const piece = new Uint8Array(8 * MIB);
+    const pieces = (n: number) => (): BodyInit => {
+      let sent = 0;
+      return new ReadableStream({ pull: (c) => (++sent > n ? c.close() : c.enqueue(piece)) });
+    };
+    // A tenth of the room is left alone. This file would go into it.
+    const said = await rig(media(pieces(12)));
+    said.device.quota = 100 * MIB;
+    expect(await said.store.download('a1', 96 * MIB)).toBe('failed');
+    expect(said.device).toMatchObject({ bytes: 0, kept: false });
+    expect(said.store.get('a1').transferError).toContain('No room on this device');
+    expect(await said.store.resolver(() => true)('a1')).toMatchObject({ url: expect.any(String) });
+
+    // One whose size nobody has told is stopped on the way.
+    const unsaid = await rig(media(pieces(20)));
+    unsaid.device.quota = 100 * MIB;
+    expect(await unsaid.store.download('a1')).toBe('failed');
+    expect(unsaid.device.kept).toBe(false);
+    expect(unsaid.device.bytes).toBeLessThan(130 * MIB);
+
+    const fits = await rig(media(pieces(10)));
+    fits.device.quota = 100 * MIB;
+    expect(await fits.store.download('a1', 80 * MIB)).toBe('done');
+    expect(fits.device).toMatchObject({ bytes: 80 * MIB, kept: true });
+  });
+
+  it('is asked for as a file, whatever its id says', async () => {
+    const { store, net } = await rig(media(() => FILE));
+    for (const id of ['../../../../elsewhere', '..', 'a1?t=mine', 'a/b', '%2e%2e'])
+      expect(await store.download(id, FILE.length)).not.toBe('done');
+    const asked = net.requests.filter(({ what }) => what.startsWith('GET '));
+    expect(new Set(asked.map(({ url }) => new URL(url).pathname))).toEqual(
+      new Set(['/api/projects/p1/media/-']),
+    );
   });
 
   it('is not asked for at the address of the server when another one is there', async () => {

@@ -932,6 +932,12 @@ describe('uploading, and what an attempt leaves behind', () => {
     expect(up.status()).toMatchObject({ uploading: null, transferError: null });
   });
 
+  it('goes on trying while the disk of the server is full, and says that it is', async () => {
+    const up = await scripted(SIZE, nothingStored, () => answer(507));
+    expect(await up.upload()).toBe('retry');
+    expect(up.status().transferError).toBe('There is no room left on the server');
+  });
+
   it('shows nothing of an earlier failure from the moment it is tried again', async () => {
     /** What the person is shown of the last failure at the moment the uploader asks its question. */
     const shown: (string | null)[] = [];
