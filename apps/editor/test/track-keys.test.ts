@@ -320,6 +320,30 @@ describe('the volume points of a track under a ripple', () => {
     ]);
   });
 
+  it('are not put where the line goes straight on through', () => {
+    // Behind the point that waits, both sides of the cut lie on the one way to the last point.
+    const p = film(
+      [
+        ['one', 'M', 0, 11.6],
+        ['two', 'M', 18.3, 42],
+        ['three', 'M', 44, 57.7],
+      ],
+      { M: points([1.2, 5], [13.1, -30, 'hold'], [21.1, -11, 'hold'], [40, 3], [54.4, -30]) },
+    );
+    const after = rippled(p, rippleDeleteClips(p, ['two']));
+    for (const id of ['one', 'three']) sameLine(over(after, id), over(p, id));
+    expect(keysOf(after)).toHaveLength(4);
+    // One that somebody has put there stays, whatever way it lies on.
+    const own = film([...shots(5), ...song], { M: points([2, 0], [5, -3], [8, -6], [35, -6], [40, 0]) });
+    expect(keysOf(rippled(own, rippleDeleteClips(own, ['s2', 'two'])))).toEqual([
+      [2, 0],
+      [5, -3],
+      [8, -6],
+      [25, -6],
+      [30, 0],
+    ]);
+  });
+
   it('do not go with a clip to another track, nor over the clip that comes to lie on their place', () => {
     const p = film([...song, ['four', 'M', 60, 70]], { M: points([5, -6], [25, -30], [55, -20], [65, 0]) });
     const moves = (id: ID, to: number, trackId = 'M'): Edit => ({

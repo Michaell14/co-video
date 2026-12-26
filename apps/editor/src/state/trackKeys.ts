@@ -52,6 +52,10 @@ interface Place {
   e: TrackKey['e'] | null;
 }
 
+/** Whether the line goes through `k` without it as well, straight from the point before it to the one after. */
+const isOnTheWay = (a: TrackKey | undefined, k: TrackKey, b: TrackKey | undefined): boolean =>
+  a?.e === 'linear' && k.e === 'linear' && !!b && Math.abs(evalKeyframes([a, b], k.t) - k.v) < 1e-6;
+
 /**
  * `list` with as many more points as it takes for the line to be right at every one of `places`. The
  * place where it is furthest off gets one first. That is a place where time was taken out or put in,
@@ -70,7 +74,8 @@ function heldAt(list: readonly TrackKey[], places: readonly Place[]): TrackKey[]
       // Where one is put the line is right from then on, so there is an end to this.
       if (off > most) [worst, most] = [place, off];
     }
-    if (!worst) return out;
+    // One put first may lie on the straight way that a later one has made. Nobody needs it then.
+    if (!worst) return out.filter((k, i) => list.includes(k) || !isOnTheWay(out[i - 1], k, out[i + 1]));
     const { sec: t, v } = worst;
     const key: TrackKey = { t, v, e: worst.e ?? 'linear' };
     const at = out.findIndex((k) => k.t >= t);
