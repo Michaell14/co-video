@@ -15,6 +15,7 @@ import {
   type TalkHearing,
 } from '@tandem/core';
 import type { MediaLibrary } from '../media/library';
+import { pageTurn } from '../turn';
 import { Patiently } from './graph';
 import { type NoisePlace, type NoisePrint, type Quiet, quietOf } from './noise';
 import { PrintWorks } from './prints';
@@ -334,7 +335,7 @@ export class SpeechFinder implements Listener, TalkHearing {
         if (performance.now() - since > SLICE_MS) {
           this.part = length > 0 ? share * Math.min(0.99, at / length) : 0;
           this.tell(false);
-          await new Promise((resolve) => setTimeout(resolve, 0));
+          await pageTurn();
           since = performance.now();
         }
       }
@@ -382,7 +383,7 @@ export class SpeechFinder implements Listener, TalkHearing {
         while (under.length > PRINTS_AHEAD) made.push(...(await under.shift()!));
         this.part = SPEECH_PART + (1 - SPEECH_PART) * ((i + 1) / (places.length + 1));
         this.tell(false);
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await pageTurn();
         if (stopped()) return null;
       }
       for (const place of under) made.push(...(await place));

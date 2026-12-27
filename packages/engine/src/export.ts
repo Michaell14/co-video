@@ -60,6 +60,7 @@ import { Compositor } from './gl/compositor';
 import { MediaLibrary, type MediaResolver } from './media/library';
 import { Patience } from './media/patience';
 import { SourceManager, type SourceFault, type SourceProblem } from './media/sources';
+import { pageTurn } from './turn';
 
 export type ExportContainer = 'mp4' | 'mov' | 'webm' | 'mkv' | 'wav';
 export type ExportDynamicRange = 'sdr' | 'pq' | 'hlg';
@@ -1227,7 +1228,7 @@ export async function exportProject(
         await pumpAudio(t, false);
         if (i % 4 === 0) report('rendering', i + 1);
         // Yield so the UI stays responsive and cancellation is seen promptly.
-        if (i % 8 === 0) await new Promise((r) => setTimeout(r, 0));
+        if (i % 8 === 0) await pageTurn();
       }
     }
     await pumpAudio(durationSec, true);

@@ -460,6 +460,20 @@ test.describe('exporter', () => {
     expect(warnings.filter((text) => text.includes('finalized'))).toEqual([]);
   });
 
+  test('an export goes on in a tab whose timers are held back, as they are in a hidden one', async ({
+    page,
+  }) => {
+    await small(page, 'sdr');
+    const frames = await page.evaluate(async () => {
+      const { lab, small } = window as any;
+      const real = window.setTimeout.bind(window);
+      // What was to come at once comes in a minute. Mediabunny waits 25 ms once, which is no matter.
+      window.setTimeout = ((fn: () => void, ms = 0) => real(fn, ms < 10 ? 60_000 : ms)) as typeof setTimeout;
+      return (await lab.exportBase64(small.project, small.settings)).frames as number;
+    });
+    expect(frames).toBe(12);
+  });
+
   for (const dynamicRange of ['sdr', 'pq'] as const) {
     test(`the encoder is asked ahead of an export what the export asks it at its first frame (${dynamicRange})`, async ({
       page,
