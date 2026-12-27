@@ -24,7 +24,14 @@ import {
   type Span,
 } from '@tandem/core';
 import { copyNotes, cutsOn, insertTrack, roomAt, type RippleSpan } from '../../state/edits';
-import { makeWay, soundTrackUnder, type Lost, type Shortened, type Stretch } from '../../state/makeWay';
+import {
+  makeWay,
+  silentAmong,
+  soundTrackUnder,
+  type Lost,
+  type Shortened,
+  type Stretch,
+} from '../../state/makeWay';
 import { areSoundAlone, changePlaces, placedBeside, soundTrackFor } from '../../state/soundAlone';
 import { placeAssets, soundAlone } from '../library/pool';
 import { closesUp, insertMove } from './moves';
@@ -358,16 +365,14 @@ function landSounds(
   };
 }
 
-const over = (p: Project, placements: readonly Placement[], moving: ReadonlySet<ID>, linked: boolean) =>
-  makeWay(
-    p,
-    placements.map((m) => ({
-      trackId: m.trackId,
-      start: m.start,
-      end: m.start + p.clips[m.id].duration,
-    })),
-    { linked, moving },
-  );
+function over(p: Project, placements: readonly Placement[], moving: ReadonlySet<ID>, linked: boolean) {
+  const isSilent = silentAmong(placements.map((m) => p.clips[m.id]));
+  const onto = placements.map(({ id, trackId, start }): Stretch => {
+    const c = p.clips[id];
+    return { trackId, start, end: start + c.duration, silent: isSilent(c) };
+  });
+  return makeWay(p, onto, { linked, moving });
+}
 
 /** Something new to put on the timeline: a file, a compound clip, a title. */
 export interface Load {
@@ -434,7 +439,12 @@ export function landNew(p: Project, load: Load, o: NewOptions): Landing {
     before = room.edits;
     spans = room.spans;
   } else {
-    const stretch = (trackId: ID): Stretch => ({ trackId, start: span[0], end: span[1] });
+    const stretch = (trackId: ID): Stretch => ({
+      trackId,
+      start: span[0],
+      end: span[1],
+      silent: load.picture && !load.sound,
+    });
     if (load.picture && load.sound && videoTrackId && !audioTrackId && o.linked)
       audioTrackId = soundTrackUnder(p, stretch(videoTrackId), span) ?? undefined;
     const onTracks = [load.picture && videoTrackId, load.sound && audioTrackId];

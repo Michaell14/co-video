@@ -311,6 +311,19 @@ describe('something new on the timeline', () => {
     }
   });
 
+  it('leaves the voice of the shot alone that a picture without sound is dropped on', () => {
+    const f = cut();
+    const mute = filesLoad(f.p, f.p.assets.mute, []);
+    const { after } = drop(f, { frame: 30 }, mute);
+    expect(on(after, f.v1).slice(0, 3)).toEqual(['one@0-30', 'mute.mp4@30-60', 'one@60-120']);
+    // Cut where the second picture begins, which is not heard: each of them has its own then.
+    expect(on(after, f.a1).slice(0, 2)).toEqual(['one@0-60', 'one@60-120']);
+    // Over the end of one shot and the beginning of the next both voices stay whole.
+    const across = drop(f, { frame: 105 }, mute).after;
+    expect(on(across, f.v1).slice(0, 3)).toEqual(['one@0-105', 'mute.mp4@105-135', 'two@135-240']);
+    expect(on(across, f.a1)).toEqual(on(f.p, f.a1));
+  });
+
   it('makes room for all the files that are dropped together', () => {
     const f = cut();
     const load = filesLoad(f.p, f.p.assets.new, [f.p.assets.mute, f.p.assets.new]);
@@ -370,6 +383,19 @@ describe('clips that are moved', () => {
     // Back where it was it does nothing, and nothing is said about it.
     const back = move(f, dragged(clips, 0));
     expect(back.r).toMatchObject({ edits: [], mode: null, lost: [] });
+  });
+
+  it('leave the voice alone that a picture without sound is laid over, whatever else is in the hand', () => {
+    const f = cut();
+    const init = { assetId: 'mute', name: 'mute', start: 400, duration: 30 };
+    const mute = makeClip('video', f.v2.id, init);
+    const song = makeClip('audio', f.a2.id, { ...init, name: 'song' });
+    for (const clip of [mute, song]) f.p = applyEdits(f.p, [{ op: 'addClip', clip }]);
+    for (const clips of [[mute], [mute, song]]) {
+      const { after } = move(f, dragged(clips, -370, f.v1.id));
+      expect(on(after, f.v1).slice(0, 3)).toEqual(['one@0-30', 'mute@30-60', 'one@60-120']);
+      expect(on(after, f.a1).slice(0, 2)).toEqual(['one@0-60', 'one@60-120']);
+    }
   });
 
   it('go before the first shot at the very start, whichever half is held', () => {

@@ -9,6 +9,8 @@ import {
   clipEnd,
   clipsOnTrack,
   DEFAULT_DUCK,
+  linkedIds,
+  sourceTimeAt,
   tracksOf,
   type Asset,
   type Clip,
@@ -465,16 +467,40 @@ describe('pasting', () => {
       const store = empty();
       open(store);
       cmd.addAsset(SHOT);
-      cmd.addAsset(MUTE);
+      cmd.addAsset(SHOT);
+      // The sound of the second shot is on a track of its own, where nothing is in its way.
       const [, second] = clipsOnTrack(store.get(), tracksOf(store.get()).video[0].id);
+      const sound = linkedIds(store.get(), second.id).find((id) => id !== second.id)!;
+      const { edits, trackId } = addTrack(store.get(), 'audio');
+      store.commit([...edits, { op: 'updateClip', id: sound, patch: { trackId } }]);
       ui().select([second.id]);
+      ui().set({ linkedSelection: true });
       cmd.copy();
-      cmd.seek(0);
+      cmd.seek(60);
       ui().set({ linkedSelection: linked });
       cmd.paste();
-      expect(lane(store, 'V1')).toEqual(['mute 0-60', 'shot 60-120', 'mute 120-180']);
-      expect(lane(store, 'A1')).toEqual([linked ? 'shot 60-120' : 'shot 0-120']);
+      expect(lane(store, 'V1')).toEqual(['shot 0-60', 'shot 60-180', 'shot 180-240']);
+      expect(lane(store, 'A1')).toEqual([linked ? 'shot 0-60' : 'shot 0-120']);
     }
+  });
+
+  it('leaves the voice of a shot alone where a picture without sound goes over it', () => {
+    const store = empty();
+    open(store);
+    cmd.addAsset(SHOT);
+    cmd.addAsset(MUTE);
+    const [shot, mute] = clipsOnTrack(store.get(), tracksOf(store.get()).video[0].id);
+    ui().select([mute.id]);
+    cmd.copy();
+    cmd.seek(20);
+    cmd.paste();
+    expect(lane(store, 'V1')).toEqual(['shot 0-20', 'mute 20-80', 'shot 80-120', 'mute 120-180']);
+    // It is heard all through. Each of the two pictures has the sound that begins under it.
+    const [a, b] = clipsOnTrack(store.get(), tracksOf(store.get()).audio[0].id);
+    expect([a.start, clipEnd(a), clipEnd(b)]).toEqual([0, 80, 120]);
+    expect(b.sourceIn).toBeCloseTo(sourceTimeAt(a, a.duration, store.get()), 9);
+    expect(linkedIds(store.get(), a.id)).toContain(shot.id);
+    expect(linkedIds(store.get(), b.id)).not.toContain(shot.id);
   });
 
   it('is refused, with the reason, where an insert would tear a pair apart', () => {

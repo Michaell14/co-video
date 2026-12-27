@@ -1,16 +1,20 @@
 /**
  * What goes when something is put over clips that are there, and what is said about it. Picture and
- * sound that are linked are one shot to the person: a picture that is replaced takes its sound
- * along, so that none is left playing under a picture it has nothing to do with. Pure functions of
- * the project, for every edit that overwrites: a drop, a paste, an insert.
+ * sound that are linked are one shot to the person: where a shot with sound is put over it, the sound
+ * goes with its picture. A picture that has no sound replaces pictures alone, and the voice goes on
+ * under it: one sees which picture goes, and would have to listen to find out that something else did.
+ * Pure functions of the project, for every edit that overwrites: a drop, a paste, an insert.
  */
 import {
+  applyEdits,
   calledIn,
   clearTracks,
+  clipAt,
   clipEnd,
   clipsOnTrack,
   framesToSeconds,
   linkedIds,
+  splitClips,
   trackLabel,
   trackVolumeAt,
   tracksOf,
@@ -29,6 +33,14 @@ export interface Stretch {
   trackId: ID;
   start: number;
   end: number;
+  /** What is put there is a picture that brings no sound. */
+  silent?: boolean;
+}
+
+/** Which of the clips that are put somewhere together are pictures that bring no sound with them. */
+export function silentAmong(held: readonly Clip[]): (c: Clip) => boolean {
+  const heard = new Set(held.flatMap((c) => (c.type === 'audio' && c.linkId ? [c.linkId] : [])));
+  return (c) => c.type !== 'audio' && !(c.linkId && heard.has(c.linkId));
 }
 
 /** A clip that most of was taken away from, or all of it. */
@@ -101,9 +113,24 @@ const soundsOf = (p: Project, c: Clip, moving: ReadonlySet<ID>): Clip[] =>
     .filter((s) => s.id !== c.id && s.type === 'audio' && !moving.has(s.id) && !p.tracks[s.trackId]?.locked);
 
 /**
+ * A picture without sound that is laid into the middle of a shot leaves the sound of that shot as it
+ * is, and the sound would then belong to two pictures: moved or deleted, either one would take all
+ * of it along. So the sound is cut where the second picture begins, which nobody hears, and each
+ * picture has the sound it starts. Returns the edits for that, to be made before the overwriting.
+ */
+function soundsShared(p: Project, { trackId, start, end }: Stretch, moving: ReadonlySet<ID>): Edit[] {
+  if (p.tracks[trackId]?.kind !== 'video') return [];
+  const shot = clipAt(p, trackId, start);
+  if (!shot || moving.has(shot.id) || shot.start >= start || clipEnd(shot) <= end) return [];
+  const sounds = soundsOf(p, shot, moving).filter((c) => c.start < end && clipEnd(c) > end);
+  return sounds.length ? splitClips(p, [shot.id, ...sounds.map((c) => c.id)], end).edits : [];
+}
+
+/**
  * Clear the stretches `onto` of what lies on them, except for the clips in `moving`, which are the
  * ones being put there. With `linked`, a picture that is cut into or replaced takes its own sound
- * with it: over the same frames, and what would be left of that sound under none of the picture.
+ * with it: over the same frames, and what would be left of that sound under none of the picture. Not
+ * so where what comes is silent.
  */
 export function makeWay(
   p: Project,
@@ -120,8 +147,11 @@ export function makeWay(
 
   if (linked) {
     const given = new Map(Array.from(asked, ([trackId, spans]) => [trackId, inOrder(spans)]));
-    for (const [trackId, spans] of given) {
+    for (const trackId of given.keys()) {
       if (p.tracks[trackId]?.kind !== 'video') continue;
+      const spans = inOrder(
+        onto.flatMap((s): Span[] => (s.trackId === trackId && !s.silent ? [[s.start, s.end]] : [])),
+      );
       for (const picture of clipsOnTrack(p, trackId)) {
         if (moving.has(picture.id) || !over(picture, spans).length) continue;
         // Whatever is left of the shot in the picture, on this track or on another.
@@ -153,7 +183,15 @@ export function makeWay(
   }
   lost.sort((a, b) => a.clip.start - b.clip.start);
   shortened.sort((a, b) => a.clip.start - b.clip.start);
-  return { edits: clearTracks(p, regions, moving), lost, shortened };
+  let on = p;
+  const shared: Edit[] = [];
+  for (const stretch of onto) {
+    if (!stretch.silent) continue;
+    const edits = soundsShared(on, stretch, moving);
+    if (edits.length) on = applyEdits(on, edits);
+    shared.push(...edits);
+  }
+  return { edits: [...shared, ...clearTracks(on, regions, moving)], lost, shortened };
 }
 
 /**

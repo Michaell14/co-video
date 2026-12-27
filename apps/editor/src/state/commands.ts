@@ -169,7 +169,7 @@ import { mark } from './keepMarks';
 import { gapBefore, gapsLeft, joinsRow } from './gaps';
 import { driftOf, syncEdits, type SyncHow } from './inSync';
 import { lookTargets } from './looks';
-import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
+import { gaveWayNotice, makeWay, replacedNotice, silentAmong, type Lost } from './makeWay';
 import { endsPair, glanceAtPair, neighboursPair } from './pair';
 import { doubtful, effectNotice, NO_CLIP_FOR_EFFECT, pictureCommands } from './pictureCommands';
 import { patchClips } from './props';
@@ -845,12 +845,15 @@ function pasteClipboard(insert: boolean): void {
       toast(room.refused, 'info');
       return;
     }
+    const isSilent = silentAmong(onto);
     // The way is made as for a drop: a picture that is pasted over takes its own sound along.
     const way = room
       ? { edits: room.edits, lost: [] }
       : makeWay(
           p,
-          onto.filter((c) => p.tracks[c.trackId]).map((c) => ({ ...c, end: clipEnd(c) })),
+          onto
+            .filter((c) => p.tracks[c.trackId])
+            .map((c) => ({ ...c, end: clipEnd(c), silent: isSilent(c) })),
           { linked: ui().linkedSelection },
         );
     const before = [...made, ...way.edits];
