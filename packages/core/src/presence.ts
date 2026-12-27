@@ -31,6 +31,11 @@ export type PresenceNews = { id: ID } & (
 
 export interface PresenceState {
   user: PresenceUser;
+  /**
+   * When they came, in milliseconds by their own clock: whoever was here first keeps their colour
+   * (`colorAmong`). Absent from a client that does not say, and never changes its colour either.
+   */
+  since?: number;
   role: Role;
   playhead: number;
   playing: boolean;
@@ -60,6 +65,7 @@ export type Role = 'owner' | 'editor' | 'commenter' | 'viewer';
 export const canEdit = (r: Role): boolean => r === 'owner' || r === 'editor';
 export const canComment = (r: Role): boolean => r !== 'viewer';
 
+/** Ten that can be told apart beside each other (`isAlike`). */
 export const USER_COLORS = [
   '#ff5d5d',
   '#ff9f43',
@@ -69,8 +75,8 @@ export const USER_COLORS = [
   '#4dabf7',
   '#9775fa',
   '#f783ac',
-  '#20c997',
-  '#fd7e14',
+  '#c08552',
+  '#e64ce6',
 ];
 
 const ADJECTIVES = [
@@ -112,10 +118,59 @@ export function randomUserName(): string {
 export const isRandomUserName = (name: string): boolean =>
   ADJECTIVES.some((a) => ANIMALS.some((b) => name === `${a} ${b}`));
 
-export function colorForId(id: string): string {
+const colorIndex = (id: string): number => {
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
-  return USER_COLORS[h % USER_COLORS.length];
+  return h % USER_COLORS.length;
+};
+
+export const colorForId = (id: string): string => USER_COLORS[colorIndex(id)];
+
+/** Where a hex colour lies in Oklab, a space in which what looks alike lies close together. */
+function oklab(hex: string): [number, number, number] {
+  const [r, g, b] = [1, 3, 5].map((at) => {
+    const v = parseInt(hex.slice(at, at + 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  const l = Math.cbrt(0.4122 * r + 0.5363 * g + 0.0514 * b);
+  const m = Math.cbrt(0.2119 * r + 0.6807 * g + 0.1074 * b);
+  const s = Math.cbrt(0.0883 * r + 0.2817 * g + 0.63 * b);
+  return [
+    0.2105 * l + 0.7936 * m - 0.0041 * s,
+    1.978 * l - 2.4286 * m + 0.4506 * s,
+    0.0259 * l + 0.7828 * m - 0.8087 * s,
+  ];
+}
+
+/** Whether two people in these colours would be taken for one. */
+export function isAlike(a: string, b: string): boolean {
+  const [p, q] = [oklab(a), oklab(b)];
+  return Math.hypot(...p.map((v, i) => v - q[i])) < 0.08;
+}
+
+/** What somebody in the project says of themselves that decides about colours. */
+export interface ColorClaim extends Pick<PresenceUser, 'id' | 'color'> {
+  since: number;
+}
+
+/**
+ * The colour `own` is to have among the `others` in the project. Everybody asks this for themselves and
+ * says what comes of it, and is drawn by all in the colour they say: so all see the same, and nobody
+ * has to ask anybody. Whoever came first keeps theirs. Who comes to somebody with a colour like
+ * their own takes one that is free, and two who came at once do so by their ids. With more people than
+ * colours the last ones share. A person has one colour in all their tabs, that of the first.
+ */
+export function colorAmong(own: ColorClaim, others: readonly ColorClaim[]): string {
+  const first = (a: ColorClaim, b: ColorClaim): boolean =>
+    a.since < b.since || (a.since === b.since && a.id < b.id);
+  const mine = others.filter((o) => o.id === own.id && o.since < own.since);
+  if (mine.length) return mine.reduce((a, b) => (b.since < a.since ? b : a)).color;
+  const rest = others.filter((o) => o.id !== own.id);
+  if (!rest.some((o) => first(o, own) && isAlike(o.color, own.color))) return own.color;
+  // Not the same one for all who are looking for another at the same moment.
+  const from = colorIndex(own.id);
+  const colors = [...USER_COLORS.slice(from), ...USER_COLORS.slice(0, from)];
+  return colors.find((color) => !rest.some((o) => isAlike(o.color, color))) ?? own.color;
 }
 
 /** Up to two letters to stand for a person. Whatever is not a name at all stands as `?`. */
@@ -123,6 +178,9 @@ export function initials(name: unknown): string {
   if (typeof name !== 'string') return '?';
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  // By whole characters: an emoji is two units, and half of one is drawn as a box.
+  const [first, second = ''] = parts[0];
+  if (parts.length === 1) return (first + second).toUpperCase();
+  const [last] = parts[parts.length - 1];
+  return (first + last).toUpperCase();
 }

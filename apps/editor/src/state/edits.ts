@@ -723,8 +723,9 @@ export interface CaptionChoice {
  */
 export function captionClips(p: Project, selection: ID[], trackId?: ID): CaptionChoice {
   const text = Object.values(p.clips)
-    .filter((c) => c.type === 'text' && !!c.text && c.enabled)
-    .sort((a, b) => a.start - b.start);
+    // One without words writes no caption, and is not counted as one.
+    .filter((c) => c.type === 'text' && !!c.text?.content.trim() && c.enabled)
+    .sort((a, b) => a.start - b.start || p.tracks[a.trackId].order - p.tracks[b.trackId].order);
   const on = (tracks: Track[]): Clip[] => text.filter((c) => tracks.some((t) => t.id === c.trackId));
   const asked = trackId ? p.tracks[trackId] : undefined;
   if (asked) return { clips: on([asked]), from: 'track', tracks: [asked] };

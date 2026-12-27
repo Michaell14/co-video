@@ -201,6 +201,20 @@ export function useDeparted(): RemotePeer[] {
   return useSyncExternalStore(s.departed.subscribe, s.departed.get);
 }
 
+/**
+ * The colour of whoever wrote something: the one they have now if they are here, so that a person is one
+ * colour wherever they are drawn, and else the one they had when they wrote it.
+ */
+export function useAuthorColor(authorId: string, then: string): string {
+  const s = useSession();
+  const { user } = useSessionMeta();
+  const here = useSyncExternalStore(
+    s.peers.subscribe,
+    () => s.peers.get().find((p) => p.user.id === authorId)?.user.color,
+  );
+  return authorId === user.id ? user.color : (here ?? then);
+}
+
 export function useComments(): Comment[] {
   const s = useSession();
   return useSyncExternalStore(s.review.subscribe, s.review.get);

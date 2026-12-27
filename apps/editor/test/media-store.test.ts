@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Server } from '../src/session/api';
 import type { MediaStore as Store } from '../src/session/mediaStore';
 import type { TabNews } from '../src/session/tabs';
-import { Folder, Loose } from './folders';
+import { BadDisk, Folder, Loose } from './folders';
 
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r));
@@ -305,6 +305,219 @@ describe('a file that goes away', () => {
     await settle();
     expect([...(await folder()).files.keys()]).toEqual(['a']);
     expect(store.get('a')).toMatchObject({ local: true, unreadable: false });
+  });
+});
+
+describe('a file with a part that cannot be read', () => {
+  const content = (): Uint8Array<ArrayBuffer> => new Uint8Array(1000).fill(120);
+  const server = () => {
+    const got: number[] = [];
+    return {
+      got,
+      probeMedia: async () => new Response(null, { headers: { 'Upload-Offset': '0' } }),
+      putMedia: async (...[, , , piece]: Parameters<Server['putMedia']>) => {
+        got.push((await piece.body.arrayBuffer()).byteLength);
+        return new Response(null, { headers: { 'Upload-Complete': '1' } });
+      },
+    };
+  };
+  const shares = (store: Store, to: object): void =>
+    store.setRemote({ projectId: 'p1', token: 't', canWrite: true, server: to as Server });
+
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
+
+  it('is not copied to the device again and again, and is told of once', async () => {
+    const device = await folder();
+    const store = new MediaStore('p1');
+    const told: string[] = [];
+    store.onPartUnread = (id) => told.push(id);
+    const bad = new BadDisk(content(), { at: 700 });
+    let saved: string | null = null;
+    void store.import('a', bad).then((result) => (saved = result));
+    await vi.advanceTimersByTimeAsync(2500);
+    expect([saved, bad.asked, store.get('a').unsaved]).toEqual([null, 2, 'saving']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([saved, bad.asked, told]).toEqual(['part', 3, ['a']]);
+    // It goes on being used from memory, and leaving the page asks.
+    expect(store.get('a')).toMatchObject({ local: true, unsaved: 'failed', partUnread: true });
+    expect([store.unkept, store.savesLater, leaving()]).toEqual([1, false, true]);
+    expect([...device.files.keys()]).toEqual([]);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect([bad.asked, told]).toEqual([3, ['a']]);
+    // Nor when the project is left and opened again.
+    store.destroy();
+    const again = new MediaStore('p1');
+    await again.init(['a']);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(again.get('a')).toMatchObject({ local: true, unsaved: 'failed', partUnread: true });
+    expect(bad.asked).toBe(3);
+    // Shared with others now, it is said to be nothing they get. Once.
+    again.onPartUnread = (id) => told.push(id);
+    shares(again, server());
+    for (let i = 0; i < 3; i++) expect(await again.upload('a', 'video/mp4')).toBe('failed');
+    expect([bad.asked, told]).toEqual([3, ['a', 'a']]);
+  });
+
+  it('is copied when somebody asks for that and the disk gives it by then', async () => {
+    const device = await folder();
+    const store = new MediaStore('p1');
+    const told: string[] = [];
+    store.onPartUnread = (id) => told.push(id);
+    const bad = new BadDisk(content(), { at: 700 });
+    void store.import('a', bad);
+    await vi.advanceTimersByTimeAsync(4000);
+    const still = store.readAgain('a');
+    expect(store.get('a')).toMatchObject({ partUnread: false, transferError: null, unsaved: 'saving' });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(await still).toBe(false);
+    expect([bad.asked, told, store.get('a').partUnread]).toEqual([6, ['a', 'a'], true]);
+    bad.heal();
+    const now = store.readAgain('a');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await now).toBe(true);
+    expect(store.get('a')).toMatchObject({ local: true, unsaved: null, partUnread: false });
+    expect(device.files.get('a')!.size).toBe(1000);
+  });
+
+  it('is not sent, and the server is not taken for gone over it', async () => {
+    const device = await folder();
+    device.files.set('a', new BadDisk(content(), { at: 700 }) as unknown as Loose);
+    const store = new MediaStore('p1');
+    const told: string[] = [];
+    store.onPartUnread = (id) => told.push(id);
+    await store.init(['a']);
+    const to = server();
+    shares(store, to);
+    const sent = store.upload('a', 'video/mp4');
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(await sent).toBe('failed');
+    expect([to.got, told]).toEqual([[], ['a']]);
+    expect(store.get('a')).toMatchObject({
+      uploading: null,
+      partUnread: true,
+      transferError: 'Part of this file can’t be read from the disk',
+    });
+    // The connection comes back, and everything that had failed is tried again. This is not.
+    expect(await store.upload('a', 'video/mp4')).toBe('failed');
+    expect(told).toEqual(['a']);
+    (device.files.get('a') as unknown as BadDisk).heal();
+    expect(await store.readAgain('a')).toBeNull();
+    expect(await store.upload('a', 'video/mp4')).toBe('done');
+    expect(to.got).toEqual([1000]);
+    expect(store.get('a')).toMatchObject({ partUnread: false, transferError: null });
+  });
+
+  it('is sent from the copy that has been made of it meanwhile', async () => {
+    const device = await folder();
+    device.slow = true;
+    const store = new MediaStore('p1');
+    // The copy has all of it, and what the upload began with has not.
+    const original = new BadDisk(content());
+    void store.import('a', original);
+    await vi.advanceTimersByTimeAsync(100);
+    const to = server();
+    shares(store, to);
+    const bytes = vi.spyOn(original, 'slice');
+    const readable = Object.assign(new Blob(['x']), {});
+    bytes.mockImplementation((from = 0, till = 1) =>
+      from === 0 && till === 1
+        ? readable
+        : Object.assign(new Blob([]), { arrayBuffer: () => Promise.reject(new Error('Bad place.')) }),
+    );
+    const sent = store.upload('a', 'video/mp4');
+    await vi.advanceTimersByTimeAsync(100);
+    device.held.get('a')!();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(await sent).toBe('retry');
+    expect(store.get('a')).toMatchObject({ unsaved: null, partUnread: false });
+    expect(await store.upload('a', 'video/mp4')).toBe('done');
+    expect(to.got).toEqual([1000]);
+  });
+
+  it('is left alone while another file is tried again that the device had no room for', async () => {
+    const device = await folder();
+    const store = new MediaStore('p1');
+    const bad = new BadDisk(content(), { at: 700 });
+    void store.import('a', bad);
+    await vi.advanceTimersByTimeAsync(4000);
+    device.full = true;
+    void store.import('b', file('b.png'));
+    await vi.advanceTimersByTimeAsync(1000);
+    device.full = false;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(store.get('b').unsaved).toBeNull();
+    expect(bad.asked).toBe(3);
+  });
+
+  it('is not copied any more once the upload has come upon it', async () => {
+    const device = await folder();
+    device.full = true;
+    const store = new MediaStore('p1');
+    const told: string[] = [];
+    store.onPartUnread = (id) => told.push(id);
+    const bad = new BadDisk(content(), { at: 700 });
+    void store.import('a', bad);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(store.get('a')).toMatchObject({ unsaved: 'failed', partUnread: false });
+    shares(store, server());
+    const sent = store.upload('a', 'video/mp4');
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(await sent).toBe('failed');
+    device.full = false;
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect([bad.asked, told, store.savesLater]).toEqual([3, ['a'], false]);
+  });
+
+  it('is told of once where the copy and the upload come upon it together', async () => {
+    await folder();
+    const store = new MediaStore('p1');
+    const told: string[] = [];
+    store.onPartUnread = (id) => told.push(id);
+    shares(store, server());
+    const bad = new BadDisk(content(), { at: 700 });
+    const saved = store.import('a', bad);
+    const sent = store.upload('a', 'video/mp4');
+    await vi.advanceTimersByTimeAsync(8000);
+    expect([await saved, await sent, bad.asked]).toEqual(['part', 'failed', 6]);
+    expect(told).toEqual(['a']);
+  });
+
+  it('is nothing to speak of any more when all of it has been sent after all', async () => {
+    await folder();
+    const store = new MediaStore('p1');
+    // The copy gives up at the third time, and the fourth, for the upload, is the first that goes well.
+    const bad = new BadDisk(content(), { at: 700, fails: 3 });
+    const to = server();
+    let answer = (): void => {};
+    const waits = new Promise<void>((go) => (answer = go));
+    shares(store, { ...to, probeMedia: () => waits.then(to.probeMedia) });
+    const saved = store.import('a', bad);
+    const sent = store.upload('a', 'video/mp4');
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(await saved).toBe('part');
+    expect(store.get('a').partUnread).toBe(true);
+    answer();
+    await vi.advanceTimersByTimeAsync(100);
+    expect([await sent, to.got]).toEqual(['done', [1000]]);
+    expect(store.get('a')).toMatchObject({ partUnread: false, transferError: null });
+  });
+
+  it('is told from one that goes away while it is sent, which is said in plain words', async () => {
+    const device = await folder();
+    const loose = file('a.mp4', 1000);
+    device.files.set('a', loose);
+    const store = new MediaStore('p1');
+    await store.init(['a']);
+    const to = server();
+    shares(store, {
+      ...to,
+      probeMedia: async () => {
+        loose.gone = true;
+        return to.probeMedia();
+      },
+    });
+    expect(await store.upload('a', 'video/mp4')).toBe('retry');
+    expect(store.get('a')).toMatchObject({ partUnread: false, transferError: 'Upload interrupted' });
   });
 });
 

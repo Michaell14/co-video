@@ -238,7 +238,51 @@ export const AUDIO_CODEC_LABELS: Record<string, string> = {
   'pcm-f32': 'PCM 32-bit float',
 };
 
-/** Full codec strings for 10-bit HDR encodes; `transfer` is the CICP transfer code (16 = PQ, 18 = HLG). */
+/**
+ * The levels of the codecs an HDR picture is encoded with, from the lowest that is asked for: what the
+ * codec string calls it, the pixels a picture of it can have, and the pixels it can have in a second.
+ */
+const HDR_LEVELS: Partial<Record<VideoCodec, readonly (readonly [string, pixels: number, rate: number])[]>> =
+  {
+    vp9: [
+      ['31', 983_040, 36_864_000],
+      ['40', 2_228_224, 83_558_400],
+      ['41', 2_228_224, 160_432_128],
+      ['50', 8_912_896, 311_951_360],
+      ['51', 8_912_896, 588_251_136],
+      ['52', 8_912_896, 1_176_502_272],
+      ['60', 35_651_584, 1_176_502_272],
+      ['61', 35_651_584, 2_353_004_544],
+      ['62', 35_651_584, 4_706_009_088],
+    ],
+    av1: [
+      ['08', 2_359_296, 70_778_880],
+      ['09', 2_359_296, 141_557_760],
+      ['12', 8_912_896, 267_386_880],
+      ['13', 8_912_896, 534_773_760],
+      ['14', 8_912_896, 1_069_547_520],
+      ['16', 35_651_584, 1_069_547_520],
+      ['17', 35_651_584, 2_139_095_040],
+      ['18', 35_651_584, 4_278_190_080],
+    ],
+    hevc: [
+      ['120', 2_228_224, 66_846_720],
+      ['123', 2_228_224, 133_693_440],
+      ['150', 8_912_896, 267_386_880],
+      ['153', 8_912_896, 534_773_760],
+      ['156', 8_912_896, 1_069_547_520],
+      ['180', 35_651_584, 1_069_547_520],
+      ['183', 35_651_584, 2_139_095_040],
+      ['186', 35_651_584, 4_278_190_080],
+    ],
+  };
+
+/**
+ * Full codec strings for 10-bit HDR encodes; `transfer` is the CICP transfer code (16 = PQ, 18 = HLG).
+ * The level in them is the lowest that has room for the size and for the frame rate, and the highest
+ * there is for what no level has room for: an encoder and a player go by it when they say whether
+ * they can do what is asked.
+ */
 function hdrCodecString(
   codec: VideoCodec,
   width: number,
@@ -246,65 +290,14 @@ function hdrCodecString(
   fps: number,
   transfer: 16 | 18,
 ): string | undefined {
-  const rate = width * height * fps;
-  if (codec === 'vp9') {
-    const level =
-      rate <= 36864 * 1000
-        ? 31
-        : rate <= 83558400
-          ? 40
-          : rate <= 160432128
-            ? 41
-            : rate <= 311951360
-              ? 50
-              : rate <= 588251136
-                ? 51
-                : rate <= 1176502272
-                  ? 52
-                  : 61;
-    return `vp09.02.${level}.10.01.09.${transfer}.09.00`;
-  }
-  if (codec === 'av1') {
-    const pixels = width * height;
-    const idx =
-      pixels <= 2228224
-        ? fps <= 30
-          ? 8
-          : 9
-        : pixels <= 8912896
-          ? fps <= 30
-            ? 12
-            : fps <= 60
-              ? 13
-              : 14
-          : fps <= 30
-            ? 16
-            : fps <= 60
-              ? 17
-              : 18;
-    return `av01.0.${String(idx).padStart(2, '0')}M.10.0.110.09.${transfer}.09.0`;
-  }
-  if (codec === 'hevc') {
-    const pixels = width * height;
-    const level =
-      pixels <= 2228224
-        ? fps <= 30
-          ? 120
-          : 123
-        : pixels <= 8912896
-          ? fps <= 30
-            ? 150
-            : fps <= 60
-              ? 153
-              : 156
-          : fps <= 30
-            ? 180
-            : fps <= 60
-              ? 183
-              : 186;
-    return `hvc1.2.4.L${level}.B0`;
-  }
-  return undefined;
+  const levels = HDR_LEVELS[codec];
+  if (!levels) return undefined;
+  const pixels = width * height;
+  const [level] =
+    levels.find(([, most, rate]) => pixels <= most && pixels * fps <= rate) ?? levels[levels.length - 1];
+  if (codec === 'vp9') return `vp09.02.${level}.10.01.09.${transfer}.09.00`;
+  if (codec === 'av1') return `av01.0.${level}M.10.0.110.09.${transfer}.09.0`;
+  return `hvc1.2.4.L${level}.B0`;
 }
 
 /**

@@ -45,7 +45,15 @@ import {
   type RampShape,
   type TrackKey,
 } from '@tandem/core';
-import { markerEdits, rippleFollower, trimSpans, type Rippled, type RippleSpan } from './edits';
+import { withCaptions } from './captionRipple';
+import {
+  isCaptionTrack,
+  markerEdits,
+  rippleFollower,
+  trimSpans,
+  type Rippled,
+  type RippleSpan,
+} from './edits';
 import { trackKeyEdits } from './trackKeys';
 import { asRipple } from './follow';
 
@@ -699,12 +707,17 @@ interface Placed {
   markers: Frames | null;
   /** The volume points of the audio tracks that have some. */
   points: Record<ID, TrackKey[]>;
+  /** How long the captions are shown, which goes by the speed of the shots under them. */
+  shown: Frames;
 }
 
 const placedIn = (p: Project, markers: boolean): Placed => ({
   clips: startsOf(p.clips),
   markers: markers ? framesOf(p.markers) : null,
   points: Object.fromEntries(tracksWithKeys(p).map((id) => [id, p.tracks[id].volumeKeys!])),
+  shown: Object.fromEntries(
+    Object.values(p.clips).flatMap((c) => (isCaptionTrack(p.tracks[c.trackId]) ? [[c.id, c.duration]] : [])),
+  ),
 });
 
 /**
@@ -901,6 +914,8 @@ export function speedEdits(g: SpeedGesture, p: Project, step: number | Retime): 
   }
   const { from } = g.ripple;
   for (const [id, start] of Object.entries(from.clips)) if (clips[id]) clips[id] = { ...clips[id], start };
+  for (const [id, duration] of Object.entries(from.shown))
+    if (clips[id]) clips[id] = { ...clips[id], duration };
   const markers: Record<ID, Marker> = { ...p.markers };
   for (const [id, frame] of Object.entries(from.markers ?? {})) {
     if (markers[id]) markers[id] = { ...markers[id], frame };
@@ -911,7 +926,8 @@ export function speedEdits(g: SpeedGesture, p: Project, step: number | Retime): 
   }
   const found: Project = { ...p, clips, markers, tracks };
   const planOf = (to: Retime): Rippled & { groups: GroupRipple[] } => {
-    const planned = speedRipple(found, g.ids, to);
+    const ripple = speedRipple(found, g.ids, to);
+    const planned = { ...ripple, edits: withCaptions(found, ripple.edits, ripple.spans) };
     return isWayBack(g, to) ? { ...planned, edits: unlessAsFound(found, planned.edits) } : planned;
   };
   const plan = planOf(change);
@@ -932,6 +948,7 @@ export function speedEdits(g: SpeedGesture, p: Project, step: number | Retime): 
     if (isLocked(p, c)) continue;
     const patch: Partial<Clip> = g.from[c.id] ? timingOf(c) : {};
     if (now.start !== c.start || placed.has(c.id)) patch.start = c.start;
+    if (from.shown[c.id] !== undefined && now.duration !== c.duration) patch.duration = c.duration;
     if (Object.keys(patch).length) edits.push({ op: 'updateClip', id: c.id, patch });
   }
   for (const m of Object.values(planned.markers)) {

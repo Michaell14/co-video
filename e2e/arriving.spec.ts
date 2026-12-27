@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { FIXTURES } from './helpers';
-import { face, joins, owner, shot, type Person } from './people';
+import { face, joins, notice, owner, shot, type Person } from './people';
 
 const MEDIA = '**/api/projects/*/media/*';
 const MB = 1024 * 1024;
@@ -52,6 +52,54 @@ async function brings(page: Page, name: string): Promise<void> {
 }
 
 const card = (page: Page, name: string): Locator => page.locator('.asset', { hasText: name });
+
+/** A disk that gives an error for one byte of the file called `name`, until `__disk.bad` is false. */
+function badDisk({ name, at }: { name: string; at: number }): void {
+  const disk = ((window as any).__disk = { bad: true, asked: 0 });
+  const { slice, arrayBuffer, stream } = Blob.prototype;
+  /** Where in the file a part of it begins. */
+  const from = new WeakMap<Blob, number>();
+  const start = (blob: Blob): number | undefined =>
+    from.get(blob) ?? (blob instanceof File && blob.name === name ? 0 : undefined);
+  const check = (first: number, end: number): void => {
+    if (!disk.bad || first > at || end <= at) return;
+    disk.asked++;
+    throw new DOMException('The requested file could not be read.', 'NotReadableError');
+  };
+  Blob.prototype.slice = function (this: Blob, a = 0, b = this.size, type?: string) {
+    const part = slice.call(this, a, b, type);
+    const own = start(this);
+    if (own !== undefined) from.set(part, own + a);
+    return part;
+  };
+  Blob.prototype.arrayBuffer = async function () {
+    const own = start(this);
+    if (own !== undefined) check(own, own + this.size);
+    return arrayBuffer.call(this);
+  };
+  Blob.prototype.stream = function () {
+    const own = start(this);
+    if (own === undefined) return stream.call(this);
+    let pos = 0;
+    return new ReadableStream<Uint8Array<ArrayBuffer>>({
+      pull: async (out) => {
+        if (pos >= this.size) return out.close();
+        const next = Math.min(this.size, pos + 65_536);
+        check(own + pos, own + next);
+        out.enqueue(new Uint8Array(await arrayBuffer.call(slice.call(this, pos, next))));
+        pos = next;
+      },
+    });
+  };
+}
+
+/** What everybody has of the file called `name`, by what the project says of it. */
+const known = (page: Page, name: string): Promise<{ uploaded: boolean; partUnread?: boolean }> =>
+  page.evaluate((name) => {
+    const { assets } = (window as any).tandem.session.store.get();
+    const { uploaded, partUnread } = (Object.values(assets) as any[]).find((a) => a.name === name);
+    return { uploaded, partUnread };
+  }, name);
 
 test.describe('a file somebody has just brought', () => {
   test('is said to be on its way, by whom and how far, and is there for all when it has come', async ({
@@ -268,6 +316,89 @@ test.describe('a file somebody has just brought', () => {
         ),
       )
       .toBe(true);
+    for (const one of [ada, bo]) {
+      expect(one.errors).toEqual([]);
+      await one.leave();
+    }
+  });
+
+  test('stops where a part of it cannot be read, and everybody is told what to do', async ({ browser }) => {
+    const ada = await owner(browser);
+    // In the second megabyte, which is behind the film: it plays here from the first frame to the last.
+    await ada.page.context().addInitScript(badDisk, { name: 'dusk.mp4', at: 1.5 * MB });
+    await ada.page.reload();
+    await ada.page.waitForFunction(() => (window as any).tandem?.session?.getMeta().synced);
+    const bo = await joins(browser, ada.page, 'Bo');
+    const vic = await joins(browser, ada.page, 'Vic', 'viewer');
+    await brings(ada.page, 'dusk.mp4');
+
+    const said = notice(ada.page, 'Part of “dusk.mp4”');
+    await expect(said).toContainText(
+      'Part of “dusk.mp4” can’t be read from this computer’s disk, so the others can’t get it. Import another copy of it.',
+    );
+    await expect(said.getByRole('button')).toHaveText(['Replace file', 'Try again']);
+    await expect(ada.page.locator('.conn')).toContainText('Media not uploaded');
+    await shot(ada.page, 'part-unread');
+    // It is told of once, although the copy to the device and the upload both come upon it.
+    await expect(ada.page.locator('.toast')).toHaveCount(1);
+    await expect(ada.page.locator('.viewer__media')).toHaveCount(0);
+
+    const mark = 'Media offline: part of the file can’t be read on Ada’s computer';
+    await expect(
+      card(bo.page, 'dusk.mp4').getByRole('img', { name: `${mark}. Relink it with another copy` }),
+    ).toBeVisible();
+    await expect(card(vic.page, 'dusk.mp4').getByRole('img', { name: mark, exact: true })).toBeVisible();
+    for (const { page } of [bo, vic]) {
+      await page.evaluate(() => (window as any).tandem.cmd.seek(5, false));
+      await expect(page.locator('.viewer__media')).toHaveText(
+        'Media offline: part of dusk.mp4 can’t be read',
+      );
+    }
+    await shot(bo.page, 'part-unread-others');
+
+    // Nothing goes round: the disk is not asked again, and no more is sent.
+    const counts = () => ada.page.evaluate(() => (window as any).__disk.asked as number);
+    const before = await counts();
+    const asked: string[] = [];
+    ada.page.on('request', (r) => r.url().includes('/media/') && asked.push(r.method()));
+    await ada.page.waitForTimeout(6000);
+    expect([await counts(), asked]).toEqual([before, []]);
+
+    // The same place again: the same words, once.
+    await said.getByRole('button', { name: 'Try again' }).click();
+    await expect(said).toHaveCount(0);
+    await expect(said).toHaveCount(1);
+    // And then the disk gives it back.
+    await ada.page.evaluate(() => void ((window as any).__disk.bad = false));
+    await said.getByRole('button', { name: 'Try again' }).click();
+    await expect.poll(() => known(bo.page, 'dusk.mp4')).toEqual({ uploaded: true });
+    await expect(bo.page.locator('.viewer__media')).toHaveCount(0);
+    await expect(bo.page.locator('.asset[data-offline="true"], .clip[data-missing="true"]')).toHaveCount(0);
+    await expect(ada.page.locator('.conn')).toContainText('All changes synced');
+    await expect(said).toHaveCount(0);
+    for (const one of [ada, bo, vic]) {
+      expect(one.errors).toEqual([]);
+      await one.leave();
+    }
+  });
+
+  test('is replaced by another copy where a part of it cannot be read', async ({ browser }) => {
+    const ada = await owner(browser);
+    await ada.page.context().addInitScript(badDisk, { name: 'dusk.mp4', at: 1.5 * MB });
+    await ada.page.reload();
+    await ada.page.waitForFunction(() => (window as any).tandem?.session?.getMeta().synced);
+    const bo = await joins(browser, ada.page, 'Bo');
+    await brings(ada.page, 'dusk.mp4');
+    const said = notice(ada.page, 'Part of “dusk.mp4”');
+    const [chooser] = await Promise.all([
+      ada.page.waitForEvent('filechooser'),
+      said.getByRole('button', { name: 'Replace file' }).click(),
+    ]);
+    await chooser.setFiles({ name: 'dusk again.mp4', mimeType: 'video/mp4', buffer: film(2 * MB) });
+    await expect(said).toHaveCount(0);
+    await expect.poll(() => known(bo.page, 'dusk again.mp4').catch(() => null)).toEqual({ uploaded: true });
+    await expect(card(bo.page, 'dusk.mp4')).toHaveCount(0);
+    await expect(bo.page.locator('.clip[data-missing="true"]')).toHaveCount(0);
     for (const one of [ada, bo]) {
       expect(one.errors).toEqual([]);
       await one.leave();

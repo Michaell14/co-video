@@ -20,7 +20,8 @@ export const arrivalNotice = ({ who, percent }: Arrival, file = 'this'): string 
 /**
  * What is said of a file that is nowhere to be had. One that never got to the server is on the
  * device of whoever brought it, and comes when that is here again: `here` are the names of the
- * people in a shared project, this person's own among them. One that was on this device and is
+ * people in a shared project, this person's own among them. Unless a part of it cannot be read there
+ * (`Asset.partUnread`): then it does not come, and anybody with another copy can put that in. One that was on this device and is
  * `unreadable` now, because it was changed or moved while it was being imported or the browser
  * cleared its copy away, is waited for in vain. Whoever may change the project (`mayEdit`) can do
  * something about that.
@@ -35,6 +36,8 @@ export function offlineNotice(
   if (unreadable)
     return `Media offline: its file can no longer be read${mayEdit ? '. Relink it in the media pool' : ''}`;
   const maker = asset.createdBy;
+  if (asset.partUnread && !asset.uploaded)
+    return `Media offline: part of the file can’t be read ${maker ? `on ${maker}’s computer` : 'where it is'}${mayEdit ? '. Relink it with another copy' : ''}`;
   return here && maker && !asset.uploaded && !here.includes(maker)
     ? `Media offline: waiting for ${maker}’s device to send it`
     : `Media offline: not on ${places}`;

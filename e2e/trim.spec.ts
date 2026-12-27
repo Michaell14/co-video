@@ -154,6 +154,38 @@ test.describe('trimming with the mouse', () => {
     expect(await row(page, 'V1')).toEqual(['0+45@1.00', '45+60@1.00', '105+60@1.00']);
   });
 
+  test('the words stay in the window, and the page is not laid out again to find room for them', async ({
+    page,
+  }) => {
+    await threeShots(page);
+    // The last clip ends just before the right edge of the lanes.
+    const lanes = (await page.locator('.tl__lanes').boundingBox())!;
+    await page.evaluate((ppf) => (window as any).tandem.ui.getState().set({ ppf }), (lanes.width - 8) / 180);
+    const [, , third] = await clipsOn(page, 'V1');
+    const { tail } = await grips(page, third.id);
+    await page.mouse.move(...tail);
+    await page.mouse.down();
+    const step = async (by: number): Promise<void> => {
+      await page.mouse.move(tail[0] - by, tail[1]);
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
+    };
+    await step(20);
+    await expect.poll(() => label(page)).toMatch(/^−\d frames, now/);
+    const words = (await page.locator('.drop-mode').boundingBox())!;
+    expect(words.x + words.width).toBeLessThanOrEqual(lanes.x + lanes.width - 3);
+    expect(words.x + words.width).toBeGreaterThan(lanes.x + lanes.width - 6);
+
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Performance.enable');
+    const styled = async (): Promise<number> =>
+      (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'RecalcStyleCount')!.value;
+    const before = await styled();
+    for (let i = 0; i < 40; i++) await step(20 + (i % 20) * 8);
+    // Three times a step. Asking where to put the words, after they were written, made it five.
+    expect((await styled()) - before).toBeLessThan(40 * 4);
+    await page.mouse.up();
+  });
+
   test('a cut that is rolled is seen from both sides, and the playhead stays where it is', async ({
     page,
   }) => {

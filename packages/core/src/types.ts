@@ -108,6 +108,11 @@ export interface Asset {
   thumb: string | null;
   /** True once the full media file is available from the collaboration server. */
   uploaded: boolean;
+  /**
+   * A part of the file cannot be read on the computer of whoever brought it, so it does not get to the
+   * server: nobody waits for it. Absent where that is not known.
+   */
+  partUnread?: boolean;
 }
 
 export interface Folder {

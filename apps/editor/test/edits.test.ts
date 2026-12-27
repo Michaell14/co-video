@@ -741,6 +741,23 @@ describe('captionClips', () => {
     expect(captionClips(applyEdits(p, [hide(french), hide(c.captions)]), []).clips).toHaveLength(3);
   });
 
+  it('counts none without words, and writes two that begin together from the lower track up', () => {
+    const c = captioned();
+    const above = { ...makeTrack('video', 3), name: 'Captions 2' };
+    for (const ids of [
+      ['a', 'z'],
+      ['z', 'a'],
+    ]) {
+      const p = applyEdits(c.p, [
+        { op: 'addTrack', track: above },
+        { op: 'addClip', clip: text(above, 0, ' \n ') },
+        { op: 'addClip', clip: text(above, 200, 'Second voice', { id: ids[0] }) },
+        { op: 'addClip', clip: text(c.captions, 200, 'First voice', { id: ids[1] }) },
+      ]);
+      expect(said(captionClips(p, []).clips).slice(2)).toEqual(['First voice', 'Second voice']);
+    }
+  });
+
   it('leaves out disabled clips, and a selection without text does not count', () => {
     const c = captioned();
     const off = applyEdits(c.p, [{ op: 'updateClip', id: c.one.id, patch: { enabled: false } }]);

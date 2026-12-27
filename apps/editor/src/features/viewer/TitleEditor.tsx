@@ -381,6 +381,7 @@ function TitleInput({
       ref={ref}
       className="title-edit"
       aria-label="Title text"
+      dir="auto"
       defaultValue={said}
       wrap={text.boxWidth ? 'soft' : 'off'}
       spellCheck={false}

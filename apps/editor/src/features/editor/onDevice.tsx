@@ -40,7 +40,7 @@ export function useOnDevice(): { state: 'saved' | 'saving' | 'failed'; label: st
     return {
       state: 'failed',
       label: `${media.unkept} ${media.unkept === 1 ? 'file' : 'files'} not saved on this device`,
-      tip: 'Your edit is saved, but some media could not be. The media pool marks the files. Keep this page open: it is tried again now and then.',
+      tip: `Your edit is saved, but some media could not be. The media pool marks the files. Keep this page open${media.savesLater ? ': it is tried again now and then' : ', or import another copy of them'}.`,
     };
   if (kept === 'saving')
     return { state: 'saving', label: 'Saving…', tip: 'Your changes are being saved on this device.' };

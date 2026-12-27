@@ -394,7 +394,8 @@ test.describe('music that goes down while somebody speaks', () => {
     });
     expect(r.places).toBeGreaterThan(500);
     expect(r.beside).toBeLessThan(0.3);
-    for (const [name, apart] of Object.entries(r.starts)) expect(apart, name).toBeLessThan(SAME);
+    // There is an EQ on the music, and what a browser's EQ gives hangs in the sixth digit on where it began.
+    for (const [name, apart] of Object.entries(r.starts)) expect(apart, name).toBeLessThan(1e-5);
     expect(errors).toEqual([]);
   });
 });
@@ -630,4 +631,41 @@ test.describe('the master', () => {
     expect(Math.abs(r.place.lufs - r.target)).toBeLessThan(0.06);
     expect(errors).toEqual([]);
   });
+});
+
+test('a compressor goes on over the seams of an export, at either sample rate', async ({ page }) => {
+  await open(page);
+  const apart = await page.evaluate(async () => {
+    const { kit } = window as any;
+    const { core } = (window as any).lab;
+    const out: Record<number, number[]> = {};
+    for (const rate of [44100, 48000]) {
+      const assets = await kit.files(rate, 7);
+      // Loud and quiet in turn, so that it is always on its way to another gain.
+      const clips = Array.from({ length: 14 }, (_, i) => ({
+        id: `c${i}`,
+        assetId: 'stereo',
+        start: 15 * i,
+        duration: 15,
+        sourceIn: i / 2,
+        volume: i % 2 ? -18 : 6,
+      }));
+      const compressor = {
+        ...core.DEFAULT_COMPRESSOR,
+        enabled: true,
+        threshold: -35,
+        ratio: 12,
+        attack: 0.003,
+        release: 0.1,
+        makeup: 9,
+      };
+      const p = kit.project(assets, [{ compressor }], clips, { sampleRate: rate, fpsNum: 30, fpsDen: 1 });
+      const whole = await kit.render(p, 0, 7);
+      out[rate] = [];
+      for (const each of [4, 1.7]) out[rate].push(kit.apart(await kit.chunked(p, 7, each, true), whole));
+    }
+    return out;
+  });
+  for (const [rate, most] of Object.entries(apart))
+    for (const each of most) expect(each, `at ${rate}`).toBeLessThan(5e-4);
 });

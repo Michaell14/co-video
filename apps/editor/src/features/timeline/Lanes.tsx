@@ -93,6 +93,7 @@ import {
 import { partsInWords } from '../../state/attributes';
 import { cmd, effectiveSelection, revealFrame, withMarkers } from '../../state/commands';
 import { refusalNotice } from '../../state/access';
+import { withCaptions } from '../../state/captionRipple';
 import {
   edgeCuts,
   edgeRange,
@@ -267,6 +268,8 @@ const CHIP_ICONS: Record<ChipId, typeof Film> = {
  * there. While it is being dragged the handle is where the fade ends, wherever that is.
  */
 const FADE_INSET = 12;
+/** How high the words beside the pointer are, one line of them (`.drop-mode`), in CSS pixels. */
+const TIP_HEIGHT = 18;
 /** How far from its end of the clip the handle of a fade `length` pixels long is drawn. */
 const fadeHandleAt = (length: number, dragged: boolean): number =>
   dragged ? length : Math.max(FADE_INSET, length);
@@ -695,6 +698,16 @@ export function Lanes({ lanes, height, width, live }: Props) {
   };
   /** The element the lanes scroll in when there are more of them than fit. */
   const body = (): HTMLElement | null => ref.current?.closest<HTMLElement>('.tl__body') ?? null;
+  /**
+   * Where the lanes are in the window, and how far down they are in view. While a step of a drag is
+   * carried out it is what it was at its beginning (`standing`): once the step has changed anything,
+   * the browser lays the whole page out anew for whoever asks.
+   */
+  const place = (): { at: DOMRect; cut: number } => ({
+    at: ref.current!.getBoundingClientRect(),
+    cut: body()?.getBoundingClientRect().bottom ?? Infinity,
+  });
+  const standing = useRef<ReturnType<typeof place> | null>(null);
   /** Take note of where the lanes stand, for when a track that was scrolled to is given up. */
   const noteScroll = () => {
     const el = body();
@@ -838,28 +851,28 @@ export function Lanes({ lanes, height, width, live }: Props) {
     { orReplaces, orInserts }: Partial<Pick<Landing, 'orReplaces' | 'orInserts'>> = {},
   ) => {
     const el = modeTip.current;
-    const r = ref.current?.getBoundingClientRect();
-    if (!el || !r) return;
+    if (!el || !ref.current) return;
     if (text === null || !at) {
       el.style.visibility = 'hidden';
       return;
     }
-    // Only what is another one: whatever is written here is laid out again before it can be measured.
+    const { at: r, cut } = standing.current ?? place();
+    // Only what is another one: whatever is written here is laid out again.
     if (el.textContent !== text) el.textContent = text;
     if (el.dataset.limit !== undefined) delete el.dataset.limit;
     const or = orReplaces ? 'overwrites' : orInserts ? 'inserts' : null;
     const key = or && `${isMac ? '⌘' : 'Ctrl'} ${or}`;
     if (key === null) delete el.dataset.or;
     else if (el.dataset.or !== key) el.dataset.or = key;
-    // To the right of the pointer, for as long as there is room for all of it.
-    const x = Math.min(at.clientX - r.left + 14, r.width - el.offsetWidth - 4);
+    // To the right of the pointer, for as long as there is room for all of it. How wide it is (100%)
+    // is the browser's to say when it draws it, and nothing that is asked for here.
+    const x = `min(${at.clientX - r.left + 14}px, ${r.width - 4}px - 100%)`;
     // Under it, or over it where the lanes are cut off just below: on the last one in view. What comes
     // from the library has its name under the pointer, which would lie over the words.
-    const cut = body()?.getBoundingClientRect().bottom ?? Infinity;
     const { payload } = useDrag.getState();
     const under = payload && payload.kind !== 'files' ? CARRIED_BELOW : 18;
-    const y = at.clientY + under + el.offsetHeight > cut ? -8 - el.offsetHeight : under;
-    el.style.transform = `translate3d(${x}px, ${at.clientY - r.top + y}px, 0)`;
+    const y = at.clientY + under + TIP_HEIGHT > cut ? -8 - TIP_HEIGHT : under;
+    el.style.transform = `translate3d(${x}, ${at.clientY - r.top + y}px, 0)`;
     el.style.visibility = 'visible';
   };
 
@@ -1073,10 +1086,11 @@ export function Lanes({ lanes, height, width, live }: Props) {
     const earliest = Math.min(...placements.map((m) => m.start));
     const by = landing.at === null ? 0 : landing.at - earliest;
     const goes = landing.placed?.find((m) => m.id === anchor.id)?.trackId ?? onto;
+    const shown = withCaptions(p, landing.edits, landing.spans);
     return {
       landing,
       // The lane of a new track shows for as long as the pointer is out there.
-      preview: extra ? [...extra.edits, ...landing.edits] : landing.edits,
+      preview: extra ? [...extra.edits, ...shown] : shown,
       // The track is only created if something actually landed on it, and a drop that finds no room
       // leaves nothing behind.
       commit: landing.refused
@@ -1408,7 +1422,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
           head: d.restore,
         });
         d.delta = clamp(Math.round(delta + s.adjust), range.min, range.max);
-        const edits = trimClips(p, d.ids, d.edge, d.delta, d.ripple);
+        const trimmed = trimClips(p, d.ids, d.edge, d.delta, d.ripple);
+        const edits = d.ripple ? withCaptions(p, trimmed, trimSpans(p, d.ids, d.edge, d.delta)) : trimmed;
         setPreview(edits, s.line);
         // Show the frame being cut to, like a trim monitor.
         const pv = ui().preview ?? p;
@@ -1569,11 +1584,13 @@ export function Lanes({ lanes, height, width, live }: Props) {
     if (lostHold()) return;
     // Some drags write as they go, and what they write is no news to them.
     judging.current = true;
+    standing.current = place();
     try {
       const how = dragTo(at);
       if (how !== 'none') scroller.track(at.clientX, how === 'both' ? at.clientY : null);
     } finally {
       judging.current = false;
+      standing.current = null;
     }
   };
 
@@ -1707,6 +1724,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
           const held = d.ripple && delta === 0 && d.wanted !== 0;
           const refused = held ? rippleTrim(p, d.ids, d.edge, d.wanted).refused : null;
           if (refused) toast(refused);
+          if (d.ripple) cmd.sayCaptionsGone(p);
           cmd.offerToClose(p);
         }
         if (!elsewhere && !d.roll) session.player?.seek(d.restore);
