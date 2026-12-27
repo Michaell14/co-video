@@ -70,14 +70,13 @@ export function Joined({ role }: { role: Exclude<Role, 'owner'> }) {
           onBlur={rename}
           onEnter={rename}
           ariaLabel="Your name"
-          style={{ width: 130, height: 24 }}
         />
       </label>
       <Button size="sm" variant="primary" onClick={(e) => end(e.currentTarget)}>
         Got it
       </Button>
       <span className="guiderow__more">
-        New to Tandem?{' '}
+        <span className="guiderow__ask">New to Tandem? </span>
         <button
           type="button"
           className="link"

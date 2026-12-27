@@ -358,6 +358,16 @@ test.describe('somebody who comes through a link', () => {
       );
       await expect(joined(theirs)).toContainText(`You are in Holiday film, shared by Mia. ${may}`);
       expect(await theirs.evaluate(() => document.activeElement === document.body)).toBe(true);
+      // What it says and asks takes one line, and on a phone the name, the button and the link share one.
+      await theirs.setViewportSize({ width: 1024, height: 600 });
+      await expect.poll(async () => (await joined(theirs).boundingBox())!.height).toBeLessThanOrEqual(36);
+      for (const width of [390, 360]) {
+        await theirs.setViewportSize({ width, height: 640 });
+        await expect.poll(async () => (await joined(theirs).boundingBox())!.height).toBeLessThanOrEqual(75);
+        const link = (await joined(theirs).getByRole('button', { name: 'See how it works' }).boundingBox())!;
+        expect(link.x + link.width).toBeLessThanOrEqual(width);
+      }
+      await theirs.setViewportSize({ width: 1440, height: 900 });
       await joined(theirs).getByRole('button', { name: 'See how it works' }).click();
       await expect(guide(theirs).getByRole('tab', { name: first, selected: true })).toBeVisible();
       await theirs.keyboard.press('Escape');

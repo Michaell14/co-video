@@ -32,9 +32,26 @@
   align-items: center;
   gap: 6px;
 }
+.guiderow__name .field {
+  /* On a phone it leaves the button and the link their place in the line. */
+  width: clamp(80px, 100cqw - 240px, 130px);
+  height: 24px;
+}
 .guiderow__more {
   margin-left: auto;
   padding-right: 6px;
+}
+/* Who joins is told in one line where the window has it, and in as few as it can be on a phone. The
+   link says what it is for without the question. */
+@container (max-width: 1200px) {
+  .guiderow__ask {
+    display: none;
+  }
+}
+@container (max-width: 960px) {
+  .guiderow__text {
+    flex: 1 0 100%;
+  }
 }
 /* What the marked step takes. It has a line to itself where there is no room beside the steps, and
    that goes by the width of the window alone: another step does not make the row higher. */
