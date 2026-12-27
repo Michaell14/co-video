@@ -35,8 +35,11 @@ const RETRY_DELAY_MS = 1000;
 const REPORT_AGAIN_MS = 10 * 60 * 1000;
 /** Compact once the log is larger than this. */
 export const COMPACT_LOG_BYTES = 1024 * 1024;
-/** How much is gone through at most in search of the next whole record of a damaged log. */
-const MAX_SEARCH_BYTES = 256 * 1024 * 1024;
+/**
+ * How much is gone through at most in search of the next whole record of a damaged log. Behind one
+ * large change, such as a version that was restored, it can take a gigabyte. This takes a second or two.
+ */
+const MAX_SEARCH_BYTES = 4 * 1024 ** 3;
 
 /** The files of a document hold more than the server is set up to load. */
 export class DocumentTooLargeError extends Error {

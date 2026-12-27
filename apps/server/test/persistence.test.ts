@@ -288,6 +288,40 @@ describe('DocStore', () => {
       expect(await damagedIn(dir)).toEqual([kept]);
     });
 
+    it('finds the changes behind a large one whose length is damaged', async () => {
+      // A project as it arrives when a version is restored. Its many numbers have small bytes in
+      // them, and each of those could be the beginning of the length of a large record.
+      const large = new Y.Doc();
+      large.transact(() => {
+        for (let i = 0; i < 2000; i++) {
+          const clip = new Y.Map();
+          large.getMap('clips').set(`clip_${i}`, clip);
+          const values = {
+            start: i * 1.24,
+            duration: 1.2333,
+            in: i / 7,
+            volume: 0.8,
+            x: 0,
+            y: 0.25,
+            scale: 1,
+          };
+          for (const [name, value] of Object.entries(values)) clip.set(name, value);
+          const points = Array.from({ length: 6 }, (_, k) => ({ t: k / 4, v: (i * k) / 13 }));
+          clip.set('keyframes', points);
+        }
+      });
+      const small = new Y.Doc();
+      small.getMap('m').set('behind it', true);
+      const log = encodeLogRecords([Y.encodeStateAsUpdate(large), Y.encodeStateAsUpdate(small)]);
+      log[0] ^= 0x40;
+      const dir = await tempDir();
+      await writeFile(join(dir, 'project.log'), log);
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { doc, store } = await openDoc(dir);
+      expect(keysOf(doc)).toEqual(['behind it']);
+      await store.close();
+    });
+
     it('looks for the next change only so long', async () => {
       const { dir, logPath, log } = await writtenByThree();
       // At every second place of this begins what could be a record of almost a megabyte.
