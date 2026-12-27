@@ -583,6 +583,21 @@ export function findFreeTrack(p: Project, kind: TrackKind, start: number, end: n
   return null;
 }
 
+/**
+ * The track with room over [start, end) for the sound of a shot: the one where the sounds of other
+ * shots are, so that the film's own sound stays together and apart from music that lies beside it, else
+ * any other (see `findFreeTrack`).
+ */
+export function freeForFilmSound(p: Project, start: number, end: number): Track | null {
+  const pictures = new Set<ID>();
+  for (const c of Object.values(p.clips)) if (c.type !== 'audio' && c.linkId) pictures.add(c.linkId);
+  const film = tracksOf(p).audio.filter((t) =>
+    clipsOnTrack(p, t.id).some((c) => !!c.linkId && pictures.has(c.linkId)),
+  );
+  const free = film.find((t) => !t.locked && isRegionFree(p, t.id, start, end));
+  return free ?? findFreeTrack(p, 'audio', start, end);
+}
+
 /** The order of a new track of `kind` that comes after all there are: on top of the picture, below the sound. */
 export function nextOrder(p: Project, kind: TrackKind): number {
   const list = kind === 'video' ? tracksOf(p).video : tracksOf(p).audio;
@@ -663,7 +678,8 @@ export function addAssetToTimeline(p: Project, asset: Asset, opts: AddAssetOptio
     );
   }
   if (wantAudio) {
-    const trackId = resolveTrack('audio', opts.audioTrackId);
+    const film = wantVideo ? freeForFilmSound(p, start, end)?.id : null;
+    const trackId = resolveTrack('audio', opts.audioTrackId ?? film);
     clips.push(
       makeClip('audio', trackId, {
         assetId: asset.id,

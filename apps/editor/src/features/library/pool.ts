@@ -6,10 +6,11 @@ import {
   clipEnd,
   everyClip,
   everySequence,
+  findFreeTrack,
+  freeForFilmSound,
   isRegionFree,
   MAIN,
   memoByRef,
-  tracksOf,
   type AddAssetOptions,
   type Asset,
   type Clip,
@@ -259,11 +260,9 @@ function layRows(on: Project, assets: readonly Asset[], from: Rows, named: RowTr
     const kind: TrackKind = run[0].type === 'audio' ? 'audio' : 'video';
     const start = Math.min(...run.map((c) => c.start));
     const end = Math.max(...run.map(clipEnd));
-    const { video, audio } = tracksOf(on);
-    const tracks = kind === 'video' ? video : audio;
-    const free = [...tracks.filter((t) => t.id === wish), ...tracks].find(
-      (t) => !t.locked && isRegionFree(on, t.id, start, end),
-    );
+    const wished = wish ? on.tracks[wish] : null;
+    if (wished?.kind === kind && !wished.locked && isRegionFree(on, wished.id, start, end)) return wished.id;
+    const free = kind === 'video' ? findFreeTrack(on, kind, start, end) : freeForFilmSound(on, start, end);
     if (free) return free.id;
     const made = addTrack(on, kind);
     edits.push(...made.edits);

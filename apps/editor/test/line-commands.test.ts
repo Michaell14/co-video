@@ -257,6 +257,26 @@ describe('a sound that is added by itself', () => {
     expect(tracksOf(store.get()).audio).toHaveLength(tracksOf(empty().get()).audio.length);
   });
 
+  it('has the track to itself after its end too, when the film was laid over it', () => {
+    const store = empty();
+    open(store);
+    cmd.addAsset(VOICE);
+    // Longer than the sound, so the last ones begin where there is room on its track again.
+    for (const add of [
+      () => cmd.addAsset(SHOT),
+      () => cmd.addAsset(SHOT),
+      () => cmd.addAssets([SHOT]),
+      () => {
+        ui().set({ sourceAsset: SHOT.id, sourceMarks: {}, selection: [] });
+        cmd.addFromSource('insert');
+        ui().set({ sourceAsset: null });
+      },
+    ])
+      add();
+    const row = ['shot 0-120', 'shot 120-240', 'shot 240-360', 'shot 360-480'];
+    expect([lane(store, 'V1'), lane(store, 'A1'), lane(store, 'A2')]).toEqual([row, ['voice 0-60'], row]);
+  });
+
   it('is a compound clip with nothing but sound in it as well', () => {
     const store = film();
     cmd.addAsset(VOICE, { frame: 0 });
