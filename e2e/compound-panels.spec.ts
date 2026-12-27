@@ -20,7 +20,7 @@ import {
   where,
   type Made,
 } from './compound-stage';
-import { importFixtures, newProject, noReloads, submenu, trackErrors } from './helpers';
+import { dockTab, importFixtures, newProject, noReloads, submenu, trackErrors } from './helpers';
 
 /**
  * The panels around the viewer while a compound clip is selected or open: the inspector's section
@@ -365,7 +365,7 @@ test.describe('a sound inside that is not heard outside', () => {
       t.cmd.addAsset(tone);
     });
     await expect(note).toHaveText(
-      'The clip you opened does not play this sound. Go back, right-click it and choose “Add its sound”.',
+      'The clip you opened does not play this sound. Go back, right-click it and choose “Compound clip”, then “Add its sound”.',
     );
     // What it says to do can be done from here, where the mixer is in the place of the inspector.
     await page.keyboard.press('u');
@@ -380,7 +380,7 @@ test.describe('a sound inside that is not heard outside', () => {
     // Opened by its name, through no clip, there is none to speak of.
     await page.keyboard.press('u');
     await inPage(page, (t, seq) => t.cmd.openSequence(seq), seq);
-    await expect(mixer.locator('.panel__title')).toContainText('inside');
+    await expect(mixer.locator('.panel__title')).toContainText('Inside');
     await expect(note).toHaveCount(0);
     await page.keyboard.press('u');
 
@@ -401,7 +401,7 @@ test.describe('a sound inside that is not heard outside', () => {
     await expect(inspector(page).locator('.insp__title')).toHaveText('Backdrop');
     await workspace(page, 'Audio');
     await inPage(page, (t, id) => t.cmd.openCompound(id), pic);
-    await expect(mixer.locator('.panel__title')).toContainText('inside');
+    await expect(mixer.locator('.panel__title')).toContainText('Inside');
     await expect(note).toHaveCount(0);
     // Two deep it is the clip on the timeline in between that it goes by.
     await page.keyboard.press('u');
@@ -445,13 +445,13 @@ test.describe('the panels while a compound clip is open', () => {
     await workspace(page, 'Audio');
     const mixer = page.locator('.panel', { has: page.locator('.mixer') });
     const strips = mixer.locator('.strip:not(.strip--master)');
-    await expect(mixer.locator('.panel__title')).toHaveText('Mixer');
+    await expect(mixer.locator('.panel__title')).toHaveCount(0);
     const onMain = await strips.count();
     const tracks = Object.values((await root(page)).tracks).filter((t) => t.kind === 'audio');
     expect(onMain).toBe(tracks.length);
 
     await inPage(page, (t, id) => t.cmd.openCompound(id), made.pic);
-    await expect(mixer.locator('.panel__title')).toHaveText('Mixer — inside “Opening”');
+    await expect(mixer.locator('.panel__title')).toHaveText('Inside “Opening”');
     await expect(strips).toHaveCount(1);
     // A fader in here is that of the track inside.
     await strips.getByRole('button', { name: /^Mute/ }).click();
@@ -460,12 +460,12 @@ test.describe('the panels while a compound clip is open', () => {
     expect(Object.values((await root(page)).tracks).some((t) => t.muted)).toBe(false);
     await strips.getByRole('button', { name: /^Mute/ }).click();
     await page.keyboard.press('u');
-    await expect(mixer.locator('.panel__title')).toHaveText('Mixer');
+    await expect(mixer.locator('.panel__title')).toHaveCount(0);
     await expect(strips).toHaveCount(onMain);
 
     // One without sound has no strips, which is said; the output is still metered.
     await inPage(page, (t, id) => t.cmd.openCompound(id), silent.pic);
-    await expect(mixer.locator('.panel__title')).toHaveText('Mixer — inside “Backdrop”');
+    await expect(mixer.locator('.panel__title')).toHaveText('Inside “Backdrop”');
     await expect(strips).toHaveCount(0);
     await expect(mixer.locator('.empty')).toContainText('No sound in here');
     await expect(mixer.getByText('Master')).toBeVisible();
@@ -476,7 +476,7 @@ test.describe('the panels while a compound clip is open', () => {
     const errors = trackErrors(page);
     await localProject(page);
     const { seq, pic } = await stage(page);
-    await page.locator('.topbar').getByRole('button', { name: 'Comments' }).click();
+    await dockTab(page, 'Comments').click();
     const box = page.locator('.composer textarea');
     const card = (text: string) => page.locator('.comment', { hasText: text });
     const post = page.locator('.composer').getByRole('button', { name: 'Comment', exact: true });

@@ -112,7 +112,6 @@ import {
   type Player,
 } from '@tandem/engine';
 import { navigate } from '../App';
-import { fitPanels, windowSize } from '../features/editor/layout';
 import { importReports, type Refused } from '../features/library/importReport';
 import { filesLoad, pictureEnd, placeAssets, sorted, soundAlone } from '../features/library/pool';
 import { shapeFor } from '../features/library/titles';
@@ -171,6 +170,7 @@ import { driftOf, syncEdits, type SyncHow } from './inSync';
 import { lookTargets } from './looks';
 import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
 import { endsPair, glanceAtPair, neighboursPair } from './pair';
+import { panelCommands } from './panelCommands';
 import { doubtful, effectNotice, NO_CLIP_FOR_EFFECT, pictureCommands } from './pictureCommands';
 import { patchClips } from './props';
 import { say } from './said';
@@ -762,14 +762,6 @@ async function measureClip(s: Session, clip: Clip, p: Project): Promise<Loudness
 }
 
 /**
- * Make room for the side panel a command is about to use. In a window too small for a column of
- * comments they stand in for one of the side panels, and give that column back when it is asked for.
- */
-export function uncover(side: 'left' | 'right'): void {
-  if (fitPanels(ui(), windowSize()).comments === side) ui().set({ commentsOpen: false });
-}
-
-/**
  * Focus the inspector's text field for `clipId` and select what is in it. The inspector draws the
  * field after the selection has changed (and only in an open section), so this looks again over
  * the next few frames and gives up if the selection has moved on by then.
@@ -973,12 +965,14 @@ function endTake(t: Take, finished: Promise<Blob | null>, broke: Error | null): 
 export const MEDIA_ACCEPT = 'video/*,audio/*,image/*,.mkv,.mov,.ts,.cube,.srt,.vtt';
 
 export const cmd = {
+  // Which panels are open, and how large they are.
+  ...panelCommands(session),
   // The shape of the picture and what lies over it.
   ...pictureCommands({
     editing,
     session,
     frame,
-    uncover,
+    showPanel: (tab) => cmd.showPanel(tab),
     locked: LOCKED_TRACK,
     sayWithUndo: (text) => {
       cmd.sayWithUndo(text);
@@ -1353,7 +1347,7 @@ export const cmd = {
     // Only the colour workspace has no library; the audio one keeps its mixer.
     const workspace = ui().workspace === 'color' ? 'edit' : ui().workspace;
     ui().set({ workspace, libraryTab: 'media', revealAsset: { id: clip.assetId, mark: true } });
-    uncover('left');
+    cmd.showPanel('library');
   },
 
   // ─────────────────────────────────────────────────────────── selection ──
@@ -2090,7 +2084,7 @@ export const cmd = {
         ui().set({ typing: { clip: clip.id, at } });
         return;
       }
-      uncover('right');
+      cmd.showPanel('main');
       // The key that asked for the title is still down when the field takes the keyboard, and has
       // done its work: held, it types nothing over the text that is selected there.
       spendKeys();

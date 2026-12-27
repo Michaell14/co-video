@@ -14,7 +14,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { formatTimecode, parseTimecode, sequenceEnd, type ProjectSettings } from '@tandem/core';
 import type { Player, PlayerState } from '@tandem/engine';
 import {
@@ -30,6 +30,8 @@ import { useOpenFile, useSeenPlayer } from '../../state/seen';
 import { shortcutOf } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
 import { IconButton, MenuButton, offProps, offTip, Slider, tip, type MenuEntry } from '../../ui/core';
+import { canBeWhole, windowSize } from '../editor/arrange';
+import { isPhone } from '../share/device';
 
 /**
  * The widest viewer, in CSS pixels, whose transport bar has no room beside the mute button for the
@@ -136,6 +138,11 @@ function buttonsFor({ playing, loop, range }: PlayerState, overFile: boolean): T
   ];
 }
 
+const onResize = (fn: () => void): (() => void) => {
+  window.addEventListener('resize', fn);
+  return () => window.removeEventListener('resize', fn);
+};
+
 /** The row under the picture. There is one, and it is for the picture that is seen. */
 export function Transport() {
   const session = useSession();
@@ -156,6 +163,8 @@ export function Transport() {
   const showSafe = useUI((s) => s.showSafeAreas);
   const showGrid = useUI((s) => s.showGrid);
   const showStats = useUI((s) => s.showStats);
+  const fullHeight = useUI((s) => s.fullHeight);
+  const offersWhole = useSyncExternalStore(onResize, () => canBeWhole(windowSize(), line, isPhone()));
   const set = useUI((s) => s.set);
   const stepSound = useUI((s) => s.stepSound);
   const rate = state.playing && state.rate !== 1 ? speedOf(state.rate) : null;
@@ -179,6 +188,12 @@ export function Transport() {
       label: 'Performance stats',
       checked: showStats,
       onSelect: () => set({ showStats: !showStats }),
+    },
+    // Where an upright film would stand elsewhere with it. Anywhere else there is nothing to choose.
+    offersWhole && {
+      label: 'Whole height for the picture',
+      checked: fullHeight,
+      onSelect: () => set({ fullHeight: !fullHeight }),
     },
     'separator',
   ];

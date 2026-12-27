@@ -211,11 +211,11 @@ test.describe('sharing and review', () => {
     await comment(page, 'Hold the title a little longer').getByRole('button', { name: 'Delete' }).click();
     await expect(theirCard).toHaveCount(0);
 
-    // The guest resolves it: it leaves the owner's list and is kept, whole, under Resolved.
+    // The guest resolves it: it leaves the owner's list, and is there, whole, with those that are resolved.
     await comment(guest, 'Trim this shot').getByRole('button', { name: 'Resolve' }).click();
     await expect(comment(page, 'Trim this shot')).toHaveCount(0);
     await expect(page.locator('.comments')).toContainText('All caught up');
-    await page.getByRole('button', { name: 'Resolved', exact: true }).click();
+    await page.getByRole('button', { name: 'Show resolved' }).click();
     await expect(page.locator('.comment--resolved', { hasText: 'Trim this shot' })).toBeVisible();
     await expect(page.locator('.comment--resolved .comment__reply')).toContainText('Done');
 

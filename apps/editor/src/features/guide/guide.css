@@ -108,14 +108,8 @@
   background: var(--accent);
   color: var(--accent-ink);
 }
-@container (max-width: 1200px) {
-  .guiderow__how {
-    flex-basis: calc(100% - 60px);
-    justify-content: flex-start;
-  }
-}
 /* A window too narrow for six names has the numbers, and the name of the step it explains. */
-@container (max-width: 760px) {
+@container (max-width: 1200px) {
   .first__step {
     padding: 0 5px;
   }
@@ -125,6 +119,22 @@
     height: 1px;
     overflow: hidden;
     clip: rect(0 0 0 0);
+  }
+  .first ~ .guiderow__how {
+    flex-basis: 0;
+  }
+}
+/* The row takes its height from the picture, so it stays one line for as long as the longest of its
+   sentences fits beside the steps. What the row is called is said to a screen reader all the same. */
+@container (max-width: 1000px) {
+  .guiderow__title:has(+ .first) {
+    display: none;
+  }
+}
+@container (max-width: 855px) {
+  .first ~ .guiderow__how {
+    flex-basis: calc(100% - 60px);
+    justify-content: flex-start;
   }
   .guiderow__more {
     margin-left: 0;

@@ -275,6 +275,7 @@ export const WORDS: Record<string, string> = {
   'cmd:reveal-in-pool': 'media pool, find file, source file, original file, where is the file',
   'cmd:full-screen': 'fullscreen, large preview, watch, cinema, big picture',
   'cmd:markers-follow': 'markers follow the edits, move markers, comments move, lock markers',
+  'cmd:reset-panels': 'layout, window, default, arrangement, panels back, small, large',
   'cmd:zoom-fit': 'see everything, show all, overview, zoom to fit, whole timeline',
   'cmd:paste-attrs': 'copy effects, copy look, same settings, apply to others, copy filter',
   'cmd:choose-attrs': 'copy effects, copy look, only some settings, apply to others',

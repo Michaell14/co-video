@@ -1,5 +1,5 @@
 /** The tiles of the library: how one is dragged and pressed, and how the keyboard goes through a grid of them. */
-import { useLayoutEffect, useRef, type HTMLAttributes, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { hideTip } from '../../ui/core';
 import { beginDrag, type DragPayload } from '../../ui/dnd';
 import { usingKeyboard } from '../../ui/layers';
@@ -37,6 +37,7 @@ export function TileGrid({
   children,
   onSpace,
   onKeyDown,
+  box,
   ...rest
 }: {
   className: string;
@@ -48,8 +49,11 @@ export function TileGrid({
    * while the tile that has the focus only kept it from a click.
    */
   onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>, worked: boolean) => void;
-} & Pick<HTMLAttributes<HTMLDivElement>, 'role' | 'aria-label' | 'aria-multiselectable'>) {
-  const grid = useRef<HTMLDivElement>(null);
+  /** The grid itself, for whoever has to do with how far down it is scrolled. */
+  box?: RefObject<HTMLDivElement | null>;
+} & Pick<HTMLAttributes<HTMLDivElement>, 'role' | 'aria-label' | 'aria-multiselectable' | 'onScroll'>) {
+  const own = useRef<HTMLDivElement>(null);
+  const grid = box ?? own;
   const stop = useRef<HTMLElement | null>(null);
   const space = useRef(onSpace);
   useLayoutEffect(() => {

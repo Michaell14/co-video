@@ -162,6 +162,9 @@ at the same time.
   makes it do so: the clips cut to fill it, or each whole on a soft, larger copy of itself. Titles
   that would hang over the edge are made to fit, and go back to what they were with the frame. The
   first clip of a project offers its own shape
+- **The picture is shown as large as the window allows.** The panels share out what it leaves, an
+  upright film has the whole height of the window at the right, and in a small window the panels
+  become tabs. Every size can be set by hand, and is kept for each workspace
 - **Keyframes on every numeric property** — transform, opacity, crop, volume, pan and every effect
   parameter — with linear, hold, ease-in, ease-out or ease-in-out interpolation chosen per keyframe.
   The keyframes of a selected clip are marked on it in the timeline, where they can be dragged, and
@@ -380,8 +383,10 @@ at the same time.
 - Time-coded comments with replies and resolve. A comment stays on its shot when the cut is
   rippled: whoever makes the edit moves it, for everyone, and undoing the edit brings it back.
   Deleting one can be undone from its notice or with Ctrl+Z right after it, replies and all, and asks
-  first when others have replied. What you are writing is kept until the tab is closed, also when the
-  panel is, or when the comment you are replying to is deleted meanwhile
+  first when others have replied. What you are writing is kept until the tab of the browser is
+  closed, also when you go to another panel, or when the comment you are replying to is deleted
+  meanwhile. Comments are a tab beside the inspector, in every workspace, and its number says how
+  many are new to you
 - Share links with **editor**, **commenter** and **viewer** roles, enforced by the server. For
   someone who may not edit, the inspector, the colour page and the mixer say “Read only”, and their
   controls and the timeline's editing buttons are out of reach. What they select is outlined in the
@@ -614,7 +619,8 @@ The rest of the editor is within reach of the keyboard as well:
   `Page Up` and `Page Down`, to either end with `Home` and `End`, and back to its default with
   `Delete` or `Backspace`. A run of presses is one undo step. The colour wheels, the points of a
   curve, the tonal zones and the mixer's faders take the same keys. The splitters between the
-  panels are stops for `Tab` as well, and move with the arrows, the page keys, `Home` and `End`
+  panels are stops for `Tab` as well, and move with the arrows, the page keys, `Home` and `End`.
+  `Enter` or a double-click gives a panel the size back that suits the window
 - The volume points of a track are made and gone through in the menu of its fader (`Shift+F10` on
   it), and the fader sets the one at the playhead. `Delete` removes the point that is selected. A
   crossfade is made with `Shift+D` and taken off in the menu of its clip

@@ -1604,6 +1604,16 @@ function useListButton(
   useEffect(() => {
     if (!open && document.activeElement !== button.current) pressed.current = false;
   }, [button, open]);
+  // A dialog that the list has opened and the pointer has closed hands the focus back: no key has asked
+  // for it. React does not tell of that, because it happens while a layer is taken out of the page.
+  useEffect(() => {
+    const el = button.current;
+    const onFocus = (): void => {
+      if (!usingKeyboard()) pressed.current = true;
+    };
+    el?.addEventListener('focus', onFocus);
+    return () => el?.removeEventListener('focus', onFocus);
+  }, [button]);
   return {
     onPointerDown: () => {
       pressed.current = true;

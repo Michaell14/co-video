@@ -1544,10 +1544,25 @@ when it starts.
   timelines that show it. The picture is marked there instead (`missesSound`), and “Add its sound”
   (`addCompoundSound`) makes the sound clip on a track with room. Neither happens when the sound
   plays already, unlinked or inside another compound clip, because it would then be heard twice.
-- **Panel sizes are preferences.** The widths and heights a person drags are stored as they set
-  them and fitted to the window each time it is laid out (`features/editor/layout.ts`), so a layout
-  made on a large monitor still shows every panel on a laptop and comes back when the window grows.
-  The track heights set by someone who may not edit are kept the same way, per project
+- **The window decides how large the panels are, and a splitter overrules it.** `arrange`
+  (`features/editor/arrange.ts`) works out from the window, the shape of the film and the workspace
+  where each panel stands and how large it is: a pure function, so every size can be tested without
+  a browser. It has five forms: three columns (`three`), an upright film over the whole height at
+  the right (`tall`), two columns with the library as a tab (`two`), and for very small windows and
+  phones one panel at a time under or beside the picture (`one`, `beside`). Which form it is goes by
+  the window and the film alone, never by a splitter or a workspace. What a person drags is stored
+  as they set it, per form and workspace (`panels` in `state/ui.ts`), and fitted to the window each
+  time, so sizes made on a large monitor still show every panel on a laptop and come back when the
+  window grows; whatever was not dragged goes on following the window. The page has one grid for all
+  forms (`gridOf`), and the viewer and the timeline keep their elements from one form to the next,
+  so the player plays on while a window is made smaller.
+- **The right-hand column has tabs** (`Dock.tsx`, `dockTabs.ts`): the panel the workspace is for and
+  the comments, and in small windows the library and the timeline as well. Only the open tab is
+  drawn. What has to outlast that is kept elsewhere: how far a panel was scrolled in `places.ts`, a
+  begun comment in the drafts of the session, the zoom of the timeline in `state/ui.ts`. Commands
+  open a tab with `cmd.showPanel`, never by setting the state themselves. Which comments somebody
+  has seen is kept on their device (`features/collab/unread.ts`), since nobody else needs to know.
+- **The track heights of someone who may not edit are preferences** as well, per project
   (`laneHeights` in `state/ui.ts`); an editor's are part of the project. They leave with a project
   deleted from the device (`forgetLaneHeights`, called by `deleteLocalProject`), from storage at
   once, since the next save keeps what it finds stored for projects its tab did not size.

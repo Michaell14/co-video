@@ -562,7 +562,7 @@ textarea.title-edit::selection {
   }
 }
 @container (max-width: 500px) {
-  .transport__right > :not(:last-child) {
+  .transport__right > .btn {
     display: none;
   }
 }
@@ -588,15 +588,20 @@ textarea.title-edit::selection {
     justify-content: space-between;
   }
 }
-/* Narrower than the buttons and a timecode side by side: the buttons get the row to themselves. */
+/* The timecode is worth more there than the options of the view. */
+@container (min-width: 361px) and (max-width: 389px) {
+  .transport__right > .icon-btn:not(:last-child) {
+    display: none;
+  }
+}
+/* Narrower than the buttons and a timecode side by side: the timecode goes, and the buttons are in the
+   middle again. What is chosen for the view can be chosen nowhere else, so it stays. */
 @container (max-width: 360px) {
   .transport {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
     justify-content: normal;
-    justify-items: center;
   }
-  .transport__left,
-  .transport__right {
+  .transport__left > * {
     display: none;
   }
 }

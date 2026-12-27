@@ -160,7 +160,7 @@
 /* Media pool */
 .pool__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
   gap: 8px;
   /* The focus ring of a tile in the first row needs these four pixels. */
   padding: 4px var(--panel-pad, 10px) 12px;
@@ -393,6 +393,15 @@
 .asset__meta span {
   margin-left: auto;
 }
+/* What a file is says more than how much room it takes: under a narrow picture that has the line. */
+:is(.asset, .compound) {
+  container: tile / inline-size;
+}
+@container tile (max-width: 135px) {
+  .asset__meta.mono span {
+    display: none;
+  }
+}
 
 /* Between the compound clips of the pool and its files. */
 .pool__head {
@@ -465,7 +474,7 @@
 /* Titles */
 .presets {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
   gap: 8px;
 }
 /*

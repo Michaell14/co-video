@@ -25,6 +25,7 @@ import { TEXT_PRESETS } from '../src/features/library/titles';
 import { cmd, LOCKED_TRACK } from '../src/state/commands';
 import { NO_CLIP_FOR_EFFECT, NO_CLIP_FOR_LOOK } from '../src/state/pictureCommands';
 import { rowTargets, type RowName } from '../src/state/rows';
+import { noteForm } from '../src/features/editor/dockTabs';
 import { useUI } from '../src/state/ui';
 import { toast, type ToastAction } from '../src/ui/core';
 import { staged, storeOf } from './compound-stage';
@@ -562,16 +563,20 @@ describe('looks', () => {
   });
 
   it('are browsed from any workspace, with all of them to be seen', () => {
-    vi.stubGlobal('window', { innerWidth: 1366, innerHeight: 650 });
     open(film());
     useUI.getState().set({ workspace: 'color', librarySearch: 'spin', libraryTab: 'effects' });
     cmd.openLibrary('looks');
     expect(useUI.getState()).toMatchObject({ workspace: 'edit', librarySearch: '', libraryTab: 'looks' });
     useUI.getState().set({ workspace: 'audio' });
-    // In a small window the comments stand where the library is asked for.
-    useUI.getState().set({ commentsOpen: true });
+    // Beside the comments the library has a place of its own.
+    useUI.getState().set({ dock: 'comments' });
     cmd.openLibrary('effects');
-    expect(useUI.getState()).toMatchObject({ workspace: 'audio', commentsOpen: false });
+    expect(useUI.getState()).toMatchObject({ workspace: 'audio', dock: 'comments' });
+    // In a small window it is a tab in the same column.
+    noteForm('two');
+    cmd.openLibrary('effects');
+    expect(useUI.getState()).toMatchObject({ workspace: 'audio', dock: 'library' });
+    noteForm('three');
   });
 });
 
@@ -718,12 +723,12 @@ describe('a row of the inspector that is asked for by name', () => {
     expect(said()).toEqual(['Select a video or a picture to crop it.']);
     // The inspector shows the transition that is selected and not the clip, and gives way to comments.
     const between = { clipId: 'one', side: 'in' } as const;
-    useUI.getState().set({ selection: ['one'], selectedTransition: between, commentsOpen: true });
+    useUI.getState().set({ selection: ['one'], selectedTransition: between, dock: 'comments' });
     cmd.showRow('cropL');
     expect(useUI.getState()).toMatchObject({
       selection: ['one'],
       selectedTransition: null,
-      commentsOpen: false,
+      dock: 'main',
     });
     const locked = film([{ op: 'updateTrack', id: 'v1', patch: { locked: true } }]);
     open(storeOf(locked), 10);

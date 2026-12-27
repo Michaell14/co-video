@@ -310,8 +310,7 @@ export function Scopes() {
   return (
     <>
       <div className="panel__head">
-        <Activity size={14} style={{ marginLeft: 8, color: 'var(--fg-3)' }} />
-        <div className="panel__title">Scopes</div>
+        <div className="panel__title panel__title--tab">Scopes</div>
         {hdr && <span className="badge badge--amber">PQ nits</span>}
         <span className="panel__spacer" />
         <MenuButton

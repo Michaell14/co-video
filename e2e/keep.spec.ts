@@ -7,7 +7,7 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
-import { FIXTURES, importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import { dockTab, FIXTURES, importFixtures, newProject, noReloads, trackErrors } from './helpers';
 import { cutWire, joins, mendWire, noticed, owner, watchNotices } from './people';
 
 const toast = (page: Page, text: string) => page.locator('.toast', { hasText: text }).last();
@@ -828,7 +828,7 @@ test.describe('a device that does not do its part', () => {
     await addTitle(page, 'Only in this tab');
     await expect(conn(page)).toHaveText('Not saved on this device');
     const comment = page.getByRole('region', { name: 'Comments', exact: true }).locator('textarea');
-    await page.locator('.topbar').getByRole('button', { name: 'Comments' }).click();
+    await dockTab(page, 'Comments').click();
     await comment.fill('Half a comment');
     isThere = true;
     await other.evaluate(async () => {
@@ -840,8 +840,7 @@ test.describe('a device that does not do its part', () => {
     for (const tab of [page, other])
       await expect.poll(() => titles(tab)).toEqual(['Only in this tab', 'Stored']);
     // What was being written goes along as well.
-    if (!(await comment.isVisible()))
-      await page.locator('.topbar').getByRole('button', { name: 'Comments' }).click();
+    if (!(await comment.isVisible())) await dockTab(page, 'Comments').click();
     await expect(comment).toHaveValue('Half a comment');
   });
 

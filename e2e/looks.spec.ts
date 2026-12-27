@@ -850,7 +850,10 @@ test.describe('library', () => {
     await newProject(page);
     const names = ['Media', 'Titles', 'Looks', 'Effects', 'Transitions'];
     for (const width of [220, 240, 320, 420]) {
-      await page.evaluate((leftWidth) => (window as any).tandem.ui.getState().set({ leftWidth }), width);
+      await page.evaluate(
+        (left) => (window as any).tandem.ui.getState().set({ panels: { 'edit-left': left } }),
+        width,
+      );
       for (const name of names) {
         await tab(page, name).click();
         const head = (await page.locator('.panel__head', { has: tab(page, 'Media') }).boundingBox())!;
@@ -862,7 +865,7 @@ test.describe('library', () => {
       }
     }
     // At the width it has in the beginning the kinds of transitions take one row of a low window.
-    await page.evaluate(() => (window as any).tandem.ui.getState().set({ leftWidth: 320 }));
+    await page.evaluate(() => (window as any).tandem.ui.getState().set({ panels: {} }));
     const kinds = page.locator('.lib__scroll > .chips > .chip');
     await expect(kinds).toHaveText(['All', 'Dissolve', 'Wipe', 'Motion', 'Stylise', 'Sound']);
     const tops = await kinds.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().top));

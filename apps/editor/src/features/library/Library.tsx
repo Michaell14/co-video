@@ -52,7 +52,7 @@ import { cmd } from '../../state/commands';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { commit } from '../../state/props';
 import { shownBy } from '../../state/sequences';
-import { POOL_SORTS, useUI, type LibraryTab, type PoolSort } from '../../state/ui';
+import { POOL_SORTS, useUI, type LibraryTab, type PoolKind, type PoolSort } from '../../state/ui';
 import { whyNoEdit } from '../../state/why';
 import { confirm } from '../../ui/confirm';
 import {
@@ -68,6 +68,7 @@ import {
 } from '../../ui/core';
 import { beginDrag, useDrag } from '../../ui/dnd';
 import { handFocus } from '../../ui/layers';
+import { usePlace } from '../editor/places';
 import { onTabListKey } from '../editor/tabs';
 import type { TimelineMedia } from '../timeline/mediaCache';
 import { holds } from '../search/find';
@@ -316,8 +317,8 @@ function MediaPool() {
   const refused = whyNoEdit(useSessionMeta());
   const mayEdit = session.canEdit;
   const assets = useProject((p) => p.assets);
-  const [query, setQuery] = useState('');
-  const [chosenKind, setFilter] = useState<'all' | Asset['kind'] | 'compound'>('all');
+  const query = useUI((s) => s.poolSearch);
+  const chosenKind = useUI((s) => s.poolKind);
   const reveal = useUI((s) => s.revealAsset);
   const selection = useUI((s) => s.poolSelection);
   const [revealed, setRevealed] = useState<{ id: ID; mark: boolean } | null>(null);
@@ -338,6 +339,7 @@ function MediaPool() {
   const foldedAway = useUI((s) => s.compoundsFolded);
   // The compound clip that is selected in the pool: one at a time, and none beside selected files.
   const [chosen, setChosen] = useState<ID | null>(null);
+  const place = usePlace<HTMLDivElement>('pool', `${session.id} ${query}`);
   const [knownCompounds] = useState(() => new Set(compounds.map((c) => c.seq)));
   useEffect(() => {
     for (const c of compounds) knownCompounds.add(c.seq);
@@ -529,6 +531,8 @@ function MediaPool() {
       ) : (
         <TileGrid
           className="pool__grid"
+          box={place.ref}
+          onScroll={place.onScroll}
           role="grid"
           aria-label="Media"
           aria-multiselectable
@@ -667,6 +671,10 @@ const SORT_NAMES: Record<PoolSort, string> = {
 
 /** How long a revealed card stays marked; the same as its animation in library.css. */
 const REVEAL_MS = 1600;
+
+// Kept outside the pool, which is not drawn while another tab is open.
+const setQuery = (poolSearch: string): void => useUI.getState().set({ poolSearch });
+const setFilter = (poolKind: PoolKind): void => useUI.getState().set({ poolKind });
 
 /** What is not as it should be with the file of a card itself, in one line: see `fileNotice`. */
 const flawOf = (media: TimelineMedia, asset: Asset): string | null =>

@@ -114,7 +114,9 @@
   justify-content: center;
   gap: 8px;
   flex: 1;
-  min-height: 150px;
+  /* The least at which a fader can still be set well. It lets the buttons under it be seen in a
+     window of 650 px. */
+  min-height: 140px;
   transition: opacity var(--dur-2) ease;
 }
 .strip__fader {

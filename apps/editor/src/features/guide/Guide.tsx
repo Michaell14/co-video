@@ -240,7 +240,7 @@ function Together() {
           <Kbd keys="mod+z" /> takes back what you did yourself, never what somebody else did.
         </li>
         <li>
-          To say something about a moment, press the speech bubble at the top right and write a comment.
+          To say something about a moment, press <b>Comments</b> and write what you think.
         </li>
       </ul>
     </>

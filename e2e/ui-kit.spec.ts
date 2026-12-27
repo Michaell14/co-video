@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { chooserOnKey, newProject } from './helpers';
+import { chooserOnKey, dockTab, newProject } from './helpers';
 
 /**
  * The building blocks every panel is made of: dialogs, menus, selects, fields, sliders, tooltips,
@@ -518,7 +518,7 @@ test.describe('menus and selects', () => {
 
     // A menu button likewise, also when its entry opened a dialog that the pointer closed.
     await page.getByRole('button', { name: 'Viewer zoom' }).click();
-    await page.getByRole('menuitem').first().click();
+    await page.getByRole('menuitemradio').first().click();
     await expect(menu).toHaveCount(0);
     await page.keyboard.press('ArrowDown');
     await expect.poll(() => frame(page)).toBeGreaterThan(at);
@@ -768,7 +768,7 @@ test.describe('fields', () => {
     await expect(sheet).toHaveCount(0);
 
     // A tip goes when the window says that everything in it has scrolled.
-    await page.getByRole('button', { name: 'Comments', exact: true }).hover();
+    await page.getByRole('button', { name: 'Add marker', exact: true }).hover();
     await expect(page.getByRole('tooltip')).toBeVisible();
     await toWindow('scroll');
     await expect(page.getByRole('tooltip')).toHaveCount(0);
@@ -1026,7 +1026,7 @@ test.describe('names', () => {
       .locator('.topbar .seg__thumb')
       .evaluate((el) => getComputedStyle(el).transitionDuration.split(',').map(parseFloat));
     expect(Math.max(...slide)).toBeLessThanOrEqual(0.2);
-    await page.evaluate(() => (window as any).tandem.ui.getState().set({ commentsOpen: true }));
+    await page.evaluate(() => (window as any).tandem.ui.getState().set({ dock: 'comments' }));
     const composer = page.locator('.composer textarea');
     expect(await edgeContrast(composer)).toBeGreaterThanOrEqual(3);
     // With the keyboard in it, an empty field still shows the accent like any other.
@@ -1400,6 +1400,8 @@ test.describe('tooltips', () => {
     for (const target of targets) {
       await page.mouse.move(viewport.width / 2, viewport.height / 2);
       await expect(tooltip).toHaveCount(0);
+      // Coming into view under the pointer would be scrolling, and that takes a tooltip away.
+      await target.scrollIntoViewIfNeeded();
       await target.hover();
       await expect(tooltip).toBeVisible();
       // Measured where it comes to rest, after the entrance animation.
@@ -2117,6 +2119,8 @@ test.describe('buttons that are off', () => {
       await expect(tooltip).toBeVisible();
       await page.mouse.move(700, 300);
       await expect(tooltip).toHaveCount(0);
+      // It has the focus from the press. The keyboard comes to it from somewhere else.
+      await button.blur();
       await page.keyboard.press('Shift');
       await button.focus();
       await expect(tooltip).toHaveText(`${called}${why}`);
@@ -2136,9 +2140,12 @@ test.describe('buttons that are off', () => {
 
   test('of the grade say what is missing on the clip', async ({ page }) => {
     await sample(page);
-    await page.evaluate(() =>
-      (window as any).tandem.ui.getState().set({ workspace: 'color', selection: [] }),
-    );
+    // Without a selection it is the clip at the playhead that is graded: there is none after the end.
+    await page.evaluate(() => {
+      const { cmd, ui } = (window as any).tandem;
+      ui.getState().set({ workspace: 'color', selection: [] });
+      cmd.seek(9999);
+    });
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     await expect(button('Copy grade')).toHaveAttribute('aria-description', 'Select a clip first.');
     // The third shot is the one that has neither a grade nor a look.
@@ -2664,9 +2671,9 @@ test.describe('comments', () => {
       const by = { authorId: me.id, authorName: 'Ada Lovelace', authorColor: me.color };
       session.review.add({ frame: 30, text: 'Hold this shot longer', x: null, y: null, ...by });
       session.review.update(session.review.get()[0].id, { resolved: true });
-      ui.getState().set({ commentsOpen: true });
+      ui.getState().set({ dock: 'comments' });
     });
-    await page.locator('.chip', { hasText: 'Resolved' }).click();
+    await page.getByRole('button', { name: 'Show resolved' }).click();
     const comment = page.locator('.comment--resolved');
     await expect(comment).toBeVisible();
     await expect(comment.getByRole('img', { name: 'Resolved' })).toBeVisible();
@@ -2689,7 +2696,7 @@ test.describe('comments', () => {
     await sample(page);
     await page.evaluate(() => {
       const { cmd, ui } = (window as any).tandem;
-      ui.getState().set({ commentsOpen: true });
+      ui.getState().set({ dock: 'comments' });
       cmd.seek(30);
     });
     const playing = () => page.evaluate(() => (window as any).tandem.session.player.getState().playing);
@@ -2757,7 +2764,7 @@ test.describe('comments', () => {
       const me = session.getMeta().user;
       const by = { authorId: me.id, authorName: me.name, authorColor: me.color, x: null, y: null };
       for (let i = 0; i < 12; i++) session.review.add({ frame: 200 + i * 10, text: `Note ${i}`, ...by });
-      ui.getState().set({ commentsOpen: true });
+      ui.getState().set({ dock: 'comments' });
     });
     const cards = page.locator('.comment');
     await expect(cards).toHaveCount(12);
@@ -2794,8 +2801,7 @@ test.describe('comments', () => {
 
   test('a note posted from its button leaves the keyboard at the box, for the next one', async ({ page }) => {
     await sample(page);
-    await page.locator('.topbar').getByRole('button', { name: 'Comments' }).focus();
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+C');
     const box = page.getByRole('textbox', { name: 'Comment at the playhead' });
     const post = page.locator('.composer').getByRole('button', { name: 'Comment' });
     await expect(post).toBeDisabled();
@@ -2820,7 +2826,7 @@ test.describe('comments', () => {
     await expect(box).not.toBeFocused();
   });
 
-  test('closing the panel or removing a comment from the keyboard hands the keyboard on', async ({
+  test('leaving the panel or removing a comment from the keyboard hands the keyboard on', async ({
     page,
   }) => {
     await sample(page);
@@ -2832,9 +2838,7 @@ test.describe('comments', () => {
         session.review.add({ frame: 30 * (i + 1), text, ...by });
       }
     });
-    const toggle = page.locator('.topbar').getByRole('button', { name: 'Comments' });
-    await toggle.focus();
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+C');
     const cards = page.locator('.comment');
     await expect(cards).toHaveCount(3);
     /** The comment the focused control belongs to. */
@@ -2869,14 +2873,17 @@ test.describe('comments', () => {
     await expect(cards).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'Comment at the playhead' })).toBeFocused();
 
-    // Closing the panel: back to the button that opens it.
-    await page.getByRole('button', { name: 'Close comments' }).focus();
-    await page.keyboard.press('Enter');
+    // Away from the panel with the arrow keys, and back: the keyboard stays at the tabs.
+    await page.getByRole('button', { name: 'Show resolved' }).focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(dockTab(page, 'Comments')).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
     await expect(page.locator('.composer')).toHaveCount(0);
-    await expect(toggle).toBeFocused();
+    await expect(dockTab(page, 'Inspector')).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(dockTab(page, 'Comments')).toBeFocused();
 
     // A reply is a named field, and the panel keeps the inset every panel has.
-    await page.keyboard.press('Enter');
     await page.evaluate(() => {
       const { session } = (window as any).tandem;
       const me = session.getMeta().user;

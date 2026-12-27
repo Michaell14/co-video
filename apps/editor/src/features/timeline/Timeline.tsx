@@ -87,6 +87,7 @@ import {
 import { useDrag } from '../../ui/dnd';
 import { CloseGap } from '../../ui/icons';
 import { handFocus } from '../../ui/layers';
+import { usePlace } from '../editor/places';
 import { asTheyCame } from '../library/pool';
 import { editEntry, useCanEdit, useWhyNoEdit } from './access';
 import { canvasTheme } from './canvasTheme';
@@ -98,6 +99,7 @@ import { Lanes } from './Lanes';
 import { HEADER_W, LABEL_H, LABEL_TINT, layoutLanes, RULER_H, tickInterval, type Lane } from './layout';
 import { meterFall, watchLevels } from './levels';
 import { LostClips } from './LostClips';
+import type { Session } from '../../session/session';
 import './timeline.css';
 
 /** The layout constants the stylesheet needs as well, handed to it as custom properties. */
@@ -106,6 +108,13 @@ const LAYOUT_VARS = {
   '--tl-label-h': `${LABEL_H}px`,
   '--tl-label-tint': `${LABEL_TINT * 100}%`,
 } as React.CSSProperties;
+
+/**
+ * The projects whose timeline has been shown from end to end once, as each is when it is opened. In a
+ * small window the timeline is a tab, and is made anew when that is opened again: the zoom and the
+ * place somebody left it at are then still theirs.
+ */
+const begun = new WeakSet<Session>();
 
 /**
  * The timeline. A drag in the lanes shows a new project with every move of the pointer, and each
@@ -118,7 +127,8 @@ export function Timeline() {
   const player = usePlayer();
   const live = useLiveProject((p) => p);
   const set = useUI((s) => s.set);
-  const bodyRef = useRef<HTMLDivElement>(null);
+  const place = usePlace<HTMLDivElement>('timeline', `${session.id} ${live.seq}`);
+  const bodyRef = place.ref;
   const areaRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
@@ -159,13 +169,12 @@ export function Timeline() {
 
   // Opened with the whole sequence in view, it stays so until the person zooms. A drag is let end
   // first: what is under the pointer does not change its size there.
-  const opened = useRef(false);
   useLayoutEffect(() => {
     if (width <= 100 || dragging) return;
-    if (opened.current) cmd.keepFitted();
+    if (begun.has(session)) cmd.keepFitted();
     else cmd.zoomFit();
-    opened.current = true;
-  }, [width, end, dragging]);
+    begun.add(session);
+  }, [width, end, dragging]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Wheel: ctrl/⌘ zooms around the pointer, shift (or a sideways swipe) scrolls time.
   useEffect(() => {
@@ -217,7 +226,7 @@ export function Timeline() {
         <div className="tl__area" ref={areaRef}>
           <Ruler width={width} settings={live.settings} markers={live.markers} inside={live.seq !== MAIN} />
         </div>
-        <div className="tl__body" ref={bodyRef}>
+        <div className="tl__body" ref={bodyRef} onScroll={place.onScroll}>
           <div className="tl__headers" style={{ width: HEADER_W, height }}>
             {lanes.map((lane) => (
               <TrackHeader key={lane.track.id} lane={lane} onOwnHeight={setOwnHeight} />
@@ -866,7 +875,8 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
             }}
             onClick={() => {
               cmd.seek(c.frame, false);
-              useUI.getState().set({ commentsOpen: true });
+              useUI.getState().set({ revealComment: c.id });
+              cmd.showPanel('comments');
             }}
           />
         ))}

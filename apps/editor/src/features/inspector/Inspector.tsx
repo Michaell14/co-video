@@ -24,7 +24,6 @@ import {
   TrianglesCenterlineDashedVertical,
   Ungroup,
   Unlink2,
-  SlidersHorizontal,
   Volume2,
   VolumeOff,
 } from 'lucide-react';
@@ -134,6 +133,7 @@ import {
 } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { panPlace } from '../audio/pan';
+import { usePlace } from '../editor/places';
 import { usesText } from '../library/compounds';
 import { decodeNotice, soundLossNotice } from '../library/fault';
 import { find } from '../search/find';
@@ -218,6 +218,9 @@ export function Inspector() {
   const one = useLiveSelect((p) => onlyCompound(p, selection));
   const label = useLiveSelect((p) => (one ? clipLabel(p, one) : null));
 
+  // Somebody who looks into the comments and comes back finds the panel where it was.
+  const place = usePlace<HTMLDivElement>('inspector', selTrans ? selTrans.clipId : selection.join(' '));
+
   let title = 'Project';
   let body: React.ReactNode;
   // The fields of the panel stand for what it shows: these clips, in this order, or this
@@ -255,7 +258,6 @@ export function Inspector() {
   return (
     <>
       <div className="panel__head">
-        <SlidersHorizontal size={14} style={{ marginLeft: 8, color: 'var(--fg-3)' }} />
         <div className="panel__title insp__title">{title}</div>
         {!selTrans && (one || clips.length === 1) && (
           <span className="badge">{one ? 'compound' : clips[0].type}</span>
@@ -263,7 +265,9 @@ export function Inspector() {
         <span className="panel__spacer" />
         {readOnly && <span className="badge badge--amber">Read only</span>}
       </div>
-      <div className="panel__body insp">{body}</div>
+      <div className="panel__body insp" {...place}>
+        {body}
+      </div>
     </>
   );
 }

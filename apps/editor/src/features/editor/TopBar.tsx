@@ -1,7 +1,6 @@
 import {
   Download,
   Menu,
-  MessageSquare,
   Palette,
   Redo2,
   Scissors,
@@ -14,7 +13,6 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { canEdit, describeSettings, initials, type PresenceUser, type Role } from '@tandem/core';
 import { Logo, navigate } from '../../App';
 import {
-  useComments,
   useDeparted,
   usePeers,
   useProject,
@@ -84,7 +82,6 @@ export function TopBar() {
   const settings = useProject((p) => p.settings);
   const { canUndo, canRedo } = useUndoState();
   const workspace = useUI((s) => s.workspace);
-  const commentsOpen = useUI((s) => s.commentsOpen);
   const attributes = useUI((s) => s.attributes);
   const markersFollow = useUI((s) => s.markersFollow);
   const selection = useUI((s) => s.selection);
@@ -92,8 +89,6 @@ export function TopBar() {
   const compound = useProject((p) => onlyCompound(p, selection) !== null);
   const isInside = useUI((s) => s.seqPath.length > 0);
   const set = useUI((s) => s.set);
-  const comments = useComments();
-  const open = comments.filter((c) => !c.resolved).length;
   const [name, setName] = useState(settings.name);
   // Escape leaves the name field by blurring it, and that blur must not store what was typed.
   const abandonName = useRef(false);
@@ -395,7 +390,7 @@ export function TopBar() {
         <Segmented
           ariaLabel="Workspace"
           value={workspace}
-          onChange={(v) => set({ workspace: v })}
+          onChange={(v) => cmd.openWorkspace(v)}
           options={[
             { value: 'edit', label: 'Edit', icon: <Scissors />, tip: 'Edit workspace', keys: 'shift+1' },
             { value: 'color', label: 'Colour', icon: <Palette />, tip: 'Colour workspace', keys: 'shift+2' },
@@ -436,15 +431,6 @@ export function TopBar() {
           </div>
         )}
         <Presence />
-        <IconButton
-          label="Comments"
-          keys="shift+c"
-          active={commentsOpen}
-          onClick={() => set({ commentsOpen: !commentsOpen })}
-        >
-          <MessageSquare />
-          {open > 0 && <span className="dot-count">{open > 9 ? '9+' : open}</span>}
-        </IconButton>
         <Button ref={share} icon={<Share2 />} onClick={() => set({ dialog: 'share' })}>
           Share
         </Button>

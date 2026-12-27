@@ -1,4 +1,4 @@
-import { SlidersHorizontal, VolumeOff } from 'lucide-react';
+import { VolumeOff } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import {
   MAIN,
@@ -77,14 +77,16 @@ export function Mixer() {
   };
   return (
     <>
-      <div className="panel__head">
-        <SlidersHorizontal size={14} style={{ marginLeft: 8, color: 'var(--fg-3)' }} />
-        <div className="panel__title mixer__title" title={inside ?? undefined}>
-          {inside === null ? 'Mixer' : `Mixer — inside “${inside}”`}
+      {/* The tab says that this is the mixer. A head is there for what else has to be known. */}
+      {(inside !== null || readOnly) && (
+        <div className="panel__head">
+          <div className="panel__title mixer__title" title={inside ?? undefined}>
+            {inside !== null && `Inside “${inside}”`}
+          </div>
+          <span className="panel__spacer" />
+          {readOnly && <span className="badge badge--amber">Read only</span>}
         </div>
-        <span className="panel__spacer" />
-        {readOnly && <span className="badge badge--amber">Read only</span>}
-      </div>
+      )}
       {missed && (
         <p className="mixer__note">
           <VolumeOff />

@@ -1171,7 +1171,7 @@ test.describe('typing on after the title has gone', () => {
   const settings = (page: Page) =>
     page.evaluate(() => {
       const { session, ui } = (window as any).tandem;
-      const { tool, snapping, rippleMode, linkedSelection, ppf, commentsOpen, dialog } = ui.getState();
+      const { tool, snapping, rippleMode, linkedSelection, ppf, dock, dialog } = ui.getState();
       const { playing, loop, muted, range } = session.player.getState();
       const frame = Math.floor(session.player.getFrame());
       return {
@@ -1180,7 +1180,7 @@ test.describe('typing on after the title has gone', () => {
         rippleMode,
         linkedSelection,
         ppf,
-        commentsOpen,
+        dock,
         dialog,
         playing,
         loop,

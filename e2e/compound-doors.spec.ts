@@ -379,7 +379,7 @@ test.describe('compound clips: going in and out', () => {
       toast(page, 'Markers and comments live on the main timeline. Go back to add one.'),
     ).toBeVisible();
     expect(viewOf(await projectOf(page), MAIN).markers).toEqual({});
-    await page.evaluate(() => (window as any).tandem.ui.getState().set({ commentsOpen: true }));
+    await page.evaluate(() => (window as any).tandem.ui.getState().set({ dock: 'comments' }));
     const box = page.locator('.composer textarea');
     await box.fill('A note written inside');
     await box.press('Enter');
@@ -407,7 +407,7 @@ test.describe('compound clips: going in and out', () => {
     await page.evaluate(() => {
       const { session, cmd, ui } = (window as any).tandem;
       session.review.remove(session.review.get()[0].id);
-      ui.getState().set({ commentsOpen: false });
+      ui.getState().set({ dock: 'main' });
       cmd.seek(90);
     });
     await goIn(page, seq, pic);

@@ -201,6 +201,14 @@
 .composer textarea::placeholder {
   color: var(--fg-3-raised);
 }
+/* The box may take a part of the panel, so the panel is what its height is measured by. */
+.dock__body:has(> .composer) {
+  container: comments / size;
+}
+.comments__count[data-none] {
+  color: var(--fg-3);
+  font-weight: 500;
+}
 .composer {
   flex: none;
   padding: 8px var(--panel-pad);
@@ -216,6 +224,10 @@
   font-size: var(--text-sm);
   line-height: 1.4;
   resize: none;
+  /* It grows with what is written, and scrolls once it would leave too little of the list. */
+  field-sizing: content;
+  min-height: calc(2lh + 14px);
+  max-height: min(40cqh, 160px);
   transition: box-shadow var(--dur-1) ease;
 }
 /* Empty, the box is known by its edge alone. Weighted so that the focused state below still wins. */
@@ -230,7 +242,23 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
   margin-top: 6px;
+}
+.composer__foot > :last-child {
+  flex: none;
+}
+.composer__at {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  min-width: 0;
+}
+.composer__hint {
+  color: var(--fg-3);
+  font-size: var(--text-2xs);
 }
 /* Starts where the text in the box above it does, as the timecode does it stands in for. */
 .composer__back {

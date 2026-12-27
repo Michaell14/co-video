@@ -145,6 +145,14 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+/* Under a wide picture, or beside an upright one in a low window, the panel is wide and low: the
+   wheels would be higher than it, so the rows stand beside them. */
+:is([data-stands='stack'], [data-stands='high']) .color__scroll:has(> .wheels) {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  align-content: start;
+  column-gap: 20px;
+}
 .panel:has(.color) {
   container-type: inline-size;
 }
@@ -506,8 +514,11 @@
 .scope__label {
   position: absolute;
   top: 5px;
-  right: 7px;
+  right: 5px;
   z-index: 1;
+  padding: 1px 2px;
+  /* In a low window the vectorscope reaches under its own name. */
+  background: rgba(0, 0, 0, 0.75);
   color: var(--fg-3);
   font-size: var(--text-2xs);
   font-weight: 600;

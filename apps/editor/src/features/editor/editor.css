@@ -41,36 +41,34 @@
 .work__notice svg {
   margin-top: 0;
 }
-.work__top {
+.work__grid {
   position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
   gap: 6px;
-  transition: grid-template-columns var(--dur-3) var(--ease-out);
+  /* What the grid is made of comes with it (`gridOf`), and the areas are said by the panels. */
+  transition:
+    grid-template-columns var(--dur-3) var(--ease-out),
+    grid-template-rows var(--dur-3) var(--ease-out);
 }
 /* The glide is for changes the editor makes; a splitter or the window's edge moves panels directly. */
-.work__top[data-resizing],
-.work__top:has(> .resizer[data-active='true']) {
+.work__grid[data-resizing],
+.work__grid:has(> .resizer[data-active='true']) {
   transition: none;
 }
-/* A phone that somebody looks at the project on: the picture, or the comments on top of it. What a
-   workspace changes are the panels beside it, so there is nothing to choose between. The top bar is
-   wider than the screen all the same: its two sides stand in a row, and it is moved by itself. */
-.app[data-only-picture] .work__top > .panel {
-  grid-area: 1 / 1;
-}
-.app[data-only-picture] .topbar__center {
-  display: none;
-}
-.app[data-only-picture] .topbar {
+/* The top bar is wider than a small screen: its two sides stand in a row, and it is moved by itself. */
+[data-form='one'] .topbar {
   /* What is there for screen readers only is placed in the bar, and moves with it. */
   position: relative;
   overflow-x: auto;
   scrollbar-width: none;
 }
-.app[data-only-picture] .topbar > * {
+[data-form='one'] .topbar > * {
   flex: none;
+}
+.panel[hidden] {
+  display: none;
 }
 .panel {
   position: relative;
@@ -86,30 +84,6 @@
 .panel--viewer {
   background: var(--bg-1);
 }
-.panel--timeline {
-  flex: none;
-}
-.panel--enter {
-  animation: slide-in-right var(--dur-3) var(--ease-out);
-}
-@keyframes slide-in-right {
-  from {
-    opacity: 0;
-    transform: translateX(12px);
-  }
-}
-/* Drawn in the first column from wherever it stands in the document. */
-.panel--first {
-  order: -1;
-  animation-name: slide-in-left;
-}
-@keyframes slide-in-left {
-  from {
-    opacity: 0;
-    transform: translateX(-12px);
-  }
-}
-
 /* Panel chrome */
 .panel__head {
   display: flex;
@@ -138,6 +112,85 @@
 }
 .panel__spacer {
   flex: 1;
+}
+
+/* Under the tabs of the right-hand column a panel has a head of its own, for what is said of the panel. */
+.dock .panel__head:not(.dock__head) {
+  height: 32px;
+}
+/* There the tab says already which panel it is. */
+.dock .panel__title--tab {
+  display: none;
+}
+.dock__body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.dock__head {
+  container: dock-head / inline-size;
+}
+/* The words say more than the pictures: where both do not fit, the pictures go. */
+@container dock-head (max-width: 350px) {
+  .dock__tabs:has(> :nth-child(4)) .tab > svg {
+    display: none;
+  }
+}
+/* How many comments are open, or how many of them are new. */
+.tab__count {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--bg-4);
+  color: var(--fg-2);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: center;
+}
+.tab__count[data-new] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+/* With so little room an empty panel has its words and no picture. */
+.dock[data-small] .empty > svg {
+  display: none;
+}
+/* With the keyboard on the screen there is room for what is being written, and nowhere else to go. */
+[data-writing] .dock__bar {
+  display: none;
+}
+/* On a small screen the tabs stand under the panel, each as wide as the others. */
+.dock__bar {
+  flex: none;
+  border-top: 1px solid var(--line-1);
+}
+.tabs.dock__tabs--below {
+  height: 54px;
+}
+.dock__tabs--below .tab {
+  flex: 1 1 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 0 4px;
+  font-size: var(--text-2xs);
+}
+.dock__tabs--below .tab svg {
+  width: 19px;
+  height: 19px;
+}
+.dock__tabs--below .tab[aria-selected='true'] svg {
+  color: var(--accent);
+}
+.dock__tabs--below .tab__count {
+  position: absolute;
+  top: 5px;
+  left: calc(50% + 7px);
 }
 
 /* Text tabs with a sliding underline */
@@ -194,22 +247,33 @@
     width var(--dur-2) var(--ease-out);
 }
 
-/* Splitters live in the gaps between panels */
+/*
+ * Splitters live in the gaps between panels: each stands in the area of the panel it sizes and is
+ * pushed out over its edge, before the panel, or after it.
+ */
 .resizer {
   position: relative;
   z-index: 3;
-  flex: none;
 }
 .resizer--y {
+  align-self: start;
   height: 6px;
+  margin-top: -6px;
   cursor: row-resize;
 }
+.resizer--y[data-after] {
+  align-self: end;
+  margin: 0 0 -6px;
+}
 .resizer--x {
-  position: absolute;
-  top: 0;
-  bottom: 0;
+  justify-self: start;
   width: 6px;
+  margin-left: -6px;
   cursor: col-resize;
+}
+.resizer--x[data-after] {
+  justify-self: end;
+  margin: 0 -6px 0 0;
 }
 .resizer::after {
   content: '';
@@ -703,23 +767,6 @@ button.conn:hover {
   width: 9px;
   height: 9px;
 }
-.dot-count {
-  position: absolute;
-  top: 1px;
-  right: 0;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3px;
-  border-radius: 7px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 14px;
-  text-align: center;
-  animation: pop-in var(--dur-3) var(--ease-spring);
-}
-
 /* Movement under the pointer is feedback, not information: without it the colours still answer. */
 @media (prefers-reduced-motion: reduce) {
   .topbar__home:hover,
@@ -727,8 +774,7 @@ button.conn:hover {
   .kf:hover {
     transform: none;
   }
-  .section__body[data-opened],
-  .panel--enter {
+  .section__body[data-opened] {
     animation-name: fade-in;
   }
 }

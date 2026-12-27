@@ -22,7 +22,7 @@ import { currentSession } from '../session/hooks';
 import type { Session } from '../session/session';
 import { toast } from '../ui/core';
 import { refuseEdit } from './access';
-import { cmd, editing, frame, LOCKED_TRACK, uncover } from './commands';
+import { cmd, editing, frame, LOCKED_TRACK } from './commands';
 import {
   crossfadeEdits,
   crossfadeFrames,
@@ -145,7 +145,7 @@ export function rememberCrossfade(clipId: ID): void {
 /** Bring the mixer into view, with one of its drawers open. */
 export function showMixer(drawer: MixerDrawer): void {
   ui().set({ workspace: 'audio', mixerDrawer: drawer });
-  uncover('right');
+  cmd.showPanel('main');
 }
 
 /**

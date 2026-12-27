@@ -19,6 +19,7 @@ import {
   type Project,
 } from '@tandem/core';
 import { titleFonts } from '@tandem/engine';
+import type { DockTab } from '../features/editor/dockTabs';
 import { titleFor, type TextPreset } from '../features/library/titles';
 import type { Session } from '../session/session';
 import { toast, type ToastAction } from '../ui/core';
@@ -59,8 +60,8 @@ export interface Shared {
   session(): Session | null;
   /** The frame of the open timeline the playhead is on. */
   frame(): number;
-  /** Make room for the side panel a command is about to use. */
-  uncover(side: 'left' | 'right'): void;
+  /** Open the panel a command is about to use, where it is one tab among others. */
+  showPanel(tab: DockTab): void;
   /** The sentence for clips on a locked track. */
   locked: string;
   sayWithUndo(text: string): void;
@@ -388,7 +389,7 @@ export function pictureCommands(shared: Shared) {
       // Only the colour workspace has no library.
       const workspace = ui().workspace === 'color' ? 'edit' : ui().workspace;
       ui().set({ workspace, libraryTab, librarySearch: '' });
-      shared.uncover('left');
+      shared.showPanel('library');
       if (typing) focusSearch();
     },
 
@@ -406,7 +407,7 @@ export function pictureCommands(shared: Shared) {
         }
         if (r.select.length !== selection.length || ui().selectedTransition) ui().select(r.select);
         ui().set({ workspace: 'edit', revealRow: row });
-        shared.uncover('right');
+        shared.showPanel('main');
       });
     },
 

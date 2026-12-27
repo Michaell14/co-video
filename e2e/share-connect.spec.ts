@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { newProject, noReloads } from './helpers';
+import { dockTab, newProject, noReloads } from './helpers';
 import {
   answerLocal,
   button,
@@ -597,12 +597,11 @@ test.describe('a phone', () => {
     await expect(viewer.getByRole('button', { name: 'Play', exact: true })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('region', { name: 'Library' })).toHaveCount(0);
     await look(page, 'phone-3-editor');
-    // Comments are drawn over it. Only the top bar is moved to get to them, and the rest stays.
-    await page.locator('.topbar').getByRole('button', { name: 'Comments' }).tap();
+    // Comments are one of the tabs under it, and the picture stays.
+    await dockTab(page, 'Comments').tap();
     const comments = page.getByRole('region', { name: 'Comments' });
     await expect(comments).toBeInViewport({ ratio: 1 });
     await look(page, 'phone-7-comments');
-    await comments.getByRole('button', { name: 'Close comments' }).tap();
     await expect(viewer.getByRole('button', { name: 'Play', exact: true })).toBeInViewport({ ratio: 1 });
     expect(await page.locator('.shell__screen').evaluate((el) => el.scrollWidth)).toBe(390);
   });

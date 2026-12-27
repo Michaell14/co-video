@@ -67,6 +67,10 @@ export async function noReloads(target: Page | BrowserContext): Promise<void> {
   await context.routeWebSocket(/\/\?token=/, () => {});
 }
 
+/** A tab of the right-hand column. The one of the comments has their number in its name as well. */
+export const dockTab = (page: Page, name: string): Locator =>
+  page.locator('.dock').getByRole('tab', { name: new RegExp(`^${name}`) });
+
 export async function newProject(page: Page, editor = '/'): Promise<void> {
   await page.goto(editor);
   await page.locator('.starter').first().click();

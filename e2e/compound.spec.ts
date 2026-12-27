@@ -788,7 +788,7 @@ test.describe('compound clips: the commands', () => {
     await expect(
       toast(page, 'Markers live on the main timeline. Go back to step through them.'),
     ).toBeVisible();
-    await inPage(page, (t) => t.ui.getState().set({ commentsOpen: true }));
+    await inPage(page, (t) => t.ui.getState().set({ dock: 'comments' }));
     const box = page.locator('.composer textarea');
     await box.fill('A note written inside');
     await box.press('Enter');
@@ -797,7 +797,7 @@ test.describe('compound clips: the commands', () => {
     await box.fill('');
     // Out of the box before it goes: keys typed on for a field that is taken away reach nothing.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    await inPage(page, (t) => t.ui.getState().set({ commentsOpen: false }));
+    await inPage(page, (t) => t.ui.getState().set({ dock: 'main' }));
     expect(viewOf(await root(page), MAIN).markers).toEqual({});
     // A marker of the main timeline, chosen from the list, leads back there.
     await page.keyboard.press('u');

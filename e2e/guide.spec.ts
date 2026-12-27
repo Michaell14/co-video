@@ -9,7 +9,16 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chooserOnKey, clips, FIXTURES, importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import {
+  chooserOnKey,
+  clips,
+  dockTab,
+  FIXTURES,
+  importFixtures,
+  newProject,
+  noReloads,
+  trackErrors,
+} from './helpers';
 import { localProject } from './compound-stage';
 import {
   addTitle,
@@ -760,11 +769,11 @@ test.describe('the guide', () => {
       'Theirs',
     );
 
-    says('To say something about a moment, press the speech bubble at the top right and write a comment.');
-    await page.locator('.topbar').getByRole('button', { name: 'Comments' }).click();
+    says('To say something about a moment, press Comments and write what you think.');
+    await dockTab(page, 'Comments').click();
     await page.getByRole('textbox', { name: 'Comment at the playhead' }).fill('Too long?');
     await page.keyboard.press('Enter');
-    await friend.locator('.topbar').getByRole('button', { name: 'Comments' }).click();
+    await dockTab(friend, 'Comments').click();
     await expect(friend.getByText('Too long?')).toBeVisible();
     expect(says.left()).toBe('');
     await friend.context().close();

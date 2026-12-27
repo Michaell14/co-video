@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   clips,
+  dockTab,
   FIXTURES,
   ffprobe,
   hasFfprobe,
@@ -856,8 +857,7 @@ test.describe('editing from the keyboard', () => {
   }) => {
     await sampleProject(page);
     await pinNote(page, 250, 'Hold this a beat longer');
-    // In a window of this width the comments stand where the inspector does.
-    await page.getByRole('button', { name: 'Close comments' }).click();
+    await dockTab(page, 'Inspector').click();
     const [, second, third] = await idsOf(page, 'video');
     await page.locator(`[data-clip="${second}"]`).click();
     await page.keyboard.press('r');
@@ -907,7 +907,7 @@ test.describe('editing from the keyboard', () => {
   }) => {
     await sampleProject(page);
     await pinNote(page, 250, 'Hold this a beat longer');
-    await page.getByRole('button', { name: 'Close comments' }).click();
+    await dockTab(page, 'Inspector').click();
     const [, second, third] = await idsOf(page, 'video');
     await page.locator(`[data-clip="${second}"]`).click();
     await page.keyboard.press('r');

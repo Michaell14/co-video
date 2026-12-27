@@ -1279,8 +1279,9 @@ test.describe('colour', () => {
     const clipCount = (await clips(page)).length;
 
     // The tabs: arrows move through them once the keyboard is on one.
-    const tabs = page.locator('section[aria-label="Inspector"] [role="tab"]');
-    await expect(page.getByRole('tabpanel')).toHaveAccessibleName('Wheels');
+    const tabs = page.locator('.dock__body [role="tab"]');
+    const pages = page.locator('.dock__body').getByRole('tabpanel');
+    await expect(pages).toHaveAccessibleName('Wheels');
     await page.locator('.color__clip').focus();
     await page.keyboard.press('Shift+Tab');
     for (let i = 0; i < 6 && !(await tabs.first().evaluate((el) => el === document.activeElement)); i++)
@@ -1289,7 +1290,7 @@ test.describe('colour', () => {
     await page.keyboard.press('ArrowRight');
     await expect(tabs.nth(1)).toBeFocused();
     await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByRole('tabpanel')).toHaveAccessibleName('Curves');
+    await expect(pages).toHaveAccessibleName('Curves');
     await page.keyboard.press('End');
     await expect(tabs.nth(3)).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Home');
