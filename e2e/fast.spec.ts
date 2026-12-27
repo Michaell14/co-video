@@ -152,3 +152,23 @@ test('one step of a control that is held is one change of the document', async (
   }
   expect(errors).toEqual([]);
 });
+
+test('a clip that shows no ring has no box for one', async ({ page }) => {
+  await sample(page);
+  const rings = () =>
+    page.locator('.clip').evaluateAll((els) =>
+      els.map((el) => {
+        const { content, borderRadius } = getComputedStyle(el, '::after');
+        return content === 'none' ? null : borderRadius === getComputedStyle(el).borderRadius;
+      }),
+    );
+  expect(await rings()).toEqual([null, null, null, null, null]);
+
+  // One that is selected has it, with the corners of the clip, and so has a narrow one.
+  const title = page.locator('.clip[data-type="text"]');
+  await title.click();
+  expect((await rings()).filter((ring) => ring !== null)).toEqual([true]);
+  await inPage(page, (t) => t.ui.getState().set({ ppf: 0.15, scrollX: 0 }));
+  await expect(title).toHaveAttribute('data-narrow', 'true');
+  expect((await rings()).filter((ring) => ring !== null)).toEqual([true]);
+});

@@ -3111,6 +3111,7 @@ const ClipView = memo(function ClipView({
       data-hint={hint ?? undefined}
       data-missing={missing}
       data-overlap={overlapping || undefined}
+      data-peer={peerColor !== null || undefined}
       data-compact={height < 40}
       data-narrow={w < NARROW_W}
       style={{
