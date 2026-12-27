@@ -189,6 +189,18 @@ describe('removing the pauses of a film', () => {
     expect(s.range).toEqual({ in: 100, out: 280 });
   });
 
+  it('keeps the caption over the last words of a take, which ends with it', () => {
+    const s = seat();
+    s.store.commit([
+      ...FILM,
+      { op: 'updateClip', id: 'c4', patch: { duration: 90 } },
+      { op: 'addClip', clip: clip('later', 'a1', 360, 480) },
+      { op: 'addClip', clip: words('c5', 360, 418) },
+    ]);
+    expect(removePausesIn(s, { clips: ['voice'] }).done).toBe(true);
+    expect(laid(s.store.get(), 'words')).toBe('0-58 70-128 140-230 230-288');
+  });
+
   it('leaves markers and comments where they are where they do not follow', () => {
     useUI.setState({ markersFollow: false });
     const s = seat();

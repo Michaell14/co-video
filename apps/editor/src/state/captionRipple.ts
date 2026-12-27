@@ -76,7 +76,11 @@ export function withCaptions(p: Project, edits: Edit[], spans: readonly RippleSp
     const now: Clip = { ...on, ...patches.get(on.id) };
     if (now.duration === on.duration && sameClock(on, now))
       return { to: frame + now.start - on.start, on, cut: false };
-    if (end && frame === clipEnd(on)) return { to: clipEnd(now), on, cut: sameClock(on, now) };
+    if (end && frame === clipEnd(on)) {
+      const cut = sameClock(on, now);
+      // Of a shot that is parted `now` is the first part, and its end has gone with time as the rest has.
+      return { to: cut ? Math.max(time, clipEnd(now)) : clipEnd(now), on, cut };
+    }
     if (sameClock(on, now)) {
       const same = sameMedia(p, on, now, at);
       return same === null ? { to: time, on, cut: true } : { to: end ? same + 1 : same, on, cut: false };
