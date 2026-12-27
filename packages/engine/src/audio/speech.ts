@@ -394,7 +394,12 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
           heard.push([from, to]);
           sound.push(got.channels);
         }
-        if (format && sound.length) under.push(works.of(heard, sound, format.rate, guessed));
+        if (format && sound.length) {
+          const print = works.of(heard, sound, format.rate, guessed);
+          // One that fails is met when its turn comes to be waited for.
+          print.catch(() => {});
+          under.push(print);
+        }
         while (under.length > PRINTS_AHEAD) made.push(...(await under.shift()!));
         this.part = SPEECH_PART + (1 - SPEECH_PART) * ((i + 1) / (places.length + 1));
         this.tell(false);

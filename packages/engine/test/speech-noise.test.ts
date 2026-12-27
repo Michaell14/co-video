@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WrappedAudioBuffer } from 'mediabunny';
 import type { PrintAnswer, PrintAsk } from '../src/audio/prints';
-import { noisesIn } from '../src/audio/noise';
+import * as noises from '../src/audio/noise';
 import { SpeechFinder } from '../src/audio/speech';
 import { Sound } from '../src/audio/sound';
 import type { MediaLibrary } from '../src/media/library';
@@ -80,7 +80,8 @@ class StandIn {
     this.asked++;
     if (!StandIn.go) return;
     setTimeout(() => {
-      if (!this.ended) this.onmessage?.({ data: { number, places: noisesIn(quiet, sound, rate, guessed) } });
+      if (!this.ended)
+        this.onmessage?.({ data: { number, places: noises.noisesIn(quiet, sound, rate, guessed) } });
     }, 0);
   }
   terminate(): void {
@@ -215,5 +216,20 @@ describe('listening to the noise of a file', () => {
     expect(finder.print('b')!.places.length).toBeGreaterThan(0);
     // It is not tried again.
     expect(StandIn.made).toHaveLength(1);
+  });
+
+  it('goes on without the noise of a file that nobody can work out, and says so', async () => {
+    const whole = vi.spyOn(noises, 'noisesIn').mockImplementation(() => {
+      throw new RangeError('Array buffer allocation failed');
+    });
+    files.a = { x: din(0.01) };
+    files.b = { x: din(0.01) };
+    const finder = new SpeechFinder(library);
+    await finder.ready([], undefined, ['a']);
+    expect(finder.print('a')!.places).toEqual([]);
+    expect(finder.noiseUnheard('a')).toBe(true);
+    whole.mockRestore();
+    await finder.ready([], undefined, ['b']);
+    expect(finder.knownPrint('b')!.places.length).toBeGreaterThan(0);
   });
 });

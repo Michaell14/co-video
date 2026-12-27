@@ -22,7 +22,10 @@ let lost = false;
 export class PrintWorks {
   private worker: Worker | null = null;
   private numbers = 0;
-  private readonly asked = new Map<number, { ask: PrintAsk; done: (places: NoisePlace[]) => void }>();
+  private readonly asked = new Map<
+    number,
+    { ask: PrintAsk; done: (places: NoisePlace[]) => void; failed: (err: unknown) => void }
+  >();
   private closed = false;
 
   /** The print of these stretches of the file; nothing once this is closed. */
@@ -34,8 +37,8 @@ export class PrintWorks {
   ): Promise<NoisePlace[]> {
     if (this.closed) return Promise.resolve([]);
     const ask: PrintAsk = { number: ++this.numbers, quiet, sound, rate, guessed };
-    return new Promise((done) => {
-      this.asked.set(ask.number, { ask, done });
+    return new Promise((done, failed) => {
+      this.asked.set(ask.number, { ask, done, failed });
       this.send(ask);
     });
   }
@@ -69,10 +72,16 @@ export class PrintWorks {
     else this.here(ask);
   }
 
-  /** Work one out on the page, which gets a turn first. */
+  /** Work one out on the page, which gets a turn first. Whoever waits for it hears of it when that fails. */
   private here({ number, quiet, sound, rate, guessed }: PrintAsk): void {
     setTimeout(() => {
-      if (this.asked.has(number)) this.take({ number, places: noisesIn(quiet, sound, rate, guessed) });
+      if (!this.asked.has(number)) return;
+      try {
+        this.take({ number, places: noisesIn(quiet, sound, rate, guessed) });
+      } catch (err) {
+        this.asked.get(number)?.failed(err);
+        this.asked.delete(number);
+      }
     }, 0);
   }
 
