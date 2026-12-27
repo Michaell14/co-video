@@ -84,24 +84,27 @@ test('all four tracks of a small project are in view, and the wheel goes along t
 });
 
 test('no lane moves under a clip that is carried, nor beside an edge that is held', async ({ page }) => {
-  await sample(page);
+  // High enough that the others have something to give for a track that is made higher.
+  await sample(page, 1440, 900);
+  await expect.poll(() => heights(page)).toEqual([60, 60, 48, 28]);
   const [v2, v1, a1, a2] = await heights(page);
   const edge = (await head(page, 'V1').locator('.th__resize').boundingBox())!;
   await page.mouse.move(edge.x + 30, edge.y + 3);
   await page.mouse.down();
-  await page.mouse.move(edge.x + 30, edge.y + 43, { steps: 5 });
-  // It begins at the height that is drawn, and the others keep theirs.
-  await expect.poll(() => heights(page)).toEqual([v2, v1 + 40, a1, a2]);
   // The usual height is the one that stands for none. A drag never ends on it.
   await page.mouse.move(edge.x + 30, edge.y + 3 + (64 - v1));
   await expect.poll(() => heights(page)).toEqual([v2, 65, a1, a2]);
+  // It began at the height that was drawn, and the others keep theirs until it is let go of.
+  await page.mouse.move(edge.x + 30, edge.y + 43, { steps: 5 });
+  await expect.poll(() => heights(page)).toEqual([v2, v1 + 40, a1, a2]);
   await page.mouse.up();
-  await expect.poll(() => heights(page)).toEqual([42, 65, 34, 28]);
+  const after = [42, v1 + 40, 34, 28];
+  await expect.poll(() => heights(page)).toEqual(after);
   // One step takes all of it back, and a double-click on the edge lets it suit the window again.
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => heights(page)).toEqual([v2, v1, a1, a2]);
   await page.keyboard.press('ControlOrMeta+Shift+z');
-  await expect.poll(() => heights(page)).toEqual([42, 65, 34, 28]);
+  await expect.poll(() => heights(page)).toEqual(after);
   await head(page, 'V1').locator('.th__resize').dblclick();
   await expect.poll(() => heights(page)).toEqual([v2, v1, a1, a2]);
 
@@ -115,7 +118,7 @@ test('no lane moves under a clip that is carried, nor beside an edge that is hel
   await page.mouse.move(from.x + 40, to.y + 14, { steps: 8 });
   expect(await heights(page)).toEqual([v2, v1, a1, a2]);
   await page.mouse.up();
-  await expect.poll(() => heights(page)).toEqual([42, 42, 28, 34]);
+  await expect.poll(() => heights(page)).toEqual([v2, v1, a2, a1]);
 });
 
 test('a height can be chosen in the menu of the track', async ({ page }) => {

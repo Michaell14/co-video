@@ -371,7 +371,6 @@ test('a row gives up more and more as it gets narrower, and gets it all back', a
 });
 
 test('nothing in the bars moves while the work is saved', async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 600 });
   await start(page, 'wide', false);
   const places = () =>
     page.evaluate(() =>
@@ -383,12 +382,17 @@ test('nothing in the bars moves while the work is saved', async ({ page }) => {
         ),
     );
   await tandem(page, (t) => t.session.setMeta({ shared: true, status: 'connected' }));
-  await tandem(page, (t) => t.session.settled.set(true));
-  await expect(page.locator('.conn')).toHaveText('All changes synced');
-  const rest = await places();
-  await tandem(page, (t) => t.session.settled.set(false));
-  await expect(page.locator('.conn')).toHaveText('Syncing…');
-  expect(await places()).toEqual(rest);
+  // With others there the right side is the longer one, and pushes the workspaces off the middle.
+  await people(page, 6);
+  for (const width of [1366, 1120, 1024, 1000, 768]) {
+    await size(page, width, 600);
+    await tandem(page, (t) => t.session.settled.set(true));
+    await expect(page.locator('.conn')).toHaveText('All changes synced');
+    const rest = await places();
+    await tandem(page, (t) => t.session.settled.set(false));
+    await expect(page.locator('.conn')).toHaveText('Syncing…');
+    expect(await places(), `${width}`).toEqual(rest);
+  }
 });
 
 test('the keyboard goes with a control that is left out, and comes back with it', async ({ page }) => {
