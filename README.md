@@ -469,7 +469,11 @@ at the same time.
 
 ### Export
 
-- H.264, HEVC, VP9 and AV1 into MP4, MOV, WebM or MKV; WAV for audio; PNG stills
+- H.264, HEVC, VP9 and AV1 into MP4, MOV, WebM or MKV; PNG stills
+- The sound alone as M4A (AAC), Opus or WAV, from the card “Audio only” or by typing “mp3” into the
+  command palette. The card gives an M4A where the browser can write AAC and a WAV where it can't, as
+  in Chrome on Linux; a format this browser can't make is greyed in the list and says why. There is no
+  MP3, because browsers don't make one
 - Captions as `.srt`, and the cut itself as a CMX 3600 **EDL** for conforming in Resolve, Premiere
   or Avid
 - Any resolution up to the encoder's limit (8K where the hardware allows) and any frame rate up to

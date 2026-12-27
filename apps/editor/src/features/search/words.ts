@@ -295,6 +295,10 @@ export const WORDS: Record<string, string> = {
   'cmd:redo': 'forward, again, repeat',
   'cmd:sample': 'demo, example, try, test video',
 
+  // ── what is made of the film besides the film
+  'cmd:export-audio':
+    'mp3, m4a, aac, wav, opus, sound alone, sound only, podcast, audio file, music file, save sound',
+
   // ── markers: they are found by what they are called
   'marker:*': 'marker, markers, go to marker, bookmark',
 

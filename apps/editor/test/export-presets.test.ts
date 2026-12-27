@@ -102,6 +102,19 @@ describe('the cards of the export dialog', () => {
       expect(presetsFor(p, NO_AAC).some((c) => c.hint.includes('everywhere'))).toBe(false);
   });
 
+  it('make a sound that can be sent where the browser has AAC, and a WAV where it has not', () => {
+    for (const p of [film(1920, 1080), film(3840, 2160, 'pq')]) {
+      expect(card(p, 'audio', ALL)).toMatchObject({
+        hint: 'M4A, plays everywhere',
+        sets: { container: 'm4a', audioCodec: 'aac', audioKbps: 192 },
+      });
+      expect(card(p, 'audio', NO_AAC)).toMatchObject({
+        hint: 'Uncompressed WAV',
+        sets: { container: 'wav' },
+      });
+    }
+  });
+
   it('are lit when the settings are theirs, and by nothing else', () => {
     const p = film(3840, 2160);
     const other: Draft = {

@@ -197,6 +197,8 @@ export interface UIState {
   /** Frame position of the active snap, for the indicator line. */
   snapLine: number | null;
   dialog: DialogId;
+  /** The card of the export dialog that was asked for by name: it is the one chosen as the dialog opens. */
+  exportCard: 'audio' | 'gif' | null;
   showSafeAreas: boolean;
   showGrid: boolean;
   showStats: boolean;
@@ -501,6 +503,7 @@ export const useUI = create<UIState>((set, get) => ({
   pair: null,
   snapLine: null,
   dialog: null,
+  exportCard: null,
   showSafeAreas: false,
   showGrid: false,
   showStats: false,

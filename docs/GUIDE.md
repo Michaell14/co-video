@@ -84,6 +84,12 @@ The menu at the top left has **Guide**, a short version of this page, and **Keyb
 **Back to projects** in that menu leads to the first page. All your projects are there. Press one to
 open it. The three dots in its corner are the menu of the project.
 
+### More than a film
+
+**Only the sound**, for a podcast or to send a song: press **Export** and choose the card **Audio
+only**. You get an M4A, which is small and plays on every phone. Some browsers can't make one. Yours
+says so and gives you a WAV, which is large and plays everywhere.
+
 ## Edit with friends
 
 Your friends open the project from your computer. For that, your computer runs a small program while

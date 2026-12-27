@@ -9,6 +9,7 @@ import { refuseEdit } from './access';
 import { cmd } from './commands';
 import { holdKey } from './held';
 import { eventKeys } from './keys';
+import { MAKE_COMMANDS } from './makeCommands';
 import { seenRate } from './seen';
 import { useUI } from './ui';
 
@@ -1089,6 +1090,7 @@ export const COMMANDS: Command[] = [
 
   ...PICTURE_COMMANDS,
   ...SOUND_COMMANDS,
+  ...MAKE_COMMANDS,
 ];
 
 const index = new Map<string, Command>();

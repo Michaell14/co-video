@@ -133,7 +133,17 @@ export function presetsFor(p: Subject, can: CodecSupport | null = null): Preset[
         dynamicRange: 'pq',
       },
     });
-  all.push({ id: 'audio', label: 'Audio only', hint: 'Uncompressed WAV', sets: { container: 'wav' } });
+  // Small enough to send, where this browser can make one: a WAV is ten megabytes a minute.
+  all.push(
+    !can || can.audio.includes('aac')
+      ? {
+          id: 'audio',
+          label: 'Audio only',
+          hint: 'M4A, plays everywhere',
+          sets: { container: 'm4a', audioCodec: 'aac', audioKbps: 192 },
+        }
+      : { id: 'audio', label: 'Audio only', hint: 'Uncompressed WAV', sets: { container: 'wav' } },
+  );
 
   const out: Preset[] = [];
   for (const preset of all) {

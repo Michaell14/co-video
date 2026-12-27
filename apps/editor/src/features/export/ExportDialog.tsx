@@ -21,7 +21,9 @@ import {
   CONTAINER_LABELS,
   exportProject,
   ExportCancelled,
+  fileTypeOf,
   hasAudibleAudio,
+  isSoundFile,
   probeEncoders,
   suggestBitrate,
   VIDEO_CODEC_LABELS,
@@ -50,6 +52,15 @@ import { keepAwake } from './awake';
 import { findBlack, type Black } from './black';
 import { BlackNotice } from './BlackNotice';
 import { askEncoder, encodingKey } from './encoder';
+import {
+  describeSound,
+  formatOptions,
+  nearestRate,
+  NO_MP3,
+  SOUND_SAYS,
+  soundRates,
+  whyNoFormat,
+} from './formats';
 import {
   awaitedNotice,
   comingNotice,
@@ -188,8 +199,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     customMbps: null,
     audioKbps: 192,
     dynamicRange: native,
-    // The first card, which is the project as it is.
-    ...presetsFor(subject)[0].sets,
+    // The card that was asked for, or the first one, which is the project as it is.
+    ...(presetsFor(subject).find((p) => p.id === useUI.getState().exportCard) ?? presetsFor(subject)[0]).sets,
     range: markedInThisVisit(session) ? 'inout' : 'all',
     hardware: 'no-preference',
   }));
@@ -235,7 +246,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     (next ?? dialog)?.focus();
   }, [step, phase.kind]);
 
-  const audioOnly = draft.container === 'wav';
+  const audioOnly = isSoundFile(draft.container);
   const hdr = hdrProject && draft.dynamicRange !== 'sdr' && !audioOnly;
   const { width, height } = sizeAt(s, draft.height);
   const rate =
@@ -269,6 +280,14 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     };
   }, []);
   const presets = presetsFor(subject, usual);
+  const forSound = presets.find((p) => p.id === 'audio')!.sets;
+  // The card can be chosen before the browser has answered, and it is the one for this browser then.
+  const noFormat = whyNoFormat(draft.container, usual);
+  useEffect(() => {
+    if (noFormat) update(forSound);
+  }, [noFormat]);
+  // The next time the dialog opens it is with the first card again.
+  useEffect(() => () => useUI.getState().set({ exportCard: null }), []);
   // A preset or an earlier choice can name a codec this browser cannot encode here (H.264 for a
   // 10-bit HDR export, for one). What is shown, sized and exported is the codec that will be used.
   const videoCodec = usableCodec(draft.videoCodec, support?.video ?? null);
@@ -287,7 +306,10 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const videoBitrate = draft.customMbps
     ? Math.round(draft.customMbps * 1e6)
     : suggestBitrate(width, height, fps, videoCodec ?? draft.videoCodec, draft.quality, hdr);
-  const estBytes = audioOnly ? seconds * 48000 * 4 : (seconds * (videoBitrate + draft.audioKbps * 1000)) / 8;
+  const estBytes =
+    draft.container === 'wav'
+      ? seconds * s.sampleRate * 4
+      : (seconds * ((audioOnly ? 0 : videoBitrate) + draft.audioKbps * 1000)) / 8;
   const sounds = useMemo(() => hasAudibleAudio(project), [project]);
   const less = playsLess(
     {
@@ -486,11 +508,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           types: [
             {
               description: CONTAINER_LABELS[draft.container],
-              accept: {
-                [audioOnly
-                  ? 'audio/wav'
-                  : `video/${ext === 'mov' ? 'quicktime' : ext === 'mkv' ? 'x-matroska' : ext}`]: [`.${ext}`],
-              },
+              accept: { [fileTypeOf(draft.container)]: [`.${ext}`] },
             },
           ],
         });
@@ -625,6 +643,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     };
   };
 
+  /** There is nothing to export, or this browser cannot make the file. */
+  const unable = nothing || noVideoEncoder || noFormat !== null || support === null || refused !== null;
   const heights = heightsFor(s, draft.height).map((h) => {
     const at = sizeAt(s, h);
     return {
@@ -851,17 +871,13 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             variant={expected.length ? 'default' : 'primary'}
             icon={<Download />}
             busy={checking}
-            disabled={nothing || noVideoEncoder || support === null || refused !== null}
+            disabled={unable}
             onClick={() => void start()}
           >
             {checking ? 'Checking media…' : gaps?.length ? 'Export anyway' : 'Export'}
           </Button>
           {expected.length > 0 && (
-            <Button
-              variant="primary"
-              disabled={checking || nothing || noVideoEncoder || support === null || refused !== null}
-              onClick={() => void start(expected)}
-            >
+            <Button variant="primary" disabled={checking || unable} onClick={() => void start(expected)}>
               Wait, then export
             </Button>
           )}
@@ -944,22 +960,26 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           onShow={showBlack}
           onOpen={openBlack}
           onUpTo={exportUpTo}
-          onSoundOnly={() => update({ container: 'wav' })}
+          onSoundOnly={() => update(forSound)}
         />
 
         <div className="exp__cols">
           <div className="form">
-            <div className="color__group">Video</div>
+            <div className="color__group">{audioOnly ? 'File' : 'Video'}</div>
             <Row label="Format">
               <Select<ExportContainer>
                 value={draft.container}
-                options={(Object.keys(CONTAINER_LABELS) as ExportContainer[]).map((c) => ({
-                  value: c,
-                  label: CONTAINER_LABELS[c],
-                }))}
-                onChange={(container) => update({ container })}
+                options={formatOptions(usual)}
+                onChange={(container) =>
+                  update({ container, audioKbps: nearestRate(container, draft.audioKbps) })
+                }
               />
             </Row>
+            {audioOnly && (
+              <p className="form__hint" style={{ margin: 0 }}>
+                {NO_MP3}
+              </p>
+            )}
             {!audioOnly && (
               <>
                 <Row label="Codec">
@@ -1039,30 +1059,28 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           </div>
           <div className="form">
             <div className="color__group">Audio</div>
-            {audioOnly ? (
-              <Row label="Codec">
-                <span className="insp__read">PCM 16-bit, {s.sampleRate / 1000} kHz stereo</span>
+            <Row label="Codec">
+              {audioOnly ? (
+                <span className="insp__read">{describeSound(draft.container, s.sampleRate)}</span>
+              ) : (
+                <Select<AudioCodec>
+                  value={audioCodec}
+                  options={(support?.audio.length ? support.audio : [audioCodec]).map((c) => ({
+                    value: c,
+                    label: AUDIO_CODEC_LABELS[c] ?? c,
+                  }))}
+                  onChange={(audioCodec) => update({ audioCodec })}
+                />
+              )}
+            </Row>
+            {draft.container !== 'wav' && (
+              <Row label="Bitrate">
+                <Select
+                  value={draft.audioKbps}
+                  options={soundRates(draft.container).map((k) => ({ value: k, label: `${k} kbps` }))}
+                  onChange={(audioKbps) => update({ audioKbps })}
+                />
               </Row>
-            ) : (
-              <>
-                <Row label="Codec">
-                  <Select<AudioCodec>
-                    value={audioCodec}
-                    options={(support?.audio.length ? support.audio : [audioCodec]).map((c) => ({
-                      value: c,
-                      label: AUDIO_CODEC_LABELS[c] ?? c,
-                    }))}
-                    onChange={(audioCodec) => update({ audioCodec })}
-                  />
-                </Row>
-                <Row label="Bitrate">
-                  <Select
-                    value={draft.audioKbps}
-                    options={[96, 128, 192, 256, 320].map((k) => ({ value: k, label: `${k} kbps` }))}
-                    onChange={(audioKbps) => update({ audioKbps })}
-                  />
-                </Row>
-              </>
             )}
             <div className="color__group" style={{ marginTop: 10 }}>
               Range
@@ -1119,7 +1137,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           <Info />
           <div>
             {audioOnly
-              ? 'Exports the full audio mix as an uncompressed WAV file.'
+              ? SOUND_SAYS[draft.container]
               : `${describeSize(width, height)} at ${describeFps(rate)} fps${hdr ? ', 10-bit HDR' : ''}. Your browser encodes the file locally — nothing is uploaded. Available codecs depend on the browser and GPU.`}
             {pixels > 8294400 &&
               !audioOnly &&

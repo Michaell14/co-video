@@ -20,6 +20,7 @@ import {
   MkvOutputFormat,
   MovOutputFormat,
   Mp4OutputFormat,
+  OggOutputFormat,
   Output,
   StreamTarget,
   VideoSample,
@@ -62,7 +63,9 @@ import { Patience } from './media/patience';
 import { SourceManager, type SourceFault, type SourceProblem } from './media/sources';
 import { pageTurn } from './turn';
 
-export type ExportContainer = 'mp4' | 'mov' | 'webm' | 'mkv' | 'wav';
+export type ExportContainer = 'mp4' | 'mov' | 'webm' | 'mkv' | SoundContainer;
+/** The files that hold the sound alone. */
+export type SoundContainer = 'm4a' | 'opus' | 'wav';
 export type ExportDynamicRange = 'sdr' | 'pq' | 'hlg';
 
 export interface ExportSettings {
@@ -206,6 +209,11 @@ export function outputFormatFor(container: ExportContainer): OutputFormat {
       return new WebMOutputFormat();
     case 'mkv':
       return new MkvOutputFormat();
+    case 'm4a':
+      // Small enough to be held until its end, and it plays on a website as soon as it begins to come.
+      return new Mp4OutputFormat({ fastStart: 'in-memory' });
+    case 'opus':
+      return new OggOutputFormat();
     case 'wav':
       return new WavOutputFormat();
     default:
@@ -218,8 +226,25 @@ export const CONTAINER_LABELS: Record<ExportContainer, string> = {
   mov: 'QuickTime (MOV)',
   webm: 'WebM',
   mkv: 'Matroska (MKV)',
-  wav: 'WAV (audio only)',
+  m4a: 'M4A',
+  opus: 'Opus',
+  wav: 'WAV',
 };
+
+/** What each file of the sound alone is written with, and what such a file is called by its type. */
+const SOUND_FILES: Record<SoundContainer, { codec: AudioCodec; type: string }> = {
+  m4a: { codec: 'aac', type: 'audio/mp4' },
+  opus: { codec: 'opus', type: 'audio/ogg' },
+  wav: { codec: 'pcm-s16', type: 'audio/wav' },
+};
+
+/** Whether a file of this kind has the sound alone in it. */
+export const isSoundFile = (container: ExportContainer): container is SoundContainer =>
+  container in SOUND_FILES;
+
+/** The type of a finished file, as a browser asks for it where the file is to be put. */
+export const fileTypeOf = (container: ExportContainer): string =>
+  isSoundFile(container) ? SOUND_FILES[container].type : outputFormatFor(container).mimeType;
 
 export const VIDEO_CODEC_LABELS: Record<string, string> = {
   avc: 'H.264 (AVC)',
@@ -390,7 +415,7 @@ export async function probeEncoders(
 ): Promise<CodecSupport> {
   const format = outputFormatFor(container);
   const video: VideoCodec[] = [];
-  for (const codec of format.getSupportedVideoCodecs()) {
+  for (const codec of isSoundFile(container) ? [] : format.getSupportedVideoCodecs()) {
     if (codec === 'prores') continue;
     if (hdr && (codec === 'avc' || codec === 'vp8')) continue;
     try {
@@ -401,7 +426,9 @@ export async function probeEncoders(
     }
   }
   const audio: AudioCodec[] = [];
-  for (const codec of format.getSupportedAudioCodecs()) {
+  // A file of the sound alone goes by its name: an M4A with anything but AAC in it plays hardly anywhere.
+  const sounds = isSoundFile(container) ? [SOUND_FILES[container].codec] : format.getSupportedAudioCodecs();
+  for (const codec of sounds) {
     if (!['aac', 'opus', 'flac', 'pcm-s16', 'pcm-s24', 'pcm-f32', 'mp3', 'vorbis'].includes(codec)) continue;
     try {
       if (await canEncodeAudio(codec, { numberOfChannels: 2, sampleRate: 48000 })) audio.push(codec);
@@ -572,7 +599,7 @@ function exportScope(project: Project, settings: ExportSettings) {
     startFrame,
     Math.min(settings.range?.out ?? sequenceEnd(project), sequenceEnd(project)),
   );
-  const audioOnly = settings.container === 'wav' || !settings.includeVideo;
+  const audioOnly = isSoundFile(settings.container) || !settings.includeVideo;
   const wantAudio = settings.includeAudio && (audioOnly || hasAudibleAudio(project));
   return { startFrame, endFrame, audioOnly, wantAudio };
 }
@@ -1030,10 +1057,11 @@ export async function exportProject(
   // ── sound ───────────────────────────────────────────────────────────────
   let audioSource: AudioBufferSource | null = null;
   if (wantAudio) {
+    const codec = isSoundFile(settings.container)
+      ? SOUND_FILES[settings.container].codec
+      : settings.audioCodec;
     audioSource = new AudioBufferSource(
-      settings.container === 'wav'
-        ? { codec: 'pcm-s16' }
-        : { codec: settings.audioCodec, bitrate: Math.round(settings.audioBitrate) },
+      codec === 'pcm-s16' ? { codec } : { codec, bitrate: Math.round(settings.audioBitrate) },
     );
     output.addAudioTrack(audioSource);
   }
@@ -1251,9 +1279,9 @@ export async function exportProject(
 
     const buffer = target instanceof BufferTarget ? target.buffer : null;
     return {
-      blob: buffer ? new Blob([buffer], { type: format.mimeType }) : null,
+      blob: buffer ? new Blob([buffer], { type: fileTypeOf(settings.container) }) : null,
       mimeType,
-      extension: format.fileExtension,
+      extension: isSoundFile(settings.container) ? `.${settings.container}` : format.fileExtension,
       frames: audioOnly ? 0 : totalFrames,
       seconds: (performance.now() - t0) / 1000,
       timings,
