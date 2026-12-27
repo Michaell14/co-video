@@ -66,6 +66,8 @@ describe('the beats of a song', () => {
       const between = played.beats.slice(1).map((s, k) => (s + played.beats[k]) / 2);
       const inside = at.filter((s) => s <= played.beats[played.beats.length - 1]);
       expect(Math.max(...off(inside, [...played.beats, ...between]).map(Math.abs))).toBeLessThan(25);
+      // Counted at half, it is one and three, and not two and four with their snare drum.
+      expect(Math.max(...off(played.ones, at).map(Math.abs))).toBeLessThan(25);
       const tempo = (60 * (at.length - 1)) / (at[at.length - 1] - at[0]);
       expect(Math.min(...[0.5, 1, 2].map((times) => Math.abs(tempo / (times * bpm) - 1)))).toBeLessThan(0.02);
     }

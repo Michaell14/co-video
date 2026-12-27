@@ -534,7 +534,13 @@ function onTheBeat(print: SongPrint, heard: Beginnings, looks: number[]): number
   const says = firstness(print, heard, both, new Set());
   const [on, off] = [0, 1].map((odd) => says.filter((_, k) => k % 2 === odd));
   const spread = Math.sqrt(average([on, off].flatMap((x) => x.map((v) => (v - average(x)) ** 2))));
-  return average(off) - average(on) > TOLD * spread * Math.sqrt(2 / off.length) ? between : looks;
+  if (average(off) - average(on) <= TOLD * spread * Math.sqrt(2 / off.length)) return looks;
+  // At either end there is one more.
+  const [first, last] = [
+    2 * looks[0] - between[0],
+    2 * looks[looks.length - 1] - between[between.length - 1],
+  ];
+  return [first, ...between, last].filter((i) => i >= 0 && i < heard.all.length);
 }
 
 /**
