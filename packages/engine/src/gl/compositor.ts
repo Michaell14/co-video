@@ -18,6 +18,7 @@ import {
   animated,
   defaultParams,
   findClip,
+  frameOfPicture,
   fxPath,
   gamutMatrix,
   getEffectDef,
@@ -36,6 +37,7 @@ import {
   lookStrength,
   lumaWeights,
   MAIN,
+  NEARLY,
   resolveInputSpace,
   resolveParams,
   seedOf,
@@ -98,6 +100,8 @@ export interface TextureSource {
    * another one than the frame that was asked for, and is steadied as the one it is.
    */
   at?: number;
+  /** And the second at which that frame ends. */
+  until?: number;
   /** Planar Y'CbCr textures for the high bit-depth decode path. */
   yuv?: {
     y: WebGLTexture;
@@ -858,7 +862,18 @@ export class Compositor {
     return move ? steadyLookup(move, aspect) : null;
   }
 
-  private stepsFor(L: ClipLayer, frameSpace: boolean): Step[] {
+  /**
+   * The frame of the clip whose picture `src` is. While a decoder is on its way, and where a file is
+   * damaged, that is not the one asked for. What is hidden is hidden where it is in the picture that is
+   * there, or it would be seen beside its area.
+   */
+  private frameUp({ clip, localFrame, sourceTime }: ClipLayer, { at, until }: TextureSource): number {
+    if (at === undefined || until === undefined || clip.freeze) return localFrame;
+    if (sourceTime > at - NEARLY && sourceTime < until + NEARLY) return localFrame;
+    return frameOfPicture(clip, at, this.project!);
+  }
+
+  private stepsFor(L: ClipLayer, frameSpace: boolean, src?: TextureSource): Step[] {
     const clip = L.clip;
     const generator = clip.type !== 'video' && clip.type !== 'image';
     const steps: Step[] = [];
@@ -875,8 +890,9 @@ export class Compositor {
       if (!def) continue;
       const inFrame = generator || def.space === 'frame';
       if (inFrame !== frameSpace) continue;
+      const at = src && isHiding(inst) ? this.frameUp(L, src) : L.localFrame;
       const params = resolveParams(def.params, inst.params, (key, base) =>
-        animated(clip, fxPath(inst.id, key), L.localFrame, base),
+        animated(clip, fxPath(inst.id, key), at, base),
       );
       const step: Step = { kind: 'fx', def, params, seed: seedOf(inst.id) };
       if (isHiding(inst)) steps.splice(hideAt++, 0, step);
@@ -1085,7 +1101,7 @@ export class Compositor {
       : media
         ? this.needsInputTransform(clip.assetId) || rot !== 0 || !!src.yuv
         : hdrProject;
-    const layerSteps = media ? this.stepsFor(L, false) : [];
+    const layerSteps = media ? this.stepsFor(L, false, src) : [];
     // The shaking is taken out as the picture is drawn into the frame, so that it is read once and stays
     // sharp. What an effect or a look lays over the picture has to lie on it when it is steady already.
     // What is hidden is hidden by then: it is counted in the picture as it came.

@@ -375,4 +375,69 @@ test.describe('render engine: what is hidden stays hidden', () => {
       slipped: [25, 0],
     });
   });
+
+  test('a hidden area stays on what it hides while the picture asked for is still being decoded', async ({
+    page,
+  }) => {
+    await openKit(page, 640, 360);
+    const r = await page.evaluate(async () => {
+      const { lab, kit } = window as any;
+      const { core } = lab;
+      const plain = (id: string, colour: string): Promise<any> =>
+        kit.still(id, 640, 360, (g: CanvasRenderingContext2D) => {
+          g.fillStyle = colour;
+          g.fillRect(0, 0, 640, 360);
+        });
+      const line = (a: number, b: number) => [
+        { t: 0, v: a, e: 'linear' },
+        { t: 39, v: b, e: 'linear' },
+      ];
+      const thing = { scaleX: 0.1, scaleY: 0.1, keyframes: { x: line(-0.35, 0.35) } };
+      const moving = kit.project(
+        [await plain('ground', '#707070'), await plain('red', '#ff0000')],
+        [{ assetId: 'ground' }, { assetId: 'red', ...thing }],
+      );
+      const { base64, mimeType } = await lab.exportBase64(moving, {
+        ...{ container: 'webm', videoCodec: 'vp9', audioCodec: 'opus', width: 640, height: 360 },
+        ...{ fpsNum: 30, fpsDen: 1, videoBitrate: 4_000_000, audioBitrate: 96_000, range: null },
+        ...{ includeVideo: true, includeAudio: false, dynamicRange: 'sdr', keyFrameInterval: 1 },
+      });
+      const file = await lab.addFile('file', `data:${mimeType};base64,${base64}`, 'file.webm');
+      const bare = kit.project([file], [{ type: 'video', assetId: 'file' }]);
+      const area = { x: 0.15, y: 0.5, w: 0.15, h: 0.17 };
+      const { edits, effectId } = core.hideArea(bare, 'clip0', 0, { style: 'solid', shape: 'rect', area });
+      const hidden = core.applyEdits(bare, [
+        ...edits,
+        {
+          op: 'updateClip',
+          id: 'clip0',
+          patch: { keyframes: { [`fx:${effectId}:x`]: line(0.15, 0.85) } },
+        },
+      ]);
+      /** What is red in the frame `to`, drawn at once while the frame `from` is up. */
+      const rushed = async (p: any, from: number, to: number): Promise<number> => {
+        await kit.shoot(p, from);
+        lab.compositor.render(p, core.resolveFrame(p, to), lab.sources, {});
+        const px = lab.compositor.readPixels();
+        let n = 0;
+        for (let i = 0; i < px.length; i += 4) if (px[i] > px[i + 1] + 50) n++;
+        return n;
+      };
+      const steps = [
+        [3, 30],
+        [35, 2],
+        [10, 14],
+      ];
+      const out: Record<string, number[]> = { bare: [], hidden: [], backwards: [] };
+      const backwards = core.applyEdits(hidden, core.setSpeed(hidden, ['clip0'], 1, true));
+      for (const [from, to] of steps) {
+        out.bare.push(await rushed(bare, from, to));
+        out.hidden.push(await rushed(hidden, from, to));
+        out.backwards.push(await rushed(backwards, from, to));
+      }
+      return out;
+    });
+    for (const n of r.bare) expect(n).toBeGreaterThan(1500);
+    expect(r).toEqual({ bare: r.bare, hidden: [0, 0, 0], backwards: [0, 0, 0] });
+  });
 });

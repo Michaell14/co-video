@@ -274,6 +274,8 @@ class VideoCursor {
   /** Where the file was given up on, or the time a viewer at rest has asked for last since then. */
   private gaveUpAt = 0;
   private uploadedTs = NaN;
+  /** Where the frame that is up ends. Only of use while there is one. */
+  private uploadedEnd = NaN;
   /** When it was last told that there is something new to see. */
   private shownAt = -Infinity;
   /** The picture last uploaded is not to be seen, and there is no other. */
@@ -1210,6 +1212,11 @@ class VideoCursor {
     return Number.isNaN(this.uploadedTs) ? undefined : this.uploadedTs;
   }
 
+  /** And the second at which it ends. */
+  get shownUntil(): number | undefined {
+    return Number.isNaN(this.uploadedTs) ? undefined : this.uploadedEnd;
+  }
+
   /** Upload the best available frame for `t` and return whether there is any picture at all. */
   upload(t: number): boolean {
     this.lastUsed = performance.now();
@@ -1253,6 +1260,7 @@ class VideoCursor {
     this.width = s.squarePixelWidth;
     this.height = s.squarePixelHeight;
     this.uploadedTs = s.timestamp;
+    this.uploadedEnd = endOf(s);
     this.blank = false;
     this.version++;
     return true;
@@ -1511,6 +1519,7 @@ export class SourceManager implements SourceProvider {
           version: cur.version,
           clear: cur.clear,
           at: cur.shownAtSource,
+          until: cur.shownUntil,
         };
       }
       case 'image': {
