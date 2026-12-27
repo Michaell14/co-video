@@ -96,7 +96,7 @@ describe('finding things by what someone types', () => {
       ['all', 'saturation', 1, 'Hue & Saturation'],
       ['all', 'too dark', 2, 'Brightness & Contrast', 'Exposure'],
       ['all', 'remove background', 1, 'Chroma Key'],
-      ['all', 'add text', 1, 'Add text'],
+      ['all', 'add text', 1, 'Add title'],
       ['all', 'subtitles', 3, 'Export captions (.srt)', 'Caption'],
       ['all', 'exposre', 1, 'Exposure'],
       ['all', 'make video shorter', 2, 'Ripple trim start to playhead', 'Ripple trim end to playhead'],

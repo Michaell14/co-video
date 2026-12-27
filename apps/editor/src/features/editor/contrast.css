@@ -176,7 +176,6 @@
     outline: 2px solid Highlight;
     outline-offset: -3px;
   }
-  .color__clip i,
   .curve__dot {
     background: CanvasText;
   }

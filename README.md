@@ -223,8 +223,8 @@ at the same time.
   ends the typing, and all of it is one undo step. A title in a box wraps as text does in the
   browser: at spaces, after a hyphen or a dash, never at a no-break space, and a word that ends at
   the edge stays on the line wherever the browser keeps it
-- Subtitles: import `.srt` / `.vtt` as editable captions, export `.srt` (captions only: titles and
-  lower thirds are not subtitles). Captions stand where a phone leaves room for them, and one of two
+- Captions: import `.srt` / `.vtt` as titles that can be edited, export `.srt` (captions only: other
+  titles and lower thirds stay out of it). Captions stand where a phone leaves room for them, and one of two
   lines grows upwards
 - 18 blend modes, rectangular and elliptical masks with feathering, on-canvas transform handles
 - **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
@@ -235,7 +235,7 @@ at the same time.
   the ruler lead out again, to the timeline as you left it. A compound clip can lie in another one
 - One compound clip can be used in many places. A change made inside shows in every clip of it, and
   so does a new name; the clip says how many there are (“×3”), and “Make independent copy” gives it
-  contents of its own. The media pool lists the compound clips of the project with their length and
+  contents of its own. The library lists the compound clips of the project with their length and
   how often each is used. From there one is dragged to the timeline, added at the playhead, opened,
   renamed, duplicated or deleted, and one button deletes all that are not used
 - “Take apart” (`Alt+Shift+G`) puts what is inside a compound clip back on the timeline and leaves
@@ -261,26 +261,27 @@ at the same time.
   marks and the position of every file it has shown
 - Three-point editing: marks on the timeline say where a piece from the source monitor goes and how
   long it is. Each button says beforehand which track it writes on and from where
-- The media pool lists the newest import first and the files of one import in the order they were
+- The library lists the newest import first and the files of one import in the order they were
   chosen in. It can be sorted by name, by length and by the date the file has, and several selected
   files go on the timeline in the order shown
-- The media pool has a selection like a file manager's (click, `Shift`, `Ctrl`, `Ctrl+A`, `Space`
+- The library has a selection like a file manager's (click, `Shift`, `Ctrl`, `Ctrl+A`, `Space`
   from the keyboard). A drag or the `+` takes the selected files to the timeline end to end. Files
   dropped from the computer onto the timeline are imported and laid down there in one step, whatever
   is edited while they are being read, and undoing that step before the last of them has been read
   ends the import. `Delete` removes files, after asking when there are several or one is in use.
-  “Remove unused media…” clears the pool of every file no clip uses, in one undoable step
-- Replace or relink the file behind any asset; every clip follows, in one undo step. A file dropped
+  “Remove unused media…” takes out every file no clip uses, in one undoable step. A small tick on
+  a file says that the timeline uses it
+- Replace or relink any file; every clip follows, in one undo step. A file dropped
   on a clip with `Alt` held takes the place of that one clip's media and keeps everything that was
-  done to the clip, as does “Replace selected clip with this” in the file's menu. “Reveal in media
-  pool” finds the file behind a clip, and a video can be added as picture only or sound only
+  done to the clip, as does “Replace selected clip with this” in the file's menu. “Show in the
+  library” finds the file behind a clip, and a video can be added as picture only or sound only
 - A clip says what is wrong with it where it lies: **Offline** when its file is on neither this
-  device nor the server (the media pool and the inspector then say when it waits for the device of
+  device nor the server (the library and the inspector then say when it waits for the device of
   someone who is away and has not finished uploading it), **Unsupported** when this browser cannot
   decode it (**No decoder** where the browser has no decoder at all, **Needs HTTPS** on an address
   that is neither HTTPS nor `localhost`), **Overlap** when it shares frames with another clip of
   its track (its menu has “Move to a free track”). The viewer says in a line why the picture under
-  the playhead is black, the inspector says it of the selected clip, and the media pool marks a
+  the playhead is black, the inspector says it of the selected clip, and the library marks a
   file this browser cannot decode. A clip whose sound has a decoder that gives nothing is marked
   **Unsupported** as well, and the inspector says under its sentence what the decoder said. A clip
   that the preview has played without a part of its sound, because a stretch of its file would not
@@ -289,7 +290,7 @@ at the same time.
   with the timecode, which moves the playhead there, and the cause. The mark lasts until the clip
   no longer plays that place or its file is read anew or replaced
 - A file that was cut off, as a copy that broke off is, comes in with what there is of it. The import
-  says how much is missing, the media pool marks the file, and a clip is hatched from where the file
+  says how much is missing, the library marks the file, and a clip is hatched from where the file
   ends and marked **Picture stops** and **Sound stops**
 - A damaged stretch of a file costs that stretch. The last good frame is held there, and the picture
   is back at the next key frame, in the preview and in the export. The clip is hatched where the
@@ -402,8 +403,8 @@ at the same time.
   meanwhile. Comments are a tab beside the inspector, in every workspace, and its number says how
   many are new to you
 - Share links with **editor**, **commenter** and **viewer** roles, enforced by the server. For
-  someone who may not edit, the inspector, the colour page and the mixer say “Read only”, and their
-  controls and the timeline's editing buttons are out of reach. What they select is outlined in the
+  someone who may not edit, the inspector, the colour page and the mixer say “View only” or “Comment only”,
+  and their controls and the timeline's editing buttons are out of reach. What they select is outlined in the
   viewer without the handles to move it by, and the track heights they set are their own, kept per
   project on the device
 - Named versions plus automatic snapshots; restoring one is a single undoable step, and the owner
@@ -417,10 +418,10 @@ at the same time.
   server there and gets it a web address. The [guide](docs/GUIDE.md#edit-with-friends) has the steps
 - Media syncs itself — originals upload in resumable chunks and collaborators stream them
   immediately while a local copy downloads in the background. Until a file has arrived the others
-  see who is uploading it and how far it is (“Ada is uploading this, 35%”) in the pool, on its clips
+  see who is uploading it and how far it is (“Ada is uploading this, 35%”) in the library, on its clips
   and in the viewer. The export dialog says so too, and “Wait, then export” asks where to save the
   film at once and begins by itself when the file has come. A transfer the network interrupted is tried again by itself, or at once from the
-  media pool
+  library
 - The top bar says “All changes synced” only when the server has confirmed that it has them, and
   “Syncing…” before that. A connection that has died is noticed within half a minute even when the
   browser says nothing, and at once when it does: “Reconnecting…”, and after a few seconds
@@ -654,7 +655,7 @@ The rest of the editor is within reach of the keyboard as well:
   restored, a project published, the media looked at before an export) keeps the keyboard and
   takes no second press, and a key held down on it presses it once. Where the answer puts
   something else in its place, the keyboard goes on from what stands there. From “Import media” in the
-  empty media pool it goes on to the first file that comes in
+  empty library it goes on to the first file that comes in
 
 ## Browser support
 

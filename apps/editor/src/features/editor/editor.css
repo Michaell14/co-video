@@ -792,6 +792,9 @@ button.conn:hover {
   content: '';
   flex: 0 100000 12px;
 }
+.row--long {
+  grid-template-columns: auto minmax(0, 1fr);
+}
 .row--stack {
   grid-template-columns: 1fr;
   gap: 4px;

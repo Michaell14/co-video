@@ -54,8 +54,8 @@ You need a computer with **Chrome** or **Edge**. There is nothing to install and
 
 5. Press the space bar, or the round button under the picture. Press it again to stop.
 
-   The video plays, and the green line moves along the timeline. To go to another place, click in the
-   row of times above the clips. The green line jumps there.
+   The video plays, and the green line (the playhead) moves along the timeline. To go to another
+   place, click in the row of times above the clips. The green line jumps there.
 
 6. Put the green line where you want a cut, and press <kbd>S</kbd> on your keyboard.
 

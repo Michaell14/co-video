@@ -1504,7 +1504,7 @@ test.describe('a new title, and the keyboard', () => {
     const before = (await editor(page)).steps;
 
     // From the toolbar: the placeholder is selected, and what is typed replaces it.
-    await page.getByRole('button', { name: 'Add text' }).click();
+    await page.getByRole('button', { name: 'Add title' }).click();
     await expect(field(page)).toBeFocused();
     await expect(field(page)).toHaveValue('Your text here');
     expect(await caret(page)).toEqual([0, 14]);

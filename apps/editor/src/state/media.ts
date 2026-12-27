@@ -33,7 +33,7 @@ export function offlineNotice(
   mayEdit = true,
 ): string {
   if (unreadable)
-    return `Media offline: its file can no longer be read${mayEdit ? '. Relink it in the media pool' : ''}`;
+    return `Media offline: its file can no longer be read${mayEdit ? '. Relink it in the library' : ''}`;
   const maker = asset.createdBy;
   return here && maker && !asset.uploaded && !here.includes(maker)
     ? `Media offline: waiting for ${maker}’s device to send it`

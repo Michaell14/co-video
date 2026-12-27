@@ -10,6 +10,7 @@ import {
   speedRange,
   trackLabel,
   type Clip,
+  type ClipType,
   type ID,
   type Project,
 } from '@tandem/core';
@@ -34,14 +35,25 @@ export function spokenTime(frame: number, settings: Project['settings']): string
 /** What a track is called when it is read out: its place, and the name somebody has given it. */
 export const trackSays = (label: string, name: string): string => (name ? `${label} ${name}` : label);
 
+/** What each kind of clip is called, wherever its kind is said. */
+export const KIND_NAME: Record<ClipType, string> = {
+  video: 'Video',
+  image: 'Image',
+  audio: 'Audio',
+  text: 'Title',
+  shape: 'Shape',
+  solid: 'Solid colour',
+  adjustment: 'Adjustment layer',
+};
+
 /**
  * The name a clip goes by: what a title says, else the name of its media, else what kind it is. A
  * compound clip goes by that of the sequence it shows, which only the project it is in knows (see
  * `compoundFacts`).
  */
 export function clipName(clip: Clip): string {
-  if (clip.type === 'text' && clip.text) return clip.text.content.replace(/\s+/g, ' ').trim() || 'Text';
-  return clip.name || clip.type;
+  const said = clip.type === 'text' && clip.text ? clip.text.content.replace(/\s+/g, ' ').trim() : clip.name;
+  return said || KIND_NAME[clip.type];
 }
 
 /**

@@ -39,6 +39,7 @@ import {
 } from '@tandem/core';
 import { sampleCurve } from '@tandem/engine';
 import { usePlayer, useProject, useSession, useSessionMeta } from '../../session/hooks';
+import { accessBadge } from '../../state/access';
 import { cmd } from '../../state/commands';
 import { beginGesture, commit, patchClips, withParts, type Parts } from '../../state/props';
 import { sayDone } from '../../state/sayDone';
@@ -145,7 +146,7 @@ function useGraded(): { now: Graded; hold: () => void } {
 export function ColorPanel() {
   const readOnly = !useSession().canEdit;
   // Access can change while the panel is open.
-  useSessionMeta();
+  const meta = useSessionMeta();
   const { now, hold } = useGraded();
   const { shown: clip, ids } = now;
   const attributes = useUI((s) => s.attributes);
@@ -211,7 +212,7 @@ export function ColorPanel() {
         {/* Someone who may not edit has no use for the grade's actions: in their place the panel
             says what the Inspector and the Mixer say, in the same words. */}
         {readOnly ? (
-          <span className="badge badge--amber color__access">Read only</span>
+          <span className="badge color__access">{accessBadge(meta)}</span>
         ) : (
           <ButtonRow label="Grade">
             <IconButton
@@ -328,7 +329,6 @@ function GradedChip({ now, readOnly }: { now: Graded; readOnly: boolean }) {
       }}
       {...tip(hint)}
     >
-      <i />
       <span className="color__called">
         <span>{calledGraded(called, ids.length)}</span>
         {notice && <small>{notice}</small>}
@@ -1314,7 +1314,7 @@ function LutTab({ grade, set, clip, ids, frozen }: TabProps & { clip: Clip; ids:
         <p className="form__hint">
           {isCompound(clip)
             ? 'Each file inside a compound clip has a source colour space of its own. Open the compound clip to set them.'
-            : 'Generated clips (text, shapes, solids) are authored in sRGB.'}
+            : 'Titles, shapes and solid colours are authored in sRGB.'}
         </p>
       )}
     </div>

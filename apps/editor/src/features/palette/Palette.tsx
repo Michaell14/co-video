@@ -9,7 +9,8 @@ import { cx, Dialog, Kbd } from '../../ui/core';
 import { useKeepClear, useLayer } from '../../ui/layers';
 import { TEXT_PRESETS } from '../library/titles';
 import { find, type Findable } from '../search/find';
-import { asCommand, asEffect, asLook, asTitle, asTransition, noMatch } from '../search/things';
+import { asCommand, asEffect, asLook, asTitle, asTransition } from '../search/things';
+import { NoMatch } from '../search/NoMatch';
 import { shortcutsFor } from './shortcutList';
 import './palette.css';
 
@@ -164,7 +165,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           <Kbd keys="escape" />
         </div>
         <div className="palette__list" ref={listRef}>
-          {results.length === 0 && <div className="palette__none">{noMatch('commands', query)}</div>}
+          {results.length === 0 && (
+            <NoMatch things="commands" query={query} onClear={() => setQuery('')} className="palette__none" />
+          )}
           <div id={listId} role="listbox" aria-label="Commands">
             {results.map((item, i) => (
               <button
@@ -230,7 +233,9 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
           />
         </div>
       </div>
-      {found === 0 && <div className="palette__none">{noMatch('shortcuts', query)}</div>}
+      {found === 0 && (
+        <NoMatch things="shortcuts" query={query} onClear={() => setQuery('')} className="palette__none" />
+      )}
       <div className="shortcuts">
         {sections.map((section) => (
           <section key={section.title}>

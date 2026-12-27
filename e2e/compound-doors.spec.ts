@@ -370,7 +370,7 @@ test.describe('compound clips: going in and out', () => {
     expect(p.clips.b.assetId).toBe(files['red.webm']);
     // Asked again, there is nothing to remove: the file inside the compound clip is in use.
     await page.locator('.pool').getByRole('button', { name: 'Remove unused media…' }).click();
-    await expect(toast(page, 'Every file in the media pool is used on the timeline.')).toBeVisible();
+    await expect(toast(page, 'Every file in the library is used in the timeline.')).toBeVisible();
     expect(Object.keys((await projectOf(page)).assets)).toHaveLength(2);
 
     // Markers and comments are the main timeline's.
@@ -425,7 +425,7 @@ test.describe('compound clips: going in and out', () => {
     const srt = await saved(() => page.evaluate(() => (window as any).tandem.cmd.exportSubtitles()));
     expect(srt).toContain('Outside');
     expect(srt).not.toContain('Inside');
-    expect(await said(page, '1 title inside a compound clip is left out of the subtitles.')).toHaveLength(1);
+    expect(await said(page, '1 title inside a compound clip is left out of the captions.')).toHaveLength(1);
 
     // The project list tells the length of the main timeline, whatever is open and edited.
     await commit(page, [{ op: 'updateClip', id: 'b', patch: { name: 'touched' } }]);

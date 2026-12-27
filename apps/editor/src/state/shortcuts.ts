@@ -988,7 +988,7 @@ export const COMMANDS: Command[] = [
   },
 
   // Insert
-  { id: 'add-text', title: 'Add text', group: 'Insert', keys: ['t'], run: () => cmd.addTitle() },
+  { id: 'add-text', title: 'Add title', group: 'Insert', keys: ['t'], run: () => cmd.addTitle() },
   { id: 'add-shape', title: 'Add rectangle', group: 'Insert', run: () => cmd.addShape({ kind: 'rect' }) },
   { id: 'add-solid', title: 'Add solid colour', group: 'Insert', run: () => cmd.addSolid() },
   { id: 'add-adjustment', title: 'Add adjustment layer', group: 'Insert', run: () => cmd.addAdjustment() },

@@ -960,7 +960,7 @@ const DROPPED_ELSEWHERE =
 function sayTake({ session: s, left }: Take, placed: boolean, broke: Error | null): void {
   const where = placed ? 'on the timeline' : 'in the library';
   if (left) {
-    const why = broke?.message ?? 'The recording was stopped.';
+    const why = broke?.message ?? 'The voiceover was stopped.';
     toast(`${why} It is ${where} of “${s.store.root().settings.name}”.`, broke ? 'error' : 'info');
   } else if (broke) toast(`${broke.message} What was recorded until then is ${where}.`, 'error');
   else if (placed) sayDone(s, 'Voiceover added to the timeline.');
@@ -977,7 +977,7 @@ async function keepTake(t: Take, blob: Blob, broke: Error | null): Promise<void>
   if (!s.canEdit) {
     // Their access changed while they were speaking. What they said is still theirs.
     downloadBlob(file, file.name);
-    toast(`${refusalNotice(s.getMeta())} Your recording was downloaded instead.`, 'error');
+    toast(`${refusalNotice(s.getMeta())} Your voiceover was downloaded instead.`, 'error');
     return;
   }
   const [asset] = await s.importFiles([file]);
@@ -1006,9 +1006,9 @@ function endTake(t: Take, finished: Promise<Blob | null>, broke: Error | null): 
     try {
       const blob = await finished;
       if (blob) await keepTake(t, blob, broke);
-      else toast(`${broke?.message ?? 'The recording ended.'} Nothing was recorded until then.`, 'error');
+      else toast(`${broke?.message ?? 'The voiceover ended.'} Nothing was recorded until then.`, 'error');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'The recording could not be saved.', 'error');
+      toast(err instanceof Error ? err.message : 'The voiceover could not be saved.', 'error');
     }
   })().finally(() => {
     if (endingTake === ending) endingTake = null;
@@ -1336,7 +1336,7 @@ export const cmd = {
   openSource(assetId: ID, at?: number): void {
     // What is recorded is spoken over the timeline: that goes on playing, and stays in sight.
     if (ui().recording) {
-      toast('Stop the recording first.', 'info');
+      toast('Stop the voiceover first.', 'info');
       return;
     }
     session()?.player?.pause();
@@ -1390,10 +1390,10 @@ export const cmd = {
     if (!hasMedia(clip)) {
       toast(
         clipId
-          ? 'That clip has no media in the pool.'
+          ? 'That clip has no file in the library.'
           : askedOfCompounds(p, frame())
             ? NO_FILE_OF_ITS_OWN
-            : 'Select a clip to find its media in the pool.',
+            : 'Select a clip to find its file in the library.',
         'info',
       );
       return;
@@ -1505,7 +1505,7 @@ export const cmd = {
       const ids = sel.length ? sel : effectiveSelection(p, clipsUnderFrame(p, f));
       const r = splitClips(p, ids, f);
       if (r.edits.length) s.store.commit(r.edits);
-      else toast('There is nothing to cut at the green line.', 'info');
+      else toast('There is nothing to cut at the playhead.', 'info');
     });
   },
   delete(ripple = false): void {
@@ -2028,7 +2028,7 @@ export const cmd = {
       const asset = p.assets[ui().sourceAsset ?? ''];
       if (!asset) {
         toast(
-          'Nothing is open in the source monitor. Double-click a file in the media pool to open it there.',
+          'Nothing is open in the source monitor. Double-click a file in the library to open it there.',
           'info',
         );
         return;
@@ -2810,7 +2810,7 @@ export const cmd = {
             ? 'No microphone was found.'
             : err instanceof Error
               ? err.message
-              : 'Could not start recording.',
+              : 'The voiceover could not begin.',
         'error',
       );
       return;
@@ -3050,7 +3050,7 @@ export const cmd = {
     // whichever timeline is open.
     let p = s.store.root();
     if (sequenceEnd(p) > 0) {
-      sayDone(s, 'Sample media added to the pool');
+      sayDone(s, 'Sample files added to the library');
       return;
     }
     leaveSequence(s, ui().seqPath.length);
@@ -3221,7 +3221,7 @@ export const cmd = {
       toast(
         said(
           from === 'everything'
-            ? 'There are no text clips to export.'
+            ? 'There are no titles to export.'
             : `There is no text on ${where} to export.`,
           leftOut,
         ),
@@ -3244,7 +3244,7 @@ export const cmd = {
         from === 'selection'
           ? `Exported ${count(cues.length, 'selected caption')}.`
           : from === 'everything'
-            ? `Exported all ${count(cues.length, 'text clip')}, titles included. To leave titles out, select the captions or keep them on a track named “${CAPTION_TRACK}”.`
+            ? `Exported all ${count(cues.length, 'title')}. To export captions alone, select them or keep them on a track named “${CAPTION_TRACK}”.`
             : `Exported ${count(cues.length, 'caption')} from ${where}.${several}`,
         leftOut,
       ),

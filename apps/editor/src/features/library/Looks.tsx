@@ -8,8 +8,9 @@ import { useUI } from '../../state/ui';
 import { tip } from '../../ui/core';
 import { NumericRow } from '../inspector/controls';
 import { useLiveClips, usePlayheadTick } from '../inspector/live';
-import { asLook, noMatch } from '../search/things';
-import { FoundStatus, KindChips, LeadsOn, Results, SearchBar, useBrowser } from './Browser';
+import { NoMatch } from '../search/NoMatch';
+import { asLook } from '../search/things';
+import { clearSearch, FoundStatus, KindChips, LeadsOn, Results, SearchBar, useBrowser } from './Browser';
 import { concerning, type Concerned } from './concerned';
 import { useDrawnTile } from './drawQueue';
 import { drawLook, TILE, useLookPicture } from './lookTiles';
@@ -167,7 +168,7 @@ export function LooksBrowser() {
               apply={apply(l.id)}
             />
           ))}
-          {list.length === 0 && <div className="lib__none">{noMatch('looks', query)}</div>}
+          {list.length === 0 && <NoMatch things="looks" query={query} onClear={clearSearch} />}
         </TileGrid>
       </Results>
       <LeadsOn tab="looks" />

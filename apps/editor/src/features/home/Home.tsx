@@ -175,7 +175,7 @@ export function Home() {
       const opened = `Opened “${made.project.settings.name}” as a new project.`;
       toast(
         Object.keys(made.project.assets).length
-          ? `${opened} A project file does not carry media: relink each file from its menu in the media pool.`
+          ? `${opened} A project file does not carry media: relink each file from its menu in the library.`
           : opened,
         'success',
       );

@@ -563,7 +563,7 @@ test.describe('the guide', () => {
       await page.mouse.up();
     };
     says(
-      'Point at a file and press the + in its corner: it goes to the green line, and the next one behind it.',
+      'Point at a file and press the + in its corner: it goes to the green line (the playhead), and the next one behind it.',
     );
     const add = async (name: string): Promise<void> => {
       await page.locator('.asset', { hasText: name }).hover();

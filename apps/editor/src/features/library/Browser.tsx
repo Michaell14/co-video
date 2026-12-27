@@ -16,6 +16,9 @@ const TAB_NAMES: Record<SearchedTab, string> = {
   transitions: 'Transitions',
 };
 
+/** Takes away what is typed into the search that these tabs share. */
+export const clearSearch = (): void => useUI.getState().set({ librarySearch: '' });
+
 /** The filter that lets everything through. */
 export const ALL = 'all';
 

@@ -1397,7 +1397,7 @@ test.describe('editing from the keyboard', () => {
     expect(await cues(() => page.evaluate(() => (window as any).tandem.cmd.exportSubtitles()))).toHaveLength(
       3,
     );
-    await expect(toast(page, 'Exported all 3 text clips, titles included.')).toBeVisible();
+    await expect(toast(page, 'Exported all 3 titles.')).toBeVisible();
   });
 
   test('Space presses a button the keyboard focused, and plays after a click on one', async ({ page }) => {

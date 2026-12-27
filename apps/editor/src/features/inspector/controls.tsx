@@ -146,24 +146,27 @@ export function Section({
  * control that is one piece and cannot be made narrower, like a line of segments with words in
  * them). `wrap` lets controls that are wider than their column (a line of chips in a narrow
  * panel) go on to a second line beside the label. Either way nothing runs out of the panel,
- * where it could not be pressed. `name` is what the row is asked for by, see `state/rows.ts`.
+ * where it could not be pressed. `long` gives a label of several words the room it needs, before
+ * something that is only read. `name` is what the row is asked for by, see `state/rows.ts`.
  */
 export function Row({
   label,
   children,
   stack,
   wrap,
+  long,
   name,
 }: {
   label: ReactNode;
   children: ReactNode;
   stack?: boolean | 'auto';
   wrap?: boolean;
+  long?: boolean;
   name?: string;
 }) {
   const stacked = stack === 'auto' ? ' row--stack-auto' : stack ? ' row--stack' : '';
   return (
-    <Labelled className={`row${stacked}${wrap ? ' row--wrap' : ''}`}>
+    <Labelled className={`row${stacked}${wrap ? ' row--wrap' : ''}${long ? ' row--long' : ''}`}>
       <div className="row__label" data-row={name}>
         <LabelText>{label}</LabelText>
       </div>

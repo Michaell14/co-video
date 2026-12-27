@@ -372,7 +372,7 @@ describe('Insert from the source monitor', () => {
     cmd.addFromSource('insert');
     expect(now()).toEqual([
       'V1: talk 0-60, shot 60-90, talk 90-150, shot 150-270',
-      'V2: Text 30-90',
+      'V2: Title 30-90',
       'A1: talk 0-60, shot 60-90, talk 90-150, shot 150-270',
       'A2: song 0-600',
     ]);
@@ -547,7 +547,7 @@ describe('whoever and wherever', () => {
     cmd.addFromSource('over');
     expect(store.get()).toBe(before);
     expect(said()).toEqual([
-      'Nothing is open in the source monitor. Double-click a file in the media pool to open it there.',
+      'Nothing is open in the source monitor. Double-click a file in the library to open it there.',
     ]);
   });
 });

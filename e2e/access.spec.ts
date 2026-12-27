@@ -273,7 +273,7 @@ ${
       - button "Ripple editing"
       - button "Linked selection" [pressed]
       - button "Add marker"
-      - button "Add text"
+      - button "Add title"
       - button "Record voiceover"
     - toolbar "Zoom":
       - button "Zoom out"

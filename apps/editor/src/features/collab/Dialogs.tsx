@@ -233,7 +233,6 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
                       {savedAt(v.createdAt)} {v.author && `· ${v.author}`}
                     </span>
                   </div>
-                  {v.auto && <span className="badge">Auto</span>}
                   {session.canEdit && (
                     <Button
                       size="sm"

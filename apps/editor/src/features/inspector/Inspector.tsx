@@ -85,6 +85,7 @@ import {
   useSession,
   useSessionMeta,
 } from '../../session/hooks';
+import { accessBadge } from '../../state/access';
 import { cmd, effectiveSelection } from '../../state/commands';
 import { driftOf, driftSpoken } from '../../state/inSync';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
@@ -139,7 +140,7 @@ import { usesText } from '../library/compounds';
 import { decodeNotice, soundLossNotice } from '../library/fault';
 import { find } from '../search/find';
 import { asFont, noMatch } from '../search/things';
-import { clipName } from '../timeline/describe';
+import { clipName, KIND_NAME } from '../timeline/describe';
 import { compoundTrouble, speedGates, TROUBLE_SAID, troubleInside } from './compound';
 import {
   ColorField,
@@ -189,7 +190,7 @@ const BLEND_MODES: { value: BlendMode; label: string; group: string }[] = [
 export function Inspector() {
   const readOnly = !useSession().canEdit;
   // Access can change while the panel is open.
-  useSessionMeta();
+  const meta = useSessionMeta();
   const selection = useUI((s) => s.selection);
   const selTrans = useUI((s) => s.selectedTransition);
   // The panel is drawn again when what it shows changes, not with every edit elsewhere in the
@@ -239,7 +240,8 @@ export function Inspector() {
       </FieldSubject>
     );
   } else if (clips.length) {
-    title = label ?? (clips.length === 1 ? clips[0].name || labelFor(clips[0]) : `${clips.length} clips`);
+    title =
+      label ?? (clips.length === 1 ? clips[0].name || KIND_NAME[clips[0].type] : `${clips.length} clips`);
     body = (
       <FieldSubject of={clips.map((c) => c.id).join(' ')}>
         <ClipInspector settings={settings} clips={clips} />
@@ -261,10 +263,10 @@ export function Inspector() {
       <div className="panel__head">
         <div className="panel__title insp__title">{title}</div>
         {!selTrans && (one || clips.length === 1) && (
-          <span className="badge">{one ? 'compound' : clips[0].type}</span>
+          <span className="badge">{one ? 'Compound clip' : KIND_NAME[clips[0].type]}</span>
         )}
         <span className="panel__spacer" />
-        {readOnly && <span className="badge badge--amber">Read only</span>}
+        {readOnly && <span className="badge">{accessBadge(meta)}</span>}
       </div>
       <div className="panel__body insp" {...place}>
         {body}
@@ -311,8 +313,6 @@ function useAskedRow(): void {
     return () => cancelAnimationFrame(waiting);
   }, [row]);
 }
-
-const labelFor = (c: Clip) => (c.type === 'text' ? 'Text' : c.type[0].toUpperCase() + c.type.slice(1));
 
 /**
  * The label of a row in a group that a switch turns on: the colour of the outline, of the shadow.
@@ -385,7 +385,7 @@ function ClipSection({ clips, settings: s }: { clips: Clip[]; settings: ProjectS
             onChange={(name) => patchClips([first.id], { name }, true)}
             onFocus={beginGesture}
             ariaLabel="Clip name"
-            placeholder={isCompound(first) ? 'Compound clip' : labelFor(first)}
+            placeholder={isCompound(first) ? 'Compound clip' : KIND_NAME[first.type]}
           />
         </Row>
       )}
@@ -1285,7 +1285,7 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
           {pitchNote && <p className="ramp__hint">{pitchNote}</p>}
         </>
       )}
-      <Row label="Duration">
+      <Row label="Length at this speed" long>
         <span className="mono insp__read">{formatTimecode(first.duration, settings)}</span>
       </Row>
     </Section>

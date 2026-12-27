@@ -4,6 +4,7 @@ import {
   AudioLines,
   Blend,
   BrushCleaning,
+  Check,
   ChevronDown,
   CircleAlert,
   CloudDownload,
@@ -75,7 +76,7 @@ import { usePlace } from '../editor/places';
 import { onTabListKey } from '../editor/tabs';
 import type { TimelineMedia } from '../timeline/mediaCache';
 import { holds } from '../search/find';
-import { noMatch } from '../search/things';
+import { NoMatch } from '../search/NoMatch';
 import { decodeNotice, fileNotice } from './fault';
 import {
   assetsInUse,
@@ -274,7 +275,7 @@ async function removeUnusedMedia(pressed: HTMLElement): Promise<void> {
   const unused = (): Asset[] => unusedAssets(session.store.get(), session.store.hiddenClips());
   const found = unused();
   if (!found.length) {
-    toast('Every file in the media pool is used on the timeline. There is nothing to remove.');
+    toast('Every file in the library is used in the timeline. There is nothing to remove.');
     return;
   }
   const one = found.length === 1;
@@ -542,7 +543,7 @@ function MediaPool() {
         })}
       </Chips>
       {list.length + shownCompounds.length === 0 ? (
-        <div className="lib__none">{noMatch('files', query)}</div>
+        <NoMatch things="files" query={query} onClear={() => setQuery('')} />
       ) : (
         <TileGrid
           className="pool__grid"
@@ -953,16 +954,26 @@ const AssetCard = memo(function AssetCard({
               </span>
             )}
           </span>
-          {(asset.hdr || status.proxy) && (
+          {(asset.hdr || status.proxy || used) && (
             <span className="asset__badges">
-              {asset.hdr && <span className="asset__hdr badge badge--amber">HDR</span>}
+              {used && (
+                <span
+                  className="asset__used"
+                  role="img"
+                  aria-label="Used in the timeline"
+                  {...tip('Used in the timeline')}
+                >
+                  <Check />
+                </span>
+              )}
+              {asset.hdr && <span className="asset__hdr badge">HDR</span>}
               {status.proxy && (
                 <span
                   className="asset__proxy badge"
                   {...tip(
                     meta.proxies
-                      ? 'Previewing from a proxy. Exports use the original.'
-                      : 'A proxy exists but proxies are switched off.',
+                      ? 'A lighter copy that plays more smoothly. The export uses the original.'
+                      : 'A lighter copy that plays more smoothly. It is not used now: previewing from proxies is switched off.',
                   )}
                   data-off={!meta.proxies}
                 >
@@ -1000,7 +1011,6 @@ const AssetCard = memo(function AssetCard({
               <Plus />
             </button>
           )}
-          {used && <span className="asset__used" {...tip('Used in the timeline')} />}
         </div>
         <div className="asset__name" title={asset.name}>
           {asset.name}

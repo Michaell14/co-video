@@ -1043,10 +1043,6 @@
   background: var(--accent-soft);
   color: var(--accent);
 }
-.badge--violet {
-  background: var(--violet-soft);
-  color: var(--violet);
-}
 .badge--amber {
   background: rgba(255, 181, 71, 0.16);
   color: var(--amber);

@@ -69,7 +69,7 @@ test.describe('the inspector of a compound clip', () => {
 
     // The picture and the sound of it are one compound clip.
     await expect(inspector(page).locator('.insp__title')).toHaveText('Opening');
-    await expect(inspector(page).locator('.badge')).toHaveText('compound');
+    await expect(inspector(page).locator('.badge')).toHaveText('Compound clip');
     await expect(row(page, 'In project').locator('.row__ctrl')).toHaveText('Used once');
     await expect(row(page, 'Length').locator('.row__ctrl')).toHaveText('00:00:02:00');
     const two = await again(page, made, 60);

@@ -1783,7 +1783,7 @@ test.describe('timeline: keyboard, drops and marks', () => {
     await page.keyboard.press('Tab');
     expect(await state()).toMatchObject({ focus: names.title, ring: 1, selected: [], frame: 45 });
     await page.keyboard.press('Enter');
-    expect(await state()).toMatchObject({ focus: names.title, selected: ['Text'] });
+    expect(await state()).toMatchObject({ focus: names.title, selected: ['Title'] });
     await expect(page.getByRole('option', { name: names.title })).toHaveAttribute('aria-selected', 'true');
 
     // The arrow keys go from clip to clip and the selection goes along; Shift adds. The playhead stays.
@@ -1859,7 +1859,7 @@ test.describe('timeline: keyboard, drops and marks', () => {
     const said = async () => (await state()).said;
     await page.keyboard.press('Shift+V');
     await expect.poll(said).toBe(names.title);
-    expect((await state()).selected).toEqual(['Text']);
+    expect((await state()).selected).toEqual(['Title']);
     await page.keyboard.press('Control+A');
     await expect.poll(said).toBe('5 clips selected');
     await page.keyboard.press('Escape');
@@ -2664,7 +2664,7 @@ test.describe('timeline: keyboard, drops and marks', () => {
       'Ripple delete',
       'Ripple editing',
       'Add marker',
-      'Add text',
+      'Add title',
       'Record voiceover',
       'Add video track',
       'Add audio track',

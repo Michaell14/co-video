@@ -685,7 +685,7 @@ test.describe('library', () => {
     expect(await undoSteps(page)).toBe(linked + 1);
 
     // A clip that cannot show the file says why, and nothing changes.
-    await select([await idOf('Text')]);
+    await select([await idOf('Title')]);
     const refused = await shots();
     await menuOf('dusk.mp4');
     await entry.click();
@@ -1934,6 +1934,7 @@ test.describe('shared project', () => {
       await guest.evaluate(() => void (window as any).tandem.cmd.loadSample());
       await guest.evaluate(() => void (window as any).tandem.cmd.normalizeLoudness());
       const access = role === 'commenter' ? 'comment-only' : 'view-only';
+      const badge = role === 'commenter' ? 'Comment only' : 'View only';
       await expect.poll(() => toastsWith(guest, `You have ${access} access to this project.`)).toBe(3);
       // Nobody on a comment link is told they can only view, and nothing was edited.
       expect(await toastsWith(guest, ' access to this project.')).toBe(3);
@@ -1950,7 +1951,7 @@ test.describe('shared project', () => {
         const { session, ui } = (window as any).tandem;
         ui.getState().select(Object.keys(session.store.get().clips));
       });
-      await expect(side.getByText('Read only')).toBeVisible();
+      await expect(side.getByText(badge)).toBeVisible();
       await expect(side.locator('.section__body').first()).toBeVisible();
       expect(await outOfReach('.section__body')).toBe(true);
       // A field in a section does not take the keyboard, so nothing can be typed to be thrown away.
@@ -1970,7 +1971,7 @@ test.describe('shared project', () => {
       await setUI(guest, { selection: [] });
       expect(await outOfReach('.form')).toBe(true);
       await setUI(guest, { workspace: 'color' });
-      await expect(side.getByText('Read only')).toBeVisible();
+      await expect(side.getByText(badge)).toBeVisible();
       expect(await outOfReach('.color__scroll')).toBe(true);
       // The project's settings on the HDR tab are dimmed with the page they stand in, and not
       // once more for themselves: they are what a viewer may still read there.
@@ -1988,7 +1989,7 @@ test.describe('shared project', () => {
       expect(dimmed[0]).toBe(dimmed[1]);
       expect(dimmed[0]).toBeLessThan(1);
       await setUI(guest, { workspace: 'audio' });
-      await expect(side.getByText('Read only')).toBeVisible();
+      await expect(side.getByText(badge)).toBeVisible();
       // Of a strip only the button that opens its drawer can be pressed, and what is in there is read.
       const worked = (within: Locator): Promise<(string | null)[]> =>
         within

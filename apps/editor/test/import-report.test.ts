@@ -175,7 +175,7 @@ describe('reportOf', () => {
     expect(half.names).toEqual(['take.mp4']);
     expect(half.what).toBe('Incomplete: about half of it is missing, from 0:10 on.');
     expect(half.advice).toBe(
-      'Clips are marked where it ends. If you have a better copy, choose “Replace media…” from its menu in the media pool.',
+      'Clips are marked where it ends. If you have a better copy, choose “Replace media…” from its menu in the library.',
     );
     const [both, other] = report({
       total: 3,
@@ -187,7 +187,7 @@ describe('reportOf', () => {
     })!.flawed;
     expect(both.names).toEqual(['a.mp4', 'b.mp4']);
     expect(both.advice).toBe(
-      'Clips are marked where they end. If you have a better copy, choose “Replace media…” from the menu of the file in the media pool.',
+      'Clips are marked where they end. If you have a better copy, choose “Replace media…” from the menu of the file in the library.',
     );
     expect([other.names, other.what]).toEqual([
       ['c.mp4'],

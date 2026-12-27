@@ -278,7 +278,7 @@ test('what the tools give up is in their menu, and a recording never goes', asyn
   await expect(menuEntry(page, 'Record voiceover')).toBeVisible();
   await page.keyboard.press('Escape');
   await setUI(page, { recording: { startedAt: 0 } });
-  await expect(button('Stop recording')).toBeInViewport({ ratio: 1 });
+  await expect(button('Stop voiceover')).toBeInViewport({ ratio: 1 });
   expect(await faults(page)).toEqual([]);
 });
 

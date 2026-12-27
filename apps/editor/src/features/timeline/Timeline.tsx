@@ -483,7 +483,7 @@ const Toolbar = memo(function Toolbar() {
   useBar(bar, 5, String(recording));
   const more = (): MenuEntry[] => [
     { label: 'Add marker', keys: 'm', off: refused, onSelect: () => cmd.addMarker() },
-    { label: 'Add text', keys: 't', off: refused, onSelect: () => cmd.addTitle() },
+    { label: 'Add title', keys: 't', off: refused, onSelect: () => cmd.addTitle() },
     !recording && {
       label: 'Record voiceover',
       keys: 'shift+r',
@@ -636,7 +636,7 @@ const Toolbar = memo(function Toolbar() {
           <Flag />
         </IconButton>
         <IconButton
-          label="Add text"
+          label="Add title"
           keys="t"
           tipPlace="top"
           data-goes={GOES.add}
@@ -1723,8 +1723,8 @@ function VoiceoverButton({ refused }: { refused: string | null }) {
     <button
       className="rec"
       onClick={() => void cmd.toggleVoiceover()}
-      aria-label="Stop recording"
-      {...tip('Stop recording', 'shift+r', 'top')}
+      aria-label="Stop voiceover"
+      {...tip('Stop voiceover', 'shift+r', 'top')}
     >
       <span className="rec__dot" />
       <span className="mono">

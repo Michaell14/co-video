@@ -894,7 +894,7 @@ test.describe('compound clips: the commands', () => {
     expect(Object.keys((await root(page)).assets)).toEqual([files['red.webm']]);
     await page.keyboard.press('u');
     await page.locator('.pool').getByRole('button', { name: 'Remove unused media…' }).click();
-    await expect(toast(page, 'Every file in the media pool is used on the timeline.')).toBeVisible();
+    await expect(toast(page, 'Every file in the library is used in the timeline.')).toBeVisible();
     expect(Object.keys((await root(page)).assets)).toEqual([files['red.webm']]);
     await expectShows(page, 15, 'red');
     expect(problems(errors)).toEqual([]);

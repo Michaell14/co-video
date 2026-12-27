@@ -241,7 +241,7 @@ export function CommentsPanel() {
               ? 'What the others say about a moment stands here as soon as they have written it.'
               : inside
                 ? 'Comments live on the main timeline. Go back to leave one at the playhead there.'
-                : 'Write something about this moment. The comment stays at the place of the green line, and everyone sees it at once.'}
+                : 'Write something about this moment. The comment stays at the playhead’s place, and everyone sees it at once.'}
           </div>
         ) : (
           list.map((c) => (

@@ -109,6 +109,6 @@ export function srtNotice(p: Project): string | null {
   const n = titlesInCompounds(p);
   if (n === 0) return null;
   return n === 1
-    ? '1 title inside a compound clip is left out of the subtitles.'
-    : `${n} titles inside compound clips are left out of the subtitles.`;
+    ? '1 title inside a compound clip is left out of the captions.'
+    : `${n} titles inside compound clips are left out of the captions.`;
 }

@@ -28,9 +28,9 @@ export function unstoredNotice(files: readonly Pick<Asset, 'name'>[], trouble: T
   const them = one ? 'it' : 'them';
   const menu = one ? 'its menu' : 'the menu of each';
   if (trouble === 'changed')
-    return `${names} ${were} changed while ${it} ${were} being imported, so ${its} ${one ? 'copy' : 'copies'} may be damaged. Choose “Replace media…” from ${menu} in the media pool.`;
+    return `${names} ${were} changed while ${it} ${were} being imported, so ${its} ${one ? 'copy' : 'copies'} may be damaged. Choose “Replace media…” from ${menu} in the library.`;
   if (trouble === 'unreadable')
-    return `${names} ${were} changed or moved while ${it} ${were} being imported, so there is no copy of ${them}. Choose “Relink media…” from ${menu} in the media pool.`;
+    return `${names} ${were} changed or moved while ${it} ${were} being imported, so there is no copy of ${them}. Choose “Relink media…” from ${menu} in the library.`;
   return (
     (trouble === 'no-space'
       ? `There is no room on this device to keep ${names}.`

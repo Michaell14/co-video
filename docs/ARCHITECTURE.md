@@ -1625,6 +1625,12 @@ the device still is not there when the recording runs, the picture does not wait
   through `spokenValue` (`ui/spoken.ts`), and what belongs to a track is named with it
   (`trackSays`), so that no two controls of a panel have the same name. `e2e/access.spec.ts` counts
   both, and holds the tree of the three workspaces.
+- **One thing has one word, and one colour one meaning.** Words that are out, and what took their
+  place, are a list in `apps/editor/test/wording.test.ts`, which reads every string of the sources,
+  the readme and the guide. The kinds of clips are named by `KIND_NAME` (`timeline/describe.ts`), the
+  access of a person by `accessBadge` and `accessNotice` (`state/access.ts`), a list with nothing in
+  it by `NoMatch` (`features/search`). What lime, amber, red, green, blue and violet stand for is said
+  at the head of `packages/design/tokens.css`; anything else that has to be told is grey.
 - **Contrast themes** (`forced-colors`) have a sheet of their own, `styles/contrast.css` for the kit
   and `features/editor/contrast.css` for the editor. The system takes away shadows and grounds,
   which is what edges, pressed buttons and chosen segments are made of here, so the sheets draw them

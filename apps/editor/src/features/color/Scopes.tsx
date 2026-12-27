@@ -337,7 +337,7 @@ export function Scopes() {
     <>
       <div className="panel__head">
         <div className="panel__title panel__title--tab">Scopes</div>
-        {hdr && <span className="badge badge--amber">PQ nits</span>}
+        {hdr && <span className="badge">PQ nits</span>}
         <span className="panel__spacer" />
         <MenuButton
           className="btn btn--ghost btn--sm"

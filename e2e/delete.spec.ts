@@ -831,7 +831,7 @@ test.describe('removing unused media', () => {
     // Asked again with nothing left to remove, it says so.
     await page.keyboard.press('Enter');
     await expect(
-      toast(page, 'Every file in the media pool is used on the timeline. There is nothing to remove.'),
+      toast(page, 'Every file in the library is used in the timeline. There is nothing to remove.'),
     ).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(await steps()).toBe(before + 1);

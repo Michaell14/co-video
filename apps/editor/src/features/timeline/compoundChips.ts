@@ -194,7 +194,7 @@ export function chipsOf(clip: Clip, facts: CompoundFacts, more: ChipFacts): Chip
     chips.push({
       id: 'offline',
       texts: ['Offline', ''],
-      tip: 'A file inside this compound clip is offline; relink it in the media pool.',
+      tip: 'A file inside this compound clip is offline; relink it in the library.',
     });
   if (more.arrival)
     chips.push({

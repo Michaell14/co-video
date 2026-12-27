@@ -196,7 +196,7 @@ test.describe('comments', () => {
     await expect(panel(page)).toBeVisible();
     // They stand where the inspector does, and the clip that was selected meanwhile is there.
     await dockTab(page, 'Inspector').click();
-    await expect(page.locator('.insp__title')).toHaveText('Text');
+    await expect(page.locator('.insp__title')).toHaveText('Title');
     expect(await where()).toEqual(column);
 
     // The key takes the keyboard along: to the field, and back to the clip.
@@ -207,7 +207,7 @@ test.describe('comments', () => {
     await page.keyboard.press('Escape');
     await expect(composer(page)).not.toBeFocused();
     await page.keyboard.press('Shift+C');
-    await expect(page.locator('.insp__title')).toHaveText('Text');
+    await expect(page.locator('.insp__title')).toHaveText('Title');
     await page.keyboard.press('Shift+C');
     await page.keyboard.press('Escape');
 

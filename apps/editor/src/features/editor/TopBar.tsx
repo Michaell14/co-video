@@ -237,7 +237,7 @@ export function TopBar() {
           : status === 'unsaved'
             ? (meta.notSaving ?? statusLabel)
             : uploads === 'stopped'
-              ? `Some media has not reached ${server.short}. The media pool marks the files; click a mark to try again.`
+              ? `Some media has not reached ${server.short}. The library marks the files; click a mark to try again.`
               : uploads === 'running'
                 ? 'Collaborators see the media as soon as its upload is through. Your edits reach them at once.'
                 : status === 'local'
@@ -443,7 +443,7 @@ export function TopBar() {
         >
           {size}
           {settings.colorMode !== 'sdr' && (
-            <span className="badge badge--amber" style={{ marginLeft: 6 }}>
+            <span className="badge" style={{ marginLeft: 6 }}>
               HDR
             </span>
           )}

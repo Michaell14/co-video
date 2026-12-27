@@ -1222,7 +1222,7 @@ test.describe('files that go away', () => {
         'Media offline: shot.png can no longer be read',
       );
       // Its card, its clip and the source monitor say the same of it.
-      const lost = 'Media offline: its file can no longer be read. Relink it in the media pool';
+      const lost = 'Media offline: its file can no longer be read. Relink it in the library';
       await expect(page.locator('.asset').getByLabel(lost)).toBeVisible();
       await expect(page.locator('.insp__trouble')).toHaveText(lost);
       await page.locator('.asset').dblclick();
@@ -1386,7 +1386,7 @@ test.describe('files that go away', () => {
     }
     await expect(guest.locator('.clip')).not.toContainText('Offline');
     // What became of it is said once, and not that it was removed as well.
-    await expect.poll(() => noticed(guest, 'so it is back in the media pool')).toHaveLength(1);
+    await expect.poll(() => noticed(guest, 'so it is back in the library')).toHaveLength(1);
     expect(await noticed(guest, 'removed')).toEqual([]);
     await guest.context().close();
   });

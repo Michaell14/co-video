@@ -437,7 +437,7 @@ describe('what is heard of a crossfade', () => {
       'crossfade of 0.6 seconds from the clip before',
     );
     expect(describeSelection(p, ['s2'])).toBe(
-      'audio, A1, 0:02.00 to 0:04.00, crossfade of 0.6 seconds from the clip before',
+      'Audio, A1, 0:02.00 to 0:04.00, crossfade of 0.6 seconds from the clip before',
     );
     expect(describeSelection(p, ['m3'])).toContain('its crossfade is not heard, because no clip touches it');
   });
@@ -446,16 +446,16 @@ describe('what is heard of a crossfade', () => {
     const p = apply(film(), set('s2', { transIn: fade(18) }), set('m3', { transIn: fade(18) }));
     const at = (clipId: ID, side: 'in' | 'out' = 'in') => describeTransition(p, { clipId, side });
     expect(at('s2')).toBe(
-      'Selected on audio, A1: crossfade of 0.6 seconds from the clip before. Delete removes it.',
+      'Selected on Audio, A1: crossfade of 0.6 seconds from the clip before. Delete removes it.',
     );
     expect(at('m3')).toBe(
-      'Selected on audio, A2: its crossfade is not heard, because no clip touches it. Delete removes it.',
+      'Selected on Audio, A2: its crossfade is not heard, because no clip touches it. Delete removes it.',
     );
     expect(at('s1')).toBeNull();
     expect(at('gone')).toBeNull();
     const shown = apply(p, set('v1', { transOut: { type: 'dissolve', duration: 30, params: {} } }));
     expect(describeTransition(shown, { clipId: 'v1', side: 'out' })).toBe(
-      'Selected on video, V1: transition of 1 second at its end. Delete removes it.',
+      'Selected on Video, V1: transition of 1 second at its end. Delete removes it.',
     );
   });
 

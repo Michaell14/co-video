@@ -733,9 +733,9 @@ export function addGenerator(
     }
   }
   const names: Record<string, string> = {
-    text: 'Text',
+    text: 'Title',
     shape: 'Shape',
-    solid: 'Solid',
+    solid: 'Solid colour',
     adjustment: 'Adjustment layer',
   };
   const clip = makeClip(type, trackId, {

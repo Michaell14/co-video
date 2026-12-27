@@ -11,6 +11,7 @@ import {
   type Track,
 } from '@tandem/core';
 import { useProject, useSession, useSessionMeta } from '../../session/hooks';
+import { accessBadge } from '../../state/access';
 import { ducks } from '../../state/ducking';
 import { beginGesture, commit } from '../../state/props';
 import { useUI, type MixerDrawer, type SeqLevel } from '../../state/ui';
@@ -47,7 +48,7 @@ function outside(p: Project, path: readonly SeqLevel[]): { silent: boolean; miss
 export function Mixer() {
   const readOnly = !useSession().canEdit;
   // Access can change while the panel is open.
-  useSessionMeta();
+  const meta = useSessionMeta();
   const project = useProject((p) => p);
   const { audio } = tracksOf(project);
   // The strips are those of the timeline that is open, and what it plays is the mix.
@@ -85,7 +86,7 @@ export function Mixer() {
             {inside !== null && `Inside “${inside}”`}
           </div>
           <span className="panel__spacer" />
-          {readOnly && <span className="badge badge--amber">Read only</span>}
+          {readOnly && <span className="badge">{accessBadge(meta)}</span>}
         </div>
       )}
       {missed && (

@@ -855,12 +855,12 @@ describe('exports that cannot show a compound clip', () => {
   it('subtitles come from the main timeline, and the titles inside compound clips are counted', () => {
     const { q, seq } = nested();
     expect(titlesInCompounds(q)).toBe(1);
-    expect(srtNotice(q)).toBe('1 title inside a compound clip is left out of the subtitles.');
+    expect(srtNotice(q)).toBe('1 title inside a compound clip is left out of the captions.');
     const inside = viewOf(q, seq);
     const two = rootOf(
       put(inside, clip('more', 'text', inside.clips.title.trackId, 70, 20, { text: DEFAULT_TEXT })),
     );
-    expect(srtNotice(two)).toBe('2 titles inside compound clips are left out of the subtitles.');
+    expect(srtNotice(two)).toBe('2 titles inside compound clips are left out of the captions.');
     // The count is of the whole project, whichever sequence is being looked at.
     expect(titlesInCompounds(viewOf(two, seq))).toBe(2);
     // Titles on the main timeline are written and not counted; neither are disabled ones, nor

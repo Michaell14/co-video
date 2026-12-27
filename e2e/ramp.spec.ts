@@ -582,7 +582,7 @@ test.describe('the ramp graph by pointer', () => {
   test('a drag of a point is one step, measured from where it began', async ({ page }) => {
     await sample(page);
     const aurora = await named(page, 'aurora.mp4');
-    const title = await named(page, 'Text');
+    const title = await named(page, 'Title');
     await show(page, [aurora.id]);
     await chip(page, 'Bullet').click();
     const bullet = await clip(page, aurora.id);

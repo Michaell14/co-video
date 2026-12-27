@@ -262,7 +262,7 @@ export function reportOf(outcome: ImportOutcome, gaps: DecoderGaps = decoderGaps
         ({ asset }) => asset.name,
         ({ asset }, one) => ({
           what: `Incomplete: ${missingShare(asset.duration, endsAt(asset)!)}.`,
-          advice: `Clips are marked where ${one ? 'it ends' : 'they end'}. If you have a better copy, choose “Replace media…” from ${one ? 'its menu' : 'the menu of the file'} in the media pool.`,
+          advice: `Clips are marked where ${one ? 'it ends' : 'they end'}. If you have a better copy, choose “Replace media…” from ${one ? 'its menu' : 'the menu of the file'} in the library.`,
         }),
       ),
       ...gathered(

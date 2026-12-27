@@ -74,16 +74,6 @@
 .color__clip:hover {
   background: var(--bg-4);
 }
-.color__clip i {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.color__clip[data-away] i {
-  background: var(--amber);
-}
 .color__clip .badge {
   flex: none;
 }
