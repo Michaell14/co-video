@@ -24,6 +24,8 @@ export * from './mixdown';
 export * from './ducking';
 export * from './pauses';
 export * from './alignPlan';
+export * from './beats';
+export * from './beatPlan';
 export * from './mixProfile';
 export * from './color';
 export * from './presence';

@@ -113,6 +113,16 @@ export interface Asset {
    * server: nobody waits for it. Absent where that is not known.
    */
   partUnread?: boolean;
+  /** The beats of the song in it, once somebody had them marked. */
+  beats?: Beats;
+}
+
+/** Where the beats of a song are, as they were found by listening or put right by hand. */
+export interface Beats {
+  /** When each comes, in whole milliseconds of the file, one after the other. */
+  at: number[];
+  /** Which of them begin a bar, by their places in `at`. Empty where nobody knows. */
+  ones: number[];
 }
 
 export interface Folder {

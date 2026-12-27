@@ -28,6 +28,7 @@
  * sequence is in `clips`, and a clip is in the sequence of its track.
  */
 import * as Y from 'yjs';
+import { readBeats } from './beats';
 import {
   ASSET_DEFAULTS,
   BASE_SCHEMA,
@@ -666,6 +667,7 @@ const ASSET_READERS: Readers<typeof ASSET_DEFAULTS> = {
 function readAsset(id: ID, json: unknown): Asset | null {
   if (!isSafeId(id) || !isObj(json)) return null;
   if (typeof json.kind !== 'string' || !Object.hasOwn(ASSET_KINDS, json.kind)) return null;
+  const beats = readBeats(json.beats);
   return {
     ...conform(ASSET_DEFAULTS, json, ASSET_READERS),
     ...(isNum(json.videoEnds) && json.videoEnds >= 0 ? { videoEnds: json.videoEnds } : {}),
@@ -675,6 +677,7 @@ function readAsset(id: ID, json: unknown): Asset | null {
     name: typeof json.name === 'string' ? cut(json.name, MAX_NAME_LENGTH) : 'Untitled',
     ...(isNum(json.recordedAt) && json.recordedAt > 0 ? { recordedAt: json.recordedAt } : {}),
     ...(json.partUnread === true ? { partUnread: true } : {}),
+    ...(beats ? { beats } : {}),
   };
 }
 
