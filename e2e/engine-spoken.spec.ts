@@ -349,6 +349,43 @@ test.describe('render engine: words as they are spoken', () => {
     }
   });
 
+  test('another way of showing them is what it is at first, whatever was drawn of the title before', async ({
+    page,
+  }) => {
+    const r = await page.evaluate(async () => {
+      const { lab, kit } = window as any;
+      const budget = lab.sources.genBudget;
+      const forget = (): void => {
+        lab.sources.genBudget = 0;
+        lab.sources.collect();
+        lab.sources.collect();
+        lab.sources.genBudget = budget;
+      };
+      const styles = ['light', 'box', 'one', 'together'];
+      const shoot = async (style: string): Promise<Uint8Array> =>
+        // Lines that stand close, so that the box of a word reaches beyond the letters.
+        (await kit.draw(kit.text({ lineHeight: 0.8, spoken: { style } }), 1)).slice();
+      const first: Record<string, Uint8Array> = {};
+      for (const style of styles) {
+        forget();
+        first[style] = await shoot(style);
+      }
+      const left = lab.sources.stats().drawings;
+      const out: Record<string, number> = {};
+      for (const before of styles)
+        for (const style of styles) {
+          if (before === style) continue;
+          forget();
+          await shoot(before);
+          out[`${style} after ${before}`] = kit.apart(await shoot(style), first[style]).most;
+        }
+      return { left, out };
+    });
+    expect(r.left).toBe(1);
+    expect(Object.keys(r.out)).toHaveLength(12);
+    for (const [name, most] of Object.entries(r.out)) expect(most, name).toBe(0);
+  });
+
   test('typed letter by letter, drawn small, at rest and where the shader fails it is what it should be', async ({
     page,
   }) => {
