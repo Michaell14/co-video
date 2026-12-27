@@ -63,6 +63,8 @@ interface Printed {
 export interface Listener extends Hearing {
   /** The print of a file's noise; null for as long as it is not known. */
   print?(assetId: ID): NoisePrint | null;
+  /** The file could not be got at for that: `print` finds nothing in it, and is to be asked again. */
+  noiseUnheard?(assetId: ID): boolean;
 }
 
 export class SpeechFinder implements Listener, TalkHearing, WordHearing {

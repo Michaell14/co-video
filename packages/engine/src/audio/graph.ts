@@ -992,9 +992,14 @@ export class AudioGraph {
     return Array.from(this.voices.values()).some((v) => v.noisy && this.printOf(v.clip) !== null);
   }
 
-  /** The print of the noise in a clip's file, if the clip has Clear voice and it is known. */
+  /**
+   * The print of the noise in a clip's file, if the clip has Clear voice and it is known. That is not so
+   * of a file that was not there yet when it was to be listened to: asking has it listened to again.
+   */
   private printOf({ clearVoice, assetId }: Clip): NoisePrint | null {
-    return clearVoice > 0 && assetId ? (this.hearing?.print?.(assetId) ?? null) : null;
+    if (!(clearVoice > 0) || !assetId) return null;
+    const print = this.hearing?.print?.(assetId) ?? null;
+    return this.hearing?.noiseUnheard?.(assetId) ? null : print;
   }
 
   /**
@@ -2412,6 +2417,7 @@ export class AudioGraph {
         this.voices.set(entry.key, v);
         this.automate(v, this.realtime ? ctx.currentTime : 0);
       }
+      if (v.noisy) this.printOf(v.clip);
       jobs.push(this.feed(v, horizon));
     }
     if (!this.realtime) await Promise.all(jobs);

@@ -224,6 +224,20 @@ describe('Clear voice in the mixer', () => {
     expect(graph.listened()).toBe(false);
   });
 
+  it('asks again for the noise of a file that was not there yet, and begins again when it is known', async () => {
+    const none: NoisePrint = { rate: 0, channels: 0, places: [], guessed: false };
+    let known: NoisePrint | null = null;
+    const hearing = { ...knows(null), print: vi.fn(() => known ?? none), noiseUnheard: () => !known };
+    const { graph, heard } = await previewed(film(), 0, hearing);
+    expect(heard.get(RATE + 5000)).toBe(recorded[RATE + 5000]);
+    expect(graph.listened()).toBe(false);
+    hearing.print.mockClear();
+    await graph.pump();
+    expect(hearing.print).toHaveBeenCalledWith(MEDIA.id);
+    known = print;
+    expect(graph.listened()).toBe(true);
+  });
+
   it('plays a file without a noise to be found as it is, and does not wait for one', async () => {
     const none: NoisePrint = { rate: 0, channels: 0, places: [], guessed: false };
     const { graph, heard } = await previewed(film(), 0, knows(none));
