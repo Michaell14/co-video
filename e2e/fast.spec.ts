@@ -492,6 +492,8 @@ test('three hundred clips seen as a whole are one element, and are pressed, drag
   await expect(clip).toHaveCount(1);
   await expect(clip).toHaveAttribute('aria-posinset', '203');
   await expect(clip).toHaveAttribute('aria-setsize', '300');
+  // On it a press moves it, wherever it is.
+  await expect(clip.locator('.clip__trim')).toHaveCount(0);
 
   // The menu of a bar, by its key and by the right button, gives the keyboard back.
   await page.keyboard.press('Shift+F10');
