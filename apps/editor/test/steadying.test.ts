@@ -125,6 +125,20 @@ describe('taking the shaking out of clips', () => {
     expect(s.steps).toBe(1);
   });
 
+  it('does not call a clip steady of which it could see nothing', async () => {
+    const s = film();
+    answer = (job) => shaken(job, 0, { blind: 0.9 });
+    expect(await steadyIn(s, ['one'])).toMatchObject({
+      done: false,
+      said: 'It is too dark or too blurred to see how the camera moved. Nothing was changed.',
+    });
+    answer = (job) => (job.from < 20 ? shaken(job, 0, { blind: 0.9 }) : shaken(job));
+    expect((await steadyIn(s, ['one', 'two'])).said).toMatch(
+      /hidden\. Where it is too dark or too blurred to see how the camera moved, it stays as it is\.$/,
+    );
+    expect(s.p.clips.one.steady).toBeNull();
+  });
+
   it('is switched off and on, set to less and taken away, each in one step', async () => {
     const s = film();
     expect(setSteady(s, ['one'], { enabled: false }).said).toBe('Take the shaking out of a clip first.');

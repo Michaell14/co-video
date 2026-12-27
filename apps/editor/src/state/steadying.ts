@@ -70,6 +70,8 @@ export interface SteadyAsk {
 }
 
 const HARDLY = 1.006;
+/** From this share on it is said that nothing could be told of parts of a clip. */
+const BLIND = 0.2;
 
 /**
  * Take the shaking out of the video clips among `ids`. One step for all of them, once all are looked
@@ -124,6 +126,8 @@ export async function steadyIn(s: WatchHost, ids: readonly ID[], ask: SteadyAsk 
   const edits: Edit[] = [];
   const done: Clip[] = [];
   let quiet = 0;
+  /** Of those that hardly shake, as far as could be seen: the ones where next to nothing could be. */
+  let dark = 0;
   for (const { clip, found } of seen) {
     const c = work.clips[clip.id];
     // Somebody took the clip away, locked its track or gave it another file meanwhile.
@@ -137,7 +141,8 @@ export async function steadyIn(s: WatchHost, ids: readonly ID[], ask: SteadyAsk 
     if (!more.length) continue;
     const next = applyEdits(work, more);
     if (!clip.steady && (next.clips[c.id].steady?.zoom ?? 1) < HARDLY) {
-      quiet++;
+      if (found.some((f) => f.blind > BLIND)) dark++;
+      else quiet++;
       continue;
     }
     work = next;
@@ -146,13 +151,15 @@ export async function steadyIn(s: WatchHost, ids: readonly ID[], ask: SteadyAsk 
   }
   if (!done.length)
     return not(
-      quiet
-        ? some(quiet, 'clip hardly shakes', 'clips hardly shake')
-            .replace(/^1 clip/, 'This clip')
-            .concat('. There is nothing to take out.')
-        : seen.every(({ clip }) => clip.steady && now.clips[clip.id])
-          ? 'It is steady already.'
-          : 'The clip was changed while it was looked at. Try again.',
+      dark
+        ? 'It is too dark or too blurred to see how the camera moved. Nothing was changed.'
+        : quiet
+          ? some(quiet, 'clip hardly shakes', 'clips hardly shake')
+              .replace(/^1 clip/, 'This clip')
+              .concat('. There is nothing to take out.')
+          : seen.every(({ clip }) => clip.steady && now.clips[clip.id])
+            ? 'It is steady already.'
+            : 'The clip was changed while it was looked at. Try again.',
     );
   const stopped = mayNot(s);
   if (stopped) return not(stopped);
@@ -169,7 +176,7 @@ export async function steadyIn(s: WatchHost, ids: readonly ID[], ask: SteadyAsk 
         ? `The shaking is taken out. The picture is ${steadyZoom(largest)} larger, so that its edges stay hidden.`
         : `The shaking is taken out of ${done.length} clips. They are up to ${steadyZoom(largest)} larger, so that their edges stay hidden.`,
       told.some((f) => f.held > 0.1) && 'It shakes by more than that hides, so some of it stays.',
-      told.some((f) => f.blind > 0.2) &&
+      (dark > 0 || told.some((f) => f.blind > BLIND)) &&
         'Where it is too dark or too blurred to see how the camera moved, it stays as it is.',
       broke &&
         `The file cannot be read from ${formatClock(broke.found.find((f) => f.damaged !== null)!.damaged!)} on.`,
