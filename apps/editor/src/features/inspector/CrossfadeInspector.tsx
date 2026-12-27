@@ -8,6 +8,7 @@ import { crossfadeOf, crossfadeSaid, transitionLength, transitionPartners } from
 import { beginGesture, commit } from '../../state/props';
 import { useUI } from '../../state/ui';
 import { Button, NumberField, Slider } from '../../ui/core';
+import { spokenValue } from '../../ui/spoken';
 import { Row, Section } from './controls';
 import { useLiveSelect } from './live';
 
@@ -53,7 +54,7 @@ export function CrossfadeInspector({ settings, clip }: { settings: ProjectSettin
             step={1}
             onChange={lasts}
             onStart={beginGesture}
-            valueText={(frames) => `${(frames / fps).toFixed(2)} s`}
+            valueText={(frames) => spokenValue(frames / fps, { precision: 2, suffix: 's' })}
           />
           <NumberField
             value={t.duration / fps}

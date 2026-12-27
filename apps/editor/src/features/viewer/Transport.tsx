@@ -34,11 +34,13 @@ import {
   useSessionMeta,
 } from '../../session/hooks';
 import { cmd } from '../../state/commands';
+import { ariaKeys } from '../../state/keys';
 import { useOpenFile, useSeenPlayer } from '../../state/seen';
 import { shortcutOf } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
 import { leftOut, useBar } from '../../ui/bar';
-import { IconButton, MenuButton, offProps, offTip, Slider, tip, type MenuEntry } from '../../ui/core';
+import { IconButton, isMac, MenuButton, offProps, offTip, Slider, tip, type MenuEntry } from '../../ui/core';
+import { useToolbar } from '../../ui/toolbar';
 import { canBeWhole, windowSize } from '../editor/arrange';
 import { isPhone } from '../share/device';
 
@@ -311,6 +313,7 @@ export function Transport() {
     ];
   };
   const whole = `${open ? 'The file' : 'The film'} is ${formatTimecode(end, settings)} long.`;
+  const buttonsBar = useToolbar(bar, open ? `Playback of “${open.asset.name}”` : 'Playback of the timeline');
   const [tight, setTight] = useState(false);
   // The speed is not among it: it comes and goes with a key that is held, and no button moves for it.
   useBar(bar, STAGES, [still, !!open, formatTimecode(end, settings).length, quality, zoom, tight].join());
@@ -325,12 +328,7 @@ export function Transport() {
   }, []);
 
   return (
-    <div
-      className="transport"
-      ref={bar}
-      role="group"
-      aria-label={open ? `Playback of “${open.asset.name}”` : 'Playback of the timeline'}
-    >
+    <div className="transport" ref={bar} {...buttonsBar}>
       <div className="transport__left">
         <Timecode player={seen} settings={settings} bar={bar} whole={still ? null : whole} />
         {!still && (
@@ -349,6 +347,7 @@ export function Transport() {
               data-playing={state.playing}
               onClick={run}
               aria-label={label}
+              aria-keyshortcuts={keys && ariaKeys(keys, isMac)}
               {...(still
                 ? {
                     ...tip(offTip(label, NOTHING_TO_PLAY), undefined, 'top', { why: true }),

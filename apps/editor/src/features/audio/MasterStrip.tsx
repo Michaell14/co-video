@@ -6,7 +6,7 @@ import { usePlayer, useProject, useSession } from '../../session/hooks';
 import { decibels, lufsText } from '../../state/loudness';
 import { beginGesture, commit } from '../../state/props';
 import { useUI } from '../../state/ui';
-import { Button, cx, NumberField, tip } from '../../ui/core';
+import { Button, ButtonRow, cx, NumberField, tip } from '../../ui/core';
 import { watchLevels } from '../timeline/levels';
 import { DB_MAX, DB_MIN, Fader } from './Fader';
 import { Meter, type Channels } from './LevelMeter';
@@ -77,7 +77,7 @@ function LimitButton({ on, ceiling, readOnly }: { on: boolean; ceiling: number; 
   return (
     <button
       ref={ref}
-      className={cx('strip__btn', on && 'strip__btn--limit')}
+      className={cx('strip__btn hit', on && 'strip__btn--limit')}
       aria-label="Limiter, master"
       aria-pressed={on}
       inert={readOnly}
@@ -105,7 +105,12 @@ export function MasterStrip({
   const { masterVolume, limiter, ceiling } = useProject((p) => p.settings);
   const set = useCallback((volume: number) => setMaster({ masterVolume: volume }, true), []);
   return (
-    <div className="strip strip--master" data-readonly={readOnly || undefined}>
+    <div
+      className="strip strip--master"
+      role="group"
+      aria-label="Master"
+      data-readonly={readOnly || undefined}
+    >
       <div className="strip__name">
         <span className="th__tag mono" style={{ color: 'var(--accent)' }}>
           MIX
@@ -133,10 +138,10 @@ export function MasterStrip({
           ariaLabel="Volume, master"
         />
       </div>
-      <div className="strip__btns strip__btns--master">
+      <ButtonRow className="strip__btns strip__btns--master" label="Limiter and loudness, master">
         <LimitButton on={limiter} ceiling={ceiling} readOnly={readOnly} />
         <button
-          className={cx('strip__btn', open && 'strip__btn--open')}
+          className={cx('strip__btn hit', open && 'strip__btn--open')}
           data-opens="master"
           aria-label="Loudness and limiter"
           aria-expanded={open}
@@ -145,7 +150,7 @@ export function MasterStrip({
         >
           LUFS
         </button>
-      </div>
+      </ButtonRow>
     </div>
   );
 }

@@ -52,7 +52,16 @@ import {
   whyNoEdit,
 } from '../../state/why';
 import { leftOut, useBar } from '../../ui/bar';
-import { Button, IconButton, MenuButton, Segmented, tip, tipWhen, type MenuEntry } from '../../ui/core';
+import {
+  Button,
+  ButtonRow,
+  IconButton,
+  MenuButton,
+  Segmented,
+  tip,
+  tipWhen,
+  type MenuEntry,
+} from '../../ui/core';
 import { usingKeyboard } from '../../ui/layers';
 import { inside, openedBy } from '../collab/place';
 import { openGuide } from '../guide/state';
@@ -311,7 +320,7 @@ export function TopBar() {
   const redoOff = refused ?? (!canRedo && NOTHING_TO_REDO);
 
   return (
-    <header className="topbar" ref={bar}>
+    <header className="topbar" ref={bar} data-part="bar">
       <div className="topbar__left">
         <button
           className="topbar__home"
@@ -419,7 +428,7 @@ export function TopBar() {
           />
         </span>
         <button
-          className="topbar__meta mono"
+          className="topbar__meta mono hit"
           data-goes={GOES.size}
           onClick={() => set({ dialog: 'project' })}
           {...tip('Project settings')}
@@ -432,56 +441,58 @@ export function TopBar() {
           )}
         </button>
         <div className="topbar__sep" data-goes={GOES.edit} />
-        <IconButton
-          label="Undo"
-          data-goes={session.canEdit ? undefined : GOES.ends}
-          keys="mod+z"
-          off={refused ?? (!canUndo && NOTHING_TO_UNDO)}
-          onClick={() => cmd.undo()}
-        >
-          <Undo2 />
-        </IconButton>
-        <IconButton
-          label="Redo"
-          keys="mod+shift+z"
-          data-goes={GOES.edit}
-          off={redoOff}
-          onClick={() => cmd.redo()}
-        >
-          <Redo2 />
-        </IconButton>
-        {/* The commands of the keyboard that have no button anywhere: selecting, marking and
+        <ButtonRow label="Edit">
+          <IconButton
+            label="Undo"
+            data-goes={session.canEdit ? undefined : GOES.ends}
+            keys="mod+z"
+            off={refused ?? (!canUndo && NOTHING_TO_UNDO)}
+            onClick={() => cmd.undo()}
+          >
+            <Undo2 />
+          </IconButton>
+          <IconButton
+            label="Redo"
+            keys="mod+shift+z"
+            data-goes={GOES.edit}
+            off={redoOff}
+            onClick={() => cmd.redo()}
+          >
+            <Redo2 />
+          </IconButton>
+          {/* The commands of the keyboard that have no button anywhere: selecting, marking and
             trimming from the playhead, and pasting a part of what was copied. */}
-        <MenuButton className="icon-btn" label="Edit commands" data-goes={GOES.edit} items={editEntries}>
-          <SquarePen />
-        </MenuButton>
-        <MenuButton
-          className="icon-btn"
-          label="More"
-          data-comes={GOES.edit}
-          items={() => [
-            { label: 'Redo', keys: 'mod+shift+z', off: redoOff, onSelect: () => cmd.redo() },
-            ...editEntries(),
-            'separator',
-            leftOut(bar.current, GOES.workspaces) && {
-              label: 'Workspace',
-              items: WORKSPACES.map(({ value, label, keys }) => ({
-                label,
-                keys,
-                radio: true,
-                checked: value === workspace,
-                onSelect: () => cmd.openWorkspace(value),
-              })),
-            },
-            leftOut(bar.current, GOES.ends) && {
-              label: 'Export…',
-              keys: 'mod+e',
-              onSelect: () => set({ dialog: 'export' }),
-            },
-          ]}
-        >
-          <Ellipsis />
-        </MenuButton>
+          <MenuButton className="icon-btn" label="Edit commands" data-goes={GOES.edit} items={editEntries}>
+            <SquarePen />
+          </MenuButton>
+          <MenuButton
+            className="icon-btn"
+            label="More"
+            data-comes={GOES.edit}
+            items={() => [
+              { label: 'Redo', keys: 'mod+shift+z', off: redoOff, onSelect: () => cmd.redo() },
+              ...editEntries(),
+              'separator',
+              leftOut(bar.current, GOES.workspaces) && {
+                label: 'Workspace',
+                items: WORKSPACES.map(({ value, label, keys }) => ({
+                  label,
+                  keys,
+                  radio: true,
+                  checked: value === workspace,
+                  onSelect: () => cmd.openWorkspace(value),
+                })),
+              },
+              leftOut(bar.current, GOES.ends) && {
+                label: 'Export…',
+                keys: 'mod+e',
+                onSelect: () => set({ dialog: 'export' }),
+              },
+            ]}
+          >
+            <Ellipsis />
+          </MenuButton>
+        </ButtonRow>
       </div>
 
       <div className="topbar__center" data-goes={GOES.workspaces}>
@@ -671,6 +682,7 @@ function Presence({ row, left }: ReturnType<typeof useProjectRow>) {
       <button
         className="avatar avatar--me"
         style={{ background: meta.user.color }}
+        aria-label={`Your profile, ${meta.user.name}`}
         onClick={() => set({ dialog: 'profile' })}
         {...tip(`${meta.user.name} (you)`)}
       >

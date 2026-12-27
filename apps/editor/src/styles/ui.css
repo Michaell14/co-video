@@ -173,7 +173,33 @@
   height: 13px;
 }
 
+/*
+ * What is smaller than 24 pixels takes the press on 24 around its middle. Where two of these lie over
+ * each other the later one has all of it, so their middles have to be 24 pixels apart.
+ */
+:where(.hit, .icon-btn--sm, .btn--sm, .chip, .switch) {
+  position: relative;
+}
+:is(.hit, .icon-btn--sm, .btn--sm, .chip, .switch)::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 24px);
+  height: max(100%, 24px);
+  transform: translate(-50%, -50%);
+}
+
 /* ──────────────────────────────────────────────────────────────── bars ── */
+/* Buttons that are one stop of Tab. They stand as they would without it. */
+.btn-row {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+}
+.btn-row > * {
+  flex: none;
+}
 /* What a bar gives up where it is too narrow, and what comes for it: see `ui/bar.ts`. */
 [data-out~='1'] [data-goes='1'],
 [data-out~='2'] [data-goes='2'],

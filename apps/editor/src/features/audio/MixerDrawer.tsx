@@ -47,7 +47,7 @@ export function MixerDrawer({
     >
       <div className="mixer__fxhead">
         <span className="th__tag mono">{tag}</span>
-        <span>{title}</span>
+        <h3>{title}</h3>
         <IconButton small label="Close" onClick={onClose}>
           <X />
         </IconButton>
@@ -96,7 +96,7 @@ export function DrawerSection({
   return (
     <section ref={ref} className={wide ? 'mixer__fxcol mixer__fxcol--wide' : 'mixer__fxcol'}>
       <div className="mixer__fxtitle" inert={inert}>
-        <span>{title}</span>
+        <h4>{title}</h4>
         <Switch checked={on} onChange={onSwitch} label={label} />
       </div>
       {beside ? (

@@ -269,6 +269,20 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** What the colours are called, in the order of `USER_COLORS`. */
+const USER_COLOR_NAMES = [
+  'Red',
+  'Orange',
+  'Yellow',
+  'Green',
+  'Cyan',
+  'Blue',
+  'Purple',
+  'Pink',
+  'Teal',
+  'Dark orange',
+];
+
 export function ProfileDialog({ onClose }: { onClose: () => void }) {
   const session = useSession();
   const meta = useSessionMeta();
@@ -310,11 +324,11 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
             style={{ flex: 1, height: 32 }}
           />
         </div>
-        <div className="swatches">
-          {USER_COLORS.map((c) => (
+        <div className="swatches" role="group" aria-label="Your colour">
+          {USER_COLORS.map((c, i) => (
             <button
               key={c}
-              aria-label={`Colour ${c}`}
+              aria-label={USER_COLOR_NAMES[i] ?? c}
               aria-pressed={c === color}
               onClick={() => setColor(c)}
               className="swatch-btn"

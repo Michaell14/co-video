@@ -117,7 +117,7 @@
   break-inside: avoid;
   margin-bottom: 16px;
 }
-.shortcuts h4 {
+.shortcuts h3 {
   margin: 0 0 6px;
   color: var(--fg-3-raised);
   font-size: var(--text-2xs);

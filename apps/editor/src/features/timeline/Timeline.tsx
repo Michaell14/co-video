@@ -91,6 +91,7 @@ import {
   tip,
   whenCut,
   Button,
+  ButtonRow,
   cx,
   hideTip,
   isMac,
@@ -100,6 +101,7 @@ import { useDrag } from '../../ui/dnd';
 import { CloseGap } from '../../ui/icons';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { Resizer } from '../../ui/Resizer';
+import { useOneStop, useToolbar } from '../../ui/toolbar';
 import { headerLimits, headerWidth } from '../editor/arrange';
 import { usePlace } from '../editor/places';
 import { asTheyCame } from '../library/pool';
@@ -107,6 +109,7 @@ import { editEntry, useCanEdit, useWhyNoEdit } from './access';
 import { canvasTheme } from './canvasTheme';
 import { shownThrough } from './compoundLook';
 import { Crumbs } from './Crumbs';
+import { trackSays } from './describe';
 import { EdgeScroller, timeAxis } from './edgeScroll';
 import { keptTops, topAfter } from './keptScroll';
 import { Lanes } from './Lanes';
@@ -202,6 +205,8 @@ export function Timeline() {
   // Compared as text, so that an edit which leaves all of them as they are draws nothing again.
   const drawn = useProject((p) => JSON.stringify(laneHeights(p, body, own, held)));
   const heights = useMemo(() => (body ? (JSON.parse(drawn) as Record<ID, number>) : null), [body, drawn]);
+  const heads = useRef<HTMLDivElement>(null);
+  const headsBar = useToolbar(heads, 'Tracks', '.th');
   const { lanes, height } = useMemo(() => layoutLanes(live, heights, body), [live.tracks, heights, body]); // eslint-disable-line react-hooks/exhaustive-deps
   const latest = useRef(heights);
   useLayoutEffect(() => {
@@ -296,19 +301,7 @@ export function Timeline() {
         <div className="tl__area" ref={areaRef}>
           <Ruler width={width} settings={live.settings} markers={live.markers} inside={live.seq !== MAIN} />
         </div>
-        <div className="tl__body" ref={bodyRef} onScroll={place.onScroll}>
-          <div className="tl__headers" style={{ width: headerW, height }}>
-            {lanes.map((lane) => (
-              <TrackHeader key={lane.track.id} lane={lane} onOwnHeight={setOwnHeight} onHold={holdHeights} />
-            ))}
-          </div>
-          <div className="tl__lanes">
-            <Lanes lanes={lanes} heights={heights} height={height} width={width} live={live} />
-          </div>
-        </div>
-        <Shade left={headerW} width={width} />
-        <Playhead left={headerW} width={width} />
-        <RemotePlayheads left={headerW} width={width} seq={live.seq} />
+        {/* Before the names and not at the end: from the clips, Tab leads to what a notice offers. */}
         <Resizer
           axis="x"
           after={false}
@@ -321,6 +314,19 @@ export function Timeline() {
           onDrag={widenHeaders}
           onReset={() => set({ headerWidth: null })}
         />
+        <div className="tl__body" ref={bodyRef} onScroll={place.onScroll}>
+          <div className="tl__headers" ref={heads} style={{ width: headerW, height }} {...headsBar}>
+            {lanes.map((lane) => (
+              <TrackHeader key={lane.track.id} lane={lane} onOwnHeight={setOwnHeight} onHold={holdHeights} />
+            ))}
+          </div>
+          <div className="tl__lanes">
+            <Lanes lanes={lanes} heights={heights} height={height} width={width} live={live} />
+          </div>
+        </div>
+        <Shade left={headerW} width={width} />
+        <Playhead left={headerW} width={width} />
+        <RemotePlayheads left={headerW} width={width} seq={live.seq} />
         {end === 0 && live.seq === MAIN && <EmptyHint assets={live.assets} editable={editable} />}
         {end === 0 && live.seq !== MAIN && (
           <div className="tl__hint">
@@ -512,175 +518,179 @@ const Toolbar = memo(function Toolbar() {
   ];
   return (
     <div className="tl__toolbar" ref={bar}>
-      <div className="tl__tools">
+      <ButtonRow label="Tools">
+        <div className="tl__tools">
+          <IconButton
+            label="Selection tool"
+            keys="v"
+            tipPlace="top"
+            active={tool === 'select'}
+            onClick={() => set({ tool: 'select' })}
+          >
+            <MousePointer2 />
+          </IconButton>
+          <IconButton
+            label="Blade tool"
+            keys="b"
+            tipPlace="top"
+            active={tool === 'blade'}
+            off={refused}
+            onClick={() => set({ tool: 'blade' })}
+          >
+            <Scissors />
+          </IconButton>
+          <IconButton
+            label="Slip tool"
+            hint={`Slip tool: drag to show another part of the file. With ${isMac ? '⌘' : 'Ctrl'}: slide the clip between its neighbours.`}
+            keys="y"
+            tipPlace="top"
+            active={tool === 'slip'}
+            off={refused}
+            onClick={() => set({ tool: 'slip' })}
+          >
+            <MoveHorizontal />
+          </IconButton>
+          <IconButton
+            label="Hand tool"
+            keys="h"
+            tipPlace="top"
+            active={tool === 'hand'}
+            onClick={() => set({ tool: 'hand' })}
+          >
+            <Hand />
+          </IconButton>
+        </div>
+        <div className="topbar__sep" data-goes={GOES.meter} />
         <IconButton
-          label="Selection tool"
-          keys="v"
+          label="Split at playhead"
+          keys="mod+b"
           tipPlace="top"
-          active={tool === 'select'}
-          onClick={() => set({ tool: 'select' })}
-        >
-          <MousePointer2 />
-        </IconButton>
-        <IconButton
-          label="Blade tool"
-          keys="b"
-          tipPlace="top"
-          active={tool === 'blade'}
           off={refused}
-          onClick={() => set({ tool: 'blade' })}
+          onClick={() => cmd.split()}
         >
-          <Scissors />
+          <SquareSplitHorizontal />
         </IconButton>
         <IconButton
-          label="Slip tool"
-          hint={`Slip tool: drag to show another part of the file. With ${isMac ? '⌘' : 'Ctrl'}: slide the clip between its neighbours.`}
-          keys="y"
+          label="Delete"
+          keys="delete"
           tipPlace="top"
-          active={tool === 'slip'}
+          off={refused ?? (!hasSel && clipFirst())}
+          onClick={() => cmd.delete(false)}
+        >
+          <Trash2 />
+        </IconButton>
+        <IconButton
+          label="Ripple delete"
+          hint="Delete and close the gap"
+          keys="shift+delete"
+          tipPlace="top"
+          off={refused ?? (!hasSel && clipFirst())}
+          onClick={() => cmd.delete(true)}
+        >
+          <CloseGap />
+        </IconButton>
+        <div className="topbar__sep" data-goes={GOES.ways} />
+        <IconButton
+          label="Snapping"
+          data-goes={GOES.ways}
+          keys="n"
+          tipPlace="top"
+          active={snapping}
+          onClick={() => set({ snapping: !snapping })}
+        >
+          <Magnet />
+        </IconButton>
+        <IconButton
+          label="Ripple editing"
+          data-goes={GOES.ways}
+          hint="Close gaps: what follows moves along when you trim or delete"
+          keys="r"
+          tipPlace="top"
+          active={ripple}
           off={refused}
-          onClick={() => set({ tool: 'slip' })}
+          onClick={() => set({ rippleMode: !ripple })}
         >
-          <MoveHorizontal />
+          <ArrowDownUp style={{ transform: 'rotate(90deg)' }} />
         </IconButton>
         <IconButton
-          label="Hand tool"
-          keys="h"
+          label="Linked selection"
+          data-goes={GOES.ways}
+          keys="mod+shift+l"
           tipPlace="top"
-          active={tool === 'hand'}
-          onClick={() => set({ tool: 'hand' })}
+          active={linked}
+          onClick={() => set({ linkedSelection: !linked })}
         >
-          <Hand />
+          <Link2 />
         </IconButton>
-      </div>
-      <div className="topbar__sep" data-goes={GOES.meter} />
-      <IconButton
-        label="Split at playhead"
-        keys="mod+b"
-        tipPlace="top"
-        off={refused}
-        onClick={() => cmd.split()}
-      >
-        <SquareSplitHorizontal />
-      </IconButton>
-      <IconButton
-        label="Delete"
-        keys="delete"
-        tipPlace="top"
-        off={refused ?? (!hasSel && clipFirst())}
-        onClick={() => cmd.delete(false)}
-      >
-        <Trash2 />
-      </IconButton>
-      <IconButton
-        label="Ripple delete"
-        hint="Delete and close the gap"
-        keys="shift+delete"
-        tipPlace="top"
-        off={refused ?? (!hasSel && clipFirst())}
-        onClick={() => cmd.delete(true)}
-      >
-        <CloseGap />
-      </IconButton>
-      <div className="topbar__sep" data-goes={GOES.ways} />
-      <IconButton
-        label="Snapping"
-        data-goes={GOES.ways}
-        keys="n"
-        tipPlace="top"
-        active={snapping}
-        onClick={() => set({ snapping: !snapping })}
-      >
-        <Magnet />
-      </IconButton>
-      <IconButton
-        label="Ripple editing"
-        data-goes={GOES.ways}
-        hint="Close gaps: what follows moves along when you trim or delete"
-        keys="r"
-        tipPlace="top"
-        active={ripple}
-        off={refused}
-        onClick={() => set({ rippleMode: !ripple })}
-      >
-        <ArrowDownUp style={{ transform: 'rotate(90deg)' }} />
-      </IconButton>
-      <IconButton
-        label="Linked selection"
-        data-goes={GOES.ways}
-        keys="mod+shift+l"
-        tipPlace="top"
-        active={linked}
-        onClick={() => set({ linkedSelection: !linked })}
-      >
-        <Link2 />
-      </IconButton>
-      <div className="topbar__sep" data-goes={GOES.meter} />
-      <IconButton
-        label="Add marker"
-        keys="m"
-        tipPlace="top"
-        data-goes={GOES.add}
-        off={refused}
-        onClick={() => cmd.addMarker()}
-      >
-        <Flag />
-      </IconButton>
-      <IconButton
-        label="Add text"
-        keys="t"
-        tipPlace="top"
-        data-goes={GOES.add}
-        off={refused}
-        onClick={() => cmd.addTitle()}
-      >
-        <Type />
-      </IconButton>
-      <VoiceoverButton refused={refused} />
-      <MenuButton className="icon-btn" label="More tools" data-comes={GOES.add} items={more}>
-        <Ellipsis />
-      </MenuButton>
+        <div className="topbar__sep" data-goes={GOES.meter} />
+        <IconButton
+          label="Add marker"
+          keys="m"
+          tipPlace="top"
+          data-goes={GOES.add}
+          off={refused}
+          onClick={() => cmd.addMarker()}
+        >
+          <Flag />
+        </IconButton>
+        <IconButton
+          label="Add text"
+          keys="t"
+          tipPlace="top"
+          data-goes={GOES.add}
+          off={refused}
+          onClick={() => cmd.addTitle()}
+        >
+          <Type />
+        </IconButton>
+        <VoiceoverButton refused={refused} />
+        <MenuButton className="icon-btn" label="More tools" data-comes={GOES.add} items={more}>
+          <Ellipsis />
+        </MenuButton>
+      </ButtonRow>
       <div className="tl__room" />
-      <IconButton
-        label="Zoom out"
-        keys="minus"
-        tipPlace="top"
-        data-goes={GOES.zoom}
-        onClick={() => cmd.zoom(1 / 1.4)}
-      >
-        <ZoomOut />
-      </IconButton>
-      <div className="tl__zoom" data-goes={GOES.slider}>
-        <Slider
-          value={Math.log(ppf)}
-          min={lo}
-          max={hi}
-          ariaLabel="Timeline zoom"
-          valueText={(v) => inView(getTimelineWidth() / Math.exp(v), settings)}
-          onChange={(v) => {
-            const cur = useUI.getState().ppf;
-            cmd.zoom(clampPpf(Math.exp(v)) / cur);
-          }}
-        />
-      </div>
-      <IconButton
-        label="Zoom in"
-        keys="equal"
-        tipPlace="top"
-        data-goes={GOES.zoom}
-        onClick={() => cmd.zoom(1.4)}
-      >
-        <ZoomIn />
-      </IconButton>
-      <IconButton
-        label="Fit timeline"
-        keys="shift+z"
-        tipPlace="top"
-        data-goes={GOES.zoom}
-        onClick={() => cmd.zoomFit()}
-      >
-        <Maximize2 />
-      </IconButton>
+      <ButtonRow label="Zoom">
+        <IconButton
+          label="Zoom out"
+          keys="minus"
+          tipPlace="top"
+          data-goes={GOES.zoom}
+          onClick={() => cmd.zoom(1 / 1.4)}
+        >
+          <ZoomOut />
+        </IconButton>
+        <div className="tl__zoom" data-goes={GOES.slider}>
+          <Slider
+            value={Math.log(ppf)}
+            min={lo}
+            max={hi}
+            ariaLabel="Timeline zoom"
+            valueText={(v) => inView(getTimelineWidth() / Math.exp(v), settings)}
+            onChange={(v) => {
+              const cur = useUI.getState().ppf;
+              cmd.zoom(clampPpf(Math.exp(v)) / cur);
+            }}
+          />
+        </div>
+        <IconButton
+          label="Zoom in"
+          keys="equal"
+          tipPlace="top"
+          data-goes={GOES.zoom}
+          onClick={() => cmd.zoom(1.4)}
+        >
+          <ZoomIn />
+        </IconButton>
+        <IconButton
+          label="Fit timeline"
+          keys="shift+z"
+          tipPlace="top"
+          data-goes={GOES.zoom}
+          onClick={() => cmd.zoomFit()}
+        >
+          <Maximize2 />
+        </IconButton>
+      </ButtonRow>
     </div>
   );
 });
@@ -688,7 +698,7 @@ const Toolbar = memo(function Toolbar() {
 const TrackAdder = memo(function TrackAdder() {
   const refused = useWhyNoEdit();
   return (
-    <div className="tl__adder">
+    <ButtonRow className="tl__adder" label="New tracks">
       <Button
         size="sm"
         variant="ghost"
@@ -711,7 +721,7 @@ const TrackAdder = memo(function TrackAdder() {
         <Plus />
         <AudioLines />
       </Button>
-    </div>
+    </ButtonRow>
   );
 });
 
@@ -766,6 +776,8 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
   const scrollX = useUI((s) => s.scrollX);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rulerRef = useRef<HTMLDivElement>(null);
+  // A film can have a hundred markers: they are one stop on the way to the clips, too.
+  useOneStop(rulerRef);
   const comments = useComments();
   const [shownFrom, shownTo] = useShownThrough(width) ?? [0, width];
   const [editing, setEditing] = useState<{ marker: Marker; rect: DOMRect } | null>(null);
@@ -931,15 +943,19 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
         if (e.button !== 0) return;
         const el = e.target as HTMLElement;
         e.currentTarget.setPointerCapture(e.pointerId);
-        const mk = el.closest<HTMLElement>('[data-marker]')?.dataset.marker;
+        // Beside the flag, in the room it keeps around itself, a press goes to the marker as snapping
+        // does and is a scrub from there: only the flag itself is dragged.
+        const beside = !el.closest('svg');
+        const near = el.closest<HTMLElement>('[data-marker]')?.dataset.marker;
+        const mk = beside && (e.shiftKey || !useUI.getState().snapping) ? undefined : near;
         const edge = el.closest<HTMLElement>('[data-range]')?.dataset.range as 'in' | 'out' | undefined;
         pressed.current = mk ?? null;
-        if (mk) {
+        if (mk && !beside) {
           scrub.current = { kind: 'marker', id: mk, x0: e.clientX, moved: false };
           cmd.seek(markerMap[mk].frame, false);
         } else if (edge) scrub.current = { kind: 'range', edge };
         else {
-          const at = frameAt(e.clientX, !e.shiftKey);
+          const at = mk ? markerMap[mk].frame : frameAt(e.clientX, !e.shiftKey);
           scrub.current = { kind: 'seek', at, moved: false };
           if (player?.getState().playing) player.pause();
           cmd.seek(at, false);
@@ -957,7 +973,11 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
         if (pressed.current) editMarker(pressed.current);
       }}
       onContextMenu={(e) => {
-        const id = (e.target as HTMLElement).closest<HTMLElement>('[data-marker]')?.dataset.marker;
+        // The menu of a marker belongs to its flag, also when a key asks for it. Beside the flag it is the
+        // ruler's, which can put another marker there.
+        const el = e.target as HTMLElement;
+        const flag = el.closest('svg') || e.button !== 2 ? el.closest<HTMLElement>('[data-marker]') : null;
+        const id = flag?.dataset.marker;
         const marker = id ? markerMap[id] : undefined;
         // Snapped like a click on the ruler, unless that lands on a marker that is already there.
         const snapped = frameAt(e.clientX, true);
@@ -1044,7 +1064,7 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
             key={c.id}
             type="button"
             className="ruler__comment"
-            aria-label={`Comment by ${c.authorName} at ${formatTimecode(c.frame, settings)}`}
+            aria-label={`Comment by ${c.authorName} at ${formatTimecode(c.frame, settings)}: ${c.text.slice(0, 80)}`}
             style={{ left: c.frame * ppf - scrollX, background: c.authorColor }}
             {...tip(`${c.authorName}: ${c.text.slice(0, 80)}`, undefined, 'top')}
             onPointerDown={(e) => {
@@ -1120,7 +1140,7 @@ function MarkerEditor({ marker, rect, onClose }: { marker: Marker; rect: DOMRect
                 className="menu-swatch"
                 role="radio"
                 aria-checked={m.color === c}
-                aria-label={`Colour ${c}`}
+                aria-label={MARKER_COLOR_NAMES[i] ?? c}
                 onClick={() => update({ color: c })}
                 style={{ background: c }}
                 {...tip(MARKER_COLOR_NAMES[i] ?? c)}
@@ -1319,6 +1339,8 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight, onHold }: Tra
   const meter = useRef<HTMLDivElement>(null);
   const update = (patch: Partial<Track>) => commit([{ op: 'updateTrack', id: t.id, patch }]);
   const label = lane.label;
+  /** What the track is called in the names of its buttons, which are read out one by one. */
+  const says = trackSays(label, t.name);
   const resize = useRef<{ y: number; h: number } | null>(null);
   const setHeight = (height: number, dragged = false) => {
     if (editable) commit([{ op: 'updateTrack', id: t.id, patch: { height } }], dragged);
@@ -1383,6 +1405,8 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight, onHold }: Tra
     <div
       ref={root}
       className="th"
+      role="group"
+      aria-label={`Track ${says}`}
       data-kind={t.kind}
       data-locked={t.locked}
       data-two={twoLines || undefined}
@@ -1516,8 +1540,8 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight, onHold }: Tra
         <div className="th__buttons">
           {t.kind === 'video' ? (
             <IconButton
-              small
               label={t.hidden ? 'Show track' : 'Hide track'}
+              says={`Hide, ${says}`}
               active={t.hidden}
               off={refused}
               onClick={() => update({ hidden: !t.hidden })}
@@ -1531,7 +1555,7 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight, onHold }: Tra
                 type="button"
                 className={cx('th__letter', t.muted && 'th__mute--on')}
                 onClick={() => update({ muted: !t.muted })}
-                aria-label="Mute track"
+                aria-label={`Mute, ${says}`}
                 aria-pressed={t.muted}
                 {...tip(refused ? offTip('Mute track', refused) : 'Mute track')}
                 {...(refused && offProps(refused))}
@@ -1542,7 +1566,7 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight, onHold }: Tra
                 type="button"
                 className={cx('th__letter', t.solo && 'th__solo--on')}
                 onClick={() => update({ solo: !t.solo })}
-                aria-label="Solo track"
+                aria-label={`Solo, ${says}`}
                 aria-pressed={t.solo}
                 {...tip(refused ? offTip('Solo track', refused) : 'Solo track')}
                 {...(refused && offProps(refused))}
@@ -1552,8 +1576,8 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight, onHold }: Tra
             </>
           )}
           <IconButton
-            small
             label={t.locked ? 'Unlock track' : 'Lock track'}
+            says={`Lock, ${says}`}
             active={t.locked}
             off={refused}
             onClick={() => update({ locked: !t.locked })}

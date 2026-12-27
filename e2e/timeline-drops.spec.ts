@@ -635,7 +635,10 @@ test.describe('what the hand does on the timeline', () => {
       session.store.commit(copies.map((clip) => ({ op: 'addClip', clip })));
       return copies.map((c) => c.id);
     }, first.id);
-    await page.getByRole('button', { name: 'Lock track' }).nth(2).click();
+    await page
+      .getByRole('button', { name: /^Lock, / })
+      .nth(2)
+      .click();
     await select(page, [first.id, over]);
     const upper = await boxOf(page, over);
     const lanes = await box(page, '.lanes');

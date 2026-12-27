@@ -25,8 +25,9 @@ const fits = (el: Element): boolean => el.scrollWidth <= el.clientWidth;
 function stepIn(bar: HTMLElement, held: Element): void {
   const menu = held.closest<HTMLElement>('[data-comes]');
   const of = menu ? `[data-goes='${menu.dataset.comes}']` : '[data-comes]';
+  // Most of them are no stop of Tab by themselves: a row of buttons has one.
   const there = Array.from(bar.querySelectorAll<HTMLElement>('button, input')).filter(
-    (el) => el.tabIndex >= 0 && el.getClientRects().length > 0,
+    (el) => el.getClientRects().length > 0 && el.getAttribute('aria-disabled') !== 'true',
   );
   const before = there.filter((el) => held.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING);
   (there.find((el) => el.matches(of)) ?? before.at(-1) ?? there[0])?.focus();

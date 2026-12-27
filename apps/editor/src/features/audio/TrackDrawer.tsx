@@ -19,9 +19,11 @@ import { duckNow, duckNowSaid } from '../../state/ducking';
 import { decibels } from '../../state/loudness';
 import type { MixerDrawer as MixerDrawerOpened } from '../../state/ui';
 import { beginGesture, patchTrack, withParts } from '../../state/props';
-import { bringFocus } from '../../state/shortcuts';
 import { Slider } from '../../ui/core';
+import { bringFocus } from '../../ui/focus';
+import { spokenValue } from '../../ui/spoken';
 import { NumberField, Row } from '../inspector/controls';
+import { trackSays } from '../timeline/describe';
 import { DrawerSection, MixerDrawer } from './MixerDrawer';
 
 /** A setting of a drawer: its name, a slider and the number, as a row of the inspector has them. */
@@ -125,7 +127,7 @@ export function TrackDrawer({
     <MixerDrawer
       tag={label}
       title={t.name ? `${t.name} · EQ, compressor & ducking` : 'EQ, compressor & ducking'}
-      name={`EQ, compressor and ducking for ${label}`}
+      name={`EQ, compressor and ducking for ${trackSays(label, t.name)}`}
       onClose={onClose}
     >
       <DrawerSection
@@ -199,7 +201,7 @@ export function TrackDrawer({
   );
 }
 
-const seconds = (v: number): string => `${v.toFixed(2)} s`;
+const seconds = (v: number): string => spokenValue(v, { precision: 2, suffix: 's' });
 
 /** Music that goes down while somebody speaks: how far and how fast, and who that is. */
 function Ducking({

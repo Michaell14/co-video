@@ -428,7 +428,7 @@
 }
 .vfader {
   position: relative;
-  width: 22px;
+  width: 24px;
   height: 120px;
   cursor: ns-resize;
   touch-action: none;

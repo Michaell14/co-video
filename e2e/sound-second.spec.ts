@@ -34,7 +34,7 @@ test('the length of a crossfade between two songs can be set with the slider, an
   await inPage(page, (t) => t.cmd.addCrossfade('two'));
   const panel = page.locator('.insp');
   const thumb = panel.getByRole('slider', { name: 'Duration' });
-  await expect(thumb).toHaveAttribute('aria-valuetext', '0.20 s');
+  await expect(thumb).toHaveAttribute('aria-valuetext', '0.20 seconds');
   // A few pixels are a few hundredths of a second, though there is room for 40 seconds.
   const { x, y, width, height } = (await thumb.boundingBox())!;
   await page.mouse.move(x + width / 2, y + height / 2);
@@ -48,7 +48,7 @@ test('the length of a crossfade between two songs can be set with the slider, an
   await panel.getByRole('textbox', { name: 'Duration' }).fill('12');
   await page.keyboard.press('Enter');
   expect((await clip(page, 'two')).transIn.duration).toBe(360);
-  await expect(thumb).toHaveAttribute('aria-valuetext', '12.00 s');
+  await expect(thumb).toHaveAttribute('aria-valuetext', '12.00 seconds');
   await thumb.focus();
   await page.keyboard.press('ArrowRight');
   expect((await clip(page, 'two')).transIn.duration).toBe(360);

@@ -162,8 +162,9 @@ test.describe('in every window', () => {
     await page.setViewportSize({ width: 1366, height: 650 });
     await start(page);
     await workspace(page, 'Audio');
+    const mixer = page.getByRole('region', { name: 'Mixer' });
     for (const button of ['Mute, A1', 'Solo, A1', 'EQ, compressor and ducking, A1'])
-      await expect(page.getByRole('button', { name: button, exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(mixer.getByRole('button', { name: button, exact: true })).toBeInViewport({ ratio: 1 });
   });
 
   test('the row of the first steps is one line, and the panels make room for it', async ({ page }) => {

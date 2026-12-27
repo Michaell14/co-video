@@ -708,7 +708,7 @@ test.describe('fields', () => {
     expect(await undoSteps(page)).toBe(steps + 2);
 
     await select(page, 'text');
-    const hex = page.locator('[aria-label="Inspector"] input[aria-label="Hex colour"]').first();
+    const hex = page.locator('[aria-label="Inspector"] input[aria-label="hex"]').first();
     const colour = await hex.inputValue();
     const text = JSON.stringify((await clipOf(page, 'text')).text);
     await hex.click();
@@ -796,7 +796,7 @@ test.describe('fields', () => {
       }, colours);
 
     await pick(['#ff0000', '#ff2200', '#ff4400', '#ff6600', '#ff8800']);
-    await expect(page.locator('[aria-label="Inspector"] input[aria-label="Hex colour"]').first()).toHaveValue(
+    await expect(page.locator('[aria-label="Inspector"] input[aria-label="hex"]').first()).toHaveValue(
       '#FF8800',
     );
     expect(await undoSteps(page)).toBe(steps + 1);
@@ -804,7 +804,7 @@ test.describe('fields', () => {
     await pick(['#00ff00', '#00ff44']);
     expect(await undoSteps(page)).toBe(steps + 2);
     await page.evaluate(() => (window as any).tandem.cmd.undo());
-    await expect(page.locator('[aria-label="Inspector"] input[aria-label="Hex colour"]').first()).toHaveValue(
+    await expect(page.locator('[aria-label="Inspector"] input[aria-label="hex"]').first()).toHaveValue(
       '#FF8800',
     );
     expect(problems).toEqual([]);
@@ -855,7 +855,7 @@ test.describe('fields', () => {
     const titles = await clipsOf('text');
     expect(titles).toHaveLength(2);
     await pick(titles[0].id);
-    const hex = page.locator('[aria-label="Inspector"] input[aria-label="Hex colour"]').first();
+    const hex = page.locator('[aria-label="Inspector"] input[aria-label="hex"]').first();
     const shown = await hex.inputValue();
     await hex.click();
     await hex.fill('#123456');
@@ -965,10 +965,8 @@ test.describe('names', () => {
       await expect(align.getByRole('button', { name, exact: true })).toBeVisible();
     }
     // Two colours in one panel are told apart by their rows.
-    await expect(row(page, 'Colour').locator('input.mono')).toHaveAccessibleName('Colour Hex colour');
-    await expect(row(page, 'Colour').locator('input[type="color"]')).toHaveAccessibleName(
-      'Colour Pick colour',
-    );
+    await expect(row(page, 'Colour').locator('input.mono')).toHaveAccessibleName('Colour hex');
+    await expect(row(page, 'Colour').locator('input[type="color"]')).toHaveAccessibleName('Colour picker');
   });
 
   test('the rows of the new-project form name theirs, in the words the project settings use', async ({
@@ -1282,7 +1280,7 @@ test.describe('sliders', () => {
     const speed = row(page, 'Speed').getByRole('slider');
     // It stands at the end the value lies past, and is read out as what it is.
     await expect(speed).toHaveAttribute('aria-valuenow', '-3');
-    await expect(speed).toHaveAttribute('aria-valuetext', '6%');
+    await expect(speed).toHaveAttribute('aria-valuetext', '6 percent');
     await speed.focus();
     let steps = await undoSteps(page);
     for (const key of ['ArrowLeft', 'Shift+ArrowDown', 'PageDown']) await page.keyboard.press(key);
@@ -1396,7 +1394,7 @@ test.describe('tooltips', () => {
       page.locator('.preset').first(),
       page.locator('.topbar__home'),
       page.getByRole('button', { name: 'Fit timeline' }),
-      page.locator('.tl [aria-label="Lock track"]').last(),
+      page.locator('.tl [aria-label^="Lock, "]').last(),
     ];
     for (const target of targets) {
       await page.mouse.move(viewport.width / 2, viewport.height / 2);

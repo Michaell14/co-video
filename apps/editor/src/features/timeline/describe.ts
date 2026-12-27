@@ -31,6 +31,9 @@ export function spokenTime(frame: number, settings: Project['settings']): string
   return `${head}:${seconds}.${frames}`;
 }
 
+/** What a track is called when it is read out: its place, and the name somebody has given it. */
+export const trackSays = (label: string, name: string): string => (name ? `${label} ${name}` : label);
+
 /**
  * The name a clip goes by: what a title says, else the name of its media, else what kind it is. A
  * compound clip goes by that of the sequence it shows, which only the project it is in knows (see

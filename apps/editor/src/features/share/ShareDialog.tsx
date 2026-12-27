@@ -666,7 +666,7 @@ function Shared({ host }: { host: boolean }) {
         </div>
       )}
       <div>
-        <div className="share__heading">In this project now</div>
+        <h3 className="share__heading">In this project now</h3>
         <div className="people">
           <div className="person">
             <span className="avatar avatar--sm" style={{ background: meta.user.color }}>

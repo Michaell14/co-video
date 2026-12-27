@@ -622,6 +622,10 @@ button.conn:hover {
 .section {
   border-bottom: 1px solid var(--line-1);
 }
+.section__name {
+  flex: 1;
+  min-width: 0;
+}
 .section__head {
   display: flex;
   align-items: center;

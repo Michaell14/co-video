@@ -1,0 +1,194 @@
+/*
+ * The editor in a contrast theme: see `styles/contrast.css`, where it is said how. Loaded after all other
+ * sheets of the editor.
+ */
+@media (forced-colors: active) {
+  /* Edges. That of a panel is a frame over what is in it, much of which has a ground of its own. */
+  .panel::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 9;
+    border: 1px solid CanvasText;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+  .strip,
+  .comment,
+  .composer textarea,
+  .exp__preset,
+  .color__clip,
+  .asset__thumb,
+  .preset,
+  .gen,
+  .fx__thumb,
+  .shape,
+  .play,
+  .mixer__fx,
+  .fxitem,
+  .strip__btn,
+  .th,
+  .th__letter,
+  .crumb,
+  .line {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+  .strip[data-muted='true'] .strip__main {
+    opacity: 1;
+  }
+  .topbar__sep {
+    background: CanvasText;
+  }
+
+  /* On and off, in the words of the buttons that say it with a colour alone. */
+  .th__mute--on,
+  .th__solo--on,
+  .strip__btn--mute,
+  .strip__btn--solo,
+  .strip__btn--limit[data-working='true'] {
+    background: Highlight;
+    color: HighlightText;
+  }
+  .kf[data-animated='true'],
+  .strip__point[data-points] {
+    color: Highlight;
+  }
+  .kf[aria-pressed='true'],
+  .strip__point[aria-pressed='true'] {
+    outline: none;
+  }
+
+  /* Meters and faders. */
+  .meter__ch,
+  .loud__bar {
+    outline: 1px solid CanvasText;
+  }
+  .meter__bar,
+  .meter__bar[data-clip='true'],
+  .meter__peak,
+  .th__meter > div,
+  .loud__bar > i {
+    background: Highlight;
+  }
+  .fader__cap {
+    background: CanvasText;
+  }
+  .fader__cap::after {
+    background: Canvas;
+  }
+  .fader__track {
+    background: CanvasText;
+  }
+  .gslider[data-tinted='true'] .slider__track {
+    outline: 1px solid CanvasText;
+    opacity: 1;
+    forced-color-adjust: none;
+  }
+
+  /*
+   * Pictures, and what is drawn on them. The lanes with the ruler are one: thumbnails, waveforms and
+   * names are painted for a dark ground, and keep it in a light theme too.
+   */
+  .viewer__stage,
+  .source__stage,
+  .source__scrub,
+  .lanes,
+  .tl__area,
+  .playhead,
+  .wheel__disc,
+  .curve,
+  .ramp__box,
+  .scope,
+  .zone,
+  .asset__thumb,
+  .preset,
+  .fx__thumb,
+  .gen,
+  .drag-ghost {
+    forced-color-adjust: none;
+  }
+  .viewer__stage,
+  .source__stage,
+  .lanes,
+  .tl__area {
+    background-color: var(--bg-2);
+    color: var(--fg-1);
+  }
+
+  /*
+   * Clips. Their lines are drawn over what is in them, as the rings of a clip are. The colour the theme
+   * marks with can be as dark as the ground here: a line of the other one goes along with it.
+   */
+  .clip::after,
+  .clip[data-hint='all']::after {
+    outline: 1px solid var(--fg-1);
+    outline-offset: -1px;
+  }
+  .clip[data-selected='true']::after {
+    box-shadow: inset 0 0 0 4px HighlightText;
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+  .clip[data-focus='true']::after,
+  .clip[data-focus='true'][data-selected='true']::after {
+    box-shadow: inset 0 0 0 7px HighlightText;
+    outline: 6px double Highlight;
+    outline-offset: -6px;
+  }
+  .clip:focus-visible {
+    outline: none !important;
+  }
+  .lane {
+    outline: 1px solid var(--fg-4);
+  }
+  .playhead:not(.playhead--peer) {
+    background: Highlight;
+    box-shadow: 0 0 0 1px HighlightText;
+  }
+  .playhead:not(.playhead--peer) svg {
+    fill: Highlight;
+    stroke: HighlightText;
+  }
+
+  /* The entry the palette would run, and the line it is written in. */
+  .palette__item[data-active='true'] {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+  .palette__item[data-active='true'] :is(.kbd, .palette__group) {
+    outline-color: HighlightText;
+    background: transparent;
+    color: HighlightText;
+  }
+  .palette__input input:focus-visible {
+    outline: none !important;
+  }
+  .palette__input:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+  .color__clip i,
+  .curve__dot {
+    background: CanvasText;
+  }
+
+  /* A splitter is all gap: the line in it is what there is to see. */
+  .resizer::after {
+    background: CanvasText;
+  }
+  .resizer:focus-visible {
+    outline: none !important;
+  }
+  .resizer:focus-visible::after,
+  .resizer[data-active='true']::after {
+    background: Highlight;
+    opacity: 1;
+  }
+
+  /* A panel cuts off what reaches past its edges. */
+  :is(.section__head, .tab, .dock__body, .panel__body, .mixer):focus-visible {
+    outline-offset: -3px !important;
+  }
+}

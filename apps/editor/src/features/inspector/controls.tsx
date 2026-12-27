@@ -44,6 +44,7 @@ import {
   tip,
   useCollapsed,
 } from '../../ui/core';
+import { spokenValue } from '../../ui/spoken';
 
 /** What the fields of a panel stand for, as text that is another text for anything else. */
 const Subject = createContext('');
@@ -111,17 +112,19 @@ export function Section({
   return (
     <div className="section" data-collapsed={collapsed}>
       <div style={{ display: 'flex', alignItems: 'center' }}>
-        <button
-          className="section__head"
-          onClick={() => {
-            setOpened(collapsed);
-            toggle();
-          }}
-          aria-expanded={!collapsed}
-        >
-          <ChevronDown className="section__chev" />
-          <span className="section__title">{title}</span>
-        </button>
+        <h3 className="section__name">
+          <button
+            className="section__head"
+            onClick={() => {
+              setOpened(collapsed);
+              toggle();
+            }}
+            aria-expanded={!collapsed}
+          >
+            <ChevronDown className="section__chev" />
+            <span className="section__title">{title}</span>
+          </button>
+        </h3>
         {actions && (
           <div className="section__actions" inert={readOnly}>
             {actions}
@@ -251,7 +254,7 @@ export function KeyframeButton({
     });
   return (
     <button
-      className="kf"
+      className="kf hit"
       data-animated={isAnimated}
       aria-label={`Toggle keyframe for ${label}`}
       aria-pressed={onKey}
@@ -292,7 +295,7 @@ export function KeyframeButton({
  * Steps the playhead to the keyframe before and after it on an animated property; nothing where
  * the property has no keyframes. It stands before the row's number, whose place it never changes.
  */
-export function KeyframeNav({ clip, path }: { clip: Clip; path: string }) {
+export function KeyframeNav({ clip, path, label }: { clip: Clip; path: string; label: string }) {
   const keys = clip.keyframes[path];
   if (!keys?.length) return null;
   const go = (direction: -1 | 1) => {
@@ -301,10 +304,10 @@ export function KeyframeNav({ clip, path }: { clip: Clip; path: string }) {
   };
   return (
     <span className="kfnav">
-      <button aria-label="Previous keyframe" onClick={() => go(-1)}>
+      <button aria-label={`Previous keyframe, ${label}`} onClick={() => go(-1)}>
         <ChevronLeft />
       </button>
-      <button aria-label="Next keyframe" onClick={() => go(1)}>
+      <button aria-label={`Next keyframe, ${label}`} onClick={() => go(1)}>
         <ChevronRight />
       </button>
     </span>
@@ -417,7 +420,7 @@ export interface NumericRowProps {
   slider?: boolean;
   /** Slider fill origin for bipolar controls. */
   origin?: number;
-  /** The slider's value as it is read out, where the bare number would say too little. */
+  /** The slider's value as it is read out, where the number with its unit would say too little. */
   valueText?: (value: number) => string;
   /** Limits of the number where it may go beyond the slider's `min` and `max`. */
   numberRange?: [number, number];
@@ -468,10 +471,10 @@ export function NumericRow({
             onStart={beginGesture}
             defaultValue={defaultValue}
             origin={origin}
-            valueText={valueText}
+            valueText={valueText ?? ((v) => spokenValue(v, { scale, precision, suffix }))}
           />
         )}
-        <KeyframeNav clip={first} path={path} />
+        <KeyframeNav clip={first} path={path} label={label} />
         <NumberField
           value={v}
           onChange={set}
@@ -516,6 +519,7 @@ export function ParamControl({
       const min = def.type === 'angle' ? -360 : def.min;
       const max = def.type === 'angle' ? 360 : def.max;
       const step = def.type === 'angle' ? 1 : (def.step ?? 0.01);
+      const look = { precision: step >= 1 ? 0 : 2, suffix: def.type === 'angle' ? '°' : def.unit };
       return (
         <Row label={def.label}>
           <Slider
@@ -526,6 +530,7 @@ export function ParamControl({
             onStart={beginGesture}
             defaultValue={def.default}
             origin={min < 0 ? 0 : undefined}
+            valueText={(v) => spokenValue(v, look)}
           />
           <NumberField
             value={v}
@@ -534,8 +539,7 @@ export function ParamControl({
             min={min}
             max={max}
             step={step}
-            precision={step >= 1 ? 0 : 2}
-            suffix={def.type === 'angle' ? '°' : def.unit}
+            {...look}
             defaultValue={def.default}
           />
         </Row>

@@ -1,0 +1,175 @@
+/*
+ * Contrast themes (Windows: Settings, Accessibility, Contrast themes). The system chooses the colours
+ * there and draws no shadows, and with them go the edges of all panels, fields and buttons, the ring of
+ * the keyboard and every state that is a colour. Each of them is given back here with an outline, which
+ * takes no room, in the colours of the system. This sheet holds what all pages share and is loaded after
+ * theirs; `features/editor/contrast.css` has the rest of the editor.
+ */
+@media (forced-colors: active) {
+  /* Edges. */
+  .btn:not(.btn--ghost),
+  .chip,
+  .field,
+  .select,
+  .seg,
+  .switch,
+  .swatch,
+  .swatch-btn,
+  .avatar,
+  .badge,
+  .kbd,
+  .callout,
+  .popover,
+  .palette,
+  .toast,
+  .tooltip,
+  .progress,
+  .starter__frame,
+  .pcard__thumb,
+  .visit,
+  .report {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+  .btn.btn--primary {
+    outline: 2px solid ButtonText;
+    outline-offset: -2px;
+  }
+  /* A frame of its own: what is held in view in a dialog lies over an outline. */
+  .dialog {
+    position: relative;
+  }
+  .dialog::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 9;
+    border: 1px solid CanvasText;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+  .dialog-backdrop,
+  .palette-backdrop {
+    forced-color-adjust: none;
+  }
+  .dialog,
+  .palette {
+    forced-color-adjust: auto;
+  }
+
+  /* On, pressed, chosen. In a menu the tick says it, and the line is that of the keyboard. */
+  :is(
+    [aria-pressed='true'],
+    [aria-selected='true'],
+    [aria-checked='true'],
+    [data-active='true'],
+    [aria-current='true'],
+    [aria-current='page']
+  ):not(.menu-item, .palette__item, .slider, .resizer, .clip, .fader) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .menu-item:focus,
+  .menu-item[data-active='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  :is(.menu-item:focus, .menu-item[data-active='true']) :is(svg, .kbd, .menu-item__check, .menu-item__more) {
+    background: transparent;
+    outline-color: HighlightText;
+    color: HighlightText;
+  }
+  /* The words chosen in the segments stand on a thumb, which would lie under the line. */
+  .seg__thumb {
+    display: none;
+  }
+  .tabs__ink {
+    background: Highlight;
+  }
+
+  /* Off. Grey is the system's word for it, and half to be seen it would be no word at all. */
+  :is([aria-disabled='true'], :disabled) {
+    opacity: 1;
+    outline-color: GrayText;
+    color: GrayText;
+  }
+  .menu-item[aria-disabled='true'] :is(.kbd, svg) {
+    opacity: 1;
+  }
+  .menu-item[aria-disabled='true']:focus {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+    background: Canvas;
+    color: GrayText;
+  }
+  .withheld[data-off] .withheld__row {
+    opacity: 1;
+  }
+  .withheld[data-off] * {
+    outline-color: GrayText;
+    color: GrayText;
+  }
+
+  /* Sliders, switches, meters: what is set, against what there is. */
+  .slider__track,
+  .slider__center {
+    background: CanvasText;
+  }
+  .slider__fill,
+  .slider:hover .slider__fill,
+  .slider[data-active='true'] .slider__fill,
+  .slider__thumb,
+  .slider:has(.slider__thumb:focus-visible) .slider__fill,
+  .progress > i {
+    background: Highlight;
+  }
+  .slider__thumb {
+    outline: 1px solid Canvas;
+  }
+  .switch::after {
+    background: CanvasText;
+  }
+  .switch[aria-checked='true'] {
+    background: Highlight;
+  }
+  .switch[aria-checked='true']::after {
+    background: HighlightText;
+  }
+  .switch:disabled::after {
+    background: GrayText;
+  }
+
+  /* What a colour is about, and pictures, keep their own. */
+  .swatch,
+  .swatch-btn,
+  .menu-swatch,
+  .avatar,
+  .pcard__thumb,
+  .menu-item__dot,
+  .conn i,
+  .spinner {
+    forced-color-adjust: none;
+  }
+
+  /* The keyboard. Before everything else, whatever a control says of its own outline. */
+  :focus-visible {
+    outline: 3px solid Highlight !important;
+    outline-offset: 1px !important;
+  }
+  .menu-item:focus-visible {
+    outline-offset: -3px !important;
+  }
+  /* The field shows it, as it does with its shadow. */
+  .field input:focus-visible,
+  .field textarea:focus-visible,
+  .dialog:focus-visible,
+  .popover:focus-visible {
+    outline: none !important;
+  }
+  .field:focus-within,
+  .swatch:has(input:focus-visible) {
+    outline: 3px solid Highlight;
+    outline-offset: 1px;
+  }
+}

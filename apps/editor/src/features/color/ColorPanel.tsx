@@ -44,10 +44,11 @@ import { beginGesture, commit, patchClips, withParts, type Parts } from '../../s
 import { sayDone } from '../../state/sayDone';
 import { useUI } from '../../state/ui';
 import { clipFirst, GRADE_FIRST, NO_GRADE, NO_LUT, NOTHING_TO_RESET } from '../../state/why';
-import { Button, IconButton, offProps, offTip, Select, Slider, tip } from '../../ui/core';
+import { Button, ButtonRow, IconButton, offProps, offTip, Select, Slider, tip } from '../../ui/core';
 import { usingKeyboard } from '../../ui/layers';
 import { isDoublePress, type Press } from '../../ui/press';
 import { sliderKey } from '../../ui/slider';
+import { spokenValue } from '../../ui/spoken';
 import { onTabListKey } from '../editor/tabs';
 import { FieldSubject, NumberField, Row, Withheld } from '../inspector/controls';
 import { useLiveClips, useLiveSelect } from '../inspector/live';
@@ -212,7 +213,7 @@ export function ColorPanel() {
         {readOnly ? (
           <span className="badge badge--amber color__access">Read only</span>
         ) : (
-          <>
+          <ButtonRow label="Grade">
             <IconButton
               small
               label={grade.enabled ? 'Bypass grade' : 'Enable grade'}
@@ -250,7 +251,7 @@ export function ColorPanel() {
             >
               <RotateCcw />
             </IconButton>
-          </>
+          </ButtonRow>
         )}
       </div>
       <div
@@ -469,7 +470,7 @@ function ColorWheel({
       <div className="wheel__head">
         <span {...tip(hint)}>{label}</span>
         <button
-          className="wheel__reset"
+          className="wheel__reset hit"
           aria-label={`Reset ${label}`}
           onClick={() => onChange(() => [0, 0, 0, 0], false)}
           {...tip(neutral ? offTip(`Reset ${label}`, NOTHING_TO_RESET) : `Reset ${label}`)}
@@ -540,7 +541,7 @@ function ColorWheel({
           onStart={beginGesture}
           onChange={(m) => onChange(([r, g, b]) => [r, g, b, Math.round(m * 1000) / 1000], true)}
           ariaLabel={`${label} master`}
-          valueText={(m) => m.toFixed(2)}
+          valueText={(m) => spokenValue(m, { precision: 2 })}
         />
       </div>
       <div className="wheel__read mono">
@@ -589,7 +590,7 @@ function GradeSlider({
         onStart={beginGesture}
         onChange={onChange}
         ariaLabel={label}
-        valueText={(v) => `${v.toFixed(precision)}${unit ? ` ${unit}` : ''}`}
+        valueText={(v) => spokenValue(v, { precision, suffix: unit })}
       />
       <NumberField
         value={value}
@@ -1250,6 +1251,7 @@ function LutTab({ grade, set, clip, ids, frozen }: TabProps & { clip: Clip; ids:
             onStart={beginGesture}
             onChange={(lutIntensity) => set({ lutIntensity })}
             disabled={!grade.lutId}
+            valueText={(v) => spokenValue(v, { scale: 100, suffix: '%' })}
           />
           <NumberField
             value={grade.lutIntensity}

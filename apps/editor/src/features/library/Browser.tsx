@@ -2,6 +2,7 @@
 import { Search } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useUI } from '../../state/ui';
+import { Chips } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
 import { usePlace } from '../editor/places';
 import { find, type Findable } from '../search/find';
@@ -93,13 +94,13 @@ export function KindChips({
   onChange: (kind: string) => void;
 }) {
   return (
-    <div className="chips">
+    <Chips label="Show">
       {[{ id: ALL, label: 'All' }, ...kinds].map((k) => (
         <button key={k.id} className="chip" aria-pressed={value === k.id} onClick={() => onChange(k.id)}>
           {k.label}
         </button>
       ))}
-    </div>
+    </Chips>
   );
 }
 

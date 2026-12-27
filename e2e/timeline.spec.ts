@@ -4,6 +4,7 @@ import {
   lanesDrawn,
   newProject,
   noReloads,
+  ownHeights,
   source as shown,
   submenu,
   timelineHeight,
@@ -123,7 +124,7 @@ test.describe('timeline', () => {
     const header = page.locator('.th').first();
     await header.click({ button: 'right', position: { x: 60, y: 30 } });
     await menuItem(page, 'Rename').click();
-    const field = page.getByLabel('Track name');
+    const field = page.getByLabel('Track name', { exact: true });
     await expect(field).toBeFocused();
     await expect(field).toHaveAttribute('placeholder', 'V2');
     expect(
@@ -568,28 +569,32 @@ test.describe('timeline', () => {
     const moved = await laneBox(page, 'V1');
     expect(moved.y + moved.height).toBeLessThan(sy);
     // The new clip is in view and really shown there: at its middle the pointer would meet it.
-    expect(
-      await page.evaluate((id) => {
+    const seen = (id: string) =>
+      page.evaluate((id) => {
         const r = document.querySelector(`.clip[data-clip="${id}"]`)!.getBoundingClientRect();
         const b = document.querySelector('.tl__body')!.getBoundingClientRect();
         const top = document.elementFromPoint(r.left + 40, r.top + r.height / 2);
         return (
           r.top >= b.top && r.bottom <= b.bottom && top?.closest('[data-clip]')?.getAttribute('data-clip')
         );
-      }, ids[0]),
-    ).toBe(ids[0]);
+      }, id);
+    expect(await seen(ids[0])).toBe(ids[0]);
     // Given up, the drag leaves the lanes where it found them.
     await page.keyboard.press('Escape');
     expect(await planned()).toMatchObject({ added: [], scrolled: 0 });
     await page.mouse.up();
     expect(await layout(page)).toEqual([...withFilm].sort());
-    // Dropped, the new track stays in view.
+    // Dropped, the new track stays in view, though the others give it room by being a little lower now.
     await dragTo(page, [sound.x + 30, sound.y + 30], [sx, sy], 10);
     await page.mouse.move(sx + 1, sy);
     expect(await planned()).toMatchObject(alone);
     await page.mouse.up();
     await expect.poll(() => layout(page)).toEqual([...withFilm, ...alone.added].sort());
-    expect((await planned()).scrolled).toBe(scrolled);
+    const dropped = await page.evaluate(() => {
+      const { clips } = (window as any).tandem.session.store.get();
+      return (Object.values(clips) as any[]).find((c) => c.type === 'audio' && c.start === 100).id as string;
+    });
+    await expect.poll(() => seen(dropped)).toBe(dropped);
   });
 
   test('a transition dropped on the outgoing side of a cut joins the two clips', async ({ page }) => {
@@ -857,15 +862,13 @@ test.describe('timeline', () => {
     await dragTo(page, [music.x + 200, music.y + music.height / 2], [music.x + 205, below], 8);
     await expect.poll(() => previewTrackOf('pulse.ogg')).toBe('A3');
     const musicId = (await clip(page, 'pulse.ogg')).id;
-    await expect
-      .poll(() =>
-        page.evaluate((id) => {
-          const el = document.querySelector(`.clip[data-clip="${id}"]`)!.getBoundingClientRect();
-          const b = document.querySelector('.tl__body')!.getBoundingClientRect();
-          return el.top >= b.top && el.bottom <= b.bottom;
-        }, musicId),
-      )
-      .toBe(true);
+    const inBody = () =>
+      page.evaluate((id) => {
+        const el = document.querySelector(`.clip[data-clip="${id}"]`)!.getBoundingClientRect();
+        const b = document.querySelector('.tl__body')!.getBoundingClientRect();
+        return el.top >= b.top && el.bottom <= b.bottom;
+      }, musicId);
+    await expect.poll(inBody).toBe(true);
     // It is really shown there: at its middle the pointer would meet the clip.
     const onTop = () =>
       page.evaluate((id) => {
@@ -882,14 +885,14 @@ test.describe('timeline', () => {
     await expect.poll(() => previewTrackOf('pulse.ogg')).toBe('A2');
     expect(await scrolled()).toBe(0);
     expect((await laneBox(page, 'A2')).y).toBe(a2.y);
-    // Out there again and let go: the track is kept, and stays in view.
+    // Out there again and let go: the track is kept, and stays in view. The others have made room for it.
     await page.mouse.move(music.x + 205, below, { steps: 4 });
     await expect.poll(() => previewTrackOf('pulse.ogg')).toBe('A3');
     await page.mouse.up();
     await expect
       .poll(() => layout(page))
       .toEqual(SAMPLE.map((c) => c.replace('A1:audio', 'A3:audio')).sort());
-    expect(await scrolled()).toBeGreaterThan(0);
+    await expect.poll(inBody).toBe(true);
     expect(await onTop()).toBe(true);
   });
 
@@ -983,6 +986,7 @@ test.describe('timeline', () => {
   }) => {
     await sample(page);
     await timelineHeight(page, 320);
+    await ownHeights(page);
     const scrolled = () => page.evaluate(() => document.querySelector('.tl__body')!.scrollTop);
     const settled = async () => {
       const at = await scrolled();
@@ -1073,6 +1077,7 @@ test.describe('timeline', () => {
       }
     });
     await expect(page.locator('.lane')).toHaveCount(12);
+    await ownHeights(page);
     const { furthest, stop } = await reach();
     expect(stop).toBeGreaterThan(200);
 
@@ -1175,6 +1180,55 @@ test.describe('timeline', () => {
     await settled();
     expect((await view(page)).preview).toBe(false);
     await page.mouse.up();
+  });
+
+  test('a press beside the flag of a marker goes to the marker and scrubs from there', async ({ page }) => {
+    await sample(page);
+    const playhead = () => page.evaluate(() => (window as any).tandem.session.player.getFrame());
+    const { ppf } = await view(page);
+    const flag = await box(page, '.marker');
+    const ruler = await box(page, '.ruler');
+    const at = flag.x + flag.width / 2;
+    const [beside, high] = [at + 10, ruler.y + 6];
+
+    // Ten pixels away and near the upper edge of the ruler, further than an edit takes hold of the playhead.
+    await page.mouse.move(beside, high);
+    await page.mouse.down();
+    await expect.poll(playhead).toBe(120);
+    await page.mouse.move(at + 100, high, { steps: 4 });
+    await expect.poll(playhead).toBe(120 + Math.round(100 / ppf));
+    await page.mouse.up();
+    expect(await markerFrames(page)).toEqual([120]);
+
+    // Who wants the very place holds Shift, or has snapping off.
+    const there = Math.round((beside - ruler.x) / ppf);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(beside, high);
+    await page.keyboard.up('Shift');
+    await expect.poll(playhead).toBe(there);
+    await page.evaluate(() => {
+      const { cmd, ui } = (window as any).tandem;
+      cmd.seek(0);
+      ui.getState().set({ snapping: false });
+    });
+    await page.mouse.click(beside, high);
+    await expect.poll(playhead).toBe(there);
+
+    // The menu there is the ruler's, that of the marker is on its flag and on the keyboard's way to it.
+    await page.mouse.click(beside, high, { button: 'right' });
+    await expect(menuItem(page, 'Add marker here')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.locator('.marker').focus();
+    await page.keyboard.press('Shift+F10');
+    await expect(menuItem(page, 'Edit marker')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // The flag itself is what is dragged.
+    await page.mouse.move(at, flag.y + flag.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(at + 100, flag.y + flag.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(() => markerFrames(page)).toEqual([120 + Math.round(100 / ppf)]);
   });
 
   test('ruler and lane menus act where they were opened, and markers can be edited', async ({ page }) => {
@@ -1830,6 +1884,8 @@ test.describe('timeline: keyboard, drops and marks', () => {
       ]);
     });
     await expect(page.locator('.clip')).toHaveCount(6);
+    // A track that is empty then does not get lower for it.
+    await ownHeights(page);
     const state = () =>
       page.evaluate(() => {
         const { session, ui } = (window as any).tandem;
@@ -1997,7 +2053,7 @@ test.describe('timeline: keyboard, drops and marks', () => {
     await sample(page);
     await expect(page.getByRole('button', { name: 'Add video track' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Add audio track' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Solo track' })).toHaveCount(2);
+    await expect(page.getByRole('button', { name: /^Solo, A[12]$/ })).toHaveCount(2);
     const unnamed = await page.evaluate(() =>
       Array.from(document.querySelectorAll('.tl button'))
         .filter((b) => !(b.getAttribute('aria-label') || b.textContent || '').trim())
@@ -2046,9 +2102,9 @@ test.describe('timeline: keyboard, drops and marks', () => {
     await expect(menuItem(page, 'Export captions from this track')).toHaveCount(0);
     await page.keyboard.press('Escape');
 
-    // A track name too long for its header is a stop for Tab, and the keyboard that rests there
-    // is shown all of it, as the pointer is. A name that fits is no stop. The pointer is taken
-    // off the header first: left where it opened the menu, it would lie on the name once that is
+    // The heads of the tracks are one stop of Tab, with the arrow keys inside. A track name too long
+    // for its header is among what they go to, and the keyboard that rests there is shown all of it,
+    // as the pointer is. They pass over a name that fits. The pointer is taken off the header first: left where it opened the menu, it would lie on the name once that is
     // long, and ask for the name's tip in its own time, over whichever tip the keyboard has up.
     await page.locator('.viewer__frame').hover();
     const [v1, a1] = await page.evaluate(() => {
@@ -2060,32 +2116,46 @@ test.describe('timeline: keyboard, drops and marks', () => {
       { op: 'updateTrack', id: a1, patch: { name: 'Interview with the director, second take' } },
     ]);
     const long = page.locator('.th__name', { hasText: 'Interview' });
-    await expect(long).toHaveAttribute('tabindex', '0');
+    await expect(long).toHaveAttribute('tabindex', '-1');
     await expect(page.locator('.th__name', { hasText: 'Main' })).not.toHaveAttribute('tabindex');
-    await page.locator('.th[data-kind="video"]').last().getByRole('button', { name: 'Lock track' }).focus();
+    await page.getByRole('separator', { name: 'Width of the track names' }).focus();
     await page.keyboard.press('Tab');
+    const inHeads = (name: string) =>
+      page.getByRole('toolbar', { name: 'Tracks' }).getByRole('button', { name, exact: true });
+    await expect(inHeads('Hide, V2')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(inHeads('Hide, V1 Main')).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(inHeads('Lock, V1 Main')).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(inHeads('Hide, V1 Main')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Home');
     await expect(long).toBeFocused();
     await expect(page.getByRole('tooltip')).toHaveText('Interview with the director, second take');
-    await page.keyboard.press('Tab');
-    await expect(page.getByRole('button', { name: 'Mute track' }).first()).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(inHeads('Mute, A1 Interview with the director, second take')).toBeFocused();
     await expect(page.getByRole('tooltip')).toHaveText('Mute track');
     // A name that someone makes short while the keyboard is on it keeps the keyboard, and the tip
-    // that showed the old name goes. It is a stop no longer once the keyboard has left.
-    await page.keyboard.press('Shift+Tab');
+    // that showed the old name goes. Once the keyboard has left it is passed over.
+    await page.keyboard.press('ArrowLeft');
     await expect(long).toBeFocused();
     await expect(page.getByRole('tooltip')).toHaveText('Interview with the director, second take');
     await commit(page, [{ op: 'updateTrack', id: a1, patch: { name: 'Mix' } }]);
     const short = page.locator('.th__name', { hasText: 'Mix' });
     await expect(short).toBeFocused();
     await expect(page.getByRole('tooltip')).toHaveCount(0);
-    await page.keyboard.press('Tab');
-    await expect(page.getByRole('button', { name: 'Mute track' }).first()).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(inHeads('Mute, A1 Mix')).toBeFocused();
     await expect(short).not.toHaveAttribute('tabindex');
+    // One Tab from there, and the keyboard is at the clips.
+    await page.keyboard.press('Tab');
+    await expect(page.locator('.clip:focus')).toHaveCount(1);
 
     // Muted is red and soloed amber, in the track's header and on its strip in the mixer.
     await page.evaluate(() => (window as any).tandem.ui.getState().set({ workspace: 'audio' }));
-    await page.getByRole('button', { name: 'Mute track' }).first().click();
-    await page.getByRole('button', { name: 'Solo track' }).last().click();
+    await page.locator('.th').getByRole('button', { name: 'Mute, A1 Mix' }).click();
+    await page.locator('.th').getByRole('button', { name: 'Solo, A2' }).click();
     const colour = (selector: string) =>
       page
         .locator(selector)
@@ -2393,14 +2463,15 @@ test.describe('timeline: keyboard, drops and marks', () => {
         };
       }, music.id);
     const untouched = { volume: -4, keys: '', start: 0, track: 'A1' };
+    await ownHeights(page);
     const { ppf } = await view(page);
     /**
-     * The point of the clip's level line at `frame`, or `off` pixels below it. In a lane of the
-     * default height the line has 31 px under the 17 px label strip for the 60 dB from −48 to +12.
+     * The point of the clip's level line at `frame`, or `off` pixels below it. In a lane of 53
+     * pixels the line has 32 px under the 17 px label strip for the 60 dB from −48 to +12.
      */
     const onLine = async (frame: number, off = 0, db = -4): Promise<[number, number]> => {
       const b = await boxOf(page, music.id);
-      return [b.x + frame * ppf, b.y + 19 + 31 * (1 - (db + 48) / 60) + off];
+      return [b.x + frame * ppf, b.y + 19 + 32 * (1 - (db + 48) / 60) + off];
     };
     const hold = () => page.locator('.lanes').getAttribute('data-level');
     const drag = async (from: [number, number], by: [number, number]) => {
@@ -2627,7 +2698,9 @@ test.describe('timeline: keyboard, drops and marks', () => {
       .evaluateAll((all) => all.map((b) => b.ariaDisabled === 'true'));
     expect(headers).toHaveLength(10);
     expect(headers).not.toContain(false);
-    await expect(guest.getByRole('button', { name: 'Unmute track' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(
+      guest.locator('.th').getByRole('button', { name: /^Mute, /, pressed: true }),
+    ).toHaveAttribute('aria-pressed', 'true');
     // The clips offer nothing to trim or fade them by.
     await expect(guest.locator('.clip__trim').first()).toBeHidden();
 

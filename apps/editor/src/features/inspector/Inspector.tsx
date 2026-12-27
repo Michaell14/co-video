@@ -132,6 +132,7 @@ import {
   type SelectOption,
 } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
+import { spokenValue } from '../../ui/spoken';
 import { panPlace } from '../audio/pan';
 import { usePlace } from '../editor/places';
 import { usesText } from '../library/compounds';
@@ -871,7 +872,7 @@ function LinkedScale({ clips, onUnlink }: { clips: Clip[]; onUnlink: () => void 
         <KeyframeButton clips={clips} paths={['scaleX', 'scaleY']} label="Scale" fallback={1} />
         <LabelText>Scale</LabelText>
         <button
-          className="insp__link"
+          className="insp__link hit"
           onClick={onUnlink}
           aria-label="Unlink scale axes"
           {...tip('Scale X and Y separately')}
@@ -887,8 +888,9 @@ function LinkedScale({ clips, onUnlink }: { clips: Clip[]; onUnlink: () => void 
           onChange={set}
           onStart={beginGesture}
           defaultValue={1}
+          valueText={(v) => spokenValue(v, { scale: 100, precision: 1, suffix: '%' })}
         />
-        <KeyframeNav clip={first} path="scaleX" />
+        <KeyframeNav clip={first} path="scaleX" label="Scale" />
         <NumberField
           value={v}
           onChange={set}
@@ -972,6 +974,7 @@ function MaskSection({ clips }: { clips: Clip[] }) {
         onChange={(v) => set({ [key]: v })}
         onStart={beginGesture}
         defaultValue={DEFAULT_MASK[key] as number}
+        valueText={(v) => spokenValue(v, { scale, suffix })}
       />
       <NumberField
         value={(mask?.[key] as number) ?? 0}
@@ -1187,7 +1190,9 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
             origin={0}
             defaultValue={0}
             disabled={!!ramp}
-            valueText={(v) => `${Math.round(2 ** v * 100)}%${ramp ? ' on average' : ''}`}
+            valueText={(v) =>
+              `${spokenValue(2 ** v, { scale: 100, suffix: '%' })}${ramp ? ' on average' : ''}`
+            }
           />
           <NumberField
             value={speed}
@@ -1311,6 +1316,7 @@ function AudioSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
         onChange={(v) => patchClips(ids, (c) => ({ [key]: Math.min(c.duration, Math.round(v * fps)) }), true)}
         onStart={beginGesture}
         defaultValue={0}
+        valueText={(v) => spokenValue(v, { precision: 2, suffix: 's' })}
       />
       <NumberField
         value={first[key] / fps}
@@ -1617,6 +1623,7 @@ function TextSection({ clip }: { clip: Clip }) {
         onChange={(v) => set(apply(v), true)}
         onStart={beginGesture}
         defaultValue={opts.def}
+        valueText={(v) => spokenValue(v, { precision: 2, ...opts })}
       />
       <NumberField
         value={value}
@@ -1873,6 +1880,7 @@ function TextSection({ clip }: { clip: Clip }) {
           <NumberField
             value={t.animIn.duration}
             onChange={(d) => set({ animIn: { duration: Math.round(d) } }, true)}
+            ariaLabel="In, length"
             onStart={beginGesture}
             min={1}
             max={clip.duration}
@@ -1890,6 +1898,7 @@ function TextSection({ clip }: { clip: Clip }) {
           <NumberField
             value={t.animOut.duration}
             onChange={(d) => set({ animOut: { duration: Math.round(d) } }, true)}
+            ariaLabel="Out, length"
             onStart={beginGesture}
             min={1}
             max={clip.duration}
@@ -1934,6 +1943,7 @@ function ShapeSection({ clip }: { clip: Clip }) {
         max={max}
         onChange={(v) => set({ [key]: key === 'sides' ? Math.round(v) : v }, true)}
         onStart={beginGesture}
+        valueText={(v) => spokenValue(v, { scale, precision })}
       />
       <NumberField
         value={sh[key]}
@@ -2051,6 +2061,7 @@ function SolidSection({ clip }: { clip: Clip }) {
               max={360}
               onChange={(angle) => set({ gradient: { angle } }, true)}
               onStart={beginGesture}
+              valueText={(v) => spokenValue(v, { suffix: '°' })}
             />
           </Row>
         </div>
@@ -2127,6 +2138,7 @@ function TransitionInspector({
             step={1}
             onChange={(d) => setTransitionLength(clip, side, d)}
             onStart={beginGesture}
+            valueText={(frames) => spokenValue(frames / fps, { precision: 2, suffix: 's' })}
           />
           <NumberField
             value={t.duration / fps}

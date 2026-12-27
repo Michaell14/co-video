@@ -17,7 +17,7 @@ import { isShown, Session } from '../../session/session';
 import { NEWER_NOTICE } from '../../state/access';
 import { cmd } from '../../state/commands';
 import { handleKeyUp, releaseKeys } from '../../state/held';
-import { handleKey } from '../../state/shortcuts';
+import { handleKey, handleKeyFirst } from '../../state/shortcuts';
 import { useUI, type Workspace as WorkspaceName } from '../../state/ui';
 import { Button, tip } from '../../ui/core';
 import { Resizer } from '../../ui/Resizer';
@@ -59,6 +59,7 @@ import { OffDevice, UnkeptNotice, Unread, useUnkept } from './onDevice';
 import { TopBar } from './TopBar';
 import { DragLayer } from '../../ui/dnd';
 import './editor.css';
+import './contrast.css';
 
 export function Editor({ link }: { link: ProjectLink }) {
   const { projectId, token, server, serverId, by } = link;
@@ -185,12 +186,17 @@ function Workspace() {
     const onKey = (e: KeyboardEvent) => {
       if (isShown(session.getMeta())) handleKey(e);
     };
+    const onKeyFirst = (e: KeyboardEvent) => {
+      if (isShown(session.getMeta())) handleKeyFirst(e);
+    };
+    window.addEventListener('keydown', onKeyFirst, true);
     window.addEventListener('keydown', onKey);
     // Keys that are held together: let go of, or left behind with the window.
     window.addEventListener('keyup', handleKeyUp, true);
     window.addEventListener('blur', releaseKeys);
     document.addEventListener('visibilitychange', releaseKeys);
     return () => {
+      window.removeEventListener('keydown', onKeyFirst, true);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', handleKeyUp, true);
       window.removeEventListener('blur', releaseKeys);
@@ -261,6 +267,7 @@ function Panels() {
   const { form, stands } = a;
   const folded = useUI((s) => s.dockFolded);
   const closeDialog = () => set({ dialog: null });
+  useLayoutEffect(() => cmd.keepKeyboard(), [form, stands, workspace, folded, a.viewer]);
 
   const splitter = (which: Splitter) => {
     const upright = which === 'timeline' || (which === 'viewer' && stands === 'stack');
@@ -296,7 +303,8 @@ function Panels() {
       {...fromComputer.handlers}
     >
       {PANELS.bar}
-      <div className="work">
+      <main className="work">
+        <ProjectHeading />
         {/* Said for as long as it holds, and only to someone whose access would let them edit:
             every edit they try does nothing until then. There is one row above the panels at most:
             a warning takes the place of what helps with the first steps, and the one about work
@@ -324,7 +332,13 @@ function Panels() {
           style={{ gridTemplate: gridOf(a, folded) }}
         >
           {(form === 'three' || form === 'tall') && (
-            <section className="panel" style={{ gridArea: 'l' }} aria-label={tabName('library', workspace)}>
+            <section
+              className="panel"
+              style={{ gridArea: 'l' }}
+              aria-label={tabName('library', workspace)}
+              data-part="library"
+            >
+              <h2 className="sr-only">{tabName('library', workspace)}</h2>
               {library}
             </section>
           )}
@@ -335,8 +349,10 @@ function Panels() {
             className="panel panel--viewer"
             style={{ gridArea: 'v' }}
             aria-label="Viewer"
+            data-part="viewer"
             hidden={form === 'one' && !a.viewer}
           >
+            <h2 className="sr-only">Viewer</h2>
             {PANELS.viewer}
           </section>
           {between.filter((which) => which !== 'left').map(splitter)}
@@ -350,13 +366,19 @@ function Panels() {
           {!isSmall(form) && (
             <>
               {splitter('timeline')}
-              <section className="panel panel--timeline" style={{ gridArea: 't' }} aria-label="Timeline">
+              <section
+                className="panel panel--timeline"
+                style={{ gridArea: 't' }}
+                aria-label="Timeline"
+                data-part="timeline"
+              >
+                <h2 className="sr-only">Timeline</h2>
                 {PANELS.timeline}
               </section>
             </>
           )}
         </div>
-      </div>
+      </main>
 
       {fromComputer.held && <DropCover bottom={isSmall(form) ? 0 : a.timeline + 2 * GAP} />}
       <DragLayer />
@@ -370,6 +392,11 @@ function Panels() {
       {dialog === 'palette' && <CommandPalette onClose={closeDialog} />}
     </div>
   );
+}
+
+/** What the page is about, for whoever goes through it by its headings: the bar shows it as a field. */
+function ProjectHeading() {
+  return <h1 className="sr-only">{useProject((p) => p.settings.name)}</h1>;
 }
 
 /** What each splitter sizes, by the name of the panel that stands there. */

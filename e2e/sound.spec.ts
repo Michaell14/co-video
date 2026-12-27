@@ -603,7 +603,7 @@ const points = (page: Page): Promise<string[]> =>
 const drawnPoints = (page: Page) => page.locator('.track-line__point');
 const diamond = (page: Page, does: 'Add a' | 'Remove the') =>
   page.getByRole('button', { name: `${does} volume point at the playhead, Music` });
-const musicFader = (page: Page) => page.getByRole('slider', { name: 'Volume, Music' });
+const musicFader = (page: Page) => page.getByRole('slider', { name: /^Volume, A\d Music$/ });
 const goTo = (page: Page, frame: number): Promise<void> =>
   inPage(page, (t, frame) => t.cmd.seek(frame, false), frame);
 /** Where a frame of the timeline and a level are on the lane of the music, on the page. */
@@ -647,7 +647,7 @@ test.describe('the volume of a track that changes', () => {
     // Elsewhere the number makes a point of its own.
     await goTo(page, 120);
     await expect(diamond(page, 'Add a')).toBeVisible();
-    const number = page.getByRole('textbox', { name: 'Volume, Music' });
+    const number = page.getByRole('textbox', { name: /^Volume, A\d Music$/ });
     await number.fill('-12');
     await number.press('Enter');
     expect(await points(page)).toEqual(['60: 0', '120: -12']);
@@ -657,7 +657,7 @@ test.describe('the volume of a track that changes', () => {
     await expect(number).toHaveValue('-6.0');
     await goTo(bo.page, 100);
     await expect(musicFader(bo.page)).toHaveAttribute('aria-valuetext', '−8.0 dB');
-    await expect(bo.page.getByRole('textbox', { name: 'Volume, Music' })).toHaveValue('-8.0');
+    await expect(bo.page.getByRole('textbox', { name: /^Volume, A\d Music$/ })).toHaveValue('-8.0');
 
     // The line is for whoever asks for it.
     await expect(bo.page.locator('.track-line')).toHaveCount(0);
@@ -798,7 +798,7 @@ test.describe('the volume of a track that changes', () => {
         t.cmd.toggleVolumePoint('a2');
       });
       await goTo(page, 40);
-      const number = page.getByRole('textbox', { name: 'Volume, Music' });
+      const number = page.getByRole('textbox', { name: /^Volume, A\d Music$/ });
       await number.fill('-47.5');
       await number.press('Enter');
       await expect(number).toHaveValue('-47.5');

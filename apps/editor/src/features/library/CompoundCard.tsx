@@ -135,7 +135,7 @@ export const CompoundCard = memo(function CompoundCard({
           {length && <span className="asset__dur mono">{length}</span>}
           {mayEdit && (
             <button
-              className="asset__add"
+              className="asset__add hit"
               onClick={() => cmd.addCompound(seq)}
               aria-label={`Add ${name} to timeline`}
               {...tip('Add at playhead')}

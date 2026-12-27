@@ -8,6 +8,8 @@ import './fonts';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+// After the sheets that the pages bring along.
+import './styles/contrast.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

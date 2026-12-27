@@ -20,6 +20,34 @@ const KEY_NAMES: Record<string, string> = {
   '#': '3',
 };
 
+/** What a screen reader is told of a key that is not called what it types. */
+const SPOKEN_KEYS: Record<string, string> = {
+  space: 'Space',
+  delete: 'Delete',
+  equal: 'Plus',
+  minus: '-',
+  comma: ',',
+  period: '.',
+  slash: '/',
+  backslash: '\\',
+  quote: "'",
+  arrowleft: 'ArrowLeft',
+  arrowright: 'ArrowRight',
+  arrowup: 'ArrowUp',
+  arrowdown: 'ArrowDown',
+  home: 'Home',
+  end: 'End',
+  shift: 'Shift',
+  alt: 'Alt',
+};
+
+/** A shortcut such as `mod+shift+z` as `aria-keyshortcuts` writes it. */
+export const ariaKeys = (keys: string, mac: boolean): string =>
+  keys
+    .split('+')
+    .map((key) => (key === 'mod' ? (mac ? 'Meta' : 'Control') : (SPOKEN_KEYS[key] ?? key.toUpperCase())))
+    .join('+');
+
 /** Punctuation keys by position, for layouts that print something else on them. */
 const CODE_NAMES: Record<string, string> = {
   Comma: 'comma',

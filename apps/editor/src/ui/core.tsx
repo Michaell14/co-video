@@ -18,6 +18,7 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
+import { ariaKeys } from '../state/keys';
 import { useDrag } from './dnd';
 import {
   focusables,
@@ -41,6 +42,8 @@ import {
 import { guardTyping, whenLost } from './strayKeys';
 import { isDoublePress, isDrag, type Press } from './press';
 import { isSliderKey, sliderKey } from './slider';
+import { unitInWords } from './spoken';
+import { useOneStop, useToolbar } from './toolbar';
 
 export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -440,6 +443,11 @@ interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
   label: string;
   /** What it does, in a sentence that the tooltip shows in place of a name that does not say it. */
   hint?: string;
+  /**
+   * What it is called read out, where that has to say more than the tooltip does: which of several
+   * things it is for. For one that is on or off this does not change with it: `active` says that.
+   */
+  says?: string;
   keys?: string;
   active?: boolean;
   small?: boolean;
@@ -451,6 +459,7 @@ interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
 export function IconButton({
   label,
   hint,
+  says,
   keys,
   active,
   small,
@@ -466,8 +475,9 @@ export function IconButton({
   return (
     <button
       type="button"
-      aria-label={label}
+      aria-label={says ?? label}
       aria-description={hint}
+      aria-keyshortcuts={keys && ariaKeys(keys, isMac)}
       aria-pressed={active}
       data-active={active ? 'true' : undefined}
       className={cx('icon-btn', small && 'icon-btn--sm', className)}
@@ -484,6 +494,37 @@ export function IconButton({
     >
       {children}
     </button>
+  );
+}
+
+/** A row of buttons that is one stop of Tab, with the arrow keys inside (see `useOneStop`). */
+export function ButtonRow({
+  label,
+  className,
+  children,
+}: {
+  label: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={ref} className={cx('btn-row', className)} {...useToolbar(ref, label)}>
+      {children}
+    </div>
+  );
+}
+
+const CHOSEN = '[aria-pressed="true"]';
+
+/** A row of chips of which one is chosen. For Tab it is one stop, and that is the chosen one. */
+export function Chips({ label, children }: { label: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useOneStop(ref, { chosen: CHOSEN });
+  return (
+    <div ref={ref} className="chips" role="group" aria-label={label}>
+      {children}
+    </div>
   );
 }
 
@@ -865,6 +906,7 @@ export function NumberField({
       <input
         ref={inputRef}
         {...name}
+        aria-description={suffix && unitInWords(suffix)}
         value={entry.text ?? shown}
         data-dirty={entry.text !== null ? '' : undefined}
         inputMode="decimal"
@@ -2000,6 +2042,7 @@ export function Segmented<T extends string>({
   ariaLabel?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  useOneStop(ref, { chosen: CHOSEN });
   const name = useName(ariaLabel);
   const [thumb, setThumb] = useState<{ x: number; w: number } | null>(null);
   useLayoutEffect(() => {
@@ -2036,6 +2079,7 @@ export function Segmented<T extends string>({
           className="seg__item"
           aria-label={o.label === undefined ? o.tip : undefined}
           aria-pressed={o.value === value}
+          aria-keyshortcuts={o.keys && ariaKeys(o.keys, isMac)}
           onClick={() => onChange(o.value)}
           {...(o.tip ? tip(o.tip, o.keys) : null)}
         >
@@ -2102,7 +2146,7 @@ export function ColorField({
           type="color"
           value={/^#[0-9a-f]{6}$/i.test(value) ? value : '#000000'}
           id={pickerId}
-          aria-label="Pick colour"
+          aria-label={row ? 'picker' : 'Colour picker'}
           aria-labelledby={row && `${row} ${pickerId}`}
           onChange={(e) => {
             if (!started.current) {
@@ -2118,7 +2162,7 @@ export function ColorField({
           ref={hexRef}
           className="mono"
           id={hexId}
-          aria-label="Hex colour"
+          aria-label={row ? 'hex' : 'Colour hex'}
           aria-labelledby={row && `${row} ${hexId}`}
           value={entry.text ?? value.toUpperCase()}
           data-dirty={entry.text !== null ? '' : undefined}
@@ -2227,9 +2271,9 @@ export function Dialog({
       >
         <div className="dialog__head">
           {icon && <span className="dialog__icon">{icon}</span>}
-          <div className="dialog__title" id={titleId}>
+          <h2 className="dialog__title" id={titleId}>
             {title}
-          </div>
+          </h2>
           <IconButton label="Close" keys="escape" onClick={onClose}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round">
               <path d="M6 6l12 12M18 6L6 18" />

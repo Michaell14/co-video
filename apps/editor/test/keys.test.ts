@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { eventKeys, type KeyStroke } from '../src/state/keys';
+import { ariaKeys, eventKeys, type KeyStroke } from '../src/state/keys';
 
 const stroke = (key: string, code: string, mods: Partial<KeyStroke> = {}): KeyStroke => ({
   key,
@@ -73,5 +73,17 @@ describe('eventKeys', () => {
     expect(eventKeys(stroke('+', 'Equal', { shiftKey: true }))).toBe('shift+equal');
     expect(eventKeys(stroke('+', 'Equal', { shiftKey: true, ctrlKey: true }))).toBe('mod+shift+equal');
     expect(eventKeys(stroke('+', 'NumpadAdd'))).toBe('equal');
+  });
+});
+
+describe('ariaKeys', () => {
+  it('writes a shortcut as `aria-keyshortcuts` wants it', () => {
+    expect(ariaKeys('shift+1', false)).toBe('Shift+1');
+    expect(ariaKeys('mod+shift+z', false)).toBe('Control+Shift+Z');
+    expect(ariaKeys('mod+k', true)).toBe('Meta+K');
+    expect(ariaKeys('space', false)).toBe('Space');
+    expect(ariaKeys('mod+equal', false)).toBe('Control+Plus');
+    expect(ariaKeys('alt+arrowleft', false)).toBe('Alt+ArrowLeft');
+    expect(ariaKeys('f6', false)).toBe('F6');
   });
 });

@@ -472,9 +472,9 @@ test.describe('inspector', () => {
       const part = page.getByRole('switch', { name, exact: true });
       if ((await part.getAttribute('aria-checked')) === 'false') await part.click();
     }
-    await one('textbox', 'Colour Hex colour');
-    await one('textbox', 'Outline Colour Hex colour');
-    await one('textbox', 'Shadow Colour Hex colour');
+    await one('textbox', 'Colour hex');
+    await one('textbox', 'Outline Colour hex');
+    await one('textbox', 'Shadow Colour hex');
     await one('slider', 'Shadow Opacity');
 
     await set(page, { selection: [] });

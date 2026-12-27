@@ -203,6 +203,23 @@ export async function timelineHeight(page: Page, height: number): Promise<void> 
   await expect.poll(async () => (await page.locator('.panel--timeline').boundingBox())?.height).toBe(height);
 }
 
+/**
+ * Give every track a height of its own, a pixel more than the usual: only those without one change theirs
+ * with the window, with the number of the tracks and with what is on them.
+ */
+export async function ownHeights(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const { store } = (window as any).tandem.session;
+    store.commit(
+      Object.values(store.get().tracks as Record<string, { id: string; kind: string }>).map((t) => ({
+        op: 'updateTrack',
+        id: t.id,
+        patch: { height: t.kind === 'video' ? 65 : 53 },
+      })),
+    );
+  });
+}
+
 /** An entry of the menu that is open, by its words: one that does something, or one with a tick. */
 export const menuEntry = (page: Page, name: string | RegExp): Locator =>
   page

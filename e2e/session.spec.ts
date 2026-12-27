@@ -219,7 +219,7 @@ test.describe('editing commands', () => {
   }) => {
     await newLocalProject(page);
     await twoLinkedClips(page);
-    await page.locator('.tl [aria-label="Lock track"]').nth(2).click();
+    await page.locator('.tl [aria-label^="Lock, "]').nth(2).click();
     const locked = await page.evaluate(() => {
       const p = (window as any).tandem.session.store.get();
       return (Object.values(p.tracks) as any[]).filter((t) => t.locked).map((t) => `${t.kind}${t.order}`);
@@ -304,7 +304,7 @@ test.describe('editing commands', () => {
 
     // Locking a track under a selected clip lets go of it.
     await page.keyboard.press('Control+a');
-    await page.locator('.tl [aria-label="Lock track"]').nth(1).click();
+    await page.locator('.tl [aria-label^="Lock, "]').nth(1).click();
     expect(await page.evaluate(() => (window as any).tandem.ui.getState().selection)).toEqual([]);
     await page.keyboard.press('Control+a');
     await page.keyboard.press('Delete');

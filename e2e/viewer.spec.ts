@@ -735,10 +735,10 @@ test.describe('missing media', () => {
     await expect(notice).toBeVisible();
 
     // A track that is hidden shows nothing, so there is nothing to explain.
-    const hide = page.getByRole('button', { name: 'Hide track' }).first();
+    const hide = page.getByRole('button', { name: /^Hide, V/ }).first();
     await hide.click();
     await expect(notice).toHaveCount(0);
-    await page.getByRole('button', { name: 'Show track' }).click();
+    await hide.click();
     await expect(notice).toHaveText('Media offline: away.mp4');
 
     // It follows the playhead while it runs: there over the clip, gone after it.

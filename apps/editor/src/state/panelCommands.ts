@@ -1,8 +1,10 @@
 /** Commands for the panels themselves: which of them is open, and how large they are. */
 import { dockTab, dockTabs, formHere, isSmall, type DockTab } from '../features/editor/dockTabs';
+import { focusPart, keepPart } from '../features/editor/parts';
 import { toast } from '../ui/core';
 import { spendKeys, usingKeyboard } from '../ui/layers';
 import type { Session } from '../session/session';
+import { clipsAtFrame } from './edits';
 import { useUI, type Workspace } from './ui';
 
 const ui = () => useUI.getState();
@@ -16,7 +18,7 @@ function focusSoon(selector: string, tries = 12): void {
   });
 }
 
-export function panelCommands(session: () => Session | null) {
+export function panelCommands(session: () => Session | null, frame: () => number) {
   /** The tab that was open before the comments. */
   let before: DockTab | null = null;
 
@@ -34,7 +36,20 @@ export function panelCommands(session: () => Session | null) {
     ui().set({ dock: tab, dockFolded: false });
   };
 
+  /** What somebody who comes to the timeline by the keyboard is after: what is selected, else what is seen. */
+  const clipsHere = (): string[] => {
+    const s = session();
+    if (!s) return [];
+    return [...ui().selection, ...clipsAtFrame(s.store.get(), frame()).map((c) => c.id)];
+  };
+
   return {
+    /** Take the keyboard to the next part of the window, or to the one before. */
+    focusPanel: (step: 1 | -1): void => focusPart(step, clipsHere()),
+
+    /** The panels stand elsewhere now: the keyboard is not left behind where they were. */
+    keepKeyboard: (): void => keepPart(clipsHere()),
+
     /** Open a tab of the right-hand column: what was asked for is in it. */
     showPanel,
 

@@ -67,7 +67,7 @@ export function Titles() {
       <Results>
         {titles.length > 0 && (
           <>
-            <div className="lib__heading">Text</div>
+            <h3 className="lib__heading">Text</h3>
             <TileGrid className="presets">
               {titles.map((p) => (
                 <button
@@ -85,7 +85,7 @@ export function Titles() {
         )}
         {shapes.length > 0 && (
           <>
-            <div className="lib__heading">Shapes</div>
+            <h3 className="lib__heading">Shapes</h3>
             <TileGrid className="shapes">
               {shapes.map((s) => {
                 const shape = shapeFor(s.kind, frame);
@@ -115,7 +115,7 @@ export function Titles() {
         )}
         {generators.length > 0 && (
           <>
-            <div className="lib__heading">Generators</div>
+            <h3 className="lib__heading">Generators</h3>
             <TileGrid className="gens">
               {generators.map((g) => (
                 <button

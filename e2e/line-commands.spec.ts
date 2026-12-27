@@ -421,7 +421,10 @@ test.describe('a gap', () => {
     const [first, , last] = await idsOf(page, 'video');
     const clip = (id: string) => page.locator(`.clip[data-clip="${id}"]`);
     // The lanes are one stop, a Tab after the last button of the track headers.
-    await page.getByRole('button', { name: 'Lock track' }).last().focus();
+    await page
+      .getByRole('button', { name: /^Lock, / })
+      .last()
+      .focus();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Home');
     await expect(clip(first)).toBeFocused();

@@ -966,7 +966,7 @@ export const MEDIA_ACCEPT = 'video/*,audio/*,image/*,.mkv,.mov,.ts,.cube,.srt,.v
 
 export const cmd = {
   // Which panels are open, and how large they are.
-  ...panelCommands(session),
+  ...panelCommands(session, frame),
   // The shape of the picture and what lies over it.
   ...pictureCommands({
     editing,

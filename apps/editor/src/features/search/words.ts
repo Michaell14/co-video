@@ -275,6 +275,9 @@ export const WORDS: Record<string, string> = {
   'cmd:reveal-in-pool': 'media pool, find file, source file, original file, where is the file',
   'cmd:full-screen': 'fullscreen, large preview, watch, cinema, big picture',
   'cmd:markers-follow': 'markers follow the edits, move markers, comments move, lock markers',
+  'cmd:next-panel':
+    'jump to panel, go to timeline, go to library, go to inspector, go to viewer, focus, keyboard, f6, screen reader',
+  'cmd:prev-panel': 'jump to panel, back to timeline, last panel, focus, keyboard, shift f6, screen reader',
   'cmd:reset-panels': 'layout, window, default, arrangement, panels back, small, large',
   'cmd:zoom-fit': 'see everything, show all, overview, zoom to fit, whole timeline',
   'cmd:paste-attrs': 'copy effects, copy look, same settings, apply to others, copy filter',

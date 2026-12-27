@@ -74,8 +74,11 @@ export function Dock({
       className="panel dock"
       style={{ gridArea: 'r' }}
       aria-label={tabName(open, workspace)}
+      data-part="column"
+      data-panel={open}
       data-small={small || undefined}
     >
+      <h2 className="sr-only">{tabName(open, workspace)}</h2>
       {!small && list}
       {!folded && (
         <div

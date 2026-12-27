@@ -351,7 +351,7 @@
   color: var(--fg-2);
   font-size: var(--text-xs);
 }
-.mixer__fxhead span:nth-child(2) {
+.mixer__fxhead h3 {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -262,7 +262,7 @@ test.describe('the ramp chips', () => {
     const mean = Math.round(meanSpeed(byCommand, await project(page)) * 100);
     expect(mean).toBeGreaterThan(400);
     const slider = speed(page).getByRole('slider', { name: 'Speed', exact: true });
-    await expect(slider).toHaveAttribute('aria-valuetext', `${mean}% on average`);
+    await expect(slider).toHaveAttribute('aria-valuetext', `${mean} percent on average`);
     await expect(speed(page).getByRole('textbox', { name: 'Speed', exact: true })).toHaveValue(String(mean));
     expect(await slider.evaluate((el) => !!el.closest('[inert]'))).toBe(true);
     expect(
@@ -280,7 +280,7 @@ test.describe('the ramp chips', () => {
     await expect(plot(page)).toHaveCount(0);
     await expect(chip(page, 'None')).toHaveAttribute('aria-pressed', 'true');
     expect(await slider.evaluate((el) => !!el.closest('[inert]'))).toBe(false);
-    await expect(slider).toHaveAttribute('aria-valuetext', '100%');
+    await expect(slider).toHaveAttribute('aria-valuetext', '100 percent');
     expect(await undoDepth(page)).toBe(depth + 2);
     // Each click was one step, and undone the clip is the one it was, to the letter.
     await undo(page);

@@ -57,6 +57,8 @@ import { whyNoEdit } from '../../state/why';
 import { confirm } from '../../ui/confirm';
 import {
   Button,
+  ButtonRow,
+  Chips,
   cx,
   IconButton,
   MenuButton,
@@ -497,19 +499,26 @@ function MediaPool() {
             aria-label="Search media"
           />
         </div>
-        <MenuButton className="icon-btn" label={`Sort media: ${SORT_NAMES[sort]}`} align="end" items={sorts}>
-          <ArrowDownNarrowWide />
-        </MenuButton>
-        <IconButton label="Import media" keys="mod+i" onClick={() => void cmd.importMedia()} off={refused}>
-          <Plus />
-        </IconButton>
-        {mayEdit && (
-          <IconButton label="Remove unused media…" onClick={(e) => void removeUnusedMedia(e.currentTarget)}>
-            <BrushCleaning />
+        <ButtonRow label="Media tools">
+          <MenuButton
+            className="icon-btn"
+            label={`Sort media: ${SORT_NAMES[sort]}`}
+            align="end"
+            items={sorts}
+          >
+            <ArrowDownNarrowWide />
+          </MenuButton>
+          <IconButton label="Import media" keys="mod+i" onClick={() => void cmd.importMedia()} off={refused}>
+            <Plus />
           </IconButton>
-        )}
+          {mayEdit && (
+            <IconButton label="Remove unused media…" onClick={(e) => void removeUnusedMedia(e.currentTarget)}>
+              <BrushCleaning />
+            </IconButton>
+          )}
+        </ButtonRow>
       </div>
-      <div className="chips">
+      <Chips label="Show">
         {(['all', 'video', 'audio', 'image', 'lut', 'compound'] as const).map((k) => {
           const n =
             k === 'all'
@@ -525,7 +534,7 @@ function MediaPool() {
             </button>
           );
         })}
-      </div>
+      </Chips>
       {list.length + shownCompounds.length === 0 ? (
         <div className="lib__none">{noMatch('files', query)}</div>
       ) : (
@@ -877,7 +886,7 @@ function AssetCard({
           <span className="asset__status">
             {status.transferError ? (
               <button
-                className="asset__retry"
+                className="asset__retry hit"
                 aria-label={`${status.transferError}: ${asset.name}. Retry now`}
                 onClick={() => session.retryTransfer(asset.id)}
                 {...tip(`${status.transferError}. Click to retry now.`)}
@@ -962,7 +971,7 @@ function AssetCard({
           )}
           {asset.kind !== 'lut' && (
             <button
-              className="asset__add"
+              className="asset__add hit"
               onClick={add}
               aria-label={
                 many > 1 ? `Add ${many} selected files to timeline` : `Add ${asset.name} to timeline`

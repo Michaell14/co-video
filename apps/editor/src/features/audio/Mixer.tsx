@@ -14,9 +14,10 @@ import { useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { ducks } from '../../state/ducking';
 import { beginGesture, commit } from '../../state/props';
 import { useUI, type MixerDrawer, type SeqLevel } from '../../state/ui';
-import { cx, Slider, tip, whenCut } from '../../ui/core';
+import { ButtonRow, cx, Slider, tip, whenCut } from '../../ui/core';
 import { usingKeyboard } from '../../ui/layers';
 import { heardInside } from '../timeline/compoundLook';
+import { trackSays } from '../timeline/describe';
 import type { Levels } from '../timeline/levels';
 import { Meter } from './LevelMeter';
 import { MasterDrawer } from './MasterDrawer';
@@ -154,8 +155,8 @@ function Strip({
   onFx: () => void;
   readOnly: boolean;
 }) {
-  // What the strip's controls are called: by the track's name, or by its place where it has none.
-  const name = t.name || label;
+  // What the strip's controls are called: two tracks can have the same name, and never the same place.
+  const name = trackSays(label, t.name);
   const update = (patch: Partial<Track>, merge = false) =>
     commit([{ op: 'updateTrack', id: t.id, patch }], merge);
   // The button of the drawer is lit while something in it is at work, and says what that is.
@@ -165,7 +166,13 @@ function Strip({
   const atWork = works.length ? `On: ${works.join(', ')}` : 'All off';
   const level = useCallback((levels: Levels) => [levels.tracks[t.id] ?? 0], [t.id]);
   return (
-    <div className="strip" data-muted={t.muted} data-readonly={readOnly || undefined}>
+    <div
+      className="strip"
+      role="group"
+      aria-label={`Track ${name}`}
+      data-muted={t.muted}
+      data-readonly={readOnly || undefined}
+    >
       <div className="strip__name">
         <span className="th__tag mono">{label}</span>
         <span className="strip__of" {...whenCut(t.name)}>
@@ -189,10 +196,10 @@ function Strip({
         </span>
       </div>
       <TrackVolume track={t} name={name} meter={<Meter channels={1} pick={level} />} readOnly={readOnly} />
-      <div className="strip__btns">
+      <ButtonRow className="strip__btns" label={`Mute, solo and effects, ${name}`}>
         {/* The letters are what a mixer shows. Read out, each button says what it does, and to which track. */}
         <button
-          className={cx('strip__btn', t.muted && 'strip__btn--mute')}
+          className={cx('strip__btn hit', t.muted && 'strip__btn--mute')}
           aria-label={`Mute, ${name}`}
           aria-pressed={t.muted}
           inert={readOnly}
@@ -202,7 +209,7 @@ function Strip({
           M
         </button>
         <button
-          className={cx('strip__btn', t.solo && 'strip__btn--solo')}
+          className={cx('strip__btn hit', t.solo && 'strip__btn--solo')}
           aria-label={`Solo, ${name}`}
           aria-pressed={t.solo}
           inert={readOnly}
@@ -212,7 +219,7 @@ function Strip({
           S
         </button>
         <button
-          className={cx('strip__btn', works.length > 0 && 'strip__btn--fx', fxOpen && 'strip__btn--open')}
+          className={cx('strip__btn hit', works.length > 0 && 'strip__btn--fx', fxOpen && 'strip__btn--open')}
           data-opens={t.id}
           aria-label={`EQ, compressor and ducking, ${name}`}
           aria-description={atWork}
@@ -222,7 +229,7 @@ function Strip({
         >
           FX
         </button>
-      </div>
+      </ButtonRow>
     </div>
   );
 }
