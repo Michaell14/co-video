@@ -146,16 +146,16 @@ test('the film that is exported shows what the preview shows, also of both halve
       ]);
       res.next.push(await apart(shifted, n));
     }
-    return { ...res, compound: made.edits.length };
+    return { res, compound: made.edits.length };
   });
   expect(r.compound).toBeGreaterThan(0);
   const most = (list: number[]): number => Math.max(...list);
-  expect(most(r.cut)).toBe(0);
-  expect(most(r.back)).toBe(0);
-  expect(most(r.inside)).toBeLessThan(0.6);
-  expect(most(r.out)).toBeLessThan(2.5);
+  expect(most(r.res.cut)).toBe(0);
+  expect(most(r.res.back)).toBe(0);
+  expect(most(r.res.inside)).toBeLessThan(0.6);
+  expect(most(r.res.out)).toBeLessThan(2.5);
   // And that would be seen.
-  expect(Math.min(...r.next)).toBeGreaterThan(most(r.out) * 1.5);
+  expect(Math.min(...r.res.next)).toBeGreaterThan(most(r.res.out) * 1.5);
 });
 
 test('what is hidden stays hidden, and what an effect lays over the picture does not tremble', async ({
