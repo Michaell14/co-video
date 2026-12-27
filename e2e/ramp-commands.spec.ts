@@ -862,7 +862,7 @@ test.describe('speed ramps and two people', () => {
       );
     }, clips);
 
-  test('two shapes set on one clip at the same moment leave one of them for both, on the length Bullet gave the clip', async ({
+  test('two shapes set on one clip at the same moment leave one of them for both, with its own length', async ({
     page,
     browser,
   }) => {
@@ -875,10 +875,9 @@ test.describe('speed ramps and two people', () => {
       { m: 3, v: 1 },
     ];
     const won: string[] = [];
-    // Bullet makes the clip 14 frames long. Custom leaves it at 60 and so writes no length: an
-    // edit writes what it changes. Whoever's ramp stands, the one length that was written stands
-    // with it, and Custom, where it wins, is left on the first 14 frames of the stretch. Once
-    // with each of them asking for each.
+    // Bullet makes the clip 14 frames long and Custom leaves it at 60. How a clip runs is one value,
+    // so whoever's ramp stands, the length it asked for stands with it, also where that is the length
+    // the clip had. Once with each of them asking for each.
     for (const [mine, theirs] of [
       ['bullet', 'custom'],
       ['custom', 'bullet'],
@@ -897,23 +896,20 @@ test.describe('speed ramps and two people', () => {
       won.push(bullet ? 'bullet' : 'custom');
       if (!bullet) expect(ramp).toEqual(flat);
       for (const id of [picture, sound]) {
-        expect(p.clips[id]).toMatchObject({ start: 0, duration: 14, sourceIn: 1 });
+        expect(p.clips[id]).toMatchObject({ start: 0, duration: bullet ? 14 : 60, sourceIn: 1 });
         expect(p.clips[id].ramp).toEqual(ramp);
       }
-      // Either way picture and sound play the same media on every frame. Under Custom these are
-      // the first 14 frames of the stretch, at the speed it was shot. Both people then look at
-      // the last of them.
+      // Either way picture and sound play the same media on every frame, under Custom at the speed it
+      // was shot. Both people then look at a frame that either shape has.
       expect(apart(p, p.clips[picture], p.clips[sound])).toBeLessThan(1e-9);
       if (!bullet) expect(sourceTimeAt(p.clips[picture], 13, p)).toBeCloseTo(1 + 13 / 30, 9);
       for (const who of [page, b]) await seek(who, 13);
-      // Whoever set Bullet takes it back: the length, which is theirs whichever ramp stands, and
-      // the ramp where theirs is the one that stands. Custom, where it won, then has the whole
-      // stretch.
-      await undo(mine === 'bullet' ? page : b);
+      // Whoever set the shape that stands takes it back, and the clip runs as it did before both.
+      await undo((mine === 'bullet') === bullet ? page : b);
       const back = await alike(page, b);
       for (const id of [picture, sound]) {
         expect(back.clips[id]).toMatchObject({
-          ramp: bullet ? null : flat,
+          ramp: null,
           start: 0,
           duration: 60,
           sourceIn: 1,
