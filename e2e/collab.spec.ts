@@ -745,6 +745,78 @@ test.describe('collaboration', () => {
     await ctxB.close();
   });
 
+  test('a speed that someone else has worked on since stays, and the clip with it, and the person is told', async ({
+    page,
+    browser,
+  }) => {
+    await canBeCutOff(page.context());
+    await newProject(page);
+    const meta = await page.evaluate(() => (window as any).tandem.session.getMeta());
+    test.skip(!meta.online || !meta.shared, 'collaboration server not reachable');
+    const link: string = await page.evaluate(() => (window as any).tandem.session.inviteLink('editor'));
+    await importFixtures(page, ['tone.ogg']);
+    const ctxB = await browser.newContext();
+    await canBeCutOff(ctxB);
+    const b = await ctxB.newPage();
+    await b.goto(link);
+    await b.waitForFunction(() => (window as any).tandem?.session?.getMeta().status === 'connected');
+    await watchToasts(page);
+    /** How the one clip there is runs: its speed, whether it is on a ramp, and its length in frames. */
+    const runs = (p: Page) =>
+      p.evaluate(() =>
+        (Object.values((window as any).tandem.session.store.get().clips) as any[]).map(
+          (c) => [c.speed, !!c.ramp, c.duration] as const,
+        ),
+      );
+    const change = (p: Page, how: 'faster' | 'rampUp' | 'back'): Promise<void> =>
+      p.evaluate((how) => {
+        const { session, cmd, ui } = (window as any).tandem;
+        ui.getState().select(Object.keys(session.store.get().clips));
+        if (how === 'faster') cmd.setSpeed(2);
+        else if (how === 'rampUp') cmd.setRamp('rampUp');
+        else cmd.undo();
+        ui.getState().select([]);
+      }, how);
+    // This person puts a sound on the timeline and makes it faster, and the other gives it a ramp.
+    await page.evaluate(() => {
+      const { session, cmd } = (window as any).tandem;
+      cmd.addAssets(Object.values(session.store.get().assets));
+    });
+    const [[, , whole]] = await runs(page);
+    await change(page, 'faster');
+    await expect.poll(() => runs(b)).toEqual([[2, false, Math.round(whole / 2)]]);
+    await change(b, 'rampUp');
+    await expect.poll(async () => (await runs(page))[0][1]).toBe(true);
+    const ramped = await runs(b);
+
+    // The first press says that the speed is not this person's any more, and takes nothing else away.
+    await page.keyboard.press('Control+z');
+    await expect
+      .poll(() => toasts(page, 'undone'))
+      .toEqual(['1 earlier step could not be undone: someone else has changed the same things since.']);
+    expect(await runs(page)).toEqual(ramped);
+    // The next is for the clip itself, and Redo brings it back as it ran.
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => runs(b)).toEqual([]);
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(() => runs(b)).toEqual(ramped);
+    expect(await page.evaluate(() => (window as any).__toasts)).toHaveLength(1);
+
+    // Where the other takes the ramp back, the speed is this person's again.
+    await change(page, 'faster');
+    await expect.poll(async () => (await runs(b))[0][1]).toBe(false);
+    const fast = await runs(page);
+    await change(b, 'rampUp');
+    await expect.poll(async () => (await runs(page))[0][1]).toBe(true);
+    await change(b, 'back');
+    await expect.poll(() => runs(page)).toEqual(fast);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => runs(b)).toEqual(ramped);
+    expect(await page.evaluate(() => (window as any).__toasts)).toHaveLength(1);
+
+    await ctxB.close();
+  });
+
   test('clips two people put on the same frames at the same moment are moved apart by one of them', async ({
     page,
     browser,
