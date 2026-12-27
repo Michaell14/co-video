@@ -14,7 +14,8 @@
  * update that is already contained in the snapshot is harmless, so "new snapshot + old log" (a
  * crash between the two steps of a compaction) loads to exactly the same document.
  */
-import { open, stat, truncate } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, open, stat, truncate } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as Y from 'yjs';
@@ -31,6 +32,8 @@ const RETRY_DELAY_MS = 1000;
 const REPORT_AGAIN_MS = 10 * 60 * 1000;
 /** Compact once the log is larger than this. */
 export const COMPACT_LOG_BYTES = 1024 * 1024;
+/** How much is gone through at most in search of the next whole record of a damaged log. */
+const MAX_SEARCH_BYTES = 256 * 1024 * 1024;
 
 /** The files of a document hold more than the server is set up to load. */
 export class DocumentTooLargeError extends Error {
@@ -142,14 +145,14 @@ export function encodeLogRecords(updates: readonly Uint8Array[]): Buffer {
 }
 
 /**
- * Walk the records of a log. Stops silently at the first record that is incomplete or fails its
- * checksum: that is what a crash in the middle of an append leaves behind, and since the framing
- * after a damaged record cannot be trusted, nothing beyond it is read.
- * `end` is the offset just past the yielded record, i.e. the length of the valid prefix so far.
+ * Walk the records of a log from the offset `start`. Stops silently at the first record that is
+ * incomplete or fails its checksum: that is what a crash in the middle of an append leaves behind,
+ * and the framing after a damaged record cannot be trusted. `nextRecord` finds where to go on.
+ * `end` is the offset just past the yielded record.
  */
-export function* readLogRecords(log: Uint8Array): Generator<{ update: Uint8Array; end: number }> {
+export function* readLogRecords(log: Uint8Array, start = 0): Generator<{ update: Uint8Array; end: number }> {
   const view = new DataView(log.buffer, log.byteOffset, log.byteLength);
-  let pos = 0;
+  let pos = start;
   while (pos + RECORD_HEADER_BYTES <= log.byteLength) {
     const length = view.getUint32(pos);
     const end = pos + RECORD_HEADER_BYTES + length;
@@ -160,6 +163,37 @@ export function* readLogRecords(log: Uint8Array): Generator<{ update: Uint8Array
     yield { update, end };
     pos = end;
   }
+}
+
+/**
+ * Where the next whole record begins behind a damaged one at `from`, or `null` when there is none.
+ * Mostly the damage is in the update and its length still says where it ends. If not, any place
+ * may be the beginning, and one where length and checksum fit is no accident. `work` is how many
+ * bytes may be gone through for it, so that a log with odd contents cannot keep the server busy.
+ */
+function nextRecord(log: Uint8Array, from: number, work: { bytes: number }): number | null {
+  const view = new DataView(log.buffer, log.byteOffset, log.byteLength);
+  const isRecord = (pos: number): boolean => {
+    if (pos + RECORD_HEADER_BYTES > log.byteLength) return false;
+    const length = view.getUint32(pos);
+    if (length === 0 || pos + RECORD_HEADER_BYTES + length > log.byteLength) return false;
+    work.bytes -= length;
+    return !readLogRecords(log, pos).next().done;
+  };
+  if (from + RECORD_HEADER_BYTES > log.byteLength) return null;
+  const claimedEnd = from + RECORD_HEADER_BYTES + view.getUint32(from);
+  if (isRecord(claimedEnd)) return claimedEnd;
+  for (let pos = from + 1; pos + RECORD_HEADER_BYTES < log.byteLength && work.bytes > 0; pos++) {
+    if (isRecord(pos)) return pos;
+  }
+  return null;
+}
+
+/** Whether what a log holds from `from` on is no more than the beginning of a record, or nothing. */
+function isTorn(log: Uint8Array, from: number): boolean {
+  if (from + RECORD_HEADER_BYTES > log.byteLength) return true;
+  const length = new DataView(log.buffer, log.byteOffset, log.byteLength).getUint32(from);
+  return length === 0 || from + RECORD_HEADER_BYTES + length > log.byteLength;
 }
 
 export class DocStore {
@@ -203,7 +237,9 @@ export class DocStore {
    *
    * A snapshot that cannot be decoded makes this throw: starting from an empty document would
    * later overwrite the damaged file with that emptiness, turning a recoverable problem into
-   * data loss. A damaged log *tail*, on the other hand, is expected after a crash and is cut off.
+   * data loss. A log whose last record is incomplete, on the other hand, is expected after a crash,
+   * and that record is cut off. Damage anywhere else costs the records it is in and no others, and
+   * the log as it was is kept beside the one that goes on without them.
    *
    * Files larger than `limits` allow are not read, and loading stops before the update that
    * would make the document heavier than they allow (DocumentTooLargeError; `doc` is then left
@@ -256,23 +292,45 @@ export class DocStore {
       Y.applyUpdate(doc, state);
     }
 
-    let validBytes = 0;
+    let logBytes = 0;
     if (log) {
-      for (const { update, end } of readLogRecords(log)) {
-        weighIn(update, logPath);
-        try {
-          Y.applyUpdate(doc, update);
-        } catch {
-          break; // checksum matched but Yjs rejects it: treat like any other damaged record
+      const taken: Uint8Array[] = [];
+      const work = { bytes: MAX_SEARCH_BYTES };
+      let pos = 0;
+      let damaged = 0;
+      for (;;) {
+        for (const { update, end } of readLogRecords(log, pos)) {
+          weighIn(update, logPath);
+          try {
+            Y.applyUpdate(doc, update);
+          } catch {
+            break; // checksum matched but Yjs rejects it: treat like any other damaged record
+          }
+          taken.push(update);
+          logBytes += RECORD_HEADER_BYTES + update.byteLength;
+          pos = end;
         }
-        validBytes = end;
+        if (pos === log.byteLength) break;
+        const next = nextRecord(log, pos, work);
+        if (next === null) break;
+        damaged += next - pos;
+        pos = next;
       }
-      if (validBytes < log.byteLength) {
+      const rest = log.byteLength - pos;
+      if (damaged > 0 || !isTorn(log, pos)) {
+        const kept = `${logPath}.damaged-${Date.now()}`;
+        await copyFile(logPath, kept, constants.COPYFILE_EXCL);
+        // Without the damaged places, so that whoever reads it next finds all of the others.
+        await atomicWrite(logPath, encodeLogRecords(taken));
         console.warn(
-          `[tandem] ${logPath}: dropping ${log.byteLength - validBytes} trailing bytes that do not form a complete record`,
+          `[tandem] ${logPath} is damaged: ${damaged + rest} of its ${log.byteLength} bytes cannot be read. The ${taken.length} changes in the rest of it were taken, and the file as it was is kept as ${kept}`,
+        );
+      } else if (rest > 0) {
+        console.warn(
+          `[tandem] ${logPath}: dropping ${rest} trailing bytes that do not form a complete record`,
         );
         // New records must follow the last good one, otherwise the next load would misread them.
-        await truncate(logPath, validBytes);
+        await truncate(logPath, pos);
       }
     }
 
@@ -288,7 +346,7 @@ export class DocStore {
       handle,
       tellsFilesApart,
       snapshotBytes,
-      validBytes,
+      logBytes,
       maxLogBytes,
       maxStoredBytes,
     );

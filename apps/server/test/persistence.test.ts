@@ -2,9 +2,9 @@
  * DocStore against the failure modes a graceful shutdown never exercises: the process dying with
  * updates only in the log, and a log whose last record was cut short.
  */
-import { appendFile, mkdir, readFile, rmdir, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rmdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import {
   COMPACT_LOG_BYTES,
@@ -137,6 +137,115 @@ describe('DocStore', () => {
     expect(third.doc.getMap('m').toJSON()).toEqual({ a: 1, b: 2 });
     await third.store.close();
     await second.store.close();
+  });
+
+  describe('with a log that is damaged in the middle', () => {
+    /** Three people who each change something of their own, nine changes in all. */
+    async function writtenByThree() {
+      const dir = await tempDir();
+      const { doc, store } = await openDoc(dir);
+      const updates: Uint8Array[] = [];
+      const people = [1, 2, 3].map((clientID) => {
+        const theirs = new Y.Doc();
+        theirs.clientID = clientID;
+        theirs.on('update', (update: Uint8Array) => updates.push(update));
+        return theirs;
+      });
+      for (const round of ['first', 'second', 'third']) {
+        people.forEach((theirs, index) => theirs.getMap('m').set(`${round} of ${index + 1}`, true));
+      }
+      for (const update of updates) Y.applyUpdate(doc, update);
+      await store.flush();
+      const logPath = join(dir, 'project.log');
+      const log = await readFile(logPath);
+      const ends = [0, ...[...readLogRecords(log)].map(({ end }) => end)];
+      expect(ends).toHaveLength(10);
+      await store.abandon();
+      const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      return { dir, logPath, log, ends, people, warned };
+    }
+    const all = ['first', 'second', 'third'].flatMap((round) => [1, 2, 3].map((n) => `${round} of ${n}`));
+    const keysOf = (doc: Y.Doc): string[] => [...doc.getMap('m').keys()].sort();
+    const damagedIn = async (dir: string): Promise<string[]> =>
+      (await readdir(dir)).filter((name) => name.includes('damaged'));
+    afterEach(() => vi.restoreAllMocks());
+
+    // The second change of the first person is record 3. Its length is what comes first in it.
+    for (const [where, offset, to] of [
+      ['an update', 12, 0xff],
+      ['the length of one, which then leads beyond the end', 0, 0xff],
+      ['the length of one, which then leads somewhere in the middle', 3, 0x01],
+      ['the length of one, which then is none', 3, null],
+    ] as const) {
+      it(`loses no change but those it concerns: ${where}`, async () => {
+        const { dir, logPath, log, ends, people, warned } = await writtenByThree();
+        const damaged = Buffer.from(log);
+        damaged[ends[3] + offset] = to === null ? 0 : damaged[ends[3] + offset] ^ to;
+        await writeFile(logPath, damaged);
+
+        const loaded = await openDoc(dir);
+        // What the others did is there. What the first person did after that waits for what is
+        // missing, as it would have if it had arrived without it.
+        expect(keysOf(loaded.doc)).toEqual(all.filter((key) => !/(second|third) of 1/.test(key)).sort());
+        const [kept, ...more] = await damagedIn(dir);
+        expect(more).toEqual([]);
+        expect(await readFile(join(dir, kept))).toEqual(damaged);
+        expect(warned).toHaveBeenCalledTimes(1);
+        expect(warned.mock.calls[0][0]).toContain(
+          `${logPath} is damaged: ${ends[4] - ends[3]} of its ${log.byteLength} bytes cannot be read`,
+        );
+        expect(warned.mock.calls[0][0]).toContain(join(dir, kept));
+        // Any server reads the log from now on, also one that stops at the first thing wrong with it.
+        const cleaned = await readFile(logPath);
+        expect([...readLogRecords(cleaned)].at(-1)?.end).toBe(cleaned.byteLength);
+        await loaded.store.abandon();
+
+        // The next start has nothing to say, and the person who still has the change brings all back.
+        const again = await openDoc(dir);
+        expect(warned).toHaveBeenCalledTimes(1);
+        Y.applyUpdate(again.doc, Y.encodeStateAsUpdate(people[0], Y.encodeStateVector(again.doc)));
+        expect(keysOf(again.doc)).toEqual([...all].sort());
+        await again.store.close();
+        const last = await openDoc(dir);
+        expect(keysOf(last.doc)).toEqual([...all].sort());
+        await last.store.close();
+      });
+    }
+
+    it('keeps the last record as well when that is whole and wrong', async () => {
+      const { dir, logPath, log, ends } = await writtenByThree();
+      const damaged = Buffer.from(log);
+      damaged[ends[9] - 1] ^= 0x10;
+      await writeFile(logPath, damaged);
+      const { doc, store } = await openDoc(dir);
+      expect(keysOf(doc)).toEqual(all.filter((key) => key !== 'third of 3').sort());
+      expect(await damagedIn(dir)).toHaveLength(1);
+      await store.close();
+    });
+
+    it('makes no copy of a log that only ends too early, which is what a crash leaves', async () => {
+      const { dir, logPath, log, ends, warned } = await writtenByThree();
+      for (const end of [ends[9] - 1, ends[8] + 9, ends[8] + 3]) {
+        await writeFile(logPath, log.subarray(0, end));
+        const { doc, store } = await openDoc(dir);
+        expect(keysOf(doc)).toHaveLength(8);
+        await store.abandon();
+        expect(await sizeOf(logPath)).toBe(ends[8]);
+      }
+      expect(await damagedIn(dir)).toEqual([]);
+      expect(warned).toHaveBeenCalledTimes(3);
+    });
+
+    it('looks for the next change only so long', async () => {
+      const { dir, logPath, log } = await writtenByThree();
+      // At every second place of this begins what could be a record of almost a megabyte.
+      const odd = Buffer.alloc(3 * 1024 * 1024, Buffer.from([0x00, 0x0f]));
+      await writeFile(logPath, Buffer.concat([log, odd]));
+      const { doc, store } = await openDoc(dir);
+      expect(keysOf(doc)).toEqual([...all].sort());
+      expect(await damagedIn(dir)).toHaveLength(1);
+      await store.close();
+    });
   });
 
   it('does not lose updates queued right before close', async () => {

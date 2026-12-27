@@ -652,7 +652,8 @@ then. The export takes a range by itself only when both ends were marked in this
 
 Plain `node:http` and `ws`. Rooms hold a `Y.Doc` and awareness per (project, document). State is
 persisted as a snapshot plus a checksummed append-only log, compacted when the log grows; a torn
-final record after a crash is detected and discarded. Access is by HMAC-signed capability tokens
+final record after a crash is detected and discarded, and damage anywhere else in the log costs only the
+records it is in (the damaged log is kept beside the new one). Access is by HMAC-signed capability tokens
 (`owner`, `editor`, `commenter`, `viewer`) carried in share links; the editor takes the token out of
 the address bar once the server has judged it (see "Access" below).
 

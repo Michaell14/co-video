@@ -245,8 +245,12 @@ A log record is `u32 length | u32 CRC-32 | Yjs update`. When the log passes 1 Mi
 (30 s after its last client left) and on shutdown, the document is compacted: a new snapshot is written
 to a temp file, fsynced and renamed into place, then the log is emptied. Loading applies the snapshot and
 replays the log; a torn last record (crash mid-write) is detected by length/checksum and cut off. Because
-Yjs updates are idempotent, a crash between "snapshot renamed" and "log emptied" is harmless. A snapshot
-that cannot be decoded is never overwritten — the room refuses to load instead.
+Yjs updates are idempotent, a crash between "snapshot renamed" and "log emptied" is harmless. A record that
+is damaged in any other way is left out, and reading goes on at the next one whose length and checksum are
+right. The log as it was is then kept as `project.log.damaged-<ms>` and named in the server's output. What
+the same person changed after the damaged record waits in the document until somebody connects who still
+has the missing change. A snapshot that cannot be decoded is never overwritten — the room refuses to load
+instead.
 Changes that cannot be written, because the disk is full, are kept in memory and tried again every second.
 Their document is not unloaded before they are on disk, also when nobody is connected to it any more; only
 the end of the server gives them up.
