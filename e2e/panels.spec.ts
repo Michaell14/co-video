@@ -121,7 +121,7 @@ test.describe('inspector', () => {
     await inspector(page).locator('.section__head', { hasText: 'Speed' }).click();
     const speed = inspector(page).locator('.section', { hasText: 'Presets' });
     const field = speed.getByRole('textbox', { name: 'Speed', exact: true });
-    await speed.getByText('Duration').scrollIntoViewIfNeeded();
+    await speed.getByText('Length at this speed').scrollIntoViewIfNeeded();
     const depth = await undoDepth(page);
 
     // Scrub the number down to 70% and back in one drag. The next clip holds dusk at 120 frames

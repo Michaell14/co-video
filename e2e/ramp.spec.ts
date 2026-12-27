@@ -123,7 +123,7 @@ async function show(page: Page, ids: string[]): Promise<void> {
   await select(page, ids);
   const head = inspector(page).locator('.section__head', { hasText: 'Speed' });
   if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
-  await speed(page).getByText('Duration').scrollIntoViewIfNeeded();
+  await speed(page).getByText('Length at this speed').scrollIntoViewIfNeeded();
 }
 
 interface Spot {
@@ -369,7 +369,7 @@ test.describe('the ramp chips', () => {
     await show(page, [dusk.id]);
     const presets = ['0.25×', '0.5×', '1×', '2×', '4×'];
     const boxes = async () => {
-      await speed(page).getByText('Duration').scrollIntoViewIfNeeded();
+      await speed(page).getByText('Length at this speed').scrollIntoViewIfNeeded();
       const panel = (await inspector(page).boundingBox())!;
       const chips = await Promise.all(presets.map(async (name) => (await chip(page, name).boundingBox())!));
       return { panel, chips };
