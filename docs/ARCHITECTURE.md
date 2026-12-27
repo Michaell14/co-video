@@ -69,8 +69,10 @@ it can only get further away from them. Without a track being named, `insertTrac
 film is on, and the sound of a picture goes where there is room for it, so it cuts nothing.
 A song that was cut into pieces counts as one there (`piecesAcross`): they touch, and each goes on in
 the file where the one before it ends. `S` with nothing selected cuts every track, so without that a
-shot put in at the same cut would tear a hole into the music. A title or a still in pieces that look
-the same is treated alike, and a ripple that makes a shot longer goes by the same rule. Music that
+shot put in at the same cut would tear a hole into the music. Two songs with a crossfade between them
+count as one as well: somebody had the one go over into the other. Where they only touch, the second is
+another thing that begins there, and moves on. A title or a still in pieces that look the same is
+treated alike, and a ripple that makes a shot longer goes by the same rule. Music that
 begins with the film stays too when something is put before the first shot (`playsOnOver`): it is the
 music of the whole film, and would otherwise come in only after what is new. It has to be heard on past
 the first shot and be a file of sound alone; a noise as short as the shot moves on with it.
@@ -922,11 +924,12 @@ in idle moments.
 In the editor `state/looks.ts` says which clips a look goes on (`lookTargets`): the selected ones,
 or the film under the playhead and not the title that lies over it. The library, the palette, the
 inspector and a drop all go by it, and so do effects and another way to fit when nothing is
-selected. `features/library/lookTiles.ts` asks for the picture once the playhead has rested, and
+selected. `meantAt` finds what is meant with nothing selected, locked or not, for the Colour panel as
+well. `features/library/lookTiles.ts` asks for the picture once the playhead has rested, and
 hands the tiles the same one as long as its pixels are the same, so that nothing is drawn twice.
 `features/library/trying.ts` says when a look is being tried on: a pointer or the keyboard that
 rests on a tile begins it, though not a tile that a search brings under the pointer, and a
-selection, a drag, another timeline or `Esc` ends it.
+selection, a drag, another timeline, the source monitor, the two pictures of a trim or `Esc` ends it.
 
 ### Titles and the shape of the frame
 
@@ -1196,6 +1199,9 @@ to be heard, which is for keys and buttons that go somewhere: a gesture, an undo
 follows somebody else's make no sound. While the playhead is dragged (`scrub`) what played waits.
 Nothing is drawn for nobody: not while the preview is muted or its volume is at nothing. None of it is
 measured for the loudness of the film, and `soundUntil` says until when some has been handed over.
+The pieces go into the graph's `master`, and so through the project's fader and its limiter like what
+the graph plays. `start` and `update` bring those in line with the project for a play alone, so the
+player calls `syncMaster` for everything else.
 
 What the graph is built from is a plan that core makes of the project (`audioPlan`, `mixdown.ts`):
 voices (clips that play a file), buses (tracks) and, for each compound clip, a send. A compound

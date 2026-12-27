@@ -457,7 +457,8 @@ function goesOn(p: Project, a: Clip, b: Clip): boolean {
 
 /**
  * The clips of a track that go on in one another (see `goesOn`) and together lie across `frame`: a
- * song that was cut into pieces and is heard all through, or songs with crossfades between them. None where a single clip lies there.
+ * song that was cut into pieces and is heard all through, or songs with crossfades between them. None
+ * where a single clip lies there.
  */
 function piecesAcross(p: Project, trackId: ID, frame: number): Clip[] {
   const list = clipsOnTrack(p, trackId);
@@ -511,8 +512,8 @@ export interface InsertedInto {
  * So does one that lies there in pieces which go on in one another, also when one of its cuts is at
  * the frame: a cut through every track goes through the music as well, and what is then put in
  * between the shots there is not to tear a hole into it. Two songs with a crossfade between them are
- * such pieces too. And so does the music that begins with the
- * film when something is put before the first shot (see `playsOnOver`).
+ * such pieces too. And so does the music that begins with the film when something is put before the
+ * first shot (see `playsOnOver`).
  */
 export function insertedInto(
   p: Project,
