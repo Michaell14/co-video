@@ -110,6 +110,8 @@ const SOFT = 0.005;
  * anybody to hear that it goes down.
  */
 const SOFT_END = 0.005;
+/** The samples a browser works on at a time. */
+const BLOCK = 128;
 /**
  * A voice of a preview is late when it begins, by what it takes to open its file and to start a
  * decoder, and after the page was held up. A decoder that works at its own pace has made up for
@@ -2574,11 +2576,15 @@ export async function renderAudioChunk(
 ): Promise<AudioBuffer> {
   // A whole number of samples of pre-roll, so that sample 0 of the result is the one at `startSec`
   // even when there is less than `preRollSec` of timeline before it.
-  const skip = Math.floor(Math.min(preRollSec, startSec) * sampleRate);
+  const start = startSec * sampleRate;
+  let skip = Math.floor(Math.min(preRollSec * sampleRate, start));
+  // A compressor sets its gain once for so many samples, counted from where the render begins. Counted
+  // from the start of the timeline it does so at the same places in every chunk, and does not jump at a seam.
+  skip += Math.floor(start - skip + HALF_SAMPLE_BIAS) % BLOCK;
   const pre = skip / sampleRate;
   const length = Math.max(1, Math.round(durationSec * sampleRate));
   const ctx = new OfflineAudioContext(2, skip + length, sampleRate);
-  if (runs) runs.lookBack = preRollSec;
+  if (runs) runs.lookBack = preRollSec + BLOCK / sampleRate;
   const graph = new AudioGraph(ctx, library, false, runs);
   graph.hearing = hearing ?? null;
   // A clip that ends where the result begins is in the pre-roll only, played for what it leaves
@@ -2586,7 +2592,12 @@ export async function renderAudioChunk(
   graph.onProblem = (problem, end) => {
     if ((end - startSec) * sampleRate >= 0.5) onProblem?.(problem);
   };
-  graph.start(project, { startSec: startSec - pre, t0: 0, rate: 1, endSec: startSec + durationSec });
+  graph.start(project, {
+    startSec: Math.max(0, startSec - pre),
+    t0: 0,
+    rate: 1,
+    endSec: startSec + durationSec,
+  });
   let rendered: AudioBuffer;
   try {
     await unlessAborted(graph.pump(), signal);
