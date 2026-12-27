@@ -883,7 +883,8 @@ test.describe('the ramp graph by pointer', () => {
     await expect(points(page)).toHaveCount(32);
     const most = 'A ramp holds at most 32 points.';
     expect(await said(page, most)).toHaveLength(0);
-    await page.mouse.dblclick(column(0.5), box.y + 8);
+    // The buttons under the graph were scrolled to, so it is not where it was at the beginning.
+    await page.mouse.dblclick(column(0.5), (await graph(page)).y + 8);
     await expect.poll(() => said(page, most)).toHaveLength(1);
     await speed(page).getByRole('button', { name: 'Add point' }).click();
     await expect.poll(() => said(page, most)).toHaveLength(2);
@@ -1156,6 +1157,9 @@ test.describe('what the ramp graph shows', () => {
     await expect(marks).toHaveCount(Math.ceil(hero.duration / 30) - 1);
     const xs = await marks.evaluateAll((lines) => lines.map((l) => Number(l.getAttribute('x1')) / 1000));
     xs.forEach((x, i) => expect(frameOfMedia(hero, mediaAcross(hero, p, x), p)).toBeCloseTo((i + 1) * 30, 3));
+    // They are scrolled to first, and the page has told of it: a tip goes when its place is scrolled.
+    await speed(page).locator('.ramp__marks').scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
     await speed(page).locator('.ramp__marks').hover();
     await expect(page.locator('.tooltip')).toHaveText('Each mark is a second of the clip');
   });
