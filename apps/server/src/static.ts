@@ -108,7 +108,9 @@ export function documentSecurityHeaders(req: IncomingMessage): Record<string, st
   return {
     'Content-Security-Policy': [...pagePolicy({ connect }), "frame-ancestors 'none'"].join('; '),
     'X-Frame-Options': 'DENY',
-    'Permissions-Policy': 'camera=(), geolocation=(), payment=(), usb=(), microphone=(self)',
+    // The editor records these, once the person has allowed it. Nothing else is asked for.
+    'Permissions-Policy':
+      'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()',
   };
 }
 

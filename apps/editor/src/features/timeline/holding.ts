@@ -7,6 +7,8 @@ import {
   applyEdits,
   clipEnd,
   deepEqual,
+  isHiding,
+  maskKeyOf,
   trackLabel,
   type Clip,
   type Edit,
@@ -55,7 +57,13 @@ export function slipFrom(p: Project, from: readonly Clip[]): Project {
   const edits = from.flatMap((was): Edit[] => {
     const now = p.clips[was.id];
     if (!now || now.sourceIn === was.sourceIn || !deepEqual(timing(now), timing(was))) return [];
-    return [{ op: 'updateClip', id: was.id, patch: { sourceIn: was.sourceIn } }];
+    // What is kept on the picture was taken along by the slip: a moving mask, a hidden area.
+    const along = Object.entries(was.keyframes).filter(
+      ([path]) =>
+        maskKeyOf(path) || was.effects.some((fx) => isHiding(fx) && path.startsWith(`fx:${fx.id}:`)),
+    );
+    const keyframes = { ...now.keyframes, ...Object.fromEntries(along) };
+    return [{ op: 'updateClip', id: was.id, patch: { sourceIn: was.sourceIn, keyframes } }];
   });
   return edits.length ? applyEdits(p, edits) : p;
 }

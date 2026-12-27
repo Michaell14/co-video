@@ -37,3 +37,27 @@ export * from './audio/recorder';
 export * from './player';
 export * from './export';
 export * from './gl/shaders';
+export { FilmLost, type FilmFault } from './media/film';
+export { watch, WatchingStopped, type WatchOptions } from './media/watching';
+export type { Followed, FollowJob, Lost } from './media/watchJobs';
+export type { Steadied, SteadyJob } from './media/steady';
+export {
+  canCapture,
+  captureDevices,
+  CaptureRefused,
+  Recording,
+  rescueRecording,
+  type CaptureAsk,
+  type CaptureDevice,
+  type Recorded,
+  type RecordedFile,
+} from './media/capture';
+export {
+  forgetRecording,
+  leftBehind,
+  withRecording,
+  type CaptureKind,
+  type LeftBehind,
+} from './media/captureStore';
+export type { CaptureNow } from './media/captureWriter';
+export type { FollowBox, FollowStep, LostWhy } from './media/tracker';

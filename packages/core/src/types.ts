@@ -328,6 +328,15 @@ export interface TextAnimation {
   duration: number;
 }
 
+/**
+ * How the words of a title are shown while they are spoken: all of them together and none apart, or
+ * the one being said in a colour of its own, in a box, or each only from when it is said on.
+ */
+export type SpokenStyle = 'together' | 'light' | 'box' | 'one';
+
+/** A word of a title and the frame it begins at, counted from the start of the clip. */
+export type TimedWord = [at: number, word: string];
+
 export interface TextProps {
   content: string;
   font: string;
@@ -360,6 +369,13 @@ export interface TextProps {
   bg: { enabled: boolean; color: string; opacity: number; padX: number; padY: number; radius: number };
   animIn: TextAnimation;
   animOut: TextAnimation;
+  /** How the words are shown while they are spoken, and the colour the one being said has, or its box. */
+  spoken: { style: SpokenStyle; color: string };
+  /**
+   * When each word begins, or `null` where nobody knows: they are then spread over the clip by their
+   * length. It need not fit the text: somebody may have changed that since (see `spoken.ts`).
+   */
+  words: TimedWord[] | null;
 }
 
 export type ShapeKind = 'rect' | 'ellipse' | 'triangle' | 'star' | 'polygon' | 'line' | 'arrow';
@@ -376,6 +392,22 @@ export interface ShapeProps {
   strokeWidth: number;
   radius: number;
   sides: number;
+}
+
+/**
+ * How the shaking is taken out of the picture of a clip. What the camera did is found out by the engine
+ * and kept here, for the stretch of the file that the clip shows and a little more: see `steady.ts`.
+ */
+export interface Steady {
+  enabled: boolean;
+  /** 0 … 1: how much of the shaking is taken out. */
+  strength: number;
+  /** How much larger the picture is drawn at full strength, so that its moving edges are not seen. */
+  zoom: number;
+  /** What each frame of the file has to be moved by at full strength, packed (`packSteady`). */
+  path: string;
+  /** The file it was found in (`steadyMark`): in another one it says nothing. */
+  of: string;
 }
 
 /** A point of a speed ramp: at second `m` of the clip's media (the axis of `sourceIn`) the speed is `v`. */
@@ -460,6 +492,7 @@ export interface Clip {
   effects: EffectInstance[];
   grade: Grade | null;
   mask: Mask | null;
+  steady: Steady | null;
   keyframes: Record<string, Keyframe[]>;
   /**
    * How the clip comes in over the cut to the clip before it. On a sound it is a crossfade, whatever

@@ -110,6 +110,36 @@ makes two eased ways of one, and only its ends are what they were. The points ar
 document that is kept in seconds of the timeline and not in frames, so a change of the frame rate does
 not touch them.
 
+### Moves and arrangements
+
+A zoom to a place, a slow move over a still and several clips on one screen are ordinary keyframes and
+places, planned in `moves.ts` and committed like any other edit. There is no field that says a clip has
+one: `movesOf` reads the moves off the keyframes, and what somebody changes by hand is no exception.
+
+- A move begins at the playhead and holds until the next one begins. What is before it stays as it
+  is, and a move that is taken over in the middle is left at the speed it had (`cutEasing`).
+- The place a zoom goes to is clamped so that no edge of the picture comes into the film
+  (`placeWithin`), for every shape of picture, rotated, flipped, cropped and with any anchor.
+- Nothing is refused for being unsharp. `enlarged` says how far the pixels of a file are enlarged, and
+  above `SOFT` the editor can say so.
+- `arrange` puts clips in a corner, side by side, one above the other or in four, on the tracks that
+  takes. Clips that are not seen together start together. A crop that somebody made is kept.
+
+In the editor `state/zooms.ts` is what a screen calls for these, `state/hiding.ts` for hidden areas and
+`state/spokenWords.ts` for words as they are spoken. Each call makes one step of the project as it is by
+then and answers with what is to be said: what was done, what was left and why, or why nothing was.
+
+### Masks that move
+
+The place, the size and the turn of a mask can have keyframes, under the paths `mask:x`, `mask:y`,
+`mask:w`, `mask:h` and `mask:rotation` beside those of the clip. `maskAt` works the mask out for a
+frame, and `resolveFrame` hands it to the compositor with the layer, which never reads `clip.mask`.
+Taking a mask off takes its keyframes too (`withoutMask`).
+
+A mask is drawn round something in the picture, so it stays on that. Where other keyframes go by the
+timeline, those of a mask go by the picture: they turn round when the clip is played backwards, and
+move along when another stretch of the file is put under it (`onPicture` in `ops.ts`).
+
 ### Speed ramps
 
 Two fields of a clip carry speed that varies and what sound does at another speed. `ramp` is null
@@ -320,7 +350,10 @@ again: a build from before would take the clips inside for clips that have lost 
 because a build from before would not show it, nor copy it with its clip. Layout 4 is for what a
 build that reads 3 would show or play as something else, such as a clip on a blurred copy of itself
 (`fit: 'blur'`), where that build shows black bars and copies the clip that way. Layout 5 is the same
-for a build that reads 4, such as a clip with Clear voice.
+for builds that read 4: they leave a mask that moves where it was made, and drop the effect that hides
+an area, so what somebody has hidden would be seen. They also show a title whole whose words come as
+they are spoken, and leave the times of its words behind at a cut, and play a clip with Clear voice with
+all of its noise.
 
 Which layout a value takes is worked out in one place, `layoutOf` in `packages/core/src/schema.ts`,
 from a small table: whatever is new and would be misread gets an entry there. The store asks it for
@@ -889,7 +922,8 @@ that follows a lost context.
 An effect is a parameter schema plus one or more GLSL passes with optional per-pass scale and
 uniforms (`packages/core/src/effects.ts`). A generic runner compiles and executes them. Wide blurs
 down-sample first, so a 200-pixel blur costs about the same as a 4-pixel one. A shader that fails to
-compile disables that one effect and logs once; it cannot take the frame down. Failures are
+compile disables that one effect and logs once (see “Hidden areas” for the one exception); it cannot
+take the frame down. Failures are
 remembered per context, so a shader that could not be built on a context that was being lost is
 tried again on the next one.
 
@@ -948,6 +982,32 @@ hands the tiles the same one as long as its pixels are the same, so that nothing
 rests on a tile begins it, though not a tile that a search brings under the pointer, and a
 selection, a drag, another timeline, the source monitor, the two pictures of a trim or `Esc` ends it.
 
+### Hidden areas
+
+A face, a number plate or a password is covered by an effect of the clip (`hideArea`, planned in
+`packages/core/src/hide.ts`) and not by a layer over it: the area is counted in the picture of the
+file, so it stays on what it hides when the clip is zoomed, moved, cropped, cut, copied, retimed or
+put into a compound clip. A title over the clip is seen as before. The same effect on an adjustment
+layer covers everything that is seen at a place of the film (`hideOverAll`).
+
+Somebody relies on it, so a few things are different from other effects:
+
+- **What is drawn is made from a few means and nothing finer**: three to eight cells along the longer
+  side of the area, by its size and not in pixels. Blocks and blur are both made that way, the grid
+  goes with the area, and a small preview shows what the film will show. A few means are still
+  something: many frames, each with the grid a little elsewhere on a face, say more than one, and of a
+  text whose letters are known means can be enough to guess it. A solid colour keeps nothing at all,
+  and is the one to offer for passwords and numbers.
+- Inside its outline it covers whole. A soft edge goes outwards.
+- It is drawn before all other effects of the clip, wherever it stands in the list.
+- When its shader cannot be built, the picture of the clip is drawn black. Every other effect is left out.
+- Its keyframes stay on the picture, like those of a mask.
+- `shownElsewhere` finds the other clips of the same file that still show what is hidden in this one.
+
+It hides in what is drawn: the preview and the film. The file itself, its small pictures in the library
+and on the timeline, and the source monitor show it as it was filmed, and so does a project that is
+given to somebody with its media.
+
 ### Titles and the shape of the frame
 
 The size of a title counts from the height of the frame, and a line is as wide as its letters make
@@ -981,6 +1041,36 @@ stands, and `layoutLayer` moves the drawing up by what lies below it (`growthOf`
 asks for the box of a layer follows by itself. What asks for the middle of a title has to take the
 middle of its box, and not the clip's `y`. `regrow` turns it on and off without anything moving on
 the screen.
+
+### Words as they are spoken
+
+`text.spoken` says how the words of a title are shown while they are said: all together, the one being
+said in a colour (`light`), in a box (`box`), or each only from its time on (`one`). `text.words` says
+when each begins, in frames from the start of the clip, or is null, and the words are then spread by
+their length. Both are left out of the document and of a file while they are neutral.
+
+- `packages/core/src/spoken.ts` finds the words (`wordsOf`, by white space, and by `Intl.Segmenter` in
+  scripts without any) and their times (`wordTimes`). A word is written with its time, so a text that
+  somebody changes later needs no care: what is still there keeps its time, and what is new gets one
+  between its neighbours. `resolveFrame` hands the number of the word being said to the renderer.
+- The times go with every cut, trim, change of frame rate and compound clip. A cut through words that
+  are spread by length writes them down first (`heldWords`), or either half would say all of them.
+- `packages/engine/src/generators.ts` knows where each word stands in the drawing (`layoutWords`). In a
+  line of two directions that takes the rules of UAX 9 (`bidi.ts`), because a canvas does not say
+  where it put what. The words are drawn one by one, and give the line the browser draws to the pixel.
+- **A title is drawn once and not once for each word.** Beside the title there is a drawing of its
+  letters alone, those of neighbouring words in different channels, and `SPOKEN_FS` gives the word its
+  colour or puts the box between the letters and what is under them. That is done once for each word,
+  into a texture that is used until the next one begins. Only words that come one by one are drawn
+  again each time, because outlines and shadows are of what is there.
+
+At 1920 × 1080, with an outline, a shadow and a background, the first frame of a caption takes about
+half as long again as that of a plain title, and the next word 0.05 to 0.2 ms, against 7 ms for a
+drawing of its own. What is kept is bounded by number and by size (`genBudget`), so 2,000 captions
+hold no more than 200.
+
+`splitCaption` and `joinCaptions` (`packages/core/src/captions.ts`) are Enter and Backspace in a list of
+captions.
 
 ### Colour
 
@@ -1187,6 +1277,84 @@ puts the same to the browser ahead of time: the question the export dialog asks 
 starts is the one the export meets at its first frame, 10-bit HDR included. An export can be
 cancelled until its file is finished. The abort signal is looked at once more after the muxer has
 finalised; only the closing of a picked file, reported as the phase `saving`, is past stopping.
+
+### Looking a file through
+
+Some things are found out by looking at a stretch of a file from end to end: where a thing goes, how the
+camera shook. `watch(where, job)` in `media/watching.ts` does that in a worker of its own, which opens the
+file for itself (the proxy when there is one), makes small grey pictures of its frames
+(`media/film.ts`) and is ended at once when it is given up. A file that only the page can fetch is read by
+the page, which hands the grey pictures over. What a job is lies in `media/watchJobs.ts` and knows
+neither worker nor page, so the tests do it with films that are painted on the spot and whose truth is
+known (`test/scenes.ts`).
+
+**Following** (`media/tracker.ts`). A box is drawn round a thing in one frame, and from there it is looked
+for backwards and forwards. The thing is a set of small fields, each compared with pictures of it that were
+kept: the first one, which never goes, and some later ones, taken only while it was seen well. Without
+that rule a box walks off its thing step by step, a fraction of a pixel at a time, and nobody notices.
+Fields that go along with the room and not with the thing are left out. A picture that is smeared by
+motion is compared with a kept one smeared the same way. Where a second thing looks the same, that one is
+followed too, so that the box does not go over to it. Each frame gets a place and whether that is sure.
+What was guessed while the thing was hidden is kept only if it was found again. Otherwise the path ends
+where it was seen last, with the reason (`gone`, `left`, `cut`, `damaged`).
+
+The path is in the picture of the file and knows nothing of the timeline. `followPath` in
+`packages/core/src/followPath.ts` makes keyframes of it for a clip, a mask or a hidden area, through speed,
+ramp, reverse, crop and placing of the clip that is looked at: at each frame of the timeline it takes the
+frame of the file that is seen there, and `outOfPicture` says where on the screen that is. `thinned`
+leaves the fewest keyframes from which no frame is off by more than about two pixels in a picture of 1,920. Over
+what was guessed it goes straight from one sure place to the next. `state/following.ts` is what the editor
+calls. It plans on the project as it is once the looking is over, and makes one step.
+
+**Steadying** (`media/steady.ts`, `packages/core/src/steady.ts`). How the picture moves from one frame to the
+next is measured on small pieces all over it, and the largest number of pieces that agree on one shift, turn
+and size is taken for the room (`motionBetween`). People who walk through are outvoted. From that each frame
+is given a smooth way: the straight line that fits best where its picture would lie in the 1.6 seconds before
+and after it. A pan is such a line already and stays as it is. What is kept is how far each frame lies
+beside its line, at full strength, in eight-thousandths of the width: about ten characters a frame in
+`Clip.steady.path`. Each frame hangs on its surroundings in the file alone, so both halves of a cut fit, and
+what is worked out later for a clip that was pulled out joins on without a seam. Another scene inside the file
+is found by its first frame fitting nothing before it, and is smooth for itself.
+
+- Where the shaking is larger than a zoom of 1.2 hides, the wide bell the line is fitted with is mixed
+  with a narrow one: the camera sways and no longer trembles.
+- A camera that reads its picture row by row leans it while it moves. How long it takes for its rows is found
+  out from all frames together, and the lean is taken back (`leanX`, `leanY`). Without a clear answer that
+  is left alone.
+- The path says which file it is of by size, length and shape (`steadyMark`). In a clip that shows another
+  file by now it does nothing.
+- The compositor moves the picture while it draws it into the frame, so it is sampled once. With an effect
+  or a look over it a pass of its own comes before those, so that a vignette or grain does not tremble.
+  Hidden areas are drawn before that, since they are counted in the picture as it came.
+- It goes by the time of the frame that is really shown (`TextureSource.at`). While a decoder is on its way
+  that is an older one than was asked for.
+- `intoPicture` and `outOfPicture` know of it, so handles, hidden areas and following do too.
+
+### Recording
+
+`media/capture.ts` records the screen, a camera, a microphone and the sound of the computer, each into a
+file of its own. The page only asks the browser. What is taken goes straight to a worker
+(`media/captureWriter.ts`), which encodes it and writes it to the device as it comes, into
+`tandem-recordings/<id>` of the browser's own files.
+
+- **One clock** (`media/inStep.ts`). Each source counts time for itself. The piece that arrived quickest
+  within a second tells how its time lies to the clock of the worker, and the middle one of nine seconds is
+  taken. All files begin at the same moment: the frame that was on the screen then is written at 0, and a
+  sound is cut there. A sound is kept as long as the time that went by: holes are filled with silence, and a
+  crystal that runs fast or slow is made up for by one sample in a piece of ten milliseconds, now and then.
+- **A crash costs seconds.** A picture is written as Matroska or WebM with a key frame every two seconds, and
+  each such stretch can be read by itself. A sound is a WAV whose header is put right every second. A lock is
+  held while the worker lives, so whatever has none was left behind (`leftBehind`). `rescueRecording` copies
+  the packets of a cut film into a whole one, without encoding anything anew.
+- **Something goes away.** A camera, a microphone or the sound of the computer ends its own file. The screen
+  ends all of it. A window that changes its size is put whole into the size it had first.
+- **A picture that stands still** gives no frames. The last one is written again every second and at the end.
+- **A full device.** Browsers do not say truly how much room there is. Writing that fails ends the recording,
+  and what is there is read as after a crash.
+
+`state/recording.ts` takes the files into the project, lays them over one another where the playhead was
+when it began (`placeRecording` of `packages/core`), and lets go of the first copy only when the project has
+its own on the device.
 
 ### Audio
 

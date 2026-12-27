@@ -9,6 +9,7 @@ import {
   isCompound,
   isLook,
   LOOK_ID,
+  maskKeyOf,
   newId,
   sameRate,
   scaleKeyframes,
@@ -38,6 +39,7 @@ const SOUND_PATHS = ['volume', 'pan'] as const;
 
 /** The look of a clip is among its effects, and pasted by itself: its paths and theirs are apart. */
 const isLookPath = (path: string): boolean => path.startsWith(`fx:${LOOK_ID}:`);
+const isMaskPath = (path: string): boolean => maskKeyOf(path) !== null;
 const isFxPath = (path: string): boolean => path.startsWith('fx:') && !isLookPath(path);
 
 /** Whether the clip shows a file of its own that can be fitted into the frame in one way or another. */
@@ -87,7 +89,7 @@ export function copiedAttributes(clips: Clip[], fps: number): AttributeClipboard
           mask: picture.mask,
           keyframes: pathsOf(
             picture.keyframes,
-            (path) => isFxPath(path) || isLookPath(path) || oneOf(TRANSFORM_PATHS)(path),
+            (path) => isFxPath(path) || isLookPath(path) || isMaskPath(path) || oneOf(TRANSFORM_PATHS)(path),
           ),
         }
       : null,
@@ -217,7 +219,13 @@ export function attributePatch(
       );
       replaced.push(oneOf(TRANSFORM_PATHS));
     }
-    if (wants('mask')) patch.mask = look.mask;
+    if (wants('mask')) {
+      patch.mask = look.mask;
+      carry(look.mask ? pathsOf(look.keyframes, isMaskPath) : {}, (path, value) => {
+        patch.mask = patch.mask && { ...patch.mask, [maskKeyOf(path)!]: value };
+      });
+      replaced.push(isMaskPath);
+    }
   }
   if (!Object.keys(patch).length) return null;
 
@@ -267,7 +275,7 @@ function changes(
         others([...TRANSFORM_PATHS, 'blend', 'flipH', 'flipV', 'fit', 'anchorX', 'anchorY'])
       );
     case 'mask':
-      return others(['mask']);
+      return stopped(isMaskPath) || others(['mask']);
     case 'sound':
       return stopped(oneOf(SOUND_PATHS)) || others([...SOUND_PATHS, 'fadeIn', 'fadeOut', 'clearVoice']);
     case 'keyframes':

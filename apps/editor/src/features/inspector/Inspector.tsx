@@ -64,6 +64,7 @@ import {
   TEXT_ANIMATIONS,
   TRANSITION_CATEGORIES,
   TRANSITIONS,
+  withoutMask,
   type BlendMode,
   type Clip,
   type FitMode,
@@ -995,7 +996,9 @@ function MaskSection({ clips }: { clips: Clip[] }) {
             { value: 'ellipse', label: 'Ellipse' },
           ]}
           onChange={(v) =>
-            patchClips(ids, (c) => ({ mask: v === 'none' ? null : { ...(c.mask ?? DEFAULT_MASK), type: v } }))
+            patchClips(ids, (c) =>
+              v === 'none' ? withoutMask(c) : { mask: { ...(c.mask ?? DEFAULT_MASK), type: v } },
+            )
           }
         />
       </Row>
