@@ -152,8 +152,17 @@ export class ProjectStore {
       await this.assertThere();
       return null;
     }
-    const parsed = JSON.parse(raw.toString('utf8')) as Partial<ProjectMeta>;
-    const createdAt = typeof parsed.createdAt === 'number' ? parsed.createdAt : 0;
+    let parsed: Partial<ProjectMeta> = {};
+    try {
+      parsed = (JSON.parse(raw.toString('utf8')) ?? {}) as Partial<ProjectMeta>;
+    } catch {
+      // Damaged. A name and two times are no reason to keep people from the project itself. What
+      // the file was last written at has to do for the times, and the next change writes it anew.
+    }
+    const createdAt =
+      typeof parsed.createdAt === 'number'
+        ? parsed.createdAt
+        : Math.round((await stat(this.metaPath(id))).mtimeMs);
     return {
       createdAt,
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : createdAt,

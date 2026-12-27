@@ -262,7 +262,11 @@ the end of the server gives them up.
 named "Auto-save" is taken every `AUTO_SNAPSHOT_MS` while the document has changed since the last version
 of either kind, and once more when a changed project is unloaded or the server shuts down, so the end of
 every editing session is captured. At most 50 automatic versions are kept per project; named versions are
-never pruned. Any version can be deleted by the owner or an editor (`DELETE …/versions/:versionId`).
+never pruned. Any version can be deleted by the owner or an editor (`DELETE …/versions/:versionId`). A
+`versions.json` that is damaged is kept as `versions.json.damaged-<ms>` and made anew from what can still
+be read of it and from the files under `versions/`. Those it no longer names are listed as "Recovered
+version", with the time of the file, and are never pruned. A damaged `meta.json` counts as one without a
+name, and the next change to the project writes it anew.
 
 **Media.** `PUT` appends the body to `<assetId>.part` if `Upload-Offset` equals the bytes already stored
 (otherwise `409` with the real offset), and renames it to `<assetId>` once `Upload-Length` bytes are there.

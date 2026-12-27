@@ -5,7 +5,8 @@
  *                                  of the media files the version refers to
  *   <project>/versions/<vid>.bin   full document state (`Y.encodeStateAsUpdate`)
  */
-import { unlink } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { newId } from '@tandem/core';
 import type { VersionInfo } from '@tandem/core';
@@ -27,6 +28,8 @@ import {
 /** Automatic versions beyond this many are pruned, oldest first. Named versions are never pruned. */
 export const MAX_AUTO_VERSIONS = 50;
 export const AUTO_VERSION_NAME = 'Auto-save';
+/** What a version is called whose entry was lost with a damaged index. */
+export const FOUND_VERSION_NAME = 'Recovered version';
 /** Named versions of one project that may wait to be written. People save one at a time. */
 const MAX_WAITING = 3;
 
@@ -97,16 +100,67 @@ export class VersionStore {
     return join(this.projects.dir(projectId), 'versions', `${versionId}.bin`);
   }
 
-  private async readIndex(projectId: string): Promise<StoredVersion[]> {
+  /**
+   * The index as it is on disk. `whole` is false when it is damaged, and `versions` is then what
+   * can still be read of it.
+   */
+  private async readFile(projectId: string): Promise<{ versions: StoredVersion[]; whole: boolean }> {
     const raw = await readFileIfExists(this.indexPath(projectId));
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw.toString('utf8'));
-    return Array.isArray(parsed) ? parsed.flatMap(readStored) : [];
+    if (!raw) return { versions: [], whole: true };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw.toString('utf8'));
+    } catch {
+      // Empty, cut short, or with something else in it.
+    }
+    if (!Array.isArray(parsed)) return { versions: [], whole: false };
+    const versions = parsed.flatMap(readStored);
+    return { versions, whole: versions.length === parsed.length };
+  }
+
+  /** The index, made anew first if it is damaged. Only to be called within `queue`. */
+  private async readIndex(projectId: string): Promise<StoredVersion[]> {
+    const { versions, whole } = await this.readFile(projectId);
+    return whole ? versions : this.mend(projectId, versions);
+  }
+
+  /**
+   * Make a damaged index anew from what can still be read of it and from the files of the
+   * versions themselves, which are all there: only what the versions were called is lost. Going on
+   * without them would hide them from everybody, let the next version write over the last trace
+   * of them, and let a sweep take the media that only they refer to for unused. The files do not
+   * say which versions were automatic either, so none of those found is ever pruned.
+   */
+  private async mend(projectId: string, versions: StoredVersion[]): Promise<StoredVersion[]> {
+    const path = this.indexPath(projectId);
+    const dir = join(this.projects.dir(projectId), 'versions');
+    const listed = new Set(versions.map((version) => version.id));
+    const found: StoredVersion[] = [];
+    const names = await readdir(dir).catch((err: unknown) => {
+      if (isNotFound(err)) return [];
+      throw err;
+    });
+    for (const name of names) {
+      const id = name.endsWith('.bin') ? name.slice(0, -'.bin'.length) : '';
+      if (!isValidId(id) || listed.has(id)) continue;
+      const createdAt = Math.round((await stat(join(dir, name))).mtimeMs);
+      found.push({ id, name: FOUND_VERSION_NAME, createdAt, author: '', auto: false });
+    }
+    const index = [...versions, ...found].sort((a, b) => a.createdAt - b.createdAt);
+    const kept = `${path}.damaged-${Date.now()}`;
+    await copyFile(path, kept, constants.COPYFILE_EXCL);
+    await atomicWrite(path, JSON.stringify(index));
+    console.warn(
+      `[tandem] ${path} is damaged and was made anew: ${found.length} versions it did not name any more are called "${FOUND_VERSION_NAME}" now. The file as it was is kept as ${kept}`,
+    );
+    return index;
   }
 
   /** All versions, newest first. */
   async list(projectId: string): Promise<VersionInfo[]> {
-    const index = await this.readIndex(projectId);
+    const { versions, whole } = await this.readFile(projectId);
+    // Read without waiting for a version that is being written, unless there is something to mend.
+    const index = whole ? versions : await this.queue.run(projectId, () => this.readIndex(projectId));
     // Reverse first so that entries with the same timestamp come out latest-created first
     // (Array.prototype.sort is stable).
     return index
