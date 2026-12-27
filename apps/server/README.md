@@ -117,8 +117,8 @@ What this server does for the pages it serves, the other host has to do for the 
   model" are set on the pages this server sends, and on nothing else. Send them from the other host
   too (`documentSecurityHeaders` in [`src/static.ts`](src/static.ts) has the list), with this
   server's address added to `connect-src`, as `https://` and as `wss://`: the editor fetches
-  everything it gets from the server, media included. Keep `microphone=(self)` in the
-  Permissions-Policy, or voiceover recording is refused.
+  everything it gets from the server, media included. Keep `microphone=(self)`,
+  `camera=(self)` and `display-capture=(self)` in the Permissions-Policy, or recording is refused.
 - **Caching.** `index.html` and `sw.js` must be revalidated on every load (`Cache-Control: no-cache`),
   or a deploy does not reach returning visitors. Everything under `assets/` has a hash of its
   content in its name and can be cached for good.
@@ -535,7 +535,7 @@ What the server enforces:
   `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`.
 - The pages themselves (site and editor) are served with a Content-Security-Policy that allows scripts,
   styles, media and connections from their own origin only, `frame-ancestors 'none'` / `X-Frame-Options:
-DENY`, and a Permissions-Policy that grants the microphone (voiceover) and nothing else.
+DENY`, and a Permissions-Policy that grants the microphone, the camera and the screen (recording) and nothing else.
 
 What it does **not** do — know this before exposing a server:
 

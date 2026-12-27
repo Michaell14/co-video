@@ -69,7 +69,9 @@ test('the production build works in a browser: site, editor, a second person, ex
     const response = await page.goto('/app/');
     const headers = response!.headers();
     expect(headers['content-security-policy']).toContain("script-src 'self'");
-    expect(headers['permissions-policy']).toContain('microphone=(self)');
+    expect(headers['permissions-policy']).toContain(
+      'camera=(self), microphone=(self), display-capture=(self)',
+    );
     await expect(page.locator('.home__hero')).toBeVisible();
     // What the build redistributes comes with the licences it is redistributed under.
     const notices = await page.request.get('/app/THIRD_PARTY_NOTICES.txt');

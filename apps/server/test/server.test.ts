@@ -1606,6 +1606,15 @@ describe('static hosting', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
     expect(res.headers.get('cache-control')).toBe('no-cache');
+    // Without the first three the editor could record nothing, whatever the person allows.
+    expect(res.headers.get('permissions-policy')?.split(', ')).toEqual([
+      'camera=(self)',
+      'microphone=(self)',
+      'display-capture=(self)',
+      'geolocation=()',
+      'payment=()',
+      'usb=()',
+    ]);
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     // Documents are locked to their own origin and may not be framed.
     const csp = res.headers.get('content-security-policy') ?? '';
