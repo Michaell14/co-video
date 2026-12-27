@@ -18,6 +18,7 @@ import { PROJECT_DELETED, isCreateKey, serverOrigin } from '@tandem/core';
 import packageJson from '../package.json' with { type: 'json' };
 import { createApiHandler } from './api';
 import { TokenAuthority, extractToken, loadOrCreateSecret } from './auth';
+import { ClockWatch } from './clock';
 import { HttpError, applySecurityHeaders, clientIp, parseRequestUrl, sendError } from './http';
 import { loadOrCreateIdentity } from './identity';
 import {
@@ -376,15 +377,18 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
    * removed asset by an undo, or by a version): those go by what refers to them, see sweep.ts.
    */
   const uploadExpiryMs = (options.uploadExpiryDays ?? DEFAULT_UPLOAD_EXPIRY_DAYS) * DAY_MS;
+  const clock = new ClockWatch();
   let stopped = false;
   const sweepUploads = async (): Promise<void> => {
+    const before = Date.now() - uploadExpiryMs;
+    if (clock.trustedSince() > before) return;
     try {
       // One project at a time: there is no hurry, and requests come first.
       for (const projectId of await projects.list()) {
         if (stopped) return;
         // A project deleted since the list was made has nothing left to look through.
         if (projects.isDeleted(projectId)) continue;
-        const removed = await media.sweepAbandonedUploads(projectId, Date.now() - uploadExpiryMs);
+        const removed = await media.sweepAbandonedUploads(projectId, before);
         if (removed > 0) {
           console.log(`[tandem] deleted ${removed} abandoned upload(s) of project ${projectId}`);
         }
@@ -397,10 +401,17 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
   const sweepMedia = async (now: number): Promise<number> => {
     let removed = 0;
     if (unusedMediaExpiryMs <= 0) return removed;
+    const trustedSince = clock.trustedSince();
     for (const projectId of await projects.list()) {
       if (stopped) break;
       try {
-        const gone = await sweepUnusedMedia({ versions, rooms, media }, projectId, now, unusedMediaExpiryMs);
+        const gone = await sweepUnusedMedia(
+          { versions, rooms, media },
+          projectId,
+          now,
+          unusedMediaExpiryMs,
+          trustedSince,
+        );
         if (gone > 0) {
           console.log(
             `[tandem] deleted ${gone} media file(s) of project ${projectId} that nothing refers to any more`,

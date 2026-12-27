@@ -268,7 +268,9 @@ Each chunk is fsynced before the `204`. If a connection dies mid-chunk, the byte
 `HEAD` reports where to resume (`HEAD …?probe` answers offset 0 instead of `404` when nothing is stored yet).
 A new `PUT` for an asset supersedes one that is still open for it. A `.part` file that has not been
 written to for `UPLOAD_EXPIRY_DAYS` is deleted (checked at startup and once a day); the upload then
-starts over.
+starts over. Both this and the time below begin anew when the clock of the computer is put forward while
+the server runs, which it notices by the time since the computer was started (`clock.ts`). A clock that is
+set between two runs looks like a computer that was off for as long, and is believed.
 
 **Unused media.** A finished asset is deleted once nothing can need it any more: no asset of the project
 document and no stored version refers to it. Taking a file out of a project does not delete it, since an

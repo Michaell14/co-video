@@ -764,7 +764,8 @@ of a project; a version records its own when it is made. Taking a file out of a 
 delete it. A file goes only when two sweeps a grace period apart (`UNUSED_MEDIA_EXPIRY_HOURS`) both
 found nothing referring to it, and it is deleted in the same turn of the event loop in which the
 document was looked at, so an undo inside the grace period always finds its file. What a sweep
-noted about a file is forgotten the moment the document refers to its asset again.
+noted about a file is forgotten the moment the document refers to its asset again. When the clock of the
+computer is put forward while the server runs, every grace period begins anew (`clock.ts`).
 
 A heartbeat every 30 seconds ends connections that have gone away without closing
 (`Connection.beat` in `rooms.ts`). What counts as a sign of life depends on whether something is on

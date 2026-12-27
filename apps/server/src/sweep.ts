@@ -17,6 +17,9 @@
  * came by while they did. A file that is uploaded before the edit that adds its asset has arrived
  * is younger than the grace period and is safe for that reason alone.
  *
+ * An age is only as good as the clock. When that is put forward while the server runs, the grace
+ * period of every file begins anew (clock.ts).
+ *
  * What cannot be judged is kept: a project whose document or versions cannot be read right now
  * is left as it is until they can.
  */
@@ -39,13 +42,14 @@ const sameNotes = (a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number
  * refers to, forget the note of one that a version refers to again, and delete those whose note
  * and whose upload are both `graceMs` old. Resolves to how many were deleted. Rejects when the
  * project's document cannot be had (no memory for it, larger than is loaded, deleted meanwhile);
- * nothing was changed then.
+ * nothing was changed then. Notes from before `trustedSince` count from that time.
  */
 export async function sweepUnusedMedia(
   { versions, rooms, media }: SweepStores,
   projectId: string,
   now: number,
   graceMs: number,
+  trustedSince = -Infinity,
 ): Promise<number> {
   const stored = await media.finished(projectId);
   if (stored.length === 0) {
@@ -78,7 +82,10 @@ export async function sweepUnusedMedia(
       let removed = 0;
       for (const { assetId, uploadedAt } of candidates) {
         if (live.has(assetId)) continue;
-        const since = noted.get(assetId);
+        const date = noted.get(assetId);
+        // Never later than now: a note from while the clock was ahead would keep the file for as
+        // long as it was ahead.
+        const since = date === undefined ? date : Math.min(Math.max(date, trustedSince), now);
         const due = since !== undefined && now - since >= graceMs && now - uploadedAt >= graceMs;
         if (due && media.removeNow(projectId, assetId)) removed++;
         else notes.set(assetId, since ?? now);
