@@ -16,7 +16,7 @@
  * crash between the two steps of a compaction) loads to exactly the same document.
  */
 import { constants } from 'node:fs';
-import { copyFile, open, rename, rm, stat, truncate } from 'node:fs/promises';
+import { access, copyFile, open, rename, rm, stat, truncate } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import * as Y from 'yjs';
@@ -538,10 +538,11 @@ export class DocStore {
     }
   }
 
+  /** Throws while no snapshot could be written, for the folder it goes to. */
   private async assertFolder(): Promise<void> {
     const dir = dirname(this.snapshotPath);
     try {
-      await stat(dir);
+      await access(dir, constants.W_OK);
     } catch (cause) {
       // Read by the person whose computer it is, who has moved it.
       throw isNotFound(cause)
@@ -552,8 +553,8 @@ export class DocStore {
 
   /** Write a full snapshot, then empty the log. */
   private async compact(): Promise<void> {
-    // Tried every second while the folder is away, which is no reason to go through the whole
-    // document every second.
+    // Tried every second while the folder is away or the disk is only for reading, which is no reason
+    // to go through the whole document every second.
     if (this.logLost) await this.assertFolder();
     // Taken synchronously, so the snapshot contains every update applied so far — including the
     // ones still queued, which therefore no longer need to reach the log. Updates that arrive

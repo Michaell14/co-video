@@ -224,7 +224,15 @@ describe('a disk that is away for a moment', () => {
     doc.getMap('test').set('meanwhile', 2);
     await expect(store.flush()).rejects.toThrow('EIO');
     expect(store.hasUnwritten).toBe(true);
+    // While the folder is away as well, it is asked for and nothing more: this happens every second,
+    // and the document may be a large one.
+    store.onSnapshot = vi.fn();
+    await rename(dir, `${dir}-away`);
+    await expect(store.flush()).rejects.toThrow('is not there any more');
+    expect(store.onSnapshot).not.toHaveBeenCalled();
+    await rename(`${dir}-away`, dir);
     await store.flush();
+    expect(store.onSnapshot).toHaveBeenCalledTimes(1);
     expect(store.hasUnwritten).toBe(false);
     expect(await read(dir)).toEqual({ before: 1, meanwhile: 2 });
     doc.getMap('test').set('after', 3);
