@@ -545,17 +545,21 @@ test.describe('the guide', () => {
     expect(timeline.y + timeline.height / 2).toBeGreaterThan(650 / 2);
     const lanes = (await page.locator('.tl__lanes').boundingBox())!;
     const lane = async (name: string): Promise<number> => {
-      const head = (await page.locator('.tl__headers').getByText(name, { exact: true }).boundingBox())!;
-      return head.y + head.height / 2;
+      const head = page.locator('.tl__headers').getByText(name, { exact: true });
+      // Four tracks are higher than a timeline is in a small window: they are scrolled to, as by hand.
+      await head.scrollIntoViewIfNeeded();
+      const { y, height } = (await head.boundingBox())!;
+      return y + height / 2;
     };
     const drag = async (name: string, track: string): Promise<void> => {
+      const y = await lane(track);
       const picture = page.locator('.asset', { hasText: name }).locator('.asset__thumb');
       await picture.scrollIntoViewIfNeeded();
       const card = (await picture.boundingBox())!;
       await page.mouse.move(card.x + 40, card.y + 30);
       await page.mouse.down();
       await page.mouse.move(card.x + 50, card.y + 60, { steps: 4 });
-      await page.mouse.move(lanes.x + 3, await lane(track), { steps: 6 });
+      await page.mouse.move(lanes.x + 3, y, { steps: 6 });
       await page.mouse.up();
     };
     says(
