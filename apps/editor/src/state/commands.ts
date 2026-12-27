@@ -34,6 +34,7 @@ import {
   isRefused,
   linkClips,
   MAIN,
+  makeClip,
   makeCompound,
   makeEffect,
   makeIndependent,
@@ -164,6 +165,7 @@ import {
   trimReference,
   unlocked,
 } from './edits';
+import { placeCues, stackCaptions } from './captions';
 import { CROSSFADE, meansCrossfade } from './crossfades';
 import * as sound from './soundCommands';
 import { attributePatch, copiedAttributes, partsFor, partsInWords, pastedNotice } from './attributes';
@@ -3142,37 +3144,45 @@ export const cmd = {
       const inside = s.store.get().seq !== MAIN;
       const cues = parseSubtitles(text);
       if (!cues.length) return;
-      // Captions get a track of their own on top.
-      const t = addTrack(p, 'video');
-      const edits: Edit[] = [
-        ...t.edits,
-        { op: 'updateTrack', id: t.trackId, patch: { name: CAPTION_TRACK } },
-      ];
+      // Captions get a track of their own on top, and one more for each that is shown beside another.
       const shape = frameOf(p);
-      let working = applyPreview(p, edits);
-      for (const cue of cues) {
-        const start = secondsToFrame(cue.start, p.settings);
-        const r = addGenerator(working, 'text', {
-          frame: start,
-          trackId: t.trackId,
-          duration: Math.max(1, secondsToFrame(cue.end, p.settings) - start),
-          text: {
-            ...DEFAULT_TEXT,
-            content: cue.text,
-            size: 0.05 * letterShare(shape),
-            weight: 600,
-            boxWidth: 0.8,
-            bg: { ...DEFAULT_TEXT.bg, enabled: true },
-            // They stand on one edge: a second line goes up from it, and not out of the frame.
-            grow: 'up',
-          },
-          init: { y: captionEdge(shape), name: cue.text.slice(0, 40) },
-        });
-        edits.push(...r.edits);
-        working = applyPreview(working, r.edits);
+      const edits: Edit[] = [];
+      const lanes: Clip[][] = [];
+      const tracks: ID[] = [];
+      let working = p;
+      for (const cue of placeCues(cues, p.settings)) {
+        if (!lanes[cue.lane]) {
+          const t = addTrack(working, 'video');
+          const name = cue.lane ? `${CAPTION_TRACK} ${cue.lane + 1}` : CAPTION_TRACK;
+          const made: Edit[] = [...t.edits, { op: 'updateTrack', id: t.trackId, patch: { name } }];
+          edits.push(...made);
+          working = applyPreview(working, made);
+          lanes[cue.lane] = [];
+          tracks.push(t.trackId);
+        }
+        lanes[cue.lane].push(
+          makeClip('text', tracks[cue.lane], {
+            name: Array.from(cue.text.replace(/\n/g, ' ')).slice(0, 40).join(''),
+            start: cue.start,
+            duration: cue.end - cue.start,
+            fit: 'none',
+            y: captionEdge(shape),
+            text: {
+              ...DEFAULT_TEXT,
+              content: cue.text,
+              size: 0.05 * letterShare(shape),
+              weight: 600,
+              boxWidth: 0.8,
+              bg: { ...DEFAULT_TEXT.bg, enabled: true },
+              // They stand on one edge: a second line goes up from it, and not out of the frame.
+              grow: 'up',
+            },
+          }),
+        );
       }
+      for (const clip of stackCaptions(lanes, shape)) edits.push({ op: 'addClip', clip });
       s.store.commit(edits, { into: step, last: true });
-      sayDone(s, `Added ${cues.length} captions${inside ? ' to the main timeline' : ''}`);
+      sayDone(s, `Added ${count(cues.length, 'caption')}${inside ? ' to the main timeline' : ''}`);
     });
   },
   /** A CMX 3600 edit decision list of the cut, for conforming in another editor. */
