@@ -1,10 +1,11 @@
 import { createServer, request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { existsSync } from 'node:fs';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildServer } from '../build.mjs';
 import { DataDirInUseError, startLocked, whoAnswers } from '../src/lock';
 import type { LockNote } from '../src/lock';
@@ -28,6 +29,13 @@ const serve = (dataDir: string) =>
   run(process.execPath, [bundle], {
     env: { ...process.env, DATA_DIR: dataDir, PORT: '0', HOST: '127.0.0.1' },
   });
+
+/** Send a request that never ends. It is given two seconds when the server ends, whose port is closed by then. */
+async function keepBusy(url: string): Promise<void> {
+  const pending = request(`${url}/api/projects`, { method: 'POST', headers: { 'Content-Length': '9' } });
+  pending.on('error', () => undefined).flushHeaders();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+}
 
 describe('a data directory', () => {
   it('is used by one server at a time, and is free again once that one has ended', async () => {
@@ -78,10 +86,7 @@ describe('a data directory', () => {
     const first = serve(dataDir);
     await first.says('listening');
     const { url, port } = await readNote(dataDir);
-    // A request that never ends is given two seconds when the server does. Its port is closed then.
-    const pending = request(`${url}/api/projects`, { method: 'POST', headers: { 'Content-Length': '9' } });
-    pending.on('error', () => undefined).flushHeaders();
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await keepBusy(url);
     const ended = first.end('SIGTERM');
     if (process.platform === 'win32') return void (await ended);
     while ((await whoAnswers(`http://127.0.0.1:${port}`, 100)) !== null);
@@ -112,6 +117,66 @@ describe('a data directory', () => {
     // waiting for these would take longer than a test may.
     await ago(60_000);
     await ago(-600_000);
+  });
+
+  it('is not free before that either when the computer has got another name since', async () => {
+    const dataDir = await tempDir();
+    const note = { pid: process.ppid, port: 1, host: 'name-in-the-other-network', url: 'http://127.0.0.1:1' };
+    const path = join(dataDir, 'lock');
+    await writeFile(path, JSON.stringify({ ...note, ending: Date.now() }));
+    let gone = false;
+    const second = startLocked({ dataDir, siteDist: null, editorDist: null }).then((server) => {
+      expect(gone).toBe(true);
+      return server;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    gone = true;
+    await rm(path);
+    await (await second).close();
+  });
+
+  it('is said to be ending for as long as that takes', async () => {
+    const dataDir = await tempDir();
+    const server = await startLocked({ dataDir, siteDist: null, editorDist: null });
+    await keepBusy(server.url);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const closed = server.close();
+      await vi.waitFor(async () => expect((await readNote(dataDir)).ending).toBeDefined());
+      const { ending } = await readNote(dataDir);
+      // The interval begins a moment after the note is there.
+      await vi.waitFor(async () => {
+        vi.advanceTimersByTime(10_000);
+        expect((await readNote(dataDir)).ending).toBeGreaterThan(ending as number);
+      });
+      await closed;
+      expect(existsSync(join(dataDir, 'lock'))).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is said to be ending on a disk without any room, too', async () => {
+    const dataDir = await tempDir();
+    const server = await startLocked({ dataDir, siteDist: null, editorDist: null });
+    await keepBusy(server.url);
+    const note = await readNote(dataDir);
+    const handle = await open(join(dataDir, 'lock'));
+    const files = Object.getPrototypeOf(handle) as FileHandle;
+    await handle.close();
+    vi.spyOn(files, 'writeFile').mockRejectedValue(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }));
+    try {
+      const closed = server.close();
+      await vi.waitFor(
+        async () =>
+          expect(await readNote(dataDir)).toEqual({ ...note, ending: expect.any(Number) as number }),
+        { interval: 1 },
+      );
+      await closed;
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('is kept by its server when the computer has got another name since', async () => {

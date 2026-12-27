@@ -16,12 +16,13 @@
  * identity in this directory.
  */
 import { randomBytes } from 'node:crypto';
-import { rename, rm } from 'node:fs/promises';
+import { open, rename, rm } from 'node:fs/promises';
 import { request } from 'node:http';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readServerHealth } from '@tandem/core';
 import type { ServerHealth } from '@tandem/core';
+import { localAddress } from './http';
 import { serverIdIn } from './identity';
 import { createTandemServer } from './server';
 import type { TandemServer, TandemServerOptions } from './server';
@@ -32,7 +33,7 @@ const LOCK_FILE = 'lock';
 /** Long enough for a server that is busy, short enough to wait for at a start. */
 const ANSWER_MS = 2000;
 const MAX_HEALTH_BYTES = 64 * 1024;
-/** How long a note that says its server is ending is waited for: many times what that takes. */
+/** How long a note that says its server is ending is waited for. While it is ending it says so again and again. */
 const ENDING_MS = 30_000;
 const LOOK_AGAIN_MS = 100;
 
@@ -153,7 +154,7 @@ const isEnding = ({ ending }: LockNote): boolean =>
  * may be at that port.
  */
 async function answerUnderOtherName(dataDir: string, note: LockNote): Promise<Answer> {
-  const address = `http://localhost:${note.port}`;
+  const address = localAddress(note.port);
   const answer = await whoAnswers(address);
   if (answer === null || answer === 'other' || answer === 'silent') return null;
   const id = await serverIdIn(dataDir);
@@ -170,7 +171,9 @@ async function assertGone(dataDir: string, found: FoundNote | null, ownPort?: nu
     const { note, text } = found;
     const here = note.host === hostname();
     if (note.port === ownPort || (here && (note.pid === process.pid || !isAlive(note.pid)))) return;
-    if (here && isEnding(note)) {
+    // Whatever the name in it: the number of its process may say nothing here, and a server that is
+    // ending has no port any more at which it could sign.
+    if (isEnding(note)) {
       await delay(LOOK_AGAIN_MS);
       found = await readNote(path);
       continue;
@@ -239,12 +242,31 @@ export async function startLocked(options: TandemServerOptions): Promise<TandemS
   };
   const close = async (): Promise<void> => {
     // Before the port closes: from then on a start would take the directory for free. Where this
-    // cannot be written, because the disk is full, the server ends all the same.
-    const ending = async (): Promise<void> => {
-      if (await isOurs()) await atomicWrite(path, JSON.stringify({ ...note, ending: Date.now() }));
+    // cannot be written, the server ends all the same.
+    const sayEnding = async (): Promise<void> => {
+      if (!(await isOurs())) return;
+      const text = JSON.stringify({ ...note, ending: Date.now() });
+      try {
+        await atomicWrite(path, text);
+      } catch {
+        // A full disk has no room for another file, and the note has all the room it needs: it only
+        // ever gets longer, and stays far within what a disk hands out at once.
+        const file = await open(path, 'r+');
+        await file.write(text, 0).finally(() => file.close());
+      }
     };
-    await ending().catch(() => undefined);
-    await server.close();
+    let said = sayEnding().catch(() => undefined);
+    await said;
+    // Many large projects on a slow disk take longer than a note is believed.
+    const again = setInterval(() => {
+      said = said.then(sayEnding).catch(() => undefined);
+    }, ENDING_MS / 3);
+    try {
+      await server.close();
+    } finally {
+      clearInterval(again);
+      await said;
+    }
     if (await isOurs()) await rm(path, { force: true });
   };
   let closing: Promise<void> | undefined;
