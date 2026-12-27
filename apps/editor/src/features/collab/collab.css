@@ -37,6 +37,11 @@
 .swatch-btn:hover {
   transform: scale(1.15);
 }
+/* Somebody else in the project has it. */
+.swatch-btn[aria-disabled='true'] {
+  opacity: 0.2;
+  transform: none;
+}
 /* The chosen colour wears a ring; the gap is the dialog's surface. */
 .swatch-btn[aria-pressed='true'] {
   box-shadow:

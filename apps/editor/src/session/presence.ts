@@ -145,6 +145,7 @@ export function readPresence(raw: unknown): PresenceState | null {
   const uploads = readUploads(raw.uploads);
   return {
     user,
+    ...(isNum(raw.since) && raw.since > 0 ? { since: raw.since } : {}),
     role,
     // Following someone seeks to their playhead, so it has to be a frame.
     playhead: isNum(raw.playhead) ? frame(raw.playhead) : 0,

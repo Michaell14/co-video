@@ -8,6 +8,7 @@ import {
   canComment,
   canEdit,
   canWriteDoc,
+  colorAmong,
   everyClip,
   fpsOf,
   framesToSeconds,
@@ -504,6 +505,10 @@ export class Session {
     there: (id) => !!this.store.get().assets[id]?.uploaded,
     say: (uploads) => this.setPresence({ uploads }),
   });
+  /** When this person came into the project, for the others: see `PresenceState.since`. */
+  private since = Date.now();
+  /** The people `takeColor` has gone by, and their colours. */
+  private colorsSeen = '';
   /** Assets the server is known to hold, to notice the moment it holds one more. */
   private readonly uploaded = new Set<string>();
   /**
@@ -600,6 +605,7 @@ export class Session {
     );
     this.presence = {
       user: this.meta.user,
+      since: this.since,
       role: this.meta.role,
       playhead: 0,
       playing: false,
@@ -959,6 +965,7 @@ export class Session {
       watchTaken(this),
       watchReplaced(this),
       this.media.subscribe(this.outgoing.look),
+      this.peers.subscribe(this.takeColor),
       useUI.subscribe((s, prev) => {
         if (s.preview !== prev.preview) this.pushProjectToPlayer();
         if (s.selection !== prev.selection) {
@@ -2423,11 +2430,38 @@ export class Session {
       name: name.trim() ? displayName(name) : this.meta.user.name,
       color: color ?? this.meta.user.color,
     };
-    setUser(user);
+    // The colour somebody has only here, because theirs was taken, is none they have chosen.
+    setUser({ ...user, color: color ?? getUser().color });
+    // Their other tabs go by the first of them, which is this one from now on.
+    if (color)
+      for (const p of this.peers.get())
+        if (p.user.id === user.id && p.since) this.since = Math.min(this.since, p.since - 1);
+    this.showUser(user);
+    this.colorsSeen = '';
+    this.takeColor();
+  }
+
+  private showUser(user: PresenceState['user']): void {
     this.setMeta({ user });
-    this.presence = { ...this.presence, user };
+    this.presence = { ...this.presence, user, since: this.since };
     this.announce();
   }
+
+  /** No two people in the project have the same colour while another one is free: see `colorAmong`. */
+  private readonly takeColor = (): void => {
+    const { user } = this.meta;
+    // Somebody who has just gone is still shown, and may be back in a moment.
+    const others = [...this.peers.get(), ...this.departed.get()].map((p) => ({
+      ...p.user,
+      since: p.since ?? 0,
+    }));
+    // They move their pointers and playheads many times a second, and none of that is about this.
+    const seen = others.map((o) => `${o.id} ${o.color} ${o.since}`).join();
+    if (seen === this.colorsSeen) return;
+    this.colorsSeen = seen;
+    const color = colorAmong({ ...user, since: this.since }, others);
+    if (color !== user.color) this.showUser({ ...user, color });
+  };
 
   /**
    * Put another project in the place of the open one: a version brought back, a project file

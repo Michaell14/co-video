@@ -546,6 +546,11 @@ The server meters presence and passes over an update that comes too soon after t
 notice to its sender. The state it passed over may be the one a gesture ended on, so the session
 announces its state once more a second after such a notice.
 
+A person says their colour in their presence and is drawn in it by everybody, so all screens agree without
+asking each other. Each client looks after its own (`Session.takeColor`, `colorAmong` in the core): whoever
+came first by `since` keeps theirs, and whoever comes to somebody with a colour like their own takes one
+that is free. What they have chosen for themselves stays in the browser for the next project.
+
 ### Comments
 
 Comments live in a second document so that a **commenter** can write there while the project

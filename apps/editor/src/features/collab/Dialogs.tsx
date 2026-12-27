@@ -1,15 +1,15 @@
 import { History, RotateCcw, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { canEdit, initials, USER_COLORS, type VersionInfo } from '@tandem/core';
+import { canEdit, initials, isAlike, USER_COLORS, type VersionInfo } from '@tandem/core';
 
 import { isHosted } from '../../session/api';
-import { useServerName, useSession, useSessionMeta } from '../../session/hooks';
+import { usePeers, useServerName, useSession, useSessionMeta } from '../../session/hooks';
 import { typedName } from '../../session/registry';
 import { cannotReach, whyFailed } from '../../session/serverName';
 import { projectOfVersion } from '../../session/whole';
 import { refuseEdit } from '../../state/access';
 import { confirm } from '../../ui/confirm';
-import { Button, Dialog, TextField, toast } from '../../ui/core';
+import { Button, Dialog, TextField, tip, toast } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
 import { namesIn, othersHere } from './people';
 import './collab.css';
@@ -275,6 +275,9 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
   // A name that was made up for them stands in the field as an example, and goes as they type.
   const [name, setName] = useState(() => typedName() ?? '');
   const [color, setColor] = useState(meta.user.color);
+  // Whoever came first keeps their colour, so one that somebody else has is not to be had.
+  const others = usePeers().filter((p) => p.user.id !== meta.user.id);
+  const takenBy = (c: string) => others.find((p) => isAlike(p.user.color, c))?.user.name;
   const save = (): void => {
     session.renameUser(name, color);
     onClose();
@@ -311,16 +314,21 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
           />
         </div>
         <div className="swatches">
-          {USER_COLORS.map((c) => (
-            <button
-              key={c}
-              aria-label={`Colour ${c}`}
-              aria-pressed={c === color}
-              onClick={() => setColor(c)}
-              className="swatch-btn"
-              style={{ background: c }}
-            />
-          ))}
+          {USER_COLORS.map((c) => {
+            const who = c === color ? undefined : takenBy(c);
+            return (
+              <button
+                key={c}
+                aria-label={`Colour ${c}`}
+                aria-pressed={c === color}
+                aria-disabled={!!who}
+                onClick={() => !who && setColor(c)}
+                className="swatch-btn"
+                style={{ background: c }}
+                {...(who && tip(`${who} has this colour`))}
+              />
+            );
+          })}
         </div>
         <p className="form__hint" style={{ margin: 0 }}>
           This is how collaborators see your cursor, playhead and comments. It is stored in this browser only

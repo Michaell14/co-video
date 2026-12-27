@@ -386,6 +386,8 @@ at the same time.
   deletes the compound clip you have open, you are back on the main timeline and a notice says why.
   Someone whose connection drops stays in the row of faces, faded, for a quarter of a minute, and is
   followed on when they are back within that time
+- Everyone has a colour of their own, the same on every screen. Whoever comes to somebody with the same
+  one gets another that is free, and more than ten people share
 - What someone else does to the clip you are dragging, have selected or are typing in is said in a
   notice: who removed it, put it into a compound clip or took it apart, with **Show** where there is
   something to go to. A drag of it ends
