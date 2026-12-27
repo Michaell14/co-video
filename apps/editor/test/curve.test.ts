@@ -5,6 +5,7 @@ import {
   CURVES,
   dotOf,
   dragHandle,
+  groupAtMark,
   groupsOf,
   handlesOf,
   hasCurve,
@@ -56,6 +57,15 @@ describe('which keyframes the curve is of', () => {
     expect(about(clip, 50, 'Position')).toEqual(['x 40-80']);
     expect(about(clip, 50, 'Opacity')).toEqual(['opacity 20-40']);
     expect(about(clip, 50, 'Rotation')).toEqual([]);
+  });
+
+  it('are those that end at a mark where nothing begins, when they are asked for there', () => {
+    expect(groupAtMark(clip, 10)).toBeNull();
+    // Position goes on from here, opacity only ends.
+    expect(groupAtMark(clip, 40)).toBeNull();
+    expect(groupAtMark(clip, 60)).toBe('Position');
+    const late = title({ x: [key(10, 0), key(60, 1)], opacity: [key(10, 0), key(40, 1)] });
+    expect(about(late, 40, groupAtMark(late, 40))).toEqual(['opacity 10-40']);
   });
 
   it('do not begin at a last keyframe, nor lie outside the clip, nor belong to what is gone', () => {

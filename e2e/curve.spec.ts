@@ -86,8 +86,10 @@ test.describe('the curve between two keyframes', () => {
     // One line at the foot of the panel until somebody wants it, in sight however long the panel is.
     await expect(head(page)).toBeInViewport({ ratio: 1 });
     await expect(head(page)).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('button', { name: 'Use for all' })).toHaveCount(0);
     await head(page).click();
     await expect(graph(page)).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('button', { name: 'Use for all' })).toBeVisible();
     await expect(graph(page)).toHaveAccessibleName('Curve from 00:00:00:10 to 00:00:01:10: Ease in-out');
     await expect(ready(page, 'Ease in-out')).toHaveAttribute('aria-pressed', 'true');
 
@@ -238,6 +240,14 @@ test.describe('the curve between two keyframes', () => {
     // Going to another keyframe shows the way that begins there.
     await mark(id, 10).click();
     await expect(graph(page)).toHaveAccessibleName(/^Curve from 00:00:00:10 to 00:00:01:10/);
+
+    // Where one property only ends and another goes on its way, it is about the one that ends.
+    await animate(page, id, { ...MOVES, x: [MOVES.x[0], MOVES.x[2]] });
+    await mark(id, 40).click({ button: 'right' });
+    await menuEntry(page, 'Shape the curve…').click();
+    await expect(graph(page)).toHaveAccessibleName(/^Curve from 00:00:00:10 to 00:00:01:10/);
+    await animate(page, id);
+    await mark(id, 10).click();
 
     // From the diamond of one property it is about that one.
     const diamond = page.getByRole('button', { name: 'Toggle keyframe for Opacity' });

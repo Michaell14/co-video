@@ -13,6 +13,10 @@
 .kfcurve .section {
   border-bottom: none;
 }
+/* What every keyframe would take over has to be in sight. */
+.kfcurve .section[data-collapsed='true'] .section__actions {
+  display: none;
+}
 /* Whatever the keyboard goes to in the rows above comes to lie clear of it, and not underneath. */
 .insp:has(.kfcurve) {
   scroll-padding-bottom: 33px;

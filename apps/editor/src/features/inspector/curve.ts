@@ -124,6 +124,17 @@ export function stretchesAt(clip: Clip, at: number, group: string | null): Stret
   return from ? all.filter((s) => s.t === from.t && away(s) === away(from)) : [];
 }
 
+/**
+ * What to choose where the curve was asked for at one mark of a clip. Mostly nothing: what begins there is
+ * what the panel shows. Where a property only ends there it is that one, and not another that is on its way.
+ */
+export function groupAtMark(clip: Clip, t: number): string | null {
+  const all = stretchesOf(clip);
+  if (all.some((s) => s.t === t)) return null;
+  const ends = all.find((s) => s.to === t);
+  return ends ? groupOf(ends.path) : null;
+}
+
 /** What can be chosen of the clips: everything that begins at the mark, or one property alone. */
 export function groupsOf(clips: readonly Clip[]): { group: string; name: string }[] {
   const found = new Map<string, { clip: Clip; paths: Set<string> }>();
