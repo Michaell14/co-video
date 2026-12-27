@@ -113,6 +113,8 @@ describe('a disk without any room left', () => {
     expect(await refused.json()).toEqual({ error: 'the server is out of disk space' });
     expect(onNoRoom).toHaveBeenCalledTimes(1);
     expect(said).not.toHaveBeenCalled();
+    // And nothing stays of the project that was not made.
+    expect(await readdir(join(dataDir, 'projects'))).toEqual([]);
   });
 
   it('gets some from media that nothing needs, although what is found out about them cannot be noted', async () => {

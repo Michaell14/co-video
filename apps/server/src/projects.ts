@@ -10,7 +10,8 @@
  * one are still signed for it), and whoever comes back with such a link is told what happened
  * instead of "not found".
  */
-import { mkdir, readdir, rm, stat } from 'node:fs/promises';
+import type { Stats } from 'node:fs';
+import { mkdir, readdir, rm, rmdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { newProjectId, PROJECT_DELETED } from '@tandem/core';
 import { HttpError } from './http';
@@ -141,7 +142,13 @@ export class ProjectStore {
         await this.assertThere();
         throw err;
       }
-      await atomicWrite(this.metaPath(id), JSON.stringify(meta));
+      try {
+        await atomicWrite(this.metaPath(id), JSON.stringify(meta));
+      } catch (err) {
+        // Nobody will ever hear of this one.
+        await rmdir(this.dir(id)).catch(() => undefined);
+        throw err;
+      }
       return { id, meta };
     }
     throw new Error('could not allocate a project id');
@@ -149,22 +156,35 @@ export class ProjectStore {
 
   private async readMeta(id: string): Promise<ProjectMeta | null> {
     if (this.deleted.has(id)) return null;
-    const raw = await readFileIfExists(this.metaPath(id));
+    let raw = await readFileIfExists(this.metaPath(id));
+    let folder: Stats | null = null;
     if (!raw) {
       await this.assertThere();
-      return null;
+      folder = await stat(this.dir(id)).catch((err: unknown) => {
+        if (isNotFound(err)) return null;
+        throw err;
+      });
+      if (!folder) return null;
+      // Once more, as all of it may have been away a moment ago.
+      raw = await readFileIfExists(this.metaPath(id));
     }
     let parsed: Partial<ProjectMeta> = {};
     try {
-      parsed = (JSON.parse(raw.toString('utf8')) ?? {}) as Partial<ProjectMeta>;
+      parsed = (JSON.parse(raw?.toString('utf8') ?? '{}') ?? {}) as Partial<ProjectMeta>;
     } catch {
-      // Damaged. A name and two times are no reason to keep people from the project itself. What
-      // the file was last written at has to do for the times, and the next change writes it anew.
+      // Damaged. A name and two times are no reason to keep people from the project itself, and
+      // neither is a file that is missing. What the file was last written at has to do for the
+      // times, or what its folder was made at, and the next change writes it anew.
     }
-    const createdAt =
-      typeof parsed.createdAt === 'number'
-        ? parsed.createdAt
-        : Math.round((await stat(this.metaPath(id))).mtimeMs);
+    let { createdAt } = parsed;
+    if (typeof createdAt !== 'number') {
+      createdAt = Math.round(
+        raw || !folder
+          ? (await stat(this.metaPath(id))).mtimeMs
+          : // Not every file system knows it.
+            folder.birthtimeMs || folder.mtimeMs,
+      );
+    }
     return {
       createdAt,
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : createdAt,

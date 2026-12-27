@@ -276,8 +276,8 @@ whose file is damaged is not handed out (`500`), as restoring it would put a pro
 place of the one there is. A `versions.json` that is damaged is kept as `versions.json.damaged-<ms>` and
 made anew from what can still be read of it and from the files under `versions/`. Those it no longer names
 are listed as "Recovered version", with the time of the file, and are never pruned. One that is missing
-while there are versions counts as damaged. A damaged `meta.json` counts as one without a name, and the next
-change to the project writes it anew.
+while there are versions counts as damaged. So does a `meta.json` that is missing, and a damaged one counts
+as one without a name, which the next change to the project writes anew.
 
 **Media.** `PUT` appends the body to `<assetId>.part` if `Upload-Offset` equals the bytes already stored
 (otherwise `409` with the real offset), and renames it to `<assetId>` once `Upload-Length` bytes are there.

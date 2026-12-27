@@ -374,13 +374,14 @@ describe('a damaged meta.json', () => {
     ['cut short', '{"createdAt":17'],
     ['nothing', 'null'],
     ['full of zeros', '\0'.repeat(60)],
+    ['not there', null],
   ])('keeps nobody from the project: one that is %s', async (_, text) => {
     const { api, dataDir } = await start();
     const project = await api.createProject('A film');
     const dir = join(dataDir, 'projects', project.id);
     const path = join(dir, 'meta.json');
-    await writeFile(path, text);
-    const written = Math.round((await stat(path)).mtimeMs);
+    await (text === null ? rm(path) : writeFile(path, text));
+    const written = Math.round(text === null ? (await stat(dir)).birthtimeMs : (await stat(path)).mtimeMs);
 
     const info = await api.fetch(`/api/projects/${project.id}`, { token: project.token });
     expect(info.status).toBe(200);
