@@ -162,6 +162,17 @@ describe('recording into the project', () => {
     expect(s.files).toHaveLength(2);
   });
 
+  it('is not begun any more when the sharing was stopped during the countdown', async () => {
+    const s = host();
+    const open = await openRecording(s, { screen: true });
+    if ('said' in open) throw new Error(open.said);
+    running!.onEnd!({ ...EMPTY, said: ['The screen is not shared any more, so nothing was recorded.'] });
+    open.begin({ frame: 0 });
+    expect((await open.kept)!.said).toBe('The screen is not shared any more, so nothing was recorded.');
+    expect(running!.begun).toBe(false);
+    expect(atStake()).not.toContain('recording');
+  });
+
   it('says why there is none', async () => {
     refuse = 'Nothing was shared, so nothing is recorded.';
     expect(await openRecording(host(), { screen: true })).toEqual({ said: refuse });

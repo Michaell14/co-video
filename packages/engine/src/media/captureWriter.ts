@@ -480,6 +480,7 @@ export class CaptureWriter {
     await this.lookForRoom();
     await Promise.all(this.parts.filter((p) => !p.over).map((p) => p.begin(at)));
     await this.note();
+    if (this.parts.every((p) => p.over)) return this.end('nothing');
     let n = 0;
     this.ticks = setInterval(() => void this.tick(++n), 200);
   }

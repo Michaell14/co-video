@@ -184,6 +184,8 @@ export async function openRecording(
     recording,
     kept,
     begin({ frame }) {
+      // It can be over already: the sharing was stopped during a countdown.
+      if (ending) return;
       at = { seq: s.store.looking(), frame };
       leave = guardLeaving(() => 'recording');
       recording.begin();

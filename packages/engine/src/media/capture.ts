@@ -306,14 +306,27 @@ export class Recording {
       if (!this.asked) this.onNow?.(data.now);
     } else if ('gone' in data) {
       this.live = this.live.filter((k) => k !== data.gone);
-      if (!this.begun)
-        this.missing.push({ kind: data.gone, said: `${CALLED[data.gone]} is not there any more.` });
-      else if (data.gone !== 'screen' && this.live.length) {
+      if (!this.begun) {
+        // During a countdown. Without the screen there is nothing to begin with, the rest is only missing.
+        if (data.gone === 'screen' || !this.live.length) this.nothing();
+        else this.missing.push({ kind: data.gone, said: `${CALLED[data.gone]} is not there any more.` });
+      } else if (data.gone !== 'screen' && this.live.length) {
         this.goneAt.push({ kind: data.gone, seconds: this.seconds });
         const what = data.broke ? 'could not be recorded any further' : 'is not there any more';
         this.onGone?.(data.gone, `${CALLED[data.gone]} ${what}. The rest is recorded on.`);
       }
     } else if ('over' in data) void this.finish(data.over.end, data.over.parts);
+  }
+
+  /** It was over before it was begun. */
+  private nothing(): void {
+    const said = [
+      this.tracks.has('screen')
+        ? 'The screen is not shared any more, so nothing was recorded.'
+        : 'What was to be recorded is not there any more.',
+    ];
+    this.handOver({ id: this.id, files: [], seconds: 0, said });
+    void this.cancel();
   }
 
   /** The worker broke. What it had written is on the device, and is mended like after a crash. */

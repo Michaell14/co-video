@@ -285,6 +285,25 @@ test('a camera that is pulled out ends its own file, and the end of the sharing 
   expect(new Set(r.lights)).toEqual(new Set(['ended']));
 });
 
+test('a screen that is not shared any more before it was begun leaves nothing', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const { lab, rec } = window as any;
+    const { stream } = rec.share(320, 180, () => true);
+    const it = await lab.engine.Recording.open({ screen: true, microphone: true });
+    const ended = new Promise<any>((r) => (it.onEnd = r));
+    stream.getVideoTracks()[0].stop();
+    const done = await ended;
+    it.begin();
+    await rec.wait(300);
+    return { done, left: await lab.engine.leftBehind(), again: (await it.stop()).files };
+  });
+  expect(r.done).toMatchObject({
+    ...{ files: [], seconds: 0, said: ['The screen is not shared any more, so nothing was recorded.'] },
+  });
+  expect(r.left).toEqual([]);
+  expect(r.again).toEqual([]);
+});
+
 test('a browser that crashes costs seconds, and the rest is found again', async ({ page, context }) => {
   const lost = await context.newPage();
   await prepare(lost);
