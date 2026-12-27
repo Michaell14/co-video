@@ -39,6 +39,16 @@
   flex: none;
   border-bottom: 1px solid var(--line-1);
 }
+.tl__toolbar > * {
+  flex: none;
+}
+.tl__toolbar > .tl__room {
+  flex: 1 1 0;
+}
+.tl__zoom {
+  display: flex;
+  width: 110px;
+}
 .tl__tools {
   display: flex;
   gap: 1px;

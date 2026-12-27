@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { dockTab, noReloads, trackErrors } from './helpers';
+import { dockTab, noReloads, submenu, trackErrors } from './helpers';
 
 /**
  * Where the panels stand in windows of all sizes, for films of both kinds; the splitters between
@@ -380,14 +380,21 @@ test.describe('the picture', () => {
     expect(upright.Viewer.height).toBeGreaterThan(590);
 
     // The whole height is a choice, made where it does something, and kept.
-    await page.getByRole('button', { name: 'View options' }).click();
+    const overPicture = async () => {
+      const more = page.getByRole('button', { name: 'More viewer controls' });
+      if (await more.isVisible()) {
+        await more.click();
+        await submenu(page, 'Show over the picture');
+      } else await page.getByRole('button', { name: 'View options' }).click();
+    };
+    await overPicture();
     const whole = page.getByRole('menuitemcheckbox', { name: 'Whole height for the picture' });
     await expect(whole).toHaveAttribute('aria-checked', 'true');
     await whole.click();
     await expect(page.locator('.app')).toHaveAttribute('data-form', 'three');
     expect((await settled(page)).picture.height).toBeLessThan(upright.picture.height);
     await resize(1920, 1080);
-    await page.getByRole('button', { name: 'View options' }).click();
+    await overPicture();
     await expect(page.getByRole('menuitemcheckbox', { name: 'Safe areas' })).toBeVisible();
     await expect(whole).toHaveCount(0);
     expect(await tandem(page, (t) => t.session.player.getState().playing)).toBe(true);

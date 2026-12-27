@@ -139,7 +139,7 @@ test.describe('timeline', () => {
     await expect.poll(names).toEqual(['Titles']);
 
     // The narrowest a viewer gets: the panel beside it has been made as wide as it goes. The timecode
-    // is there, and what plays, goes from edit to edit and chooses the view. Nothing overlaps or
+    // is there, and what plays it, the menu with the rest and the whole screen. Nothing overlaps or
     // leaves the bar.
     await page.setViewportSize({ width: 640, height: 720 });
     await page.evaluate(() =>
@@ -167,7 +167,7 @@ test.describe('timeline', () => {
         outside: rects.filter((b) => b.left < r.left || b.right > r.right).length,
       };
     });
-    expect(bar).toEqual({ buttons: 6, clashes: 0, outside: 0 });
+    expect(bar).toEqual({ buttons: 4, clashes: 0, outside: 0 });
   });
 
   test('the timecode and the speed are whole beside the buttons, in every workspace of a small window', async ({

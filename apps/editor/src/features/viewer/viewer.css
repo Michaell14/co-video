@@ -589,63 +589,46 @@ textarea.title-edit::selection {
   gap: 2px;
   min-width: 0;
 }
+:is(.transport__left, .transport__right, .transport__center) > * {
+  flex: none;
+}
 .transport__left {
   gap: 8px;
-  overflow: hidden;
 }
-.transport__right {
-  justify-content: flex-end;
+/* What runs over at the left is not counted as running over, so nothing is pushed there. */
+.transport__right::before {
+  content: '';
+  flex: 1 1 0;
 }
-/* How fast it goes is said in the place of the length where there is no room for both. */
+/* The buttons are in the middle under the picture, whatever stands at the sides. With only the timecode,
+   the menu and Full screen left there, each side has at least what it needs (`Transport.tsx`). */
+.transport[data-out~='2'] {
+  grid-template-columns: minmax(min-content, 1fr) auto minmax(min-content, 1fr);
+}
+/* How fast it goes is said in the place of the length where there is no room for both, and under the
+   timecode where the length has gone. No button moves for it, and it is not measured. */
 @container (max-width: 760px) {
   .transport__left:has(.badge) .transport__dur {
     display: none;
   }
 }
-@container (max-width: 640px) {
-  .transport__dur,
-  .transport .vol {
-    display: none;
-  }
+.transport[data-measuring] .badge {
+  display: none;
 }
-@container (max-width: 500px) {
-  .transport__right > .btn {
-    display: none;
-  }
+/* Nor is the slider, which may be on its way out or in. */
+.transport[data-measuring] .vol__slider {
+  position: absolute;
 }
-/* No room for the speed beside the timecode either: it stands under it, and no button moves. */
-@container (max-width: 560px) {
-  .transport__left:has(.badge) {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0;
-  }
-  .transport__left:has(.badge) .tc {
-    height: 20px;
-  }
-  .transport__left .badge {
-    margin-left: 6px;
-  }
+.transport[data-out~='1'] .transport__left:has(.badge) {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
 }
-/* With the buttons in the middle there is no room for a whole timecode beside them, as in the Colour
-   workspace of a small window. It takes what it needs, and the buttons stand between it and the end. */
-@container (max-width: 460px) {
-  .transport {
-    grid-template-columns: minmax(0, max-content) max-content auto;
-    justify-content: space-between;
-  }
+.transport[data-out~='1'] .transport__left:has(.badge) .tc {
+  height: 20px;
 }
-/* Narrower still, as beside an upright film: the two ends of the film are a key or a press on the ruler
-   away. The timecode is read all the time, and what is chosen for the view can be chosen nowhere else. */
-@container (max-width: 395px) {
-  .transport .t-ends {
-    display: none;
-  }
-}
-@container (max-width: 335px) {
-  .transport .t-loop {
-    display: none;
-  }
+.transport[data-out~='1'] .transport__left .badge {
+  margin-left: 6px;
 }
 .tc {
   /* Eleven characters of timecode, and a little room for a "+" or "−" typed in front. */

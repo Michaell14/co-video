@@ -1,6 +1,7 @@
 import {
   ArrowDownUp,
   AudioLines,
+  Ellipsis,
   Eye,
   EyeOff,
   Film,
@@ -69,8 +70,10 @@ import {
   type SeqLevel,
 } from '../../state/ui';
 import { BOTTOM_ALREADY, clipFirst, lastTrack, NO_RANGE, TOP_ALREADY, whyNoEdit } from '../../state/why';
+import { leftOut, useBar } from '../../ui/bar';
 import {
   IconButton,
+  MenuButton,
   openContextMenu,
   Popover,
   Slider,
@@ -83,6 +86,7 @@ import {
   cx,
   hideTip,
   isMac,
+  type MenuEntry,
 } from '../../ui/core';
 import { useDrag } from '../../ui/dnd';
 import { CloseGap } from '../../ui/icons';
@@ -349,6 +353,23 @@ function inView(frames: number, settings: Project['settings']): string {
   return seconds < 90 ? count(Math.round(seconds), 'second') : count(Math.round(seconds / 60), 'minute');
 }
 
+/** What the row of the tools gives up in a narrow window, first things first. */
+const GOES = {
+  /** The slider. Its two buttons and Fit stay. */
+  slider: 1,
+  /** What puts something on the timeline: that is in `More tools` then, like all that goes after it. */
+  add: 2,
+  /** How the tools work. */
+  ways: 3,
+  /** What the zoom has besides the wheel and the keys. */
+  zoom: 4,
+  /**
+   * How loud a recording is, and the lines between the groups. That it is made and for how long stays, with
+   * the way to stop it.
+   */
+  meter: 5,
+} as const;
+
 const Toolbar = memo(function Toolbar() {
   const refused = useWhyNoEdit();
   const editable = refused === null;
@@ -370,8 +391,49 @@ const Toolbar = memo(function Toolbar() {
   useEffect(() => {
     if (!editable && (tool === 'blade' || tool === 'slip')) set({ tool: 'select' });
   }, [editable, tool, set]);
+  // Whoever is being recorded sees that they are, and the way to stop it, at every width.
+  const recording = useUI((s) => !!s.recording);
+  const bar = useRef<HTMLDivElement>(null);
+  useBar(bar, 5, String(recording));
+  const more = (): MenuEntry[] => [
+    { label: 'Add marker', keys: 'm', off: refused, onSelect: () => cmd.addMarker() },
+    { label: 'Add text', keys: 't', off: refused, onSelect: () => cmd.addTitle() },
+    !recording && {
+      label: 'Record voiceover',
+      keys: 'shift+r',
+      off: refused,
+      onSelect: () => void cmd.toggleVoiceover(),
+    },
+    ...(leftOut(bar.current, GOES.ways)
+      ? ([
+          'separator',
+          { label: 'Snapping', keys: 'n', checked: snapping, onSelect: () => set({ snapping: !snapping }) },
+          {
+            label: 'Ripple editing',
+            keys: 'r',
+            checked: ripple,
+            off: refused,
+            onSelect: () => set({ rippleMode: !ripple }),
+          },
+          {
+            label: 'Linked selection',
+            keys: 'mod+shift+l',
+            checked: linked,
+            onSelect: () => set({ linkedSelection: !linked }),
+          },
+        ] satisfies MenuEntry[])
+      : []),
+    ...(leftOut(bar.current, GOES.zoom)
+      ? ([
+          'separator',
+          { label: 'Zoom out', keys: 'minus', onSelect: () => cmd.zoom(1 / 1.4) },
+          { label: 'Zoom in', keys: 'equal', onSelect: () => cmd.zoom(1.4) },
+          { label: 'Fit timeline', keys: 'shift+z', onSelect: () => cmd.zoomFit() },
+        ] satisfies MenuEntry[])
+      : []),
+  ];
   return (
-    <div className="tl__toolbar">
+    <div className="tl__toolbar" ref={bar}>
       <div className="tl__tools">
         <IconButton
           label="Selection tool"
@@ -413,7 +475,7 @@ const Toolbar = memo(function Toolbar() {
           <Hand />
         </IconButton>
       </div>
-      <div className="topbar__sep" />
+      <div className="topbar__sep" data-goes={GOES.meter} />
       <IconButton
         label="Split at playhead"
         keys="mod+b"
@@ -442,9 +504,10 @@ const Toolbar = memo(function Toolbar() {
       >
         <CloseGap />
       </IconButton>
-      <div className="topbar__sep" />
+      <div className="topbar__sep" data-goes={GOES.ways} />
       <IconButton
         label="Snapping"
+        data-goes={GOES.ways}
         keys="n"
         tipPlace="top"
         active={snapping}
@@ -454,6 +517,7 @@ const Toolbar = memo(function Toolbar() {
       </IconButton>
       <IconButton
         label="Ripple editing"
+        data-goes={GOES.ways}
         hint="Close gaps: what follows moves along when you trim or delete"
         keys="r"
         tipPlace="top"
@@ -465,6 +529,7 @@ const Toolbar = memo(function Toolbar() {
       </IconButton>
       <IconButton
         label="Linked selection"
+        data-goes={GOES.ways}
         keys="mod+shift+l"
         tipPlace="top"
         active={linked}
@@ -472,19 +537,42 @@ const Toolbar = memo(function Toolbar() {
       >
         <Link2 />
       </IconButton>
-      <div className="topbar__sep" />
-      <IconButton label="Add marker" keys="m" tipPlace="top" off={refused} onClick={() => cmd.addMarker()}>
+      <div className="topbar__sep" data-goes={GOES.meter} />
+      <IconButton
+        label="Add marker"
+        keys="m"
+        tipPlace="top"
+        data-goes={GOES.add}
+        off={refused}
+        onClick={() => cmd.addMarker()}
+      >
         <Flag />
       </IconButton>
-      <IconButton label="Add text" keys="t" tipPlace="top" off={refused} onClick={() => cmd.addTitle()}>
+      <IconButton
+        label="Add text"
+        keys="t"
+        tipPlace="top"
+        data-goes={GOES.add}
+        off={refused}
+        onClick={() => cmd.addTitle()}
+      >
         <Type />
       </IconButton>
       <VoiceoverButton refused={refused} />
-      <div style={{ flex: 1 }} />
-      <IconButton label="Zoom out" keys="minus" tipPlace="top" onClick={() => cmd.zoom(1 / 1.4)}>
+      <MenuButton className="icon-btn" label="More tools" data-comes={GOES.add} items={more}>
+        <Ellipsis />
+      </MenuButton>
+      <div className="tl__room" />
+      <IconButton
+        label="Zoom out"
+        keys="minus"
+        tipPlace="top"
+        data-goes={GOES.zoom}
+        onClick={() => cmd.zoom(1 / 1.4)}
+      >
         <ZoomOut />
       </IconButton>
-      <div style={{ width: 110, display: 'flex' }}>
+      <div className="tl__zoom" data-goes={GOES.slider}>
         <Slider
           value={Math.log(ppf)}
           min={lo}
@@ -497,10 +585,22 @@ const Toolbar = memo(function Toolbar() {
           }}
         />
       </div>
-      <IconButton label="Zoom in" keys="equal" tipPlace="top" onClick={() => cmd.zoom(1.4)}>
+      <IconButton
+        label="Zoom in"
+        keys="equal"
+        tipPlace="top"
+        data-goes={GOES.zoom}
+        onClick={() => cmd.zoom(1.4)}
+      >
         <ZoomIn />
       </IconButton>
-      <IconButton label="Fit timeline" keys="shift+z" tipPlace="top" onClick={() => cmd.zoomFit()}>
+      <IconButton
+        label="Fit timeline"
+        keys="shift+z"
+        tipPlace="top"
+        data-goes={GOES.zoom}
+        onClick={() => cmd.zoomFit()}
+      >
         <Maximize2 />
       </IconButton>
     </div>
@@ -1412,6 +1512,7 @@ function VoiceoverButton({ refused }: { refused: string | null }) {
         label="Record voiceover"
         keys="shift+r"
         tipPlace="top"
+        data-goes={GOES.add}
         off={refused}
         onClick={() => void cmd.toggleVoiceover()}
       >
@@ -1431,7 +1532,7 @@ function VoiceoverButton({ refused }: { refused: string | null }) {
       <span className="mono">
         {Math.floor(secs / 60)}:{String(secs % 60).padStart(2, '0')}
       </span>
-      <span className="rec__meter">
+      <span className="rec__meter" data-goes={GOES.meter}>
         <i ref={level} />
       </span>
     </button>

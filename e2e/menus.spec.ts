@@ -182,6 +182,19 @@ test('every menu stands whole in a small window, and so does every one it leads 
     await expect(page.getByRole('menuitemradio', { checked: true }), name).toHaveCount(choices ? 1 : 0);
     await lookThrough(page, name);
   }
+
+  // And these are the menus of what a small window has no room for. Words that say something is wrong
+  // take the room of the buttons there.
+  await inPage(page, (t) => t.session.setMeta({ shared: true, status: 'offline' }));
+  for (const [bar, name, width, height] of [
+    ['.topbar', 'More', 640, 500],
+    ['.transport', 'More viewer controls', 720, 500],
+    ['.tl__toolbar', 'More tools', 480, 700],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.locator(bar).getByRole('button', { name, exact: true }).click();
+    await lookThrough(page, name);
+  }
   expect(problems(errors)).toEqual([]);
 });
 

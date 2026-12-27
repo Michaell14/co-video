@@ -173,6 +173,52 @@
   height: 13px;
 }
 
+/* ──────────────────────────────────────────────────────────────── bars ── */
+/* What a bar gives up where it is too narrow, and what comes for it: see `ui/bar.ts`. */
+[data-out~='1'] [data-goes='1'],
+[data-out~='2'] [data-goes='2'],
+[data-out~='3'] [data-goes='3'],
+[data-out~='4'] [data-goes='4'],
+[data-out~='5'] [data-goes='5'],
+[data-out~='6'] [data-goes='6'],
+[data-out~='7'] [data-goes='7'],
+[data-out~='8'] [data-goes='8'],
+[data-out~='9'] [data-goes='9'],
+[data-out~='10'] [data-goes='10'],
+[data-out]:not([data-out~='1']) [data-comes='1'],
+[data-out]:not([data-out~='2']) [data-comes='2'],
+[data-out]:not([data-out~='3']) [data-comes='3'],
+[data-out]:not([data-out~='4']) [data-comes='4'],
+[data-out]:not([data-out~='5']) [data-comes='5'],
+[data-out]:not([data-out~='6']) [data-comes='6'],
+[data-out]:not([data-out~='7']) [data-comes='7'],
+[data-out]:not([data-out~='8']) [data-comes='8'],
+[data-out]:not([data-out~='9']) [data-comes='9'],
+[data-out]:not([data-out~='10']) [data-comes='10'] {
+  display: none;
+}
+/* Words that are gone are still the name of what they stood on. */
+[data-out~='1'] [data-words='1'],
+[data-out~='2'] [data-words='2'],
+[data-out~='3'] [data-words='3'],
+[data-out~='4'] [data-words='4'],
+[data-out~='5'] [data-words='5'],
+[data-out~='6'] [data-words='6'],
+[data-out~='7'] [data-words='7'],
+[data-out~='8'] [data-words='8'],
+[data-out~='9'] [data-words='9'],
+[data-out~='10'] [data-words='10'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+[data-measuring] .seg__thumb {
+  display: none;
+}
+
 /* ──────────────────────────────────────────────────────────── tooltips ── */
 .tooltip {
   position: fixed;
@@ -676,6 +722,12 @@
   display: grid;
   place-items: center;
   width: 14px;
+  flex: none;
+}
+.menu-item__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
   flex: none;
 }
 /* The mark of the chosen entry is the one accent in a menu. */

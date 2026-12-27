@@ -212,27 +212,40 @@ function watchTip(anchor: Element, arrived: boolean, why = false): void {
   };
 }
 
+/** The same, only while `asks` says of the element that it has something to add to what is seen. */
+export function tipWhen(
+  asks: (el: Element) => boolean,
+  text: ReactNode,
+  keys?: string,
+  place: 'top' | 'bottom' = 'bottom',
+) {
+  const t = tip(text, keys, place);
+  return {
+    ...t,
+    onPointerEnter: (e: React.PointerEvent) => {
+      if (asks(e.currentTarget)) t.onPointerEnter(e);
+    },
+    onFocusCapture: (e: React.FocusEvent) => {
+      if (asks(e.currentTarget)) t.onFocusCapture(e);
+    },
+  };
+}
+
 /**
  * The same for a text that is cut off where there is no room for all of it: it shows the whole of it
  * then, and nothing where it can all be read. `inside` finds the element that is cut in one that holds
  * more than that.
  */
-export function whenCut(text: string, place: 'top' | 'bottom' = 'bottom', inside?: string) {
-  const t = tip(text, undefined, place);
-  const cut = (el: Element): boolean => {
-    const of = inside ? el.querySelector(inside) : el;
-    return !!of && of.scrollWidth > of.clientWidth;
-  };
-  return {
-    ...t,
-    onPointerEnter: (e: React.PointerEvent) => {
-      if (cut(e.currentTarget)) t.onPointerEnter(e);
+export const whenCut = (text: string, place: 'top' | 'bottom' = 'bottom', inside?: string) =>
+  tipWhen(
+    (el) => {
+      const of = inside ? el.querySelector(inside) : el;
+      return !!of && of.scrollWidth > of.clientWidth;
     },
-    onFocusCapture: (e: React.FocusEvent) => {
-      if (cut(e.currentTarget)) t.onFocusCapture(e);
-    },
-  };
-}
+    text,
+    undefined,
+    place,
+  );
 
 /** Hide any visible tooltip (call from your own pointer-down handler when it replaces the tip's). */
 export function hideTip(): void {
@@ -1264,6 +1277,8 @@ export interface MenuItemEntry {
   radio?: boolean;
   /** The submenu it leads to. There is one level: none of these leads on. */
   items?: MenuEntry[] | (() => MenuEntry[]);
+  /** The colour of the person it is about. */
+  dot?: string;
 }
 
 export type MenuEntry =
@@ -1522,7 +1537,7 @@ function MenuItem({
   marks: boolean;
   open: boolean;
 }) {
-  const { label, keys, off, danger, checked, radio, items, onSelect } = entry;
+  const { label, keys, off, danger, checked, radio, items, onSelect, dot } = entry;
   const button = useRef<HTMLButtonElement>(null);
   const finger = useRef(false);
   // A submenu is as high as its entry stands, and beside the whole menu.
@@ -1573,6 +1588,7 @@ function MenuItem({
         }}
       >
         {marks && <span className="menu-item__check">{checked && <Check />}</span>}
+        {dot && <i className="menu-item__dot" style={{ background: dot }} />}
         <span className="menu-item__label">{label}</span>
         {items ? <ChevronRight className="menu-item__more" /> : keys && <Kbd keys={keys} />}
       </button>
@@ -1643,7 +1659,9 @@ export function MenuButton({
   align = 'start',
   className,
   label,
+  ...rest
 }: {
+  /** A function is asked as the menu opens, for what is known only then. */
   items: MenuEntry[] | (() => MenuEntry[]);
   children: ReactNode;
   align?: 'start' | 'end';
@@ -1665,6 +1683,7 @@ export function MenuButton({
         aria-expanded={!!anchor}
         className={className}
         data-active={anchor ? 'true' : undefined}
+        {...rest}
         {...handlers}
         onPointerEnter={t?.onPointerEnter}
         onPointerLeave={t?.onPointerLeave}
@@ -1988,10 +2007,11 @@ export function Segmented<T extends string>({
     if (el) setThumb({ x: el.offsetLeft, w: el.offsetWidth });
   }, [value, options.length]);
   // A control that fills its box shares the width out among its segments again whenever the box
-  // changes (a panel made wider or narrower): the thumb is put where the chosen one now is.
+  // changes (a panel made wider or narrower), and one in a bar loses its words there: the thumb is put
+  // where the chosen one now is.
   useLayoutEffect(() => {
     const group = ref.current;
-    if (!block || !group) return;
+    if (!group) return;
     const observer = new ResizeObserver(() => {
       const el = group.querySelector<HTMLElement>('[aria-pressed="true"]');
       if (!el) return;
@@ -2000,7 +2020,7 @@ export function Segmented<T extends string>({
     });
     observer.observe(group);
     return () => observer.disconnect();
-  }, [block]);
+  }, []);
   return (
     <div ref={ref} className={cx('seg', block && 'seg--block')} role="group" {...name}>
       {thumb && (
