@@ -8,8 +8,11 @@ import {
   clipAt,
   clipEnd,
   clipsOnTrack,
+  deepEqual,
   evalKeyframes,
   fpsOf,
+  frameOfMedia,
+  sourceTimeAt,
   tracksWithKeys,
   type Clip,
   type Edit,
@@ -84,12 +87,24 @@ function heldAt(list: readonly TrackKey[], places: readonly Place[]): TrackKey[]
   }
 }
 
+/** Whether a clip that was trimmed or cut plays its media the way it did: not when its speed was changed. */
+const sameClock = (a: Clip, b: Clip): boolean =>
+  a.speed === b.speed && a.reverse === b.reverse && deepEqual(a.ramp, b.ramp);
+
+/** The frame at which `b` plays what `a` plays at `frame`, or null when that is not in it. */
+function sameSound(p: Project, a: Clip, b: Clip, frame: number): number | null {
+  const u = frameOfMedia(b, sourceTimeAt(a, frame - a.start, p), p);
+  const local = Math.round(b.reverse ? b.duration - 1 - u : u);
+  return local >= 0 && local < b.duration ? b.start + local : null;
+}
+
 /**
  * Edits that take the volume points of every unlocked audio track along with a ripple, for the
  * same commit as the ripple's own `edits`. `p` is the project before it, `spans` what it did to time.
  *
- *  - A point goes with the clip of its own track that it lies over. Where that clip was cut or
- *    removed, and in a pause, it goes with time.
+ *  - A point goes with the clip of its own track that it lies over, and with what is left of a clip
+ *    that was trimmed: the sound of an L cut is not trimmed where time was taken out. Where the clip
+ *    was removed, or cut away there, and in a pause, it goes with time.
  *  - A point in time that was taken out is dropped.
  *  - A point in a pause that would come to lie over the clip before or after it, or beyond it, is
  *    dropped as well: that clip did not go with time, and the point was never over it. So is one
@@ -160,8 +175,14 @@ function followed(
   const goes = (frame: number): number | null => {
     const on = clipAt(p, trackId, frame);
     if (on && !cut.has(on.id)) return frame + (moved.get(on.id) ?? 0);
-    const isThere = !!on && still.some((c) => c.from === on);
-    const to = isThere ? through(frame, spans) : inPause(frame);
+    const now = on && still.find((c) => c.from === on)?.to;
+    if (now && sameClock(on, now)) {
+      const rest = sameSound(p, on, now, frame);
+      if (rest !== null) return rest;
+    }
+    const to = now ? through(frame, spans) : inPause(frame);
+    // What was trimmed off does not come to lie over what is left.
+    if (now && to !== null && sameClock(on, now) && to >= now.start && to < clipEnd(now)) return null;
     // A clip that has been put in there, from between others, has a line of its own.
     const over = to === null ? undefined : clipAt(after, trackId, to);
     return over && p.clips[over.id] && !cut.has(over.id) ? null : to;
@@ -196,6 +217,10 @@ function followed(
       // What there still is of its two ends. Another clip can have gone in between them.
       want(goes(from.start), from.start);
       want(goes(clipEnd(from) - 1), clipEnd(from) - 1, true);
+      if (sameClock(from, to)) {
+        want(to.start, sameSound(p, to, from, to.start) ?? -1);
+        want(clipEnd(to) - 1, sameSound(p, to, from, clipEnd(to) - 1) ?? -1, true);
+      }
       continue;
     }
     want(to.start, from.start);
