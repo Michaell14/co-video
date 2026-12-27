@@ -71,6 +71,8 @@ export function playsOn(a: Clip, b: Clip, p: Project): boolean {
     return distanceOf(a, p) === distanceOf(b, p);
   if (a.reverse !== b.reverse || a.freeze !== b.freeze || a.speed !== b.speed) return false;
   if (holdsPitch(a) !== holdsPitch(b) || rampKey(a.ramp) !== rampKey(b.ramp)) return false;
+  // With the noise under it on one side only, there is something to go over into.
+  if (a.assetId != null && a.clearVoice > 0 !== b.clearVoice > 0) return false;
   return Math.abs(sourceTimeAt(a, a.duration, p) - sourceTimeAt(b, 0, p)) < 1e-4;
 }
 

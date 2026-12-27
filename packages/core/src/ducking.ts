@@ -42,8 +42,9 @@ export interface Hearing {
 
 // ─────────────────────────────────────────────────────────────── a voice ──
 
-/** Seconds from one look at the sound to the next. */
-const HOP = 0.02;
+/** Seconds from one look at the sound to the next: from one of the `VoiceNotes` to the one after it. */
+export const VOICE_HOP = 0.02;
+const HOP = VOICE_HOP;
 /** Samples a second at which the pitch is looked for: a voice's lowest overtones are all it takes. */
 const PITCH_RATE = 4000;
 /** Seconds of sound that are compared with what comes a little later. */
@@ -52,7 +53,7 @@ const WINDOW = 0.04;
 const DEEPEST = 70;
 const HIGHEST = 400;
 /** How much of the sound has to come round again for it to count as a voice: 0 to 1. */
-const VOICED = 0.65;
+export const VOICED = 0.65;
 /** dB. What is quieter is not looked at for how loud the voice of a file is. */
 const FAINT = -70;
 /** dB. The least there can be of speech, and how far below its loud places it still counts. */
@@ -106,6 +107,8 @@ export interface VoiceNotes {
   levels: ArrayLike<number>;
   /** How much of it comes round again at the pitch of a voice: 0 for noise, 1 for a tone. */
   pitches: ArrayLike<number>;
+  /** How loud it is above them, in dB: an s, a breath, and little of a hum or a fan. */
+  airs?: ArrayLike<number>;
 }
 
 /**
@@ -114,6 +117,7 @@ export interface VoiceNotes {
  */
 export class VoiceMeter {
   private readonly levels: number[] = [];
+  private readonly airs: number[] = [];
   private readonly pitches: number[] = [];
   /** Per channel, for its level in the band of a voice. */
   private readonly bands: [Filter, Filter][];
@@ -121,6 +125,7 @@ export class VoiceMeter {
   private readonly toned: Filter[];
   private count = 0;
   private energy = 0;
+  private air = 0;
   /** The sample at which the hop under way ends. */
   private ends: number;
   /** The sound for the pitch, brought down to `PITCH_RATE` or so: the last of it, from its sample `gone` on. */
@@ -165,8 +170,10 @@ export class VoiceMeter {
         // A sample that is no number would stay in the filters for good.
         const x = planes[c][i] - planes[c][i] === 0 ? planes[c][i] : 0;
         all += x;
-        const y = this.bands[c][1].next(this.bands[c][0].next(x));
+        const above = this.bands[c][0].next(x);
+        const y = this.bands[c][1].next(above);
         this.energy += y * y;
+        this.air += (above - y) * (above - y);
       }
       const y = high.next(mid.next(low.next(all / chans)));
       if (this.count % this.every === 0) {
@@ -181,8 +188,10 @@ export class VoiceMeter {
   /** One hop is full. */
   private step(chans: number): void {
     const begun = Math.round(this.levels.length * HOP * this.sampleRate);
-    this.levels.push(10 * Math.log10(this.energy / Math.max(1, this.ends - begun) / chans + 1e-12));
-    this.energy = 0;
+    const long = Math.max(1, this.ends - begun);
+    this.levels.push(10 * Math.log10(this.energy / long / chans + 1e-12));
+    this.airs.push(10 * Math.log10(this.air / long / chans + 1e-12));
+    this.energy = this.air = 0;
     this.ends = Math.round((this.levels.length + 1) * HOP * this.sampleRate);
   }
 
@@ -234,7 +243,7 @@ export class VoiceMeter {
   /** What has been noted down, once the sound is at its end. */
   notes(): VoiceNotes {
     this.listen(true);
-    return { levels: this.levels, pitches: this.pitches };
+    return { levels: this.levels, pitches: this.pitches, airs: this.airs };
   }
 
   /** Where somebody speaks in the sound, once it is at its end. */
@@ -584,10 +593,23 @@ export function speechFiles(p: Project): ID[] {
   return [...files];
 }
 
+/** The files whose noise has to be known for the clips of `p` with Clear voice, those inside compound clips too. */
+export function clearVoiceFiles(p: Project): ID[] {
+  const files = new Set<ID>();
+  for (const { clip } of audioPlan(p).voices)
+    if (clip.clearVoice > 0 && !clip.freeze && Object.hasOwn(p.assets, clip.assetId as ID))
+      files.add(clip.assetId as ID);
+  return [...files];
+}
+
 // ─────────────────────────────────────────────────────────── who speaks ──
 
 /** What a recording made with the microphone button is called. */
 const RECORDED = /^Voiceover \d+\.wav$/;
+
+/** Whether the sound of a clip was recorded with the microphone button. */
+export const recordedHere = (p: Project, c: Clip): boolean =>
+  !!c.assetId && RECORDED.test(p.assets[c.assetId]?.name ?? '');
 
 /** The audio tracks of the timeline `p` shows that have a clip that can sound. */
 export const soundTracks = (p: Project): Track[] =>
@@ -605,7 +627,7 @@ function likely(p: Project, tracks: readonly Track[]): Track[] {
     clipsOnTrack(p, t.id).some((c) => canSound(c) && of(c));
   const rules: ((t: Track) => boolean)[] = [
     (t) => t.speech,
-    (t) => has(t, (c) => !!c.assetId && RECORDED.test(p.assets[c.assetId]?.name ?? '')),
+    (t) => has(t, (c) => recordedHere(p, c)),
     (t) => has(t, (c) => !!c.linkId && pictures.has(c.linkId)),
   ];
   for (const rule of rules) {

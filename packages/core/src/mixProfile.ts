@@ -314,6 +314,7 @@ const sameClip = (a: AudioVoice['clip'], b: AudioVoice['clip']): boolean =>
     a.pan === b.pan &&
     a.fadeIn === b.fadeIn &&
     a.fadeOut === b.fadeOut &&
+    a.clearVoice === b.clearVoice &&
     deepEqual(a.ramp, b.ramp) &&
     deepEqual(a.keyframes.volume ?? [], b.keyframes.volume ?? []) &&
     deepEqual(a.keyframes.pan ?? [], b.keyframes.pan ?? []));

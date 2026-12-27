@@ -77,7 +77,14 @@ describe('copied attributes', () => {
       fit: 'cover',
       mask,
     });
-    expect(c.both.sound).toEqual({ volume: -6, pan: 0.25, fadeIn: 15, fadeOut: 30, keyframes: {} });
+    expect(c.both.sound).toEqual({
+      volume: -6,
+      pan: 0.25,
+      fadeIn: 15,
+      fadeOut: 30,
+      clearVoice: 0,
+      keyframes: {},
+    });
     expect(copiedAttributes([c.from], 30)).toMatchObject({ fps: 30, sound: null });
     expect(copiedAttributes([c.heard], 30)).toMatchObject({ look: null });
     expect(copiedAttributes([], 30)).toBeNull();
@@ -176,9 +183,21 @@ describe('copied attributes', () => {
     expect(onto).not.toHaveProperty('fit');
   });
 
+  it('pastes Clear voice from one file onto another, and none onto or from a compound clip', () => {
+    const clear = copiedAttributes([sound({ clearVoice: 50 })], 30)!;
+    expect(patchOf(sound(), clear)).toMatchObject({ clearVoice: 50 });
+    expect(attributePatch(p, sound({ clearVoice: 50 }), clear, ['sound'])!.parts).toEqual([]);
+    expect(attributePatch(p, sound(), clear, ['sound'])!.parts).toEqual(['sound']);
+    const compound = sound({ assetId: null, seqId: 'inside' });
+    expect(patchOf(compound, clear)).not.toHaveProperty('clearVoice');
+    expect(patchOf(sound({ clearVoice: 50 }), copiedAttributes([compound], 30)!)).not.toHaveProperty(
+      'clearVoice',
+    );
+  });
+
   it('pastes level, pan and fades onto sound, in the frames of the project pasted into', () => {
     const target = sound({ duration: 40 });
-    expect(patchOf(target)).toEqual({ volume: -6, pan: 0.25, fadeIn: 15, fadeOut: 30 });
+    expect(patchOf(target)).toEqual({ volume: -6, pan: 0.25, fadeIn: 15, fadeOut: 30, clearVoice: 0 });
     // Half a second and a second of fade, in a clip that is only 40 frames long.
     expect(patchOf(target, copied().both, ['sound'], at60)).toMatchObject({ fadeIn: 30, fadeOut: 40 });
   });

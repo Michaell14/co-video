@@ -30,7 +30,21 @@ vi.mock('@tandem/engine', async (original) => ({
       yield { buffer, timestamp: 0 };
     }
   },
+  // Half as loud: what is left of the tone when it has gone through Clear voice.
+  Cleaned: class {
+    constructor(private readonly sound: { buffers(): AsyncIterable<{ buffer: Tone; timestamp: number }> }) {}
+    async *buffers() {
+      for await (const { buffer, timestamp } of this.sound.buffers()) {
+        const data = buffer.getChannelData().map((x) => x / 2);
+        yield { buffer: { ...buffer, getChannelData: () => data }, timestamp };
+      }
+    }
+  },
 }));
+
+interface Tone {
+  getChannelData(): Float32Array;
+}
 
 const ui = () => useUI.getState();
 const said = (): string[] => vi.mocked(toast).mock.calls.map(([text]) => String(text));
@@ -45,6 +59,7 @@ function open(store: ProjectStore): void {
     getMeta: () => meta,
     canEdit: true,
     thumbs: { library: { get: async () => media } },
+    speech: { ready: async () => {}, knownPrint: () => ({ places: [{}] }) },
   } as unknown as Session);
 }
 
@@ -84,6 +99,18 @@ describe('making a clip as loud as the others, and the open timeline', () => {
     const both = 10 * Math.log10(0.05 ** 2 / 2) + 10 * Math.log10(2);
     await cmd.normalizeLoudness(-14);
     expect(Math.abs(volumeOf(store, seq) - (-14 - both))).toBeLessThan(0.15);
+  });
+
+  it('measures a clip with Clear voice as it is heard, without the noise', async () => {
+    const { store, seq, pic } = staged();
+    open(store);
+    cmd.openCompound(pic);
+    ui().set({ selection: ['s'] });
+    await cmd.normalizeLoudness(-14);
+    const noisy = volumeOf(store, seq);
+    store.commit([{ op: 'updateClip', id: 's', patch: { clearVoice: 50, volume: 0 } }]);
+    await cmd.normalizeLoudness(-14);
+    expect(volumeOf(store, seq) - noisy).toBeCloseTo(6, 1);
   });
 
   it('leaves alone a clip that was deleted meanwhile, and says that nothing was done', async () => {

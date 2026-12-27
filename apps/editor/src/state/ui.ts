@@ -61,6 +61,8 @@ export interface AttributeClipboard {
   } | null;
   sound:
     | (Pick<Clip, 'volume' | 'pan' | 'fadeIn' | 'fadeOut'> & {
+        /** Null from a compound clip, whose sound goes by the clips inside it. */
+        clearVoice: number | null;
         /** Those of the volume and the pan. */
         keyframes: Clip['keyframes'];
       })

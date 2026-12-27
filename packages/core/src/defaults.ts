@@ -24,7 +24,7 @@ import type {
  * a value takes, is in `schema.ts`. An edit says no more than it needs, so a document can be of any
  * layout up to this one.
  */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 /**
  * The layout a new project is written in, and a file. Nothing that such a project holds needs
  * more, so code that only knows this layout reads it whole.
@@ -233,6 +233,9 @@ export const RAMP_GAP = 1e-3;
  */
 export const RAMP_MEDIA = 1e6;
 
+/** The strength Clear voice begins with when somebody switches it on. */
+export const DEFAULT_CLEAR_VOICE = 50;
+
 /** Every field of a clip, with neutral values. Clips read from the doc are layered on top of this. */
 export const CLIP_DEFAULTS: Omit<Clip, 'id' | 'trackId' | 'type'> = {
   assetId: null,
@@ -270,6 +273,7 @@ export const CLIP_DEFAULTS: Omit<Clip, 'id' | 'trackId' | 'type'> = {
   fadeIn: 0,
   fadeOut: 0,
   audioMuted: false,
+  clearVoice: 0,
   effects: [],
   grade: null,
   mask: null,

@@ -16,6 +16,7 @@ import { insertMove } from '../src/features/timeline/moves';
 import { captionsGone, withCaptions } from '../src/state/captionRipple';
 import {
   closeGapOn,
+  openGapAt,
   rippleDeleteClips,
   rippleTrimToFrame,
   trimEdge,
@@ -82,6 +83,14 @@ describe('captions under an edit that ripples', () => {
     expect(cut('start', 230)).toBe('c2@120-180 c4@190-250 c5@250-310 c6@310-370');
     expect(cut('end', 320)).toBe('c2@120-180 c3@180-240 c4@240-300 c5@300-320');
     expect(cut('end', 310)).toBe('c2@120-180 c3@180-240 c4@240-300 c6@310-370');
+  });
+
+  it('stay on the last words of a shot that is parted in its middle', () => {
+    // c5 is over 300-360 and ends with the second shot.
+    const { p, words } = film({ every: 60, long: 60, count: 9 });
+    expect(shown(done(p, openGapAt(p, 200, 30, [p.clips.video1.trackId])), words)).toBe(
+      'c0@0-60 c1@60-120 c2@120-180 c3@180-240 c4@270-330 c5@330-390 c6@390-450 c7@450-510 c8@510-570',
+    );
   });
 
   it('come along with a trim by hand and with a gap that is closed', () => {

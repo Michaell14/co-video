@@ -108,11 +108,13 @@ import {
 } from '@tandem/core';
 import {
   captionEdge,
+  Cleaned,
   letterShare,
   presetText,
   renderStill,
   Sound,
   soundEnd,
+  streamBuffer,
   VoiceRecorder,
   type Player,
 } from '@tandem/engine';
@@ -798,7 +800,13 @@ async function measureClip(s: Session, clip: Clip, p: Project): Promise<Loudness
   }
   // Read as the preview and an export read it: by whichever decoder the file's sound is on, and
   // without the stretches that will not decode, so that what is measured is what plays.
-  const sound = new Sound(clip.assetId, media.audio, undefined, soundEnd(media));
+  const file = new Sound(clip.assetId, media.audio, undefined, soundEnd(media));
+  // With Clear voice it is the voice without its noise that is heard, and that is to be so loud.
+  if (clip.clearVoice > 0) await s.speech.ready([], undefined, [clip.assetId]);
+  const print = clip.clearVoice > 0 ? s.speech.knownPrint(clip.assetId) : null;
+  const sound = print?.places.length
+    ? new Cleaned(file, media.audioStart, print, clip.clearVoice, streamBuffer)
+    : file;
   let meter: LoudnessMeter | null = null;
   let lastYield = performance.now();
   for await (const { buffer, timestamp } of sound.buffers(start, end, () => {})) {

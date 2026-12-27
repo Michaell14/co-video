@@ -12,12 +12,13 @@
  *   2  compound clips. The number of a file that holds one, and of documents from back then
  *   3  compound clips, and settings with keys of their own (see `settings.ts`)
  *   4  what a build that knows 3 reads as something else: the entries for 4 in `RULES`
+ *   5  what a build that knows 4 does: the entries for 5
  *
  * To add something new to the document:
  *
  * - A new field, setting or value that a build of today would lose, play or draw as something else
- *   gets an entry in `RULES`, under the map and the field it is in. The entry says 4 for as long as
- *   no build that reads 4 has been released, and after that the next number, which
+ *   gets an entry in `RULES`, under the map and the field it is in. The entry says 5 for as long as
+ *   no build that reads 5 has been released, and after that the next number, which
  *   `SCHEMA_VERSION` in `defaults.ts` then becomes.
  * - An entry is given the value of the field and answers for that value, not for the field: what is
  *   neutral, or was there before, needs nothing, and nor does what is not there (null), about which
@@ -59,6 +60,8 @@ type Rule = (value: unknown, around: Around) => number | false;
 
 /** The layout of what came with the looks and with the sound of the whole project. */
 const LOOKS_AND_SOUND = 4;
+/** The layout of what has come since a build that reads 4 is out. */
+const SINCE_LOOKS = 5;
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -106,6 +109,8 @@ const RULES: Record<'settings' | 'assets' | 'tracks' | 'clips', Readonly<Record<
     text: (v) => isObj(v) && (v.grow === 'up' || isThere(v.fitted)) && LOOKS_AND_SOUND,
     transIn: crossfade,
     transOut: crossfade,
+    /** Builds from before play the voice with all of its noise, and copy the clip that way. */
+    clearVoice: (v) => typeof v === 'number' && v > 0 && SINCE_LOOKS,
   },
 };
 

@@ -28,6 +28,7 @@
  * sequence is in `clips`, and a clip is in the sequence of its track.
  */
 import * as Y from 'yjs';
+import { readBeats } from './beats';
 import {
   ASSET_DEFAULTS,
   BASE_SCHEMA,
@@ -445,6 +446,7 @@ const CLIP_READERS: Readers<typeof CLIP_DEFAULTS> = {
   ),
   volume: decibels,
   pan: balance,
+  clearVoice: within(0, 100),
   mask: nullable(shaped(DEFAULT_MASK, { type: oneOf({ rect: true, ellipse: true }) })),
   keyframes: readKeyframes,
   transIn: readTransition,
@@ -665,6 +667,7 @@ const ASSET_READERS: Readers<typeof ASSET_DEFAULTS> = {
 function readAsset(id: ID, json: unknown): Asset | null {
   if (!isSafeId(id) || !isObj(json)) return null;
   if (typeof json.kind !== 'string' || !Object.hasOwn(ASSET_KINDS, json.kind)) return null;
+  const beats = readBeats(json.beats);
   return {
     ...conform(ASSET_DEFAULTS, json, ASSET_READERS),
     ...(isNum(json.videoEnds) && json.videoEnds >= 0 ? { videoEnds: json.videoEnds } : {}),
@@ -674,6 +677,7 @@ function readAsset(id: ID, json: unknown): Asset | null {
     name: typeof json.name === 'string' ? cut(json.name, MAX_NAME_LENGTH) : 'Untitled',
     ...(isNum(json.recordedAt) && json.recordedAt > 0 ? { recordedAt: json.recordedAt } : {}),
     ...(json.partUnread === true ? { partUnread: true } : {}),
+    ...(beats ? { beats } : {}),
   };
 }
 
@@ -3621,9 +3625,9 @@ export function serializeProject(project: Project): string {
 
 /**
  * The clips of a sequence as a file holds them, an ordinary clip without the field that says it
- * shows no sequence.
+ * shows no sequence, and one whose sound is as it is in its file without the one for Clear voice.
  *
- * Saving writes every clip of the project. The field is not taken off the copy but set to undefined,
+ * Saving writes every clip of the project. The fields are not taken off the copy but set to undefined,
  * which JSON leaves out: V8 copies an object whole in one move, and one with a field left out
  * (`{ seqId, ...rest }`) field by field, which made this take longer than writing the text.
  */
@@ -3631,7 +3635,7 @@ function clipsInFile(record: Readonly<Record<ID, Clip>>): Record<ID, object> {
   const clips: Record<ID, object> = {};
   for (const id of Object.keys(record)) {
     const clip = record[id];
-    clips[id] = clip.seqId == null ? { ...clip, seqId: undefined } : clip;
+    clips[id] = { ...clip, seqId: clip.seqId ?? undefined, clearVoice: clip.clearVoice || undefined };
   }
   return clips;
 }

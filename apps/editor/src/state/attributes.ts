@@ -97,6 +97,7 @@ export function copiedAttributes(clips: Clip[], fps: number): AttributeClipboard
           pan: audio.pan,
           fadeIn: audio.fadeIn,
           fadeOut: audio.fadeOut,
+          clearVoice: isCompound(audio) ? null : audio.clearVoice,
           keyframes: pathsOf(audio.keyframes, oneOf(SOUND_PATHS)),
         }
       : null,
@@ -166,8 +167,9 @@ export function attributePatch(
   if (clip.type === 'audio') {
     if (!a.sound || !wants('sound')) return null;
     const frames = (n: number): number => Math.min(clip.duration, Math.round(n * k));
-    const { volume, pan, fadeIn, fadeOut, keyframes } = a.sound;
+    const { volume, pan, fadeIn, fadeOut, clearVoice, keyframes } = a.sound;
     Object.assign(patch, { volume, pan, fadeIn: frames(fadeIn), fadeOut: frames(fadeOut) });
+    if (clearVoice !== null && !isCompound(clip)) patch.clearVoice = clearVoice;
     carry(keyframes, (path, value) => Object.assign(patch, { [path]: value }));
     replaced.push(oneOf(SOUND_PATHS));
   } else if (a.look) {
@@ -267,7 +269,7 @@ function changes(
     case 'mask':
       return others(['mask']);
     case 'sound':
-      return stopped(oneOf(SOUND_PATHS)) || others([...SOUND_PATHS, 'fadeIn', 'fadeOut']);
+      return stopped(oneOf(SOUND_PATHS)) || others([...SOUND_PATHS, 'fadeIn', 'fadeOut', 'clearVoice']);
     case 'keyframes':
       return Object.entries(moves).some(([path, keys]) => !deepEqual(keys, clip.keyframes[path]));
   }

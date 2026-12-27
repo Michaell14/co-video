@@ -319,7 +319,8 @@ again: a build from before would take the clips inside for clips that have lost 
 “Editors of different builds” below). The first setting with a key of its own raises it to 3 as well,
 because a build from before would not show it, nor copy it with its clip. Layout 4 is for what a
 build that reads 3 would show or play as something else, such as a clip on a blurred copy of itself
-(`fit: 'blur'`), where that build shows black bars and copies the clip that way.
+(`fit: 'blur'`), where that build shows black bars and copies the clip that way. Layout 5 is the same
+for a build that reads 4, such as a clip with Clear voice.
 
 Which layout a value takes is worked out in one place, `layoutOf` in `packages/core/src/schema.ts`,
 from a small table: whatever is new and would be misread gets an entry there. The store asks it for
@@ -1317,6 +1318,117 @@ joins what is close together. `SpeechFinder` (`audio/speech.ts`) listens to the 
 6 ms at a stretch, and only to those that somebody asks for. The session has one, which the player,
 whoever draws the line and an export ask. Until it knows, a preview plays the music at full level and
 follows as soon as it does; an export waits for it (`ExportProgress.listening`).
+
+**Clear voice.** `Clip.clearVoice` (0 to 100) says how far the steady noise and the hum under a
+voice are taken out. `Cleaned` (`audio/clean.ts`) stands between `Patiently` and `Retimed`, so
+speed, ramps, Keep pitch and reverse play the cleaned sound, and it gives back the file's own
+buffers with other samples in them: no delay and no other length. It has to know the noise first,
+and nobody is asked to point at it. `SpeechFinder` finds the places of a file in which nobody
+speaks, a worker (`audio/noise.worker.ts`) takes the print of the noise there (`noisesIn`,
+`audio/noise.ts`), and that print is good for the whole file and for every clip of it. Where the
+noise changes along the file there are several places in one print, and between two of them the one
+goes over into the other. What comes and goes in the pauses (music, people, cars) counts as unsteady
+and stays as it is: a gate that tries to take it out makes the voice gurgle. Where nobody ever
+pauses the print is guessed from the gaps between the words, and less is taken out. The tones of the
+print are subtracted, under the voice as well; everything else goes through a gate for every pitch,
+which opens by its surroundings in time and pitch and closes always to the same depth, so that what
+is left is the same noise, only quieter. The looks it takes lie on a grid counted from the file's
+time zero and reach `cleanReach` to both sides, so a sample comes out the same from wherever it is
+read: after a seek, in every chunk of an export, on both sides of a cut and in a compound clip
+(`e2e/engine-clear-voice.spec.ts`). Until the print is there a preview plays the file as it is, and
+`AudioGraph.listened` has the player start its sound again when it is. A file that was not there yet
+when it was to be listened to (`noiseUnheard`) plays as it is as well, and is asked for again while it
+plays. An export and `measureMix` wait for the print. The waveforms and the listening for speech go by the file as it was recorded. A
+strength is part of the `structuralKey`, so while something plays a change of it starts the sound
+again. A project with a strength in it has layout 5. What a screen calls is `state/clearVoice.ts` of
+the editor: which sound clips a selection comes to, and what is done to them in words (`noiseFound`,
+`clearVoiceWords`).
+
+**The pauses in what is said.** `talkIn` (`pauses.ts` in the core) says what of a file may not be cut
+into. That is more than where somebody speaks: the breath before a word, its soft ending, and what
+else is heard in a pause, a laugh for one. `SpeechFinder` keeps it from the same listening, so it is
+a `TalkHearing` that `planPauses` can ask. The plan carries the talk of everybody who is heard
+through speed, ramp, reverse and compound clips to the timeline, and a pause is where all of them are
+silent for as long as somebody asks for, less the room beside the words. It says as well who is cut:
+the clips that talk, the pictures and sounds linked to them, and a second camera, which is known by
+the words in its own sound (`isSame`). Everything else, music and cutaways, stays whole.
+`takeOutTime` (`ops.ts`) takes all the pauses out at once, in one pass over the timeline and not in
+one ripple for each, which an hour with a thousand pauses needs. Music in the same recording as the
+voice is taken for speech, and so few pauses are found there; that way round nothing is lost.
+`state/pauses.ts` of the editor makes one step of it. It plans anew when the step is made, on the
+project as it then is, and has captions, markers, comments, the marked range and the volume points go
+with the words (`withAllAlong`), also where a picture or music that stays whole lies under them.
+
+**Lining up by sound.** `alignFiles` (`audio/ears.ts`) says which second of one file is which second
+of another. It reads every file once, mixed to one channel, and a worker (`audio/align.worker.ts`)
+takes its print (`audio/align.ts`): how loud fifteen bands of pitch are, 64 times a second, 3.5 MB for
+an hour, kept for as long as the file is the same. The comparing goes in two steps. The first cuts the
+shorter print into pieces, looks for each in all of the longer one by how sounds begin, and adds up
+what all pieces say for every place, along the one drift of the clocks on which most of them agree.
+That goes through another microphone, another level, echo, noise as loud as the voice and other sample
+rates, and is right to a look. The second reads six seconds of the sound itself in up to sixteen places
+from end to end and lays the waves over one another, every pitch counting alike, whatever its level.
+The places are added up along every line two clocks can give, so that what each of them says too softly
+is heard in all of them together, and the line is then drawn through each: right to a tenth of a
+millisecond or so. An hour against an hour takes a worker five to ten seconds.
+
+It is meant to be right or not to say anything. Strangers have nothing in common that stands out of
+chance, a jingle that comes twice and a loop give two places that are as good (`twice`), one song on
+two occasions agrees in a part of what should be alike (`partly`), and all of that is a `Doubt` with the
+likeliest place beside it. A recorder that was stopped for a while gives two runs, a few lost
+milliseconds make it `uneven`, and long notes in an echo, of which the waves say nothing, are `rough`.
+Files that have nothing in common with one another are lined up by way of a third that has.
+
+`planAlign` (`alignPlan.ts` in the core) makes edits of that: one clip stays, the locked one, one with
+a picture or the longest, the others go to the first whole frame of their place, and what is left of
+a frame goes into `sourceIn`, picture and sound alike. Whatever finds its track taken goes to another
+(`separateClips`). Clocks that run apart are placed by the middle of what they have in common, and with
+`speeds` each clip gets the speed that keeps it together with the others to the end.
+`state/lineUpSound.ts` of the editor asks for it, makes room in front when something began before the
+timeline does, and has the words for what was not done.
+
+**The beats of a song.** `findBeats` (`audio/ears.ts`, the arithmetic in `audio/beats.ts`, in the same
+worker) listens to a file once. A hundred times a second it takes how loud each band of pitch is, and
+where many grow louder at once something begins. How far apart beginnings come again gives the tempo at
+every second, along a way that may wander or jump to another tempo. Along that way the best chain of
+beginnings is looked for, which goes evenly over beats on which nothing is played, and of the chains half,
+twice and three halves as fast the one is taken that is most like a beat. A pause of the band has none.
+A bar begins where chords change and the bass is heard; where that is not clear by several times the
+error, nobody is told a bar. Speech, applause and noise repeat nothing after a beat and give no beats.
+Whether a song has 75 beats a minute or 150 is a matter of taste, so that is what can be changed.
+
+The beats are in the project, with the file (`Asset.beats`: whole milliseconds, and which of them begin a
+bar), 2 to 3 kB for a song. Everybody has the same ones, also who has not got the file yet, and what somebody
+has put right is right for all; browsers decode one file a few milliseconds differently, so beats that every
+device found for itself would be other cuts. A build from before does not show them and loses nothing, so
+no layout goes with them. `doubleBeats`, `halfBeats` and `barsFrom` (`beats.ts` in the core) put them
+right without listening again, `clipBeats` (`beatPlan.ts`) gives them as frames of the timeline through
+speed, ramp and reverse, and `planToBeat` moves the cuts between clips onto them: every so many beats
+counted from where the bars begin, or each cut to the nearest beat. Pictures get any length, films what
+their files have. The music stays, and what follows on the track, linked sounds and titles go along.
+`state/beats.ts` of the editor makes steps of all that.
+
+**Captions from a text.** Nobody recognises words here: a text that somebody has is laid along what is said.
+`readScript` (`captionText.ts` in the core) breaks it into words, in languages with and without spaces, and
+gives each a length by its syllables and what can come after it: hardly a pause within a sentence, often one
+at a comma, nearly always one at its end. Names in front of what they say are left out, sounds in brackets
+take no time. `saidIn` (`pauses.ts`) parts the speech by every pause of a fifth of a second, over a noise as
+well, where `talkIn` closes them because the soft end of a word could be hidden there. `captionsFor`
+(`lineUp.ts`) then looks for the likeliest way to share the words out over these stretches, going by how
+fast somebody speaks around each of them, and adds up all other ways for how sure a line is of its place
+(`sure`). The lines are made last, when the pauses are known: up to two rows of 42 letters, broken where the
+sense allows it and not in front of a long pause, at a speed that can be read, for a second at the least where there is room.
+
+That is right for somebody who reads the text aloud: half of the captions within 0.04 seconds and nine of
+ten within 0.2, by made-up speech in nine languages. It is not for somebody who speaks freely (one in five
+to one in three more than a second off) or adds whole sentences (nearly half), because what is said and not
+written pushes the rest along until a pause of the right kind puts it straight. So it says _lined up roughly_,
+and putting right is part of it: `shareOut` takes captions of which some are certain, leaves what lies before
+the first of these and lays the rest along the speech anew. `tappedAt` turns a key pressed while the film
+plays into the beginning of the words it was meant for, with which nine of ten are within 0.15 seconds
+whatever way somebody speaks. Every line has the time of each of its words (`words`), as a recogniser would
+give them, so one could take the place of the line-up later. `state/textCaptions.ts` of the editor makes
+one step of each of these, on a track of its own, and says what was left out and what is uncertain.
 
 **The master.** What the tracks add up to goes through the project's fader and through one
 `MasterChain` (`masterChain.ts`), which is a limiter and a measure in one. It looks 5 ms ahead for

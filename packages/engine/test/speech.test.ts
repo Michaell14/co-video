@@ -4,12 +4,15 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WrappedAudioBuffer } from 'mediabunny';
-import { voice } from '../../core/test/signals';
+import { add, filtered, noise, scaled, voice } from '../../core/test/signals';
 import { SpeechFinder } from '../src/audio/speech';
 import { Sound } from '../src/audio/sound';
 import type { MediaLibrary } from '../src/media/library';
 import { ConnectionLost } from '../src/media/patience';
+import * as turns from '../src/turn';
 import { FakeBuffer } from './fake-audio';
+
+vi.mock('../src/turn', { spy: true });
 
 const RATE = 16000;
 
@@ -95,6 +98,42 @@ describe('listening for somebody who speaks', () => {
     expect(finder.known('a')).toBe(finder.of('a'));
     expect(told.at(-1)).toEqual([1, 1]);
     expect(read).toEqual(['a']);
+  });
+
+  it('lets the page have a turn between the looks it takes at all of a file', async () => {
+    files.a = { parts: [{ at: 0, x: talk(4, [[1, 2.5]]) }] };
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    vi.mocked(turns.pageTurn).mockClear();
+    await new SpeechFinder(library).ready(['a']);
+    // None is due for the time that the listening itself takes, on a clock that stands still.
+    expect(turns.pageTurn).toHaveBeenCalledTimes(2);
+  });
+
+  it('finds the short pauses over a noise as well, for a text that is laid along what is said', async () => {
+    const words = [
+      [1, 1.9],
+      [2.3, 3.2],
+      [3.7, 4.4],
+    ] as [number, number][];
+    const x = add(talk(5, words), noise(5 * RATE, 3, 0.03));
+    files.a = {
+      parts: [
+        { at: 0, x },
+        { at: 30, x },
+      ],
+    };
+    const finder = new SpeechFinder(library);
+    expect(finder.said('a')).toBeNull();
+    await finder.ready(['a']);
+    expectSpans(finder.said('a'), [...words, ...words.map(([a, b]) => [a + 30, b + 30])]);
+    expect(finder.talk('a')!.length).toBeLessThan(6);
+    // What one has found out, another one that is given it knows as well.
+    expect(new SpeechFinder(library, finder).said('a')).toBe(finder.said('a'));
+    expect(read).toEqual(['a']);
+    files.a = 'missing';
+    finder.forget('a');
+    await finder.ready(['a']);
+    expect([finder.said('a'), finder.unheard('a')]).toEqual([[], true]);
   });
 
   it('listens to one file at a time and to each of them once', async () => {
@@ -216,6 +255,38 @@ describe('listening for somebody who speaks', () => {
     finder.dispose();
     await other;
     expect(finder.of('a')).toBeNull();
+  });
+
+  it('knows what belongs to the words besides, by the seconds of the file, and which file it could not hear', async () => {
+    // A breath before the second word, seven seconds behind a gap in which there are no packets.
+    const air = scaled(filtered(noise(4 * RATE, 3, 1), 'high', 1500, RATE), 0.006);
+    const breath = air.map((v, i) => (i > 1.6 * RATE && i < 1.95 * RATE ? v : 0));
+    files.a = {
+      parts: [
+        { at: 0, x: talk(3, [[1, 2]]) },
+        { at: 20, x: add(talk(4, [[2, 3]]), breath) },
+      ],
+    };
+    const finder = new SpeechFinder(library);
+    expect(finder.talk('a')).toBeNull();
+    await finder.ready(['a']);
+    expect(read).toEqual(['a']);
+    expectSpans(finder.of('a'), [
+      [1, 2],
+      [22, 23],
+    ]);
+    expectSpans(finder.talk('a'), [
+      [1, 2],
+      [21.6, 23],
+    ]);
+    expect(finder.unheard('a')).toBe(false);
+    // An export asks one that asks another.
+    expect(new SpeechFinder(library, finder).talk('a')).toBe(finder.talk('a'));
+    files.quiet = 'silent';
+    await finder.ready(['gone', 'quiet']);
+    for (const id of ['gone', 'quiet']) expect(finder.talk(id)).toEqual([]);
+    expect(finder.unheard('gone')).toBe(true);
+    expect(finder.unheard('quiet')).toBe(false);
   });
 
   it('takes from another what that one knows, and does not have it listen', async () => {

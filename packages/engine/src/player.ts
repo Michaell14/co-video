@@ -1022,7 +1022,8 @@ export class Player {
   }
 
   /**
-   * Who listens to the files for where somebody speaks, for the tracks that go down for it. Whoever
+   * Who listens to the files for where somebody speaks, for the tracks that go down for it, and to
+   * the noise in them for Clear voice. Whoever
    * shows that as well gives the player the one it asks itself, so that each file is listened to
    * once. Without one the player has one of its own.
    */
@@ -1036,12 +1037,12 @@ export class Player {
     this.unlisten?.();
     this.finder = finder;
     this.unlisten = finder.subscribe(() => {
-      if (this.state.playing) this.graph?.listened();
+      if (this.state.playing && this.graph?.listened()) this.restartAudio();
       this.pieces?.listened();
     });
     if (this.graph) {
       this.graph.hearing = finder;
-      if (this.state.playing) this.graph.listened();
+      if (this.state.playing && this.graph.listened()) this.restartAudio();
     }
     if (this.pieces) {
       this.pieces.hearing = finder;

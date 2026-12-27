@@ -47,6 +47,9 @@ const NEWER = String(SCHEMA_VERSION + 1);
 const BEFORE_SETTINGS = '2';
 /** What the build names that reads all of that, and nothing of what came with layout 4. */
 const BEFORE_LOOKS = String(SETTINGS_SCHEMA);
+/** The layout of what came with the looks, and what the build names that reads that and nothing newer. */
+const LOOKS = 4;
+const BEFORE_CLEAR_VOICE = String(LOOKS);
 /** What the upgrade of a client that names nothing is refused with. */
 const UPGRADE_REQUIRED = 426;
 /** The names of the two clips of a laid-out project: text that is in the document and nowhere else. */
@@ -366,8 +369,8 @@ describe('the layout a document is written in', () => {
   });
 
   it('is never more than this server knows of', () => {
-    expect(SCHEMA_VERSION).toBe(4);
-    for (const schema of [5, 7, 4.5, 1e9, Number.MAX_VALUE, Infinity]) {
+    expect(SCHEMA_VERSION).toBe(5);
+    for (const schema of [5, 7, 5.5, 1e9, Number.MAX_VALUE, Infinity]) {
       expect(documentSchema(holding(schema)), String(schema)).toBe(SCHEMA_VERSION);
     }
   });
@@ -1103,7 +1106,7 @@ describe('a client that reads settings with keys of their own, and nothing newer
     expect(before.controls).toEqual([{ type: 'hello', role: 'owner' }, TOO_NEW]);
     expect(Y.encodeStateAsUpdate(before.doc)).toEqual(had);
     await waitFor(() => fitIn(fellow.doc) === 'blur', 'the change at a client of today');
-    expect(schemaIn(fellow.doc)).toBe(SCHEMA_VERSION);
+    expect(schemaIn(fellow.doc)).toBe(LOOKS);
     await waitFor(() => peer.heard(SCHEMA_TOO_NEW), 'the refusal at the silent peer');
     await sleep(100);
     expect(peer.heard('blur')).toBe(false);
@@ -1145,7 +1148,7 @@ describe('a client that reads settings with keys of their own, and nothing newer
         // On its own each of them says what it takes, and of the two one is left.
         const both = new Y.Doc();
         for (const update of [Y.encodeStateAsUpdate(author.doc), high, low]) Y.applyUpdate(both, update);
-        expect(schemaIn(both)).toBe(look > slider ? SCHEMA_VERSION : SETTINGS_SCHEMA);
+        expect(schemaIn(both)).toBe(look > slider ? LOOKS : SETTINGS_SCHEMA);
 
         const before = await join(api, project, BEFORE_LOOKS).whenSynced();
         const fellow = await join(api, project, CURRENT).whenSynced();
@@ -1160,7 +1163,7 @@ describe('a client that reads settings with keys of their own, and nothing newer
         expect(before.closeCode).toBe(WS_CLOSE_SCHEMA_TOO_NEW);
         await waitFor(
           () =>
-            [author, fellow].every(({ doc }) => fitIn(doc) === 'blur' && schemaIn(doc) === SCHEMA_VERSION) &&
+            [author, fellow].every(({ doc }) => fitIn(doc) === 'blur' && schemaIn(doc) === LOOKS) &&
             store.get().clips[ALPHA].grade?.exposure === 0.5,
           'both edits and the higher number at everyone else',
         );
@@ -1168,7 +1171,7 @@ describe('a client that reads settings with keys of their own, and nothing newer
         expect(fitIn(before.doc)).not.toBe('blur');
         expect(peer.heard('blur')).toBe(false);
         // The number is what the server holds and keeps.
-        await stored(api, project, (doc) => schemaIn(doc) === SCHEMA_VERSION);
+        await stored(api, project, (doc) => schemaIn(doc) === LOOKS);
         expect((await new Recorder(urlOf(api, project, BEFORE_LOOKS)).over()).frames).toEqual([
           controlFrame(TOO_NEW),
         ]);
@@ -1211,8 +1214,8 @@ describe('a client that reads settings with keys of their own, and nothing newer
     sender.send(updateFrame(made[0]));
     await waitFor(() => before.closed, 'the client from before to be closed');
     expect(fitIn(before.doc)).not.toBe('blur');
-    await waitFor(() => fitIn(author.doc) === 'blur' && schemaIn(author.doc) === SCHEMA_VERSION, 'both');
-    await stored(api, project, (doc) => schemaIn(doc) === SCHEMA_VERSION);
+    await waitFor(() => fitIn(author.doc) === 'blur' && schemaIn(author.doc) === LOOKS, 'both');
+    await stored(api, project, (doc) => schemaIn(doc) === LOOKS);
     away.destroy();
   });
 
@@ -1220,7 +1223,7 @@ describe('a client that reads settings with keys of their own, and nothing newer
     const { api } = await start();
     const { project, author, store } = await laidOut(api);
     store.commit([blurred]);
-    await stored(api, project, (doc) => schemaIn(doc) === SCHEMA_VERSION);
+    await stored(api, project, (doc) => schemaIn(doc) === LOOKS);
     // No editor does this, and what is written by hand is meant.
     author.doc.getMap('meta').set('schema', SETTINGS_SCHEMA);
     await stored(api, project, (doc) => schemaIn(doc) === SETTINGS_SCHEMA);
@@ -1228,6 +1231,30 @@ describe('a client that reads settings with keys of their own, and nothing newer
     await sleep(100);
     expect(before.closed).toBe(false);
     expect(schemaIn(author.doc)).toBe(SETTINGS_SCHEMA);
+  });
+});
+
+describe('a client that reads what came with the looks, and nothing newer', () => {
+  it('stays through a look and a blurred copy, and is closed by the first voice that is made clear', async () => {
+    const { api } = await start();
+    const { project, author, store } = await laidOut(api);
+    const before = await join(api, project, BEFORE_CLEAR_VOICE).whenSynced();
+    const fellow = await join(api, project, CURRENT).whenSynced();
+    const of = (doc: Y.Doc, key: string): unknown =>
+      (doc.getMap('clips').get(BETA) as Y.Map<unknown>).get(key);
+    store.commit([{ op: 'updateClip', id: BETA, patch: { fit: 'blur' } }]);
+    await waitFor(() => of(before.doc, 'fit') === 'blur', 'the blurred copy at the client from before');
+    expect(schemaIn(before.doc)).toBe(LOOKS);
+    store.commit([{ op: 'updateClip', id: BETA, patch: { clearVoice: 60 } }]);
+    await waitFor(() => before.closed, 'the client from before to be closed');
+    expect(before.closeCode).toBe(WS_CLOSE_SCHEMA_TOO_NEW);
+    expect(of(before.doc, 'clearVoice')).toBeUndefined();
+    await waitFor(() => of(fellow.doc, 'clearVoice') === 60, 'the change at a client of today');
+    expect(schemaIn(fellow.doc)).toBe(SCHEMA_VERSION);
+    expect(author.closed || fellow.closed).toBe(false);
+    expect((await new Recorder(urlOf(api, project, BEFORE_CLEAR_VOICE)).over()).frames).toEqual([
+      controlFrame(TOO_NEW),
+    ]);
   });
 });
 

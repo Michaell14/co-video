@@ -16,6 +16,19 @@ export * from './audio/graph';
 export { SoundPieces } from './audio/pieces';
 export { Stretcher } from './audio/stretch';
 export * from './audio/speech';
+export * from './audio/clear-voice';
+export { Cleaned } from './audio/clean';
+export type { NoisePrint } from './audio/noise';
+export {
+  alignFiles,
+  findBeats,
+  through,
+  type Aligned,
+  type AlignOptions,
+  type NoEar,
+  type Tapped,
+} from './audio/ears';
+export type { Doubt } from './audio/align';
 export * from './audio/measure';
 export { Mastering } from './audio/mastered';
 export type { LoudnessNow } from './audio/loudnessLog';

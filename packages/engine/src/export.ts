@@ -35,6 +35,7 @@ import {
 } from 'mediabunny';
 import {
   audioPlan,
+  clearVoiceFiles,
   clipEnd,
   innerFrameAt,
   instanceState,
@@ -59,6 +60,7 @@ import { Compositor } from './gl/compositor';
 import { MediaLibrary, type MediaResolver } from './media/library';
 import { Patience } from './media/patience';
 import { SourceManager, type SourceFault, type SourceProblem } from './media/sources';
+import { pageTurn } from './turn';
 
 export type ExportContainer = 'mp4' | 'mov' | 'webm' | 'mkv' | 'wav';
 export type ExportDynamicRange = 'sdr' | 'pq' | 'hlg';
@@ -1131,16 +1133,21 @@ export async function exportProject(
     }
   };
 
-  /** Tracks that go down while somebody speaks have to know when that is, from the first sample on. */
+  /**
+   * Tracks that go down while somebody speaks have to know when that is, from the first sample on, and
+   * Clear voice what the noise is like.
+   */
   const listen = async () => {
     const files = wantAudio ? speechFiles(project) : [];
-    if (files.every((id) => speech.known(id))) return;
+    const noisy = wantAudio ? clearVoiceFiles(project) : [];
+    if (files.every((id) => speech.known(id)) && noisy.every((id) => speech.knownPrint(id))) return;
     const tell = () => report('preparing', 0, speech.progress());
     const off = speech.subscribe(tell);
     try {
-      for (let ids = files; ids.length;) {
+      for (let ids = Array.from(new Set([...files, ...noisy])); ids.length;) {
         // Told at once, and not only when the first of a file has been heard: it can take a while to come.
-        const ready = speech.ready(ids, signal);
+        const of = (all: string[]) => ids.filter((id) => all.includes(id));
+        const ready = speech.ready(of(files), signal, of(noisy));
         tell();
         await ready;
         // One that has gone meanwhile was listened to for as long as it was there: once more, then.
@@ -1221,7 +1228,7 @@ export async function exportProject(
         await pumpAudio(t, false);
         if (i % 4 === 0) report('rendering', i + 1);
         // Yield so the UI stays responsive and cancellation is seen promptly.
-        if (i % 8 === 0) await new Promise((r) => setTimeout(r, 0));
+        if (i % 8 === 0) await pageTurn();
       }
     }
     await pumpAudio(durationSec, true);

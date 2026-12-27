@@ -72,7 +72,7 @@ const HALF_SAMPLE_BIAS = 1e-4;
  * have to fall the same way, or the same file would lie a sample further on after a seek: rounding
  * noise must not decide. So half-way rounds down, with room to spare.
  */
-const sampleAt = (at: number): number => Math.floor(at + 0.5 - HALF_SAMPLE_BIAS);
+export const sampleAt = (at: number): number => Math.floor(at + 0.5 - HALF_SAMPLE_BIAS);
 
 /**
  * The source samples `[lo, hi)` from which the stream samples `[n0, n1)` are read along the map
