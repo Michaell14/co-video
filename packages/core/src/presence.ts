@@ -178,6 +178,9 @@ export function initials(name: unknown): string {
   if (typeof name !== 'string') return '?';
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  // By whole characters: an emoji is two units, and half of one is drawn as a box.
+  const [first, second = ''] = parts[0];
+  if (parts.length === 1) return (first + second).toUpperCase();
+  const [last] = parts[parts.length - 1];
+  return (first + last).toUpperCase();
 }

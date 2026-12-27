@@ -879,6 +879,9 @@ describe('ProjectStore', () => {
     expect(initials('Swift Falcon')).toBe('SF');
     expect(initials('  otter ')).toBe('OT');
     expect(initials('')).toBe('?');
+    expect(initials('🦊')).toBe('🦊');
+    expect(initials('🦊 Ann')).toBe('🦊A');
+    expect(initials('Ann 🦊')).toBe('A🦊');
     for (const junk of [12345, null, undefined, { name: 'x' }, ['a', 'b']]) expect(initials(junk)).toBe('?');
   });
 
