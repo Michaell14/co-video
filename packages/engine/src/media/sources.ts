@@ -1142,11 +1142,9 @@ class VideoCursor {
    */
   private came(had: VideoSample | Hole | null, looks: boolean): void {
     const has = this.found();
-    // The wanted one can begin a little before the time that was asked for, in a file that rounds its
-    // times. In front of a stretch that does not decode, any frame stands in for the ones in there.
-    const now = has
-      ? has !== had && (looks || !this.holeAt(this.want))
-      : looks && performance.now() - this.shownAt >= ON_THE_WAY_MS;
+    // Whether it `looks` says nothing of the wanted one: that can begin a little before the time that
+    // was asked for, in a file that rounds its times.
+    const now = has ? has !== had : looks && performance.now() - this.shownAt >= ON_THE_WAY_MS;
     if (now) this.notify();
     else this.wake();
   }

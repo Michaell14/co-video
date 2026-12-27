@@ -33,12 +33,15 @@ const FPS = 30;
 
 /**
  * What the stand-in decoders did: every start with the stretch it was asked for, and frames not yet
- * closed. With `rounds` the file has its times in whole milliseconds, as a WebM has.
+ * closed. With `rounds` the file has its times in whole milliseconds, as a WebM has, the frames in
+ * front of number `lacks` do not decode, and each frame takes `takes` milliseconds.
  */
 const decoder = vi.hoisted(() => ({
   starts: [] as { from: number; until: number }[],
   live: 0,
   rounds: false,
+  lacks: 0,
+  takes: 0,
 }));
 
 vi.mock('mediabunny', () => {
@@ -75,7 +78,8 @@ vi.mock('mediabunny', () => {
       await new Promise((r) => setTimeout(r, 3));
       for (let i = Math.max(0, Math.floor(from * fps + 1e-6)); i < seconds * fps; i++) {
         if (i / fps >= until) return;
-        await new Promise((r) => setTimeout(r, 0));
+        if (i < decoder.lacks) continue;
+        await new Promise((r) => setTimeout(r, decoder.takes));
         yield new VideoSample(i / fps);
       }
     }
@@ -209,6 +213,8 @@ const twice = (): Project =>
 beforeEach(() => {
   decoder.starts.length = 0;
   decoder.rounds = false;
+  decoder.lacks = 0;
+  decoder.takes = 0;
 });
 
 describe('a clip on the timeline being drawn, as before there were compound clips', () => {
@@ -336,6 +342,21 @@ describe('one clip inside a compound clip that two clips show at once, at differ
       await sleep(80);
       expect(up).toEqual([f + 10, f + 210]);
     }
+    sm.dispose();
+  });
+
+  it('shows on a long way to the wanted frame that something moves', async () => {
+    const p = twice();
+    const { sm, shown } = rig();
+    await sm.prepare(p, resolveFrame(p, 5), true);
+    decoder.takes = 8;
+    const desc = resolveFrame(p, 45);
+    const lower = videoLayers(desc)[0];
+    const seen: (number | null)[] = [];
+    sm.onInvalidate = () => seen.push(shown(p, lower));
+    await sm.prepare(p, desc, true);
+    expect(seen.at(-1)).toBe(55);
+    expect(seen.filter((frame) => frame! > 20 && frame! < 55).length).toBeGreaterThan(0);
     sm.dispose();
   });
 
@@ -499,6 +520,39 @@ describe('what is wrong inside a compound clip', () => {
     const { sm } = rig(['gone']);
     const problems = await sm.prepare(p, desc, true);
     expect(problems.map((q) => `${q.clipId} ${q.key}`).sort()).toEqual(['left left/c', 'right right/c']);
+    sm.dispose();
+  });
+});
+
+describe('a place in a file that has no picture', () => {
+  it('is told of as soon as that is known, and not left with the picture from before', async () => {
+    decoder.lacks = 30;
+    const t = makeTrack('video', 0);
+    const p = applyEdits(emptyProject(settings), [
+      { op: 'addAsset', asset: asset('a') },
+      { op: 'addTrack', track: t },
+      { op: 'addClip', clip: video('c1', t.id, { start: 0, duration: 300 }) },
+    ]);
+    const { sm, shown } = rig();
+    let desc = resolveFrame(p, 200);
+    let up: number | null = null;
+    const draw = () => {
+      void sm.prepare(p, desc, false);
+      up = shown(p, videoLayers(desc)[0]);
+    };
+    // Looked at right after the other, when a picture on the way would not be shown yet.
+    const there = new Promise<void>((resolve) => {
+      sm.onInvalidate = () => {
+        draw();
+        if (up === 200) resolve();
+      };
+    });
+    draw();
+    await there;
+    desc = resolveFrame(p, 15);
+    draw();
+    await sleep(300);
+    expect(up).toBeNull();
     sm.dispose();
   });
 });
