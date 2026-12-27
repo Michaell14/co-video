@@ -175,6 +175,30 @@ describe('lining clips up by their sound', () => {
     expect(starts(t)).toMatchObject({ one: 900, two: 1050 });
   });
 
+  it('takes one guess that goes by another, whichever of them it is told first', () => {
+    // The first second of cam2 is second 5 of cam, and the first of cam is second 20 of the recorder.
+    const cam: Aligned['unsure'][number] = {
+      id: 'cam.mp4',
+      why: 'partly',
+      maybe: { ...line('cam.mp4', 20), beside: 'mic.wav' },
+    };
+    const cam2: Aligned['unsure'][number] = {
+      id: 'cam2.mp4',
+      why: 'twice',
+      maybe: { ...line('cam2.mp4', 5), beside: 'cam.mp4' },
+    };
+    for (const unsure of [
+      [cam, cam2],
+      [cam2, cam],
+    ]) {
+      const s = seat();
+      const accept = ['cam.mp4', 'cam2.mp4'];
+      const { said } = lineUpIn(s, { clips: CLIPS, heard: heard([], unsure), accept });
+      expect(said).toBe('Lined up “cam2.mp4” and “mic.wav” with “cam.mp4”.');
+      expect(starts(s)).toMatchObject({ one: 900, two: 1050, mic: 300 });
+    }
+  });
+
   it('says how far clocks run apart, and that they do not any more once the speed goes along', () => {
     const slow = heard([[line('mic.wav', 0), line('cam.mp4', 20, { rate: 1 - 400e-6 })]]);
     const s = seat();

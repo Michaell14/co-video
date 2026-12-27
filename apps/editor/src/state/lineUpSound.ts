@@ -25,7 +25,7 @@ import {
   type ProjectStore,
   type ReviewStore,
 } from '@tandem/core';
-import { alignFiles, type Aligned, type MediaLibrary } from '@tandem/engine';
+import { alignFiles, through, type Aligned, type MediaLibrary } from '@tandem/engine';
 import { listed } from '../ui/listed';
 import { mayEdit, refusalNotice, type Editing } from './access';
 import { openGapAt } from './edits';
@@ -112,16 +112,26 @@ const HEARD = 0.015;
 /** The groups with the files in them that somebody has taken the likeliest place for. */
 function groupsOf({ groups, unsure }: LineUpHeard, accept: readonly ID[]): Lined[][] {
   const out = groups.map((group) => [...group]);
-  for (const { id, maybe } of unsure) {
-    if (!maybe || !accept.includes(id)) continue;
-    const { beside, ...lined } = maybe;
-    const group = out.find((one) => one.some((file) => file.id === beside));
-    if (group) group.push(lined);
-    else {
-      const whole = { from: 0, to: Infinity, at: 0, rate: 1 };
-      out.push([{ id: beside, runs: [whole], uneven: 0, rough: false }, lined]);
+  const groupOf = (id: ID): Lined[] | undefined => out.find((one) => one.some((file) => file.id === id));
+  /** The group of a file, once it has gone to its likeliest place itself if that is asked for. */
+  const place = (id: ID): Lined[] => {
+    const had = groupOf(id);
+    if (had) return had;
+    const maybe = accept.includes(id) ? unsure.find((one) => one.id === id)?.maybe : null;
+    if (!maybe) {
+      const group = [{ id, runs: [{ from: 0, to: Infinity, at: 0, rate: 1 }], uneven: 0, rough: false }];
+      out.push(group);
+      return group;
     }
-  }
+    const { beside, ...lined } = maybe;
+    const group = place(beside);
+    const on = group.find((file) => file.id === beside)!;
+    // Its place is told on the clock on which the other lay, and a guess puts that one on another.
+    const known = groups.some((one) => one.some((file) => file.id === beside));
+    group.push(known ? lined : { ...lined, runs: through(lined.runs, on) });
+    return group;
+  };
+  for (const { id, maybe } of unsure) if (maybe && accept.includes(id)) place(id);
   return out;
 }
 

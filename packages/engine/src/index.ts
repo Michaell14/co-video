@@ -22,6 +22,7 @@ export type { NoisePrint } from './audio/noise';
 export {
   alignFiles,
   findBeats,
+  through,
   type Aligned,
   type AlignOptions,
   type NoEar,

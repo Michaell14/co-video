@@ -235,7 +235,7 @@ export interface AlignOptions {
 }
 
 /** What `run`s of a file say, seen from the clock that `on` puts the file on in which they were found. */
-function through(runs: readonly Run[], on: Lined): Run[] {
+export function through(runs: readonly Run[], on: Lined): Run[] {
   return runs.flatMap((run) => {
     const middle = run.at + (run.rate * (run.from + run.to)) / 2;
     const near = on.runs.reduce((best, one) =>
