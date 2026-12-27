@@ -1,9 +1,10 @@
 /** Room on the disk: what is kept free of media and named versions, and who hears that it is full. */
 import { existsSync } from 'node:fs';
-import { open, readFile, readdir, stat, statfs } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, stat, statfs, writeFile } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
 import type { VersionInfo } from '@tandem/core';
 import { DiskSpace, keptFree } from '../src/space';
 import { atomicWrite } from '../src/util';
@@ -112,6 +113,24 @@ describe('a disk without any room left', () => {
     expect(await refused.json()).toEqual({ error: 'the server is out of disk space' });
     expect(onNoRoom).toHaveBeenCalledTimes(1);
     expect(said).not.toHaveBeenCalled();
+  });
+
+  it('gets some from media that nothing needs, although what is found out about them cannot be noted', async () => {
+    const { api, dataDir, server } = await start({ autoSnapshotMs: 0 });
+    const project = await api.createProject();
+    expect((await send(api, project)).status).toBe(204);
+    // From before the index said what a version refers to: that is read from the version, and noted.
+    const dir = join(dataDir, 'projects', project.id);
+    await mkdir(join(dir, 'versions'));
+    await writeFile(join(dir, 'versions', 'version_one.bin'), Y.encodeStateAsUpdate(new Y.Doc()));
+    const index = JSON.stringify([{ id: 'version_one', name: 'Old', createdAt: 1, author: '', auto: false }]);
+    await writeFile(join(dir, 'versions.json'), index);
+    const hour = 60 * 60 * 1000;
+    await fill(dataDir);
+    expect(await server.sweepUnusedMedia(Date.now())).toBe(0);
+    expect(await server.sweepUnusedMedia(Date.now() + 25 * hour)).toBe(1);
+    expect(await readdir(join(dir, 'media'))).toEqual([]);
+    expect(await readFile(join(dir, 'versions.json'), 'utf8')).toBe(index);
   });
 
   it('gets some when a project is deleted', async () => {

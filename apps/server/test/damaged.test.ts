@@ -1,5 +1,6 @@
 /** Files of a project that a bad disk, a bad copy or somebody's editor has damaged. */
-import { mkdir, readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
@@ -205,45 +206,45 @@ describe('a document in which a change waits for one that was lost', () => {
   });
 });
 
+const list = async (api: Api, project: Project): Promise<VersionInfo[]> => {
+  const res = await api.fetch(`/api/projects/${project.id}/versions`, { token: project.token });
+  expect(res.status).toBe(200);
+  return (await res.json()) as VersionInfo[];
+};
+const save = async (api: Api, project: Project, name: string): Promise<VersionInfo> => {
+  const res = await api.fetch(`/api/projects/${project.id}/versions`, {
+    method: 'POST',
+    token: project.token,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+  expect(res.status).toBe(200);
+  return (await res.json()) as VersionInfo;
+};
+
+/** A project with two versions, the first of which is all that refers to a media file. */
+async function withVersions() {
+  const { api, server, dataDir } = await start({ autoSnapshotMs: 0 });
+  const project = await api.createProject();
+  const dir = join(dataDir, 'projects', project.id);
+  const client = await connect(api, project, 'project').whenSynced();
+  const headers = { 'Upload-Offset': '0', 'Upload-Length': '4' };
+  const media = `/api/projects/${project.id}/media/asset_one`;
+  await api.fetch(media, { method: 'PUT', token: project.token, headers, body: 'film' });
+  const watcher = await connect(api, project, 'project').whenSynced();
+  client.doc.getMap('assets').set('asset_one', new Y.Map());
+  await waitFor(() => watcher.doc.getMap('assets').has('asset_one'), 'the asset');
+  const first = await save(api, project, 'First');
+  client.doc.getMap('assets').delete('asset_one');
+  await waitFor(() => !watcher.doc.getMap('assets').has('asset_one'), 'the asset to be out');
+  const second = await save(api, project, 'Second');
+  // Made two days ago, as the files have it.
+  const then = new Date(Date.now() - 48 * HOUR);
+  await utimes(join(dir, 'versions', `${first.id}.bin`), then, then);
+  return { api, server, project, dir, path: join(dir, 'versions.json'), media, first, second, then };
+}
+
 describe('a damaged list of versions', () => {
-  const list = async (api: Api, project: Project): Promise<VersionInfo[]> => {
-    const res = await api.fetch(`/api/projects/${project.id}/versions`, { token: project.token });
-    expect(res.status).toBe(200);
-    return (await res.json()) as VersionInfo[];
-  };
-  const save = async (api: Api, project: Project, name: string): Promise<VersionInfo> => {
-    const res = await api.fetch(`/api/projects/${project.id}/versions`, {
-      method: 'POST',
-      token: project.token,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
-    });
-    expect(res.status).toBe(200);
-    return (await res.json()) as VersionInfo;
-  };
-
-  /** A project with two versions, the first of which is all that refers to a media file. */
-  async function withVersions() {
-    const { api, server, dataDir } = await start({ autoSnapshotMs: 0 });
-    const project = await api.createProject();
-    const dir = join(dataDir, 'projects', project.id);
-    const client = await connect(api, project, 'project').whenSynced();
-    const headers = { 'Upload-Offset': '0', 'Upload-Length': '4' };
-    const media = `/api/projects/${project.id}/media/asset_one`;
-    await api.fetch(media, { method: 'PUT', token: project.token, headers, body: 'film' });
-    const watcher = await connect(api, project, 'project').whenSynced();
-    client.doc.getMap('assets').set('asset_one', new Y.Map());
-    await waitFor(() => watcher.doc.getMap('assets').has('asset_one'), 'the asset');
-    const first = await save(api, project, 'First');
-    client.doc.getMap('assets').delete('asset_one');
-    await waitFor(() => !watcher.doc.getMap('assets').has('asset_one'), 'the asset to be out');
-    const second = await save(api, project, 'Second');
-    // Made two days ago, as the files have it.
-    const then = new Date(Date.now() - 48 * HOUR);
-    await utimes(join(dir, 'versions', `${first.id}.bin`), then, then);
-    return { api, server, project, dir, path: join(dir, 'versions.json'), media, first, second, then };
-  }
-
   it.each([
     ['empty', () => ''],
     ['cut short', (text: string) => text.slice(0, text.length / 2)],
@@ -301,6 +302,72 @@ describe('a damaged list of versions', () => {
   });
 });
 
+describe('a list of versions that is missing', () => {
+  it('is made anew from the versions as well, before a sweep judges by it', async () => {
+    const { api, server, project, dir, path, media, first, second } = await withVersions();
+    await rm(path);
+    expect(await server.sweepUnusedMedia(Date.now())).toBe(0);
+    expect(await server.sweepUnusedMedia(Date.now() + 100 * HOUR)).toBe(0);
+    expect((await api.fetch(media, { token: project.token })).status).toBe(200);
+    expect((await list(api, project)).map(({ id }) => id)).toEqual([second.id, first.id]);
+    expect(await damagedIn(dir)).toEqual([]);
+    expect(warned).toHaveBeenCalledTimes(1);
+    expect(warned.mock.calls[0][0]).toContain(`${path} is missing`);
+  });
+
+  it('is nothing to speak of in a project without versions', async () => {
+    const { api, dataDir } = await start({ autoSnapshotMs: 0 });
+    const project = await api.createProject();
+    expect(await list(api, project)).toEqual([]);
+    await mkdir(join(dataDir, 'projects', project.id, 'versions'));
+    expect(await list(api, project)).toEqual([]);
+    expect(warned).not.toHaveBeenCalled();
+  });
+});
+
+describe('a list of versions that cannot be written', () => {
+  it('leaves no version behind that nobody can see', async () => {
+    const { api, project, dir, path, first, second } = await withVersions();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await mkdir(`${path}.tmp`);
+    const refused = await api.fetch(`/api/projects/${project.id}/versions`, {
+      method: 'POST',
+      token: project.token,
+      body: '{"name":"Third"}',
+    });
+    expect(refused.status).toBe(500);
+    expect((await readdir(join(dir, 'versions'))).sort()).toEqual(
+      [`${first.id}.bin`, `${second.id}.bin`].sort(),
+    );
+  });
+
+  it('names a new version once when it has to be made anew for it', async () => {
+    const { api, project, path, first, second } = await withVersions();
+    await writeFile(path, '');
+    const third = await save(api, project, 'Third');
+    expect((await list(api, project)).map(({ id, name }) => [id, name])).toEqual([
+      [third.id, 'Third'],
+      [second.id, 'Recovered version'],
+      [first.id, 'Recovered version'],
+    ]);
+  });
+
+  it('is told from memory while the disk has no room to mend it', async () => {
+    const { api, project, dir, path, first, second } = await withVersions();
+    await writeFile(path, '');
+    const handle = await open(path);
+    const files = Object.getPrototypeOf(handle) as FileHandle;
+    await handle.close();
+    const noRoom = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+    vi.spyOn(files, 'writeFile').mockRejectedValue(noRoom);
+    for (let i = 0; i < 2; i++) {
+      expect((await list(api, project)).map(({ id }) => id)).toEqual([second.id, first.id]);
+    }
+    expect(await damagedIn(dir)).toEqual([]);
+    expect(await readFile(path, 'utf8')).toBe('');
+  });
+});
+
 describe('a damaged meta.json', () => {
   it.each([
     ['empty', ''],
@@ -310,7 +377,8 @@ describe('a damaged meta.json', () => {
   ])('keeps nobody from the project: one that is %s', async (_, text) => {
     const { api, dataDir } = await start();
     const project = await api.createProject('A film');
-    const path = join(dataDir, 'projects', project.id, 'meta.json');
+    const dir = join(dataDir, 'projects', project.id);
+    const path = join(dir, 'meta.json');
     await writeFile(path, text);
     const written = Math.round((await stat(path)).mtimeMs);
 

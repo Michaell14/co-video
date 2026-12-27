@@ -7,7 +7,7 @@
  *                                  (sum.ts)
  */
 import { constants } from 'node:fs';
-import { copyFile, readdir, stat, unlink } from 'node:fs/promises';
+import { copyFile, readdir, rm, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { newId } from '@tandem/core';
 import type { VersionInfo } from '@tandem/core';
@@ -102,13 +102,25 @@ export class VersionStore {
     return join(this.projects.dir(projectId), 'versions', `${versionId}.bin`);
   }
 
+  /** The ids of the versions whose files are there, whether or not the index names them. */
+  private async stored(projectId: string): Promise<string[]> {
+    const names = await readdir(join(this.projects.dir(projectId), 'versions')).catch((err: unknown) => {
+      if (isNotFound(err)) return [];
+      throw err;
+    });
+    return names
+      .filter((name) => name.endsWith('.bin'))
+      .map((name) => name.slice(0, -'.bin'.length))
+      .filter(isValidId);
+  }
+
   /**
    * The index as it is on disk. `whole` is false when it is damaged, and `versions` is then what
-   * can still be read of it.
+   * can still be read of it. One that is missing is damaged as well when there are versions.
    */
   private async readFile(projectId: string): Promise<{ versions: StoredVersion[]; whole: boolean }> {
     const raw = await readFileIfExists(this.indexPath(projectId));
-    if (!raw) return { versions: [], whole: true };
+    if (!raw) return { versions: [], whole: (await this.stored(projectId)).length === 0 };
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw.toString('utf8'));
@@ -135,34 +147,50 @@ export class VersionStore {
    */
   private async mend(projectId: string, versions: StoredVersion[]): Promise<StoredVersion[]> {
     const path = this.indexPath(projectId);
-    const dir = join(this.projects.dir(projectId), 'versions');
-    const listed = new Set(versions.map((version) => version.id));
-    const found: StoredVersion[] = [];
-    const names = await readdir(dir).catch((err: unknown) => {
-      if (isNotFound(err)) return [];
-      throw err;
+    const index = await this.withFound(projectId, versions);
+    let kept: string | null = `${path}.damaged-${Date.now()}`;
+    await copyFile(path, kept, constants.COPYFILE_EXCL).catch((err: unknown) => {
+      if (!isNotFound(err)) throw err;
+      kept = null;
     });
-    for (const name of names) {
-      const id = name.endsWith('.bin') ? name.slice(0, -'.bin'.length) : '';
-      if (!isValidId(id) || listed.has(id)) continue;
-      const createdAt = Math.round((await stat(join(dir, name))).mtimeMs);
-      found.push({ id, name: FOUND_VERSION_NAME, createdAt, author: '', auto: false });
+    try {
+      await atomicWrite(path, JSON.stringify(index));
+    } catch (err) {
+      // The file is as it was, and the next try makes a copy of its own.
+      if (kept) await rm(kept, { force: true }).catch(() => undefined);
+      throw err;
     }
-    const index = [...versions, ...found].sort((a, b) => a.createdAt - b.createdAt);
-    const kept = `${path}.damaged-${Date.now()}`;
-    await copyFile(path, kept, constants.COPYFILE_EXCL);
-    await atomicWrite(path, JSON.stringify(index));
     console.warn(
-      `[tandem] ${path} is damaged and was made anew: ${found.length} versions it did not name any more are called "${FOUND_VERSION_NAME}" now. The file as it was is kept as ${kept}`,
+      `[tandem] ${path} is ${kept ? 'damaged' : 'missing'} and was made anew: ${index.length - versions.length} versions it did not name any more are called "${FOUND_VERSION_NAME}" now${kept ? `. The file as it was is kept as ${kept}` : ''}`,
     );
     return index;
+  }
+
+  /** What can still be read of a damaged index, and the versions it does not name, by their age. */
+  private async withFound(projectId: string, versions: StoredVersion[]): Promise<StoredVersion[]> {
+    const listed = new Set(versions.map((version) => version.id));
+    const found: StoredVersion[] = [];
+    for (const id of await this.stored(projectId)) {
+      if (listed.has(id)) continue;
+      const createdAt = Math.round((await stat(this.binPath(projectId, id))).mtimeMs);
+      found.push({ id, name: FOUND_VERSION_NAME, createdAt, author: '', auto: false });
+    }
+    return [...versions, ...found].sort((a, b) => a.createdAt - b.createdAt);
   }
 
   /** All versions, newest first. */
   async list(projectId: string): Promise<VersionInfo[]> {
     const { versions, whole } = await this.readFile(projectId);
     // Read without waiting for a version that is being written, unless there is something to mend.
-    const index = whole ? versions : await this.queue.run(projectId, () => this.readIndex(projectId));
+    const index = whole
+      ? versions
+      : await this.queue.run(projectId, () =>
+          this.readIndex(projectId).catch((err: unknown) => {
+            if (!isFull(err)) throw err;
+            // Mended when there is room. Whoever wants to restore a version need not wait for that.
+            return this.withFound(projectId, versions);
+          }),
+        );
     // Reverse first so that entries with the same timestamp come out latest-created first
     // (Array.prototype.sort is stable).
     return index
@@ -225,15 +253,21 @@ export class VersionStore {
         author: input.author,
         auto: input.auto,
       };
-      // Binary first, index second: a crash in between leaves an unreferenced file, never a
-      // listed version without content.
-      await makeFolder(join(this.projects.dir(projectId), 'versions'));
-      await atomicWrite(this.binPath(projectId, info.id), withSum(content.state));
-
       const index = await this.readIndex(projectId);
       index.push({ ...info, assets: content.assets });
       const pruned = input.auto ? pruneAutoVersions(index) : [];
-      await atomicWrite(this.indexPath(projectId), JSON.stringify(index));
+      // Binary first, index second: a crash in between leaves an unreferenced file, never a
+      // listed version without content.
+      await makeFolder(join(this.projects.dir(projectId), 'versions'));
+      const path = this.binPath(projectId, info.id);
+      await atomicWrite(path, withSum(content.state));
+      try {
+        await atomicWrite(this.indexPath(projectId), JSON.stringify(index));
+      } catch (err) {
+        // Whoever asked for it is told that it is not there, so nothing would ever remove it.
+        await unlink(path).catch(() => undefined);
+        throw err;
+      }
       await Promise.all(pruned.map((old) => unlink(this.binPath(projectId, old.id)).catch(() => undefined)));
       return info;
     });
@@ -304,7 +338,12 @@ export class VersionStore {
         }
         for (const id of version.assets) assets.add(id);
       }
-      if (noted) await atomicWrite(this.indexPath(projectId), JSON.stringify(index));
+      if (noted) {
+        await atomicWrite(this.indexPath(projectId), JSON.stringify(index)).catch((err: unknown) => {
+          // Worked out again the next time. A full disk is what the answer is waited for on.
+          if (!isFull(err)) throw err;
+        });
+      }
       return { assets: known ? assets : null, current: () => answer.current, release };
     });
     reading.catch(release);
