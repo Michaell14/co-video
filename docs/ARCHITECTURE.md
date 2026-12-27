@@ -1267,6 +1267,14 @@ made, which is what `Add crossfade` is for. So is the beginning of a clip: a dru
 attack begins as far from zero as a sound cut open in the middle does, nothing in the wave tells the
 one from the other, and a fade of 2 to 5 ms takes 2 to 12 dB off the beat.
 
+**Voices at a cut.** What cannot be told from the wave can be told from the project. Sound that is
+linked to a picture, and all on a track marked as speech, is somebody's voice: `AudioPlan.softIn` and
+`softOut` name those that begin and end at a cut, and the graph takes them up and down in 3 ms
+(`SOFT_CUT`). They are not named where the take goes on (`playsOn`) or where a fade or a crossfade does
+it, so a take that was only cut is the same to the sample. Inside a compound clip its own tracks and
+links count, and at its edges the voices in it are eased as the clip is cut there. Its own link to its
+picture says nothing: every compound clip has one, also one that holds music.
+
 The sound of a compound clip plays at normal speed and forwards, or not at all (`onIdentityClock`).
 The operations refuse a change of speed that would reach it. Where a document has it otherwise all
 the same, the plan leaves that sound out and the clip says so.

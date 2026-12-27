@@ -285,6 +285,80 @@ describe('a sound that breaks off', () => {
   });
 });
 
+describe('a voice that is cut', () => {
+  /** How long it takes on either side of the cut, in seconds. */
+  const CUT = 0.003;
+  /** `two()` on a track that somebody speaks on: a cut 11 seconds into the timeline. */
+  const spoken = (init: Partial<Clip> = {}): Project =>
+    applyEdits(two(), [
+      { op: 'updateTrack', id: 'a1', patch: { speech: true } },
+      { op: 'updateClip', id: 'y', patch: init },
+    ]);
+  /** The levels of both voices at these seconds of the timeline, in a play from `sec` on. */
+  const levels = async (p: Project, preview: boolean, sec: number, ...at: number[]) => {
+    const m = await new Mix(p, preview).play(sec);
+    const of = (id: string): number[] => {
+      const v = [...m.kept.entries()].find(([key]) => key.endsWith(id));
+      const level = v && curveOf(v[1].gain.gain);
+      return level ? at.map((t) => level(t - sec)) : [];
+    };
+    const got = { x: of('x'), y: of('y') };
+    m.graph.dispose();
+    return got;
+  };
+  const near = (...values: number[]) => values.map((v) => expect.closeTo(v, 6));
+
+  it('goes down in three milliseconds before the cut and comes up in three after it', async () => {
+    const cut = 11;
+    for (const preview of [true, false]) {
+      const { x } = await levels(spoken(), preview, 8, cut - CUT, cut - CUT / 2, cut - CUT / 4, cut);
+      expect(x).toEqual(near(1, 0.5, 0.25, 0));
+      const { y } = await levels(spoken(), preview, 9.5, cut, cut + CUT / 4, cut + CUT / 2, cut + CUT, 13);
+      expect(y).toEqual(near(0, 0.25, 0.5, 1, 1));
+      // One that is come into on its way up goes on from there.
+      const late = await levels(spoken(), preview, cut + CUT / 3, cut + CUT / 3, cut + CUT);
+      expect(late.y).toEqual(near(1 / 3, 1));
+    }
+    // Where nothing follows, it takes as long as for every other sound.
+    const { y } = await levels(spoken(), false, 12, 21 - SOFT, 21 - SOFT / 2, 21);
+    expect(y).toEqual(near(1, 0.5, 0));
+  });
+
+  it('does so at the level it has there, on the way of its volume', async () => {
+    const volume = [
+      { t: 0, v: 0, e: 'linear' as const },
+      { t: 300, v: 6, e: 'linear' as const },
+    ];
+    const { y } = await levels(spoken({ keyframes: { volume } }), false, 9.5, 11 + CUT / 2, 16);
+    expect(y).toEqual([expect.closeTo(0.5, 3), expect.closeTo(dbToGain(3), 4)]);
+  });
+
+  it('is whole where the take goes on, and where it is music', async () => {
+    // `x` plays its file from second 10 to second 20.
+    const at = [11 - CUT / 2, 11, 11 + CUT / 2];
+    const on = await levels(spoken({ sourceIn: 20 }), false, 9.5, ...at);
+    expect([on.x[0], on.y[1], on.y[2]]).toEqual([1, 1, 1]);
+    const music = await levels(two(), false, 9.5, ...at);
+    expect([music.x[0], music.y[1], music.y[2]]).toEqual([1, 1, 1]);
+  });
+
+  it('is written anew while it plays when what it is cut to changes', async () => {
+    const p = spoken();
+    const m = await new Mix(p).play(9.5);
+    const level = () => curveOf([...m.kept.values()][0].gain.gain)(1.5 - CUT / 2);
+    expect(level()).toBeCloseTo(0.5, 6);
+    m.ctx.currentTime = 0.5;
+    // `y` is taken to where `x` leaves off: another clip has changed, and `x` goes on over the cut.
+    const q = applyEdits(p, [{ op: 'updateClip', id: 'y', patch: { sourceIn: 20 } }]);
+    m.graph.update(q);
+    expect(level()).toBeCloseTo(1, 6);
+    // With `y` gone it breaks off, and takes the longer way.
+    m.graph.update(applyEdits(p, [{ op: 'removeClip', id: 'y' }]));
+    expect(level()).toBeCloseTo(CUT / 2 / SOFT, 6);
+    m.graph.dispose();
+  });
+});
+
 it('brings up a sound that comes too late for its beginning', async () => {
   const m = await new Mix(two()).play(1, 100, -0.25);
   const at = curveOf(m.voice.door.gain);

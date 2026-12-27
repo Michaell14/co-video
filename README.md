@@ -348,6 +348,9 @@ at the same time.
   its length, and its edges are dragged. Where a file has nothing left beyond the cut it is shorter,
   and the timeline shows the part that is missing. A sound that is cut off with nothing behind it
   does not click: it goes down in its last 5 ms
+- **Cuts in what somebody says do not click**, however many there are: the sound goes down in the last
+  3 ms before a cut and comes up in 3 ms after it. That is for sound linked to a picture and for
+  tracks ticked as somebody's voice, and not where the take simply goes on
 - **Music that goes down while somebody speaks**, with one press on the music or on the voice. The
   voices are listened to beforehand, on your device, so the music is down before the first word. The
   timeline shows where, and the mixer sets how far and how fast. Where Tandem cannot tell who speaks
@@ -934,9 +937,11 @@ Three ideas carry most of the weight:
 - Speech is told from other sound by its pitch and its level, so singing and some instruments pass
   for it. That is why music goes down only for the tracks that are ticked as somebody's voice, and
   why it cannot for a voice that lies on its own track.
-- A cut straight from one sound to another can click, and so can a clip that begins in the middle of
-  a sound. A crossfade cures the one and a fade of a frame the other. Tandem does not do it by itself,
-  as it would take the attack off a drum that was cut to its beat.
+- A cut in music or in an effect can click, and so can a clip of one that begins in the middle of a
+  sound. A crossfade cures the one and a fade of a frame the other. Tandem does it by itself for a
+  voice only, as it would take the attack off a drum that was cut to its beat. Films made before it
+  did sound the same but for the 3 ms on either side of such a cut. This was measured, and nobody
+  has listened to it yet.
 - An export can lack a stretch of the sound of a clip on a ramp or with Keep pitch just after a
   place where the decoded sound of its file changes sample rate or channel count, when one of the
   export's four-second chunks of sound ends shortly after that place; the preview has the sound. The

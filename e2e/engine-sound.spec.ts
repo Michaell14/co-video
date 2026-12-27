@@ -311,6 +311,96 @@ test.describe('a sound that breaks off', () => {
   });
 });
 
+test.describe('a voice that is cut', () => {
+  test('does not click at any of its cuts, and is itself but for three milliseconds on either side', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await open(page);
+    const m: Record<string, number> = await page.evaluate(async () => {
+      const { kit } = window as any;
+      const rate = 48000;
+      const tone = Float32Array.from(
+        { length: 20 * rate },
+        (_, i) => 0.5 * Math.cos((2 * Math.PI * 110 * i) / rate),
+      );
+      const assets = [await kit.add('said', [tone])];
+      const PIECES = 11;
+      const LENGTH = 12;
+      /** Eleven pieces of the tone, one after another. Of each cut `gap` seconds of the file are left out. */
+      const film = (gap: number, speech: boolean, id = 'c') =>
+        kit.project(
+          assets,
+          [{ speech }],
+          Array.from({ length: PIECES }, (_, i) => ({
+            id: `${id}${i}`,
+            assetId: 'said',
+            start: i * LENGTH,
+            duration: LENGTH,
+            sourceIn: 1 + i * (LENGTH / 30 + gap),
+          })),
+        );
+      const seconds = (PIECES * LENGTH) / 30;
+      const cuts = Array.from({ length: PIECES - 1 }, (_, i) => ((i + 1) * LENGTH * rate) / 30);
+      const near = Math.round(0.003 * rate) + 2;
+      /** How sharply the sound bends at the most between two samples near a cut: a lot at a click. */
+      const click = (x: Float32Array): number => {
+        let most = 0;
+        for (const cut of cuts)
+          for (let i = cut - near; i < cut + near; i++)
+            most = Math.max(most, Math.abs(x[i - 1] - 2 * x[i] + x[i + 1]));
+        return most;
+      };
+      // Half a wave more than a round number of them is gone at every cut, so the sound jumps at each.
+      const gap = 0.3 + 0.5 / 110;
+      const voice = await kit.render(film(gap, true), 0, seconds);
+      const music = await kit.render(film(gap, false), 0, seconds);
+      let away = 0;
+      for (let i = 0; i <= cuts.length; i++) {
+        const from = (cuts[i - 1] ?? 0) + near;
+        away = Math.max(away, kit.apart(voice, music, from, (cuts[i] ?? seconds * rate) - near));
+      }
+      // The same take with nothing left out at its cuts, and in one piece.
+      const on = await kit.render(film(0, true), 0, seconds);
+      const whole = await kit.render(
+        kit.project(
+          assets,
+          [{ speech: true }],
+          [{ id: 'w', assetId: 'said', start: 0, duration: PIECES * LENGTH, sourceIn: 1 }],
+        ),
+        0,
+        seconds,
+      );
+      const ids = Array.from({ length: PIECES }, (_, i) => `c${i}`);
+      const { q } = kit.make(film(gap, true), ids);
+      return {
+        eased: click(voice),
+        asItWas: click(music),
+        tone: click(whole),
+        away,
+        silent: Math.max(...cuts.map((cut) => Math.abs(voice[cut]))),
+        goesOn: kit.apart(on, whole),
+        chunks: kit.apart(await kit.chunked(film(gap, true), seconds, 0.4015, true), voice),
+        compound: kit.apart(await kit.render(q, 0, seconds), voice),
+      };
+    });
+    console.log(
+      `[cut voice] ${Object.entries(m)
+        .map(([k, v]) => `${k} ${db(v)}`)
+        .join(', ')}`,
+    );
+    expect(m.asItWas).toBeGreaterThan(0.5);
+    // The corners of a line that goes down in 3 ms and up again, against a jump over the whole wave.
+    expect(m.eased).toBeLessThan(0.015);
+    expect(m.silent).toBeLessThan(SAME);
+    expect(m.away).toBeLessThan(SAME);
+    expect(m.goesOn).toBeLessThan(SAME);
+    expect(m.chunks).toBeLessThan(SAME);
+    expect(m.compound).toBeLessThan(SAME);
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe('music that goes down while somebody speaks', () => {
   test('goes by the line that is drawn, from wherever it is rendered', async ({ page }) => {
     const errors = trackErrors(page);
