@@ -825,9 +825,9 @@ test.describe('library', () => {
     await page.keyboard.press('Home');
     await page.keyboard.press('ArrowRight');
     expect(await frame()).toBe(at);
-    // Tab leaves the grid; coming back, it is on the tile it was left on.
+    // Tab leaves the grid, for the chip that is chosen; coming back, it is on the tile it was left on.
     await page.keyboard.press('Shift+Tab');
-    await expect(page.locator('.chips .chip').last()).toBeFocused();
+    await expect(page.locator('.chips .chip[aria-pressed="true"]')).toBeFocused();
     await page.keyboard.press('Tab');
     expect(await focused()).toBe(names[1]);
     await expect(tiles.nth(1).locator('.fx__thumb')).not.toHaveCSS('box-shadow', 'none');

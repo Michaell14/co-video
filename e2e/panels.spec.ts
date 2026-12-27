@@ -461,7 +461,7 @@ test.describe('inspector', () => {
     await insp.locator('.section__head', { hasText: 'Speed' }).click();
     await expect(insp.getByRole('slider', { name: 'Speed', exact: true })).toHaveAttribute(
       'aria-valuetext',
-      '100%',
+      '100 percent',
     );
 
     // A title has a colour of its own, and one for each part of its style that is switched on.
@@ -494,9 +494,11 @@ test.describe('inspector', () => {
       ['Solo, A1', 'S', 'aria-pressed'],
       ['EQ, compressor and ducking, A1', 'FX', 'aria-expanded'],
     ]) {
-      await one('button', name);
-      await expect(page.getByRole('button', { name, exact: true })).toHaveText(shown);
-      await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute(state, 'false');
+      // In the timeline the track has two of them again, in its head.
+      const button = page.locator('.mixer').getByRole('button', { name, exact: true });
+      await expect(button).toHaveCount(1);
+      await expect(button).toHaveText(shown);
+      await expect(button).toHaveAttribute(state, 'false');
     }
     const fx = page.getByRole('button', { name: 'EQ, compressor and ducking, A1' });
     // It is lit while something behind it is at work, and says what, for who does not see that.
@@ -1578,7 +1580,7 @@ test.describe('mixer', () => {
       ['Solo, A1', '--track-solo'],
       ['Mute, A1', '--track-mute'],
     ]) {
-      const button = page.getByRole('button', { name, exact: true });
+      const button = page.locator('.mixer').getByRole('button', { name, exact: true });
       await button.click();
       await expect(button).toHaveAttribute('aria-pressed', 'true');
       expect(await button.evaluate((el) => el.matches(':hover'))).toBe(true);

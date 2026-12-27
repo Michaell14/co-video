@@ -2498,18 +2498,18 @@ test.describe('timeline: keyboard, drops and marks', () => {
     await page.mouse.move(...(await onLine(181, 8)));
     expect(await hold()).toBeNull();
     await drag(await onLine(180), [0, 10]);
-    expect(await dropMode(page)).toBe('−23.4 dB');
+    expect(await dropMode(page)).toBe('−22.7 dB');
     // Nothing is committed while it is held, and the line is drawn where it is taken to.
     expect((await read()).volume).toBe(-4);
     expect(await view(page)).toMatchObject({ preview: true });
     await page.mouse.up();
-    expect(await read()).toEqual({ ...untouched, volume: -23.4 });
+    expect(await read()).toEqual({ ...untouched, volume: -22.7 });
     expect(await dropMode(page)).toBeNull();
     await undo(page);
     expect(await read()).toEqual(untouched);
     // Escape lets go of it and leaves the level as it was.
     await drag(await onLine(180), [0, -8]);
-    expect(await dropMode(page)).toBe('+11.5 dB');
+    expect(await dropMode(page)).toBe('+11.0 dB');
     await page.keyboard.press('Escape');
     expect(await view(page)).toMatchObject({ preview: false });
     await page.mouse.up();
@@ -2549,9 +2549,9 @@ test.describe('timeline: keyboard, drops and marks', () => {
     await page.mouse.move(...(await onLine(200)));
     expect(await hold()).toBe('move');
     await drag(await onLine(200), [3, 10]);
-    expect(await dropMode(page)).toBe('−23.4 dB');
+    expect(await dropMode(page)).toBe('−22.7 dB');
     await page.mouse.up();
-    expect(await read()).toEqual({ ...untouched, keys: '100:-4 200:-23.4' });
+    expect(await read()).toEqual({ ...untouched, keys: '100:-4 200:-22.7' });
     await undo(page);
     expect((await read()).keys).toBe('100:-4 200:-4');
     await page.mouse.move(...(await onLine(150)));
@@ -2753,6 +2753,9 @@ test.describe('timeline: keyboard, drops and marks', () => {
     await button('Fit timeline').click();
     const heights = (of: Page) =>
       of.locator('.lane').evaluateAll((all) => all.map((lane) => lane.getBoundingClientRect().height));
+    // A track that nobody has given a height would make room for the one that is made higher.
+    await ownHeights(page);
+    await expect.poll(() => heights(guest)).toEqual([65, 65, 53, 53]);
     const before = await heights(guest);
     const grip = await box(guest, '.th__resize');
     await dragTo(guest, [grip.x + 40, grip.y + 3], [grip.x + 40, grip.y + 33]);

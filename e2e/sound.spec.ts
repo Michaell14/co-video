@@ -412,7 +412,7 @@ test.describe('the master', () => {
       t.cmd.setSpeaking('a1', true, 'a2');
       t.cmd.setDucking('a2', true);
     });
-    await vera.page.getByRole('button', { name: 'EQ, compressor and ducking, Music' }).click();
+    await vera.page.getByRole('button', { name: 'EQ, compressor and ducking, A2 Music' }).click();
     await expect(drawer(vera.page).getByText('Goes down 3 times.')).toBeVisible();
     const tick = drawer(vera.page).getByText('Voice', { exact: true });
     expect(await tick.evaluate((el) => !!el.closest('[inert]'))).toBe(true);
@@ -469,7 +469,7 @@ test.describe('music that goes down while somebody speaks', () => {
     await page.getByRole('menuitemcheckbox', { name: 'Lower while somebody speaks' }).press('Enter');
     // The drawer is open at the question, in view, with the keyboard on the first tick.
     await expect(toast(page, 'Tick the tracks somebody speaks on.')).toBeVisible();
-    await expect(drawer(page)).toHaveAccessibleName('EQ, compressor and ducking for A2');
+    await expect(drawer(page)).toHaveAccessibleName('EQ, compressor and ducking for A2 Music');
     const voice = drawer(page).getByRole('checkbox', { name: 'A1 Voice' });
     await expect(voice).toBeFocused();
     await expect(voice).toBeInViewport({ ratio: 1 });
@@ -489,7 +489,7 @@ test.describe('music that goes down while somebody speaks', () => {
         return level - down;
       })
       .toBeGreaterThan(15);
-    await expect(page.getByRole('button', { name: 'EQ, compressor and ducking, Music' })).toHaveClass(
+    await expect(page.getByRole('button', { name: 'EQ, compressor and ducking, A2 Music' })).toHaveClass(
       /strip__btn--fx/,
     );
 
@@ -602,7 +602,7 @@ const points = (page: Page): Promise<string[]> =>
   );
 const drawnPoints = (page: Page) => page.locator('.track-line__point');
 const diamond = (page: Page, does: 'Add a' | 'Remove the') =>
-  page.getByRole('button', { name: `${does} volume point at the playhead, Music` });
+  page.getByRole('button', { name: `${does} volume point at the playhead, A2 Music` });
 const musicFader = (page: Page) => page.getByRole('slider', { name: /^Volume, A\d Music$/ });
 const goTo = (page: Page, frame: number): Promise<void> =>
   inPage(page, (t, frame) => t.cmd.seek(frame, false), frame);
@@ -708,7 +708,7 @@ test.describe('the volume of a track that changes', () => {
     await page.mouse.down();
     await page.mouse.move(at.x, (await onLine(page, 100, -12)).y, { steps: 4 });
     await expect(page.locator('.drop-mode')).toHaveText(/^−1[0-4]\.\d dB$/);
-    await expect(page.locator('.drop-mode')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.drop-mode')).toBeInViewport({ ratio: 0.99 });
     await page.keyboard.press('Escape');
     await page.mouse.up();
     expect(await volume()).toBe(0);

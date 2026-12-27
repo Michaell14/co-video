@@ -604,14 +604,15 @@ test.describe('menus and selects', () => {
       expect(await focusIsIn(page, '.popover')).toBe(true);
     }
     const at = await frame(page);
-    const colour = page.locator('.popover button[aria-label^="Colour"]').nth(3);
+    const colour = page.locator('.popover').getByRole('radio', { name: 'Blue' });
     await colour.focus();
     await page.keyboard.press('Space');
     await page.keyboard.press('s');
-    const marker = await page.evaluate(
-      () => (Object.values((window as any).tandem.session.store.get().markers) as any[])[0].color,
-    );
-    expect(marker).toBe(await colour.getAttribute('aria-label').then((l) => l!.replace('Colour ', '')));
+    const marker = await page.evaluate(() => {
+      const [first] = Object.values((window as any).tandem.session.store.get().markers) as any[];
+      return Object.assign(new Option().style, { color: first.color }).color;
+    });
+    await expect(colour).toHaveCSS('background-color', marker);
     expect(await page.evaluate(() => (window as any).tandem.session.player.getState().playing)).toBe(false);
     expect(await frame(page)).toBe(at);
     expect(
@@ -1489,13 +1490,13 @@ test.describe('tooltips', () => {
   test('show for the keyboard as for the pointer, and go with Escape or the focus', async ({ page }) => {
     await sample(page);
     const tooltip = page.locator('.tooltip');
-    const zoomIn = page.getByRole('button', { name: 'Zoom in' });
     const fit = page.getByRole('button', { name: 'Fit timeline' });
     await page.mouse.move(700, 300);
 
-    // Tab arrives at an icon button: its name shows, with its shortcut.
-    await zoomIn.focus();
-    await page.keyboard.press('Tab');
+    // The keyboard arrives at an icon button: its name shows, with its shortcut.
+    await page.getByRole('slider', { name: 'Timeline zoom' }).focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('End');
     await expect(fit).toBeFocused();
     await expect(tooltip).toHaveText(/Fit timeline/);
     await page.keyboard.press('Escape');
@@ -1503,9 +1504,9 @@ test.describe('tooltips', () => {
     await expect(fit).toBeFocused();
 
     // It goes with the focus, and the next control's takes its place.
-    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('ArrowLeft');
     await expect(tooltip).toHaveText(/Zoom in/);
-    await page.keyboard.press('Tab');
+    await page.keyboard.press('ArrowRight');
     await expect(tooltip).toHaveText(/Fit timeline/);
     await page.evaluate(() => (document.activeElement as HTMLElement).blur());
     await expect(tooltip).toHaveCount(0);
