@@ -533,6 +533,12 @@ test.describe('render engine: words as they are spoken', () => {
           bytes: Math.max(out.most.bytes, drawingBytes),
         };
       }
+      // However little may be kept, the frame that is shown keeps what it is made of: the title, its
+      // letters, and the two put together.
+      lab.sources.genBudget = 0;
+      await kit.shoot(p, 5);
+      lab.sources.collect();
+      out.shown = held().drawings;
       return out;
     });
     expect(r.light).toBe(0);
@@ -540,5 +546,6 @@ test.describe('render engine: words as they are spoken', () => {
     expect(r.most.drawings).toBeLessThanOrEqual(99);
     expect(r.most.bytes).toBeLessThan(10 * 1024 * 1024);
     expect(r.most.bytes).toBeGreaterThan(1024 * 1024);
+    expect(r.shown).toBe(3);
   });
 });
