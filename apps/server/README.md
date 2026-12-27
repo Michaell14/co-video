@@ -566,7 +566,10 @@ What it does **not** do — know this before exposing a server:
 - **Little goes by itself.** Automatic versions beyond the fiftieth, abandoned uploads, and media that
   no document and no version has referred to for `UNUSED_MEDIA_EXPIRY_HOURS`. Projects nobody opens
   any more, named versions and the record of deleted projects stay until someone deletes them.
-- **No encryption at rest**, and anyone who can read `DATA_DIR/secret` can mint any token.
+- **No encryption at rest**, and anyone who can read `DATA_DIR/secret` can mint any token. The server
+  closes the folders it makes to other users of the computer (mode 0700, not on Windows). It leaves a
+  `DATA_DIR` as it is that was there before, and so a `projects` folder made by an older version:
+  `chmod -R go= data` closes both.
 - With `TANDEM_OPEN_CREATE=true` and no `TANDEM_CREATE_KEY` anyone who can reach the server can create
   projects. With `false` nobody can — create the projects you need first, then switch it off.
 - **Health is public.** With the default `CORS_ORIGIN` any website can have a visitor's browser read

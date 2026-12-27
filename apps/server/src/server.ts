@@ -287,7 +287,9 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
   const autoSnapshotMs = Math.max(0, options.autoSnapshotMs ?? DEFAULT_AUTO_SNAPSHOT_MS);
   const trustProxy = options.trustProxy ?? false;
 
-  await mkdir(resolve(dataDir, 'projects'), { recursive: true });
+  // Films, texts and the names of people are in there: nobody else on this computer has business with
+  // them. The rights of a folder that is there already are the choice of whoever made it.
+  await mkdir(resolve(dataDir, 'projects'), { recursive: true, mode: 0o700 });
   const auth = new TokenAuthority(await loadOrCreateSecret(dataDir));
   const identity = await loadOrCreateIdentity(dataDir);
   const projects = new ProjectStore(dataDir);

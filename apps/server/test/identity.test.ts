@@ -1,4 +1,4 @@
-import { chmod, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
@@ -251,6 +251,23 @@ describe('the identity of the server', () => {
     expect(other.id).not.toBe(first.id);
     await other.close();
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'lies in a folder others cannot look into, unless it was there before',
+    async () => {
+      const root = await tempDir();
+      const mode = async (...path: string[]) => (await stat(join(root, ...path))).mode & 0o777;
+      const start = async (name: string) =>
+        (await createTandemServer({ dataDir: join(root, name), siteDist: null, editorDist: null })).close();
+      await start('new');
+      expect([await mode('new'), await mode('new', 'projects')]).toEqual([0o700, 0o700]);
+      // A group that shares a folder goes on doing so. What the server makes in it is closed.
+      await mkdir(join(root, 'ours'));
+      await chmod(join(root, 'ours'), 0o775);
+      await start('ours');
+      expect([await mode('ours'), await mode('ours', 'projects')]).toEqual([0o775, 0o700]);
+    },
+  );
 
   it('is one, however many start at the same time', async () => {
     const dataDir = await tempDir();
