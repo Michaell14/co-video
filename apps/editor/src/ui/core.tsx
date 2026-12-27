@@ -521,11 +521,19 @@ export function ButtonRow({
 const CHOSEN = '[aria-pressed="true"]';
 
 /** A row of chips of which one is chosen. For Tab it is one stop, and that is the chosen one. */
-export function Chips({ label, children }: { label: string; children: ReactNode }) {
+export function Chips({
+  label,
+  className = 'chips',
+  children,
+}: {
+  label: string;
+  className?: string;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useOneStop(ref, { chosen: CHOSEN });
   return (
-    <div ref={ref} className="chips" role="group" aria-label={label}>
+    <div ref={ref} className={className} role="group" aria-label={label}>
       {children}
     </div>
   );

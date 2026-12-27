@@ -13,7 +13,7 @@ import {
   SlidersVertical,
   type LucideIcon,
 } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useRef, type ReactNode } from 'react';
 import { useComments, useSession, useSessionMeta } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { useUI, type Workspace } from '../../state/ui';
@@ -23,7 +23,7 @@ import { CommentsPanel } from '../collab/Comments';
 import { useNewComments } from '../collab/unread';
 import type { Form } from './arrange';
 import { dockTab, dockTabs, isSmall, tabName, type DockTab } from './dockTabs';
-import { onTabListKey } from './tabs';
+import { onTabListKey, useInk } from './tabs';
 
 /** The same picture for the same panel everywhere. */
 const iconOf = (tab: DockTab, workspace: Workspace): LucideIcon => {
@@ -127,20 +127,7 @@ function TabList({
   const comments = useComments().filter((c) => !c.resolved).length;
   const fresh = useNewComments().size;
   const list = useRef<HTMLDivElement>(null);
-  const [ink, setInk] = useState({ x: 0, w: 0 });
-  useLayoutEffect(() => {
-    const el = list.current!;
-    const measure = () => {
-      const tab = el.querySelector<HTMLElement>('[aria-selected="true"]');
-      const next = { x: tab?.offsetLeft ?? 0, w: tab?.offsetWidth ?? 0 };
-      setInk((was) => (was.x === next.x && was.w === next.w ? was : next));
-    };
-    measure();
-    // The labels change their width with the number beside them, and with the font.
-    const observer = new ResizeObserver(measure);
-    for (const tab of el.querySelectorAll('.tab')) observer.observe(tab);
-    return () => observer.disconnect();
-  }, [open, folded, tabs, workspace]);
+  const ink = useInk(list, `${open} ${folded} ${workspace} ${tabs.join()}`);
   return (
     <div
       className={cx('tabs dock__tabs', small && 'dock__tabs--below')}
@@ -178,7 +165,7 @@ function TabList({
           </button>
         );
       })}
-      {!small && <div className="tabs__ink" style={{ width: ink.w, transform: `translateX(${ink.x}px)` }} />}
+      {!small && <div className="tabs__ink" style={ink} />}
     </div>
   );
 }

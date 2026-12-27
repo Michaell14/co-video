@@ -546,6 +546,66 @@ test.describe('a small window', () => {
     await expect(panel(page, 'Library')).toBeVisible();
     await expect(panel(page, 'Inspector')).toBeVisible();
   });
+
+  test('shows the names of the colour tools, all curves and whole wheels', async ({ page }) => {
+    await page.setViewportSize({ width: 720, height: 450 });
+    await start(page);
+    await workspace(page, 'Colour');
+    await setUI(page, { dock: 'main' });
+    const tools = page.getByRole('tablist', { name: 'Grading tools' });
+    const colour = panel(page, 'Colour');
+    const right = async (of: Locator): Promise<number> => {
+      const { x, width } = (await of.boundingBox())!;
+      return x + width;
+    };
+    for (const [width, height] of [
+      [640, 400],
+      [680, 700],
+      [720, 450],
+      [900, 500],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await settled(page);
+      const size = `${width}×${height}`;
+      const last = tools.getByRole('tab', { name: 'LUT & Input' });
+      expect(
+        await last.evaluate((el) => {
+          const words = document.createRange();
+          words.selectNodeContents(el);
+          return words.getBoundingClientRect().right;
+        }),
+        size,
+      ).toBeLessThan((await page.getByRole('button', { name: 'Bypass grade' }).boundingBox())!.x);
+      await tools.getByRole('tab', { name: 'Curves' }).click();
+      // The line goes along with the tab when that changes its width.
+      const [tab, ink] = [
+        await tools.getByRole('tab', { name: 'Curves' }).boundingBox(),
+        await tools.locator('.tabs__ink'),
+      ];
+      await expect.poll(async () => (await ink.boundingBox())!.x, size).toBeCloseTo(tab!.x, 0);
+      for (const curve of await colour.locator('.curve__tabs .chip').all())
+        expect(await right(curve), size).toBeLessThanOrEqual((await right(colour)) - 4);
+      await tools.getByRole('tab', { name: 'Wheels' }).click();
+    }
+    await page.setViewportSize({ width: 720, height: 450 });
+    await settled(page);
+    const { y, height } = (await colour.boundingBox())!;
+    for (const wheel of await colour.locator('.wheel__disc').all()) {
+      const disc = (await wheel.boundingBox())!;
+      expect(disc.y + disc.height).toBeLessThanOrEqual(y + height);
+    }
+    // The curves are one stop of Tab, at the one that is open.
+    await tools.getByRole('tab', { name: 'Curves' }).click();
+    const curves = page.getByRole('group', { name: 'Curves', exact: true });
+    await curves.getByRole('button', { name: 'Master' }).focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await expect(curves.getByRole('button', { name: 'Master' })).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(curves.getByRole('button', { name: 'R', exact: true })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(curves.locator(':focus')).toHaveCount(0);
+  });
 });
 
 test.describe('on a touch screen', () => {

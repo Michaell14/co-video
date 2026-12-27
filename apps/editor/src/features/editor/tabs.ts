@@ -1,5 +1,5 @@
-/** The keyboard in a row of tabs. */
-import type { KeyboardEvent } from 'react';
+/** What every row of tabs does: the keyboard in it, and the line under the one that is open. */
+import { useLayoutEffect, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import { spaceOperates } from '../../state/shortcuts';
 
 /**
@@ -36,4 +36,25 @@ export function tabToward(from: number, count: number, key: string): number | un
     default:
       return undefined;
   }
+}
+
+/**
+ * The place of the line under the chosen tab of `list`. It is looked for again when `chosen` is another
+ * one, and as the tabs change their width: with a number beside a name, with less room, with the font.
+ */
+export function useInk(list: RefObject<HTMLElement | null>, chosen: string): CSSProperties {
+  const [ink, setInk] = useState({ x: 0, w: 0 });
+  useLayoutEffect(() => {
+    const el = list.current!;
+    const measure = (): void => {
+      const tab = el.querySelector<HTMLElement>('[aria-selected="true"]');
+      const next = { x: tab?.offsetLeft ?? 0, w: tab?.offsetWidth ?? 0 };
+      setInk((was) => (was.x === next.x && was.w === next.w ? was : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const tab of el.querySelectorAll('[role="tab"]')) observer.observe(tab);
+    return () => observer.disconnect();
+  }, [list, chosen]);
+  return { width: ink.w, transform: `translateX(${ink.x}px)` };
 }

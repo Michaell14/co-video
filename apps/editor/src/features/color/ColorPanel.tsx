@@ -45,12 +45,12 @@ import { beginGesture, commit, patchClips, withParts, type Parts } from '../../s
 import { sayDone } from '../../state/sayDone';
 import { useUI } from '../../state/ui';
 import { clipFirst, GRADE_FIRST, NO_GRADE, NO_LUT, NOTHING_TO_RESET } from '../../state/why';
-import { Button, ButtonRow, IconButton, offProps, offTip, Select, Slider, tip } from '../../ui/core';
+import { Button, ButtonRow, Chips, IconButton, offProps, offTip, Select, Slider, tip } from '../../ui/core';
 import { usingKeyboard } from '../../ui/layers';
 import { isDoublePress, type Press } from '../../ui/press';
 import { sliderKey } from '../../ui/slider';
 import { spokenValue } from '../../ui/spoken';
-import { onTabListKey } from '../editor/tabs';
+import { onTabListKey, useInk } from '../editor/tabs';
 import { FieldSubject, NumberField, Row, Withheld } from '../inspector/controls';
 import { useLiveClips, useLiveSelect } from '../inspector/live';
 import { LookSwitch } from '../inspector/LookSection';
@@ -71,11 +71,12 @@ import './color.css';
 
 type Tab = 'wheels' | 'curves' | 'hdr' | 'lut';
 
-const TABS: { id: Tab; label: string }[] = [
+/** `more` is left out where the head of the panel has no room for it beside the buttons of the grade. */
+const TABS: { id: Tab; label: string; more?: string }[] = [
   { id: 'wheels', label: 'Wheels' },
   { id: 'curves', label: 'Curves' },
   { id: 'hdr', label: 'HDR' },
-  { id: 'lut', label: 'LUT & Input' },
+  { id: 'lut', label: 'LUT', more: ' & Input' },
 ];
 
 /**
@@ -162,13 +163,8 @@ export function ColorPanel() {
   const anyGrade = useLiveSelect((p) => ids.some((id) => !!p.clips[id]?.grade));
   const [tab, setTab] = useState<Tab>('wheels');
   const tabsRef = useRef<HTMLDivElement>(null);
-  const [ink, setInk] = useState({ x: 0, w: 0 });
+  const ink = useInk(tabsRef, tab);
   const id = useId();
-  useLayoutEffect(() => {
-    const el = tabsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (el) setInk({ x: el.offsetLeft, w: el.offsetWidth });
-  }, [tab]);
-
   const grade = clip?.grade ?? DEFAULT_GRADE;
   const set: SetGrade = (parts, merge = true) => {
     patchClips(
@@ -186,7 +182,7 @@ export function ColorPanel() {
     <>
       <div className="panel__head">
         <div
-          className="tabs"
+          className="tabs color__tabs"
           role="tablist"
           aria-label="Grading tools"
           ref={tabsRef}
@@ -197,16 +193,20 @@ export function ColorPanel() {
               key={t.id}
               role="tab"
               id={`${id}-${t.id}`}
+              aria-label={t.label + (t.more ?? '')}
               aria-selected={tab === t.id}
               aria-controls={`${id}-panel`}
               tabIndex={tab === t.id ? 0 : -1}
               className="tab"
               onClick={() => setTab(t.id)}
             >
-              {t.label}
+              <span>
+                {t.label}
+                {t.more && <span className="color__more">{t.more}</span>}
+              </span>
             </button>
           ))}
-          <div className="tabs__ink" style={{ width: ink.w, transform: `translateX(${ink.x}px)` }} />
+          <div className="tabs__ink" style={ink} />
         </div>
         <span className="panel__spacer" />
         {/* Someone who may not edit has no use for the grade's actions: in their place the panel
@@ -837,7 +837,7 @@ function CurvesTab({ grade, set, frozen }: TabProps) {
   };
   return (
     <div className="color__scroll color__scroll--fill" inert={frozen}>
-      <div className="curve__tabs">
+      <Chips label="Curves" className="curve__tabs">
         {CURVES.map((c) => {
           const edited =
             JSON.stringify(getCurve(grade, c.id)) !==
@@ -866,7 +866,7 @@ function CurvesTab({ grade, set, frozen }: TabProps) {
             </button>
           );
         })}
-      </div>
+      </Chips>
       <CurveEditor
         name={curveName(def)}
         points={points}
