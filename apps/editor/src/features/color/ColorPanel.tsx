@@ -253,7 +253,10 @@ export function ColorPanel() {
         role="tabpanel"
         id={`${id}-panel`}
         aria-labelledby={`${id}-${tab}`}
-        onPointerDownCapture={hold}
+        // The other buttons hold nothing, and where one of them opens a menu nobody says when it is let go of.
+        onPointerDownCapture={(e) => {
+          if (e.button === 0) hold();
+        }}
       >
         {!clip ? (
           <div className="empty">

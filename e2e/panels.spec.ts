@@ -1188,6 +1188,11 @@ test.describe('colour', () => {
     await page.mouse.up();
     await expect(chip).toContainText('fractal.mp4');
     expect(await exposures()).toEqual([first, 0]);
+    // Another button takes hold of nothing: the panel goes on being about what is in the picture.
+    await page.mouse.down({ button: 'right' });
+    await seek(page, fractal.start - 1);
+    await expect(chip).toContainText('dusk.mp4');
+    await page.mouse.up({ button: 'right' });
   });
 
   test('wheel readouts stay under their wheel and the curve fits its panel', async ({ page }) => {
