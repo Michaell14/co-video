@@ -26,6 +26,8 @@ export * from './pauses';
 export * from './alignPlan';
 export * from './beats';
 export * from './beatPlan';
+export * from './captionText';
+export * from './lineUp';
 export * from './mixProfile';
 export * from './color';
 export * from './presence';

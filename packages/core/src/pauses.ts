@@ -353,6 +353,55 @@ function* wordsIn(p: Project, c: Clip, from: number, to: number, spans: Spans): 
   }
 }
 
+/** Who knows where somebody speaks and what belongs to it: a `SpeechFinder` of the engine. */
+export interface WordHearing extends TalkHearing {
+  /** `speechIn` of a file, in seconds of it; null while it is being listened to. */
+  of(assetId: ID): Spans | null;
+}
+
+/** The files that have to be listened to before `talkOn` can answer. */
+export const talkFiles = (p: Project, place: PausePlace): ID[] => [
+  ...new Set(voicesOf(p, place).map((voice) => voice.clip.assetId!)),
+];
+
+/** What is heard through the clips asked for, and through nothing beside them. */
+function voicesOf(p: Project, place: PausePlace): AudioVoice[] {
+  const plan = audioPlan(p);
+  const buses = new Map(plan.buses.map((b) => [b.key, b]));
+  const wanted = new Set<ID>();
+  for (const id of clipsAsked(p, place)) for (const other of linkedIds(p, id)) wanted.add(other);
+  return plan.voices.filter(
+    (voice) => fileOf(p, voice.clip) && topsOf(plan, buses, voice).some((top) => wanted.has(top.id)),
+  );
+}
+
+/**
+ * The stretches of the timeline in which somebody speaks in there, in frames and in order: null while one
+ * of the files is still being listened to. A knock or a laugh with no word near it is none. Whether what
+ * is asked for is locked makes no difference, because nothing is cut.
+ */
+export function talkOn(p: Project, place: PausePlace, hearing: WordHearing): Span[] | null {
+  const all: Span[] = [];
+  for (const { clip, from, to } of voicesOf(p, place)) {
+    const talk = hearing.talk(clip.assetId!);
+    const words = hearing.of(clip.assetId!);
+    if (!talk || !words) return null;
+    let i = 0;
+    const said = talk.filter(([a, b]) => {
+      while (i < words.length && words[i][1] <= a) i++;
+      return i < words.length && words[i][0] < b;
+    });
+    for (const word of wordsIn(p, clip, from, to, said)) all.push([word.from, word.to]);
+  }
+  const out: Span[] = [];
+  for (const [from, to] of all.sort((a, b) => a[0] - b[0])) {
+    const last = out[out.length - 1];
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else out.push([from, to]);
+  }
+  return out;
+}
+
 /** The frames that the words `a`, from the one numbered `i` on, and `b` have in common in `[from, to)`. */
 function shared(a: readonly Word[], b: readonly Word[], from: number, to: number, i = 0): number {
   let sum = 0;

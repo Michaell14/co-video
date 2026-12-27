@@ -12,7 +12,9 @@ import {
   planPauses,
   removePauses,
   speechIn,
+  talkFiles,
   talkIn,
+  talkOn,
   viewOf,
 } from '../src';
 import type {
@@ -26,6 +28,7 @@ import type {
   Spans,
   TalkHearing,
   Track,
+  WordHearing,
 } from '../src';
 import { MEDIA, clip as clipOf, make, stage } from './compound-helpers';
 import { FRAME_RATES, overlaps, random, randomRamp } from './helpers';
@@ -703,5 +706,59 @@ describe('taking pauses out', () => {
       const again = plan(q, request, by);
       expect(again.pauses, `round ${round}, ${fps}`).toEqual([]);
     }
+  });
+});
+
+// ─────────────────────────────────────────────────────── who speaks when ──
+
+describe('where somebody speaks on the timeline', () => {
+  /** What is heard in the files, and the words of it: `knocks` have none. */
+  const knows = (files: Record<ID, Spans>, knocks: Spans = []): WordHearing => ({
+    ...hearing(
+      Object.fromEntries(
+        Object.entries(files).map(([id, s]) => [id, [...s, ...knocks].sort((a, b) => a[0] - b[0])]),
+      ),
+    ),
+    of: (id) => files[id]?.map(([a, b]) => [a + 0.05, b - 0.05] as const) ?? null,
+  });
+  const HEARS = knows({ asset1: TALK }, [[9, 9.2]]);
+  const cam = put(stage(), camera());
+
+  it('is told in frames, without the knocks in between', () => {
+    expect(talkFiles(cam, { tracks: ['a1'] })).toEqual(['asset1']);
+    expect(talkOn(cam, { tracks: ['a1'] }, HEARS)).toEqual([
+      [30, 90],
+      [150, 180],
+      [192, 240],
+      [330, 420],
+    ]);
+    // The picture stands for its sound.
+    expect(talkOn(cam, { clips: ['v'] }, HEARS)).toEqual(talkOn(cam, { tracks: ['a1'] }, HEARS));
+  });
+
+  it('goes by the cut, the speed and the turn of the clips', () => {
+    const cut = put(stage(), [
+      clip('one', 'a1', 100, 60, { sourceIn: 5 }),
+      clip('fast', 'a1', 300, 100, { sourceIn: 1, speed: 2 }),
+    ]);
+    expect(talkOn(cut, { tracks: ['a1'] }, HEARS)).toEqual([
+      [100, 130],
+      [142, 160],
+      [300, 330],
+      [360, 375],
+      [381, 400],
+    ]);
+  });
+
+  it('is of what was asked for alone, of a locked track as well, and of nobody who is not heard', () => {
+    const music = put(cam, [clip('m', 'a2', 0, 450, { assetId: 'other' })], [file('other')]);
+    const all = knows({ asset1: TALK, other: [[3.5, 4]] });
+    expect(talkOn(music, { tracks: ['a1'] }, all)).toHaveLength(4);
+    expect(talkOn(music, { tracks: ['a1', 'a2'] }, all)).toHaveLength(5);
+    const locked = applyEdits(music, [{ op: 'updateTrack', id: 'a1', patch: { locked: true } }]);
+    expect(talkOn(locked, { tracks: ['a1'] }, all)).toHaveLength(4);
+    const muted = applyEdits(music, [{ op: 'updateTrack', id: 'a1', patch: { muted: true } }]);
+    expect([talkFiles(muted, { tracks: ['a1'] }), talkOn(muted, { tracks: ['a1'] }, all)]).toEqual([[], []]);
+    expect(talkOn(music, { tracks: ['a2'] }, HEARS)).toBeNull();
   });
 });
