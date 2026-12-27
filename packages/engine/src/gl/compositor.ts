@@ -602,7 +602,7 @@ export class Compositor {
   private hasBackdrop({ L, box, clear }: Prepared): boolean {
     const { clip, v } = L;
     if (clip.fit !== 'blur' || (clip.type !== 'video' && clip.type !== 'image')) return false;
-    if (clear || clip.mask || v.cropL || v.cropT || v.cropR || v.cropB || this.mayBeClear(clip)) return true;
+    if (clear || L.mask || v.cropL || v.cropT || v.cropR || v.cropB || this.mayBeClear(clip)) return true;
     const w = box.boxW * box.sx;
     const h = box.boxH * box.sy;
     if (!w || !h) return true;
@@ -795,7 +795,7 @@ export class Compositor {
     if (opacity <= 0) return acc;
     const work = this.adjust(L, acc);
     if (!work) return acc;
-    if (!L.clip.mask && opacity >= 1) {
+    if (!L.mask && opacity >= 1) {
       glx.release(acc);
       return work;
     }
@@ -1240,7 +1240,7 @@ export class Compositor {
     const { gl, glx } = this;
     const clip = L?.clip;
     const v = L?.v;
-    const mask = clip?.mask;
+    const mask = L?.mask;
     if (exact) this.setFilter(img.tex, gl.NEAREST);
     glx.bind(target);
     this.layerProgram.use();

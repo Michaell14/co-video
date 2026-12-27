@@ -16,8 +16,11 @@ import {
 import { cutTransitionWindow } from './frame';
 import { newId } from './ids';
 import {
+  backwards,
   conformEasing,
   evalKeyframes,
+  maskAt,
+  maskKeyOf,
   remapKeyframes,
   scaleKeyframes,
   shiftKeyframes,
@@ -28,6 +31,7 @@ import {
   clipEnd,
   clipsOnTrack,
   findIndexAtOrBefore,
+  frameOfMedia,
   handles,
   inStep,
   isRegionFree,
@@ -834,6 +838,43 @@ export function rollEdit(p: Project, leftId: ID, rightId: ID, delta: number): Ed
   ];
 }
 
+/**
+ * Keyframes of the clip `from`, at the frames at which the clip `to` shows the same moments of the file
+ * the two have in common, whichever way each of them plays.
+ */
+export function carryKeyframes(p: Project, from: Clip, to: Clip, kfs: readonly Keyframe[]): Keyframe[] {
+  if (!hasSourceTime(from.type) || from.freeze || to.freeze) return kfs.map((k) => ({ ...k }));
+  const at = (k: Keyframe): number => {
+    const u = frameOfMedia(to, sourceTimeAt(from, k.t, p), p);
+    return roundHalfUp(to.reverse ? to.duration - 1 - u : u);
+  };
+  const out: Keyframe[] = [];
+  if (from.reverse === to.reverse) out.push(...kfs.map((k) => ({ ...k, t: at(k) })));
+  else
+    // The other way round, a keyframe says how the value goes on to the one that was before it.
+    for (let i = kfs.length - 1; i >= 0; i--) {
+      const before = kfs[i - 1];
+      out.push({ ...kfs[i], t: at(kfs[i]), e: before ? backwards(before.e) : 'linear' });
+      // What was held until the next one is held from the frame after it, going back.
+      if (before?.e === 'hold') out.push({ t: at(kfs[i]) + 1, v: before.v, e: 'hold' });
+    }
+  // One to a frame: the last of those that fall on the same one.
+  return [...new Map(out.map((k) => [k.t, k])).values()].sort((a, b) => a.t - b.t);
+}
+
+/**
+ * The keyframes of `now`, the clip `was` after it began to show other media or turned round, with those
+ * of its mask on the picture they were on: a mask is drawn round something in the picture, which would
+ * come out from under it otherwise.
+ * Where a clip lies in the film and what it is graded with go by the timeline and stay.
+ */
+function onPicture(p: Project, was: Clip, now: Clip): Clip['keyframes'] {
+  const out = { ...now.keyframes };
+  for (const [path, kfs] of Object.entries(was.keyframes))
+    if (maskKeyOf(path)) out[path] = carryKeyframes(p, was, now, kfs);
+  return out;
+}
+
 /** Slip: change which part of the source a clip shows without moving it. `delta` in frames. */
 export function slipClips(p: Project, ids: ID[], delta: number): Edit[] {
   const edits: Edit[] = [];
@@ -854,10 +895,15 @@ export function slipClips(p: Project, ids: ID[], delta: number): Edit[] {
     else if (by < 0 && slipped(by) < minIn - SAME_MEDIA) by++;
     return by === 0 ? c.sourceIn : slipped(by);
   };
+  const patchTo = (c: Clip, sourceIn: number): Partial<Clip> => {
+    if (!Object.keys(c.keyframes).length) return { sourceIn };
+    const keyframes = onPicture(p, c, { ...c, sourceIn });
+    return deepEqual(keyframes, c.keyframes) ? { sourceIn } : { sourceIn, keyframes };
+  };
   const slip = (c: Clip, sourceIn: number, minIn: number, maxIn: number): void => {
     const to = landed(c, sourceIn, minIn, maxIn);
     if (Number.isFinite(to) && to !== c.sourceIn)
-      edits.push({ op: 'updateClip', id: c.id, patch: { sourceIn: to } });
+      edits.push({ op: 'updateClip', id: c.id, patch: patchTo(c, to) });
   };
   for (const id of ids) {
     const c = p.clips[id];
@@ -1541,7 +1587,10 @@ export function setSpeed(p: Project, ids: ID[], speed: number, reverse?: boolean
       patch.sourceIn = begins + (natural - duration) * per;
     }
     // Keyframes follow the picture, so they stretch with the speed even when the clip is cut short.
-    if (Object.keys(c.keyframes).length) patch.keyframes = scaleKeyframes(c.keyframes, c.speed / sp);
+    if (Object.keys(c.keyframes).length) {
+      patch.keyframes = scaleKeyframes(c.keyframes, c.speed / sp);
+      if ((reverse ?? c.reverse) !== c.reverse) patch.keyframes = onPicture(p, c, { ...c, ...patch });
+    }
     if (c.fadeIn > duration) patch.fadeIn = duration;
     if (c.fadeOut > duration) patch.fadeOut = duration;
     if (keepsPitch(c) && c.keepPitch === null && sp !== c.speed) patch.keepPitch = true;
@@ -1847,6 +1896,7 @@ function retimeGroup(
         return reverse ? place.duration - 1 - u : u;
       });
       if (keyframes !== c.keyframes) patch.keyframes = keyframes;
+      if (reverse !== c.reverse) patch.keyframes = onPicture(p, c, { ...c, ...patch });
     }
     if (moved && c.fadeIn > place.duration) patch.fadeIn = place.duration;
     if (moved && c.fadeOut > place.duration) patch.fadeOut = place.duration;
@@ -2121,7 +2171,8 @@ function frozenValues(clip: Clip, localFrame: number): Partial<Clip> {
       const [, fxId, key] = path.split(':');
       effects ??= clip.effects;
       effects = effects.map((e) => (e.id === fxId ? { ...e, params: { ...e.params, [key]: v } } : e));
-    } else out[path] = v;
+    } else if (maskKeyOf(path)) out.mask = maskAt(clip, localFrame);
+    else out[path] = v;
   }
   if (effects) out.effects = effects;
   return out as Partial<Clip>;
@@ -2350,6 +2401,8 @@ export function baseValue(clip: Clip, path: string): number | undefined {
     const v = clip.effects.find((e) => e.id === fxId)?.params[key];
     return typeof v === 'number' ? v : undefined;
   }
+  const mask = maskKeyOf(path);
+  if (mask) return clip.mask?.[mask];
   const v = (clip as unknown as Record<string, unknown>)[path];
   return typeof v === 'number' ? v : undefined;
 }
@@ -2361,6 +2414,8 @@ function writeBase(clip: Clip, path: string, value: number): Partial<Clip> {
       effects: clip.effects.map((e) => (e.id === fxId ? { ...e, params: { ...e.params, [key]: value } } : e)),
     };
   }
+  const mask = maskKeyOf(path);
+  if (mask) return clip.mask ? { mask: { ...clip.mask, [mask]: value } } : {};
   return { [path]: value } as Partial<Clip>;
 }
 

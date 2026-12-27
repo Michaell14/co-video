@@ -24,7 +24,7 @@ import type {
  * a value takes, is in `schema.ts`. An edit says no more than it needs, so a document can be of any
  * layout up to this one.
  */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 /**
  * The layout a new project is written in, and a file. Nothing that such a project holds needs
  * more, so code that only knows this layout reads it whole.

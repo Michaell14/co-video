@@ -31,7 +31,7 @@ import {
   takeApart,
   tracksOf,
 } from '@tandem/core';
-import type { ControlMessage, Edit } from '@tandem/core';
+import type { Clip, ControlMessage, Edit } from '@tandem/core';
 import { OLDEST_SCHEMA, clientSchema, documentSchema } from '../src/schema';
 import { SilentPeer, TestClient, awarenessFrame, sleep, upgradeStatus, useServers, waitFor } from './helpers';
 import type { Api, Project } from './helpers';
@@ -47,6 +47,10 @@ const NEWER = String(SCHEMA_VERSION + 1);
 const BEFORE_SETTINGS = '2';
 /** What the build names that reads all of that, and nothing of what came with layout 4. */
 const BEFORE_LOOKS = String(SETTINGS_SCHEMA);
+/** The layout of the looks and of the sound of the whole project. */
+const LOOKS = 4;
+/** What the build names that reads those too, and shows a mask that moves where it was made. */
+const BEFORE_MOVING = String(LOOKS);
 /** What the upgrade of a client that names nothing is refused with. */
 const UPGRADE_REQUIRED = 426;
 /** The names of the two clips of a laid-out project: text that is in the document and nowhere else. */
@@ -366,8 +370,8 @@ describe('the layout a document is written in', () => {
   });
 
   it('is never more than this server knows of', () => {
-    expect(SCHEMA_VERSION).toBe(4);
-    for (const schema of [5, 7, 4.5, 1e9, Number.MAX_VALUE, Infinity]) {
+    expect(SCHEMA_VERSION).toBe(5);
+    for (const schema of [6, 7, 5.5, 1e9, Number.MAX_VALUE, Infinity]) {
       expect(documentSchema(holding(schema)), String(schema)).toBe(SCHEMA_VERSION);
     }
   });
@@ -1103,7 +1107,7 @@ describe('a client that reads settings with keys of their own, and nothing newer
     expect(before.controls).toEqual([{ type: 'hello', role: 'owner' }, TOO_NEW]);
     expect(Y.encodeStateAsUpdate(before.doc)).toEqual(had);
     await waitFor(() => fitIn(fellow.doc) === 'blur', 'the change at a client of today');
-    expect(schemaIn(fellow.doc)).toBe(SCHEMA_VERSION);
+    expect(schemaIn(fellow.doc)).toBe(LOOKS);
     await waitFor(() => peer.heard(SCHEMA_TOO_NEW), 'the refusal at the silent peer');
     await sleep(100);
     expect(peer.heard('blur')).toBe(false);
@@ -1145,7 +1149,7 @@ describe('a client that reads settings with keys of their own, and nothing newer
         // On its own each of them says what it takes, and of the two one is left.
         const both = new Y.Doc();
         for (const update of [Y.encodeStateAsUpdate(author.doc), high, low]) Y.applyUpdate(both, update);
-        expect(schemaIn(both)).toBe(look > slider ? SCHEMA_VERSION : SETTINGS_SCHEMA);
+        expect(schemaIn(both)).toBe(look > slider ? LOOKS : SETTINGS_SCHEMA);
 
         const before = await join(api, project, BEFORE_LOOKS).whenSynced();
         const fellow = await join(api, project, CURRENT).whenSynced();
@@ -1160,7 +1164,7 @@ describe('a client that reads settings with keys of their own, and nothing newer
         expect(before.closeCode).toBe(WS_CLOSE_SCHEMA_TOO_NEW);
         await waitFor(
           () =>
-            [author, fellow].every(({ doc }) => fitIn(doc) === 'blur' && schemaIn(doc) === SCHEMA_VERSION) &&
+            [author, fellow].every(({ doc }) => fitIn(doc) === 'blur' && schemaIn(doc) === LOOKS) &&
             store.get().clips[ALPHA].grade?.exposure === 0.5,
           'both edits and the higher number at everyone else',
         );
@@ -1168,7 +1172,7 @@ describe('a client that reads settings with keys of their own, and nothing newer
         expect(fitIn(before.doc)).not.toBe('blur');
         expect(peer.heard('blur')).toBe(false);
         // The number is what the server holds and keeps.
-        await stored(api, project, (doc) => schemaIn(doc) === SCHEMA_VERSION);
+        await stored(api, project, (doc) => schemaIn(doc) === LOOKS);
         expect((await new Recorder(urlOf(api, project, BEFORE_LOOKS)).over()).frames).toEqual([
           controlFrame(TOO_NEW),
         ]);
@@ -1211,8 +1215,8 @@ describe('a client that reads settings with keys of their own, and nothing newer
     sender.send(updateFrame(made[0]));
     await waitFor(() => before.closed, 'the client from before to be closed');
     expect(fitIn(before.doc)).not.toBe('blur');
-    await waitFor(() => fitIn(author.doc) === 'blur' && schemaIn(author.doc) === SCHEMA_VERSION, 'both');
-    await stored(api, project, (doc) => schemaIn(doc) === SCHEMA_VERSION);
+    await waitFor(() => fitIn(author.doc) === 'blur' && schemaIn(author.doc) === LOOKS, 'both');
+    await stored(api, project, (doc) => schemaIn(doc) === LOOKS);
     away.destroy();
   });
 
@@ -1220,7 +1224,7 @@ describe('a client that reads settings with keys of their own, and nothing newer
     const { api } = await start();
     const { project, author, store } = await laidOut(api);
     store.commit([blurred]);
-    await stored(api, project, (doc) => schemaIn(doc) === SCHEMA_VERSION);
+    await stored(api, project, (doc) => schemaIn(doc) === LOOKS);
     // No editor does this, and what is written by hand is meant.
     author.doc.getMap('meta').set('schema', SETTINGS_SCHEMA);
     await stored(api, project, (doc) => schemaIn(doc) === SETTINGS_SCHEMA);
@@ -1229,6 +1233,50 @@ describe('a client that reads settings with keys of their own, and nothing newer
     expect(before.closed).toBe(false);
     expect(schemaIn(author.doc)).toBe(SETTINGS_SCHEMA);
   });
+});
+
+describe('a client that reads the looks, and nothing newer', () => {
+  const keyframes = {
+    'mask:x': [
+      { t: 0, v: 0.2, e: 'linear' as const },
+      { t: 9, v: 0.8, e: 'linear' as const },
+    ],
+  };
+  const change = (patch: Partial<Clip>): Edit => ({ op: 'updateClip', id: BETA, patch });
+
+  for (const [what, needs, told] of [
+    ['a mask that moves', (): Partial<Clip> => ({ keyframes }), 'mask:x'],
+  ] as const) {
+    it(`is closed by ${what}, without being sent it, and stays through everything else`, async () => {
+      const { api } = await start();
+      const { project, author, store } = await laidOut(api);
+      const before = await join(api, project, BEFORE_MOVING).whenSynced();
+      const fellow = await join(api, project, CURRENT).whenSynced();
+      const peer = silent(urlOf(api, project, BEFORE_MOVING), [stateVectorFrame(new Y.Doc())]);
+      await waitFor(() => peer.heard(BETA), 'the document at the silent peer');
+      store.commit([change({ fit: 'blur', mask: { ...DEFAULT_MASK } })]);
+      const theirs = new ProjectDocument(before.doc);
+      await waitFor(() => theirs.get().clips[BETA].mask !== null, 'the mask at the client from before');
+      expect(schemaIn(before.doc)).toBe(LOOKS);
+      const had = Y.encodeStateAsUpdate(before.doc);
+
+      store.commit([change(needs())]);
+      await waitFor(() => before.closed, 'the client from before to be closed');
+      expect(before.closeCode).toBe(WS_CLOSE_SCHEMA_TOO_NEW);
+      expect(before.controls).toEqual([{ type: 'hello', role: 'owner' }, TOO_NEW]);
+      expect(Y.encodeStateAsUpdate(before.doc)).toEqual(had);
+      await waitFor(() => schemaIn(fellow.doc) === SCHEMA_VERSION, 'the change at a client of today');
+      expect(new ProjectDocument(fellow.doc).get().clips[BETA]).toEqual(store.get().clips[BETA]);
+      await waitFor(() => peer.heard(SCHEMA_TOO_NEW), 'the refusal at the silent peer');
+      await sleep(100);
+      expect(peer.heard(told)).toBe(false);
+      expect((await new Recorder(urlOf(api, project, BEFORE_MOVING)).over()).frames).toEqual([
+        controlFrame(TOO_NEW),
+      ]);
+      expect(author.closed || fellow.closed).toBe(false);
+      theirs.destroy();
+    });
+  }
 });
 
 describe('a number beyond the layouts this server knows', () => {

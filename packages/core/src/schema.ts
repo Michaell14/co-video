@@ -12,12 +12,13 @@
  *   2  compound clips. The number of a file that holds one, and of documents from back then
  *   3  compound clips, and settings with keys of their own (see `settings.ts`)
  *   4  what a build that knows 3 reads as something else: the entries for 4 in `RULES`
+ *   5  what one that knows 4 does: a mask that moves
  *
  * To add something new to the document:
  *
  * - A new field, setting or value that a build of today would lose, play or draw as something else
- *   gets an entry in `RULES`, under the map and the field it is in. The entry says 4 for as long as
- *   no build that reads 4 has been released, and after that the next number, which
+ *   gets an entry in `RULES`, under the map and the field it is in. 4 has been released, so an entry
+ *   says 5 for as long as no build that reads 5 has been, and after that the next number, which
  *   `SCHEMA_VERSION` in `defaults.ts` then becomes.
  * - An entry is given the value of the field and answers for that value, not for the field: what is
  *   neutral, or was there before, needs nothing, and nor does what is not there (null), about which
@@ -34,6 +35,7 @@
  *   Only folders and markers do not, which are written as they are.
  */
 import { BASE_SCHEMA, DEFAULT_SETTINGS, MAIN, SETTINGS_SCHEMA } from './defaults';
+import { maskKeyOf } from './keyframes';
 import { everySequence } from './sequences';
 import { composed, fieldOf, isOwnKey } from './settings';
 import type { ID, Project } from './types';
@@ -59,6 +61,9 @@ type Rule = (value: unknown, around: Around) => number | false;
 
 /** The layout of what came with the looks and with the sound of the whole project. */
 const LOOKS_AND_SOUND = 4;
+
+/** The layout of what follows something in the picture. */
+const MOVING = 5;
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -104,6 +109,18 @@ const RULES: Record<'settings' | 'assets' | 'tracks' | 'clips', Readonly<Record<
      * belongs, and forget what a title was before the frame got another shape.
      */
     text: (v) => isObj(v) && (v.grow === 'up' || isThere(v.fitted)) && LOOKS_AND_SOUND,
+    /**
+     * Builds from before leave a mask with keyframes where it was made, and what it hides comes out
+     * from under it. Other paths they do not know change nothing for them that is seen.
+     */
+    keyframes: (v) => {
+      if (!isObj(v)) return false;
+      for (const path in v) {
+        const kfs = v[path];
+        if (maskKeyOf(path) && Array.isArray(kfs) && kfs.length > 0) return MOVING;
+      }
+      return false;
+    },
     transIn: crossfade,
     transOut: crossfade,
   },

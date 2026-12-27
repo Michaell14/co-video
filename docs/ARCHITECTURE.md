@@ -110,6 +110,32 @@ makes two eased ways of one, and only its ends are what they were. The points ar
 document that is kept in seconds of the timeline and not in frames, so a change of the frame rate does
 not touch them.
 
+### Moves and arrangements
+
+A zoom to a place, a slow move over a still and several clips on one screen are ordinary keyframes and
+places, planned in `moves.ts` and committed like any other edit. There is no field that says a clip has
+one: `movesOf` reads the moves off the keyframes, and what somebody changes by hand is no exception.
+
+- A move begins at the playhead and holds until the next one begins. What is before it stays as it
+  is, and a move that is taken over in the middle is left at the speed it had (`cutEasing`).
+- The place a zoom goes to is clamped so that no edge of the picture comes into the film
+  (`placeWithin`), for every shape of picture, rotated, flipped, cropped and with any anchor.
+- Nothing is refused for being unsharp. `enlarged` says how far the pixels of a file are enlarged, and
+  above `SOFT` the editor can say so.
+- `arrange` puts clips in a corner, side by side, one above the other or in four, on the tracks that
+  takes. Clips that are not seen together start together. A crop that somebody made is kept.
+
+### Masks that move
+
+The place, the size and the turn of a mask can have keyframes, under the paths `mask:x`, `mask:y`,
+`mask:w`, `mask:h` and `mask:rotation` beside those of the clip. `maskAt` works the mask out for a
+frame, and `resolveFrame` hands it to the compositor with the layer, which never reads `clip.mask`.
+Taking a mask off takes its keyframes too (`withoutMask`).
+
+A mask is drawn round something in the picture, so it stays on that. Where other keyframes go by the
+timeline, those of a mask go by the picture: they turn round when the clip is played backwards, and
+move along when another stretch of the file is put under it (`onPicture` in `ops.ts`).
+
 ### Speed ramps
 
 Two fields of a clip carry speed that varies and what sound does at another speed. `ramp` is null
@@ -312,7 +338,8 @@ again: a build from before would take the clips inside for clips that have lost 
 “Editors of different builds” below). The first setting with a key of its own raises it to 3 as well,
 because a build from before would not show it, nor copy it with its clip. Layout 4 is for what a
 build that reads 3 would show or play as something else, such as a clip on a blurred copy of itself
-(`fit: 'blur'`), where that build shows black bars and copies the clip that way.
+(`fit: 'blur'`), where that build shows black bars and copies the clip that way. Layout 5 is the same
+for builds that read 4, which leave a mask that moves where it was made.
 
 Which layout a value takes is worked out in one place, `layoutOf` in `packages/core/src/schema.ts`,
 from a small table: whatever is new and would be misread gets an entry there. The store asks it for

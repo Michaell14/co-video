@@ -99,7 +99,6 @@ describe('the layout a value takes', () => {
 
   it('is 4 for a clip on a blurred copy of itself', () => {
     expect(asks('clips', 'fit', 'blur')).toBe(4);
-    expect(SCHEMA_VERSION).toBe(4);
   });
 
   it('is 4 for a look, whether it is written with the list it is in or on its own, and not for what else is in there', () => {
@@ -168,6 +167,22 @@ describe('the layout a value takes', () => {
     }
   });
 
+  it('is 5 for a mask that moves, and not for keyframes of anything else', () => {
+    expect(SCHEMA_VERSION).toBe(5);
+    const kfs = [{ t: 0, v: 0.2, e: 'linear' }];
+    for (const key of ['x', 'y', 'w', 'h', 'rotation']) {
+      expect(asks('clips', 'keyframes', { opacity: kfs, [`mask:${key}`]: kfs }), key).toBe(5);
+      expect(asks('clips', `kf.mask:${key}`, kfs), key).toBe(5);
+      // Keyframes that were taken away again.
+      expect(asks('clips', 'keyframes', { [`mask:${key}`]: [] }), key).toBe(1);
+      expect(asks('clips', `kf.mask:${key}`, null), key).toBe(3);
+    }
+    expect(asks('clips', 'keyframes', { opacity: kfs, 'fx:a:x': kfs, 'mask:feather': kfs })).toBe(1);
+    expect(asks('clips', 'kf.fx:a:x', kfs)).toBe(3);
+    // A mask that stays where it is was there from the start.
+    expect(asks('clips', 'mask', DEFAULT_MASK)).toBe(1);
+  });
+
   it('is the first for what a file says of itself: until when it has a picture and a sound, and its age', () => {
     // A build that does not read it shows the last frame and plays silence there all the same.
     const ends = { videoEnds: 20, audioEnds: 21.5, recordedAt: 1, partUnread: true };
@@ -179,7 +194,21 @@ describe('the layout a value takes', () => {
   });
 
   it('is found for anything that can stand in a document', () => {
-    const odd = [undefined, null, 0, NaN, '', 'blur', true, [], [null], [LOOK, 7], {}, { type: 'look' }];
+    const odd: unknown[] = [
+      undefined,
+      null,
+      0,
+      NaN,
+      '',
+      'blur',
+      true,
+      [],
+      [null],
+      [LOOK, 7],
+      {},
+      { type: 'look' },
+    ];
+    odd.push({ 'mask:x': [0] }, { 'mask:x': 1 });
     const keys = [
       'fit',
       'effects',
@@ -189,6 +218,9 @@ describe('the layout a value takes', () => {
       'fx.look',
       'fx.',
       'fx.a.params.',
+      'keyframes',
+      'kf.',
+      'kf.mask:x',
       'transIn',
       'seqId',
       'trackId',
@@ -199,7 +231,7 @@ describe('the layout a value takes', () => {
     for (const map of ['settings', 'assets', 'tracks', 'clips', 'sequences', 'seqTracks'] as const) {
       for (const key of keys) {
         for (const value of odd) {
-          expect([1, 3, 4], `${map} ${key} ${JSON.stringify(value)}`).toContain(asks(map, key, value));
+          expect([1, 3, 4, 5], `${map} ${key} ${JSON.stringify(value)}`).toContain(asks(map, key, value));
         }
       }
     }
@@ -254,6 +286,19 @@ describe('the layout a project takes', () => {
     expect(text).toMatch(/^\{"format":"tandem-project-2","schema":4,"project":\{/);
     expect(parseProjectFile(text)).toEqual(blur);
     expect(parseProjectFile(text)!.clips.v1a.fit).toBe('blur');
+    // A build that shows all of that and lets no mask move is out there as well.
+    const line = [
+      { t: 0, v: 0.2, e: 'linear' as const },
+      { t: 9, v: 0.8, e: 'linear' as const },
+    ];
+    const patch = { mask: { ...DEFAULT_MASK }, keyframes: { 'mask:x': line } };
+    const moving = after({ op: 'updateClip', id: 'v1a', patch });
+    const moves = serializeProject(moving);
+    expect([1, 2, 4, 5].map((reads) => opens(moves, reads))).toEqual([false, false, false, true]);
+    expect(parseProjectFile(moves)).toEqual(moving);
+    expect(
+      opens(serializeProject(after({ op: 'updateClip', id: 'v1a', patch: { mask: patch.mask } })), 1),
+    ).toBe(true);
     // And this build does the same with what comes after it.
     const later = text.replace('"schema":4', `"schema":${FILE_SCHEMA + 1}`);
     expect(parseProjectFile(later)).toBeNull();
