@@ -1,5 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
-import { importFixtures, lanesDrawn, newProject, noReloads, source as shown, submenu } from './helpers';
+import {
+  importFixtures,
+  lanesDrawn,
+  newProject,
+  noReloads,
+  source as shown,
+  submenu,
+  timelineHeight,
+} from './helpers';
 
 /** `track:type@start+duration` for every clip, sorted, with tracks named V1, A1, … */
 function layout(page: Page): Promise<string[]> {
@@ -24,12 +32,6 @@ async function sample(page: Page): Promise<void> {
   await page.evaluate(() => void (window as any).tandem.cmd.loadSample());
   await expect.poll(() => layout(page), { timeout: 60_000 }).toEqual(SAMPLE);
   await expect(page.locator('.clip')).toHaveCount(5);
-}
-
-/** Give the timeline 320 pixels: where a lane meets its lower edge is then the same whatever suits the window. */
-async function fixedTimeline(page: Page): Promise<void> {
-  await page.evaluate(() => (window as any).tandem.ui.getState().set({ panels: { timeline: 320 } }));
-  await expect.poll(async () => (await box(page, '.panel--timeline')).height).toBe(320);
 }
 
 interface View {
@@ -809,7 +811,7 @@ test.describe('timeline', () => {
     page,
   }) => {
     await sample(page);
-    await fixedTimeline(page);
+    await timelineHeight(page, 320);
     // A shorter V2 leaves the audio lanes clear of the bottom edge, with no room for one more.
     await commit(page, [
       { op: 'updateTrack', id: (await clip(page, 'title')).trackId, patch: { height: 40 } },
@@ -979,7 +981,7 @@ test.describe('timeline', () => {
     page,
   }) => {
     await sample(page);
-    await fixedTimeline(page);
+    await timelineHeight(page, 320);
     const scrolled = () => page.evaluate(() => document.querySelector('.tl__body')!.scrollTop);
     const settled = async () => {
       const at = await scrolled();

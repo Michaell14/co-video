@@ -191,6 +191,18 @@ export const source = (page: Page): Promise<{ frame: number; paused: boolean } |
     return { frame: Math.floor(monitor.getFrame()), paused: !monitor.getState().playing };
   });
 
+/**
+ * Give the timeline a height of its own. Where a lane meets the lower edge is then the same whatever
+ * suits the window, and with 340 pixels the four tracks of a new project are all in view.
+ */
+export async function timelineHeight(page: Page, height: number): Promise<void> {
+  await page.evaluate(
+    (timeline) => (window as any).tandem.ui.getState().set({ panels: { timeline } }),
+    height,
+  );
+  await expect.poll(async () => (await page.locator('.panel--timeline').boundingBox())?.height).toBe(height);
+}
+
 /** An entry of the menu that is open, by its words: one that does something, or one with a tick. */
 export const menuEntry = (page: Page, name: string | RegExp): Locator =>
   page

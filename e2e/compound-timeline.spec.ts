@@ -502,8 +502,10 @@ test.describe('compound clips on the timeline', () => {
     await expect.poll(() => chips(page, pic.id)).toContain('missing');
     // There is no name to change of one that is gone.
     await menuOf(page, pic.id);
-    await expect.poll(() => entries(page)).toContain('Take apart');
-    expect(await entries(page)).not.toContain('Rename…');
+    const gone = await offers(await submenu(page, 'Compound clip'));
+    expect(gone).toContain('Take apart');
+    expect(gone).not.toContain('Rename…');
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await open(page, pic.id, 15);
     expect((await where(page)).looking).toBe(MAIN);
@@ -929,8 +931,10 @@ test.describe('compound clips on the timeline', () => {
       });
     await expect.poll(() => chips(page, pic.id)).toEqual([]);
     await menuOf(page, pic.id);
-    await expect.poll(() => entries(page)).toContain('Take apart');
-    expect(await entries(page)).not.toContain('Add its sound');
+    const silent = await offers(await submenu(page, 'Compound clip'));
+    expect(silent).toContain('Take apart');
+    expect(silent).not.toContain('Add its sound');
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
 
     // A tone goes in, from the pool as anyone would put it there.

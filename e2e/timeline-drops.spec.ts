@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type JSHandle, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { FIXTURES, importFixtures, newProject, noReloads } from './helpers';
+import { FIXTURES, importFixtures, newProject, noReloads, timelineHeight } from './helpers';
 import { shot } from './people';
 
 /**
@@ -581,8 +581,7 @@ test.describe('what the hand does on the timeline', () => {
   }) => {
     await threeShots(page, ['tone.ogg']);
     // High enough for the four tracks, so that nothing scrolls while a hand is on its way.
-    await page.evaluate(() => (window as any).tandem.ui.getState().set({ panels: { timeline: 340 } }));
-    await expect.poll(async () => (await box(page, '.panel--timeline')).height).toBe(340);
+    await timelineHeight(page, 340);
     await page.getByRole('button', { name: 'Ripple editing' }).click();
     // A file from the pool over the middle of the first shot: the shot opens for it.
     await dragTo(page, await card(page, 'testsrc.webm'), await at(page, 40, 'V1'), 14);

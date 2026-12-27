@@ -1,7 +1,7 @@
 /** Sound by hand and by keyboard: crossfades, the master strip, ducking and the volume line of a track. */
 import { expect, test, type Page } from '@playwright/test';
 import { inPage, localProject, problems } from './compound-stage';
-import { importFixtures, submenu, trackErrors } from './helpers';
+import { importFixtures, submenu, timelineHeight, trackErrors } from './helpers';
 import { joins, owner } from './people';
 import { beat, importSounds, layOut, talk } from './sound-stage';
 
@@ -63,6 +63,7 @@ async function film(page: Page): Promise<void> {
     ],
     [cut('v1', 0, 'A', 2), cut('v2', 60, 'B', 8)],
   );
+  await timelineHeight(page, 340);
   await page.keyboard.press('Shift+z');
 }
 
@@ -637,6 +638,7 @@ test.describe('the volume of a track that changes', () => {
     const bo = await joins(browser, ada.page, 'Bo');
     for (const { page } of [ada, bo]) await inPage(page, (t) => t.ui.getState().set({ workspace: 'audio' }));
     const { page } = ada;
+    await timelineHeight(page, 340);
 
     await goTo(page, 60);
     await diamond(page, 'Add a').click();
@@ -693,6 +695,7 @@ test.describe('the volume of a track that changes', () => {
   test('is a line that leaves the clips under it alone', async ({ page }) => {
     const errors = trackErrors(page);
     await mix(page);
+    await timelineHeight(page, 340);
     await inPage(page, (t) => {
       t.cmd.showTrackLine('a2', true);
       t.ui.getState().clearSelection();
