@@ -94,7 +94,10 @@ interface Block {
 }
 
 interface Drawing {
-  /** Who asked for it last: it is not begun when nobody waits for it any more. */
+  /**
+   * Who asked for it last: when nobody waits for it any more it is not begun, and given up if
+   * something else is waited for.
+   */
   asked: object;
   block: Promise<Block | null>;
 }
@@ -131,6 +134,8 @@ export class SoundPieces {
   private readonly blocks = new Map<number, Drawing>();
   /** One is drawn after the other: the next one waits for this. */
   private last: Promise<unknown> = Promise.resolve();
+  /** The one that is being drawn, and what ends that. */
+  private underWay: { k: number; drawing: Drawing; end: AbortController } | null = null;
   /** What was asked for last, by whichever method. Whoever finds another one here has been overtaken. */
   private asked: object | null = null;
   /** Asks for the same again, while it is being done. */
@@ -315,6 +320,7 @@ export class SoundPieces {
 
   dispose(): void {
     this.stop();
+    this.underWay?.end.abort();
     this.blocks.clear();
     this.project = null;
   }
@@ -350,12 +356,14 @@ export class SoundPieces {
     } else {
       const own: Drawing = { asked, block: Promise.resolve(null) };
       own.block = this.last.then(async () => {
-        const block = own.asked === this.asked ? await this.draw(k).catch(() => null) : null;
+        const block = own.asked === this.asked ? await this.drawn(k, own) : null;
         if (!block && this.blocks.get(k) === own) this.blocks.delete(k);
         return block;
       });
       this.last = own.block;
       drawing = own;
+      // Not at once: of two blocks that are waited for, the one being drawn may be the second.
+      void Promise.resolve().then(() => this.makeWay());
     }
     this.blocks.set(k, drawing);
     for (const old of this.blocks.keys()) {
@@ -365,7 +373,32 @@ export class SoundPieces {
     return drawing.block;
   }
 
-  private async draw(k: number): Promise<Block | null> {
+  /**
+   * What is being drawn holds up what is waited for now. On a slow machine that can be a second, in
+   * which nothing would be heard, so it is given up when nobody waits for it.
+   */
+  private makeWay(): void {
+    if (!this.underWay || this.underWay.drawing.asked === this.asked) return;
+    const { k, drawing, end } = this.underWay;
+    // Whoever comes back to it has it drawn anew.
+    if (this.blocks.get(k) === drawing) this.blocks.delete(k);
+    end.abort();
+  }
+
+  /** The block, or null when it could not be drawn or was given up. */
+  private async drawn(k: number, drawing: Drawing): Promise<Block | null> {
+    const end = new AbortController();
+    this.underWay = { k, drawing, end };
+    try {
+      return await this.draw(k, end.signal);
+    } catch {
+      return null;
+    } finally {
+      this.underWay = null;
+    }
+  }
+
+  private async draw(k: number, signal: AbortSignal): Promise<Block | null> {
     const { ctx, project, patience } = this;
     if (!project) return null;
     const from = Math.max(0, k * this.size - this.margin);
@@ -384,7 +417,7 @@ export class SoundPieces {
       undefined,
       // One run through all blocks would decode everything between two places far apart.
       undefined,
-      undefined,
+      signal,
       this.hearing ?? undefined,
     );
     return { sound, from, lacks: patience.givenUp > before };

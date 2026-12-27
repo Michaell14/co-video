@@ -61,6 +61,7 @@ import {
   usePlayerState,
   useProject,
   useSession,
+  useTimelineSettings,
 } from '../../session/hooks';
 import { cmd, getTimelineWidth, setTimelineWidth } from '../../state/commands';
 import { gapBefore } from '../../state/gaps';
@@ -224,6 +225,7 @@ export function Timeline() {
     if (next !== now) set({ headerWidth: next });
     return next - now;
   };
+  const settings = useTimelineSettings(live.settings);
   const end = sequenceEnd(live);
   const dragging = useUI((s) => s.preview !== null);
 
@@ -299,7 +301,7 @@ export function Timeline() {
           <TrackAdder />
         </div>
         <div className="tl__area" ref={areaRef}>
-          <Ruler width={width} settings={live.settings} markers={live.markers} inside={live.seq !== MAIN} />
+          <Ruler width={width} settings={settings} markers={live.markers} inside={live.seq !== MAIN} />
         </div>
         {/* Before the names and not at the end: from the clips, Tab leads to what a notice offers. */}
         <Resizer

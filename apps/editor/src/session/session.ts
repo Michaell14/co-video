@@ -84,6 +84,7 @@ import type { Kept } from './docStorage';
 import { importedAt, madeAt } from './imported';
 import { guardLeaving, type Stake } from './leaving';
 import type { ProjectLink } from './links';
+import { inTurn } from './inTurn';
 import { broughtBack, LostAssets } from './lostAssets';
 import {
   copyAllProjectMedia,
@@ -337,6 +338,9 @@ function readProxyPref(): boolean {
     return true;
   }
 }
+
+/** How many files of an import are read at the same time. Each is a decoder and a picture in memory. */
+const READ_AT_ONCE = 3;
 
 export class Session {
   readonly doc = new Y.Doc();
@@ -2664,16 +2668,24 @@ export class Session {
     // The pool has the newest import on top, and below each other the files of one in the order
     // they were chosen in: each counts as a moment older than the one chosen before it.
     const came = importedAt(Object.values(this.store.get().assets), files.length, Date.now());
-    for (const [i, file] of files.entries()) {
+    const read = async (file: File) => {
+      const probe = await probeFile(file);
+      return { probe, thumb: await fitPoster(probe.asset.thumb) };
+    };
+    // Several are read at a time, and they come in one by one in the order they were chosen in.
+    await inTurn(files, READ_AT_ONCE, read, (file, got, i) => {
+      if ('failed' in got) {
+        refused.push(refusalOf(file.name, got.failed));
+        return true;
+      }
+      const { probe, thumb } = got.ok;
+      // Reading the file took a while, and the project has gone on meanwhile.
+      const over = this.endOfImport(step, files.length - i);
+      if (over) {
+        toast(over, 'info');
+        return false;
+      }
       try {
-        const probe = await probeFile(file);
-        const thumb = await fitPoster(probe.asset.thumb);
-        // Reading the file took a while, and the project has gone on meanwhile.
-        const over = this.endOfImport(step, files.length - i);
-        if (over) {
-          toast(over, 'info');
-          break;
-        }
         const asset: Asset = {
           ...probe.asset,
           thumb,
@@ -2691,9 +2703,11 @@ export class Session {
         created.push(asset);
         flawed.push({ asset, undecodable: probe.undecodable });
       } catch (err) {
+        // One that cannot be taken in does not keep out those behind it.
         refused.push(refusalOf(file.name, err));
       }
-    }
+      return true;
+    });
     // Somebody can have taken out one of the first while the last were read.
     const { assets } = this.store.root();
     // An import that ended early is told of as far as it came. Of one that was undone nothing came in.

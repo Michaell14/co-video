@@ -43,6 +43,24 @@ const MIN_CLIP_W = 2;
 /** The width a clip is drawn at: a pixel short of its length, so that neighbours do not touch. */
 export const clipWidth = (duration: number, ppf: number): number => Math.max(MIN_CLIP_W, duration * ppf - 1);
 
+/**
+ * Under this width, in CSS pixels, a clip is a bar: it is drawn on the canvas of its lane and gets no
+ * element. A name and a chip have no room there, and trim handles would lie under the pointer
+ * wherever it is, so that a press that was to move the clip trimmed it.
+ */
+export const BAR_W = 8;
+export const isBar = (c: Pick<Clip, 'duration'>, ppf: number): boolean => clipWidth(c.duration, ppf) < BAR_W;
+
+type Settings = Project['settings'];
+
+/**
+ * Whether a timeline is drawn alike with both. All it takes from the settings of a project is how
+ * long a frame is and the shape of the picture. The volume of the whole project is among them as
+ * well, and a step of its fader is no reason to draw every clip again.
+ */
+export const sameTimeline = (a: Settings, b: Settings): boolean =>
+  a === b || (a.fpsNum === b.fpsNum && a.fpsDen === b.fpsDen && a.width === b.width && a.height === b.height);
+
 export interface Lane {
   track: Track;
   /** What the track is called by its place: V2, A1. */
@@ -161,6 +179,25 @@ export function clipAt(project: Project, lanes: Lane[], x: number, y: number, pp
     if (x >= from && x < from + Math.max(MIN_CLIP_W, c.duration * ppf)) found = c;
   }
   return found;
+}
+
+/**
+ * The clip of `project` that is under a pointer or a finger: the one whose element `hit` is or is in,
+ * or else a bar, which has none. `x` and `y` are as in `clipAt`. Whoever asks which clip was pressed
+ * asks here: a project that is seen as a whole is nearly all bars.
+ */
+export function clipUnder(
+  project: Project,
+  lanes: Lane[],
+  hit: EventTarget | null,
+  x: number,
+  y: number,
+  ppf: number,
+): Clip | null {
+  const id = (hit as Element | null)?.closest<HTMLElement>('[data-clip]')?.dataset.clip;
+  if (id) return project.clips[id] ?? null;
+  const at = clipAt(project, lanes, x, y, ppf);
+  return at && isBar(at, ppf) ? at : null;
 }
 
 /** Ruler tick spacing: returns major interval in frames and number of minor subdivisions. */

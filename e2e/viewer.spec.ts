@@ -102,14 +102,16 @@ const playing = (page: Page): Promise<{ playing: boolean; rate: number }> =>
   });
 
 test.describe('the sound of a playhead that does not just play', () => {
-  /** A tone of some seconds on the timeline, the playhead in it, and an ear at the preview's sound. */
-  async function tone(page: Page): Promise<void> {
+  /** A tone of `times` three seconds on the timeline, the playhead in it, and an ear at the preview's sound. */
+  async function tone(page: Page, times = 1): Promise<void> {
     await newProject(page);
     await importFixtures(page, ['tone.ogg']);
     await page.locator('.asset', { hasText: 'tone.ogg' }).press('Enter');
-    await page.keyboard.press('Period');
+    for (let laid = 1; laid <= times; laid++) {
+      await page.keyboard.press('Period');
+      await expect.poll(async () => (await cut(page)).length).toBe(laid);
+    }
     await page.keyboard.press('Escape');
-    await expect.poll(async () => (await cut(page)).length).toBe(1);
     await page.evaluate(() => (window as any).tandem.cmd.seek(60));
     // The first sound of all makes the audio context, and with it something to listen to.
     await page.keyboard.press('ArrowRight');
@@ -121,17 +123,19 @@ test.describe('the sound of a playhead that does not just play', () => {
   test('a step is heard, and backwards at every speed, and the switch is for steps alone', async ({
     page,
   }) => {
-    await tone(page);
+    await tone(page, 7);
     await page.keyboard.press('ArrowRight');
     await expect.poll(() => loudest(page)).toBeGreaterThan(0.05);
     // A single frame, and then it is over.
     await expect.poll(() => loudest(page)).toBe(0);
+    // At four times the speed three seconds would be over before a busy machine has drawn any sound.
+    await page.evaluate(() => (window as any).tandem.cmd.seek(615));
     for (const presses of [1, 3]) {
       for (let i = 0; i < presses; i++) await page.keyboard.press('j');
       expect((await playing(page)).playing).toBe(true);
       await expect.poll(() => loudest(page)).toBeGreaterThan(0.05);
       await page.keyboard.press('k');
-      await page.evaluate(() => (window as any).tandem.cmd.seek(75));
+      await page.evaluate(() => (window as any).tandem.cmd.seek(615));
       await expect.poll(() => loudest(page)).toBe(0);
     }
     // Under the picture there is a switch for it, and it is there again after a reload.
@@ -579,6 +583,27 @@ test.describe('source monitor', () => {
     await expect.poll(() => cut(page)).toEqual(['A1:audio@70+120<0', 'V1:video@70+120<0']);
     await page.keyboard.press('Shift+Comma');
     await expect.poll(() => cut(page)).toEqual(placed);
+  });
+
+  test('what a button of the monitor would do is said of where the playhead stands now', async ({ page }) => {
+    await newProject(page);
+    await importFixtures(page, ['testsrc.mp4', 'tone.ogg']);
+    await page.locator('.asset', { hasText: 'tone.ogg' }).press('Enter');
+    await page.keyboard.press('Period');
+    await page.keyboard.press('Escape');
+    await expect.poll(async () => (await cut(page)).length).toBe(1);
+    const seek = (frame: number) => page.evaluate((f) => (window as any).tandem.cmd.seek(f), frame);
+    await seek(30);
+    await open(page, 'testsrc.mp4');
+    const insert = page.locator('.source__foot button', { hasText: 'Insert' });
+    await expect(insert).toHaveAccessibleDescription(/^Insert at the playhead\./);
+    // The first picture of all begins with the sound that is there, from the start and from the end.
+    for (const end of [0, 90]) {
+      await seek(end);
+      await expect(insert).toHaveAccessibleDescription(/^Put it over the sound, from the start\./);
+      await seek(30);
+      await expect(insert).toHaveAccessibleDescription(/^Insert at the playhead\./);
+    }
   });
 
   test('what is marked in the monitor is dragged to the timeline by the name of the file', async ({

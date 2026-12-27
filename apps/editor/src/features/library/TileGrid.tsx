@@ -70,8 +70,10 @@ export function TileGrid({
       const current = tiles.find((t) => t === stop.current) ?? tiles[0];
       for (const t of tiles) {
         const tabIndex = t === current ? 0 : -1;
-        t.tabIndex = tabIndex;
-        for (const inner of t.querySelectorAll<HTMLElement>('button')) inner.tabIndex = tabIndex;
+        // This runs over every tile whenever one of them comes or goes. Written where it is so
+        // already, the page would take each of them for changed.
+        for (const el of [t, ...t.querySelectorAll<HTMLElement>('button')])
+          if (el.tabIndex !== tabIndex || !el.hasAttribute('tabindex')) el.tabIndex = tabIndex;
       }
     };
     keepOneStop();

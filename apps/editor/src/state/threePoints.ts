@@ -251,10 +251,10 @@ export const ADD_HINT = 'Add on a free track. Nothing is replaced.';
  * the end, where adding the sound has left it, and there is no mark.
  */
 export const beginsPicture = (p: Project, playhead: number, range: MarkedRange | null = null): boolean =>
+  (playhead === timelineStart(p) || playhead === sequenceEnd(p)) &&
   !(range && (range.in !== null || range.out !== null)) &&
   sequenceEnd(p) > 0 &&
-  pictureEnd(p) === 0 &&
-  (playhead === timelineStart(p) || playhead === sequenceEnd(p));
+  pictureEnd(p) === 0;
 
 /** What an insert and an overwrite do with that one. */
 const FIRST_HINT = 'Put it over the sound, from the start. Nothing is replaced.';

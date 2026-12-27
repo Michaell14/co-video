@@ -856,7 +856,8 @@ The scopes work on a small copy of the last frame, read back through a pixel buf
 that is looked at from a timer (`gl/fence.ts`), so that a read does not hold up the render loop. A
 fence is not waited for without end. One that has not signalled after two seconds is given up if
 frames were drawn meanwhile, because the picture asked for is no longer the last, and its pixels are
-fetched regardless if the picture was at rest, because nothing else would bring them.
+fetched regardless if the picture was at rest, because nothing else would bring them. The scopes read
+when a picture has been drawn, every 80 ms at most, and try one that could not be read three times.
 
 **Losing the context.** A browser may take the graphics context away at any time (a GPU reset, too
 many contexts, memory pressure). Programs, render targets and source textures go with it. The
@@ -1047,7 +1048,11 @@ thumbnail has come upon: nothing reads files through to look for it.
 
 Decoders are a scarce thing, so the ones no clip in the picture uses are not kept for long: for
 four seconds at most, the three used last while paused (stepping back over a cut should not seek)
-and none while playing. A viewer at rest is swept once a second.
+and none while playing. A viewer at rest is swept once a second for as long as there are any.
+
+A seek decodes everything from the key frame before the one that is wanted. The viewer is told at
+once when that one is there, of those on the way ten times a second at most, and of those decoded
+behind it not at all, so that no picture is drawn in vain while somebody waits for another.
 
 Going backwards — a reversed clip, the J key, stepping back while paused — is served from behind
 the playhead. A paused cursor keeps about half a second of decoded picture there, so the first
@@ -1083,12 +1088,19 @@ cursors, audio voices, stills and LUTs each ask again every two or three seconds
 tells the engine the moment a file lands. The asking is silent: the console names a file that
 cannot be had once, not once per attempt.
 
+The player asks for a frame of the display only while it plays or has something to draw: setting
+`dirty` asks for one, and a page that is only open asks for none. `Player.onDraw` tells whoever makes
+something of the picture (the scopes, the tiles of the looks) that one has been drawn.
+
 Preview resolution follows the viewer: `auto` quality renders only as many pixels as the viewer
 shows. While playing, if animation frames arrive well below the timeline's rate the player halves
 the internal buffers (the canvas keeps its size and the present pass scales up), checks that the
-step really helped, and returns to full preview size the moment playback stops. Shaders for the
-effects and transitions a project uses are compiled during idle time, so the first frame that needs
-one does not stall.
+step really helped, and returns to full preview size the moment playback stops. What the display can
+show is measured by the shortest times between two frames: how many come in a second says little
+while a large project is being opened. It takes three seconds from the first picture on, of which
+those do not count in which it plays or the page is not on show. Shaders for the effects and
+transitions a project uses are compiled during idle time, so the first frame that needs one does not
+stall.
 
 **Proxies.** A resolver may hand the media library a second, smaller file for an asset's picture
 (`media/proxy.ts` makes one: preview-sized, half-second GOPs, original timestamps). The library then
@@ -1186,9 +1198,10 @@ finished mix a quarter of a second at a time with the export's own `renderAudioC
 pieces of it, so mute, effects, fades and music that goes down for speech are right without being
 known there. A block is drawn with a tenth of a second in front of it that is thrown away, or two
 tenths where a compressor is on, and with 5 ms more on either side, in which one fades into the next.
-Twelve are kept. One is drawn at a time, and one that nobody waits for any more is not begun: with an
-arrow held down on a heavy timeline fewer frames are heard, and none late. How a piece begins and ends
-is in its samples, and a gain behind it only ends it sooner. No `AudioRuns` is passed on: it is made
+Twelve are kept. One is drawn at a time, and one that nobody waits for any more is not begun, or is
+given up as soon as another one is waited for: with an arrow held down on a heavy timeline fewer
+frames are heard, and none late. How a piece begins and ends is in its samples, and a gain behind it
+only ends it sooner. No `AudioRuns` is passed on: it is made
 for chunks that follow each other and would decode everything between two places. A file that does not
 come within 300 ms is left out of the block, and that block is drawn again when it is there. An edit
 that is to be heard drops the blocks, and what goes on without a gap begins anew where it is.
@@ -1522,8 +1535,14 @@ file has it: it does not measure the stream.
 
 The player's master clock is the audio clock, offset by output latency and by what the limiter holds
 back, so picture follows sound.
-If the audio context is not running yet the player uses a monotonic clock and hands over cleanly
-when it starts.
+Playing waits up to 0.3 s for the audio context to run, so that both begin on the frame that is seen.
+If it is not running by then the player uses a monotonic clock and hands over cleanly when it starts,
+and does not wait again before it has.
+Five seconds after the last sound the player suspends the context (`restSound`), which lets go of the
+audio device. Whoever needs it without a delay calls `wakeSound` first: a voiceover does so before it
+begins to record, or the take would lie late against the picture by as long as the device takes. If
+the device still is not there when the recording runs, the picture does not wait for it (`play` with
+`atOnce`).
 
 ## 4. The editor (`apps/editor`)
 
@@ -1636,7 +1655,15 @@ when it starts.
   not.
 - **The timeline** is DOM for clips (so hover, selection and drag feedback are just CSS) with one
   canvas per lane underneath for filmstrips and waveforms. Only clips near the viewport exist in the
-  DOM; scrolling is a transform on one element; the playhead is moved outside React.
+  DOM, and of those only the ones that are at least eight pixels wide. Narrower ones are bars on the
+  canvas of their lane (`laneBars.ts`), with the middle of their file's poster, their waveform, and
+  the marks of selection, faults and other people. Which clip the pointer is on is therefore asked of
+  `clipUnder` (`layout.ts`) and not of the DOM. A bar has an element while the keyboard is on it, and
+  when it lies on a wider clip that would take its presses; it is moved and selected by it, and there
+  is nothing on it to trim, to fade or to change a transition by. A lane is painted anew only in the
+  stretches where two pictures of it differ (`lanePainter.ts`), and a thumbnail or a waveform that
+  arrives paints the clips of its file. Scrolling is a transform on one element; the playhead is
+  moved outside React.
 - **A drop is decided in one place.** `features/timeline/landing.ts` takes the project and what is
   dropped (clips, copies of them, a file, a compound clip, a title) and returns the edits, the clips
   they replace, the words for beside the pointer or the reason why nothing can be dropped there. The
@@ -1749,7 +1776,9 @@ when it starts.
   not again until what they show has changed. `useDrawnTile` is all a tile needs.
 - **Media** is stored in the Origin Private File System. Thumbnails and waveform peaks are
   generated lazily by priority — what is on screen now is always computed before what you have
-  scrolled past.
+  scrolled past. Three files of an import are read at a time and join the project in the order they
+  were chosen in (`session/inTurn.ts`). The poster of a video is made of a key frame near its first
+  second (`posterTimes.ts`), which decodes by itself.
 - **A title is typed into on the picture, and the picture stays the renderer's.**
   `features/viewer/TitleEditor.tsx` lays a real `<textarea>` over the title. Its text is not
   painted, only its caret and selection are, and every input is written to the project at once,

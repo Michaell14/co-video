@@ -74,7 +74,14 @@ import {
   type Track,
 } from '@tandem/core';
 import { decoderGap } from '@tandem/engine';
-import { useArriving, usePeers, useProject, useSession, useSessionMeta } from '../../session/hooks';
+import {
+  useArriving,
+  usePeers,
+  useProject,
+  useSession,
+  useSessionMeta,
+  useTimelineSettings,
+} from '../../session/hooks';
 import { cmd, effectiveSelection, revealFrame, withMarkers } from '../../state/commands';
 import { refusalNotice } from '../../state/access';
 import {
@@ -142,7 +149,7 @@ import {
 } from './compoundChips';
 import { compoundFit, compoundRefusal } from './compoundDrop';
 import { clipMenu, laneMenu } from './clipMenu';
-import { arrivalFor, filesOf, lacksFile, sameInside } from './compoundLook';
+import { arrivalFor } from './compoundLook';
 import {
   describeClip,
   describeGap,
@@ -169,11 +176,15 @@ import {
   type Load,
   type Spot,
 } from './landing';
-import { drawLane } from './laneCanvas';
+import { barFaults, isMedia, lacksMedia, undecodable, type BarMarks } from './laneBars';
+import { LanePainter, samePicture, type LanePicture } from './lanePainter';
 import {
   ARRIVAL_MIN_W,
+  BAR_W,
   clipAt,
+  clipUnder,
   clipWidth,
+  isBar,
   LABEL_MIN_W,
   LANE_GAP,
   laneAt,
@@ -420,7 +431,16 @@ interface Pointer {
 /** What of a press the lanes go by. */
 type Pressed = Pick<
   React.PointerEvent,
-  'button' | 'target' | 'clientX' | 'clientY' | 'altKey' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'pointerId'
+  | 'button'
+  | 'target'
+  | 'clientX'
+  | 'clientY'
+  | 'altKey'
+  | 'shiftKey'
+  | 'ctrlKey'
+  | 'metaKey'
+  | 'pointerId'
+  | 'pointerType'
 > & { currentTarget: Pick<Element, 'setPointerCapture'> };
 
 const pointerOf = (e: React.PointerEvent): Pointer => ({
@@ -619,8 +639,9 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
   const selectedSet = useMemo(() => new Set(selection), [selection]);
   /** The gap that is selected, as it is by now: somebody else can have closed it. */
   const gap = gapBefore(live, selectedGap);
+  const settings = useTimelineSettings(live.settings);
   const { offline, awaited } = useAwayAssets(live.assets);
-  useSyncExternalStore(session.thumbs.subscribeFaults, session.thumbs.getFaultsVersion);
+  const faultsVersion = useSyncExternalStore(session.thumbs.subscribeFaults, session.thumbs.getFaultsVersion);
   // Empty unless two people placed clips on the same frames at the same moment.
   const overlapping = useMemo(() => overlappingClips(live), [live.clips, live.tracks]); // eslint-disable-line react-hooks/exhaustive-deps
   /** The clip that has the keyboard, and whether the keyboard brought it there or a press of the pointer. */
@@ -640,6 +661,10 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
    * closes, the window returns) finds it as it was; a press of the pointer forgets it.
    */
   const walked = useRef<ID | null>(null);
+  /** A clip too narrow for an element of its own that is given one, because the keyboard goes there. */
+  const [summoned, setSummoned] = useState<ID | null>(null);
+  /** The clip of that kind the press in progress is on. */
+  const pressedBar = useRef<ID | null>(null);
   /** What the selection is, in words, after the keyboard changed it. */
   const [said, setSaid] = useState('');
 
@@ -652,6 +677,23 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
     return (clientX - r.left + ui().scrollX) / ui().ppf;
   };
   const toY = (clientY: number): number => clientY - ref.current!.getBoundingClientRect().top;
+  /**
+   * The clip under the pointer, whether or not it has an element that could be hit. The browser gives
+   * the press of a finger to something near it that can be pressed, and to a bar without an element it
+   * cannot give it: a bar that is right under the finger comes before what the event is aimed at.
+   */
+  const under = (e: {
+    target: EventTarget | null;
+    clientX: number;
+    clientY: number;
+    pointerType?: string;
+  }): Clip | null => {
+    const { ppf } = ui();
+    const at = (hit: EventTarget | null): Clip | null =>
+      clipUnder(store(), lanes, hit, toFrame(e.clientX) * ppf, toY(e.clientY), ppf);
+    const bar = e.pointerType === 'touch' ? at(document.elementFromPoint(e.clientX, e.clientY)) : null;
+    return bar && isBar(bar, ppf) ? bar : at(e.target);
+  };
   /** The element the lanes scroll in when there are more of them than fit. */
   const body = (): HTMLElement | null => ref.current?.closest<HTMLElement>('.tl__body') ?? null;
   /** Take note of where the lanes stand, for when a track that was scrolled to is given up. */
@@ -745,9 +787,8 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
   const showCut = (e: React.PointerEvent) => {
     const line = blade.current;
     if (!line) return;
-    const p = store();
-    const id = (e.target as HTMLElement).closest<HTMLElement>('[data-clip]')?.dataset.clip;
-    const lane = id && p.clips[id] ? lanes.find((l) => l.track.id === p.clips[id].trackId) : null;
+    const clip = under(e);
+    const lane = clip && lanes.find((l) => l.track.id === clip.trackId);
     if (!lane || lane.track.locked || !session.canEdit) {
       line.style.visibility = 'hidden';
       return;
@@ -804,11 +845,13 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
       el.style.visibility = 'hidden';
       return;
     }
-    el.textContent = text;
-    delete el.dataset.limit;
-    if (orReplaces || orInserts)
-      el.dataset.or = `${isMac ? '⌘' : 'Ctrl'} ${orReplaces ? 'overwrites' : 'inserts'}`;
-    else delete el.dataset.or;
+    // Only what is another one: whatever is written here is laid out again before it can be measured.
+    if (el.textContent !== text) el.textContent = text;
+    if (el.dataset.limit !== undefined) delete el.dataset.limit;
+    const or = orReplaces ? 'overwrites' : orInserts ? 'inserts' : null;
+    const key = or && `${isMac ? '⌘' : 'Ctrl'} ${or}`;
+    if (key === null) delete el.dataset.or;
+    else if (el.dataset.or !== key) el.dataset.or = key;
     // To the right of the pointer, for as long as there is room for all of it.
     const x = Math.min(at.clientX - r.left + 14, r.width - el.offsetWidth - 4);
     // Under it, or over it where the lanes are cut off just below: on the last one in view. What comes
@@ -913,8 +956,10 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
     e.currentTarget.setPointerCapture(e.pointerId);
     const fps = fpsOf(store().settings);
     const hold = lineHeld(track, hit, fps, e.ctrlKey || e.metaKey);
-    const { button, target, clientX, clientY, altKey, shiftKey, ctrlKey, metaKey, pointerId } = e;
-    const pressed = { button, target, clientX, clientY, altKey, shiftKey, ctrlKey, metaKey, pointerId };
+    const { button, target, clientX, clientY, altKey, shiftKey, ctrlKey, metaKey } = e;
+    const { pointerId, pointerType } = e;
+    const keys = { altKey, shiftKey, ctrlKey, metaKey };
+    const pressed = { button, target, clientX, clientY, ...keys, pointerId, pointerType };
     drag.current = {
       kind: 'line',
       hold,
@@ -1073,22 +1118,28 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
 
   /** `beside`: it lies on the volume line of a track, and turned out not to be for it. */
   const press = (e: Pressed, beside = false) => {
+    pressedBar.current = null;
     toGrade.current = null;
     if (e.button === 1 || (e.button === 0 && tool === 'hand')) {
       e.currentTarget.setPointerCapture(e.pointerId);
       drag.current = { kind: 'pan', x0: e.clientX, scroll0: ui().scrollX };
       return;
     }
+    const line = beside ? null : lineUnder(e, e.pointerType === 'touch');
+    const clip = line && (e.button === 0 || line.hit.key) ? null : under(e);
+    // It gets an element now, so that the press leaves the keyboard on it as on any other clip. One
+    // with the right button does too, whose menu gives the keyboard back when it closes.
+    if (clip && isBar(clip, ui().ppf)) {
+      pressedBar.current = clip.id;
+      setSummoned(clip.id);
+    }
     if (e.button !== 0) return;
-    const line = beside ? null : lineUnder(e, (e as React.PointerEvent).pointerType === 'touch');
     if (line) {
       holdLine(e, line);
       return;
     }
     const target = e.target as HTMLElement;
-    const clipEl = target.closest<HTMLElement>('[data-clip]');
     const p = store();
-    const clip = clipEl ? p.clips[clipEl.dataset.clip!] : null;
     const f = toFrame(e.clientX);
     const editable = session.canEdit;
     const locked = clip ? !!p.tracks[clip.trackId]?.locked : false;
@@ -1128,7 +1179,10 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
           };
         return;
       }
-      const handle = target.closest<HTMLElement>('[data-handle]')?.dataset.handle;
+      // A bar has none. The press of a finger on it can be aimed at the handle of a clip beside it.
+      const handle = isBar(clip, ui().ppf)
+        ? undefined
+        : target.closest<HTMLElement>('[data-handle]')?.dataset.handle;
       if (handle === 'trans-in' || handle === 'trans-out') {
         const side = handle === 'trans-in' ? 'in' : 'out';
         ui().set({ selectedTransition: { clipId: clip.id, side }, selection: [] });
@@ -1967,7 +2021,11 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
       }
     }
     const el = id ? clipElement(id) : null;
-    if (!el) return;
+    if (!el) {
+      // Too narrow to have one: it gets one now, and this runs again when it is there.
+      if (id && store().clips[id]) setSummoned(id);
+      return;
+    }
     wantFocus.current = null;
     carry.current = null;
     // A title that was asked for from here is typed into at once: its field has the keyboard by now.
@@ -2295,7 +2353,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
    * Whether the clip is put in the page. The one that has the keyboard stays there while it is
    * scrolled out of view: taken out, it would let the keyboard fall back to the page as a whole.
    */
-  const drawn = (c: Clip): boolean => inView(c) || c.id === focus?.id;
+  const drawn = (c: Clip): boolean => inView(c) || c.id === focus?.id || c.id === summoned;
   /**
    * The one clip Tab stops at, so that the lanes are a single stop however many clips they hold:
    * the clip that has the keyboard; without one, the clip that had it last while it is selected
@@ -2316,20 +2374,32 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
     }
     return null;
   })();
-  // Asked once for each set of files: the pieces of one compound clip have the same.
-  const faulty = new Map<ReadonlySet<ID>, boolean>();
-  /** Whether a file inside a compound clip has a picture, or for its sound half a sound, that this page cannot decode. */
-  const cannotDecode = (p: Project, c: Clip): boolean => {
-    const files = filesOf(p, c);
-    let cannot = faulty.get(files);
-    if (cannot === undefined) {
-      cannot = Array.from(files, (id) => session.thumbs.fault(id)).some((fault) =>
-        c.type === 'audio' ? fault?.sound : fault?.picture,
-      );
-      faulty.set(files, cannot);
-    }
-    return cannot;
-  };
+  /** Bars that lie on a wide clip: under its element nobody would see them or get hold of them. */
+  const onTop = useMemo(
+    () =>
+      Array.from(overlapping).filter((id) => {
+        const c = live.clips[id] as Clip | undefined;
+        if (!c || !isBar(c, ppf)) return false;
+        return clipsOnTrack(live, c.trackId).some(
+          (other) => !isBar(other, ppf) && other.start < clipEnd(c) && clipEnd(other) > c.start,
+        );
+      }),
+    [overlapping, live, ppf],
+  );
+  /** The bars that have an element all the same, a handful whatever the project holds. */
+  const built = useMemo(() => {
+    const ids = [tabStop, focus?.id, lastFocus, summoned, selectedTransition?.clipId, dropHint?.clipId];
+    return new Set([...ids, ...onTop].filter((id) => id != null));
+  }, [tabStop, focus?.id, lastFocus, summoned, selectedTransition?.clipId, dropHint?.clipId, onTop]);
+  const faults = useMemo(
+    () => barFaults(live, offline, session.thumbs, overlapping, ppf),
+    [live, offline, session, overlapping, ppf, faultsVersion], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const marks = useMemo<BarMarks>(
+    () => ({ selected: selectedSet, peers: peerSel, faults, built }),
+    [selectedSet, peerSel, faults, built],
+  );
+  const cannotDecode = undecodable(session.thumbs);
   const speech = useSpeech();
   const cursor =
     tool === 'blade' ? 'crosshair' : tool === 'hand' ? 'grab' : tool === 'slip' ? 'ew-resize' : undefined;
@@ -2349,6 +2419,14 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
         // Someone who may only look can press things too, to go there. That holds nothing.
         const p = store();
         holding.current = session.canEdit ? heldBy(drag.current).map((id) => p.clips[id]) : [];
+      }}
+      onMouseDown={(e) => {
+        // What the browser does by itself for an element that was hit. This one has come since.
+        const el = pressedBar.current && clipElement(pressedBar.current);
+        pressedBar.current = null;
+        if (!el) return;
+        e.preventDefault();
+        el.focus({ preventScroll: true });
       }}
       onPointerMove={onPointerMove}
       onPointerUp={(e) => {
@@ -2375,15 +2453,15 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
           return;
         }
         const hit = document.elementFromPoint(e.clientX, e.clientY);
-        const id = hit?.closest<HTMLElement>('[data-clip]')?.dataset.clip;
-        if (tool !== 'select' || !id || hit?.closest('[data-handle]')) return;
-        const clip = store().clips[id];
-        if (clip?.type === 'text') cmd.editText(id);
-        else if (clip?.seqId != null) cmd.openCompound(id);
+        const clip = under({ target: hit, clientX: e.clientX, clientY: e.clientY });
+        if (tool !== 'select' || !clip || hit?.closest('[data-handle]')) return;
+        if (clip.type === 'text') cmd.editText(clip.id);
+        else if (clip.seqId != null) cmd.openCompound(clip.id);
       }}
       onContextMenu={(e) => {
         const clipEl = (e.target as HTMLElement).closest<HTMLElement>('[data-clip]');
-        const id = clipEl?.dataset.clip;
+        const { pointerType } = e.nativeEvent as PointerEvent;
+        const id = under({ target: e.target, clientX: e.clientX, clientY: e.clientY, pointerType })?.id;
         // Asked for from the keyboard, the menu opens at the clip and not where the pointer was left.
         if (clipEl && id && e.button !== 2 && !e.ctrlKey && document.activeElement === clipEl) {
           e.preventDefault();
@@ -2445,6 +2523,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
           <div
             key={lane.track.id}
             className="lane"
+            data-track={lane.track.id}
             data-kind={lane.track.kind}
             data-locked={lane.track.locked}
             data-hidden={lane.track.hidden || lane.track.muted}
@@ -2461,6 +2540,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
               offline={offline}
               ducking={ducks(lane.track) ? duckingOnTrack(live, lane.track.id, speech) : null}
               levels={!trackLines[lane.track.id]}
+              marks={marks}
             />
             {hole && (
               <div
@@ -2484,24 +2564,19 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
               style={{ transform: `translate3d(${-scrollX}px, 0, 0)` }}
             >
               {clips.map((c, i) => {
-                if (!drawn(c)) return null;
+                if (!drawn(c) || (isBar(c, ppf) && !built.has(c.id))) return null;
                 const prev = i > 0 && clipEnd(clips[i - 1]) === c.start ? clips[i - 1] : null;
                 const win = prev && c.transIn ? cutTransitionWindow(prev, c) : null;
                 const still = win && transitionRepeats(live, c);
                 const cross = c.type === 'audio' ? crossfadeState(live, clips, i) : null;
                 const peer = peerSel.get(c.id);
                 const compound = compoundFacts(live, c);
-                const fault = c.assetId ? session.thumbs.fault(c.assetId) : null;
-                const missing = compound
-                  ? lacksFile(live, c, offline)
-                  : !!c.assetId && (!live.assets[c.assetId] || offline.has(c.assetId));
+                const missing = lacksMedia(live, c, offline);
                 const arrival = missing ? null : arrivalFor(live, c, awaited);
-                const undecodable = compound
-                  ? cannotDecode(live, c)
-                  : !!fault && (c.type === 'audio' ? fault.sound : fault.picture);
+                const damaged = cannotDecode(live, c);
                 // A clip that has no sound at all here is not also said to lack a part of it.
-                const lost = missing || undecodable ? null : gravest(session.thumbs.soundLost(c, live));
-                const hole = missing || undecodable ? null : gravestGap(session.thumbs.pictureLost(c, live));
+                const lost = missing || damaged ? null : gravest(session.thumbs.soundLost(c, live));
+                const hole = missing || damaged ? null : gravestGap(session.thumbs.pictureLost(c, live));
                 return (
                   <ClipView
                     key={c.id}
@@ -2509,7 +2584,9 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
                     ppf={ppf}
                     height={lane.height}
                     track={lane.label}
-                    settings={live.settings}
+                    place={i + 1}
+                    outOf={clips.length}
+                    settings={settings}
                     locked={lane.track.locked}
                     tabStop={c.id === tabStop}
                     focused={focus?.id === c.id && focus.keyboard}
@@ -2537,7 +2614,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
                     fadeMoved={fading?.id === c.id && fading.moved}
                     missing={missing}
                     arrival={arrival}
-                    undecodable={undecodable}
+                    undecodable={damaged}
                     soundLost={lost?.lost ?? null}
                     soundLostAt={lost?.frame ?? null}
                     pictureLost={hole?.lost ?? null}
@@ -2682,104 +2759,40 @@ function useAwayAssets(assets: Project['assets']): {
 
 // ─────────────────────────────────────────────────────────────── canvas ──
 
-interface LaneCanvasProps {
-  project: Project;
-  clips: readonly Clip[];
-  width: number;
-  height: number;
-  scrollX: number;
-  ppf: number;
-  offline: ReadonlySet<ID>;
-  /** Where the track goes down while somebody speaks: the same object until that changes. */
-  ducking: Ducking | null;
-  /** The clips show their own level lines. They do not while the line of their track is shown. */
-  levels: boolean;
-}
-
 /**
- * Whether the clips of a lane show the same files, in the same state, in two renders that have
- * the same clips. The project's list of assets is a new one whenever any file in it changes (an
- * upload finishes, a poster arrives), and that is no reason to paint a lane that shows none of it.
+ * The canvas of a lane. It is rendered when something of its picture is another than the one that is
+ * on it, and paints that (see `lanePainter.ts`).
  */
-function sameFiles(a: LaneCanvasProps, b: LaneCanvasProps): boolean {
-  if (!a.clips.every((c) => sameInside(a, b, c))) return false;
-  if (a.project.assets === b.project.assets && a.offline === b.offline) return true;
-  return a.clips.every(
-    (c) =>
-      !c.assetId ||
-      (a.project.assets[c.assetId] === b.project.assets[c.assetId] &&
-        a.offline.has(c.assetId) === b.offline.has(c.assetId)),
-  );
-}
-
-/**
- * Whether two renders of a lane would paint the same picture. Every commit and every tick of a
- * drag preview makes a new project and a new clip list for every lane, but the store keeps what
- * did not change identical, and the painting reads only the clips, their assets, the frame rate
- * and which of those assets are offline, and for a compound clip the same of everything inside it.
- */
-function sameLanePicture(a: LaneCanvasProps, b: LaneCanvasProps): boolean {
-  return (
-    a.width === b.width &&
-    a.height === b.height &&
-    a.scrollX === b.scrollX &&
-    a.ppf === b.ppf &&
-    a.ducking === b.ducking &&
-    a.levels === b.levels &&
-    a.project.settings === b.project.settings &&
-    a.clips.length === b.clips.length &&
-    a.clips.every((c, i) => c === b.clips[i]) &&
-    sameFiles(a, b)
-  );
-}
-
-const LaneCanvas = memo(function LaneCanvas({
-  project,
-  clips,
-  width,
-  height,
-  scrollX,
-  ppf,
-  offline,
-  ducking,
-  levels,
-}: LaneCanvasProps) {
-  const session = useSession();
+const LaneCanvas = memo(function LaneCanvas(picture: LanePicture) {
+  const { thumbs } = useSession();
   const ref = useRef<HTMLCanvasElement>(null);
-  const [bump, setBump] = useState(0);
-  const hasMedia = clips.some((c) => c.type === 'video' || c.type === 'image' || c.type === 'audio');
-
-  useEffect(() => {
-    const a = session.thumbs.film.subscribe(() => setBump((n) => n + 1));
-    const b = session.thumbs.wave.subscribe(() => setBump((n) => n + 1));
-    return () => {
-      a();
-      b();
-    };
-  }, [session]);
+  const painter = useMemo(() => new LanePainter(thumbs), [thumbs]);
+  const needed = picture.clips.some((c) => isMedia(c) || isBar(c, picture.ppf));
 
   useEffect(() => {
     const canvas = ref.current;
-    if (!canvas) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.max(1, Math.round(width * dpr));
-    const h = Math.max(1, Math.round(height * dpr));
-    if (canvas.width !== w) canvas.width = w;
-    if (canvas.height !== h) canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (ctx)
-      drawLane(
-        ctx,
-        project,
-        clips,
-        { scrollX, ppf, width, height, dpr, offline, ducking, levels },
-        session.thumbs,
-      );
-  }, [project, clips, width, height, scrollX, ppf, offline, ducking, levels, bump, session]);
+    const arrived = (files: ReadonlySet<ID> | null) => painter.arrived(files);
+    const film = thumbs.film.subscribe(arrived);
+    const wave = thumbs.wave.subscribe(arrived);
+    // A canvas that the graphics device has lost is empty when it comes back.
+    const restored = () => painter.arrived(null);
+    canvas?.addEventListener('contextrestored', restored);
+    return () => {
+      film();
+      wave();
+      canvas?.removeEventListener('contextrestored', restored);
+    };
+  }, [thumbs, painter, needed]);
 
-  if (!hasMedia) return null;
-  return <canvas ref={ref} className="lane__canvas" style={{ width, height }} />;
-}, sameLanePicture);
+  useEffect(() => {
+    if (ref.current) painter.paint(ref.current, picture);
+  });
+
+  if (!needed) return null;
+  return (
+    <canvas ref={ref} className="lane__canvas" style={{ width: picture.width, height: picture.height }} />
+  );
+}, samePicture);
 
 // ───────────────────────────────────────────────────────────────── clip ──
 
@@ -2789,6 +2802,9 @@ interface ClipViewProps {
   height: number;
   /** What the clip's track is called by its place: V1, A2. */
   track: string;
+  /** Which clip of its track it is, and of how many: not all of them are elements. */
+  place: number;
+  outOf: number;
   settings: Project['settings'];
   /** The track is locked: the clip is there to be read, not to be selected. */
   locked: boolean;
@@ -2859,6 +2875,8 @@ const ClipView = memo(function ClipView({
   ppf,
   height,
   track,
+  place,
+  outOf,
   settings,
   locked,
   tabStop,
@@ -2948,6 +2966,8 @@ const ClipView = memo(function ClipView({
         { crossfade: heard && crossfadeSpoken(heard, settings), ducked },
       )}
       aria-selected={selected}
+      aria-posinset={place}
+      aria-setsize={outOf}
       aria-disabled={locked || undefined}
       tabIndex={tabStop ? 0 : -1}
       data-clip={clip.id}
@@ -2959,8 +2979,10 @@ const ClipView = memo(function ClipView({
       data-hint={hint ?? undefined}
       data-missing={missing}
       data-overlap={overlapping || undefined}
+      data-peer={peerColor !== null || undefined}
       data-compact={height < 40}
       data-narrow={w < NARROW_W}
+      data-bar={w < BAR_W || undefined}
       style={{
         left: clip.start * ppf,
         width: w,
@@ -3112,8 +3134,10 @@ const ClipView = memo(function ClipView({
           style={{ right: fadeHandleAt(clip.fadeOut * ppf, fading === 'out' && fadeMoved) }}
         />
       )}
-      <div className="clip__trim clip__trim--l" data-handle="start" />
-      <div className="clip__trim clip__trim--r" data-handle="end" />
+      {/* On a wide clip a bar can lie over the handle of that one's edge, which would take its presses. */}
+      {w < BAR_W && overlapping && <div className="clip__hold" />}
+      {w >= BAR_W && <div className="clip__trim clip__trim--l" data-handle="start" />}
+      {w >= BAR_W && <div className="clip__trim clip__trim--r" data-handle="end" />}
       {/* After the trim handles, so that a keyframe at the very edge of the clip can be taken hold of. */}
       {keyTimes.map((t) => (
         <i key={t} className="clip__kf" data-handle="keyframe" data-t={t} style={{ left: t * ppf }} />

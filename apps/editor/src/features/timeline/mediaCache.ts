@@ -19,28 +19,39 @@ import {
 import { PictureMarks, type PictureGap } from './pictureLoss';
 import { soundCutOff, SoundLosses, type SoundGap } from './soundLoss';
 
-type Listener = () => void;
+/** Told of the files something has come of since the last time; null says that it may be any of them. */
+type Listener = (files: ReadonlySet<string> | null) => void;
 
 class Emitter {
   private listeners = new Set<Listener>();
   private scheduled = false;
+  private files: Set<string> | null = new Set();
   subscribe = (fn: Listener): (() => void) => {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   };
-  /** Coalesce bursts of updates into one notification per animation frame. */
-  emit(): void {
+  /**
+   * Something of `file` has come, or with null of nobody knows which. Bursts of these are told of
+   * together, once for each animation frame.
+   */
+  emit(file: string | null): void {
+    if (file === null) this.files = null;
+    else this.files?.add(file);
     if (this.scheduled) return;
     this.scheduled = true;
     requestAnimationFrame(() => {
       this.scheduled = false;
-      for (const fn of Array.from(this.listeners)) fn();
+      const files = this.files;
+      this.files = new Set();
+      for (const fn of Array.from(this.listeners)) fn(files);
     });
   }
 }
 
 const THUMB_HEIGHT = 72;
 const MAX_THUMBS = 900;
+/** Up to this many are kept while all of them are asked for by what is on the screen. */
+const MAX_IN_VIEW = 2 * MAX_THUMBS;
 /** Thumbnail time steps (seconds), coarse to fine. */
 const STEPS = [64, 32, 16, 8, 4, 2, 1, 0.5, 0.25, 0.125];
 
@@ -56,7 +67,8 @@ interface Pending {
 type Opened = (assetId: string, media: OpenMedia) => void;
 
 export class FilmstripCache extends Emitter {
-  private readonly thumbs = new Map<string, { bmp: ImageBitmap; used: number }>();
+  /** Each with when it was last asked for, and under which view (see `viewing`). */
+  private readonly thumbs = new Map<string, { bmp: ImageBitmap; used: number; view: number }>();
   private readonly pending = new Map<string, Pending>();
   private readonly sinks = new Map<string, Promise<{ sink: CanvasSink; start: number } | null>>();
   private readonly failed = new Set<string>();
@@ -116,6 +128,7 @@ export class FilmstripCache extends Emitter {
     const exact = this.thumbs.get(FilmstripCache.key(assetId, bucket));
     if (exact) {
       exact.used = this.tick;
+      exact.view = this.view;
       return exact.bmp;
     }
     if (this.shownAt(assetId, bucket) === null) return null;
@@ -133,6 +146,7 @@ export class FilmstripCache extends Emitter {
       const t = this.thumbs.get(FilmstripCache.key(assetId, Math.max(0, Math.round(time / s) * s)));
       if (t) {
         t.used = this.tick;
+        t.view = this.view;
         return t.bmp;
       }
     }
@@ -213,9 +227,9 @@ export class FilmstripCache extends Emitter {
           continue;
         }
         const bmp = await createImageBitmap(wrapped.canvas);
-        this.thumbs.set(FilmstripCache.key(assetId, p.time), { bmp, used: this.tick });
+        this.thumbs.set(FilmstripCache.key(assetId, p.time), { bmp, used: this.tick, view: p.view });
         if (standsIn) this.note(this.standIns, p);
-        this.emit();
+        this.emit(assetId);
       }
     } catch (err) {
       this.sinks.delete(assetId);
@@ -245,10 +259,18 @@ export class FilmstripCache extends Emitter {
     this.standIns.delete(assetId);
   }
 
+  /**
+   * Let go of those that were not asked for the longest. A lane is painted again only where it
+   * changes, so one that has been on the screen all the time may have been asked for long ago: those
+   * of the view that is shown go after all others, and only when there are far too many.
+   */
   private evict(): void {
     if (this.thumbs.size <= MAX_THUMBS) return;
-    const entries = Array.from(this.thumbs.entries()).sort((a, b) => a[1].used - b[1].used);
+    const entries = Array.from(this.thumbs.entries()).sort(
+      ([, a], [, b]) => a.view - b.view || a.used - b.used,
+    );
     for (const [k, v] of entries.slice(0, this.thumbs.size - MAX_THUMBS + 100)) {
+      if (v.view === this.view && this.thumbs.size <= MAX_IN_VIEW) break;
       v.bmp.close();
       this.thumbs.delete(k);
     }
@@ -336,6 +358,7 @@ export class WaveformCache extends Emitter {
           if (!media || !media.audio || !media.audioDecodable) {
             w.done = true;
             this.finished(assetId);
+            this.emit(assetId);
             continue;
           }
           // What will not decode stays flat, as it stays silent when played.
@@ -368,7 +391,7 @@ export class WaveformCache extends Emitter {
             const now = performance.now();
             if (now - lastEmit > 300) {
               lastEmit = now;
-              this.emit();
+              this.emit(assetId);
             }
             if (now - lastYield > 12) {
               await new Promise((r) => setTimeout(r, 0));
@@ -390,7 +413,7 @@ export class WaveformCache extends Emitter {
         }
         w.done = true;
         this.finished(assetId);
-        this.emit();
+        this.emit(assetId);
       }
     } finally {
       this.busy = false;
@@ -448,7 +471,7 @@ export class TimelineMedia {
    * kept until the file's waveform has found out whether any of the file's sound decodes.
    */
   private readonly unsettled = new Map<string, Map<string, { problem: AudioProblem; project: Project }>>();
-  private readonly faultListeners = new Set<Listener>();
+  private readonly faultListeners = new Set<() => void>();
   private faultsVersion = 0;
 
   constructor(resolver: MediaResolver) {
@@ -475,7 +498,7 @@ export class TimelineMedia {
   private faultsChanged(): void {
     this.faultsVersion++;
     // The lanes are painted again as well: a stretch without a picture is marked on the filmstrip.
-    this.film.emit();
+    this.film.emit(null);
     for (const fn of Array.from(this.faultListeners)) fn();
   }
 
@@ -589,7 +612,7 @@ export class TimelineMedia {
     if (this.lost.keep(project)) this.faultsChanged();
   }
 
-  subscribeFaults = (fn: Listener): (() => void) => {
+  subscribeFaults = (fn: () => void): (() => void) => {
     this.faultListeners.add(fn);
     return () => this.faultListeners.delete(fn);
   };
@@ -602,7 +625,7 @@ export class TimelineMedia {
     let img = this.posters.get(assetId);
     if (!img) {
       img = new Image();
-      img.onload = () => this.film.emit();
+      img.onload = () => this.film.emit(assetId);
       img.src = dataUrl;
       this.posters.set(assetId, img);
     }
@@ -619,7 +642,7 @@ export class TimelineMedia {
     if (this.lost.forgetAsset(assetId) || ended) this.faultsChanged();
     this.film.forget(assetId);
     this.wave.forget(assetId);
-    this.film.emit();
+    this.film.emit(assetId);
   }
 
   dispose(): void {

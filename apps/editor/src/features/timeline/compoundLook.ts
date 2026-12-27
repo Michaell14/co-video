@@ -48,7 +48,10 @@ import {
 } from '@tandem/core';
 import type { Arrival } from '../../session/arriving';
 import { tileStep, tileTime } from './laneTimes';
+import { sameTimeline } from './layout';
 import type { Waveform } from './mediaCache';
+
+type Settings = Project['settings'];
 
 // ─────────────────────────────────────────────────────────── what is inside ──
 
@@ -247,7 +250,10 @@ function listingOf(files: ReadonlySet<ID>, assets: Project['assets']): object {
  * what is inside the others has not changed.
  */
 function keptFor<T>(ask: (p: Project, c: Clip) => T): (p: Project, c: Clip) => T {
-  const kept = new WeakMap<Clip, { inside: Inside; settings: object; on: ID; listing: object; answer: T }>();
+  const kept = new WeakMap<
+    Clip,
+    { inside: Inside; settings: Settings; on: ID; listing: object; answer: T }
+  >();
   return (p, c) => {
     const inside = c.seqId == null ? NOTHING : insideOf(p, c.seqId);
     const { settings, seq: on } = p;
@@ -255,7 +261,7 @@ function keptFor<T>(ask: (p: Project, c: Clip) => T): (p: Project, c: Clip) => T
     const before = kept.get(c);
     if (
       before?.inside === inside &&
-      before.settings === settings &&
+      sameTimeline(before.settings, settings) &&
       before.on === on &&
       before.listing === listing
     )
@@ -291,12 +297,12 @@ const FAULT_LOOKS = 20_000;
  * By every sequence of a project, the stretches of sequences in which nothing is wrong, so that what
  * a thousand clips show is gone through once. One set for what is seen and one for what is heard.
  */
-const faultless = new WeakMap<object, { settings: object; seen: Set<string>; heard: Set<string> }>();
+const faultless = new WeakMap<object, { settings: Settings; seen: Set<string>; heard: Set<string> }>();
 
 function faultlessIn(p: Project, audio: boolean): Set<string> {
   const all = everySequence(p);
   let known = faultless.get(all);
-  if (known?.settings !== p.settings)
+  if (!known || !sameTimeline(known.settings, p.settings))
     faultless.set(all, (known = { settings: p.settings, seen: new Set(), heard: new Set() }));
   return audio ? known.heard : known.seen;
 }
@@ -526,7 +532,7 @@ export function pictureIn(p: Project, frame: number, frames: number, path: ID[] 
 
 // ───────────────────────────────────────────────────────────────── its sound ──
 
-const alone = new WeakMap<Clip, { inside: Inside; settings: Project['settings']; project: Project }>();
+const alone = new WeakMap<Clip, { inside: Inside; settings: Settings; project: Project }>();
 
 /**
  * The plan of `p` in which the sound of the compound clip `c` is heard. That is the plan of the
@@ -541,7 +547,7 @@ function planWith(p: Project, c: Clip): AudioPlan {
     return plan;
   const inside = insideOf(p, c.seqId as ID);
   let made = alone.get(c);
-  if (!made || made.inside !== inside || made.settings !== p.settings) {
+  if (!made || made.inside !== inside || !sameTimeline(made.settings, p.settings)) {
     const project: Project = {
       ...p,
       tracks: { [track.id]: { ...track, muted: false, solo: false } },

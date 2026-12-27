@@ -3,7 +3,7 @@
  * The read-back is asynchronous (PBO + fence), so scopes never stall playback.
  */
 import { Activity } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { nitsToPq } from '@tandem/core';
 import { usePlayer, useProject } from '../../session/hooks';
 import { useUI } from '../../state/ui';
@@ -19,6 +19,13 @@ const LABELS: Record<ScopeKind, string> = {
   histogram: 'Histogram',
 };
 const N = 256;
+/** The picture is read back no more often than this, in milliseconds: about twelve times a second. */
+const READ_EVERY_MS = 80;
+/**
+ * How many times a picture is tried. Reading one back fails where another reading is under way, and
+ * with a picture at rest nothing comes after it that would be a reason to try again.
+ */
+const TRIES = 3;
 
 interface Frame {
   data: Uint8Array;
@@ -200,24 +207,26 @@ function graticule(ctx: CanvasRenderingContext2D, kind: ScopeKind, w: number, h:
 function Scope({
   kind,
   frameRef,
-  version,
+  told,
 }: {
   kind: ScopeKind;
   frameRef: React.RefObject<Frame | null>;
-  version: React.RefObject<number>;
+  /** Who is told that there is another frame. */
+  told: Set<() => void>;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // One picture and one buffer of hits per scope, used again for every frame.
   const scratch = useRef<{ canvas: HTMLCanvasElement; img: ImageData; acc: Float32Array } | null>(null);
   useEffect(() => {
     let raf = 0;
-    let seen = -1;
-    const loop = () => {
-      raf = requestAnimationFrame(loop);
+    const later = (): void => {
+      raf ||= requestAnimationFrame(draw);
+    };
+    const draw = (): void => {
+      raf = 0;
       const f = frameRef.current;
       const canvas = canvasRef.current;
-      if (!f || !canvas || version.current === seen) return;
-      seen = version.current;
+      if (!f || !canvas) return;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const w = Math.max(10, Math.round(canvas.clientWidth * dpr));
       const h = Math.max(10, Math.round(canvas.clientHeight * dpr));
@@ -248,18 +257,18 @@ function Scope({
       graticule(ctx, kind, w / dpr, h / dpr, f.pq);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     };
-    raf = requestAnimationFrame(loop);
+    told.add(later);
+    later();
     // A scope whose box changes (another scope is shown or hidden beside it) is drawn again at
     // its new size from the frame that is held: no new frame need arrive for that.
-    const resized = new ResizeObserver(() => {
-      seen = -1;
-    });
+    const resized = new ResizeObserver(later);
     if (canvasRef.current) resized.observe(canvasRef.current);
     return () => {
+      told.delete(later);
       cancelAnimationFrame(raf);
       resized.disconnect();
     };
-  }, [kind, frameRef, version]);
+  }, [kind, frameRef, told]);
   return (
     <div className="scope" data-kind={kind}>
       <div className="scope__label">{LABELS[kind]}</div>
@@ -274,35 +283,52 @@ export function Scopes() {
   const set = useUI((s) => s.set);
   const hdr = useProject((p) => p.settings.colorMode !== 'sdr');
   const frameRef = useRef<Frame | null>(null);
-  const version = useRef(0);
+  const [told] = useState(() => new Set<() => void>());
 
   useEffect(() => {
     if (!player) return;
     let stop = false;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let reading = false;
     // The count of drawn frames the scopes were last read at. Reading the picture back costs a
     // pass and a transfer, and every scope then goes over all its pixels: none of it is done while
     // the viewer has drawn nothing new, so a picture at rest costs the scopes nothing.
     let read = -1;
-    const tick = async () => {
-      if (stop) return;
-      const drawn = player.drawnFrames;
-      if (document.visibilityState === 'visible' && drawn !== read) {
-        const f = await player.readScope(256).catch(() => null);
-        if (f && !stop) {
-          frameRef.current = f;
-          version.current++;
-          read = drawn;
-        }
-      }
-      // ~12 Hz while playing; a slower heartbeat when idle still catches grade tweaks immediately
-      // because every edit re-renders the frame.
-      timer = setTimeout(tick, player.getState().playing ? 80 : 120);
+    let failed = 0;
+    const later = (ms: number): void => {
+      timer ??= setTimeout(() => void look(), ms);
     };
-    void tick();
+    const look = async (): Promise<void> => {
+      timer = null;
+      const drawn = player.drawnFrames;
+      if (stop || reading || drawn === read || document.visibilityState !== 'visible') return;
+      reading = true;
+      const f = await player.readScope(256).catch(() => null);
+      reading = false;
+      if (stop) return;
+      if (f) {
+        read = drawn;
+        failed = 0;
+        frameRef.current = f;
+        for (const tell of told) tell();
+      } else if (++failed >= TRIES) {
+        // It waits for the next picture then.
+        failed = 0;
+        read = drawn;
+      }
+      // What was drawn while this was read is still to be read.
+      later(READ_EVERY_MS);
+    };
+    const drew = (): void => later(0);
+    const off = player.onDraw(drew);
+    // Nothing is read for a tab that nobody sees: what was drawn there is read when it comes back.
+    document.addEventListener('visibilitychange', drew);
+    drew();
     return () => {
       stop = true;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
+      off();
+      document.removeEventListener('visibilitychange', drew);
     };
   }, [player]);
 
@@ -334,7 +360,7 @@ export function Scopes() {
             Pick some from the menu above.
           </div>
         ) : (
-          kinds.map((k) => <Scope key={k} kind={k} frameRef={frameRef} version={version} />)
+          kinds.map((k) => <Scope key={k} kind={k} frameRef={frameRef} told={told} />)
         )}
       </div>
     </>

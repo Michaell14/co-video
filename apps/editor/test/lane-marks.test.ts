@@ -8,6 +8,7 @@ import {
   makeTrack,
   type Project,
 } from '@tandem/core';
+import { barFaults } from '../src/features/timeline/laneBars';
 import { drawLane } from '../src/features/timeline/laneCanvas';
 import { TimelineMedia } from '../src/features/timeline/mediaCache';
 
@@ -44,11 +45,14 @@ describe('the marks on a clip where its file has nothing', () => {
     const ctx: Record<string | symbol, unknown> = {
       canvas: { appendChild() {} },
       fillRect(x: number, _y: number, w: number) {
-        if (String(ctx.fillStyle).includes('lost')) found.push(`${x}-${x + w}`);
+        if (/lost|amber/.test(String(ctx.fillStyle))) found.push(`${x}-${x + w}`);
       },
     };
     const canvas = new Proxy(ctx, { get: (t, key) => t[key] ?? (() => {}) });
-    const view = { scrollX, ppf, width: 1000, height: 64, dpr: 1, offline: new Set<string>() };
+    const offline = new Set<string>();
+    const faults = barFaults(p, offline, media, new Set(), ppf);
+    const marks = { selected: new Set<string>(), peers: new Map(), faults, built: new Set<string>() };
+    const view = { scrollX, ppf, width: 1000, height: 64, dpr: 1, offline, marks };
     drawLane(canvas as unknown as CanvasRenderingContext2D, p, clipsOnTrack(p, track), view, media);
     return found;
   };
@@ -68,10 +72,18 @@ describe('the marks on a clip where its file has nothing', () => {
   it('can be seen however far away the timeline is looked at from', () => {
     const known = media();
     known.pictures.files.lose('file', { from: 5, to: 5.3 });
-    const [mark, ...rest] = marked(project(), known, 'v1', 0.01);
+    const wide = (mark: string): number =>
+      mark
+        .split('-')
+        .map(Number)
+        .reduce((from, to) => to - from);
+    const [mark, ...rest] = marked(project(), known, 'v1', 0.05);
     expect(rest).toEqual([]);
-    const [from, to] = mark.split('-').map(Number);
-    expect(to - from).toBeGreaterThan(1);
+    expect(wide(mark)).toBeGreaterThan(1);
+    // And from where the clip is too narrow for an element: then all of it has a warning.
+    const bar = marked(project(), known, 'v1', 0.01);
+    expect(bar).toHaveLength(1);
+    expect(wide(bar[0])).toBeGreaterThan(1);
   });
 
   it('lie over everything behind the place where a file was cut off, on the picture and on the sound', () => {

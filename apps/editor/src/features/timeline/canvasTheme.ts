@@ -24,6 +24,10 @@ export interface CanvasTheme {
   /** The level line of a sound clip, and the darker edge that sets it off from the waveform. */
   level: string;
   levelEdge: string;
+  /** What a clip too narrow for an element lies on, the ring of a selected one, and a warning on one. */
+  barBase: string;
+  selected: string;
+  warn: string;
   clipRadius: number;
   narrowClipRadius: number;
 }
@@ -42,6 +46,9 @@ const COLORS = {
   lostHatch: '--tl-lost-hatch',
   level: '--tl-level',
   levelEdge: '--tl-level-edge',
+  barBase: '--bg-3',
+  selected: '--fg-1',
+  warn: '--amber',
 } as const;
 
 let theme: CanvasTheme | null = null;
@@ -73,6 +80,9 @@ export function canvasTheme(canvas: HTMLCanvasElement): CanvasTheme {
     lostHatch: color(COLORS.lostHatch),
     level: color(COLORS.level),
     levelEdge: color(COLORS.levelEdge),
+    barBase: color(COLORS.barBase),
+    selected: color(COLORS.selected),
+    warn: color(COLORS.warn),
     clipRadius: length('--tl-clip-r'),
     narrowClipRadius: length('--tl-clip-r-narrow'),
   };

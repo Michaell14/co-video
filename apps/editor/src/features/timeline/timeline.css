@@ -857,15 +857,26 @@ button.crumb:hover {
   transform: scaleX(-1);
 }
 /* The rings: a collaborator's, one's own selection outside it, and the target of a drop. Drawn
-   over the label, which would otherwise cover their top edge. */
-.clip::after {
+   over the label, which would otherwise cover their top edge. Only a clip that shows a ring has the
+   box for it: with one on every clip, and a corner taken over from the clip, the browser cannot
+   share between clips what it has worked out for one, and a zoom costs it all of them. */
+.clip:is([data-selected='true'], [data-hint='all'], [data-focus='true'], [data-peer='true'])::after {
   content: '';
   position: absolute;
   inset: 0;
   z-index: 2;
-  border-radius: inherit;
+  border-radius: var(--tl-clip-r);
   box-shadow: inset 0 0 0 2px var(--peer);
   pointer-events: none;
+}
+/* The same list again: a rule that meant every narrow clip would give each of them the box. */
+.clip[data-narrow='true']:is(
+    [data-selected='true'],
+    [data-hint='all'],
+    [data-focus='true'],
+    [data-peer='true']
+  )::after {
+  border-radius: var(--tl-clip-r-narrow);
 }
 .clip[data-selected='true']::after {
   box-shadow:
@@ -1009,6 +1020,12 @@ button.crumb:hover {
   width: min(7px, 25%);
   z-index: 3;
   cursor: ew-resize;
+}
+/* With the handles: of a bar and a wide clip under it, the one that lies on top takes the press. */
+.clip__hold {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
 }
 .clip__trim::after {
   content: '';
@@ -1176,6 +1193,11 @@ button.crumb:hover {
 .lanes[data-tool='blade'] .clip__kf,
 .lanes[data-tool='slip'] .clip__kf,
 .lanes[data-tool='hand'] .clip__kf {
+  pointer-events: none;
+}
+/* A bar that has an element is taken hold of as one that has none: a press on it is for the clip,
+   and one beside it is not. Its transitions and marks, which would lie all over it, let both by. */
+.clip[data-bar] :is(.clip__trans, .clip__kf) {
   pointer-events: none;
 }
 /* On the level line of a selected sound clip the pointer says what a press does there: move the

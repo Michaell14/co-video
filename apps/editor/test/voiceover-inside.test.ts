@@ -28,7 +28,8 @@ const said = (): string[] => vi.mocked(toast).mock.calls.map(([text]) => String(
 
 /** As much of a session as recording asks for: a store, a playhead that runs, and a place for files. */
 function open(store: ProjectStore, frame: number): { session: Session; player: Deck } {
-  const player = { ...deck(frame), play: () => {}, pause: () => {} };
+  const sound = { wakeSound: async () => {}, restSound: () => {} };
+  const player = { ...deck(frame), ...sound, play: () => {}, pause: () => {} };
   player.getFrame = () => player.frame;
   player.seek = (f) => void (player.frame = f);
   const meta = { role: 'owner', newer: false, shared: false, player };
