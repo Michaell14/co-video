@@ -10,6 +10,8 @@ import {
   boxInPicture,
   boxOfGoal,
   canFollowIn,
+  clamp,
+  clipEnd,
   followedUntil,
   followPath,
   followStretch,
@@ -104,6 +106,12 @@ export function notToBeSeen(err: unknown): string {
 
 export const NOT_HERE = 'The file of this clip is not here yet. Try again once it has arrived.';
 
+/** The frame of the timeline, as a real number, at which the clip shows the second `at` of its file. */
+function frameAt(p: Project, clip: Clip, at: number): number {
+  const u = frameOfMedia(clip, at, p);
+  return clip.start + (clip.reverse ? clip.duration - 1 - u : u);
+}
+
 const clock = (p: Project, frame: number): string => formatClock(framesToSeconds(frame, p.settings));
 
 const LOST: Record<Lost['why'], string> = {
@@ -164,7 +172,11 @@ export async function followIn(s: WatchHost, ask: FollowAsk): Promise<FollowedIn
         onProgress: (share, step) =>
           ask.onProgress?.(
             share,
-            step && { frame: Math.round(clip.start + frameOfMedia(clip, step.t, p)), sure: step.sure },
+            // It is looked for a little beyond the ends of the clip too, and nobody can watch that.
+            step && {
+              frame: clamp(Math.round(frameAt(p, clip, step.t)), clip.start, clipEnd(clip) - 1),
+              sure: step.sure,
+            },
           ),
       },
     );
@@ -180,20 +192,46 @@ export async function followIn(s: WatchHost, ask: FollowAsk): Promise<FollowedIn
   // Where the box lies by now: the clip may have been moved meanwhile.
   const same =
     still.start === clip.start && still.sourceIn === clip.sourceIn && still.duration === clip.duration;
-  const anchor = same ? frame : Math.round(still.start + frameOfMedia(still, stretch.at, now));
+  const anchor = same ? frame : Math.round(frameAt(now, still, stretch.at));
   const plan = followPath(now, id, found.steps, goal, anchor, ask);
   if (plan.why) return nothing(NO[plan.why]);
+  const { edits } = plan;
+  const ids = [goal.id];
+  // Somebody has cut the clip meanwhile: what is hidden in it is hidden in every piece, and has to follow there too.
+  if (goal.kind === 'area' && goal.id === id)
+    for (const piece of Object.values(now.clips)) {
+      const { effectId } = goal;
+      const cut = !p.clips[piece.id] && piece.assetId === clip.assetId;
+      if (!cut || !piece.effects.some((e) => e.id === effectId)) continue;
+      const there: FollowGoal = { kind: 'area', id: piece.id, effectId };
+      const more = followPath(
+        now,
+        piece.id,
+        found.steps,
+        there,
+        Math.round(frameAt(now, piece, stretch.at)),
+        ask,
+      );
+      if (more.edits.length) ids.push(piece.id);
+      edits.push(...more.edits);
+    }
   const stopped = mayNot(s);
   if (stopped) return nothing(stopped);
-  if (!made(s, plan.edits)) return nothing(TOOK_NOTHING);
+  if (!made(s, edits)) return nothing(TOOK_NOTHING);
 
   const follows = { from: plan.from, to: plan.to };
   const guessed = guessedIn(now, still, found.steps, follows);
   // In a clip that plays backwards what was lost on the way back in the file is lost later in the film.
-  const ends = still.reverse ? { before: found.lost.after, after: found.lost.before } : found.lost;
+  const lost = still.reverse ? { before: found.lost.after, after: found.lost.before } : found.lost;
+  const on = now.clips[goal.id];
+  // What is lost beyond the ends of the clip is not to be seen, and nothing to be told of.
+  const ends = {
+    before: plan.from > Math.max(still.start, on.start) ? lost.before : null,
+    after: plan.to < Math.min(clipEnd(still), clipEnd(on)) ? lost.after : null,
+  };
   return {
     done: true,
-    ids: [goal.id],
+    ids,
     follows,
     guessed,
     goOnAt: ends.after ? Math.max(plan.from, plan.to - 1) : null,

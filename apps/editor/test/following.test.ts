@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { boxInPicture, DEFAULT_MASK, poseAt, splitClips } from '@tandem/core';
+import {
+  animated,
+  boxInPicture,
+  clipsOnTrack,
+  DEFAULT_MASK,
+  hideArea,
+  poseAt,
+  splitClips,
+} from '@tandem/core';
 import { FilmLost, WatchingStopped, type Followed, type FollowJob, type WatchOptions } from '@tandem/engine';
 import { canFollow, FOLLOW_INSIDE, followIn, NOT_HERE } from '../src/state/following';
 import { clip, LOCKED, stage, track } from './watch-stage';
@@ -141,6 +149,63 @@ describe('having something follow', () => {
     expect(asked[0].box).toMatchObject({ x: 0.3, y: 0.4 });
     expect(r.done).toBe(true);
     expect(Object.keys(s.p.clips.talk.keyframes)).toContain('mask:x');
+  });
+
+  it('says nothing of what is lost beyond the ends of the clip, and hides it there as far as it goes', async () => {
+    const s = film();
+    const hid = hideArea(s.p, 'talk', 60, { area: { x: 0.3, y: 0.5, w: 0.1, h: 0.2 } });
+    s.store.commit(hid.edits);
+    const goal = { kind: 'area', id: 'talk', effectId: hid.effectId! } as const;
+    const told: number[] = [];
+    // The scene ends a quarter of a second after the clip does.
+    answer = (job, { onProgress }) => {
+      const found = seen(job, job.from, 15.25, { lost: { before: null, after: { at: 15.25, why: 'cut' } } });
+      for (const step of found.steps) onProgress!(0.5, step);
+      return found;
+    };
+    const onProgress = (_: number, at?: { frame: number }): number => told.push(at!.frame);
+    const r = await followIn(s, { id: 'talk', goal, frame: 60, onProgress });
+    expect(asked[0].from).toBeCloseTo(9);
+    expect(asked[0].to).toBeCloseTo(16 - 1 / 30);
+    expect(r).toMatchObject({ follows: { from: 0, to: 150 }, goOnAt: null });
+    expect(r.said).toBe('It follows to the end of the clip. Look the clip through before you export it.');
+    expect([Math.min(...told), Math.max(...told)]).toEqual([0, 149]);
+    const keys = s.p.clips.talk.keyframes[`fx:${hid.effectId}:x`];
+    expect(keys[keys.length - 1].t).toBe(157);
+  });
+
+  it('is watched on its way at the right frame in a clip that plays backwards', async () => {
+    const s = film();
+    const told: unknown[] = [];
+    answer = (job, { onProgress }) => {
+      onProgress!(0.5, { t: 10 + 10 / 30, x: 0.3, y: 0.5, size: 1, turn: 0, sure: true });
+      return seen(job);
+    };
+    await followIn(s, { id: 'back', goal: name, frame: 160, box, onProgress: (_, at) => told.push(at) });
+    expect(told).toEqual([{ frame: 289, sure: true }]);
+  });
+
+  it('follows in every piece of a clip that somebody has cut meanwhile', async () => {
+    const s = film();
+    const hid = hideArea(s.p, 'talk', 20, { area: { x: 0.3, y: 0.5, w: 0.1, h: 0.2 } });
+    s.store.commit(hid.edits);
+    const { effectId } = hid;
+    answer = (job) => {
+      s.store.commit(splitClips(s.p, ['talk'], 50).edits);
+      return seen(job);
+    };
+    const goal = { kind: 'area', id: 'talk', effectId: effectId! } as const;
+    const { steps } = s;
+    const r = await followIn(s, { id: 'talk', goal, frame: 20 });
+    // The cut is the other person's step here, and the following one more.
+    expect(s.steps).toBe(steps + 2);
+    const piece = clipsOnTrack(s.p, 'v1').find((c) => c.start === 50)!;
+    expect(r.ids).toEqual(['talk', piece.id]);
+    const at = (c: typeof piece, frame: number): number =>
+      animated(c, `fx:${effectId}:x`, frame - c.start, 0);
+    expect(at(s.p.clips.talk, 20)).toBeCloseTo(0.3);
+    expect(at(s.p.clips.talk, 49)).toBeCloseTo(0.3 + 29 / 300);
+    expect(at(piece, 110)).toBeCloseTo(0.6);
   });
 
   it('works on with the project as it is by then', async () => {

@@ -12,10 +12,12 @@
  * straight line from the last would be off by more than can be seen.
  */
 import { isHiding } from './effects';
+import { cutTransitionWindow } from './frame';
 import { intoLayer, intoPicture, outOfPicture, pictureShape } from './hide';
 import { animated, fxPath, maskPath } from './keyframes';
 import { canMove, pictureBox } from './moves';
-import { clipEnd, sourceSpan, sourceTimeAt } from './query';
+import { clipEnd, NEARLY, neighbors, sourceTimeAt } from './query';
+import { fpsOf } from './time';
 import type { Clip, Edit, ID, Keyframe, Project } from './types';
 import { clamp } from './util';
 
@@ -78,9 +80,6 @@ export interface FollowPlan {
 /** Two pixels in a film that is 1920 wide. What is looked at is about as exact as that. */
 const ERROR = 0.0012;
 
-/** Times in a file and in a proxy of it are rounded by different measures: the preview reckons with the same. */
-const NEARLY = 0.002;
-
 type Point = [number, number];
 
 /** Whether something can be followed in a clip: it has to show a video file of its own. */
@@ -110,6 +109,29 @@ export function mayFollow(p: Project, id: ID, goal: FollowGoal): NoFollow | null
   return Math.max(c.start, clip.start) < Math.min(clipEnd(c), clipEnd(clip)) ? null : 'apart';
 }
 
+/** What covers something in its own clip follows it so many seconds beyond the ends of the clip as well. */
+const SPARE = 1;
+
+/**
+ * The frames over which `goal` is to follow something in the clip `id`: while both are there. A hidden
+ * area or a mask of the clip itself goes on for a while before and after it, since a transition shows more
+ * of the clip than lies on the timeline, and so does a clip that is made longer later on. What it covers
+ * would come out from under it there.
+ */
+function followSpan(p: Project, clip: Clip, c: Clip, goal: FollowGoal | null) {
+  const first = Math.max(c.start, clip.start);
+  const last = Math.min(clipEnd(c), clipEnd(clip)) - 1;
+  if (c !== clip || !goal || goal.kind === 'clip') return { first, last, head: first, tail: last };
+  const { prev, next } = neighbors(p, clip);
+  const over = Math.round(SPARE * fpsOf(p.settings));
+  return {
+    first,
+    last,
+    head: first - Math.max(over, (prev && cutTransitionWindow(prev, clip)?.duration) ?? 0),
+    tail: last + Math.max(over, (next && cutTransitionWindow(clip, next)?.duration) ?? 0),
+  };
+}
+
 /**
  * The part of the file that has to be looked at, in its own seconds, and the moment in it that is seen
  * at `frame`: what the clip `id` shows while the goal is there to follow, and not before the frame
@@ -126,12 +148,14 @@ export function followStretch(
   if (!clip) return null;
   const c = goal ? p.clips[goal.id] : clip;
   if (!c) return null;
-  const first = Math.max(c.start, clip.start, Math.min(since, frame));
-  const last = Math.min(clipEnd(c), clipEnd(clip)) - 1;
+  const span = followSpan(p, clip, c, goal);
+  const from = Math.min(since, frame);
+  const first = Math.max(span.first, from);
+  const { last } = span;
   if (last < first) return null;
-  const span = sourceSpan(clip, p);
-  const seen = (f: number): number => clamp(sourceTimeAt(clip, f - clip.start, p), span.in, span.out);
-  const [a, b] = [seen(first), seen(last)];
+  const end = p.assets[clip.assetId ?? '']?.duration || Infinity;
+  const seen = (f: number): number => clamp(sourceTimeAt(clip, f - clip.start, p), 0, end);
+  const [a, b] = [seen(from > span.first ? first : span.head), seen(span.tail)];
   return { at: seen(clamp(frame, first, last)), from: Math.min(a, b), to: Math.max(a, b) };
 }
 
@@ -298,9 +322,17 @@ function seenPath(steps: readonly PathStep[]): PathStep[] {
 /**
  * Where the thing is at each frame of the timeline from `first` to `last`, in the path `steps`. A frame
  * shows the last one of the file that has begun by then. Where it stands for three frames and longer,
- * in slow motion, the path goes on evenly from one to the next: what follows would jerk otherwise.
+ * in slow motion, the path of what is `evenly` to follow goes on from one to the next: a title would jerk
+ * otherwise. What covers the thing or is cut out round it has to stand while the picture does.
  */
-function stepsAt(p: Project, clip: Clip, steps: readonly PathStep[], first: number, last: number) {
+function stepsAt(
+  p: Project,
+  clip: Clip,
+  steps: readonly PathStep[],
+  first: number,
+  last: number,
+  evenly: boolean,
+) {
   const out: { frame: number; step: PathStep }[] = [];
   // The last one is seen for as long as the one before it was.
   const n = steps.length;
@@ -319,7 +351,7 @@ function stepsAt(p: Project, clip: Clip, steps: readonly PathStep[], first: numb
     out.push({ frame, step: steps[lo] });
     index.push(lo);
   }
-  for (let i = 0; i < out.length;) {
+  for (let i = 0; evenly && i < out.length;) {
     let j = i;
     while (j < out.length && index[j] === index[i]) j++;
     if (j - i >= 3 && j < out.length) {
@@ -416,10 +448,10 @@ export function followPath(
   const grows = opts.size ?? goal.kind !== 'clip';
   const turns = opts.turn ?? false;
   const path = seenPath(steps);
-  const first = Math.max(c.start, clip.start);
-  const last = Math.min(clipEnd(c), clipEnd(clip)) - 1;
-  const at = path.length ? stepsAt(p, clip, path, first, last) : [];
-  if (!at.length) return nothing('nothing seen');
+  const { first, last, head, tail } = followSpan(p, clip, c, goal);
+  const at = path.length ? stepsAt(p, clip, path, head, tail, goal.kind === 'clip') : [];
+  const shown = at.filter((s) => s.frame >= first && s.frame <= last);
+  if (!shown.length) return nothing('nothing seen');
 
   const shape = pictureShape(p, clip);
   // The thing as a point with a hand of a clock: how long that is says how large it is, and where it
@@ -434,8 +466,10 @@ export function followPath(
     return { space, x, y, long: Math.hypot(ex - x, ey - y), turn: Math.atan2(ey - y, ex - x) };
   };
   const nearest = at.reduce((a, b) => (Math.abs(b.frame - frame) < Math.abs(a.frame - frame) ? b : a));
-  const then = seen(nearest.frame, nearest.step);
-  const own = stateOf(p, c, goal, nearest.frame);
+  // What lies in the picture of the clip itself lies there at `frame` too when the clip shows that no longer.
+  const from = (c === clip && stepsAt(p, clip, path, frame, frame, false)[0]) || nearest;
+  const then = seen(from.frame, from.step);
+  const own = stateOf(p, c, goal, from.frame);
   const { width: W } = p.settings;
   const [bx, by] = [own.x - then.x, own.y - then.y];
 
@@ -469,7 +503,7 @@ export function followPath(
   // What each value comes to in the film: a step of the middle, the half of a side, the end of a turn.
   const { w, h } = then.space;
   const reach = goal.kind === 'clip' ? 0.15 * W : Math.max(own.w, own.h) / 2;
-  const across = filmPerPixel(p, c, goal, nearest.frame) / W;
+  const across = filmPerPixel(p, c, goal, from.frame) / W;
   const weight =
     goal.kind === 'clip'
       ? [1, h / W, (0.15 / Math.max(0.01, own.w)) * (grows ? 1 : 0), 0, (turns ? 1 : 0) * DEG * (reach / W)]
@@ -494,8 +528,8 @@ export function followPath(
   return {
     edits: [{ op: 'updateClip', id: goal.id, patch: { keyframes } }],
     why: null,
-    from: at[0].frame,
-    to: at[at.length - 1].frame + 1,
+    from: shown[0].frame,
+    to: shown[shown.length - 1].frame + 1,
     keyframes: knots.length,
   };
 }
