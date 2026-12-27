@@ -745,6 +745,7 @@ class VideoCursor {
       let earlier: number | null = null;
       try {
         for await (const sample of this.frames(id, start)) {
+          const had = this.found();
           if (!delivered && start + tolerance(sample) < sample.timestamp) {
             // A frame is on screen at any time from the first on, so what should be there has been
             // left out: a key frame can be so damaged that it is not taken for one any more, or the
@@ -779,11 +780,10 @@ class VideoCursor {
           this.fruitless = 0;
           this.losses.shown(this.assetId, sample.timestamp, endOf(sample));
           hole = null;
-          const there = this.covers(this.want);
           this.buffer.push(sample);
           this.trim();
           // On the way there from a key frame further back it is not yet a picture to look at.
-          if (sample.timestamp >= from - EPS) this.came(there);
+          this.came(had, sample.timestamp >= from - EPS);
           if (!current()) return;
           if (!this.inRange(this.want)) {
             // The playhead moved on while this seek was in flight. Before going after the next
@@ -1128,14 +1128,25 @@ class VideoCursor {
     this.onFrame();
   }
 
+  /** What is known of the time that is wanted: its frame, or that there is none. Null until then. */
+  private found(): VideoSample | Hole | null {
+    return this.covers(this.want) ? this.buffer[this.pick(this.want)] : this.holeAt(this.want);
+  }
+
   /**
-   * A frame was decoded. The one that is wanted is told of at once, and the ones behind it not at
-   * all: they are for later. On the way there every one is a picture to look at, but each of them has
-   * the whole viewer drawn once more, and where that takes as long as decoding the wanted one comes
-   * that much later. A few of them are enough to see that something moves.
+   * A frame was decoded, and `had` is what had been found until then. The one that is wanted is told
+   * of at once, and the ones behind it not at all: they are for later. On the way there every one is a
+   * picture to look at (`looks`), but each of them has the whole viewer drawn once more, and where
+   * that takes as long as decoding the wanted one comes that much later. A few of them are enough to
+   * see that something moves.
    */
-  private came(there: boolean): void {
-    const now = !there && (this.covers(this.want) || performance.now() - this.shownAt >= ON_THE_WAY_MS);
+  private came(had: VideoSample | Hole | null, looks: boolean): void {
+    const has = this.found();
+    // The wanted one can begin a little before the time that was asked for, in a file that rounds its
+    // times. In front of a stretch that does not decode, any frame stands in for the ones in there.
+    const now = has
+      ? has !== had && (looks || !this.holeAt(this.want))
+      : looks && performance.now() - this.shownAt >= ON_THE_WAY_MS;
     if (now) this.notify();
     else this.wake();
   }

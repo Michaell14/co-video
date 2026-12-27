@@ -31,8 +31,15 @@ import {
 
 const FPS = 30;
 
-/** What the stand-in decoders did: every start with the stretch it was asked for, and frames not yet closed. */
-const decoder = vi.hoisted(() => ({ starts: [] as { from: number; until: number }[], live: 0 }));
+/**
+ * What the stand-in decoders did: every start with the stretch it was asked for, and frames not yet
+ * closed. With `rounds` the file has its times in whole milliseconds, as a WebM has.
+ */
+const decoder = vi.hoisted(() => ({
+  starts: [] as { from: number; until: number }[],
+  live: 0,
+  rounds: false,
+}));
 
 vi.mock('mediabunny', () => {
   const fps = 30;
@@ -46,6 +53,7 @@ vi.mock('mediabunny', () => {
     codedHeight = 180;
     private closed = false;
     constructor(public timestamp: number) {
+      if (decoder.rounds) this.timestamp = Math.round(timestamp * 1000) / 1000;
       decoder.live++;
     }
     setTimestamp(t: number): void {
@@ -200,6 +208,7 @@ const twice = (): Project =>
 
 beforeEach(() => {
   decoder.starts.length = 0;
+  decoder.rounds = false;
 });
 
 describe('a clip on the timeline being drawn, as before there were compound clips', () => {
@@ -306,6 +315,27 @@ describe('one clip inside a compound clip that two clips show at once, at differ
     expect(decoder.starts).toHaveLength(2);
     // One to ask for them, and one for each of the two pictures that then come.
     expect(draws).toBeLessThanOrEqual(3);
+    sm.dispose();
+  });
+
+  it('has the frame that is wanted up at rest, also in a file that rounds its times', async () => {
+    decoder.rounds = true;
+    const p = twice();
+    const { sm, shown } = rig();
+    // A viewer at rest draws again only when it is told to.
+    let desc: FrameDesc;
+    let up: (number | null)[] = [];
+    const draw = () => {
+      void sm.prepare(p, desc, false);
+      up = videoLayers(desc).map((l) => shown(p, l));
+    };
+    sm.onInvalidate = draw;
+    for (const f of [3, 70, 4, 71, 5, 72]) {
+      desc = resolveFrame(p, f);
+      draw();
+      await sleep(80);
+      expect(up).toEqual([f + 10, f + 210]);
+    }
     sm.dispose();
   });
 
