@@ -312,7 +312,8 @@ again: a build from before would take the clips inside for clips that have lost 
 “Editors of different builds” below). The first setting with a key of its own raises it to 3 as well,
 because a build from before would not show it, nor copy it with its clip. Layout 4 is for what a
 build that reads 3 would show or play as something else, such as a clip on a blurred copy of itself
-(`fit: 'blur'`), where that build shows black bars and copies the clip that way.
+(`fit: 'blur'`), where that build shows black bars and copies the clip that way. Layout 5 is the same
+for a build that reads 4, such as a clip with Clear voice.
 
 Which layout a value takes is worked out in one place, `layoutOf` in `packages/core/src/schema.ts`,
 from a small table: whatever is new and would be misread gets an entry there. The store asks it for

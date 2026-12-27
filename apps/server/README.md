@@ -329,9 +329,9 @@ what the editor of its owner needs. No token is needed. `checkIdentity` in `pack
 A page that is open keeps running the build it was loaded with, so the people in one project can be
 on different builds for hours. The project document says which layout it is written in (`schema` in
 its `meta` map: 1, 3 from the first compound clip on or from the first setting that gets a key of its
-own, and 4 from the first thing that a build which reads 3 would show or play as something else; the
-editor never lowers it), and an editor says which is the newest layout it reads when it connects:
-`/ws/:projectId/project?t=…&schema=4`. One that says nothing reads layout 1: every build from before
+own, and 4 or 5 from the first thing that a build which reads 3 or 4 would show or play as something
+else; the editor never lowers it), and an editor says which is the newest layout it reads when it
+connects: `/ws/:projectId/project?t=…&schema=5`. One that says nothing reads layout 1: every build from before
 the parameter existed.
 
 The server never hands the project document to a client that reads less than the document is
