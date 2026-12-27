@@ -1,0 +1,182 @@
+/**
+ * Removing the pauses from what somebody says: what a screen calls for it.
+ *
+ * `hearPauses` has the files listened to, which takes a while the first time and says how far it is.
+ * `pausesIn` then gives the pauses as they are at that moment, as often as it is asked, so a screen can
+ * show them, change what is asked for, and let single ones stay (`PauseRequest.keep`). `removePausesIn`
+ * takes them out in one step, on the project as it is by then: what somebody else has changed since the
+ * screen was opened counts, and is not overwritten.
+ *
+ * Which pauses there are is worked out in `pauses.ts` of packages/core, and so is what happens to the
+ * clips. What stands on the timeline without being such a clip goes along here.
+ */
+import {
+  clipsOnTrack,
+  fpsOf,
+  pauseFiles,
+  planPauses,
+  removePauses,
+  trackLabel,
+  type Edit,
+  type ID,
+  type PausePlace,
+  type PausePlan,
+  type PauseRequest,
+  type PausesRemoved,
+  type Project,
+  type ProjectStore,
+  type ReviewStore,
+  type TalkHearing,
+} from '@tandem/core';
+import { listed } from '../ui/listed';
+import { mayEdit, refusalNotice, type Editing } from './access';
+import { captionsGone, withCaptions } from './captionRipple';
+import { isCaptionTrack, markerEdits, rippledFrame, rippleFollower } from './edits';
+import { asRipple, commitEdits } from './follow';
+import { trackKeyEdits } from './trackKeys';
+import { useUI } from './ui';
+
+/** What is needed of the open project. A `Session` is one. */
+export interface PauseHost {
+  store: ProjectStore;
+  review: ReviewStore;
+  player?: Parameters<typeof commitEdits>[0]['player'];
+  getMeta(): Editing;
+  speech: TalkHearing & {
+    ready(ids: readonly ID[], signal?: AbortSignal): Promise<void>;
+    progress(): number;
+    subscribe(fn: () => void): () => void;
+  };
+}
+
+export interface HearOptions {
+  /** Told from 0 to 1 how far the listening is. */
+  onProgress?: (part: number) => void;
+  /** Aborting it ends the wait with its reason. What has been listened to by then is kept. */
+  signal?: AbortSignal;
+}
+
+/**
+ * Listen to whoever talks in there, and beside it. Resolves at once where that is known already, as it
+ * is of every track that others go down for. The page goes on with everything else meanwhile, and what
+ * plays goes on playing.
+ */
+export async function hearPauses(s: PauseHost, place: PausePlace, opts: HearOptions = {}): Promise<void> {
+  const { onProgress, signal } = opts;
+  const missing = (): ID[] => pauseFiles(s.store.get(), place).filter((id) => s.speech.talk(id) === null);
+  const off = onProgress && s.speech.subscribe(() => onProgress(s.speech.progress()));
+  try {
+    // Somebody else can put another recording there in the meantime.
+    for (let last = ''; ;) {
+      signal?.throwIfAborted();
+      const files = missing();
+      if (!files.length || files.join() === last) return;
+      last = files.join();
+      await s.speech.ready(files, signal);
+    }
+  } finally {
+    off?.();
+  }
+}
+
+/** The pauses as things stand; null while one of the files is still being listened to. */
+export const pausesIn = (s: PauseHost, request: PauseRequest): PausePlan | null =>
+  planPauses(s.store.get(), request, s.speech);
+
+/** What came of it, for whoever asked. */
+export interface PausesTaken {
+  /** They are gone, and the last step to be undone brings them back. */
+  done: boolean;
+  /** What to say, in full sentences: what was done and what was not, or why nothing was. */
+  said: string;
+  /** Where a frame of the timeline from before is now: for the playhead. */
+  went(frame: number): number;
+}
+
+/** Take the pauses out, all but those that are to stay, as one step to undo. */
+export function removePausesIn(s: PauseHost, request: PauseRequest): PausesTaken {
+  const not = (said: string): PausesTaken => ({ done: false, said, went: (frame) => frame });
+  const meta = s.getMeta();
+  if (!mayEdit(meta)) return not(refusalNotice(meta));
+  const p = s.store.get();
+  const plan = pausesIn(s, request);
+  if (!plan) return not('The sound is still being listened to.');
+  if (plan.refused) return not(plan.refused);
+  if (plan.pauses.length && !plan.frames) return not('All of the pauses stay.');
+  if (!plan.frames) return not(`No pause here is longer than ${plan.shortest} seconds.`);
+  const removed = removePauses(p, plan, captionLanes(p));
+  commitEdits(s, withAllAlong(p, plan, removed));
+  const after = s.store.get();
+  if (after === p) return not('The pauses could not be removed.');
+  return {
+    done: true,
+    said: removedNotice(p, after, plan, removed),
+    went: (frame) => rippledFrame(frame, removed.spans),
+  };
+}
+
+/** The tracks whose captions go by rules of their own (`withCaptions`). */
+const captionLanes = (p: Project): Set<ID> =>
+  new Set(
+    Object.values(p.tracks)
+      .filter((t) => isCaptionTrack(t) && !t.locked && !clipsOnTrack(p, t.id).some((c) => c.linkId))
+      .map((t) => t.id),
+  );
+
+/**
+ * The edits together with those for all that belongs to a moment without being cut: the captions, the
+ * markers, the comments, the marked range and the volume points of the tracks, as `withMarkers` puts
+ * them together for every other ripple. There such a thing stays with the picture it lies over. Here it
+ * is the words that it belongs to, and the time between them has gone: under a picture that is whole
+ * they have moved. So what was not cut is not shown to whoever asks what lies there.
+ */
+function withAllAlong(p: Project, { cut }: PausePlan, { edits, spans }: PausesRemoved): Edit[] {
+  const lanes = captionLanes(p);
+  const clips = Object.fromEntries(
+    Object.entries(p.clips).filter(([id, c]) => cut.has(id) || lanes.has(c.trackId)),
+  );
+  const spoken: Project = { ...p, clips };
+  const all = withCaptions(spoken, edits, spans);
+  const points = trackKeyEdits(spoken, all, spans);
+  if (!useUI.getState().markersFollow) return [...all, ...points];
+  return asRipple(
+    [...all, ...markerEdits(spoken, all, spans), ...points],
+    rippleFollower(spoken, all, spans),
+    undefined,
+    { p: spoken, edits: all, spans },
+  );
+}
+
+const some = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** Seconds as somebody says them: `8.4 seconds`, or `1:09`. */
+function lasting(seconds: number): string {
+  if (seconds < 59.95) return `${seconds.toFixed(1).replace('.0', '')} seconds`;
+  const whole = Math.round(seconds);
+  const [h, m, s] = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60];
+  const two = (n: number): string => String(n).padStart(2, '0');
+  return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
+}
+
+/** What was done, and what was not. */
+function removedNotice(before: Project, after: Project, plan: PausePlan, removed: PausesRemoved): string {
+  const n = plan.pauses.filter((pause) => !pause.kept).length;
+  const said = [
+    `Removed ${some(n, 'pause', 'pauses')}, ${lasting(plan.frames / fpsOf(before.settings))} shorter.`,
+  ];
+  const captions = captionsGone(before, after).length;
+  if (captions) said.push(`${some(captions, 'caption', 'captions')} went with what was cut out.`);
+  const gone = removed.gone.length;
+  if (gone) said.push(`${some(gone, 'clip that lay in a pause is', 'clips that lay in pauses are')} gone.`);
+  if (plan.stay.length) {
+    const names = listed(
+      plan.stay.map((id) => before.tracks[id].name || trackLabel(before, before.tracks[id])),
+    );
+    said.push(
+      plan.stay.length === 1
+        ? `${names} is locked and has not moved.`
+        : `${names} are locked and have not moved.`,
+    );
+  }
+  return said.join(' ');
+}
