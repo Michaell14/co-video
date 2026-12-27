@@ -1180,7 +1180,8 @@ test.describe('files from the computer', () => {
     expect(await mode(page)).toBeNull();
     expect(await targets(page)).toEqual([]);
     await expect(toast(page, 'Added 2 files to the timeline')).toBeVisible();
-    const all = [...(await clipsOn(page, 'V1')), ...(await clipsOn(page, 'A1'))];
+    // The song goes beside the sound of the film.
+    const all = [...(await clipsOn(page, 'V1')), ...(await clipsOn(page, 'A2'))];
     const tone = all.find((c) => c.name === 'tone.ogg');
     const still = all.find((c) => c.name === 'green.png');
     expect(Math.min(tone.start, still.start)).toBe(120);

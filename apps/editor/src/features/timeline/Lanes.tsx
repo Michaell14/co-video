@@ -2083,7 +2083,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
       const plan = placed((on) => landNew(on, load, o), s.line);
       // Where a sound has no room it goes to another track, which need not be in view.
       const goes = plan.edits.flatMap((e) => (e.op === 'addClip' ? [e.clip.trackId] : []))[0];
-      const opened = plan.opened ?? (load.alone && goes !== lane?.track.id ? goes : undefined);
+      const beside = load.alone && lane?.track.kind === 'audio' && goes !== lane.track.id;
+      const opened = plan.opened ?? (beside ? goes : undefined);
       return { ...plan, opened, mode: mode ?? undefined, spans, lost, orReplaces, orInserts };
     };
     if (payload.kind === 'compound') {
