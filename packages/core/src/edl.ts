@@ -13,7 +13,7 @@ import { formatTimecode, isDropFrame, secondsToFrame } from './time';
 import type { Clip, ID, Project } from './types';
 
 export interface EdlOptions {
-  /** Video track to export; defaults to the lowest one that holds media. */
+  /** Video track to export; defaults to the lowest one that holds media and is not hidden. */
   videoTrackId?: ID;
   /** Record timecode of frame 0. Programmes conventionally start at one hour. */
   startTimecodeFrames?: number;
@@ -60,7 +60,7 @@ export function toEdl(p: Project, opts: EdlOptions = {}): string {
     (c.type === 'video' || c.type === 'audio' || c.type === 'image') && !!c.assetId && c.enabled;
   const picture =
     (opts.videoTrackId ? video.find((t) => t.id === opts.videoTrackId) : undefined) ??
-    video.find((t) => clipsOnTrack(p, t.id).some(isMedia));
+    video.find((t) => !t.hidden && clipsOnTrack(p, t.id).some(isMedia));
   const sound = audio.filter((t) => clipsOnTrack(p, t.id).some(isMedia)).slice(0, 4);
 
   const events: { clip: Clip; channel: string }[] = [];

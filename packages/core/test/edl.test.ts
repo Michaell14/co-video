@@ -67,6 +67,24 @@ describe('EDL export', () => {
     expect(toEdl(p, { startTimecodeFrames: 0 })).toMatch(/ 00:00:00:00 00:00:01:00\r\n/);
   });
 
+  it('lists the lowest track that is seen, and a hidden one only when it is asked for', () => {
+    const f = fixture();
+    let p = addClip(f.p, f.v1.id, 0, 30, { sourceIn: 1 }).p;
+    p = addClip(p, f.v2.id, 0, 60, { sourceIn: 5 }).p;
+    const picture = (q: typeof p, videoTrackId?: string): (string | undefined)[] =>
+      toEdl(q, { videoTrackId })
+        .split('\r\n')
+        .filter((l) => /^\d{3} /.test(l))
+        .map((l) => /V +C +(\S+)/.exec(l)?.[1]);
+    const hide = (q: typeof p, id: string): typeof p =>
+      applyEdits(q, [{ op: 'updateTrack', id, patch: { hidden: true } }]);
+    expect(picture(p)).toEqual(['00:00:01:00']);
+    const under = hide(p, f.v1.id);
+    expect(picture(under)).toEqual(['00:00:05:00']);
+    expect(picture(under, f.v1.id)).toEqual(['00:00:01:00']);
+    expect(picture(hide(under, f.v2.id))).toEqual([]);
+  });
+
   it('uses drop-frame timecode for 29.97 and skips disabled clips and generators', () => {
     const f = fixture();
     let p = applyEdits(f.p, [{ op: 'settings', patch: { fpsNum: 30000, fpsDen: 1001 } }]);
