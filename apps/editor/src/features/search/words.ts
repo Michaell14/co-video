@@ -298,6 +298,7 @@ export const WORDS: Record<string, string> = {
   // ── what is made of the film besides the film
   'cmd:export-audio':
     'mp3, m4a, aac, wav, opus, sound alone, sound only, podcast, audio file, music file, save sound',
+  'cmd:export-gif': 'animated, animation, meme, sticker, moving picture, loop for a chat, reaction',
 
   // ── markers: they are found by what they are called
   'marker:*': 'marker, markers, go to marker, bookmark',

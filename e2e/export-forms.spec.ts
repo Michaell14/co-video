@@ -179,3 +179,144 @@ test.describe('the sound alone', () => {
     expect(Math.abs(Number(whole.duration) - seconds)).toBeLessThan(0.1);
   });
 });
+
+test.describe('a GIF', () => {
+  const told = (page: Page): Locator => page.locator('.exp__est');
+  const size = (page: Page): Locator => dialog(page).getByRole('button', { name: /^Size/ });
+
+  /** Two plain colours, one after the other, each for half of `frames`. */
+  async function twoColours(page: Page, frames: number): Promise<void> {
+    await page.evaluate((frames) => {
+      const { session, cmd } = (window as any).tandem;
+      for (const [i, fill] of ['#c02040', '#2060c0'].entries()) {
+        session.player.seek((i * frames) / 2);
+        const before = Object.keys(session.store.get().clips);
+        cmd.addSolid(fill);
+        const id = Object.keys(session.store.get().clips).find((id) => !before.includes(id));
+        session.store.commit([
+          { op: 'updateClip', id, patch: { start: (i * frames) / 2, duration: frames / 2 } },
+        ]);
+      }
+    }, frames);
+  }
+
+  /** What a browser makes of the file: how many pictures, for how long, and the middle of some of them. */
+  async function played(page: Page, path: string, at: number[]) {
+    const bytes = [...readFileSync(path)];
+    return page.evaluate(
+      async ({ bytes, at }) => {
+        const decoder = new (window as any).ImageDecoder({ data: new Uint8Array(bytes), type: 'image/gif' });
+        await decoder.tracks.ready;
+        await decoder.completed;
+        const { frameCount, repetitionCount } = decoder.tracks.selectedTrack;
+        let ms = 0;
+        const begins: number[] = [];
+        const middles: number[][] = [];
+        let shape = '';
+        for (let i = 0; i < frameCount; i++) {
+          const { image } = await decoder.decode({ frameIndex: i });
+          shape = `${image.displayWidth}x${image.displayHeight}`;
+          begins.push(Math.round(ms));
+          ms += image.duration / 1000;
+          const canvas = new OffscreenCanvas(image.displayWidth, image.displayHeight);
+          const ctx = canvas.getContext('2d')!;
+          ctx.drawImage(image, 0, 0);
+          middles.push([...ctx.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data].slice(0, 3));
+          image.close();
+        }
+        // A picture stands until the next one: the last that has begun is the one that is seen.
+        const seen = at.map((t: number) => middles[begins.filter((b) => b <= t).length - 1]);
+        return { shape, ms: Math.round(ms), loops: repetitionCount, seen };
+      },
+      { bytes, at },
+    );
+  }
+
+  const near = (is: number[], hex: string): number =>
+    Math.max(...is.map((v, i) => Math.abs(v - parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16))));
+
+  test('says how large it will be, is made of the film, and goes round', async ({ page }) => {
+    const errors = trackErrors(page);
+    await newProject(page);
+    await importFixtures(page, ['testsrc.mp4']);
+    await page.evaluate(() => {
+      const { session, cmd } = (window as any).tandem;
+      cmd.addAsset(Object.values(session.store.get().assets)[0]);
+    });
+    const seconds = await page.evaluate(
+      () => (Object.values((window as any).tandem.session.store.get().clips) as any[])[0].duration / 30,
+    );
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await card(page, 'GIF').click();
+    await expect(format(page)).toHaveText('GIF');
+    await expect(size(page)).toHaveText('480×270');
+    // It has no sound and asks nothing of an encoder: there is nothing to be chosen for them.
+    for (const gone of ['Codec', 'Bitrate', 'Quality', 'Acceleration'])
+      await expect(dialog(page).getByText(gone, { exact: true })).toHaveCount(0);
+    await expect(told(page)).toContainText('working out the size…');
+    await expect(told(page)).toContainText(/≈ [\d.]+ [KM]B/, { timeout: 30_000 });
+    const [, much, unit] = /≈ ([\d.]+) (KB|MB)/.exec((await told(page).textContent())!)!;
+    const { download, path } = await exported(page);
+    expect(download.suggestedFilename()).toBe('Untitled project.gif');
+    const bytes = readFileSync(path).length;
+    const said = Number(much) * (unit === 'MB' ? 1024 * 1024 : 1024);
+    expect(Math.abs(said - bytes) / bytes).toBeLessThan(0.3);
+    const { shape, ms, loops } = await played(page, path, []);
+    expect(shape).toBe('480x270');
+    expect(Math.abs(ms / 1000 - seconds)).toBeLessThan(0.05);
+    expect(loops).toBe(Infinity);
+    expect(errors).toEqual([]);
+  });
+
+  test('is thirty seconds at most, and is shortened, given up and made with the keyboard alone', async ({
+    page,
+  }) => {
+    await newProject(page);
+    // Forty seconds: the second colour comes after twenty.
+    await twoColours(page, 1200);
+    await askFor(page, 'gif', 'Export as a GIF…');
+    await expect(card(page, 'GIF')).toBeFocused();
+    await expect(card(page, 'GIF')).toHaveAttribute('aria-pressed', 'true');
+    await expect(dialog(page)).toContainText('A GIF is 30 seconds long at most, and this is 0:40.0.');
+    await expect(exportButton(page)).toBeDisabled();
+    await expect(told(page)).toHaveText('0:40.0');
+    const first = dialog(page).getByRole('button', { name: 'Only the first 30 seconds' });
+    await page.keyboard.press('Tab');
+    await expect(first).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(first).toHaveCount(0);
+    await expect(dialog(page)).toBeFocused();
+    await expect(dialog(page)).toContainText('0:30 of 0:40');
+    await expect(told(page)).toContainText('0:30.0');
+
+    // The smallest of the sizes.
+    await size(page).focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Enter');
+    await expect(size(page)).toHaveText('320×180');
+
+    // Given up in the middle of it, nothing is made, and it can be made again.
+    let files = 0;
+    page.on('download', () => files++);
+    await exportButton(page).press('Enter');
+    await expect(dialog(page)).toContainText('Choosing the colours');
+    await page.keyboard.press('Tab');
+    await expect(dialog(page).getByRole('button', { name: 'Cancel export' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(exportButton(page)).toHaveText('Export');
+    expect(files).toBe(0);
+
+    const coming = page.waitForEvent('download');
+    await exportButton(page).press('Enter');
+    const path = await (await coming).path();
+    const { shape, ms, loops, seen } = await played(page, path, [100, 19_800, 20_100, 29_900]);
+    expect(shape).toBe('320x180');
+    expect(ms).toBe(30_000);
+    expect(loops).toBe(Infinity);
+    for (const [i, colour] of ['#c02040', '#c02040', '#2060c0', '#2060c0'].entries())
+      expect(near(seen[i], colour), `${i}: ${seen[i]}`).toBeLessThan(6);
+    // Two pictures that stand still are two pictures.
+    expect(readFileSync(path).length).toBeLessThan(6000);
+  });
+});

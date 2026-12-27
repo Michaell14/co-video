@@ -9,4 +9,10 @@ export const MAKE_COMMANDS: Command[] = [
     group: 'File',
     run: () => useUI.getState().set({ dialog: 'export', exportCard: 'audio' }),
   },
+  {
+    id: 'export-gif',
+    title: 'Export as a GIF…',
+    group: 'File',
+    run: () => useUI.getState().set({ dialog: 'export', exportCard: 'gif' }),
+  },
 ];

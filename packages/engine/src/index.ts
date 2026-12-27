@@ -36,4 +36,5 @@ export * from './audio/sound';
 export * from './audio/recorder';
 export * from './player';
 export * from './export';
+export { GIF_RATE, GIF_SECONDS, measureGif, type GifFilm } from './gif/maker';
 export * from './gl/shaders';

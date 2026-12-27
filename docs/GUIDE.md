@@ -90,6 +90,12 @@ open it. The three dots in its corner are the menu of the project.
 only**. You get an M4A, which is small and plays on every phone. Some browsers can't make one. Yours
 says so and gives you a WAV, which is large and plays everywhere.
 
+**A GIF**, a short moving picture without sound that plays over and over in a chat: press **Export** and
+choose the card **GIF**. It holds 30 seconds at most. For a part of your film, put the green line where
+it begins and press <kbd>I</kbd>, then where it ends and press <kbd>O</kbd>, and press **Export** after
+that. The window says how large the file will be. If that is too much for your chat, choose a smaller
+**Size** or a shorter part.
+
 ## Edit with friends
 
 Your friends open the project from your computer. For that, your computer runs a small program while

@@ -474,6 +474,10 @@ at the same time.
   command palette. The card gives an M4A where the browser can write AAC and a WAV where it can't, as
   in Chrome on Linux; a format this browser can't make is greyed in the list and says why. There is no
   MP3, because browsers don't make one
+- A **GIF** of up to 30 seconds, 320, 480 or 640 on the longer side, with 15 frames a second. It is made
+  here, in a worker: 255 colours chosen from the whole film, a pattern that stands still for what lies
+  between them, and in each picture only what has changed. The dialog says how large the file will be,
+  after making a few short pieces of it to find out
 - Captions as `.srt`, and the cut itself as a CMX 3600 **EDL** for conforming in Resolve, Premiere
   or Avid
 - Any resolution up to the encoder's limit (8K where the hardware allows) and any frame rate up to
@@ -481,7 +485,7 @@ at the same time.
   rendered, in 10 bits for an HDR export, and says what it would take instead of failing after the
   file has been named
 - Presets for what is wanted most: the project as it is, the web, a 4K master, a small file to share
-  (720p, H.264 in MP4) and the sound alone. A size counts by the shorter side, so that an upright
+  (720p, H.264 in MP4), the sound alone and a GIF. A size counts by the shorter side, so that an upright
   film in 1080p is 1080 wide. Two presets that would give the same file are shown as one. Where the
   browser cannot write AAC or H.264, the dialog says what the file gets instead, and which browser
   to use for one that plays everywhere

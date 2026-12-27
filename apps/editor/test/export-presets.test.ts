@@ -79,14 +79,14 @@ describe('the cards of the export dialog', () => {
   });
 
   it('are one card where two come to the same settings', () => {
-    expect(cards(film(1920, 1080))).toEqual(['match', '4k', 'small', 'audio']);
+    expect(cards(film(1920, 1080))).toEqual(['match', '4k', 'small', 'audio', 'gif']);
     expect(card(film(1920, 1080), 'match').hint).toBe('MP4, plays everywhere');
-    expect(cards(film(1080, 1920))).toEqual(['match', '4k', 'small', 'audio']);
-    expect(cards(film(1280, 720))).toEqual(['match', '4k', 'small', 'audio']);
+    expect(cards(film(1080, 1920))).toEqual(['match', '4k', 'small', 'audio', 'gif']);
+    expect(cards(film(1280, 720))).toEqual(['match', '4k', 'small', 'audio', 'gif']);
     // With another size or another dynamic range they are two.
-    expect(cards(film(3840, 2160))).toEqual(['match', 'web', '4k', 'small', 'audio']);
+    expect(cards(film(3840, 2160))).toEqual(['match', 'web', '4k', 'small', 'audio', 'gif']);
     expect(card(film(3840, 2160), 'match').hint).toBe('Project size and frame rate');
-    expect(cards(film(1920, 1080, 'pq'))).toEqual(['match', 'web', '4k', 'small', 'hdr', 'audio']);
+    expect(cards(film(1920, 1080, 'pq'))).toEqual(['match', 'web', '4k', 'small', 'hdr', 'audio', 'gif']);
     for (const p of [film(1920, 1080), film(720, 720), film(3840, 2160, 'hlg'), film(1080, 1920, 'pq')]) {
       const all = presetsFor(p);
       for (const a of all) expect(all.filter((b) => gives(a, b.sets) && gives(b, a.sets))).toEqual([a]);
@@ -129,13 +129,14 @@ describe('the cards of the export dialog', () => {
       range: 'inout',
       dynamicRange: 'pq',
       hardware: 'prefer-software',
+      gifSide: 640,
     };
     for (const chosen of presetsFor(p)) {
       const draft = { ...other, ...chosen.sets };
       expect(presetsFor(p).filter((c) => gives(c, draft))).toEqual([chosen]);
       // The range and the kind of encoder are no matter of the cards.
       expect(draft).toMatchObject({ range: 'inout', hardware: 'prefer-software' });
-      if (chosen.id === 'audio') continue;
+      if (chosen.id === 'audio' || chosen.id === 'gif') continue;
       expect(gives(chosen, { ...draft, customMbps: 4 })).toBe(false);
       expect(gives(chosen, { ...draft, audioCodec: 'opus' })).toBe(false);
       expect(gives(chosen, { ...draft, quality: 'low' })).toBe(false);
