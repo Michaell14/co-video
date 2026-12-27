@@ -239,7 +239,9 @@ existing link stops working, and `identity`, or editors that know this server by
 
 Stop the server before you move the directory or put a copy in its place. If that happens while it runs,
 nothing is lost: it never makes the folder anew, goes on writing to the logs that are open wherever they
-are now, and empties a log only when it is still the file beside the snapshot it has just written.
+are now, and empties a log only when it is still the file beside the snapshot it has just written. While
+`projects` is missing, because it was moved or its disk is gone, every request for a project and every new
+one is answered `503`, not `404`, so that no editor takes its links for dead.
 
 **Documents.** Incoming updates are appended to the log within ~100 ms (one write + fdatasync per batch).
 A log record is `u32 length | u32 CRC-32 | Yjs update`. When the log passes 1 MiB, when a room is unloaded
@@ -643,6 +645,8 @@ above holds there as well, and this on top:
 - Every request for a deleted project with a genuine link to it is answered `410` and
   `{ "error": "this project was deleted by its owner" }`, whatever it asks for; without such a link it
   is `401`, as for any project.
+- `503` and `{ "error": "the server cannot get at its projects at the moment" }` mean that the folder of
+  the projects is not there right now. It says nothing about the project that was asked for.
 - `PUT …/media/:assetId` requires both `Upload-Offset` and `Upload-Length`; it answers `204` with
   `Upload-Offset` and `Upload-Complete: 1|0`. Also `400` (bad headers, more bytes than declared), `413`
   (over the limit), `507` (not enough room on the disk). `DELETE` is idempotent.

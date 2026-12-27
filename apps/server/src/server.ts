@@ -181,7 +181,8 @@ export interface TandemServerOptions {
   heartbeatMs?: number;
   /**
    * Told each time a document could not be written to the disk, for whoever has somebody to tell.
-   * It stays in memory and is tried again, so this may come many times for one full disk.
+   * It stays in memory and is tried again, so this may come many times for one full disk. Told as
+   * well when the folder of the projects is found to be gone.
    */
   onSaveFailed?: (err: unknown) => void;
   /** Told each time a file or a version was turned away because the disk has no room for it. */
@@ -291,7 +292,14 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
   await mkdir(resolve(dataDir, 'projects'), { recursive: true });
   const auth = new TokenAuthority(await loadOrCreateSecret(dataDir));
   const identity = await loadOrCreateIdentity(dataDir);
-  const projects = new ProjectStore(dataDir);
+  const projects = new ProjectStore(dataDir, () => {
+    const gone = `the folder ${projects.root} is not there any more`;
+    rooms.complain(
+      'data folder',
+      `${gone}: it was moved, or the disk it is on is gone. No project can be opened or made until it is back`,
+    );
+    options.onSaveFailed?.(new Error(`${gone.replace('the', 'The')}. Put it back.`));
+  });
   await projects.open();
   const space = new DiskSpace(dataDir, options.keepFreeBytes, () => options.onNoRoom?.());
   const versions = new VersionStore(projects, space);

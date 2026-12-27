@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 import * as Y from 'yjs';
 import { DocStore } from '../src/persistence';
-import { tempDir, useServers, waitFor } from './helpers';
+import { tempDir, upgradeStatus, useServers, waitFor } from './helpers';
 
 const { start, connect } = useServers();
 
@@ -38,6 +38,48 @@ async function read(dir: string): Promise<Record<string, unknown>> {
   await store.abandon();
   return doc.getMap('test').toJSON();
 }
+
+describe('a data folder that is away', () => {
+  it('is not taken for projects that do not exist', async () => {
+    const onSaveFailed = vi.fn<(err: unknown) => void>();
+    const { api, dataDir } = await start({ onSaveFailed });
+    const project = await api.createProject();
+    const path = `/api/projects/${project.id}`;
+    const client = await connect(api, project, 'project').whenSynced();
+    const away = `${dataDir}-away`;
+    await rename(dataDir, away);
+
+    const ask = async (what: string, method = 'GET'): Promise<unknown[]> => {
+      const headers = { 'Upload-Offset': '0', 'Upload-Length': '1' };
+      const put = method === 'PUT' ? { headers, body: 'x' } : {};
+      const res = await api.fetch(what, { method, token: project.token, ...put });
+      return [res.status, await res.json()];
+    };
+    const answer = [503, { error: 'the server cannot get at its projects at the moment' }];
+    expect(await ask(path)).toEqual(answer);
+    expect(await ask(`${path}/versions`)).toEqual(answer);
+    expect(await ask(`${path}/media/asset_one`, 'PUT')).toEqual(answer);
+    expect(await ask(path, 'DELETE')).toEqual(answer);
+    expect(await ask('/api/projects', 'POST')).toEqual(answer);
+    expect(await upgradeStatus(api.wsUrl(project.id, 'project', project.token))).toBe(503);
+    expect(existsSync(dataDir)).toBe(false);
+    // Said once, whoever asks, with what there is to do about it.
+    expect(warned).toHaveBeenCalledTimes(1);
+    expect(warned.mock.calls[0][0]).toContain(
+      `the folder ${join(dataDir, 'projects')} is not there any more`,
+    );
+    // Whoever only edits, which asks for nothing, brings it up as well.
+    onSaveFailed.mockClear();
+    client.map.set('title', 'A film');
+    await waitFor(() => onSaveFailed.mock.calls.length > 0, 'the host to be told');
+    expect(String(onSaveFailed.mock.calls[0][0])).toContain('Put it back.');
+
+    // Back in its place, everything is as it was.
+    await rename(away, dataDir);
+    expect((await ask(path))[0]).toBe(200);
+    expect(logged).not.toHaveBeenCalled();
+  });
+});
 
 describe('a data folder that is moved while the server runs', () => {
   it('takes every change with it, and nothing is made in its old place', async () => {
