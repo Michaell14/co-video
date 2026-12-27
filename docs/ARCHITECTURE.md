@@ -1389,6 +1389,28 @@ counted from where the bars begin, or each cut to the nearest beat. Pictures get
 their files have. The music stays, and what follows on the track, linked sounds and titles go along.
 `state/beats.ts` of the editor makes steps of all that.
 
+**Captions from a text.** Nobody recognises words here: a text that somebody has is laid along what is said.
+`readScript` (`captionText.ts` in the core) breaks it into words, in languages with and without spaces, and
+gives each a length by its syllables and what can come after it: hardly a pause within a sentence, often one
+at a comma, nearly always one at its end. Names in front of what they say are left out, sounds in brackets
+take no time. `saidIn` (`pauses.ts`) parts the speech by every pause of a fifth of a second, over a noise as
+well, where `talkIn` closes them because the soft end of a word could be hidden there. `captionsFor`
+(`lineUp.ts`) then looks for the likeliest way to share the words out over these stretches, going by how
+fast somebody speaks around each of them, and adds up all other ways for how sure a line is of its place
+(`sure`). The lines are made last, when the pauses are known: up to two rows of 42 letters, broken where the
+sense allows it and not in front of a long pause, at a speed that can be read, for a second at the least where there is room.
+
+That is right for somebody who reads the text aloud: half of the captions within 0.04 seconds and nine of
+ten within 0.2, by made-up speech in nine languages. It is not for somebody who speaks freely (one in five
+to one in three more than a second off) or adds whole sentences (nearly half), because what is said and not
+written pushes the rest along until a pause of the right kind puts it straight. So it says _lined up roughly_,
+and putting right is part of it: `shareOut` takes captions of which some are certain, leaves what lies before
+the first of these and lays the rest along the speech anew. `tappedAt` turns a key pressed while the film
+plays into the beginning of the words it was meant for, with which nine of ten are within 0.15 seconds
+whatever way somebody speaks. Every line has the time of each of its words (`words`), as a recogniser would
+give them, so one could take the place of the line-up later. `state/textCaptions.ts` of the editor makes
+one step of each of these, on a track of its own, and says what was left out and what is uncertain.
+
 **The master.** What the tracks add up to goes through the project's fader and through one
 `MasterChain` (`masterChain.ts`), which is a limiter and a measure in one. It looks 5 ms ahead for
 peaks, those between two samples included, and turns down before they come. Music and speech stay
