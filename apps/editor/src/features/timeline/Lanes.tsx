@@ -3209,6 +3209,7 @@ const ClipView = memo(function ClipView({
       data-peer={peerColor !== null || undefined}
       data-compact={height < 40}
       data-narrow={w < NARROW_W}
+      data-bar={w < BAR_W || undefined}
       style={{
         left: clip.start * ppf,
         width: w,

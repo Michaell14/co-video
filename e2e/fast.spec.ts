@@ -535,6 +535,37 @@ test('three hundred clips seen as a whole are one element, and are pressed, drag
   expect(errors).toEqual([]);
 });
 
+test('a bar with transitions and keyframes is moved by every press, not only by the first', async ({
+  page,
+}) => {
+  await manyBars(page);
+  await inPage(page, (t) => {
+    const cut = { type: 'dissolve', duration: 20 };
+    const opacity = [0, 15, 29].map((at) => ({ t: at, v: 1, ease: 'linear' }));
+    const patch = { transIn: cut, transOut: cut, keyframes: { opacity } };
+    t.session.store.commit([{ op: 'updateClip', id: 'bar120', patch }]);
+    t.ui.getState().set({ snapping: false });
+  });
+  const start = () => inPage(page, (t) => t.session.store.get().clips.bar120.start as number);
+  const { x, y } = await barAt(page, 120);
+  for (let i = 0; i < 2; i++) {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let step = 1; step <= 4; step++) await page.mouse.move(x + step * 12, y);
+    await page.mouse.up();
+    expect(await start()).toBeGreaterThan(120 * 40 + 100);
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await start()).toBe(120 * 40);
+    // It has an element from the first press on, with all of that on it.
+    await expect(page.locator('.clip[data-clip="bar120"] .clip__trans')).toHaveCount(2);
+    await expect(page.locator('.clip[data-clip="bar120"] .clip__kf')).toHaveCount(3);
+  }
+  // Beside it a press is for what lies there, as far as the transition may reach over it.
+  const next = await barAt(page, 119);
+  await page.mouse.click(next.x, next.y);
+  expect(await inPage(page, (t) => t.ui.getState().selection)).toEqual(['bar119']);
+});
+
 test('a step of a drag paints a small part of a lane of bars', async ({ page }) => {
   await manyBars(page);
   await watchPainting(page);

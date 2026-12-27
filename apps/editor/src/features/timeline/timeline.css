@@ -1117,6 +1117,11 @@ button.crumb:hover {
 .lanes[data-tool='hand'] .clip__kf {
   pointer-events: none;
 }
+/* A bar that has an element is taken hold of as one that has none: a press on it is for the clip,
+   and one beside it is not. Its transitions and marks, which would lie all over it, let both by. */
+.clip[data-bar] :is(.clip__trans, .clip__kf) {
+  pointer-events: none;
+}
 /* On the level line of a selected sound clip the pointer says what a press does there: move the
    level, or with Ctrl/⌘ add a keyframe to it. */
 .lanes[data-level='move'] .clip {
