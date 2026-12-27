@@ -13,6 +13,7 @@ import {
   hasSourceTime,
   makeClip,
 } from './defaults';
+import { isHiding } from './effects';
 import { cutTransitionWindow } from './frame';
 import { newId } from './ids';
 import {
@@ -864,14 +865,16 @@ export function carryKeyframes(p: Project, from: Clip, to: Clip, kfs: readonly K
 
 /**
  * The keyframes of `now`, the clip `was` after it began to show other media or turned round, with those
- * of its mask on the picture they were on: a mask is drawn round something in the picture, which would
- * come out from under it otherwise.
+ * of its mask and of the areas hidden in it on the picture they were on. These two are drawn round
+ * something in the picture, a face or a number plate, which would come out from under them otherwise.
  * Where a clip lies in the film and what it is graded with go by the timeline and stay.
  */
 function onPicture(p: Project, was: Clip, now: Clip): Clip['keyframes'] {
+  const hidden = new Set(was.effects.filter(isHiding).map((e) => e.id));
   const out = { ...now.keyframes };
   for (const [path, kfs] of Object.entries(was.keyframes))
-    if (maskKeyOf(path)) out[path] = carryKeyframes(p, was, now, kfs);
+    if (maskKeyOf(path) || (path.startsWith('fx:') && hidden.has(path.split(':')[1])))
+      out[path] = carryKeyframes(p, was, now, kfs);
   return out;
 }
 

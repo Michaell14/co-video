@@ -26,6 +26,7 @@ import {
   isRefused,
   makeClip,
   makeCompound,
+  makeEffect,
   parseProjectFile,
   serializeProject,
   takeApart,
@@ -1246,6 +1247,7 @@ describe('a client that reads the looks, and nothing newer', () => {
 
   for (const [what, needs, told] of [
     ['a mask that moves', (): Partial<Clip> => ({ keyframes }), 'mask:x'],
+    ['an area that is hidden', (): Partial<Clip> => ({ effects: [makeEffect('hideArea')!] }), 'hideArea'],
   ] as const) {
     it(`is closed by ${what}, without being sent it, and stays through everything else`, async () => {
       const { api } = await start();

@@ -253,6 +253,141 @@ vec4 effect(vec2 uv) {
 
 // ───────────────────────────────────────────────────────────────── library ──
 
+/**
+ * Hiding an area. What is in it has to be gone, and not only hard to make out, so what is drawn there
+ * is worked out from a few means and from nothing finer: the area is laid out in a grid of cells that
+ * goes with it, wherever it moves and however it is turned, every cell is the mean of all that lies
+ * in it, and the picture is made from the cells again. Three to eight of them lie along the longer
+ * side, by size of the area and not in pixels, so an area is as well hidden in a small preview as in
+ * the film, and looks the same.
+ *
+ * Inside its outline the area is covered whole. A soft edge begins at the outline and goes outwards.
+ */
+export const HIDE_AREA = 'hideArea';
+
+export const isHiding = (e: EffectInstance): boolean => e.type === HIDE_AREA;
+
+const HIDE_GRID = 48;
+
+/** How many blocks lie along the longer side: 8 when it is weakest. Fewer than that do not make a face. */
+const hideBlocks = (p: ResolvedParams): number => {
+  const strength = Math.min(1, Math.max(0, p.strength as number));
+  return p.style === 0 ? Math.round(8 - 5 * strength) : 8 - 5 * strength;
+};
+
+/** The side of a cell, in pixels of the picture. A blur is made from cells of half its own width. */
+function hideCell(p: ResolvedParams, c: PassContext): number {
+  const long = Math.max((p.w as number) * c.width, (p.h as number) * c.height, 1);
+  return long / hideBlocks(p) / (p.style === 0 ? 1 : 2);
+}
+
+const HIDE_SOLID = 2;
+
+const hideUniforms = (p: ResolvedParams, c: PassContext): Record<string, number | number[]> => ({
+  u_full: [c.width, c.height],
+  u_cell: hideCell(p, c),
+});
+
+/** The target the cells are written into, one to a pixel: it only has to have room for them. */
+const hideGridScale = (_: ResolvedParams, c: PassContext): number => 64 / Math.min(c.width, c.height);
+
+/** Between pixels of the picture and the area's own, which begin at its middle and turn with it. */
+const HIDE_PLACE = /* glsl */ `
+uniform vec2 u_full;
+uniform float u_cell;
+const float GRID = ${HIDE_GRID.toFixed(1)};
+vec2 intoArea(vec2 uv) { return rot2(u_turn) * ((uv - vec2(u_x, u_y)) * u_full); }
+vec2 outOfArea(vec2 p) { return vec2(u_x, u_y) + rot2(-u_turn) * p / u_full; }
+`;
+
+const HIDE_PASSES: EffectPass[] = [
+  // A large cell holds more pixels than are looked at below. Means of four by four, and of those
+  // again, let every one of them count.
+  ...[
+    { scale: 1 / 4, from: 32 },
+    { scale: 1 / 16, from: 128 },
+  ].map(({ scale, from }): EffectPass => ({
+    scale,
+    glsl: `vec4 effect(vec2 uv) {
+  vec2 o = u_texel;
+  return 0.25 * (src(uv - o) + src(uv + vec2(o.x, -o.y)) + src(uv + vec2(-o.x, o.y)) + src(uv + o));
+}`,
+    skip: (p, c) => p.style === HIDE_SOLID || hideCell(p, c) < from,
+  })),
+  {
+    scale: hideGridScale,
+    uniforms: hideUniforms,
+    skip: (p) => p.style === HIDE_SOLID,
+    glsl: `${HIDE_PLACE}
+vec4 effect(vec2 uv) {
+  vec2 at = floor(gl_FragCoord.xy);
+  if (at.x >= GRID || at.y >= GRID) return vec4(0.0);
+  vec4 sum = vec4(0.0);
+  for (int i = 0; i < 256; i++) {
+    vec2 within = (vec2(float(i % 16), float(i / 16)) + 0.5) / 16.0;
+    sum += src(clamp(outOfArea((at - GRID * 0.5 + within) * u_cell), 0.0, 1.0));
+  }
+  return sum / 256.0;
+}`,
+  },
+  {
+    scale: hideGridScale,
+    skip: (p) => p.style !== 1,
+    glsl: `vec4 effect(vec2 uv) {
+  ivec2 at = ivec2(gl_FragCoord.xy);
+  if (at.x >= ${HIDE_GRID} || at.y >= ${HIDE_GRID}) return vec4(0.0);
+  vec4 sum = vec4(0.0);
+  float all = 0.0;
+  for (int y = -6; y <= 6; y++) for (int x = -6; x <= 6; x++) {
+    float w = exp(-float(x * x + y * y) / 8.0);
+    sum += w * texelFetch(u_src, clamp(at + ivec2(x, y), ivec2(0), ivec2(${HIDE_GRID - 1})), 0);
+    all += w;
+  }
+  return sum / all;
+}`,
+  },
+  {
+    uniforms: hideUniforms,
+    glsl: `${HIDE_PLACE}
+vec4 cellAt(vec2 at) {
+  return texelFetch(u_src, ivec2(clamp(at, vec2(0.0), vec2(GRID - 1.0))), 0);
+}
+vec4 smoothly(vec2 at) {
+  vec2 i = floor(at - 0.5);
+  vec2 f = at - 0.5 - i;
+  vec4 sum = vec4(0.0);
+  vec2 g = 1.0 - f;
+  vec2 w[4];
+  w[0] = g * g * g / 6.0;
+  w[1] = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+  w[2] = (4.0 - 6.0 * g * g + 3.0 * g * g * g) / 6.0;
+  w[3] = f * f * f / 6.0;
+  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++)
+    sum += w[x].x * w[y].y * cellAt(i + vec2(float(x), float(y)) - 1.0);
+  return sum;
+}
+vec4 effect(vec2 uv) {
+  vec2 p = intoArea(uv);
+  vec2 size = max(vec2(u_w, u_h) * u_full * 0.5, vec2(0.5));
+  float least = min(size.x, size.y);
+  float away;
+  if (u_shape < 0.5) away = (length(p / size) - 1.0) * least;
+  else { vec2 q = abs(p) - size; away = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0); }
+  // A pixel and a half more than the outline: what is next to it comes into it when the picture is
+  // drawn larger or smaller afterwards.
+  float covered = 1.0 - smoothstep(0.0, max(u_soft * least, 1.0), away - 1.5);
+  if (covered <= 0.0) return orig(uv);
+  vec4 cover;
+  if (u_style > 1.5) cover = vec4(u_color, 1.0);
+  else {
+    vec2 at = p / u_cell + GRID * 0.5;
+    cover = u_style < 0.5 ? cellAt(floor(at)) : smoothly(at);
+  }
+  return mix(orig(uv), cover, covered);
+}`,
+  },
+];
+
 export const EFFECTS: EffectDef[] = [
   // ── Colour ──────────────────────────────────────────────────────────────
   {
@@ -1285,6 +1420,44 @@ vec4 effect(vec2 uv) {
   },
 
   // ── Utility ─────────────────────────────────────────────────────────────
+  {
+    id: HIDE_AREA,
+    name: 'Hide an Area',
+    category: 'utility',
+    description: 'Covers a face, a number plate or a password for good.',
+    params: [
+      {
+        key: 'style',
+        label: 'Cover with',
+        type: 'select',
+        options: [
+          { value: 'blocks', label: 'Blocks' },
+          { value: 'blur', label: 'Blur' },
+          { value: 'solid', label: 'Solid colour' },
+        ],
+        default: 'blocks',
+      },
+      {
+        key: 'shape',
+        label: 'Shape',
+        type: 'select',
+        options: [
+          { value: 'oval', label: 'Oval' },
+          { value: 'rect', label: 'Rectangle' },
+        ],
+        default: 'oval',
+      },
+      f('x', 'Across', 0, 1, 0.5, 0.001),
+      f('y', 'Down', 0, 1, 0.5, 0.001),
+      f('w', 'Width', 0.01, 1, 0.25, 0.001),
+      f('h', 'Height', 0.01, 1, 0.4, 0.001),
+      { key: 'turn', label: 'Turn', type: 'angle', default: 0 },
+      f('strength', 'How strong', 0, 1, 0.4),
+      f('soft', 'Soft edge', 0, 1, 0),
+      { key: 'color', label: 'Colour', type: 'color', default: '#000000' },
+    ],
+    passes: HIDE_PASSES,
+  },
   {
     id: 'letterbox',
     name: 'Letterbox',

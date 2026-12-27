@@ -339,7 +339,8 @@ again: a build from before would take the clips inside for clips that have lost 
 because a build from before would not show it, nor copy it with its clip. Layout 4 is for what a
 build that reads 3 would show or play as something else, such as a clip on a blurred copy of itself
 (`fit: 'blur'`), where that build shows black bars and copies the clip that way. Layout 5 is the same
-for builds that read 4, which leave a mask that moves where it was made.
+for builds that read 4: they leave a mask that moves where it was made, and drop the effect that hides
+an area, so what somebody has hidden would be seen.
 
 Which layout a value takes is worked out in one place, `layoutOf` in `packages/core/src/schema.ts`,
 from a small table: whatever is new and would be misread gets an entry there. The store asks it for
@@ -907,7 +908,8 @@ that follows a lost context.
 An effect is a parameter schema plus one or more GLSL passes with optional per-pass scale and
 uniforms (`packages/core/src/effects.ts`). A generic runner compiles and executes them. Wide blurs
 down-sample first, so a 200-pixel blur costs about the same as a 4-pixel one. A shader that fails to
-compile disables that one effect and logs once; it cannot take the frame down. Failures are
+compile disables that one effect and logs once (see “Hidden areas” for the one exception); it cannot
+take the frame down. Failures are
 remembered per context, so a shader that could not be built on a context that was being lost is
 tried again on the next one.
 
@@ -965,6 +967,32 @@ hands the tiles the same one as long as its pixels are the same, so that nothing
 `features/library/trying.ts` says when a look is being tried on: a pointer or the keyboard that
 rests on a tile begins it, though not a tile that a search brings under the pointer, and a
 selection, a drag, another timeline, the source monitor, the two pictures of a trim or `Esc` ends it.
+
+### Hidden areas
+
+A face, a number plate or a password is covered by an effect of the clip (`hideArea`, planned in
+`packages/core/src/hide.ts`) and not by a layer over it: the area is counted in the picture of the
+file, so it stays on what it hides when the clip is zoomed, moved, cropped, cut, copied, retimed or
+put into a compound clip. A title over the clip is seen as before. The same effect on an adjustment
+layer covers everything that is seen at a place of the film (`hideOverAll`).
+
+Somebody relies on it, so a few things are different from other effects:
+
+- **What is drawn is made from a few means and nothing finer**: three to eight cells along the longer
+  side of the area, by its size and not in pixels. Blocks and blur are both made that way, the grid
+  goes with the area, and a small preview shows what the film will show. A few means are still
+  something: many frames, each with the grid a little elsewhere on a face, say more than one, and of a
+  text whose letters are known means can be enough to guess it. A solid colour keeps nothing at all,
+  and is the one to offer for passwords and numbers.
+- Inside its outline it covers whole. A soft edge goes outwards.
+- It is drawn before all other effects of the clip, wherever it stands in the list.
+- When its shader cannot be built, the picture of the clip is drawn black. Every other effect is left out.
+- Its keyframes stay on the picture, like those of a mask.
+- `shownElsewhere` finds the other clips of the same file that still show what is hidden in this one.
+
+It hides in what is drawn: the preview and the film. The file itself, its small pictures in the library
+and on the timeline, and the source monitor show it as it was filmed, and so does a project that is
+given to somebody with its media.
 
 ### Titles and the shape of the frame
 

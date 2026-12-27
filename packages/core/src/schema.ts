@@ -12,7 +12,7 @@
  *   2  compound clips. The number of a file that holds one, and of documents from back then
  *   3  compound clips, and settings with keys of their own (see `settings.ts`)
  *   4  what a build that knows 3 reads as something else: the entries for 4 in `RULES`
- *   5  what one that knows 4 does: a mask that moves
+ *   5  what one that knows 4 does: a mask that moves, an area that is hidden
  *
  * To add something new to the document:
  *
@@ -62,7 +62,7 @@ type Rule = (value: unknown, around: Around) => number | false;
 /** The layout of what came with the looks and with the sound of the whole project. */
 const LOOKS_AND_SOUND = 4;
 
-/** The layout of what follows something in the picture. */
+/** The layout of what follows and hides things in the picture. */
 const MOVING = 5;
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -102,8 +102,18 @@ const RULES: Record<'settings' | 'assets' | 'tracks' | 'clips', Readonly<Record<
     trackId: (v, { inside }) => typeof v === 'string' && inside(v) && SETTINGS_SCHEMA,
     /** Builds from before show black bars where the blurred copy would be, and copy the clip that way. */
     fit: (v) => v === 'blur' && LOOKS_AND_SOUND,
-    /** Builds from before show the clip without its look. */
-    effects: (v) => Array.isArray(v) && v.some((e) => isObj(e) && e.type === 'look') && LOOKS_AND_SOUND,
+    /**
+     * Builds from before show the clip without its look, and those from before an area could be hidden
+     * show what is in it.
+     */
+    effects: (v) => {
+      let least: number | false = false;
+      for (const e of Array.isArray(v) ? v : []) {
+        if (isObj(e) && e.type === 'hideArea') return MOVING;
+        if (isObj(e) && e.type === 'look') least = LOOKS_AND_SOUND;
+      }
+      return least;
+    },
     /**
      * Builds from before put the middle of a text where the lower edge of one that grows upwards
      * belongs, and forget what a title was before the frame got another shape.

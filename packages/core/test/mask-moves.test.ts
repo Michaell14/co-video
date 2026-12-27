@@ -16,6 +16,7 @@ import {
   evalKeyframes,
   freezeFrame,
   makeCompound,
+  makeEffect,
   maskAt,
   maskKeyOf,
   maskPath,
@@ -350,4 +351,26 @@ describe('a mask that moves in the shared document', () => {
       expect(s.get().clips[id].keyframes).toEqual({ 'mask:x': line(0.1, 0.9) });
     }
   });
+});
+
+it('a hidden area is carried like a mask, and keyframes of other effects go by the timeline', () => {
+  const hidden = { ...makeEffect('hideArea')!, id: 'h' };
+  const blur = { ...makeEffect('gaussianBlur')!, id: 'b' };
+  const { p, id } = one({
+    effects: [blur, hidden],
+    keyframes: { 'fx:h:x': line(0.2, 0.8), 'fx:b:radius': line(0, 9) },
+  });
+  const back = after(p, setSpeed(p, [id], 1, true)).clips[id];
+  for (const t of [0, 30, 89])
+    expect(evalKeyframes(back.keyframes['fx:h:x'], t)).toBeCloseTo(
+      evalKeyframes(p.clips[id].keyframes['fx:h:x'], 89 - t),
+      9,
+    );
+  expect(back.keyframes['fx:b:radius']).toEqual(line(0, 9));
+  const slipped = after(p, slipClips(p, [id], 10)).clips[id];
+  expect(evalKeyframes(slipped.keyframes['fx:h:x'], 20)).toBeCloseTo(
+    evalKeyframes(p.clips[id].keyframes['fx:h:x'], 30),
+    9,
+  );
+  expect(slipped.keyframes['fx:b:radius']).toEqual(line(0, 9));
 });

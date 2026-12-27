@@ -183,6 +183,15 @@ describe('the layout a value takes', () => {
     expect(asks('clips', 'mask', DEFAULT_MASK)).toBe(1);
   });
 
+  it('is 5 for an area that is hidden, whatever else the clip has', () => {
+    const hidden = makeEffect('hideArea')!;
+    const blur = makeEffect('gaussianBlur')!;
+    for (const effects of [[hidden], [blur, hidden], [LOOK, hidden], [hidden, LOOK]])
+      expect(asks('clips', 'effects', effects)).toBe(5);
+    expect(asks('clips', `fx.${hidden.id}`, hidden)).toBe(5);
+    expect(asks('clips', `fx.${hidden.id}`, null)).toBe(3);
+  });
+
   it('is the first for what a file says of itself: until when it has a picture and a sound, and its age', () => {
     // A build that does not read it shows the last frame and plays silence there all the same.
     const ends = { videoEnds: 20, audioEnds: 21.5, recordedAt: 1, partUnread: true };
@@ -208,7 +217,7 @@ describe('the layout a value takes', () => {
       {},
       { type: 'look' },
     ];
-    odd.push({ 'mask:x': [0] }, { 'mask:x': 1 });
+    odd.push({ type: 'hideArea' }, [{ type: 'hideArea' }], { 'mask:x': [0] }, { 'mask:x': 1 });
     const keys = [
       'fit',
       'effects',

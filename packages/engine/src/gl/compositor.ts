@@ -24,9 +24,11 @@ import {
   getLook,
   getTransitionDef,
   hasKeyframes,
+  HIDE_AREA,
   INPUT_COLOR_SPACES,
   isHdrMode,
   isHdrSpace,
+  isHiding,
   isLogSpace,
   isLook,
   LOOK_AMOUNT_PATH,
@@ -843,6 +845,8 @@ export class Compositor {
     // The look lies over all of these, wherever it stands in the list: a key still finds the green
     // that was filmed. What is done to the clip in the frame comes after it, so black bars stay black.
     let lookAt = steps.length;
+    // What is hidden is hidden in the picture as it came, before anything shifts or bends it.
+    let hideAt = steps.length;
     for (const inst of clip.effects) {
       if (!inst.enabled || isLook(inst)) continue;
       const def = getEffectDef(inst.type);
@@ -852,7 +856,9 @@ export class Compositor {
       const params = resolveParams(def.params, inst.params, (key, base) =>
         animated(clip, fxPath(inst.id, key), L.localFrame, base),
       );
-      steps.push({ kind: 'fx', def, params, seed: seedOf(inst.id) });
+      const step: Step = { kind: 'fx', def, params, seed: seedOf(inst.id) };
+      if (isHiding(inst)) steps.splice(hideAt++, 0, step);
+      else steps.push(step);
       if (def.space !== 'frame') lookAt = steps.length;
     }
     const look = frameSpace === generator ? this.lookStep(L) : null;
@@ -896,6 +902,11 @@ export class Compositor {
           step.kind === 'look'
             ? this.lookPass(cur, step.look, step.amount, fx)
             : runEffect(glx, step.def, step.params, cur, fx, this.stats);
+        // Any other effect that cannot be drawn is left out. This one would show what it hides.
+        if (!next && step.kind === 'fx' && step.def.id === HIDE_AREA) {
+          next = glx.acquire(cur.width, cur.height);
+          glx.clear(next, 0, 0, 0, 1);
+        }
       }
       if (next) {
         glx.release(cur);
