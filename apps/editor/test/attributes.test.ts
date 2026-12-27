@@ -107,6 +107,24 @@ describe('copied attributes', () => {
     expect(all.volume).toBeUndefined();
   });
 
+  it('leaves hidden what is hidden in a clip, on its way, and does not hide it twice', () => {
+    const area = makeEffect('hideArea');
+    const way = { [`fx:${area.id}:x`]: key([0, 0.2], [40, 0.7]) };
+    const to = picture({ effects: [area, makeEffect('sepia')], keyframes: way });
+    const { both, grain } = copied();
+    const pasted = { ...to, ...patchOf(to, both, ['effects', 'keyframes']) };
+    expect(pasted.effects.map((e) => e.type)).toEqual(['hideArea', grain.type]);
+    expect(pasted.effects[0]).toEqual(area);
+    expect(pasted.keyframes).toEqual(way);
+    // One that is copied comes along, and only once however often it is pasted.
+    const from = copiedAttributes([to], 30)!;
+    const other = picture({ effects: [{ ...area, id: 'own', params: { ...area.params, x: 0.1 } }] });
+    let now = other;
+    for (let i = 0; i < 3; i++) now = { ...now, ...patchOf(now, from, ['effects', 'keyframes']) };
+    expect(now.effects.map((e) => e.type)).toEqual(['hideArea', 'hideArea', 'sepia']);
+    expect(Object.values(now.keyframes)).toEqual(Object.values(way));
+  });
+
   it('pastes a look as the one look of the clip, and takes it off where the copied clip has none', () => {
     const plain = picture({ effects: [makeEffect('filmGrain')] });
     const golden = { ...plain, ...withLook(plain, 'goldenHour') };
