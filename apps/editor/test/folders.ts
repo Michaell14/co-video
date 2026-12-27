@@ -34,6 +34,56 @@ export class Loose extends File {
   }
 }
 
+/**
+ * A file on a disk with bad places: whoever reads the byte `at` one of them gets an error, the first
+ * `fails` times. `asked` counts how often that was. It is read in pieces of a hundred bytes.
+ */
+export class BadDisk extends File {
+  asked = 0;
+  private readonly places: { at: number; fails: number }[];
+
+  constructor(
+    private readonly content: Uint8Array<ArrayBuffer>,
+    ...places: { at: number; fails?: number }[]
+  ) {
+    super([content], 'bad.mp4');
+    this.places = places.map(({ at, fails = Infinity }) => ({ at, fails }));
+  }
+  /** The disk is as good as new. */
+  heal(): void {
+    this.places.length = 0;
+  }
+  private read(from: number, to: number): Uint8Array<ArrayBuffer> {
+    const bad = this.places.find(({ at, fails }) => fails > 0 && from <= at && at < to);
+    if (bad) {
+      bad.fails--;
+      this.asked++;
+      throw new DOMException('The file could not be read.', 'NotReadableError');
+    }
+    return this.content.slice(from, to);
+  }
+  override slice(from = 0, to = this.size): Blob {
+    return Object.assign(super.slice(from, to), {
+      arrayBuffer: async () => this.read(from, Math.min(to, this.size)).buffer,
+      stream: () => this.piecewise(from, Math.min(to, this.size)),
+    });
+  }
+  override stream(): ReturnType<File['stream']> {
+    return this.piecewise(0, this.size);
+  }
+  private piecewise(from: number, end: number): ReturnType<File['stream']> {
+    let at = from;
+    return new ReadableStream<Uint8Array<ArrayBuffer>>({
+      pull: (out) => {
+        if (at >= end) return out.close();
+        const next = Math.min(end, at + 100);
+        out.enqueue(this.read(at, next));
+        at = next;
+      },
+    }) as ReturnType<File['stream']>;
+  }
+}
+
 export class Folder {
   readonly folders = new Map<string, Folder>();
   readonly files = new Map<string, Loose>();

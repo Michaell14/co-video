@@ -3,21 +3,26 @@ import { Outgoing, STUMBLE_MS } from '../src/session/outgoing';
 import { MAX_UPLOADS } from '../src/session/presence';
 
 describe('what the others are told of the files somebody sends', () => {
-  const status = new Map<string, { uploading: number | null; transferError: string | null }>();
+  const status = new Map<string, ReturnType<ConstructorParameters<typeof Outgoing>[0]['status']>>();
   const there = new Set<string>();
   const say = vi.fn<(uploads: Record<string, number> | undefined) => void>();
   let outgoing: Outgoing;
   const last = () => say.mock.calls.at(-1)?.[0];
   /** The upload of `id` stands there now, or broke off. */
-  const stands = (id: string, uploading: number | null, transferError: string | null = null): void => {
-    status.set(id, { uploading, transferError });
+  const stands = (
+    id: string,
+    uploading: number | null,
+    transferError: string | null = null,
+    partUnread = false,
+  ): void => {
+    status.set(id, { uploading, transferError, partUnread });
     outgoing.look();
   };
 
   beforeEach(() => {
     vi.useFakeTimers();
     outgoing = new Outgoing({
-      status: (id) => status.get(id) ?? { uploading: null, transferError: null },
+      status: (id) => status.get(id) ?? { uploading: null, transferError: null, partUnread: false },
       there: (id) => there.has(id),
       say,
     });
@@ -61,6 +66,15 @@ describe('what the others are told of the files somebody sends', () => {
     expect(say).not.toHaveBeenCalled();
     stands('dusk', 0.6);
     expect(last()).toEqual({ dusk: 0.6 });
+  });
+
+  it('is not said of a file that stops at a part which cannot be read, until it is tried again', () => {
+    outgoing.want(['dusk', 'dawn']);
+    stands('dusk', 0.35);
+    stands('dusk', null, 'Part of this file can’t be read', true);
+    expect(last()).toEqual({ dawn: 0 });
+    stands('dusk', 0.35);
+    expect(last()).toEqual({ dusk: 0.35, dawn: 0 });
   });
 
   it('is no longer said of a file whose upload stays broken, until it goes on', () => {

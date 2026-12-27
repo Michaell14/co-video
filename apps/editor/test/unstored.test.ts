@@ -10,7 +10,12 @@ afterEach(() => void vi.useRealTimers());
 function collector() {
   const state = { busy: true, gone: new Set<string>() };
   const say = vi.fn<(text: string) => void>();
-  const unstored = new Unstored({ busy: () => state.busy, holds: (id) => !state.gone.has(id), say });
+  const unstored = new Unstored({
+    busy: () => state.busy,
+    holds: (id) => !state.gone.has(id),
+    say,
+    shared: () => false,
+  });
   return { state, unstored, said: () => say.mock.calls.map(([text]) => text) };
 }
 
@@ -69,6 +74,22 @@ describe('files that the device did not take', () => {
     );
     expect(unstoredNotice(two, 'unreadable')).toBe(
       '“a.mp4” and 1 more file were changed or moved while they were being imported, so there is no copy of them. Choose “Relink media…” from the menu of each in the library.',
+    );
+  });
+
+  it('are told of by what that means, where a part of them cannot be read', () => {
+    const two = [file('a.mp4'), file('b.mp4')];
+    expect(unstoredNotice([two[0]], 'part', true)).toBe(
+      'Part of “a.mp4” can’t be read from this computer’s disk, so the others can’t get it. Import another copy of it.',
+    );
+    expect(unstoredNotice(two, 'part', true)).toBe(
+      'Part of “a.mp4” and 1 more file can’t be read from this computer’s disk, so the others can’t get them. Import another copy of them.',
+    );
+    expect(unstoredNotice([two[0]], 'part')).toBe(
+      'Part of “a.mp4” can’t be read from this computer’s disk, so it can’t be kept: it is gone when you leave. Import another copy of it.',
+    );
+    expect(unstoredNotice(two, 'part')).toBe(
+      'Part of “a.mp4” and 1 more file can’t be read from this computer’s disk, so they can’t be kept: they are gone when you leave. Import another copy of them.',
     );
   });
 });

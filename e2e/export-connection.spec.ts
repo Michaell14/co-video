@@ -134,6 +134,45 @@ test.describe('export without a connection to the server', () => {
     await theirs.context().close();
   });
 
+  test('a file that somebody takes out of the project meanwhile is in the film as it was', async ({
+    page,
+    browser,
+  }) => {
+    const theirs = await guest(page, browser);
+    // The still comes long after the video, so that nobody has asked for it when it goes.
+    await theirs.evaluate(() => {
+      const { store } = (window as any).tandem.session;
+      const still = (Object.values(store.get().clips) as any[]).find((c) => c.type === 'image');
+      store.commit([{ op: 'updateClip', id: still.id, patch: { start: 300 } }]);
+    });
+    const assets = (on: Page): Promise<number> =>
+      on.evaluate(() => Object.keys((window as any).tandem.session.store.get().assets).length);
+    const running = theirs.locator('.exp__run');
+    let gone = false;
+    await theirs.context().route(MEDIA, async (route) => {
+      while (!gone && (await running.count())) await new Promise((resolve) => setTimeout(resolve, 50));
+      await route.fallback();
+    });
+    await openExport(theirs);
+    await exportButton(theirs).click();
+    await expect(running).toBeVisible();
+    await page.evaluate(() => {
+      const { store } = (window as any).tandem.session;
+      const { assets, clips } = store.get();
+      const still = (Object.values(assets) as any[]).find((a) => a.kind === 'image');
+      const clip = (Object.values(clips) as any[]).find((c) => c.assetId === still.id);
+      store.commit([
+        { op: 'removeClip', id: clip.id },
+        { op: 'removeAsset', id: still.id },
+      ]);
+    });
+    await expect.poll(() => assets(theirs)).toBe(1);
+    gone = true;
+    await expect(theirs.locator('.exp__done')).toBeVisible({ timeout: 60_000 });
+    await expect(theirs.getByText('Export complete')).toBeVisible();
+    await theirs.context().close();
+  });
+
   test('a slow connection is waited for', async ({ page, browser }) => {
     const theirs = await guest(page, browser);
     // Each request takes longer to be answered than one that fails is made again.

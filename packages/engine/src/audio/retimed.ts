@@ -32,6 +32,18 @@ export interface TimeMap {
 /** What the mixer reads of a file's sound: `Sound`, or a stream made from one. */
 export type Sounding = Pick<Sound, 'buffers' | 'rate'>;
 
+/** A buffer of a stream. */
+interface StreamBuffer extends WrappedAudioBuffer {
+  /** The series it ends is followed by another, whose first buffers can lie before this one. */
+  followed?: true;
+}
+
+/**
+ * Whether more sound can come for a time before the one at which `wb` begins: not all of what is
+ * wanted up to there has been given when a read arrives at such a buffer (see `Retimed.buffers`).
+ */
+export const isFollowed = (wb: StreamBuffer): boolean => wb.followed === true;
+
 /** Stream samples to a buffer handed on. */
 const BLOCK = 4096;
 /** The furthest any kernel of the reader's reaches, in source samples. */
@@ -208,6 +220,8 @@ interface Run {
   /** The block that is given next, and the last one this run gives. */
   block: number;
   lastBlock: number;
+  /** Its sound has come to an end where the file changes, and another run follows it. */
+  followed: boolean;
   /** The block being filled, and how many of its samples are there. */
   pending: Float32Array<ArrayBuffer>[] | null;
   filled: number;
@@ -288,6 +302,8 @@ export class Retimed implements Sounding {
    * little after what the last one does. Where its sound changes sample rate or channel count on
    * the way, the buffers made so far are given out and another series begins at the new rate, on
    * that rate's own grid: its first buffers lie before the last ones of the series it follows.
+   * Those last ones, which are complete only with the end of their sound, say so (`isFollowed`).
+   * What was given before them lies wholly in front of the new sound.
    *
    * A read that meets such a change before it has given a buffer begins anew instead, once. The
    * change is then most often the decoder's and not the file's: on the first read of a file the
@@ -377,6 +393,7 @@ export class Retimed implements Sounding {
               if (Number.isFinite(end))
                 run.lastBlock = Math.min(run.lastBlock, Math.floor((end + ends.stream) / BLOCK));
               run.retimer.finish();
+              run.followed = true;
               yield* this.give(run, commit);
             }
             // A read decodes on past the sound it gives (with pitch kept, to the anchor after it),
@@ -397,6 +414,7 @@ export class Retimed implements Sounding {
                 : new Reader(numberOfChannels, sampleRate, this.map, begin * BLOCK, (last + 1) * BLOCK),
               block: begin,
               lastBlock: last,
+              followed: false,
               pending: null,
               filled: 0,
               origin: 0,
@@ -450,7 +468,7 @@ export class Retimed implements Sounding {
    * The buffers of `run` that are complete, as far as the retimer has got. `commit` is called
    * before one is given: a read that has given a buffer does not begin anew.
    */
-  private *give(run: Run, commit: () => void): Generator<WrappedAudioBuffer, void, unknown> {
+  private *give(run: Run, commit: () => void): Generator<StreamBuffer, void, unknown> {
     for (let out = run.retimer.take(); out; out = run.retimer.take()) {
       const length = out.data[0].length;
       for (let done = 0; done < length;) {
@@ -468,7 +486,7 @@ export class Retimed implements Sounding {
         run.filled = 0;
         run.block++;
         commit();
-        yield { buffer, timestamp, duration: BLOCK / run.rate };
+        yield { buffer, timestamp, duration: BLOCK / run.rate, ...(run.followed && { followed: true }) };
       }
     }
   }

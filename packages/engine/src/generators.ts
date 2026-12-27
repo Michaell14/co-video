@@ -169,8 +169,8 @@ const ELLIPSIS = '\u2026';
  *   clings to the character in front of it, nor after what opens something or glues two words
  *   together. A hyphen that begins a word stays with the word.
  *
- * Everything else counts as a letter. That leaves out what a browser does for emoji, for scripts
- * written without spaces between the words, and for the signs of currencies and units.
+ * Everything else counts as a letter: what is written without spaces between the words is looked at
+ * before (see `breaksAt`). That leaves out what a browser does for the signs of currencies and units.
  */
 function breaksBetween(before: string, a: string, b: string): boolean {
   if (ASCII.test(a) && ASCII.test(b)) {
@@ -189,15 +189,60 @@ function breaksBetween(before: string, a: string, b: string): boolean {
   return a === EM_DASH || b === EM_DASH || a === ELLIPSIS || '!?/}'.includes(a);
 }
 
+/** Signs of East Asian text that no line begins with, and those that no line ends with. */
+const STAYS_UP =
+  /^[\u3001\u3002\u3005\u3009\u300b\u300d\u300f\u3011\u3015\u3017\u3019\u301b-\u301f\u303b\u309b-\u309e\u30a0\u30fb\u30fd\u30fe\uff01\uff09\uff0c\uff0e\uff1a\uff1b\uff1f\uff3d\uff5d\uff5e\uff60-\uff65]/;
+const GOES_DOWN = /^[\u3008\u300a\u300c\u300e\u3010\u3014\u3016\u3018\u301a\uff08\uff3b\uff5b\uff5f]/;
+/** Characters a line may be broken on either side of: those of Chinese, Japanese and Korean, and emoji. */
+const STANDS_ALONE =
+  /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30fc\p{Script=Hangul}\uff10-\uff19\uff21-\uff3a\uff41-\uff5a]|\p{Emoji_Presentation}|\ufe0f/u;
+const eastern = (c: string): boolean => STANDS_ALONE.test(c) || STAYS_UP.test(c) || GOES_DOWN.test(c);
+/** Scripts that have no spaces between the words, whose lines are broken between them all the same. */
+const UNSPACED = /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+/** Where the words of a paragraph begin in such a script, and its characters where some are of several units. */
+interface Seams {
+  words: ReadonlySet<number> | null;
+  units: ReadonlySet<number> | null;
+}
+
+function seamsOf(para: string): Seams {
+  const starts = (granularity: 'word' | 'grapheme') =>
+    new Set(Array.from(new Intl.Segmenter(undefined, { granularity }).segment(para), (x) => x.index));
+  return {
+    words: segmenter && UNSPACED.test(para) ? starts('word') : null,
+    units: segmenter && /[\ud800-\udfff\ufe0f]/.test(para) ? starts('grapheme') : null,
+  };
+}
+
 /**
  * Whether a line of `para` that begins at `from` may be broken in front of the character at `at`:
  * after a run of white space, or between two characters that let go of each other. What stands
  * before the line does not count, as it does not for a browser: a hyphen the line begins with
  * begins a word.
  */
-function breaksAt(para: string, from: number, at: number): boolean {
+function breaksAt(para: string, from: number, at: number, { words, units }: Seams): boolean {
   if (WHITE.test(para[at])) return false;
   if (WHITE.test(para[at - 1])) return true;
+  if (units && !units.has(at)) return false;
+  let start = at - 1;
+  while (units && start > from && !units.has(start)) start--;
+  let end = at + 1;
+  while (units && end < para.length && !units.has(end)) end++;
+  const a = para.slice(start, at);
+  const b = para.slice(at, end);
+  if (words && UNSPACED.test(a) && UNSPACED.test(b)) return words.has(at);
+  if (eastern(a) || eastern(b)) {
+    // A quotation in such a text holds on to what is quoted and lets go of what is around it.
+    if (/[\u2018\u201c]/.test(b) && eastern(a) && eastern(para.slice(end, end + 2)))
+      return !GOES_DOWN.test(a);
+    const closed = /[\u2019\u201d]/.test(a) && start > from && eastern(para[start - 1]);
+    if (STAYS_UP.test(b) || MARK.test(b[0]) || CLINGS.test(b) || BREAK_AFTER.test(b)) return false;
+    if (closed && eastern(b)) return true;
+    if (GOES_DOWN.test(a) || OPENS.test(a) || GLUE.test(a) || GLUE.test(b) || /[$\uffe5]/.test(a))
+      return false;
+    return b !== '%' || !STANDS_ALONE.test(a);
+  }
   return breaksBetween(at - 2 >= from ? para[at - 2] : '', para[at - 1], para[at]);
 }
 
@@ -223,10 +268,19 @@ export function wrapLines(
   return maxWidth ? setLines(text, maxWidth, measure, align).map((l) => l.line) : text.split('\n');
 }
 
+/**
+ * Whether a paragraph runs from right to left, as Hebrew and Arabic do: its first letter says so, as
+ * it does in a field with `dir="auto"`. Figures, signs and spaces in front of it say nothing.
+ */
+const RIGHT_TO_LEFT =
+  /^[^\p{L}\u200e\u200f]*(?=[\p{L}\u200f])[\u200f\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
 /** A line of a title, and how wide it is where what fits on it is decided. */
 interface SetLine {
   line: string;
   fit: number;
+  /** It is of a paragraph that runs from right to left. */
+  rtl: boolean;
 }
 
 /**
@@ -257,6 +311,8 @@ function setLines(
   const out: SetLine[] = [];
   const fits = (line: string): boolean => fitting(line) <= maxWidth;
   for (const para of text.split('\n')) {
+    const rtl = RIGHT_TO_LEFT.test(para);
+    const seams = seamsOf(para);
     let from = 0;
     while (!fits(para.slice(from))) {
       // The last place the line can be broken at with all that stands before it inside the box,
@@ -264,13 +320,13 @@ function setLines(
       let last = 0;
       let first = para.length;
       for (let at = from + 1; at < para.length; at++) {
-        if (!breaksAt(para, from, at)) continue;
+        if (!breaksAt(para, from, at, seams)) continue;
         if (first === para.length) first = at;
         if (!fits(para.slice(from, at))) break;
         last = at;
       }
       if (last) {
-        out.push({ line: withoutTrail(para.slice(from, last)), fit: fitting(para.slice(from, last)) });
+        out.push({ line: withoutTrail(para.slice(from, last)), fit: fitting(para.slice(from, last)), rtl });
         from = last;
         continue;
       }
@@ -285,10 +341,10 @@ function setLines(
       // its line as well.
       const next = line === piece ? first : from + line.length;
       if (next === para.length) break;
-      out.push({ line, fit: measure(line) });
+      out.push({ line, fit: measure(line), rtl });
       from = next;
     }
-    out.push({ line: para.slice(from), fit: fitting(para.slice(from)) });
+    out.push({ line: para.slice(from), fit: fitting(para.slice(from)), rtl });
   }
   return out;
 }
@@ -309,6 +365,8 @@ export interface TextLayout {
   /** The lines as they are drawn (in capitals where the title asks for that), and how wide each is. */
   lines: string[];
   widths: number[];
+  /** Which of them run from right to left: those of a paragraph that begins with a letter that does. */
+  rtl: boolean[];
   /** Where in the drawing the area lies that the lines are set in, and its size. */
   x: number;
   y: number;
@@ -396,6 +454,7 @@ export function layoutText(t: TextProps, frameW: number, frameH: number): TextLa
     lineHeight: lineH,
     lines,
     widths,
+    rtl: set ? set.map((l) => l.rtl) : lines.map((line) => RIGHT_TO_LEFT.test(line)),
     x: padX,
     y: padY,
     textWidth: textW,
@@ -418,7 +477,7 @@ export interface Raster {
  */
 export function rasterizeText(t: TextProps, frameW: number, frameH: number, chars = 1): Raster {
   const layout = layoutText(t, frameW, frameH);
-  const { size: px, lines, widths, lineHeight: lineH, width: w, height: h } = layout;
+  const { size: px, lines, widths, rtl, lineHeight: lineH, width: w, height: h } = layout;
   const { x: padX, y: padY, textWidth: textW, textHeight: textH } = layout;
   const bgPadX = t.bg.enabled ? t.bg.padX * px : 0;
   const bgPadY = t.bg.enabled ? t.bg.padY * px : 0;
@@ -442,7 +501,6 @@ export function rasterizeText(t: TextProps, frameW: number, frameH: number, char
 
   setType(ctx, layout);
   ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
   ctx.lineJoin = 'round';
   ctx.miterLimit = 2;
 
@@ -459,7 +517,11 @@ export function rasterizeText(t: TextProps, frameW: number, frameH: number, char
       budget -= g.length;
     }
     const lw = widths[i];
-    const x = padX + (t.align === 'center' ? (textW - lw) / 2 : t.align === 'right' ? textW - lw : 0);
+    const left = padX + (t.align === 'center' ? (textW - lw) / 2 : t.align === 'right' ? textW - lw : 0);
+    // The end of a sentence stands where it is read, and what is typed letter by letter begins there.
+    ctx.direction = rtl[i] ? 'rtl' : 'ltr';
+    ctx.textAlign = rtl[i] ? 'right' : 'left';
+    const x = left + (rtl[i] ? lw : 0);
     const y = padY + i * lineH + lineH / 2;
     if (t.stroke.enabled && t.stroke.width > 0) {
       ctx.strokeStyle = t.stroke.color;

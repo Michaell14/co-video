@@ -8,6 +8,7 @@ import {
   canComment,
   canEdit,
   canWriteDoc,
+  colorAmong,
   everyClip,
   fpsOf,
   framesToSeconds,
@@ -50,6 +51,7 @@ import {
   showsTheSame,
 } from '../state/sequences';
 import { watchReplaced } from '../state/replaced';
+import { sayPartUnread } from '../state/partUnread';
 import { sayDone } from '../state/sayDone';
 import { watchTaken } from '../state/takenAway';
 import { noticeOf, trackChanges } from '../state/told';
@@ -450,7 +452,9 @@ export class Session {
   private readonly unstored = new Unstored({
     busy: () => this.importing.size > 0 || this.media.saving,
     holds: (id, result) => this.lacksCopy(id, result),
-    say: (text) => toast(text, 'error'),
+    say: (text, files, result) =>
+      result === 'part' ? sayPartUnread(this, text, files) : toast(text, 'error'),
+    shared: () => this.meta.shared,
   });
   /** Aborted when the session closes, so no request outlives it. */
   private readonly closing = new AbortController();
@@ -505,6 +509,10 @@ export class Session {
     there: (id) => !!this.store.get().assets[id]?.uploaded,
     say: (uploads) => this.setPresence({ uploads }),
   });
+  /** When this person came into the project, for the others: see `PresenceState.since`. */
+  private since = Date.now();
+  /** The people `takeColor` has gone by, and their colours. */
+  private colorsSeen = '';
   /** Assets the server is known to hold, to notice the moment it holds one more. */
   private readonly uploaded = new Set<string>();
   /**
@@ -601,6 +609,7 @@ export class Session {
     );
     this.presence = {
       user: this.meta.user,
+      since: this.since,
       role: this.meta.role,
       playhead: 0,
       playing: false,
@@ -622,8 +631,12 @@ export class Session {
   }
 
   /** A file that was cut off is opened with the word of where it ends, which was found out at its import. */
-  private withEnds(assetId: string, found: MediaLocation | null): MediaLocation | null {
-    const { videoEnds: video, audioEnds: audio } = this.store.get().assets[assetId] ?? {};
+  private withEnds(
+    assetId: string,
+    found: MediaLocation | null,
+    asset: Asset | undefined = this.store.get().assets[assetId],
+  ): MediaLocation | null {
+    const { videoEnds: video, audioEnds: audio } = asset ?? {};
     return found && (video !== undefined || audio !== undefined)
       ? { ...found, ends: { video, audio } }
       : found;
@@ -634,15 +647,21 @@ export class Session {
    * out of reach for a moment instead of leaving gaps where its files belong. So it is told of a file
    * that is on one also while contact is lost, and asks for it through that server, which is sent
    * nothing before it has shown who it is.
+   *
+   * What is exported is the project as it was when it began. A file that somebody takes out of the
+   * project after that is still in it, and is on the server for days yet.
    */
   exportResolver(): MediaResolver {
-    const uploaded = (assetId: string): boolean => !!this.store.get().assets[assetId]?.uploaded;
+    const were = this.store.get().assets;
+    const assetOf = (assetId: string) => this.store.get().assets[assetId] ?? were[assetId];
+    const uploaded = (assetId: string): boolean => !!assetOf(assetId)?.uploaded;
     const now = this.media.resolver(uploaded);
     return async (assetId) => {
       const found = await now(assetId);
       const { token, at } = this;
-      if (found || !at?.explicit || !token || !uploaded(assetId)) return this.withEnds(assetId, found);
-      return this.withEnds(assetId, { url: at.mediaUrl(this.id, assetId, token), fetch: at.fetch });
+      const asset = assetOf(assetId);
+      if (found || !at?.explicit || !token || !uploaded(assetId)) return this.withEnds(assetId, found, asset);
+      return this.withEnds(assetId, { url: at.mediaUrl(this.id, assetId, token), fetch: at.fetch }, asset);
     };
   }
 
@@ -915,8 +934,15 @@ export class Session {
         this.store.commit([{ op: 'updateAsset', id: assetId, patch: { uploaded: true } }], {
           undoable: false,
         });
+        this.notePartUnread(assetId, false);
         this.outgoing.look();
       }
+    };
+    this.media.onPartUnread = (assetId) => {
+      const asset = this.store.get().assets[assetId];
+      if (!asset || asset.uploaded) return;
+      this.notePartUnread(assetId, true);
+      this.unstored.add(asset, 'part');
     };
     this.media.onLocal = (assetId) => this.refreshMedia(assetId);
     this.media.onLost = (assetId) => {
@@ -953,6 +979,7 @@ export class Session {
       watchTaken(this),
       watchReplaced(this),
       this.media.subscribe(this.outgoing.look),
+      this.peers.subscribe(this.takeColor),
       useUI.subscribe((s, prev) => {
         if (s.preview !== prev.preview) this.pushProjectToPlayer();
         if (s.selection !== prev.selection) {
@@ -2417,11 +2444,38 @@ export class Session {
       name: name.trim() ? displayName(name) : this.meta.user.name,
       color: color ?? this.meta.user.color,
     };
-    setUser(user);
+    // The colour somebody has only here, because theirs was taken, is none they have chosen.
+    setUser({ ...user, color: color ?? getUser().color });
+    // Their other tabs go by the first of them, which is this one from now on.
+    if (color)
+      for (const p of this.peers.get())
+        if (p.user.id === user.id && p.since) this.since = Math.min(this.since, p.since - 1);
+    this.showUser(user);
+    this.colorsSeen = '';
+    this.takeColor();
+  }
+
+  private showUser(user: PresenceState['user']): void {
     this.setMeta({ user });
-    this.presence = { ...this.presence, user };
+    this.presence = { ...this.presence, user, since: this.since };
     this.announce();
   }
+
+  /** No two people in the project have the same colour while another one is free: see `colorAmong`. */
+  private readonly takeColor = (): void => {
+    const { user } = this.meta;
+    // Somebody who has just gone is still shown, and may be back in a moment.
+    const others = [...this.peers.get(), ...this.departed.get()].map((p) => ({
+      ...p.user,
+      since: p.since ?? 0,
+    }));
+    // They move their pointers and playheads many times a second, and none of that is about this.
+    const seen = others.map((o) => `${o.id} ${o.color} ${o.since}`).join();
+    if (seen === this.colorsSeen) return;
+    this.colorsSeen = seen;
+    const color = colorAmong({ ...user, since: this.since }, others);
+    if (color !== user.color) this.showUser({ ...user, color });
+  };
 
   /**
    * Put another project in the place of the open one: a version brought back, a project file
@@ -2750,7 +2804,8 @@ export class Session {
       this.announcePending();
     }
     void this.media.import(asset.id, file).then((result) => {
-      if (result !== 'saved') this.unstored.add(asset, result);
+      // A part that cannot be read is said by whichever comes upon it first, the copy or the upload.
+      if (result !== 'saved' && result !== 'part') this.unstored.add(asset, result);
     });
   }
 
@@ -2760,6 +2815,7 @@ export class Session {
     if (!asset) return false;
     if (result === 'changed') return true;
     if (this.meta.shared && asset.uploaded) return false;
+    if (result === 'part') return this.media.get(id).partUnread;
     if (result === 'unreadable') return true;
     // The project is not kept here, or it is at another id by now, where the file goes along. The
     // server gets it either way, and leaving the page asks until it has.
@@ -2932,8 +2988,16 @@ export class Session {
     return true;
   }
 
+  /** Tell everybody whether a part of a file cannot be read where it is, which nothing else says to them. */
+  private notePartUnread(assetId: string, partUnread: boolean): void {
+    if (!this.canEdit || (this.store.get().assets[assetId]?.partUnread ?? false) === partUnread) return;
+    this.store.commit([{ op: 'updateAsset', id: assetId, patch: { partUnread } }], { undoable: false });
+  }
+
   /** Try an asset's failed upload or download again now instead of when its turn comes round. */
   retryTransfer(assetId: string): void {
+    if (this.media.get(assetId).partUnread)
+      void this.media.readAgain(assetId).then((isHere) => isHere && this.notePartUnread(assetId, false));
     this.transfers.retryNow(assetId);
     this.syncMedia();
   }

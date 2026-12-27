@@ -1,15 +1,16 @@
 import { History, RotateCcw, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { canEdit, initials, USER_COLORS, type VersionInfo } from '@tandem/core';
+import { canEdit, initials, isAlike, USER_COLORS, type VersionInfo } from '@tandem/core';
 
-import { useServerName, useSession, useSessionMeta } from '../../session/hooks';
+import { usePeers, useServerName, useSession, useSessionMeta } from '../../session/hooks';
 import { typedName } from '../../session/registry';
 import { cannotReach, whyFailed } from '../../session/serverName';
 import { projectOfVersion } from '../../session/whole';
 import { refuseEdit } from '../../state/access';
 import { confirm } from '../../ui/confirm';
-import { Button, Dialog, TextField, toast } from '../../ui/core';
+import { Button, Dialog, offProps, TextField, tip, toast } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
+import { USER_COLOR_NAMES } from './colorNames';
 import { namesIn, othersHere } from './people';
 import './collab.css';
 
@@ -267,26 +268,15 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** What the colours are called, in the order of `USER_COLORS`. */
-const USER_COLOR_NAMES = [
-  'Red',
-  'Orange',
-  'Yellow',
-  'Green',
-  'Cyan',
-  'Blue',
-  'Purple',
-  'Pink',
-  'Teal',
-  'Dark orange',
-];
-
 export function ProfileDialog({ onClose }: { onClose: () => void }) {
   const session = useSession();
   const meta = useSessionMeta();
   // A name that was made up for them stands in the field as an example, and goes as they type.
   const [name, setName] = useState(() => typedName() ?? '');
   const [color, setColor] = useState(meta.user.color);
+  // Whoever came first keeps their colour, so one that somebody else has is not to be had.
+  const others = usePeers().filter((p) => p.user.id !== meta.user.id);
+  const takenBy = (c: string) => others.find((p) => isAlike(p.user.color, c))?.user.name;
   const save = (): void => {
     session.renameUser(name, color);
     onClose();
@@ -323,16 +313,21 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
           />
         </div>
         <div className="swatches" role="group" aria-label="Your colour">
-          {USER_COLORS.map((c, i) => (
-            <button
-              key={c}
-              aria-label={USER_COLOR_NAMES[i] ?? c}
-              aria-pressed={c === color}
-              onClick={() => setColor(c)}
-              className="swatch-btn"
-              style={{ background: c }}
-            />
-          ))}
+          {USER_COLORS.map((c, i) => {
+            const who = c === color ? undefined : takenBy(c);
+            const taken = who && `${who} has this colour`;
+            return (
+              <button
+                key={c}
+                aria-label={USER_COLOR_NAMES[i] ?? c}
+                aria-pressed={c === color}
+                onClick={() => setColor(c)}
+                className="swatch-btn"
+                style={{ background: c }}
+                {...(taken && { ...tip(taken, undefined, 'bottom', { why: true }), ...offProps(taken) })}
+              />
+            );
+          })}
         </div>
         <p className="form__hint" style={{ margin: 0 }}>
           The others see this name and colour at your cursor, your playhead and your comments. It is kept in

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { USER_COLORS } from '../packages/core/src/index';
 import {
   addTitle,
   cutWire,
@@ -262,4 +263,68 @@ test.describe('two clips that landed on one another', () => {
     await expect(notice(here, /landed on another clip and was moved to V\d\./)).toBeVisible();
     for (const one of [ada, bo]) await one.leave();
   });
+});
+
+/** The colour of each face in the top bar of `page`, by its letters. */
+const colors = (page: Page): Promise<Record<string, string>> =>
+  page.evaluate(() =>
+    Object.fromEntries(
+      Array.from(document.querySelectorAll<HTMLElement>('.avatars .avatar'), (el) => [
+        el.textContent!.trim(),
+        el.style.background,
+      ]),
+    ),
+  );
+
+test('no two people have the same colour, and everybody sees the same ones', async ({ browser }) => {
+  const ada = await owner(browser);
+  const mine = (await colors(ada.page)).AD;
+  const color: string = await ada.page.evaluate(() => (window as any).tandem.session.getMeta().user.color);
+  const bo = await joins(browser, ada.page, 'Bo');
+  const vic = await joins(browser, ada.page, 'Vic', 'viewer');
+  const people = [ada, bo, vic];
+  // Everybody says the same three, each of them another one, and Ada, who was first, has hers.
+  const agree = async (): Promise<Record<string, string>> => {
+    await expect
+      .poll(async () => {
+        const [first, ...rest] = await Promise.all(people.map(({ page }) => colors(page)));
+        return (
+          Object.keys(first).length === 3 &&
+          new Set(Object.values(first)).size === 3 &&
+          first.AD === mine &&
+          rest.every((one) => Object.entries(first).every(([who, c]) => one[who] === c))
+        );
+      })
+      .toBe(true);
+    return colors(bo.page);
+  };
+  await agree();
+  // They come to the project with the very colour that Ada has, as their browsers have kept it.
+  for (const { page } of [bo, vic]) {
+    await page.evaluate((color) => {
+      const user = JSON.parse(localStorage.getItem('tandem.user.v1')!);
+      localStorage.setItem('tandem.user.v1', JSON.stringify({ ...user, color }));
+    }, color);
+    await page.reload();
+    await page.waitForFunction(() => (window as any).tandem?.session?.getMeta().synced);
+  }
+  const now = await agree();
+  await shot(bo.page, 'people-colors');
+
+  // One that is taken is not to be had, and what somebody writes has the colour they have now.
+  await bo.page.locator('.avatar--me').click();
+  const taken = bo.page.locator('.swatch-btn').nth(USER_COLORS.indexOf(color));
+  await expect(taken).toHaveAttribute('aria-disabled', 'true');
+  await taken.hover();
+  await expect(bo.page.getByRole('tooltip')).toHaveText('Ada has this colour');
+  await shot(bo.page, 'people-swatches');
+  await taken.click({ force: true });
+  await bo.page.getByRole('button', { name: 'Save' }).click();
+  expect(await agree()).toEqual(now);
+  // The colour that had to give way is still the one Bo goes by elsewhere.
+  expect(await bo.page.evaluate(() => JSON.parse(localStorage.getItem('tandem.user.v1')!).name)).toBe('Bo');
+  for (const one of people) {
+    expect(one.errors).toEqual([]);
+    await one.leave();
+  }
 });

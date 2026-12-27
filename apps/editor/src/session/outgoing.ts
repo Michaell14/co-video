@@ -14,7 +14,7 @@ import { MAX_UPLOADS } from './presence';
 export const STUMBLE_MS = 15_000;
 
 interface Host {
-  status: (id: ID) => Pick<MediaStatus, 'uploading' | 'transferError'>;
+  status: (id: ID) => Pick<MediaStatus, 'uploading' | 'transferError' | 'partUnread'>;
   /** Whether the server has the file, as far as the project knows. */
   there: (id: ID) => boolean;
   /** Tell the others: all of it at once, or undefined when nothing is on its way. */
@@ -52,7 +52,9 @@ export class Outgoing {
     const uploads: Record<ID, number> = {};
     for (const id of this.files.slice(0, MAX_UPLOADS)) {
       if (this.host.there(id)) continue;
-      const { uploading, transferError } = this.host.status(id);
+      const { uploading, transferError, partUnread } = this.host.status(id);
+      // It does not get there by being tried again, and the project says so.
+      if (partUnread) continue;
       const was = this.known.get(id);
       const brokenAt = transferError ? (was?.brokenAt ?? now) : uploading ? null : (was?.brokenAt ?? null);
       // Each attempt begins with a question to the server. Until it is answered what was there is.

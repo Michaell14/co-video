@@ -222,10 +222,15 @@ at the same time.
   starts out that way, with its placeholder selected. `Esc`, `Ctrl+Enter` or a press anywhere else
   ends the typing, and all of it is one undo step. A title in a box wraps as text does in the
   browser: at spaces, after a hyphen or a dash, never at a no-break space, and a word that ends at
-  the edge stays on the line wherever the browser keeps it
+  the edge stays on the line wherever the browser keeps it. Chinese, Japanese and Korean fill their
+  lines, Thai is broken between its words, and Hebrew and Arabic run from right to left
 - Captions: import `.srt` / `.vtt` as titles that can be edited, export `.srt` (captions only: other
-  titles and lower thirds stay out of it). Captions stand where a phone leaves room for them, and one of two
-  lines grows upwards
+  titles and lower thirds stay out of it). Captions stand where a phone leaves room for them, and one of
+  two lines grows upwards. A file may be in UTF-8, UTF-16 or older letters, and captions that are shown
+  at the same time stand above one another, each on a track of its own. Colours, italics and places
+  that a file gives its captions are left out. They stay on the shots they are written to: a cut that
+  closes takes along those it leaves nothing of, and says how many, and a shot at another speed with
+  ripple editing on shows them for as long as its words take
 - 18 blend modes, rectangular and elliptical masks with feathering, on-canvas transform handles
 - **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
   the selected clips, with what is linked to them, into one clip: a picture, a sound, or the two
@@ -392,6 +397,8 @@ at the same time.
   deletes the compound clip you have open, you are back on the main timeline and a notice says why.
   Someone whose connection drops stays in the row of faces, faded, for a quarter of a minute, and is
   followed on when they are back within that time
+- Everyone has a colour of their own, the same on every screen. Whoever comes to somebody with the same
+  one gets another that is free, and more than ten people share
 - What someone else does to the clip you are dragging, have selected or are typing in is said in a
   notice: who removed it, put it into a compound clip or took it apart, with **Show** where there is
   something to go to. A drag of it ends
@@ -498,7 +505,10 @@ at the same time.
 - Imported files are usable at once and are copied to the device in the background, the smallest
   first, with the progress in the top bar. Those that find no room are marked, named in one notice and
   tried again. One that is moved or changed before it is copied is said to be, and can be relinked. One
-  that another program writes to while it is copied is said to be as well, as its copy may be damaged
+  that another program writes to while it is copied is said to be as well, as its copy may be damaged.
+  One with a part that cannot be read, because the disk or the card has a bad place, goes on being used
+  here. After the third attempt at the same place it is no longer copied nor uploaded: a notice says so
+  and offers to replace the file or to try again, and the others see on whose computer it is stuck
 - A duplicated project, or one opened from a project file, brings its media along as far as the device
   has room, and says how many files did not fit
 - Closing or reloading the page asks first while something is not saved, or is being imported,
@@ -981,27 +991,10 @@ Three ideas carry most of the weight:
 - A cut straight from one sound to another can click, and so can a clip that begins in the middle of
   a sound. A crossfade cures the one and a fade of a frame the other. Tandem does not do it by itself,
   as it would take the attack off a drum that was cut to its beat.
-- An export can lack a stretch of the sound of a clip on a ramp or with Keep pitch just after a
-  place where the decoded sound of its file changes sample rate or channel count, when one of the
-  export's four-second chunks of sound ends shortly after that place; the preview has the sound. The
-  stretch grows as the clip slows down: measured at up to 0.03 s at 150 %, 0.11 s at 50 %, 0.17 s at
-  25 % and 0.7 s at 10 % for sound at 24 kHz, about half as long at 44.1 kHz. Such files are rare
-  (two recordings joined into one stream), but a browser can make the same change by itself, once
-  for a file while the page is open: its WebCodecs decoder gives the first packets and then leaves
-  the file to the browser's other decoder. The clip is then read again from the start and loses
-  nothing, with two exceptions: a clip whose first buffer of sound the first decoder had already
-  reached (85 ms of the clip at 48 kHz, two seconds with Keep pitch), and a clip that starts on its
-  file's first sample in a project at another sample rate than the file declares, for which the very
-  first of the file's sound from the first decoder is enough (one packet without Keep pitch, 28 ms
-  with it). An export made after that first decode is not affected.
 - Speed ramps and Keep pitch are tested in Chromium on Linux only: not on macOS or Windows, not in
   Safari or Firefox, and the graph not by touch. No browser test covers sound that will not decode
   under a clip on a ramp or with Keep pitch, Keep pitch on HE-AAC, or a clip of more than five
   minutes that plays backwards on a ramp in an export.
-- Two messages are off. From the menu of a clip on a locked track the ramp entries answer “Select a
-  video or sound clip to ramp its speed.” and “Keep pitch” answers “Select a sound clip to keep its
-  pitch.”, instead of naming the lock. The lock is named only where the clip is linked to one on a
-  track that is not locked.
 - The sound of a compound clip plays forwards at normal speed or not at all. A change of speed, a
   ramp or a reversal that would reach it is refused, with what to do about it: unlink or delete the
   sound clip, and the picture takes any of the three. Match frame, Keep pitch and loudness

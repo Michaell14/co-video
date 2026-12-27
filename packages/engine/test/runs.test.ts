@@ -549,6 +549,76 @@ describe('AudioRuns', () => {
     expect(lost).toEqual([]);
   });
 
+  it('gives every chunk both sounds of a retimed clip around the place where its file changes format', async () => {
+    // Two recordings joined into one stream: 44.1 kHz up to `cut`, 22.05 kHz from there on.
+    const [one, two] = [recorded(520), recordedLow(520)];
+    const cut = one[199].timestamp + one[199].duration;
+    const { sink } = sinkOver([...one.slice(0, 200), ...two.slice(200)]);
+    const file = { rate: RATE, buffers: sink.buffers.bind(sink) };
+    const blocks = async (buffers: AsyncGenerator<WrappedAudioBuffer, void, unknown>) => {
+      const all: { at: number; rate: number; ends: number; sounds: number }[] = [];
+      for await (const wb of buffers) {
+        // The first buffers of the new sound begin well before it, and are silent up to there.
+        const silent = wb.buffer.getChannelData(0).findIndex((sample) => sample !== 0);
+        all.push({
+          at: wb.timestamp,
+          rate: wb.buffer.sampleRate,
+          ends: wb.timestamp + wb.duration,
+          sounds: silent < 0 ? Infinity : wb.timestamp + silent / wb.buffer.sampleRate,
+        });
+      }
+      return all;
+    };
+    const lost: string[] = [];
+    let across = 0;
+    for (const keepPitch of [false, true]) {
+      for (const speed of [0.1, 1.5]) {
+        const map = timeMap(makeClip('audio', 'a1', { assetId: 'sound', speed, keepPitch: true }));
+        const stream = new Retimed(file, 0, map, keepPitch, holding);
+        // From long enough before the change that sound has been given when the read comes to it.
+        const change = cut / speed;
+        const [low, high] = [change - 4, change + 2];
+        const whole = await blocks(stream.buffers(low, high));
+        const [fast, slow] = [RATE, RATE / 2].map((rate) => whole.filter((block) => block.rate === rate));
+        expect(whole).toEqual([...fast, ...slow]);
+        expect(slow[0].at).toBeLessThan(fast.at(-1)!.at);
+        for (const backwards of [false, true]) {
+          for (let seam = change - 0.5; seam < change + 0.7; seam += 0.0871) {
+            const runs = new AudioRuns();
+            const back = Math.max(low, seam - 0.5);
+            const reads = backwards
+              ? [
+                  [back, high],
+                  [low, seam],
+                ]
+              : [
+                  [low, seam],
+                  [back, high],
+                ];
+            for (const [from, to] of reads) {
+              const again = to === high ? high : back - 0.1;
+              const got = await blocks(
+                runs.of(clip).read(stream, from, to, again, low, high, backwards, unheard),
+              );
+              const want = whole.filter((block) => block.sounds < to && block.ends > from + 1e-6);
+              if (want.some((block) => block.rate === RATE) && want.some((block) => block.rate !== RATE))
+                across++;
+              const missing = want.filter(
+                (block) => !got.some((given) => given.at === block.at && given.rate === block.rate),
+              );
+              if (missing.length)
+                lost.push(`${missing.length} at ${speed}, keep pitch ${keepPitch}, seam ${seam - change}`);
+              // One that is over before the read begins can come along: nothing is heard of it.
+              else expect(got.filter((block) => block.sounds < to && block.ends > from + 1e-6)).toEqual(want);
+            }
+          }
+        }
+      }
+    }
+    expect(across).toBeGreaterThan(60);
+    expect(lost).toEqual([]);
+  });
+
   it('reads the stream of a retimed clip that plays backwards once, and hands it out from the end', async () => {
     const all = recorded(520);
     for (const keepPitch of [false, true]) {

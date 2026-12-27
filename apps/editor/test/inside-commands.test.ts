@@ -233,7 +233,7 @@ describe('captions from a file, with a compound clip open', () => {
     const made = staged();
     open(made.store, deck(0));
     cmd.importSubtitles('1\n00:00:01,000 --> 00:00:02,000\nHello\n');
-    expect(said()).toEqual(['Added 1 captions']);
+    expect(said()).toEqual(['Added 1 caption']);
   });
 });
 

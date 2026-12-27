@@ -170,7 +170,7 @@ describe('the layout a value takes', () => {
 
   it('is the first for what a file says of itself: until when it has a picture and a sound, and its age', () => {
     // A build that does not read it shows the last frame and plays silence there all the same.
-    const ends = { videoEnds: 20, audioEnds: 21.5, recordedAt: 1 };
+    const ends = { videoEnds: 20, audioEnds: 21.5, recordedAt: 1, partUnread: true };
     const file: Asset = { ...ASSET_DEFAULTS, id: 'short', name: 'short.mp4', kind: 'video', ...ends };
     expect(asksWhole('assets', file)).toBe(BASE_SCHEMA);
     const p = after({ op: 'addAsset', asset: file });

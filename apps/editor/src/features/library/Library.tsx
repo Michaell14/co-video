@@ -873,7 +873,7 @@ const AssetCard = memo(function AssetCard({
           },
           status.transferError
             ? {
-                label: asset.uploaded ? 'Retry download' : 'Retry upload',
+                label: status.partUnread ? 'Try again' : asset.uploaded ? 'Retry download' : 'Retry upload',
                 onSelect: () => session.retryTransfer(asset.id),
               }
             : null,

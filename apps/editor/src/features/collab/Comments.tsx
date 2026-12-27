@@ -20,6 +20,7 @@ import {
 } from 'react';
 import { formatTimecode, initials, MAIN, type Comment, type ID, type ProjectSettings } from '@tandem/core';
 import {
+  useAuthorColor,
   useComments,
   useDeparted,
   useFrame,
@@ -387,6 +388,10 @@ function LostReply({
   );
 }
 
+function ReplyAuthor({ reply: r }: { reply: Comment['replies'][number] }) {
+  return <b style={{ color: useAuthorColor(r.authorId, r.authorColor) }}>{r.authorName}</b>;
+}
+
 /** Who resolved the comment that is being answered here, while it was: "Ada resolved this." */
 function ResolvedMeanwhile({ id }: { id: ID }) {
   const session = useSession();
@@ -477,6 +482,7 @@ const CommentCard = memo(function CommentCard({
         }),
     );
   };
+  const color = useAuthorColor(c.authorId, c.authorColor);
   const goThere = () => {
     // Whoever watches on a phone wants to look at what is meant, which would play on.
     if (isPhone()) session.player?.pause();
@@ -490,7 +496,7 @@ const CommentCard = memo(function CommentCard({
       data-new={fresh || undefined}
     >
       <div className="comment__head">
-        <span className="avatar avatar--sm" style={{ background: c.authorColor }}>
+        <span className="avatar avatar--sm" style={{ background: color }}>
           {initials(c.authorName)}
         </span>
         <b>{c.authorName}</b>
@@ -514,8 +520,7 @@ const CommentCard = memo(function CommentCard({
         <div key={r.id} className="comment__reply">
           <CornerDownRight />
           <div>
-            <b style={{ color: r.authorColor }}>{r.authorName}</b>{' '}
-            <span className="comment__ago">{ago(r.createdAt)}</span>
+            <ReplyAuthor reply={r} /> <span className="comment__ago">{ago(r.createdAt)}</span>
             <div>{r.text}</div>
           </div>
         </div>

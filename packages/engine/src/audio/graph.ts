@@ -66,7 +66,7 @@ import { Ways, gainOf, keysOf } from './automation';
 import { Master } from './master';
 import { warm, type OffPage, type Warming } from './offpage';
 import { FULL_KERNEL_STEP, Resampler, resampleReach, type Resampled } from './resample';
-import { Retimed, type Sounding } from './retimed';
+import { Retimed, isFollowed, type Sounding } from './retimed';
 import { Sound, soundEnd, type SoundTrouble } from './sound';
 
 /** How long a voice waits before asking again for media that is not available yet. */
@@ -110,6 +110,8 @@ const SOFT = 0.005;
  * anybody to hear that it goes down.
  */
 const SOFT_END = 0.005;
+/** The samples a browser works on at a time. */
+const BLOCK = 128;
 /**
  * A voice of a preview is late when it begins, by what it takes to open its file and to start a
  * decoder, and after the page was held up. A decoder that works at its own pace has made up for
@@ -258,6 +260,13 @@ export class Patiently implements Sounding {
  */
 const HELD_BACKWARDS = 300;
 
+/**
+ * Whether a buffer that another one follows still sounds at `at`. Buffers that follow one another
+ * meet to the sample, but for the rounding of their times: less than half a sample is none.
+ */
+const reachesBeyond = (wb: WrappedAudioBuffer, at: number): boolean =>
+  wb.timestamp + (wb.buffer.length - 0.5) / wb.buffer.sampleRate > at;
+
 /** One clip's sound on its way through a render made in chunks: see `AudioRuns`. */
 class Run {
   /** Decoded and still to be asked for, in order. */
@@ -291,6 +300,11 @@ class Run {
    * asks, and that is handed out from its end and let go once a read has reached `low`. More than
    * `HELD_BACKWARDS` is too much to keep: reads seek for themselves until what is left to play is
    * no longer than that.
+   *
+   * The buffers of a stream are in the order of their times but for one place: where the file's
+   * sound changes its format, the first ones of the new sound lie before the last ones of the old,
+   * and both are heard (see `Retimed.buffers`). So a read that has come to its end among those
+   * last ones goes on to see what the new sound has for it.
    *
    * `report` hears of sound that would not decode as it is lost to the clip, which is not always
    * what the decode that met it says of itself. A decoder that has stopped for good on a clip that
@@ -331,15 +345,12 @@ class Run {
       }
       // The reads come in descending order: what lies after this one is not asked for again.
       this.top = to;
-      let i = Math.max(
-        0,
-        this.held.findLastIndex((wb) => wb.timestamp <= from),
-      );
-      for (; i < this.held.length && this.held[i].timestamp < to; i++) {
+      this.held = this.held.filter((wb) => wb.timestamp < to);
+      const at = this.held.findLastIndex((wb) => wb.timestamp <= from);
+      for (const wb of this.held.filter((wb, i) => i >= at || reachesBeyond(wb, from))) {
         this.given = true;
-        yield this.held[i];
+        yield wb;
       }
-      this.held.length = i;
       if (from <= low) await this.end();
       return;
     }
@@ -358,7 +369,7 @@ class Run {
           this.report?.(before && trouble.lost === 'all' ? { ...trouble, lost: 'rest' } : trouble);
         }),
       );
-    } else this.held.splice(0, first);
+    } else this.held = this.held.filter((wb, i) => i >= first || reachesBeyond(wb, from));
     for (let i = 0; ; i++) {
       if (i === this.held.length) {
         if (!this.source) break;
@@ -375,11 +386,14 @@ class Run {
         this.held.push(next.value);
       }
       // A buffer that starts where this read ends stays for the read that follows.
-      if (this.held[i].timestamp >= to) break;
+      if (this.held[i].timestamp >= to) {
+        if (isFollowed(this.held[i])) continue;
+        break;
+      }
       this.given = true;
       yield this.held[i];
       // Behind this buffer, only what the read that follows can ask for is of any use.
-      while (i > 0 && this.held[1].timestamp <= again) {
+      while (i > 0 && this.held[1].timestamp <= again && !reachesBeyond(this.held[0], again)) {
         this.held.shift();
         i--;
       }
@@ -2574,11 +2588,15 @@ export async function renderAudioChunk(
 ): Promise<AudioBuffer> {
   // A whole number of samples of pre-roll, so that sample 0 of the result is the one at `startSec`
   // even when there is less than `preRollSec` of timeline before it.
-  const skip = Math.floor(Math.min(preRollSec, startSec) * sampleRate);
+  const start = startSec * sampleRate;
+  let skip = Math.floor(Math.min(preRollSec * sampleRate, start));
+  // A compressor sets its gain once for so many samples, counted from where the render begins. Counted
+  // from the start of the timeline it does so at the same places in every chunk, and does not jump at a seam.
+  skip += Math.floor(start - skip + HALF_SAMPLE_BIAS) % BLOCK;
   const pre = skip / sampleRate;
   const length = Math.max(1, Math.round(durationSec * sampleRate));
   const ctx = new OfflineAudioContext(2, skip + length, sampleRate);
-  if (runs) runs.lookBack = preRollSec;
+  if (runs) runs.lookBack = preRollSec + BLOCK / sampleRate;
   const graph = new AudioGraph(ctx, library, false, runs);
   graph.hearing = hearing ?? null;
   // A clip that ends where the result begins is in the pre-roll only, played for what it leaves
@@ -2586,7 +2604,12 @@ export async function renderAudioChunk(
   graph.onProblem = (problem, end) => {
     if ((end - startSec) * sampleRate >= 0.5) onProblem?.(problem);
   };
-  graph.start(project, { startSec: startSec - pre, t0: 0, rate: 1, endSec: startSec + durationSec });
+  graph.start(project, {
+    startSec: Math.max(0, startSec - pre),
+    t0: 0,
+    rate: 1,
+    endSec: startSec + durationSec,
+  });
   let rendered: AudioBuffer;
   try {
     await unlessAborted(graph.pump(), signal);
