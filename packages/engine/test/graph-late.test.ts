@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WrappedAudioBuffer } from 'mediabunny';
 import type { Clip } from '@tandem/core';
 import { MEDIA, clip, make, put, stage } from '../../core/test/compound-helpers';
+import type { NoisePrint } from '../src/audio/noise';
 import { FakeBuffer, FakeContext } from './fake-audio';
 
 /** Seconds in a packet of sound. */
@@ -108,6 +109,7 @@ vi.mock('mediabunny', async (original) => ({
 const { AudioGraph } = await import('../src/audio/graph');
 const { forgetSound } = await import('../src/audio/sound');
 const { OffPageLost } = await import('../src/audio/offpage');
+const { cleanAhead } = await import('../src/audio/clean');
 const { Stretcher } = await import('../src/audio/stretch');
 type Stretcher = InstanceType<typeof Stretcher>;
 
@@ -203,8 +205,20 @@ afterEach(() => {
 function preview() {
   const ctx = new FakeContext(48000);
   Object.defineProperty(ctx, 'currentTime', { get: now });
-  return { ctx, graph: new AudioGraph(ctx.real, library(), true) };
+  const graph = new AudioGraph(ctx.real, library(), true);
+  graph.hearing = { version: 0, of: () => [], print: () => noise };
+  return { ctx, graph };
 }
+
+/** The noise of the file, for clips with Clear voice. */
+const noise: NoisePrint = {
+  rate: 48000,
+  channels: 1,
+  places: [
+    { at: 0, levels: [new Float32Array(1025).fill(1)], holds: new Float32Array(1025).fill(1), tones: [] },
+  ],
+  guessed: false,
+};
 
 interface Heard {
   /** The reads that were under way at the end, of the page's decoder and of the worker's. */
@@ -275,6 +289,11 @@ const WAYS: [name: string, project: () => ReturnType<typeof stage>, rate?: numbe
   ],
   ['at another speed with its pitch kept', () => sounding({ speed: 2, keepPitch: true })],
   ['backwards', () => sounding({ reverse: true })],
+  ['without its noise', () => sounding({ clearVoice: 50 })],
+  [
+    'without its noise, at another speed with its pitch kept',
+    () => sounding({ clearVoice: 50, speed: 2, keepPitch: true }),
+  ],
   [
     'inside a compound clip',
     () => {
@@ -652,6 +671,31 @@ describe('a clip in a preview whose page takes longer over a turn than a packet 
       );
     },
   );
+
+  it('is judged with Clear voice by all that is read of it, and that is more than is heard', async () => {
+    Object.assign(page, { turn: 4, packets: 10 });
+    const readOf = async (init: Partial<Clip>): Promise<{ at: number; needs: number }> => {
+      const mix = preview();
+      const t0 = now();
+      mix.graph.start(sounding(init), { startSec: 0, t0, rate: 1, endSec: 60 });
+      void mix.graph.pump();
+      await vi.advanceTimersByTimeAsync(500);
+      const { voices } = mix.graph as unknown as {
+        voices: Map<string, { read: { at: number; needs: number } }>;
+      };
+      const { at, needs } = [...voices.values()][0].read;
+      mix.graph.stop();
+      return { at: at - t0, needs };
+    };
+    const ahead = cleanAhead(noise);
+    const clear = await readOf({ clearVoice: 50 });
+    expect(clear.needs).toBeCloseTo(ahead, 6);
+    expect(clear.at).toBeGreaterThan(1);
+    // What the noise is told from goes by at the speed of the clip.
+    const kept = { speed: 2, keepPitch: true };
+    const [clean, plain] = [await readOf({ ...kept, clearVoice: 50 }), await readOf(kept)];
+    expect(clean.needs - plain.needs).toBeCloseTo(ahead / 2, 6);
+  });
 
   it('is decoded in the page by a render, which has the time it takes', async () => {
     const ctx = new FakeContext(48000);
