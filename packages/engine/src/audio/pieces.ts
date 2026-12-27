@@ -9,10 +9,11 @@
  *
  * Positions are samples of the mix, counted from the start of the timeline.
  */
-import { audioPlan, soundsTheSame, type Hearing, type Project } from '@tandem/core';
+import { audioPlan, soundsTheSame, type Project } from '@tandem/core';
 import type { MediaLibrary } from '../media/library';
 import { ConnectionLost, Patience } from '../media/patience';
 import { renderAudioChunk } from './graph';
+import type { Listener } from './speech';
 
 /** What is drawn at a time, in seconds. */
 const BLOCK = 0.25;
@@ -124,7 +125,7 @@ export class SoundPieces {
   /** For tests: an offline context stands still until everything is there, so nothing is waited for. */
   ahead = AHEAD;
   /** What is known of where somebody speaks, for tracks that go down for it. */
-  hearing: Hearing | null = null;
+  hearing: Listener | null = null;
 
   private project: Project | null = null;
   /** By their number, the ones used last at the end. */

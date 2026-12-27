@@ -542,7 +542,7 @@ const STEADIER = 0.25;
 const EACH_HALF = 0.6;
 
 /** How steady a noise is as an ear hears it, which hears as much in an octave low down as in one high up. */
-function steadyOf({ holds }: NoisePlace): number {
+export function steadyOf({ holds }: NoisePlace): number {
   let sum = 0;
   let all = 0;
   for (let b = 2; b < holds.length; b++) {

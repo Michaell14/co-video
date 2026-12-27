@@ -584,6 +584,15 @@ export function speechFiles(p: Project): ID[] {
   return [...files];
 }
 
+/** The files whose noise has to be known for the clips of `p` with Clear voice, those inside compound clips too. */
+export function clearVoiceFiles(p: Project): ID[] {
+  const files = new Set<ID>();
+  for (const { clip } of audioPlan(p).voices)
+    if (clip.clearVoice > 0 && !clip.freeze && Object.hasOwn(p.assets, clip.assetId as ID))
+      files.add(clip.assetId as ID);
+  return [...files];
+}
+
 // ─────────────────────────────────────────────────────────── who speaks ──
 
 /** What a recording made with the microphone button is called. */

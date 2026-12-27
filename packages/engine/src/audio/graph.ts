@@ -35,6 +35,7 @@ import {
   animated,
   audibleTracks,
   audioPlan,
+  clearVoiceFiles,
   clipEnd,
   clipGainAt,
   dbToGain,
@@ -53,7 +54,6 @@ import {
   type AudioSend,
   type AudioVoice,
   type Clip,
-  type Hearing,
   type Line,
   type MasterReading,
   type Project,
@@ -63,11 +63,14 @@ import { describeCause } from '../media/cause';
 import type { MediaFault, MediaLibrary } from '../media/library';
 import { ConnectionLost, type Patience } from '../media/patience';
 import { Ways, gainOf, keysOf } from './automation';
+import { Cleaned, cleanAhead } from './clean';
 import { Master } from './master';
+import type { NoisePrint } from './noise';
 import { warm, type OffPage, type Warming } from './offpage';
 import { FULL_KERNEL_STEP, Resampler, resampleReach, type Resampled } from './resample';
 import { Retimed, isFollowed, type Sounding } from './retimed';
 import { Sound, soundEnd, type SoundTrouble } from './sound';
+import type { Listener } from './speech';
 
 /** How long a voice waits before asking again for media that is not available yet. */
 const RETRY_MS = 2000;
@@ -595,6 +598,8 @@ interface Voice {
    * other voice, and until the voice's file is open.
    */
   as: Clip | null;
+  /** It has Clear voice and plays as it is, because the noise of its file is not known yet. */
+  noisy: boolean;
   /** What its buffers play into. In a preview a gain that is open but for its edges (see `enter` and `leave`). */
   door: GainNode;
   /** The context time at which the door begins to open; null for one that has been open from the start. */
@@ -674,7 +679,7 @@ interface Behind {
 
 /** Fields whose change requires re-scheduling a clip's buffers. */
 const structuralKey = (c: Clip): string =>
-  `${c.trackId}|${c.assetId}|${c.start}|${c.duration}|${c.sourceIn}|${c.speed}|${c.reverse}|${c.enabled}|${c.audioMuted}|${c.keepPitch === true}|${rampKey(c.ramp)}`;
+  `${c.trackId}|${c.assetId}|${c.start}|${c.duration}|${c.sourceIn}|${c.speed}|${c.reverse}|${c.enabled}|${c.audioMuted}|${c.keepPitch === true}|${c.seqId ? 0 : c.clearVoice}|${rampKey(c.ramp)}`;
 
 /** The buses, the sends and the voices of a plan by their keys, each made when first asked for. */
 const busesOf = memoByRef(
@@ -704,10 +709,11 @@ export class AudioGraph {
   /** What the silence plays into. */
   private readonly awake = new Set<AudioNode>();
   /**
-   * What is known of where somebody speaks. Without it no track goes down. Set it before the mix is
-   * started; when it has found out more, `listened` has the mix follow.
+   * What is known of where somebody speaks and of the noise. Without it no track goes down, and no
+   * clip has Clear voice. Set it before the mix is started; when it has found out more, `listened` has
+   * the mix follow.
    */
-  hearing: Hearing | null = null;
+  hearing: Listener | null = null;
   /** By the keys of the plan's buses: the tracks of the timeline, and those of compound clips that sound. */
   private readonly tracks = new Map<string, TrackNodes>();
   /**
@@ -976,12 +982,19 @@ export class AudioGraph {
 
   /**
    * More has been found out about where somebody speaks: every track that goes down for it follows
-   * from here on, gliding there where the mix is playing.
+   * from here on, gliding there where the mix is playing. True when the noise of a file has become
+   * known that plays as it is meanwhile, although it is to have Clear voice: start again for that.
    */
-  listened(): void {
-    if (!this.project || !this.session) return;
+  listened(): boolean {
+    if (!this.project || !this.session) return false;
     const buses = busesOf(audioPlan(this.project));
     for (const [key, n] of this.tracks) if (n.duck) this.duckNodes(n, buses.get(key) ?? null, false);
+    return Array.from(this.voices.values()).some((v) => v.noisy && this.printOf(v.clip) !== null);
+  }
+
+  /** The print of the noise in a clip's file, if the clip has Clear voice and it is known. */
+  private printOf({ clearVoice, assetId }: Clip): NoisePrint | null {
+    return clearVoice > 0 && assetId ? (this.hearing?.print?.(assetId) ?? null) : null;
   }
 
   /**
@@ -1528,6 +1541,7 @@ export class AudioGraph {
       winFrom: from > clip.start ? framesToSeconds(from, settings) : -Infinity,
       winTo: to < clipEnd(clip) ? framesToSeconds(to, settings) : Infinity,
       as: null,
+      noisy: false,
       door,
       opens: null,
       closes,
@@ -2074,6 +2088,32 @@ export class AudioGraph {
       // from a tenth of the speed to ten times, which is what the stretcher is made for: beyond
       // that it follows the speed. Every other voice is left as it is.
       const own = sourcePerFrame(clip, project) * this.fps;
+      // What notes how far the file has been read, for a voice whose buffers do not come as the
+      // file gives them.
+      let noted = (_end: number): void => {};
+      let streamed = false;
+      const { start } = opened;
+      const file = (): Sounding => {
+        const { sound } = opened as OpenAudio;
+        if (streamed || !this.realtime) return sound;
+        streamed = true;
+        return this.reading(sound, (end) => {
+          this.turned();
+          v.begun ??= this.ctx.currentTime;
+          v.readTo = end;
+          noted(end);
+        });
+      };
+      const turn = this.realtime ? () => this.turn(v) : undefined;
+      // Clear voice comes before all that retimes: a noise is steady in its file, and a hum has one pitch there.
+      const print = clip.freeze ? null : this.printOf(clip);
+      v.noisy = !clip.freeze && clip.clearVoice > 0 && !print;
+      if (print?.places.length) {
+        const sound = new Cleaned(file(), start, print, clip.clearVoice, streamBuffer, turn);
+        opened = { ...opened, sound };
+        ahead = cleanAhead(print);
+        noted = (end) => took(end - start);
+      }
       const keeps =
         clip.keepPitch === true && Math.abs(own - 1) >= 1e-9 && own > 0.1 - 1e-9 && own < 10 + 1e-9;
       if (!clip.freeze && (clip.ramp || keeps)) {
@@ -2086,19 +2126,11 @@ export class AudioGraph {
           return;
         }
         v.as = clip = { ...clip, speed: 1, ramp: null, keepPitch: null, sourceIn };
-        const turn = this.realtime ? () => this.turn(v) : undefined;
-        const { start } = opened;
-        const file = this.realtime
-          ? this.reading(opened.sound, (end) => {
-              this.turned();
-              v.begun ??= this.ctx.currentTime;
-              v.readTo = end;
-              took(map.stream(end - start));
-            })
-          : opened.sound;
-        const sound = new Retimed(file, start, map, v.clip.keepPitch === true, streamBuffer, turn);
+        const sound = new Retimed(file(), start, map, v.clip.keepPitch === true, streamBuffer, turn);
         opened = { ...opened, sound, start: 0 };
-        ahead = sound.ahead;
+        // What the noise is told from goes by at the speed at which the clip begins, if not at another.
+        ahead = sound.ahead + ahead / Math.max(0.1, map.speed(sourceIn));
+        noted = (end) => took(map.stream(end - start));
       }
       const per = sourcePerFrame(clip, project) * this.fps;
       const clipStartSec = framesToSeconds(clip.start, project.settings);
@@ -2125,7 +2157,7 @@ export class AudioGraph {
       if (this.realtime && !this.crowded && opened.offPage?.usable) {
         v.due = this.ctxTime(fromTl);
         v.far = opened.offPage.far ? opened.offPage : null;
-        if (clip.reverse || v.as) {
+        if (clip.reverse || streamed) {
           const speed = per * session.rate;
           const base = clip.reverse ? 0 : v.due;
           ahead /= speed;
@@ -2198,7 +2230,7 @@ export class AudioGraph {
         const all: WrappedAudioBuffer[] = [];
         for await (const wb of buffers) {
           if (v.cancelled) return;
-          if (v.as) this.worked();
+          if (streamed || v.as) this.worked();
           else {
             this.turned();
             v.begun ??= this.ctx.currentTime;
@@ -2219,7 +2251,7 @@ export class AudioGraph {
         for await (const wb of buffers) {
           if (v.cancelled) return;
           // The buffers of a stream are made here, out of ones that were noted when they came.
-          if (v.as) this.worked();
+          if (streamed || v.as) this.worked();
           else {
             this.turned();
             v.begun ??= this.ctx.currentTime;
@@ -2319,6 +2351,8 @@ export class AudioGraph {
     this.project = project;
     this.session = session;
     this.fps = project.settings.fpsNum / project.settings.fpsDen;
+    // The noise of all that is to come is listened to from now on, so that it is known by then.
+    if (this.realtime) for (const id of clearVoiceFiles(project)) this.hearing?.print?.(id);
     this.lookAround(session.startSec);
     this.syncTracks(project, true);
     this.syncSends(project, true);
@@ -2570,9 +2604,9 @@ function unlessAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
  * With a `library` that has patience, sound whose server cannot be reached is given up on, and
  * reported. Aborting `signal` ends the render with its reason, whatever it is waiting for.
  *
- * Tracks that go down while somebody speaks do so by what `hearing` knows: have it know the
- * `speechFiles` of the project first. The result is the mix before the master, without the project's
- * fader and its limiter (see `mastered.ts`).
+ * Tracks that go down while somebody speaks do so by what `hearing` knows, and so does Clear voice: have
+ * it know the `speechFiles` of the project and the noise of its `clearVoiceFiles` first. The result is
+ * the mix before the master, without the project's fader and its limiter (see `mastered.ts`).
  */
 export async function renderAudioChunk(
   project: Project,
@@ -2584,7 +2618,7 @@ export async function renderAudioChunk(
   onProblem?: (problem: AudioProblem) => void,
   runs?: AudioRuns,
   signal?: AbortSignal,
-  hearing?: Hearing,
+  hearing?: Listener,
 ): Promise<AudioBuffer> {
   // A whole number of samples of pre-roll, so that sample 0 of the result is the one at `startSec`
   // even when there is less than `preRollSec` of timeline before it.

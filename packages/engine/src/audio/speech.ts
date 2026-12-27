@@ -2,11 +2,14 @@
  * Listens to files for where somebody speaks in them, one file after the other and each of them
  * once, while the page goes on with everything else. What comes of it is what tracks go down by
  * while somebody speaks (`duckingOf` in packages/core), in the preview, on the timeline and in an
- * export.
+ * export. For clips with Clear voice it then listens to the noise in between as well (`noise.ts`).
  */
 import { VoiceMeter, type Hearing, type ID, type Spans } from '@tandem/core';
 import type { MediaLibrary } from '../media/library';
 import { Patiently } from './graph';
+import { type NoisePlace, type NoisePrint, type Quiet, quietOf } from './noise';
+import { PrintWorks } from './prints';
+import type { Sounding } from './retimed';
 import { Sound } from './sound';
 
 /** The page gets a turn after so many milliseconds of listening. */
@@ -18,7 +21,14 @@ const RETRY_MS = 5000;
 /** Seconds without any sound in a file, at the most, that are listened to as silence: what follows more is listened to by itself. */
 const GAP = 10;
 
+/** The share of the work that is done when it is known who speaks where, and the noise is still to come. */
+const SPEECH_PART = 0.7;
+/** Prints that are worked out at the same time as the sound for the next one is read. */
+const PRINTS_AHEAD = 2;
+
 const NOTHING: Spans = [];
+/** The print of a file in which there is no noise to be found, and none is taken out. */
+const NO_NOISE: NoisePrint = { rate: 0, channels: 0, places: [], guessed: false };
 
 /** What is known of a file. */
 interface Heard {
@@ -27,10 +37,25 @@ interface Heard {
   retryAt?: number;
 }
 
-export class SpeechFinder implements Hearing {
-  /** Goes up whenever `of` may answer something else than before. */
+/** The same for the noise in it. */
+interface Printed {
+  print: NoisePrint;
+  retryAt?: number;
+}
+
+/** Who knows where somebody speaks, and for Clear voice what the noise of a file is like. */
+export interface Listener extends Hearing {
+  /** The print of a file's noise; null for as long as it is not known. */
+  print?(assetId: ID): NoisePrint | null;
+}
+
+export class SpeechFinder implements Listener {
+  /** Goes up whenever `of` or `print` may answer something else than before. */
   version = 0;
   private readonly heard = new Map<ID, Heard>();
+  private readonly prints = new Map<ID, Printed>();
+  /** Files whose noise is asked for as well. */
+  private readonly noisy = new Set<ID>();
   /** Files still to be listened to, the one that is being listened to first. */
   private readonly waiting = new Set<ID>();
   private readonly listeners = new Set<() => void>();
@@ -41,6 +66,7 @@ export class SpeechFinder implements Hearing {
   private part = 0;
   private told = 0;
   private gone: (() => void) | null = null;
+  private works: PrintWorks | null = null;
 
   /**
    * `before` is somebody who has listened to files already: what it has found out is not found out
@@ -71,6 +97,29 @@ export class SpeechFinder implements Hearing {
     return own?.spans ?? null;
   }
 
+  /** The print of a file's noise, if it has been found; null when not, and nobody is made to listen for it. */
+  knownPrint(assetId: ID): NoisePrint | null {
+    const own = this.prints.get(assetId);
+    if (own) return own.retryAt === undefined ? own.print : null;
+    return this.before?.knownPrint(assetId) ?? null;
+  }
+
+  /**
+   * What the noise of a file is like, for clips with Clear voice; null while it is being listened to,
+   * which the first question starts. It takes as long as `of` does and a little more. In a file that is
+   * not there, or without sound, there is none: a print with no places.
+   */
+  print(assetId: ID): NoisePrint | null {
+    const known = this.knownPrint(assetId);
+    if (known) return known;
+    const own = this.prints.get(assetId);
+    if (!own || performance.now() >= own.retryAt!) {
+      this.noisy.add(assetId);
+      this.listenTo(assetId);
+    }
+    return own?.print ?? null;
+  }
+
   /** How far the listening is, from 0 to 1, over all the files asked for. 1 when there is nothing left to do. */
   progress(): number {
     return this.waiting.size ? (this.done + this.part) / (this.done + this.waiting.size) : 1;
@@ -82,9 +131,14 @@ export class SpeechFinder implements Hearing {
     return () => this.listeners.delete(fn);
   }
 
-  /** Resolves when every one of these files has been listened to. Aborting `signal` ends the wait with its reason. */
-  async ready(ids: readonly ID[], signal?: AbortSignal): Promise<void> {
-    const missing = (): boolean => ids.filter((id) => this.of(id) === null).length > 0;
+  /**
+   * Resolves when every one of the files `ids` has been listened to, and the noise of every one of
+   * `noisy` is known. Aborting `signal` ends the wait with its reason.
+   */
+  async ready(ids: readonly ID[], signal?: AbortSignal, noisy: readonly ID[] = []): Promise<void> {
+    const missing = (): boolean =>
+      ids.filter((id) => this.of(id) === null).length + noisy.filter((id) => this.print(id) === null).length >
+      0;
     while (missing()) {
       signal?.throwIfAborted();
       if (this.disposed) return;
@@ -106,7 +160,8 @@ export class SpeechFinder implements Hearing {
     const first = this.waiting.values().next().value;
     // One that is being listened to now is listened to anew, from its beginning.
     if (first === assetId) this.gone?.();
-    if (!this.heard.delete(assetId)) return;
+    const print = this.prints.delete(assetId);
+    if (!this.heard.delete(assetId) && !print) return;
     this.version++;
     this.tell(true);
   }
@@ -138,15 +193,30 @@ export class SpeechFinder implements Hearing {
     await Promise.resolve();
     for (let id = this.first(); id !== undefined; id = this.first()) {
       let left = false;
+      const stopped = (): boolean => left || this.disposed;
       this.gone = () => {
         left = true;
+        this.works?.close();
       };
-      const heard = await this.listen(id, () => left || this.disposed);
+      let spans = this.known(id);
+      if (!spans) {
+        const heard = await this.listen(id, stopped);
+        if (this.disposed) break;
+        // It changed in the meantime: once more.
+        if (!heard) continue;
+        this.heard.set(id, heard);
+        spans = heard.spans;
+      }
+      if (this.noisy.has(id) && !this.knownPrint(id)) {
+        this.version++;
+        this.tell(true);
+        const print = await this.listenToNoise(id, spans, stopped);
+        if (this.disposed) break;
+        if (!print) continue;
+        this.prints.set(id, print);
+        this.noisy.delete(id);
+      }
       this.gone = null;
-      if (this.disposed) break;
-      // It changed in the meantime: once more.
-      if (!heard) continue;
-      this.heard.set(id, heard);
       this.waiting.delete(id);
       this.done++;
       this.part = 0;
@@ -161,20 +231,34 @@ export class SpeechFinder implements Hearing {
     return this.waiting.values().next().value;
   }
 
+  /** The sound of a file, where it begins and how long it is; or whether there is any use in asking again. */
+  private async open(
+    assetId: ID,
+  ): Promise<{ sound: Sounding; start: number; length: number } | { again: boolean }> {
+    const media = await this.library.open(assetId, true);
+    if (typeof media === 'string') return { again: media !== 'unreadable' };
+    if (!media.audio || !media.audioDecodable) return { again: false };
+    const { patience } = this.library;
+    const own = new Sound(assetId, media.audio);
+    const ends = (await media.audio.computeDuration().catch(() => 0)) || 0;
+    return {
+      sound: patience && !media.local ? new Patiently(own, patience) : own,
+      start: media.audioStart,
+      length: Math.max(0, ends - media.audioStart),
+    };
+  }
+
   /** Listen to one file; null when `stopped` says that it is no longer wanted. */
   private async listen(assetId: ID, stopped: () => boolean): Promise<Heard | null> {
     this.part = 0;
     const nothing = (again: boolean): Heard =>
       again ? { spans: NOTHING, retryAt: performance.now() + RETRY_MS } : { spans: NOTHING };
     try {
-      const media = await this.library.open(assetId, true);
+      const file = await this.open(assetId);
       if (stopped()) return null;
-      if (typeof media === 'string') return nothing(media !== 'unreadable');
-      if (!media.audio || !media.audioDecodable) return nothing(false);
-      const { patience } = this.library;
-      const own = new Sound(assetId, media.audio);
-      const sound = patience && !media.local ? new Patiently(own, patience) : own;
-      const length = (await media.audio.computeDuration().catch(() => 0)) || 0;
+      if ('again' in file) return nothing(file.again);
+      const { sound, start, length } = file;
+      const share = this.noisy.has(assetId) ? SPEECH_PART : 1;
       /** What is being listened to: one stretch of the file, from its second `from` on, and where that has got to. */
       let part: { meter: VoiceMeter; from: number } | null = null;
       let at = 0;
@@ -188,7 +272,7 @@ export class SpeechFinder implements Hearing {
         if (stopped()) return null;
         const { sampleRate, numberOfChannels, length: samples } = buffer;
         // Seconds are counted as a clip counts them, from where the media of the file begins.
-        const begins = timestamp - media.audioStart;
+        const begins = timestamp - start;
         const gap = begins - at;
         // Another decoder has taken over, which can give another rate, or there was nothing for long.
         if (part && (gap > GAP || part.meter.sampleRate !== sampleRate)) close();
@@ -209,7 +293,7 @@ export class SpeechFinder implements Hearing {
           at = begins + samples / sampleRate;
         }
         if (performance.now() - since > SLICE_MS) {
-          this.part = length > 0 ? Math.min(0.99, at / length) : 0;
+          this.part = length > 0 ? share * Math.min(0.99, at / length) : 0;
           this.tell(false);
           await new Promise((resolve) => setTimeout(resolve, 0));
           since = performance.now();
@@ -225,4 +309,90 @@ export class SpeechFinder implements Hearing {
       return nothing(true);
     }
   }
+
+  /**
+   * Listen to the noise of one file, in which somebody speaks in `spans`; null when it is no longer
+   * wanted. The stretches without speech are read here, and what they are like a worker works out.
+   */
+  private async listenToNoise(assetId: ID, spans: Spans, stopped: () => boolean): Promise<Printed | null> {
+    const nothing = (again: boolean): Printed =>
+      again ? { print: NO_NOISE, retryAt: performance.now() + RETRY_MS } : { print: NO_NOISE };
+    const works = (this.works = new PrintWorks());
+    try {
+      const file = await this.open(assetId);
+      if (stopped()) return null;
+      if ('again' in file) return nothing(file.again);
+      const { places, guessed } = quietOf(spans, 0, file.length);
+      let format: { rate: number; channels: number } | null = null;
+      const under: Promise<NoisePlace[]>[] = [];
+      const made: NoisePlace[] = [];
+      for (const [i, quiet] of places.entries()) {
+        const heard: Quiet = [];
+        const sound: Float32Array<ArrayBuffer>[][] = [];
+        for (const [from, to] of quiet) {
+          const got = await stretch(file.sound, file.start + from, file.start + to);
+          if (stopped()) return null;
+          // Of a file that changes its format on the way, the print is of what it has first.
+          if (!got || (format && (got.rate !== format.rate || got.channels.length !== format.channels)))
+            continue;
+          format ??= { rate: got.rate, channels: got.channels.length };
+          heard.push([from, to]);
+          sound.push(got.channels);
+        }
+        if (format && sound.length) under.push(works.of(heard, sound, format.rate, guessed));
+        while (under.length > PRINTS_AHEAD) made.push(...(await under.shift()!));
+        this.part = SPEECH_PART + (1 - SPEECH_PART) * ((i + 1) / (places.length + 1));
+        this.tell(false);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        if (stopped()) return null;
+      }
+      for (const place of under) made.push(...(await place));
+      if (stopped()) return null;
+      return { print: format && made.length ? { ...format, places: made, guessed } : NO_NOISE };
+    } catch (err) {
+      if (stopped()) return null;
+      console.warn(`[audio] ${assetId}: its noise could not be listened to`, err);
+      return nothing(true);
+    } finally {
+      works.close();
+      this.works = null;
+    }
+  }
+}
+
+/** The samples of a sound from one second to another, up to where it changes its format or has a gap; null when there are none. */
+async function stretch(
+  sound: Sounding,
+  from: number,
+  to: number,
+): Promise<{ rate: number; channels: Float32Array<ArrayBuffer>[] } | null> {
+  const parts: Float32Array[][] = [];
+  let rate = 0;
+  let next = 0;
+  let length = 0;
+  for await (const { buffer, timestamp } of sound.buffers(from, to, () => {})) {
+    const { sampleRate, numberOfChannels } = buffer;
+    if (parts.length) {
+      if (sampleRate !== rate || numberOfChannels !== parts[0].length) break;
+      if (Math.abs(timestamp - next) > 0.001) break;
+    }
+    rate = sampleRate;
+    next = timestamp + buffer.length / rate;
+    const a = Math.max(0, Math.round((from - timestamp) * rate));
+    const b = Math.min(buffer.length, Math.round((to - timestamp) * rate));
+    if (a >= b) continue;
+    parts.push(Array.from({ length: numberOfChannels }, (_, c) => buffer.getChannelData(c).subarray(a, b)));
+    length += b - a;
+  }
+  if (!length) return null;
+  const channels = parts[0].map((_, c) => {
+    const all = new Float32Array(length);
+    let at = 0;
+    for (const part of parts) {
+      all.set(part[c], at);
+      at += part[c].length;
+    }
+    return all;
+  });
+  return { rate, channels };
 }

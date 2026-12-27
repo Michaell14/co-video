@@ -1,6 +1,7 @@
 /** How loud a whole video is, before anybody has played it. */
 import {
   MixProfiler,
+  clearVoiceFiles,
   framesToSeconds,
   rootOf,
   sequenceEnd,
@@ -22,7 +23,8 @@ const CHUNK_SECONDS = 4;
  *
  * `speech` is who knows where somebody speaks; without one the files are listened to here. Aborting
  * `signal` ends it with its reason. `onProgress` hears how far it is, from 0 to 1: with listening for
- * speech, where a track goes down for that and it is not known yet, and then with measuring.
+ * speech, where a track goes down for that and it is not known yet, and to the noise under a clip with
+ * Clear voice, and then with measuring.
  * `onProblem` is told of sound that is not part of it, because its file is missing or does not decode,
  * once for each stretch that is rendered (see `renderAudioChunk`).
  */
@@ -45,11 +47,12 @@ export async function measureMix(
   const speech = o.speech ?? own!;
   try {
     const files = speechFiles(project);
-    if (!files.every((id) => speech.known(id))) {
+    const noisy = clearVoiceFiles(project);
+    if (!files.every((id) => speech.known(id)) || !noisy.every((id) => speech.knownPrint(id))) {
       const tell = (): void => o.onProgress?.(speech.progress(), 'listening');
       const off = speech.subscribe(tell);
       try {
-        const ready = speech.ready(files, o.signal);
+        const ready = speech.ready(files, o.signal, noisy);
         tell();
         await ready;
       } finally {
