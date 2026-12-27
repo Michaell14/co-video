@@ -211,6 +211,22 @@ describe('cutting to the beat', () => {
     ]);
   });
 
+  it('takes a caption along that lies over a gap in the pictures, though the music under it stays', () => {
+    const s = seat();
+    s.store.commit([
+      { op: 'updateClip', id: 'one', patch: { duration: 70 } },
+      { op: 'updateClip', id: 'said', patch: { start: 80, duration: 15 } },
+      { op: 'addClip', clip: clip('next', 'captions', 100, 40, { type: 'text', assetId: null }) },
+    ]);
+    // The first shot lasts twelve frames less, or thirteen, and all that comes after it is that much earlier.
+    expect(cutToBeat(s, { clips: ['one'], every: 'nearest' }).done).toBe(true);
+    const by = at(s, 'one')[1] - 70;
+    expect(by).not.toBe(0);
+    expect(at(s, 'two')).toEqual([100 + by, 200 + by]);
+    expect(at(s, 'said')).toEqual([80 + by, 95 + by]);
+    expect(at(s, 'next')).toEqual([100 + by, 140 + by]);
+  });
+
   it('leaves how loud the music is where it is, along with the music', () => {
     const s = seat();
     const volumeKeys = [

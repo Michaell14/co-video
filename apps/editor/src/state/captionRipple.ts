@@ -78,7 +78,9 @@ export function withCaptions(
     const at = end ? frame - 1 : frame;
     const on = under(at);
     const time = end ? rippledEnd(frame, spans) : rippledFrame(frame, spans);
-    if (!on || gone.has(on.id)) return { to: time, on, cut: true };
+    // Between two shots there may be music under it, which stays where it is while time goes from over it.
+    const stays = on?.type === 'audio' && !patches.has(on.id);
+    if (!on || gone.has(on.id) || stays) return { to: time, on, cut: true };
     const now: Clip = { ...on, ...patches.get(on.id) };
     if (now.duration === on.duration && sameClock(on, now))
       return { to: frame + now.start - on.start, on, cut: false };
