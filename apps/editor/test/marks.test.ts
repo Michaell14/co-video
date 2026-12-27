@@ -27,6 +27,7 @@ import {
   roomAt,
   type Rippled,
 } from '../src/state/edits';
+import { commitEdits, withMarkers } from '../src/state/follow';
 import { enterSequence, leaveSequence } from '../src/state/sequences';
 import { useUI } from '../src/state/ui';
 import { setTimelineWidth } from '../src/state/view';
@@ -195,7 +196,12 @@ describe('marks under a ripple', () => {
   it('are not moved by an edit that changes nothing, and not by an undo of an older step', () => {
     const store = storeOf(plain());
     const player = open(store);
+    // Worked out before, and somebody else has done it by the time it is committed.
+    const late = withMarkers(store.get(), rippleDeleteClips(store.get(), ['a']));
     shorten();
+    player.range = marks(150, 160);
+    commitEdits(currentSession()!, late);
+    expect(player.range).toEqual(marks(150, 160));
     player.range = marks(140, 260);
     ui().set({ selection: [] });
     cmd.undo();
@@ -259,6 +265,54 @@ describe('the rule for the marks', () => {
     }
     return out;
   };
+
+  /** Shots on V1 from one frame to another, and the marks after what `ripple` does to them. */
+  const after =
+    (...shots: [number, number][]) =>
+    (ripple: (p: Project, ids: string[]) => Rippled, from: number | null, to: number | null) => {
+      const track = makeTrack('video', 0);
+      const clips = shots.map(([start, end]) =>
+        makeClip('video', track.id, { assetId: 'a', start, duration: end - start }),
+      );
+      const p = applyEdits(emptyProject(), [
+        { op: 'addAsset', asset: { ...plain().assets.outer, id: 'a' } },
+        { op: 'addTrack', track },
+        ...clips.map((clip) => ({ op: 'addClip', clip }) as const),
+      ]);
+      const r = ripple(
+        p,
+        clips.map((c) => c.id),
+      );
+      return rangeFollower(p, r.edits, r.spans)(marks(from, to));
+    };
+
+  it('keeps an end in empty time beside the shots in the range, and out of those that are not', () => {
+    const film = after([0, 100], [110, 200], [210, 300]);
+    const close = (at: number) => (p: Project) => closeGapAt(p, at);
+    const room = (at: number) => (p: Project) => roomAt(p, at, 50);
+    // The gap in front of the range closes: the range begins where the shot does, also from its first frame.
+    expect(film(close(105), 105, 150)).toEqual(marks(100, 140));
+    expect(film(close(105), 100, 150)).toEqual(marks(100, 140));
+    expect(film(close(105), 102, null)).toEqual(marks(100, null));
+    // The gap behind it closes: the shot that comes nearer stays out.
+    expect(film(close(205), 50, 205)).toEqual(marks(50, 200));
+    expect(film(close(205), 50, 210)).toEqual(marks(50, 200));
+    // What is put in beyond the shots of the range moves neither of its ends away from them.
+    expect(film(room(100), 100, 200)).toEqual(marks(150, 250));
+    expect(film(room(205), 50, 210)).toEqual(marks(50, 210));
+    expect(after([0, 100], [100, 200])(room(100), 50, 100)).toEqual(marks(50, 100));
+    // And no range begins before the timeline does.
+    expect(after([10, 100])(close(5), 5, 50)).toEqual(marks(0, 40));
+  });
+
+  it('is gone with the last of what was marked, also where only one end is', () => {
+    const film = after([0, 100], [110, 200]);
+    const first = (p: Project, [id]: string[]) => rippleDeleteClips(p, [id]);
+    expect(film(first, 20, 80)).toBeNull();
+    expect(film(first, null, 80)).toBeNull();
+    expect(film(first, null, 150)).toEqual(marks(null, 50));
+    expect(film(first, 20, null)).toEqual(marks(0, null));
+  });
 
   it('keeps the pictures that were marked in the range, and no others', () => {
     let seed = 3;

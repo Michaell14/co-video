@@ -227,7 +227,7 @@ export function rangeFollower(p: Project, edits: readonly Edit[], spans: readonl
     }
     start = start && Math.max(0, start);
     end = end && Math.max(0, end);
-    return start !== null && end !== null && end <= start ? null : { in: start, out: end };
+    return end !== null && end <= (start ?? 0) ? null : { in: start, out: end };
   };
 }
 

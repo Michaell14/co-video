@@ -345,6 +345,9 @@ describe('commands that go by the open timeline', () => {
     player.frame = 100;
     cmd.markOut();
     expect(stretch()).toEqual({ in: 0, out: 101 });
+    player.frame = 199;
+    cmd.markOut();
+    expect(stretch()).toEqual({ in: 0, out: 200 });
   });
 
   it('begin on frame 0 on the main timeline, whatever stands on it', () => {
