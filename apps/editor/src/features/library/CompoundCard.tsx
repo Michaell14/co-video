@@ -5,9 +5,11 @@ import { formatClock, framesToSeconds, sequenceSpan, type Clip, type ID } from '
 import { useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { usesOf } from '../../state/sequences';
+import { whyNoEdit } from '../../state/why';
 import { cx, openContextMenu, tip } from '../../ui/core';
 import { beginDrag } from '../../ui/dnd';
 import { usingKeyboard } from '../../ui/layers';
+import { editEntry } from '../timeline/access';
 import { renameCompound } from '../timeline/renameCompound';
 import { posterOf, timesUsed, usesText } from './compounds';
 
@@ -104,28 +106,29 @@ export const CompoundCard = memo(function CompoundCard({
       onContextMenu={(e) => {
         onPick(seq);
         const card = e.currentTarget;
+        const edit = editEntry(whyNoEdit(session.getMeta()));
         openContextMenu(e, [
           !open && { label: 'Open', onSelect: () => cmd.openSequence(seq) },
-          mayEdit && {
+          edit({
             label: 'Add at the playhead',
             onSelect: () => cmd.addCompound(seq),
-          },
-          mayEdit && 'separator',
-          mayEdit && { label: 'Rename…', onSelect: () => renameCompound(seq) },
-          mayEdit && {
+          }),
+          'separator',
+          edit({ label: 'Rename…', onSelect: () => renameCompound(seq) }),
+          edit({
             label: 'Duplicate',
             onSelect: () => {
               const copy = cmd.duplicateSequence(seq);
               if (copy) onCopied(copy);
             },
-          },
-          mayEdit && 'separator',
-          mayEdit && {
+          }),
+          'separator',
+          edit({
             // It asks first when a clip shows it, be that one inside another that is not used itself.
             label: usesOf(session.store.get(), seq, session.store.hiddenClips()) ? 'Delete…' : 'Delete',
             danger: true,
             onSelect: () => void removeCompound(seq, card),
-          },
+          }),
         ]);
       }}
     >

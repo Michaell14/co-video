@@ -140,6 +140,19 @@
     background: GrayText;
   }
 
+  /*
+   * The system leaves an icon the colour that the page has given it, and that one is for a dark ground:
+   * the tick of a menu was lime on white. As the words beside it, it is in the colour of the text.
+   */
+  .menu-item:not(:focus, [data-active='true'], [aria-disabled='true'])
+    :is(.menu-item__check svg, .menu-item__more),
+  .toast[data-kind] svg,
+  .select:not(:disabled, [aria-disabled='true']) svg,
+  .home__side .btn svg,
+  .home__empty svg {
+    color: CanvasText;
+  }
+
   /* What a colour is about, and pictures, keep their own. */
   .swatch,
   .swatch-btn,

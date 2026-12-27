@@ -383,6 +383,7 @@ export function TopBar() {
             {
               label: 'Import media…',
               keys: 'mod+i',
+              off: refused,
               onSelect: () => void cmd.importMedia(),
             },
             {

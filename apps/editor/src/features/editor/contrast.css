@@ -40,6 +40,17 @@
   .topbar__sep {
     background: CanvasText;
   }
+  .section__chev {
+    color: CanvasText;
+  }
+  .fx__tick {
+    background: Highlight;
+    color: HighlightText;
+  }
+  /* In a low track it lies on the edge of the buttons, which has no other ground there. */
+  .th__meter {
+    background: transparent;
+  }
 
   /* On and off, in the words of the buttons that say it with a colour alone. */
   .th__mute--on,

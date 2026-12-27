@@ -74,6 +74,7 @@ import { beginDrag, useDrag } from '../../ui/dnd';
 import { handFocus } from '../../ui/layers';
 import { usePlace } from '../editor/places';
 import { onTabListKey } from '../editor/tabs';
+import { editEntry } from '../timeline/access';
 import type { TimelineMedia } from '../timeline/mediaCache';
 import { holds } from '../search/find';
 import { NoMatch } from '../search/NoMatch';
@@ -813,23 +814,25 @@ const AssetCard = memo(function AssetCard({
         // The menu is about what is selected. Asked for on a card outside the selection, it is
         // about that card, which becomes the selection.
         if (!selected) pool.pick(asset.id, 'only');
+        const edit = editEntry(whyNoEdit(session.getMeta()));
         const ids = pool.carried(asset.id);
         if (ids.length > 1) {
           const files = placed();
           openContextMenu(e, [
-            files.length > 0 && {
-              label:
-                files.length > 1
-                  ? `Add ${files.length} files to timeline`
-                  : `Add ${files[0].name} to timeline`,
-              onSelect: add,
-            },
+            files.length > 0 &&
+              edit({
+                label:
+                  files.length > 1
+                    ? `Add ${files.length} files to timeline`
+                    : `Add ${files[0].name} to timeline`,
+                onSelect: add,
+              }),
             files.length > 0 && 'separator',
-            {
+            edit({
               label: `Remove ${ids.length} files…`,
               danger: true,
               onSelect: () => void mayRemove(ids).then((ok) => ok && removeAssets(ids)),
-            },
+            }),
           ]);
           return;
         }
@@ -839,9 +842,11 @@ const AssetCard = memo(function AssetCard({
         const target =
           asset.kind !== 'lut' && session.canEdit ? replaceTarget(project, useUI.getState().selection) : null;
         openContextMenu(e, [
-          asset.kind === 'lut'
-            ? { label: 'Apply to selected clips', onSelect: () => cmd.applyLut(asset.id) }
-            : { label: 'Add to timeline', onSelect: () => cmd.addAsset(asset) },
+          edit(
+            asset.kind === 'lut'
+              ? { label: 'Apply to selected clips', onSelect: () => cmd.applyLut(asset.id) }
+              : { label: 'Add to timeline', onSelect: () => cmd.addAsset(asset) },
+          ),
           target !== null && project.clips[target].assetId !== asset.id
             ? {
                 label: 'Replace selected clip with this',
@@ -856,21 +861,21 @@ const AssetCard = memo(function AssetCard({
               }
             : null,
           asset.kind === 'video' && asset.hasVideo && asset.hasAudio
-            ? {
+            ? edit({
                 label: 'Add video only',
                 onSelect: () => cmd.addAsset(asset, { only: 'video' }),
-              }
+              })
             : null,
           asset.kind === 'video' && asset.hasVideo && asset.hasAudio
-            ? {
+            ? edit({
                 label: 'Add audio only',
                 onSelect: () => cmd.addAsset(asset, { only: 'audio' }),
-              }
+              })
             : null,
-          {
+          edit({
             label: available ? 'Replace media…' : 'Relink media…',
             onSelect: () => void cmd.replaceMedia(asset.id),
-          },
+          }),
           status.transferError
             ? {
                 label: status.partUnread ? 'Try again' : asset.uploaded ? 'Retry download' : 'Retry upload',
@@ -893,11 +898,11 @@ const AssetCard = memo(function AssetCard({
                     }
                   : null,
           'separator',
-          {
+          edit({
             label: used ? 'Remove (and its clips)' : 'Remove from project',
             danger: true,
             onSelect: () => removeAssets([asset.id]),
-          },
+          }),
         ]);
       }}
     >

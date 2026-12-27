@@ -431,6 +431,9 @@ test('whoever may only look reads the whole menu, and why most of it is off', as
   await expect(menuEntry(other.page, /^Copy/)).toBeEnabled();
   await expect(await submenu(other.page, 'Find and mark')).toBeVisible();
   await close(other.page);
+  await other.page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await expect(menuEntry(other.page, /^Import media/)).toHaveAttribute('aria-description', why);
+  await close(other.page);
   // The same words on the buttons.
   await other.page.getByRole('button', { name: 'Undo', exact: true }).hover();
   await expect(other.page.locator('.tooltip')).toHaveText(`Undo${why}`);

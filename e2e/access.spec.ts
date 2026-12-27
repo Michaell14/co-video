@@ -733,6 +733,18 @@ for (const colorScheme of ['dark', 'light'] as const)
       expect(page.locator(selector).first(), selector).toHaveCSS('forced-color-adjust', 'none');
     for (const content of ['.clip', '.marker', '.asset__thumb', '.avatar', '.viewer__stage'])
       await kept(content);
+    // An icon that stands beside words is in their colour, whichever ground the theme has.
+    const asText = async (icon: string) =>
+      expect(page.locator(icon).first(), icon).toHaveCSS(
+        'color',
+        await page.evaluate(() => getComputedStyle(document.querySelector('.panel')!).color),
+      );
+    await button('Viewer zoom').click();
+    await page.mouse.move(683, 200);
+    await asText('.menu-item__check svg');
+    await page.keyboard.press('Escape');
+    await asText('.section__chev');
+    await asText('.dock .select svg');
 
     await button('Audio').click();
     const cap = page.locator('.strip .fader__cap').first();
