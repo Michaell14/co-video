@@ -15,6 +15,7 @@ const FIRST_VISIT = {
   limiterTold: {},
   trackLines: {},
   panels: {},
+  headerWidth: null,
   fullHeight: true,
   laneHeights: {},
   scopes: { waveform: true, parade: true, vectorscope: true, histogram: false },
@@ -42,6 +43,7 @@ describe('stored interface preferences', () => {
       limiterTold: { 'p-1': true },
       trackLines: { a1: true },
       panels: { 'edit-left': 412.5, 'color-tall-left': 280, 'viewer-stack': 300, timeline: 512 },
+      headerWidth: 212,
       fullHeight: false,
       laneHeights: { q7Yb2mXw0eRt5uIo9pLk: { a1B2c3D4e5F6: 96, g7H8i9J0k1L2: 26 }, second: { v1: 220 } },
       scopes: { waveform: false, parade: true, vectorscope: false, histogram: true },
@@ -61,6 +63,11 @@ describe('stored interface preferences', () => {
     for (const bad of ['null', '"wide"', '[400, 300]', '7']) {
       expect(readPrefs(`{"panels": ${bad}}`).panels, bad).toEqual({});
     }
+  });
+
+  it('leave out a width for the names of the tracks that nobody can have set', () => {
+    for (const bad of ['null', '"200"', '100', '900', '1e999', '{}'])
+      expect(readPrefs(`{"headerWidth": ${bad}}`).headerWidth, bad).toBe(null);
   });
 
   it('take over the sizes of a version that had three of them, and of those only what was moved', () => {

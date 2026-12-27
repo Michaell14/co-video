@@ -1,5 +1,7 @@
 import {
+  clamp,
   clipsOnTrack,
+  DEFAULT_TRACK_HEIGHT,
   displayTracks,
   trackLabel,
   type Clip,
@@ -8,13 +10,24 @@ import {
   type Track,
 } from '@tandem/core';
 
-export const HEADER_W = 156;
 export const RULER_H = 30;
 export const LANE_GAP = 2;
 /** Extra space between the video and audio groups. */
 export const GROUP_GAP = 8;
-/** Empty room under the last lane, for dropping below it and for dragging a clip out past it. */
+const LANES_TOP = 4;
+/**
+ * Empty room under the last lane, for dropping below it and for dragging a clip out past it. Where all the
+ * lanes are in view it is what is left there, and nothing scrolls for the sake of it.
+ */
 export const LANES_TAIL = 24;
+/** What lanes that suit the window leave under them. */
+const LANES_FOOT = 8;
+/** The height of a track without a clip, where there is little room. */
+const EMPTY_LANE = 28;
+/** How far a track goes with the room there is, as a part of its usual height. */
+const [LEAST, MOST] = [0.66, 1.6];
+/** A track that is this high has its name on a line of its own, over its buttons. */
+export const TWO_LINES_FROM = 42;
 export const LABEL_H = 17;
 /** How much of a clip's colour its label strip keeps; the rest is black, so the name reads on it. */
 export const LABEL_TINT = 0.62;
@@ -38,16 +51,84 @@ export interface Lane {
   height: number;
 }
 
+type Heights = Readonly<Record<ID, number>>;
+
+/** The height that was asked for: the project's, or that of somebody who may not change it. */
+const asked = (track: Track, own: Heights | null | undefined): number => own?.[track.id] ?? track.height;
+
+/** Whether nobody has given the track a height: then it has the one that suits the window. */
+export const suitsWindow = (track: Track, own?: Heights | null): boolean =>
+  asked(track, own) === DEFAULT_TRACK_HEIGHT[track.kind];
+
 /**
- * Vertical layout of track lanes, top to bottom as displayed. A track named in `heights` is drawn
- * at that height instead of its own: the view of someone who cannot change the track itself.
+ * How high the tracks are drawn in a timeline that has `body` pixels for them. Those that nobody has
+ * given a height share what the others leave: up to 1.6 times the usual where there is room, and down
+ * to two thirds of it, or to a stripe for a track without a clip, where there is not. It goes in steps
+ * of 2 pixels, so that not every pixel of a splitter draws all clips again. Nothing of it is written
+ * to the project.
+ *
+ * `own` are the heights somebody who may not change the project has set for themselves. `held` are
+ * those that were drawn when somebody took hold of an edge: until they let go no other lane moves.
+ */
+export function laneHeights(
+  project: Project,
+  body: number,
+  own?: Heights | null,
+  held?: Heights | null,
+): Record<ID, number> {
+  const tracks = displayTracks(project);
+  const usual = (t: Track): number => DEFAULT_TRACK_HEIGHT[t.kind];
+  const sum = (list: readonly Track[], high: (t: Track) => number): number =>
+    list.reduce((all, t) => all + high(t), 0);
+  const even = (n: number): number => 2 * Math.floor(n / 2);
+  const free = tracks.filter((t) => suitsWindow(t, own));
+  const set = tracks.filter((t) => !free.includes(t));
+  const groups = new Set(tracks.map((t) => t.kind)).size;
+  const room =
+    body -
+    LANES_TOP -
+    LANES_FOOT -
+    (groups - 1) * GROUP_GAP -
+    tracks.length * LANE_GAP -
+    sum(set, (t) => asked(t, own));
+
+  const part = room / Math.max(1, sum(free, usual));
+  let high = (t: Track): number => even(usual(t) * Math.min(part, MOST));
+  if (part < 1) {
+    const empty = free.filter((t) => !clipsOnTrack(project, t.id).length);
+    const full = free.filter((t) => !empty.includes(t));
+    const all = Math.max(1, sum(full, usual));
+    const least = clamp((room - EMPTY_LANE * empty.length) / all, LEAST, 1);
+    // What the tracks with clips do not need goes to the empty ones: a new project has nothing but those.
+    const left = (low: readonly Track[]): number =>
+      (room - sum(full, usual) - EMPTY_LANE * low.length) /
+      Math.max(
+        1,
+        sum(
+          empty.filter((t) => !low.includes(t)),
+          usual,
+        ),
+      );
+    const share = least < 1 ? 0 : left(empty.filter((t) => usual(t) * left([]) < EMPTY_LANE));
+    high = (t) =>
+      empty.includes(t) ? Math.max(EMPTY_LANE, even(usual(t) * Math.min(1, share))) : even(usual(t) * least);
+  }
+  return Object.fromEntries(
+    tracks.map((t) => [t.id, free.includes(t) ? (held?.[t.id] ?? high(t)) : asked(t, own)]),
+  );
+}
+
+/**
+ * Vertical layout of track lanes, top to bottom as displayed, each at its height in `heights` or at
+ * the one the project gives it. `body` is what there is to see them in.
  */
 export function layoutLanes(
   project: Project,
-  heights?: Readonly<Record<ID, number>> | null,
+  heights?: Heights | null,
+  body = 0,
 ): { lanes: Lane[]; height: number } {
   const lanes: Lane[] = [];
-  let y = 4;
+  let y = LANES_TOP;
   let prevKind: string | null = null;
   for (const track of displayTracks(project)) {
     if (prevKind && prevKind !== track.kind) y += GROUP_GAP;
@@ -56,7 +137,8 @@ export function layoutLanes(
     y += height + LANE_GAP;
     prevKind = track.kind;
   }
-  return { lanes, height: y + LANES_TAIL };
+  const all = y + LANES_TAIL;
+  return { lanes, height: y <= body ? Math.min(all, body) : all };
 }
 
 export function laneAt(lanes: Lane[], y: number): Lane | null {

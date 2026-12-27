@@ -113,7 +113,7 @@ test.describe('timeline', () => {
       'Import media, then drag it here — or press T to start with a title.',
     ]);
 
-    // Renaming a track: the old name is selected, Escape leaves it as it was, Enter stores the new one.
+    // Renaming a track: its place stands there until it has a name, Escape leaves it as it was, Enter stores the new one.
     const names = () =>
       page.evaluate(() =>
         (Object.values((window as any).tandem.session.store.get().tracks) as any[])
@@ -125,9 +125,10 @@ test.describe('timeline', () => {
     await menuItem(page, 'Rename').click();
     const field = page.getByLabel('Track name');
     await expect(field).toBeFocused();
+    await expect(field).toHaveAttribute('placeholder', 'V2');
     expect(
       await field.evaluate((el: HTMLInputElement) => [el.value, el.selectionStart, el.selectionEnd]),
-    ).toEqual(['V2', 0, 2]);
+    ).toEqual(['', 0, 0]);
     await page.keyboard.type('Oops');
     await page.keyboard.press('Escape');
     await expect(field).toHaveCount(0);
@@ -2662,7 +2663,7 @@ test.describe('timeline: keyboard, drops and marks', () => {
       .first()
       .click({ button: 'right', position: { x: 60, y: 30 } });
     await expect(menuItem(guest, 'Rename')).toBeDisabled();
-    expect(await entries()).toEqual(['Export captions from this track']);
+    expect(await entries()).toEqual(['Height', 'Export captions from this track']);
     await guest.keyboard.press('Escape');
     const empty = await laneBox(guest, 'A2');
     await guest.mouse.click(empty.x + 300, empty.y + empty.height / 2, { button: 'right' });

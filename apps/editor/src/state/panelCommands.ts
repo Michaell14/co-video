@@ -71,7 +71,7 @@ export function panelCommands(session: () => Session | null) {
 
     /** Forget every size that was set by hand. */
     resetPanels(): void {
-      ui().set({ panels: {} });
+      ui().set({ panels: {}, headerWidth: null });
       toast('The panels are back to the sizes that suit this window.');
     },
   };

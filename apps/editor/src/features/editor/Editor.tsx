@@ -20,6 +20,7 @@ import { handleKeyUp, releaseKeys } from '../../state/held';
 import { handleKey } from '../../state/shortcuts';
 import { useUI, type Workspace as WorkspaceName } from '../../state/ui';
 import { Button, tip } from '../../ui/core';
+import { Resizer } from '../../ui/Resizer';
 import { ColorPanel } from '../color/ColorPanel';
 import { Scopes } from '../color/Scopes';
 import { VersionsDialog, ProfileDialog } from '../collab/Dialogs';
@@ -270,7 +271,7 @@ function Panels() {
       <Resizer
         key={which}
         axis={upright ? 'y' : 'x'}
-        at={which}
+        area={which[0]}
         after={grows === 1}
         label={splitterName(which, a, workspace)}
         size={a[which]}
@@ -513,122 +514,4 @@ function useViewport(): { win: Size; visible: number; resizing: boolean } {
     };
   }, []);
   return state;
-}
-
-/** How far one press of an arrow key moves a splitter, in pixels; ten times as far with Shift. */
-const SPLITTER_STEP = 16;
-
-function Resizer({
-  axis,
-  at,
-  after,
-  label,
-  size,
-  limits,
-  grows,
-  onDrag,
-  onReset,
-}: {
-  axis: 'x' | 'y';
-  /** The panel it sizes, and whether it stands after that panel or before it. */
-  at: Splitter;
-  after: boolean;
-  label: string;
-  /** The size of the panel the splitter sizes, and how small and large it can be in this window. */
-  size: number;
-  limits: readonly [min: number, max: number];
-  /** Whether the panel grows (1) or shrinks (-1) as the splitter moves right or down. */
-  grows: 1 | -1;
-  /** Moves the panel edge by up to `delta` pixels and returns how far it went. */
-  onDrag: (delta: number) => number;
-  /** Takes back the size it was given: the panel gets the one that suits the window. */
-  onReset: () => void;
-}) {
-  const [least, most] = limits;
-  const last = useRef(0);
-  const name = tip('Drag to resize. Double-click for the size that suits the window.');
-  const [active, setActive] = useState(false);
-  /**
-   * The distance a key moves the splitter. The arrows along its axis move it a step, Page Up and
-   * Page Down change the panel by a tenth of its range, Home and End make it as small and as
-   * large as it goes: the keys of a slider, on the size of the panel.
-   */
-  const keyed = (key: string, shift: boolean): number | undefined => {
-    const [back, on] = axis === 'x' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
-    const step = SPLITTER_STEP * (shift ? 10 : 1);
-    const page = (most - least) / 10;
-    const all = most - least;
-    switch (key) {
-      case back:
-        return -step;
-      case on:
-        return step;
-      case 'PageUp':
-        return grows * page;
-      case 'PageDown':
-        return -grows * page;
-      case 'Home':
-        return -grows * all;
-      case 'End':
-        return grows * all;
-      default:
-        return undefined;
-    }
-  };
-  return (
-    <div
-      className={`resizer resizer--${axis}`}
-      data-active={active}
-      data-after={after || undefined}
-      style={{ gridArea: at[0] }}
-      role="separator"
-      tabIndex={0}
-      aria-label={label}
-      aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'}
-      aria-valuemin={least}
-      aria-valuemax={most}
-      aria-valuenow={Math.round(size)}
-      aria-valuetext={`${Math.round(size)} pixels`}
-      onMouseDown={(e) => {
-        // A drag does not leave the keyboard on the splitter, where the arrow keys would go on
-        // sizing the panel for someone who means them for the playhead. Focus goes where a press
-        // on any other gap between panels would send it: nowhere.
-        e.preventDefault();
-        (document.activeElement as HTMLElement | null)?.blur();
-      }}
-      onKeyDown={(e) => {
-        if (e.ctrlKey || e.metaKey || e.altKey) return;
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          e.stopPropagation();
-          onReset();
-          return;
-        }
-        const delta = keyed(e.key, e.shiftKey);
-        if (delta === undefined) return;
-        e.preventDefault();
-        e.stopPropagation();
-        onDrag(delta);
-      }}
-      onDoubleClick={onReset}
-      {...name}
-      onPointerDown={(e) => {
-        name.onPointerDown();
-        e.currentTarget.setPointerCapture(e.pointerId);
-        last.current = axis === 'x' ? e.clientX : e.clientY;
-        setActive(true);
-      }}
-      onPointerMove={(e) => {
-        if (!active) return;
-        const cur = axis === 'x' ? e.clientX : e.clientY;
-        // Only the distance the edge really went counts as covered. A pointer that has overshot a
-        // limit then has to come all the way back to the splitter before it moves again.
-        if (cur !== last.current) last.current += onDrag(cur - last.current);
-      }}
-      onPointerUp={(e) => {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-        setActive(false);
-      }}
-    />
-  );
 }

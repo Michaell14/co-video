@@ -5,6 +5,8 @@ import {
   FIT_PAD,
   GAP,
   gridOf,
+  headerLimits,
+  headerWidth,
   oldPanels,
   panelKey,
   readPanels,
@@ -253,6 +255,19 @@ describe('the sizes an older version has stored', () => {
     });
     expect(oldPanels({ rightWidth: 380 })).toEqual({ 'edit-right': 380, 'audio-right': 380 });
     expect(oldPanels({ leftWidth: 'wide', rightWidth: null, timelineHeight: -4 })).toEqual({});
+  });
+});
+
+describe('the names of the tracks', () => {
+  it('have the width that suits the window until somebody sets one', () => {
+    expect([2560, 1440, 1280].map((w) => headerWidth(w, null))).toEqual([184, 184, 184]);
+    expect([1279, 1024, 720].map((w) => headerWidth(w, null))).toEqual([148, 148, 148]);
+    expect(headerWidth(1440, 260)).toBe(260);
+    // They take no more than two fifths of a small window, and no less than their buttons need.
+    expect(headerLimits(1440)).toEqual([132, 320]);
+    expect(headerLimits(640)).toEqual([132, 256]);
+    expect(headerWidth(640, 320)).toBe(256);
+    expect(headerWidth(300, null)).toBe(132);
   });
 });
 

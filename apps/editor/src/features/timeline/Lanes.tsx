@@ -396,6 +396,8 @@ type Drag =
 
 interface Props {
   lanes: Lane[];
+  /** How high the tracks of the stored project are drawn, or null before the timeline has a height. */
+  heights: Readonly<Record<ID, number>> | null;
   height: number;
   width: number;
   live: Project;
@@ -557,7 +559,7 @@ const writes = (d: Drag): boolean => d.kind === 'fade' || d.kind === 'trans' || 
 /** The compound clips that are open, one inside the other, by their sequences. */
 const wayIn = (): ID[] => useUI.getState().seqPath.map((level) => level.seq);
 
-export function Lanes({ lanes, height, width, live }: Props) {
+export function Lanes({ lanes, heights, height, width, live }: Props) {
   const session = useSession();
   const editable = useCanEdit();
   const ppf = useUI((s) => s.ppf);
@@ -937,7 +939,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     // read against the lanes of the project as committed, not as previewed: a track this drag
     // opens pushes the lanes of the preview along, and they must not slide under the pointer.
     const kind = trackKindFor(anchor.type);
-    const baseLanes = layoutLanes(base).lanes;
+    const baseLanes = layoutLanes(base, heights).lanes;
     const kindLanes = baseLanes.filter((l) => l.track.kind === kind);
     const y = laneY(e.clientY);
     const first = kindLanes[0];
@@ -1998,7 +2000,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     // As in a move, the pointer is read against the lanes of the project as committed. A track
     // the plan opens moves the lanes of the preview, and a plan that followed them would change
     // under a pointer that has not moved: an overwrite of whichever lane slid there.
-    const committed = layoutLanes(p).lanes;
+    const committed = layoutLanes(p, heights).lanes;
     const lane = laneAt(committed, laneY(y));
     // So is the clip under it. The clips on the page are those of the preview: where the plan
     // before this one cuts into a clip, what it would drop lies over that part of the clip, and

@@ -11,7 +11,7 @@ import type {
   Mask,
   Project,
 } from '@tandem/core';
-import { oldPanels, readPanels, type Panels } from '../features/editor/arrange';
+import { oldPanels, readHeaderWidth, readPanels, type Panels } from '../features/editor/arrange';
 import type { DockTab } from '../features/editor/dockTabs';
 import type { RowName } from './rows';
 import type { HeldPoint } from './trackPoints';
@@ -166,6 +166,8 @@ export interface UIState {
   librarySearch: string;
   /** The sizes this person has given the panels, by `panelKey`. What is not in it comes from the window. */
   panels: Panels;
+  /** The width of the column with the names of the tracks, where somebody has set one. */
+  headerWidth: number | null;
   /** An upright film gets the whole height of the window. */
   fullHeight: boolean;
   /** The tab of the right-hand column that was opened last; null until one was. */
@@ -263,6 +265,7 @@ export type Prefs = Pick<
   | 'pasteParts'
   | 'poolSort'
   | 'panels'
+  | 'headerWidth'
   | 'fullHeight'
   | 'laneHeights'
   | 'scopes'
@@ -420,6 +423,7 @@ export function readPrefs(stored: string | null): Prefs {
     poolSort: POOL_SORTS.find((by) => by === raw.poolSort) ?? 'added',
     // An older version kept three sizes, one of them for all workspaces.
     panels: isRecord(raw.panels) ? readPanels(raw.panels) : oldPanels(raw),
+    headerWidth: readHeaderWidth(raw.headerWidth),
     fullHeight: flag(raw.fullHeight, true),
     laneHeights: readLaneHeights(raw.laneHeights),
     stepSound: flag(raw.stepSound, true),
@@ -480,6 +484,7 @@ export const useUI = create<UIState>((set, get) => ({
   libraryTab: 'media',
   librarySearch: '',
   panels: persisted.panels,
+  headerWidth: persisted.headerWidth,
   fullHeight: persisted.fullHeight,
   dock: null,
   dockFolded: false,
@@ -563,6 +568,7 @@ useUI.subscribe((s) => {
           partsOffered: ATTRIBUTE_PARTS,
           poolSort: s.poolSort,
           panels: s.panels,
+          headerWidth: s.headerWidth,
           fullHeight: s.fullHeight,
           laneHeights: laneHeightsToStore(knownHeights, s.laneHeights, stored),
           scopes: s.scopes,

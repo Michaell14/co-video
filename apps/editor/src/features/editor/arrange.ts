@@ -49,6 +49,8 @@ const STACK_TO = 0.85;
 /** In `two` an upright film gets the whole height only where the timeline beside it stays wide enough. */
 const HIGH_FROM = 1.3;
 const VIEWER_MIN = 340;
+/** From here on there is room for a name of some length beside the clips. */
+const HEADER_WIDE_FROM = 1280;
 /** And in a small window, or beside a high film whose picture is narrow. */
 const VIEWER_LEAST = 300;
 const PICTURE_MIN = 110;
@@ -121,6 +123,22 @@ export function standsOf(win: Size, film: Size, phone: boolean, fullHeight: bool
   );
   return over > 1.1 * beside ? 'stack' : form;
 }
+
+/** How wide the column with the names of the tracks can be made. */
+export const HEADER_LIMITS: Range = [132, 320];
+/** The most of the window it takes. */
+const HEADER_MOST = 0.4;
+/** The width somebody has set, as far as what is stored can be trusted. */
+export const readHeaderWidth = (raw: unknown): number | null =>
+  typeof raw === 'number' && raw >= HEADER_LIMITS[0] && raw <= HEADER_LIMITS[1] ? raw : null;
+/** The room there is for it in a window that is `width` wide. */
+export const headerLimits = (width: number): Range => [
+  HEADER_LIMITS[0],
+  Math.max(HEADER_LIMITS[0], Math.min(HEADER_LIMITS[1], Math.round(HEADER_MOST * width))),
+];
+/** The width of that column: the one that was `set` for it, or the one that suits the window. */
+export const headerWidth = (width: number, set: number | null): number =>
+  px(set ?? (width >= HEADER_WIDE_FROM ? 184 : 148), headerLimits(width));
 
 /** Whether an upright film stands elsewhere when it is given the whole height of this window. */
 export const canBeWhole = (win: Size, film: Size, phone: boolean): boolean =>

@@ -95,7 +95,7 @@ async function manyTracks(page: Page): Promise<void> {
       Object.values(t.session.store.get().tracks as Record<string, { kind: string }>).filter(
         (k) => k.kind === 'video',
       ).length;
-    while (has() < 7) t.cmd.addTrack('video');
+    while (has() < 9) t.cmd.addTrack('video');
     t.ui.getState().clearSelection();
   });
   await expect(page.locator('.lane')).not.toHaveCount(3);

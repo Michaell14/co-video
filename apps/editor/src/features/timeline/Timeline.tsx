@@ -21,14 +21,22 @@ import {
   SquareStack,
   Trash2,
   Type,
-  Volume2,
-  VolumeX,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   clamp,
+  DEFAULT_TRACK_HEIGHT,
   editPoints,
   firstMarked,
   formatTimecode,
@@ -90,7 +98,9 @@ import {
 } from '../../ui/core';
 import { useDrag } from '../../ui/dnd';
 import { CloseGap } from '../../ui/icons';
-import { handFocus } from '../../ui/layers';
+import { handFocus, usingKeyboard } from '../../ui/layers';
+import { Resizer } from '../../ui/Resizer';
+import { headerLimits, headerWidth } from '../editor/arrange';
 import { usePlace } from '../editor/places';
 import { asTheyCame } from '../library/pool';
 import { editEntry, useCanEdit, useWhyNoEdit } from './access';
@@ -100,18 +110,51 @@ import { Crumbs } from './Crumbs';
 import { EdgeScroller, timeAxis } from './edgeScroll';
 import { keptTops, topAfter } from './keptScroll';
 import { Lanes } from './Lanes';
-import { HEADER_W, LABEL_H, LABEL_TINT, layoutLanes, RULER_H, tickInterval, type Lane } from './layout';
+import {
+  LABEL_H,
+  LABEL_TINT,
+  laneHeights,
+  layoutLanes,
+  RULER_H,
+  suitsWindow,
+  tickInterval,
+  TWO_LINES_FROM,
+  type Lane,
+} from './layout';
 import { meterFall, watchLevels } from './levels';
 import { LostClips } from './LostClips';
 import type { Session } from '../../session/session';
 import './timeline.css';
 
 /** The layout constants the stylesheet needs as well, handed to it as custom properties. */
-const LAYOUT_VARS = {
-  '--tl-header-w': `${HEADER_W}px`,
-  '--tl-label-h': `${LABEL_H}px`,
-  '--tl-label-tint': `${LABEL_TINT * 100}%`,
-} as React.CSSProperties;
+const layoutVars = (headerW: number) =>
+  ({
+    '--tl-header-w': `${headerW}px`,
+    '--tl-label-h': `${LABEL_H}px`,
+    '--tl-label-tint': `${LABEL_TINT * 100}%`,
+  }) as React.CSSProperties;
+
+const onWindowResize = (fn: () => void): (() => void) => {
+  window.addEventListener('resize', fn);
+  return () => window.removeEventListener('resize', fn);
+};
+const windowWidth = (): number => window.innerWidth;
+
+/** How far an arrow key moves the edge of the track names, alone and with Shift. */
+const HEADER_STEPS = [8, 32] as const;
+
+/** The height of `el`, which is 0 before it is in the page. */
+function useHeight(el: React.RefObject<HTMLElement | null>): number {
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    const measure = () => setHeight(el.current!.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el.current!);
+    return () => observer.disconnect();
+  }, [el]);
+  return height;
+}
 
 /**
  * The projects whose timeline has been shown from end to end once, as each is when it is opened. In a
@@ -151,8 +194,31 @@ export function Timeline() {
     },
     [session, set],
   );
-  const heights = editable ? null : ownHeights;
-  const { lanes, height } = useMemo(() => layoutLanes(live, heights), [live.tracks, heights]); // eslint-disable-line react-hooks/exhaustive-deps
+  const own = editable ? null : ownHeights;
+  const body = useHeight(bodyRef);
+  /** The heights that were drawn when somebody took hold of the edge of a track: the others keep them. */
+  const [held, setHeld] = useState<Readonly<Record<ID, number>> | null>(null);
+  // By what is stored, and not by what a drag shows: no lane moves under a clip that is being carried.
+  // Compared as text, so that an edit which leaves all of them as they are draws nothing again.
+  const drawn = useProject((p) => JSON.stringify(laneHeights(p, body, own, held)));
+  const heights = useMemo(() => (body ? (JSON.parse(drawn) as Record<ID, number>) : null), [body, drawn]);
+  const { lanes, height } = useMemo(() => layoutLanes(live, heights, body), [live.tracks, heights, body]); // eslint-disable-line react-hooks/exhaustive-deps
+  const latest = useRef(heights);
+  useLayoutEffect(() => {
+    latest.current = heights;
+  }, [heights]);
+  const holdHeights = useCallback((on: boolean) => setHeld(on ? latest.current : null), []);
+  const windowW = useSyncExternalStore(onWindowResize, windowWidth);
+  const headerSet = useUI((s) => s.headerWidth);
+  const headerW = headerWidth(windowW, headerSet);
+  const vars = useMemo(() => layoutVars(headerW), [headerW]);
+  /** Moves the edge of the names by up to `delta` pixels and says how far it went. */
+  const widenHeaders = (delta: number): number => {
+    const now = headerWidth(windowW, useUI.getState().headerWidth);
+    const next = headerWidth(windowW, now + delta);
+    if (next !== now) set({ headerWidth: next });
+    return next - now;
+  };
   const end = sequenceEnd(live);
   const dragging = useUI((s) => s.preview !== null);
 
@@ -220,29 +286,41 @@ export function Timeline() {
   }, [player, width, set]);
 
   return (
-    <div className="tl" style={LAYOUT_VARS}>
+    <div className="tl" style={vars}>
       <Toolbar />
       <Crumbs />
       <div className="tl__main" ref={mainRef}>
-        <div className="tl__corner" style={{ width: HEADER_W, height: RULER_H }}>
+        <div className="tl__corner" style={{ width: headerW, height: RULER_H }}>
           <TrackAdder />
         </div>
         <div className="tl__area" ref={areaRef}>
           <Ruler width={width} settings={live.settings} markers={live.markers} inside={live.seq !== MAIN} />
         </div>
         <div className="tl__body" ref={bodyRef} onScroll={place.onScroll}>
-          <div className="tl__headers" style={{ width: HEADER_W, height }}>
+          <div className="tl__headers" style={{ width: headerW, height }}>
             {lanes.map((lane) => (
-              <TrackHeader key={lane.track.id} lane={lane} onOwnHeight={setOwnHeight} />
+              <TrackHeader key={lane.track.id} lane={lane} onOwnHeight={setOwnHeight} onHold={holdHeights} />
             ))}
           </div>
           <div className="tl__lanes">
-            <Lanes lanes={lanes} height={height} width={width} live={live} />
+            <Lanes lanes={lanes} heights={heights} height={height} width={width} live={live} />
           </div>
         </div>
-        <Shade left={HEADER_W} width={width} />
-        <Playhead left={HEADER_W} width={width} />
-        <RemotePlayheads left={HEADER_W} width={width} seq={live.seq} />
+        <Shade left={headerW} width={width} />
+        <Playhead left={headerW} width={width} />
+        <RemotePlayheads left={headerW} width={width} seq={live.seq} />
+        <Resizer
+          axis="x"
+          after={false}
+          style={{ left: headerW }}
+          label="Width of the track names"
+          size={headerW}
+          limits={headerLimits(windowW)}
+          steps={HEADER_STEPS}
+          grows={1}
+          onDrag={widenHeaders}
+          onReset={() => set({ headerWidth: null })}
+        />
         {end === 0 && live.seq === MAIN && <EmptyHint assets={live.assets} editable={editable} />}
         {end === 0 && live.seq !== MAIN && (
           <div className="tl__hint">
@@ -256,7 +334,7 @@ export function Timeline() {
         )}
         <LostClips />
       </div>
-      <Scrollbar width={width} end={end} />
+      <Scrollbar left={headerW} width={width} end={end} />
     </div>
   );
 }
@@ -1218,9 +1296,18 @@ interface TrackHeaderProps {
   lane: Lane;
   /** Sets the height the track is drawn at for someone who cannot change the track itself. */
   onOwnHeight: (id: ID, height: number) => void;
+  /** Somebody takes hold of the lower edge of a track, or lets go of it. */
+  onHold: (on: boolean) => void;
 }
 
-const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeaderProps) {
+/** The heights a track can be given by name. */
+const HEIGHTS = [
+  { label: 'Low', height: 36 },
+  { label: 'Medium', height: 72 },
+  { label: 'High', height: 120 },
+];
+
+const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight, onHold }: TrackHeaderProps) {
   const session = useSession();
   const refused = useWhyNoEdit();
   const editable = refused === null;
@@ -1233,6 +1320,31 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
   const update = (patch: Partial<Track>) => commit([{ op: 'updateTrack', id: t.id, patch }]);
   const label = lane.label;
   const resize = useRef<{ y: number; h: number } | null>(null);
+  const setHeight = (height: number, dragged = false) => {
+    if (editable) commit([{ op: 'updateTrack', id: t.id, patch: { height } }], dragged);
+    else onOwnHeight(t.id, height);
+  };
+  const ownHeights = () => (session.canEdit ? null : useUI.getState().laneHeights[session.id]);
+  const isAutomatic = () => suitsWindow(session.store.get().tracks[t.id] ?? t, ownHeights());
+  /** The usual height is the one that stands for none: the track has the one that suits the window. */
+  const letHeight = () => {
+    if (!isAutomatic()) setHeight(DEFAULT_TRACK_HEIGHT[t.kind]);
+  };
+  const root = useRef<HTMLDivElement>(null);
+  /** Where the keyboard goes when the name has been typed. A pointer leaves it nowhere, as elsewhere. */
+  const after = useRef<HTMLElement | null>(null);
+  const rename = () => {
+    if (!session.canEdit) return;
+    const active = document.activeElement;
+    after.current = usingKeyboard() && root.current!.contains(active) ? (active as HTMLElement) : null;
+    setRenaming(t.name);
+  };
+  useLayoutEffect(() => {
+    if (renaming !== null || !after.current) return;
+    after.current.focus();
+    after.current = null;
+  }, [renaming]);
+  const twoLines = lane.height >= TWO_LINES_FROM && (!!t.name || renaming !== null);
   const name = useRef<HTMLSpanElement>(null);
   /**
    * The name is a stop for Tab: the header is too narrow to show all of it. A name the keyboard is
@@ -1269,10 +1381,19 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
 
   return (
     <div
+      ref={root}
       className="th"
       data-kind={t.kind}
       data-locked={t.locked}
+      data-two={twoLines || undefined}
+      data-renaming={renaming !== null || undefined}
       style={{ top: lane.top, height: lane.height }}
+      onKeyDown={(e) => {
+        if (e.key !== 'F2' || !session.canEdit) return;
+        e.preventDefault();
+        e.stopPropagation();
+        rename();
+      }}
       onContextMenu={(e) => {
         // The header is drawn again only when its own track changes, so what the menu offers is
         // worked out from the project as it is when the menu is asked for.
@@ -1283,8 +1404,9 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
         const [up, down] = t.kind === 'video' ? ([1, -1] as const) : ([-1, 1] as const);
         const move = (dir: 1 | -1) => commit(moveTrack(session.store.get(), t.id, dir));
         const edit = editEntry(whyNoEdit(session.getMeta()));
+        const height = isAutomatic() ? null : (ownHeights()?.[t.id] ?? project.tracks[t.id]?.height);
         openContextMenu(e, [
-          edit({ label: 'Rename', onSelect: () => setRenaming(t.name || label) }),
+          edit({ label: 'Rename', onSelect: rename }),
           edit({
             label: 'Move up',
             off: !list[idx + up] && TOP_ALREADY,
@@ -1295,6 +1417,24 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
             off: !list[idx + down] && BOTTOM_ALREADY,
             onSelect: () => move(down),
           }),
+          // Also for somebody who may not edit: they set it for themselves.
+          {
+            label: 'Height',
+            items: [
+              {
+                label: 'Suits the window',
+                radio: true,
+                checked: height === null,
+                onSelect: letHeight,
+              },
+              ...HEIGHTS.map((h) => ({
+                label: h.label,
+                radio: true,
+                checked: height === h.height,
+                onSelect: () => setHeight(h.height),
+              })),
+            ],
+          },
           'separator',
           edit({ label: 'Add video track', onSelect: () => cmd.addTrack('video') }),
           edit({ label: 'Add audio track', onSelect: () => cmd.addTrack('audio') }),
@@ -1322,97 +1462,120 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
       }}
     >
       <div className="th__row">
-        <span className="th__tag mono">{label}</span>
-        {renaming !== null ? (
-          <input
-            className="th__rename"
-            autoFocus
-            aria-label="Track name"
-            value={renaming}
-            onFocus={(e) => e.target.select()}
-            onChange={(e) => setRenaming(e.target.value)}
-            onBlur={() => {
-              if (!discard.current && renaming !== (t.name || label))
-                update({ name: renaming.trim() === label ? '' : renaming.trim() });
-              discard.current = false;
-              setRenaming(null);
-            }}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === 'Escape') discard.current = true;
-              if (e.key === 'Enter' || e.key === 'Escape') (e.target as HTMLElement).blur();
-            }}
-          />
-        ) : (
+        <div className="th__title" onDoubleClick={() => renaming === null && rename()}>
           <span
-            ref={name}
-            className="th__name"
-            // A name that is cut off is a stop for Tab: the keyboard asks for the rest by resting
-            // there, as the pointer does.
-            tabIndex={stop ? 0 : undefined}
-            onBlur={measure}
-            onDoubleClick={() => session.canEdit && setRenaming(t.name || label)}
-            {...whenCut(t.name)}
+            className="th__tag mono"
+            {...(!t.name && editable && tip('Double-click to name this track.'))}
           >
-            {t.name}
+            {label}
           </span>
-        )}
-        <span style={{ flex: 1 }} />
-        {t.kind === 'video' ? (
-          <IconButton
-            small
-            label={t.hidden ? 'Show track' : 'Hide track'}
-            active={t.hidden}
-            off={refused}
-            onClick={() => update({ hidden: !t.hidden })}
-          >
-            {t.hidden ? <EyeOff /> : <Eye />}
-          </IconButton>
-        ) : (
-          <>
+          {renaming !== null ? (
+            <input
+              className="th__rename"
+              autoFocus
+              aria-label="Track name"
+              placeholder={label}
+              value={renaming}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => setRenaming(e.target.value)}
+              onBlur={() => {
+                const typed = renaming.trim();
+                // Called by its place it has no name of its own.
+                const next = typed === label ? '' : typed;
+                if (!discard.current && next !== t.name) update({ name: next });
+                discard.current = false;
+                setRenaming(null);
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                const on = e.key === 'Tab' && !e.shiftKey;
+                if (e.key === 'Escape') discard.current = true;
+                if (!on && e.key !== 'Enter' && e.key !== 'Escape') return;
+                // In a low lane the buttons make room for the field, and are there again after it.
+                if (on) {
+                  e.preventDefault();
+                  after.current = root.current!.querySelector('.th__buttons button');
+                }
+                e.currentTarget.blur();
+              }}
+            />
+          ) : (
+            <span
+              ref={name}
+              className="th__name"
+              // A name that is cut off is a stop for Tab: the keyboard asks for the rest by resting
+              // there, as the pointer does.
+              tabIndex={stop ? 0 : undefined}
+              onBlur={measure}
+              {...whenCut(t.name)}
+            >
+              {t.name}
+            </span>
+          )}
+        </div>
+        <div className="th__buttons">
+          {t.kind === 'video' ? (
             <IconButton
               small
-              label={t.muted ? 'Unmute track' : 'Mute track'}
-              active={t.muted}
-              className={cx(t.muted && 'th__mute--on')}
+              label={t.hidden ? 'Show track' : 'Hide track'}
+              active={t.hidden}
               off={refused}
-              onClick={() => update({ muted: !t.muted })}
+              onClick={() => update({ hidden: !t.hidden })}
             >
-              {t.muted ? <VolumeX /> : <Volume2 />}
+              {t.hidden ? <EyeOff /> : <Eye />}
             </IconButton>
-            <button
-              type="button"
-              className={cx('th__solo', t.solo && 'th__solo--on')}
-              onClick={() => update({ solo: !t.solo })}
-              aria-label="Solo track"
-              aria-pressed={t.solo}
-              {...tip(refused ? offTip('Solo track', refused) : 'Solo track')}
-              {...(refused && offProps(refused))}
-            >
-              S
-            </button>
-          </>
-        )}
-        <IconButton
-          small
-          label={t.locked ? 'Unlock track' : 'Lock track'}
-          active={t.locked}
-          off={refused}
-          onClick={() => update({ locked: !t.locked })}
-        >
-          {t.locked ? <Lock /> : <LockOpen />}
-        </IconButton>
+          ) : (
+            <>
+              {/* The letters of the mixer: one sign for one thing. */}
+              <button
+                type="button"
+                className={cx('th__letter', t.muted && 'th__mute--on')}
+                onClick={() => update({ muted: !t.muted })}
+                aria-label="Mute track"
+                aria-pressed={t.muted}
+                {...tip(refused ? offTip('Mute track', refused) : 'Mute track')}
+                {...(refused && offProps(refused))}
+              >
+                M
+              </button>
+              <button
+                type="button"
+                className={cx('th__letter', t.solo && 'th__solo--on')}
+                onClick={() => update({ solo: !t.solo })}
+                aria-label="Solo track"
+                aria-pressed={t.solo}
+                {...tip(refused ? offTip('Solo track', refused) : 'Solo track')}
+                {...(refused && offProps(refused))}
+              >
+                S
+              </button>
+            </>
+          )}
+          <IconButton
+            small
+            label={t.locked ? 'Unlock track' : 'Lock track'}
+            active={t.locked}
+            off={refused}
+            onClick={() => update({ locked: !t.locked })}
+          >
+            {t.locked ? <Lock /> : <LockOpen />}
+          </IconButton>
+        </div>
       </div>
-      {t.kind === 'audio' && lane.height >= 40 && (
+      {t.kind === 'audio' && (
         <div className="th__meter">
           <div ref={meter} />
         </div>
       )}
+      {/* The keyboard sets the height in the menu of the track. */}
       <div
         className="th__resize"
+        aria-hidden
+        onDoubleClick={letHeight}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
           resize.current = { y: e.clientY, h: lane.height };
+          onHold(true);
           if (editable) session.store.beginGesture();
         }}
         onPointerMove={(e) => {
@@ -1422,12 +1585,13 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
             LANE_HEIGHT.min,
             LANE_HEIGHT.max,
           );
-          if (editable) commit([{ op: 'updateTrack', id: t.id, patch: { height: h } }], true);
-          else onOwnHeight(t.id, h);
+          // A height somebody has chosen by hand is never the one that stands for none.
+          if (h !== lane.height || !isAutomatic())
+            setHeight(h === DEFAULT_TRACK_HEIGHT[t.kind] ? h + 1 : h, true);
         }}
-        onPointerUp={(e) => {
-          e.currentTarget.releasePointerCapture(e.pointerId);
+        onLostPointerCapture={() => {
           resize.current = null;
+          onHold(false);
         }}
       />
     </div>
@@ -1436,7 +1600,15 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
 
 // ──────────────────────────────────────────────────────────── scrollbar ──
 
-const Scrollbar = memo(function Scrollbar({ width, end }: { width: number; end: number }) {
+const Scrollbar = memo(function Scrollbar({
+  left,
+  width,
+  end,
+}: {
+  left: number;
+  width: number;
+  end: number;
+}) {
   const ppf = useUI((s) => s.ppf);
   const scrollX = useUI((s) => s.scrollX);
   const set = useUI((s) => s.set);
@@ -1448,7 +1620,7 @@ const Scrollbar = memo(function Scrollbar({ width, end }: { width: number; end: 
   if (total <= width + 1) return <div className="tl__scroll" />;
   return (
     <div className="tl__scroll">
-      <div style={{ width: HEADER_W, flex: 'none' }} />
+      <div style={{ width: left, flex: 'none' }} />
       <div
         className="tl__scrolltrack"
         onPointerDown={(e) => {
