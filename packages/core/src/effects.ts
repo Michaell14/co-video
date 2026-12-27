@@ -1424,7 +1424,7 @@ vec4 effect(vec2 uv) {
     id: HIDE_AREA,
     name: 'Hide an Area',
     category: 'utility',
-    description: 'Covers a face, a number plate or a password for good.',
+    description: 'Covers a face, a number plate or a password. It stays on the picture.',
     params: [
       {
         key: 'style',
