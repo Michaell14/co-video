@@ -6,6 +6,7 @@ import {
   deepEqual,
   evalKeyframes,
   fpsOf,
+  HIDE_AREA,
   isCompound,
   isLook,
   LOOK_ID,
@@ -13,6 +14,7 @@ import {
   sameRate,
   scaleKeyframes,
   type Clip,
+  type EffectInstance,
   type Keyframe,
   type Project,
 } from '@tandem/core';
@@ -187,10 +189,26 @@ export function attributePatch(
       replaced.push(isLookPath);
     }
     if (wants('effects')) {
+      // What is hidden in the picture of this clip stays hidden: whoever pastes a blur does not mean to show it.
+      const hidden = clip.effects.filter((e) => e.type === HIDE_AREA);
+      const ofOne = (id: string, moving: Keyframes): Keyframes =>
+        Object.fromEntries(
+          Object.entries(moving).flatMap(([path, keys]) =>
+            path.startsWith(`fx:${id}:`) ? [[path.split(':')[2], keys]] : [],
+          ),
+        );
+      // Nor does it need the same area twice, which every other paste would add.
+      const there = (e: EffectInstance): boolean =>
+        hidden.some(
+          (h) =>
+            deepEqual({ ...h, id: e.id }, e) &&
+            deepEqual(ofOne(h.id, clip.keyframes), ofOne(e.id, scaleKeyframes(look.keyframes, k))),
+        );
       // An effect is one of its clip: the copy gets an id of its own, and its keyframes go by that.
-      const copied = look.effects.filter((e) => !isLook(e));
+      const copied = look.effects.filter((e) => !isLook(e) && !there(e));
       const ids = new Map(copied.map((e) => [e.id, newId(8)]));
       patch.effects = [
+        ...hidden,
         ...copied.map((e) => ({ ...e, id: ids.get(e.id)! })),
         ...(patch.effects ?? clip.effects).filter(isLook),
       ];
@@ -205,7 +223,7 @@ export function attributePatch(
           e.id === id ? { ...e, params: { ...e.params, [param]: value } } : e,
         );
       });
-      replaced.push(isFxPath);
+      replaced.push((path) => isFxPath(path) && !hidden.some((e) => path.startsWith(`fx:${e.id}:`)));
     }
     if (wants('transform')) {
       Object.assign(patch, look.transform);
