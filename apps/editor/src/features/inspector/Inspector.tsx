@@ -93,6 +93,7 @@ import { beginGesture, commit, patchClips, setScale, withParts, type Parts } fro
 import { onlyCompound, usesOf } from '../../state/sequences';
 import { frameOf } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
+import { keepStretches, stretchesOf } from '../../state/stretches';
 import {
   rampGroups,
   rampLead,
@@ -1059,10 +1060,12 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
     if (!store) return;
     const { rippleMode, markersFollow } = useUI.getState();
     const before = store.get();
-    const g = speedGesture(gesture.current, before, effectiveSelection(before), {
+    const ids = effectiveSelection(before);
+    const g = speedGesture(gesture.current, before, ids, {
       ripple: rippleMode,
       markers: markersFollow,
       ramp: 'ramps' in step,
+      held: stretchesOf(before, ids),
     });
     if (g !== gesture.current) {
       beginGesture();
@@ -1080,7 +1083,9 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
     const g = gesture.current;
     clearTimeout(offer.current);
     if (!g?.last) return;
-    const last = g.last;
+    const { last, held: stretches = {} } = g;
+    const after = currentSession()?.store.get();
+    if (after) keepStretches(after, stretches);
     const say = () => {
       const p = currentSession()?.store.get();
       if (!p) return;
@@ -1095,7 +1100,7 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
         return;
       }
       if (!g.ripple) {
-        cmd.offerSpeedRoom(speedGestureCutShort(g, p));
+        cmd.offerSpeedRoom(speedGestureCutShort(g, p), stretches);
         return;
       }
       if (!found.current || told.current === g) return;

@@ -820,11 +820,10 @@ Three ideas carry most of the weight:
   ripple editing a point dragged slower can vanish from the graph that way when it is let go, until
   “Make room” is pressed.
 - Every change of speed or ramp rounds a clip to whole frames, and moves keyframes of other
-  properties to the whole frames that now show what theirs showed. Undo is exact and so is a drag
-  that returns; two commands are not: a clip taken off a shape with None, or put from one shape on
-  another, can come out a few frames longer or shorter (after None the test allows three at 100 %
-  and six at 50 %; a shot of 120 frames is 121 on Hero and 118 on Hero after Bullet), and keyframes
-  that a fast stretch put on one frame stay together.
+  properties to the whole frames that now show what theirs showed. Back at the speed it had, a clip is
+  as long as it was. Keyframes that a fast stretch put on one frame stay together. After a reload, or
+  once the clip has been trimmed or changed by somebody else, the way back can come out a frame or a
+  few longer or shorter.
 - A shape needs a few milliseconds of media to hold its points apart (1 ms for Ramp up, 12.5 ms for
   Bullet, which needs most), and a clip that plays less is refused it. “Custom” on a clip faster
   than 1000 % or slower than 10 % starts the ramp at the nearest speed a ramp runs at, which changes
@@ -840,16 +839,16 @@ Three ideas carry most of the weight:
   on no ramp, change what is selected and not locked: with its linked sound on a locked track the
   picture alone is turned round or retimed, nothing is said, and the two are out of step. A ramp,
   and one speed on a clip that is on a ramp, are refused there and name the track to unlock.
-- Of two people who change the speed or the ramp of one clip at the very same moment, one wins whole.
-  A linked sound that starts before or after its picture can then be left where the other's change
-  put it, out of step with the picture. A ramp set while someone else trims the head of the clip leaves the ramp with the
-  trim's start and in point, at the length of one of the two. A ramp set while someone else, cut off
-  at that moment, moves a split edit leaves the sound placed from where it stood before the move
-  (0.86 s out of step with its picture, measured for a move of 45 frames). Picture and sound that
-  start together and are trimmed together stay in step; where the sound starts before or after its
-  picture, or one of the two is trimmed alone, they can be out of step. Two people who drag points
-  of one ramp at once each start the other's drag anew: one ramp stands, and a drag can be more than
-  one undo step.
+- Of two people who change the speed or the ramp of one clip at the very same moment, one wins
+  whole. A linked sound that starts before or after its picture can then be left where the other's
+  change put it, out of step with the picture. A ramp set while someone else trims the head of the
+  clip leaves the ramp with the trim's start and in point, at the length of one of the two. A ramp
+  set while someone else, cut off at that moment, moves a split edit leaves the sound placed from
+  where it stood before the move (0.86 s out of step with its picture, measured for a move of 45
+  frames). Picture and sound that start together and are trimmed together stay in step; where the
+  sound starts before or after its picture, or one of the two is trimmed alone, they can be out of
+  step. Two people who drag points of one ramp at once each start the other's drag anew: one ramp
+  stands, and a drag can be more than one undo step.
 - A move or a trim of the head made before someone else changed the clip's ramp, once or many
   times, is still yours to undo and to redo, for picture and linked sound together: the clip goes
   back to where it was, on the ramp that stands and at the length that ramp has given it since.

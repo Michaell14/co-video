@@ -373,17 +373,15 @@ test.describe('speed ramps by command', () => {
     expect(await said(page, 'Unlock A2 to ripple')).toHaveLength(1);
   });
 
-  test('None returns a clip to its one speed, to within the frames the ramp rounded away', async ({
-    page,
-  }) => {
+  test('None returns a clip to its one speed, exactly as long as it was', async ({ page }) => {
     await sampleProject(page);
     const [dusk] = await idsOf(page, 'video');
     await select(page, [dusk]);
     await set(page, { rippleMode: true });
     // Once at the speed the clip came with, and once at half of it: a frame of its file is two there.
-    for (const [speed, length, within] of [
-      [1, 120, 3],
-      [0.5, 240, 6],
+    for (const [speed, length] of [
+      [1, 120],
+      [0.5, 240],
     ]) {
       await setSpeed(page, speed);
       const found = await clip(page, dusk);
@@ -397,10 +395,9 @@ test.describe('speed ramps by command', () => {
         expect(on.speed, label).toBe(speed);
         await setRamp(page, 'none');
         const back = await clip(page, dusk);
-        expect(back, label).toMatchObject({ ramp: null, speed, sourceIn: 0 });
-        expect(Math.abs(back.duration - length), label).toBeLessThanOrEqual(within);
-        // What follows stands against it wherever it ends.
-        expect((await rows(page)).V1[1], label).toBe(`${back.duration}-${back.duration + 120}`);
+        expect(back, label).toMatchObject({ ramp: null, speed, sourceIn: 0, duration: length });
+        // What follows stands against it.
+        expect((await rows(page)).V1[1], label).toBe(`${length}-${length + 120}`);
         await undo(page);
         // One step back from the shape is exact: the clip as it was found.
         await undo(page);

@@ -43,6 +43,7 @@ import {
   type RampChange,
   type RampPoint,
   type RampShape,
+  type Stretches,
   type TrackKey,
 } from '@tandem/core';
 import { markerEdits, rippleFollower, trimSpans, type Rippled, type RippleSpan } from './edits';
@@ -113,9 +114,10 @@ function clipUpdates() {
 /**
  * A change of timing: one speed, or a speed ramp for each clip it names. Everything the planner
  * does for a change of speed (the ripple, the clip that is cut short and the room made for it, the
- * gesture that is one undo step) it does for either.
+ * gesture that is one undo step) it does for either. `held` are the stretches of media the clips
+ * keep, where somebody knows them (see `stretches.ts`); without, they keep what they play.
  */
-export type Retime = { speed: number; reverse?: boolean } | RampChange;
+export type Retime = { speed: number; reverse?: boolean; held?: Stretches } | RampChange;
 
 const isRamp = (change: Retime): change is RampChange => 'ramps' in change;
 
@@ -165,13 +167,15 @@ export function rampLead(p: Project, group: ID[]): ID {
  * (`custom`): a clip at one speed gets a level ramp at that speed, as near as a ramp can be to it,
  * and a clip on a ramp keeps the one it has. So does a clip that is on the shape asked for: its
  * length was rounded to whole frames, and the shape laid again over what it now covers would be
- * another ramp, and another length, every time it is asked for. Null when a clip plays too little
- * media to hold the points: a shape that lost points would be another shape, or none.
+ * another ramp, and another length, every time it is asked for. With `held` it is laid over the
+ * stretch the lead holds, and the change keeps that. Null when a clip plays too little media to hold
+ * the points: a shape that lost points would be another shape, or none.
  */
 export function shapeChange(
   p: Project,
   groups: ID[][],
   shape: RampShape | 'none' | 'custom',
+  held?: Stretches,
 ): RampChange | null {
   const ramps: Record<ID, RampPoint[] | null> = {};
   for (const group of groups) {
@@ -181,14 +185,14 @@ export function shapeChange(
     else if (lead.ramp && (shape === 'custom' || shapeOf(lead.ramp, lead.reverse) === shape)) {
       ramps[lead.id] = lead.ramp;
     } else {
-      const { in: from, out: to } = sourceSpan(lead, p);
+      const { in: from, out: to } = held?.[lead.id] ?? sourceSpan(lead, p);
       const ramp =
         shape === 'custom' ? flatRamp(from, to, lead.speed) : shapeRamp(shape, from, to, lead.reverse);
       if (!ramp) return null;
       ramps[lead.id] = ramp;
     }
   }
-  return { ramps };
+  return { ramps, held };
 }
 
 /** What is said of a clip that plays too little media for the points of a ramp. */
@@ -222,10 +226,11 @@ export function addPointChange(
   p: Project,
   group: ID[],
   frame: number,
+  held?: Stretches,
 ): { change: RampChange; m: number } | { refused: string } {
   const lead = p.clips[rampLead(p, group)];
   if (!speedable(lead)) return { refused: TOO_SHORT_TO_RAMP };
-  const { in: from, out: to } = sourceSpan(lead, p);
+  const { in: from, out: to } = held?.[lead.id] ?? sourceSpan(lead, p);
   const ramp = lead.ramp ?? flatRamp(from, to, lead.speed);
   if (!ramp) return { refused: TOO_SHORT_TO_RAMP };
   if (ramp.length >= RAMP_POINTS) return { refused: `A ramp holds at most ${RAMP_POINTS} points.` };
@@ -250,7 +255,7 @@ export function addPointChange(
   const table = rampTable(ramp);
   const points = tidyRamp([...ramp, { m, v: streamSpeed(table, mediaToStream(table, m)) }]);
   if (!points || points.length !== ramp.length + 1) return { refused: TOO_SHORT_TO_RAMP };
-  return { change: { ramps: { [lead.id]: points } }, m };
+  return { change: { ramps: { [lead.id]: points }, held }, m };
 }
 
 /**
@@ -314,7 +319,9 @@ export function speedEach(p: Project, ids: ID[], speed: number, reverse?: boolea
  */
 export function retimeEach(p: Project, ids: ID[], change: Retime): Edit[] {
   if (retimeRefusal(p, ids, change)) return [];
-  return isRamp(change) ? setRamp(p, ids, change) : setSpeed(p, ids, change.speed, change.reverse);
+  return isRamp(change)
+    ? setRamp(p, ids, change)
+    : setSpeed(p, ids, change.speed, change.reverse, change.held);
 }
 
 /**
@@ -343,16 +350,19 @@ function unhindered(p: Project, group: ID[]): Project {
  * lying in the way of the next.
  */
 function unstopped(p: Project, ids: ID[], change: Retime): Edit[] {
+  /** `setSpeed` for some of the clips, in a project that has nothing in their way. */
+  const set = (clear: Project, some: ID[], to: Exclude<Retime, RampChange>): Edit[] =>
+    setSpeed(clear, some, to.speed, to.reverse, to.held);
   const edits: Edit[] = [];
   for (const group of reached(p, ids, change)) {
     if (isRamp(change)) {
       edits.push(...setRamp(unhindered(p, group), group, change, true));
     } else if (group.some((id) => p.clips[id].ramp) || isWholeJCut(p, group)) {
-      edits.push(...setSpeed(unhindered(p, group), group, change.speed, change.reverse));
+      edits.push(...set(unhindered(p, group), group, change));
     } else {
       for (const id of group) {
         // `setSpeed` stops a clip at the one after it. In a project of its own it has nothing to stop at.
-        edits.push(...setSpeed({ ...p, clips: { [id]: p.clips[id] } }, [id], change.speed, change.reverse));
+        edits.push(...set({ ...p, clips: { [id]: p.clips[id] } }, [id], change));
       }
     }
   }
@@ -585,13 +595,13 @@ export function speedGestureCutShort(g: SpeedGesture, p: Project): CutShort[] {
     const now = p.clips[id];
     // One speed takes a clip off its ramp. A clip that is on one still was not given the speed.
     if (!places && now.ramp) continue;
-    const free = (places ?? placesIn(unstopped(found, [id], { speed: now.speed }))).get(id);
+    const free = (places ?? placesIn(unstopped(found, [id], { speed: now.speed, held: g.held }))).get(id);
     const natural = shortOf(now.start, now.duration, free);
     if (natural === 'beside') beside.push(id);
     else if (natural !== null) short.push({ id, duration: now.duration, natural });
   }
   if (!short.length || !beside.length) return short;
-  return toMakeAgain(found, p, short, beside, g.last ?? { speed: p.clips[beside[0]].speed });
+  return toMakeAgain(found, p, short, beside, g.last ?? { speed: p.clips[beside[0]].speed, held: g.held });
 }
 
 /**
@@ -744,6 +754,8 @@ export interface SpeedGesture {
    * comments were when it began is kept there (see `CommentMover`).
    */
   ripple: { from: Placed; left: Placed } | null;
+  /** The stretches of media its clips held when it began: every step keeps these. */
+  held?: Stretches;
 }
 
 export interface SpeedGestureOptions {
@@ -757,6 +769,8 @@ export interface SpeedGestureOptions {
    * would be worked out anew from wherever the step before left it.
    */
   ramp?: boolean;
+  /** The stretches of media the clips hold, where somebody knows them. */
+  held?: Stretches;
 }
 
 /**
@@ -770,7 +784,7 @@ export function speedGesture(
   g: SpeedGesture | null,
   p: Project,
   ids: ID[],
-  { ripple = false, markers = false, ramp = false }: SpeedGestureOptions = {},
+  { ripple = false, markers = false, ramp = false, held }: SpeedGestureOptions = {},
 ): SpeedGesture {
   const asLeft = (id: ID) => !!p.clips[id] && deepEqual(timingOf(p.clips[id]), g?.left[id]);
   const placed = ripple ? placedIn(p, markers) : null;
@@ -805,8 +819,13 @@ export function speedGesture(
     ripple: placed && { from: placed, left: placed },
     last: null,
     starts: grouped ? { from: began, left: began } : null,
+    held,
   };
 }
+
+/** What a step asks for, of clips that keep the stretches the gesture found them with. */
+const stepOf = (g: SpeedGesture, step: number | Retime): Retime =>
+  g.held ? { ...asRetime(step), held: g.held } : asRetime(step);
 
 /** The clips of `p`, with those of a gesture as it found them. */
 function foundClips(g: SpeedGesture, p: Project): Record<ID, Clip> {
@@ -856,7 +875,7 @@ function leftRamps(g: SpeedGesture, found: Project): RampChange {
     const lead = rampLead(found, group);
     ramps[lead] = g.left[lead]?.ramp ?? null;
   }
-  return { ramps };
+  return { ramps, held: g.held };
 }
 
 /**
@@ -869,7 +888,7 @@ function leftRamps(g: SpeedGesture, found: Project): RampChange {
  * shot it was put on, by each step that follows.
  */
 export function speedEdits(g: SpeedGesture, p: Project, step: number | Retime): Edit[] {
-  const change = asRetime(step);
+  const change = stepOf(g, step);
   const clips = foundClips(g, p);
   // A change that cannot be made leaves everything as the step before left it.
   if (retimeRefusal({ ...p, clips }, g.ids, change)) return [];
@@ -951,7 +970,7 @@ export function speedEdits(g: SpeedGesture, p: Project, step: number | Retime): 
   // holds besides, because it is linked to one of them, may still have the speed it was found at.
   const asked = g.ids.map((id) => g.left[id]).find((timing) => timing);
   const last: Retime =
-    g.last ?? (isRamp(change) ? leftRamps(g, found) : { speed: asked?.speed ?? change.speed });
+    g.last ?? (isRamp(change) ? leftRamps(g, found) : { speed: asked?.speed ?? change.speed, held: g.held });
   const gesture: GestureStep<Retime> = {
     of: from,
     last,
@@ -1007,7 +1026,7 @@ export function speedStepped(g: SpeedGesture, p: Project, step?: number | Retime
   }
   const ripple = g.ripple && { from: g.ripple.from, left: placedIn(p, !!g.ripple.from.markers) };
   const starts = g.starts && { from: g.starts.from, left: stand };
-  return { ...g, left, ripple, last: step === undefined ? null : asRetime(step), starts };
+  return { ...g, left, ripple, last: step === undefined ? null : stepOf(g, step), starts };
 }
 
 /**

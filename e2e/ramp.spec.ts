@@ -265,8 +265,7 @@ test.describe('the ramp chips', () => {
     // None: one speed again, the one it had, over the media it played.
     await chip(page, 'None').click();
     const off = await clip(page, dusk.id);
-    expect(off).toMatchObject({ ramp: null, speed: 1, sourceIn: 0 });
-    expect(Math.abs(off.duration - dusk.duration)).toBeLessThanOrEqual(3);
+    expect(off).toMatchObject({ ramp: null, speed: 1, sourceIn: 0, duration: dusk.duration });
     await expect(plot(page)).toHaveCount(0);
     await expect(chip(page, 'None')).toHaveAttribute('aria-pressed', 'true');
     expect(await slider.evaluate((el) => !!el.closest('[inert]'))).toBe(false);

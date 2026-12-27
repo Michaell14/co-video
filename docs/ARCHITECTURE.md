@@ -188,6 +188,13 @@ with places to the microsecond and speeds to the thousandth (`tidyRamp`), so two
 the same shape write the same bytes, and a follower's distance from its lead is taken to the
 microsecond.
 
+A length worked out from a length that was rounded is off by a little more each time. So the core can
+be told what stretch of media a clip holds (`Stretches`, for `setSpeed` and `setRamp`), and the editor
+remembers it from one change to the next (`state/stretches.ts`): by clip, for as long as the clip runs
+exactly as a change has left it. A trim, another frame rate or an edit by somebody else voids it by
+that comparison alone, and a clip that the next one has cut short has nothing kept. It is not in the
+document: whoever does not have it goes by what the clip plays.
+
 **There is no migration.** Both fields are null by default, and a field at its default is not
 written with a new clip, so a clip made before the fields existed has neither key, and a missing key
 reads as null. The schema number did not change for them. An old project renders as it did because a
