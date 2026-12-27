@@ -1203,6 +1203,10 @@ The pieces go into the graph's `master`, and so through the project's fader and 
 the graph plays. `start` and `update` bring those in line with the project for a play alone, so the
 player calls `syncMaster` for everything else.
 
+The graph schedules ahead, as far as the end there was when it began. When an edit, the marks or Loop
+move that end while it plays, the player says so (`endAt`), and what plays goes on. It begins anew only
+where a voice was to break off at the old end or goes on past the new one.
+
 What the graph is built from is a plan that core makes of the project (`audioPlan`, `mixdown.ts`):
 voices (clips that play a file), buses (tracks) and, for each compound clip, a send. A compound
 clip is not mixed first and then played. The clips inside it are voices of their own on the
