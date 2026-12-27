@@ -331,12 +331,13 @@ test.describe('speed ramps by command', () => {
     expect(await markers(page)).toEqual([120, 147]);
     await expect.poll(note).toBe(157);
     expect(await undoDepth(page)).toBe(depth + 1);
-    // Hero takes about as long as one speed does, and pushes them back out. It is laid over what
-    // the 27 whole frames cover, a little less than the four seconds: 118 frames, not 121.
+    // Hero takes about as long as one speed does, and pushes them back out. It is laid over the four
+    // seconds the clip had before Bullet, and not over the little less that 27 whole frames cover:
+    // 121 frames, not 118.
     await setRamp(page, 'hero');
-    expect(await rows(page)).toEqual({ ...SAMPLE, V1: ['0-120', '120-238', '238-358'] });
-    expect(await markers(page)).toEqual([120, 238]);
-    await expect.poll(note).toBe(248);
+    expect(await rows(page)).toEqual({ ...SAMPLE, V1: ['0-120', '120-241', '241-361'] });
+    expect(await markers(page)).toEqual([120, 241]);
+    await expect.poll(note).toBe(251);
 
     await undo(page);
     await undo(page);
