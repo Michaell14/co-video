@@ -1009,7 +1009,7 @@ test.describe('editing from the keyboard', () => {
       await page.keyboard.press('Shift+v');
       stops.push(await selected(page));
     }
-    expect(stops).toEqual([['Text@18'], ['dusk.mp4@0'], ['pulse.ogg@0'], ['Text@18']]);
+    expect(stops).toEqual([['Title@18'], ['dusk.mp4@0'], ['pulse.ogg@0'], ['Title@18']]);
 
     // X marks what is selected; with nothing selected, the clip that is seen under the playhead.
     await page.keyboard.press('x');

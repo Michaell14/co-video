@@ -524,9 +524,12 @@ button.conn:hover {
   background: var(--bg-3);
 }
 
+/* Each lies 6 px over the one before it. The room at the front takes that up for whichever comes first,
+   which is the number where the faces have gone. */
 .avatars {
   display: flex;
   align-items: center;
+  padding-left: 6px;
 }
 .avatar,
 .avatar-count {
@@ -545,9 +548,6 @@ button.conn:hover {
     transform var(--dur-hover) var(--ease-spring),
     margin var(--dur-2) var(--ease-out);
   animation: pop-in var(--dur-3) var(--ease-spring);
-}
-.avatar:first-child {
-  margin-left: 0;
 }
 @media (hover: hover) {
   .avatar:hover,

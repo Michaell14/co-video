@@ -135,7 +135,7 @@
 /* The faces are one place to tap, and as high as the bar. */
 [data-phone] .avatars {
   height: 40px;
-  padding: 0 4px;
+  padding: 0 4px 0 10px;
 }
 [data-phone] .transport {
   gap: 4px;

@@ -353,7 +353,8 @@ test.describe('the picture', () => {
       for (const sel of ['.viewer__frame canvas', '.tl']) (document.querySelector(sel) as any).__same = true;
     });
     const same = (sel: string) => page.evaluate((sel) => !!(document.querySelector(sel) as any)?.__same, sel);
-    await tandem(page, (t) => t.session.player.play());
+    // Round and round: the film is twelve seconds long, and this can take longer.
+    await tandem(page, (t) => (t.session.player.setLoop(true), t.session.player.play()));
     for (const [width, height, form] of [
       [911, 433, 'two'],
       [820, 1100, 'two'],
