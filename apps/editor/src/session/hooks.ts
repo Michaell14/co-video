@@ -70,8 +70,9 @@ export function useLostClips(): readonly Clip[] {
           : now,
       );
     };
-    const later = () => {
-      frame ||= requestAnimationFrame(look);
+    const later = ({ changed }: { changed: ReadonlyMap<unknown, unknown> }) => {
+      // The server is asked every few seconds whether it has anything new, and mostly has not.
+      if (changed.size) frame ||= requestAnimationFrame(look);
     };
     look();
     s.doc.on('afterTransaction', later);

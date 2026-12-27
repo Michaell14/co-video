@@ -1613,6 +1613,12 @@ export class SourceManager implements SourceProvider {
     }
   }
 
+  /** Whether there are decoders that nothing needs. They are let go of after a while (`releaseIdle`). */
+  get idle(): boolean {
+    for (const entry of this.cursors) if (!this.needed(...entry)) return true;
+    return false;
+  }
+
   /**
    * Close the decoders that nothing needs and nobody has asked for in `maxIdleMs`. Part of
    * `collect`, and to be called now and then on its own while no frames are drawn: a viewer at

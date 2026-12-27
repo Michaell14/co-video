@@ -572,3 +572,103 @@ test('a bar that lies on a wide clip can be seen and pressed', async ({ page }) 
   await page.mouse.click(x + width / 2, y + height / 2);
   expect(await inPage(page, (t) => t.ui.getState().selection)).toEqual(['onTop']);
 });
+
+/** Have the page write down who asks for a frame of the display. This comes before it is opened. */
+const watchFrames = (page: Page): Promise<unknown> =>
+  page.addInitScript(() => {
+    const { requestAnimationFrame } = window;
+    const asked: string[] = ((window as any).__asked = []);
+    window.requestAnimationFrame = (fn) => {
+      asked.push(new Error().stack!.split('\n').slice(2, 5).join('\n'));
+      return requestAnimationFrame.call(window, fn);
+    };
+  });
+
+/** Wait until three seconds have gone by in which the page asked for no frame. */
+async function rests(page: Page): Promise<void> {
+  // As long as files are on their way to the server there is something to be told of them.
+  const stored = (t: any): boolean =>
+    (Object.values(t.session.store.get().assets) as any[]).every((a) => a.uploaded);
+  await expect.poll(() => inPage(page, stored), { timeout: 60_000 }).toBe(true);
+  const asked = (): Promise<string[]> => page.evaluate(() => (window as any).__asked.splice(0));
+  const quiet = async (): Promise<string[]> => {
+    await asked();
+    await page.waitForTimeout(3000);
+    return asked();
+  };
+  await expect.poll(quiet, { intervals: [0], timeout: 45_000 }).toEqual([]);
+}
+
+test('a page at rest asks for no frame of the display', async ({ page }) => {
+  test.setTimeout(240_000);
+  const errors = trackErrors(page);
+  await watchFrames(page);
+  await sample(page);
+  await rests(page);
+  await inPage(page, async (t) => {
+    t.cmd.togglePlay();
+    await new Promise((r) => setTimeout(r, 800));
+    t.cmd.togglePlay();
+  });
+  await rests(page);
+  await inPage(page, (t) => t.session.player.step(1));
+  await rests(page);
+  const scopes = { waveform: true, parade: true, vectorscope: true, histogram: true };
+  await inPage(page, (t, all) => t.ui.getState().set({ workspace: 'color', scopes: all }), scopes);
+  await expect(page.locator('.scope')).toHaveCount(4);
+  await rests(page);
+
+  // What is changed there is drawn, and the scopes follow it.
+  const waveform = (): Promise<string> =>
+    page.locator('.scope[data-kind="waveform"] canvas').evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  const before = await waveform();
+  await inPage(page, (t) => {
+    const clips = Object.values(t.session.store.get().clips) as any[];
+    const { id } = clips.find((c) => c.type === 'video' && c.start === 0);
+    t.session.store.commit([{ op: 'updateClip', id, patch: { opacity: 0.3 } }]);
+    t.cmd.seek(10);
+  });
+  await expect.poll(waveform).not.toBe(before);
+  await rests(page);
+  // One that could not be read is tried again, since no other comes, but not for ever.
+  const tries = await inPage(page, async (t) => {
+    const { player } = t.session;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    let n = 0;
+    player.readScope = async () => {
+      n++;
+      return null;
+    };
+    player.invalidate();
+    for (let i = 0; i < 100 && n < 3; i++) await wait(100);
+    await wait(500);
+    delete player.readScope;
+    return n;
+  });
+  expect(tries).toBe(3);
+  expect(errors).toEqual([]);
+});
+
+test('the decoders of the last moves are let go of at rest, all but the one of the picture', async ({
+  page,
+}) => {
+  const errors = trackErrors(page);
+  await watchFrames(page);
+  await sample(page);
+  const decoders = (): Promise<number> => inPage(page, (t) => t.session.player.sources.stats().decoders);
+  const middles = await inPage(page, (t) =>
+    (Object.values(t.session.store.get().clips) as any[])
+      .filter((c) => c.type === 'video')
+      .map((c) => c.start + Math.round(c.duration / 2)),
+  );
+  expect(middles).toHaveLength(3);
+  for (const f of middles) {
+    await inPage(page, (t, at) => t.cmd.seek(at), f);
+    await expect.poll(decoders).toBeGreaterThan(0);
+    await drawn(page);
+  }
+  expect(await decoders()).toBeGreaterThan(1);
+  await expect.poll(decoders, { timeout: 15_000 }).toBe(1);
+  await rests(page);
+  expect(errors).toEqual([]);
+});

@@ -49,6 +49,10 @@ import { SourceManager, type UpcomingClip } from './media/sources';
 
 /** At rest, decoders nothing has used for a while are looked for this often (milliseconds). */
 const IDLE_SWEEP_MS = 1000;
+/** For how long after the first picture it is measured how often the display shows one (milliseconds). */
+const MEASURE_MS = 3000;
+/** How many times between two pictures are left out as too short to be true before one is believed. */
+const TOO_SHORT = 4;
 /** How wide `Player.picture` is: the width of the tiles it is for on a screen of two pixels a point. */
 const PICTURE_WIDTH = 192;
 /** How fast it goes with a key that is held to creep, and how long that key is held first. */
@@ -143,8 +147,10 @@ export class Player {
   private lost = false;
   private stateListeners = new Set<Listener>();
   private frameListeners = new Set<(frame: number) => void>();
+  private readonly drawListeners = new Set<Listener>();
   private raf = 0;
-  private dirty = true;
+  /** See `dirty`. */
+  private due = true;
   private disposed = false;
 
   private audioCtx: AudioContext | null = null;
@@ -182,14 +188,20 @@ export class Player {
   private pair: PicturePair | null = null;
   /** Playhead at which the clips coming up were last looked for, or -1 when they have to be now. */
   private warmedAt = -1;
-  private sweptAt = 0;
+  /** Looks for decoders that nothing needs, for as long as there are any and nothing is drawn. */
+  private sweepTimer: ReturnType<typeof setTimeout> | null = null;
   private viewport = { w: 1280, h: 720, dpr: 1, half: { w: 640, h: 360 } };
   private fpsWindow: number[] = [];
   /** Extra down-scale applied by `auto` quality while the display cannot keep up with playback. */
   private adaptive = 1;
   private tickTimes: number[] = [];
-  /** Animation-frame rate the display reaches when nothing is playing. */
+  /** How many pictures a second the display can show: 0 as long as that is not known. */
   private refresh = 0;
+  /** Until when that is measured. The first picture is drawn first. */
+  private measureUntil = Infinity;
+  /** When the display showed the last frame, and the shortest times there were between two of them. */
+  private shownAt = 0;
+  private readonly shortest: number[] = [];
   private adaptSince = 0;
   private warmTimer: ReturnType<typeof setTimeout> | null = null;
   /** The clips the shaders were last compiled for: those of every sequence, one record each. */
@@ -220,7 +232,7 @@ export class Player {
     canvas.addEventListener('webglcontextlost', this.onContextLost);
     canvas.addEventListener('webglcontextrestored', this.onContextRestored);
     this.applySize();
-    this.raf = requestAnimationFrame(this.tick);
+    this.wake();
     this.scheduleWarm();
     fetchMaster();
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisibility);
@@ -303,6 +315,15 @@ export class Player {
   onFrame = (fn: (frame: number) => void): (() => void) => {
     this.frameListeners.add(fn);
     return () => this.frameListeners.delete(fn);
+  };
+
+  /**
+   * Told each time the picture of the timeline has been drawn, from inside the render loop: for
+   * whoever derives something from it (scopes) and has nothing to do while it rests.
+   */
+  onDraw = (fn: Listener): (() => void) => {
+    this.drawListeners.add(fn);
+    return () => this.drawListeners.delete(fn);
   };
 
   private setState(patch: Partial<PlayerState>): void {
@@ -605,6 +626,7 @@ export class Player {
     this.ensureAudio();
     void this.audioCtx?.resume().catch(() => {});
     this.setState({ playing: true, rate, within });
+    this.wake();
     this.syncTransport();
     this.adaptSince = performance.now();
     this.lastDrawn = -1;
@@ -1092,7 +1114,6 @@ export class Player {
       }
     }
     this.sources.collect();
-    this.sweptAt = performance.now();
   }
 
   /**
@@ -1123,10 +1144,50 @@ export class Player {
     );
   }
 
-  private tick = (): void => {
+  /** The picture has to be drawn again. Setting it asks for the frame of the display that does so. */
+  private get dirty(): boolean {
+    return this.due;
+  }
+
+  private set dirty(on: boolean) {
+    this.due = on;
+    if (on) this.wake();
+  }
+
+  /**
+   * Have the next frame of the display, unless it is asked for already. Nothing asks for one while
+   * the picture rests: a page that is only open would keep the machine awake otherwise.
+   */
+  private wake(): void {
+    if (!this.raf && !this.disposed) this.raf = requestAnimationFrame(this.tick);
+  }
+
+  private readonly tick = (shownAt: number): void => {
+    this.raf = 0;
     if (this.disposed) return;
-    this.raf = requestAnimationFrame(this.tick);
-    const tickedAt = performance.now();
+    const now = performance.now();
+    if (this.state.playing || now < this.measureUntil) this.wake();
+    if (!this.state.playing && now < this.measureUntil) this.timeDisplay(shownAt);
+    this.shownAt = shownAt;
+    this.advance(now);
+    if (!this.raf) this.sweepLater();
+  };
+
+  /**
+   * Nothing is drawn from here on, so nothing lets go of the decoders the last moves left behind. A
+   * timer does, once a second for as long as there are any.
+   */
+  private sweepLater(): void {
+    if (this.sweepTimer || this.disposed || !this.sources.idle) return;
+    this.sweepTimer = setTimeout(() => {
+      this.sweepTimer = null;
+      this.sources.releaseIdle();
+      this.sweepLater();
+    }, IDLE_SWEEP_MS);
+  }
+
+  /** Take the playhead to where the clock says it is, and draw the frame there if it is another one. */
+  private advance(tickedAt: number): void {
     this.adapt(tickedAt);
 
     if (this.state.playing) {
@@ -1152,14 +1213,7 @@ export class Player {
     }
 
     const display = Math.max(0, Math.floor(this.frame + 1e-6));
-    if (display === this.lastDrawn && !this.dirty) {
-      // Nothing to draw, so nothing lets go of the decoders the last moves left behind.
-      if (tickedAt - this.sweptAt >= IDLE_SWEEP_MS) {
-        this.sweptAt = tickedAt;
-        this.sources.releaseIdle();
-      }
-      return;
-    }
+    if (display === this.lastDrawn && !this.dirty) return;
     const advanced = display !== this.lastDrawn;
     if (this.state.playing && advanced && this.lastDrawn >= 0) {
       const skipped = Math.abs(display - this.lastDrawn) - 1;
@@ -1193,9 +1247,10 @@ export class Player {
     const st = this.compositor.render(this.project, desc, this.sources, this.renderOptions());
     this.onView = { project: this.project, desc };
     this.drawn++;
+    for (const fn of Array.from(this.drawListeners)) fn();
     this.sources.collect();
     const now = performance.now();
-    this.sweptAt = now;
+    if (this.drawn === 1) this.measureUntil = now + MEASURE_MS;
     this.stats.renderMs = this.stats.renderMs * 0.9 + (now - t0) * 0.1;
     this.stats.passes = st.passes;
     if (this.state.playing) {
@@ -1209,7 +1264,22 @@ export class Player {
       }
     }
     if (advanced) this.emitFrame();
-  };
+  }
+
+  /**
+   * How often the display shows a picture, told by the shortest times between two of them and not by
+   * how many come in a second: while a large project is being opened many are missed, but not every one.
+   */
+  private timeDisplay(shownAt: number): void {
+    const step = shownAt - this.shownAt;
+    // Two frames in one go, and a tab that was not on show.
+    if (step < 2 || step > 250) return;
+    const { shortest } = this;
+    shortest.push(step);
+    shortest.sort((a, b) => a - b);
+    shortest.length = Math.min(TOO_SHORT + 1, shortest.length);
+    if (shortest.length > TOO_SHORT) this.refresh = 1000 / shortest[TOO_SHORT];
+  }
 
   /**
    * Dynamic playback resolution. Animation frames arrive only as fast as the GPU can present them,
@@ -1236,8 +1306,9 @@ export class Player {
     if (times.length && now - times[times.length - 1] > 2000) this.resetAdaptWindow(now);
     times.push(now);
     while (now - times[0] > 1000) times.shift();
+    // A display that shows more than was measured: the window may have been moved to another one.
+    this.refresh = Math.max(this.refresh, times.length);
     if (!this.state.playing) {
-      this.refresh = Math.max(times.length, this.refresh * 0.999);
       this.adaptTrial = 0;
       if (this.adaptive !== 1) {
         this.adaptive = 1;
@@ -1306,6 +1377,7 @@ export class Player {
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     if (this.pumpTimer) clearInterval(this.pumpTimer);
     if (this.warmTimer) clearTimeout(this.warmTimer);
+    if (this.sweepTimer) clearTimeout(this.sweepTimer);
     if (this.creepTimer) clearTimeout(this.creepTimer);
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility);
     this.unlisten?.();
@@ -1318,5 +1390,6 @@ export class Player {
     this.compositor.dispose();
     this.stateListeners.clear();
     this.frameListeners.clear();
+    this.drawListeners.clear();
   }
 }
