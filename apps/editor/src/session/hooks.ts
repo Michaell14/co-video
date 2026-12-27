@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -163,6 +164,15 @@ export type { RemotePeer } from './presence';
 export function useArriving(): ReadonlyMap<ID, Arrival> {
   const { arriving } = useSession();
   return useSyncExternalStore(arriving.subscribe, arriving.get);
+}
+
+/**
+ * The settings of a project as its timeline shows them (see `sameTimeline`): the same object until
+ * one of those changes that it goes by.
+ */
+export function useTimelineSettings(settings: Project['settings']): Project['settings'] {
+  const { fpsNum, fpsDen, width, height } = settings;
+  return useMemo(() => settings, [fpsNum, fpsDen, width, height]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** The other people in the project, as `readPresence` made sense of what they announce. */

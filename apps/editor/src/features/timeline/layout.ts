@@ -30,6 +30,16 @@ const MIN_CLIP_W = 2;
 /** The width a clip is drawn at: a pixel short of its length, so that neighbours do not touch. */
 export const clipWidth = (duration: number, ppf: number): number => Math.max(MIN_CLIP_W, duration * ppf - 1);
 
+type Settings = Project['settings'];
+
+/**
+ * Whether a timeline is drawn alike with both. All it takes from the settings of a project is how
+ * long a frame is and the shape of the picture. The volume of the whole project is among them as
+ * well, and a step of its fader is no reason to draw every clip again.
+ */
+export const sameTimeline = (a: Settings, b: Settings): boolean =>
+  a === b || (a.fpsNum === b.fpsNum && a.fpsDen === b.fpsDen && a.width === b.width && a.height === b.height);
+
 export interface Lane {
   track: Track;
   /** What the track is called by its place: V2, A1. */

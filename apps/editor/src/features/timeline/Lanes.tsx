@@ -77,7 +77,14 @@ import {
   type Track,
 } from '@tandem/core';
 import { decoderGap } from '@tandem/engine';
-import { useArriving, usePeers, useProject, useSession, useSessionMeta } from '../../session/hooks';
+import {
+  useArriving,
+  usePeers,
+  useProject,
+  useSession,
+  useSessionMeta,
+  useTimelineSettings,
+} from '../../session/hooks';
 import { partsInWords } from '../../state/attributes';
 import { cmd, effectiveSelection, revealFrame, withMarkers } from '../../state/commands';
 import { refusalNotice } from '../../state/access';
@@ -141,7 +148,7 @@ import {
   type CompoundFacts,
 } from './compoundChips';
 import { compoundFit, compoundRefusal } from './compoundDrop';
-import { arrivalFor, filesOf, lacksFile, sameInside } from './compoundLook';
+import { arrivalFor, filesOf, lacksFile } from './compoundLook';
 import {
   describeClip,
   describeGap,
@@ -168,7 +175,7 @@ import {
   type Load,
   type Spot,
 } from './landing';
-import { drawLane } from './laneCanvas';
+import { LanePainter, type LanePicture } from './lanePainter';
 import {
   ARRIVAL_MIN_W,
   clipAt,
@@ -587,6 +594,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
   const selectedSet = useMemo(() => new Set(selection), [selection]);
   /** The gap that is selected, as it is by now: somebody else can have closed it. */
   const gap = gapBefore(live, selectedGap);
+  const settings = useTimelineSettings(live.settings);
   const { offline, awaited } = useAwayAssets(live.assets);
   useSyncExternalStore(session.thumbs.subscribeFaults, session.thumbs.getFaultsVersion);
   // Empty unless two people placed clips on the same frames at the same moment.
@@ -2361,7 +2369,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
                     ppf={ppf}
                     height={lane.height}
                     track={lane.label}
-                    settings={live.settings}
+                    settings={settings}
                     locked={lane.track.locked}
                     tabStop={c.id === tabStop}
                     focused={focus?.id === c.id && focus.keyboard}
@@ -2834,104 +2842,40 @@ function laneMenu(p: Project, lane: Lane | null, at: number, editable: boolean):
 
 // ─────────────────────────────────────────────────────────────── canvas ──
 
-interface LaneCanvasProps {
-  project: Project;
-  clips: readonly Clip[];
-  width: number;
-  height: number;
-  scrollX: number;
-  ppf: number;
-  offline: ReadonlySet<ID>;
-  /** Where the track goes down while somebody speaks: the same object until that changes. */
-  ducking: Ducking | null;
-  /** The clips show their own level lines. They do not while the line of their track is shown. */
-  levels: boolean;
-}
-
 /**
- * Whether the clips of a lane show the same files, in the same state, in two renders that have
- * the same clips. The project's list of assets is a new one whenever any file in it changes (an
- * upload finishes, a poster arrives), and that is no reason to paint a lane that shows none of it.
+ * The canvas of a lane. It is asked to paint after every render, and paints what is another picture
+ * than the one that is on it (see `lanePainter.ts`).
  */
-function sameFiles(a: LaneCanvasProps, b: LaneCanvasProps): boolean {
-  if (!a.clips.every((c) => sameInside(a, b, c))) return false;
-  if (a.project.assets === b.project.assets && a.offline === b.offline) return true;
-  return a.clips.every(
-    (c) =>
-      !c.assetId ||
-      (a.project.assets[c.assetId] === b.project.assets[c.assetId] &&
-        a.offline.has(c.assetId) === b.offline.has(c.assetId)),
-  );
-}
-
-/**
- * Whether two renders of a lane would paint the same picture. Every commit and every tick of a
- * drag preview makes a new project and a new clip list for every lane, but the store keeps what
- * did not change identical, and the painting reads only the clips, their assets, the frame rate
- * and which of those assets are offline, and for a compound clip the same of everything inside it.
- */
-function sameLanePicture(a: LaneCanvasProps, b: LaneCanvasProps): boolean {
-  return (
-    a.width === b.width &&
-    a.height === b.height &&
-    a.scrollX === b.scrollX &&
-    a.ppf === b.ppf &&
-    a.ducking === b.ducking &&
-    a.levels === b.levels &&
-    a.project.settings === b.project.settings &&
-    a.clips.length === b.clips.length &&
-    a.clips.every((c, i) => c === b.clips[i]) &&
-    sameFiles(a, b)
-  );
-}
-
-const LaneCanvas = memo(function LaneCanvas({
-  project,
-  clips,
-  width,
-  height,
-  scrollX,
-  ppf,
-  offline,
-  ducking,
-  levels,
-}: LaneCanvasProps) {
-  const session = useSession();
+const LaneCanvas = memo(function LaneCanvas(picture: LanePicture) {
+  const { thumbs } = useSession();
   const ref = useRef<HTMLCanvasElement>(null);
-  const [bump, setBump] = useState(0);
-  const hasMedia = clips.some((c) => c.type === 'video' || c.type === 'image' || c.type === 'audio');
-
-  useEffect(() => {
-    const a = session.thumbs.film.subscribe(() => setBump((n) => n + 1));
-    const b = session.thumbs.wave.subscribe(() => setBump((n) => n + 1));
-    return () => {
-      a();
-      b();
-    };
-  }, [session]);
+  const painter = useMemo(() => new LanePainter(thumbs), [thumbs]);
+  const needed = picture.clips.some((c) => c.type === 'video' || c.type === 'image' || c.type === 'audio');
 
   useEffect(() => {
     const canvas = ref.current;
-    if (!canvas) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.max(1, Math.round(width * dpr));
-    const h = Math.max(1, Math.round(height * dpr));
-    if (canvas.width !== w) canvas.width = w;
-    if (canvas.height !== h) canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (ctx)
-      drawLane(
-        ctx,
-        project,
-        clips,
-        { scrollX, ppf, width, height, dpr, offline, ducking, levels },
-        session.thumbs,
-      );
-  }, [project, clips, width, height, scrollX, ppf, offline, ducking, levels, bump, session]);
+    const arrived = (files: ReadonlySet<ID> | null) => painter.arrived(files);
+    const film = thumbs.film.subscribe(arrived);
+    const wave = thumbs.wave.subscribe(arrived);
+    // A canvas that the graphics device has lost is empty when it comes back.
+    const restored = () => painter.arrived(null);
+    canvas?.addEventListener('contextrestored', restored);
+    return () => {
+      film();
+      wave();
+      canvas?.removeEventListener('contextrestored', restored);
+    };
+  }, [thumbs, painter, needed]);
 
-  if (!hasMedia) return null;
-  return <canvas ref={ref} className="lane__canvas" style={{ width, height }} />;
-}, sameLanePicture);
+  useEffect(() => {
+    if (ref.current) painter.paint(ref.current, picture);
+  });
+
+  if (!needed) return null;
+  return (
+    <canvas ref={ref} className="lane__canvas" style={{ width: picture.width, height: picture.height }} />
+  );
+});
 
 // ───────────────────────────────────────────────────────────────── clip ──
 

@@ -27,6 +27,46 @@ const drawn = (page: Page): Promise<void> =>
     () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
   );
 
+/**
+ * Have the page count which components React draws. What is asked for is the hook that React looks
+ * for before it starts, so this comes before the page is opened.
+ */
+async function countRenders(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const drew: Record<string, number> = ((window as any).__drew = {});
+    /** What React marks a component with that it has called. */
+    const CALLED = 1;
+    const look = (fiber: any): void => {
+      for (let f = fiber; f; f = f.sibling) {
+        const name = (f.type?.type ?? f.type)?.name;
+        if (name && (!f.alternate || f.flags & CALLED)) drew[name] = (drew[name] ?? 0) + 1;
+        if (f.child && f.child !== f.alternate?.child) look(f.child);
+      }
+    };
+    (window as any).__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+      renderers: new Map(),
+      supportsFiber: true,
+      inject: () => 1,
+      onScheduleFiberRoot() {},
+      onCommitFiberUnmount() {},
+      onPostCommitFiberRoot() {},
+      onCommitFiberRoot: (_: number, root: any) => look(root.current.child),
+    };
+  });
+}
+
+/** Have the page write down which stretches of its lanes are painted, as shares of a lane. */
+const watchPainting = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    const painted: number[] = ((window as any).__painted = []);
+    const proto = CanvasRenderingContext2D.prototype;
+    const { clearRect } = proto;
+    proto.clearRect = function (...args) {
+      if (this.canvas.classList.contains('lane__canvas')) painted.push(args[2] / this.canvas.clientWidth);
+      return clearRect.apply(this, args);
+    };
+  });
+
 test.beforeEach(({ page }) => noReloads(page));
 
 /** What somebody takes hold of, what is selected then, and how far each of six steps moves it. */
@@ -171,4 +211,109 @@ test('a clip that shows no ring has no box for one', async ({ page }) => {
   await inPage(page, (t) => t.ui.getState().set({ ppf: 0.15, scrollX: 0 }));
   await expect(title).toHaveAttribute('data-narrow', 'true');
   expect((await rings()).filter((ring) => ring !== null)).toEqual([true]);
+});
+
+test('a step paints of a lane what it changes, and nothing for what no lane shows', async ({ page }) => {
+  const errors = trackErrors(page);
+  await countRenders(page);
+  await sample(page);
+  await watchPainting(page);
+  /** Commit `edit` five times, a frame apart, and say what was painted and which clips were drawn. */
+  const steps = (edit: string) =>
+    page.evaluate(
+      `(async () => {
+        const { session } = window.tandem;
+        const clips = Object.values(session.store.get().clips);
+        const [title, dusk] = [clips.find((c) => c.type === 'text'), clips.find((c) => c.name === 'dusk.mp4')];
+        const edit = ${edit};
+        const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await frame();
+        window.__painted.length = 0;
+        window.__drew.ClipView = 0;
+        for (let i = 1; i <= 5; i++) {
+          session.store.commit([edit(i, { title, dusk })]);
+          await frame();
+        }
+        return { painted: window.__painted.slice(), clips: window.__drew.ClipView };
+      })()`,
+    ) as Promise<{ painted: number[]; clips: number }>;
+
+  // The first of the three shots on the first track, which together are the whole width.
+  const label = await steps(
+    `(i, { dusk }) => ({ op: 'updateClip', id: dusk.id, patch: { label: i % 2 ? '#f97316' : '#22c55e' } })`,
+  );
+  expect(label.painted).toHaveLength(5);
+  for (const share of label.painted) expect(share).toBeLessThan(0.6);
+  expect(label.clips).toBe(5);
+
+  const master = await steps(`(i) => ({ op: 'settings', patch: { masterVolume: -i } })`);
+  expect(master).toEqual({ painted: [], clips: 0 });
+  // The shape of the picture does show: the title's label says what size it is drawn at.
+  const shape = await steps(`(i) => ({ op: 'settings', patch: { width: 1920 - 2 * i } })`);
+  expect(shape.painted.length).toBeGreaterThanOrEqual(5);
+  expect(errors).toEqual([]);
+});
+
+test('a lane that was painted in pieces is the picture of one that is painted whole', async ({ page }) => {
+  await sample(page);
+  // Cut into short pieces, so that the stretches have neighbours that go on beyond them.
+  await inPage(page, (t) => {
+    const { store } = t.session;
+    for (let at = 20; at < 300; at += 23) {
+      const ids = (Object.values(store.get().clips) as any[])
+        .filter((c) => c.type !== 'text' && c.start < at && at < c.start + c.duration)
+        .map((c) => c.id);
+      t.cmd.seek(at);
+      t.ui.getState().set({ selection: ids });
+      t.cmd.split();
+    }
+    t.ui.getState().set({ selection: [] });
+  });
+  await lanesDrawn(page);
+  const { clips, differing } = (await page.evaluate(`(async () => {
+    const { session, ui } = window.tandem;
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const pictures = () =>
+      [...document.querySelectorAll('.lane__canvas')].map(
+        (c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data,
+      );
+    const clips = Object.values(session.store.get().clips).filter((c) => c.type !== 'text');
+    for (let i = 0; i < 24; i++) {
+      const c = clips[(i * 7) % clips.length];
+      const patch = [
+        { label: '#f97316' },
+        { enabled: false },
+        { volume: -9 },
+        { duration: Math.max(2, c.duration - 6) },
+        { fadeIn: 5 },
+      ][i % 5];
+      session.store.commit([{ op: 'updateClip', id: c.id, patch }]);
+      await frame();
+    }
+    const settled = async () => {
+      const { film, wave } = session.thumbs;
+      while (film.busy || film.pending.size || wave.busy || wave.queue.length) await frame();
+      await frame();
+    };
+    await settled();
+    const pieces = pictures();
+    const { scrollX } = ui.getState();
+    ui.getState().set({ scrollX: scrollX + 1 });
+    await frame();
+    ui.getState().set({ scrollX });
+    await settled();
+    // Laid on the ground of the lane, as somebody sees it.
+    const seen = (d, k, j) => d[k + j] * (d[k + 3] / 255) + 13 * (1 - d[k + 3] / 255);
+    const differing = pictures().map((whole, lane) => {
+      let n = 0;
+      for (let k = 0; k < whole.length; k += 4)
+        if ([0, 1, 2].some((j) => Math.abs(seen(whole, k, j) - seen(pieces[lane], k, j)) > 8)) n++;
+      return n;
+    });
+    return { clips: clips.length, differing };
+  })()`)) as { clips: number; differing: number[] };
+  expect(clips).toBeGreaterThan(15);
+  expect(differing).toHaveLength(2);
+  // Rounded corners and the ends of a waveform are softened a little otherwise at the end of a stretch.
+  for (const n of differing) expect(n).toBeLessThanOrEqual(40);
 });
