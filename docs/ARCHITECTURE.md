@@ -1368,6 +1368,27 @@ a frame goes into `sourceIn`, picture and sound alike. Whatever finds its track 
 `state/lineUpSound.ts` of the editor asks for it, makes room in front when something began before the
 timeline does, and has the words for what was not done.
 
+**The beats of a song.** `findBeats` (`audio/ears.ts`, the arithmetic in `audio/beats.ts`, in the same
+worker) listens to a file once. A hundred times a second it takes how loud each band of pitch is, and
+where many grow louder at once something begins. How far apart beginnings come again gives the tempo at
+every second, along a way that may wander or jump to another tempo. Along that way the best chain of
+beginnings is looked for, which goes evenly over beats on which nothing is played, and of the chains half,
+twice and three halves as fast the one is taken that is most like a beat. A pause of the band has none.
+A bar begins where chords change and the bass is heard; where that is not clear by several times the
+error, nobody is told a bar. Speech, applause and noise repeat nothing after a beat and give no beats.
+Whether a song has 75 beats a minute or 150 is a matter of taste, so that is what can be changed.
+
+The beats are in the project, with the file (`Asset.beats`: whole milliseconds, and which of them begin a
+bar), 2 to 3 kB for a song. Everybody has the same ones, also who has not got the file yet, and what somebody
+has put right is right for all; browsers decode one file a few milliseconds differently, so beats that every
+device found for itself would be other cuts. A build from before does not show them and loses nothing, so
+no layout goes with them. `doubleBeats`, `halfBeats` and `barsFrom` (`beats.ts` in the core) put them
+right without listening again, `clipBeats` (`beatPlan.ts`) gives them as frames of the timeline through
+speed, ramp and reverse, and `planToBeat` moves the cuts between clips onto them: every so many beats
+counted from where the bars begin, or each cut to the nearest beat. Pictures get any length, films what
+their files have. The music stays, and what follows on the track, linked sounds and titles go along.
+`state/beats.ts` of the editor makes steps of all that.
+
 **The master.** What the tracks add up to goes through the project's fader and through one
 `MasterChain` (`masterChain.ts`), which is a limiter and a measure in one. It looks 5 ms ahead for
 peaks, those between two samples included, and turns down before they come. Music and speech stay
