@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { createServer, request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { existsSync } from 'node:fs';
@@ -208,14 +209,21 @@ describe('a data directory', () => {
     await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
     const { port } = silent.address() as AddressInfo;
     const holder = { pid: process.ppid, port, host: hostname(), url: `http://127.0.0.1:${port}` };
-    await writeFile(join(dataDir, 'lock'), JSON.stringify(holder));
+    const renamed = { ...holder, host: 'name-in-the-other-network' };
     try {
-      await expect(startLocked({ dataDir })).rejects.toMatchObject({
-        holder,
-        answer: 'silent',
-        message: expect.stringContaining(' and does not answer; stop that one first') as string,
-      });
-      expect(await readdir(dataDir)).toEqual(['lock']);
+      for (const note of [holder, renamed]) {
+        await writeFile(join(dataDir, 'lock'), JSON.stringify(note));
+        await expect(startLocked({ dataDir })).rejects.toMatchObject({
+          holder: note,
+          answer: 'silent',
+          message: expect.stringContaining(' and does not answer; stop that one first') as string,
+        });
+        expect(await readdir(dataDir)).toEqual(['lock']);
+      }
+      // A process that is not there has not fallen asleep, whoever has its port by now.
+      const { pid } = spawnSync(process.execPath, ['--version']);
+      await writeFile(join(dataDir, 'lock'), JSON.stringify({ ...renamed, pid }));
+      await (await startLocked({ dataDir, siteDist: null, editorDist: null })).close();
     } finally {
       silent.closeAllConnections();
       silent.close();

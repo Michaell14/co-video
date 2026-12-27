@@ -319,7 +319,8 @@ address, the directory is in use. So it is when something there takes the connec
 server that was put to sleep with Ctrl+Z does. A server that is shutting down has closed its port and still
 writes: a start waits until its note is gone, or until nobody has renewed it for half a minute. When the computer has another name
 than in the note, which a laptop can get from each network it joins, the process number means nothing, and
-the directory is in use if the server at the note's port on this computer signs for the `identity` in it.
+the directory is in use if the server at the note's port on this computer signs for the `identity` in it, or
+says nothing while a process with that number is alive.
 Anything else is what a killed server left behind, and is ignored. Two computers that share one directory
 are not told apart. `secret`, `identity`, `create-key` and `lock` appear whole or not at all, so a start
 that is interrupted or finds the disk full leaves nothing that keeps the next one from working. A server

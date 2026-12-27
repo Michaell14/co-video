@@ -156,7 +156,10 @@ const isEnding = ({ ending }: LockNote): boolean =>
 async function answerUnderOtherName(dataDir: string, note: LockNote): Promise<Answer> {
   const address = localAddress(note.port);
   const answer = await whoAnswers(address);
-  if (answer === null || answer === 'other' || answer === 'silent') return null;
+  // One that was put to sleep cannot sign. That a process with its number is there as well, and holds
+  // that port, is no accident.
+  if (answer === 'silent') return isAlive(note.pid) ? answer : null;
+  if (answer === null || answer === 'other') return null;
   const id = await serverIdIn(dataDir);
   return id !== null && (await leadsTo(address, id)) ? answer : null;
 }
