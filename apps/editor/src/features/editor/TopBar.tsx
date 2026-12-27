@@ -262,7 +262,15 @@ export function TopBar() {
   useBar(
     bar,
     STAGES,
-    [size, settings.colorMode, calm, calm ? atRest : statusLabel, people.row.length, session.canEdit].join(),
+    [
+      settings.name,
+      size,
+      settings.colorMode,
+      calm,
+      calm ? atRest : statusLabel,
+      people.row.length,
+      session.canEdit,
+    ].join(),
   );
   const words = (
     <span className="conn__words" data-words={calm ? GOES.calm : undefined} data-rest={calm ? atRest : null}>
@@ -398,7 +406,7 @@ export function TopBar() {
         >
           <Menu />
         </MenuButton>
-        <span className="topbar__called">
+        <span className="topbar__called" data-typed={name} data-name={settings.name}>
           <input
             className="topbar__name"
             value={name}

@@ -331,29 +331,66 @@
   background: var(--bg-4);
   transform: rotate(-6deg) scale(1.06);
 }
-/* The first to give way, and by itself: a name is made to be cut short. The column says to the bar that
-   the least width will do, while the field in it would ask for all of its text. */
+/* A long name gives way by itself, down to a length that most names have; beyond that the bar gives up
+   other things for it, and only then it is cut down to what one can still tell it by. A field cannot say
+   this of its text, so the text stands in the column twice more, unseen: once as it is typed, for the
+   width it would like to have, and once as it is kept, for the width that has to be there. */
 .topbar__left > .topbar__called {
   display: grid;
-  grid-template-columns: minmax(92px, max-content);
+  grid-template-columns: minmax(min-content, max-content);
   flex: 0 1 auto;
-  min-width: 92px;
+  min-width: min-content;
   max-width: 280px;
+  font-size: var(--text-md);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.topbar__called > *,
+.topbar__called::before,
+.topbar__called::after {
+  grid-area: 1 / 1;
+}
+.topbar__called::before,
+.topbar__called::after {
+  height: 0;
+  padding: 0 10px 0 8px;
+  overflow: hidden;
+  visibility: hidden;
+}
+.topbar__called::before {
+  content: attr(data-typed);
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+.topbar__called::after {
+  content: attr(data-name);
+  min-width: 92px;
+  max-width: 160px;
+  white-space: nowrap;
+}
+.topbar[data-out~='4'] .topbar__called::after {
+  max-width: 92px;
+}
+/* So little room is not shared out for the sake of the middle: what is left over is the name's. */
+.topbar[data-out~='4']:not([data-out~='10']) .topbar__left {
+  flex-basis: auto;
+}
+.topbar[data-out~='4']:not([data-out~='10']) .topbar__right {
+  flex: none;
 }
 .topbar__name {
   display: block;
-  width: 100%;
+  width: 0;
+  min-width: 100%;
   height: 28px;
   padding: 0 8px;
   border-radius: var(--r-sm);
   background: transparent;
   border: none;
-  font-size: var(--text-md);
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font: inherit;
+  letter-spacing: inherit;
   text-overflow: ellipsis;
   transition: background var(--dur-1) ease;
-  field-sizing: content;
 }
 .topbar__name:hover {
   background: var(--bg-3);

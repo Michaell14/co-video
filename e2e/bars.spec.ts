@@ -313,6 +313,35 @@ test('words that say something is wrong are read in full in a small window', asy
   await expect(page.getByRole('tooltip')).toContainText('Offline — changes will sync');
 });
 
+test('the name of the project is read whole for as long as something else can go for it', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await start(page);
+  const name = page.getByRole('textbox', { name: 'Project name' });
+  const cut = () => name.evaluate((el) => el.scrollWidth > el.clientWidth);
+  for (const [width, height] of [...WINDOWS, [390, 844]] as const) {
+    await size(page, width, height);
+    expect(await cut(), `${width}`).toBe(false);
+  }
+  // A long one is cut, but not to a stump while the size of the picture stands beside it.
+  await tandem(page, (t) =>
+    t.cmd.renameProject('A much longer project name for the launch film, final cut v12'),
+  );
+  for (const [width, height] of WINDOWS) {
+    await size(page, width, height);
+    expect((await name.boundingBox())!.width, `${width}`).toBeGreaterThanOrEqual(160);
+    expect(await faults(page), `${width}`).toEqual([]);
+  }
+  // It grows with what is typed into it.
+  await size(page, 1440, 900);
+  await name.fill('Two');
+  const short = (await name.boundingBox())!.width;
+  await name.pressSequentially(' weeks in the north of Norway');
+  expect((await name.boundingBox())!.width).toBeGreaterThan(short + 60);
+  expect(await cut()).toBe(false);
+});
+
 test('a row gives up more and more as it gets narrower, and gets it all back', async ({ page }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
