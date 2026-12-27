@@ -12,6 +12,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 import * as Y from 'yjs';
 import { DocStore } from '../src/persistence';
+import { ProjectStore } from '../src/projects';
+import { DiskSpace } from '../src/space';
+import { VersionStore } from '../src/versions';
 import { tempDir, upgradeStatus, useServers, waitFor } from './helpers';
 
 const { start, connect } = useServers();
@@ -81,6 +84,21 @@ describe('a data folder that is away', () => {
     await rename(away, dataDir);
     expect((await ask(path))[0]).toBe(200);
     expect(logged).not.toHaveBeenCalled();
+  });
+
+  it('is not begun anew by whoever was let in a moment before', async () => {
+    const dataDir = join(await tempDir(), 'data');
+    await mkdir(join(dataDir, 'projects'), { recursive: true });
+    const projects = new ProjectStore(dataDir);
+    const versions = new VersionStore(projects, new DiskSpace(dataDir, 0, () => undefined));
+    const { id } = await projects.create('A film');
+    await rename(dataDir, `${dataDir}-away`);
+    const content = { state: new Uint8Array([0, 0]), assets: [] };
+    await expect(versions.create(id, { name: 'A', author: '', auto: false }, content)).rejects.toThrow(
+      'ENOENT',
+    );
+    await expect(projects.markDeleted(id)).rejects.toThrow('ENOENT');
+    expect(existsSync(dataDir)).toBe(false);
   });
 });
 
