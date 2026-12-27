@@ -14,9 +14,12 @@ import {
   clipEnd,
   clipsOnTrack,
   COMPOUND_MISSING,
+  deepEqual,
   deleteRange,
   displayTracks,
+  frameOfMedia,
   handles,
+  hasSourceTime,
   insertedInto,
   isCompound,
   isRegionFree,
@@ -137,7 +140,7 @@ export function rippleFollower(
   const clipUnder = clipHolding(p);
   const shift = clipShift(p, edits);
   return (frame) => {
-    const by = shift(clipUnder(frame));
+    const by = shift(clipUnder(frame), frame);
     return Math.max(0, by === null ? rippledFrame(frame, spans) : frame + by);
   };
 }
@@ -162,7 +165,7 @@ function clipHolding(p: Project): (frame: number) => Clip | null {
 function clipsAfter(
   p: Project,
   edits: readonly Edit[],
-): (clip: Clip) => { start: number; end: number } & Kept {
+): (clip: Clip) => { clip: Clip; start: number; end: number } & Kept {
   const patches = new Map<ID, Partial<Clip>>();
   const gone = new Set<ID>();
   for (const e of edits) {
@@ -170,8 +173,9 @@ function clipsAfter(
     if (e.op === 'updateClip' && p.clips[e.id]) patches.set(e.id, { ...patches.get(e.id), ...e.patch });
   }
   return (clip) => {
-    const { start = clip.start, duration = clip.duration } = patches.get(clip.id) ?? {};
-    return { start, end: start + duration, gone: gone.has(clip.id), cut: duration !== clip.duration };
+    const now = { ...clip, ...patches.get(clip.id) };
+    const cut = now.duration !== clip.duration;
+    return { clip: now, start: now.start, end: clipEnd(now), gone: gone.has(clip.id), cut };
   };
 }
 interface Kept {
@@ -179,12 +183,32 @@ interface Kept {
   cut: boolean;
 }
 
-/** How far a clip moves with `edits`. Null where that says nothing: no clip, or one they cut or remove. */
-function clipShift(p: Project, edits: readonly Edit[]): (clip: Clip | null) => number | null {
+/** Whether a clip that was trimmed or cut plays its media the way it did: not when its speed was changed. */
+export const sameClock = (a: Clip, b: Clip): boolean =>
+  a.speed === b.speed && a.reverse === b.reverse && deepEqual(a.ramp, b.ramp);
+
+/** The frame at which `b` plays what `a` plays at `frame`, or null when that is not in it. */
+export function sameMedia(p: Project, a: Clip, b: Clip, frame: number): number | null {
+  if (!hasSourceTime(a.type) || a.freeze || b.freeze) return null;
+  const u = frameOfMedia(b, sourceTimeAt(a, frame - a.start, p), p);
+  const local = Math.round(b.reverse ? b.duration - 1 - u : u);
+  return local >= 0 && local < b.duration ? b.start + local : null;
+}
+
+/**
+ * How far a clip moves with `edits`, or with a `frame` what it plays there: of a shot that is trimmed
+ * that need not be how far time was taken out or put in, which can be at the end of its sound. Null
+ * where that says nothing: no clip, one that they remove, or a frame that they cut off.
+ */
+function clipShift(p: Project, edits: readonly Edit[]): (clip: Clip | null, frame?: number) => number | null {
   const after = clipsAfter(p, edits);
-  return (clip) => {
+  return (clip, frame) => {
     const now = clip && after(clip);
-    return now && !now.gone && !now.cut ? now.start - clip.start : null;
+    if (!now || now.gone) return null;
+    if (!now.cut) return now.start - clip.start;
+    if (frame === undefined || !sameClock(clip, now.clip)) return null;
+    const to = sameMedia(p, clip, now.clip, frame);
+    return to === null ? null : to - frame;
   };
 }
 
@@ -216,7 +240,7 @@ export function rangeFollower(p: Project, edits: readonly Edit[], spans: readonl
     if (from !== null) {
       const on = clipUnder(from);
       const free = on?.trackId !== film && marked.length > 0;
-      const by = shift(free ? marked[0] : on);
+      const by = free ? shift(marked[0]) : shift(on, from);
       start = by === null ? rippledFrame(from, spans) : from + by;
       const before = free && shots.findLast((c) => clipEnd(c) <= from && left(c));
       if (before) start = Math.max(start, after(before).end);
@@ -225,7 +249,8 @@ export function rangeFollower(p: Project, edits: readonly Edit[], spans: readonl
     if (to !== null) {
       const on = clipUnder(to - 1);
       const free = on?.trackId !== film && marked.length > 0;
-      const by = shift(free ? marked.at(-1)! : on);
+      // The end of a shot stays the end of it, wherever that is trimmed to.
+      const by = free ? shift(marked.at(-1)!) : shift(on, on && clipEnd(on) === to ? undefined : to - 1);
       end = by === null ? rippledEnd(to, spans) : to + by;
       const behind = free && shots.find((c) => c.start >= to && left(c));
       if (behind) end = Math.min(end, after(behind).start);

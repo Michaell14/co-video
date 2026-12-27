@@ -8,11 +8,8 @@ import {
   clipAt,
   clipEnd,
   clipsOnTrack,
-  deepEqual,
   evalKeyframes,
   fpsOf,
-  frameOfMedia,
-  sourceTimeAt,
   tracksWithKeys,
   type Clip,
   type Edit,
@@ -20,7 +17,7 @@ import {
   type Project,
   type TrackKey,
 } from '@tandem/core';
-import type { RippleSpan } from './edits';
+import { sameClock, sameMedia, type RippleSpan } from './edits';
 
 /** Two levels this close, in dB, are the same one. */
 const SAME = 0.01;
@@ -85,17 +82,6 @@ function heldAt(list: readonly TrackKey[], places: readonly Place[]): TrackKey[]
     if (at < 0) out.push(key);
     else out.splice(at, out[at].t === t ? 1 : 0, key);
   }
-}
-
-/** Whether a clip that was trimmed or cut plays its media the way it did: not when its speed was changed. */
-const sameClock = (a: Clip, b: Clip): boolean =>
-  a.speed === b.speed && a.reverse === b.reverse && deepEqual(a.ramp, b.ramp);
-
-/** The frame at which `b` plays what `a` plays at `frame`, or null when that is not in it. */
-function sameSound(p: Project, a: Clip, b: Clip, frame: number): number | null {
-  const u = frameOfMedia(b, sourceTimeAt(a, frame - a.start, p), p);
-  const local = Math.round(b.reverse ? b.duration - 1 - u : u);
-  return local >= 0 && local < b.duration ? b.start + local : null;
 }
 
 /**
@@ -177,7 +163,7 @@ function followed(
     if (on && !cut.has(on.id)) return frame + (moved.get(on.id) ?? 0);
     const now = on && still.find((c) => c.from === on)?.to;
     if (now && sameClock(on, now)) {
-      const rest = sameSound(p, on, now, frame);
+      const rest = sameMedia(p, on, now, frame);
       if (rest !== null) return rest;
     }
     const to = now ? through(frame, spans) : inPause(frame);
@@ -218,8 +204,8 @@ function followed(
       want(goes(from.start), from.start);
       want(goes(clipEnd(from) - 1), clipEnd(from) - 1, true);
       if (sameClock(from, to)) {
-        want(to.start, sameSound(p, to, from, to.start) ?? -1);
-        want(clipEnd(to) - 1, sameSound(p, to, from, clipEnd(to) - 1) ?? -1, true);
+        want(to.start, sameMedia(p, to, from, to.start) ?? -1);
+        want(clipEnd(to) - 1, sameMedia(p, to, from, clipEnd(to) - 1) ?? -1, true);
       }
       continue;
     }

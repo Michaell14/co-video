@@ -30,6 +30,7 @@ import {
   edgeRange,
   markerBeside,
   markerEdits,
+  rangeFollower,
   matchFrameAt,
   nearestEdge,
   openGapAt,
@@ -1135,6 +1136,29 @@ describe('markers under a ripple', () => {
     const p = applyEdits(p0, [...r.edits, ...markerEdits(p0, r.edits, r.spans)]);
     expect(layout(p, s.a1)).toEqual(['0-100', '100-300']);
     expect(markerFrames(p)).toEqual({ shot3: 300 });
+  });
+
+  it('stays on its picture when a shot is trimmed whose sound ends or begins somewhere else', () => {
+    const f = fixture();
+    const v = add(f.p, f.v1, 0, 100, { linkId: 'L', sourceIn: 5 });
+    const a = add(v.p, f.a1, 0, 70, { linkId: 'L', sourceIn: 5 });
+    const p0 = applyEdits(a.p, [marker('early', 40), marker('late', 85)]);
+    const both = [v.clip.id, a.clip.id];
+    const trimmed = (edge: 'start' | 'end', by: number) => {
+      const r = trimEdge(p0, both, edge, by, true);
+      const p = applyEdits(p0, [...r.edits, ...markerEdits(p0, r.edits, r.spans)]);
+      return {
+        shot: p.clips[v.clip.id].duration,
+        ...markerFrames(p),
+        range: rangeFollower(p0, r.edits, r.spans),
+      };
+    };
+    // Time is put in at 70, where the sound ends. The picture that is marked at 85 has not moved.
+    const longer = trimmed('end', 20);
+    expect(longer).toMatchObject({ shot: 120, early: 40, late: 85 });
+    expect(longer.range({ in: 40, out: 80 })).toEqual({ in: 40, out: 80 });
+    // And it goes with the picture where the time is taken out at the head.
+    expect(trimmed('start', 20)).toMatchObject({ shot: 80, early: 20, late: 65 });
   });
 
   it('never puts a marker before the start of the sequence, and writes no marker that stays', () => {
