@@ -18,7 +18,16 @@ import type { Clip, Edit, ID, Project } from '@tandem/core';
 import { MEDIA, clip, make, put, stage } from '../../core/test/compound-helpers';
 import { AudioGraph, AudioRuns, hasAudibleAudio, type AudioProblem, type Session } from '../src/audio/graph';
 import { Sound } from '../src/audio/sound';
-import { FakeContext, countingSound, fakeLibrary, heardOn, kinds, wayOut, type FakeNode } from './fake-audio';
+import {
+  BLOCK,
+  FakeContext,
+  countingSound,
+  fakeLibrary,
+  heardOn,
+  kinds,
+  wayOut,
+  type FakeNode,
+} from './fake-audio';
 
 const RATE = 48000;
 /** The output sample a frame begins on, at 30 frames a second in a mix that starts at frame 0. */
@@ -140,6 +149,23 @@ describe('the mix of a project without compound clips', () => {
     expect(heard.get(at(150) - 1)).toBe(at(50));
     expect(heard.get(at(150))).toBe(100 * RATE + 1);
     expect(heard.get(at(200) - 1)).toBe(100 * RATE + at(50));
+  });
+
+  it('leaves no sample out where two parts of an export meet close to the edge of a buffer', async () => {
+    // A clip over frames 100 to 200, and a seam in the middle: `k` samples behind the beginning of a buffer.
+    for (const reverse of [false, true])
+      for (const k of [-6, -5, -4, -1, -0.5, 0, 0.5, 1, 2, 4, 5, 6]) {
+        const sourceIn = (200 * BLOCK + k) / RATE - 50 / 30;
+        const p = put(stage(), clip('x', 'audio', 'a1', 100, 100, { sourceIn, reverse }));
+        const whole = heardOn((await mixed(p)).ctx);
+        expect(whole.size).toBe(at(100));
+        const parts = [
+          ...heardOn((await mixed(p, { to: 5 })).ctx),
+          ...cut(heardOn((await mixed(p, { from: 5 })).ctx), 0, at(50), at(150)),
+        ];
+        expect(parts, `${k}`).toHaveLength(at(100));
+        expect(differ(new Map(parts), whole), `${k}`).toBe('');
+      }
   });
 
   it('keeps everything on a track that remembers on two channels, whatever plays into it', async () => {

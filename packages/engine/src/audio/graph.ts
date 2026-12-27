@@ -1824,17 +1824,21 @@ export class AudioGraph {
     const srcB = clip.sourceIn + (clipEndSec - clipStartSec) * per;
     let a = Math.max(bufStart, srcA);
     let b = Math.min(bufEnd, srcB);
-    // …clipped to what the session will actually play, and to what a compound clip shows of it.
-    const sessFrom = clip.reverse
-      ? srcB - (Math.min(this.soundsTo, clipEndSec, v.winTo) - clipStartSec) * per
-      : srcA + (Math.max(s.startSec, clipStartSec, v.winFrom) - clipStartSec) * per;
-    const sessTo = clip.reverse
-      ? srcB - (Math.max(s.startSec, clipStartSec, v.winFrom) - clipStartSec) * per
-      : srcA + (Math.min(this.soundsTo, clipEndSec, v.winTo) - clipStartSec) * per;
-    a = Math.max(a, Math.min(sessFrom, sessTo));
-    b = Math.min(b, Math.max(sessFrom, sessTo));
-    if (b - a < 1e-4)
-      return this.ctxTime(clipStartSec + (clip.reverse ? srcB - bufStart : bufEnd - srcA) / per);
+    /** Keep to what plays between two seconds of the timeline. */
+    const keepTo = (from: number, to: number): void => {
+      const [first, last] = [from - clipStartSec, to - clipStartSec];
+      a = Math.max(a, clip.reverse ? srcB - last * per : srcA + first * per);
+      b = Math.min(b, clip.reverse ? srcB - first * per : srcA + last * per);
+    };
+    // …clipped to what a compound clip shows of it. The few samples a buffer can have left at the end of
+    // a clip are let go: a film that has been made keeps its sound to the sample.
+    keepTo(Math.max(clipStartSec, v.winFrom), Math.min(clipEndSec, v.winTo));
+    const played = this.ctxTime(clipStartSec + (clip.reverse ? srcB - bufStart : bufEnd - srcA) / per);
+    if (b - a < 1e-4) return played;
+    // …and to what the session will actually play. Here they count, or there is a hole where two parts of
+    // an export meet. Sample for sample, `count` decides below.
+    keepTo(s.startSec, this.soundsTo);
+    if (b - a < (exact ? 1e-9 : 0.5 / wb.buffer.sampleRate)) return played;
 
     let buffer = wb.buffer;
     let offset = a - bufStart;
@@ -1866,11 +1870,13 @@ export class AudioGraph {
       // half up and the position rounds half down, each with room to spare.
       const first = Math.floor(offset * rate + 0.5 + HALF_SAMPLE_BIAS);
       const count = Math.floor((offset + dur) * rate + 0.5 + HALF_SAMPLE_BIAS) - first;
+      // The sample at the edge is that of the buffer beside it, or of what plays there.
+      if (count <= 0) return played;
       const at = (when + (first / rate - offset)) * rate;
       v.nudge ??= Math.floor(at + 0.5 - HALF_SAMPLE_BIAS) - at;
       const sample = at + v.nudge;
       // A buffer whose timestamp is off that grid (containers that round) is left where it is.
-      if (count > 0 && Math.abs(sample - Math.round(sample)) < 1e-3) {
+      if (Math.abs(sample - Math.round(sample)) < 1e-3) {
         when = Math.round(sample) / rate;
         offset = first / rate;
         // Ends a quarter of a sample short, so that however the end is rounded it is `count`
