@@ -92,12 +92,13 @@ interface Laid {
 
 /** How unlikely it is that a stretch of `seconds` holds words of the length `length` at this `pace`. */
 function misfit(seconds: number, length: number, pace: number): number {
-  const usual = length * pace;
+  const off = seconds - length * pace;
   // One word can be drawn out by a half, a sentence is not: single words even one another out.
-  const spread = Math.sqrt(0.006 + (0.15 * length + 0.012 * length * length) * pace * pace);
-  const off = (seconds - usual) / spread;
-  // With heavy tails: people say what is not in the text, and leave out what is.
-  return 3 * Math.log(1 + (off * off) / 5) + Math.log(spread);
+  const spread = 0.006 + (0.15 * length + 0.012 * length * length) * pace * pace;
+  // With heavy tails: people say what is not in the text, and leave out what is. This is 3 log(1 + z² / 5)
+  // and the logarithm of the spread in one, since it is asked for millions of times for an hour of speech.
+  const tail = 1 + (off * off) / (5 * spread);
+  return 0.5 * Math.log(tail * tail * tail * tail * tail * tail * spread);
 }
 
 /**
