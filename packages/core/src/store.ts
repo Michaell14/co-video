@@ -807,7 +807,9 @@ type UndoStep = Y.UndoManager['undoStack'][number];
 /** A map that holds single values: the settings, the markers, the folders, or one asset, track or clip. */
 type ValueMap = Y.Map<unknown>;
 type StepValues = Map<ValueMap, Map<string, unknown>>;
-type Place = Pick<Clip, 'start' | 'duration' | 'sourceIn'>;
+/** Where a clip is: when it starts, for how many frames, and from where in what it shows. */
+const PLACE = ['start', 'duration', 'sourceIn'] as const;
+type Place = Pick<Clip, (typeof PLACE)[number]>;
 type StepPlaces = Map<ID, Place>;
 
 /** The fields that say how fast a clip runs through its media, and which way. */
@@ -2132,13 +2134,23 @@ export class ProjectStore {
   private prepare(step: UndoStep): void {
     const values = step.meta.get(STEP_VALUES) as StepValues | undefined;
     const setsRate = this.setsRate(step);
+    const places = step.meta.get(STEP_PLACES) as StepPlaces | undefined;
+    const sameRates = sameRate(fpsOf(this.rate) / fpsOf(stepRate(step)));
     /**
-     * Whether `map` is that of a clip the step has given another clock. It runs as the step left it then
-     * (`overtaken`), whatever it has been in between, and what reads in it as the step's own is the
-     * step's to take back, whoever has written it.
+     * Whether `map` is that of a clip which is again as the step left it: one the step has given another
+     * clock runs so (`overtaken`), and any other is in the same place at the same length, from the
+     * same moment of its media. It has been something else in between, when somebody has tried a speed
+     * and taken it back. What reads in such a clip as the step's own is the step's to take back, whoever
+     * has written it.
      */
-    const runsAsLeft = (map: ValueMap): boolean =>
-      map._item?.parent === this.yClips && !!stepRuns(step)?.has(map._item.parentSub as ID);
+    const isAsLeft = (map: ValueMap): boolean => {
+      if (map._item?.parent !== this.yClips) return false;
+      const id = map._item.parentSub as ID;
+      if (stepRuns(step)?.has(id)) return true;
+      const left = places?.get(id);
+      const now = this.allClips.get(id);
+      return !!left && !!now && sameRates && PLACE.every((key) => left[key] === now[key]);
+    };
     /** The keys under which nothing is to be put back: the step's value is gone, and nothing has come in its place. */
     const gone = new Map<ValueMap, Set<string>>();
     /** The values that are the step's own, or stand in for one that was. */
@@ -2165,7 +2177,7 @@ export class ProjectStore {
         const same = (is: unknown): boolean =>
           !(is === null && isNested(key)) && this.sameValue(step, map, key, own?.get(key), is);
         const head = (last.parent as ValueMap)._map.get(key);
-        const asLeft = runsAsLeft(map) && !!head && !head.deleted && same(head.content.getContent().at(-1));
+        const asLeft = isAsLeft(map) && !!head && !head.deleted && same(head.content.getContent().at(-1));
         // On from there to the value that stands now, for as long as each one on the way reads as
         // the step's own. There can be several: what stands in for a length is written again when
         // an undo of this session puts the clip somewhere else (`atStepRate`).
@@ -2203,14 +2215,14 @@ export class ProjectStore {
             );
         }
         // A clip that was deleted and has come back is another map, and what stands is in that one.
-        const now = holder && (isOwnKey(key) || runsAsLeft(map)) ? this.mapNow(tr, was) : null;
+        const now = holder && (isOwnKey(key) || isAsLeft(map)) ? this.mapNow(tr, was) : null;
         const head = now?._map.get(key);
         const taken = now !== map && !!head && !head.deleted && !stands.has(head);
         if (!gone.get(map)?.has(key) && !taken) {
           if (!now) return;
           const written = values?.get(map);
           if (!replacedSince(now, key, written, stands)) {
-            const known = runsAsLeft(map) || (written?.has(holderOf(key)) ?? false);
+            const known = isAsLeft(map) || (written?.has(holderOf(key)) ?? false);
             for (const item of this.takenBackSince(tr, was, known))
               // What the step itself has removed is to come back.
               if (!Y.isDeleted(step.deletions, item.id)) count(item, item.length);

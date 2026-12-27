@@ -2035,6 +2035,49 @@ describe('undo of a change of speed or ramp after someone else changed the ramp 
     }
   });
 
+  it('takes back a trim, and everything a ripple has moved, once what someone else tried meanwhile is taken back', () => {
+    // What an undo puts back is written by whoever presses it. The clips are as the step left them all
+    // the same, and nothing of it is anybody else's.
+    const tries = [
+      (s: ProjectStore, ids: string[]) => speed(s, ids, 8),
+      (s: ProjectStore, ids: string[]) => shaped(s, ids[0], 'bullet'),
+      (s: ProjectStore, ids: string[]) =>
+        s.commit(ids.map((id): Edit => ({ op: 'updateClip', id, patch: { start: 700 } }))),
+      (s: ProjectStore, ids: string[]) => s.commit(trimClips(s.get(), ids, 'end', -30)),
+    ];
+    for (const [n, tried] of tries.entries()) {
+      const { a, b } = together();
+      const { ids } = pair(a);
+      const after = makeClip('solid', a.get().clips[ids[0]].trackId, { start: 120, duration: 50 });
+      a.commit([{ op: 'addClip', clip: after }], { undoable: false });
+      const steps: (() => Edit[])[] = [
+        () => trimClips(a.get(), ids, 'end', -40),
+        () => trimClips(a.get(), ids, 'start', 25),
+        // Twice as fast, and what follows closes up.
+        () => [...setSpeed(a.get(), ids, 2), { op: 'updateClip', id: after.id, patch: { start: 60 } }],
+      ];
+      for (const [m, step] of steps.entries()) {
+        const found = a.get().clips;
+        a.commit(step());
+        const made = a.get().clips;
+        for (const [undone, back] of [
+          [() => a.undo(), found],
+          [() => a.redo(), made],
+        ] as const) {
+          for (const id of m === 2 ? [ids, [after.id]] : [ids]) {
+            // What follows is a plain surface, which has no speed.
+            if (id[0] === after.id && n < 2) continue;
+            tried(b, id);
+            expect(b.undo()).toEqual(TAKEN);
+          }
+          expect(undone(), `try ${n}, step ${m}`).toEqual(TAKEN);
+          for (const s of [a, b]) expect(s.get().clips, `try ${n}, step ${m}`).toEqual(back);
+        }
+        a.undo();
+      }
+    }
+  });
+
   it('takes a speed back whole when what someone else did to the clip since has been taken back', () => {
     for (const meanwhile of [
       (s: ProjectStore, ids: string[]) => custom(s, ids[0]),
