@@ -257,8 +257,25 @@ function selectedClips(p: Project): Clip[] {
  * never part of it, whichever way they came to be selected or linked.
  */
 export function effectiveSelection(p: Project, ids: ID[] = ui().selection): ID[] {
+  return unlocked(p, wholeSelection(p, ids));
+}
+
+/** The same with the clips on locked tracks: what was meant, for whoever has to say why nothing is done. */
+function wholeSelection(p: Project, ids: ID[] = ui().selection): ID[] {
   const valid = ids.filter((id) => p.clips[id]);
-  return unlocked(p, ui().linkedSelection ? withLinked(p, valid) : valid);
+  return ui().linkedSelection ? withLinked(p, valid) : valid;
+}
+
+/**
+ * Whether a lock keeps a command from all it was asked to change: clips are selected, and each of them
+ * is on a locked track. That is said here, and the command has nothing more to do or to say.
+ */
+function allLocked(p: Project, ids: ID[] = ui().selection): boolean {
+  const meant = wholeSelection(p, ids);
+  if (!meant.length || unlocked(p, meant).length) return false;
+  // Once, however long a key is held.
+  toast(LOCKED_TRACK, 'info', undefined, undefined, 'locked');
+  return true;
 }
 
 // The timeline and the media pool plan ripples of their own and take this from here.
@@ -581,7 +598,7 @@ function moveEdge(delta: number | 'playhead'): void {
     const f = frame();
     const hit = nearestEdge(p, effectiveSelection(p), f);
     if (!hit) {
-      toast('Select a clip to trim its nearest edge.', 'info');
+      if (!allLocked(p)) toast('Select a clip to trim its nearest edge.', 'info');
       return;
     }
     const { clip, edge } = hit;
@@ -669,7 +686,11 @@ function retimeClips(s: Session, p: Project, ids: ID[], change: Retime): boolean
   return true;
 }
 
-const SELECT_TO_RAMP = 'Select a video or sound clip to ramp its speed.';
+/** Why there is no clip to ramp: of those meant none has a speed, or all that have are on locked tracks. */
+const nothingToRamp = (p: Project, ids?: ID[]): string =>
+  rampGroups(p, wholeSelection(p, ids)).length
+    ? LOCKED_TRACK
+    : 'Select a video or sound clip to ramp its speed.';
 
 const ONE_TO_POINT = 'Select one clip to add a point to its ramp.';
 
@@ -1489,7 +1510,8 @@ export const cmd = {
           .filter(under)
           .sort((a, b) => (order.get(p.clips[b].trackId) ?? 0) - (order.get(p.clips[a].trackId) ?? 0))[0];
       if (!pick) {
-        toast('Put the playhead on a video clip to freeze a frame.');
+        if (!allLocked(p, Object.keys(p.clips).filter(under)))
+          toast('Put the playhead on a video clip to freeze a frame.');
         return;
       }
       const hold = Math.max(1, Math.round(fpsOf(p.settings) * 2));
@@ -1509,15 +1531,22 @@ export const cmd = {
   split(): void {
     editing((s, p) => {
       const f = frame();
-      const sel = effectiveSelection(p).filter((id) => {
-        const c = p.clips[id];
-        return c && c.start < f && f < clipEnd(c);
-      });
+      const under = (id: ID): boolean => p.clips[id].start < f && f < clipEnd(p.clips[id]);
+      const sel = effectiveSelection(p).filter(under);
+      // What is selected there is what was to be cut, and not everything else in its place.
+      if (
+        allLocked(
+          p,
+          ui().selection.filter((id) => p.clips[id] && under(id)),
+        )
+      )
+        return;
       // With nothing selected under the playhead, cut straight through every unlocked track.
       const ids = sel.length ? sel : effectiveSelection(p, clipsUnderFrame(p, f));
       const r = splitClips(p, ids, f);
       if (r.edits.length) s.store.commit(r.edits);
-      else toast('There is nothing to cut at the green line.', 'info');
+      else if (!allLocked(p, Object.keys(p.clips).filter(under)))
+        toast('There is nothing to cut at the green line.', 'info');
     });
   },
   delete(ripple = false): void {
@@ -1543,6 +1572,7 @@ export const cmd = {
         return;
       }
       const ids = effectiveSelection(p);
+      if (allLocked(p)) return;
       if (!ids.length) {
         // No selection: delete the marked range, if any. With one end marked that would be all there
         // is on the other side of it, most of it out of sight.
@@ -1592,7 +1622,9 @@ export const cmd = {
     const s = session();
     if (!s) return;
     const p = s.store.get();
-    const clips = effectiveSelection(p).map((id) => p.clips[id]);
+    // A lock keeps a clip from being changed, not from being copied when it is what is selected.
+    const free = effectiveSelection(p);
+    const clips = (free.length ? free : wholeSelection(p)).map((id) => p.clips[id]);
     if (clips.length) {
       ui().set({ clipboard: clips, clipboardFps: fpsOf(p.settings), clipboardFrom: s.id });
       toast(`Copied ${clips.length} clip${clips.length > 1 ? 's' : ''}`, 'info');
@@ -1601,6 +1633,8 @@ export const cmd = {
   cut(): void {
     // There is nothing in a gap to be pasted elsewhere, and a volume point stays on its track.
     if (ui().selectedGap || ui().selectedPoint) return;
+    const p = session()?.store.get();
+    if (p && allLocked(p)) return;
     cmd.copy();
     cmd.delete(false);
   },
@@ -1613,6 +1647,7 @@ export const cmd = {
   },
   duplicate(): void {
     editing((s, p) => {
+      if (allLocked(p)) return;
       const r = duplicateClips(p, effectiveSelection(p), ui().rippleMode);
       sayNotes(s, r.notes);
       if (!r.edits.length) return;
@@ -1627,7 +1662,7 @@ export const cmd = {
   nudge(delta: number): void {
     editing((s, p) => {
       const ids = effectiveSelection(p);
-      if (!ids.length) return;
+      if (allLocked(p) || !ids.length) return;
       const r = moveEdits(p, ids, Math.min(...ids.map((id) => p.clips[id].start)) + delta);
       if (r.edits.length) s.store.commit(r.edits);
       if (r.limited) toast(MOVE_STOPS, 'info', undefined, undefined, 'nudge');
@@ -1695,16 +1730,20 @@ export const cmd = {
   toggleEnabled(): void {
     editing((s, p) => {
       const clips = selectedClips(p);
-      if (!clips.length) return;
+      if (allLocked(p) || !clips.length) return;
       const enabled = !clips.every((c) => c.enabled);
       s.store.commit(clips.map((c) => ({ op: 'updateClip', id: c.id, patch: { enabled } }) as Edit));
     });
   },
   link(): void {
-    editing((s, p) => s.store.commit(linkClips(p, unlocked(p, ui().selection))));
+    editing((s, p) => {
+      if (!allLocked(p)) s.store.commit(linkClips(p, unlocked(p, ui().selection)));
+    });
   },
   unlink(): void {
-    editing((s, p) => s.store.commit(unlinkClips(p, effectiveSelection(p))));
+    editing((s, p) => {
+      if (!allLocked(p)) s.store.commit(unlinkClips(p, effectiveSelection(p)));
+    });
   },
   /**
    * Ripple-trim the head (Q) or tail (W) to the playhead: of the selected clips that lie under it,
@@ -1715,10 +1754,18 @@ export const cmd = {
       const f = frame();
       const under = (id: ID): boolean => p.clips[id].start < f && f < clipEnd(p.clips[id]);
       let ids = effectiveSelection(p).filter(under);
+      if (
+        allLocked(
+          p,
+          ui().selection.filter((id) => p.clips[id] && under(id)),
+        )
+      )
+        return;
       if (!ids.length) {
         const ref = trimReference(p, f);
         if (!ref) {
-          toast('Put the playhead inside a clip to trim it.', 'info');
+          if (!allLocked(p, Object.keys(p.clips).filter(under)))
+            toast('Put the playhead inside a clip to trim it.', 'info');
           return;
         }
         ids = unlocked(p, withLinked(p, [ref.id]));
@@ -1810,7 +1857,9 @@ export const cmd = {
    * linked to it.
    */
   setSpeed(speed: number, reverse?: boolean): void {
-    editing((s, p) => void retimeClips(s, p, effectiveSelection(p), { speed, reverse }));
+    editing((s, p) => {
+      if (!allLocked(p)) retimeClips(s, p, effectiveSelection(p), { speed, reverse });
+    });
   },
   /**
    * Put the selected clips on a ready-made speed ramp, take them off their ramp (`none`), or make
@@ -1823,7 +1872,7 @@ export const cmd = {
       const ids = effectiveSelection(p);
       const groups = rampGroups(p, ids);
       if (!groups.length) {
-        toast(SELECT_TO_RAMP, 'info');
+        toast(nothingToRamp(p), 'info');
         return;
       }
       const change = shapeChange(p, groups, shape);
@@ -1838,7 +1887,7 @@ export const cmd = {
   setRampPoints(points: RampPoint[] | null): void {
     editing((s, p) => {
       const [group] = rampGroups(p, effectiveSelection(p));
-      if (!group) toast(SELECT_TO_RAMP, 'info');
+      if (!group) toast(nothingToRamp(p), 'info');
       else if (points && points.length > RAMP_POINTS)
         toast(`A ramp holds at most ${RAMP_POINTS} points.`, 'info');
       else retimeClips(s, p, group, { ramps: { [rampLead(p, group)]: points } });
@@ -1856,9 +1905,10 @@ export const cmd = {
     let added: number | null = null;
     editing((s, p) => {
       const at = frame();
-      const groups = rampGroups(p, effectiveSelection(p, clipId ? [clipId] : undefined));
+      const ids = clipId ? [clipId] : undefined;
+      const groups = rampGroups(p, effectiveSelection(p, ids));
       if (!groups.length) {
-        toast(SELECT_TO_RAMP, 'info');
+        toast(nothingToRamp(p, ids), 'info');
         return;
       }
       const group = pointGroup(p, groups, at);
@@ -1883,10 +1933,14 @@ export const cmd = {
    */
   setKeepPitch(on?: boolean): void {
     editing((_, p) => {
-      const groups = rampGroups(p, effectiveSelection(p));
       // The sound of a compound clip plays at normal speed or not at all: it has no pitch to keep.
-      const sound = groups.flat().filter((id) => p.clips[id].type === 'audio' && !isCompound(p.clips[id]));
-      if (!sound.length)
+      const sounds = (ids: ID[]): ID[] =>
+        rampGroups(p, ids)
+          .flat()
+          .filter((id) => p.clips[id].type === 'audio' && !isCompound(p.clips[id]));
+      const sound = unlocked(p, sounds(effectiveSelection(p)));
+      if (!sound.length && sounds(wholeSelection(p)).length) toast(LOCKED_TRACK, 'info');
+      else if (!sound.length)
         toast(askedOfCompounds(p) ? NO_PITCH_TO_KEEP : 'Select a sound clip to keep its pitch.', 'info');
       else patchClips(sound, { keepPitch: on ?? p.clips[sound[0]].keepPitch !== true });
     });
@@ -1902,6 +1956,7 @@ export const cmd = {
   /** Play the selected clips backwards or forwards, each at the speed it already has. */
   setReverse(reverse: boolean): void {
     editing((s, p) => {
+      if (allLocked(p)) return;
       const ids = effectiveSelection(p);
       // The sound of a compound clip does not play backwards, and then nothing is turned round.
       const refused = speedRefusal(p, ids, { reverse });
@@ -1915,6 +1970,7 @@ export const cmd = {
    */
   setDuration(frames: number, clipIds: ID[] = ui().selection): void {
     editing((s, p) => {
+      if (allLocked(p, clipIds)) return;
       const groups = unlocked(p, clipIds).map((id) => [
         id,
         ...effectiveSelection(p, [id]).filter((other) => other !== id),
@@ -1932,6 +1988,7 @@ export const cmd = {
   /** Move the selected clips, or `clipIds`, together, so that the earliest of them starts at `frame`. */
   moveTo(frame: number, clipIds: ID[] = ui().selection): void {
     editing((s, p) => {
+      if (allLocked(p, clipIds)) return;
       const r = moveEdits(p, effectiveSelection(p, clipIds), frame);
       if (r.edits.length) s.store.commit(r.edits);
       if (r.limited) toast(MOVE_STOPS, 'info');
@@ -2694,7 +2751,7 @@ export const cmd = {
     const s = session();
     if (!s) return;
     const p = s.store.get();
-    const from = clipId ? [p.clips[clipId]].filter(Boolean) : selectedClips(p);
+    const from = (clipId ? [clipId] : ui().selection).flatMap((id) => p.clips[id] ?? []);
     const attributes = copiedAttributes(from, fpsOf(p.settings));
     if (!attributes) {
       toast('Select a clip to copy its attributes.', 'info');
@@ -2907,7 +2964,9 @@ export const cmd = {
       .map((id) => p.clips[id])
       .filter((c) => c && c.type === 'audio' && c.assetId);
     if (!clips.length) {
-      toast(askedOfCompounds(p) ? NO_FILE_OF_ITS_OWN : 'Select one or more audio clips to normalise.');
+      if (wholeSelection(p).some((id) => p.clips[id].type === 'audio' && p.clips[id].assetId))
+        toast(LOCKED_TRACK, 'info');
+      else toast(askedOfCompounds(p) ? NO_FILE_OF_ITS_OWN : 'Select one or more audio clips to normalise.');
       return;
     }
     toast(`Measuring ${clips.length === 1 ? 'the clip' : `${clips.length} clips`}…`);

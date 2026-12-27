@@ -973,10 +973,6 @@ Three ideas carry most of the weight:
   Safari or Firefox, and the graph not by touch. No browser test covers sound that will not decode
   under a clip on a ramp or with Keep pitch, Keep pitch on HE-AAC, or a clip of more than five
   minutes that plays backwards on a ramp in an export.
-- Two messages are off. From the menu of a clip on a locked track the ramp entries answer “Select a
-  video or sound clip to ramp its speed.” and “Keep pitch” answers “Select a sound clip to keep its
-  pitch.”, instead of naming the lock. The lock is named only where the clip is linked to one on a
-  track that is not locked.
 - The sound of a compound clip plays forwards at normal speed or not at all. A change of speed, a
   ramp or a reversal that would reach it is refused, with what to do about it: unlink or delete the
   sound clip, and the picture takes any of the three. Match frame, Keep pitch and loudness
