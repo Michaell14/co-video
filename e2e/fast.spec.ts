@@ -597,15 +597,19 @@ test('a bar that lies on a wide clip can be seen and pressed', async ({ page }) 
     store.commit([
       { op: 'addClip', clip: { ...bar000, id: 'wide', start: bar299.start + 400, duration: 4000 } },
       { op: 'addClip', clip: { ...bar000, id: 'onTop', start: bar299.start + 2000, duration: 30 } },
+      // Where the wide one is taken hold of to trim it.
+      { op: 'addClip', clip: { ...bar000, id: 'atEdge', start: bar299.start + 430, duration: 30 } },
     ]);
     t.cmd.zoomFit();
   });
   const clip = (id: string) => page.locator(`.clip[data-clip="${id}"]`);
   await expect(clip('wide')).toHaveCount(1);
-  await expect(clip('onTop')).toHaveCount(1);
-  const { x, y, width, height } = (await clip('onTop').boundingBox())!;
-  await page.mouse.click(x + width / 2, y + height / 2);
-  expect(await inPage(page, (t) => t.ui.getState().selection)).toEqual(['onTop']);
+  for (const id of ['onTop', 'atEdge']) {
+    await expect(clip(id)).toHaveCount(1);
+    const { x, y, width, height } = (await clip(id).boundingBox())!;
+    await page.mouse.click(x + width / 2, y + height / 2);
+    expect(await inPage(page, (t) => t.ui.getState().selection)).toEqual([id]);
+  }
 });
 
 /** Have the page write down who asks for a frame of the display. This comes before it is opened. */

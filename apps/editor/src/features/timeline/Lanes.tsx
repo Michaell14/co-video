@@ -3361,6 +3361,8 @@ const ClipView = memo(function ClipView({
           style={{ right: fadeHandleAt(clip.fadeOut * ppf, fading === 'out' && fadeMoved) }}
         />
       )}
+      {/* On a wide clip a bar can lie over the handle of that one's edge, which would take its presses. */}
+      {w < BAR_W && overlapping && <div className="clip__hold" />}
       {w >= BAR_W && <div className="clip__trim clip__trim--l" data-handle="start" />}
       {w >= BAR_W && <div className="clip__trim clip__trim--r" data-handle="end" />}
       {/* After the trim handles, so that a keyframe at the very edge of the clip can be taken hold of. */}

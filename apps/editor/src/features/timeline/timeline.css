@@ -949,6 +949,12 @@ button.crumb:hover {
   z-index: 3;
   cursor: ew-resize;
 }
+/* With the handles: of a bar and a wide clip under it, the one that lies on top takes the press. */
+.clip__hold {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+}
 .clip__trim::after {
   content: '';
   position: absolute;
