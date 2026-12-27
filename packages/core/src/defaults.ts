@@ -205,6 +205,8 @@ export const DEFAULT_TEXT: TextProps = {
   bg: { enabled: false, color: '#000000', opacity: 0.6, padX: 0.35, padY: 0.18, radius: 0.2 },
   animIn: { type: 'none', duration: 15 },
   animOut: { type: 'none', duration: 15 },
+  spoken: { style: 'together', color: '#ffd60a' },
+  words: null,
 };
 
 export const DEFAULT_SHAPE: ShapeProps = {

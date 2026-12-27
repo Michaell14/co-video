@@ -6,6 +6,7 @@
 import { animated, maskAt } from './keyframes';
 import { clipEnd, clipsOnTrack, findIndexAtOrBefore, sourceTimeAt, tracksOf } from './query';
 import { innerFrameAt, instanceState, isCompound, viewOf } from './sequences';
+import { wordAt } from './spoken';
 import { IDENTITY_ANIM, textAnimAt, type AnimModifiers } from './textAnim';
 import { easeProgress, getTransitionDef } from './transitions';
 import type { Clip, ID, Mask, Project, Track, Transition } from './types';
@@ -35,6 +36,11 @@ export interface ClipLayer {
   /** The mask of the clip as it is at this frame, or null. */
   mask: Mask | null;
   anim: AnimModifiers;
+  /**
+   * The word of a title that is being said, by its number in `wordsOf`, or -1 before the first one.
+   * Null when its words are not shown as they are spoken, and of every other clip.
+   */
+  word: number | null;
   /**
    * Which showing of the clip this is. A clip inside a compound clip is drawn once for every clip
    * that shows the compound, each time at a frame of its own, so its id alone does not say which
@@ -235,6 +241,7 @@ function layerFor(way: Way, p: Project, clip: Clip, track: Track, frame: number,
     v: visualStateAt(clip, localFrame),
     mask: maskAt(clip, localFrame),
     anim: clip.text ? textAnimAt(clip, clamp(localFrame, 0, clip.duration)) : IDENTITY_ANIM,
+    word: wordAt(clip, clamp(localFrame, 0, clip.duration)),
     key: way.prefix + clip.id,
     backwards: way.flipped ? !clip.reverse : clip.reverse,
   };

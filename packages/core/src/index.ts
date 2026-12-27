@@ -10,6 +10,8 @@ export * from './effects';
 export * from './looks';
 export * from './transitions';
 export * from './textAnim';
+export * from './spoken';
+export * from './captions';
 export * from './schema';
 export * from './store';
 export * from './query';

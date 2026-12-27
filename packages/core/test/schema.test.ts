@@ -124,6 +124,17 @@ describe('the layout a value takes', () => {
     expect(asks('clips', 'text.content', 'Hello', { text: { ...DEFAULT_TEXT, grow: 'up' } })).toBe(3);
   });
 
+  it('is 5 for a title whose words are shown as they are spoken, and for one that has times for them', () => {
+    const spoken = { style: 'box', color: '#ff0000' };
+    expect(asks('clips', 'text', { ...DEFAULT_TEXT, spoken })).toBe(5);
+    expect(asks('clips', 'text', { ...DEFAULT_TEXT, grow: 'up', words: [[0, 'Hello']] })).toBe(5);
+    expect(asks('clips', 'text.spoken.style', 'one')).toBe(5);
+    expect(asks('clips', 'text.words', [[0, 'Hello']])).toBe(5);
+    expect(asks('clips', 'text.spoken.style', 'together')).toBe(3);
+    expect(asks('clips', 'text.spoken.color', '#ff0000')).toBe(3);
+    expect(asks('clips', 'text.words', null)).toBe(3);
+  });
+
   it('is 4 for a transition on a sound, and not for one on a picture or for none', () => {
     const fade = makeTransition('dissolve', 6);
     for (const key of ['transIn', 'transOut']) {

@@ -419,6 +419,14 @@ const sequenceId: Reader = (v) => {
     : undefined;
 };
 
+/** The words of a title with their frames. Which of them the text still has is seen when they are shown. */
+const readWords: Reader = (v) =>
+  Array.isArray(v)
+    ? conformList(v, (w) =>
+        Array.isArray(w) && w.length === 2 && isNum(w[0]) && typeof w[1] === 'string' ? w : undefined,
+      )
+    : undefined;
+
 const CLIP_READERS: Readers<typeof CLIP_DEFAULTS> = {
   assetId: strOrNull,
   ramp: conformRamp,
@@ -472,6 +480,11 @@ const CLIP_READERS: Readers<typeof CLIP_DEFAULTS> = {
         opacity: fraction,
       }),
       bg: shaped(DEFAULT_TEXT.bg, { color, opacity: fraction, padX: extent, padY: extent, radius: extent }),
+      spoken: shaped(DEFAULT_TEXT.spoken, {
+        style: oneOf({ together: true, light: true, box: true, one: true }),
+        color,
+      }),
+      words: nullable(readWords),
     }),
   ),
   shape: nullable(
@@ -2866,7 +2879,7 @@ export class ProjectStore {
       if (k === 'id' || v === undefined) continue;
       if (skipDefaults && k in skipDefaults && deepEqual(skipDefaults[k], v)) continue;
       layout = Math.max(layout, this.layoutOf(map, k, v, field));
-      m.set(k, v);
+      m.set(k, k === 'text' ? titleWritten(v) : v);
     }
     this.sayLayout(layout);
     // Only now is anything of it in the document, behind what `sayLayout` has written.
@@ -3077,6 +3090,7 @@ export class ProjectStore {
   private patchNested(map: Y.Map<Y.Map<unknown>>, m: ValueMap, field: string, value: unknown): void {
     const flat = m.toJSON();
     const read = FIELD_READERS[field] as Reader;
+    if (field === 'text') value = titleWritten(value);
     let writes = settingWrites(flat, field, value, read);
     for (const [key, v] of writes.set) this.sayLayout(this.layoutOf(map, key, v, (name) => m.get(name)));
     // Code from before there were own keys may be writing here too, and must not miss any of it.
@@ -3113,7 +3127,7 @@ export class ProjectStore {
       const held = heldAtRate(key, value, k);
       if (!held || deepEqual(held.now, held.then)) continue;
       this.sayLayout(this.layoutOf(this.yClips, key, held.then, (name) => m.get(name)));
-      m.set(key, held.then);
+      m.set(key, key === 'text' ? titleWritten(held.then) : held.then);
     }
   }
 
@@ -3507,9 +3521,19 @@ function clipsInFile(record: Readonly<Record<ID, Clip>>): Record<ID, object> {
   const clips: Record<ID, object> = {};
   for (const id of Object.keys(record)) {
     const clip = record[id];
-    clips[id] = clip.seqId == null ? { ...clip, seqId: undefined } : clip;
+    clips[id] = clip.seqId == null ? { ...clip, seqId: undefined, text: titleWritten(clip.text) } : clip;
   }
   return clips;
+}
+
+/**
+ * A title as it is written to the document and to a file: as it always was, unless its words are shown
+ * as they are spoken. One that says nothing of them is read as having the neutral settings.
+ */
+function titleWritten(text: unknown): unknown {
+  if (!isObj(text) || text.words !== null || !deepEqual(text.spoken, DEFAULT_TEXT.spoken)) return text;
+  const { spoken: _, words: __, ...rest } = text;
+  return rest;
 }
 
 /** A track as a file holds it: without its sequence, and without what nobody has set (`TRACK_DEFAULTS`). */

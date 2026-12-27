@@ -64,6 +64,7 @@ import {
   timelineStart,
   trackFor,
 } from './sequences';
+import { heldWords, moveWords } from './spoken';
 import { applyEdits } from './store';
 import { type Fps, fpsOf, framesToSeconds, sameRate, secondsToFrame } from './time';
 import type {
@@ -116,9 +117,21 @@ export function retime(clip: Clip, newStart: number, newEnd: number, p: Project)
   if (headDelta !== 0 && Object.keys(clip.keyframes).length) {
     patch.keyframes = shiftKeyframes(clip.keyframes, headDelta);
   }
+  if (headDelta !== 0 && clip.text?.words) patch.text = moveWords(clip.text, (at) => at - headDelta);
   if (clip.fadeIn > duration) patch.fadeIn = duration;
   if (clip.fadeOut > duration) patch.fadeOut = duration;
   return patch;
+}
+
+/**
+ * What a cut makes of the part of a clip from `s` to `e`: its content stays in place, and what
+ * belonged to an edge that is gone goes with it (see `cutEdges`).
+ */
+export function cutPiece(clip: Clip, s: number, e: number, p: Project): Partial<Clip> {
+  const text = heldWords(clip);
+  const held = text === clip.text ? clip : { ...clip, text };
+  const patch = { ...(held !== clip && { text }), ...retime(held, s, e, p) };
+  return { ...patch, ...cutEdges({ ...held, ...patch }, s !== clip.start, e !== clipEnd(clip)) };
 }
 
 /** A stretch of the timeline: its first frame, and the first one after it. */
@@ -270,7 +283,7 @@ function relinked(p: Project, edits: Edit[], cuts: Cuts): Edit[] {
 function cutInTwo(p: Project, c: Clip, frame: number, cuts: Cuts): { edits: Edit[]; right: Clip } {
   const end = clipEnd(c);
   if (c.linkId && !cuts.spare.has(c.linkId)) cuts.spare.set(c.linkId, newId());
-  const right: Clip = { ...c, ...retime(c, frame, end, p), ...cutEdges(c, true, false), id: newId() };
+  const right: Clip = { ...c, ...cutPiece(c, frame, end, p), id: newId() };
   cuts.pieces.set(c.id, [
     { id: c.id, span: [c.start, frame] },
     { id: right.id, span: [frame, end] },
@@ -281,7 +294,7 @@ function cutInTwo(p: Project, c: Clip, frame: number, cuts: Cuts): { edits: Edit
       {
         op: 'updateClip',
         id: c.id,
-        patch: { ...retime(c, c.start, frame, p), ...cutEdges(c, false, true) },
+        patch: cutPiece(c, c.start, frame, p),
       },
       { op: 'addClip', clip: right },
     ],
@@ -307,7 +320,7 @@ function carve(p: Project, clip: Clip, regions: Span[], cuts: Cuts): Edit[] {
   if (left.length === 0) return [{ op: 'removeClip', id: clip.id }];
 
   return left.map(({ id, span: [s, e] }, i): Edit => {
-    const patch = { ...retime(clip, s, e, p), ...cutEdges(clip, s !== clip.start, e !== end) };
+    const patch = cutPiece(clip, s, e, p);
     return i === 0 ? { op: 'updateClip', id, patch } : { op: 'addClip', clip: { ...clip, ...patch, id } };
   });
 }
@@ -426,9 +439,9 @@ const PLACE = {
   transOut: null,
 };
 
-/** What a title, a still or a layer looks like, without how it comes and goes. */
+/** What a title, a still or a layer looks like, without how it comes and goes and when its words are said. */
 const lookOf = (c: Clip): string =>
-  JSON.stringify({ ...c, ...PLACE, text: c.text && { ...c.text, animIn: null, animOut: null } });
+  JSON.stringify({ ...c, ...PLACE, text: c.text && { ...c.text, animIn: null, animOut: null, words: null } });
 
 /**
  * Whether two files of sound are made to run into one another: somebody has put a crossfade between

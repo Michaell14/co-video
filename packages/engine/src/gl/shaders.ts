@@ -557,3 +557,68 @@ void main() {
     outColor = vec4(split(512.0 + ycc.y * 896.0), split(512.0 + ycc.z * 896.0));
   }
 }`;
+
+/** Most lines one word can be broken over and still be lit on all of them. */
+export const WORD_LINES = 8;
+
+/**
+ * Gives the word that is being said its colour or its box, in a title that is drawn once
+ * (`rasterizeText`): `u_tex` is the title as it is without that, and `u_over` its letters, told apart
+ * by their four colours or, for a box, with their outlines. All of it is premultiplied.
+ */
+export const SPOKEN_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform sampler2D u_tex;
+uniform sampler2D u_over;
+/** Pixels of the drawing to one of the texture. */
+uniform float u_scale;
+uniform int u_box;
+uniform int u_count;
+/** Left, upper, right and lower edge, in pixels of the drawing. */
+uniform vec4 u_areas[${WORD_LINES}];
+uniform float u_colours[${WORD_LINES}];
+uniform float u_round;
+uniform vec3 u_color;
+/** What the letters are filled with: from one colour to the other, along a line from its first two by its last two. */
+uniform vec3 u_from;
+uniform vec3 u_to;
+uniform vec4 u_line;
+/** How opaque that is. The word has it as well. */
+uniform float u_alpha;
+
+float lettersOf(vec4 t, float colour) {
+  if (colour < 0.5) return t.r;
+  if (colour < 1.5) return t.g;
+  if (colour < 2.5) return t.b;
+  return max(0.0, t.a - t.r - t.g - t.b);
+}
+
+void main() {
+  ivec2 texel = ivec2(gl_FragCoord.xy);
+  vec2 at = gl_FragCoord.xy * u_scale;
+  vec4 t = texelFetch(u_tex, texel, 0);
+  vec4 over = texelFetch(u_over, texel, 0);
+  float share = 0.0;
+  for (int i = 0; i < u_count; i++) {
+    vec4 a = u_areas[i];
+    if (u_box == 1) {
+      vec2 half_ = (a.zw - a.xy) * 0.5;
+      float r = min(u_round, min(half_.x, half_.y));
+      vec2 q = abs(at - (a.xy + a.zw) * 0.5) - half_ + r;
+      float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+      share = max(share, clamp(0.5 - d / u_scale, 0.0, 1.0));
+    } else if (all(greaterThanEqual(at, a.xy)) && all(lessThan(at, a.zw))) {
+      share = max(share, lettersOf(over, u_colours[i]));
+    }
+  }
+  if (u_box == 1) {
+    // The box lies on what is under the letters: the background of the title and its shadow.
+    vec4 under = max(t - over, 0.0);
+    outColor = over + (1.0 - over.a) * share * vec4(u_color, 1.0) + under * (1.0 - share);
+  } else {
+    vec3 was = mix(u_from, u_to, clamp(dot(at - u_line.xy, u_line.zw), 0.0, 1.0));
+    outColor = vec4(clamp(t.rgb + share * u_alpha * (u_color - was), 0.0, t.a), t.a);
+  }
+}`;

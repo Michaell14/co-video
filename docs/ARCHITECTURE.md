@@ -340,7 +340,8 @@ because a build from before would not show it, nor copy it with its clip. Layout
 build that reads 3 would show or play as something else, such as a clip on a blurred copy of itself
 (`fit: 'blur'`), where that build shows black bars and copies the clip that way. Layout 5 is the same
 for builds that read 4: they leave a mask that moves where it was made, and drop the effect that hides
-an area, so what somebody has hidden would be seen.
+an area, so what somebody has hidden would be seen. They also show a title whole whose words come as
+they are spoken, and leave the times of its words behind at a cut.
 
 Which layout a value takes is worked out in one place, `layoutOf` in `packages/core/src/schema.ts`,
 from a small table: whatever is new and would be misread gets an entry there. The store asks it for
@@ -1027,6 +1028,36 @@ stands, and `layoutLayer` moves the drawing up by what lies below it (`growthOf`
 asks for the box of a layer follows by itself. What asks for the middle of a title has to take the
 middle of its box, and not the clip's `y`. `regrow` turns it on and off without anything moving on
 the screen.
+
+### Words as they are spoken
+
+`text.spoken` says how the words of a title are shown while they are said: all together, the one being
+said in a colour (`light`), in a box (`box`), or each only from its time on (`one`). `text.words` says
+when each begins, in frames from the start of the clip, or is null, and the words are then spread by
+their length. Both are left out of the document and of a file while they are neutral.
+
+- `packages/core/src/spoken.ts` finds the words (`wordsOf`, by white space, and by `Intl.Segmenter` in
+  scripts without any) and their times (`wordTimes`). A word is written with its time, so a text that
+  somebody changes later needs no care: what is still there keeps its time, and what is new gets one
+  between its neighbours. `resolveFrame` hands the number of the word being said to the renderer.
+- The times go with every cut, trim, change of frame rate and compound clip. A cut through words that
+  are spread by length writes them down first (`heldWords`), or either half would say all of them.
+- `packages/engine/src/generators.ts` knows where each word stands in the drawing (`layoutWords`). In a
+  line of two directions that takes the rules of UAX 9 (`bidi.ts`), because a canvas does not say
+  where it put what. The words are drawn one by one, and give the line the browser draws to the pixel.
+- **A title is drawn once and not once for each word.** Beside the title there is a drawing of its
+  letters alone, those of neighbouring words in different channels, and `SPOKEN_FS` gives the word its
+  colour or puts the box between the letters and what is under them. That is done once for each word,
+  into a texture that is used until the next one begins. Only words that come one by one are drawn
+  again each time, because outlines and shadows are of what is there.
+
+At 1920 × 1080, with an outline, a shadow and a background, the first frame of a caption takes about
+half as long again as that of a plain title, and the next word 0.05 to 0.2 ms, against 7 ms for a
+drawing of its own. What is kept is bounded by number and by size (`genBudget`), so 2,000 captions
+hold no more than 200.
+
+`splitCaption` and `joinCaptions` (`packages/core/src/captions.ts`) are Enter and Backspace in a list of
+captions.
 
 ### Colour
 

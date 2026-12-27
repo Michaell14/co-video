@@ -116,9 +116,18 @@ const RULES: Record<'settings' | 'assets' | 'tracks' | 'clips', Readonly<Record<
     },
     /**
      * Builds from before put the middle of a text where the lower edge of one that grows upwards
-     * belongs, and forget what a title was before the frame got another shape.
+     * belongs, and forget what a title was before the frame got another shape. Those from before words
+     * could light up show all of them at once, and leave their times behind at a cut.
      */
-    text: (v) => isObj(v) && (v.grow === 'up' || isThere(v.fitted)) && LOOKS_AND_SOUND,
+    text: (v) => {
+      if (!isObj(v)) return false;
+      if (
+        isThere(v.words) ||
+        (isObj(v.spoken) && v.spoken.style !== undefined && v.spoken.style !== 'together')
+      )
+        return MOVING;
+      return (v.grow === 'up' || isThere(v.fitted)) && LOOKS_AND_SOUND;
+    },
     /**
      * Builds from before leave a mask with keyframes where it was made, and what it hides comes out
      * from under it. Other paths they do not know change nothing for them that is seen.

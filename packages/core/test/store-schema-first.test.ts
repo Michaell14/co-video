@@ -108,7 +108,10 @@ function ofMoving(doc: Y.Doc): string[] {
   const isHidden = (e: unknown): boolean => (e as { type?: unknown } | null)?.type === 'hideArea';
   doc.getMap('clips').forEach((clip, id) => {
     if (!(clip instanceof Y.Map)) return;
-    const { effects, keyframes } = clip.toJSON();
+    const { effects, keyframes, text } = clip.toJSON();
+    if (text?.words || (text?.spoken?.style ?? 'together') !== 'together') out.push(`the words of ${id}`);
+    if (clip.get('text.words') || (clip.get('text.spoken.style') ?? 'together') !== 'together')
+      out.push(`what is set of the words of ${id}`);
     if (Object.keys(keyframes ?? {}).some((path) => path.startsWith('mask:'))) out.push(`the mask of ${id}`);
     if (Array.isArray(effects) && effects.some(isHidden)) out.push(`what is hidden in ${id}`);
     for (const [key, value] of clip.entries())
@@ -826,6 +829,17 @@ const MOVING: Record<string, (s: ProjectStore, other: ProjectStore, seq: ID) => 
     sync(s, other);
     s.commit(splitClips(s.get(), ['v2a'], 110).edits);
   },
+  'having the words of a title light up': (s) => {
+    title(s, {});
+    retitle(s, { spoken: { style: 'light', color: '#ffd60a' } });
+  },
+  'having them light up on a title that is new': (s) =>
+    title(s, { grow: 'up', spoken: { style: 'one', color: '#ffffff' } }),
+  'saying when each word of a title of somebody else is spoken': (s, other) => {
+    title(other, {});
+    sync(s, other);
+    retitle(s, { words: [[0, 'Your']] });
+  },
   'opening a project file with a hidden area': (s) => {
     const p = s.root();
     const v2a = { ...p.clips.v2a, effects: [makeEffect('hideArea')!] };
@@ -833,7 +847,7 @@ const MOVING: Record<string, (s: ProjectStore, other: ProjectStore, seq: ID) => 
   },
 };
 
-describe('a receiver of a mask that moves or an area that is hidden', () => {
+describe('a receiver of a mask that moves, an area that is hidden or words that light up', () => {
   for (const [way, work] of Object.entries(MOVING)) {
     it(`has nothing of it before it knows that it does: ${way}`, () => {
       // With somebody in the project who has said 4 already, on whose number the higher one is put.

@@ -318,6 +318,15 @@ export interface TextAnimation {
   duration: number;
 }
 
+/**
+ * How the words of a title are shown while they are spoken: all of them together and none apart, or
+ * the one being said in a colour of its own, in a box, or each only from when it is said on.
+ */
+export type SpokenStyle = 'together' | 'light' | 'box' | 'one';
+
+/** A word of a title and the frame it begins at, counted from the start of the clip. */
+export type TimedWord = [at: number, word: string];
+
 export interface TextProps {
   content: string;
   font: string;
@@ -350,6 +359,13 @@ export interface TextProps {
   bg: { enabled: boolean; color: string; opacity: number; padX: number; padY: number; radius: number };
   animIn: TextAnimation;
   animOut: TextAnimation;
+  /** How the words are shown while they are spoken, and the colour the one being said has, or its box. */
+  spoken: { style: SpokenStyle; color: string };
+  /**
+   * When each word begins, or `null` where nobody knows: they are then spread over the clip by their
+   * length. It need not fit the text: somebody may have changed that since (see `spoken.ts`).
+   */
+  words: TimedWord[] | null;
 }
 
 export type ShapeKind = 'rect' | 'ellipse' | 'triangle' | 'star' | 'polygon' | 'line' | 'arrow';
