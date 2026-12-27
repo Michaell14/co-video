@@ -124,6 +124,13 @@ describe('the audio device and a voiceover', () => {
     await cmd.toggleVoiceover();
   });
 
+  it('is not waited for once the recording runs: it may sleep again when the microphone is allowed', async () => {
+    const { player } = open();
+    await cmd.toggleVoiceover();
+    expect(player.play.mock.calls).toEqual([[1, { atOnce: true }]]);
+    await cmd.toggleVoiceover();
+  });
+
   it('is let go of again when nothing plays: the microphone is refused, or the timeline is over', async () => {
     const { player } = open(end);
     vi.mocked(VoiceRecorder.start).mockRejectedValueOnce(new DOMException('', 'NotAllowedError'));

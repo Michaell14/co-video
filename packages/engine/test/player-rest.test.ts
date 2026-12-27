@@ -405,6 +405,20 @@ describe('the audio device', () => {
     p.dispose();
   });
 
+  it('is not waited for while somebody is recorded, and the sound joins the picture', async () => {
+    const p = await asleep();
+    wakes = 200;
+    p.seek(30);
+    p.play(1, { atOnce: true });
+    await on(0.1);
+    expect(insides(p).frame).toBeGreaterThan(32);
+    expect(insides(p).graph.session).toBeNull();
+    await on(0.3);
+    expect(insides(p).graph.session!.startSec).toBeCloseTo(1.2, 1);
+    expect(insides(p).frame).toBeCloseTo(42, 0);
+    p.dispose();
+  });
+
   it('begins to play in a tab that is not on show as well', async () => {
     const p = await asleep();
     wakes = 150;

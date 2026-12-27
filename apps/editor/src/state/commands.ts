@@ -2749,8 +2749,9 @@ export const cmd = {
     take = begun;
     closeSource();
     ui().set({ recording: { startFrame: start, startedAt: performance.now() } });
-    // From the end on there is nothing to talk over, and playing would begin again at the start.
-    if (start < sequenceEnd(s.store.get())) player?.play();
+    // From the end on there is nothing to talk over, and playing would begin again at the start. What
+    // was woken before may sleep again by now: the browser takes its time to ask for the microphone.
+    if (start < sequenceEnd(s.store.get())) player?.play(1, { atOnce: true });
     else player?.restSound();
   },
 

@@ -688,14 +688,18 @@ export class Player {
     this.emitFrame();
   }
 
-  play(rate = 1): void {
+  /**
+   * With `atOnce` the picture does not wait for an audio device that sleeps, and the sound joins it
+   * when that is there: for whoever speaks to the picture while they are being recorded.
+   */
+  play(rate = 1, { atOnce = false } = {}): void {
     if (this.disposed) return;
     this.endDrag();
     this.dropPassage();
-    this.begin(rate);
+    this.begin(rate, null, atOnce);
   }
 
-  private begin(rate: number, within: PlayerState['within'] = null): void {
+  private begin(rate: number, within: PlayerState['within'] = null, atOnce = false): void {
     const { start, end } = this.bounds();
     if (rate > 0 && this.frame >= this.restAt(end)) this.frame = start;
     // From past the end backwards too, there is nothing to play before the end.
@@ -710,7 +714,7 @@ export class Player {
     this.reanchor();
     // Sound and picture begin together, on the frame that is seen. For a device that sleeps the
     // playhead waits a moment therefore, but not where nothing would be heard of it.
-    const waits = this.anchorKind === 'perf' && this.audioCtx && this.isHeard() && !this.deaf;
+    const waits = !atOnce && this.anchorKind === 'perf' && this.audioCtx && this.isHeard() && !this.deaf;
     this.waitingSince = waits ? performance.now() : null;
     this.restartAudio();
   }
