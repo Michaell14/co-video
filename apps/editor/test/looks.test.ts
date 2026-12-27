@@ -21,6 +21,7 @@ import {
   lookTargets,
   sharedLook,
 } from '../src/state/looks';
+import { concerning } from '../src/features/library/concerned';
 
 const switched = (p: Project, id: string, on: boolean): Project =>
   applyEdits(p, [{ op: 'updateClip', id, patch: lookSwitched(p.clips[id], on) }]);
@@ -55,6 +56,55 @@ const change = (p: Project, id: string, patch: Partial<Clip>): Project =>
   applyEdits(p, [{ op: 'updateClip', id, patch }]);
 const looks = (p: Project): (unknown | null)[] =>
   ['one', 'two', 'layer', 'logo', 'title'].map((id) => lookOf(p.clips[id])?.params.look ?? null);
+
+describe('what the tiles of the looks are about', () => {
+  it('goes by the selected clips, and shows the picture under the playhead', () => {
+    const { p } = film();
+    const about = concerning();
+    // Nothing selected: the clip that is found under the playhead.
+    expect(about(p, [], 10)).toEqual({
+      clips: ['one'],
+      look: null,
+      dressed: false,
+      seen: true,
+      bare: ['one'],
+    });
+    expect(about(p, [], 120)).toMatchObject({ clips: ['two'], seen: true, bare: ['two'] });
+    // The selected one is not in the frame: the tiles show the one that is.
+    expect(about(p, ['one'], 120)).toMatchObject({ clips: ['one'], seen: false, bare: ['two'] });
+    expect(about(p, ['one'], 10)).toMatchObject({ clips: ['one'], seen: true, bare: ['one'] });
+    // Both have a look, and another one each.
+    const dressed = applyEdits(p, [...lookEdits(p, ['one'], 'vivid'), ...lookEdits(p, ['two'], 'mono')]);
+    expect(about(dressed, ['one', 'two'], 10)).toMatchObject({ look: undefined, dressed: true });
+    expect(about(dressed, ['one'], 10)).toMatchObject({ look: 'vivid', dressed: true });
+    expect(about(switched(dressed, 'one', false), ['one'], 10)).toMatchObject({ look: undefined });
+    // At the very end the last frame is seen, and far behind it nothing is.
+    const short = change(p, 'layer', { duration: 200 });
+    expect(about(short, ['one'], 200).bare).toEqual(['two']);
+    expect(about(short, ['one'], 5000).bare).toBeNull();
+    expect(
+      about(applyEdits(p, [{ op: 'updateTrack', id: p.clips.one.trackId, patch: { hidden: true } }]), [], 10),
+    ).toMatchObject({ clips: ['title'] });
+  });
+
+  it('is the same answer until it is another one, and does not go through the selection for each frame', () => {
+    const { p } = film();
+    const about = concerning();
+    let looked = 0;
+    const selection = new Proxy(['one', 'two', 'layer'], {
+      get: (ids, key, all) => (looked++, Reflect.get(ids, key, all)),
+    });
+    const first = about(p, selection, 0);
+    expect(looked).toBeGreaterThan(0);
+    looked = 0;
+    for (let frame = 0; frame < 200; frame++) expect(about(p, selection, frame)).toBe(first);
+    expect(looked).toBe(0);
+    // Another project with the same clips in it says the same. One with another look does not.
+    expect(about({ ...p }, selection, 5)).toBe(first);
+    const second = about(applyEdits(p, lookEdits(p, ['one', 'two', 'layer'], 'mono')), selection, 5);
+    expect(second).toEqual({ ...first, look: 'mono', dressed: true });
+  });
+});
 
 describe('the clips a look goes on', () => {
   it('are the selected ones that have a picture', () => {
