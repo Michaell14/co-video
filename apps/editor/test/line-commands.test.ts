@@ -195,6 +195,28 @@ describe('adding files at the playhead', () => {
     expect(lane(store, 'V1')).toEqual(['shot 0-120', 'shot 120-240']);
   });
 
+  it('lays a single still over the start, and puts it after the film from the end of a longer song', () => {
+    const store = empty();
+    open(store);
+    const LOGO: Asset = { ...SHOT, id: 'logo', name: 'logo.png', kind: 'image', hasAudio: false };
+    store.commit([{ op: 'addAsset', asset: LOGO }]);
+    cmd.addAsset(SHOT);
+    cmd.addAsset(SONG);
+    for (const once of [() => cmd.addAsset(LOGO), () => cmd.addAssets([LOGO])]) {
+      cmd.seek(0);
+      once();
+      expect(lane(store, 'V2')).toEqual(['logo 0-150']);
+      cmd.undo();
+    }
+    cmd.seek(600);
+    cmd.addAsset(LOGO);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'logo 120-270']);
+    // Several of them are a film that goes on.
+    cmd.seek(0);
+    cmd.addAssets([LOGO, LOGO]);
+    expect(lane(store, 'V1').slice(2)).toEqual(['logo 270-420', 'logo 420-570']);
+  });
+
   it('goes on after the last picture as well from the end of a song that is longer', () => {
     const store = empty();
     const player = open(store);

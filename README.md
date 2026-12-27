@@ -144,10 +144,11 @@ at the same time.
 - Files are added one after another: the playhead goes to the end of what was added or pasted, and the
   viewer shows the last frame there. A sound that is added at the end goes under the film from its
   start, and the first picture goes over music that was there before it, both with a notice and
-  **Undo**; of several files the pictures go end to end and the sounds lie under them. A picture that
-  is added while the playhead rests at the very start goes after the last one too, instead of over the
-  film, and so does one that is added at the end of music that is longer than the film. Music gets a
-  track of its own, apart from the one with the sound of the film. A playhead at rest can also stand past the end, up to ten minutes, to leave a gap on purpose. The timeline stays fitted to the window until you zoom, and `Shift+Z` fits it again
+  **Undo**; of several files the pictures go end to end and the sounds lie under them. A video that
+  is added while the playhead rests at the very start goes after the last picture too, instead of over
+  the film, and so does any picture that is added at the end of music that is longer than the film. A
+  still, a logo for example, goes over the start. Music gets a track of its own, apart from the one with
+  the sound of the film. A playhead at rest can also stand past the end, up to ten minutes, to leave a gap on purpose. The timeline stays fitted to the window until you zoom, and `Shift+Z` fits it again
 - A click selects a gap between two clips and `Delete` closes it. A delete or a trim that leaves one
   in the picture says so and offers “Close gap”; with ripple editing on none is left. The switch is
   remembered

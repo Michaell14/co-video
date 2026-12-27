@@ -904,13 +904,14 @@ const goesOver = (p: Project): boolean => frame() > timelineStart(p) && beginsPi
  * project has been opened again, or on the end of music that is longer than the film, where the End key
  * takes it: after the last one of the film. Files are added one after another. One that is laid over the
  * film from its first frame on would hide it, and one behind the music comes after so long of black. Null
- * when it does not stand there, or there is no picture; a title that was made first goes over that.
+ * when it does not stand there, or there is no picture; a title that was made first goes over that. A
+ * single `still`, a logo for example, is laid over the beginning as well: it covers a few seconds.
  */
-function endOfFilm(p: Project): number | null {
+function endOfFilm(p: Project, still = false): number | null {
   const [at, start] = [frame(), timelineStart(p)];
   const film = tracksOf(p).video.find((t) => clipsOnTrack(p, t.id).some((c) => c.type !== 'text'));
   if (!film) return null;
-  const covers = at === start && !!clipAt(p, film.id, start);
+  const covers = !still && at === start && !!clipAt(p, film.id, start);
   const behind = at === sequenceEnd(p) && pictureEnd(p) < at;
   return covers || behind ? clipEnd(clipsOnTrack(p, film.id).at(-1)!) : null;
 }
@@ -1973,7 +1974,7 @@ export const cmd = {
       const under = opts.frame === undefined && soundAlone(asset, opts.only) && goesUnder(p);
       const added = opts.frame === undefined && !opts.insert && !soundAlone(asset, opts.only);
       const over = added && goesOver(p);
-      const after = added ? endOfFilm(p) : null;
+      const after = added ? endOfFilm(p, asset.kind === 'image') : null;
       const at = opts.frame ?? after ?? (under || over ? timelineStart(p) : frame());
       let room: ReturnType<typeof roomAt> | null = null;
       let { videoTrackId, audioTrackId } = opts;
@@ -2079,7 +2080,8 @@ export const cmd = {
       const under = files.length > 0 && files.every((a) => soundAlone(a)) && goesUnder(p);
       const pictured = files.filter((a) => !soundAlone(a));
       const over = pictured.length > 0 && goesOver(p);
-      const behind = pictured.length > 0 ? endOfFilm(p) : null;
+      const still = pictured.length === 1 && pictured[0].kind === 'image';
+      const behind = pictured.length > 0 ? endOfFilm(p, still) : null;
       const at = behind ?? (under || over ? timelineStart(p) : frame());
       const r = placeAssets(p, files, { frame: at });
       if (!r.created.length) return;

@@ -555,9 +555,9 @@ test.describe('a proxy of a video that is see-through in places', () => {
       const p = session.store.get();
       const [clip] = Object.values(p.clips) as any[];
       session.store.commit([{ op: 'updateClip', id: clip.id, patch: { fit: 'cover' } }]);
-      cmd.seek(0);
       const overlay = (Object.values(p.assets) as any[]).find((a) => a.name === 'overlay.webm');
-      cmd.addAsset(overlay);
+      cmd.addAsset(overlay, { frame: 0 });
+      cmd.seek(0);
     });
     await expect(page.locator('.clip')).toHaveCount(2);
   }
