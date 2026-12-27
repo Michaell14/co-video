@@ -236,6 +236,10 @@ told to stop a second time while it was still at it.
 Backing up means copying the directory; restoring means copying it back. Keep `secret` with it, or every
 existing link stops working, and `identity`, or editors that know this server by it take it for another.
 
+Stop the server before you move the directory or put a copy in its place. If that happens while it runs,
+nothing is lost: it never makes the folder anew, goes on writing to the logs that are open wherever they
+are now, and empties a log only when it is still the file beside the snapshot it has just written.
+
 **Documents.** Incoming updates are appended to the log within ~100 ms (one write + fdatasync per batch).
 A log record is `u32 length | u32 CRC-32 | Yjs update`. When the log passes 1 MiB, when a room is unloaded
 (30 s after its last client left) and on shutdown, the document is compacted: a new snapshot is written

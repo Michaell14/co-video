@@ -14,13 +14,13 @@
  * update that is already contained in the snapshot is harmless, so "new snapshot + old log" (a
  * crash between the two steps of a compaction) loads to exactly the same document.
  */
-import { open, truncate } from 'node:fs/promises';
+import { open, stat, truncate } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as Y from 'yjs';
 import type { DocKind } from '@tandem/core';
 import { RECOUNT_AFTER_STRUCTS, measureUpdate, weigh, weightOf } from './updateSize';
-import { atomicWrite, crc32, fileSize, readFileIfExists } from './util';
+import { atomicWrite, crc32, fileSize, isNotFound, readFileIfExists } from './util';
 
 const RECORD_HEADER_BYTES = 8;
 /** Updates are written at most this long after they were applied (the brief allows up to 200 ms). */
@@ -68,6 +68,19 @@ export interface StoredDoc {
   logPath: string;
   snapshotBytes: number;
   logBytes: number;
+}
+
+/** Whether an open file is the one that is found at `path` right now. */
+async function isAt(handle: FileHandle, path: string): Promise<boolean> {
+  // As big integers: a file number can have more digits than a number keeps apart.
+  const held = await handle.stat({ bigint: true });
+  try {
+    const found = await stat(path, { bigint: true });
+    return found.ino === held.ino && found.dev === held.dev;
+  } catch (err) {
+    if (isNotFound(err)) return false;
+    throw err;
+  }
 }
 
 /** What is stored of a document, by the size of its files: nothing of them is read. */
@@ -164,7 +177,10 @@ export class DocStore {
   private constructor(
     private readonly doc: Y.Doc,
     private readonly snapshotPath: string,
-    private readonly log: FileHandle,
+    private readonly logPath: string,
+    private log: FileHandle,
+    /** Whether this file system can tell that `log` is still the file at `logPath`. */
+    private readonly tellsFilesApart: boolean,
     /** Size of the snapshot file. */
     private snapshotBytes: number,
     /** Bytes of valid records currently in the log file. */
@@ -258,7 +274,20 @@ export class DocStore {
 
     // O_APPEND: every write lands at the current end of the file, also right after a truncate.
     const handle = await open(logPath, 'a');
-    return new DocStore(doc, snapshotPath, handle, snapshotBytes, validBytes, maxLogBytes, maxStoredBytes);
+    // Some network drives number their files anew each time they are asked. There the question
+    // would be answered wrongly, and is not put.
+    const tellsFilesApart = await isAt(handle, logPath).catch(() => false);
+    return new DocStore(
+      doc,
+      snapshotPath,
+      logPath,
+      handle,
+      tellsFilesApart,
+      snapshotBytes,
+      validBytes,
+      maxLogBytes,
+      maxStoredBytes,
+    );
   }
 
   /** Queue an update (as emitted by the document's `update` event) for writing. */
@@ -388,8 +417,29 @@ export class DocStore {
       throw err;
     }
     this.snapshotBytes = state.byteLength;
+    // The snapshot went to a path, and the log is an open file, which stays the same one when its
+    // folder is moved. Emptied then, it would take from the moved project what only the log has.
+    if (this.tellsFilesApart && !(await isAt(this.log, this.logPath))) {
+      await this.goOnAtPath();
+      return;
+    }
     // From here on a failure costs nothing but disk space: the snapshot already holds everything.
     await this.log.truncate(0);
     this.logBytes = 0;
+  }
+
+  /**
+   * The files were moved or replaced while they were in use, and a snapshot has just been written
+   * to where they were, which is where the next start looks. So that is where this goes on, and
+   * the log that belongs to the others keeps what it holds.
+   */
+  private async goOnAtPath(): Promise<void> {
+    console.warn(
+      `[tandem] ${this.logPath} is not the file it was: its folder was moved or replaced while the server was running. The document goes on here, and what was moved is left as it is`,
+    );
+    const moved = this.log;
+    this.log = await open(this.logPath, 'a');
+    this.logBytes = (await this.log.stat()).size;
+    await moved.close();
   }
 }

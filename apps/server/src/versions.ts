@@ -5,7 +5,7 @@
  *                                  of the media files the version refers to
  *   <project>/versions/<vid>.bin   full document state (`Y.encodeStateAsUpdate`)
  */
-import { mkdir, unlink } from 'node:fs/promises';
+import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { newId } from '@tandem/core';
 import type { VersionInfo } from '@tandem/core';
@@ -14,7 +14,15 @@ import type { ProjectStore } from './projects';
 import type { VersionContent } from './references';
 import { isFull } from './space';
 import type { DiskSpace } from './space';
-import { assertValidId, atomicWrite, isNotFound, isValidId, KeyedQueue, readFileIfExists } from './util';
+import {
+  assertValidId,
+  atomicWrite,
+  isNotFound,
+  isValidId,
+  KeyedQueue,
+  makeFolder,
+  readFileIfExists,
+} from './util';
 
 /** Automatic versions beyond this many are pruned, oldest first. Named versions are never pruned. */
 export const MAX_AUTO_VERSIONS = 50;
@@ -163,7 +171,7 @@ export class VersionStore {
       };
       // Binary first, index second: a crash in between leaves an unreferenced file, never a
       // listed version without content.
-      await mkdir(join(this.projects.dir(projectId), 'versions'), { recursive: true });
+      await makeFolder(join(this.projects.dir(projectId), 'versions'));
       await atomicWrite(this.binPath(projectId, info.id), content.state);
 
       const index = await this.readIndex(projectId);

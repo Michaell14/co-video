@@ -11,7 +11,7 @@
  * the atomic commit of an upload. (Asset ids cannot contain dots, so the three names never clash.)
  */
 import { createWriteStream, readFileSync, unlinkSync } from 'node:fs';
-import { mkdir, open, readdir, rename, stat, truncate, unlink } from 'node:fs/promises';
+import { open, readdir, rename, stat, truncate, unlink } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
@@ -30,6 +30,7 @@ import {
   fileSize,
   isNotFound,
   isValidId,
+  makeFolder,
   readFileIfExists,
 } from './util';
 
@@ -489,7 +490,7 @@ export class MediaStore {
       // turned away before an hour of uploading than after it. One that is all here is completed.
       if (remaining > 0) await this.space.assertRoomFor(remaining);
 
-      await mkdir(paths.dir, { recursive: true });
+      await makeFolder(paths.dir);
       if (req.destroyed) {
         // Aborted while we were waiting (the client left, or a newer request for this asset took
         // over): there is no body to read any more and nobody to answer.

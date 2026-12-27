@@ -1,7 +1,7 @@
 /** Small filesystem / concurrency helpers shared by the server modules. */
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants, fdatasyncSync, fsyncSync, openSync, renameSync, writeFileSync } from 'node:fs';
-import { chmod, copyFile, link, open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { chmod, copyFile, link, mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import * as zlib from 'node:zlib';
 
@@ -52,6 +52,19 @@ export async function fileSize(path: string): Promise<number | null> {
   } catch (err) {
     if (isNotFound(err)) return null;
     throw err;
+  }
+}
+
+/**
+ * Make a folder inside one that exists, unless it is there already. The folders above it are never
+ * made: when one of them is missing, the data folder was moved or its disk is gone, and a new one
+ * in its place would be taken for it from then on.
+ */
+export async function makeFolder(path: string): Promise<void> {
+  try {
+    await mkdir(path);
+  } catch (err) {
+    if (errorCode(err) !== 'EEXIST') throw err;
   }
 }
 

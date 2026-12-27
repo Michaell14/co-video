@@ -21,6 +21,7 @@ import {
   isNotFound,
   isValidId,
   KeyedQueue,
+  makeFolder,
   readFileIfExists,
 } from './util';
 
@@ -147,7 +148,7 @@ export class ProjectStore {
   async markDeleted(id: string): Promise<void> {
     assertValidId(id, 'project id');
     if (this.deleted.has(id)) return;
-    await mkdir(this.graveyard, { recursive: true });
+    await makeFolder(this.graveyard);
     await atomicWrite(join(this.graveyard, id), JSON.stringify({ deletedAt: Date.now() }));
     this.deleted.add(id);
     this.touched.delete(id);
