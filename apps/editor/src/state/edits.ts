@@ -475,10 +475,13 @@ export function rippleDeleteRange(p: Project, start: number, end: number): Rippl
 /**
  * The track something goes on that is put in between without a track being named for it: the lowest
  * unlocked one of its kind that holds anything, which is the one the film is on, else the lowest.
- * On an empty track below the film it would not be seen, and the film would not make way for it.
+ * On an empty track below the film it would not be seen, and the film would not make way for it. Nor
+ * would it be seen on a hidden one.
  */
 export function insertTrack(p: Project, kind: TrackKind): ID | undefined {
-  const open = (kind === 'video' ? tracksOf(p).video : tracksOf(p).audio).filter((t) => !t.locked);
+  const { video, audio } = tracksOf(p);
+  const open =
+    kind === 'video' ? video.filter((t) => !t.locked && !t.hidden) : audio.filter((t) => !t.locked);
   return (open.find((t) => clipsOnTrack(p, t.id).length) ?? open[0])?.id;
 }
 

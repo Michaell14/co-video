@@ -570,11 +570,14 @@ export function openGap(
 
 export const DEFAULT_STILL_SECONDS = 5;
 
-/** First unlocked track of `kind` where [start, end) is free, bottom-most video / top-most audio first. */
+/**
+ * First unlocked track of `kind` where [start, end) is free, bottom-most video / top-most audio first.
+ * Not a hidden one: what is put there would not be seen.
+ */
 export function findFreeTrack(p: Project, kind: TrackKind, start: number, end: number): Track | null {
   const list = kind === 'video' ? tracksOf(p).video : tracksOf(p).audio;
   for (const t of list) {
-    if (t.locked) continue;
+    if (t.locked || (kind === 'video' && t.hidden)) continue;
     if (isRegionFree(p, t.id, start, end)) return t;
   }
   return null;
@@ -704,7 +707,7 @@ export function addGenerator(
     // otherwise open a new track on top.
     const video = tracksOf(p).video;
     const top = video[video.length - 1];
-    if (top && !top.locked && isRegionFree(p, top.id, start, start + duration)) {
+    if (top && !top.locked && !top.hidden && isRegionFree(p, top.id, start, start + duration)) {
       trackId = top.id;
     } else {
       const track = trackFor(p, 'video', nextOrder(p, 'video'));

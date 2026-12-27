@@ -36,7 +36,7 @@ import {
   moveTrack,
   tracksOf,
 } from '../src';
-import type { Clip, Project } from '../src';
+import type { Clip, Edit, Project } from '../src';
 import { addClip, fileExtent, fixture, overlaps } from './helpers';
 
 describe('adding media', () => {
@@ -53,6 +53,22 @@ describe('adding media', () => {
     expect(v.duration).toBe(1800);
     expect(v.linkId).toBeTruthy();
     expect(v.linkId).toBe(a.linkId);
+  });
+
+  it('passes over a hidden track, where nobody would see it', () => {
+    const { p, asset, v1, v2 } = fixture();
+    const hide = (id: string) => applyEdits(p, [{ op: 'updateTrack', id, patch: { hidden: true } }]);
+    const on = (q: Project, edits: Edit[]) =>
+      Object.values(applyEdits(q, edits).clips).find((c) => c.type !== 'audio')!.trackId;
+    expect(on(hide(v1.id), addAssetToTimeline(hide(v1.id), asset, { frame: 0 }).edits)).toBe(v2.id);
+    // It is still the one that is asked for by name.
+    const named = addAssetToTimeline(hide(v1.id), asset, { frame: 0, videoTrackId: v1.id });
+    expect(on(hide(v1.id), named.edits)).toBe(v1.id);
+    // A title goes on a new track above the one that is hidden.
+    const title = addGenerator(hide(v2.id), 'text', { frame: 0 });
+    const q = applyEdits(hide(v2.id), title.edits);
+    expect(tracksOf(q).video.map((t) => t.hidden)).toEqual([false, true, false]);
+    expect(on(hide(v2.id), title.edits)).toBe(tracksOf(q).video[2].id);
   });
 
   it('stacks onto another track instead of overwriting when no target is given', () => {
