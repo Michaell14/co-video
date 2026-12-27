@@ -34,6 +34,8 @@ import type { MediaStore } from './media';
 import type { ProjectMeta, ProjectStore } from './projects';
 import type { RateLimiter } from './rateLimit';
 import type { RoomManager } from './rooms';
+import { isFull } from './space';
+import type { DiskSpace } from './space';
 import { checkedLength } from './sum';
 import type { VersionStore } from './versions';
 import { isNotFound, isValidId } from './util';
@@ -49,6 +51,7 @@ export interface ApiContext {
   rooms: RoomManager;
   versions: VersionStore;
   media: MediaStore;
+  space: DiskSpace;
   identity: ServerIdentity;
   /** Reported by `/api/health`. */
   version: string;
@@ -433,7 +436,7 @@ export function createApiHandler(ctx: ApiContext) {
       }
       await route(req, res, pathname, query);
     } catch (err) {
-      sendThrown(res, err);
+      sendThrown(res, isFull(err) ? ctx.space.noRoom() : err);
     }
   };
 }

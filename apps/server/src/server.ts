@@ -290,6 +290,9 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
   const trustProxy = options.trustProxy ?? false;
 
   await mkdir(resolve(dataDir, 'projects'), { recursive: true });
+  // Here already, as a disk that is full by the time something is deleted may take no new folder.
+  // One that is full now takes none either, which is no reason not to start.
+  await mkdir(resolve(dataDir, 'deleted'), { recursive: true }).catch(() => undefined);
   const auth = new TokenAuthority(await loadOrCreateSecret(dataDir));
   const identity = await loadOrCreateIdentity(dataDir);
   const projects = new ProjectStore(dataDir, () => {
@@ -356,6 +359,7 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
     rooms,
     versions,
     media,
+    space,
     identity,
     stopping: () => closing !== undefined,
     version: SERVER_VERSION,

@@ -93,12 +93,24 @@ export async function atomicWrite(path: string, data: string | Uint8Array, mode 
   const tmp = `${path}.tmp`;
   const handle = await open(tmp, 'w', mode);
   try {
-    await handle.writeFile(data);
-    await handle.datasync();
-  } finally {
-    await handle.close();
+    try {
+      await handle.writeFile(data);
+      await handle.datasync();
+    } finally {
+      await handle.close();
+    }
+    await rename(tmp, path);
+  } catch (err) {
+    // On a disk that is full, what did fit of it would be the room the next small write needs.
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw err;
   }
-  await rename(tmp, path);
+  await syncDir(dirname(path));
+}
+
+/** Make an empty file, or empty the one there is. Its name takes room, where a full disk often has some. */
+export async function writeEmpty(path: string): Promise<void> {
+  await (await open(path, 'w')).close();
   await syncDir(dirname(path));
 }
 

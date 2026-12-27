@@ -14,6 +14,7 @@ import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { newProjectId, PROJECT_DELETED } from '@tandem/core';
 import { HttpError } from './http';
+import { isFull } from './space';
 import {
   assertValidId,
   atomicWrite,
@@ -23,6 +24,7 @@ import {
   KeyedQueue,
   makeFolder,
   readFileIfExists,
+  writeEmpty,
 } from './util';
 
 export interface ProjectMeta {
@@ -195,8 +197,15 @@ export class ProjectStore {
   async markDeleted(id: string): Promise<void> {
     assertValidId(id, 'project id');
     if (this.deleted.has(id)) return;
-    await makeFolder(this.graveyard);
-    await atomicWrite(join(this.graveyard, id), JSON.stringify({ deletedAt: Date.now() }));
+    const record = join(this.graveyard, id);
+    try {
+      await makeFolder(this.graveyard);
+      await atomicWrite(record, JSON.stringify({ deletedAt: Date.now() }));
+    } catch (err) {
+      if (!isFull(err)) throw err;
+      // Deleting is how somebody makes room. It is the name of the record that counts.
+      await writeEmpty(record);
+    }
     this.deleted.add(id);
     this.touched.delete(id);
   }

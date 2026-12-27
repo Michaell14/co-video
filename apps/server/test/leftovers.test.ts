@@ -61,7 +61,6 @@ describe('a deleted project whose files will not go', () => {
     const other = await first.api.createProject();
     await first.server.close();
     const id = 'project_that_is_deleted';
-    await mkdir(join(dataDir, 'deleted'));
     await writeFile(join(dataDir, 'deleted', id), '{}');
     await mkdir(join(dataDir, 'projects', id));
 

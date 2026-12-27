@@ -203,7 +203,7 @@ describe('deleting a project', () => {
     expect((await remove(api, '/api/projects/bad!id', project.token)).status).toBe(400);
 
     expect(await tree(dir)).toEqual(before);
-    expect(existsSync(join(dataDir, 'deleted'))).toBe(false);
+    expect(await readdir(join(dataDir, 'deleted'))).toEqual([]);
     expect(client.closed).toBe(false);
     expect((await api.fetch(path, { token: project.token })).status).toBe(200);
     expect(await listVersions(api, project)).toEqual(['Kept']);
@@ -358,7 +358,6 @@ describe('deleting a project', () => {
     expect((await upload(first.api, project, 'asset_one', Buffer.alloc(100, 1))).status).toBe(204);
     await first.server.close();
     // The record was written and the process died before the first file went.
-    await mkdir(join(first.dataDir, 'deleted'));
     await writeFile(join(first.dataDir, 'deleted', project.id), JSON.stringify({ deletedAt: Date.now() }));
     await writeFile(join(first.dataDir, 'deleted', 'not an id'), '');
 

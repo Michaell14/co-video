@@ -250,12 +250,22 @@ export class VersionStore {
       const index = await this.readIndex(projectId);
       const kept = index.filter((version) => version.id !== versionId);
       const listed = kept.length < index.length;
+      const writeIndex = (): Promise<void> => atomicWrite(this.indexPath(projectId), JSON.stringify(kept));
+      const removeFile = (): Promise<void> =>
+        unlink(this.binPath(projectId, versionId)).catch((err: unknown) => {
+          if (!isNotFound(err)) throw err;
+        });
       // Index first, binary second: as when a version is made, a crash in between leaves an
       // unreferenced file and never a listed version without content.
-      if (listed) await atomicWrite(this.indexPath(projectId), JSON.stringify(kept));
-      await unlink(this.binPath(projectId, versionId)).catch((err: unknown) => {
-        if (!isNotFound(err)) throw err;
-      });
+      if (listed) {
+        await writeIndex().catch(async (err: unknown) => {
+          if (!isFull(err)) throw err;
+          // Deleting is how somebody makes room, and the room for the index is what the version has.
+          await removeFile();
+          await writeIndex();
+        });
+      }
+      await removeFile();
       return listed;
     });
   }

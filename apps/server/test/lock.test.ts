@@ -68,7 +68,7 @@ describe('a data directory', () => {
       await winner.says('listening');
       expect(loser.output).toContain(`another Tandem server (process ${winner.pid}, port `);
       expect(await readNote(dataDir)).toMatchObject({ pid: winner.pid });
-      expect((await readdir(dataDir)).sort()).toEqual(['identity', 'lock', 'projects', 'secret']);
+      expect((await readdir(dataDir)).sort()).toEqual(['deleted', 'identity', 'lock', 'projects', 'secret']);
       await winner.end('SIGKILL');
     }
   });

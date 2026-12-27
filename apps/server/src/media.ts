@@ -27,6 +27,7 @@ import {
   assertValidId,
   atomicWrite,
   atomicWriteSync,
+  errorCode,
   fileSize,
   isNotFound,
   isValidId,
@@ -530,6 +531,12 @@ export class MediaStore {
         // `flush` fsyncs before closing: a 204 means the chunk survives a power cut.
         await pipeline(guard, createWriteStream(paths.part, { flags: 'a', flush: true }));
       } catch (err) {
+        if (errorCode(err) === 'EFBIG') {
+          // Four gigabytes are the most a stick with the file system of most sticks takes. What is
+          // here of the asset is of no use then, and the client need not try again.
+          await unlink(paths.part).catch(() => undefined);
+          throw new HttpError(413, 'the disk of this server takes no file of this size');
+        }
         // Nothing of a rejected request is kept; the client's view of the offset stays correct.
         await truncate(paths.part, stored).catch(() => undefined);
         throw isFull(err) ? this.space.noRoom() : err;

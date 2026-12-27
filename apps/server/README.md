@@ -465,11 +465,13 @@ are not complete stays within `MAX_INCOMING_BYTES` for all connections together.
 the connection with the most of it is closed, which makes room for the others. So is one whose message
 has hardly gone on (under 1 KiB a second) from one heartbeat to the next.
 
-**The disk.** Uploads and named versions have no limit of their own, so they leave `KEEP_FREE_BYTES` of
-the disk alone: what does not fit is refused with `507` before any of it is stored. The rest of the disk
-is for the documents and their automatic versions, so that nobody can keep the edits of others from
-being saved. A project takes 120 named versions an hour from its owner, and as many from everybody else
-together. One is written at a time, and with three of them waiting the next request gets `429`.
+**The disk.** Uploads and named versions have no limit of their own, so they leave `KEEP_FREE_BYTES` of the
+disk alone: what does not fit is refused with `507` before any of it is stored. The rest of the disk is for
+the documents and their automatic versions, so that nobody can keep the edits of others from being saved. A
+project takes 120 named versions an hour from its owner, and as many from everybody else together. One is
+written at a time, and with three of them waiting the next request gets `429`. Deleting a project or a
+version works on a disk without any room left: the record of a deleted project may then be an empty file,
+whose name is all that counts.
 
 **Presence.** A connection publishes one presence entry, under the client id it announced first.
 Entries about other ids are not taken: not states (`a connection can announce one presence entry`,
@@ -657,7 +659,10 @@ above holds there as well, and this on top:
   the projects is not there right now. It says nothing about the project that was asked for.
 - `PUT …/media/:assetId` requires both `Upload-Offset` and `Upload-Length`; it answers `204` with
   `Upload-Offset` and `Upload-Complete: 1|0`. Also `400` (bad headers, more bytes than declared), `413`
-  (over the limit), `507` (not enough room on the disk). `DELETE` is idempotent.
+  (over the limit, or larger than the server's disk takes a file, which is 4 GiB on a FAT32 stick), `507`
+  (not enough room on the disk). `DELETE` is idempotent.
+- `507` and `{ "error": "the server is out of disk space" }` are the answer to any request that the disk
+  has no room for.
 - `GET …/media/:assetId` supports one byte range per request (`a-b`, `a-`, `-n`); a multi-range request
   gets the whole file with `200`.
 - A WebSocket upgrade that is refused is answered with a normal HTTP status: `401` / `404` when
