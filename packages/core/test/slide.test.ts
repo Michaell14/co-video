@@ -217,6 +217,14 @@ describe('sliding clips between their neighbours', () => {
     ]);
     expect(shows(p, around.clips.c, 120)).toBeCloseTo(shows(p, p.clips.c, 120), 6);
     expect(slideRange(p, ['b', 'd'])).toEqual({ min: -49, max: 49 });
+    // It keeps its length, so however short it is, that is no limit.
+    const short = put(
+      stage(),
+      ...[0, 50, 100, 103, 153].map((start, i) =>
+        clip('abcde'[i], 'video', 'v1', start, i === 2 ? 3 : 50, { sourceIn: 5 + i }),
+      ),
+    );
+    expect(slideRange(short, ['b', 'd'])).toEqual({ min: -49, max: 49 });
   });
 
   it('stops for picture and sound where the first of them has to', () => {

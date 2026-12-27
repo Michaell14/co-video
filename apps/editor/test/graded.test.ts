@@ -111,6 +111,13 @@ describe('what the Colour panel changes', () => {
     });
   });
 
+  it('is never a locked clip that is not in the picture itself', () => {
+    const locked = [lock('v1'), lock('v2')];
+    expect(seen(film(...locked), [], 50)).toMatchObject({ shown: 'one', ids: [], locked: 1 });
+    expect(seen(film(...locked, off('one')), [], 50)).toMatchObject({ shown: 'layer', ids: [], locked: 1 });
+    expect(seen(film(...locked, hide('v1')), [], 50)).toMatchObject({ shown: 'layer', ids: [], locked: 1 });
+  });
+
   it('says why it is not in the picture', () => {
     const p = film();
     expect(awayFrom(p, p.clips.two, 99)).toBe('time');

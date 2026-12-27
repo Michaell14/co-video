@@ -116,6 +116,9 @@ describe('marks and places of a file', () => {
     expect(rangeOfFile({ in: 9, out: 12, at: null }, file)).toEqual({ in: null, out: 100 });
     expect(rangeOfFile({ in: 9, out: null, at: null }, file)).toBeNull();
     expect(rangeOfFile({ in: 3, out: 12, at: null }, file)).toEqual({ in: 75, out: 100 });
+    // Its last frame is number 99: a mark right behind it is behind the file.
+    expect(rangeOfFile({ in: 4, out: null, at: null }, file)).toBeNull();
+    expect(rangeOfFile({ in: 2, out: 2, at: null }, file)).toEqual({ in: 50, out: null });
   });
 
   it('are at most as far as the file is long', () => {
