@@ -79,6 +79,23 @@ describe('where somebody stops', () => {
     expect(ends('“Really?” she asked. Yes… and no… Well!')).toEqual(['asked.', 'no…', 'Well!']);
     expect(ends('今日は。元気ですか？はい！')).toEqual(['今日は。', '元気ですか？', 'はい！']);
     expect(ends('क्या हाल है? मैं ठीक हूँ। धन्यवाद')).toEqual(['है?', 'हूँ।', 'धन्यवाद']);
+    expect(ends('Τι κάνεις; Είμαι καλά.')).toEqual(['κάνεις;', 'καλά.']);
+    expect(ends('كيف حالك؟ أنا بخير. شكرا')).toEqual(['حالك؟', 'بخير.', 'شكرا']);
+    expect(ends('ខ្ញុំសុខសប្បាយ។ អរគុណ').at(0)).toMatch(/។$/);
+  });
+
+  it('is behind a word that is a short form in front of a number only', () => {
+    expect(ends('He said no. Then we left.')).toEqual(['no.', 'left.']);
+    expect(ends('Dijo que no. Luego se fue. ¿No? No.')).toEqual(['no.', 'fue.', '¿No?', 'No.']);
+    expect(ends('It is modern art. The rest is old.')).toEqual(['art.', 'old.']);
+    expect(ends('Look at No. 5, vol. 12 and fig. 3 as well.')).toEqual(['well.']);
+    expect(ends('Laut Art. 12 und Abs. 3 geht das.')).toEqual(['das.']);
+  });
+
+  it('is behind a list that is not written out, when another sentence begins', () => {
+    expect(ends('We had bread, cheese, etc. Then we slept.')).toEqual(['etc.', 'slept.']);
+    expect(ends('We had bread, cheese, etc. and slept.')).toEqual(['slept.']);
+    expect(ends('Brot, Käse usw. Danach war Ruhe.')).toEqual(['usw.', 'Ruhe.']);
   });
 
   it('is told by the other signs as well, and in Thai by a space', () => {

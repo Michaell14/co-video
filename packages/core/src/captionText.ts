@@ -193,14 +193,16 @@ export function languageOf(words: readonly string[]): string | null {
   return best;
 }
 
-/** Short forms whose full stop ends no sentence. */
+/** Short forms whose full stop ends no sentence. One that ends a list (`etc.`) can end the sentence with it. */
 const SHORT = new Set(
   (
-    'mr mrs ms dr prof st vs etc eg ie approx no vol fig inc ltd jr sr ' +
-    'bzw ca usw evtl ggf inkl nr str tel vgl sog geb zzgl abs bspw hr fr ' +
-    'm mme mlle env av art sra srta ud uds dott sig avv ecc pag núm gen bijv enz dhr mevr np itd ul г ул им'
+    'mr mrs ms dr prof st vs eg ie approx inc ltd jr sr ' +
+    'bzw ca evtl ggf inkl nr str tel vgl sog geb zzgl bspw hr fr ' +
+    'm mme mlle env av sra srta ud uds dott sig avv pag núm gen bijv dhr mevr np ul г ул им'
   ).split(' '),
 );
+/** Short forms that are words as well (`He said no.`), and stand in front of a number when they are none. */
+const NUMBERED = new Set(['no', 'art', 'vol', 'fig', 'abs']);
 
 const bare = (word: string): string => word.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
 /** Begins with a small letter, and not with a sound in brackets. */
@@ -211,15 +213,16 @@ const CAPITAL = /^\p{Lu}\p{Ll}/u;
 function stopOf(word: string, next: string, glue = ' '): Stop {
   const text = word.replace(CLOSERS, '').trimEnd() || word;
   const sign = text[text.length - 1];
-  if ('。！？｡؟۔।॥።'.includes(sign)) return 'end';
-  // `“Really?” he said.` and `well… yes` go on.
-  if ('!?…'.includes(sign)) return LOWER.test(next) ? 'part' : 'end';
+  if ('。！？｡؟۔।॥።។៕။།։'.includes(sign)) return 'end';
+  // `“Really?” he said.` and `well… yes` go on. What is a semicolon elsewhere is a question in Greek.
+  const asks = '!?…'.includes(sign) || /\p{Script=Greek}[;\u037e]$/u.test(text);
+  if (asks) return LOWER.test(next) ? 'part' : 'end';
   if (sign === '.') {
     if (/\.\.$/.test(text)) return LOWER.test(next) ? 'part' : 'end';
     if (LOWER.test(next)) return 'none';
     const name = bare(text);
     // An initial, a date (`3. Mai`), `z. B.`, `U.S.`, `Dr.`
-    if (/^(\p{L}|\d{1,2})$/u.test(name)) return 'none';
+    if (/^(\p{L}|\d{1,2})$/u.test(name) || (NUMBERED.has(name) && /^\d/.test(next))) return 'none';
     return /^\p{L}(\.\s?\p{L})+$/u.test(name) || SHORT.has(name) ? 'none' : 'end';
   }
   if (';:；：'.includes(sign) || /\s[-\u2010-\u2015]+$|[\u2013\u2014]$/.test(text)) return 'part';
