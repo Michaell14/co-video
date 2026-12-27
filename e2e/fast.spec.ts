@@ -613,6 +613,32 @@ test('a page at rest asks for no frame of the display', async ({ page }) => {
   await rests(page);
   await inPage(page, (t) => t.session.player.step(1));
   await rests(page);
+  // The server is asked every few seconds whether it has anything new. Where it has not, the change
+  // that comes of it is an empty one, and nobody looks for what it could have brought.
+  const forNothing = await inPage(page, (t) => {
+    const asked = (window as any).__asked as string[];
+    asked.length = 0;
+    t.session.doc.transact(() => {});
+    return asked.splice(0);
+  });
+  expect(forNothing).toEqual([]);
+
+  // A picture that is drawn at rest, for a file that has come by now, is on the tiles of the looks too.
+  await inPage(page, (t) => t.cmd.openLibrary('looks'));
+  await expect(page.getByLabel('Search looks')).toBeVisible();
+  await rests(page);
+  const pictures = await inPage(page, async (t) => {
+    const { player } = t.session;
+    const { picture } = player;
+    let n = 0;
+    player.picture = (...args: unknown[]) => (n++, picture.apply(player, args));
+    player.invalidate();
+    for (let i = 0; i < 50 && !n; i++) await new Promise((r) => setTimeout(r, 100));
+    delete player.picture;
+    return n;
+  });
+  expect(pictures).toBe(1);
+  await rests(page);
   const scopes = { waveform: true, parade: true, vectorscope: true, histogram: true };
   await inPage(page, (t, all) => t.ui.getState().set({ workspace: 'color', scopes: all }), scopes);
   await expect(page.locator('.scope')).toHaveCount(4);
