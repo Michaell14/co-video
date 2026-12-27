@@ -29,6 +29,14 @@ function sumIn(tail: Buffer): number | null {
   return tail.readUInt32BE(tail.byteLength - 4);
 }
 
+/**
+ * Whether a file without a checksum cannot be a state at all, going by how it begins. Losing the
+ * power leaves many a file empty or full of zeros, and to Yjs any number of zeros is the state of
+ * an empty document, of which the first two are all that is ever written.
+ */
+const isBlank = (beginning: Buffer, size: number): boolean =>
+  size === 0 || (size > 2 && beginning[0] === 0 && beginning[1] === 0);
+
 /** The state in the contents of a file, or `null` when they are not what was written. */
 export function checkedState(file: Buffer): Uint8Array | null {
   const sum = sumIn(file);
@@ -38,7 +46,8 @@ export function checkedState(file: Buffer): Uint8Array | null {
     file.byteOffset,
     file.byteLength - (sum === null ? 0 : SUM_BYTES),
   );
-  return sum === null || crc32(state) === sum ? state : null;
+  const whole = sum === null ? !isBlank(file, file.byteLength) : crc32(state) === sum;
+  return whole ? state : null;
 }
 
 /**
@@ -50,7 +59,11 @@ export async function checkedLength(file: FileHandle): Promise<number | null> {
   const tail = Buffer.alloc(Math.min(size, SUM_BYTES));
   await file.read(tail, 0, tail.byteLength, size - tail.byteLength);
   const sum = sumIn(tail);
-  if (sum === null) return size;
+  if (sum === null) {
+    const beginning = Buffer.alloc(2);
+    await file.read(beginning, 0, 2, 0);
+    return isBlank(beginning, size) ? null : size;
+  }
   const length = size - SUM_BYTES;
   const chunk = Buffer.alloc(Math.min(length, CHUNK_BYTES));
   let found = 0;

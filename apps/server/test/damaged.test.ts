@@ -65,6 +65,23 @@ describe('a damaged state of a document', () => {
     expect(refused).toBe(good.byteLength - 4);
   });
 
+  it.each([
+    ['that is empty', (): Buffer => Buffer.alloc(0)],
+    ['of zeros', (good: Buffer): Buffer => Buffer.alloc(good.byteLength)],
+    ['that is half there', (good: Buffer): Buffer => good.subarray(0, good.byteLength / 2)],
+  ])('is seen in a file %s, which has no checksum', async (_what, damage) => {
+    const dir = await tempDir();
+    const path = join(dir, 'project.snapshot');
+    const left = damage(Buffer.from(Y.encodeStateAsUpdate(someDocument(20))));
+    await writeFile(path, left);
+    await expect(DocStore.open(dir, 'project', new Y.Doc())).rejects.toThrow(`${path} is damaged`);
+    expect(await readFile(path)).toEqual(left);
+
+    // A document with nothing in it is no damage.
+    await writeFile(path, Y.encodeStateAsUpdate(new Y.Doc()));
+    await (await DocStore.open(dir, 'project', new Y.Doc())).abandon();
+  });
+
   it('is read by a server from before, and read from one', async () => {
     const dir = await tempDir();
     const path = join(dir, 'project.snapshot');
@@ -121,8 +138,10 @@ describe('a damaged state of a document', () => {
       expect(await refused.json()).toEqual({ error: 'this version is damaged and cannot be restored' });
       expect(said).toHaveBeenLastCalledWith(expect.stringContaining(`${path} is damaged`));
     }
-    await writeFile(path, '');
-    expect((await fetchIt()).status).toBe(500);
+    for (const left of ['', Buffer.alloc(good.byteLength)]) {
+      await writeFile(path, left);
+      expect((await fetchIt()).status).toBe(500);
+    }
   });
 
   it('keeps the media of the project, as what a version refers to is not known then', async () => {

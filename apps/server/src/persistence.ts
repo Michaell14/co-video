@@ -289,14 +289,15 @@ export class DocStore {
     };
 
     if (snapshot) {
+      const damaged = `${snapshotPath} is damaged. The document is not opened, so that nothing is written over the file. Put it back from a backup`;
       const state = checkedState(snapshot);
-      if (!state) {
-        throw new Error(
-          `${snapshotPath} is damaged: what it holds does not fit its checksum. The document is not opened, so that nothing is written over the file. Put it back from a backup`,
-        );
-      }
+      if (!state) throw new Error(damaged);
       weighIn(state, snapshotPath);
-      Y.applyUpdate(doc, state);
+      try {
+        Y.applyUpdate(doc, state);
+      } catch (cause) {
+        throw new Error(damaged, { cause });
+      }
     }
 
     let logBytes = 0;

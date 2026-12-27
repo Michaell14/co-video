@@ -313,9 +313,9 @@ export function createApiHandler(ctx: ApiContext) {
     let streaming = false;
     try {
       const length = await checkedLength(handle);
-      if (!length) {
+      if (length === null) {
         // Restored, it would be a project that nobody made, in the place of the one there is.
-        console.error(`[tandem] ${path} is damaged: what it holds does not fit its checksum`);
+        console.error(`[tandem] ${path} is damaged`);
         throw new HttpError(500, 'this version is damaged and cannot be restored');
       }
       res.writeHead(200, {
