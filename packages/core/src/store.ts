@@ -2214,6 +2214,14 @@ export class ProjectStore {
               this.layoutOf(holder ?? map, key, value, (name) => lastUnder(map, name)),
             );
         }
+        // Somebody else has set this since the step did, and later steps of this session lay over it that
+        // have been taken back. The undo manager goes through those to the copy it made of the other's
+        // value, takes it for its own, and would put the value from before the step over it.
+        const over = map._map.get(key);
+        if (over && !over.deleted && !stands.has(over) && values?.get(map)?.has(key)) {
+          if (!Y.isDeleted(step.insertions, was.id)) count(was, 1);
+          return;
+        }
         // A clip that was deleted and has come back is another map, and what stands is in that one.
         const now = holder && (isOwnKey(key) || isAsLeft(map)) ? this.mapNow(tr, was) : null;
         const head = now?._map.get(key);
@@ -2576,10 +2584,10 @@ export class ProjectStore {
         if (!(was.content instanceof Y.ContentAny)) return;
         const holder = (was.parent as ValueMap)._item;
         if (!holder || holder.parent !== this.yClips) return;
-        // Not a track the step put the clip on itself and took it off again. Where the entry has
-        // been deleted, `prepare` has counted the track from before the step among those as well,
-        // and that one is the track meant here.
-        const retired = holder.deleted && Y.isDeleted(this.retired, was.id);
+        // Not a track the step put the clip on itself and took it off again. Where the entry has been
+        // deleted, or somebody else has put the clip on another track since, `prepare` has counted the
+        // track from before the step among those as well, and that one is the track meant here.
+        const retired = Y.isDeleted(this.retired, was.id);
         if (Y.isDeleted(step.insertions, was.id) && !retired) return;
         const id = holder.parentSub as ID;
         // The clip's entry as it stands now: the one the step wrote in, or the one the clip came

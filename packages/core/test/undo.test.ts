@@ -413,6 +413,47 @@ describe('what undo and redo report', () => {
     expect(b.get().clips[x.id].name).toBe('Opening titles');
   });
 
+  it('leaves what someone else has set, also when a later change of the same person lay over it', () => {
+    // Taking the later change back puts the other's value there again, written by A this time. It is
+    // no more A's than it was, and the step before is not to go under it.
+    for (const winner of ['a', 'b'] as const) {
+      const { a, b, sync } = apart(winner);
+      const v1 = tracksOf(a.get()).video[0];
+      const clip = makeClip('solid', v1.id, { start: 0, duration: 50, opacity: 0.9 });
+      a.commit([{ op: 'addClip', clip }]);
+      a.commit([{ op: 'setMarker', marker: { id: 'm', frame: 10, name: 'Beat', color: '#f00', note: '' } }]);
+      a.undoManager.clear();
+      const set = (s: ProjectStore, n: number): void => {
+        s.commit([
+          { op: 'updateClip', id: clip.id, patch: { opacity: n / 10, start: n * 10 } },
+          { op: 'settings', patch: { name: `Take ${n}` } },
+          { op: 'setMarker', marker: { ...s.get().markers.m, frame: n } },
+        ]);
+        sync();
+      };
+      sync();
+      set(a, 7);
+      set(b, 5);
+      const theirs = b.get();
+      set(a, 2);
+      expect(a.undo()).toEqual(TAKEN);
+      sync();
+      for (let press = 0; press < 2; press++) {
+        for (const s of [a, b]) {
+          expect(s.get().clips).toEqual(theirs.clips);
+          expect(s.get().markers).toEqual(theirs.markers);
+          expect(s.get().settings.name).toBe('Take 5');
+        }
+        if (press) continue;
+        expect(a.undo()).toEqual(PASSED);
+        sync();
+      }
+      // What A had set over it is still A's to make again.
+      expect(a.redo()).toEqual(TAKEN);
+      expect(a.get().clips[clip.id]).toMatchObject({ opacity: 0.2, start: 20 });
+    }
+  });
+
   it('tells whoever follows the history when every step came to nothing', () => {
     const { a, b } = together();
     const v1 = tracksOf(a.get()).video[0];
