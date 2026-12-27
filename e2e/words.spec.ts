@@ -94,3 +94,23 @@ test('what is said by the way is grey: that a file is used, what kind a clip is'
     ),
   ).toBe(true);
 });
+
+test('the words of the sample project fit into a film of any shape', async ({ page }) => {
+  await page.route('**/api/health', (route) => route.abort());
+  for (const shape of ['Landscape', 'Vertical', 'Square']) {
+    await page.goto('/');
+    await page.locator('.starter', { hasText: shape }).click();
+    await page.waitForFunction(() => !!(window as any).tandem?.session?.player);
+    await page.evaluate(async () => {
+      const { cmd, session, ui } = (window as any).tandem;
+      await cmd.loadSample();
+      const title: any = Object.values(session.store.get().clips).find((c: any) => c.type === 'text');
+      ui.getState().select([title.id]);
+      cmd.seek(title.start + 45);
+    });
+    const words = (await page.locator('.gizmo__body').boundingBox())!;
+    const film = (await page.locator('.viewer__frame').boundingBox())!;
+    expect(words.width / film.width, shape).toBeLessThan(0.9);
+    expect(words.width / film.width, shape).toBeGreaterThan(0.4);
+  }
+});

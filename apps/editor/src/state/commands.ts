@@ -3203,6 +3203,8 @@ export const cmd = {
         id: musicClip.id,
         patch: { fadeIn: Math.round(0.5 * fps), fadeOut: Math.round(1.5 * fps), volume: -4 },
       });
+    // Its letters are measured by the height of the film, and an upright one has less room across for them.
+    const wide = p.settings.width / p.settings.height;
     const title = addGenerator(p, 'text', {
       frame: Math.round(0.6 * fps),
       duration: Math.round(3 * fps),
@@ -3210,7 +3212,7 @@ export const cmd = {
       text: {
         ...DEFAULT_TEXT,
         content: 'Edit in tandem',
-        size: 0.13,
+        size: 0.13 * Math.min(1, 0.8 * wide),
         weight: 800,
         letterSpacing: -0.02,
         animIn: { type: 'slideUp', duration: Math.round(0.5 * fps) },
