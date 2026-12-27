@@ -2599,6 +2599,39 @@ test.describe('media engine', () => {
     expect(r.v3).toBeGreaterThan(r.v2);
   });
 
+  test('the poster of a video is a picture that decodes by itself, where there is one', async ({ page }) => {
+    await openLab(page);
+    const r = await page.evaluate(async () => {
+      const { lab } = window as any;
+      const Decoder = window.VideoDecoder;
+      let decoded = 0;
+      window.VideoDecoder = new Proxy(Decoder, {
+        construct: (Real, [init]: [VideoDecoderInit]) =>
+          new Real({
+            ...init,
+            output: (frame) => {
+              decoded++;
+              init.output(frame);
+            },
+          }),
+      });
+      const look = async (id: string, name: string) => {
+        decoded = 0;
+        const asset = await lab.addFile(id, `/fixtures/${name}`, name);
+        return { decoded, poster: !!asset.thumb?.startsWith('data:image/jpeg') };
+      };
+      const often = await look('often', 'testsrc.webm');
+      const once = await look('once', 'long-gop.webm');
+      window.VideoDecoder = Decoder;
+      return { often, once };
+    });
+    // A key frame for every second. Up to the picture at 0.4 s it was a dozen.
+    expect(r.often).toEqual({ decoded: 1, poster: true });
+    // A single key frame in six seconds: there is no other way to the picture at 0.6 s.
+    expect(r.once.poster).toBe(true);
+    expect(r.once.decoded).toBeGreaterThan(15);
+  });
+
   test('the poster of a picture many times taller than wide is one a project can carry', async ({ page }) => {
     await openLab(page);
     const r = await page.evaluate(async () => {
