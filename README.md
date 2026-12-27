@@ -1075,8 +1075,8 @@ Three ideas carry most of the weight:
   a word too long for the box cut apart in a script face or between two letters the font kerns, or a
   word that ends within a sixty-fourth of a pixel of the box's edge at the size the field is shown.
   The text and the picture are right all the same.
-- Zooming the timeline lays out every clip in view again, which shows on a timeline with thousands
-  of clips in view at once.
+- A clip narrower than eight pixels on the timeline shows its colour, a piece of its picture, its
+  sound and whether something is wrong with it, and no name. Zoom in to trim it by its edge.
 - The website draws nothing until its script has arrived: its first screen is animated in by that
   script and is not in the page as it is served.
 - Vorbis sound that starts part-way into its file is placed about 20 ms early, in the preview and
