@@ -34,6 +34,7 @@ import type { MediaStore } from './media';
 import type { ProjectMeta, ProjectStore } from './projects';
 import type { RateLimiter } from './rateLimit';
 import type { RoomManager } from './rooms';
+import { checkedLength } from './sum';
 import type { VersionStore } from './versions';
 import { isNotFound, isValidId } from './util';
 
@@ -298,24 +299,30 @@ export function createApiHandler(ctx: ApiContext) {
   }
 
   async function sendVersion(res: ServerResponse, projectId: string, versionId: string): Promise<void> {
+    const path = ctx.versions.binPath(projectId, versionId);
     let handle: FileHandle;
     try {
-      handle = await open(ctx.versions.binPath(projectId, versionId), 'r');
+      handle = await open(path, 'r');
     } catch (err) {
       if (isNotFound(err)) throw new HttpError(404, 'version not found');
       throw err;
     }
     let streaming = false;
     try {
-      const { size } = await handle.stat();
+      const length = await checkedLength(handle);
+      if (!length) {
+        // Restored, it would be a project that nobody made, in the place of the one there is.
+        console.error(`[tandem] ${path} is damaged: what it holds does not fit its checksum`);
+        throw new HttpError(500, 'this version is damaged and cannot be restored');
+      }
       res.writeHead(200, {
         'Content-Type': 'application/octet-stream',
-        'Content-Length': size,
+        'Content-Length': length,
         // A version never changes once written.
         'Cache-Control': 'private, max-age=31536000, immutable',
       });
       streaming = true; // streamFile closes the handle
-      await streamFile(res, handle);
+      await streamFile(res, handle, { start: 0, end: length - 1 });
     } finally {
       if (!streaming) await handle.close();
     }

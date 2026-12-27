@@ -3,7 +3,8 @@
  *
  *   <project>/versions.json        the versions, oldest first: VersionInfo plus `assets`, the ids
  *                                  of the media files the version refers to
- *   <project>/versions/<vid>.bin   full document state (`Y.encodeStateAsUpdate`)
+ *   <project>/versions/<vid>.bin   full document state (`Y.encodeStateAsUpdate`) and its checksum
+ *                                  (sum.ts)
  */
 import { constants } from 'node:fs';
 import { copyFile, readdir, stat, unlink } from 'node:fs/promises';
@@ -15,6 +16,7 @@ import type { ProjectStore } from './projects';
 import type { VersionContent } from './references';
 import { isFull } from './space';
 import type { DiskSpace } from './space';
+import { checkedState, withSum } from './sum';
 import {
   assertValidId,
   atomicWrite,
@@ -226,7 +228,7 @@ export class VersionStore {
       // Binary first, index second: a crash in between leaves an unreferenced file, never a
       // listed version without content.
       await makeFolder(join(this.projects.dir(projectId), 'versions'));
-      await atomicWrite(this.binPath(projectId, info.id), content.state);
+      await atomicWrite(this.binPath(projectId, info.id), withSum(content.state));
 
       const index = await this.readIndex(projectId);
       index.push({ ...info, assets: content.assets });
@@ -280,8 +282,9 @@ export class VersionStore {
       let noted = false;
       for (const version of index) {
         if (!version.assets) {
-          const state = await readFileIfExists(this.binPath(projectId, version.id));
-          const found = state ? read(state) : [];
+          const file = await readFileIfExists(this.binPath(projectId, version.id));
+          const state = file && checkedState(file);
+          const found = state ? read(state) : file ? null : [];
           if (!found) {
             known = false;
             continue;

@@ -1,7 +1,8 @@
 /**
  * File-based persistence for one Yjs document.
  *
- *   <dir>/<kind>.snapshot   full state (`Y.encodeStateAsUpdate`), replaced atomically
+ *   <dir>/<kind>.snapshot   full state (`Y.encodeStateAsUpdate`) and its checksum (sum.ts),
+ *                           replaced atomically
  *   <dir>/<kind>.log        append-only incremental updates received since that snapshot
  *
  * Log record:  u32be payload length | u32be CRC-32 of payload | payload (one Yjs update)
@@ -20,6 +21,7 @@ import type { FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as Y from 'yjs';
 import type { DocKind } from '@tandem/core';
+import { checkedState, withSum } from './sum';
 import { RECOUNT_AFTER_STRUCTS, measureUpdate, weigh, weightOf } from './updateSize';
 import { atomicWrite, crc32, fileSize, isNotFound, readFileIfExists } from './util';
 
@@ -235,7 +237,7 @@ export class DocStore {
    * Load the persisted state into `doc` (which should be empty) and return a store that will
    * persist further updates handed to `append()`.
    *
-   * A snapshot that cannot be decoded makes this throw: starting from an empty document would
+   * A snapshot that is damaged makes this throw: starting from an empty document would
    * later overwrite the damaged file with that emptiness, turning a recoverable problem into
    * data loss. A log whose last record is incomplete, on the other hand, is expected after a crash,
    * and that record is cut off. Damage anywhere else costs the records it is in and no others, and
@@ -287,7 +289,12 @@ export class DocStore {
     };
 
     if (snapshot) {
-      const state = new Uint8Array(snapshot.buffer, snapshot.byteOffset, snapshot.byteLength);
+      const state = checkedState(snapshot);
+      if (!state) {
+        throw new Error(
+          `${snapshotPath} is damaged: what it holds does not fit its checksum. The document is not opened, so that nothing is written over the file. Put it back from a backup`,
+        );
+      }
       weighIn(state, snapshotPath);
       Y.applyUpdate(doc, state);
     }
@@ -487,14 +494,15 @@ export class DocStore {
     this.pendingBytes = 0;
     const state = Y.encodeStateAsUpdate(this.doc);
     this.onSnapshot?.(state.byteLength);
+    const snapshot = withSum(state);
     try {
-      await atomicWrite(this.snapshotPath, state);
+      await atomicWrite(this.snapshotPath, snapshot);
     } catch (err) {
       this.pending = covered.concat(this.pending);
       this.pendingBytes += coveredBytes;
       throw err;
     }
-    this.snapshotBytes = state.byteLength;
+    this.snapshotBytes = snapshot.byteLength;
     // The snapshot went to a path, and the log is an open file, which stays the same one when its
     // folder is moved. Emptied then, it would take from the moved project what only the log has.
     if (this.tellsFilesApart && !(await isAt(this.log, this.logPath))) {

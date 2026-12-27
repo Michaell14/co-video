@@ -198,12 +198,15 @@ const CRC_TABLE = /* @__PURE__ */ (() => {
 })();
 
 /** Table-driven CRC-32 (IEEE), for Node versions that predate `zlib.crc32` (< 20.15 / < 22.2). */
-export function crc32Fallback(data: Uint8Array): number {
-  let c = 0xffffffff;
+export function crc32Fallback(data: Uint8Array, before = 0): number {
+  let c = ~before;
   for (let i = 0; i < data.length; i++) c = CRC_TABLE[(c ^ data[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
 
-/** CRC-32 (IEEE) of `data` as an unsigned 32-bit integer. */
-export const crc32: (data: Uint8Array) => number =
-  typeof zlib.crc32 === 'function' ? (data) => zlib.crc32(data) : crc32Fallback;
+/**
+ * CRC-32 (IEEE) of `data` as an unsigned 32-bit integer. With the one of what came `before` it,
+ * the CRC-32 of both together.
+ */
+export const crc32: (data: Uint8Array, before?: number) => number =
+  typeof zlib.crc32 === 'function' ? (data, before = 0) => zlib.crc32(data, before) : crc32Fallback;

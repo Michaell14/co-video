@@ -55,6 +55,10 @@ describe('log records', () => {
     expect(crc32Fallback(check)).toBe(0xcbf43926);
     expect(crc32(check)).toBe(0xcbf43926);
     expect(crc32Fallback(new Uint8Array(0))).toBe(0);
+    // In two parts it comes to the same.
+    for (const sum of [crc32, crc32Fallback]) {
+      expect(sum(check.subarray(4), sum(check.subarray(0, 4)))).toBe(0xcbf43926);
+    }
   });
 });
 

@@ -222,11 +222,11 @@ told to stop a second time while it was still at it.
                                 `ending`, a time in ms, while that one is shutting down
   projects/<projectId>/
     meta.json                   { createdAt, updatedAt, name }   (timestamps in ms)
-    project.snapshot            full Yjs state of the project document
+    project.snapshot            full Yjs state of the project document, with a checksum
     project.log                 updates received since that snapshot
     review.snapshot, review.log the same for the review document
     versions.json               VersionInfo[], each with `assets`: the media files it refers to
-    versions/<versionId>.bin    full Yjs state of the project document at that version
+    versions/<versionId>.bin    the same as a snapshot, of the project document at that version
     media/<assetId>             a finished asset
     media/<assetId>.json        { size, type, completedAt }
     media/<assetId>.part        an upload in progress
@@ -252,21 +252,25 @@ Yjs updates are idempotent, a crash between "snapshot renamed" and "log emptied"
 is damaged in any other way is left out, and reading goes on at the next one whose length and checksum are
 right. The log as it was is then kept as `project.log.damaged-<ms>` and named in the server's output. What
 the same person changed after the damaged record waits in the document until somebody connects who still
-has the missing change. A snapshot that cannot be decoded is never overwritten — the room refuses to load
-instead.
+has the missing change. A snapshot is the state as one Yjs update, `TdCk`, and `u32 CRC-32` of the state;
+Yjs reads an update from the front, so an older server or a tool that hands it the whole file reads it
+as well, and a file without the last eight bytes, from such a server, is taken as it is. A snapshot that
+is damaged is never overwritten: the room refuses to load instead, and the output names the file. Put it
+back from a backup, or stop the server and put a copy of the newest file under `versions/` in its place.
 Changes that cannot be written, because the disk is full, are kept in memory and tried again every second.
 Their document is not unloaded before they are on disk, also when nobody is connected to it any more; only
 the end of the server gives them up.
 
 **Versions.** `POST …/versions` stores the current project document. In addition an `auto: true` version
-named "Auto-save" is taken every `AUTO_SNAPSHOT_MS` while the document has changed since the last version
-of either kind, and once more when a changed project is unloaded or the server shuts down, so the end of
-every editing session is captured. At most 50 automatic versions are kept per project; named versions are
-never pruned. Any version can be deleted by the owner or an editor (`DELETE …/versions/:versionId`). A
-`versions.json` that is damaged is kept as `versions.json.damaged-<ms>` and made anew from what can still
-be read of it and from the files under `versions/`. Those it no longer names are listed as "Recovered
-version", with the time of the file, and are never pruned. A damaged `meta.json` counts as one without a
-name, and the next change to the project writes it anew.
+named "Auto-save" is taken every `AUTO_SNAPSHOT_MS` while the document has changed since the last version of
+either kind, and once more when a changed project is unloaded or the server shuts down, so the end of every
+editing session is captured. At most 50 automatic versions are kept per project; named versions are never
+pruned. Any version can be deleted by the owner or an editor (`DELETE …/versions/:versionId`). A version
+whose file is damaged is not handed out (`500`), as restoring it would put a project nobody made in the
+place of the one there is. A `versions.json` that is damaged is kept as `versions.json.damaged-<ms>` and
+made anew from what can still be read of it and from the files under `versions/`. Those it no longer names
+are listed as "Recovered version", with the time of the file, and are never pruned. A damaged `meta.json`
+counts as one without a name, and the next change to the project writes it anew.
 
 **Media.** `PUT` appends the body to `<assetId>.part` if `Upload-Offset` equals the bytes already stored
 (otherwise `409` with the real offset), and renames it to `<assetId>` once `Upload-Length` bytes are there.

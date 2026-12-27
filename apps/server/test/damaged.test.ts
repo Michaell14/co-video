@@ -1,11 +1,13 @@
 /** Files of a project that a bad disk, a bad copy or somebody's editor has damaged. */
-import { readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 import * as Y from 'yjs';
 import type { VersionInfo } from '@tandem/core';
-import { useServers, waitFor } from './helpers';
+import { DocStore } from '../src/persistence';
+import { withSum } from '../src/sum';
+import { tempDir, useServers, waitFor } from './helpers';
 import type { Api, Project } from './helpers';
 
 const { start, connect } = useServers();
@@ -19,6 +21,131 @@ afterEach(() => vi.restoreAllMocks());
 
 const damagedIn = async (dir: string): Promise<string[]> =>
   (await readdir(dir)).filter((name) => name.includes('damaged'));
+
+/** A document of some size in which every value tells where it belongs. */
+function someDocument(entries: number): Y.Doc {
+  const doc = new Y.Doc();
+  for (let i = 0; i < entries; i++) doc.getMap('test').set(`key ${i}`, `value of ${i}`);
+  return doc;
+}
+
+describe('a damaged state of a document', () => {
+  it('is never taken for a document that says something else', async () => {
+    const dir = await tempDir();
+    const doc = someDocument(20);
+    const store = await DocStore.open(dir, 'project', doc);
+    store.append(Y.encodeStateAsUpdate(doc));
+    await store.close();
+    const path = join(dir, 'project.snapshot');
+    const good = await readFile(path);
+    const load = async (): Promise<unknown> => {
+      const loaded = new Y.Doc();
+      await (await DocStore.open(dir, 'project', loaded)).abandon();
+      return loaded.getMap('test').toJSON();
+    };
+    const expected = doc.getMap('test').toJSON();
+    expect(await load()).toEqual(expected);
+
+    // One bit of every byte. Yjs alone reads more than half of these without a complaint. The
+    // bytes that only say that there is a checksum change nothing about the document.
+    let refused = 0;
+    for (let at = 0; at < good.byteLength; at++) {
+      const damaged = Buffer.from(good);
+      damaged[at] ^= 1 << (at % 8);
+      await writeFile(path, damaged);
+      try {
+        expect(await load()).toEqual(expected);
+      } catch (err) {
+        expect(String(err)).toContain(`${path} is damaged`);
+        refused++;
+      }
+      // It is left for somebody to look at.
+      expect(await readFile(path)).toEqual(damaged);
+    }
+    expect(refused).toBe(good.byteLength - 4);
+  });
+
+  it('is read by a server from before, and read from one', async () => {
+    const dir = await tempDir();
+    const path = join(dir, 'project.snapshot');
+    const doc = someDocument(20);
+    await writeFile(path, Y.encodeStateAsUpdate(doc));
+    const loaded = new Y.Doc();
+    const store = await DocStore.open(dir, 'project', loaded);
+    expect(loaded.getMap('test').toJSON()).toEqual(doc.getMap('test').toJSON());
+    store.append(Y.encodeStateAsUpdate(loaded));
+    await store.close();
+
+    // Now with a checksum. That server hands Yjs the whole file.
+    expect((await stat(path)).size).toBe(Y.encodeStateAsUpdate(doc).byteLength + 8);
+    const before = new Y.Doc();
+    Y.applyUpdate(before, await readFile(path));
+    expect(before.getMap('test').toJSON()).toEqual(doc.getMap('test').toJSON());
+    expect(before.store.pendingStructs).toBeNull();
+  });
+
+  it('is not handed out as a version', async () => {
+    const { api, dataDir } = await start({ autoSnapshotMs: 0 });
+    const project = await api.createProject();
+    const client = await connect(api, project, 'project').whenSynced();
+    // More than is looked at in one go.
+    const text = 'take '.repeat(150_000);
+    client.doc.getText('script').insert(0, text);
+    const watcher = await connect(api, project, 'project').whenSynced();
+    await waitFor(() => watcher.doc.getText('script').length === text.length, 'the text');
+    const made = await api.fetch(`/api/projects/${project.id}/versions`, {
+      method: 'POST',
+      token: project.token,
+      body: '{"name":"Good"}',
+    });
+    const { id } = (await made.json()) as VersionInfo;
+    const path = join(dataDir, 'projects', project.id, 'versions', `${id}.bin`);
+    const fetchIt = () => api.fetch(`/api/projects/${project.id}/versions/${id}`, { token: project.token });
+
+    const good = await readFile(path);
+    const res = await fetchIt();
+    // Exactly the state, as a server from before sends it.
+    expect(res.headers.get('content-length')).toBe(String(good.byteLength - 8));
+    expect(Buffer.from(await res.arrayBuffer())).toEqual(good.subarray(0, -8));
+    // One that an earlier server stored has no checksum, and is sent as it is.
+    await writeFile(path, good.subarray(0, -8));
+    expect(Buffer.from(await (await fetchIt()).arrayBuffer())).toEqual(good.subarray(0, -8));
+
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const at of [10, 300 * 1024, good.byteLength - 1]) {
+      const damaged = Buffer.from(good);
+      damaged[at] ^= 1;
+      await writeFile(path, damaged);
+      const refused = await fetchIt();
+      expect(refused.status).toBe(500);
+      expect(await refused.json()).toEqual({ error: 'this version is damaged and cannot be restored' });
+      expect(said).toHaveBeenLastCalledWith(expect.stringContaining(`${path} is damaged`));
+    }
+    await writeFile(path, '');
+    expect((await fetchIt()).status).toBe(500);
+  });
+
+  it('keeps the media of the project, as what a version refers to is not known then', async () => {
+    const { api, server, dataDir } = await start({ autoSnapshotMs: 0 });
+    const project = await api.createProject();
+    const headers = { 'Upload-Offset': '0', 'Upload-Length': '4' };
+    const media = `/api/projects/${project.id}/media/asset_one`;
+    await api.fetch(media, { method: 'PUT', token: project.token, headers, body: 'film' });
+    // From before the index said what a version refers to, and one letter of the id is wrong.
+    const doc = new Y.Doc();
+    doc.getMap('assets').set('asset_one', 1);
+    const damaged = withSum(Y.encodeStateAsUpdate(doc));
+    damaged[damaged.indexOf('asset_one')] ^= 1;
+    const dir = join(dataDir, 'projects', project.id);
+    await mkdir(join(dir, 'versions'));
+    await writeFile(join(dir, 'versions', 'version_one.bin'), damaged);
+    const entry = { id: 'version_one', name: 'Old', createdAt: 1, author: '', auto: false };
+    await writeFile(join(dir, 'versions.json'), JSON.stringify([entry]));
+    expect(await server.sweepUnusedMedia(Date.now())).toBe(0);
+    expect(await server.sweepUnusedMedia(Date.now() + 100 * HOUR)).toBe(0);
+    expect((await api.fetch(media, { token: project.token })).status).toBe(200);
+  });
+});
 
 describe('a damaged list of versions', () => {
   const list = async (api: Api, project: Project): Promise<VersionInfo[]> => {
