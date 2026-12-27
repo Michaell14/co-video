@@ -1597,7 +1597,9 @@ when it starts.
   came there itself: after a click on Split the right arrow is the next frame. The parts of the
   window carry `data-part`, and F6 goes from one to the next (`features/editor/parts.ts`), also out
   of a field, which is why `handleKeyFirst` hears it before the field does. When the window or the
-  workspace puts the panels elsewhere, `cmd.keepKeyboard` lets the keyboard go on in the same panel.
+  workspace puts the panels elsewhere, `cmd.keepKeyboard` lets the keyboard go on in the same panel,
+  or at the button that plays where that panel is no more: its arrow keys are the film's until Tab is
+  pressed.
 - **What is said has the words of what is shown.** A slider with a unit or a scale gives its value
   through `spokenValue` (`ui/spoken.ts`), and what belongs to a track is named with it
   (`trackSays`), so that no two controls of a panel have the same name. `e2e/access.spec.ts` counts

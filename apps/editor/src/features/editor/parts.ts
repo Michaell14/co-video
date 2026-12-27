@@ -1,10 +1,10 @@
 /**
  * The parts of the window, for the keyboard: F6 goes from one to the next, and what the keyboard was in
- * takes it along when it goes to another place. A part carries `data-part`, and `data-panel` where what
- * it holds is one of several.
+ * takes it along when it goes to another place. A part carries `data-part`, and in `data-panel` the name of
+ * the panel that is in it, as the tab does that opens it where there is no room for all of them.
  */
-import { bringFocus } from '../../ui/focus';
-import { focusables, usingKeyboard } from '../../ui/layers';
+import { bringFocus, focusedByKeyboard } from '../../ui/focus';
+import { focusables } from '../../ui/layers';
 
 /** What Tab would come to first in a part is not what somebody goes there for. */
 const DOORS: Record<string, string> = {
@@ -26,9 +26,6 @@ const reachable = (el: Element | null | undefined): el is HTMLElement =>
   !el.closest('[inert]') &&
   !el.matches(':disabled');
 
-/** Which panel a part has in it: that goes on when the window gives it another place. */
-const panelIn = (part: HTMLElement): string | undefined => part.dataset.panel ?? part.dataset.part;
-
 /** What had the keyboard last in each part. */
 const lastIn = new WeakMap<Element, HTMLElement>();
 let held: { el: HTMLElement; panel: string | undefined } | null = null;
@@ -41,7 +38,7 @@ if (typeof window !== 'undefined') {
     // A splitter stands between two of them, and goes with the one before it.
     else if (el.matches('.resizer')) part = parts().findLast((other) => isBefore(other, el)) ?? null;
     else return;
-    held = { el, panel: part ? panelIn(part) : undefined };
+    held = { el, panel: part?.dataset.panel };
   });
 }
 
@@ -83,13 +80,21 @@ export function focusPart(step: 1 | -1, clips: readonly string[]): void {
 
 /**
  * When the window has given its panels other places, or another workspace has put others there: if what the
- * keyboard was on is gone with that, it goes on in the same panel where that is now, else at the open tab.
+ * keyboard was on is gone with that, it goes on in the same panel where that is now. Where the panel is
+ * behind a tab it goes to the open one, and where there is none for it any more to the button that plays:
+ * as after the source monitor, the arrow keys are the film's there until Tab is pressed.
+ * They are that at once for somebody who had pressed the button that is gone with the pointer.
  */
 export function keepPart(clips: readonly string[]): void {
-  if (!held || reachable(held.el) || reachable(document.activeElement) || !usingKeyboard()) return;
+  if (!held || reachable(held.el) || reachable(document.activeElement) || !focusedByKeyboard()) return;
+  const { panel } = held;
   const all = parts();
-  const same = all.find((part) => panelIn(part) === held!.panel);
+  const same = all.find((part) => part.dataset.panel === panel);
   if (same) return enter(same, clips);
-  const tab = doorOf(all.find((part) => part.dataset.part === 'column'));
-  if (tab) bringFocus(tab);
+  const column = all.find((part) => part.dataset.part === 'column');
+  const tabs = Array.from(column?.querySelectorAll<HTMLElement>('[role="tab"]') ?? []);
+  const play = doorOf(all.find((part) => part.dataset.part === 'viewer'));
+  const tab = doorOf(column);
+  if (tab && (!play || tabs.some((el) => el.dataset.panel === panel))) bringFocus(tab);
+  else play?.focus();
 }

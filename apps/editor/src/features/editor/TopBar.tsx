@@ -320,7 +320,7 @@ export function TopBar() {
   const redoOff = refused ?? (!canRedo && NOTHING_TO_REDO);
 
   return (
-    <header className="topbar" ref={bar} data-part="bar">
+    <header className="topbar" ref={bar} data-part="bar" data-panel="Bar">
       <div className="topbar__left">
         <button
           className="topbar__home"

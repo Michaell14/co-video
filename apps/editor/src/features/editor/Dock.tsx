@@ -75,7 +75,7 @@ export function Dock({
       style={{ gridArea: 'r' }}
       aria-label={tabName(open, workspace)}
       data-part="column"
-      data-panel={open}
+      data-panel={tabName(open, workspace)}
       data-small={small || undefined}
     >
       <h2 className="sr-only">{tabName(open, workspace)}</h2>
@@ -157,6 +157,7 @@ function TabList({
             role="tab"
             id={`${id}-${tab}`}
             className="tab"
+            data-panel={name}
             aria-selected={chosen}
             aria-expanded={foldable ? chosen : undefined}
             aria-controls={chosen ? `${id}-panel` : undefined}

@@ -540,9 +540,12 @@ test.describe('the keyboard', () => {
       expect(now.box, now.name).toBe(true);
       if (name) expect(now.name).toMatch(name);
     };
-    /** Onto a control with the keyboard: what a click left the focus on may go without a word. */
+    /**
+     * Onto a control with the keyboard: what a click left the focus on may go without a word. Not with Tab,
+     * which leaves the page behind its last control.
+     */
     const onto = async (to: Locator) => {
-      await page.keyboard.press('Tab');
+      await page.keyboard.press('Shift+Tab');
       await to.focus();
       await expect(to).toBeFocused();
     };
@@ -578,17 +581,34 @@ test.describe('the keyboard', () => {
     expect((await held(page)).box).toBe(true);
     await size(1366, 650);
 
-    // A workspace that has another panel in the place.
-    await onto(page.getByRole('textbox', { name: 'Search media' }));
-    await setUI(page, { workspace: 'color' });
-    await drawn(page);
-    await kept('library');
+    // A workspace that has another panel in the place: the button that plays, where the arrow keys are the
+    // film's until Tab is pressed.
+    const frame = () => page.evaluate(() => (window as any).tandem.session.player.getFrame() as number);
+    const sort = button(/^Sort/);
+    await onto(sort);
+    await page.keyboard.press('Shift+Digit2');
+    await kept('viewer', /^Play$/);
+    const at = await frame();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(frame).toBe(at + 1);
+    await kept('viewer', /^Play$/);
     await onto(page.getByRole('slider', { name: 'Temp' }));
-    await setUI(page, { workspace: 'audio' });
+    await page.keyboard.press('Shift+Digit3');
+    await kept('viewer', /^Play$/);
+
+    // A button that was pressed with the pointer leaves the keys to the film, and holds nothing.
+    await page.keyboard.press('Shift+Digit1');
+    await sort.click();
+    await page.keyboard.press('Escape');
+    await expect(sort).toBeFocused();
+    await page.keyboard.press('Shift+Digit2');
     await drawn(page);
-    await kept('column', /^Mixer$/);
+    expect((await held(page)).part).toBe('lost');
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(frame).toBe(at + 2);
 
     // The drawer of a track, closed from inside it.
+    await page.keyboard.press('Shift+Digit3');
     const fx = button('EQ, compressor and ducking, A1');
     await onto(fx);
     await page.keyboard.press('Enter');

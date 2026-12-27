@@ -337,6 +337,7 @@ function Panels() {
               style={{ gridArea: 'l' }}
               aria-label={tabName('library', workspace)}
               data-part="library"
+              data-panel={tabName('library', workspace)}
             >
               <h2 className="sr-only">{tabName('library', workspace)}</h2>
               {library}
@@ -350,6 +351,7 @@ function Panels() {
             style={{ gridArea: 'v' }}
             aria-label="Viewer"
             data-part="viewer"
+            data-panel="Viewer"
             hidden={form === 'one' && !a.viewer}
           >
             <h2 className="sr-only">Viewer</h2>
@@ -371,6 +373,7 @@ function Panels() {
                 style={{ gridArea: 't' }}
                 aria-label="Timeline"
                 data-part="timeline"
+                data-panel="Timeline"
               >
                 <h2 className="sr-only">Timeline</h2>
                 {PANELS.timeline}
