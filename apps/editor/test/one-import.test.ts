@@ -330,6 +330,16 @@ describe('files dropped on the timeline', () => {
     expect(Object.keys(store.get().clips)).toEqual([title]);
   });
 
+  it('come with captions whose letters are read as the program wrote them', async () => {
+    const { store } = open();
+    const text = '1\r\n00:00:01,000 --> 00:00:02,000\r\nSchöne Grüße\r\n';
+    const latin = Uint8Array.from(text, (c) => c.charCodeAt(0));
+    const wide = Uint8Array.from([0xfeff, ...latin].flatMap((n) => [n & 255, n >> 8]));
+    await cmd.importFiles([new File([latin], 'old.srt'), new File([wide], 'notepad.SRT')]);
+    const captions = Object.values(store.get().clips).filter((c) => c.start === 30);
+    expect(captions.map((c) => c.text!.content)).toEqual(['Schöne Grüße', 'Schöne Grüße']);
+  });
+
   it('come with captions that are made to fit when the frame gets another shape meanwhile', async () => {
     const { store, session, laid } = open();
     const words = 'A line that is a good deal too long for an upright frame to have it';

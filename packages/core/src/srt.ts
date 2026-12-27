@@ -3,6 +3,52 @@ import { MAIN } from './defaults';
 import { everySequence, reaches } from './sequences';
 import type { Project } from './types';
 
+/**
+ * What programs on Windows wrote before they wrote Unicode, by the language of the computer: what
+ * browsers take a page for that does not say. Anything else is the alphabet of Western Europe.
+ */
+const LEGACY: Record<string, string> = {
+  'windows-1250': 'cs hr hu pl ro sk sl',
+  'windows-1251': 'be bg kk ky mk mn ru sr tg tt uk',
+  'windows-1253': 'el',
+  'windows-1254': 'az ku tr',
+  'windows-1255': 'he yi',
+  'windows-1256': 'ar fa ur',
+  'windows-1257': 'et lt lv',
+  'windows-1258': 'vi',
+  'windows-874': 'th',
+  shift_jis: 'ja',
+  'euc-kr': 'ko',
+};
+
+function legacyOf(language: string): string {
+  const [name, ...rest] = language.toLowerCase().split('-');
+  if (name === 'zh') return rest.some((r) => ['tw', 'hk', 'mo', 'hant'].includes(r)) ? 'big5' : 'gb18030';
+  return Object.keys(LEGACY).find((e) => LEGACY[e].split(' ').includes(name)) ?? 'windows-1252';
+}
+
+/**
+ * The text of a subtitle file. It may say how it is written by its first bytes; UTF-16 without them
+ * is told by the zeros between its figures. What is not UTF-8 then is from an older program, and
+ * `language`, that of whoever opens it, says which letters it has.
+ */
+export function decodeSubtitles(bytes: Uint8Array, language = ''): string {
+  const read = (encoding: string, fatal = false): string =>
+    new TextDecoder(encoding, { fatal }).decode(bytes);
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return read('utf-16le');
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return read('utf-16be');
+  const zeros = [0, 0];
+  bytes.subarray(0, 1000).forEach((b, i) => b === 0 && zeros[i % 2]++);
+  if (zeros[0] !== zeros[1]) return read(zeros[1] > zeros[0] ? 'utf-16le' : 'utf-16be');
+  for (const encoding of ['utf-8', legacyOf(language)])
+    try {
+      return read(encoding, true);
+    } catch {
+      // Not written in this one.
+    }
+  return read('windows-1252');
+}
+
 export interface Cue {
   /** Seconds. */
   start: number;

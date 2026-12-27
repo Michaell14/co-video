@@ -76,6 +76,7 @@ import {
   withLinked,
   formatTimecode,
   framesToSeconds,
+  decodeSubtitles,
   DEFAULT_TEXT,
   type AddAssetOptions,
   type Asset,
@@ -2982,7 +2983,10 @@ export const cmd = {
     const step = s.store.openStep();
     const refused: Refused[] = [];
     for (const f of subs) {
-      const text = await f.text().catch(() => null);
+      const text = await f.arrayBuffer().then(
+        (bytes) => decodeSubtitles(new Uint8Array(bytes), navigator.language),
+        () => null,
+      );
       if (session() !== s || s.store.takenBack(step)) return [];
       if (text !== null && parseSubtitles(text).length) cmd.importSubtitles(text, step);
       else refused.push({ file: f.name, kind: text === null ? 'unread' : 'captions', format: null });

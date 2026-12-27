@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSubtitles, toSrt, toVtt } from '../src';
+import { decodeSubtitles, parseSubtitles, toSrt, toVtt } from '../src';
 
 describe('subtitle parsing', () => {
   const two = [
@@ -174,5 +174,42 @@ describe('subtitle parsing', () => {
   it('round-trips through both writers', () => {
     expect(parseSubtitles(toSrt(two))).toEqual(two);
     expect(parseSubtitles(toVtt(two))).toEqual(two);
+  });
+});
+
+describe('the letters of a subtitle file', () => {
+  const said = '1\r\n00:00:01,000 --> 00:00:02,000\r\n¿Qué? Schöne Grüße, 今天 👍\r\n';
+  const utf16 = (text: string, little: boolean, bom: boolean): Uint8Array => {
+    const units = [...(bom ? '\uFEFF' : ''), ...text].join('');
+    const view = new DataView(new ArrayBuffer(units.length * 2));
+    for (let i = 0; i < units.length; i++) view.setUint16(i * 2, units.charCodeAt(i), little);
+    return new Uint8Array(view.buffer);
+  };
+
+  it('are read from UTF-8 and UTF-16, with a mark at the beginning and without', () => {
+    const utf8 = new TextEncoder().encode(said);
+    expect(decodeSubtitles(utf8)).toBe(said);
+    expect(decodeSubtitles(Uint8Array.of(0xef, 0xbb, 0xbf, ...utf8))).toBe(said);
+    for (const little of [true, false])
+      for (const bom of [true, false]) expect(decodeSubtitles(utf16(said, little, bom))).toBe(said);
+    expect(decodeSubtitles(new Uint8Array())).toBe('');
+  });
+
+  it('are those of the language of the computer when the file is older than Unicode', () => {
+    const latin = Uint8Array.from('Où ça, Señor? Grüße', (c) => c.charCodeAt(0));
+    for (const language of ['', 'en-US', 'de', 'xx'])
+      expect(decodeSubtitles(latin, language)).toBe('Où ça, Señor? Grüße');
+    for (const [language, bytes, text] of [
+      ['ru-RU', [0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2], 'Привет'],
+      ['pl', [0xa3, 0xf3, 0x64, 0x9f], 'Łódź'],
+      ['ar-EG', [0xe3, 0xd1, 0xcd, 0xc8, 0xc7], 'مرحبا'],
+      ['he', [0xf9, 0xec, 0xe5, 0xed], 'שלום'],
+      ['ja-JP', [0x82, 0xb1, 0x82, 0xea], 'これ'],
+      ['zh-CN', [0xbd, 0xf1, 0xcc, 0xec], '今天'],
+      ['zh-Hant-TW', [0xa4, 0xb5, 0xa4, 0xd1], '今天'],
+      // Not a character of Japanese: it is not from there.
+      ['ja', [0x43, 0x61, 0x66, 0xe9], 'Café'],
+    ] as const)
+      expect(decodeSubtitles(Uint8Array.from(bytes), language)).toBe(text);
   });
 });
