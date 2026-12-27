@@ -250,6 +250,7 @@ class Connection implements PresenceMember {
   private readonly heldPresence = new Set<number>();
   /** True once the first copy of the document has left for this client. */
   private hasDocument = false;
+  /** By a clock nobody sets, as everything that is measured in here: see `clock.ts` for dates. */
   private readonly lastNotice = new Map<ControlMessage['type'], number>();
 
   constructor(
@@ -354,8 +355,8 @@ class Connection implements PresenceMember {
 
   /** Tell the client (rate limited per kind of notice) that the server did not take something it sent. */
   notify(message: ControlMessage): void {
-    const now = Date.now();
-    if (now - (this.lastNotice.get(message.type) ?? 0) < NOTICE_INTERVAL_MS) return;
+    const now = performance.now();
+    if (now - (this.lastNotice.get(message.type) ?? -Infinity) < NOTICE_INTERVAL_MS) return;
     this.lastNotice.set(message.type, now);
     this.send(controlFrame(message));
   }
@@ -1096,7 +1097,7 @@ export class RoomManager {
   }
 
   private checkConnections(): void {
-    const now = Date.now();
+    const now = performance.now();
     const grace = HEARTBEATS_OF_GRACE * this.opts.heartbeatMs;
     for (const conn of this.connections) {
       if (!conn.beat(now, grace)) conn.ws.terminate();
@@ -1106,7 +1107,7 @@ export class RoomManager {
 
   /** Log `message`, unless the same thing was logged about `subject` a moment ago. */
   complain(subject: string, message: string): void {
-    const now = Date.now();
+    const now = performance.now();
     if (now - (this.complaints.get(subject) ?? -Infinity) < COMPLAINT_INTERVAL_MS) return;
     for (const [key, at] of this.complaints) {
       if (now - at >= COMPLAINT_INTERVAL_MS) this.complaints.delete(key);
@@ -1379,8 +1380,8 @@ export class RoomManager {
 
     // Sockets first, so no update can slip in behind a room's final write.
     for (const conn of this.connections) conn.ws.close(1001, 'server is shutting down');
-    const deadline = Date.now() + CLOSE_GRACE_MS;
-    while (this.connections.size > 0 && Date.now() < deadline) await delay(20);
+    const deadline = performance.now() + CLOSE_GRACE_MS;
+    while (this.connections.size > 0 && performance.now() < deadline) await delay(20);
     for (const conn of this.connections) conn.ws.terminate();
 
     const loaded = await Promise.allSettled(this.rooms.values());

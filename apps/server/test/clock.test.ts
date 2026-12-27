@@ -1,11 +1,12 @@
 /** The clock of the computer set to another time while the server runs, and what is deleted by its age. */
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
+import { request } from 'node:http';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { ClockWatch } from '../src/clock';
-import { useServers, waitFor } from './helpers';
+import { SilentPeer, sleep, useServers, waitFor } from './helpers';
 
 const { start, connect } = useServers();
 const HOUR = 60 * 60 * 1000;
@@ -120,4 +121,40 @@ describe('a clock that was ahead and is put back', () => {
     expect(await server.sweepUnusedMedia()).toBe(0);
     expect(await server.sweepUnusedMedia(Date.now() + 25 * HOUR)).toBe(1);
   });
+});
+
+describe('a clock that is put back while people are connected', () => {
+  it('keeps nobody from being told that their changes are not taken', async () => {
+    const { api } = await start();
+    const project = await api.createProject();
+    const viewer = await connect(api, project, 'project', await api.invite(project, 'viewer')).whenSynced();
+    const told = (): number => viewer.controls.filter(({ type }) => type === 'readonly').length;
+    viewer.map.set('title', 'Mine');
+    await waitFor(() => told() === 1, 'the first notice');
+
+    setClock(-HOUR);
+    // Said at most once a second.
+    await sleep(1100);
+    viewer.map.set('title', 'Mine after all');
+    await waitFor(() => told() === 2, 'the next one');
+  });
+
+  it('does not have the server end an hour later', async () => {
+    const { api, server } = await start();
+    const project = await api.createProject();
+    // Neither of these ends by itself: a connection that does not answer, and half a request.
+    const deaf = new SilentPeer(api.wsUrl(project.id, 'project', project.token), []);
+    await waitFor(() => deaf.joined, 'the connection');
+    const pending = request(`${api.base}/api/projects`, {
+      method: 'POST',
+      headers: { 'Content-Length': '9' },
+    });
+    pending.on('error', () => undefined).flushHeaders();
+    await sleep(100);
+
+    const closed = server.close();
+    setClock(-HOUR);
+    await closed;
+    deaf.destroy();
+  }, 20_000);
 });

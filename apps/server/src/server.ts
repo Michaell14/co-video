@@ -600,8 +600,8 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
       await rooms.close();
       // 3. Let short requests that are mid-flight finish, then cut whatever is left — long
       //    transfers are resumable (uploads) or repeatable (downloads) by design.
-      const deadline = Date.now() + SHUTDOWN_GRACE_MS;
-      while (activeRequests > 0 && Date.now() < deadline) await delay(20);
+      const deadline = performance.now() + SHUTDOWN_GRACE_MS;
+      while (activeRequests > 0 && performance.now() < deadline) await delay(20);
       server.closeAllConnections();
       await media.drain();
       await sweeping;
