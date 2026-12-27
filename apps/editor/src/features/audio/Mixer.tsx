@@ -89,7 +89,8 @@ export function Mixer() {
         <p className="mixer__note">
           <VolumeOff />
           <span>
-            The clip you opened does not play this sound. Go back, right-click it and choose “Add its sound”.
+            The clip you opened does not play this sound. Go back, right-click it and choose “Compound clip”,
+            then “Add its sound”.
           </span>
         </p>
       )}
@@ -112,7 +113,7 @@ export function Mixer() {
               <b>No sound in here</b>
               This compound clip has no sound tracks. Add a sound to it and its track is mixed here.
               {silent &&
-                ' To hear it outside too, go back afterwards, right-click the clip and choose “Add its sound”.'}
+                ' To hear it outside too, go back afterwards, right-click the clip and choose “Compound clip”, then “Add its sound”.'}
             </div>
           )}
           <MasterStrip

@@ -201,7 +201,10 @@ test.describe('a control that is used before its panel has been drawn again', ()
       const [c] = Object.values(store.get().clips) as any[];
       const effects = c.effects.map((e: any) => ({ ...e, enabled: false }));
       store.commit([{ op: 'updateClip', id: c.id, patch: { effects } }]);
-      (window as any).__press('[aria-label^="Move"][aria-label$="down"]:not(:disabled)', 'click');
+      (window as any).__press(
+        '[aria-label^="Move"][aria-label$="down"]:not([aria-disabled="true"])',
+        'click',
+      );
     });
     expect((await clip(page)).effects.map((e: any) => [e.id, e.enabled])).toEqual([
       ['two', false],

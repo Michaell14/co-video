@@ -1,6 +1,6 @@
 import { expect, test, type Dialog, type Locator, type Page } from '@playwright/test';
 import { join } from 'node:path';
-import { FIXTURES, importFixtures, newProject, source } from './helpers';
+import { FIXTURES, importFixtures, menuEntry, newProject, source, submenu } from './helpers';
 
 /**
  * The frame around the editing surfaces: the panel layout and the top bar, the library, the home
@@ -523,28 +523,31 @@ test.describe('top bar', () => {
   }) => {
     await page.context().routeWebSocket(/\/\?token=/, () => {});
     await sample(page);
-    const menu = page.getByRole('menu');
-    const open = async () => {
+    const menu = page.getByRole('menu').first();
+    const open = async (to?: string) => {
       await page.getByRole('button', { name: 'Edit commands', exact: true }).click();
       await expect(menu).toBeVisible();
+      if (to) await submenu(page, to);
     };
-    const entry = (name: string) => menu.getByRole('menuitem', { name: new RegExp(`^${name}`) });
+    const entry = (name: string) => menuEntry(page, new RegExp(`^${name}`));
     await open();
-    for (const name of [
-      'Select clip under playhead',
-      'Select next clip',
-      'Select previous clip',
-      'Mark clip',
-      'Go to in',
-      'Go to out',
-      'Trim nearest edge left',
-      'Trim nearest edge right',
-      'Extend edit to playhead',
-      'Add default transition',
-      'Comments and markers follow ripple edits',
-    ])
-      await expect(entry(name)).toBeEnabled();
+    const all: Record<string, string[]> = {
+      Select: ['Select clip under playhead', 'Select next clip', 'Select previous clip'],
+      Mark: ['Mark clip', 'Go to in', 'Go to out'],
+      Trim: [
+        'Trim nearest edge left',
+        'Trim nearest edge right',
+        'Extend edit to playhead',
+        'Add default transition',
+      ],
+    };
+    for (const [to, names] of Object.entries(all)) {
+      await submenu(page, to);
+      for (const name of names) await expect(entry(name)).toBeEnabled();
+    }
+    await expect(entry('Markers and comments follow ripple edits')).toBeEnabled();
     // Nothing has been copied yet, so there is nothing to paste a part of.
+    await submenu(page, 'Paste part');
     for (const part of ['grade', 'effects', 'transform', 'volume, pan and fades'])
       await expect(entry(`Paste attributes: ${part} only`)).toBeDisabled();
     await expect(entry('Paste attributes: choose which…')).toBeDisabled();
@@ -556,27 +559,28 @@ test.describe('top bar', () => {
       });
     expect(await fits()).toBe(true);
     await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await expect(menu.getByRole('menuitem', { name: /^Export…/ })).toBeVisible();
     expect(await fits()).toBe(true);
     // A project that is on no server has nobody to be deleted for: the menu ends with the way out.
     await expect(menu.getByRole('menuitem').last()).toHaveText('Back to projects');
     await page.keyboard.press('Escape');
-    await open();
+    await open('Select');
 
     // An entry runs its command: the clip under the playhead is selected, then marked.
     await entry('Select clip under playhead').click();
     expect(await tandem(page, (t) => t.ui.getState().selection.length)).toBeGreaterThan(0);
-    await open();
+    await open('Mark');
     await entry('Mark clip').click();
     expect(await tandem(page, (t) => t.session.player.getState().range)).not.toBeNull();
     await tandem(page, (t) => t.cmd.copyAttributes());
-    await open();
+    await open('Paste part');
     await expect(entry('Paste attributes: grade only')).toBeEnabled();
     await expect(entry('Paste attributes: volume, pan and fades only')).toBeDisabled();
-    await entry('Comments and markers follow ripple edits').click();
+    await entry('Markers and comments follow ripple edits').click();
     await expect(toast(page, 'stay where they are')).toHaveText(
-      'Comments and markers stay where they are through ripple edits.',
+      'Markers and comments stay where they are through ripple edits.',
     );
   });
 
@@ -1619,7 +1623,7 @@ test.describe('library', () => {
     }
   });
 
-  test('“Reveal in media pool” shows the file behind a clip whatever the pool was showing', async ({
+  test('“Show in the library” shows the file behind a clip whatever the pool was showing', async ({
     page,
   }) => {
     // A short window: the pool shows one row of cards at a time.
@@ -1651,7 +1655,8 @@ test.describe('library', () => {
     const reveal = async () => {
       await duskClip.click({ button: 'right', position: { x: 30, y: 30 } });
       await watchMark();
-      await page.getByRole('menuitem', { name: 'Reveal in media pool' }).click();
+      await submenu(page, 'Find and mark');
+      await page.getByRole('menuitem', { name: 'Show in the library' }).click();
     };
 
     // The pool is narrowed to something else: the search and the filter give way.
@@ -1710,7 +1715,7 @@ test.describe('library', () => {
     await page.keyboard.press('Control+k');
     const input = page.locator('.palette input');
     await expect(input).toBeFocused();
-    await input.fill('reveal in media pool');
+    await input.fill('show in the library');
     await expect(page.locator('.palette__item')).toHaveCount(1);
     await watchMark();
     await page.keyboard.press('Enter');
@@ -1720,7 +1725,8 @@ test.describe('library', () => {
     // A title has no file to show.
     await page.locator('.clip', { hasText: 'Edit in tandem' }).click({ button: 'right' });
     await expect(page.getByRole('menuitem', { name: 'Edit text' })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Reveal in media pool' })).toHaveCount(0);
+    await submenu(page, 'Find and mark');
+    await expect(page.getByRole('menuitem', { name: 'Show in the library' })).toHaveCount(0);
   });
 });
 

@@ -4,7 +4,6 @@ import {
   ChevronFirst,
   ChevronLast,
   Gauge,
-  Grid3x3,
   Maximize,
   Pause,
   Play,
@@ -14,7 +13,6 @@ import {
   SkipForward,
   Volume2,
   VolumeX,
-  Frame,
 } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { formatTimecode, parseTimecode, sequenceEnd, type ProjectSettings } from '@tandem/core';
@@ -31,7 +29,7 @@ import { cmd } from '../../state/commands';
 import { useOpenFile, useSeenPlayer } from '../../state/seen';
 import { shortcutOf } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
-import { IconButton, MenuButton, Slider, tip, type MenuEntry } from '../../ui/core';
+import { IconButton, MenuButton, offProps, offTip, Slider, tip, type MenuEntry } from '../../ui/core';
 
 /**
  * The widest viewer, in CSS pixels, whose transport bar has no room beside the mute button for the
@@ -164,25 +162,21 @@ export function Transport() {
   const overlays: MenuEntry[] = [
     {
       label: 'Safe areas',
-      icon: <Frame />,
       checked: showSafe,
       onSelect: () => set({ showSafeAreas: !showSafe }),
     },
     {
       label: 'Rule of thirds',
-      icon: <Grid3x3 />,
       checked: showGrid,
       onSelect: () => set({ showGrid: !showGrid }),
     },
     {
       label: 'Clipping warnings',
-      icon: <ScanEye />,
       checked: falseColor,
       onSelect: () => player?.setFalseColor(!falseColor),
     },
     {
       label: 'Performance stats',
-      icon: <Gauge />,
       checked: showStats,
       onSelect: () => set({ showStats: !showStats }),
     },
@@ -214,17 +208,19 @@ export function Transport() {
       </div>
       <div className="transport__center">
         {buttonsFor(state, !!open).map(({ id, label, hint, keys, icon, active, run }) => {
-          const off = still && { 'aria-disabled': true, 'aria-description': NOTHING_TO_PLAY };
-          const press = off ? undefined : run;
           return id === 'play' ? (
             <button
               key={id}
               className="play"
               data-playing={state.playing}
-              onClick={press}
+              onClick={run}
               aria-label={label}
-              {...tip(off ? NOTHING_TO_PLAY : label, off ? undefined : keys, 'top')}
-              {...off}
+              {...(still
+                ? {
+                    ...tip(offTip(label, NOTHING_TO_PLAY), undefined, 'top', { why: true }),
+                    ...offProps(NOTHING_TO_PLAY),
+                  }
+                : tip(label, keys, 'top'))}
             >
               {icon}
             </button>
@@ -232,12 +228,12 @@ export function Transport() {
             <IconButton
               key={id}
               label={label}
-              hint={off ? NOTHING_TO_PLAY : hint}
-              keys={off ? undefined : keys}
+              hint={hint}
+              keys={keys}
               tipPlace="top"
               active={active}
-              onClick={press}
-              {...off}
+              off={still && NOTHING_TO_PLAY}
+              onClick={run}
             >
               {icon}
             </IconButton>
@@ -305,9 +301,15 @@ export function Transport() {
             label="Viewer zoom"
             align="end"
             items={[
-              { label: 'Fit', checked: zoom === 'fit', onSelect: () => set({ viewerZoom: 'fit' }) },
+              {
+                label: 'Fit',
+                radio: true,
+                checked: zoom === 'fit',
+                onSelect: () => set({ viewerZoom: 'fit' }),
+              },
               ...[0.25, 0.5, 1, 2, 4].map((z) => ({
                 label: `${z * 100}%`,
+                radio: true,
                 checked: zoom === z,
                 onSelect: () => set({ viewerZoom: z }),
               })),
@@ -325,7 +327,6 @@ export function Transport() {
             ...(open ? [] : overlays),
             {
               label: 'Sound while stepping and dragging',
-              icon: <Volume2 />,
               checked: stepSound,
               onSelect: () => set({ stepSound: !stepSound }),
             },
@@ -335,12 +336,9 @@ export function Transport() {
         </MenuButton>
         <IconButton
           label="Full screen"
+          keys={shortcutOf('full-screen')}
           tipPlace="top"
-          onClick={() => {
-            const el = document.querySelector(open ? '.source__stage' : '.viewer__stage');
-            if (document.fullscreenElement) void document.exitFullscreen();
-            else void el?.requestFullscreen?.();
-          }}
+          onClick={() => cmd.toggleFullScreen()}
         >
           <Maximize />
         </IconButton>

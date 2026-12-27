@@ -98,7 +98,6 @@ export const Crumbs = memo(function Crumbs() {
                 label={`${part.hidden.length} more`}
                 items={part.hidden.map((i) => ({
                   label: names[i],
-                  icon: <SquareStack />,
                   onSelect: () => backFromMenu(last - i),
                 }))}
               >

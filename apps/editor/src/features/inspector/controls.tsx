@@ -31,6 +31,7 @@ import { cmd } from '../../state/commands';
 import { beginGesture, localFrameOf, patchClips, setClipValues } from '../../state/props';
 import { ROWS } from '../../state/rows';
 import { useUI } from '../../state/ui';
+import { NO_KEYFRAME_HERE, NOTHING_ANIMATED } from '../../state/why';
 import {
   ColorField as KitColorField,
   Labelled,
@@ -261,14 +262,15 @@ export function KeyframeButton({
           ...EASINGS.map(({ value, label: name }) => ({
             label: name,
             checked: here?.e === value,
-            disabled: !here,
+            radio: true,
+            off: !here && NO_KEYFRAME_HERE,
             onSelect: () => each((c, path) => setKeyframeEasing(c, path, localFrameOf(c), value)),
           })),
           'separator',
           {
             label: 'Clear all keyframes',
             danger: true,
-            disabled: !clips.some((c) => paths.some((path) => c.keyframes[path]?.length)),
+            off: !clips.some((c) => paths.some((path) => c.keyframes[path]?.length)) && NOTHING_ANIMATED,
             onSelect: () => each((c, path) => clearKeyframes(c, path, valueOf(c, path, fallback))),
           },
         ])

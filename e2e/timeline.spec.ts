@@ -1973,14 +1973,6 @@ test.describe('timeline: keyboard, drops and marks', () => {
     await page.evaluate(() => (window as any).tandem.cmd.redo());
     expect(await markerName()).toBe('Intro');
 
-    // The switch for what markers do under a ripple is beside the ripple switch.
-    const follow = page.getByRole('button', { name: 'Comments and markers follow ripple edits' });
-    await expect(follow).toHaveAttribute('aria-pressed', 'true');
-    await follow.click();
-    await expect(follow).toHaveAttribute('aria-pressed', 'false');
-    expect(await page.evaluate(() => (window as any).tandem.ui.getState().markersFollow)).toBe(false);
-    await follow.click();
-
     // A picture track offers its captions; a sound track has none to offer.
     await page
       .locator('.th[data-kind="video"]')
@@ -2549,7 +2541,6 @@ test.describe('timeline: keyboard, drops and marks', () => {
       'Delete',
       'Ripple delete',
       'Ripple editing',
-      'Comments and markers follow ripple edits',
       'Add marker',
       'Add text',
       'Record voiceover',
@@ -2572,7 +2563,7 @@ test.describe('timeline: keyboard, drops and marks', () => {
     // Every button of a track header writes to the track. What the track is set to still shows.
     const headers = await guest
       .locator('.th button')
-      .evaluateAll((all) => all.map((b) => (b as HTMLButtonElement).disabled));
+      .evaluateAll((all) => all.map((b) => b.ariaDisabled === 'true'));
     expect(headers).toHaveLength(10);
     expect(headers).not.toContain(false);
     await expect(guest.getByRole('button', { name: 'Unmute track' })).toHaveAttribute('aria-pressed', 'true');
@@ -2585,20 +2576,13 @@ test.describe('timeline: keyboard, drops and marks', () => {
         .locator('[role="menu"] .menu-item')
         .evaluateAll((all) =>
           all
-            .filter((b) => !(b as HTMLButtonElement).disabled)
+            .filter((b) => b.ariaDisabled !== 'true')
             .map((b) => b.querySelector('.menu-item__label')!.textContent),
         );
     await guest.mouse.click(dusk.x + dusk.width / 2, dusk.y + dusk.height / 2, { button: 'right' });
     await expect(menuItem(guest, 'Cut')).toBeDisabled();
     await expect(menuItem(guest, 'Ripple delete')).toBeDisabled();
-    expect(await entries()).toEqual([
-      'Copy',
-      'Match frame',
-      'Reveal in media pool',
-      'In and out…',
-      'Attributes…',
-    ]);
-    await expect(guest.locator('[role="menu"] .menu-swatch')).toHaveCount(0);
+    expect(await entries()).toEqual(['Copy', 'Find and mark']);
     await guest.keyboard.press('Escape');
     const ruler = await box(guest, '.ruler');
     await guest.mouse.click(ruler.x + 700, ruler.y + 8, { button: 'right' });

@@ -43,12 +43,13 @@ import { cmd } from '../../state/commands';
 import { beginGesture, commit, patchClips, withParts, type Parts } from '../../state/props';
 import { sayDone } from '../../state/sayDone';
 import { useUI } from '../../state/ui';
-import { Button, IconButton, Select, Slider, tip } from '../../ui/core';
+import { clipFirst, GRADE_FIRST, NO_GRADE, NO_LUT, NOTHING_TO_RESET } from '../../state/why';
+import { Button, IconButton, offProps, offTip, Select, Slider, tip } from '../../ui/core';
 import { usingKeyboard } from '../../ui/layers';
 import { isDoublePress, type Press } from '../../ui/press';
 import { sliderKey } from '../../ui/slider';
 import { onTabListKey } from '../editor/tabs';
-import { FieldSubject, NumberField, Row } from '../inspector/controls';
+import { FieldSubject, NumberField, Row, Withheld } from '../inspector/controls';
 import { useLiveClips, useLiveSelect } from '../inspector/live';
 import { LookSwitch } from '../inspector/LookSection';
 import { ProjectSettingsForm } from '../inspector/ProjectSettings';
@@ -215,7 +216,7 @@ export function ColorPanel() {
             <IconButton
               small
               label={grade.enabled ? 'Bypass grade' : 'Enable grade'}
-              disabled={!anyGrade}
+              off={!anyGrade && NO_GRADE}
               active={!!clip?.grade && !grade.enabled}
               onClick={() =>
                 patchClips(ids, ({ grade: has }) =>
@@ -228,7 +229,7 @@ export function ColorPanel() {
             <IconButton
               small
               label="Copy grade"
-              disabled={!clip}
+              off={!clip && clipFirst()}
               onClick={() => clip && cmd.copyAttributes(clip.id)}
             >
               <ClipboardCopy />
@@ -236,7 +237,7 @@ export function ColorPanel() {
             <IconButton
               small
               label={several ? 'Paste grade onto the selected clips' : 'Paste grade'}
-              disabled={!ids.length || !attributes?.look}
+              off={!ids.length ? clipFirst() : !attributes?.look && GRADE_FIRST}
               onClick={() => cmd.pasteAttributes(['grade'], ids)}
             >
               <ClipboardPaste />
@@ -244,7 +245,7 @@ export function ColorPanel() {
             <IconButton
               small
               label="Reset grade"
-              disabled={!anyGrade}
+              off={!anyGrade && NO_GRADE}
               onClick={() => patchClips(ids, ({ grade: has }) => (has ? { grade: null } : {}))}
             >
               <RotateCcw />
@@ -469,9 +470,10 @@ function ColorWheel({
         <span {...tip(hint)}>{label}</span>
         <button
           className="wheel__reset"
-          onClick={() => onChange(() => [0, 0, 0, 0], false)}
-          disabled={neutral}
           aria-label={`Reset ${label}`}
+          onClick={() => onChange(() => [0, 0, 0, 0], false)}
+          {...tip(neutral ? offTip(`Reset ${label}`, NOTHING_TO_RESET) : `Reset ${label}`)}
+          {...(neutral && offProps(NOTHING_TO_RESET))}
         >
           <RotateCcw />
         </button>
@@ -1238,29 +1240,31 @@ function LutTab({ grade, set, clip, ids, frozen }: TabProps & { clip: Clip; ids:
           </IconButton>
         )}
       </Row>
-      <Row label="Intensity">
-        <Slider
-          value={grade.lutIntensity}
-          min={0}
-          max={1}
-          defaultValue={1}
-          onStart={beginGesture}
-          onChange={(lutIntensity) => set({ lutIntensity })}
-          disabled={!grade.lutId}
-        />
-        <NumberField
-          value={grade.lutIntensity}
-          onChange={(lutIntensity) => set({ lutIntensity })}
-          onStart={beginGesture}
-          min={0}
-          max={1}
-          step={0.005}
-          scale={100}
-          precision={0}
-          suffix="%"
-          disabled={!grade.lutId}
-        />
-      </Row>
+      <Withheld why={grade.lutId ? null : NO_LUT} name="Intensity">
+        <Row label="Intensity">
+          <Slider
+            value={grade.lutIntensity}
+            min={0}
+            max={1}
+            defaultValue={1}
+            onStart={beginGesture}
+            onChange={(lutIntensity) => set({ lutIntensity })}
+            disabled={!grade.lutId}
+          />
+          <NumberField
+            value={grade.lutIntensity}
+            onChange={(lutIntensity) => set({ lutIntensity })}
+            onStart={beginGesture}
+            min={0}
+            max={1}
+            step={0.005}
+            scale={100}
+            precision={0}
+            suffix="%"
+            disabled={!grade.lutId}
+          />
+        </Row>
+      </Withheld>
       <p className="form__hint">
         LUTs are applied after the grade, in the timeline’s display encoding. 3D .cube files up to 129³ are
         supported.

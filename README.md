@@ -144,7 +144,7 @@ at the same time.
   grade, look, effects, transform with crop, flip, fit and anchor, mask, volume, pan and fades, and
   their keyframes. “Choose which…” (`Ctrl+Alt+Shift+V`) pastes some of it, and the choice is remembered
 - A clip that is out of sync with its picture or its sound says by how many frames, and “Move into
-  sync” or “Slip into sync” in its menu puts it right
+  sync” or “Slip into sync”, under “Out of sync” in its menu, puts it right
 - A roll (`Ctrl`-drag on a cut) moves the cut of linked picture and sound together, and with linked
   selection switched off the cut of one of them, for a split edit
 - While you trim, the pointer says by how much, how long the clip is then, and when there is no more
@@ -153,8 +153,8 @@ at the same time.
   and after the clip you slide between its neighbours (`Y`, then `Ctrl`-drag)
 - Markers with a note and a colour, and keys to step from one to the next. Markers and review
   comments move with ripple edits, so each stays on the shot it was put on, and return when the edit
-  is undone; one switch, “Comments and markers follow ripple edits” in the timeline's toolbar, the
-  edit commands menu and the palette, keeps both where they are instead, and your in and out points
+  is undone; one switch, “Markers and comments follow ripple edits” in the edit commands menu and the
+  palette, keeps both where they are instead, and your in and out points
 - A drag that reaches the edge of the timeline scrolls it, and the timeline's menus act where you
   click: “Add marker here”, “Close gap here”
 - **Any shape of picture**: “Make the project vertical (9:16)” in the palette, or the shapes in the
@@ -188,10 +188,10 @@ at the same time.
 - A clip on a ramp says so on the timeline. Its chip reads “Ramp” (“−Ramp” when it plays backwards)
   and names its slowest and fastest speed when pointed at, its filmstrip shows on each tile the
   picture of that moment, and its waveform is drawn where the sound plays, wide where the clip is
-  slow and close where it is fast. The clip's menu has “Speed ramp…” (None, the seven shapes with
-  the present one ticked, “Add point at playhead”), and the command palette has the same by name:
-  “Speed ramp: Bullet”, “Add ramp point at playhead”. “Reverse” in the clip's menu and in the
-  inspector turns a clip round and leaves its speed, its ramp and its length as they are
+  slow and close where it is fast. “Speed” in the clip's menu has None and the seven shapes with
+  the present one ticked, and “Add point at playhead”, and the command palette has the same by name:
+  “Speed ramp: Bullet”, “Add ramp point at playhead”. “Reverse”, there and in the
+  inspector, turns a clip round and leaves its speed, its ramp and its length as they are
 - **Keep pitch**: sound at another speed, or on a ramp, plays at its own pitch instead of rising
   and falling with the speed. It is a switch in the Speed section for whatever reaches a sound
   clip, an entry in a sound clip's menu and “Keep pitch: on or off” in the palette, and it works
@@ -529,6 +529,7 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 | Type into the selected title · end the typing   | `Enter` or `F2` · `Esc` or `Ctrl+Enter`     |
 | Edit · Colour · Audio workspace                 | `Shift+1` · `Shift+2` · `Shift+3`           |
 | Comments                                        | `Shift+C`                                   |
+| The picture on the full screen                  | `Ctrl+Shift+F`                              |
 | Import · export · export the frame as a PNG     | `Ctrl+I` · `Ctrl+E` · `Ctrl+Shift+E`        |
 | Save a project file · open one as a new project | `Ctrl+S` · `Ctrl+O`                         |
 
@@ -775,8 +776,7 @@ Three ideas carry most of the weight:
 - The names, roles and keyboard behaviour of the interface are checked against Chromium's
   accessibility tree, by the test suite. Nobody has gone through the editor with a screen reader.
   For someone who may not edit, the read-only panels are closed to assistive technology together
-  with their controls, so a screen reader does not read out the values in them. A ticked entry of a
-  menu (“Keep pitch”, the shape a clip is on) is drawn with its tick and not announced as ticked.
+  with their controls, so a screen reader does not read out the values in them.
 - No account system: access control is by capability link. Fine for teams; not a public SaaS
   permission model.
 - HDR _display_ preview is tone-mapped to SDR in the viewer; scopes read true PQ nits and exports

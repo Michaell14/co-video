@@ -1,4 +1,4 @@
-import { expect, type BrowserContext, type FileChooser, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type FileChooser, type Locator, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -186,3 +186,18 @@ export const source = (page: Page): Promise<{ frame: number; paused: boolean } |
     if (!monitor || !document.querySelector('.source__screen[data-ready]')) return null;
     return { frame: Math.floor(monitor.getFrame()), paused: !monitor.getState().playing };
   });
+
+/** An entry of the menu that is open, by its words: one that does something, or one with a tick. */
+export const menuEntry = (page: Page, name: string | RegExp): Locator =>
+  page
+    .getByRole('menuitem', { name })
+    .or(page.getByRole('menuitemcheckbox', { name }))
+    .or(page.getByRole('menuitemradio', { name }));
+
+/** Open the menu that the entry `name` of the open menu leads to, by a press on it. */
+export async function submenu(page: Page, name: string): Promise<Locator> {
+  await page.getByRole('menuitem', { name, exact: true }).click();
+  const menu = page.getByRole('menu', { name, exact: true });
+  await expect(menu).toBeVisible();
+  return menu;
+}

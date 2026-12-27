@@ -91,7 +91,7 @@ import { driftOf, driftSpoken } from '../../state/inSync';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { beginGesture, commit, patchClips, setClipValues, withParts, type Parts } from '../../state/props';
 import { onlyCompound, usesOf } from '../../state/sequences';
-import { frameOf } from '../../state/shape';
+import { FIT_NAMES, frameOf } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
 import {
   rampGroups,
@@ -107,6 +107,14 @@ import {
 } from '../../state/timing';
 import { whyTitleWent } from '../../state/titleLost';
 import { useUI } from '../../state/ui';
+import {
+  FIRST_ALREADY,
+  LAST_ALREADY,
+  POINT_FIRST,
+  RAMP_SETS_THIS,
+  TWO_POINTS,
+  whyNoEdit,
+} from '../../state/why';
 import {
   Button,
   IconButton,
@@ -411,7 +419,8 @@ function ClipSection({ clips, settings: s }: { clips: Clip[]; settings: ProjectS
  * heard. Opening it changes nothing, so someone who may only look has that too.
  */
 function CompoundSection({ clip, settings: s }: { clip: Clip; settings: ProjectSettings }) {
-  const editable = useSession().canEdit;
+  const refused = whyNoEdit(useSessionMeta());
+  const editable = refused === null;
   const seq = clip.seqId as ID;
   const name = useLiveSelect((p) => sequenceOf(p, seq)?.name ?? null);
   const uses = useLiveSelect((p) => usesOf(p, seq));
@@ -457,7 +466,7 @@ function CompoundSection({ clip, settings: s }: { clip: Clip; settings: ProjectS
             <Button
               size="sm"
               icon={<Volume2 />}
-              disabled={!editable}
+              off={refused}
               onClick={(e) => {
                 handFocus(e.currentTarget, () =>
                   document.querySelector<HTMLElement>('[aria-label="Inspector"] .section__head'),
@@ -485,7 +494,7 @@ function CompoundSection({ clip, settings: s }: { clip: Clip; settings: ProjectS
             <Button
               size="sm"
               icon={<Ungroup />}
-              disabled={!editable}
+              off={refused}
               onClick={() => void cmd.takeApart(clip.id)}
               {...tip('Put its contents back on this timeline', shortcutOf('take-apart'))}
             >
@@ -494,7 +503,7 @@ function CompoundSection({ clip, settings: s }: { clip: Clip; settings: ProjectS
             <Button
               size="sm"
               icon={<CopyPlus />}
-              disabled={!editable}
+              off={refused}
               onClick={() => cmd.makeIndependent(clip.id)}
               {...tip('Give this clip its own copy, so that changing it changes no other clip')}
             >
@@ -803,13 +812,7 @@ function TransformSection({ clips, settings }: { clips: Clip[]; settings: Projec
         <Row label="Fit">
           <Select<FitMode>
             value={fit}
-            options={[
-              { value: 'contain', label: 'Fit inside frame' },
-              { value: 'cover', label: 'Fill frame (crop)' },
-              { value: 'blur', label: 'Fit on a blurred copy' },
-              { value: 'stretch', label: 'Stretch to frame' },
-              { value: 'none', label: 'Original size' },
-            ]}
+            options={[...FIT_NAMES]}
             onChange={(fit) => patchClips(ids, { fit })}
           />
           {/* One that is stretched or has its own size is so because of that one picture. */}
@@ -1168,38 +1171,36 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
   }
   return (
     <Section id="speed" title="Speed" defaultCollapsed={shown.folded}>
-      <Withheld why={gates.speed} name="Speed">
-        <div className="ramp__still" inert={!!ramp}>
-          <Row label="Speed" name="speed">
-            <Slider
-              value={Math.log2(speed)}
-              min={-3}
-              max={4}
-              onStart={begin}
-              onEnd={end}
-              onChange={(v) => change({ speed: Math.round(Math.pow(2, v) * 100) / 100 })}
-              origin={0}
-              defaultValue={0}
-              disabled={!!ramp}
-              valueText={(v) => `${Math.round(2 ** v * 100)}%${ramp ? ' on average' : ''}`}
-            />
-            <NumberField
-              value={speed}
-              onStart={begin}
-              onEnd={end}
-              onChange={(v) => change({ speed: v })}
-              min={0.05}
-              max={100}
-              step={0.01}
-              scale={100}
-              precision={0}
-              suffix="%"
-              defaultValue={1}
-              disabled={!!ramp}
-              ariaLabel="Speed"
-            />
-          </Row>
-        </div>
+      <Withheld why={gates.speed ?? (ramp ? RAMP_SETS_THIS : null)} name="Speed">
+        <Row label="Speed" name="speed">
+          <Slider
+            value={Math.log2(speed)}
+            min={-3}
+            max={4}
+            onStart={begin}
+            onEnd={end}
+            onChange={(v) => change({ speed: Math.round(Math.pow(2, v) * 100) / 100 })}
+            origin={0}
+            defaultValue={0}
+            disabled={!!ramp}
+            valueText={(v) => `${Math.round(2 ** v * 100)}%${ramp ? ' on average' : ''}`}
+          />
+          <NumberField
+            value={speed}
+            onStart={begin}
+            onEnd={end}
+            onChange={(v) => change({ speed: v })}
+            min={0.05}
+            max={100}
+            step={0.01}
+            scale={100}
+            precision={0}
+            suffix="%"
+            defaultValue={1}
+            disabled={!!ramp}
+            ariaLabel="Speed"
+          />
+        </Row>
       </Withheld>
       {(gates.speed ?? gates.ramp) && (
         <span id={whyId} hidden>
@@ -1252,20 +1253,14 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
             <p className="ramp__note">Select one clip to shape its ramp.</p>
           ) : (
             <div className="ramp__foot">
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<Plus />}
-                disabled={gates.ramp !== null}
-                onClick={addPoint}
-              >
+              <Button size="sm" variant="ghost" icon={<Plus />} off={gates.ramp} onClick={addPoint}>
                 Add point
               </Button>
               <Button
                 size="sm"
                 variant="ghost"
                 icon={<Minus />}
-                disabled={at < 0 || ramp.length <= 2 || gates.ramp !== null}
+                off={gates.ramp ?? (at < 0 ? POINT_FIRST : ramp.length <= 2 && TWO_POINTS)}
                 onClick={removePointAt}
               >
                 Remove point
@@ -1507,7 +1502,7 @@ function EffectsSection({ clip }: { clip: Clip }) {
               <IconButton
                 small
                 label={`Move ${names[i]} up`}
-                disabled={i === 0}
+                off={i === 0 && FIRST_ALREADY}
                 onClick={() => move(fx.id, -1)}
               >
                 <ArrowUp />
@@ -1515,7 +1510,7 @@ function EffectsSection({ clip }: { clip: Clip }) {
               <IconButton
                 small
                 label={`Move ${names[i]} down`}
-                disabled={i === effects.length - 1}
+                off={i === effects.length - 1 && LAST_ALREADY}
                 onClick={() => move(fx.id, 1)}
               >
                 <ArrowDown />

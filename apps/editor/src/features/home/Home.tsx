@@ -65,6 +65,7 @@ import {
   projectFromFile,
   renameProject,
 } from './manage';
+import { accessNotice } from '../../state/access';
 import './home.css';
 
 interface Starter {
@@ -449,15 +450,14 @@ function ProjectCard({ project: p, index }: { project: ProjectEntry; index: numb
   const whatNow = tip(notice);
   const noticeId = useId();
   const items: MenuEntry[] = [
-    { label: 'Open', icon: <FolderOpen />, onSelect: () => navigate(p.id) },
-    { label: 'Rename…', icon: <Pencil />, disabled: !mayRename, onSelect: () => setRenaming(true) },
-    { label: 'Duplicate', icon: <Copy />, disabled: busy, onSelect: () => void duplicate() },
+    { label: 'Open', onSelect: () => navigate(p.id) },
+    { label: 'Rename…', off: !mayRename && accessNotice(p.role!), onSelect: () => setRenaming(true) },
+    { label: 'Duplicate', off: busy && 'It is being duplicated.', onSelect: () => void duplicate() },
     'separator',
-    { label: 'Delete from this device…', icon: <Trash2 />, danger: true, onSelect: () => void remove() },
+    { label: 'Delete from this device…', danger: true, onSelect: () => void remove() },
     // Offered to whoever holds the owner's link. The server asks for it again when it is used.
     ownsProject(p) && {
       label: 'Delete for everyone…',
-      icon: <Trash2 />,
       danger: true,
       onSelect: () => setDeleting(true),
     },

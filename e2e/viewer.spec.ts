@@ -136,7 +136,7 @@ test.describe('the sound of a playhead that does not just play', () => {
     }
     // Under the picture there is a switch for it, and it is there again after a reload.
     await page.getByRole('button', { name: 'View options' }).click();
-    const entry = page.getByRole('menuitem', { name: 'Sound while stepping and dragging' });
+    const entry = page.getByRole('menuitemcheckbox', { name: 'Sound while stepping and dragging' });
     await expect(entry.locator('.menu-item__check svg')).toHaveCount(1);
     await entry.click();
     const drawn = () => page.evaluate(() => (window as any).tandem.session.player.pieces.renders as number);

@@ -88,10 +88,9 @@ describe('command catalogue', () => {
     for (const id of ways) {
       expect(COMMANDS.find((c) => c.id === id)?.title, id).toMatch(/^Paste attributes/);
     }
-    // One switch for comments and markers, named for both. The words it was known by are still in
-    // the name, so the palette finds it by them.
+    // One switch for markers and comments, named for both.
     expect(COMMANDS.find((c) => c.id === 'markers-follow')?.title).toBe(
-      'Toggle comments and markers follow ripple edits',
+      'Toggle markers and comments follow ripple edits',
     );
   });
 

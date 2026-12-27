@@ -272,6 +272,9 @@ export const WORDS: Record<string, string> = {
   'cmd:ws-audio':
     'sound, mixer, volume of tracks, track volume, volume point, volume points, automation, master, equaliser, eq, levels, mix, music volume, sound level, mute a track, solo, compressor',
   'cmd:ws-edit': 'timeline, main screen, back',
+  'cmd:reveal-in-pool': 'media pool, find file, source file, original file, where is the file',
+  'cmd:full-screen': 'fullscreen, large preview, watch, cinema, big picture',
+  'cmd:markers-follow': 'markers follow the edits, move markers, comments move, lock markers',
   'cmd:zoom-fit': 'see everything, show all, overview, zoom to fit, whole timeline',
   'cmd:paste-attrs': 'copy effects, copy look, same settings, apply to others, copy filter',
   'cmd:choose-attrs': 'copy effects, copy look, only some settings, apply to others',

@@ -1,0 +1,357 @@
+/**
+ * The menus of the timeline's lanes: the one of a clip, and the one of the empty room on a track.
+ *
+ * The clip menu is as long as a menu may be to stay in a small window: at most nineteen rows. What
+ * belongs together and is not wanted every minute is a step away, in the menu of its own that an entry
+ * leads to. An entry that comes in later goes into one of those (`e2e/menus.spec.ts` counts the rows).
+ */
+import {
+  clipColor,
+  isCompound,
+  LABEL_COLORS,
+  missesSound,
+  overlappingClips,
+  RAMP_SHAPE_NAMES,
+  rippleCloseGap,
+  separateClips,
+  sequenceOf,
+  shapeOf,
+  type Clip,
+  type ID,
+  type Project,
+  type RampShape,
+} from '@tandem/core';
+import { partsInWords } from '../../state/attributes';
+import { cmd, LOCKED_TRACK } from '../../state/commands';
+import { crossfadeTargets } from '../../state/crossfades';
+import { duckEntry, soundTracksOf } from '../../state/ducking';
+import { driftOf } from '../../state/inSync';
+import { commit } from '../../state/props';
+import { onlyCompound } from '../../state/sequences';
+import { FIT_NAMES } from '../../state/shape';
+import { shortcutOf } from '../../state/shortcuts';
+import { ATTRIBUTE_PARTS, useUI } from '../../state/ui';
+import { ATTRIBUTES_FIRST, NO_GAP, NOTHING_COPIED, TOUCHES_NO_SOUND, TWO_CLIPS_FIRST } from '../../state/why';
+import type { MenuEntry } from '../../ui/core';
+import { editEntry } from './access';
+import type { Lane } from './layout';
+import { renameCompound } from './renameCompound';
+
+const LABEL_NAMES = [
+  'Blue',
+  'Violet',
+  'Pink',
+  'Red',
+  'Orange',
+  'Amber',
+  'Lime',
+  'Emerald',
+  'Teal',
+  'Cyan',
+  'Slate',
+];
+
+/** The speeds the menu offers. Any other one is set in the inspector. */
+const SPEEDS = [0.25, 0.5, 1, 2, 4];
+
+type Edit = ReturnType<typeof editEntry>;
+
+/** What is copied from a clip and put on others. What has been copied is read when it is opened. */
+function attributes(c: Clip, edit: Edit): MenuEntry[] {
+  const { attributes: copied, pasteParts: chosen } = useUI.getState();
+  const all = ATTRIBUTE_PARTS.every((part) => chosen.includes(part));
+  const look = !copied?.look && ATTRIBUTES_FIRST;
+  return [
+    { label: 'Copy attributes', keys: shortcutOf('copy-attrs'), onSelect: () => cmd.copyAttributes() },
+    'separator',
+    { heading: 'Paste attributes' },
+    edit({
+      label: all ? 'Everything' : partsInWords(chosen),
+      keys: shortcutOf('paste-attrs'),
+      off: !copied && ATTRIBUTES_FIRST,
+      onSelect: () => cmd.pasteAttributes(),
+    }),
+    !all &&
+      edit({
+        label: 'Everything',
+        off: !copied && ATTRIBUTES_FIRST,
+        onSelect: () => cmd.pasteAttributes(ATTRIBUTE_PARTS),
+      }),
+    edit({
+      label: 'Choose which…',
+      keys: shortcutOf('choose-attrs'),
+      off: !copied && ATTRIBUTES_FIRST,
+      onSelect: cmd.chooseAttributes,
+    }),
+    'separator',
+    edit({ label: 'Grade only', off: look, onSelect: () => cmd.pasteAttributes(['grade']) }),
+    edit({ label: 'Look only', off: look, onSelect: () => cmd.pasteAttributes(['look', 'keyframes']) }),
+    edit({
+      label: 'Effects only',
+      off: look,
+      onSelect: () => cmd.pasteAttributes(['effects', 'keyframes']),
+    }),
+    edit({
+      label: 'Transform only',
+      off: look,
+      onSelect: () => cmd.pasteAttributes(['transform', 'keyframes']),
+    }),
+    c.type === 'audio' &&
+      edit({
+        label: 'Volume, pan and fades only',
+        off: !copied?.sound && ATTRIBUTES_FIRST,
+        onSelect: () => cmd.pasteAttributes(['sound', 'keyframes']),
+      }),
+  ];
+}
+
+/**
+ * How fast the clip plays, and which way. The speed it has is the marked one, and at any other than
+ * those that stand here none is. The same holds for the ramp: one that was shaped by hand is none of
+ * the ready-made ones. The sound of a compound clip has no speed but the normal one: all there is to
+ * offer on it is the way back there.
+ */
+function speed(c: Clip): MenuEntry[] {
+  const back: MenuEntry[] = [
+    {
+      label: '100%',
+      radio: true,
+      checked: c.speed === 1 && !c.ramp,
+      onSelect: () => cmd.setSpeed(1),
+    },
+    { label: 'Reverse', checked: c.reverse, onSelect: () => cmd.setReverse(!c.reverse) },
+  ];
+  if (isCompound(c) && c.type === 'audio') return back;
+  const shape = c.ramp ? shapeOf(c.ramp, c.reverse) : null;
+  return [
+    ...SPEEDS.map((x) => ({
+      label: `${x * 100}%`,
+      radio: true,
+      checked: c.speed === x && !c.ramp,
+      onSelect: () => cmd.setSpeed(x),
+    })),
+    { heading: 'Ramp' },
+    { label: 'None', radio: true, checked: !c.ramp, onSelect: () => cmd.setRamp('none') },
+    ...(Object.keys(RAMP_SHAPE_NAMES) as RampShape[]).map((name) => ({
+      label: RAMP_SHAPE_NAMES[name],
+      radio: true,
+      checked: shape === name,
+      onSelect: () => cmd.setRamp(name),
+    })),
+    // The point is this clip's, whatever else is selected with it.
+    { label: 'Add point at playhead', onSelect: () => void cmd.addRampPoint(c.id) },
+    'separator',
+    // Turning a clip round is not a change of speed: it leaves a ramp, and every length, alone.
+    { label: 'Reverse', checked: c.reverse, onSelect: () => cmd.setReverse(!c.reverse) },
+    c.type === 'audio' && {
+      label: 'Keep pitch',
+      checked: c.keepPitch === true,
+      onSelect: () => cmd.setKeepPitch(c.keepPitch !== true),
+    },
+    c.type === 'video' && {
+      label: 'Freeze frame at playhead',
+      keys: shortcutOf('freeze-frame'),
+      onSelect: cmd.freezeFrame,
+    },
+  ];
+}
+
+const fit = (c: Clip): MenuEntry[] =>
+  FIT_NAMES.map(({ value, label }) => ({
+    label,
+    radio: true,
+    checked: c.fit === value,
+    onSelect: () => cmd.fitSelected(value),
+  }));
+
+/** How loud a sound is, and whether it goes down for a voice: on the tracks of all selected sounds. */
+function sound(p: Project, c: Clip, selection: readonly ID[]): MenuEntry[] {
+  const music = soundTracksOf(p, [c.id, ...selection]);
+  const duck = music.map((track) => duckEntry(p, track));
+  return [
+    !isCompound(c) && {
+      label: 'Normalise loudness (−14 LUFS)',
+      onSelect: () => void cmd.normalizeLoudness(-14),
+    },
+    duck.length > 0 && {
+      label: duck[0].label,
+      checked: duck.every(({ on }) => on),
+      onSelect: () => cmd.toggleDucking(music),
+    },
+  ];
+}
+
+function compoundClip(p: Project, c: Clip): MenuEntry[] {
+  return [
+    c.seqId != null &&
+      !!sequenceOf(p, c.seqId) && { label: 'Rename…', onSelect: () => renameCompound(c.seqId!) },
+    missesSound(p, c) && { label: 'Add its sound', onSelect: () => cmd.addCompoundSound(c.id) },
+    { label: 'Make independent copy', onSelect: () => cmd.makeIndependent(c.id) },
+    { label: 'Take apart', keys: shortcutOf('take-apart'), onSelect: () => void cmd.takeApart(c.id) },
+    'separator',
+    { label: 'Make compound clip', keys: shortcutOf('make-compound'), onSelect: cmd.makeCompound },
+  ];
+}
+
+function find(p: Project, c: Clip): MenuEntry[] {
+  const file = !!c.assetId && !!p.assets[c.assetId];
+  return [
+    file && { label: 'Match frame', keys: shortcutOf('match-frame'), onSelect: () => cmd.matchFrame(c.id) },
+    file && { label: 'Show in the library', onSelect: () => cmd.revealInPool(c.id) },
+    'separator',
+    { label: 'Mark clip', keys: shortcutOf('mark-clip'), onSelect: () => cmd.markClip() },
+    { label: 'Go to in', keys: shortcutOf('go-in'), onSelect: () => cmd.goToRange('in') },
+    { label: 'Go to out', keys: shortcutOf('go-out'), onSelect: () => cmd.goToRange('out') },
+  ];
+}
+
+function labels(c: Clip): MenuEntry[] {
+  // The colour the clip has without a label.
+  const plain = clipColor({ ...c, label: null });
+  return [
+    {
+      swatches: LABEL_COLORS.map((color, i) => ({
+        color,
+        label: color === plain ? `${LABEL_NAMES[i]} (default)` : LABEL_NAMES[i],
+        checked: clipColor(c) === color,
+        onSelect: () => cmd.updateSelected({ label: color === plain ? null : color }),
+      })),
+    },
+  ];
+}
+
+/**
+ * The menu of the clip `id`. What changes the project cannot be chosen by someone who may not edit,
+ * for whom `why` says it; copying, and finding the clip's file or its place, is for anyone.
+ */
+export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
+  const c = p.clips[id];
+  if (!c) return [];
+  const ui = useUI.getState();
+  const selection = ui.selection.includes(id) ? ui.selection : [id];
+  const edit = editEntry(why);
+  const picture = c.type !== 'audio';
+  // What is done to a compound clip as such is done to one: the clip and its other half, when
+  // they are all that is selected.
+  const compound = onlyCompound(p, selection);
+  const timed = (c.type === 'video' || c.type === 'audio') && !c.freeze;
+  const bound = isCompound(c) && !picture;
+  const drift = driftOf(p, c);
+  const shots = new Set(selection.map((other) => p.clips[other]?.linkId));
+  // The clip that was asked goes to the other one; with several shots selected it is all of their sounds.
+  const half = shots.size > 1 ? undefined : id;
+  const unlink: MenuEntry = { label: 'Unlink', keys: 'mod+shift+g', onSelect: cmd.unlink };
+  const make: MenuEntry = {
+    label: 'Make compound clip',
+    keys: shortcutOf('make-compound'),
+    onSelect: cmd.makeCompound,
+  };
+  return [
+    edit({ label: 'Cut', keys: 'mod+x', onSelect: cmd.cut }),
+    { label: 'Copy', keys: 'mod+c', onSelect: cmd.copy },
+    edit({ label: 'Paste', keys: 'mod+v', off: !ui.clipboard.length && NOTHING_COPIED, onSelect: cmd.paste }),
+    edit({ label: 'Duplicate', keys: 'mod+d', onSelect: cmd.duplicate }),
+    edit({ label: 'Attributes', items: () => attributes(c, edit) }),
+    'separator',
+    edit({ label: 'Split at playhead', keys: 'mod+b', onSelect: cmd.split }),
+    edit({ label: 'Extend edit to playhead', keys: shortcutOf('extend-edit'), onSelect: cmd.extendEdit }),
+    edit({ label: 'Delete', keys: 'delete', onSelect: () => cmd.delete(false) }),
+    edit({ label: 'Ripple delete', keys: 'shift+delete', onSelect: () => cmd.delete(true) }),
+    'separator',
+    // Going in changes nothing, so anyone can.
+    compound && { label: 'Open', keys: 'enter', onSelect: () => cmd.openCompound(compound.id) },
+    c.type === 'text' && edit({ label: 'Edit text', keys: 'enter', onSelect: () => cmd.editText(c.id) }),
+    timed &&
+      (!bound || c.speed !== 1 || !!c.ramp || c.reverse) &&
+      edit({ label: 'Speed', items: () => speed(c) }),
+    // What a compound clip shows has the size of the frame: it fits in every way there is.
+    (c.type === 'video' || c.type === 'image') &&
+      !isCompound(c) &&
+      edit({ label: 'Fit', items: () => fit(c) }),
+    !picture && edit({ label: 'Sound', items: () => sound(p, c, selection) }),
+    picture &&
+      edit({
+        label: 'Add default transition',
+        keys: shortcutOf('default-transition'),
+        onSelect: cmd.addDefaultTransition,
+      }),
+    // For the selected sounds alone, whatever is linked to them: the key goes by the pictures when
+    // there are any among what is selected.
+    !picture &&
+      !c.transIn &&
+      edit({
+        label: 'Add crossfade',
+        keys: selection.some((other) => p.clips[other] && p.clips[other].type !== 'audio')
+          ? undefined
+          : shortcutOf('default-transition'),
+        // One on a locked track says so itself when it is asked.
+        off: !p.tracks[c.trackId]?.locked && !crossfadeTargets(p, selection, 0).length && TOUCHES_NO_SOUND,
+        onSelect: () => cmd.addCrossfade(),
+      }),
+    !picture &&
+      !!c.transIn &&
+      edit({ label: 'Remove crossfade', onSelect: () => cmd.removeCrossfades([...selection, id]) }),
+    edit(compound ? { label: 'Compound clip', items: () => compoundClip(p, compound) } : make),
+    'separator',
+    edit({
+      label: 'Enabled',
+      keys: 'd',
+      checked: selection.every((other) => p.clips[other]?.enabled !== false),
+      onSelect: cmd.toggleEnabled,
+    }),
+    // Picture and sound that have come apart are put together again, or let go of each other.
+    drift
+      ? edit({
+          label: 'Out of sync',
+          items: [
+            { label: 'Move into sync', onSelect: () => cmd.putInSync('move', half) },
+            { label: 'Slip into sync', onSelect: () => cmd.putInSync('slip', half) },
+            'separator',
+            unlink,
+          ],
+        })
+      : edit(
+          c.linkId
+            ? unlink
+            : {
+                label: 'Link selected',
+                keys: 'mod+g',
+                off: selection.length < 2 && TWO_CLIPS_FIRST,
+                onSelect: cmd.link,
+              },
+        ),
+    // Only there for a clip that shares frames with another: two people placed them at one moment.
+    overlappingClips(p).has(id) &&
+      edit({ label: 'Move to a free track', onSelect: () => commit(separateClips(p, [id])) }),
+    'separator',
+    { label: 'Find and mark', items: () => find(p, c) },
+    edit({ label: 'Label', items: () => labels(c) }),
+  ];
+}
+
+/**
+ * Menu for empty lane space: `lane` and `at` are the track and the frame under the pointer. All
+ * of it changes the project.
+ */
+export function laneMenu(p: Project, lane: Lane | null, at: number, why: string | null): MenuEntry[] {
+  const edit = editEntry(why);
+  const empty = !useUI.getState().clipboard.length && NOTHING_COPIED;
+  const locked = lane?.track.locked === true;
+  const gap = lane && !locked ? rippleCloseGap(p, lane.track.id, at) : null;
+  return [
+    edit({ label: 'Paste', keys: 'mod+v', off: empty, onSelect: cmd.paste }),
+    edit({ label: 'Paste insert', keys: shortcutOf('paste-insert'), off: empty, onSelect: cmd.pasteInsert }),
+    edit({
+      label: 'Close gap here',
+      // A gap that cannot be closed stays on offer: choosing it says why.
+      off: locked ? LOCKED_TRACK : (!gap || (!gap.edits.length && !gap.refused)) && NO_GAP,
+      onSelect: () => lane && cmd.closeGap(lane.track.id, at),
+    }),
+    'separator',
+    edit({ label: 'Add title', keys: 't', onSelect: () => cmd.addTitle() }),
+    edit({ label: 'Add adjustment layer', onSelect: cmd.addAdjustment }),
+    'separator',
+    edit({ label: 'Add video track', onSelect: () => cmd.addTrack('video') }),
+    edit({ label: 'Add audio track', onSelect: () => cmd.addTrack('audio') }),
+  ];
+}

@@ -20,7 +20,7 @@ import {
   where,
   type Made,
 } from './compound-stage';
-import { importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import { importFixtures, newProject, noReloads, submenu, trackErrors } from './helpers';
 
 /**
  * The panels around the viewer while a compound clip is selected or open: the inspector's section
@@ -328,7 +328,7 @@ test.describe('the one name of a compound clip', () => {
     await field.press('Enter');
     await everywhere('Harbour');
     await clip.click({ button: 'right', position: { x: 30, y: 34 } });
-    await page.getByRole('menuitem', { name: 'Rename…' }).click();
+    await (await submenu(page, 'Compound clip')).getByRole('menuitem', { name: 'Rename…' }).click();
     await page.getByRole('textbox', { name: 'Name of the compound clip' }).fill('Dawn');
     await page.keyboard.press('Enter');
     await everywhere('Dawn');
@@ -357,7 +357,7 @@ test.describe('a sound inside that is not heard outside', () => {
     await inPage(page, (t, id) => t.cmd.openCompound(id), pic);
     // Before there is a sound, what it takes for one to be heard outside.
     await expect(mixer.locator('.empty')).toContainText(
-      'To hear it outside too, go back afterwards, right-click the clip and choose “Add its sound”.',
+      'To hear it outside too, go back afterwards, right-click the clip and choose “Compound clip”, then “Add its sound”.',
     );
     await expect(note).toHaveCount(0);
     await inPage(page, (t) => {
@@ -371,7 +371,9 @@ test.describe('a sound inside that is not heard outside', () => {
     await page.keyboard.press('u');
     await expect(page.locator('.insp')).toHaveCount(0);
     await page.locator(`.clip[data-clip="${pic}"]`).click({ button: 'right', position: { x: 30, y: 34 } });
+    await submenu(page, 'Compound clip');
     await expect(page.getByRole('menuitem', { name: 'Add its sound' })).toBeEnabled();
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await inPage(page, (t, id) => t.cmd.openCompound(id), pic);
     await expect(note).toBeVisible();
@@ -565,9 +567,11 @@ test.describe('the panels while a compound clip is open', () => {
     const errors = trackErrors(page);
     await localProject(page);
     const { seq, pic, snd } = await stage(page);
-    const menu = page.getByRole('menu');
-    const item = (name: string) => menu.getByRole('menuitem', { name: new RegExp(`^${name}`) });
-    const show = () => page.getByRole('button', { name: 'Edit commands' }).click();
+    const item = (name: string) => page.getByRole('menuitem', { name: new RegExp(`^${name}`) });
+    const show = async () => {
+      await page.getByRole('button', { name: 'Edit commands' }).click();
+      await submenu(page, 'Compound clip');
+    };
     const off = async (): Promise<string[]> => {
       const names = [
         'Make compound clip',
@@ -589,6 +593,7 @@ test.describe('the panels while a compound clip is open', () => {
       'Make independent copy',
       'Take apart compound clip',
     ]);
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
 
     await select(page, [pic, snd]);

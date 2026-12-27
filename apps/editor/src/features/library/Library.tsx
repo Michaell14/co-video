@@ -53,6 +53,7 @@ import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { commit } from '../../state/props';
 import { shownBy } from '../../state/sequences';
 import { POOL_SORTS, useUI, type LibraryTab, type PoolSort } from '../../state/ui';
+import { whyNoEdit } from '../../state/why';
 import { confirm } from '../../ui/confirm';
 import {
   Button,
@@ -60,6 +61,7 @@ import {
   IconButton,
   MenuButton,
   openContextMenu,
+  offProps,
   tip,
   toast,
   type MenuEntry,
@@ -311,7 +313,7 @@ function MediaPool() {
   const session = useSession();
   // Asked of the session as it stands: the role of someone who has just joined arrives a moment
   // after the pool is first drawn, and a project can turn out to be one this version only reads.
-  useSessionMeta();
+  const refused = whyNoEdit(useSessionMeta());
   const mayEdit = session.canEdit;
   const assets = useProject((p) => p.assets);
   const [query, setQuery] = useState('');
@@ -403,6 +405,7 @@ function MediaPool() {
     ).map((by) => ({
       label: SORT_NAMES[by],
       checked: by === sort,
+      radio: true,
       onSelect: () => useUI.getState().set({ poolSort: by }),
     })),
   ];
@@ -450,7 +453,7 @@ function MediaPool() {
           variant="primary"
           icon={<Plus />}
           onClick={() => void cmd.importMedia()}
-          disabled={!session.canEdit}
+          off={refused}
           style={{ marginTop: 4 }}
         >
           Import media
@@ -458,7 +461,11 @@ function MediaPool() {
         <span style={{ fontSize: 11, color: 'var(--fg-3)', marginTop: 4 }}>
           Video · audio · images · .cube LUTs · .srt captions
         </span>
-        <button className="lib__sample" onClick={() => void cmd.loadSample()} disabled={!session.canEdit}>
+        <button
+          className="lib__sample"
+          onClick={() => void cmd.loadSample()}
+          {...(refused && { ...tip(refused), ...offProps(refused) })}
+        >
           <Sparkles /> No footage handy? Load a sample project
         </button>
       </div>
@@ -491,12 +498,7 @@ function MediaPool() {
         <MenuButton className="icon-btn" label={`Sort media: ${SORT_NAMES[sort]}`} align="end" items={sorts}>
           <ArrowDownNarrowWide />
         </MenuButton>
-        <IconButton
-          label="Import media"
-          keys="mod+i"
-          onClick={() => void cmd.importMedia()}
-          disabled={!session.canEdit}
-        >
+        <IconButton label="Import media" keys="mod+i" onClick={() => void cmd.importMedia()} off={refused}>
           <Plus />
         </IconButton>
         {mayEdit && (
@@ -685,6 +687,7 @@ function AssetCard({
 }) {
   const session = useSession();
   const meta = useSessionMeta();
+  const refused = whyNoEdit(meta);
   const status = useMediaStatus(asset.id);
   // Asked as a yes or no, a card is drawn again when its own answer changes, not with every edit.
   const used = useProject((p) => assetUsed(p, asset.id));
@@ -781,13 +784,11 @@ function AssetCard({
                 files.length > 1
                   ? `Add ${files.length} files to timeline`
                   : `Add ${files[0].name} to timeline`,
-              icon: <Plus />,
               onSelect: add,
             },
             files.length > 0 && 'separator',
             {
               label: `Remove ${ids.length} files…`,
-              icon: <Trash2 />,
               danger: true,
               onSelect: () => void mayRemove(ids).then((ok) => ok && removeAssets(ids)),
             },
@@ -801,69 +802,60 @@ function AssetCard({
           asset.kind !== 'lut' && session.canEdit ? replaceTarget(project, useUI.getState().selection) : null;
         openContextMenu(e, [
           asset.kind === 'lut'
-            ? { label: 'Apply to selected clips', icon: <Wand2 />, onSelect: () => cmd.applyLut(asset.id) }
-            : { label: 'Add to timeline', icon: <Plus />, onSelect: () => cmd.addAsset(asset) },
+            ? { label: 'Apply to selected clips', onSelect: () => cmd.applyLut(asset.id) }
+            : { label: 'Add to timeline', onSelect: () => cmd.addAsset(asset) },
           target !== null && project.clips[target].assetId !== asset.id
             ? {
                 label: 'Replace selected clip with this',
-                icon: <Replace />,
                 onSelect: () => cmd.replaceClip(target, asset.id),
               }
             : null,
           asset.kind !== 'lut'
             ? {
                 label: 'Open in source monitor',
-                icon: <MonitorPlay />,
                 onSelect: () => cmd.openSource(asset.id),
               }
             : null,
           asset.kind === 'video' && asset.hasVideo && asset.hasAudio
             ? {
                 label: 'Add video only',
-                icon: <Film />,
                 onSelect: () => cmd.addAsset(asset, { only: 'video' }),
               }
             : null,
           asset.kind === 'video' && asset.hasVideo && asset.hasAudio
             ? {
                 label: 'Add audio only',
-                icon: <AudioLines />,
                 onSelect: () => cmd.addAsset(asset, { only: 'audio' }),
               }
             : null,
           {
             label: available ? 'Replace media…' : 'Relink media…',
-            icon: <RefreshCw />,
             onSelect: () => void cmd.replaceMedia(asset.id),
           },
           status.transferError
             ? {
                 label: asset.uploaded ? 'Retry download' : 'Retry upload',
-                icon: <RotateCw />,
                 onSelect: () => session.retryTransfer(asset.id),
               }
             : null,
           status.proxying !== null
-            ? { label: 'Cancel proxy', icon: <Gauge />, onSelect: () => session.media.cancelProxy(asset.id) }
+            ? { label: 'Cancel proxy', onSelect: () => session.media.cancelProxy(asset.id) }
             : status.proxy
               ? {
                   label: 'Delete proxy',
-                  icon: <Gauge />,
                   onSelect: () => void session.media.removeProxy(asset.id),
                 }
               : status.proxyError === NO_CLEAR_PROXY
-                ? { label: 'No proxy: it would lose the transparency', icon: <Gauge />, disabled: true }
+                ? { label: 'Create proxy', off: 'A proxy would lose the transparency.' }
                 : session.canProxy(asset)
                   ? {
                       label: 'Create proxy',
-                      icon: <Gauge />,
                       onSelect: () => void session.createProxy(asset.id),
                     }
                   : null,
           'separator',
           {
             label: used ? 'Remove (and its clips)' : 'Remove from project',
-            icon: <Trash2 />,
             danger: true,
             onSelect: () => removeAssets([asset.id]),
           },
@@ -964,11 +956,13 @@ function AssetCard({
             <button
               className="asset__add"
               onClick={add}
-              disabled={!session.canEdit}
               aria-label={
                 many > 1 ? `Add ${many} selected files to timeline` : `Add ${asset.name} to timeline`
               }
-              {...tip(many > 1 ? `Add the ${many} selected files at playhead` : 'Add at playhead')}
+              {...tip(
+                refused ?? (many > 1 ? `Add the ${many} selected files at playhead` : 'Add at playhead'),
+              )}
+              {...(refused && offProps(refused))}
             >
               <Plus />
             </button>

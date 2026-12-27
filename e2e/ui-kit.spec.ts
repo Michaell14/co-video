@@ -2083,6 +2083,80 @@ test.describe('shortcut sheet and empty states', () => {
   });
 });
 
+test.describe('buttons that are off', () => {
+  test('say what they are and why, to the pointer and the keyboard, and do nothing', async ({ page }) => {
+    await page.route('**/api/health', (route) => route.abort());
+    await newProject(page);
+    const tooltip = page.locator('.tooltip');
+    const state = () =>
+      page.evaluate(() => {
+        const t = (window as any).tandem;
+        return JSON.stringify([t.session.store.root(), t.ui.getState().selection, t.session.store.canUndo]);
+      });
+    const before = await state();
+    const off = page.locator('.app :is(.topbar, .tl__toolbar, .transport) button[aria-disabled="true"]');
+    const wanted: Record<string, string> = {
+      Undo: 'Nothing to undo.',
+      Redo: 'Nothing to redo.',
+      Delete: 'Select a clip first.',
+      'Ripple delete': 'Select a clip first.',
+    };
+    await expect(off).toHaveCount(Object.keys(wanted).length);
+    for (const button of await off.all()) {
+      const name = (await button.getAttribute('aria-label'))!;
+      const why = wanted[name];
+      await expect(button, name).toHaveAttribute('aria-description', why);
+      await expect(button).toBeDisabled();
+      // A longer explanation takes the place of a name that does not say what it does.
+      const called = name === 'Ripple delete' ? 'Delete and close the gap' : name;
+      await button.hover();
+      await expect(tooltip).toHaveText(`${called}${why}`);
+      await expect(tooltip.locator('.kbd')).toHaveCount(0);
+      // A press is asking, and leaves the answer up.
+      await button.click({ force: true });
+      await expect(tooltip).toBeVisible();
+      await page.mouse.move(700, 300);
+      await expect(tooltip).toHaveCount(0);
+      await page.keyboard.press('Shift');
+      await button.focus();
+      await expect(tooltip).toHaveText(`${called}${why}`);
+      await page.keyboard.press('Enter');
+      await expect(tooltip).toBeVisible();
+      await button.blur();
+      await expect(tooltip).toHaveCount(0);
+    }
+    expect(await state()).toBe(before);
+    // With something to delete it is on, and has its key again.
+    await page.keyboard.press('t');
+    const remove = page.getByRole('button', { name: 'Delete', exact: true });
+    await expect(remove).toBeEnabled();
+    await remove.hover();
+    await expect(tooltip.locator('.kbd')).toHaveCount(1);
+  });
+
+  test('of the grade say what is missing on the clip', async ({ page }) => {
+    await sample(page);
+    await page.evaluate(() =>
+      (window as any).tandem.ui.getState().set({ workspace: 'color', selection: [] }),
+    );
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await expect(button('Copy grade')).toHaveAttribute('aria-description', 'Select a clip first.');
+    // The third shot is the one that has neither a grade nor a look.
+    await page.evaluate(() => {
+      const { session, ui } = (window as any).tandem;
+      const shots = (Object.values(session.store.get().clips) as any[]).filter((c) => c.type === 'video');
+      ui.getState().select([shots.sort((a, b) => b.start - a.start)[0].id]);
+    });
+    await expect(button('Copy grade')).toBeEnabled();
+    await expect(button('Paste grade')).toHaveAttribute('aria-description', 'Copy a grade first.');
+    await expect(button('Reset Lift')).toHaveAttribute('aria-description', 'Nothing to reset.');
+    await page.getByRole('tab', { name: 'LUT & Input' }).click();
+    await expect(page.getByRole('group', { name: 'Intensity' })).toHaveAccessibleDescription(
+      'No LUT is loaded.',
+    );
+  });
+});
+
 test.describe('small marks', () => {
   /** How far the middle of a mark is from the middle of the row it stands in. */
   const off = (page: Page, mark: string, row: string): Promise<number[]> =>

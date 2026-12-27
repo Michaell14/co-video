@@ -83,12 +83,13 @@ export function openLayer(layer: Layer): () => void {
     if (layers.length === 0) window.removeEventListener('keydown', onKeyDown, true);
     if (!held) return;
     const back = layer.returnTo.find((el) => el.isConnected) as HTMLElement | undefined;
-    // In the editor itself a pointer press is left to decide about focus: handing it to the
-    // control that opened the layer would give that control the keys pressed next, which someone
-    // working with the pointer means for the editor's shortcuts. A control in a layer that is
-    // still open (a select in a dialog) gets it back either way, so focus never falls out of the
-    // dialog.
-    if (back && (usingKeyboard() || layers.some((l) => l.el.contains(back)))) {
+    // After a press of the pointer it goes back as well, as it would have stayed on a button that
+    // was pressed: the keys pressed next are the editor's then, for all but Tab and Enter
+    // (`spaceOperates`), and Tab goes on from here and not from the top of the page. Only a field is
+    // left alone: whoever works with the pointer is done with typing into it. In a layer that is still
+    // open (a dialog) it gets the keyboard back either way, which would fall out of the dialog.
+    if (!back) return;
+    if (usingKeyboard() || !isTextEntry(back) || layers.some((l) => l.el.contains(back))) {
       back.focus({ preventScroll: true });
     }
   };
@@ -289,10 +290,23 @@ export function placeTip(
   anchor: Box,
   size: { width: number; height: number },
   viewport: { width: number; height: number },
-  place: 'top' | 'bottom',
+  place: 'top' | 'bottom' | 'right',
 ): { left: number; top: number } {
   const gap = 7;
   const edge = 6;
+  if (place === 'right') {
+    // Of an entry of a menu: beside it, where it lies on none of the others.
+    const after = anchor.left + anchor.width + gap;
+    const before = anchor.left - gap - size.width;
+    const middle = anchor.top + anchor.height / 2 - size.height / 2;
+    return {
+      left:
+        after + size.width <= viewport.width - edge || before < edge
+          ? Math.min(viewport.width - size.width - edge, after)
+          : before,
+      top: Math.max(edge, Math.min(viewport.height - size.height - edge, middle)),
+    };
+  }
   const above = anchor.top - gap - size.height;
   const below = anchor.top + anchor.height + gap;
   const fitsAbove = above >= edge;

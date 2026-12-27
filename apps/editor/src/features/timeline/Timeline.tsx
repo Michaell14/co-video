@@ -1,12 +1,10 @@
 import {
   ArrowDownUp,
   AudioLines,
-  ChevronsLeftRight,
   Eye,
   EyeOff,
   Film,
   Flag,
-  FlagTriangleRight,
   Hand,
   Link2,
   Lock,
@@ -70,12 +68,15 @@ import {
   withLaneHeight,
   type SeqLevel,
 } from '../../state/ui';
+import { BOTTOM_ALREADY, clipFirst, lastTrack, NO_RANGE, TOP_ALREADY, whyNoEdit } from '../../state/why';
 import {
   IconButton,
   openContextMenu,
   Popover,
   Slider,
   TextField,
+  offProps,
+  offTip,
   tip,
   whenCut,
   Button,
@@ -84,9 +85,10 @@ import {
   isMac,
 } from '../../ui/core';
 import { useDrag } from '../../ui/dnd';
+import { CloseGap } from '../../ui/icons';
 import { handFocus } from '../../ui/layers';
 import { asTheyCame } from '../library/pool';
-import { editEntry, useCanEdit } from './access';
+import { editEntry, useCanEdit, useWhyNoEdit } from './access';
 import { canvasTheme } from './canvasTheme';
 import { shownThrough } from './compoundLook';
 import { Crumbs } from './Crumbs';
@@ -339,11 +341,11 @@ function inView(frames: number, settings: Project['settings']): string {
 }
 
 const Toolbar = memo(function Toolbar() {
-  const editable = useCanEdit();
+  const refused = useWhyNoEdit();
+  const editable = refused === null;
   const tool = useUI((s) => s.tool);
   const snapping = useUI((s) => s.snapping);
   const ripple = useUI((s) => s.rippleMode);
-  const markersFollow = useUI((s) => s.markersFollow);
   const linked = useUI((s) => s.linkedSelection);
   const ppf = useUI((s) => s.ppf);
   const held = useUI((s) => s.selectedGap);
@@ -376,7 +378,7 @@ const Toolbar = memo(function Toolbar() {
           keys="b"
           tipPlace="top"
           active={tool === 'blade'}
-          disabled={!editable}
+          off={refused}
           onClick={() => set({ tool: 'blade' })}
         >
           <Scissors />
@@ -387,7 +389,7 @@ const Toolbar = memo(function Toolbar() {
           keys="y"
           tipPlace="top"
           active={tool === 'slip'}
-          disabled={!editable}
+          off={refused}
           onClick={() => set({ tool: 'slip' })}
         >
           <MoveHorizontal />
@@ -407,7 +409,7 @@ const Toolbar = memo(function Toolbar() {
         label="Split at playhead"
         keys="mod+b"
         tipPlace="top"
-        disabled={!editable}
+        off={refused}
         onClick={() => cmd.split()}
       >
         <SquareSplitHorizontal />
@@ -416,19 +418,20 @@ const Toolbar = memo(function Toolbar() {
         label="Delete"
         keys="delete"
         tipPlace="top"
-        disabled={!editable || !hasSel}
+        off={refused ?? (!hasSel && clipFirst())}
         onClick={() => cmd.delete(false)}
       >
         <Trash2 />
       </IconButton>
       <IconButton
         label="Ripple delete"
+        hint="Delete and close the gap"
         keys="shift+delete"
         tipPlace="top"
-        disabled={!editable || !hasSel}
+        off={refused ?? (!hasSel && clipFirst())}
         onClick={() => cmd.delete(true)}
       >
-        <ChevronsLeftRight />
+        <CloseGap />
       </IconButton>
       <div className="topbar__sep" />
       <IconButton
@@ -446,19 +449,10 @@ const Toolbar = memo(function Toolbar() {
         keys="r"
         tipPlace="top"
         active={ripple}
-        disabled={!editable}
+        off={refused}
         onClick={() => set({ rippleMode: !ripple })}
       >
         <ArrowDownUp style={{ transform: 'rotate(90deg)' }} />
-      </IconButton>
-      <IconButton
-        label="Comments and markers follow ripple edits"
-        tipPlace="top"
-        active={markersFollow}
-        disabled={!editable}
-        onClick={() => set({ markersFollow: !markersFollow })}
-      >
-        <FlagTriangleRight />
       </IconButton>
       <IconButton
         label="Linked selection"
@@ -470,25 +464,13 @@ const Toolbar = memo(function Toolbar() {
         <Link2 />
       </IconButton>
       <div className="topbar__sep" />
-      <IconButton
-        label="Add marker"
-        keys="m"
-        tipPlace="top"
-        disabled={!editable}
-        onClick={() => cmd.addMarker()}
-      >
+      <IconButton label="Add marker" keys="m" tipPlace="top" off={refused} onClick={() => cmd.addMarker()}>
         <Flag />
       </IconButton>
-      <IconButton
-        label="Add text"
-        keys="t"
-        tipPlace="top"
-        disabled={!editable}
-        onClick={() => cmd.addTitle()}
-      >
+      <IconButton label="Add text" keys="t" tipPlace="top" off={refused} onClick={() => cmd.addTitle()}>
         <Type />
       </IconButton>
-      <VoiceoverButton editable={editable} />
+      <VoiceoverButton refused={refused} />
       <div style={{ flex: 1 }} />
       <IconButton label="Zoom out" keys="minus" tipPlace="top" onClick={() => cmd.zoom(1 / 1.4)}>
         <ZoomOut />
@@ -517,31 +499,31 @@ const Toolbar = memo(function Toolbar() {
 });
 
 const TrackAdder = memo(function TrackAdder() {
-  const editable = useCanEdit();
+  const refused = useWhyNoEdit();
   return (
     <div className="tl__adder">
-      <button
-        type="button"
-        className="btn btn--ghost btn--sm"
+      <Button
+        size="sm"
+        variant="ghost"
         aria-label="Add video track"
-        disabled={!editable}
+        off={refused}
         onClick={() => cmd.addTrack('video')}
         {...tip('Add video track')}
       >
         <Plus />
         <Film />
-      </button>
-      <button
-        type="button"
-        className="btn btn--ghost btn--sm"
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
         aria-label="Add audio track"
-        disabled={!editable}
+        off={refused}
         onClick={() => cmd.addTrack('audio')}
         {...tip('Add audio track')}
       >
         <Plus />
         <AudioLines />
-      </button>
+      </Button>
     </div>
   );
 });
@@ -795,7 +777,7 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
         const at = markers.some((m) => m.frame === snapped) ? frameAt(e.clientX, false) : snapped;
         // A range is marked to play it or to go to its ends, which anyone may. The rest changes
         // the project.
-        const edit = editEntry(session.canEdit);
+        const edit = editEntry(whyNoEdit(session.getMeta()));
         // What is marked and played here is the timeline, also behind an open source monitor.
         openContextMenu(e, [
           marker ? edit({ label: 'Edit marker…', onSelect: () => editMarker(marker.id) }) : null,
@@ -816,8 +798,8 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
           {
             label: 'Clear in and out',
             keys: shortcutOf('clear-range'),
+            off: !range && NO_RANGE,
             onSelect: () => cmd.clearRange('line'),
-            disabled: !range,
           },
           { label: 'Go to in', keys: shortcutOf('go-in'), onSelect: () => cmd.goToRange('in', 'line') },
           { label: 'Go to out', keys: shortcutOf('go-out'), onSelect: () => cmd.goToRange('out', 'line') },
@@ -1130,7 +1112,8 @@ interface TrackHeaderProps {
 
 const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeaderProps) {
   const session = useSession();
-  const editable = useCanEdit();
+  const refused = useWhyNoEdit();
+  const editable = refused === null;
   const player = usePlayer();
   const t = lane.track;
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -1189,17 +1172,17 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
         // Picture tracks stack upwards and sound tracks are listed downwards.
         const [up, down] = t.kind === 'video' ? ([1, -1] as const) : ([-1, 1] as const);
         const move = (dir: 1 | -1) => commit(moveTrack(session.store.get(), t.id, dir));
-        const edit = editEntry(session.canEdit);
+        const edit = editEntry(whyNoEdit(session.getMeta()));
         openContextMenu(e, [
           edit({ label: 'Rename', onSelect: () => setRenaming(t.name || label) }),
           edit({
             label: 'Move up',
-            disabled: !list[idx + up],
+            off: !list[idx + up] && TOP_ALREADY,
             onSelect: () => move(up),
           }),
           edit({
             label: 'Move down',
-            disabled: !list[idx + down],
+            off: !list[idx + down] && BOTTOM_ALREADY,
             onSelect: () => move(down),
           }),
           'separator',
@@ -1222,7 +1205,7 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
           edit({
             label: 'Delete track',
             danger: true,
-            disabled: list.length <= 1,
+            off: list.length <= 1 && lastTrack(t.kind),
             onSelect: () => cmd.removeTrack(t.id),
           }),
         ]);
@@ -1270,7 +1253,7 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
             small
             label={t.hidden ? 'Show track' : 'Hide track'}
             active={t.hidden}
-            disabled={!editable}
+            off={refused}
             onClick={() => update({ hidden: !t.hidden })}
           >
             {t.hidden ? <EyeOff /> : <Eye />}
@@ -1282,7 +1265,7 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
               label={t.muted ? 'Unmute track' : 'Mute track'}
               active={t.muted}
               className={cx(t.muted && 'th__mute--on')}
-              disabled={!editable}
+              off={refused}
               onClick={() => update({ muted: !t.muted })}
             >
               {t.muted ? <VolumeX /> : <Volume2 />}
@@ -1290,11 +1273,11 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
             <button
               type="button"
               className={cx('th__solo', t.solo && 'th__solo--on')}
-              disabled={!editable}
               onClick={() => update({ solo: !t.solo })}
               aria-label="Solo track"
               aria-pressed={t.solo}
-              {...tip('Solo track')}
+              {...tip(refused ? offTip('Solo track', refused) : 'Solo track')}
+              {...(refused && offProps(refused))}
             >
               S
             </button>
@@ -1304,7 +1287,7 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
           small
           label={t.locked ? 'Unlock track' : 'Lock track'}
           active={t.locked}
-          disabled={!editable}
+          off={refused}
           onClick={() => update({ locked: !t.locked })}
         >
           {t.locked ? <Lock /> : <LockOpen />}
@@ -1394,7 +1377,7 @@ const Scrollbar = memo(function Scrollbar({ width, end }: { width: number; end: 
 });
 
 /** Starts and stops a voiceover take; while recording it shows the running time and input level. */
-function VoiceoverButton({ editable }: { editable: boolean }) {
+function VoiceoverButton({ refused }: { refused: string | null }) {
   const recording = useUI((s) => s.recording);
   const [, tick] = useState(0);
   const level = useRef<HTMLElement | null>(null);
@@ -1419,7 +1402,7 @@ function VoiceoverButton({ editable }: { editable: boolean }) {
         label="Record voiceover"
         keys="shift+r"
         tipPlace="top"
-        disabled={!editable}
+        off={refused}
         onClick={() => void cmd.toggleVoiceover()}
       >
         <Mic />

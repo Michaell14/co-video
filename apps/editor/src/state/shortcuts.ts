@@ -831,7 +831,7 @@ export const COMMANDS: Command[] = [
   },
   {
     id: 'markers-follow',
-    title: 'Toggle comments and markers follow ripple edits',
+    title: 'Toggle markers and comments follow ripple edits',
     group: 'Markers',
     run: () => cmd.toggleMarkersFollow(),
   },
@@ -887,9 +887,16 @@ export const COMMANDS: Command[] = [
   },
   {
     id: 'reveal-in-pool',
-    title: 'Reveal in media pool',
+    title: 'Show in the library',
     group: 'View',
     run: () => cmd.revealInPool(),
+  },
+  {
+    id: 'full-screen',
+    title: 'Picture on the full screen',
+    group: 'View',
+    keys: ['mod+shift+f'],
+    run: () => cmd.toggleFullScreen(),
   },
   {
     id: 'ws-edit',

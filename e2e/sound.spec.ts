@@ -1,7 +1,7 @@
 /** Sound by hand and by keyboard: crossfades, the master strip, ducking and the volume line of a track. */
 import { expect, test, type Page } from '@playwright/test';
 import { inPage, localProject, problems } from './compound-stage';
-import { importFixtures, trackErrors } from './helpers';
+import { importFixtures, submenu, trackErrors } from './helpers';
 import { joins, owner } from './people';
 import { beat, importSounds, layOut, talk } from './sound-stage';
 
@@ -464,7 +464,8 @@ test.describe('music that goes down while somebody speaks', () => {
     await select(page, ['music']);
     await music.focus();
     await page.keyboard.press('ContextMenu');
-    await page.getByRole('menuitem', { name: 'Lower while somebody speaks' }).press('Enter');
+    await page.getByRole('menuitem', { name: 'Sound', exact: true }).press('Enter');
+    await page.getByRole('menuitemcheckbox', { name: 'Lower while somebody speaks' }).press('Enter');
     // The drawer is open at the question, in view, with the keyboard on the first tick.
     await expect(toast(page, 'Tick the tracks somebody speaks on.')).toBeVisible();
     await expect(drawer(page)).toHaveAccessibleName('EQ, compressor and ducking for A2');
@@ -524,13 +525,16 @@ test.describe('music that goes down while somebody speaks', () => {
     ]);
     // On the clip of the one who speaks it is about the music, and says so.
     await lying(page, 'voice').click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Lower the music while this is speaking' }).click();
+    const entry = page.getByRole('menuitemcheckbox', { name: 'Lower the music while this is speaking' });
+    await submenu(page, 'Sound');
+    await entry.click();
     const done = toast(page, 'A2 goes down while somebody speaks on A1.');
     await expect(done).toBeVisible();
     expect((await tracks(page)).a2.duck.enabled).toBe(true);
     await lying(page, 'voice').click({ button: 'right' });
-    const entry = page.getByRole('menuitem', { name: 'Lower the music while this is speaking' });
-    await expect(entry.locator('.menu-item__check svg')).toBeVisible();
+    await submenu(page, 'Sound');
+    await expect(entry).toBeChecked();
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
 
     // The row of the music says what has come of it, and leads to where it is set.

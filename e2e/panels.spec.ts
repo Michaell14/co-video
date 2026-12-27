@@ -217,11 +217,11 @@ test.describe('inspector', () => {
 
     await seek(page, 30);
     const depth = await undoDepth(page);
-    const checked = page.locator('[role="menuitem"]:has(.menu-item__check svg)');
+    const checked = page.getByRole('menuitemradio', { checked: true });
     await diamond.click({ button: 'right' });
     await expect(page.getByRole('menu')).toContainText('From this keyframe to the next');
     await expect(checked).toHaveText('Ease in-out');
-    await page.getByRole('menuitem', { name: 'Linear' }).click();
+    await page.getByRole('menuitemradio', { name: 'Linear' }).click();
     expect(await easings()).toEqual([
       ['linear', 'easeInOut'],
       ['linear', 'easeInOut'],
@@ -234,14 +234,14 @@ test.describe('inspector', () => {
     await seek(page, 30);
     await diamond.click({ button: 'right' });
     await expect(checked).toHaveText('Linear');
-    await page.getByRole('menuitem', { name: 'Hold' }).click();
+    await page.getByRole('menuitemradio', { name: 'Hold' }).click();
     await seek(page, 59);
     expect(Number(await x.inputValue())).toBe(0);
 
     // Away from a keyframe there is nothing to set, and clearing is still on offer.
     await diamond.click({ button: 'right' });
     await expect(page.getByRole('menu')).toContainText('No keyframe at the playhead');
-    await expect(page.getByRole('menuitem', { name: 'Linear' })).toBeDisabled();
+    await expect(page.getByRole('menuitemradio', { name: 'Linear' })).toBeDisabled();
     await expect(page.getByRole('menuitem', { name: 'Clear all keyframes' })).toBeEnabled();
     await page.keyboard.press('Escape');
 
@@ -1496,7 +1496,7 @@ test.describe('colour', () => {
     await expect.poll(() => page.evaluate(() => (window as any).reads.count)).toBeGreaterThan(read);
     // And a scope that is switched on is drawn from the frame that is held.
     await page.getByRole('button', { name: 'Choose scopes' }).click();
-    await page.getByRole('menuitem', { name: 'Histogram' }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Histogram' }).click();
     const histogram = page.locator('.scope[data-kind="histogram"] canvas');
     await expect
       .poll(() =>

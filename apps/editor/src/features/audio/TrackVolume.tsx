@@ -10,6 +10,7 @@ import { cmd } from '../../state/commands';
 import { beginGesture, commit } from '../../state/props';
 import { pointAt, pointBeside, volumeAt, volumeSetAt } from '../../state/trackPoints';
 import { useUI } from '../../state/ui';
+import { NO_POINT_AFTER, NO_POINT_BEFORE, NO_POINTS } from '../../state/why';
 import { NumberField, openContextMenu, tip, type MenuEntry } from '../../ui/core';
 import { DB_MAX, DB_MIN, Fader, placeFader } from './Fader';
 
@@ -112,19 +113,19 @@ export function TrackVolume({
       'separator',
       {
         label: 'Previous volume point',
-        disabled: none(-1),
+        off: none(-1) && NO_POINT_BEFORE,
         onSelect: () => cmd.stepVolumePoint(track.id, -1),
       },
       {
         label: 'Next volume point',
-        disabled: none(1),
+        off: none(1) && NO_POINT_AFTER,
         onSelect: () => cmd.stepVolumePoint(track.id, 1),
       },
       'separator',
       {
         label: 'Remove all volume points',
         danger: true,
-        disabled: !t.volumeKeys?.length,
+        off: !t.volumeKeys?.length && NO_POINTS,
         onSelect: () => cmd.clearVolumePoints(track.id),
       },
     ];

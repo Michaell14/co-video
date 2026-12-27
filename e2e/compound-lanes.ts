@@ -1,7 +1,7 @@
 import { expect, type Browser, type Locator, type Page } from '@playwright/test';
 import { MAIN, viewOf, type Clip, type ID, type Project } from '../packages/core/src/index';
 import { inPage, root, seek, watchToasts } from './compound-stage';
-import { noReloads } from './helpers';
+import { menuEntry, noReloads } from './helpers';
 
 /** What the browser tests of compound clips on the lanes and in the media pool share, beside `compound-stage`. */
 
@@ -81,8 +81,7 @@ export const cardOf = (page: Page, name: string): Locator =>
   page.locator(`.pool .compound[aria-label="${name}, compound clip"]`);
 
 /** An entry of the menu that is open. */
-export const entry = (page: Page, label: string | RegExp): Locator =>
-  page.getByRole('menuitem', { name: label });
+export const entry = (page: Page, label: string | RegExp): Locator => menuEntry(page, label);
 
 /** A place on the lanes: a frame of the open timeline, on the track `v1`, `a1` and so on. */
 export async function at(page: Page, frame: number, track: string): Promise<{ x: number; y: number }> {

@@ -105,17 +105,15 @@ export const CompoundCard = memo(function CompoundCard({
         onPick(seq);
         const card = e.currentTarget;
         openContextMenu(e, [
-          !open && { label: 'Open', icon: <FolderOpen />, onSelect: () => cmd.openSequence(seq) },
+          !open && { label: 'Open', onSelect: () => cmd.openSequence(seq) },
           mayEdit && {
             label: 'Add at the playhead',
-            icon: <Plus />,
             onSelect: () => cmd.addCompound(seq),
           },
           mayEdit && 'separator',
-          mayEdit && { label: 'Rename…', icon: <Pencil />, onSelect: () => renameCompound(seq) },
+          mayEdit && { label: 'Rename…', onSelect: () => renameCompound(seq) },
           mayEdit && {
             label: 'Duplicate',
-            icon: <CopyPlus />,
             onSelect: () => {
               const copy = cmd.duplicateSequence(seq);
               if (copy) onCopied(copy);
@@ -125,7 +123,6 @@ export const CompoundCard = memo(function CompoundCard({
           mayEdit && {
             // It asks first when a clip shows it, be that one inside another that is not used itself.
             label: usesOf(session.store.get(), seq, session.store.hiddenClips()) ? 'Delete…' : 'Delete',
-            icon: <Trash2 />,
             danger: true,
             onSelect: () => void removeCompound(seq, card),
           },

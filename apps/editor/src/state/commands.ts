@@ -1206,6 +1206,14 @@ export const cmd = {
     if (to !== null) goTo(to);
     else if (!ui().selection.length) toast('Select a clip to step through its keyframes.', 'info');
   },
+  /** The picture that is seen, the film's or that of the open file, on the whole screen and back. */
+  toggleFullScreen(): void {
+    if (document.fullscreenElement) return void document.exitFullscreen();
+    const stage = document.querySelector(openFile() ? '.source__stage' : '.viewer__stage');
+    const refused = () => toast('This browser does not show the picture on the full screen.', 'info');
+    if (stage && document.fullscreenEnabled) void stage.requestFullscreen().catch(refused);
+    else refused();
+  },
   toggleLoop(): void {
     const p = seenPlayer();
     if (p) p.setLoop(!p.getState().loop);
@@ -2180,8 +2188,8 @@ export const cmd = {
     // Run from the palette there is no switch to look at, so the command says which way it now is.
     toast(
       follow
-        ? 'Comments and markers follow ripple edits.'
-        : 'Comments and markers stay where they are through ripple edits.',
+        ? 'Markers and comments follow ripple edits.'
+        : 'Markers and comments stay where they are through ripple edits.',
     );
   },
 

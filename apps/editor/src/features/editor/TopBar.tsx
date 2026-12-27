@@ -1,27 +1,13 @@
 import {
-  BookOpen,
-  Camera,
   Download,
-  FileDown,
-  FileUp,
-  FolderInput,
-  History,
-  Keyboard,
-  ListOrdered,
-  LogOut,
   Menu,
   MessageSquare,
   Palette,
   Redo2,
-  Replace,
   Scissors,
-  Search,
-  Settings2,
   Share2,
-  SlidersHorizontal,
+  SlidersVertical,
   SquarePen,
-  Subtitles,
-  Trash2,
   Undo2,
 } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -48,6 +34,15 @@ import { cmd } from '../../state/commands';
 import { onlyCompound } from '../../state/sequences';
 import { COMMANDS } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
+import {
+  ATTRIBUTES_FIRST,
+  clipFirst,
+  COMPOUND_FIRST,
+  NO_COMPOUND_OPEN,
+  NOTHING_TO_REDO,
+  NOTHING_TO_UNDO,
+  whyNoEdit,
+} from '../../state/why';
 import { Button, IconButton, MenuButton, Segmented, tip, type MenuEntry } from '../../ui/core';
 import { usingKeyboard } from '../../ui/layers';
 import { inside, openedBy } from '../collab/place';
@@ -74,16 +69,17 @@ const ACCESS: Record<Role, string> = {
 
 /**
  * A menu entry for a command of the catalogue: it carries the name and the key the shortcut sheet
- * and the palette show for it.
+ * and the palette show for it. `off` is why it cannot be chosen now.
  */
-function command(id: string, more: { disabled?: boolean } = {}): MenuEntry {
+function command(id: string, off?: string | false): MenuEntry {
   const c = COMMANDS.find((entry) => entry.id === id);
-  return c && { label: c.title, keys: c.keys?.[0], onSelect: c.run, ...more };
+  return c && { label: c.title, keys: c.keys?.[0], off, onSelect: c.run };
 }
 
 export function TopBar() {
   const session = useSession();
   const meta = useSessionMeta();
+  const refused = whyNoEdit(meta);
   const server = useServerName();
   const settings = useProject((p) => p.settings);
   const { canUndo, canRedo } = useUndoState();
@@ -220,69 +216,59 @@ export function TopBar() {
           className="icon-btn"
           label="Menu"
           items={[
-            { heading: 'File' },
             {
               label: 'Import media…',
-              icon: <FolderInput />,
               keys: 'mod+i',
               onSelect: () => void cmd.importMedia(),
             },
             {
               label: 'Export…',
-              icon: <Download />,
               keys: 'mod+e',
               onSelect: () => set({ dialog: 'export' }),
             },
             {
               label: 'Export frame as PNG',
-              icon: <Camera />,
               keys: 'mod+shift+e',
               onSelect: () => void cmd.captureStill(),
             },
-            { label: 'Export captions (.srt)', icon: <Subtitles />, onSelect: () => cmd.exportSubtitles() },
-            { label: 'Export edit list (.edl)', icon: <ListOrdered />, onSelect: () => cmd.exportEdl() },
+            { label: 'Export captions (.srt)', onSelect: () => cmd.exportSubtitles() },
+            { label: 'Export edit list (.edl)', onSelect: () => cmd.exportEdl() },
             'separator',
             {
               label: 'Save project file',
-              icon: <FileDown />,
               keys: 'mod+s',
               onSelect: () => cmd.saveProjectFile(),
             },
             {
               label: 'Open project file…',
-              icon: <FileUp />,
               keys: 'mod+o',
               onSelect: () => void cmd.openProjectFile(),
             },
             {
               label: 'Replace with project file…',
-              icon: <Replace />,
-              disabled: !session.canEdit,
+              off: refused,
               onSelect: () => void cmd.replaceWithProjectFile(),
             },
-            { label: 'Version history…', icon: <History />, onSelect: () => set({ dialog: 'versions' }) },
+            { label: 'Version history…', onSelect: () => set({ dialog: 'versions' }) },
             'separator',
-            { label: 'Project settings…', icon: <Settings2 />, onSelect: () => set({ dialog: 'project' }) },
-            { label: 'Guide', icon: <BookOpen />, onSelect: () => openGuide() },
+            { label: 'Project settings…', onSelect: () => set({ dialog: 'project' }) },
+            { label: 'Guide', onSelect: () => openGuide() },
             {
               label: 'Keyboard shortcuts',
-              icon: <Keyboard />,
               keys: 'shift+slash',
               onSelect: () => set({ dialog: 'shortcuts' }),
             },
             {
               label: 'Command palette',
-              icon: <Search />,
               keys: 'mod+k',
               onSelect: () => set({ dialog: 'palette' }),
             },
             'separator',
-            { label: 'Back to projects', icon: <LogOut />, onSelect: () => navigate(null) },
+            { label: 'Back to projects', onSelect: () => navigate(null) },
             // The same question the project's card asks, and asked by that card: the project is
             // left first (see `askToDeleteForEveryone`).
             owned && {
               label: 'Delete for everyone…',
-              icon: <Trash2 />,
               danger: true,
               onSelect: () => {
                 askToDeleteForEveryone(session.id);
@@ -336,7 +322,7 @@ export function TopBar() {
         <IconButton
           label="Undo"
           keys="mod+z"
-          disabled={!canUndo || !session.canEdit}
+          off={refused ?? (!canUndo && NOTHING_TO_UNDO)}
           onClick={() => cmd.undo()}
         >
           <Undo2 />
@@ -344,7 +330,7 @@ export function TopBar() {
         <IconButton
           label="Redo"
           keys="mod+shift+z"
-          disabled={!canRedo || !session.canEdit}
+          off={refused ?? (!canRedo && NOTHING_TO_REDO)}
           onClick={() => cmd.redo()}
         >
           <Redo2 />
@@ -355,37 +341,50 @@ export function TopBar() {
           className="icon-btn"
           label="Edit commands"
           items={[
-            { heading: 'Select' },
-            command('select-under'),
-            command('select-next'),
-            command('select-prev'),
-            { heading: 'Paste' },
-            command('choose-attrs', { disabled: !attributes }),
-            command('paste-grade', { disabled: !attributes?.look }),
-            command('paste-look', { disabled: !attributes?.look }),
-            command('paste-effects', { disabled: !attributes?.look }),
-            command('paste-transform', { disabled: !attributes?.look }),
-            command('paste-sound', { disabled: !attributes?.sound }),
-            { heading: 'Mark' },
-            command('mark-clip'),
-            command('go-in'),
-            command('go-out'),
             {
-              label: 'Comments and markers follow ripple edits',
+              label: 'Select',
+              items: [command('select-under'), command('select-next'), command('select-prev')],
+            },
+            {
+              label: 'Paste part',
+              off: refused,
+              items: [
+                command('choose-attrs', !attributes && ATTRIBUTES_FIRST),
+                command('paste-grade', !attributes?.look && ATTRIBUTES_FIRST),
+                command('paste-look', !attributes?.look && ATTRIBUTES_FIRST),
+                command('paste-effects', !attributes?.look && ATTRIBUTES_FIRST),
+                command('paste-transform', !attributes?.look && ATTRIBUTES_FIRST),
+                command('paste-sound', !attributes?.sound && ATTRIBUTES_FIRST),
+              ],
+            },
+            { label: 'Mark', items: [command('mark-clip'), command('go-in'), command('go-out')] },
+            {
+              label: 'Trim',
+              off: refused,
+              items: [
+                command('trim-edge-left'),
+                command('trim-edge-right'),
+                command('extend-edit'),
+                command('default-transition'),
+              ],
+            },
+            {
+              label: 'Compound clip',
+              items: [
+                command('make-compound', refused ?? (!selected && clipFirst())),
+                command('open-compound', !compound && COMPOUND_FIRST),
+                command('back-to-parent', !isInside && NO_COMPOUND_OPEN),
+                command('make-independent', refused ?? (!compound && COMPOUND_FIRST)),
+                command('take-apart', refused ?? (!compound && COMPOUND_FIRST)),
+              ],
+            },
+            'separator',
+            {
+              label: 'Markers and comments follow ripple edits',
               checked: markersFollow,
+              off: refused,
               onSelect: () => cmd.toggleMarkersFollow(),
             },
-            { heading: 'Trim' },
-            command('trim-edge-left'),
-            command('trim-edge-right'),
-            command('extend-edit'),
-            command('default-transition'),
-            { heading: 'Compound clip' },
-            command('make-compound', { disabled: !selected }),
-            command('open-compound', { disabled: !compound }),
-            command('back-to-parent', { disabled: !isInside }),
-            command('make-independent', { disabled: !compound }),
-            command('take-apart', { disabled: !compound }),
           ]}
         >
           <SquarePen />
@@ -403,7 +402,7 @@ export function TopBar() {
             {
               value: 'audio',
               label: 'Audio',
-              icon: <SlidersHorizontal />,
+              icon: <SlidersVertical />,
               tip: 'Audio workspace',
               keys: 'shift+3',
             },

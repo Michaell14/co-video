@@ -14,6 +14,7 @@ import {
   type Clip,
   type Edit,
   type EffectDef,
+  type FitMode,
   type ID,
   type Project,
 } from '@tandem/core';
@@ -242,7 +243,7 @@ export function pictureCommands(shared: Shared) {
      * Another way to fit, for the selected videos and pictures, or with nothing selected for the one a
      * look would go on, which is selected with it. A compound clip has the size of the frame.
      */
-    fitSelected(fit: 'contain' | Filling): void {
+    fitSelected(fit: FitMode): void {
       editing((s, p) => {
         const { selection } = ui();
         const under = selection.length ? null : lookTargets(p, [], shared.frame());

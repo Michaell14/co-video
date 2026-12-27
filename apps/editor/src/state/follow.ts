@@ -63,7 +63,7 @@ export function asRipple(edits: Edit[], follow: Follow, gesture?: GestureStep, p
  * `commit` moves the review comments by the same rule. `then` is more for the same step that is
  * not the ripple's own: what goes into the room an insert made. The volume points of the audio
  * tracks always go along (see `trackKeyEdits`), the markers, the comments and the marked range not
- * while `Comments and markers follow ripple edits` is switched off. For a ripple that moved no time
+ * while `Markers and comments follow ripple edits` is switched off. For a ripple that moved no time
  * just the edits.
  */
 export function withMarkers(
