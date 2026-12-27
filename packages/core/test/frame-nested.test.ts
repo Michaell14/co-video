@@ -445,11 +445,16 @@ describe('a project without compound clips', () => {
             'localFrame',
             'sourceTime',
             'v',
+            'mask',
             'anim',
+            'word',
             'key',
             'backwards',
           ]);
           expect(l.key).toBe(l.clip.id);
+          // A mask without keyframes is the clip's own, and a title that is shown whole has no word.
+          expect(l.mask).toBe(l.clip.mask);
+          expect(l.word).toBeNull();
           expect(l.backwards).toBe(l.clip.reverse);
         }
       }

@@ -673,7 +673,7 @@ describe('the keys of the settings', () => {
           'stroke.enabled stroke.color stroke.width ' +
           'shadow.enabled shadow.color shadow.blur shadow.x shadow.y shadow.opacity ' +
           'bg.enabled bg.color bg.opacity bg.padX bg.padY bg.radius ' +
-          'animIn.type animIn.duration animOut.type animOut.duration',
+          'animIn.type animIn.duration animOut.type animOut.duration spoken.style spoken.color words',
       ),
     );
     expect(keys('mask', DEFAULT_MASK)).toEqual(under('mask', 'type x y w h rotation feather radius invert'));
