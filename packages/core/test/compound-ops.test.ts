@@ -849,6 +849,10 @@ describe('exports that cannot show a compound clip', () => {
     expect(edlLeftOut(loose)).toBe(2);
     const off = applyEdits(loose, [{ op: 'updateClip', id: ids[0], patch: { enabled: false } }]);
     expect(edlLeftOut(off)).toBe(1);
+    // Nor is a picture on a hidden track; the sound that was linked to it is still heard.
+    const track = loose.clips[ids[0]].trackId;
+    const hidden = applyEdits(loose, [{ op: 'updateTrack', id: track, patch: { hidden: true } }]);
+    expect(edlLeftOut(hidden)).toBe(1);
     expect(edlNotice(put(stage(), clip('plain', 'video', 'v1', 0, 30)))).toBeNull();
   });
 

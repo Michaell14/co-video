@@ -29,13 +29,13 @@ function reelName(name: string): string {
 }
 
 /**
- * How many compound clips of the timeline `p` shows an EDL leaves out: those that are enabled, a
- * picture and the sound linked to it counting as one.
+ * How many compound clips of the timeline `p` shows an EDL leaves out: those that are enabled and
+ * not on a hidden track, a picture and the sound linked to it counting as one.
  */
 export function edlLeftOut(p: Project): number {
   const seen = new Set<string>();
   for (const c of Object.values(p.clips)) {
-    if (c.seqId == null || !c.enabled) continue;
+    if (c.seqId == null || !c.enabled || p.tracks[c.trackId]?.hidden) continue;
     seen.add(c.linkId ? `link:${c.linkId}:${c.seqId}` : `clip:${c.id}`);
   }
   return seen.size;
