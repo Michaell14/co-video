@@ -93,6 +93,7 @@ import {
 import { partsInWords } from '../../state/attributes';
 import { cmd, effectiveSelection, revealFrame, withMarkers } from '../../state/commands';
 import { refusalNotice } from '../../state/access';
+import { withCaptions } from '../../state/captionRipple';
 import {
   edgeCuts,
   edgeRange,
@@ -1083,10 +1084,11 @@ export function Lanes({ lanes, height, width, live }: Props) {
     const earliest = Math.min(...placements.map((m) => m.start));
     const by = landing.at === null ? 0 : landing.at - earliest;
     const goes = landing.placed?.find((m) => m.id === anchor.id)?.trackId ?? onto;
+    const shown = withCaptions(p, landing.edits, landing.spans);
     return {
       landing,
       // The lane of a new track shows for as long as the pointer is out there.
-      preview: extra ? [...extra.edits, ...landing.edits] : landing.edits,
+      preview: extra ? [...extra.edits, ...shown] : shown,
       // The track is only created if something actually landed on it, and a drop that finds no room
       // leaves nothing behind.
       commit: landing.refused
@@ -1418,7 +1420,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
           head: d.restore,
         });
         d.delta = clamp(Math.round(delta + s.adjust), range.min, range.max);
-        const edits = trimClips(p, d.ids, d.edge, d.delta, d.ripple);
+        const trimmed = trimClips(p, d.ids, d.edge, d.delta, d.ripple);
+        const edits = d.ripple ? withCaptions(p, trimmed, trimSpans(p, d.ids, d.edge, d.delta)) : trimmed;
         setPreview(edits, s.line);
         // Show the frame being cut to, like a trim monitor.
         const pv = ui().preview ?? p;
@@ -1719,6 +1722,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
           const held = d.ripple && delta === 0 && d.wanted !== 0;
           const refused = held ? rippleTrim(p, d.ids, d.edge, d.wanted).refused : null;
           if (refused) toast(refused);
+          if (d.ripple) cmd.sayCaptionsGone(p);
           cmd.offerToClose(p);
         }
         if (!elsewhere && !d.roll) session.player?.seek(d.restore);

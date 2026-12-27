@@ -12,11 +12,12 @@ import {
   secondsToFrames,
   trackLabel,
   withLinked,
+  type Clip,
   type Edit,
   type ID,
   type Project,
 } from '@tandem/core';
-import type { Rippled } from '../../state/edits';
+import { isCaptionTrack, type Rippled } from '../../state/edits';
 import type { Black } from './black';
 
 /** Seconds: how long the sound takes to go when it is ended with the picture, where there is room for it. */
@@ -27,10 +28,16 @@ const nameOf = (p: Project, trackId: ID): string => {
   return track.name || trackLabel(p, track);
 };
 
+/** Without the captions that go along by themselves (see `withCaptions`), and are no picture that fills a hole. */
+function withoutCaptions(p: Project): Project {
+  const along = (c: Clip): boolean => isCaptionTrack(p.tracks[c.trackId]) && !p.tracks[c.trackId].locked;
+  return { ...p, clips: Object.fromEntries(Object.entries(p.clips).filter(([, c]) => !along(c))) };
+}
+
 /** Close a hole: what comes after it moves up. */
 export function closeBlack(p: Project, black: Pick<Black, 'start' | 'end'>): Rippled {
   const { start, end } = black;
-  const r = rippleCloseStretch(p, start, end);
+  const r = rippleCloseStretch(withoutCaptions(p), start, end);
   return { ...r, spans: r.edits.length ? [{ from: start, by: start - end }] : [] };
 }
 

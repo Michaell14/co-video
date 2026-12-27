@@ -165,6 +165,7 @@ import {
   trimReference,
   unlocked,
 } from './edits';
+import { captionsGone } from './captionRipple';
 import { placeCues, stackCaptions } from './captions';
 import { CROSSFADE, meansCrossfade } from './crossfades';
 import * as sound from './soundCommands';
@@ -591,6 +592,7 @@ function moveEdge(delta: number | 'playhead'): void {
     else if (!r.moved) toast('That edge cannot move any further that way.', 'info');
     if (!r.edits.length) return;
     commitEdits(s, withMarkers(p, r));
+    cmd.sayCaptionsGone(p);
     cmd.offerToClose(p);
     if (delta === 'playhead') return;
     // Show the frame being cut to, as a trim by dragging does.
@@ -1090,6 +1092,14 @@ export const cmd = {
       },
     });
   },
+  /** Say how many captions went with the time an edit has just cut out. `before` is the project as it was. */
+  sayCaptionsGone(before: Project): void {
+    const s = session();
+    const gone = s ? captionsGone(before, s.store.get()) : [];
+    const chosen = new Set(ui().selection);
+    const n = gone.filter((c) => !chosen.has(c.id)).length;
+    if (n) cmd.sayWithUndo(`${count(n, 'caption')} went with what was cut out.`);
+  },
   /**
    * Offer to close the gaps that a delete or a trim has just left on the main picture track:
    * without ripple editing what follows stays where it is, and there is black in the film. `before`
@@ -1111,7 +1121,7 @@ export const cmd = {
       run: () => {
         if (session() !== s) return;
         if (s.store.looking() !== on) cmd.openSequence(on);
-        editing((s) => {
+        editing((s, open) => {
           let closed = 0;
           const refused = new Set<string>();
           // From the last to the first, each on the timeline as the one after it left it: one step.
@@ -1129,6 +1139,7 @@ export const cmd = {
             commitEdits(s, withMarkers(p, r), { merge: closed > 0 });
             closed++;
           }
+          cmd.sayCaptionsGone(open);
           if (refused.size) toast([...refused].join(' '));
           else if (!closed) toast('There is no gap there any more.', 'info');
         });
@@ -1569,6 +1580,7 @@ export const cmd = {
           return;
         }
         commitEdits(s, withMarkers(p, r));
+        cmd.sayCaptionsGone(p);
       } else {
         s.store.commit(deleteClips(p, ids));
         cmd.offerToClose(p);
@@ -1719,6 +1731,7 @@ export const cmd = {
       }
       if (!r.edits.length) return;
       commitEdits(s, withMarkers(p, r));
+      cmd.sayCaptionsGone(p);
       // The cut the trim was made at: where the trimmed clips begin now.
       const after = s.store.get();
       if (edge === 'start') cmd.seek(Math.min(...ids.filter(under).map((id) => after.clips[id].start)));
@@ -1728,8 +1741,10 @@ export const cmd = {
     editing((s, p) => {
       const r = closeGapAt(p, frame());
       if (r.refused) toast(r.refused);
-      else if (r.edits.length) commitEdits(s, withMarkers(p, r));
-      else toast('There is no gap under the playhead to close.', 'info');
+      else if (r.edits.length) {
+        commitEdits(s, withMarkers(p, r));
+        cmd.sayCaptionsGone(p);
+      } else toast('There is no gap under the playhead to close.', 'info');
     });
   },
   /** Close the gap under `at` on one track; the other tracks follow where they can. */
@@ -1741,7 +1756,10 @@ export const cmd = {
       }
       const r = closeGapOn(p, trackId, at);
       if (r.refused) toast(r.refused);
-      else if (r.edits.length) commitEdits(s, withMarkers(p, r));
+      else if (r.edits.length) {
+        commitEdits(s, withMarkers(p, r));
+        cmd.sayCaptionsGone(p);
+      }
     });
   },
   /**
@@ -1904,6 +1922,7 @@ export const cmd = {
       const r = durationEdits(p, groups, frames, ui().rippleMode);
       if (r.edits.length) {
         commitEdits(s, withMarkers(p, r));
+        cmd.sayCaptionsGone(p);
         cmd.offerToClose(p);
       }
       if (r.refused) toast(r.refused);

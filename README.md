@@ -223,7 +223,9 @@ at the same time.
   lower thirds are not subtitles). Captions stand where a phone leaves room for them, and one of two
   lines grows upwards. A file may be in UTF-8, UTF-16 or older letters, and captions that are shown
   at the same time stand above one another, each on a track of its own. Colours, italics and places
-  that a file gives its captions are left out
+  that a file gives its captions are left out. They stay on the shots they are written to: a cut that
+  closes takes along those it leaves nothing of, and says how many, and a shot at another speed with
+  ripple editing on shows them for as long as its words take
 - 18 blend modes, rectangular and elliptical masks with feathering, on-canvas transform handles
 - **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
   the selected clips, with what is linked to them, into one clip: a picture, a sound, or the two
