@@ -426,15 +426,27 @@ const lookOf = (c: Clip): string =>
   JSON.stringify({ ...c, ...PLACE, text: c.text && { ...c.text, animIn: null, animOut: null } });
 
 /**
+ * Whether two files of sound are made to run into one another: somebody has put a crossfade between
+ * them, and a hole there would leave the one with nothing to go over into.
+ */
+const runsInto = (p: Project, a: Clip, b: Clip): boolean =>
+  b.transIn !== null &&
+  [a, b].every((c) => c.type === 'audio' && c.enabled && p.assets[c.assetId ?? '']?.hasVideo === false);
+
+/**
  * Whether `b` goes on where `a` ends, as the second half does of a clip that was cut in two. Of a
- * sound its file says so, however loud either half is, since that is what music is cut for.
+ * sound its file says so, however loud either half is, since that is what music is cut for. Two
+ * different songs do when there is a crossfade between them; where they only touch, the second is
+ * another thing that begins there.
  *
  * Linked clips go with their partners and are never asked about here. Nor is a film that has sound:
  * its picture and its sound may be unlinked, and still lie on two tracks and belong together.
  */
 function goesOn(p: Project, a: Clip, b: Clip): boolean {
-  if (clipEnd(a) !== b.start || a.type !== b.type || a.assetId !== b.assetId) return false;
+  if (clipEnd(a) !== b.start || a.type !== b.type) return false;
   if (a.linkId || b.linkId || a.seqId != null || b.seqId != null) return false;
+  if (runsInto(p, a, b)) return true;
+  if (a.assetId !== b.assetId) return false;
   if (!hasSourceTime(a.type)) return a.text?.content === b.text?.content && lookOf(a) === lookOf(b);
   const file = a.assetId ? p.assets[a.assetId] : undefined;
   if (!file || (file.hasVideo && file.hasAudio) || a.speed !== b.speed || a.reverse !== b.reverse)
@@ -445,7 +457,7 @@ function goesOn(p: Project, a: Clip, b: Clip): boolean {
 
 /**
  * The clips of a track that go on in one another (see `goesOn`) and together lie across `frame`: a
- * song that was cut into pieces and is heard all through. None where a single clip lies there.
+ * song that was cut into pieces and is heard all through, or songs with crossfades between them. None where a single clip lies there.
  */
 function piecesAcross(p: Project, trackId: ID, frame: number): Clip[] {
   const list = clipsOnTrack(p, trackId);
@@ -498,7 +510,8 @@ export interface InsertedInto {
  *
  * So does one that lies there in pieces which go on in one another, also when one of its cuts is at
  * the frame: a cut through every track goes through the music as well, and what is then put in
- * between the shots there is not to tear a hole into it. And so does the music that begins with the
+ * between the shots there is not to tear a hole into it. Two songs with a crossfade between them are
+ * such pieces too. And so does the music that begins with the
  * film when something is put before the first shot (see `playsOnOver`).
  */
 export function insertedInto(

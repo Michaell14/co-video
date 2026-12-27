@@ -9,6 +9,7 @@ import {
   makeClip,
   makeTrack,
   openGap,
+  rippleTrim,
   setTransition,
   sourceTimeAt,
   splitClips,
@@ -204,6 +205,62 @@ describe('room for something that is put in', () => {
       }
     });
 
+    /** Two songs that touch at frame 60, with a crossfade between them unless there is `none`. */
+    const medley = (fade: 'none' | 'crossfade', ...more: Edit[]): Project => {
+      const p = songs(...shots, ['music', 'a2', 0, 60], ['next', 'a2', 60, 240]);
+      const files = ['next', 'film'].map((id): Edit => ({
+        op: 'addAsset',
+        asset: { ...p.assets.song, id, ...(id === 'film' ? { kind: 'video', hasVideo: true } : {}) },
+      }));
+      const other = applyEdits(p, [
+        ...files,
+        { op: 'updateClip', id: 'next', patch: { assetId: 'next', sourceIn: 5 } },
+        ...more,
+      ]);
+      if (fade === 'none') return other;
+      return applyEdits(
+        other,
+        setTransition(other, 'next', 'in', { type: 'crossfade', duration: 12, params: {} }),
+      );
+    };
+
+    it('leaves two songs together that have a crossfade between them, and parts two that only touch', () => {
+      const p = medley('crossfade');
+      expect(p.clips.next.transIn?.duration).toBe(12);
+      for (const frame of [60, 50, 70]) {
+        const after = open(p, frame, ['v1']);
+        expect(row(after, 'a2')).toEqual(['music 0-60', 'next 60-240']);
+        expect(after.clips.next).toBe(p.clips.next);
+      }
+      const { behind, whole } = insertedInto(p, Object.keys(TRACKS), 60, ['v1']);
+      expect(whole.map((c) => c.id)).toEqual(['music', 'next']);
+      expect(behind.map((c) => c.id)).not.toContain('next');
+      expect(row(open(medley('none'), 60, ['v1']), 'a2')).toEqual(['music 0-60', 'next 120-300']);
+      // Something laid down on their own track goes in between all the same.
+      expect(row(open(p, 60, ['a2']), 'a2')).toEqual(['music 0-60', 'next 120-300']);
+    });
+
+    it('parts two sounds with a crossfade that a picture belongs to, or of which one is switched off', () => {
+      const moved = ['music 0-60', 'next 120-300'];
+      const change = (patch: Partial<Clip>): Edit => ({ op: 'updateClip', id: 'next', patch });
+      for (const patch of [{ assetId: 'film' }, { linkId: '2' }, { enabled: false }])
+        expect(row(open(medley('crossfade', change(patch)), 60, ['v1']), 'a2')).toEqual(moved);
+    });
+
+    it('keeps the crossfade between two songs when a shot over them is made longer', () => {
+      const at60 = (id: ID): Edit => ({ op: 'updateClip', id, patch: { start: 60 } });
+      const p = medley(
+        'crossfade',
+        { op: 'removeClip', id: 'one-s' },
+        { op: 'updateClip', id: 'one', patch: { duration: 60 } },
+        at60('two'),
+        at60('two-s'),
+      );
+      const after = applyEdits(p, rippleTrim(p, ['one'], 'end', 20).edits);
+      expect(row(after, 'v1')).toEqual(['one 0-80', 'two 80-200']);
+      expect(row(after, 'a2')).toEqual(['music 0-60', 'next 60-240']);
+    });
+
     it('takes a piece for another clip when it does not go on where the one before it ends', () => {
       const p = cutAt(songs(...shots, ['music', 'a2', 0, 240]), 60);
       const [, second] = clipsOnTrack(p, 'a2');
@@ -241,6 +298,19 @@ describe('room for something that is put in', () => {
   });
 
   describe('before the first shot', () => {
+    it('leaves a row of songs with crossfades that begins with the film at its start', () => {
+      const p = songs(...shots, ['music', 'a2', 0, 60], ['other', 'a2', 60, 240]);
+      const next: Edit[] = [
+        { op: 'addAsset', asset: { ...p.assets.song, id: 'next' } },
+        {
+          op: 'updateClip',
+          id: 'other',
+          patch: { assetId: 'next', transIn: { type: 'crossfade', duration: 12, params: {} } },
+        },
+      ];
+      expect(row(open(applyEdits(p, next), 0, ['v1']), 'a2')).toEqual(['music 0-60', 'other 60-240']);
+    });
+
     it('leaves the music that begins with the film at its start, whole or in pieces', () => {
       const p = songs(...shots, ['music', 'a2', 0, 240]);
       const after = open(p, 0, ['v1']);
