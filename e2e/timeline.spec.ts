@@ -159,6 +159,45 @@ test.describe('timeline', () => {
     expect(bar).toMatchObject({ clashes: 0, outside: 0 });
   });
 
+  test('the timecode and the speed are whole beside the buttons, in every workspace of a small window', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1024, height: 600 });
+    await newProject(page);
+    await page.evaluate(() => (window as any).tandem.cmd.addText());
+    const row = () =>
+      page.evaluate(() => {
+        const box = (of: string) => document.querySelector(`.transport ${of}`)!.getBoundingClientRect();
+        const [left, buttons, play] = [box('.transport__left'), box('.transport__center'), box('.play')];
+        const shown = [...document.querySelectorAll('.transport__left > .tc, .transport__left > .badge')];
+        return {
+          shown: shown.length,
+          cut: shown.filter((e) => {
+            const r = e.getBoundingClientRect();
+            return r.right > left.right + 0.5 || r.top < left.top - 0.5 || r.bottom > left.bottom + 0.5;
+          }).length,
+          clear: left.right <= buttons.left && buttons.right <= box('.transport__right').left,
+          round: play.width === play.height,
+          play: play.left,
+        };
+      });
+    for (const key of ['Shift+1', 'Shift+2', 'Shift+3']) {
+      await page.keyboard.press(key);
+      await page.keyboard.press('Home');
+      await expect
+        .poll(row, `the row after ${key}`)
+        .toMatchObject({ shown: 1, cut: 0, clear: true, round: true });
+      const { play } = await row();
+      // K held with L creeps. The speed is said then, and no button moves for it.
+      await page.keyboard.down('k');
+      await page.keyboard.down('l');
+      await expect(page.locator('.transport__left .badge')).toHaveText('0.25×');
+      expect(await row()).toEqual({ shown: 2, cut: 0, clear: true, round: true, play });
+      await page.keyboard.up('l');
+      await page.keyboard.up('k');
+    }
+  });
+
   test('the volume slider opens without moving its button: beside it, or above it in a narrow viewer', async ({
     page,
   }) => {
