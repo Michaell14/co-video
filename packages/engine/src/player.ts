@@ -49,8 +49,10 @@ import { SourceManager, type UpcomingClip } from './media/sources';
 
 /** At rest, decoders nothing has used for a while are looked for this often (milliseconds). */
 const IDLE_SWEEP_MS = 1000;
-/** For how long after the first picture it is measured how often the display shows one (milliseconds). */
+/** For how long, from the first picture on, it is measured how often the display shows one (milliseconds). */
 const MEASURE_MS = 3000;
+/** Longer than this no display takes from one picture to the next: the tab was not on show (milliseconds). */
+const NOT_ON_SHOW = 250;
 /** How many times between two pictures are left out as too short to be true before one is believed. */
 const TOO_SHORT = 4;
 /**
@@ -213,8 +215,11 @@ export class Player {
   private tickTimes: number[] = [];
   /** How many pictures a second the display can show: 0 as long as that is not known. */
   private refresh = 0;
-  /** Until when that is measured. The first picture is drawn first. */
-  private measureUntil = Infinity;
+  /**
+   * For how many milliseconds that is still to be measured. Only while nothing plays and the tab is on
+   * show does it say anything, so whoever plays at once has only put it off.
+   */
+  private toMeasure = MEASURE_MS;
   /** When the display showed the last frame, and the shortest times there were between two of them. */
   private shownAt = 0;
   private readonly shortest: number[] = [];
@@ -1260,8 +1265,9 @@ export class Player {
     this.raf = 0;
     if (this.disposed) return;
     const now = performance.now();
-    if (this.state.playing || now < this.measureUntil) this.wake();
-    if (!this.state.playing && now < this.measureUntil) this.timeDisplay(shownAt);
+    const measured = !this.state.playing && this.toMeasure > 0;
+    if (this.state.playing || measured) this.wake();
+    if (measured) this.timeDisplay(shownAt);
     this.shownAt = shownAt;
     this.advance(now);
     if (!this.raf) this.sweepLater();
@@ -1345,7 +1351,6 @@ export class Player {
     for (const fn of Array.from(this.drawListeners)) fn();
     this.sources.collect();
     const now = performance.now();
-    if (this.drawn === 1) this.measureUntil = now + MEASURE_MS;
     this.stats.renderMs = this.stats.renderMs * 0.9 + (now - t0) * 0.1;
     this.stats.passes = st.passes;
     if (this.state.playing) {
@@ -1367,8 +1372,10 @@ export class Player {
    */
   private timeDisplay(shownAt: number): void {
     const step = shownAt - this.shownAt;
+    // The first picture is drawn first.
+    if (this.drawn > 0) this.toMeasure -= Math.min(step, NOT_ON_SHOW);
     // Two frames in one go, and a tab that was not on show.
-    if (step < 2 || step > 250) return;
+    if (step < 2 || step > NOT_ON_SHOW) return;
     const { shortest } = this;
     shortest.push(step);
     shortest.sort((a, b) => a - b);

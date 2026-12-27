@@ -111,6 +111,7 @@ const insides = (p: Player) =>
   p as unknown as {
     frame: number;
     refresh: number;
+    adaptive: number;
     graph: { monitor: FakeNode; session: { startSec: number } | null; start(): void };
     pieces: { until: number };
   };
@@ -220,6 +221,43 @@ describe('a player at rest', () => {
       for (const tick of ticks.splice(0)) tick(performance.now());
     }
     expect(insides(p).refresh).toBeCloseTo(60, 0);
+    p.dispose();
+  });
+});
+
+describe('a preview that is too heavy for the machine', () => {
+  /** Time in which every frame of the display takes a tenth of a second, as one that is hard to draw does. */
+  async function slowly(sec: number): Promise<void> {
+    for (let i = 0; i < sec * 10; i++) {
+      if (ctx?.state === 'running') ctx.currentTime += 0.1;
+      await vi.advanceTimersByTimeAsync(100);
+      for (const tick of ticks.splice(0)) tick(performance.now());
+    }
+  }
+
+  it('is drawn with fewer pixels, though play was pressed before the display was known', async () => {
+    const p = player();
+    await on(0.05);
+    p.play();
+    await slowly(4);
+    p.pause();
+    // It is known now what the display could show, and that it did not.
+    await on(4);
+    expect(Math.abs(insides(p).refresh - 60)).toBeLessThan(1.5);
+    expect(await askedIn(2)).toBe(0);
+    p.play();
+    await slowly(2);
+    expect(insides(p).adaptive).toBeLessThan(1);
+    p.dispose();
+  });
+
+  it('is found out as well after the tab was hidden while the display was looked at', async () => {
+    const p = player();
+    await on(0.05);
+    await on(10, false);
+    await on(4);
+    expect(Math.abs(insides(p).refresh - 60)).toBeLessThan(1.5);
+    expect(await askedIn(2)).toBe(0);
     p.dispose();
   });
 });
