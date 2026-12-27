@@ -74,25 +74,33 @@ export function streamOf(file: File, signal: AbortSignal): ReadableStream<Uint8A
   let reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>> | null = null;
   let at = 0;
   let failed = 0;
+  /** Nobody takes any more of it: the device is full, or the copy was given up. */
+  let isOver = false;
   return new ReadableStream<Uint8Array<ArrayBuffer>>(
     {
       async pull(out) {
-        for (;;) {
+        while (!isOver) {
+          let next: ReadableStreamReadResult<Uint8Array<ArrayBuffer>>;
           try {
             reader ??= (at ? file.slice(at) : file).stream().getReader();
-            const { done, value } = await reader.read();
-            if (done) return out.close();
-            // Something has come since the last failure, so the next one is at another place.
-            failed = 0;
-            at += value.byteLength;
-            return out.enqueue(value);
+            next = await reader.read();
           } catch (err) {
             reader = null;
             await askAgain(file, err, ++failed, signal);
+            continue;
           }
+          if (isOver) return;
+          if (next.done) return out.close();
+          // Something has come since the last failure, so the next one is at another place.
+          failed = 0;
+          at += next.value.byteLength;
+          return out.enqueue(next.value);
         }
       },
-      cancel: (reason) => reader?.cancel(reason),
+      cancel: (reason) => {
+        isOver = true;
+        return reader?.cancel(reason);
+      },
     },
     { highWaterMark: 0 },
   );

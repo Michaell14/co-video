@@ -590,7 +590,7 @@ export class MediaStore {
       ...(held.part && { transferError: PART_UNREAD }),
     });
     if (!held.saving) {
-      if (!held.part) this.tryAgainLater();
+      this.tryAgainLater();
       return;
     }
     void held.done.then(async (result) => {
@@ -614,7 +614,7 @@ export class MediaStore {
         this.onNews({ what: 'media', assetId });
       } else {
         this.onNews({ what: 'lent', assetId, file: held.file, failed: true });
-        if (!held.part) this.tryAgainLater();
+        this.tryAgainLater();
       }
       this.patch(assetId, { unsaved: stored ? null : 'failed' });
       if (result === 'part') this.partFailed(assetId);

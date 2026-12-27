@@ -64,3 +64,16 @@ it('counts the failures of each place by themselves', async () => {
   expect(new Uint8Array((await comesTo(whole(file))) as ArrayBuffer)).toEqual(all(1000));
   expect(file.asked).toBe(4);
 });
+
+it('is not read any further once nobody takes it, as when the device is full', async () => {
+  const file = new BadDisk(all(1000), { at: 150, fails: 1 }, { at: 700 });
+  const reader = streamOf(file, live()).getReader();
+  await reader.read();
+  // The copy is given up while the next piece is waited for.
+  const next = reader.read();
+  await vi.advanceTimersByTimeAsync(100);
+  await reader.cancel();
+  await next;
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect([file.asked, vi.getTimerCount()]).toEqual([1, 0]);
+});
