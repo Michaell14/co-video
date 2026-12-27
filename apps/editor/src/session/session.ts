@@ -631,8 +631,12 @@ export class Session {
   }
 
   /** A file that was cut off is opened with the word of where it ends, which was found out at its import. */
-  private withEnds(assetId: string, found: MediaLocation | null): MediaLocation | null {
-    const { videoEnds: video, audioEnds: audio } = this.store.get().assets[assetId] ?? {};
+  private withEnds(
+    assetId: string,
+    found: MediaLocation | null,
+    asset: Asset | undefined = this.store.get().assets[assetId],
+  ): MediaLocation | null {
+    const { videoEnds: video, audioEnds: audio } = asset ?? {};
     return found && (video !== undefined || audio !== undefined)
       ? { ...found, ends: { video, audio } }
       : found;
@@ -643,15 +647,21 @@ export class Session {
    * out of reach for a moment instead of leaving gaps where its files belong. So it is told of a file
    * that is on one also while contact is lost, and asks for it through that server, which is sent
    * nothing before it has shown who it is.
+   *
+   * What is exported is the project as it was when it began. A file that somebody takes out of the
+   * project after that is still in it, and is on the server for days yet.
    */
   exportResolver(): MediaResolver {
-    const uploaded = (assetId: string): boolean => !!this.store.get().assets[assetId]?.uploaded;
+    const were = this.store.get().assets;
+    const assetOf = (assetId: string) => this.store.get().assets[assetId] ?? were[assetId];
+    const uploaded = (assetId: string): boolean => !!assetOf(assetId)?.uploaded;
     const now = this.media.resolver(uploaded);
     return async (assetId) => {
       const found = await now(assetId);
       const { token, at } = this;
-      if (found || !at?.explicit || !token || !uploaded(assetId)) return this.withEnds(assetId, found);
-      return this.withEnds(assetId, { url: at.mediaUrl(this.id, assetId, token), fetch: at.fetch });
+      const asset = assetOf(assetId);
+      if (found || !at?.explicit || !token || !uploaded(assetId)) return this.withEnds(assetId, found, asset);
+      return this.withEnds(assetId, { url: at.mediaUrl(this.id, assetId, token), fetch: at.fetch }, asset);
     };
   }
 
