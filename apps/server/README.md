@@ -289,7 +289,8 @@ was never uploaded: `404`, and offset 0 to `HEAD …?probe`.
 **Deleted projects.** `DELETE /api/projects/:id` with the owner's token removes the project's directory
 and everything in it: both documents, every version, every media file. What stays is
 `deleted/<projectId>`, written before the first file goes. It finishes a deletion that a crash cut short
-(at the next start), keeps the id from ever being given to another project (the old links are still
+(at the next start) or that a file stood in the way of, because another program had it open (within the
+hour), keeps the id from ever being given to another project (the old links are still
 signed for it), and lets the server tell whoever comes back with such a link what happened: `410` instead
 of `404`. Connections that are open when a project is deleted are closed with code `4410` and nothing
 they still send is taken; uploads and downloads under way are cut off.

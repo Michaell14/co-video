@@ -195,7 +195,11 @@ export function createApiHandler(ctx: ApiContext) {
         await ctx.rooms.discard(projectId, WS_CLOSE_PROJECT_DELETED, PROJECT_DELETED);
         await ctx.media.drop(projectId);
         await ctx.versions.settle(projectId);
-        await ctx.projects.remove(projectId);
+        // The project is gone for everyone by now, and stays so. A file that cannot be removed at
+        // the moment changes nothing about that, and is tried again (`removeLeftovers`).
+        await ctx.projects.remove(projectId).catch((err: unknown) => {
+          console.error(`[tandem] could not remove all files of project ${projectId}, still trying:`, err);
+        });
       })().finally(() => deletions.delete(projectId));
       deletions.set(projectId, removal);
     }

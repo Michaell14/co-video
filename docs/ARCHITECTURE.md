@@ -709,7 +709,8 @@ editor both take it and its message `PROJECT_DELETED`), cuts off the transfers u
 the directory. The record is what makes this hold against everything still in flight:
 `ProjectStore.dir`, the one place an id becomes a path, refuses a deleted project, so a late write
 has nowhere to land, the id is never given out again, and a deletion that a crash cut short is
-finished at the next start. A version is deleted by the owner or an editor (`DELETE
+finished at the next start. A file that will not go is tried again every hour, and keeps nobody from the
+other projects. A version is deleted by the owner or an editor (`DELETE
 /api/projects/:id/versions/:versionId`).
 
 **Editors of different builds.** An open page keeps the build it was loaded with, and a build from

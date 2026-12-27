@@ -433,17 +433,19 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
   // One sweep at a time, of either kind: there is no hurry, and requests come first.
   let sweeping: Promise<unknown> = Promise.resolve();
   const sweepTimers: NodeJS.Timeout[] = [];
-  const sweepRegularly = (sweep: () => Promise<unknown>, everyMs: number): void => {
+  const sweepRegularly = (sweep: () => Promise<unknown>, everyMs: number, atOnce = true): void => {
     const run = (): void => {
       sweeping = sweeping
         .then(sweep)
         .catch((err: unknown) => console.error('[tandem] a sweep of the data directory failed:', err));
     };
-    run();
+    if (atOnce) run();
     const timer = setInterval(run, everyMs);
     timer.unref();
     sweepTimers.push(timer);
   };
+  // Tried a moment ago, when the projects were opened.
+  sweepRegularly(() => projects.removeLeftovers(), HOUR_MS, false);
   if (uploadExpiryMs > 0) sweepRegularly(sweepUploads, DAY_MS);
   if (unusedMediaExpiryMs > 0) sweepRegularly(() => sweepMedia(Date.now()), UNUSED_MEDIA_SWEEP_MS);
   const stopSweeping = (): void => {

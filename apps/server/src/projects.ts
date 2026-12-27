@@ -66,7 +66,22 @@ export class ProjectStore {
       throw err;
     }
     for (const id of names.filter(isValidId)) this.deleted.add(id);
-    for (const id of await readdir(this.root)) if (this.deleted.has(id)) await this.remove(id);
+    await this.removeLeftovers();
+  }
+
+  /**
+   * Remove what is still on disk of any deleted project. A file that will not go, because another
+   * program has it open or it belongs to somebody else, is no reason to keep everybody from the
+   * other projects: it is said, and there is a next time.
+   */
+  async removeLeftovers(): Promise<void> {
+    if (this.deleted.size === 0) return;
+    for (const id of await readdir(this.root)) {
+      if (!this.deleted.has(id)) continue;
+      await this.remove(id).catch((err: unknown) => {
+        console.error(`[tandem] could not remove all files of project ${id}, which was deleted:`, err);
+      });
+    }
   }
 
   /**
