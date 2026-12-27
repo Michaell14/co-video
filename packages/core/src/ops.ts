@@ -14,12 +14,15 @@ import {
   makeClip,
 } from './defaults';
 import { isHiding } from './effects';
+import { thinned } from './followPath';
 import { cutTransitionWindow } from './frame';
 import { newId } from './ids';
 import {
+  animated,
   backwards,
   conformEasing,
   evalKeyframes,
+  fxPath,
   maskAt,
   maskKeyOf,
   remapKeyframes,
@@ -38,6 +41,7 @@ import {
   isRegionFree,
   linkedIds,
   mediaAt,
+  NEARLY,
   neighbors,
   sourcePerFrame,
   sourceSpan,
@@ -883,10 +887,11 @@ export function carryKeyframes(p: Project, from: Clip, to: Clip, kfs: readonly K
 }
 
 /**
- * The keyframes of `now`, the clip `was` after it began to show other media or turned round, with those
- * of its mask and of the areas hidden in it on the picture they were on. These two are drawn round
- * something in the picture, a face or a number plate, which would come out from under them otherwise.
- * Where a clip lies in the film and what it is graded with go by the timeline and stay.
+ * The keyframes of `now`, the clip `was` after it began to show other media, or the same at another speed
+ * or the other way round, with those of its mask and of the areas hidden in it on the picture they were
+ * on. These two are drawn round something in the picture, a face or a number plate, which would come out
+ * from under them otherwise. Where a clip lies in the film and what it is graded with go by the timeline
+ * and stay.
  */
 function onPicture(p: Project, was: Clip, now: Clip): Clip['keyframes'] {
   const hidden = new Set(was.effects.filter(isHiding).map((e) => e.id));
@@ -894,6 +899,83 @@ function onPicture(p: Project, was: Clip, now: Clip): Clip['keyframes'] {
   for (const [path, kfs] of Object.entries(was.keyframes))
     if (maskKeyOf(path) || (path.startsWith('fx:') && hidden.has(path.split(':')[1])))
       out[path] = carryKeyframes(p, was, now, kfs);
+  return areasKept(p, was, { ...now, keyframes: out });
+}
+
+/** By how much an area may be off what it hides before it gets more keyframes, as a share of the picture's width. */
+const AREA_OFF = 0.0012;
+
+/** For longer than this (frames) no area is gone through picture by picture: an hour, 60 of them a second. */
+const AREA_FRAMES = 216_000;
+
+/** What a difference of one in each value of a hidden area comes to, as a share of the picture's width. */
+const areaWeights = (shape: number): Record<string, number> => ({
+  x: 1,
+  y: shape,
+  w: 0.5,
+  h: shape / 2,
+  turn: Math.PI / 720,
+});
+
+/**
+ * The keyframes of `now`, which shows the file of the clip `was` at other frames than that did, with each
+ * area hidden in it where it was in the very same picture. The keyframes `now` has are at their new times
+ * already, and stay while that will do. On a ramp a straight way from one to the next is no longer the way
+ * the picture goes, in slow motion a picture stands while the area goes on, and at another frame rate two
+ * keyframes fall on one frame: what is hidden would come out for a moment. There the area is set anew,
+ * picture by picture, with as many keyframes as that takes. `q` is the project `now` is in, when its frame
+ * rate is another.
+ */
+export function areasKept(p: Project, was: Clip, now: Clip, q: Project = p): Clip['keyframes'] {
+  let out = now.keyframes;
+  if (!hasSourceTime(was.type) || was.freeze) return out;
+  const file = was.assetId ? p.assets[was.assetId] : undefined;
+  // How long a picture lasts. Of a file that does not say, one is reckoned for each frame.
+  const lasts = 1 / (file?.fps || fpsOf(p.settings));
+  const picture = (at: number): number => Math.floor((at + NEARLY) / lasts);
+  /** The time in `was`, as a real number, at which that picture was seen that is seen at `at` of the file. */
+  const then = (at: number): number => {
+    const u = Math.floor(frameOfMedia(was, at, p) + 1e-6);
+    const [n, a, b] = [at, mediaAt(was, u, p), mediaAt(was, u + 1, p)].map(picture);
+    // Between two frames of the timeline there can have been pictures that were not seen at all.
+    const on = a >= n ? u : b <= n ? u + 1 : u + (n - a) / (b - a);
+    return was.reverse ? was.duration - 1 - on : on;
+  };
+  const weights = areaWeights(file && file.width > 0 && file.height > 0 ? file.height / file.width : 9 / 16);
+  for (const { id } of was.effects.filter(isHiding)) {
+    const keys = Object.keys(weights).filter((key) => was.keyframes[fxPath(id, key)]?.length > 1);
+    if (!keys.length) continue;
+    const paths = keys.map((key) => fxPath(id, key));
+    const at = (t: number): number[] => paths.map((path) => evalKeyframes(was.keyframes[path], t));
+    const write = (rows: { t: number; v: number[] }[]): void => {
+      out = { ...out };
+      paths.forEach((path, k) => (out[path] = rows.map((r) => ({ t: r.t, v: r.v[k], e: 'linear' }))));
+    };
+    if (now.freeze) {
+      write([{ t: 0, v: at(then(now.sourceIn)) }]);
+      continue;
+    }
+    // Also where the area goes on beyond the clip: a transition shows that, and so does a longer clip.
+    let [first, last] = [0, now.duration - 1];
+    for (const path of paths) {
+      const kfs = now.keyframes[path] ?? [];
+      if (!kfs.length) continue;
+      first = Math.min(first, kfs[0].t);
+      last = Math.max(last, kfs[kfs.length - 1].t);
+    }
+    if (!(last - first < AREA_FRAMES)) continue;
+    const weight = keys.map((key) => weights[key]);
+    const rows: { t: number; v: number[] }[] = [];
+    let kept = true;
+    for (let t = first; t <= last; t++) {
+      const v = at(then(sourceTimeAt(now, t, q)));
+      rows.push({ t, v });
+      kept &&= paths.every(
+        (path, k) => Math.abs(animated(now, path, t, v[k]) - v[k]) * weight[k] <= 2 * AREA_OFF,
+      );
+    }
+    if (!kept) write(thinned(rows, weight, AREA_OFF));
+  }
   return out;
 }
 
@@ -1611,7 +1693,7 @@ export function setSpeed(p: Project, ids: ID[], speed: number, reverse?: boolean
     // Keyframes follow the picture, so they stretch with the speed even when the clip is cut short.
     if (Object.keys(c.keyframes).length) {
       patch.keyframes = scaleKeyframes(c.keyframes, c.speed / sp);
-      if ((reverse ?? c.reverse) !== c.reverse) patch.keyframes = onPicture(p, c, { ...c, ...patch });
+      patch.keyframes = onPicture(p, c, { ...c, ...patch });
     }
     if (c.fadeIn > duration) patch.fadeIn = duration;
     if (c.fadeOut > duration) patch.fadeOut = duration;
@@ -1918,7 +2000,8 @@ function retimeGroup(
         return reverse ? place.duration - 1 - u : u;
       });
       if (keyframes !== c.keyframes) patch.keyframes = keyframes;
-      if (reverse !== c.reverse) patch.keyframes = onPicture(p, c, { ...c, ...patch });
+      if (keyframes !== c.keyframes || reverse !== c.reverse)
+        patch.keyframes = onPicture(p, c, { ...c, ...patch });
     }
     if (moved && c.fadeIn > place.duration) patch.fadeIn = place.duration;
     if (moved && c.fadeOut > place.duration) patch.fadeOut = place.duration;
@@ -2536,6 +2619,7 @@ export function changeFrameRate(p: Project, fpsNum: number, fpsDen: number): Edi
   const edits: Edit[] = [{ op: 'settings', patch: { fpsNum, fpsDen } }];
   const k = fpsOf(to) / fpsOf(p.settings);
   if (sameRate(k)) return edits;
+  const q = { ...p, settings: { ...p.settings, ...to } };
   const all = everySequence(p);
   /** The frames a sequence covers, now and at the new rate. */
   const spans = new Map<ID, { from: Frames; to: Frames }>();
@@ -2547,6 +2631,7 @@ export function changeFrameRate(p: Project, fpsNum: number, fpsDen: number): Edi
     const at: Frames = { start: Infinity, end: -Infinity };
     for (const c of Object.values(s.clips)) {
       const patch = clipAtFps(c, p.settings, to);
+      if (c.effects.some(isHiding)) patch.keyframes = areasKept(p, c, { ...c, ...patch }, q);
       const start = patch.start ?? c.start;
       let duration = patch.duration ?? c.duration;
       const shown = c.seqId != null ? spans.get(c.seqId) : undefined;

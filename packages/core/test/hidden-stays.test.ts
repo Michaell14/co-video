@@ -26,7 +26,7 @@ import {
   splitClips,
   trimClips,
 } from '../src';
-import { addClip, fixture } from './helpers';
+import { addClip, connect, fixture } from './helpers';
 
 /** What moves by a sixtieth of the picture from one frame of the file to the next, and more: a car, a runner. */
 const way = (t: number): number => 0.5 + 0.3 * Math.sin(2 * Math.PI * 0.55 * t);
@@ -116,5 +116,160 @@ describe('what is hidden and followed stays hidden at every frame', () => {
     expect([plan.from, plan.to]).toEqual([0, 90]);
     // Something that is only there beyond the end is not there at all.
     expect(followPath(p, id, looked({ from: 6.2, to: 8 }, 30), goal, 40).why).toBe('nothing seen');
+  });
+});
+
+describe('what is hidden stays on its picture when that is seen at other frames', () => {
+  const only = (rate = 30, init: Partial<Clip> = {}) => {
+    const { p, next, ...rest } = hidden(rate, init);
+    return { p: applyEdits(p, [{ op: 'removeClip', id: next }]), ...rest };
+  };
+  const RAMP = [
+    { m: 3.7, v: 1 },
+    { m: 4.6, v: 0.25 },
+    { m: 5.6, v: 2 },
+  ];
+
+  it('after a change of speed or direction, and on a ramp', () => {
+    for (const rate of [24, 30])
+      for (const speed of [0.1, 0.37, 0.5, 1.7, 3]) {
+        const { p, id } = only(rate);
+        expect(off(applyEdits(p, setSpeed(p, [id], speed)), rate), `${rate} at ${speed}`).toBeLessThan(
+          UNSEEN,
+        );
+        const back = applyEdits(p, setSpeed(p, [id], speed, true));
+        expect(off(back, rate), `${rate} at ${speed}, backwards`).toBeLessThan(UNSEEN);
+      }
+    const { p, id } = only();
+    const ramped = applyEdits(p, setRamp(p, [id], { ramps: { [id]: RAMP } }));
+    expect(ramped.clips[id].ramp).not.toBeNull();
+    expect(off(ramped)).toBeLessThan(UNSEEN);
+  });
+
+  it('after a change of the frame rate of the project', () => {
+    for (const init of [{}, { reverse: true }, { speed: 0.4 }]) {
+      const { p } = only(30, init);
+      for (const [num, den] of [
+        [24, 1],
+        [25, 1],
+        [30000, 1001],
+        [60, 1],
+      ])
+        expect(off(applyEdits(p, changeFrameRate(p, num, den))), `${num}`).toBeLessThan(2 * UNSEEN);
+    }
+  });
+
+  it('where it stands still, or goes slowly, with the keyframes it has', () => {
+    const { p, id, effectId } = only();
+    const path = fxPath(effectId, 'x');
+    const slow: Clip['keyframes'] = {
+      [path]: [
+        { t: 0, v: 0.2, e: 'easeInOut' },
+        { t: 90, v: 0.3, e: 'linear' },
+      ],
+    };
+    const q = applyEdits(p, [{ op: 'updateClip', id, patch: { keyframes: slow } }]);
+    const [{ patch }] = setSpeed(q, [id], 0.5) as [Extract<Edit, { op: 'updateClip' }>];
+    expect(patch.keyframes).toEqual({
+      [path]: [
+        { t: 0, v: 0.2, e: 'easeInOut' },
+        { t: 180, v: 0.3, e: 'linear' },
+      ],
+    });
+  });
+
+  it('in a picture that was frozen, and in another clip of the file at another speed', () => {
+    const { p, id, effectId } = only();
+    const still = freezeFrame(p, id, 60, 30);
+    const alone = applyEdits(p, still.edits);
+    const at = still.created[0];
+    // The still came without the area, as it does when it was made before that.
+    const bare = applyEdits(alone, [{ op: 'updateClip', id: at, patch: { effects: [], keyframes: {} } }]);
+    const r = hideThereToo(bare, id, effectId, [at]);
+    expect(r.changed).toEqual([at]);
+    expect(off(applyEdits(bare, r.edits))).toBeLessThan(UNSEEN);
+
+    const { p: two, id: first, effectId: area, next } = hidden();
+    for (const patch of [{ speed: 0.3 }, { ramp: RAMP }, { reverse: true, speed: 0.6 }]) {
+      const q = applyEdits(two, [
+        { op: 'updateClip', id: next, patch: { sourceIn: 3.7, duration: 40, ...patch } },
+      ]);
+      expect(off(applyEdits(q, hideThereToo(q, first, area, [next]).edits))).toBeLessThan(UNSEEN);
+    }
+  });
+
+  it('and is gone through picture by picture in no time worth mentioning, but not for hours of it', () => {
+    const { p, id, effectId } = only(30, { duration: 1700 });
+    const long = applyEdits(p, setSpeed(p, [id], 0.05));
+    expect(long.clips[id].duration).toBe(34000);
+    expect(off(long)).toBeLessThan(UNSEEN);
+    const path = fxPath(effectId, 'x');
+    const hours = { ...p.clips[id], duration: 30_000 };
+    const q = { ...p, clips: { [id]: hours } };
+    const slower = applyEdits(q, setSpeed(q, [id], 0.05));
+    expect(slower.clips[id].duration).toBe(600_000);
+    expect(slower.clips[id].keyframes[path]).toHaveLength(p.clips[id].keyframes[path].length);
+  });
+});
+
+describe('the way of a hidden area and a frame rate that somebody else changes', () => {
+  /** Two people in one project. The first has hidden something and had it followed, in two steps. */
+  function two() {
+    const { p, id, effectId } = hidden();
+    const [a, b] = [new ProjectStore(new Y.Doc()), new ProjectStore(new Y.Doc())];
+    a.replaceAll({ ...p, clips: { [id]: { ...p.clips[id], keyframes: {} } } });
+    connect(a.doc, b.doc);
+    a.undoManager.clear();
+    a.commit([{ op: 'updateClip', id, patch: { opacity: 0.9 } }]);
+    a.commit([{ op: 'updateClip', id, patch: { keyframes: p.clips[id].keyframes } }]);
+    return { a, b, id, path: fxPath(effectId, 'x') };
+  }
+
+  it('is taken back by whoever made it, and that step alone', () => {
+    for (const rate of [24, 25, 60]) {
+      const { a, b, id, path } = two();
+      b.commit(changeFrameRate(b.root(), rate, 1));
+      expect(off(a.get())).toBeLessThan(2 * UNSEEN);
+      a.undo();
+      expect(a.get().clips[id].keyframes[path], `${rate}`).toBeUndefined();
+      expect(a.get().clips[id].opacity).toBe(0.9);
+      a.redo();
+      expect(off(a.get())).toBeLessThan(2 * UNSEEN);
+      expect(b.get()).toEqual(a.get());
+    }
+  });
+
+  it('is not taken back once somebody has put the area somewhere else', () => {
+    const { a, b, id, path } = two();
+    b.commit(changeFrameRate(b.root(), 24, 1));
+    const { keyframes } = b.get().clips[id];
+    const moved = keyframes[path].map((k) => ({ ...k, v: k.v + 0.05 }));
+    b.commit([{ op: 'updateClip', id, patch: { keyframes: { ...keyframes, [path]: moved } } }]);
+    a.undo();
+    expect(a.get().clips[id].keyframes[path]).toEqual(moved);
+  });
+
+  it('is on its picture in a clip that was deleted and comes back at the new rate', () => {
+    const { a, b, id } = two();
+    a.commit([{ op: 'removeClip', id }]);
+    b.commit(changeFrameRate(b.root(), 24, 1));
+    a.undo();
+    expect(a.get().clips[id].duration).toBe(72);
+    expect(off(a.get())).toBeLessThan(2 * UNSEEN);
+    expect(b.get()).toEqual(a.get());
+  });
+
+  it('is on its picture when the other takes the change of rate back', () => {
+    const { a, b, id } = two();
+    b.commit(changeFrameRate(b.root(), 24, 1));
+    // Set at the rate that is taken back, and no part of that step.
+    const q = applyEdits(a.get(), [{ op: 'updateClip', id, patch: { keyframes: {} } }]);
+    const effectId = q.clips[id].effects[0].id;
+    a.commit([
+      { op: 'updateClip', id, patch: { keyframes: follow(q, id, effectId, 32, 30).clips[id].keyframes } },
+    ]);
+    b.undo();
+    expect(a.get().settings.fpsNum).toBe(30);
+    expect(off(a.get())).toBeLessThan(2 * UNSEEN);
   });
 });

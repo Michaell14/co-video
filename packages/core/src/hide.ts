@@ -14,7 +14,7 @@ import { HIDE_AREA, defaultParams, getEffectDef, isHiding } from './effects';
 import { newId } from './ids';
 import { animated, fxPath } from './keyframes';
 import { canMove, pictureBox, poseAt } from './moves';
-import { addGenerator, carryKeyframes, writeProp } from './ops';
+import { addGenerator, areasKept, carryKeyframes, writeProp } from './ops';
 import { clipEnd, clipsOnTrack, isRegionFree, sourceTimeAt, tracksOf } from './query';
 import { everySequence, trackFor } from './sequences';
 import { intoSteady, outOfSteady, steadyAt, type SteadyMove } from './steady';
@@ -357,7 +357,12 @@ export function hideThereToo(
     for (const [path, kfs] of Object.entries(clip.keyframes))
       if (path.startsWith(`fx:${effectId}:`)) keyframes[path] = carryKeyframes(p, clip, c, kfs);
     const effects = [{ ...fx, params: { ...fx.params } }, ...c.effects.filter((e) => e.id !== effectId)];
-    out.edits.push({ op: 'updateClip', id: other, patch: { effects, keyframes } });
+    const only = { ...clip, effects: [fx] };
+    out.edits.push({
+      op: 'updateClip',
+      id: other,
+      patch: { effects, keyframes: areasKept(p, only, { ...c, effects, keyframes }) },
+    });
     out.changed.push(other);
   }
   return out;
