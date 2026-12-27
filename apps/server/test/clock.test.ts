@@ -152,9 +152,17 @@ describe('a clock that is put back while people are connected', () => {
     pending.on('error', () => undefined).flushHeaders();
     await sleep(100);
 
-    const closed = server.close();
-    setClock(-HOUR);
-    await closed;
+    // Again and again, as each of the two is waited for by itself, one after the other.
+    let hours = 0;
+    const began = performance.now();
+    const back = setInterval(() => setClock(--hours * HOUR), 300);
+    try {
+      await server.close();
+    } finally {
+      clearInterval(back);
+    }
+    // The request would be given up by itself, some time after the server has given it up.
+    expect(performance.now() - began).toBeLessThan(8000);
     deaf.destroy();
   }, 20_000);
 });
