@@ -142,6 +142,7 @@ describe('listening to the noise of a file', () => {
     for (const id of ['quiet', 'broken', 'gone']) expect(finder.print(id)!.places, id).toEqual([]);
     expect(finder.knownPrint('quiet')).not.toBeNull();
     expect(finder.knownPrint('gone')).toBeNull();
+    expect(['quiet', 'broken', 'gone'].map((id) => finder.noiseUnheard(id))).toEqual([false, false, true]);
     files.gone = { x: din(0.01) };
     const now = performance.now();
     vi.spyOn(performance, 'now').mockImplementation(() => now + 6000);

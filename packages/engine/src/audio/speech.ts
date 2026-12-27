@@ -130,6 +130,11 @@ export class SpeechFinder implements Listener, TalkHearing {
     return this.before?.knownPrint(assetId) ?? null;
   }
 
+  /** A file could not be got at when its noise was to be listened to: what that is like is not known. */
+  noiseUnheard(assetId: ID): boolean {
+    return this.prints.get(assetId)?.retryAt !== undefined;
+  }
+
   /**
    * What the noise of a file is like, for clips with Clear voice; null while it is being listened to,
    * which the first question starts. It takes as long as `of` does and a little more. In a file that is
