@@ -4,13 +4,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WrappedAudioBuffer } from 'mediabunny';
-import { type Aligned, alignFiles } from '../src/audio/ears';
+import { type Aligned, alignFiles, findBeats } from '../src/audio/ears';
 import { type EarAnswer, type EarAsk, Hands } from '../src/audio/hands';
 import { Sound } from '../src/audio/sound';
 import type { MediaLibrary, OpenMedia } from '../src/media/library';
 import { RATE, recorded, without } from './devices';
 import { FakeBuffer } from './fake-audio';
 import { add, talk } from './recording';
+import { song } from './songs';
 
 const EVENT = add(talk(100, 5, RATE).sound, talk(100, 6, RATE, 200, 2).sound);
 const FILES: Record<string, Float32Array<ArrayBuffer>> = {
@@ -22,6 +23,7 @@ const FILES: Record<string, Float32Array<ArrayBuffer>> = {
   stranger: talk(30, 70, RATE).sound,
   nothing: new Float32Array(20 * RATE),
   word: EVENT.slice(3 * RATE, 5 * RATE),
+  song: song({ seconds: 24, bpm: 118, drums: true }).sound,
 };
 const START = 0.25;
 
@@ -225,5 +227,37 @@ describe('the worker', () => {
     expect(aligned.groups[0][1].runs[0].at).toBeCloseTo(-16, 2);
     expect(StandIn.made).toHaveLength(1);
     expect(StandIn.made[0].ended).toBe(true);
+  });
+});
+
+describe('finding the beats of a file', () => {
+  it('counts them from where the media of the file begins, reads it once, and says how far it is', async () => {
+    const parts: number[] = [];
+    const found = await findBeats(library, 'song', { onProgress: (part) => parts.push(part) });
+    expect(read).toEqual([['song', null]]);
+    const { beats } = song({ seconds: 24, bpm: 118, drums: true });
+    expect(found.beats!.at.length).toBeGreaterThan(44);
+    for (const ms of found.beats!.at)
+      expect(Math.min(...beats.map((s) => Math.abs(1000 * s - ms)))).toBeLessThan(25);
+    expect(parts).toEqual(parts.slice().sort((a, b) => a - b));
+    expect(parts[parts.length - 1]).toBe(1);
+  });
+
+  it('says why there are none', async () => {
+    expect(await findBeats(library, 'stranger')).toEqual({ beats: null, why: 'none' });
+    expect(await findBeats(library, 'nothing')).toEqual({ beats: null, why: 'none' });
+    expect(await findBeats(library, 'mute')).toEqual({ beats: null, why: 'silent' });
+    expect(await findBeats(library, 'gone')).toEqual({ beats: null, why: 'missing' });
+  });
+
+  it('is given up at once, with the reason, in the middle of the file', async () => {
+    const giving = new AbortController();
+    let blocks = 0;
+    onBlock = () => {
+      if (++blocks === 20) giving.abort('enough');
+    };
+    await expect(findBeats(library, 'song', { signal: giving.signal })).rejects.toBe('enough');
+    expect(blocks).toBeLessThan(24);
+    await expect(findBeats(library, 'song', { signal: giving.signal })).rejects.toBe('enough');
   });
 });

@@ -1,10 +1,12 @@
 /**
- * Lines files up by their sound: listens to each of them once, compares them, and says on what clock
- * they all lie. The listening goes on beside everything else, the comparing in a worker (`align.ts` has
- * the arithmetic), and either can be given up at any moment. What is to become of the clips with these
- * files is worked out in packages/core (`planAlign`).
+ * Listens to whole files for what can only be told of all of a file. It goes on beside everything else,
+ * with the arithmetic in a worker, and can be given up at any moment.
+ *
+ * `alignFiles` lines files up by their sound: it listens to each of them once, compares them, and says on
+ * what clock they all lie (`align.ts`). What is to become of the clips with these files is worked out in
+ * packages/core (`planAlign`). `findBeats` finds the beats of a song (`beats.ts`), to be kept with the file.
  */
-import type { ID, Lined } from '@tandem/core';
+import type { Beats, ID, Lined } from '@tandem/core';
 import type { MediaLibrary, OpenMedia } from '../media/library';
 import { pageTurn } from '../turn';
 import {
@@ -148,14 +150,15 @@ async function readOf(sound: Sounding, start: number, from: number, to: number):
   return out;
 }
 
-/** Listen to all of a file. */
-async function printOf(
+/** Listen to all of a file, for its print or for its beats, and give what the worker made of it. */
+async function listenTo(
   sound: Sounding,
   start: number,
+  what: 'print' | 'beats',
   works: Works,
   signal: AbortSignal | undefined,
   onHeard: (seconds: number) => void,
-): Promise<SoundPrint> {
+): Promise<unknown> {
   let at = 0;
   let since = performance.now();
   let held: Float32Array<ArrayBuffer>[] = [];
@@ -171,7 +174,7 @@ async function printOf(
       to += part.length;
     }
     [held, length] = [[], 0];
-    const done = works.do({ what: 'hear', samples, rate }, [samples.buffer]);
+    const done = works.do({ what: 'hear', for: what, samples, rate }, [samples.buffer]);
     // What goes wrong is met when its turn comes to be waited for, or not at all when this is given up.
     done.catch(() => {});
     under.push(done);
@@ -207,7 +210,7 @@ async function printOf(
   signal?.throwIfAborted();
   await hand();
   await Promise.all(under);
-  return (await works.do({ what: 'print' })) as SoundPrint;
+  return works.do({ what });
 }
 
 // ───────────────────────────────────────────────────────────── all together ──
@@ -250,11 +253,24 @@ export async function alignFiles(
   ids: readonly ID[],
   options: AlignOptions = {},
 ): Promise<Aligned> {
-  try {
-    return await alignedBy(new Works(), library, ids, options);
-  } catch (err) {
-    if (!(err instanceof WorkerLost)) throw err;
-    return alignedBy(new Works(), library, ids, options);
+  return withWorks(options.signal, (works) => alignedBy(works, library, ids, options));
+}
+
+/** Have it done in a worker, or once more on the page where that turns out not to work, until `signal` says stop. */
+async function withWorks<T>(signal: AbortSignal | undefined, work: (works: Works) => Promise<T>): Promise<T> {
+  for (let again = false; ; again = true) {
+    signal?.throwIfAborted();
+    const works = new Works();
+    const stop = (): void => works.close(signal!.reason);
+    signal?.addEventListener('abort', stop);
+    try {
+      return await work(works);
+    } catch (err) {
+      if (again || !(err instanceof WorkerLost)) throw err;
+    } finally {
+      signal?.removeEventListener('abort', stop);
+      works.close(new Error('done'));
+    }
   }
 }
 
@@ -264,115 +280,147 @@ async function alignedBy(
   ids: readonly ID[],
   { onProgress, signal }: AlignOptions,
 ): Promise<Aligned> {
-  const stop = (): void => works.close(signal!.reason);
-  signal?.throwIfAborted();
-  signal?.addEventListener('abort', stop);
   let told = 0;
   const tell = (part: number, doing: 'listening' | 'comparing'): void => {
     told = Math.max(told, part);
     onProgress?.(told, doing);
   };
-  try {
-    const unsure: Aligned['unsure'] = [];
-    const files: { id: ID; media: OpenMedia; sound: Sounding; length: number }[] = [];
-    for (const id of new Set(ids)) {
-      const media = await library.open(id, true);
-      signal?.throwIfAborted();
-      if (typeof media === 'string') unsure.push({ id, why: 'missing', maybe: null });
-      else if (!media.audio || !media.audioDecodable) unsure.push({ id, why: 'silent', maybe: null });
-      else {
-        const ends = (await media.audio.computeDuration().catch(() => 0)) || 0;
-        const length = Math.max(1, ends - media.audioStart);
-        files.push({ id, media, sound: soundOf(library, media), length });
-      }
+  const unsure: Aligned['unsure'] = [];
+  const files: { id: ID; media: OpenMedia; sound: Sounding; length: number }[] = [];
+  for (const id of new Set(ids)) {
+    const media = await library.open(id, true);
+    signal?.throwIfAborted();
+    if (typeof media === 'string') unsure.push({ id, why: 'missing', maybe: null });
+    else if (!media.audio || !media.audioDecodable) unsure.push({ id, why: 'silent', maybe: null });
+    else {
+      const ends = (await media.audio.computeDuration().catch(() => 0)) || 0;
+      const length = Math.max(1, ends - media.audioStart);
+      files.push({ id, media, sound: soundOf(library, media), length });
     }
-    const known = heard.get(library) ?? new Map<ID, { of: OpenMedia; print: SoundPrint }>();
-    heard.set(library, known);
-    const news = files.filter(({ id, media }) => known.get(id)?.of !== media);
-    const all = news.reduce((sum, { length }) => sum + length, 0);
-    const listened = all ? LISTENED : 0;
-    let before = 0;
-    const ears: OpenEar[] = [];
-    for (const file of files) {
-      const { id, media, sound, length } = file;
-      if (news.includes(file)) {
-        const onHeard = (at: number): void =>
-          tell((listened * (before + Math.min(at, length))) / all, 'listening');
-        try {
-          known.set(id, { of: media, print: await printOf(sound, media.audioStart, works, signal, onHeard) });
-        } catch (err) {
-          signal?.throwIfAborted();
-          if (err instanceof WorkerLost) throw err;
-          console.warn(`[audio] ${id}: could not be listened to`, err);
-          known.delete(id);
-        }
-        before += length;
-      }
-      const print = known.get(id)?.print;
-      if (!print) unsure.push({ id, why: 'missing', maybe: null });
-      // Nothing louder than nothing in all of it.
-      else if (print.seconds > 0 && !print.levels.some((level) => level > 0))
-        unsure.push({ id, why: 'silent', maybe: null });
-      else ears.push({ id, print, read: (from, to) => readOf(sound, media.audioStart, from, to) });
-    }
-
-    // Each is compared with the first of a group, and with the others in it when that says nothing: two
-    // cameras that ran one after the other have only the recorder in common that ran all the time.
-    const groups: { lined: Lined; ear: OpenEar }[][] = [];
-    const doubts = new Map<ID, Aligned['unsure'][number]>();
-    const compared = new Map<string, Match>();
-    const most = Math.max(1, (ears.length * (ears.length - 1)) / 2);
-    const compare = async (a: OpenEar, b: OpenEar): Promise<Match> => {
-      const pair = `${a.id} ${b.id}`;
-      const had = compared.get(pair);
-      if (had) return had;
-      const part = (done: number): void =>
-        tell(listened + ((1 - listened) * Math.min(most, compared.size + done)) / most, 'comparing');
-      part(0);
-      const match = await matchOf(a, b, works, signal, part);
-      compared.set(pair, match);
-      return match;
-    };
-    let left = ears;
-    while (left.length) {
-      const [first, ...rest] = left;
-      const whole: Run = { from: 0, to: first.print.seconds, at: 0, rate: 1 };
-      const group = [{ lined: { id: first.id, runs: [whole], uneven: 0, rough: false }, ear: first }];
-      let open = rest;
-      for (let found = true; found;) {
-        found = false;
-        for (const ear of open) {
-          for (const { lined, ear: other } of group) {
-            const match = await compare(other, ear);
-            const { uneven, rough } = match;
-            const place = { id: ear.id, runs: through(match.runs, lined), uneven, rough };
-            if (!match.doubt) {
-              group.push({ lined: place, ear });
-              doubts.delete(ear.id);
-              found = true;
-              break;
-            }
-            const had = doubts.get(ear.id);
-            const maybe = match.runs.length ? { ...place, beside: other.id } : null;
-            if (!had || (maybe && !had.maybe)) doubts.set(ear.id, { id: ear.id, why: match.doubt, maybe });
-          }
-        }
-        open = open.filter((ear) => !group.some((one) => one.ear === ear));
-      }
-      groups.push(group);
-      left = open;
-    }
-    onProgress?.(1, 'comparing');
-    const together = groups.filter((group) => group.length > 1);
-    for (const [only, ...others] of groups) {
-      if (others.length) continue;
-      const { id, print } = only.ear;
-      const short = print.seconds < 4;
-      unsure.push(doubts.get(id) ?? { id, why: short ? 'short' : 'strange', maybe: null });
-    }
-    return { groups: together.map((group) => group.map(({ lined }) => lined)), unsure };
-  } finally {
-    signal?.removeEventListener('abort', stop);
-    works.close(new Error('done'));
   }
+  const known = heard.get(library) ?? new Map<ID, { of: OpenMedia; print: SoundPrint }>();
+  heard.set(library, known);
+  const news = files.filter(({ id, media }) => known.get(id)?.of !== media);
+  const all = news.reduce((sum, { length }) => sum + length, 0);
+  const listened = all ? LISTENED : 0;
+  let before = 0;
+  const ears: OpenEar[] = [];
+  for (const file of files) {
+    const { id, media, sound, length } = file;
+    if (news.includes(file)) {
+      const onHeard = (at: number): void =>
+        tell((listened * (before + Math.min(at, length))) / all, 'listening');
+      try {
+        const print = await listenTo(sound, media.audioStart, 'print', works, signal, onHeard);
+        known.set(id, { of: media, print: print as SoundPrint });
+      } catch (err) {
+        signal?.throwIfAborted();
+        if (err instanceof WorkerLost) throw err;
+        console.warn(`[audio] ${id}: could not be listened to`, err);
+        known.delete(id);
+      }
+      before += length;
+    }
+    const print = known.get(id)?.print;
+    if (!print) unsure.push({ id, why: 'missing', maybe: null });
+    // Nothing louder than nothing in all of it.
+    else if (print.seconds > 0 && !print.levels.some((level) => level > 0))
+      unsure.push({ id, why: 'silent', maybe: null });
+    else ears.push({ id, print, read: (from, to) => readOf(sound, media.audioStart, from, to) });
+  }
+
+  // Each is compared with the first of a group, and with the others in it when that says nothing: two
+  // cameras that ran one after the other have only the recorder in common that ran all the time.
+  const groups: { lined: Lined; ear: OpenEar }[][] = [];
+  const doubts = new Map<ID, Aligned['unsure'][number]>();
+  const compared = new Map<string, Match>();
+  const most = Math.max(1, (ears.length * (ears.length - 1)) / 2);
+  const compare = async (a: OpenEar, b: OpenEar): Promise<Match> => {
+    const pair = `${a.id} ${b.id}`;
+    const had = compared.get(pair);
+    if (had) return had;
+    const part = (done: number): void =>
+      tell(listened + ((1 - listened) * Math.min(most, compared.size + done)) / most, 'comparing');
+    part(0);
+    const match = await matchOf(a, b, works, signal, part);
+    compared.set(pair, match);
+    return match;
+  };
+  let left = ears;
+  while (left.length) {
+    const [first, ...rest] = left;
+    const whole: Run = { from: 0, to: first.print.seconds, at: 0, rate: 1 };
+    const group = [{ lined: { id: first.id, runs: [whole], uneven: 0, rough: false }, ear: first }];
+    let open = rest;
+    for (let found = true; found;) {
+      found = false;
+      for (const ear of open) {
+        for (const { lined, ear: other } of group) {
+          const match = await compare(other, ear);
+          const { uneven, rough } = match;
+          const place = { id: ear.id, runs: through(match.runs, lined), uneven, rough };
+          if (!match.doubt) {
+            group.push({ lined: place, ear });
+            doubts.delete(ear.id);
+            found = true;
+            break;
+          }
+          const had = doubts.get(ear.id);
+          const maybe = match.runs.length ? { ...place, beside: other.id } : null;
+          if (!had || (maybe && !had.maybe)) doubts.set(ear.id, { id: ear.id, why: match.doubt, maybe });
+        }
+      }
+      open = open.filter((ear) => !group.some((one) => one.ear === ear));
+    }
+    groups.push(group);
+    left = open;
+  }
+  onProgress?.(1, 'comparing');
+  const together = groups.filter((group) => group.length > 1);
+  for (const [only, ...others] of groups) {
+    if (others.length) continue;
+    const { id, print } = only.ear;
+    const short = print.seconds < 4;
+    unsure.push(doubts.get(id) ?? { id, why: short ? 'short' : 'strange', maybe: null });
+  }
+  return { groups: together.map((group) => group.map(({ lined }) => lined)), unsure };
+}
+
+// ──────────────────────────────────────────────────────────────── the beats ──
+
+/** What came of listening for the beats of a file: they, or why there are none. */
+export type Tapped = { beats: Beats } | { beats: null; why: 'none' | NoEar };
+
+/**
+ * Listen to a file and find its beats. `none` is what comes back where nothing in it goes with a foot:
+ * somebody who speaks, the sea, or music that slows down and hurries as it likes.
+ */
+export function findBeats(
+  library: MediaLibrary,
+  id: ID,
+  { onProgress, signal }: { onProgress?: (part: number) => void; signal?: AbortSignal } = {},
+): Promise<Tapped> {
+  let told = 0;
+  const tell = (part: number): void => onProgress?.((told = Math.max(told, part)));
+  return withWorks(signal, async (works) => {
+    const media = await library.open(id, true);
+    signal?.throwIfAborted();
+    if (typeof media === 'string') return { beats: null, why: 'missing' };
+    if (!media.audio || !media.audioDecodable) return { beats: null, why: 'silent' };
+    const ends = (await media.audio.computeDuration().catch(() => 0)) || 0;
+    const length = Math.max(1, ends - media.audioStart);
+    const onHeard = (at: number): void => tell((0.95 * Math.min(at, length)) / length);
+    let beats: Beats | null;
+    try {
+      const sound = soundOf(library, media);
+      beats = (await listenTo(sound, media.audioStart, 'beats', works, signal, onHeard)) as Beats | null;
+    } catch (err) {
+      signal?.throwIfAborted();
+      if (err instanceof WorkerLost) throw err;
+      console.warn(`[audio] ${id}: could not be listened to`, err);
+      return { beats: null, why: 'missing' };
+    }
+    tell(1);
+    return beats ? { beats } : { beats: null, why: 'none' };
+  });
 }

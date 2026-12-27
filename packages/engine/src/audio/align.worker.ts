@@ -1,5 +1,5 @@
 /**
- * Lines recordings up by their sound (`align.ts`) out of the page's way: comparing two that are hours
+ * Does the arithmetic of `ears.ts` out of the page's way: comparing two recordings that are hours
  * long takes seconds, and nothing that long may stand between two frames of a preview.
  */
 import { type EarAnswer, type EarAsk, Hands } from './hands';

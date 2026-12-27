@@ -19,7 +19,14 @@ export * from './audio/speech';
 export * from './audio/clear-voice';
 export { Cleaned } from './audio/clean';
 export type { NoisePrint } from './audio/noise';
-export { alignFiles, type Aligned, type AlignOptions, type NoEar } from './audio/ears';
+export {
+  alignFiles,
+  findBeats,
+  type Aligned,
+  type AlignOptions,
+  type NoEar,
+  type Tapped,
+} from './audio/ears';
 export type { Doubt } from './audio/align';
 export * from './audio/measure';
 export { Mastering } from './audio/mastered';
