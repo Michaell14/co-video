@@ -136,7 +136,7 @@ describe('adding files at the playhead', () => {
     // What is marked in the source monitor goes where the playhead stands.
     ui().set({ sourceAsset: SHOT.id, sourceMarks: {} });
     cmd.seek(600);
-    cmd.addFromSource(false);
+    cmd.addFromSource('free');
     expect(lane(store, 'V1')).toEqual(['shot 600-720']);
     ui().set({ sourceAsset: null });
   });
@@ -184,7 +184,7 @@ describe('adding files at the playhead', () => {
     const player = open(store);
     cmd.addAsset(SHOT);
     ui().set({ sourceAsset: SONG.id, sourceMarks: { [SONG.id]: { in: 1, out: 3, at: null } } });
-    cmd.addFromSource(false);
+    cmd.addFromSource('over');
     expect(lane(store, 'A1')).toEqual(['shot 0-120', 'song 120-180']);
     expect(player.frame).toBe(180);
     expect(said()).toEqual([]);

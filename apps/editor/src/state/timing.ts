@@ -944,7 +944,7 @@ export function speedEdits(g: SpeedGesture, p: Project, step: number | Retime): 
       return follow(frame);
     },
   };
-  return asRipple(edits, rippleFollower(found, plan.edits, plan.spans), gesture);
+  return asRipple(edits, rippleFollower(found, plan.edits, plan.spans), gesture, { p: found, ...plan });
 }
 
 /**

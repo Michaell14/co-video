@@ -16,10 +16,11 @@ import {
   type ClipType,
   type Edit,
   type ID,
+  type MarkedRange,
   type Project,
   type TrackKind,
 } from '@tandem/core';
-import type { MarkedRange, SequenceHost } from '../src/state/sequences';
+import type { SequenceHost } from '../src/state/sequences';
 
 /** The moment the compound clips of these tests are made at. */
 export const NOW = 1_700_000_000_000;

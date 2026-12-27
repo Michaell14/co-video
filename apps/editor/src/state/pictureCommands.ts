@@ -221,14 +221,14 @@ export function pictureCommands(shared: Shared) {
 
     /**
      * After clips have come in: where they are the first pictures of the project and have another
-     * shape than it, offer to give it theirs. `before` is the project as it was. Says whether there
-     * was something to offer.
+     * shape than it, offer to give it theirs. `before` is the project as it was, and `first` what else
+     * there is to say of them, for the same notice. Says whether there was something to offer.
      */
-    offerShapeOf(before: Project, created: readonly ID[]): boolean {
+    offerShapeOf(before: Project, created: readonly ID[], first: string | null = null): boolean {
       const s = session();
       const offer = s && offerShape(before, s.store.get(), created);
       if (!s || !offer) return false;
-      sayDone(s, offer.text, 'info', {
+      sayDone(s, first ? `${first} ${offer.text}` : offer.text, 'info', {
         label: offer.button,
         run: () => {
           if (session() === s && s.canEdit) void change(s, offer.to);

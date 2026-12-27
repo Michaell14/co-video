@@ -39,6 +39,18 @@ describe('eventKeys', () => {
     expect(eventKeys(stroke('Ю', 'Period', { shiftKey: true }))).toBe('shift+period');
   });
 
+  it('reads comma and full stop by position when Shift prints another sign there', () => {
+    // German, Spanish, Italian and Nordic keyboards.
+    expect(eventKeys(stroke(';', 'Comma', { shiftKey: true }))).toBe('shift+comma');
+    expect(eventKeys(stroke(':', 'Period', { shiftKey: true }))).toBe('shift+period');
+    expect(eventKeys(stroke(',', 'Comma'))).toBe('comma');
+    // French: the comma is where M is on a US keyboard, and beside it the full stop needs Shift.
+    expect(eventKeys(stroke('.', 'Comma', { shiftKey: true }))).toBe('shift+period');
+    expect(eventKeys(stroke('/', 'Period', { shiftKey: true }))).toBe('shift+slash');
+    // Dvorak types letters there.
+    expect(eventKeys(stroke('W', 'Comma', { shiftKey: true }))).toBe('shift+w');
+  });
+
   it('sees through the symbols Option produces on macOS', () => {
     expect(eventKeys(stroke('≈', 'KeyX', { altKey: true }))).toBe('alt+x');
     expect(eventKeys(stroke('ç', 'KeyC', { altKey: true, metaKey: true }))).toBe('mod+alt+c');

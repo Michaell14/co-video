@@ -1,6 +1,6 @@
 /** Local, per-user interface state. Nothing in here is synced to collaborators. */
 import { create } from 'zustand';
-import type { Clip, FitMode, Grade, EffectInstance, ID, Mask, Project } from '@tandem/core';
+import type { Clip, FitMode, Grade, EffectInstance, ID, MarkedRange, Mask, Project } from '@tandem/core';
 import type { RowName } from './rows';
 import type { HeldPoint } from './trackPoints';
 
@@ -69,7 +69,8 @@ export interface AttributeClipboard {
 
 /** What the source monitor keeps of a file between two looks at it, in seconds into the file. */
 export interface SourceMarks {
-  in: number;
+  /** Null while no in point is marked: the file then runs from its beginning. */
+  in: number | null;
   /** Null while no out point is marked: the file then runs to its end. */
   out: number | null;
   /** Where the file was being watched when the monitor last left it; null until it has. */
@@ -88,7 +89,7 @@ export interface SeqLevel {
   /** The playhead of the timeline it was opened from, as it stood then. */
   frame: number;
   /** That timeline's marked range. */
-  range: { in: number; out: number } | null;
+  range: MarkedRange | null;
   /** Its scroll and its zoom. */
   scrollX: number;
   ppf: number;
@@ -166,12 +167,16 @@ export interface UIState {
   trackLines: Record<ID, true>;
   /** Uncommitted result of a drag in progress; shown instead of the real project. */
   preview: Project | null;
+  /** What the two pictures in the viewer are called, while a cut is being trimmed (see `state/pair.ts`). */
+  pair: readonly [string, string] | null;
   /** Frame position of the active snap, for the indicator line. */
   snapLine: number | null;
   dialog: DialogId;
   showSafeAreas: boolean;
   showGrid: boolean;
   showStats: boolean;
+  /** Steps of the playhead and dragging it are heard. */
+  stepSound: boolean;
   viewerZoom: 'fit' | number;
   /** Awareness client id of the collaborator whose playhead we mirror. */
   following: number | null;
@@ -239,6 +244,7 @@ export type Prefs = Pick<
   | 'timelineHeight'
   | 'laneHeights'
   | 'scopes'
+  | 'stepSound'
 >;
 
 /**
@@ -264,8 +270,8 @@ const PANEL_SIZE = { min: 1, max: 10_000 };
 export const LANE_HEIGHT = { min: 26, max: 220 };
 /** How many projects keep lane heights of their own. The ones set longest ago make room. */
 const LANE_HEIGHT_PROJECTS = 50;
-/** What a project or a track can be called by. */
-const STORED_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/** What a project, a track or a file can be called by. */
+export const STORED_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -398,6 +404,7 @@ export function readPrefs(stored: string | null): Prefs {
     rightWidth: size(raw.rightWidth, 316),
     timelineHeight: size(raw.timelineHeight, 320),
     laneHeights: readLaneHeights(raw.laneHeights),
+    stepSound: flag(raw.stepSound, true),
     scopes: {
       waveform: flag(scopes.waveform, true),
       parade: flag(scopes.parade, true),
@@ -460,11 +467,13 @@ export const useUI = create<UIState>((set, get) => ({
   laneHeights: persisted.laneHeights,
   commentsOpen: false,
   preview: null,
+  pair: null,
   snapLine: null,
   dialog: null,
   showSafeAreas: false,
   showGrid: false,
   showStats: false,
+  stepSound: persisted.stepSound,
   viewerZoom: 'fit',
   following: null,
   clipboard: [],
@@ -537,6 +546,7 @@ useUI.subscribe((s) => {
           timelineHeight: s.timelineHeight,
           laneHeights: laneHeightsToStore(knownHeights, s.laneHeights, stored),
           scopes: s.scopes,
+          stepSound: s.stepSound,
         }),
       );
       knownHeights = s.laneHeights;

@@ -232,6 +232,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
         {sections.map((section) => (
           <section key={section.title}>
             <h4>{section.title}</h4>
+            {section.note && <p className="shortcuts__note">{section.note}</p>}
             {section.rows.map((row) => (
               <div key={row.command ?? row.title} className="shortcut">
                 <span>{row.title}</span>

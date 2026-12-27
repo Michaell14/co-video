@@ -7,13 +7,13 @@
  */
 import { Info } from 'lucide-react';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { formatTimecode, trackLabel, type Edit, type Project } from '@tandem/core';
+import { formatTimecode, trackLabel, type Edit, type MarkedRange, type Project } from '@tandem/core';
 import { useSession, useSessionMeta } from '../../session/hooks';
 import { mayEdit } from '../../state/access';
 import { cmd } from '../../state/commands';
-import { rippledFrame, type Rippled } from '../../state/edits';
+import { rangeFollower, type Rippled } from '../../state/edits';
 import { commitEdits, withMarkers } from '../../state/follow';
-import { markMain, type MarkedRange } from '../../state/sequences';
+import { markMain } from '../../state/sequences';
 import { Button, tip } from '../../ui/core';
 import { spendKeys } from '../../ui/layers';
 import { describeBlack, describeBlacks, describeLength, soundEnd, type Black } from './black';
@@ -25,7 +25,7 @@ const MAX_BLACKS = 30;
 interface Done {
   said: string;
   /** Whether it is still as it was left, so that taking it back is that and no more. */
-  stands: (span: MarkedRange) => boolean;
+  stands: (span: { out: number }) => boolean;
   back: () => void;
 }
 
@@ -70,7 +70,7 @@ export function BlackNotice({
   project: Project;
   blacks: readonly Black[];
   /** What is exported, and the range that is marked on the main timeline. */
-  span: MarkedRange;
+  span: { in: number; out: number };
   range: MarkedRange | null;
   /** Go to a frame of the main timeline. */
   onShow: (frame: number) => void;
@@ -96,10 +96,11 @@ export function BlackNotice({
 
   if (!blacks.length && !undoable) return null;
 
-  const commit = (edits: Edit[], said: string, spans: Rippled['spans'] = []) => {
+  const commit = (edits: Edit[], said: string, moved = range) => {
     commitEdits(session, edits);
-    if (range && spans.length)
-      markMain(session, { in: rippledFrame(range.in, spans), out: rippledFrame(range.out, spans) });
+    // The edit takes the marks along by itself, but not those of a timeline that is not open, and not
+    // while that is switched off. What is exported stays the same pictures here in any case.
+    if (moved !== range) markMain(session, moved);
     const { undoManager } = session.store;
     const step = undoManager.undoStack.at(-1);
     setDone({
@@ -107,12 +108,13 @@ export function BlackNotice({
       stands: () => undoManager.undoStack.at(-1) === step,
       back: () => {
         cmd.undoStep(true);
-        if (range && spans.length) markMain(session, range);
+        if (moved !== range) markMain(session, range);
       },
     });
     rest();
   };
-  const close = (r: Rippled, said: string) => commit(withMarkers(project, r), said, r.spans);
+  const close = (r: Rippled, said: string) =>
+    commit(withMarkers(project, r), said, range && rangeFollower(project, r.edits, r.spans)(range));
 
   /** The first of what is black at the end: the film can be made to end there. */
   const tail = blacks.find((b) => b.place === 'end');
@@ -131,7 +133,7 @@ export function BlackNotice({
       black === tail && black.start > span.in
         ? button('Export up to there', 'Mark the range that ends with the last picture', () => {
             const back = onUpTo(black.start);
-            const stands = ({ out }: MarkedRange) => out === black.start;
+            const stands = ({ out }: { out: number }) => out === black.start;
             setDone({ said: 'The export ends with the last picture.', stands, back });
             rest();
           })

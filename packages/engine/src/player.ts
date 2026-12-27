@@ -10,6 +10,7 @@
  * timeline's own.
  */
 import {
+  closedRange,
   everyClip,
   everySequence,
   getEffectDef,
@@ -31,12 +32,14 @@ import {
   type FrameDesc,
   type Hearing,
   type ID,
+  type MarkedRange,
   type Project,
   type TransitionDef,
 } from '@tandem/core';
 import { AudioGraph, type AudioProblem } from './audio/graph';
 import { LoudnessLog, type LoudnessNow } from './audio/loudnessLog';
 import { fetchMaster } from './audio/master';
+import { SoundPieces } from './audio/pieces';
 import { SpeechFinder } from './audio/speech';
 import { Compositor, type LookTrial, type RenderOptions } from './gl/compositor';
 import { warmNext } from './gl/effectRunner';
@@ -48,6 +51,9 @@ import { SourceManager, type UpcomingClip } from './media/sources';
 const IDLE_SWEEP_MS = 1000;
 /** How wide `Player.picture` is: the width of the tiles it is for on a screen of two pixels a point. */
 const PICTURE_WIDTH = 192;
+/** How fast it goes with a key that is held to creep, and how long that key is held first. */
+const CREEP = 0.25;
+const CREEP_AFTER_MS = 250;
 
 export type PreviewQuality = 'auto' | 1 | 0.5 | 0.25;
 
@@ -56,13 +62,30 @@ export interface PlayerState {
   /** Playback rate; negative plays backwards. */
   rate: number;
   loop: boolean;
-  /** In / out range in frames (out is exclusive), or null. */
-  range: { in: number; out: number } | null;
+  /** What is marked for editing and for the export, in frames. Playing passes it, unless `loop` is on. */
+  range: MarkedRange | null;
+  /** What is played instead of the timeline: the marked range, or a moment around the playhead. */
+  within: 'range' | 'around' | null;
   quality: PreviewQuality;
   muted: boolean;
   volume: number;
+  /** The playhead is being dragged (see `scrub`). */
+  scrubbing: boolean;
+  /** A step and a drag of the playhead are heard. */
+  stepSound: boolean;
   falseColor: boolean;
+  /** Two pictures are on the canvas side by side, which is twice as wide meanwhile (see `showPair`). */
+  paired: boolean;
 }
+
+/** One of two pictures that are shown side by side: a frame of a project, which need not be the one that is played. */
+export interface PairPicture {
+  project: Project;
+  frame: number;
+}
+
+/** The left picture and the right one. Null is a side with nothing to show, which is black. */
+export type PicturePair = readonly [PairPicture | null, PairPicture | null];
 
 export interface PlayerStats {
   /** Frames presented per second, measured. */
@@ -75,6 +98,14 @@ export interface PlayerStats {
 }
 
 type Listener = () => void;
+
+export interface PlayerOptions {
+  /**
+   * The playhead does not leave the picture: it rests on the last frame and not behind it. For
+   * looking at one file, where nothing is to be put behind the end.
+   */
+  stays?: boolean;
+}
 
 export class Player {
   readonly library: MediaLibrary;
@@ -92,12 +123,21 @@ export class Player {
     rate: 1,
     loop: false,
     range: null,
+    within: null,
     quality: 'auto',
     muted: false,
     volume: 1,
+    scrubbing: false,
+    stepSound: true,
     falseColor: false,
+    paired: false,
   };
   private frame = 0;
+  /**
+   * A stretch that is played once, and the frame the playhead stands on after it. With `back` that
+   * is where it stood before, and it goes back there also when playing is stopped in between.
+   */
+  private passage: { start: number; end: number; rest: number; back: boolean } | null = null;
   /** Everything that lives on the graphics context; rebuilt when the context comes back after a loss. */
   private stage: { compositor: Compositor; sources: SourceManager };
   private lost = false;
@@ -109,7 +149,17 @@ export class Player {
 
   private audioCtx: AudioContext | null = null;
   private graph: AudioGraph | null = null;
+  /** What is heard of single frames, of a playhead that is dragged, and backwards. */
+  private pieces: SoundPieces | null = null;
   private pumpTimer: ReturnType<typeof setInterval> | null = null;
+  /** Runs while a key to creep with is held and has made only its one step. */
+  private creepTimer: ReturnType<typeof setTimeout> | null = null;
+  /** It was playing when the playhead was taken hold of, and goes on from where it is let go of. */
+  private resumes = false;
+  /** Something was played while the playhead was held: what is left of the drag is not heard. */
+  private outplayed = false;
+  /** The playhead has been moved since it was taken hold of, and what lies under it is heard. */
+  private chased = false;
   private readonly log = new LoudnessLog();
   /** Who knows where somebody speaks: one that was given, or one of the player's own (see `speech`). */
   private finder: SpeechFinder | null = null;
@@ -120,16 +170,20 @@ export class Player {
   private anchorFrame = 0;
   private anchorTime = 0;
   private anchorKind: 'audio' | 'perf' = 'perf';
+  /** The frame that the sound was told to go to when it was last begun. */
+  private soundGoesTo = 0;
   private lastDrawn = -1;
   private drawn = 0;
   /** The frame that was drawn last, for `picture`. */
   private onView: { project: Project; desc: FrameDesc } | null = null;
   /** The look that is tried on. Kept here since the compositor goes with a lost graphics context. */
   private trial: LookTrial | null = null;
+  /** The two pictures that are asked for in place of the timeline (see `showPair`). */
+  private pair: PicturePair | null = null;
   /** Playhead at which the clips coming up were last looked for, or -1 when they have to be now. */
   private warmedAt = -1;
   private sweptAt = 0;
-  private viewport = { w: 1280, h: 720, dpr: 1 };
+  private viewport = { w: 1280, h: 720, dpr: 1, half: { w: 640, h: 360 } };
   private fpsWindow: number[] = [];
   /** Extra down-scale applied by `auto` quality while the display cannot keep up with playback. */
   private adaptive = 1;
@@ -157,6 +211,7 @@ export class Player {
      * whoever hands it in still has it when this player is gone and the next one takes over.
      */
     readonly pictureLosses = new PictureLosses(),
+    private readonly options: PlayerOptions = {},
   ) {
     this.project = project;
     this.library = new MediaLibrary(resolver);
@@ -280,11 +335,15 @@ export class Player {
     const prev = this.project;
     this.project = project;
     this.dirty = true;
+    // Another timeline has other frames.
+    if (prev.seq !== project.seq) this.dropPassage();
     if (prev.settings.width !== project.settings.width || prev.settings.height !== project.settings.height)
       this.applySize();
     if (this.state.playing && this.graph) {
       if (this.graph.update(project)) this.restartAudio();
     }
+    this.pieces?.setProject(project);
+    this.followEnd();
     if (!this.state.playing) {
       const kept = keptPlayhead(prev, project, this.frame);
       if (kept !== this.frame) this.seek(kept);
@@ -354,15 +413,30 @@ export class Player {
   refreshAsset(assetId: string): void {
     this.sources.resetAsset(assetId);
     this.graph?.forget(assetId);
+    this.pieces?.forget();
     this.finder?.forget(assetId);
     if (this.state.playing) this.restartAudio();
   }
 
   // ───────────────────────────────────────────────────────────── viewport ──
 
-  /** Tell the player how large the viewer is on screen so `auto` quality can match it. */
-  setViewport(cssWidth: number, cssHeight: number, dpr: number): void {
-    this.viewport = { w: Math.max(1, cssWidth), h: Math.max(1, cssHeight), dpr: Math.max(1, dpr) };
+  /**
+   * Tell the player how large the picture is on screen so `auto` quality can match it. `half` is how
+   * large each of two would be, side by side: it is known beforehand, so that the canvas need not be
+   * made another size, and be blank for a moment, once they are there.
+   */
+  setViewport(
+    cssWidth: number,
+    cssHeight: number,
+    dpr: number,
+    half: { w: number; h: number } = { w: cssWidth / 2, h: cssHeight / 2 },
+  ): void {
+    this.viewport = {
+      w: Math.max(1, cssWidth),
+      h: Math.max(1, cssHeight),
+      dpr: Math.max(1, dpr),
+      half: { w: Math.max(1, half.w), h: Math.max(1, half.h) },
+    };
     this.applySize();
   }
 
@@ -375,19 +449,19 @@ export class Player {
     const { width, height } = this.project.settings;
     const max = this.compositor.glx.caps.maxTextureSize;
     const even = (v: number): number => Math.max(2, Math.round(v / 2) * 2);
+    // Two pictures share the canvas, and each of them is drawn as a whole one is.
+    const { paired } = this.state;
+    const shown = paired ? this.viewport.half : this.viewport;
     let scale: number;
     if (this.state.quality === 'auto') {
-      const fit = Math.min(
-        (this.viewport.w * this.viewport.dpr) / width,
-        (this.viewport.h * this.viewport.dpr) / height,
-      );
+      const fit = Math.min((shown.w * this.viewport.dpr) / width, (shown.h * this.viewport.dpr) / height);
       // Never render more pixels than the project has; quantise so small layout jitters do not
       // reallocate every buffer.
       scale = Math.max(0.1, Math.min(1, Math.ceil(fit * 8) / 8));
     } else scale = this.state.quality;
-    scale = Math.min(scale, max / width, max / height);
+    scale = Math.min(scale, max / (paired ? 2 * width : width), max / height);
     // The canvas keeps its size while playback adapts; only the buffers behind it shrink.
-    const cw = even(width * scale);
+    const cw = even(width * scale) * (paired ? 2 : 1);
     const ch = even(height * scale);
     const render = this.state.quality === 'auto' ? Math.max(0.1, scale * this.adaptive) : scale;
     const w = even(width * render);
@@ -403,6 +477,18 @@ export class Player {
     }
     this.stats.renderWidth = w;
     this.stats.renderHeight = h;
+  }
+
+  /**
+   * Let go of every file but `keep`: what was looked at before, and is held open for nothing. One
+   * that is asked for again is opened again.
+   */
+  releaseFiles(keep: ID | null = null): void {
+    for (const id of this.library.held()) {
+      if (id === keep) continue;
+      this.graph?.forget(id);
+      this.sources.release(id);
+    }
   }
 
   // ──────────────────────────────────────────────────────────── transport ──
@@ -430,25 +516,90 @@ export class Player {
     return this.project.settings.fpsNum / this.project.settings.fpsDen;
   }
 
-  /** Last frame that playback may reach in the current direction. */
+  /**
+   * The frames playing goes from and to. The marks are for editing and for the export, so it passes
+   * them; only with Loop on does it go round between them, as far as there is something to play.
+   */
   private bounds(): { start: number; end: number } {
-    const r = this.state.range;
     const end = sequenceEnd(this.project);
-    // A range can be marked past the end, where there is nothing to play: it counts as far as there is.
-    if (r && Math.min(r.out, end) > r.in) return { start: r.in, end: Math.min(r.out, end) };
+    if (this.passage) return { start: this.passage.start, end: Math.min(this.passage.end, end) };
+    const marked = this.state.loop ? closedRange(this.project, this.state.range) : null;
+    if (marked) return { start: marked.in, end: marked.out };
     // Inside a compound clip that is where its contents begin, not the empty time before them.
     return { start: timelineStart(this.project), end };
   }
 
+  /** The frame at which playing ends, or goes round, in the direction it goes in. */
+  private goesTo(): number {
+    const { start, end } = this.bounds();
+    return this.state.rate < 0 ? start : end;
+  }
+
+  /**
+   * What is heard is scheduled ahead, as far as playing went when it began. When that is moved
+   * meanwhile, by the marks, by Loop or by a clip at the end, the sound begins anew from where the
+   * playhead is: it would fall silent at the old end otherwise, and the picture would go on.
+   */
+  private followEnd(): void {
+    if (this.state.playing && this.goesTo() !== this.soundGoesTo) this.restartAudio();
+  }
+
+  /** Where the playhead rests at the end of what is played, which is at `end`. */
+  private restAt(end: number): number {
+    return this.options.stays ? Math.max(0, end - 1) : end;
+  }
+
+  /** Play on as usual from here, wherever the playhead is by now. */
+  private dropPassage(): void {
+    if (!this.passage) return;
+    this.passage = null;
+    this.setState({ within: null });
+  }
+
+  /** Play the marked range from its beginning and stop on its last frame. False: nothing is marked. */
+  playRange(): boolean {
+    const marked = closedRange(this.project, this.state.range);
+    if (!marked || this.disposed) return false;
+    this.playWithin('range', { start: marked.in, end: marked.out, rest: marked.out - 1, back: false });
+    return true;
+  }
+
+  /**
+   * Play from `seconds` before the playhead to as long after it, and put the playhead back where it
+   * was: what a cut is judged by. Asked again meanwhile, it begins again around the same place.
+   */
+  playAround(seconds = 2): void {
+    if (this.disposed) return;
+    const first = this.passage?.back ? this.passage.rest : Math.floor(this.frame);
+    const n = Math.max(1, Math.round(seconds * this.fps()));
+    const start = Math.max(timelineStart(this.project), first - n);
+    const end = Math.min(sequenceEnd(this.project), first + n + 1);
+    if (end > start) this.playWithin('around', { start, end, rest: first, back: true });
+  }
+
+  private playWithin(within: 'range' | 'around', passage: NonNullable<Player['passage']>): void {
+    this.endDrag();
+    this.passage = passage;
+    this.frame = passage.start;
+    this.begin(1, within);
+    this.emitFrame();
+  }
+
   play(rate = 1): void {
     if (this.disposed) return;
+    this.endDrag();
+    this.dropPassage();
+    this.begin(rate);
+  }
+
+  private begin(rate: number, within: PlayerState['within'] = null): void {
     const { start, end } = this.bounds();
-    if (rate > 0 && this.frame >= end) this.frame = start;
+    if (rate > 0 && this.frame >= this.restAt(end)) this.frame = start;
     // From past the end backwards too, there is nothing to play before the end.
-    if (rate < 0 && (this.frame <= start || this.frame > end)) this.frame = end;
+    if (rate < 0 && (this.frame <= start || this.frame > end)) this.frame = this.restAt(end);
     this.ensureAudio();
     void this.audioCtx?.resume().catch(() => {});
-    this.setState({ playing: true, rate });
+    this.setState({ playing: true, rate, within });
     this.syncTransport();
     this.adaptSince = performance.now();
     this.lastDrawn = -1;
@@ -458,12 +609,20 @@ export class Player {
   }
 
   pause(): void {
+    // Stopped while the playhead is dragged, it does not play on when that is let go of.
+    this.resumes = false;
     if (!this.state.playing) return;
     this.syncFrameToClock();
+    // Slowed down, a frame is looked at before it is stopped on: that one, not the one that is due.
+    if (Math.abs(this.state.rate) < 1 && this.lastDrawn >= 0) this.frame = this.lastDrawn;
     this.silence();
-    this.setState({ playing: false, rate: 1 });
+    // Whoever has looked at a cut is back at it, however the look at it ended.
+    const last = this.options.stays ? this.restAt(sequenceEnd(this.project)) : Infinity;
+    const { back = false, rest = last } = this.passage ?? {};
+    this.frame = back ? rest : Math.min(Math.round(this.frame), rest);
+    this.passage = null;
+    this.setState({ playing: false, rate: 1, within: null });
     this.syncTransport();
-    this.frame = Math.round(this.frame);
     this.dirty = true;
     this.emitFrame();
   }
@@ -476,6 +635,8 @@ export class Player {
   /** J / K / L style shuttle. */
   shuttle(dir: -1 | 0 | 1): void {
     if (dir === 0) return this.pause();
+    this.endDrag();
+    this.dropPassage();
     const cur = this.state.playing ? this.state.rate : 0;
     let next: number;
     if (dir > 0) next = cur <= 0 ? 1 : Math.min(8, cur * 2);
@@ -490,12 +651,80 @@ export class Player {
   }
 
   /**
+   * One frame on in a direction, and after a moment on from there at a quarter of the speed, until
+   * it is called with 0: for a key that is held. A short press is one frame exactly.
+   */
+  creep(dir: -1 | 0 | 1): void {
+    if (this.creepTimer) clearTimeout(this.creepTimer);
+    this.creepTimer = null;
+    if (dir === 0) {
+      if (this.state.playing && Math.abs(this.state.rate) === CREEP) this.pause();
+      return;
+    }
+    if (this.disposed) return;
+    this.step(dir);
+    this.creepTimer = setTimeout(() => {
+      this.creepTimer = null;
+      const { start, end } = this.bounds();
+      // Not round to the other end, as playing from an end would.
+      if (dir > 0 ? this.frame + 1 < end : this.frame > start) this.play(dir * CREEP);
+    }, CREEP_AFTER_MS);
+  }
+
+  /**
+   * The playhead is being dragged and is on `frame`: the picture follows, and pieces of the sound
+   * from there. What was playing waits. With null it is let go of, and what was playing goes on.
+   * One that is only `pressed` as yet is not heard: whoever clicks goes somewhere to look.
+   */
+  scrub(frame: number | null, { pressed = false } = {}): void {
+    if (this.disposed) return;
+    if (frame === null) {
+      const { resumes } = this;
+      this.endDrag();
+      this.outplayed = false;
+      if (resumes) this.play(1);
+      return;
+    }
+    const begins = !this.state.scrubbing && !this.outplayed;
+    if (begins) {
+      const { playing } = this.state;
+      this.pause();
+      this.resumes = playing;
+      this.setState({ scrubbing: true });
+    }
+    this.seek(frame);
+    if (pressed || this.chased || !this.state.scrubbing) return;
+    this.chased = true;
+    this.ensureAudio();
+    if (!this.pieces) return;
+    void this.audioCtx?.resume().catch(() => {});
+    this.pieces.chase(() => (this.hearsSteps() ? this.seconds(this.frame) : null), false);
+  }
+
+  /** The drag of the playhead is over, as far as it is heard, and nothing begins to creep. */
+  private endDrag(): void {
+    if (this.creepTimer) clearTimeout(this.creepTimer);
+    this.creepTimer = null;
+    if (!this.state.scrubbing) return;
+    this.pieces?.stop();
+    this.resumes = false;
+    this.outplayed = true;
+    this.chased = false;
+    this.setState({ scrubbing: false });
+  }
+
+  /**
    * Put the playhead on `frame`. At rest it can stand some minutes past the end of the timeline,
    * where something is to be put; while playing it stays within, since playing stops at the end.
+   * With `heard` the frame arrived at is heard as well: for whoever goes there step by step. At
+   * either end a key goes nowhere, and held there it would sound the same frame on and on.
    */
-  seek(frame: number): void {
-    const last = this.state.playing ? sequenceEnd(this.project) : playheadLimit(this.project);
+  seek(frame: number, { heard = false } = {}): void {
+    const end = this.restAt(sequenceEnd(this.project));
+    const last = this.state.playing || this.options.stays ? end : playheadLimit(this.project);
     const f = Math.max(0, Math.min(Math.round(frame), last));
+    const goes = f !== this.frame;
+    this.dropPassage();
     this.frame = f;
     this.dirty = true;
     // A jump is not a run of dropped frames.
@@ -504,31 +733,84 @@ export class Player {
     if (this.state.playing) {
       this.reanchor();
       this.restartAudio();
-    }
+    } else if (heard && goes && !this.state.scrubbing) this.hearFrame();
     this.emitFrame();
   }
 
   step(delta: number): void {
     if (this.state.playing) this.pause();
-    this.seek(this.frame + delta);
+    this.seek(this.frame + delta, { heard: true });
+  }
+
+  /** One frame of sound, that of the picture on view. */
+  private hearFrame(): void {
+    if (!this.hearsSteps()) return;
+    this.ensureAudio();
+    const { graph, pieces } = this;
+    if (!graph || !pieces) return;
+    void this.audioCtx?.resume().catch(() => {});
+    const at = pictureFrame(this.project, this.frame);
+    const hear = (): void => pieces.once(this.seconds(at), this.seconds(1));
+    if (graph.isReady) hear();
+    // The first time, it is not known yet what lies behind the mix. Until then it is mute.
+    else
+      void graph.ready.then(() => {
+        if (!this.disposed && !this.state.playing && pictureFrame(this.project, this.frame) === at) hear();
+      });
+  }
+
+  /** Whether anything is heard of a playhead that is stepped or dragged. */
+  private hearsSteps(): boolean {
+    return this.state.stepSound && this.isHeard();
+  }
+
+  /** Whether somebody listens at all: for nobody, nothing is drawn. */
+  private isHeard(): boolean {
+    return !this.state.muted && this.state.volume > 0;
+  }
+
+  private seconds(frames: number): number {
+    return framesToSeconds(frames, this.project.settings);
+  }
+
+  /** Whether steps and drags of the playhead are heard. Playing is, in whatever direction. */
+  setStepSound(stepSound: boolean): void {
+    if (stepSound !== this.state.stepSound) this.setState({ stepSound });
+  }
+
+  /**
+   * When the last piece of sound ends that has been handed over, on the clock of the audio context,
+   * or 0. Whoever puts the context to sleep waits for it.
+   */
+  soundUntil(): number {
+    return this.pieces?.until ?? 0;
   }
 
   setLoop(loop: boolean): void {
     this.setState({ loop });
+    this.followEnd();
   }
 
-  setRange(range: { in: number; out: number } | null): void {
-    this.setState({ range });
+  /** Mark a range, or with null nothing. One without either end is none. */
+  setRange(range: MarkedRange | null): void {
+    this.setState({ range: range && (range.in !== null || range.out !== null) ? range : null });
+    this.followEnd();
   }
 
   setMuted(muted: boolean): void {
-    this.setState({ muted });
-    this.applyVolume();
+    this.listenWith({ muted });
   }
 
   setVolume(volume: number): void {
-    this.setState({ volume: Math.max(0, Math.min(1.5, volume)) });
+    this.listenWith({ volume: Math.max(0, Math.min(1.5, volume)) });
+  }
+
+  private listenWith(patch: Pick<PlayerState, 'muted'> | Pick<PlayerState, 'volume'>): void {
+    const before = this.isHeard();
+    this.setState(patch);
     this.applyVolume();
+    // Backwards there is a mix to be drawn, or none any more.
+    if (this.isHeard() !== before && !this.isLive()) this.restartAudio();
   }
 
   setFalseColor(on: boolean): void {
@@ -539,8 +821,8 @@ export class Player {
   /** How loud somebody listens. It lies behind the meters, and no export hears of it. */
   private applyVolume(): void {
     if (!this.graph || !this.audioCtx) return;
-    const silent = this.state.muted || Math.abs(this.state.rate) > 2 || this.state.rate < 0;
-    this.graph.monitor?.gain.setTargetAtTime(silent ? 0 : this.state.volume, this.audioCtx.currentTime, 0.01);
+    const { muted, volume } = this.state;
+    this.graph.monitor?.gain.setTargetAtTime(muted ? 0 : volume, this.audioCtx.currentTime, 0.01);
   }
 
   private reanchor(): void {
@@ -588,11 +870,16 @@ export class Player {
       this.onAudioProblem?.(problem);
     };
     this.graph.onReading = (reading) => this.log.push(reading);
+    void this.graph.ready.then(() => this.applyVolume());
+    this.pieces = new SoundPieces(this.audioCtx, this.library, this.graph.master);
+    this.pieces.hearing = this.speech;
+    this.pieces.setProject(this.project);
   }
 
   /** No sound from here on, and none of what still comes out is measured. */
   private silence(): void {
     this.graph?.stop();
+    this.pieces?.stop();
     this.measure(false);
   }
 
@@ -618,10 +905,15 @@ export class Player {
     this.finder = finder;
     this.unlisten = finder.subscribe(() => {
       if (this.state.playing) this.graph?.listened();
+      this.pieces?.listened();
     });
     if (this.graph) {
       this.graph.hearing = finder;
       if (this.state.playing) this.graph.listened();
+    }
+    if (this.pieces) {
+      this.pieces.hearing = finder;
+      this.pieces.listened();
     }
     if (finder !== this.ownFinder) {
       this.ownFinder?.dispose();
@@ -650,27 +942,49 @@ export class Player {
     return this.graph?.isReady ? this.graph.limits : null;
   }
 
+  /** Whether the mixer can play it: forwards, and neither much slower nor much faster than it is. */
+  private isLive(): boolean {
+    return this.state.rate > 0.5 && this.state.rate <= 2;
+  }
+
+  /** Backwards, slowly or fast, in pieces of the mix, from where the clock was anchored. */
+  private playPieces(): void {
+    const { pieces, anchorTime } = this;
+    const { rate } = this.state;
+    if (!pieces) return;
+    this.graph?.stop();
+    this.measure(false);
+    if (!this.isHeard()) return pieces.stop();
+    const from = this.seconds(this.anchorFrame);
+    const { start, end } = this.bounds();
+    if (Math.abs(rate) <= 2) pieces.run(from, anchorTime, rate, this.seconds(rate < 0 ? start : end));
+    // Faster than that, voices would be too high to follow: short pieces at their own pitch.
+    else pieces.chase((time) => from + (time - anchorTime) * rate, rate < 0);
+  }
+
   private restartAudio(): void {
     const { graph, audioCtx } = this;
     if (!graph || !audioCtx || !this.state.playing) return;
     const rate = this.state.rate;
-    if (rate <= 0 || rate > 2 || this.anchorKind !== 'audio') {
-      // No sound when shuttling fast or backwards, or until the audio clock is actually running.
-      this.silence();
+    this.soundGoesTo = this.goesTo();
+    if (this.anchorKind !== 'audio' || !this.isLive()) {
+      // No sound until the audio clock is actually running.
+      if (this.anchorKind === 'audio') this.playPieces();
+      else this.silence();
       this.applyVolume();
       return;
     }
-    const s = this.project.settings;
     const { end } = this.bounds();
+    this.pieces?.stop();
     graph.hearing = this.speech;
     this.measure(rate === 1);
     // `anchorTime` is on the latency-compensated clock, so scheduling against it directly makes
     // sound emerge exactly when its frame is on screen.
     graph.start(this.project, {
-      startSec: framesToSeconds(this.anchorFrame, s),
+      startSec: this.seconds(this.anchorFrame),
       t0: this.anchorTime,
       rate,
-      endSec: framesToSeconds(end, s),
+      endSec: this.seconds(end),
     });
     this.applyVolume();
     void graph.pump();
@@ -681,10 +995,13 @@ export class Player {
     }
   }
 
-  /** Peak meters: master [L, R] and one value per audio track id. */
+  /**
+   * Peak meters: master [L, R] and one value per audio track id. What is heard backwards or of a
+   * dragged playhead is the mix, and shows on the master alone.
+   */
   levels(): { master: [number, number]; tracks: Record<string, number> } {
     const tracks: Record<string, number> = {};
-    if (!this.graph || !this.state.playing) return { master: [0, 0], tracks };
+    if (!this.graph || !(this.state.playing || this.state.scrubbing)) return { master: [0, 0], tracks };
     for (const t of tracksOf(this.project).audio) tracks[t.id] = this.graph.trackLevel(t.id);
     return { master: this.graph.masterLevels(), tracks };
   }
@@ -730,6 +1047,48 @@ export class Player {
   }
 
   /**
+   * Show two pictures side by side in place of the timeline, until null shows it again. The playhead
+   * stays where it is, and goes on when it is playing. The canvas is made twice as wide for it once
+   * both pictures are there (`PlayerState.paired`), and until then the one that was there stays: a
+   * drag would begin with a black half else. It is made narrow again where the timeline is drawn into
+   * it, because a canvas that is given another size is blank. Whoever lays it out does so by `paired`.
+   */
+  showPair(pair: PicturePair | null): void {
+    if (!pair && !this.pair) return;
+    this.pair = pair;
+    this.dirty = true;
+  }
+
+  /**
+   * Draw the two pictures, each into its half of the canvas. The layers under the playhead are named
+   * with theirs: what a frame does not name is let go of, and the timeline would have black places
+   * in it afterwards.
+   */
+  private drawPair(pair: PicturePair, playhead: number): void {
+    const descs = pair.map((one) => one && resolveFrame(one.project, one.frame));
+    const under = resolveFrame(this.project, pictureFrame(this.project, playhead));
+    const both = { ...under, layers: descs.flatMap((desc) => desc?.layers ?? []) };
+    void this.sources.prepare(this.project, { ...both, layers: [...both.layers, ...under.layers] }, false);
+    // More of a file arriving asks for a redraw by itself.
+    if (this.state.paired || this.sources.settled(both)) {
+      if (!this.state.paired) {
+        this.setState({ paired: true });
+        this.applySize();
+        // What the new size asks to have drawn is drawn now.
+        this.dirty = false;
+      }
+      for (const half of [0, 1] as const) {
+        const desc = descs[half];
+        if (desc)
+          this.compositor.render(pair[half]!.project, desc, this.sources, { ...this.renderOptions(), half });
+        else this.compositor.blank(half);
+      }
+    }
+    this.sources.collect();
+    this.sweptAt = performance.now();
+  }
+
+  /**
    * The frame that was drawn last, 192 pixels wide and as the viewer shows it, but with the clips
    * `bare` without their look: what a look that is chosen for them would be put over. Nothing of it
    * is seen. Null while that cannot be said: nothing has been drawn yet, a picture in the frame is
@@ -767,16 +1126,18 @@ export class Player {
       this.syncFrameToClock();
       const { start, end } = this.bounds();
       const forward = this.state.rate > 0;
-      if (forward ? this.frame >= end : this.frame <= start) {
+      // As the picture counts below: a hair before the end is the frame after the last one already.
+      if (forward ? this.frame + 1e-6 >= end : this.frame <= start) {
         if (this.state.loop && end > start) {
           this.frame = forward ? start : end - 1;
           this.lastDrawn = -1;
           this.reanchor();
           this.restartAudio();
         } else {
-          this.frame = forward ? end : start;
+          this.frame = this.passage?.rest ?? (forward ? this.restAt(end) : start);
+          this.passage = null;
           this.silence();
-          this.setState({ playing: false, rate: 1 });
+          this.setState({ playing: false, rate: 1, within: null });
           this.syncTransport();
           this.dirty = true;
         }
@@ -798,9 +1159,22 @@ export class Player {
       if (skipped > 0 && Math.abs(this.state.rate) <= 1) this.stats.dropped += skipped;
     }
     this.lastDrawn = display;
+    if (!this.pair && this.state.paired) {
+      this.setState({ paired: false });
+      this.applySize();
+    }
     if (this.compositor.glx.contextLost) {
       // Nothing to draw on. The playhead and the sound carry on, and the picture catches up when
       // the context is back.
+      if (advanced) this.emitFrame();
+      return;
+    }
+    if (this.pair) {
+      // However far it plays meanwhile, the two pictures stay what they are.
+      if (this.dirty) {
+        this.dirty = false;
+        this.drawPair(this.pair, display);
+      }
       if (advanced) this.emitFrame();
       return;
     }
@@ -925,9 +1299,11 @@ export class Player {
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     if (this.pumpTimer) clearInterval(this.pumpTimer);
     if (this.warmTimer) clearTimeout(this.warmTimer);
+    if (this.creepTimer) clearTimeout(this.creepTimer);
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility);
     this.unlisten?.();
     this.ownFinder?.dispose();
+    this.pieces?.dispose();
     this.graph?.dispose();
     void this.audioCtx?.close().catch(() => {});
     this.sources.dispose();

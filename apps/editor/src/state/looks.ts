@@ -34,12 +34,24 @@ export interface LookTargets {
 }
 
 /**
- * The clips a look that is chosen now goes on: the selected ones that have a picture. With none
- * selected it is the topmost video, picture or compound clip that is seen with the playhead at
- * `frame` (at the very end of the film that is the last frame, see `pictureFrame`), because whoever
- * wants a look means the film and not the title that happens to lie over it, nor the logo in its
- * corner; only where there is no such clip is it the topmost title, shape or adjustment layer. Locked
- * tracks are left out.
+ * What is meant by whoever has selected nothing, topmost first: the videos, pictures and compound
+ * clips that are seen with the playhead at `frame` (at the very end of the film that is the last
+ * frame, see `pictureFrame`), because the film is meant and not the title that happens to lie over
+ * it, nor the logo in its corner. Only where there is no such clip is it the titles, shapes and
+ * adjustment layers. Those on locked tracks are among them: where the film is there and cannot be
+ * changed, what lies over it is still not what is meant.
+ */
+export function meantAt(p: Project, frame: number): Clip[] {
+  const at = pictureFrame(p, frame);
+  const seen = clipsAtFrame(p, at).filter((c) => hasPicture(c) && c.enabled && !p.tracks[c.trackId]?.hidden);
+  const film = seen.filter(isFilm);
+  const large = film.filter((c) => !isSmall(p, c, at));
+  return [large, film, seen].find((some) => some.length) ?? [];
+}
+
+/**
+ * The clips a look that is chosen now goes on: the selected ones that have a picture, or with none
+ * selected the first of those that are meant (see `meantAt`). Locked tracks are left out.
  */
 export function lookTargets(p: Project, selection: readonly ID[], frame: number): LookTargets {
   const free = (c: Clip): boolean => !p.tracks[c.trackId]?.locked;
@@ -48,14 +60,9 @@ export function lookTargets(p: Project, selection: readonly ID[], frame: number)
     const clips = chosen.filter(free).map((c) => c.id);
     return { clips, found: false, locked: !clips.length };
   }
-  const at = pictureFrame(p, frame);
-  const seen = clipsAtFrame(p, at).filter((c) => hasPicture(c) && c.enabled && !p.tracks[c.trackId]?.hidden);
-  // Where the film is there and its tracks are locked, what lies over it is still not what is meant.
-  const film = seen.filter(isFilm);
-  const large = film.filter((c) => !isSmall(p, c, at));
-  const meant = [large, film, seen].find((some) => some.length) ?? [];
+  const meant = meantAt(p, frame);
   const clip = meant.find(free);
-  return { clips: clip ? [clip.id] : [], found: true, locked: !clip && seen.length > 0 };
+  return { clips: clip ? [clip.id] : [], found: true, locked: !clip && meant.length > 0 };
 }
 
 /**
