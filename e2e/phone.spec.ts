@@ -344,13 +344,13 @@ test.describe('a finger on the timeline', () => {
     expect(Math.abs(under(near) - under(fitted))).toBeLessThan(6);
     expect(await selected(page)).toEqual([]);
 
-    // One finger takes the view along, also from a clip that is not selected, and from one that is when it
-    // does not rest there.
+    // One finger takes the view along, from a clip that is not selected however long it rests there, and
+    // from one that is selected when it does not rest.
     for (const first of [false, true]) {
       const from: Point = [200, y];
       if (first) await finger.tap(from);
       await tandem(page, (t) => t.ui.getState().set({ scrollX: 100 }));
-      await finger.drag(from, [-70, 0]);
+      await finger.drag(from, [-70, 0], first ? 0 : HELD);
       expect((await view()).x).toBeGreaterThan(130);
       await expect(page.locator('.lanes')).not.toHaveAttribute('data-held');
     }

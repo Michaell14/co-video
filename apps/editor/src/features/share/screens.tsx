@@ -104,8 +104,11 @@ export function useInTheWay(route: Route): React.ReactNode {
     return (
       <Screen at="phone-project" title="Open this on a computer">
         <p className="steps__text">
-          {route.by ?? 'Someone'} shared a video project with you. This browser cannot show it. Open the link
-          in Chrome on this phone, or on a computer.
+          {route.by ?? 'Someone'} shared a video project with you. This browser cannot show it.{' '}
+          {/* Every browser on an iPhone is the same one under another name. */}
+          {browserHere().kind === 'safari'
+            ? 'Open the link on a computer.'
+            : 'Open the link in Chrome on this phone, or on a computer.'}
         </p>
         <div className="sharing__actions sharing__actions--stacked">
           <Button variant="primary" size="lg" onClick={() => void sendToMyself(location.href)}>

@@ -621,6 +621,19 @@ test.describe('a phone', () => {
     expect(await page.locator('.shell__screen').evaluate((el) => el.scrollWidth)).toBe(390);
   });
 
+  test('is not sent from one browser of an iPhone to another', async ({ browser }) => {
+    const { page, context } = await somebody(browser, {
+      ...PHONE,
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+    });
+    await context.addInitScript(() => delete (window as any).VideoEncoder);
+    await page.goto(`${HOSTED}#/p/quiet-lake?t=key&by=Mia`);
+    await expect(page.locator('.screen')).toContainText(
+      'This browser cannot show it. Open the link on a computer.',
+    );
+  });
+
   test('that can show video is in the project at once, and finds it again', async ({ browser }) => {
     const server = await startServer();
     const owner = await shared(browser, server);
