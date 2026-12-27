@@ -123,7 +123,8 @@ at the same time.
   later to make room. The same happens wherever a shot of the film begins: at the very start, and
   behind a gap. Dropped anywhere else it overwrites what it lands on, picture and sound together,
   and a notice names a clip that is gone, with **Undo**. `Ctrl` held at the drop asks for
-  the other of the two, and what will happen stands beside the pointer. With ripple editing on, a
+  the other of the two, and what will happen stands beside the pointer. The first thing on an empty
+  timeline begins at its start, wherever it is dropped. With ripple editing on, a
   drop makes room wherever something is in its way, and the place a clip came from closes.
   `Ctrl+Shift+V` pastes and makes room
 - Unless ripple editing is on, a sound by itself, a song or a voice without its picture, never moves the

@@ -63,6 +63,7 @@ import {
   snapPoints,
   snapTo,
   splitClips,
+  timelineStart,
   trackKindFor,
   trimClips,
   trimRange,
@@ -2044,7 +2045,12 @@ export function Lanes({ lanes, height, width, live }: Props) {
         opened: apart ? (used.find((e) => e.track.kind === 'video') ?? used[0])?.track.id : undefined,
       };
     };
-    let frame = Math.max(0, Math.round(toFrame(x)));
+    // What comes first begins the film: laid down where the pointer happens to be on an empty timeline,
+    // it would have black before it. Somebody who has set markers has planned where things go.
+    const first = !Object.keys(p.clips).length && !Object.keys(p.markers).length;
+    let frame = first ? timelineStart(p) : Math.max(0, Math.round(toFrame(x)));
+    const snapped = (edges: number[], lands?: Lands) =>
+      first ? { adjust: 0, line: frame } : snap(p, new Set(), edges, false, { lands });
     /** The lane under the pointer, when it is one of `kind` that something can be dropped on. */
     const target = (kind: Lane['track']['kind']): ID | undefined =>
       lane?.track.kind === kind && !lane.track.locked ? lane.track.id : undefined;
@@ -2053,7 +2059,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
       const onto = (load.picture && target('video')) || (load.sound && target('audio')) || undefined;
       const edges = [frame, frame + load.length];
       const lands = load.alone && !ui().rippleMode ? undefined : { frame, until: edges[1], onto };
-      const s = snap(p, new Set(), edges, false, { lands });
+      const s = snapped(edges, lands);
       frame = Math.max(0, Math.round(frame + s.adjust));
       const o = {
         ...rules(held.insert),
@@ -2116,7 +2122,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
       const onto = lane && takes(lane, payload.types) ? target(lane.track.kind) : undefined;
       const sounds = payload.types.length > 0 && payload.types.every((type) => type.startsWith('audio/'));
       const lands = sounds && !ui().rippleMode ? undefined : { frame, onto };
-      const s = snap(p, new Set(), [frame], false, { lands });
+      const s = snapped([frame], lands);
       frame = Math.max(0, Math.round(frame + s.adjust));
       const spot: Spot = { ...rules(held.insert), seq: p.seq, frame, trackId: onto };
       const between = filesGoBetween(p, spot, sounds);

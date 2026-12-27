@@ -266,6 +266,39 @@ test.describe('what the hand does on the timeline', () => {
     expect(await row(page, 'V1')).toEqual(THREE);
   });
 
+  test('the first thing on an empty timeline begins at its start, wherever it is dropped', async ({
+    page,
+  }) => {
+    await newProject(page);
+    await importFixtures(page, ['testsrc.mp4']);
+    const from = await card(page, 'testsrc.mp4');
+    const lane = await laneBox(page, 'V1');
+    const middle: [number, number] = [lane.x + lane.width / 2, lane.y + lane.height / 2];
+    await dragTo(page, from, middle);
+    expect(await shown(page, 'V1')).toEqual(['testsrc.mp4@0+120']);
+    await page.mouse.up();
+    await expect.poll(() => row(page, 'V1')).toEqual(['testsrc.mp4@0+120']);
+    await call(page, 'undo');
+    const files = await fromComputer(page, ['testsrc.webm']);
+    await carry(page, 'dragenter', files, middle);
+    await carry(page, 'dragover', files, middle);
+    await carry(page, 'drop', files, middle);
+    await expect.poll(() => row(page, 'V1')).toEqual(['testsrc.webm@0+120']);
+    await call(page, 'undo');
+    await expect.poll(() => row(page, 'V1')).toEqual([]);
+
+    // Somebody who has set a marker has planned where things go.
+    await page.evaluate(() =>
+      (window as any).tandem.session.store.commit([
+        { op: 'setMarker', marker: { id: 'beat', frame: 60, label: '', color: '#ff0000' } },
+      ]),
+    );
+    await dragTo(page, from, await at(page, 60, 'V1'));
+    expect(await shown(page, 'V1')).toEqual(['testsrc.mp4@60+120']);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+  });
+
   test('a song that is dropped on the sound of the film goes to a track of its own', async ({ page }) => {
     await threeShots(page, ['tone.ogg']);
     const from = await card(page, 'tone.ogg');
