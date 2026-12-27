@@ -130,6 +130,18 @@ describe('lining clips up by their sound', () => {
     expect(s.store.get().markers.here.frame).toBe(100);
   });
 
+  it('takes the music that begins with the film along when it makes room', () => {
+    const s = seat();
+    s.store.commit([
+      { op: 'updateClip', id: 'one', patch: { start: 60 } },
+      { op: 'addTrack', track: track('a9', 9) },
+      { op: 'addClip', clip: makeClip('audio', 'a9', { id: 'song', assetId: 'mic', duration: 900 }) },
+    ]);
+    lineUpIn(s, { clips: ['one', 'mic'], heard: ALL });
+    expect(s.store.get().clips.song.start).toBe(540);
+    expect(s.store.get().clips.one.start).toBe(600);
+  });
+
   it('cuts off what finds no room while something is locked, and says so', () => {
     const s = seat();
     s.store.commit([

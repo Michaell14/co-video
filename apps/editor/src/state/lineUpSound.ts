@@ -28,7 +28,6 @@ import {
 import { alignFiles, through, type Aligned, type MediaLibrary } from '@tandem/engine';
 import { listed } from '../ui/listed';
 import { mayEdit, refusalNotice, type Editing } from './access';
-import { openGapAt } from './edits';
 import { commitEdits, withMarkers } from './follow';
 
 /** What is needed of the open project. A `Session` is one. */
@@ -151,7 +150,9 @@ export function lineUpIn(s: LineUpHost, request: LineUpRequest): LinedUp {
   const held = Object.values(p.clips).some((c) => p.tracks[c.trackId]?.locked);
   if (plan.before && !held) {
     room = plan.before;
-    const gap = openGapAt(p, 0, room, []);
+    // Not as when something is put in, where the music that begins with the film stays: nothing is here.
+    const later = (c: Clip): Edit => ({ op: 'updateClip', id: c.id, patch: { start: c.start + room } });
+    const gap = { edits: Object.values(p.clips).map(later), spans: [{ from: 0, by: room }] };
     plan = planAlign(applyEdits(p, gap.edits), ask);
     edits = withMarkers(p, gap, plan.edits);
   }
