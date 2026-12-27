@@ -138,6 +138,11 @@ export interface RenderOptions {
   fast?: boolean;
   /** A look to draw some clips with as if they had been given it. */
   trial?: LookTrial | null;
+  /**
+   * Put the picture into the left half of the canvas (0) or the right one (1), and leave the other
+   * alone. The canvas is as wide as two pictures then. Without it the picture fills the canvas.
+   */
+  half?: 0 | 1;
 }
 
 export interface RenderStats {
@@ -448,12 +453,30 @@ export class Compositor {
   private present(acc: RenderTarget, opts: RenderOptions): void {
     const { glx, gl } = this;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.viewport(...this.placeOf(opts.half));
     glx.pass(this.presentProgram, null, {
       u_tex: acc.tex,
       ...this.outputUniforms(opts.output ?? 'display', !!opts.falseColor),
     });
     this.stats.passes++;
+  }
+
+  /** The part of the canvas a picture is put into: all of it, or one half. */
+  private placeOf(half?: 0 | 1): [number, number, number, number] {
+    const { width, height } = this.canvas;
+    return half === undefined ? [0, 0, width, height] : [(half * width) / 2, 0, width / 2, height];
+  }
+
+  /** Make one half of the canvas black: there is no picture for it. */
+  blank(half: 0 | 1): void {
+    const { glx, gl } = this;
+    if (glx.contextLost) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(...this.placeOf(half));
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.disable(gl.SCISSOR_TEST);
   }
 
   // ─────────────────────────────────────────────────────────────── layers ──

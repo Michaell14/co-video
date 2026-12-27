@@ -13,6 +13,7 @@ import {
   clipEnd,
   clipLabel,
   clipsUnderFrame,
+  closedRange,
   COMPOUND_MISSING,
   deleteClips,
   deleteRange,
@@ -36,6 +37,8 @@ import {
   makeIndependent,
   makeTransition,
   MARKER_COLORS,
+  markedIn,
+  markedOut,
   newId,
   NOT_A_COMPOUND,
   parseProjectFile,
@@ -53,6 +56,10 @@ import {
   setTransition,
   transitionRepeats,
   speedRefusal,
+  slideClips,
+  slideRange,
+  slipClips,
+  slipRange,
   splitClips,
   srtNotice,
   freezeFrame,
@@ -65,6 +72,7 @@ import {
   unlinkClips,
   whyNotRead,
   withLinked,
+  formatTimecode,
   framesToSeconds,
   DEFAULT_TEXT,
   type AddAssetOptions,
@@ -72,6 +80,7 @@ import {
   type Clip,
   type Edit,
   type ID,
+  type MarkedRange,
   type OpenStep,
   type OpResult,
   type Project,
@@ -100,16 +109,18 @@ import {
   Sound,
   soundEnd,
   VoiceRecorder,
+  type Player,
 } from '@tandem/engine';
 import { navigate } from '../App';
 import { fitPanels, windowSize } from '../features/editor/layout';
 import { importReports, type Refused } from '../features/library/importReport';
-import { pictureEnd, placeAssets, sorted, soundAlone } from '../features/library/pool';
+import { filesLoad, pictureEnd, placeAssets, sorted, soundAlone } from '../features/library/pool';
 import { shapeFor } from '../features/library/titles';
 import { keyframeTimes } from '../features/timeline/keyframes';
 import { landFiles, type Spot } from '../features/timeline/landing';
+import { slipOf, slippedClip, trimText, whyNoSlip } from '../features/timeline/trimLabel';
 import { selectedLayers } from '../features/viewer/selectedLayers';
-import { clipMarks, markedRange, rememberSource } from '../features/viewer/sourceMarks';
+import { clipMarks, markFile, rememberSource } from '../features/viewer/sourceMarks';
 import { currentSession } from '../session/hooks';
 import { guardLeaving } from '../session/leaving';
 import { placesOfFiles } from '../session/serverName';
@@ -153,14 +164,18 @@ import { CROSSFADE, meansCrossfade } from './crossfades';
 import * as sound from './soundCommands';
 import { attributePatch, copiedAttributes, partsFor, partsInWords, pastedNotice } from './attributes';
 import { bringBackComment } from './deletedComment';
-import { commitEdits, withMarkers } from './follow';
+import { commitEdits, keeperOf, withMarkers } from './follow';
+import { mark } from './keepMarks';
 import { gapBefore, gapsLeft, joinsRow } from './gaps';
 import { driftOf, syncEdits, type SyncHow } from './inSync';
-import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
 import { lookTargets } from './looks';
+import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
+import { endsPair, glanceAtPair, neighboursPair } from './pair';
 import { doubtful, effectNotice, NO_CLIP_FOR_EFFECT, pictureCommands } from './pictureCommands';
 import { patchClips } from './props';
+import { say } from './said';
 import { sayDone } from './sayDone';
+import { openFile, seenPlayer, type OpenFile } from './seen';
 import {
   addPointChange,
   durationEdits,
@@ -179,6 +194,7 @@ import {
   type CutShort,
   type Retime,
 } from './timing';
+import { placedNotice, placeFromSource, pointsOf, threePoints, type PlacingHow } from './threePoints';
 import { heldPoint } from './trackPoints';
 import { ATTRIBUTE_PARTS, FIRST_TRANSITION, useUI, type AttributePart, type Tool } from './ui';
 import { fitView, getTimelineWidth, revealedScroll, setTimelineWidth, stillFits, zoomView } from './view';
@@ -235,6 +251,64 @@ export { withMarkers };
 
 // The timeline tells how wide it is through here, where it always has.
 export { getTimelineWidth, setTimelineWidth };
+
+/** Take the playhead somewhere the way a key does: what is there is heard as well as seen. */
+const goTo = (f: number): void => cmd.seek(f, true, true);
+
+/**
+ * In the Colour workspace the shot one arrives at from edit to edit is the one to grade: it is
+ * selected, and where there is none, nothing is. Several that are selected stay so for as long as one
+ * walks among them, because they are graded together.
+ */
+function selectToGrade(): void {
+  const s = session();
+  if (!s || ui().workspace !== 'color') return;
+  const p = s.store.get();
+  const [shot] = lookTargets(p, [], frame()).clips;
+  if (!shot) ui().clearSelection();
+  else if (!ui().selection.includes(shot)) ui().select(effectiveSelection(p, [shot]));
+}
+
+/** Why there is no clip to slip or slide: none is selected, or all of them are on locked tracks. */
+const nothingToTrim = (p: Project, what: 'slip' | 'slide'): string =>
+  ui().selection.some((id) => p.clips[id]) ? LOCKED_TRACK : `Select a clip to ${what} it.`;
+
+/** What a mark is set on: the picture that is seen, or the timeline also when that is hidden. */
+type MarkedOn = 'seen' | 'line';
+
+/** Whether what is seen can play. A still that is open in the source monitor has one frame. */
+const moves = (): boolean => openFile()?.asset.kind !== 'image';
+
+/** After the playhead was moved by a key: it stays in sight, and where it was put it is kept. */
+function keepInSight(): void {
+  const player = session()?.player;
+  if (!player || seenPlayer() !== player) return;
+  notePlaced();
+  revealFrame(player.getFrame());
+}
+
+/** What marks are put on, with what puts them there. Null when nothing of what is seen can be marked. */
+function toMark(on: MarkedOn): {
+  s: Session;
+  player: Player;
+  project: Project;
+  open: OpenFile | null;
+  put: (range: MarkedRange | null, ...ends: ('in' | 'out')[]) => void;
+} | null {
+  const s = session();
+  const open = on === 'seen' ? openFile(s) : null;
+  const player = on === 'seen' ? seenPlayer(s) : s?.player;
+  if (!s || !player || (!open && player !== s.player) || open?.asset.kind === 'image') return null;
+  return {
+    s,
+    player,
+    project: open?.file ?? s.store.get(),
+    open,
+    put: (range, ...ends) => (open ? markFile(open, range) : mark(s, range, ...ends)),
+  };
+}
+
+const closeSource = (): void => ui().set({ sourceAsset: null, sourceCue: null });
 
 /** Scroll the timeline so `f` is visible, with a little breathing room. */
 export function revealFrame(f: number): void {
@@ -308,6 +382,9 @@ export const CAPTIONS_ON_MAIN =
 
 /** What going back says on the main timeline, which nothing leads back from. */
 export const ON_MAIN = 'You are on the main timeline.';
+
+/** What going to the marks, or playing between them, says while nothing is marked. */
+const NO_RANGE = 'There is no range yet. Press I and O to mark one, or X to mark a clip.';
 
 /** What a command for the file behind a clip says of a compound clip. */
 export const NO_FILE_OF_ITS_OWN =
@@ -1018,19 +1095,54 @@ export const cmd = {
   },
 
   // ─────────────────────────────────────────────────────────── transport ──
+  // These mean the picture that is seen: that of the timeline, or while the source monitor is open
+  // that of its file. With `on: 'line'` they mean the timeline all the same.
+  /** Play what is seen, or stop whatever is playing. */
   togglePlay(): void {
-    session()?.player?.toggle();
+    const s = session();
+    if (s?.players().some((player) => player.getState().playing)) s.hush();
+    else if (moves()) seenPlayer()?.play();
   },
-  shuttle(dir: -1 | 0 | 1): void {
-    session()?.player?.shuttle(dir);
+  /** Stop whatever is playing, the timeline or a file. */
+  stop(): void {
+    session()?.hush();
   },
-  seek(f: number, reveal = true): void {
+  shuttle(dir: -1 | 1): void {
+    if (moves()) seenPlayer()?.shuttle(dir);
+  },
+  /** Put the playhead of the timeline somewhere. With `heard` it is heard there as well (see `goTo`). */
+  seek(f: number, reveal = true, heard = false): void {
     const s = session();
     if (!s?.player) return;
-    s.player.seek(f);
+    // Behind an open monitor it is not seen, and says nothing either.
+    s.player.seek(f, { heard: heard && seenPlayer(s) === s.player });
     notePlaced();
     if (reveal) revealFrame(s.player.getFrame());
     if (ui().following !== null) ui().set({ following: null });
+  },
+  /** Put the playhead of the picture that is seen on a frame of it, as the timecode field does. */
+  seekSeen(f: number): void {
+    const open = openFile();
+    if (open) open.player.seek(f, { heard: true });
+    else if (seenPlayer()) goTo(f);
+  },
+  /** The playhead of the timeline is being dragged, and is heard. Null: it is let go of. */
+  scrub(f: number | null): void {
+    const player = session()?.player;
+    if (!player) return;
+    // Behind an open source monitor it is moved without a sound, and the file goes on.
+    if (f !== null && seenPlayer() !== player) player.seek(f);
+    else player.scrub(f);
+    if (f === null) return;
+    notePlaced();
+    if (ui().following !== null) ui().set({ following: null });
+  },
+  /** One frame on, and slowly on from there until it is called with 0: for a key that is held. */
+  creep(dir: -1 | 0 | 1): void {
+    // The file can have been closed with the key still held.
+    if (dir === 0) for (const player of session()?.players() ?? []) player.creep(0);
+    else if (moves()) seenPlayer()?.creep(dir);
+    if (dir !== 0) keepInSight();
   },
   /**
    * Go to a moment of the main timeline, which is where comments and markers are: out of whatever
@@ -1043,20 +1155,18 @@ export const cmd = {
     cmd.seek(f);
   },
   step(delta: number): void {
-    const s = session();
-    if (!s?.player) return;
-    s.player.step(delta);
-    notePlaced();
-    revealFrame(s.player.getFrame());
+    if (moves()) seenPlayer()?.step(delta);
+    keepInSight();
   },
   /** Go to where the open timeline begins: inside a compound clip that is where its contents do. */
   goStart(): void {
     const s = session();
-    if (s) cmd.seek(timelineStart(s.store.get()));
+    if (s) cmd.seekSeen(openFile(s) ? 0 : timelineStart(s.store.get()));
   },
   goEnd(): void {
     const s = session();
-    if (s) cmd.seek(sequenceEnd(s.store.get()));
+    // The player of a file goes to its last frame, however far behind that one asks for.
+    if (s) cmd.seekSeen(sequenceEnd(openFile(s)?.file ?? s.store.get()));
   },
   /** Go to the last edit before the playhead, or to where the timeline begins when there is none. */
   prevEdit(): void {
@@ -1066,7 +1176,8 @@ export const cmd = {
     const f = frame();
     const start = timelineStart(p);
     const pts = editPoints(p).filter((at) => at < f && at >= start);
-    cmd.seek(pts.length ? pts[pts.length - 1] : start);
+    goTo(pts.length ? pts[pts.length - 1] : start);
+    selectToGrade();
   },
   nextEdit(): void {
     const s = session();
@@ -1074,7 +1185,8 @@ export const cmd = {
     const f = frame();
     const next = editPoints(s.store.get()).find((p) => p > f);
     // A playhead that was put past the end has no edit after it, and is not taken back to one.
-    cmd.seek(next ?? Math.max(f, sequenceEnd(s.store.get())));
+    goTo(next ?? Math.max(f, sequenceEnd(s.store.get())));
+    selectToGrade();
   },
   /** Move the playhead to the nearest keyframe of the selected clips after (`1`) or before (`-1`) it. */
   goToKeyframe(dir: 1 | -1): void {
@@ -1091,47 +1203,90 @@ export const cmd = {
         if (to === null || (dir === 1 ? at < to : at > to)) to = at;
       }
     }
-    if (to !== null) cmd.seek(to);
+    if (to !== null) goTo(to);
     else if (!ui().selection.length) toast('Select a clip to step through its keyframes.', 'info');
   },
   toggleLoop(): void {
-    const p = session()?.player;
+    const p = seenPlayer();
     if (p) p.setLoop(!p.getState().loop);
   },
-  markIn(): void {
-    const p = session()?.player;
-    if (!p) return;
-    const f = frame();
-    const r = p.getState().range;
-    const end = sequenceEnd(p.getProject());
-    p.setRange({ in: f, out: r && r.out > f ? r.out : Math.max(f + 1, end) });
+  markIn(on: MarkedOn = 'seen'): void {
+    const to = toMark(on);
+    if (!to) return;
+    const at = Math.floor(to.player.getFrame());
+    to.put(markedIn(to.player.getState().range, at), 'in');
+    say(`In point at ${formatTimecode(at, to.project.settings)}`);
   },
-  markOut(): void {
-    const p = session()?.player;
-    if (!p) return;
-    const f = frame() + 1;
-    const r = p.getState().range;
-    // Without an in point the range begins where the timeline does, if that is before the playhead.
-    const start = timelineStart(p.getProject());
-    p.setRange({ in: r && r.in < f ? r.in : start < f ? start : 0, out: f });
+  markOut(on: MarkedOn = 'seen'): void {
+    const to = toMark(on);
+    if (!to) return;
+    // The frame that is seen is the last one in it. A playhead at the end shows the frame before it.
+    const at = pictureFrame(to.project, Math.floor(to.player.getFrame()));
+    to.put(markedOut(to.player.getState().range, at), 'out');
+    say(`Out point at ${formatTimecode(at, to.project.settings)}`);
   },
-  clearRange(): void {
-    session()?.player?.setRange(null);
+  clearRange(on: MarkedOn = 'seen'): void {
+    const to = toMark(on);
+    if (!to?.player.getState().range) return;
+    to.put(null);
+    say('In and out cleared');
   },
-  /** Mark the extent of the selected clips, else of the clip seen under the playhead, as the range. */
-  markClip(): void {
-    const s = session();
-    if (!s?.player) return;
+  /**
+   * Mark the extent of the selected clips, else of the clip seen under the playhead, as the range. Of
+   * a file, all of it.
+   */
+  markClip(on: MarkedOn = 'seen'): void {
+    const to = toMark(on);
+    if (!to) return;
+    const { s, open } = to;
+    if (open) return to.put({ in: 0, out: sequenceEnd(open.file) });
     const extent = clipExtent(s.store.get(), frame(), ui().selection);
-    if (extent) s.player.setRange(extent);
+    if (extent) to.put(extent, 'in', 'out');
     else toast('Select a clip, or put the playhead on one, to mark it.', 'info');
   },
-  /** Move the playhead to the in point, or to the last frame of the marked range. */
-  goToRange(end: 'in' | 'out'): void {
-    const range = session()?.player?.getState().range;
-    if (range) cmd.seek(end === 'in' ? range.in : range.out - 1);
-    else toast('There is no range yet. Press I and O to mark one, or X to mark a clip.', 'info');
+  /**
+   * Move the playhead to the in point, or to the last frame of the marked range. An end that is not
+   * marked is that of the timeline.
+   */
+  goToRange(end: 'in' | 'out', on: MarkedOn = 'seen'): void {
+    const to = toMark(on);
+    if (!to) return;
+    const { range } = to.player.getState();
+    if (!range && !to.open) return void toast(NO_RANGE, 'info');
+    // A file has two ends to go to whether or not anything of it is marked.
+    const at =
+      end === 'in' ? (range?.in ?? timelineStart(to.project)) : (range?.out ?? sequenceEnd(to.project)) - 1;
+    if (to.open) to.player.seek(at, { heard: true });
+    else goTo(at);
   },
+  /** Play what is marked, once, from its beginning. Of a file nothing is marked of, all of it. */
+  playRange(on: MarkedOn = 'seen'): void {
+    if (on === 'line') closeSource();
+    const player = seenPlayer();
+    if (!moves() || player?.playRange() !== false) return;
+    if (!openFile()) return void toast(NO_RANGE, 'info');
+    player.seek(0);
+    player.play();
+  },
+  /** Play the moments before and after the playhead and come back to it. */
+  playAround(on: MarkedOn = 'seen'): void {
+    if (on === 'line') closeSource();
+    if (moves()) seenPlayer()?.playAround();
+  },
+  /**
+   * Open a file in the source monitor, over the picture of the timeline. It plays from where it was
+   * left; with `at`, a second of the file, it stands there.
+   */
+  openSource(assetId: ID, at?: number): void {
+    // What is recorded is spoken over the timeline: that goes on playing, and stays in sight.
+    if (ui().recording) {
+      toast('Stop the recording first.', 'info');
+      return;
+    }
+    session()?.player?.pause();
+    ui().set({ sourceAsset: assetId, sourceCue: at === undefined ? null : { assetId, time: at } });
+  },
+  closeSource,
   /**
    * Match frame: open the source monitor on the media under the playhead, at the frame the
    * timeline is showing and with its marks around what the clip uses of the file. A clip named by
@@ -1158,8 +1313,8 @@ export const cmd = {
     }
     const assetId = m.clip.assetId!;
     const marks = clipMarks(m.clip, p);
-    if (marks) rememberSource(assetId, marks);
-    ui().set({ sourceAsset: assetId, sourceCue: { assetId, time: m.time } });
+    if (marks && !ui().recording) rememberSource(assetId, marks);
+    cmd.openSource(assetId, m.time);
   },
   /**
    * Show where a clip's media sits in the pool: the clip a menu names, else the first selected
@@ -1321,17 +1476,27 @@ export const cmd = {
       }
       const ids = effectiveSelection(p);
       if (!ids.length) {
-        // No selection: delete the marked range, if any.
+        // No selection: delete the marked range, if any. With one end marked that would be all there
+        // is on the other side of it, most of it out of sight.
         const range = s.player?.getState().range;
-        if (range && ripple) {
+        if (!range) return;
+        if (range.in === null || range.out === null) {
+          toast(
+            range.in === null
+              ? 'Mark an in point too (I), then Delete takes that stretch out.'
+              : 'Mark an out point too (O), then Delete takes that stretch out.',
+            'info',
+          );
+        } else if (ripple) {
           const r = rippleDeleteRange(p, range.in, range.out);
           if (r.refused) {
             toast(r.refused);
             return;
           }
           commitEdits(s, withMarkers(p, r));
-          s.player?.setRange(null);
-        } else if (range) {
+          // What was marked is gone, and comes back marked when this is undone.
+          if (s.store.get() !== p) keeperOf(s).used();
+        } else {
           const tracks = Object.values(p.tracks)
             .filter((t) => !t.locked)
             .map((t) => t.id);
@@ -1399,6 +1564,54 @@ export const cmd = {
           ids.map((id) => ({ id, start: p.clips[id].start + d, trackId: p.clips[id].trackId })),
         ),
       );
+    });
+  },
+  /**
+   * Slip the selected clips by `delta` frames: they stay where they are and show another part of their
+   * files. Plus is to the right, as with the mouse: the picture goes to the right under the clip, and
+   * what comes earlier in the file comes into view. A frozen frame among them stays as it is.
+   */
+  slip(delta: number): void {
+    editing((s, p) => {
+      const ids = effectiveSelection(p);
+      const told = slippedClip(p, ids);
+      if (!told) {
+        toast(ids.length ? whyNoSlip(p, ids)! : nothingToTrim(p, 'slip'), 'info');
+        return;
+      }
+      const range = slipRange(p, ids);
+      const d = clamp(-delta, range.min, range.max) || 0;
+      if (!d) {
+        const of = isCompound(told) ? 'compound clip' : 'file';
+        toast(`There is no more of the ${of} on that side.`, 'info');
+        return;
+      }
+      s.store.commit(slipClips(p, ids, d));
+      glanceAtPair(endsPair(s.store.get(), ids));
+      say(trimText(slipOf(told), d, p.settings, d !== -delta));
+    });
+  },
+  /**
+   * Slide the selected clips between their neighbours, by `delta` frames, plus to the right. What they
+   * show stays as it is; the clip in front ends later or sooner and the one behind begins as much later
+   * or sooner.
+   */
+  slide(delta: number): void {
+    editing((s, p) => {
+      const ids = effectiveSelection(p);
+      if (!ids.length) {
+        toast(nothingToTrim(p, 'slide'), 'info');
+        return;
+      }
+      const range = slideRange(p, ids);
+      const d = clamp(delta, range.min, range.max) || 0;
+      if (!d) {
+        toast('It cannot slide any further that way.', 'info');
+        return;
+      }
+      s.store.commit(slideClips(p, ids, d));
+      glanceAtPair(neighboursPair(s.store.get(), ids));
+      say(trimText({ how: 'slide' }, d, p.settings, d !== delta));
     });
   },
   /**
@@ -1699,10 +1912,6 @@ export const cmd = {
       insert?: boolean;
       /** Only the picture, or only the sound, of a video that has both. */
       only?: 'video' | 'audio';
-      /** Leave the selection as it is instead of selecting what was added. */
-      keepSelection?: boolean;
-      /** At the playhead, also a sound with the playhead at the end of the picture (see `goesUnder`). */
-      here?: boolean;
     } = {},
   ): void {
     editing((s, p) => {
@@ -1710,13 +1919,8 @@ export const cmd = {
         cmd.applyLut(asset.id);
         return;
       }
-      const under = opts.frame === undefined && !opts.here && soundAlone(asset, opts.only) && goesUnder(p);
-      const over =
-        opts.frame === undefined &&
-        !opts.here &&
-        !opts.insert &&
-        !soundAlone(asset, opts.only) &&
-        goesOver(p);
+      const under = opts.frame === undefined && soundAlone(asset, opts.only) && goesUnder(p);
+      const over = opts.frame === undefined && !opts.insert && !soundAlone(asset, opts.only) && goesOver(p);
       const at = opts.frame ?? (under || over ? timelineStart(p) : frame());
       let room: ReturnType<typeof roomAt> | null = null;
       let { videoTrackId, audioTrackId } = opts;
@@ -1739,7 +1943,7 @@ export const cmd = {
       const working = room ? applyPreview(p, room.edits) : p;
       const r = addAssetToTimeline(working, asset, { frame: at, ...opts, videoTrackId, audioTrackId });
       commitEdits(s, room ? withMarkers(p, room, r.edits) : r.edits);
-      if (!opts.keepSelection) ui().select(r.created);
+      ui().select(r.created);
       if (under) sayUnder([asset]);
       else if (opts.frame === undefined) cmd.seek(endOf(s.store.get(), r.created));
       // One word at a time about the first picture: the shape is a question, where it lies can be seen.
@@ -1747,13 +1951,15 @@ export const cmd = {
     });
   },
   /**
-   * Three-point editing: put what is marked of the file in the source monitor on the timeline at
-   * the playhead, which then stands after it, ready for the next piece. With `insert` what is
-   * there makes way. The monitor stays open and keeps the keys for its file, so the selection is
-   * left alone: a clip the user did not select is not what Delete should go on to remove.
+   * Three-point editing: put what is marked of the file in the source monitor on the timeline, where
+   * the marks there say or else at the playhead (see `threePoints`). With `insert` what is there makes
+   * way, with `over` it is replaced, and with `free` it goes on a track that has room. The playhead then
+   * stands after it, ready for the next piece. The monitor stays open and keeps the keys for its file, so
+   * the selection is left alone: a clip the user did not select is not what Delete should go on to
+   * remove. Only where the selected clip was replaced is it the new one, which stands in its place.
    */
-  addFromSource(insert: boolean): void {
-    editing((_s, p) => {
+  addFromSource(how: PlacingHow): void {
+    editing((s, p) => {
       const asset = p.assets[ui().sourceAsset ?? ''];
       if (!asset) {
         toast(
@@ -1762,8 +1968,38 @@ export const cmd = {
         );
         return;
       }
-      const marked = markedRange(ui().sourceMarks[asset.id], asset.duration);
-      cmd.addAsset(asset, { ...marked, insert, keepSelection: true, here: true });
+      const { selection, sourceMarks, linkedSelection } = ui();
+      const range = s.player?.getState().range ?? null;
+      const src = pointsOf(asset, sourceMarks[asset.id]);
+      const points = threePoints(src, range, frame(), timelineStart(p), p.settings, how === 'insert');
+      const landing = placeFromSource(p, {
+        load: (sourceIn, sourceOut) => filesLoad(p, asset, [], { sourceIn, sourceOut }),
+        points,
+        how,
+        selection,
+        range,
+        linked: linkedSelection,
+      });
+      if (landing.refused) {
+        toast(landing.refused, 'info');
+        return;
+      }
+      if (!landing.edits.length) return;
+      commitEdits(s, withMarkers(p, landing));
+      const after = s.store.get();
+      // The marks of the timeline have done what they were set for. Laid on top, a piece is only added
+      // to what they stand around, and they stay for the next one.
+      if (points.marked && how !== 'free') keeperOf(s).used();
+      const text = placedNotice(p, landing, points, src);
+      // The question about the shape of a first picture takes along what else there is to say of it.
+      if (!cmd.offerShapeOf(p, landing.created, text)) {
+        if (text) cmd.sayWithUndo(text);
+        // The timeline shows it, and to whoever does not see that nothing else would tell it.
+        else
+          say(`On the timeline at ${formatTimecode(after.clips[landing.created[0]].start, after.settings)}`);
+      }
+      if (selection.some((id) => p.clips[id] && !after.clips[id])) ui().select(landing.created);
+      cmd.seek(endOf(after, landing.created));
     });
   },
   /**
@@ -1923,10 +2159,17 @@ export const cmd = {
       return;
     }
     const to = markerBeside(p, frame(), dir);
-    if (to !== null) cmd.seek(to);
+    if (to !== null) goTo(to);
     else if (!Object.keys(p.markers).length) toast('There are no markers yet. Press M to add one.', 'info');
   },
 
+  /** Switch whether a step of the playhead and dragging it are heard. */
+  toggleStepSound(): void {
+    const stepSound = !ui().stepSound;
+    ui().set({ stepSound });
+    // As below: from the palette there is no switch to look at.
+    toast(`Stepping and dragging the playhead ${stepSound ? 'makes a sound' : 'is silent'}.`);
+  },
   /**
    * Switch whether review comments and markers move with the shots they stand on when a ripple
    * edit moves those.
@@ -2307,16 +2550,17 @@ export const cmd = {
     cmd.applyTransition(getTransitionDef(last) ? last : FIRST_TRANSITION);
   },
   /**
-   * Put a LUT on the selected clips. `clipId` puts it on that clip alone, on whichever timeline it
-   * is: importing the file took a while, and another timeline can have been opened since. It comes
-   * from the grade of that clip, which stays bypassed if it is; the clips of the selection show the
-   * LUT they were asked to.
+   * Put a LUT on the selected clips. `onto` names the clips instead, on whichever timeline they are:
+   * importing the file took a while, and another timeline can have been opened since. It comes from
+   * the grade of those clips, which stays bypassed if it is; the clips of the selection show the LUT
+   * they were asked to.
    */
-  applyLut(assetId: ID, clipId?: ID): void {
+  applyLut(assetId: ID, onto?: ID | readonly ID[]): void {
     editing((s, p) => {
-      const named = clipId === undefined ? null : findClip(p, clipId);
-      if (clipId !== undefined && !named) return;
-      const clips = named ? [named.clip] : selectedClips(p).filter((c) => c.type !== 'audio');
+      const ids = typeof onto === 'string' ? [onto] : onto;
+      const named = ids?.flatMap((id) => findClip(p, id)?.clip ?? []);
+      if (named && !named.length) return;
+      const clips = named ?? selectedClips(p).filter((c) => c.type !== 'audio');
       if (!clips.length) {
         toast('Select a clip to apply the LUT to.', 'info');
         return;
@@ -2442,7 +2686,7 @@ export const cmd = {
     const clips = ui()
       .selection.map((id) => p.clips[id])
       .filter(Boolean);
-    const range = s.player?.getState().range;
+    const range = closedRange(p, s.player?.getState().range ?? null);
     if (clips.length) {
       ui().set(
         fitView(Math.min(...clips.map((c) => c.start)), Math.max(...clips.map(clipEnd)), getTimelineWidth()),
@@ -2499,6 +2743,7 @@ export const cmd = {
       if (take === begun) void endTake(begun, Promise.resolve(blob), err);
     };
     take = begun;
+    closeSource();
     ui().set({ recording: { startFrame: start, startedAt: performance.now() } });
     // From the end on there is nothing to talk over, and playing would begin again at the start.
     if (start < sequenceEnd(s.store.get())) s.getMeta().player?.play();

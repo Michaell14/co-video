@@ -125,6 +125,11 @@
   letter-spacing: 0.07em;
   text-transform: uppercase;
 }
+.shortcuts__note {
+  margin: 0 0 4px;
+  color: var(--fg-3);
+  font-size: var(--text-xs);
+}
 .shortcut {
   display: flex;
   align-items: center;

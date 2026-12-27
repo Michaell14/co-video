@@ -29,6 +29,7 @@ import {
   addCompoundToTimeline,
   addGenerator,
   addTrack,
+  adjacentNext,
   adjacentPrev,
   applyEdits,
   clamp,
@@ -55,7 +56,10 @@ import {
   sequenceEnd,
   sequenceOf,
   shapeOf,
+  slideClips,
+  slideRange,
   slipClips,
+  slipRange,
   snapPoints,
   snapTo,
   splitClips,
@@ -115,6 +119,8 @@ import { gapAt, gapBefore } from '../../state/gaps';
 import { driftOf, driftSpoken, driftText } from '../../state/inSync';
 import type { Lost } from '../../state/makeWay';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
+import { hasPicture } from '../../state/looks';
+import { cutPair, endsPair, neighboursPair, showPair, type Pair } from '../../state/pair';
 import { commit } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { shortcutOf, spaceOperates } from '../../state/shortcuts';
@@ -206,6 +212,7 @@ import { laneShift } from './moves';
 import { renameCompound } from './renameCompound';
 import { gravestGap, type LossKind } from './pictureLoss';
 import { gravest } from './soundLoss';
+import { slipOf, slippedClip, trimText, whyNoSlip, type Trimming } from './trimLabel';
 
 const ICONS: Record<ClipType, typeof Film> = {
   video: Film,
@@ -297,6 +304,8 @@ type Drag =
       delta: number;
       /** What the pointer alone asked for. */
       wanted: number;
+      /** It has gone somewhere, and since then it says beside the pointer by how much it trims. */
+      told?: boolean;
     }
   | {
       kind: 'slip';
@@ -304,8 +313,21 @@ type Drag =
       /** The clips as they were when they were taken hold of: see `slipFrom`. */
       from: Clip[];
       x0: number;
-      restore: number;
+      /** Frames the clips go on by in their files, as far as they can, and what the pointer asked for. */
       delta: number;
+      wanted: number;
+      told?: boolean;
+    }
+  | {
+      kind: 'slide';
+      /** The clip that was taken hold of, which stays under the pointer, and all that are slid with it. */
+      id: ID;
+      ids: ID[];
+      /** How far behind its beginning the pointer took hold of it, in frames. */
+      grip: number;
+      delta: number;
+      wanted: number;
+      told?: boolean;
     }
   | {
       kind: 'fade';
@@ -519,6 +541,7 @@ const heldBy = (d: Drag | null): ID[] => {
     case 'move':
     case 'trim':
     case 'slip':
+    case 'slide':
       return d.ids;
     case 'fade':
     case 'trans':
@@ -532,8 +555,7 @@ const heldBy = (d: Drag | null): ID[] => {
 
 /** Whether a drag has gone anywhere yet, or is still only a press. */
 const begun = (d: Drag): boolean => {
-  if (d.kind === 'trim') return d.wanted !== 0;
-  if (d.kind === 'slip') return d.delta !== 0;
+  if (d.kind === 'trim' || d.kind === 'slip' || d.kind === 'slide') return d.wanted !== 0;
   return 'moved' in d ? d.moved : d.kind === 'trans';
 };
 
@@ -671,6 +693,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     [session],
   );
   useEffect(() => () => scroller.stop(), [scroller]);
+  useEffect(() => () => showPair(null), []);
 
   // A track opened by the drag in progress can lie outside the scrolled view (a new audio lane is
   // added below the last one): bring it into view once it has been laid out. When the drag gives
@@ -775,6 +798,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
       return;
     }
     el.textContent = text;
+    delete el.dataset.limit;
     if (orReplaces) el.dataset.or = `${isMac ? '⌘' : 'Ctrl'} overwrites`;
     else delete el.dataset.or;
     // To the right of the pointer, for as long as there is room for all of it.
@@ -784,6 +808,26 @@ export function Lanes({ lanes, height, width, live }: Props) {
     const y = at.clientY + 18 + el.offsetHeight > cut ? -8 - el.offsetHeight : 18;
     el.style.transform = `translate3d(${x}px, ${at.clientY - r.top + y}px, 0)`;
     el.style.visibility = 'visible';
+  };
+
+  /**
+   * Say beside the pointer by how much the drag in progress trims, and show in the viewer what is on
+   * both sides of a cut, from the first change on: a press alone changes nothing on the screen.
+   */
+  const tellTrim = (
+    d: Extract<Drag, { told?: boolean }>,
+    at: Pointer,
+    what: Trimming,
+    limits: { min: number; max: number },
+    pair?: (p: Project) => Pair | null,
+  ): void => {
+    d.told ||= d.wanted !== 0;
+    if (!d.told) return;
+    // Where a drag stops because it has snapped to something, there is room for more.
+    const limited = d.wanted < limits.min || d.wanted > limits.max;
+    showMode(trimText(what, d.delta, store().settings, limited), at);
+    if (limited && modeTip.current) modeTip.current.dataset.limit = '';
+    if (pair) showPair(pair(ui().preview ?? store()));
   };
 
   const setPreview = (edits: Edit[] | null, line: number | null = null) => {
@@ -993,8 +1037,27 @@ export function Lanes({ lanes, height, width, live }: Props) {
   const endOf = (c: Clip, side: 'in' | 'out'): number => (side === 'in' ? c.start : clipEnd(c));
   const takeOut = (ids: ID[]): void => ui().select(ui().selection.filter((id) => !ids.includes(id)));
 
+  /** The clip that was pressed in the Colour workspace, and the frame under the pointer. */
+  const toGrade = useRef<{ id: ID; at: number } | null>(null);
+  /**
+   * A click on a shot in the Colour workspace takes the playhead along: a grade is judged by eye, so
+   * the shot that is changed is to be the one that is seen. Where it is in the picture already, the
+   * playhead stays. In the other workspaces a click only selects.
+   */
+  const lookAtPressed = (): void => {
+    const pressed = toGrade.current;
+    toGrade.current = null;
+    const d = drag.current;
+    const clip = pressed && store().clips[pressed.id];
+    if (!pressed || !clip || !hasPicture(clip) || (d && begun(d))) return;
+    const now = playhead();
+    if (now < clip.start || now >= clipEnd(clip))
+      cmd.seek(clamp(Math.floor(pressed.at), clip.start, clipEnd(clip) - 1), false);
+  };
+
   /** `beside`: it lies on the volume line of a track, and turned out not to be for it. */
   const press = (e: Pressed, beside = false) => {
+    toGrade.current = null;
     if (e.button === 1 || (e.button === 0 && tool === 'hand')) {
       e.currentTarget.setPointerCapture(e.pointerId);
       drag.current = { kind: 'pan', x0: e.clientX, scroll0: ui().scrollX };
@@ -1028,14 +1091,25 @@ export function Lanes({ lanes, height, width, live }: Props) {
         if (!editable) return;
         ui().select(group);
         session.store.beginGesture();
-        drag.current = {
-          kind: 'slip',
-          ids: group,
-          from: group.map((id) => p.clips[id]),
-          x0: e.clientX,
-          restore: playhead(),
-          delta: 0,
-        };
+        // On a Mac a press with Ctrl is the one that opens the menu.
+        if (e.metaKey || (e.ctrlKey && !isMac))
+          drag.current = {
+            kind: 'slide',
+            id: clip.id,
+            ids: group,
+            grip: f - clip.start,
+            delta: 0,
+            wanted: 0,
+          };
+        else
+          drag.current = {
+            kind: 'slip',
+            ids: group,
+            from: group.map((id) => p.clips[id]),
+            x0: e.clientX,
+            delta: 0,
+            wanted: 0,
+          };
         return;
       }
       const handle = target.closest<HTMLElement>('[data-handle]')?.dataset.handle;
@@ -1145,6 +1219,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
       // what a click does to the selection waits until the press has turned out to be one.
       let click: 'only' | 'remove' | null = null;
       const several = e.shiftKey || e.metaKey || e.ctrlKey;
+      if (ui().workspace === 'color' && !several && !e.altKey) toGrade.current = { id: clip.id, at: f };
       if (!selectedSet.has(clip.id)) ui().select(group, several);
       else if (!several) click = 'only';
       else if (editable) click = 'remove';
@@ -1242,17 +1317,14 @@ export function Lanes({ lanes, height, width, live }: Props) {
           // Every cut moves by the same amount, so the tightest of their limits holds for all.
           const range = edgeRange(p, d.edge, cuts, []);
           const wanted = clamp(d.wanted, range.min, range.max);
-          // A trim shows the frame it cuts to, so the playhead follows the edge: what the edge
-          // snaps to is where the playhead stood before the drag, not where the last move put it.
           const at = p.clips[lead].start + wanted;
-          const s = snap(p, new Set(cuts.flat()), [at], e.shiftKey, { head: d.restore });
+          const s = snap(p, new Set(cuts.flat()), [at], e.shiftKey);
           d.delta = clamp(Math.round(wanted + s.adjust), range.min, range.max);
           setPreview(
             cuts.flatMap(([left, right]) => rollEdit(p, left, right, d.delta)),
             s.line,
           );
-          const pv = ui().preview ?? p;
-          if (pv.clips[lead]) session.player?.seek(pv.clips[lead].start);
+          tellTrim(d, e, { how: 'roll' }, range, (pv) => cutPair(pv, cuts));
           return 'time';
         }
         const own = p.clips[d.id];
@@ -1261,6 +1333,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
         d.wanted = edge - edgeFrame;
         const range = trimRange(p, d.ids, d.edge, d.ripple);
         const delta = clamp(d.wanted, range.min, range.max);
+        // A trim shows the frame it cuts to, so the playhead follows the edge: what the edge snaps to
+        // is where the playhead stood before the drag, not where the last move put it.
         const s = snap(p, new Set(d.ids), [edgeFrame + delta], e.shiftKey || d.ripple, {
           head: d.restore,
         });
@@ -1271,14 +1345,36 @@ export function Lanes({ lanes, height, width, live }: Props) {
         const pv = ui().preview ?? p;
         const c = pv.clips[d.id];
         if (c) session.player?.seek(d.edge === 'start' ? c.start : clipEnd(c) - 1);
+        tellTrim(d, e, { how: d.ripple ? 'ripple' : 'trim', length: c?.duration ?? own.duration }, range);
         return 'time';
       }
       case 'slip': {
-        d.delta = Math.round((d.x0 - e.clientX) / ui().ppf);
-        setPreview(slipClips(slipFrom(p, d.from), d.ids, d.delta));
-        const c = p.clips[d.ids[0]];
-        if (c) session.player?.seek(c.start);
+        const was = slipFrom(p, d.from);
+        const range = slipRange(was, d.ids);
+        d.wanted = Math.round((d.x0 - e.clientX) / ui().ppf);
+        d.delta = clamp(d.wanted, range.min, range.max);
+        setPreview(slipClips(was, d.ids, d.delta));
+        const told = slippedClip(p, d.ids);
+        if (told) tellTrim(d, e, slipOf(told), range, (pv) => endsPair(pv, d.ids));
+        else if (d.wanted) showMode(whyNoSlip(p, d.ids), e);
         return 'none';
+      }
+      case 'slide': {
+        const own = p.clips[d.id];
+        if (!own) return 'time';
+        const range = slideRange(p, d.ids);
+        d.wanted = Math.round(toFrame(e.clientX) - d.grip) - own.start;
+        const by = clamp(d.wanted, range.min, range.max);
+        // The cuts to its neighbours go along with it, so they are nothing to snap to.
+        const moving = new Set(d.ids);
+        for (const id of d.ids)
+          for (const other of [adjacentPrev(p, p.clips[id]), adjacentNext(p, p.clips[id])])
+            if (other) moving.add(other.id);
+        const s = snap(p, moving, [own.start + by, clipEnd(own) + by], e.shiftKey);
+        d.delta = clamp(Math.round(by + s.adjust), range.min, range.max);
+        setPreview(slideClips(p, d.ids, d.delta), s.line);
+        tellTrim(d, e, { how: 'slide' }, range, (pv) => neighboursPair(pv, d.ids));
+        return 'time';
       }
       case 'fade': {
         const c = p.clips[d.id];
@@ -1494,6 +1590,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     setOpened(null);
     setFading(null);
     showMode(null);
+    showPair(null);
     if (e) (e.currentTarget as Element).releasePointerCapture?.(e.pointerId);
     const p = store();
     switch (d.kind) {
@@ -1543,11 +1640,13 @@ export function Lanes({ lanes, height, width, live }: Props) {
           if (refused) toast(refused);
           cmd.offerToClose(p);
         }
-        if (!elsewhere) session.player?.seek(d.restore);
+        if (!elsewhere && !d.roll) session.player?.seek(d.restore);
         break;
       case 'slip':
         if (!cancelled) commit(slipClips(slipFrom(p, d.from), d.ids, d.delta));
-        if (!elsewhere) session.player?.seek(d.restore);
+        break;
+      case 'slide':
+        if (!cancelled) commit(slideClips(p, d.ids, d.delta));
         break;
       case 'fade':
         // The fade has become a crossfade: that is what there is to adjust now.
@@ -1632,6 +1731,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     const onKey = (e: KeyboardEvent) => {
       if (e.type === 'keydown' && e.key === 'Escape' && drag.current) {
         e.stopPropagation();
+        toGrade.current = null;
         finish(null, true);
         return;
       }
@@ -2214,8 +2314,14 @@ export function Lanes({ lanes, height, width, live }: Props) {
         holding.current = session.canEdit ? heldBy(drag.current).map((id) => p.clips[id]) : [];
       }}
       onPointerMove={onPointerMove}
-      onPointerUp={(e) => finish(e, false)}
-      onPointerCancel={(e) => finish(e, true)}
+      onPointerUp={(e) => {
+        lookAtPressed();
+        finish(e, false);
+      }}
+      onPointerCancel={(e) => {
+        toGrade.current = null;
+        finish(e, true);
+      }}
       onPointerLeave={() => {
         session.setPresence({ cursor: null });
         if (blade.current) blade.current.style.visibility = 'hidden';

@@ -8,31 +8,12 @@ const listed = [...looks, ...effects, ...transitions, ...titles, ...shapes, ...g
 const things = new Map<string, Findable>([...listed, ...commands].map((t) => [t.key, t]));
 const phrases = (key: string): string[] => WORDS[key].split(',').map((p) => p.trim());
 
-/** Commands whose words are here before they are. A command that has come has to leave this list. */
-const TO_COME = [
-  // Of the viewer: playing round a cut, three-point editing, slipping and sliding by keys.
-  'play-range',
-  'play-around',
-  'step-sound',
-  'source-over',
-  'source-free',
-  'source-close',
-  'slip-left',
-  'slip-right',
-  'slip-left-10',
-  'slip-right-10',
-  'slide-left',
-  'slide-right',
-  'slide-left-10',
-  'slide-right-10',
-].map((id) => `cmd:${id}`);
-
 describe('the words things are found by', () => {
   it('all belong to something there is', () => {
     const groups = [...LOOK_GROUPS.map((g) => `look-group:${g.id}`)];
     for (const kind of ['look', 'fx', 'tr', 'title', 'shape', 'marker']) groups.push(`${kind}:*`);
     const nothing = Object.keys(WORDS).filter((k) => !things.has(k) && !groups.includes(k));
-    expect(nothing.sort()).toEqual([...TO_COME].sort());
+    expect(nothing).toEqual([]);
     for (const group of groups) expect(WORDS[group], group).toBeTruthy();
   });
 

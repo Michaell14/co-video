@@ -74,6 +74,7 @@ import { retimeView, withFrameRate } from '../features/inspector/frameRate';
 import { importReports, refusalOf, type Flawed, type ImportOutcome } from '../features/library/importReport';
 import { assetsUsedBy } from '../features/library/pool';
 import { TimelineMedia } from '../features/timeline/mediaCache';
+import { NO_FILE } from '../features/viewer/sourceProject';
 import { Arriving } from './arriving';
 import { deletions } from './deletions';
 import { Departed } from './departed';
@@ -163,6 +164,8 @@ export interface SessionMeta {
    */
   behind: boolean;
   player: Player | null;
+  /** The player of the source monitor, once a file has been opened in it. */
+  monitor: Player | null;
   user: PresenceUser;
   denied: boolean;
   /** With `denied`: the reason, when it is the link or this page and not the server. */
@@ -299,6 +302,12 @@ const LOOK_FOR_SERVER_MS = 3000;
 const CHECK_AGAIN_MS = 1000;
 /** Contact that was regained this short a while ago and is lost again was not lost by chance. */
 const STEADY_MS = 10_000;
+
+/** `player` is heard now, so `other` is not. */
+function oneSounds(player: Player, other: Player | null): void {
+  const { playing, scrubbing } = player.getState();
+  if (playing || scrubbing) other?.pause();
+}
 
 /**
  * Mark every asset of a project document as not uploaded. A project that is about to be published
@@ -553,6 +562,7 @@ export class Session {
       synced: false,
       behind: false,
       player: null,
+      monitor: null,
       user: getUser(),
       denied: false,
       deniedBy: null,
@@ -674,7 +684,7 @@ export class Session {
     this.thumbs.refresh(assetId);
     this.speech.forget(assetId);
     this.loudness.arrived(assetId);
-    this.meta.player?.refreshAsset(assetId);
+    for (const player of this.players()) player.refreshAsset(assetId);
   }
 
   /**
@@ -1753,7 +1763,7 @@ export class Session {
    */
   private nothingLeft(): void {
     this.leaveDevice();
-    this.meta.player?.pause();
+    this.hush();
     this.setMeta({
       shared: false,
       refusedLink: null,
@@ -1804,7 +1814,7 @@ export class Session {
   private askWhetherToKeep(): void {
     void this.device?.rest();
     void this.finishTake();
-    this.meta.player?.pause();
+    this.hush();
     this.setMeta({ offDevice: true, leftDevice: false });
   }
 
@@ -2304,7 +2314,7 @@ export class Session {
     if (this.overlapsTimer) clearTimeout(this.overlapsTimer);
     this.flushRegistry();
     this.stopFollowingServer();
-    this.meta.player?.dispose();
+    for (const player of this.players()) player.dispose();
     for (const p of this.providers) p.destroy();
     this.departed.destroy();
     this.arriving.destroy();
@@ -2482,7 +2492,10 @@ export class Session {
         this.setPresence({ playhead: frame });
       }
     });
-    player.subscribe(() => this.setPresence({ playing: player.getState().playing }));
+    player.subscribe(() => {
+      this.setPresence({ playing: player.getState().playing });
+      oneSounds(player, this.meta.monitor);
+    });
     // Sound the mixer could not play is kept with what else is known of the media, for the clip
     // to say where it lies. The mixer speaks of the project it plays, a drag in flight included.
     player.onAudioProblem = (problem) => this.thumbs.heard(problem, player.getProject());
@@ -2493,6 +2506,44 @@ export class Session {
   detachCanvas(): void {
     this.meta.player?.dispose();
     this.setMeta({ player: null });
+  }
+
+  /**
+   * The source monitor's picture gets a player of its own, which shows one file at a time (see
+   * `sourceProject`). It is nobody else's business: nothing of it is announced. What one listens
+   * with, the volume and so on, is that of the timeline.
+   */
+  attachMonitor(canvas: HTMLCanvasElement): Player {
+    this.meta.monitor?.dispose();
+    const found = this.thumbs.pictures.files;
+    const monitor = new Player(canvas, NO_FILE, this.previewResolver(), found, { stays: true });
+    monitor.speech = this.speech;
+    monitor.onAudioProblem = (problem) => this.thumbs.heard(problem, monitor.getProject());
+    const like = this.meta.player?.getState();
+    if (like) {
+      monitor.setVolume(like.volume);
+      monitor.setMuted(like.muted);
+      monitor.setQuality(like.quality);
+      monitor.setStepSound(like.stepSound);
+    }
+    monitor.subscribe(() => oneSounds(monitor, this.meta.player));
+    this.setMeta({ monitor });
+    return monitor;
+  }
+
+  detachMonitor(): void {
+    this.meta.monitor?.dispose();
+    this.setMeta({ monitor: null });
+  }
+
+  /** The timeline's player and the source monitor's, those there are. */
+  players(): Player[] {
+    return [this.meta.player, this.meta.monitor].filter((p): p is Player => !!p);
+  }
+
+  /** Stop whatever is playing, the timeline or a file. */
+  hush(): void {
+    for (const player of this.players()) player.pause();
   }
 
   /**

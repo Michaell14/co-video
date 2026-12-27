@@ -58,6 +58,29 @@ describe('the search of the shortcuts', () => {
     expect(shortcutsFor('razor').map((s) => s.title)).toEqual(['Timeline', 'Tools']);
   });
 
+  it('has the keys that are the source monitor’s own, and says of all others what they do there', () => {
+    const monitor = (query: string) => shortcutsFor(query).find((s) => s.title === 'Source monitor');
+    const { rows: own, note } = monitor('')!;
+    expect(own.map((r) => [r.title, r.keys])).toEqual([
+      ['Insert', ['comma']],
+      ['Overwrite', ['period']],
+      ['Add on top', ['shift+period']],
+      ['Close', ['escape']],
+    ]);
+    expect(note).toBe('Playing, stepping and marking work on the file while it is open.');
+    // By the words of the command that does it, which are nowhere in the row.
+    expect(monitor('back to the timeline')!.rows.map((r) => r.title)).toEqual(['Close']);
+    expect(monitor('back to the timeline')!.note).toBe(note);
+    expect(rows('add on top')).toContain('Add on top');
+  });
+
+  it('has what is done with keys and the pointer that is no command', () => {
+    expect(rows('creep')).toEqual(['Creep at a quarter of the speed']);
+    expect(shortcutsFor('hold k').map((s) => s.title)).toContain('Playback');
+    expect(rows('slip')).toEqual(expect.arrayContaining(['Slip a clip']));
+    expect(rows('slide')).toEqual(expect.arrayContaining(['Slide a clip between its neighbours']));
+  });
+
   it('has what is done with sounds by hand', () => {
     expect(rows('crossfade')).toEqual(['Add default transition', 'Crossfade two sounds']);
     expect(rows('volume point')).toEqual(

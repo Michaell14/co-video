@@ -1,6 +1,6 @@
 import { expect, test, type Dialog, type Locator, type Page } from '@playwright/test';
 import { join } from 'node:path';
-import { FIXTURES, importFixtures, newProject } from './helpers';
+import { FIXTURES, importFixtures, newProject, source } from './helpers';
 
 /**
  * The frame around the editing surfaces: the panel layout and the top bar, the library, the home
@@ -1147,15 +1147,13 @@ test.describe('library', () => {
     await expect(cards.last()).toBeFocused();
     expect(await shown()).toBe(await second.getAttribute('data-asset'));
     // A card the pointer chose leaves them to the monitor, and Escape closes it either way.
-    const clip = page.locator('.source video');
-    const source = (): Promise<{ time: number; paused: boolean }> =>
-      clip.evaluate((v: HTMLVideoElement) => ({ time: v.currentTime, paused: v.paused }));
-    await expect.poll(() => clip.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => source(page)).not.toBeNull();
     await second.click();
+    await page.keyboard.press('k');
     await page.keyboard.press('Home');
-    await expect.poll(source).toEqual({ time: 0, paused: true });
+    await expect.poll(() => source(page)).toEqual({ frame: 0, paused: true });
     await page.keyboard.press('ArrowRight');
-    await expect.poll(async () => (await source()).time).toBeGreaterThan(0);
+    await expect.poll(() => source(page)).toEqual({ frame: 1, paused: true });
     await expect(second).toBeFocused();
     await page.keyboard.press('Escape');
     expect(await shown()).toBeNull();

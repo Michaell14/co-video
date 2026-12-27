@@ -114,8 +114,11 @@ at the same time.
 - Unlimited video and audio tracks; clips are **resolution independent**, so a project can switch
   between 1080p, 4K, 8K or vertical without redoing anything. A change of frame rate re-times the
   whole edit, and clips, keyframes, markers and comments keep their place in real time
-- Overwrite, insert, **ripple**, **roll**, **slip** and blade edits; magnetic snapping; linked
-  audio / video; in / out ranges; J-K-L shuttle; frame-accurate stepping
+- Overwrite, insert, **ripple**, **roll**, **slip**, **slide** and blade edits; magnetic snapping;
+  linked audio / video; in / out ranges; J-K-L shuttle; frame-accurate stepping
+- In and out points are yours alone and stay on their shots when you ripple the edit. They are kept
+  on this device, so they are there after a reload; the export says how much of the film they cover
+  and takes them by itself only when you have just marked both
 - A clip or a file that is dropped on a cut goes in between the two clips, and what follows moves
   later to make room. The same happens wherever a shot of the film begins: at the very start, and
   behind a gap. Dropped anywhere else it overwrites what it lands on, picture and sound together,
@@ -126,8 +129,9 @@ at the same time.
 - What is put in cuts only what is in its way: the clip under it on its own track, and what is linked
   to that. Music, a title or a picture on another track that lies across the place stays whole and
   where it is, and what begins after the place moves later on every unlocked track. Music that was cut
-  there itself, by `S` for example, plays on without a hole as well, and music that begins with the
-  film still does when a shot is put before the first one
+  there itself, by `S` for example, plays on without a hole as well, two songs with a crossfade
+  between them stay together, and music that begins with the film still does when a shot is put before
+  the first one
 - Files are added one after another: the playhead goes to the end of what was added or pasted, and the
   viewer shows the last frame there. A sound that is added at the end goes under the film from its
   start, and the first picture goes over music that was there before it, both with a notice and
@@ -143,10 +147,14 @@ at the same time.
   sync” or “Slip into sync” in its menu puts it right
 - A roll (`Ctrl`-drag on a cut) moves the cut of linked picture and sound together, and with linked
   selection switched off the cut of one of them, for a split edit
+- While you trim, the pointer says by how much, how long the clip is then, and when there is no more
+  of its file. Where two pictures matter, the viewer shows both side by side: the frames at the cut
+  you roll, the first and the last frame of the clip you slip (`Y`, then drag), or what comes before
+  and after the clip you slide between its neighbours (`Y`, then `Ctrl`-drag)
 - Markers with a note and a colour, and keys to step from one to the next. Markers and review
   comments move with ripple edits, so each stays on the shot it was put on, and return when the edit
   is undone; one switch, “Comments and markers follow ripple edits” in the timeline's toolbar, the
-  edit commands menu and the palette, keeps both where they are instead
+  edit commands menu and the palette, keeps both where they are instead, and your in and out points
 - A drag that reaches the edge of the timeline scrolls it, and the timeline's menus act where you
   click: “Add marker here”, “Close gap here”
 - **Any shape of picture**: “Make the project vertical (9:16)” in the palette, or the shapes in the
@@ -228,11 +236,14 @@ at the same time.
   message stays until you close it. When you leave the project while files are still read, it comes on the
   page you are on by then, and names the project
 - SVG drawings are drawn as large as they are seen, and stay sharp when they are enlarged
-- A source monitor with in / out marking, driven by the same transport keys as the timeline. What
-  is marked is inserted at the playhead, added there on a free track, or dragged to the timeline by
-  the file's name; **match frame** opens the monitor on the very frame under the playhead. It stays
-  open from one select to the next, and while the project is open it remembers the marks and the
-  position of every file it has shown
+- A source monitor that shows and sounds a file exactly as the timeline will, frame by frame at the
+  file's own rate, with a line to drag through it and in / out marks. The keys and the buttons under
+  the picture are those of the timeline. What is marked is inserted, put over what is there, added on
+  a free track, or dragged to the timeline by the file's name; **match frame** opens the monitor on
+  the very frame under the playhead. It stays open from one select to the next, and remembers the
+  marks and the position of every file it has shown
+- Three-point editing: marks on the timeline say where a piece from the source monitor goes and how
+  long it is. Each button says beforehand which track it writes on and from where
 - The media pool lists the newest import first and the files of one import in the order they were
   chosen in. It can be sorted by name, by length and by the date the file has, and several selected
   files go on the timeline in the order shown
@@ -305,6 +316,8 @@ at the same time.
 - 16-bit float compositing end to end
 - Lift / gamma / gain / offset wheels, 12 primary sliders, RGB curves, hue-vs-sat, hue-vs-hue and
   luma-vs-sat curves, six-zone tonal exposure, 3D `.cube` LUTs
+- Several selected shots are graded together, in one undo step. A click on a shot takes the playhead
+  there, so what you change is what you see, and the panel says when it is not in the picture
 - Waveform, RGB parade, vectorscope and histogram scopes that never stall playback
 - Camera log inputs: Sony S-Log3, ARRI LogC3, Panasonic V-Log
 - **HDR timelines** (Rec.2100 PQ and HLG) on a Rec.2020 working space, with 10- and 12-bit sources
@@ -484,13 +497,15 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 |                                                 |                                             |
 | ----------------------------------------------- | ------------------------------------------- |
 | Play / pause · shuttle back, stop, forwards     | `Space` · `J` `K` `L`                       |
+| Creep at a quarter of the speed                 | hold `K`, then `J` or `L`                   |
 | Step a frame · a second                         | `←` `→` · `Shift+←` `Shift+→`               |
 | Previous / next edit · start / end              | `↑` `↓` · `Home` `End`                      |
 | Mark in / out · mark the clip · clear the range | `I` `O` · `X` · `Alt+X`                     |
 | Go to the in / out point                        | `Shift+I` `Shift+O`                         |
+| Play in to out · play around the playhead       | `P` · `Shift+P`                             |
 | Previous / next keyframe of the selected clips  | `[` `]`                                     |
 | Match frame                                     | `F`                                         |
-| Source monitor: insert · add on a free track    | `F9` · `F10`                                |
+| Source monitor: insert · overwrite · add on top | `F9` or `,` · `F10` or `.` · `Shift+.`      |
 | Select the clip under the playhead              | `Shift+V`                                   |
 | Select the next / previous clip · add it        | `Ctrl+↓` `Ctrl+↑` · with `Shift`            |
 | Select everything right / left of the playhead  | `Shift+End` · `Shift+Home`                  |
@@ -503,6 +518,8 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 | Paste · paste insert (what follows makes room)  | `Ctrl+V` · `Ctrl+Shift+V`                   |
 | Nudge the selection by a frame · by ten         | `,` `.` · `Shift+,` `Shift+.`               |
 | Move the selection up / down a track            | `Alt+↑` `Alt+↓`                             |
+| Slip the selected clips by a frame · by ten     | `Alt+,` `Alt+.` · with `Shift`              |
+| Slide them between their neighbours · by ten    | `Ctrl+Alt+,` `Ctrl+Alt+.` · with `Shift`    |
 | Make a compound clip · take one apart           | `Alt+G` · `Alt+Shift+G`                     |
 | Open the selected compound clip · go back out   | `Enter` · `U`                               |
 | Marker: add or remove · next · previous         | `M` · `Shift+M` · `Ctrl+Shift+M` or `Alt+M` |
@@ -533,14 +550,32 @@ A text field can go away while you type in it: someone deletes the title, locks 
 it into a compound clip. The rest of what you type then sets off no shortcuts, and a notice says
 what happened; `Esc` or a click gives you the shortcuts back.
 
-While the source monitor is open, `Space`, `J` `K` `L`, the arrow keys (with `Shift` for a second),
-`Home`, `End`, `I` and `O` drive it instead of the timeline; `Shift+I` and `Shift+O` go to its
-marks and `Alt+X` clears them. `,` and `.` do not nudge then: like `F9` and `F10` they put what is
-marked (the whole file when nothing is) on the timeline at the playhead. `,` inserts it: the shot
-under the playhead is cut with its sound, and what follows moves later on every unlocked track to make
-room, while music and titles that lie across the playhead stay whole. `.` adds it on a
-free track and leaves every other clip where it is. The monitor stays open after either, and `Esc`
-closes it.
+While the source monitor is open, the keys that play, step and mark work on the file: `Space`, `J`
+`K` `L`, `←` `→` (with `Shift` for a second), `Home`, `End`, `I`, `O`, `X` for all of it, `Shift+I`,
+`Shift+O`, `P`, and `Alt+X` to clear the marks. Every press is one frame of the file, and the frame
+you see when you press `O` is included. `↑` and `↓` still go from edit to edit on the timeline. `,`
+and `.` do not nudge then: like `F9` and `F10` they put what is marked (the whole file when nothing
+is) on the timeline. `,` inserts it, on the track of the shot you have selected or else on the lowest
+one: the shot that lies across the place is cut with its sound, and what follows moves later on every
+unlocked track to make room, while music and titles that lie across the place stay whole. `.`
+overwrites, on the same track; titles, music and what is on locked or hidden tracks are left alone.
+`Shift+.` adds it on a free track and replaces nothing. The monitor stays open after each of them, and `Esc` closes it. Your marks in each
+file are kept on this device.
+
+All three go to the in point of the timeline if you have marked one, or else to the playhead. With in
+and out both marked on the timeline, the piece is made exactly as long as that; with an out point
+alone it ends there, and an insert goes to the playhead. The speed of a shot is never changed to make
+it fit: a notice says what was cut off or is left open. `X` marks a shot, so that `F10` replaces it.
+A shot without sound that is laid into the middle of another one leaves that one's sound as it is.
+
+`Space` plays past the in and out points: they are for editing and for the export. `Ctrl+L` goes
+round between them, `P` plays them once. An end you have not marked is the start or the end of the
+timeline. “Play around the playhead” begins two seconds before it, ends two seconds after it and
+puts it back, which is how a cut is judged.
+
+You hear the frame you step to, pieces of the sound while you drag the playhead along the ruler, and
+the film backwards with `J`. “Sound while stepping and dragging”, in the eye menu under the picture,
+switches the first two off.
 
 The points of a speed ramp, in the graph of the inspector's Speed section, are stops for `Tab`. On
 a point, and with the pointer in the graph:

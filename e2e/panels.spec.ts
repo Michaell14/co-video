@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { clips, ffprobe, FIXTURES, hasFfprobe, importFixtures, newProject } from './helpers';
+import { countDrawings, drawings, drawingsAtRest } from './drawings';
+import { clips, ffprobe, FIXTURES, hasFfprobe, importFixtures, newProject, markRange } from './helpers';
 
 const SAMPLE = ['audio@0+360', 'text@18+90', 'video@0+120', 'video@120+120', 'video@240+120'];
 
@@ -1017,19 +1018,22 @@ test.describe('colour', () => {
     await paste.click();
     expect((await clip(page, 'aurora.mp4')).grade.temperature).toBe(0.4);
 
-    // With the clip it shows among several selected ones, the grade goes onto all of them, and
-    // the button says so. Onto a single selected clip it is the plain paste.
+    // With several selected it goes onto all of them, and the button says so. Onto a single selected
+    // clip it is the plain paste.
     const dusk0 = await clip(page, 'dusk.mp4');
-    const title = await clip(page, 'title');
+    const next = await clip(page, 'fractal.mp4');
+    await set(page, { selection: [next.id] });
+    await page.getByRole('button', { name: 'Reset grade' }).click();
+    expect((await clip(page, 'fractal.mp4')).grade).toBeNull();
     await select(page, [dusk0.id]);
     await expect(page.locator('.color__clip')).toContainText('dusk.mp4');
     await expect(paste).toHaveCount(1);
-    await select(page, [dusk0.id, title.id]);
+    await select(page, [dusk0.id, next.id]);
     const pasteAll = page.getByRole('button', { name: 'Paste grade onto the selected clips' });
     await pasteAll.click();
     await expect(toast(page, 'pasted onto 2 clips')).toBeVisible();
     expect((await clip(page, 'dusk.mp4')).grade.temperature).toBe(0.4);
-    expect((await clip(page, 'title')).grade.temperature).toBe(0.4);
+    expect((await clip(page, 'fractal.mp4')).grade.temperature).toBe(0.4);
     // What was copied from a sound clip holds no look: there is nothing to paste as a grade.
     const music = await clip(page, 'pulse.ogg');
     await page.evaluate((id) => (window as any).tandem.cmd.copyAttributes(id), music.id);
@@ -1058,6 +1062,162 @@ test.describe('colour', () => {
     await expect(toast(page, 'That track is locked')).toBeVisible();
     expect(await clip(page, 'dusk.mp4')).toEqual(dusk);
     expect((await clip(page, 'aurora.mp4')).grade).toEqual(graded);
+  });
+
+  test('the panel changes every selected shot, says when it is not in the picture, and the playhead goes along', async ({
+    page,
+  }) => {
+    await sample(page);
+    const [dusk, fractal, aurora] = [
+      await clip(page, 'dusk.mp4'),
+      await clip(page, 'fractal.mp4'),
+      await clip(page, 'aurora.mp4'),
+    ];
+    const title = await clip(page, 'title');
+    const frame = () => page.evaluate(() => (window as any).tandem.session.player.getFrame());
+    const chip = page.locator('.color__clip');
+    const exposures = async () =>
+      [
+        await clip(page, 'dusk.mp4'),
+        await clip(page, 'fractal.mp4'),
+        await clip(page, 'aurora.mp4'),
+        await clip(page, 'title'),
+      ].map((c) => c.grade?.exposure ?? 0);
+    const press = async (id: string) => {
+      const at = await box(page.locator(`[data-clip="${id}"]`));
+      // In the lower part of the clip, off its name and off the marks at its edges.
+      await page.mouse.click(at.x + at.width / 2, at.y + at.height * 0.6);
+    };
+
+    // In the Edit workspace a click on a shot only selects it.
+    await seek(page, 20);
+    await press(aurora.id);
+    expect(await frame()).toBe(20);
+    // In Colour the shot that is clicked is the one to look at. Where it is seen already, the
+    // playhead stays, and so it does when more shots are selected along with it.
+    await set(page, { workspace: 'color', selection: [] });
+    await expect(chip).toHaveText('dusk.mp4');
+    await press(aurora.id);
+    const stood = await frame();
+    expect(stood).toBeGreaterThan(aurora.start);
+    expect(stood).toBeLessThan(aurora.start + aurora.duration);
+    await expect(chip).toHaveText('aurora.mp4');
+    await expect(chip).not.toHaveAttribute('data-away');
+    await press(aurora.id);
+    expect(await frame()).toBe(stood);
+    await page.keyboard.down('Shift');
+    await press(fractal.id);
+    await page.keyboard.up('Shift');
+    expect(await frame()).toBe(stood);
+    await expect(chip).toHaveText('aurora.mp4 and 1 more2 clips');
+
+    // Everything is selected, and it is the shots that are meant. All of them change by one drag,
+    // which is one undo step, and the one that is seen is the one that is shown.
+    await select(page, [title.id, dusk.id, fractal.id, aurora.id]);
+    await expect(chip).toHaveText('aurora.mp4 and 2 more3 clips');
+    const depth = await undoDepth(page);
+    await enter(page.locator('.gslider', { hasText: 'Exposure' }).getByRole('textbox'), '0.5');
+    expect(await exposures()).toEqual([0.5, 0.5, 0.5, 0]);
+    expect(await undoDepth(page)).toBe(depth + 1);
+    await undo(page);
+    expect(await exposures()).toEqual([0, 0, 0, 0]);
+
+    // From edit to edit the shots are selected one after the other.
+    await seek(page, 0);
+    await select(page, [dusk.id]);
+    await chip.focus();
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    for (let i = 0; i < 6 && (await frame()) < fractal.start; i++) await page.keyboard.press('ArrowDown');
+    expect(await frame()).toBe(fractal.start);
+    await expect(chip).toHaveText('fractal.mp4');
+
+    // Frame by frame the selection stays. Once the shot has left the picture the panel says so, and
+    // a click goes back to its middle. The row is as high as before.
+    const high = (await box(chip)).height;
+    await seek(page, fractal.start + fractal.duration - 1);
+    await expect(chip).not.toHaveAttribute('data-away');
+    await page.keyboard.press('ArrowRight');
+    await expect(chip).toHaveText('fractal.mp4Not in the picture: go to it');
+    await expect(chip.locator('small')).toHaveCSS('color', await token(page, '--amber'));
+    expect((await box(chip)).height).toBe(high);
+    await page.getByRole('button', { name: 'fractal.mp4 Not in the picture: go to it' }).click();
+    expect(await frame()).toBe(fractal.start + Math.floor(fractal.duration / 2));
+    await expect(chip).toHaveText('fractal.mp4');
+
+    // On a hidden track there is nothing to go to: the track is named.
+    const patch = (id: string, change: object) =>
+      page.evaluate(
+        ([id, patch]) => (window as any).tandem.session.store.commit([{ op: 'updateTrack', id, patch }]),
+        [id, change] as const,
+      );
+    await patch(fractal.trackId, { hidden: true });
+    await expect(chip).toHaveText('fractal.mp4Not in the picture: V1 is hidden');
+    await patch(fractal.trackId, { hidden: false });
+  });
+
+  test('the panel is drawn again when the playhead comes to another shot, and not on the way there', async ({
+    page,
+  }) => {
+    await countDrawings(page, 'ColorPanel');
+    await sample(page);
+    await set(page, { workspace: 'color', selection: [] });
+    const [first, second] = [await clip(page, 'dusk.mp4'), await clip(page, 'fractal.mp4')];
+    /** Go through the frames from `from` on, each long enough to be drawn. */
+    const walk = (from: number, frames: number): Promise<void> =>
+      page.evaluate(
+        async ([from, frames]) => {
+          const { player } = (window as any).tandem.session;
+          for (let f = from; f < from + frames; f++) {
+            player.seek(f);
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          }
+        },
+        [from, frames],
+      );
+    // Past the title that lies over the beginning, so that there is nothing but the one shot.
+    const title = await clip(page, 'title');
+    const from = Math.max(first.start, title.start + title.duration);
+    expect(second.start - from).toBeGreaterThan(5);
+    await walk(from, 1);
+    await expect(page.locator('.color__clip')).toContainText('dusk.mp4');
+    const was = await drawingsAtRest(page);
+    expect(was).toBeGreaterThan(0);
+    await walk(from + 1, second.start - from - 1);
+    expect(await drawings(page)).toBe(was);
+    await walk(second.start, 5);
+    await expect(page.locator('.color__clip')).toContainText('fractal.mp4');
+    expect(await drawings(page)).toBe(was + 1);
+  });
+
+  test('a control that is held stays on the shot it was taken hold of over', async ({ page }) => {
+    await sample(page);
+    const fractal = await clip(page, 'fractal.mp4');
+    await set(page, { workspace: 'color', selection: [] });
+    await seek(page, fractal.start - 1);
+    const chip = page.locator('.color__clip');
+    await expect(chip).toContainText('dusk.mp4');
+    const exposures = async () =>
+      [await clip(page, 'dusk.mp4'), await clip(page, 'fractal.mp4')].map((c) => c.grade?.exposure ?? 0);
+    const slider = await box(page.locator('.gslider', { hasText: 'Exposure' }).getByRole('slider'));
+    const y = slider.y + slider.height / 2;
+    await page.mouse.move(slider.x + slider.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(slider.x + slider.width * 0.6, y);
+    // The film goes on over the cut meanwhile.
+    await seek(page, fractal.start + 5);
+    await page.mouse.move(slider.x + slider.width * 0.7, y);
+    await expect(chip).toContainText('dusk.mp4');
+    const [first, second] = await exposures();
+    expect(first).toBeGreaterThan(0);
+    expect(second).toBe(0);
+    await page.mouse.up();
+    await expect(chip).toContainText('fractal.mp4');
+    expect(await exposures()).toEqual([first, 0]);
+    // Another button takes hold of nothing: the panel goes on being about what is in the picture.
+    await page.mouse.down({ button: 'right' });
+    await seek(page, fractal.start - 1);
+    await expect(chip).toContainText('dusk.mp4');
+    await page.mouse.up({ button: 'right' });
   });
 
   test('wheel readouts stay under their wheel and the curve fits its panel', async ({ page }) => {
@@ -1761,9 +1921,9 @@ test.describe('export', () => {
         { op: 'addClip', clip: { ...lost, id: 'lost1', start: 360 } },
         { op: 'addClip', clip: { ...lost, id: 'lost2', start: 390 } },
       ]);
-      session.player.setRange({ in: 350, out: 410 });
-      ui.getState().set({ dialog: 'export' });
     });
+    await markRange(page, { in: 350, out: 410 });
+    await set(page, { dialog: 'export' });
     const warning = page.locator('.exp .callout--warn');
     await expect(warning).toContainText('Not everything can be exported.');
     await expect(warning.locator('.exp__problems li')).toHaveCount(1);
@@ -1807,7 +1967,7 @@ test.describe('export', () => {
     ).toEqual({ selection: [], frame: 390 });
 
     // A range that needs nothing but what is there exports without a warning.
-    await page.evaluate(() => (window as any).tandem.session.player.setRange({ in: 100, out: 110 }));
+    await markRange(page, { in: 100, out: 110 });
     await set(page, { dialog: 'export' });
     await expect(page.locator('.exp')).toBeVisible();
     await probed(page);

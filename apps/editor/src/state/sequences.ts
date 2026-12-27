@@ -23,6 +23,7 @@ import {
   MAIN,
   onIdentityClock,
   reaches,
+  retimedRange,
   secondsToFrame,
   sequenceOf,
   sequencesInUse,
@@ -31,6 +32,7 @@ import {
   withLinked,
   type Clip,
   type ID,
+  type MarkedRange,
   type Project,
   type ProjectStore,
 } from '@tandem/core';
@@ -40,12 +42,6 @@ import type { RemotePeer } from '../session/presence';
 import { toast } from '../ui/core';
 import { clampPpf, useUI, type SeqLevel } from './ui';
 import { getTimelineWidth, revealedScroll, revealMargin } from './view';
-
-/** A marked range of a timeline, in its frames; `out` is the frame after the last. */
-export interface MarkedRange {
-  in: number;
-  out: number;
-}
 
 /** What following someone goes by: the timeline they have open, and where their playhead is on it. */
 export interface Followed {
@@ -439,19 +435,13 @@ export function markMain(host: SequenceHost, range: MarkedRange | null): void {
  * It goes by the rule the open timeline's own playhead, range and zoom go by.
  */
 export function retimedPath(path: readonly SeqLevel[], k: number): SeqLevel[] {
-  return path.map((level) => {
-    const start = level.range && Math.round(level.range.in * k);
-    return {
-      ...level,
-      frame: Math.round(level.frame * k),
-      range:
-        level.range && start !== null
-          ? { in: start, out: Math.max(start + 1, Math.round(level.range.out * k)) }
-          : null,
-      ppf: clampPpf(level.ppf / k),
-      entered: level.entered === undefined ? undefined : Math.round(level.entered * k),
-    };
-  });
+  return path.map((level) => ({
+    ...level,
+    frame: Math.round(level.frame * k),
+    range: retimedRange(level.range, k),
+    ppf: clampPpf(level.ppf / k),
+    entered: level.entered === undefined ? undefined : Math.round(level.entered * k),
+  }));
 }
 
 /**

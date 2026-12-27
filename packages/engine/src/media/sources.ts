@@ -386,6 +386,11 @@ class VideoCursor {
     return this.width > 0 && !this.blank;
   }
 
+  /** Whether it is known what is to be seen at `t`: a picture is there, or it is certain that none comes. */
+  settled(t: number): boolean {
+    return this.upload(t) || this.problem !== null || this.holeAt(t) !== null;
+  }
+
   /** How many decoded pictures of this size fit in this cursor's share of `bytes`. */
   private fits(bytes: number): number {
     // 4:2:0 at 8 bits; the high bit-depth path also holds a 16-bit copy of every plane.
@@ -1448,6 +1453,22 @@ export class SourceManager implements SourceProvider {
     }
   }
 
+  /**
+   * Whether there is something to be seen of every video and every still in `desc`, as far as there
+   * ever will be. A frame that is drawn sooner has black places in it. What `desc` needs has to have
+   * been asked for (`prepare`).
+   */
+  settled(desc: FrameDesc): boolean {
+    let all = true;
+    eachLayer(desc, (l) => {
+      const { type, assetId } = l.clip;
+      if (!assetId) return;
+      if (type === 'video') all = (this.cursors.get(l.key)?.settled(l.sourceTime) ?? false) && all;
+      else if (type === 'image') all = this.images.get(assetId)?.state !== 'loading' && all;
+    });
+    return all;
+  }
+
   getLut(assetId: string): { tex: WebGLTexture; size: number } | null {
     const e = this.lut(assetId);
     return e.state === 'ready' && e.tex ? { tex: e.tex, size: e.size } : null;
@@ -1638,17 +1659,36 @@ export class SourceManager implements SourceProvider {
     return { decoders: this.cursors.size, frames, stills, stillBytes: this.stillBytes };
   }
 
-  /**
-   * Forget what is known about an asset's file: open decoders, and every failure to find or read
-   * it. Call when the file changes or becomes available (finished uploading or downloading).
-   */
-  resetAsset(assetId: string): void {
+  private stopReading(assetId: string): void {
     for (const [id, cur] of this.cursors) {
       if (cur.assetId === assetId) {
         cur.dispose();
         this.cursors.delete(id);
       }
     }
+  }
+
+  /** Let go of all that is held of a file that is not in the picture any more, the file included. */
+  release(assetId: string): void {
+    this.stopReading(assetId);
+    const img = this.images.get(assetId);
+    // One that is being read is not in the way of anything, and is let go of with the next.
+    if (img && !img.busy && img.state !== 'loading') {
+      if (img.tex) {
+        this.glx.gl.deleteTexture(img.tex);
+        this.stillBytes -= img.bytes;
+      }
+      this.images.delete(assetId);
+    }
+    this.library.close(assetId);
+  }
+
+  /**
+   * Forget what is known about an asset's file: open decoders, and every failure to find or read
+   * it. Call when the file changes or becomes available (finished uploading or downloading).
+   */
+  resetAsset(assetId: string): void {
+    this.stopReading(assetId);
     const img = this.images.get(assetId);
     if (img?.state === 'failed') this.images.delete(assetId);
     else if (img) img.retryAt = 0;
