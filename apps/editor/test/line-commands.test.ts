@@ -195,6 +195,22 @@ describe('adding files at the playhead', () => {
     expect(lane(store, 'V1')).toEqual(['shot 0-120', 'shot 120-240']);
   });
 
+  it('goes on after the last picture as well from the end of a song that is longer', () => {
+    const store = empty();
+    const player = open(store);
+    cmd.addAsset(SHOT);
+    cmd.addAsset(SONG);
+    cmd.seek(600);
+    cmd.addAsset(MUTE);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'mute 120-180']);
+    expect(player.frame).toBe(180);
+    expect(said().at(-1)).toBe('“mute.mp4” was added after the last picture.');
+    // One frame before that end is a place that was chosen.
+    cmd.seek(599);
+    cmd.addAsset(MUTE);
+    expect(lane(store, 'V1').at(-1)).toBe('mute 599-659');
+  });
+
   it('goes under a title that was made before the first picture', () => {
     const store = empty();
     open(store);

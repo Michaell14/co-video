@@ -901,15 +901,18 @@ const goesOver = (p: Project): boolean => frame() > timelineStart(p) && beginsPi
 
 /**
  * Where a picture goes that is added while the playhead stands at the very start, where it is when a
- * project has been opened again: after the last one of the film. Files are added one after another, and
- * one that is laid over the film from its first frame on would hide it. Null when it does not stand
- * there, or no picture does; a title that was made first goes over the picture.
+ * project has been opened again, or on the end of music that is longer than the film, where the End key
+ * takes it: after the last one of the film. Files are added one after another. One that is laid over the
+ * film from its first frame on would hide it, and one behind the music comes after so long of black. Null
+ * when it does not stand there, or there is no picture; a title that was made first goes over that.
  */
 function endOfFilm(p: Project): number | null {
-  const start = timelineStart(p);
+  const [at, start] = [frame(), timelineStart(p)];
   const film = tracksOf(p).video.find((t) => clipsOnTrack(p, t.id).some((c) => c.type !== 'text'));
-  if (frame() !== start || !film || !clipAt(p, film.id, start)) return null;
-  return clipEnd(clipsOnTrack(p, film.id).at(-1)!);
+  if (!film) return null;
+  const covers = at === start && !!clipAt(p, film.id, start);
+  const behind = at === sequenceEnd(p) && pictureEnd(p) < at;
+  return covers || behind ? clipEnd(clipsOnTrack(p, film.id).at(-1)!) : null;
 }
 
 const sayAfter = (pictures: number, name: string): void => {
