@@ -1134,21 +1134,27 @@ export const cmd = {
     const text = replacedNotice(before, lost);
     if (text) cmd.sayWithUndo(text);
   },
-  /** Say what the edit that was just made did, with a button that takes it back: that edit, or nothing. */
-  sayWithUndo(text: string, kind: 'info' | 'success' = 'info'): void {
+  /** Say what the edit that was just made did, with a button that takes it back: that edit, or nothing. `about` as of a toast. */
+  sayWithUndo(text: string, kind: 'info' | 'success' = 'info', about?: string): void {
     const s = session();
     if (!s) return;
     const steps = () => s.store.undoManager.undoStack;
     const step = steps().at(-1);
-    sayDone(s, text, kind, {
-      label: 'Undo',
-      run: () => {
-        if (session() !== s) return;
-        if (!step || !steps().includes(step)) toast('That is undone already.');
-        else if (steps().at(-1) === step) cmd.undoStep(true);
-        else toast('Something was changed after that. Undo it first.');
+    sayDone(
+      s,
+      text,
+      kind,
+      {
+        label: 'Undo',
+        run: () => {
+          if (session() !== s) return;
+          if (!step || !steps().includes(step)) toast('That is undone already.');
+          else if (steps().at(-1) === step) cmd.undoStep(true);
+          else toast('Something was changed after that. Undo it first.');
+        },
       },
-    });
+      about,
+    );
   },
   /** Say how many captions went with the time an edit has just cut out. `before` is the project as it was. */
   sayCaptionsGone(before: Project): void {
@@ -3009,6 +3015,7 @@ export const cmd = {
     hear.setClearVoice(strength, ids, pieces),
   toggleClearVoice: (ids?: readonly ID[]): void => hear.toggleClearVoice(ids),
   removePauses: (place?: PausePlace): void => hear.removePauses(place),
+  lineUp: (ids?: readonly ID[]): Promise<void> => hear.lineUp(ids),
 
   /**
    * Loudness normalisation: measure each selected audio clip (ITU-R BS.1770 integrated loudness of

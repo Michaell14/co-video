@@ -57,6 +57,13 @@ export function clipName(clip: Clip): string {
 }
 
 /**
+ * A steady speed for the chip on a clip: "150%". One that is a hair beside normal says so, as the speed
+ * of a recorder does that was matched to a camera: "100.04%".
+ */
+export const steadySpeed = (speed: number): string =>
+  `${+(speed * 100).toFixed(Math.abs(speed - 1) < 0.01 ? 2 : 0)}%`;
+
+/**
  * The slowest and the fastest a clip on a speed ramp plays over the stretch it shows, as it is
  * said and written: "40% to 500%", or one figure for a ramp that is level there.
  */

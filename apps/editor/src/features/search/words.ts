@@ -204,6 +204,8 @@ export const WORDS: Record<string, string> = {
     'noise, denoise, noise reduction, noise removal, remove noise, reduce noise, background noise, hum, buzz, mains hum, hiss, fan, air conditioner, fridge, clean audio, clean up sound, cleaner sound, clear audio, better sound, bad sound, muffled, understand, speech, isolate voice, enhance voice, voice enhancer',
   'cmd:pauses':
     'silence, silences, remove silence, cut silence, silence detection, dead air, gaps in speech, breathing, breaths, jump cut, jump cuts, tighten, shorten talking, faster interview, podcast, talking head, strip silence',
+  'cmd:line-up':
+    'sync, synchronise, synch, sync audio, sync cameras, sync sound, match sound, multicam, multi camera, second camera, two cameras, external microphone, external sound, external recorder, recorder, clapper, clap, slate, waveform, align, merge clips, double system, out of sync',
   'cmd:duck':
     'lower the music, music too loud, background music, duck, ducking, auto duck, sidechain, side chain, quieter, volume, voice, speech, talk',
   'cmd:loudness':

@@ -161,6 +161,7 @@ import {
   describeSelection,
   describeTransition,
   rampSpeeds,
+  steadySpeed,
 } from './describe';
 import { EdgeScroller, laneAxis, scrollLimit, timeAxis } from './edgeScroll';
 import { slipFrom, stands, whyLost } from './holding';
@@ -3176,7 +3177,7 @@ const ClipView = memo(function ClipView({
             <span className="clip__chip">
               <Gauge />
               {clip.reverse ? '−' : ''}
-              {Math.round(clip.speed * 100)}%
+              {steadySpeed(clip.speed)}
             </span>
           )}
           {graded && <Blend className="clip__flag" />}
@@ -3300,7 +3301,7 @@ function CompoundLabel({
     speed: clip.ramp
       ? `${back}Ramp`
       : clip.speed !== 1 || clip.reverse
-        ? `${back}${Math.round(clip.speed * 100)}%`
+        ? `${back}${steadySpeed(clip.speed)}`
         : null,
     speeds: clip.ramp && !clip.freeze ? rampSpeeds(clip, settings) : null,
   });

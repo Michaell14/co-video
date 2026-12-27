@@ -373,6 +373,9 @@ at the same time.
 - **Remove pauses**: Tandem listens for silence between the words of an interview and lists every pause, hatched
   on the timeline and with a tick each. Press one to hear it, untick it to keep it, then take the rest out in
   one step, with the pictures, titles, captions and markers that belong to it. It finds silence, not “um”
+- **Line up by sound**: select the clips of two cameras, or of a camera and a recorder, and Tandem finds what
+  both have heard and moves them to where they belong together. It says which files it is not sure of and leaves
+  those where they are, and it offers to match the speed of devices whose clocks run apart
 - **A track's volume can change over time**: the diamond beside its fader makes a volume point at
   the playhead, and “Show the volume line of this track” in the menu of the track draws the points
   as a line across the lane, to be dragged there. The fader moves along while it plays, for a hand to

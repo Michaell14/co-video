@@ -217,15 +217,20 @@ function wordsFor(p: Project, plan: AlignPlan, { heard, accept = [] }: LineUpReq
       else if (uneven)
         said.push(`${file(id)} is up to ${lasting(uneven)} off in places. Its recording has small gaps.`);
     }
+  const strange: ID[] = [];
   for (const { id, why } of heard.unsure) {
     if (accept.includes(id)) continue;
     const name = file(id);
     if (why === 'missing') said.push(`${name} could not be read, so it has not moved.`);
     else if (why === 'silent') said.push(`There is no sound in ${name} to line it up by.`);
     else if (why === 'short') said.push(`${name} is too short to be found by its sound.`);
-    else if (why === 'strange') said.push(`What is heard in ${name} is not heard in the others.`);
+    else if (why === 'strange') strange.push(id);
     else if (why === 'twice') said.push(`${name} fits in more than one place, so it has not moved.`);
     else said.push(`Only a part of ${name} is heard in the others, so it has not moved.`);
   }
+  const names = listed(strange.map(file));
+  if (strange.length > 1 && !heard.groups.length)
+    said.push(`${names} have not heard the same thing, so nothing has moved.`);
+  else if (strange.length) said.push(`What is heard in ${names} is not heard in the others.`);
   return said.join(' ') || 'There is nothing to line up here.';
 }

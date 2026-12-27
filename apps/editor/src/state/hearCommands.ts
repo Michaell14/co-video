@@ -15,13 +15,23 @@ import {
 } from '@tandem/core';
 import { currentSession } from '../session/hooks';
 import type { Session } from '../session/session';
-import { toast } from '../ui/core';
+import { toast, type ToastAction } from '../ui/core';
 import { clearVoiceAt, setClearVoiceIn } from './clearVoice';
 import { cmd, editing, frame, LOCKED_TRACK } from './commands';
+import {
+  canLineUp,
+  guesses,
+  hearLineUp,
+  lineUpIn,
+  type LineUpHeard,
+  type LineUpRequest,
+} from './lineUpSound';
 import { removePausesIn, some } from './pauses';
 import { closePauses, listenForPauses, openPauses, pausePlan, pausesAsked, usePauses } from './pausesPanel';
+import { sayDone } from './sayDone';
 import { useUI } from './ui';
-import { NO_SOUND } from './why';
+import { NO_SOUND, SOUND_FIRST } from './why';
+import { whyNoWork, work } from './working';
 
 const ui = () => useUI.getState();
 
@@ -56,8 +66,11 @@ export const soundsOf = (p: Project, ids: readonly ID[]): ID[] =>
   withLinked(p, ids).filter((id) => p.clips[id].type === 'audio');
 
 /** Why nothing can be taken out of these clips: all there is to hear in them lies on locked tracks. */
-export const whyNoPauses = (p: Project, ids: readonly ID[]): string | null =>
-  soundsOf(p, ids).every((id) => p.tracks[p.clips[id].trackId]?.locked) ? LOCKED_TRACK : null;
+export function whyNoPauses(p: Project, ids: readonly ID[]): string | null {
+  const sounds = soundsOf(p, ids);
+  if (!sounds.length) return SOUND_FIRST;
+  return sounds.every((id) => p.tracks[p.clips[id].trackId]?.locked) ? LOCKED_TRACK : null;
+}
 
 export const whyNoPausesOn = (p: Project, trackId: ID): string | null => {
   const clips = clipsOnTrack(p, trackId).filter((c) => c.type === 'audio');
@@ -148,4 +161,70 @@ export function takePausesOut(): void {
   closePauses();
   cmd.seek(went(at));
   cmd.sayWithUndo(said, 'success');
+}
+
+// ─────────────────────────────────────────────────────────── lining up ──
+
+/** The clips a line-up would be about, picked by themselves: what is linked to a picture is one with it. */
+const together = (p: Project, ids: readonly ID[]): number =>
+  new Set(ids.filter((id) => p.clips[id]).map((id) => p.clips[id].linkId ?? id)).size;
+
+/** Whether several things are selected that could belong together, so that a menu offers to line them up. */
+export const mayLineUp = (p: Project, ids: readonly ID[]): boolean => together(p, ids) > 1;
+
+/** Why they cannot be lined up now, for the entry of a menu. */
+export const whyNoLineUp = (s: Session, ids: readonly ID[]): string | null =>
+  canLineUp(s, ids) ?? whyNoWork();
+
+/** What was said the last time it was tried goes when it is tried again. */
+const LINED = 'line-up';
+
+/**
+ * Listen to `ids`, else to the selected clips, and move them to where they are heard together. What came
+ * of it is a notice with one button: the clocks of the devices put right where they run apart, else the
+ * places taken that are only likely, else Undo.
+ */
+export async function lineUp(ids?: readonly ID[]): Promise<void> {
+  const s = currentSession();
+  if (!s) return;
+  const clips = [...(ids ?? ui().selection)];
+  const why = canLineUp(s, clips);
+  if (why) {
+    toast(why, 'info', undefined, undefined, LINED);
+    return;
+  }
+  let heard: LineUpHeard | null;
+  try {
+    heard = await work(s, 'Listening…', (signal, tell) =>
+      hearLineUp(s, clips, {
+        signal,
+        onProgress: (part, doing) => tell(part, doing === 'listening' ? 'Listening…' : 'Comparing…'),
+      }),
+    );
+  } catch (err) {
+    console.error(err);
+    toast('The clips could not be listened to. Nothing has moved.', 'error', undefined, undefined, LINED);
+    return;
+  }
+  if (heard && currentSession() === s) putInLine(s, { clips, heard });
+}
+
+function putInLine(s: Session, request: LineUpRequest): void {
+  const { done, said, drift } = lineUpIn(s, request);
+  const maybe = request.accept ? [] : guesses(request.heard);
+  const again = (label: string, more: Partial<LineUpRequest>): ToastAction => ({
+    label,
+    run: () => {
+      if (currentSession() === s) putInLine(s, { ...request, ...more });
+    },
+  });
+  const next =
+    drift > 0 && !request.speeds
+      ? again('Match their speed', { speeds: true })
+      : maybe.length > 0
+        ? again(`Put ${maybe.length === 1 ? 'it' : 'them'} at the likeliest place`, { accept: maybe })
+        : null;
+  if (!done) toast(said, 'info', next ?? undefined, undefined, LINED);
+  else if (next) sayDone(s, said, 'success', next, LINED);
+  else cmd.sayWithUndo(said, 'success', LINED);
 }

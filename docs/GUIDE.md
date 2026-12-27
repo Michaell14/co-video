@@ -91,6 +91,11 @@ right has every pause, and on the timeline they are hatched. Press one to hear i
 to stay, or press it on the timeline with `Alt` held. **Remove** takes the others out, and the picture goes
 with the voice. One Undo brings them all back.
 
+**You had a second camera, or a recorder.** Put both clips on the timeline, one above the other, and select
+them: click the first, then the second with `Shift` held. Right-click one of them and choose **Sound**, then
+**Line up by sound**. Tandem moves them to where they are heard together and links them. If the two have not
+heard the same thing, nothing moves and Tandem says so.
+
 ### Where the rest is
 
 The menu at the top left has **Guide**, a short version of this page, and **Keyboard shortcuts**.

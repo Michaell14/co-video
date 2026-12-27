@@ -190,6 +190,17 @@ describe('lining clips up by their sound', () => {
     expect(starts(t)).toMatchObject({ one: 900, two: 1050 });
   });
 
+  it('names files that have nothing in common in one sentence', () => {
+    const strange = (...ids: ID[]) => ids.map((id) => ({ id, why: 'strange' as const, maybe: null }));
+    const said = (what: Aligned): string => lineUpIn(seat(), { clips: CLIPS, heard: what }).said;
+    expect(said(heard([], strange('cam.mp4', 'mic.wav')))).toBe(
+      '“cam.mp4” and “mic.wav” have not heard the same thing, so nothing has moved.',
+    );
+    expect(said(heard([[line('mic.wav', 0), line('cam.mp4', 20)]], strange('cam2.mp4')))).toBe(
+      'Lined up “mic.wav” with “cam.mp4”. What is heard in “cam2.mp4” is not heard in the others.',
+    );
+  });
+
   it('takes one guess that goes by another, whichever of them it is told first', () => {
     // The first second of cam2 is second 5 of cam, and the first of cam is second 20 of the recorder.
     const cam: Aligned['unsure'][number] = {

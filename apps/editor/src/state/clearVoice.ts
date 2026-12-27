@@ -23,6 +23,7 @@ import {
 import { clearVoiceWords, noiseFound, type NoisePrint } from '@tandem/engine';
 import { listed } from '../ui/listed';
 import { mayEdit, refusalNotice, type Editing } from './access';
+import { SOUND_FIRST } from './why';
 
 /** What is needed of the open project. A `Session` is one. */
 export interface VoiceHost {
@@ -84,7 +85,7 @@ function whyNot(p: Project, ids: readonly ID[], locked: readonly string[]): stri
   if (locked.length) return `Unlock ${listed(locked)} to change the sound there.`;
   if (withLinked(p, ids).some((id) => p.clips[id] && isCompound(p.clips[id])))
     return 'Open the compound clip to set Clear voice on the clips inside.';
-  return 'Select a clip with sound.';
+  return SOUND_FIRST;
 }
 
 /** What Clear voice does to the clips; null while the noise of one of them is not known. */

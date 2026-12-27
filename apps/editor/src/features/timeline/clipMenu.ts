@@ -29,7 +29,8 @@ import { cmd, LOCKED_TRACK } from '../../state/commands';
 import { crossfadeTargets } from '../../state/crossfades';
 import { duckEntry, soundTracksOf } from '../../state/ducking';
 import { driftOf } from '../../state/inSync';
-import { soundsOf, whyNoPauses } from '../../state/hearCommands';
+import { mayLineUp, soundsOf, whyNoLineUp, whyNoPauses } from '../../state/hearCommands';
+import { canLineUp } from '../../state/lineUpSound';
 import { commit } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { FIT_NAMES } from '../../state/shape';
@@ -194,6 +195,13 @@ function sound(p: Project, c: Clip, selection: readonly ID[], edit: Edit): MenuE
         off: voice.refused,
         onSelect: () => cmd.toggleClearVoice(sounds),
       }),
+    session &&
+      mayLineUp(p, sounds) &&
+      edit({
+        label: 'Line up by sound',
+        off: whyNoLineUp(session, sounds),
+        onSelect: () => void cmd.lineUp(sounds),
+      }),
     'separator',
     measured && {
       label: 'Normalise loudness (−14 LUFS)',
@@ -266,6 +274,9 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
   const shots = new Set(selection.map((other) => p.clips[other]?.linkId));
   // The clip that was asked goes to the other one; with several shots selected it is all of their sounds.
   const half = shots.size > 1 ? undefined : id;
+  // Cameras whose sound is in no clip of its own can be lined up by it all the same.
+  const session = currentSession();
+  const lines = !!session && mayLineUp(p, selection) && !canLineUp(session, selection);
   const unlink: MenuEntry = { label: 'Unlink', keys: 'mod+shift+g', onSelect: cmd.unlink };
   const make: MenuEntry = {
     label: 'Make compound clip',
@@ -299,7 +310,8 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
     (c.type === 'video' || c.type === 'image') &&
       !isCompound(c) &&
       edit({ label: 'Fit', items: () => fit(c) }),
-    soundsOf(p, [c.id]).length > 0 && edit({ label: 'Sound', items: () => sound(p, c, selection, edit) }),
+    (soundsOf(p, [c.id]).length > 0 || lines) &&
+      edit({ label: 'Sound', items: () => sound(p, c, selection, edit) }),
     picture &&
       edit({
         label: 'Add default transition',

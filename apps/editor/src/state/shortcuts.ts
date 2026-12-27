@@ -143,6 +143,7 @@ const HEAR_COMMANDS: Command[] = [
     run: () => cmd.toggleClearVoice(),
   },
   { id: 'pauses', title: 'Remove pauses…', group: 'Audio', run: () => cmd.removePauses() },
+  { id: 'line-up', title: 'Line up by sound', group: 'Audio', run: () => void cmd.lineUp() },
 ];
 
 /** What is done to the sound of a whole track, or of all of them. It comes after what is done to a clip. */
