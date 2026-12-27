@@ -4,7 +4,8 @@
  * to another disk, a folder is copied there and deleted here, and the open file with it.
  */
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
+import type { BigIntStats, StatOptions, Stats } from 'node:fs';
+import { cp, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -193,6 +194,32 @@ describe('a data folder that is moved to another disk while the server runs', ()
     expect(await read(join(dataDir, 'projects', project.id))).toEqual({ first: 1, second: 2 });
   });
 
+  it('takes a change along that was in time for the log, and not for the copy of it', async () => {
+    const onSaveFailed = vi.fn<(err: unknown) => void>();
+    const { api, dataDir } = await start({ onSaveFailed, roomIdleMs: 20, autoSnapshotMs: 0 });
+    const project = await api.createProject();
+    const log = join(dataDir, 'projects', project.id, 'project.log');
+    const client = await connect(api, project, 'project').whenSynced();
+    const written = async (key: string): Promise<void> => {
+      const { size } = await stat(log);
+      client.map.set(key, true);
+      await vi.waitFor(async () => expect((await stat(log)).size).toBeGreaterThan(size));
+    };
+    await written('first');
+    const elsewhere = join(await tempDir(), 'elsewhere');
+    await cp(dataDir, elsewhere, { recursive: true });
+    await written('second');
+    await rm(dataDir, { recursive: true });
+
+    // Nobody changes anything any more. The document is about to go when its log is looked for.
+    await client.close();
+    await waitFor(() => onSaveFailed.mock.calls.length > 0, 'the host to be told');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await cp(elsewhere, dataDir, { recursive: true });
+    const reader = await connect(api, project, 'project').whenSynced();
+    expect(reader.map.toJSON()).toEqual({ first: true, second: true });
+  });
+
   it('is not said to be saved when it never comes back', async () => {
     const { server, api, dataDir } = await start({ autoSnapshotMs: 0 });
     const project = await api.createProject();
@@ -205,6 +232,28 @@ describe('a data folder that is moved to another disk while the server runs', ()
     expect(server.unsavedCount()).toBe(1);
     expect(String(logged.mock.calls.flat())).toContain('could not persist a document on shutdown');
     expect(existsSync(dataDir)).toBe(false);
+  });
+});
+
+describe('a disk that does not know how many names a file has', () => {
+  it('is not taken for one from which the log is gone', async () => {
+    const dir = await tempDir();
+    const handle = await open(join(dir, 'any'), 'w');
+    const files = Object.getPrototypeOf(handle) as FileHandle;
+    await handle.close();
+    const real = files.stat as (this: FileHandle, opts?: StatOptions) => Promise<Stats | BigIntStats>;
+    vi.spyOn(files, 'stat').mockImplementation(async function (this: FileHandle, opts?: StatOptions) {
+      return Object.assign(await real.call(this, opts), { nlink: 0 });
+    } as FileHandle['stat']);
+    const { doc, store } = await openDoc(dir);
+    store.onSnapshot = vi.fn();
+    doc.getMap('test').set('first', 1);
+    await store.flush();
+    // It is in the log, and the document is not written whole for every change.
+    expect(store.onSnapshot).not.toHaveBeenCalled();
+    expect(await read(dir)).toEqual({ first: 1 });
+    await store.close();
+    expect(warned).not.toHaveBeenCalled();
   });
 });
 
