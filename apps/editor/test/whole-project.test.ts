@@ -24,7 +24,13 @@ import {
   type Project,
 } from '@tandem/core';
 import { changeProjectFrameRate, withFrameRate } from '../src/features/inspector/frameRate';
-import { assetUsed, removalEdits, removalNotice, unusedAssets } from '../src/features/library/pool';
+import {
+  assetsInUse,
+  assetUsed,
+  removalEdits,
+  removalNotice,
+  unusedAssets,
+} from '../src/features/library/pool';
 import { restoreEdits } from '../src/features/timeline/lostClipEdits';
 import { SoundLosses } from '../src/features/timeline/soundLoss';
 import { setCurrentSession } from '../src/session/hooks';
@@ -70,6 +76,25 @@ describe('the media pool, with a compound clip open', () => {
       ]).toEqual([true, true, true, false]);
       expect(assetUsed(p, 'constructor')).toBe(false);
     }
+  });
+
+  it('says which files are used, with the same set for as long as they are the same', () => {
+    const { store, seq } = staged();
+    const used = assetsInUse(store.get());
+    expect([...used].sort()).toEqual(
+      Object.keys(store.get().assets)
+        .filter((id) => assetUsed(store.get(), id))
+        .sort(),
+    );
+    // Another timeline is shown, and a clip of it is another one now: the files are the same.
+    store.look(seq);
+    expect(assetsInUse(store.get())).toBe(used);
+    const [id] = Object.keys(store.get().clips);
+    store.commit([{ op: 'updateClip', id, patch: { label: '#f00' } }]);
+    expect(assetsInUse(store.get())).toBe(used);
+    store.look(MAIN);
+    store.commit(removalEdits(store.get(), ['outer']));
+    expect([...assetsInUse(store.get())].sort()).toEqual([...used].filter((id) => id !== 'outer').sort());
   });
 
   it('offers for removal only what no timeline uses', () => {

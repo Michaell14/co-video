@@ -166,6 +166,12 @@ export function useArriving(): ReadonlyMap<ID, Arrival> {
   return useSyncExternalStore(arriving.subscribe, arriving.get);
 }
 
+/** The same of one file: whoever shows that one alone is told of no other. */
+export function useArrival(assetId: ID): Arrival | undefined {
+  const { arriving } = useSession();
+  return useSyncExternalStore(arriving.subscribe, () => arriving.get().get(assetId));
+}
+
 /**
  * The settings of a project as its timeline shows them (see `sameTimeline`): the same object until
  * one of those changes that it goes by.
@@ -194,8 +200,8 @@ export function useComments(): Comment[] {
 
 export function useMediaStatus(assetId: string): MediaStatus {
   const s = useSession();
-  useSyncExternalStore(s.media.subscribe, s.media.getVersion);
-  return s.media.get(assetId);
+  // The store makes a new one for a file when something about that file changes, and only then.
+  return useSyncExternalStore(s.media.subscribe, () => s.media.get(assetId));
 }
 
 /** Why a file that is not here and that nobody is sending cannot be had, in words. */

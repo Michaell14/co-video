@@ -27,6 +27,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import {
+  memo,
   useCallback,
   useEffect,
   useId,
@@ -40,7 +41,7 @@ import { formatBytes, formatClock, type Asset, type ID } from '@tandem/core';
 import { NO_CLEAR_PROXY } from '@tandem/engine';
 import {
   currentSession,
-  useArriving,
+  useArrival,
   useLostClips,
   useMediaStatus,
   useOfflineNotice,
@@ -72,6 +73,7 @@ import { holds } from '../search/find';
 import { noMatch } from '../search/things';
 import { decodeNotice, fileNotice } from './fault';
 import {
+  assetsInUse,
   assetUsed,
   picked,
   removalEdits,
@@ -408,6 +410,10 @@ function MediaPool() {
   ];
   const total = Object.keys(assets).length + compounds.length;
   const shown = list.map((a) => a.id);
+  const inUse = useProject(assetsInUse);
+  const chosenCards = new Set(selection);
+  /** What the add button of each selected card takes along: see `Pool.placed`. */
+  const together = list.filter((a) => a.kind !== 'lut' && chosenCards.has(a.id)).length;
   // The handlers of a card outlive the render they were made in (a press ends in a later one),
   // so they read the list and the selection as they are when they are called.
   const live = useRef(list);
@@ -645,7 +651,9 @@ function MediaPool() {
               key={a.id}
               asset={a}
               revealed={!!revealed?.mark && revealed.id === a.id}
-              selected={selection.includes(a.id)}
+              selected={chosenCards.has(a.id)}
+              many={chosenCards.has(a.id) ? together : 1}
+              used={inUse.has(a.id)}
               pool={cards}
             />
           ))}
@@ -672,23 +680,31 @@ const flawOf = (media: TimelineMedia, asset: Asset): string | null =>
     ? fileNotice(asset, media.endOf(asset), media.pictures.ofFile(asset).length > 0)
     : null;
 
-function AssetCard({
+/**
+ * One file of the pool. A card is drawn when something about its own file changes, so whatever it
+ * says of other files, and of the project, comes to it as a yes or no or as a number.
+ */
+const AssetCard = memo(function AssetCard({
   asset,
   revealed,
   selected,
+  many,
+  used,
   pool,
 }: {
   asset: Asset;
   revealed: boolean;
   selected: boolean;
+  /** How many files its add button takes to the timeline. */
+  many: number;
+  /** Some clip of the project uses the file. */
+  used: boolean;
   pool: Pool;
 }) {
   const session = useSession();
   const meta = useSessionMeta();
   const status = useMediaStatus(asset.id);
-  // Asked as a yes or no, a card is drawn again when its own answer changes, not with every edit.
-  const used = useProject((p) => assetUsed(p, asset.id));
-  // Likewise what this browser cannot decode of the file: the verdict on another file is not this
+  // What this browser cannot decode of the file is asked of this file alone: the verdict on another file is not this
   // card's. It is known once the timeline has opened the file, so for files that have a clip there.
   const fault = useSyncExternalStore(session.thumbs.subscribeFaults, () => session.thumbs.fault(asset.id));
   // A file that was cut off or is damaged has a picture and a sound, but not all of them.
@@ -698,7 +714,7 @@ function AssetCard({
   useEffect(() => void pool.known.add(asset.id), [pool, asset.id]);
   const available = mediaAvailable(asset, status, meta.shared);
   // Somebody else is sending it: it is on its way, and not offline.
-  const arriving = useArriving().get(asset.id);
+  const arriving = useArrival(asset.id);
   const arrival = available ? undefined : arriving;
   const offline = useOfflineNotice(asset);
   // A file this device could not keep goes with the page, unless the server has it by then: it is
@@ -729,7 +745,6 @@ function AssetCard({
     if (files.length > 1) cmd.addAssets(files);
     else if (files.length) cmd.addAsset(files[0]);
   };
-  const many = selected ? pool.placed(asset.id).length : 1;
 
   return (
     <div
@@ -990,4 +1005,4 @@ function AssetCard({
       </div>
     </div>
   );
-}
+});

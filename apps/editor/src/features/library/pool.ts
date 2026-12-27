@@ -50,6 +50,20 @@ export function assetUsed(p: Project, id: ID): boolean {
   return false;
 }
 
+let known: { of: object; ids: ReadonlySet<ID> } | null = null;
+
+/** All files that `assetUsed` is true of. The same set until it holds others. */
+export function assetsInUse(p: Project): ReadonlySet<ID> {
+  const all = everySequence(p);
+  if (known?.of === all) return known.ids;
+  const ids = new Set<ID>();
+  for (const s of Object.values(all)) for (const id of usedOn(s.clips)) ids.add(id);
+  const before = known?.ids;
+  const same = before && before.size === ids.size && [...ids].every((id) => before.has(id));
+  known = { of: all, ids: same ? before : ids };
+  return known.ids;
+}
+
 /** Names as people sort them: "Clip 2" before "Clip 10", and capitals not apart from the rest. */
 export const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 

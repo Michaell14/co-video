@@ -254,6 +254,59 @@ test('a step paints of a lane what it changes, and nothing for what no lane show
   expect(errors).toEqual([]);
 });
 
+test('a card of the pool is drawn when something changes about its own file', async ({ page }) => {
+  await countRenders(page);
+  await sample(page);
+  const cards = page.locator('.asset');
+  const files = await cards.count();
+  expect(files).toBeGreaterThan(3);
+  /** Do something to the project or the session, and say how many cards were drawn for it. */
+  const drew = (what: string): Promise<number> =>
+    page.evaluate(
+      `(async () => {
+        const { session } = window.tandem;
+        const { store, media } = session;
+        const [first, second] = [...document.querySelectorAll('.asset')].map((el) => el.dataset.asset);
+        const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await frame();
+        window.__drew.AssetCard = 0;
+        ${what};
+        await frame();
+        return window.__drew.AssetCard;
+      })()`,
+    ) as Promise<number>;
+  // How far a file has got on its way to the server, as each step of it is told of.
+  expect(await drew(`media.patch(first, { uploading: 0.5 })`)).toBe(1);
+  await expect(cards.first().locator('.asset__progress')).toHaveCount(1);
+  expect(await drew(`media.patch(first, { uploading: null })`)).toBe(1);
+  expect(await drew(`store.commit([{ op: 'updateAsset', id: second, patch: { size: 7 } }])`)).toBe(1);
+  // An edit on the timeline that uses the same files.
+  expect(
+    await drew(`const id = Object.keys(store.get().clips)[0];
+      store.commit([{ op: 'updateClip', id, patch: { label: '#f97316' } }])`),
+  ).toBe(0);
+});
+
+test('the add button of a card says how many files it takes, whichever of them was chosen last', async ({
+  page,
+}) => {
+  await sample(page);
+  const cards = page.locator('.asset');
+  const says = () =>
+    page
+      .locator('.asset[aria-selected="true"] .asset__add')
+      .evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')!));
+  const name = (i: number) => cards.nth(i).locator('.asset__name');
+  await name(0).click();
+  expect(await says()).toEqual([`Add ${(await name(0).textContent())!.trim()} to timeline`]);
+  await name(1).click({ modifiers: ['ControlOrMeta'] });
+  expect(await says()).toEqual(Array(2).fill('Add 2 selected files to timeline'));
+  await name(2).click({ modifiers: ['ControlOrMeta'] });
+  expect(await says()).toEqual(Array(3).fill('Add 3 selected files to timeline'));
+  await name(0).click({ modifiers: ['ControlOrMeta'] });
+  expect(await says()).toEqual(Array(2).fill('Add 2 selected files to timeline'));
+});
+
 test('a lane that was painted in pieces is the picture of one that is painted whole', async ({ page }) => {
   await sample(page);
   // Cut into short pieces, so that the stretches have neighbours that go on beyond them.
