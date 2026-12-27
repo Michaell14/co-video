@@ -59,20 +59,25 @@ export interface HearOptions {
 /**
  * Listen to whoever talks in there, and beside it. Resolves at once where that is known already, as it
  * is of every track that others go down for. The page goes on with everything else meanwhile, and what
- * plays goes on playing.
+ * plays goes on playing. `files` says which files that takes.
  */
-export async function hearPauses(s: PauseHost, place: PausePlace, opts: HearOptions = {}): Promise<void> {
+export async function hearPauses(
+  s: Pick<PauseHost, 'store' | 'speech'>,
+  place: PausePlace,
+  opts: HearOptions = {},
+  files: (p: Project, place: PausePlace) => ID[] = pauseFiles,
+): Promise<void> {
   const { onProgress, signal } = opts;
-  const missing = (): ID[] => pauseFiles(s.store.get(), place).filter((id) => s.speech.talk(id) === null);
+  const missing = (): ID[] => files(s.store.get(), place).filter((id) => s.speech.talk(id) === null);
   const off = onProgress && s.speech.subscribe(() => onProgress(s.speech.progress()));
   try {
     // Somebody else can put another recording there in the meantime.
     for (let last = ''; ;) {
       signal?.throwIfAborted();
-      const files = missing();
-      if (!files.length || files.join() === last) return;
-      last = files.join();
-      await s.speech.ready(files, signal);
+      const ids = missing();
+      if (!ids.length || ids.join() === last) return;
+      last = ids.join();
+      await s.speech.ready(ids, signal);
     }
   } finally {
     off?.();
