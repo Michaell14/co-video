@@ -1294,6 +1294,30 @@ leaves the fewest keyframes from which no frame is off by more than about two pi
 what was guessed it goes straight from one sure place to the next. `state/following.ts` is what the editor
 calls. It plans on the project as it is once the looking is over, and makes one step.
 
+**Steadying** (`media/steady.ts`, `packages/core/src/steady.ts`). How the picture moves from one frame to the
+next is measured on small pieces all over it, and the largest number of pieces that agree on one shift, turn
+and size is taken for the room (`motionBetween`). People who walk through are outvoted. From that each frame
+is given a smooth way: the straight line that fits best where its picture would lie in the 1.6 seconds before
+and after it. A pan is such a line already and stays as it is. What is kept is how far each frame lies
+beside its line, at full strength, in eight-thousandths of the width: about ten characters a frame in
+`Clip.steady.path`. Each frame hangs on its surroundings in the file alone, so both halves of a cut fit, and
+what is worked out later for a clip that was pulled out joins on without a seam. Another scene inside the file
+is found by its first frame fitting nothing before it, and is smooth for itself.
+
+- Where the shaking is larger than a zoom of 1.2 hides, the wide bell the line is fitted with is mixed
+  with a narrow one: the camera sways and no longer trembles.
+- A camera that reads its picture row by row leans it while it moves. How long it takes for its rows is found
+  out from all frames together, and the lean is taken back (`leanX`, `leanY`). Without a clear answer that
+  is left alone.
+- The path says which file it is of by size, length and shape (`steadyMark`). In a clip that shows another
+  file by now it does nothing.
+- The compositor moves the picture while it draws it into the frame, so it is sampled once. With an effect
+  or a look over it a pass of its own comes before those, so that a vignette or grain does not tremble.
+  Hidden areas are drawn before that, since they are counted in the picture as it came.
+- It goes by the time of the frame that is really shown (`TextureSource.at`). While a decoder is on its way
+  that is an older one than was asked for.
+- `intoPicture` and `outOfPicture` know of it, so handles, hidden areas and following do too.
+
 ### Audio
 
 `AudioGraph` builds the same node graph on a live `AudioContext` and on an `OfflineAudioContext`.

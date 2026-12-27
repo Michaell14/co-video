@@ -140,6 +140,8 @@ const RULES: Record<'settings' | 'assets' | 'tracks' | 'clips', Readonly<Record<
       }
       return false;
     },
+    /** Builds from before show the picture shaking, and at another size. */
+    steady: (v) => isObj(v) && v.enabled !== false && MOVING,
     transIn: crossfade,
     transOut: crossfade,
   },

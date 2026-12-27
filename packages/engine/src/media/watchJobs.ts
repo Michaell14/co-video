@@ -1,6 +1,7 @@
 /** What a video is looked through for. It is done here, wherever that is: in a worker, in the page, in a test. */
 import { FilmLost, type Film } from './film';
 import type { Grey } from './motion';
+import { steady, type Steadied, type SteadyJob } from './steady';
 import { Follower, followWidth, type FollowBox, type FollowStep, type LostWhy } from './tracker';
 
 /** Follow what is in `box` in the frame seen at `at`, back to `from` and on to `to`. Times are seconds of the file. */
@@ -12,7 +13,7 @@ export interface FollowJob {
   to: number;
 }
 
-export type Job = FollowJob;
+export type Job = FollowJob | SteadyJob;
 
 /** Where and why it was lost: see `LostWhy`. `damaged`: the file cannot be read any further. */
 export interface Lost {
@@ -31,11 +32,15 @@ export interface Followed {
   plain: boolean;
 }
 
-export type Outcome<J extends Job = Job> = J extends FollowJob ? Followed : never;
+export type Outcome<J extends Job = Job> = J extends FollowJob
+  ? Followed
+  : J extends SteadyJob
+    ? Steadied
+    : never;
 export type Tell = (share: number, step?: FollowStep) => void;
 
 export async function doJob<J extends Job>(job: J, film: Film, tell: Tell): Promise<Outcome<J>> {
-  return (await follow(job, film, tell)) as Outcome<J>;
+  return (await (job.what === 'follow' ? follow(job, film, tell) : steady(job, film, tell))) as Outcome<J>;
 }
 
 /** No more than this many frames a second are looked at. What moves between them lies on a line. */

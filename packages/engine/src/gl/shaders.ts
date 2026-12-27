@@ -115,6 +115,7 @@ out vec4 outColor;
 uniform sampler2D u_tex;
 uniform vec4 u_crop;
 uniform vec2 u_flip;
+uniform mat3 u_steady;
 uniform float u_opacity;
 uniform vec2 u_boxPx;
 uniform int u_maskType;
@@ -148,7 +149,7 @@ void main() {
   vec2 d = min(px - lo, hi - px);
   float edge = clamp(min(d.x, d.y) + 0.5, 0.0, 1.0);
   if (edge <= 0.0) { outColor = vec4(0.0); return; }
-  vec2 suv = mix(v_uv, 1.0 - v_uv, u_flip);
+  vec2 suv = (u_steady * vec3(mix(v_uv, 1.0 - v_uv, u_flip), 1.0)).xy;
   vec4 c = texture(u_tex, clamp(suv, 0.0, 1.0));
   float wipe = u_wipe >= 1.0 ? 1.0 : 1.0 - smoothstep(u_wipe - 0.01, u_wipe + 0.01, v_uv.x);
   outColor = c * (edge * maskAlpha(v_uv) * wipe * u_opacity);

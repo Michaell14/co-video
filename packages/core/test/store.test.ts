@@ -430,6 +430,7 @@ describe('ProjectStore', () => {
         lutId: 'lut1',
       },
       mask: { ...DEFAULT_MASK, type: 'rect', invert: true },
+      steady: { enabled: false, strength: 0.5, zoom: 1.08, path: 'AgAA', of: '1024-12500-3840x2160' },
       keyframes: {
         x: [
           { t: 0, v: 0, e: 'hold' },
@@ -2545,7 +2546,7 @@ describe('a project from before there were sequences', () => {
       Object.assign(t, { seq: MAIN, speech: false, duck: null, volumeKeys: null });
     Object.assign(p.settings, { masterVolume: 0, limiter: true, ceiling: -1, loudnessTarget: 'youtube' });
     for (const c of Object.values(p.clips) as Record<string, unknown>[]) {
-      c.seqId = null;
+      Object.assign(c, { seqId: null, steady: null });
       if (c.text) Object.assign(c.text, { spoken: DEFAULT_TEXT.spoken, words: null });
     }
     return p;

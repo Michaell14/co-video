@@ -384,6 +384,22 @@ export interface ShapeProps {
   sides: number;
 }
 
+/**
+ * How the shaking is taken out of the picture of a clip. What the camera did is found out by the engine
+ * and kept here, for the stretch of the file that the clip shows and a little more: see `steady.ts`.
+ */
+export interface Steady {
+  enabled: boolean;
+  /** 0 … 1: how much of the shaking is taken out. */
+  strength: number;
+  /** How much larger the picture is drawn at full strength, so that its moving edges are not seen. */
+  zoom: number;
+  /** What each frame of the file has to be moved by at full strength, packed (`packSteady`). */
+  path: string;
+  /** The file it was found in (`steadyMark`): in another one it says nothing. */
+  of: string;
+}
+
 /** A point of a speed ramp: at second `m` of the clip's media (the axis of `sourceIn`) the speed is `v`. */
 export interface RampPoint {
   m: number;
@@ -460,6 +476,7 @@ export interface Clip {
   effects: EffectInstance[];
   grade: Grade | null;
   mask: Mask | null;
+  steady: Steady | null;
   keyframes: Record<string, Keyframe[]>;
   /**
    * How the clip comes in over the cut to the clip before it. On a sound it is a crossfade, whatever

@@ -39,6 +39,8 @@ import {
   resolveInputSpace,
   resolveParams,
   seedOf,
+  steadyAt,
+  steadyLookup,
   toGlMat3,
   workingPrimaries,
   hexToRgb,
@@ -91,6 +93,11 @@ export interface TextureSource {
   version?: number;
   /** One may see through the picture in places, as a file does not say of a video beforehand. */
   clear?: boolean;
+  /**
+   * The second of the file at which the frame begins that this is. While a decoder is on its way that is
+   * another one than the frame that was asked for, and is steadied as the one it is.
+   */
+  at?: number;
   /** Planar Y'CbCr textures for the high bit-depth decode path. */
   yuv?: {
     y: WebGLTexture;
@@ -163,7 +170,10 @@ interface LookStep {
 
 /** One thing done to the picture of a layer. */
 type Step =
-  { kind: 'grade' } | LookStep | { kind: 'fx'; def: EffectDef; params: ResolvedParams; seed: number };
+  | { kind: 'grade' }
+  | { kind: 'steady'; lookup: number[] }
+  | LookStep
+  | { kind: 'fx'; def: EffectDef; params: ResolvedParams; seed: number };
 
 type Img = { tex: WebGLTexture; width: number; height: number };
 
@@ -180,12 +190,17 @@ interface Prepared {
   exact: boolean;
   /** The picture itself has places one may see through (see `TextureSource.clear`). */
   clear: boolean;
+  /** Which place of `img` is seen where, when its shaking is taken out while it is drawn. */
+  steady: number[] | null;
   frameSteps: Step[];
 }
 
 type Uniforms = Record<string, number | number[] | Float32Array | WebGLTexture>;
 
 const DEG = Math.PI / 180;
+
+/** What `u_steady` is for a picture that is drawn as it is. */
+const AS_IT_IS = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 /**
  * Whether a picture of `width` × `height` texels laid out as `box` puts every texel on one pixel
@@ -708,10 +723,8 @@ export class Compositor {
     const large = glx.acquire(drawnW, drawnH);
     glx.clear(large);
     const matrix = layerMatrix(box, drawnW, drawnH);
-    this.drawQuad(large, p.img, matrix, [box.boxW, box.boxH], null, 1, false, false, [
-      mirrored(clip.flipH, 'scaleX'),
-      mirrored(clip.flipV, 'scaleY'),
-    ]);
+    const flip = [mirrored(clip.flipH, 'scaleX'), mirrored(clip.flipV, 'scaleY')];
+    this.drawQuad(large, p.img, matrix, [box.boxW, box.boxH], null, 1, false, false, flip, p.steady);
     const small = this.reduced(large, w, h);
     const blur = getEffectDef('gaussianBlur')!;
     const params = {
@@ -836,6 +849,15 @@ export class Compositor {
     return this.height / 1080;
   }
 
+  /**
+   * Which place of the picture is seen where once the shaking is taken out of it (`steadyLookup`), or
+   * null for a layer that is drawn as it is.
+   */
+  private steadyFor(L: ClipLayer, src: TextureSource, aspect: number): number[] | null {
+    const move = L.clip.steady && steadyAt(this.project!, L.clip, src.at ?? L.sourceTime);
+    return move ? steadyLookup(move, aspect) : null;
+  }
+
   private stepsFor(L: ClipLayer, frameSpace: boolean): Step[] {
     const clip = L.clip;
     const generator = clip.type !== 'video' && clip.type !== 'image';
@@ -893,7 +915,11 @@ export class Compositor {
     let cur = rt;
     for (const step of steps) {
       let next: RenderTarget | null = null;
-      if (step.kind === 'grade') {
+      if (step.kind === 'steady') {
+        next = glx.acquire(cur.width, cur.height);
+        const all: [number, number] = [next.width, next.height];
+        this.drawQuad(next, cur, this.identityMatrix(), all, null, 1, false, false, [0, 0], step.lookup);
+      } else if (step.kind === 'grade') {
         next = glx.acquire(cur.width, cur.height);
         this.gradePass(cur, next, L, false);
       } else {
@@ -1060,6 +1086,19 @@ export class Compositor {
         ? this.needsInputTransform(clip.assetId) || rot !== 0 || !!src.yuv
         : hdrProject;
     const layerSteps = media ? this.stepsFor(L, false) : [];
+    // The shaking is taken out as the picture is drawn into the frame, so that it is read once and stays
+    // sharp. What an effect or a look lays over the picture has to lie on it when it is steady already.
+    // What is hidden is hidden by then: it is counted in the picture as it came.
+    let steady = this.steadyFor(L, src, srcW / srcH);
+    if (steady && !nested) {
+      const over = layerSteps.findIndex(
+        (s) => s.kind === 'look' || (s.kind === 'fx' && s.def.id !== HIDE_AREA),
+      );
+      if (over >= 0) {
+        layerSteps.splice(over, 0, { kind: 'steady', lookup: steady });
+        steady = null;
+      }
+    }
     if (needsInput || layerSteps.length || (nested && mip)) {
       const [pw, ph] = this.layerBufferSize(L, fullW, fullH, drawnW, drawnH);
       let cur: RenderTarget;
@@ -1106,6 +1145,7 @@ export class Compositor {
       // size but the project's own.
       exact: !!nested && !!owned && texelForTexel(box, owned.width, owned.height),
       clear: src.clear === true,
+      steady,
       frameSteps: this.stepsFor(L, true),
     };
   }
@@ -1222,7 +1262,7 @@ export class Compositor {
   }
 
   private drawLayer(p: Prepared, target: RenderTarget, opacity: number, blend: boolean): void {
-    this.drawQuad(target, p.img, p.matrix, p.boxPx, p.L, opacity, blend, p.exact);
+    this.drawQuad(target, p.img, p.matrix, p.boxPx, p.L, opacity, blend, p.exact, [0, 0], p.steady);
   }
 
   /**
@@ -1235,7 +1275,7 @@ export class Compositor {
    * been drawn once already, would gather a second trace that the clips in it do not have when
    * they lie on the timeline itself.
    *
-   * `flip` mirrors a picture drawn without a layer.
+   * `flip` mirrors a picture drawn without a layer. `steady` says which place of `img` is seen where.
    */
   private drawQuad(
     target: RenderTarget,
@@ -1247,6 +1287,7 @@ export class Compositor {
     blend: boolean,
     exact = false,
     flip = [0, 0],
+    steady: number[] | null = null,
   ): void {
     const { gl, glx } = this;
     const clip = L?.clip;
@@ -1263,6 +1304,7 @@ export class Compositor {
         ? [clampCrop(v.cropL), clampCrop(v.cropT), clampCrop(v.cropR), clampCrop(v.cropB)]
         : [0, 0, 0, 0],
       u_flip: clip ? [clip.flipH ? 1 : 0, clip.flipV ? 1 : 0] : flip,
+      u_steady: steady ?? AS_IT_IS,
       u_opacity: opacity,
       u_maskType: mask ? (mask.type === 'rect' ? 1 : 2) : 0,
       u_maskRect: mask ? [mask.x, mask.y, mask.w, mask.h] : [0.5, 0.5, 1, 1],

@@ -11,6 +11,7 @@ import type {
   ProjectSettings,
   Sequence,
   ShapeProps,
+  Steady,
   TextProps,
   Track,
   TrackCompressor,
@@ -185,6 +186,9 @@ export const DEFAULT_MASK: Mask = {
   invert: false,
 };
 
+/** With no path there is nothing to take out: only what `steadyClip` makes has one. */
+export const DEFAULT_STEADY: Steady = { enabled: true, strength: 1, zoom: 1, path: '', of: '' };
+
 export const DEFAULT_TEXT: TextProps = {
   content: 'Your text here',
   font: 'Inter',
@@ -275,6 +279,7 @@ export const CLIP_DEFAULTS: Omit<Clip, 'id' | 'trackId' | 'type'> = {
   effects: [],
   grade: null,
   mask: null,
+  steady: null,
   keyframes: {},
   transIn: null,
   transOut: null,

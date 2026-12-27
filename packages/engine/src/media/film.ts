@@ -52,6 +52,9 @@ export class FilmLost extends Error {
  */
 export const NEARLY = 0.002;
 
+/** Codecs whose decoders give the frames in the order of their packets: see `OpenMedia.inOrder`. */
+const IN_ORDER: ReadonlySet<string> = new Set(['vp8', 'vp9', 'av1']);
+
 /** Going backwards, so many seconds are decoded at a time, as frames can only be decoded forwards. */
 const CHUNK = 1;
 
@@ -97,6 +100,7 @@ async function* greysOf(
   const ctx = canvas.getContext('2d', { willReadFrequently: true, alpha: false })!;
   ctx.imageSmoothingQuality = 'medium';
   const sink = new VideoSampleSink(track);
+  const inOrder = IN_ORDER.has(track.codec ?? '');
   const read = async function* (a: number, b: number): AsyncGenerator<Grey, void, unknown> {
     const samples = sink.samples(start + a + NEARLY, start + b + NEARLY);
     try {
@@ -105,7 +109,10 @@ async function* greysOf(
         const next = await waited(samples.next());
         if (next.done) return;
         const sample = next.value;
-        const t = sample.timestamp - start;
+        // Behind a frame that the decoder passed over, the frame itself knows its time better than its
+        // place in the row (see `lateness` in `sources.ts`).
+        const own = inOrder ? (sample.toCanvasImageSource() as VideoFrame).timestamp / 1e6 : 0;
+        const t = Math.max(sample.timestamp, own > sample.timestamp + 0.001 ? own : 0) - start;
         // The first one may have begun long before it is asked for.
         if (t - last < least - NEARLY) {
           sample.close();

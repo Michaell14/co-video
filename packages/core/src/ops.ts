@@ -65,6 +65,7 @@ import {
   trackFor,
 } from './sequences';
 import { heldWords, moveWords } from './spoken';
+import { steadyPiece } from './steady';
 import { applyEdits } from './store';
 import { type Fps, fpsOf, framesToSeconds, sameRate, secondsToFrame } from './time';
 import type {
@@ -131,7 +132,12 @@ export function cutPiece(clip: Clip, s: number, e: number, p: Project): Partial<
   const text = heldWords(clip);
   const held = text === clip.text ? clip : { ...clip, text };
   const patch = { ...(held !== clip && { text }), ...retime(held, s, e, p) };
-  return { ...patch, ...cutEdges({ ...held, ...patch }, s !== clip.start, e !== clipEnd(clip)) };
+  const steady = steadyPiece(p, { ...held, ...patch });
+  return {
+    ...patch,
+    ...(steady !== clip.steady && { steady }),
+    ...cutEdges({ ...held, ...patch }, s !== clip.start, e !== clipEnd(clip)),
+  };
 }
 
 /** A stretch of the timeline: its first frame, and the first one after it. */
@@ -2171,6 +2177,7 @@ export function freezeFrame(p: Project, clipId: ID, frame: number, hold: number)
     keyframes: {},
     ...frozenValues(c, frame - c.start),
   };
+  still.steady = steadyPiece(p, still);
   edits.push({ op: 'addClip', clip: still });
   return { edits, created: [still.id] };
 }

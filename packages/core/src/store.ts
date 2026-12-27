@@ -40,6 +40,7 @@ import {
   DEFAULT_MASK,
   DEFAULT_SETTINGS,
   DEFAULT_SHAPE,
+  DEFAULT_STEADY,
   DEFAULT_TEXT,
   DEFAULT_TRACK_HEIGHT,
   FILE_SCHEMA,
@@ -454,6 +455,7 @@ const CLIP_READERS: Readers<typeof CLIP_DEFAULTS> = {
   volume: decibels,
   pan: balance,
   mask: nullable(shaped(DEFAULT_MASK, { type: oneOf({ rect: true, ellipse: true }) })),
+  steady: nullable(shaped(DEFAULT_STEADY, { strength: within(0, 1), zoom: within(1, 2) })),
   keyframes: readKeyframes,
   transIn: readTransition,
   transOut: readTransition,
@@ -3510,8 +3512,8 @@ export function serializeProject(project: Project): string {
 }
 
 /**
- * The clips of a sequence as a file holds them, an ordinary clip without the field that says it
- * shows no sequence.
+ * The clips of a sequence as a file holds them, an ordinary clip without the fields that say it
+ * shows no sequence and that nothing was done against its shaking.
  *
  * Saving writes every clip of the project. The field is not taken off the copy but set to undefined,
  * which JSON leaves out: V8 copies an object whole in one move, and one with a field left out
@@ -3521,7 +3523,11 @@ function clipsInFile(record: Readonly<Record<ID, Clip>>): Record<ID, object> {
   const clips: Record<ID, object> = {};
   for (const id of Object.keys(record)) {
     const clip = record[id];
-    clips[id] = clip.seqId == null ? { ...clip, seqId: undefined, text: titleWritten(clip.text) } : clip;
+    const steady = clip.steady ?? undefined;
+    clips[id] =
+      clip.seqId == null
+        ? { ...clip, seqId: undefined, steady, text: titleWritten(clip.text) }
+        : { ...clip, steady };
   }
   return clips;
 }

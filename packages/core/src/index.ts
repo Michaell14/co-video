@@ -33,6 +33,7 @@ export * from './followPath';
 export * from './marks';
 export * from './moves';
 export * from './hide';
+export * from './steady';
 export * from './srt';
 export * from './protocol';
 export * from './pagePolicy';

@@ -1205,6 +1205,11 @@ class VideoCursor {
     return ahead * shown >= 0 && Math.abs(ahead) < Math.abs(shown) ? s : null;
   }
 
+  /** The second of the file at which the frame that is up begins, when one is. */
+  get shownAtSource(): number | undefined {
+    return Number.isNaN(this.uploadedTs) ? undefined : this.uploadedTs;
+  }
+
   /** Upload the best available frame for `t` and return whether there is any picture at all. */
   upload(t: number): boolean {
     this.lastUsed = performance.now();
@@ -1505,6 +1510,7 @@ export class SourceManager implements SourceProvider {
           yuv: cur.yuv,
           version: cur.version,
           clear: cur.clear,
+          at: cur.shownAtSource,
         };
       }
       case 'image': {

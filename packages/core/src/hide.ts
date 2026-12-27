@@ -15,8 +15,9 @@ import { newId } from './ids';
 import { animated, fxPath } from './keyframes';
 import { canMove, pictureBox, poseAt } from './moves';
 import { addGenerator, carryKeyframes, writeProp } from './ops';
-import { clipEnd, clipsOnTrack, isRegionFree, tracksOf } from './query';
+import { clipEnd, clipsOnTrack, isRegionFree, sourceTimeAt, tracksOf } from './query';
 import { everySequence, trackFor } from './sequences';
+import { intoSteady, outOfSteady, steadyAt, type SteadyMove } from './steady';
 import type { Clip, Edit, EffectInstance, ID, Project } from './types';
 import { clamp } from './util';
 
@@ -84,14 +85,26 @@ export function outOfLayer(p: Project, clip: Clip, frame: number, [u, v]: Point)
 export function intoPicture(p: Project, clip: Clip, frame: number, at: Point): Point {
   if (inFilm(clip)) return at;
   const [u, v] = intoLayer(p, clip, frame, at);
-  return [clip.flipH ? 1 - u : u, clip.flipV ? 1 - v : v];
+  const shown: Point = [clip.flipH ? 1 - u : u, clip.flipV ? 1 - v : v];
+  const move = steadyOf(p, clip, frame);
+  return move ? intoSteady(move, aspectOf(p, clip), shown) : shown;
 }
 
 /** Where a point of the picture of a clip is seen in the film at the frame `frame`: the way back from `intoPicture`. */
-export function outOfPicture(p: Project, clip: Clip, frame: number, [u, v]: Point): Point {
-  if (inFilm(clip)) return [u, v];
+export function outOfPicture(p: Project, clip: Clip, frame: number, at: Point): Point {
+  if (inFilm(clip)) return at;
+  const move = steadyOf(p, clip, frame);
+  const [u, v] = move ? outOfSteady(move, aspectOf(p, clip), at) : at;
   return outOfLayer(p, clip, frame, [clip.flipH ? 1 - u : u, clip.flipV ? 1 - v : v]);
 }
+
+/** What the picture of the file is moved by at this frame of the timeline, while its shaking is taken out. */
+const steadyOf = (p: Project, clip: Clip, frame: number): SteadyMove | null =>
+  clip.steady ? steadyAt(p, clip, sourceTimeAt(clip, frame - clip.start, p)) : null;
+const aspectOf = (p: Project, clip: Clip): number => {
+  const { w, h } = pictureShape(p, clip);
+  return w / h;
+};
 
 /** The size of the picture an effect of the clip works on, in any unit: only its shape matters. */
 export function pictureShape(p: Project, clip: Clip): { w: number; h: number } {

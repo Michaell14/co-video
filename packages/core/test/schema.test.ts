@@ -12,6 +12,7 @@ import {
   DEFAULT_EQ,
   DEFAULT_GRADE,
   DEFAULT_MASK,
+  DEFAULT_STEADY,
   DEFAULT_SETTINGS,
   DEFAULT_SHAPE,
   DEFAULT_TEXT,
@@ -201,6 +202,16 @@ describe('the layout a value takes', () => {
       expect(asks('clips', 'effects', effects)).toBe(5);
     expect(asks('clips', `fx.${hidden.id}`, hidden)).toBe(5);
     expect(asks('clips', `fx.${hidden.id}`, null)).toBe(3);
+  });
+
+  it('is 5 for a clip whose shaking is taken out, and not while that is switched off', () => {
+    const steady = { ...DEFAULT_STEADY, path: 'AgAA' };
+    expect(asks('clips', 'steady', steady)).toBe(5);
+    expect(asks('clips', 'steady', { ...steady, enabled: false })).toBe(1);
+    expect(asks('clips', 'steady', null)).toBe(1);
+    expect(asks('clips', 'steady.enabled', true)).toBe(5);
+    expect(asks('clips', 'steady.enabled', false)).toBe(3);
+    expect(asks('clips', 'steady.strength', 0.5)).toBe(5);
   });
 
   it('is the first for what a file says of itself: until when it has a picture and a sound, and its age', () => {
