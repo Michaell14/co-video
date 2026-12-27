@@ -520,7 +520,8 @@ describe('a file that does not come', () => {
     const coming = new Promise((resolve) => (come = resolve));
     const library = {
       patience: null,
-      open: (id: string) => (id === 'far' ? coming : Promise.resolve('here')),
+      open: (id: string) =>
+        id === 'far' ? coming : id === 'lost' ? new Promise(() => {}) : Promise.resolve('here'),
     } as unknown as MediaLibrary;
     const { ctx, pieces, sources } = rig(film(), library);
     const opened: unknown[] = [];
@@ -549,6 +550,14 @@ describe('a file that does not come', () => {
     pieces.once(1, 0.03);
     await settled();
     expect(pieces.renders).toBe(3);
+    // With all of them there again, the next one is given its time as the first one was.
+    work = ({ library: view }) => view.open('lost');
+    const heard = sources().length;
+    pieces.once(3, 0.03);
+    await pass(ctx, 0.29);
+    expect(sources()).toHaveLength(heard);
+    await pass(ctx, 0.03);
+    expect(sources()).toHaveLength(heard + 1);
   });
 
   it('is not waited for either where it is open and being read', async () => {
