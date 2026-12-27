@@ -163,6 +163,31 @@ describe('the one press', () => {
     expect([tracks().a1.speech, tracks().a2.duck]).toEqual([false, null]);
   });
 
+  it('says what was taken for the voice when the song lies on the track with the sound of the video', () => {
+    const camera = sound('cam', 'a1', { start: 4000, linkId: 'l' });
+    const shot: Edit = { op: 'addClip', clip: makeClip('solid', 'v1', { id: 'pic', linkId: 'l' }) };
+    const { store, tracks } = stage(project(['', ''], [...camera, shot]));
+    const plain = 'A2 goes down while somebody speaks on A1.';
+    useUI.getState().select(['s1']);
+    cmd.toggleDucking();
+    expect(said()).toEqual([`A1 also has the sound of the video, which was taken for the voice. ${plain}`]);
+    told()[0][2]!.run();
+    expect(useUI.getState().mixerDrawer).toMatchObject({ id: 'a2', at: 'ducking' });
+    // On the sound of the video itself, or where somebody has said who speaks, there is nothing to explain.
+    for (const [picked, speech] of [
+      ['cam', false],
+      ['s1', true],
+    ] as const) {
+      store.undoManager.undo();
+      store.commit([mark('a1', { speech })]);
+      vi.mocked(toast).mockClear();
+      useUI.getState().select([picked]);
+      cmd.toggleDucking();
+      expect(said()).toEqual([plain]);
+    }
+    expect(tracks().a1.duck).toBeNull();
+  });
+
   it('is about the music when it is made on the clip of the one who speaks', () => {
     const { store, tracks } = stage(project(['Voice', 'Song', 'Hum'], [mark('a1', SPEAKS)]));
     const entry = () => duckEntry(store.get(), 'a1');
