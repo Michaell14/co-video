@@ -261,6 +261,8 @@ export interface Pause {
 export interface PausePlan {
   /** The shortest pause that was looked for, in seconds, within `PAUSE_LIMITS`. */
   shortest: number;
+  /** Seconds that are left beside each word, within `PAUSE_LIMITS`. */
+  room: number;
   /** In the order of the timeline. */
   pauses: Pause[];
   /** Frames that go, all in all: the film is shorter by that. */
@@ -497,6 +499,7 @@ const nameOf = (p: Project, trackId: ID): string =>
 export function planPauses(p: Project, request: PauseRequest, hearing: TalkHearing): PausePlan | null {
   const plan: PausePlan = {
     shortest: within(request.shortest ?? DEFAULT_PAUSES.shortest, PAUSE_LIMITS.shortest),
+    room: within(request.room ?? DEFAULT_PAUSES.room, PAUSE_LIMITS.room),
     pauses: [],
     frames: 0,
     cut: new Set(),
@@ -521,7 +524,7 @@ export function planPauses(p: Project, request: PauseRequest, hearing: TalkHeari
     return refuse(`“${p.assets[missing].name}” cannot be listened to, so its pauses are not known.`);
   const fps = fpsOf(p.settings);
   const shortest = plan.shortest * fps;
-  const room = within(request.room ?? DEFAULT_PAUSES.room, PAUSE_LIMITS.room) * fps;
+  const room = plan.room * fps;
 
   // Everything that anybody says, in order, and what overlaps is one.
   const all: Word[] = [];

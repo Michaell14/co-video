@@ -30,7 +30,7 @@ import {
 } from '@tandem/core';
 import { listed } from '../ui/listed';
 import { mayEdit, refusalNotice, type Editing } from './access';
-import { captionsGone, withCaptions } from './captionRipple';
+import { CAPTION_SEEN, captionsGone, withCaptions } from './captionRipple';
 import { isCaptionTrack, markerEdits, rippledFrame, rippleFollower } from './edits';
 import { asRipple, commitEdits } from './follow';
 import { trackKeyEdits } from './trackKeys';
@@ -135,13 +135,15 @@ const captionLanes = (p: Project): Set<ID> =>
  * is the words that it belongs to, and the time between them has gone: under a picture that is whole
  * they have moved. So what was not cut is not shown to whoever asks what lies there.
  */
-function withAllAlong(p: Project, { cut }: PausePlan, { edits, spans }: PausesRemoved): Edit[] {
+function withAllAlong(p: Project, { cut, room }: PausePlan, { edits, spans }: PausesRemoved): Edit[] {
   const lanes = captionLanes(p);
   const clips = Object.fromEntries(
     Object.entries(p.clips).filter(([id, c]) => cut.has(id) || lanes.has(c.trackId)),
   );
   const spoken: Project = { ...p, clips };
-  const all = withCaptions(spoken, edits, spans);
+  // No word is cut out. A caption that is left with more than the room on both sides of a pause has one
+  // over which it lies, however short, and only one that has none goes.
+  const all = withCaptions(spoken, edits, spans, Math.min(CAPTION_SEEN, 2 * room + 1 / fpsOf(p.settings)));
   const points = trackKeyEdits(spoken, all, spans);
   if (!useUI.getState().markersFollow) return [...all, ...points];
   return asRipple(

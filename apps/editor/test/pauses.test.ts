@@ -201,6 +201,28 @@ describe('removing the pauses of a film', () => {
     expect(laid(s.store.get(), 'words')).toBe('0-58 70-128 140-230 230-288');
   });
 
+  it('keeps the caption of a word that is said in no time, and none that lay in a pause', () => {
+    // Somebody says yes in a third of a second, and there is silence before it and after it.
+    const s = seat({
+      talk: [
+        [0, 2],
+        [4, 4.3],
+        [9, 12],
+      ],
+      shots: [],
+    });
+    s.store.commit([
+      ...FILM,
+      { op: 'updateClip', id: 'c2', patch: { duration: 40 } },
+      { op: 'updateClip', id: 'c3', patch: { start: 170, duration: 98 } },
+    ]);
+    const { said } = removePausesIn(s, { clips: ['voice'] });
+    expect(said).toBe('Removed 2 pauses, 6 seconds shorter. 1 caption went with what was cut out.');
+    const p = s.store.get();
+    expect(p.clips.c2).toMatchObject({ start: 70, duration: 14 });
+    expect(p.clips.c3).toBeUndefined();
+  });
+
   it('leaves markers and comments where they are where they do not follow', () => {
     useUI.setState({ markersFollow: false });
     const s = seat();

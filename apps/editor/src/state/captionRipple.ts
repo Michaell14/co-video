@@ -20,7 +20,7 @@ import {
 import { isCaptionTrack, rippledFrame, sameClock, sameMedia, type RippleSpan } from './edits';
 
 /** Seconds: what is left of a caption that was cut into and is shown for less than this is not left there. */
-const SEEN = 0.5;
+export const CAPTION_SEEN = 0.5;
 
 /** What the edits of a ripple do to the film, and which of the caption tracks they leave to be taken along. */
 function readRipple(p: Project, edits: readonly Edit[]) {
@@ -51,9 +51,15 @@ function readRipple(p: Project, edits: readonly Edit[]) {
  * The `edits` of a ripple with the captions of every unlocked caption track kept on what they were
  * written to. `p` is the project before it, and `spans` what it did to time. A caption goes with the
  * shot it begins on, and is as long as what is left under it. Over a shot that has got another speed it
- * is shown for as long as its words now take. The same list when nothing has to be otherwise.
+ * is shown for as long as its words now take. One that was cut into and is left for less than `least`
+ * seconds goes. The same list when nothing has to be otherwise.
  */
-export function withCaptions(p: Project, edits: Edit[], spans: readonly RippleSpan[]): Edit[] {
+export function withCaptions(
+  p: Project,
+  edits: Edit[],
+  spans: readonly RippleSpan[],
+  least = CAPTION_SEEN,
+): Edit[] {
   if (!spans.length || !Object.values(p.tracks).some(isCaptionTrack)) return edits;
   const { lanes, patches, gone, film } = readRipple(p, edits);
   // Closing the pause between two captions is about the captions and nothing else.
@@ -109,7 +115,7 @@ export function withCaptions(p: Project, edits: Edit[], spans: readonly RippleSp
     placed.forEach(({ was, start, end, cut }, i) => {
       const next = placed[i + 1];
       const duration = Math.min(end, next && next.start > start ? next.start : Infinity) - start;
-      const seen = Math.min(was.duration, Math.round(SEEN * fpsOf(p.settings)));
+      const seen = Math.min(was.duration, Math.round(least * fpsOf(p.settings)));
       if (cut && duration < was.duration && duration < seen) {
         out.push({ op: 'removeClip', id: was.id });
         return;
