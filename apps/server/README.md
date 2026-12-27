@@ -298,7 +298,8 @@ that after it was last referred to. A file uploaded before the edit that adds it
 and safe for that reason. What a version refers to is recorded when it is made (for a version from before
 that, read from its content once), so the document is only read for projects that hold a file no version
 refers to, from memory if the project is open and from disk otherwise. A project whose document or
-versions cannot be read at the moment keeps all its media. A file that was deleted answers like one that
+versions cannot be read at the moment keeps all its media, and so does one in which a change waits for
+another that a damaged log has lost: it may be the one that adds the file. A file that was deleted answers like one that
 was never uploaded: `404`, and offset 0 to `HEAD …?probe`.
 
 **Deleted projects.** `DELETE /api/projects/:id` with the owner's token removes the project's directory and

@@ -21,11 +21,13 @@
  * period of every file begins anew (clock.ts).
  *
  * What cannot be judged is kept: a project whose document or versions cannot be read right now
- * is left as it is until they can.
+ * is left as it is until they can, and so is one in which a change waits for another that is
+ * missing. It may be the one that adds the asset.
  */
 import type { MediaStore } from './media';
 import { assetIdsOf } from './references';
 import type { RoomManager } from './rooms';
+import { setAside } from './updateSize';
 import type { VersionStore } from './versions';
 
 export interface SweepStores {
@@ -76,6 +78,8 @@ export async function sweepUnusedMedia(
       // the same reason: one that was forgotten a moment ago, because the document referred to
       // its asset again, is not among them.
       if (!inVersions.current()) return 0;
+      const [waiting] = setAside(doc);
+      if (waiting) return 0;
       const noted = media.unreferenced(projectId);
       const notes = new Map<string, number>();
       const live = new Set(assetIdsOf(doc));

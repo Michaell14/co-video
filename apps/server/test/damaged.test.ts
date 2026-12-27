@@ -166,6 +166,45 @@ describe('a damaged state of a document', () => {
   });
 });
 
+describe('a document in which a change waits for one that was lost', () => {
+  it('keeps the media of the project, as the change may be the one that adds a file', async () => {
+    const { api, server, dataDir } = await start({ autoSnapshotMs: 0 });
+    const project = await api.createProject();
+    const headers = { 'Upload-Offset': '0', 'Upload-Length': '4' };
+    const media = `/api/projects/${project.id}/media/asset_one`;
+    await api.fetch(media, { method: 'PUT', token: project.token, headers, body: 'film' });
+    // What a damaged log leaves of three changes by the same person.
+    const theirs = new Y.Doc();
+    const changes: Uint8Array[] = [];
+    theirs.on('update', (update: Uint8Array) => changes.push(update));
+    for (const name of ['first', 'second']) theirs.getMap('test').set(name, true);
+    theirs.getMap('assets').set('asset_one', new Y.Map());
+    const left = new Y.Doc();
+    const store = await DocStore.open(join(dataDir, 'projects', project.id), 'project', left);
+    for (const change of [changes[0], changes[2]]) {
+      store.append(change);
+      Y.applyUpdate(left, change);
+    }
+    await store.close();
+
+    expect(await server.sweepUnusedMedia(Date.now())).toBe(0);
+    expect(await server.sweepUnusedMedia(Date.now() + 100 * HOUR)).toBe(0);
+    // The person comes back with everything.
+    const client = await connect(api, project, 'project').whenSynced();
+    expect([...client.doc.getMap('assets').keys()]).toEqual([]);
+    Y.applyUpdate(client.doc, Y.encodeStateAsUpdate(theirs));
+    const reader = await connect(api, project, 'project').whenSynced();
+    await waitFor(() => reader.doc.getMap('assets').has('asset_one'), 'the asset');
+    expect(await (await api.fetch(media, { token: project.token })).text()).toBe('film');
+
+    // Now nothing waits any more, and the file goes once it is taken out.
+    client.doc.getMap('assets').delete('asset_one');
+    await waitFor(() => !reader.doc.getMap('assets').has('asset_one'), 'the asset to be out');
+    expect(await server.sweepUnusedMedia(Date.now())).toBe(0);
+    expect(await server.sweepUnusedMedia(Date.now() + 100 * HOUR)).toBe(1);
+  });
+});
+
 describe('a damaged list of versions', () => {
   const list = async (api: Api, project: Project): Promise<VersionInfo[]> => {
     const res = await api.fetch(`/api/projects/${project.id}/versions`, { token: project.token });
