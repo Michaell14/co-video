@@ -193,6 +193,19 @@ describe('the listening', () => {
       unsure: { second: 'missing' },
     });
   });
+
+  it('forgets what it had heard of a file that breaks off in the middle, before it hears the next', async () => {
+    const whole = await alignFiles(library, ['third', 'first']);
+    opened.clear();
+    let blocks = 0;
+    onBlock = (id) => {
+      // Fifteen seconds of it have been handed over by then.
+      if (id === 'second' && ++blocks > (15 * RATE) / 4096) throw new Error('the disk is gone');
+    };
+    const { groups, unsure } = await alignFiles(library, ['second', 'third', 'first']);
+    expect(unsure.map(({ id, why }) => [id, why])).toEqual([['second', 'missing']]);
+    expect(groups).toEqual(whole.groups);
+  });
 });
 
 describe('the worker', () => {

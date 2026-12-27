@@ -4,6 +4,8 @@ import { SongMeter, type SongPrint, beatsOf } from './beats';
 
 /** What is asked of the worker, one thing after the other. */
 export type EarJob =
+  /** Another file comes. What was heard of one that broke off is not a part of it. */
+  | { what: 'begin' }
   | { what: 'hear'; for: 'print' | 'beats'; samples: Float32Array<ArrayBuffer>; rate: number }
   | { what: 'print' }
   | { what: 'beats' }
@@ -30,6 +32,12 @@ class Heard<Print extends { seconds: number }> {
     private readonly begin: (rate: number) => { push(samples: Float32Array): void; print(): Print },
     private readonly join: (parts: Print[], seconds: number) => Print,
   ) {}
+
+  forget(): void {
+    this.parts = [];
+    this.meter = null;
+    this.rate = 0;
+  }
 
   hear(samples: Float32Array, rate: number): void {
     if (rate !== this.rate) this.close();
@@ -95,6 +103,10 @@ export class Hands {
 
   do(job: EarJob): unknown {
     switch (job.what) {
+      case 'begin':
+        this.prints.forget();
+        this.songs.forget();
+        return null;
       case 'hear':
         (job.for === 'beats' ? this.songs : this.prints).hear(job.samples, job.rate);
         return null;

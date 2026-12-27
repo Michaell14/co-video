@@ -165,6 +165,7 @@ async function listenTo(
   let length = 0;
   let rate = 0;
   const under: Promise<unknown>[] = [];
+  await works.do({ what: 'begin' });
   const hand = async (): Promise<void> => {
     if (!length) return;
     const samples = new Float32Array(length);
