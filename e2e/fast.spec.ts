@@ -566,6 +566,25 @@ test('a bar with transitions and keyframes is moved by every press, not only by 
   expect(await inPage(page, (t) => t.ui.getState().selection)).toEqual(['bar119']);
 });
 
+test('a finger takes the bar that is under it, and not one beside it that has an element', async ({
+  page,
+}) => {
+  await manyBars(page);
+  const selection = () => inPage(page, (t) => t.ui.getState().selection as string[]);
+  const first = await barAt(page, 120);
+  await page.mouse.click(first.x, first.y);
+  expect(await selection()).toEqual(['bar120']);
+  await expect(page.locator('.clip[data-clip="bar120"]')).toHaveCount(1);
+  // The browser gives the press of a finger, which is as wide as several of them, to what it can.
+  const finger = await page.context().newCDPSession(page);
+  for (const i of [121, 122]) {
+    const at = { ...(await barAt(page, i)), radiusX: 9, radiusY: 9 };
+    await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+    await finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect.poll(selection).toEqual([`bar${i}`]);
+  }
+});
+
 test('a step of a drag paints a small part of a lane of bars', async ({ page }) => {
   await manyBars(page);
   await watchPainting(page);

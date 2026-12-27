@@ -433,7 +433,16 @@ interface Pointer {
 /** What of a press the lanes go by. */
 type Pressed = Pick<
   React.PointerEvent,
-  'button' | 'target' | 'clientX' | 'clientY' | 'altKey' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'pointerId'
+  | 'button'
+  | 'target'
+  | 'clientX'
+  | 'clientY'
+  | 'altKey'
+  | 'shiftKey'
+  | 'ctrlKey'
+  | 'metaKey'
+  | 'pointerId'
+  | 'pointerType'
 > & { currentTarget: Pick<Element, 'setPointerCapture'> };
 
 const pointerOf = (e: React.PointerEvent): Pointer => ({
@@ -658,9 +667,23 @@ export function Lanes({ lanes, height, width, live }: Props) {
     return (clientX - r.left + ui().scrollX) / ui().ppf;
   };
   const toY = (clientY: number): number => clientY - ref.current!.getBoundingClientRect().top;
-  /** The clip under the pointer, whether or not it has an element that could be hit. */
-  const under = (e: { target: EventTarget | null; clientX: number; clientY: number }): Clip | null =>
-    clipUnder(store(), lanes, e.target, toFrame(e.clientX) * ui().ppf, toY(e.clientY), ui().ppf);
+  /**
+   * The clip under the pointer, whether or not it has an element that could be hit. The browser gives
+   * the press of a finger to something near it that can be pressed, and to a bar without an element it
+   * cannot give it: a bar that is right under the finger comes before what the event is aimed at.
+   */
+  const under = (e: {
+    target: EventTarget | null;
+    clientX: number;
+    clientY: number;
+    pointerType?: string;
+  }): Clip | null => {
+    const { ppf } = ui();
+    const at = (hit: EventTarget | null): Clip | null =>
+      clipUnder(store(), lanes, hit, toFrame(e.clientX) * ppf, toY(e.clientY), ppf);
+    const bar = e.pointerType === 'touch' ? at(document.elementFromPoint(e.clientX, e.clientY)) : null;
+    return bar && isBar(bar, ppf) ? bar : at(e.target);
+  };
   /** The element the lanes scroll in when there are more of them than fit. */
   const body = (): HTMLElement | null => ref.current?.closest<HTMLElement>('.tl__body') ?? null;
   /** Take note of where the lanes stand, for when a track that was scrolled to is given up. */
@@ -913,8 +936,10 @@ export function Lanes({ lanes, height, width, live }: Props) {
     e.currentTarget.setPointerCapture(e.pointerId);
     const fps = fpsOf(store().settings);
     const hold = lineHeld(track, hit, fps, e.ctrlKey || e.metaKey);
-    const { button, target, clientX, clientY, altKey, shiftKey, ctrlKey, metaKey, pointerId } = e;
-    const pressed = { button, target, clientX, clientY, altKey, shiftKey, ctrlKey, metaKey, pointerId };
+    const { button, target, clientX, clientY, altKey, shiftKey, ctrlKey, metaKey } = e;
+    const { pointerId, pointerType } = e;
+    const keys = { altKey, shiftKey, ctrlKey, metaKey };
+    const pressed = { button, target, clientX, clientY, ...keys, pointerId, pointerType };
     drag.current = {
       kind: 'line',
       hold,
@@ -1075,7 +1100,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
       drag.current = { kind: 'pan', x0: e.clientX, scroll0: ui().scrollX };
       return;
     }
-    const line = beside ? null : lineUnder(e, (e as React.PointerEvent).pointerType === 'touch');
+    const line = beside ? null : lineUnder(e, e.pointerType === 'touch');
     const clip = line && (e.button === 0 || line.hit.key) ? null : under(e);
     // It gets an element now, so that the press leaves the keyboard on it as on any other clip. One
     // with the right button does too, whose menu gives the keyboard back when it closes.
@@ -1129,7 +1154,10 @@ export function Lanes({ lanes, height, width, live }: Props) {
           };
         return;
       }
-      const handle = target.closest<HTMLElement>('[data-handle]')?.dataset.handle;
+      // A bar has none. The press of a finger on it can be aimed at the handle of a clip beside it.
+      const handle = isBar(clip, ui().ppf)
+        ? undefined
+        : target.closest<HTMLElement>('[data-handle]')?.dataset.handle;
       if (handle === 'trans-in' || handle === 'trans-out') {
         const side = handle === 'trans-in' ? 'in' : 'out';
         ui().set({ selectedTransition: { clipId: clip.id, side }, selection: [] });
@@ -2384,7 +2412,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
       }}
       onContextMenu={(e) => {
         const clipEl = (e.target as HTMLElement).closest<HTMLElement>('[data-clip]');
-        const id = under(e)?.id;
+        const { pointerType } = e.nativeEvent as PointerEvent;
+        const id = under({ target: e.target, clientX: e.clientX, clientY: e.clientY, pointerType })?.id;
         // Asked for from the keyboard, the menu opens at the clip and not where the pointer was left.
         if (clipEl && id && e.button !== 2 && !e.ctrlKey && document.activeElement === clipEl) {
           e.preventDefault();
