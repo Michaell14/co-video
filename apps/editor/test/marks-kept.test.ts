@@ -7,6 +7,7 @@ import {
   type Project,
   type ProjectStore as Store,
 } from '@tandem/core';
+import { removalEdits } from '../src/features/library/pool';
 import type { Session } from '../src/session/session';
 import { keepMarks, mark, markedInThisVisit, marksOfKnown } from '../src/state/keepMarks';
 import { forgetMarks, marksToStore, readMarks, storedMarks } from '../src/state/marks';
@@ -188,6 +189,8 @@ describe('the marks of the project that is open', () => {
     const end = keepMarks(o.session);
     vi.advanceTimersByTime(1000);
     data.set(KEY, marksToStore(null, 'p1', { line: line(1, 2) }));
+    // The player tells of every frame it goes to, with the marks as they were.
+    o.player.setRange(o.range());
     page.dispatchEvent(new Event('pagehide'));
     end();
     expect(storedMarks('p1').line).toEqual(line(1, 2));
@@ -225,6 +228,35 @@ describe('the marks of the project that is open', () => {
     page.dispatchEvent(new Event('pagehide'));
     end();
     expect(storedMarks('p1')).toEqual(kept);
+  });
+
+  it('go with a file that leaves the project, and come back with it', () => {
+    const store = film();
+    const o = opened(store);
+    const end = keepMarks(o.session);
+    const files = () => useUI.getState().sourceMarks;
+    const { inner, outer } = store.get().assets;
+    const marks = { inner: { in: 1, out: 2, at: 0 }, outer: { in: null, out: 3, at: 1 } };
+    useUI.getState().set({ sourceMarks: marks });
+    store.commit(removalEdits(store.get(), [inner.id]));
+    expect(files()).toEqual({ outer: marks.outer });
+    vi.advanceTimersByTime(400);
+    expect(storedMarks('p1').files).toEqual({ outer: marks.outer });
+    // What the monitor still says of it as it closes is not what was marked in it.
+    useUI.getState().set({ sourceMarks: { ...files(), inner: { in: null, out: null, at: 1 } } });
+    store.undo();
+    expect(files()).toEqual(marks);
+    // Marked anew since, it keeps those when a file changes, and goes and comes back with them.
+    useUI.getState().set({ sourceMarks: { ...marks, inner: { in: 0, out: 1, at: 0 } } });
+    store.commit([{ op: 'updateAsset', id: outer.id, patch: { name: 'other' } }]);
+    expect(files().inner).toEqual({ in: 0, out: 1, at: 0 });
+    store.commit(removalEdits(store.get(), [inner.id, outer.id]));
+    expect(files()).toEqual({});
+    store.undo();
+    expect(files()).toEqual({ ...marks, inner: { in: 0, out: 1, at: 0 } });
+    vi.advanceTimersByTime(400);
+    expect(storedMarks('p1').files).toEqual(files());
+    end();
   });
 
   it('are counted at the rate the project has by now', () => {

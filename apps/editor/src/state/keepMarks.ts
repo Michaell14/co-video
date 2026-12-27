@@ -61,6 +61,8 @@ export function keepMarks(session: Session): () => void {
   let line = stored.line ?? null;
   let back = false;
   let assets = store.get().assets;
+  /** What was marked in files that have left the project since: an undo brings them back. */
+  const taken: Record<ID, SourceMarks> = {};
   let timer: ReturnType<typeof setTimeout> | null = null;
   /** The range as it was last seen: the player can be gone before this ends. */
   let range: MarkedRange | null = null;
@@ -122,8 +124,11 @@ export function keepMarks(session: Session): () => void {
       if (now !== assets) {
         const { sourceMarks, set } = useUI.getState();
         const left = marksOfKnown(sourceMarks, assets, now);
+        for (const [id, marks] of Object.entries(sourceMarks)) if (!left[id]) taken[id] = marks;
+        const again = Object.entries(taken).filter(([id]) => now[id] && !assets[id]);
         assets = now;
-        if (left !== sourceMarks) set({ sourceMarks: left });
+        if (left !== sourceMarks || again.length)
+          set({ sourceMarks: { ...left, ...Object.fromEntries(again) } });
       }
       putBack();
     }),
