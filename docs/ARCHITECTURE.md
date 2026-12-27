@@ -2099,8 +2099,9 @@ on such a host.
 - It sends none of our headers. The page carries its Content-Security-Policy in a `<meta>` tag
   instead (`apps/editor/hostedPage.ts`). Both ways of saying it start from one list
   (`packages/core/src/pagePolicy.ts`). The hosted editor's also lets in every `https:` and `wss:`
-  address and `localhost`, because that is where the servers are. A tag cannot say who may frame the
-  page, and has no Permissions-Policy.
+  address and `localhost`, because that is where the servers are. A tag has no Permissions-Policy, and
+  cannot say who may frame the page: the editor looks for itself, and in a frame there is only a link
+  that opens it in a tab (`features/home/Framed.tsx`).
 - It knows no routes. Every screen of the editor stands behind the `#` of one address, which also
   keeps tokens out of what the browser sends to the host.
 - All project pages of one GitHub account share an origin, and with it the cache storage. The name

@@ -8,12 +8,11 @@ import './fonts';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { Framed, isFramed } from './features/home/Framed';
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+// Editors with a browser in them show the development server in a frame, which harms nobody.
+const framed = import.meta.env.PROD && isFramed();
+createRoot(document.getElementById('root')!).render(<StrictMode>{framed ? <Framed /> : <App />}</StrictMode>);
 
 // Offline support: cache the app shell so the editor opens without a network. Production only —
 // a service worker in front of the dev server would fight hot reloading.

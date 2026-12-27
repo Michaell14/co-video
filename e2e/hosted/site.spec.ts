@@ -117,6 +117,25 @@ test('the website stands below its path, and every link on it leads somewhere', 
   expect(problems).toEqual([]);
 });
 
+test('the editor does not open inside of another page, only a link to it does', async ({ page, context }) => {
+  const { problems } = await watch(context);
+  // Any other site: its page is made up here, and is asked for nowhere.
+  await context.route('https://elsewhere.test/', (route) =>
+    route.fulfill({ contentType: 'text/html', body: `<iframe src="${EDITOR}#/" width="900" height="600">` }),
+  );
+  await page.goto('https://elsewhere.test/');
+  const inside = page.frameLocator('iframe');
+  await expect(inside.getByText('Tandem opens in a tab of its own')).toBeVisible();
+  await expect(inside.locator('.home, .home__hero, .tl')).toHaveCount(0);
+  const [tab] = await Promise.all([
+    context.waitForEvent('page'),
+    inside.getByRole('link', { name: 'Open Tandem' }).click(),
+  ]);
+  await expect(tab.locator('.home__hero')).toBeVisible();
+  expect(tab.url()).toBe(`${EDITOR}#/`);
+  expect(problems).toEqual([]);
+});
+
 /** Whether all of a line that types itself is to be seen, and how long its typing takes at most. */
 const typed = (line: Locator): Promise<{ all: boolean; ms: number }> =>
   line.evaluate((el) => {
