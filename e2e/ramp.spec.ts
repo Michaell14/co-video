@@ -211,6 +211,16 @@ test.beforeEach(async ({ context }) => {
   await context.routeWebSocket(/\/\?token=/, () => {});
 });
 
+/** The least that a panel can have is what a small window gives it: the splitter of the inspector there. */
+async function inSmallWindow(page: Page): Promise<{ splitter: Locator; narrowest: number }> {
+  const splitter = page.getByRole('separator', { name: 'Inspector width' });
+  const least = async () => Number(await splitter.getAttribute('aria-valuemin'));
+  const before = await least();
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await expect.poll(least).toBeLessThan(before);
+  return { splitter, narrowest: await least() };
+}
+
 test.describe('the ramp chips', () => {
   test('put a clip on a shape, take it off again and make it ready for points', async ({ page }) => {
     await sample(page);
@@ -368,8 +378,7 @@ test.describe('the ramp chips', () => {
     const usual = await boxes();
     expect(new Set(usual.chips.map((box) => box.y)).size).toBe(1);
 
-    const splitter = page.getByRole('separator', { name: 'Inspector width' });
-    const narrowest = Number(await splitter.getAttribute('aria-valuemin'));
+    const { splitter, narrowest } = await inSmallWindow(page);
     await splitter.focus();
     await page.keyboard.press('Home');
     await expect(splitter).toHaveAttribute('aria-valuenow', String(narrowest));
@@ -381,7 +390,8 @@ test.describe('the ramp chips', () => {
       expect(box.x + box.width, presets[i]).toBeLessThanOrEqual(narrow.panel.x + narrow.panel.width);
     }
     expect(new Set(narrow.chips.map((box) => box.y)).size).toBe(2);
-    const four = narrow.chips[4];
+    await chip(page, '4×').scrollIntoViewIfNeeded();
+    const four = (await chip(page, '4×').boundingBox())!;
     await page.mouse.click(four.x + four.width / 2, four.y + four.height / 2);
     expect(await clip(page, dusk.id)).toMatchObject({ speed: 4, duration: 30 });
     await expect(chip(page, '4×')).toHaveAttribute('aria-pressed', 'true');
@@ -438,8 +448,7 @@ test.describe('the ramp chips', () => {
     expect((await clip(page, dusk.id)).mask?.type).toBe('rect');
     await expect.poll(() => thumbOff('Rectangle')).toBeLessThan(1.5);
 
-    const splitter = page.getByRole('separator', { name: 'Inspector width' });
-    const narrowest = Number(await splitter.getAttribute('aria-valuemin'));
+    const { splitter, narrowest } = await inSmallWindow(page);
     await splitter.focus();
     await page.keyboard.press('Home');
     await expect.poll(async () => (await boxes()).panel.width).toBe(narrowest);
@@ -521,8 +530,7 @@ test.describe('the ramp chips', () => {
     expect(Object.keys((await clip(page, dusk.id)).keyframes)).toHaveLength(1);
     expect((await box(amount.locator('.slider'))).width).toBeGreaterThanOrEqual(40);
 
-    const splitter = page.getByRole('separator', { name: 'Inspector width' });
-    const narrowest = Number(await splitter.getAttribute('aria-valuemin'));
+    const { splitter, narrowest } = await inSmallWindow(page);
     await splitter.focus();
     await page.keyboard.press('Home');
     await expect.poll(async () => (await box(panel)).width).toBe(narrowest);

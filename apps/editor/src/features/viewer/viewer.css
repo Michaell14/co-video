@@ -372,7 +372,7 @@ textarea.title-edit::selection {
 
 /* Which compound clip the viewer shows. It lies in the margin a fitted frame leaves above itself,
    low enough to clear a handle on the frame's corner, and ends before the middle, where the handle
-   that turns a clip stands. */
+   that turns a clip stands. Where that margin is too low for it, see `data-full` below. */
 .inside {
   position: absolute;
   top: 5px;
@@ -516,6 +516,50 @@ textarea.title-edit::selection {
 /* What the preview costs, when that is shown, stands under it. */
 .viewer:has(.inside) .viewer__stats {
   top: 32px;
+}
+
+/* No room above the frame: it lies in the frame's corner, within the handles on its edge. What it
+   covers there is still the picture's to press, but for the way back. */
+.viewer[data-full] .inside {
+  top: calc(var(--room-y) + 12px);
+  left: var(--label-x);
+  max-width: min(340px, calc(50% - 22px - var(--label-x)));
+  pointer-events: none;
+}
+.viewer[data-full] .inside:has(.inside__uses) {
+  max-width: min(440px, calc(50% - 22px - var(--label-x)));
+}
+.viewer[data-full] .inside[data-following] {
+  max-width: calc(28% - 8px - var(--label-x));
+}
+.viewer[data-full] .inside > :is(button, .inside__uses) {
+  pointer-events: auto;
+}
+.viewer[data-full]:has(.inside) .viewer__stats {
+  top: calc(var(--room-y) + 40px);
+}
+@container (min-width: 521px) and (max-width: 760px) {
+  .viewer[data-full] .inside__uses span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .viewer[data-full] .inside__uses i {
+    display: inline;
+  }
+}
+@container (max-width: 520px) {
+  .viewer[data-full] .inside,
+  .viewer[data-full] .inside:has(.inside__uses),
+  .viewer[data-full] .inside[data-following] {
+    max-width: calc(100% - 2 * var(--label-x));
+  }
+  .viewer[data-full] .viewer__stage:not(.viewer__stage--scroll) ~ .inside {
+    top: auto;
+    bottom: calc(44px + var(--room-y) + 12px);
+  }
 }
 
 /* Transport */

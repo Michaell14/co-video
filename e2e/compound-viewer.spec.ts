@@ -158,9 +158,9 @@ test.describe('compound clips in the viewer', () => {
     await expect(chip(page)).toBeVisible();
     await expect(chip(page)).toHaveAccessibleName('Inside “Opening”');
     await expect(chip(page).locator('.inside__name')).toHaveText('Inside “Opening”');
-    // Going in moves nothing, and the chip is beside the picture, not on it.
+    // Going in moves nothing, and the chip keeps clear of what plays the picture.
     await expect.poll(() => frameBox(page)).toEqual(before);
-    expect(await touch(chip(page), page.locator('.viewer__frame'))).toBe(false);
+    expect(await touch(chip(page), page.locator('.transport'))).toBe(false);
     // The title does what a title does: another double-click types into it.
     await page.mouse.dblclick(...(await at(page, 0.5, 0.5)));
     await expect(page.locator('.title-edit')).toBeFocused();
@@ -224,7 +224,7 @@ test.describe('compound clips in the viewer', () => {
         expect(box.x + box.width).toBeLessThanOrEqual(viewer.x + viewer.width);
         const back = (await chip(page).locator('.inside__back').boundingBox())!;
         expect(back.x + back.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
-        expect(await touch(chip(page), page.locator('.viewer__frame'))).toBe(false);
+        expect(await touch(chip(page), page.locator('.transport'))).toBe(false);
       }).toPass(SETTLES);
     }
 
@@ -339,7 +339,7 @@ test.describe('compound clips in the viewer', () => {
           .map((part) => part.textContent)
           .join(' '),
       );
-    const short = [1220, 760];
+    const short = [1440, 1280, 1220, 1100, 900];
     for (const width of [1800, 1440, 1280, 1220, 1100, 900, 760]) {
       await resize(page, width, 800);
       await expect(async () => {
@@ -375,7 +375,13 @@ test.describe('compound clips in the viewer', () => {
     await commit(page, [{ op: 'addClip', clip: { ...shown, id: 'again', start: 60 } }]);
     await page.mouse.dblclick(...(await at(page, 0.5, 0.5)));
     await expect(chip(page)).toBeVisible();
-    await select(page, ['patch']);
+    // The frame leaves no room above itself here, so the chip lies in its corner. What is under the
+    // words is still the picture's to press.
+    expect(await touch(chip(page), page.locator('.viewer__frame'))).toBe(true);
+    await select(page, []);
+    const words = (await chip(page).locator('.inside__name').boundingBox())!;
+    await page.mouse.click(words.x + words.width / 2, words.y + words.height / 2);
+    expect((await where(page)).selection).toEqual(['patch']);
     const handles = page.locator('.gizmo__handle, .gizmo__rotate');
     for (const size of [
       { width: 1920, height: 1080 },

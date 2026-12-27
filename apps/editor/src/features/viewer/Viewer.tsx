@@ -61,6 +61,8 @@ const ROTATE_STEM = 22;
 const HANDLE_CLEAR = 7;
 /** The same around two pictures. */
 const PAIR_PAD = 8;
+/** From here on the label of an open compound clip has room over or under the frame, clear of its handles. */
+const LABEL_ROOM = 34;
 /** How far a press may travel, in CSS pixels, and still be a click where a click means something else. */
 const CLICK_SLOP = 3;
 
@@ -136,7 +138,15 @@ export function Viewer() {
   };
 
   return (
-    <div className="viewer">
+    <div
+      className="viewer"
+      data-full={size.room.y < LABEL_ROOM || undefined}
+      style={{
+        ['--room-y' as string]: `${size.room.y}px`,
+        // Where a label over the picture begins: within the frame, or at the viewer's edge if that is far.
+        ['--label-x' as string]: `${size.room.x > 40 ? 8 : size.room.x + 12}px`,
+      }}
+    >
       <div
         className={cx('viewer__stage', zoom !== 'fit' && 'viewer__stage--scroll')}
         ref={stageRef}
@@ -611,8 +621,8 @@ function FollowSync() {
 /**
  * What the viewer shows while a compound clip is open, and the way back out: the picture is that
  * of the compound clip alone, which nothing in the picture itself would say. It stands in the
- * margin the fitted frame leaves above itself, clear of the handles, and is no part of the
- * picture: a still or an export knows nothing of it.
+ * margin the fitted frame leaves above itself, and where there is none in the frame's corner, clear
+ * of the handles around it. It is no part of the picture: a still or an export knows nothing of it.
  */
 function InsideChip() {
   const following = useUI((s) => s.following !== null);

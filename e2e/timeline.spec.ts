@@ -2322,6 +2322,8 @@ test.describe('timeline: keyboard, drops and marks', () => {
       return [b.x + b.width / 2, b.y + b.height / 2];
     };
 
+    // The word about the sample stands over the end of the lanes for a moment.
+    await expect(page.locator('.toast')).toHaveCount(0);
     // A click takes the playhead to the keyframe; a drag moves it in time, and the clip stays.
     await page.mouse.click(...(await mark(1)));
     expect(await page.evaluate(() => (window as any).tandem.session.player.getFrame())).toBe(90);
