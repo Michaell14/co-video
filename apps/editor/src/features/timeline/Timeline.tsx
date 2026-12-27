@@ -1293,7 +1293,7 @@ const Playhead = memo(function Playhead({ left, width }: { left: number; width: 
   }, [player, left, width]);
   return (
     <div ref={ref} className="playhead">
-      <svg viewBox="0 0 13 14" width="13" height="14">
+      <svg viewBox="0 0 13 14" width="13" height="14" aria-hidden>
         <path d="M1 1h11v7.500L6.500 13 1 8.500z" />
       </svg>
     </div>

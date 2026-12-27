@@ -366,6 +366,15 @@ ${
         seen.set(key, (seen.get(key) ?? 0) + 1);
       }
       for (const [key, count] of seen) if (count > 1) out.push(`${count} of ${key}`);
+      // A drawing is either said to be something or left out: "graphic" by itself helps nobody.
+      for (const e of [...top.querySelectorAll('svg, img, [role="img"]')].filter(there))
+        if (
+          !controls.some((control) => control.contains(e)) &&
+          !e.hasAttribute('aria-label') &&
+          !e.hasAttribute('aria-labelledby') &&
+          !e.hasAttribute('alt')
+        )
+          out.push(`a picture without a name: ${e.getAttribute('class')} in ${e.parentElement!.className}`);
       for (const e of controls.filter((e) => e.matches('[role="slider"]'))) {
         // What is said has to be what is written beside it, so a bare number does only where it is that.
         const row = e.closest('.row, .strip, .wheel');

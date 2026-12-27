@@ -560,6 +560,8 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
     <svg
       ref={svgRef}
       className="gizmo"
+      // For the pointer alone: what can be done here is done in the Inspector from the keyboard.
+      aria-hidden="true"
       viewBox={`0 0 ${W} ${H}`}
       data-readonly={!editable || undefined}
       onPointerDown={pick}
