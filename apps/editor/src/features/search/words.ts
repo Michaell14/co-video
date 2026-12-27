@@ -300,6 +300,9 @@ export const WORDS: Record<string, string> = {
     'mp3, m4a, aac, wav, opus, sound alone, sound only, podcast, audio file, music file, save sound',
   'cmd:export-gif': 'animated, animation, meme, sticker, moving picture, loop for a chat, reaction',
 
+  'cmd:copy-chapters':
+    'youtube chapters, timestamps, time stamps, table of contents, video description, marker list',
+
   // ── markers: they are found by what they are called
   'marker:*': 'marker, markers, go to marker, bookmark',
 

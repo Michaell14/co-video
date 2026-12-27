@@ -478,6 +478,10 @@ at the same time.
   here, in a worker: 255 colours chosen from the whole film, a pattern that stands still for what lies
   between them, and in each picture only what has changed. The dialog says how large the file will be,
   after making a few short pieces of it to find out
+- The markers as **chapters** for the description of a video on YouTube, from the menu of the ruler, the
+  palette or the export dialog, where they count from the beginning of the part that is exported. The
+  first is put at 0:00; that YouTube wants three of them and ten seconds for each is said where it is
+  not so
 - Captions as `.srt`, and the cut itself as a CMX 3600 **EDL** for conforming in Resolve, Premiere
   or Avid
 - Any resolution up to the encoder's limit (8K where the hardware allows) and any frame rate up to

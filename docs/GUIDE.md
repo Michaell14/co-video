@@ -96,6 +96,11 @@ it begins and press <kbd>I</kbd>, then where it ends and press <kbd>O</kbd>, and
 that. The window says how large the file will be. If that is too much for your chat, choose a smaller
 **Size** or a shorter part.
 
+**Chapters for YouTube**: put the green line where a chapter begins and press <kbd>M</kbd>. A little
+flag stands there now: double-click it and write a name. When all are there, press **Export** and then
+**Copy as chapters**, and paste them into the description of your video on YouTube. It wants three
+chapters at least, and ten seconds for each.
+
 ## Edit with friends
 
 Your friends open the project from your computer. For that, your computer runs a small program while

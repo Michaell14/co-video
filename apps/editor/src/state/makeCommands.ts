@@ -1,6 +1,22 @@
 /** The commands that make something of the film besides the film: its sound, a GIF, its chapters. */
+import { chaptersOf, copyChapters } from '../features/export/chapters';
+import { toast } from '../ui/core';
+import { currentSession } from '../session/hooks';
 import type { Command } from './shortcuts';
+import { rangeOfMain } from './sequences';
 import { useUI } from './ui';
+import { NO_MARKERS } from './why';
+
+/** The chapters of all of the film: of a part that is marked they are copied where that is exported. */
+export function copyAllChapters(): void {
+  const session = currentSession();
+  if (!session) return;
+  const project = session.store.root();
+  const chapters = chaptersOf(project);
+  const marked = rangeOfMain(useUI.getState().seqPath, session.player?.getState().range ?? null);
+  if (chapters) void copyChapters(chapters, marked !== null);
+  else toast(Object.keys(project.markers).length ? 'The markers lie after the end of the film.' : NO_MARKERS);
+}
 
 export const MAKE_COMMANDS: Command[] = [
   {
@@ -15,4 +31,5 @@ export const MAKE_COMMANDS: Command[] = [
     group: 'File',
     run: () => useUI.getState().set({ dialog: 'export', exportCard: 'gif' }),
   },
+  { id: 'copy-chapters', title: 'Copy as chapters', group: 'Markers', run: copyAllChapters },
 ];

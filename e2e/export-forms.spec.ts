@@ -1,6 +1,14 @@
 import { expect, test, type Download, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { ffprobe, hasFfprobe, importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import {
+  ffprobe,
+  hasFfprobe,
+  importFixtures,
+  markRange,
+  newProject,
+  noReloads,
+  trackErrors,
+} from './helpers';
 
 /** What is made of a film besides a film: its sound alone. */
 
@@ -318,5 +326,105 @@ test.describe('a GIF', () => {
       expect(near(seen[i], colour), `${i}: ${seen[i]}`).toBeLessThan(6);
     // Two pictures that stand still are two pictures.
     expect(readFileSync(path).length).toBeLessThan(6000);
+  });
+});
+
+test.describe('chapters', () => {
+  /** What somebody would find when they paste. */
+  const pasted = (page: Page): Promise<string> => page.evaluate(() => navigator.clipboard.readText());
+  const mark = (page: Page, marks: [seconds: number, name: string][]): Promise<void> =>
+    page.evaluate((marks) => {
+      const { session } = (window as any).tandem;
+      session.store.commit(
+        marks.map(([seconds, name], i) => ({
+          op: 'setMarker',
+          marker: { id: `mark${i}`, frame: seconds * 30, name, color: '#ffb020', note: '' },
+        })),
+      );
+    }, marks);
+  /** A minute of a plain colour. */
+  const minute = (page: Page): Promise<void> =>
+    page.evaluate(() => {
+      const { session, cmd } = (window as any).tandem;
+      cmd.addSolid('#2060c0');
+      const [id] = Object.keys(session.store.get().clips);
+      session.store.commit([
+        { op: 'updateClip', id, patch: { duration: 1800 } },
+        { op: 'settings', patch: { width: 320, height: 180 } },
+      ]);
+    });
+
+  test.beforeEach(({ context }) => context.grantPermissions(['clipboard-read', 'clipboard-write']));
+
+  test('are copied from the ruler, put right, and say what YouTube has against them', async ({ page }) => {
+    await newProject(page);
+    await minute(page);
+    const ruler = page.locator('.ruler');
+    const entry = page.getByRole('menuitem', { name: 'Copy as chapters' });
+    await ruler.click({ button: 'right', position: { x: 200, y: 10 } });
+    // There is nothing to copy yet, and that says how there will be.
+    await expect(entry).toHaveAttribute('aria-disabled', 'true');
+    await entry.hover();
+    await expect(page.getByRole('tooltip')).toHaveText('There are no markers yet. Press M to add one.');
+    await page.keyboard.press('Escape');
+
+    await mark(page, [[24, 'The harbour']]);
+    await ruler.click({ button: 'right', position: { x: 200, y: 10 } });
+    await entry.click();
+    await expect(page.getByText('2 chapters copied. YouTube wants three at least.')).toBeVisible();
+    expect(await pasted(page)).toBe('0:00 Start\n0:24 The harbour');
+
+    await mark(page, [
+      [24, 'The harbour'],
+      [48, 'Marker 2'],
+    ]);
+    // On the flag of a marker the entry is there as well.
+    await page.locator('.marker').first().press('ContextMenu');
+    await entry.click();
+    await expect(page.getByText('3 chapters copied. Paste them into the description')).toBeVisible();
+    expect(await pasted(page)).toBe('0:00 Start\n0:24 The harbour\n0:48 Chapter 3');
+  });
+
+  test('of the part that is exported are copied in the dialog and once it is done, by the keyboard', async ({
+    page,
+  }) => {
+    await newProject(page);
+    await minute(page);
+    await askFor(page, 'timestamps', 'Copy as chapters');
+    await expect(page.getByText('There are no markers yet. Press M to add one.')).toBeVisible();
+    await page.keyboard.press('Control+e');
+    const copy = dialog(page).getByRole('button', { name: 'Copy as chapters' });
+    await expect(card(page, 'Match project')).toBeVisible();
+    // Nobody is shown a button for what they have not got.
+    await expect(copy).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    await mark(page, [
+      [5, 'Before'],
+      [22, 'One'],
+      [34, 'Two'],
+    ]);
+    await markRange(page, { in: 300, out: 1800 });
+    await askFor(page, 'chapters', 'Copy as chapters');
+    await expect(page.getByText('3 chapters of the whole film copied.')).toBeVisible();
+    expect(await pasted(page)).toBe('0:00 Before\n0:22 One\n0:34 Two');
+
+    // The file begins ten seconds in, and its chapters count from there.
+    await askFor(page, 'sound only', 'Export audio only…');
+    await copy.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => pasted(page)).toBe('0:00 Start\n0:12 One\n0:24 Two');
+    // A GIF has no description to put them into.
+    await card(page, 'GIF').press('Enter');
+    await expect(copy).toHaveCount(0);
+    await card(page, 'Audio only').press('Enter');
+    await expect(copy).toBeVisible();
+
+    await page.evaluate(() => navigator.clipboard.writeText(''));
+    await exportButton(page).press('Enter');
+    await expect(page.getByText('Export complete')).toBeVisible();
+    await copy.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => pasted(page)).toBe('0:00 Start\n0:12 One\n0:24 Two');
   });
 });

@@ -67,6 +67,7 @@ import {
 import { cmd, getTimelineWidth, setTimelineWidth } from '../../state/commands';
 import { gapBefore } from '../../state/gaps';
 import { mark } from '../../state/keepMarks';
+import { copyAllChapters } from '../../state/makeCommands';
 import { beginGesture, commit } from '../../state/props';
 import { shortcutOf } from '../../state/shortcuts';
 import { heldPoint } from '../../state/trackPoints';
@@ -79,7 +80,15 @@ import {
   withLaneHeight,
   type SeqLevel,
 } from '../../state/ui';
-import { BOTTOM_ALREADY, clipFirst, lastTrack, NO_RANGE, TOP_ALREADY, whyNoEdit } from '../../state/why';
+import {
+  BOTTOM_ALREADY,
+  clipFirst,
+  lastTrack,
+  NO_MARKERS,
+  NO_RANGE,
+  TOP_ALREADY,
+  whyNoEdit,
+} from '../../state/why';
 import { leftOut, useBar } from '../../ui/bar';
 import {
   IconButton,
@@ -1101,6 +1110,12 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
                   }
                 : { label: 'Add marker here', onSelect: () => cmd.addMarker(at) },
             ),
+          // What is copied is looked at when it is asked for: by then somebody may have moved a marker.
+          !inside && {
+            label: 'Copy as chapters',
+            off: !markers.length && NO_MARKERS,
+            onSelect: copyAllChapters,
+          },
           !inside && 'separator',
           { label: 'Mark in', keys: shortcutOf('mark-in'), onSelect: () => cmd.markIn('line') },
           { label: 'Mark out', keys: shortcutOf('mark-out'), onSelect: () => cmd.markOut('line') },

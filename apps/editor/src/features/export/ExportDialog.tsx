@@ -52,6 +52,8 @@ import { missingParts } from '../timeline/missingParts';
 import { keepAwake } from './awake';
 import { findBlack, type Black } from './black';
 import { BlackNotice } from './BlackNotice';
+import { chaptersOf } from './chapters';
+import { ChaptersRow } from './ChaptersRow';
 import { askEncoder, encodingKey } from './encoder';
 import {
   describeSound,
@@ -461,6 +463,12 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const blacks = useMemo(
     () => (audioOnly ? [] : findBlack(project, span.in, span.out)),
     [project, span.in, span.out, audioOnly],
+  );
+
+  // A GIF is not a video with a description under it.
+  const chapters = useMemo(
+    () => (gif ? null : chaptersOf(project, { in: span.in, out: span.out })),
+    [project, span.in, span.out, gif],
   );
 
   useEffect(() => {
@@ -896,6 +904,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               </div>
             </div>
           )}
+          {chapters && <ChaptersRow chapters={chapters} />}
         </div>
       </Dialog>
     );
@@ -1200,6 +1209,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                 Press I and O {seqPath.length ? 'there' : 'on the timeline'} to mark a range.
               </p>
             )}
+            {chapters && <ChaptersRow chapters={chapters} />}
             {!audioOnly && !gif && (
               <>
                 <div className="color__group" style={{ marginTop: 10 }}>
