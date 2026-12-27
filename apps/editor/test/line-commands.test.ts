@@ -89,6 +89,30 @@ beforeEach(() => {
   });
 });
 
+describe('nudging', () => {
+  it('stops at the next clip, and eats into nothing while the key is held', () => {
+    const store = empty();
+    open(store);
+    cmd.addAsset(SHOT);
+    cmd.addAsset(MUTE);
+    cmd.seek(192);
+    cmd.addAsset(SHOT);
+    const [, mute] = clipsOnTrack(store.get(), tracksOf(store.get()).video[0].id);
+    ui().select([mute.id]);
+    cmd.nudge(10);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'mute 130-190', 'shot 192-312']);
+    expect(said()).toEqual([]);
+    cmd.nudge(10);
+    cmd.nudge(1);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'mute 132-192', 'shot 192-312']);
+    expect(said()).toEqual(Array(2).fill('Another clip is in the way, so the move stops there.'));
+    // Held down it says so once: the next word on it takes the place of the one before.
+    expect(notices().map(([, , , , about]) => about)).toEqual(['nudge', 'nudge']);
+    for (let i = 0; i < 3; i++) cmd.nudge(-10);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'mute 120-180', 'shot 192-312']);
+  });
+});
+
 describe('adding files at the playhead', () => {
   it('lays a song under the film when the playhead stands on its end, and leaves it there', () => {
     const store = empty();

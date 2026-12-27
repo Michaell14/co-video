@@ -638,6 +638,26 @@ describe('trackNudge', () => {
     });
     expect(trackNudge(high.p, [], 1)).toEqual({ edits: [], refused: null });
   });
+
+  it('passes over a track that is taken or locked, and replaces nothing', () => {
+    const v3 = makeTrack('video', 2);
+    const f = fixture();
+    const p0 = applyEdits(f.p, [{ op: 'addTrack', track: v3 }]);
+    const film = add(p0, f.v1, 0, 60);
+    const title = add(film.p, f.v2, 30, 60);
+    const up = trackNudge(title.p, [film.clip.id], 1);
+    const p = applyEdits(title.p, up.edits);
+    expect(p.clips[film.clip.id].trackId).toBe(v3.id);
+    expect(p.clips[title.clip.id]).toEqual(title.clip);
+    const over = lock(title.p, f.v2);
+    expect(applyEdits(over, trackNudge(over, [film.clip.id], 1).edits).clips[film.clip.id].trackId).toBe(
+      v3.id,
+    );
+    expect(trackNudge(title.p, [title.clip.id], -1)).toEqual({
+      edits: [],
+      refused: 'No track below has room there.',
+    });
+  });
 });
 
 describe('captionClips', () => {

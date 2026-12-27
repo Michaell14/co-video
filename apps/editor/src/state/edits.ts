@@ -639,7 +639,8 @@ export function pasteable(p: Project, items: Clip[], fps?: number): { clips: Cli
 /**
  * Move clips one track up (`dir` 1) or down in the timeline's listing. Picture and sound live on
  * tracks of their own kind, so only one kind moves: the picture when both are among `ids`, as in a
- * drag. The clips of that kind move together or not at all; `refused` says what is in the way.
+ * drag. The clips of that kind move together or not at all, to the next track that way with room for
+ * them: they replace nothing. `refused` says what is in the way.
  */
 export function trackNudge(p: Project, ids: ID[], dir: 1 | -1): { edits: Edit[]; refused: string | null } {
   const clips = unlocked(p, ids).map((id) => p.clips[id]);
@@ -649,16 +650,24 @@ export function trackNudge(p: Project, ids: ID[], dir: 1 | -1): { edits: Edit[];
   const list = tracksOf(p)[kind];
   // Picture tracks stack upwards and sound tracks are listed downwards.
   const step = kind === 'video' ? dir : -dir;
-  const targets = moving.map((c) => list[list.findIndex((t) => t.id === c.trackId) + step]);
+  const from = moving.map((c) => list.findIndex((t) => t.id === c.trackId));
+  const held = new Set(moving.map((c) => c.id));
   const where = dir === 1 ? 'above' : 'below';
-  if (targets.some((t) => !t)) return { edits: [], refused: `There is no track ${where} to move to.` };
-  const locked = targets.find((t) => t.locked);
-  if (locked) {
-    const name = locked.name || trackLabel(p, locked);
-    return { edits: [], refused: `${name} is locked. Unlock it to move clips onto it.` };
+  let refused: string | null = null;
+  for (let by = step; ; by += step) {
+    const targets = from.map((i) => list[i + by]);
+    if (targets.some((t) => !t))
+      return { edits: [], refused: refused ?? `There is no track ${where} to move to.` };
+    const locked = targets.find((t) => t.locked);
+    const isIn = (c: Clip, i: number): boolean => isRegionFree(p, targets[i].id, c.start, clipEnd(c), held);
+    if (!locked && moving.every(isIn)) {
+      const placements = moving.map((c, i) => ({ id: c.id, start: c.start, trackId: targets[i].id }));
+      return { edits: placeClips(p, placements), refused: null };
+    }
+    refused ??= locked
+      ? `${locked.name || trackLabel(p, locked)} is locked. Unlock it to move clips onto it.`
+      : `No track ${where} has room there.`;
   }
-  const placements = moving.map((c, i) => ({ id: c.id, start: c.start, trackId: targets[i].id }));
-  return { edits: placeClips(p, placements), refused: null };
 }
 
 // ──────────────────────────────────────────────────────────────── captions ──

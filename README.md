@@ -131,6 +131,8 @@ at the same time.
   track that is free, or to a new one, and shows there while it is held. The same goes for a copy of
   it, and for one that is pasted. Sounds that are dragged to a cut between others on their own track
   change places with them, and nothing else moves. `Ctrl` replaces what is under the pointer
+- The keys that move the selection replace nothing: `,` and `.` stop at the next clip, and `Alt+↑` and
+  `Alt+↓` go to the next track that has room
 - What is put in cuts only what is in its way: the clip under it on its own track, and what is linked
   to that. Music, a title or a picture on another track that lies across the place stays whole and
   where it is, and what begins after the place moves later on every unlocked track. Music that was cut

@@ -45,7 +45,6 @@ import {
   parseSubtitles,
   pasteClips,
   pictureFrame,
-  placeClips,
   removeTrack,
   renameSequence,
   secondsToFrame,
@@ -366,6 +365,7 @@ export function downloadBlob(blob: Blob, name: string): void {
 
 const safeName = (s: string): string => s.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Untitled';
 
+const MOVE_STOPS = 'Another clip is in the way, so the move stops there.';
 export const LOCKED_TRACK = 'That track is locked. Unlock it to change its clips.';
 
 const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
@@ -1576,19 +1576,17 @@ export const cmd = {
       ui().select(r.created);
     });
   },
+  /**
+   * Move the selection by `delta` frames, but not onto another clip (see `moveEdits`): the key repeats
+   * while it is held, and would eat into the next clip a frame at a time without anybody noticing.
+   */
   nudge(delta: number): void {
     editing((s, p) => {
       const ids = effectiveSelection(p);
       if (!ids.length) return;
-      const min = Math.min(...ids.map((id) => p.clips[id].start));
-      const d = Math.max(delta, -min);
-      if (d === 0) return;
-      s.store.commit(
-        placeClips(
-          p,
-          ids.map((id) => ({ id, start: p.clips[id].start + d, trackId: p.clips[id].trackId })),
-        ),
-      );
+      const r = moveEdits(p, ids, Math.min(...ids.map((id) => p.clips[id].start)) + delta);
+      if (r.edits.length) s.store.commit(r.edits);
+      if (r.limited) toast(MOVE_STOPS, 'info', undefined, undefined, 'nudge');
     });
   },
   /**
@@ -1885,7 +1883,7 @@ export const cmd = {
     editing((s, p) => {
       const r = moveEdits(p, effectiveSelection(p, clipIds), frame);
       if (r.edits.length) s.store.commit(r.edits);
-      if (r.limited) toast('Another clip is in the way, so the move stops there.', 'info');
+      if (r.limited) toast(MOVE_STOPS, 'info');
     });
   },
   /**
