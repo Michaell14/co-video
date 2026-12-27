@@ -364,6 +364,24 @@ describe('Insert from the source monitor', () => {
     expect(player.range).toEqual({ in: 120, out: null });
   });
 
+  it('cuts the shot it goes into with its sound, and leaves the music and the title over it whole', () => {
+    const { store, player, now } = stage();
+    const p = store.get();
+    store.commit(addGenerator(p, 'text', { frame: 30, trackId: video(p, 2), duration: 60 }).edits);
+    player.range = source(SHOT, [0, 1], { in: 60, out: null });
+    cmd.addFromSource('insert');
+    expect(now()).toEqual([
+      'V1: talk 0-60, shot 60-90, talk 90-150, shot 150-270',
+      'V2: Text 30-90',
+      'A1: talk 0-60, shot 60-90, talk 90-150, shot 150-270',
+      'A2: song 0-600',
+    ]);
+    expect(said()).toEqual([]);
+    cmd.undo();
+    expect(now().filter((lane) => !lane.startsWith('V2'))).toEqual(FILM);
+    expect(player.range).toEqual({ in: 60, out: null });
+  });
+
   it('goes in at the playhead when only an out point is marked, and leaves that where it was', () => {
     const { player, now } = stage();
     player.frame = 120;
@@ -407,6 +425,54 @@ describe('Add on top from the source monitor', () => {
     expect(now().slice(0, 3)).toEqual([FILM[0], 'V2: mute 300-450', 'V3: mute 330-360']);
   });
 });
+
+describe('the first picture of a project', () => {
+  const TALL = file('tall', 4, { width: 1080, height: 1920 });
+  /** A project with a song and no picture, and the playhead where that leaves it. */
+  const songOnly = () => {
+    const store = film();
+    const p = store.get();
+    const pictures = Object.values(p.clips).filter((c) => c.name !== SONG.name);
+    store.commit([
+      ...pictures.map(({ id }) => ({ op: 'removeClip', id }) as const),
+      { op: 'addAsset', asset: TALL },
+    ]);
+    return stage(store, 600);
+  };
+
+  it('is asked about when it has another shape, in the notice that tells the rest', () => {
+    for (const how of ['insert', 'over', 'free'] as const) {
+      const { now } = songOnly();
+      vi.mocked(toast).mockClear();
+      source(TALL);
+      cmd.addFromSource(how);
+      expect(now()).toEqual(['V1: tall 600-720', 'A1: tall 600-720', 'A2: song 0-600']);
+      expect(notices()).toHaveLength(1);
+      expect(said()).toEqual(['This clip is upright (9:16), the project is wide (16:9).']);
+      expect(notices()[0][2]).toMatchObject({ label: expect.stringContaining('9:16') });
+    }
+    const { player } = songOnly();
+    vi.mocked(toast).mockClear();
+    player.range = source(TALL, [2, 4], { in: 0, out: 90 });
+    cmd.addFromSource('over');
+    expect(notices()).toHaveLength(1);
+    expect(said()).toEqual([
+      'What is marked in the file is 1 s too short for the marked range. This clip is upright (9:16), the project is wide (16:9).',
+    ]);
+  });
+
+  it('is not asked about when it has the shape of the frame, nor is a second one', () => {
+    const { now } = songOnly();
+    vi.mocked(toast).mockClear();
+    source(SHOT);
+    cmd.addFromSource('over');
+    source(TALL);
+    cmd.addFromSource('over');
+    expect(now()[0]).toBe('V1: shot 600-720, tall 720-840');
+    expect(said()).toEqual([]);
+  });
+});
+
 describe('whoever and wherever', () => {
   it('a viewer is refused in the words of every other edit', () => {
     const { store } = stage(film(), 0, 'viewer');
