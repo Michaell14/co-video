@@ -310,11 +310,13 @@ const WRAPPED = 50;
 function unwrapped(lines: readonly string[]): string[] {
   const longest = Math.max(...lines.map(widthOf));
   if (longest < WRAPPED || lines.length < 2) return [...lines];
+  const names = namesIn(lines);
   const out: string[] = [];
   lines.forEach((line, i) => {
     const before = lines[i - 1];
     const room = before && widthOf(before) + 1 + widthOf(line.split(/\s/, 1)[0]) <= longest;
-    if (!before || room || TURN.test(line) || NOTE.test(line)) out.push(line);
+    const begins = TURN.test(line) || NOTE.test(line) || names.has(NAME.exec(line)?.[1] ?? '');
+    if (!before || room || begins) out.push(line);
     else out[out.length - 1] += UNSPACED.test(before.at(-1)!) && UNSPACED.test(line[0]) ? line : ` ${line}`;
   });
   return out;

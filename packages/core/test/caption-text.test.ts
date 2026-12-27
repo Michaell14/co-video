@@ -125,6 +125,9 @@ describe('a text', () => {
     expect(blocks.map((b) => b.turn)).toEqual([true, true, false, true]);
     expect(blocks[3].words.map((w) => w.text)).toEqual(['Note:', 'it', 'is', 'late.']);
     expect(readScript('Anna: Hi.\nBen: Hi.\nAnna: So?\nBen: So.').names).toEqual(['Anna', 'Ben']);
+    // However long the line before is.
+    const long = `ANNA: ${'So this is what I have been meaning to say. '.repeat(3)}\nBEN: Say it.`;
+    expect(readScript(long).names).toEqual(['ANNA', 'BEN']);
     // One word and a colon is how a list begins.
     expect(readScript('Zutaten: Mehl und Salz.\nZutaten: Eier.').names).toEqual([]);
     expect(readScript('- Kommst du?\n- Ja.').blocks.map((b) => [b.turn, b.words[0].text])).toEqual([

@@ -100,7 +100,10 @@ function misfit(seconds: number, length: number, pace: number): number {
   return 3 * Math.log(1 + (off * off) / 5) + Math.log(spread);
 }
 
-/** What it costs that nothing of the text is in a stretch: a cough, an `er`, something that was only said. */
+/**
+ * What it costs that nothing of the text is in a stretch: a cough, an `er`, more stretches than words. A
+ * longer one always gets some: made-up speech has shown that passing over those puts more captions wrong.
+ */
 const unsaid = (seconds: number): number => 5 + 4 * seconds;
 
 /** Ways that are this much less likely than the best one are given up. */
@@ -136,11 +139,11 @@ function layAlong(words: readonly ScriptWord[], speech: readonly Speech[], usual
   let ends: number[] = [];
   let odds: Odds[] = [];
   // Once by the pace of the whole, and again by how fast it was around each stretch.
-  for (let round = 0; round < 3; round++) {
+  for (let round = 0; round < 2; round++) {
     const costs = costsOf(words, speech, lengths, goesOn, likely, paces);
     const best = bestWay(costs);
     ends = best.ends;
-    if (round === 2) odds = allWays(costs, best.costs);
+    if (round) odds = allWays(costs, best.costs);
     const said = speech.map(([a, b], k) => {
       const length = lengths[ends[k]] - lengths[k ? ends[k - 1] : 0];
       return { length, seconds: length > 0 ? b - a : 0 };

@@ -13,11 +13,11 @@ const plain = (text: string): string => text.replace(/^[–-] /gm, '').replace(/
 const letters = (text: string): number => (text.match(/[\p{L}\p{N}]/gu) ?? []).length;
 
 /** Every sentence of the text in a stretch as long as it takes to say, with `pause` seconds in between. */
-function bySentences(text: string, pause = 0.8): Span[] {
+function bySentences(text: string, pause = 0.8, unit: (sentence: number) => number = () => 0.19): Span[] {
   const speech: [number, number][] = [];
   let [t, sum] = [1, 0];
   for (const w of readScript(text).blocks.flatMap((b) => (b.note ? [] : b.words))) {
-    sum += secondsOf([w]);
+    sum += (secondsOf([w]) * unit(speech.length)) / 0.19;
     if (w.stop !== 'end' && w.stop !== 'block') continue;
     speech.push([t, t + sum]);
     t += sum + pause;
@@ -225,6 +225,33 @@ describe('when the captions come', () => {
       return was && l.start === was.start + (was.start > more[0] - 40 ? 125 : 0);
     });
     expect(right.length).toBeGreaterThan(0.75 * lines.length);
+  });
+
+  it('goes by how fast somebody speaks just there, and not on the whole', () => {
+    for (const [first, then] of [
+      [0.13, 0.28],
+      [0.28, 0.13],
+    ]) {
+      const text = TALKS.en.join(' ');
+      const speech = bySentences(text, 0.8, (sentence) => (sentence < 8 ? first : then));
+      const begins = new Set(speech.map(([a]) => a));
+      const { lines } = captionsFor(text, speech, { fps: FPS });
+      const sentences = lines.filter((l, i) => !i || /[.!?]$/.test(lines[i - 1].text));
+      expect(sentences.length).toBeGreaterThan(12);
+      expect(sentences.filter((l) => !begins.has(l.start)).length).toBeLessThan(2);
+    }
+  });
+
+  it('has every word of a text that is shorter than what is said', () => {
+    const speech = Array.from({ length: 12 }, (_, i): Span => [i * 50 + 10, i * 50 + 40]);
+    const count = 'One. Two. Three. Four. Five. Six. Seven. Eight. Nine. Ten. Eleven.';
+    for (const text of ['Hello there. How are you today? I am fine.', count]) {
+      const { lines, doubt } = captionsFor(text, speech, { fps: FPS });
+      expect(lines.map((l) => l.text).join(' ')).toBe(text);
+      expect([lines[0].start, doubt]).toEqual([10, 'short']);
+      for (const { sure } of lines) expect(sure >= 0 && sure <= 1).toBe(true);
+      sound(lines);
+    }
   });
 
   /** The captions of a few talks in all languages, spoken this way: how far off they are, in seconds. */
