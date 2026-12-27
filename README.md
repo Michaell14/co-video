@@ -969,19 +969,6 @@ Three ideas carry most of the weight:
 - A cut straight from one sound to another can click, and so can a clip that begins in the middle of
   a sound. A crossfade cures the one and a fade of a frame the other. Tandem does not do it by itself,
   as it would take the attack off a drum that was cut to its beat.
-- An export can lack a stretch of the sound of a clip on a ramp or with Keep pitch just after a
-  place where the decoded sound of its file changes sample rate or channel count, when one of the
-  export's four-second chunks of sound ends shortly after that place; the preview has the sound. The
-  stretch grows as the clip slows down: measured at up to 0.03 s at 150 %, 0.11 s at 50 %, 0.17 s at
-  25 % and 0.7 s at 10 % for sound at 24 kHz, about half as long at 44.1 kHz. Such files are rare
-  (two recordings joined into one stream), but a browser can make the same change by itself, once
-  for a file while the page is open: its WebCodecs decoder gives the first packets and then leaves
-  the file to the browser's other decoder. The clip is then read again from the start and loses
-  nothing, with two exceptions: a clip whose first buffer of sound the first decoder had already
-  reached (85 ms of the clip at 48 kHz, two seconds with Keep pitch), and a clip that starts on its
-  file's first sample in a project at another sample rate than the file declares, for which the very
-  first of the file's sound from the first decoder is enough (one packet without Keep pitch, 28 ms
-  with it). An export made after that first decode is not affected.
 - Speed ramps and Keep pitch are tested in Chromium on Linux only: not on macOS or Windows, not in
   Safari or Firefox, and the graph not by touch. No browser test covers sound that will not decode
   under a clip on a ramp or with Keep pitch, Keep pitch on HE-AAC, or a clip of more than five

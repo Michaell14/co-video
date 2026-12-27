@@ -66,7 +66,7 @@ import { Ways, gainOf, keysOf } from './automation';
 import { Master } from './master';
 import { warm, type OffPage, type Warming } from './offpage';
 import { FULL_KERNEL_STEP, Resampler, resampleReach, type Resampled } from './resample';
-import { Retimed, type Sounding } from './retimed';
+import { Retimed, isFollowed, type Sounding } from './retimed';
 import { Sound, soundEnd, type SoundTrouble } from './sound';
 
 /** How long a voice waits before asking again for media that is not available yet. */
@@ -260,6 +260,13 @@ export class Patiently implements Sounding {
  */
 const HELD_BACKWARDS = 300;
 
+/**
+ * Whether a buffer that another one follows still sounds at `at`. Buffers that follow one another
+ * meet to the sample, but for the rounding of their times: less than half a sample is none.
+ */
+const reachesBeyond = (wb: WrappedAudioBuffer, at: number): boolean =>
+  wb.timestamp + (wb.buffer.length - 0.5) / wb.buffer.sampleRate > at;
+
 /** One clip's sound on its way through a render made in chunks: see `AudioRuns`. */
 class Run {
   /** Decoded and still to be asked for, in order. */
@@ -293,6 +300,11 @@ class Run {
    * asks, and that is handed out from its end and let go once a read has reached `low`. More than
    * `HELD_BACKWARDS` is too much to keep: reads seek for themselves until what is left to play is
    * no longer than that.
+   *
+   * The buffers of a stream are in the order of their times but for one place: where the file's
+   * sound changes its format, the first ones of the new sound lie before the last ones of the old,
+   * and both are heard (see `Retimed.buffers`). So a read that has come to its end among those
+   * last ones goes on to see what the new sound has for it.
    *
    * `report` hears of sound that would not decode as it is lost to the clip, which is not always
    * what the decode that met it says of itself. A decoder that has stopped for good on a clip that
@@ -333,15 +345,12 @@ class Run {
       }
       // The reads come in descending order: what lies after this one is not asked for again.
       this.top = to;
-      let i = Math.max(
-        0,
-        this.held.findLastIndex((wb) => wb.timestamp <= from),
-      );
-      for (; i < this.held.length && this.held[i].timestamp < to; i++) {
+      this.held = this.held.filter((wb) => wb.timestamp < to);
+      const at = this.held.findLastIndex((wb) => wb.timestamp <= from);
+      for (const wb of this.held.filter((wb, i) => i >= at || reachesBeyond(wb, from))) {
         this.given = true;
-        yield this.held[i];
+        yield wb;
       }
-      this.held.length = i;
       if (from <= low) await this.end();
       return;
     }
@@ -360,7 +369,7 @@ class Run {
           this.report?.(before && trouble.lost === 'all' ? { ...trouble, lost: 'rest' } : trouble);
         }),
       );
-    } else this.held.splice(0, first);
+    } else this.held = this.held.filter((wb, i) => i >= first || reachesBeyond(wb, from));
     for (let i = 0; ; i++) {
       if (i === this.held.length) {
         if (!this.source) break;
@@ -377,11 +386,14 @@ class Run {
         this.held.push(next.value);
       }
       // A buffer that starts where this read ends stays for the read that follows.
-      if (this.held[i].timestamp >= to) break;
+      if (this.held[i].timestamp >= to) {
+        if (isFollowed(this.held[i])) continue;
+        break;
+      }
       this.given = true;
       yield this.held[i];
       // Behind this buffer, only what the read that follows can ask for is of any use.
-      while (i > 0 && this.held[1].timestamp <= again) {
+      while (i > 0 && this.held[1].timestamp <= again && !reachesBeyond(this.held[0], again)) {
         this.held.shift();
         i--;
       }

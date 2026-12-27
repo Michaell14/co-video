@@ -1421,14 +1421,12 @@ to its end before any of it is scheduled, as all reversed sound is.
 **A change of format on the way.** A file's decoded sound can change sample rate or channel count.
 The stream is then two series of buffers, each on the grid of its own rate and silent where it has
 no sound, and the second begins before the last buffers of the first; the mixer adds them up.
-`Run.read`, out of which the chunks of an export are handed their buffers, takes what it holds to be
-in ascending order, so a chunk that ends shortly after such a change can be handed the first series
-and none of the second: it lacks the sound between the change and its own end. How much that can be
-grows as the clip slows down, because the first series runs on behind the change for as far as its
-sound reaches, with pitch following a kernel's reach of 1724 samples of the file, however long the
-clip takes to play them: measured at 28 ms at 150 % and 169 ms at 25 % for a change in mid-file, and
-34 ms at 150 %, 0.11 s at 50 % and 0.72 s at 10 % behind a hand-over, all with pitch following at 24
-kHz. At 44.1 kHz it was 0.37 s at 10 %, and with pitch kept 0.34 s at 24 kHz and 0.38 s at 44.1 kHz.
+The last buffers of the first series, which are complete only with the end of their sound, are marked
+(`isFollowed`): `Run.read`, out of which the chunks of an export are handed their buffers, reads on
+past them at the end of a chunk to what the second series has for it, and keeps of both what the next
+chunk still hears. Every buffer without that mark lies wholly in front of the new sound. The first
+series runs on behind the change for as far as its sound reaches, with pitch following a kernel's
+reach of 1724 samples of the file, which is 0.7 s of a clip at 10 % and 24 kHz.
 Most often the change is the decoder's and not the file's: on the first read of a file in the page's
 life the WebCodecs decoder can give a few buffers in one format and hand over to the browser's own
 decoder, which gives another, and from then on every read of the file is decoded by the browser's
@@ -1449,16 +1447,14 @@ sound is decoded: 32 to 125 samples of it with pitch following, 27.5 ms with pit
 hands over at once only where the WebCodecs decoder gave nothing behind one pre-roll into the file
 (`soundFrom`), and that decoder can have given the first packet of the file's sound by then, or a
 packet of priming that begins before time zero and ends after it. The first read of such a clip in
-the page's life is then two series, and an export that makes it is the one that can lack sound just
-after the clip's start. A preview and a render in one piece place each buffer by its own time and
-lose nothing either way; around the change they are not, sample for sample, what one decoder gives.
+the page's life is then two series. Nothing is lost to that, in the preview or in an export; around
+the change they are not, sample for sample, what one decoder gives.
 
 **The same sound however a render is cut up.** `e2e/engine-ramp.spec.ts` renders retimed clips in
 the chunks of an export, whether the chunks share a decode or each decode and retime for themselves,
 split in two, trimmed and trimmed back, and moved by a whole number of samples, and holds each to
 the samples of the one render it came from within a millionth of full scale (3e-8 measured; 8e-12
-for a file at the mix's rate, which is what a clip at normal speed differs by too). The exception is
-a file whose decoded sound changes format on the way and is read as two series, above.
+for a file at the mix's rate, which is what a clip at normal speed differs by too).
 
 Decoded sound reaches the mixer, an export and the waveforms through `Sound` (`audio/sound.ts`),
 which wraps Mediabunny's `AudioBufferSink`. When the WebCodecs decoder fails, decoding starts again
