@@ -183,6 +183,14 @@ at the same time.
   parameter — with linear, hold, ease-in, ease-out or ease-in-out interpolation chosen per keyframe.
   The keyframes of a selected clip are marked on it in the timeline, where they can be dragged, and
   `[` and `]` step from one to the next
+- **The curve between two keyframes** is a small graph at the foot of the inspector while something in
+  the selected clip moves: two handles to drag, six ready-made curves (Linear, Hold, Ease in, Ease out,
+  Ease in-out, and Overshoot, which goes a little too far and comes back) and the four numbers of the
+  curve to type. It shows the stretch the playhead is on, and a press on a keyframe in the timeline goes
+  there. What starts at the same moment takes a curve over together, or one property alone that you
+  choose by its name. Several selected clips take it over at once, and “Use for all” gives it to every
+  keyframe. The arrow keys move a handle by a hundredth, or by a tenth with Shift, and Escape gives up a
+  drag
 - A clip's name, start and duration can be typed in the inspector: as timecode, as frames, as
   seconds (`2.5s`), or relative to where it is (`+12`, `-12`)
 - Speed changes from 5 % to 10 000 %, reverse playback and freeze frames
@@ -1030,7 +1038,8 @@ Three ideas carry most of the weight:
   device. Such a version says of a `.tandem` file with compound clips that it is no project file.
   Do not take a server back to such a version: its editor opens the project, shows compound clips as
   empty clips and offers to restore or discard what is inside, as clips that have lost their track.
-- Keyframes ease by preset; there is no curve editor with bezier handles.
+- A curve is that of two keyframes. No graph shows all the keyframes of a property in one line, and the
+  points of a speed ramp have no handles.
 - No multicam, no motion tracking, no AI features. Not yet.
 - The browser words the question it asks before a page is closed, and asks it only on a page you have
   clicked or typed on. Browsers on phones often close a page without asking.

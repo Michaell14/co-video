@@ -160,6 +160,8 @@ import {
 } from './controls';
 import { useLiveClips, useLiveSelect, usePlayheadTick } from './live';
 import { endTogether, PictureTrouble } from './PictureTrouble';
+import { CurveSection } from './CurveSection';
+import { hasCurve } from './curve';
 import { CrossfadeInspector, removeAndShow, setTransitionLength, TogetherHint } from './CrossfadeInspector';
 import { SpeechRow } from './SpeechRow';
 import { LookSection } from './LookSection';
@@ -292,14 +294,22 @@ function useAskedRow(): void {
     let tries = 12;
     let waiting = 0;
     const look = (): void => {
-      const found = document.querySelector(`.insp [data-row="${row}"]`)?.closest<HTMLElement>('.row');
+      const found = document
+        .querySelector(`.insp [data-row="${row}"]`)
+        ?.closest<HTMLElement>('.row, .kfcurve__in');
       if (!found && tries-- > 0) {
         waiting = requestAnimationFrame(look);
         return;
       }
       useUI.getState().set({ revealRow: null });
       if (!found) return;
-      found.scrollIntoView({ block: 'center' });
+      // The curve is at the foot of the panel already, over whatever the panel is scrolled to.
+      found.scrollIntoView({ block: row === 'curve' ? 'nearest' : 'center' });
+      const handle = found.querySelector<SVGElement>('[data-first]');
+      if (handle && !handle.closest('[inert]')) {
+        handle.focus();
+        return;
+      }
       const field = found.querySelector('input');
       if (field && !field.closest('[inert]')) {
         field.focus();
@@ -338,6 +348,7 @@ function ClipInspector({ settings, clips }: { settings: ProjectSettings; clips: 
   const audio = clips.filter((c) => c.type === 'audio');
   const timed = clips.filter((c) => (c.type === 'video' || c.type === 'audio') && !c.freeze);
   const transformable = visual.filter((c) => c.type !== 'adjustment');
+  const moving = clips.filter(hasCurve);
   const first = clips[0];
   const compound = useLiveSelect((p) =>
     onlyCompound(
@@ -362,6 +373,7 @@ function ClipInspector({ settings, clips }: { settings: ProjectSettings; clips: 
       {visual.length > 0 && (!isPhone() || visual[0].grade) && <ColorSummary clips={visual} />}
       {visual.length > 0 && <LookSection clips={visual} />}
       {visual.length === 1 && <EffectsSection key={visual[0].id} clip={visual[0]} />}
+      {moving.length > 0 && <CurveSection clips={moving} settings={settings} />}
     </div>
   );
 }

@@ -45,6 +45,7 @@ export const NO_GAP = 'There is no gap here.';
 export const TOUCHES_NO_SOUND = 'This clip touches no other sound.';
 
 export const NO_KEYFRAME_HERE = 'There is no keyframe at the playhead.';
+export const TWO_KEYFRAMES = 'It takes two keyframes: one it goes from and one it goes to.';
 export const NOTHING_ANIMATED = 'Nothing is animated here.';
 export const NO_POINT_BEFORE = 'There is no volume point before the playhead.';
 export const NO_POINT_AFTER = 'There is no volume point after the playhead.';

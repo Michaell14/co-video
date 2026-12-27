@@ -235,6 +235,8 @@ export interface UIState {
   revealEffects: ID[];
   /** The row of the inspector that was asked for by name (see `rows.ts`); it clears it once it has looked. */
   revealRow: RowName | null;
+  /** The property whose curve the inspector shows, by its group (`groupOf`). Null for all that start together. */
+  curveOf: string | null;
   /** What is searched for in the media pool, and the kind it is narrowed to. Another tab does not undo it. */
   poolSearch: string;
   poolKind: PoolKind;
@@ -522,6 +524,7 @@ export const useUI = create<UIState>((set, get) => ({
   revealComment: null,
   revealEffects: [],
   revealRow: null,
+  curveOf: null,
   poolSearch: '',
   poolKind: 'all',
   poolSelection: [],

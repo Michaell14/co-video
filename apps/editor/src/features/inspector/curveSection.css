@@ -1,0 +1,190 @@
+/*
+ * The curve of a keyframe. It stands at the foot of the inspector, over what is scrolled under it: seen
+ * whichever row is worked on, and with nothing in the panel moving when it comes.
+ */
+.kfcurve {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  container: kfcurve / inline-size;
+  background: var(--bg-2);
+  box-shadow: 0 -1px 0 var(--line-1);
+}
+.kfcurve .section {
+  border-bottom: none;
+}
+/* Whatever the keyboard goes to in the rows above comes to lie clear of it, and not underneath. */
+.insp:has(.kfcurve) {
+  scroll-padding-bottom: 33px;
+}
+.insp:has(.kfcurve__in) {
+  scroll-padding-bottom: 170px;
+}
+/* The rows above it end where it begins: no second line under the last of them. */
+.section:has(+ .kfcurve) {
+  border-bottom-color: transparent;
+}
+.kfcurve__in {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr);
+  gap: 10px;
+  /* Brought into view it comes with the space under it. */
+  scroll-margin-bottom: 12px;
+}
+/* The pointer works all of it, with some room around the box: a handle can lie on its edge. */
+.kfcurve__plot {
+  margin: -6px;
+  padding: 6px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.kfcurve__plot[data-held] {
+  cursor: grabbing;
+}
+.kfcurve__plot[data-still] {
+  cursor: default;
+}
+.kfcurve__box {
+  height: 116px;
+  border-radius: var(--r-sm);
+  background: var(--bg-1);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.kfcurve__box svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+/* From where the value begins to where it ends. What lies outside goes too far, and comes back. */
+.kfcurve__way {
+  fill: rgba(255, 255, 255, 0.05);
+}
+.kfcurve__line {
+  fill: none;
+  stroke: var(--fg-1);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.kfcurve__arm {
+  stroke: var(--fg-3);
+  stroke-width: 1;
+}
+.kfcurve__handle line {
+  stroke-linecap: round;
+}
+.kfcurve__knob {
+  stroke: var(--accent);
+  stroke-width: 9;
+}
+.kfcurve__plot:hover .kfcurve__knob,
+.kfcurve__handle[data-held] .kfcurve__knob {
+  stroke-width: 11;
+}
+/* The handle as the keyboard holds it: a ring around the knob, as at the points of a speed ramp. */
+.kfcurve__key {
+  outline: none;
+  stroke: transparent;
+  stroke-width: 19;
+  pointer-events: none;
+}
+.kfcurve__key:focus-visible {
+  stroke: var(--accent-line);
+}
+/* Where the playhead is on the way. */
+.kfcurve__dot {
+  stroke: var(--fg-1);
+  stroke-width: 5;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.kfcurve__side {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.kfcurve__name {
+  overflow: hidden;
+  padding-left: 2px;
+  line-height: 26px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kfcurve__ready {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 3px;
+}
+.kfcurve__pick {
+  display: grid;
+  place-items: center;
+  height: 26px;
+  border-radius: var(--r-sm);
+  color: var(--fg-2);
+  transition: background var(--dur-1) ease;
+}
+.kfcurve__pick path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (hover: hover) {
+  .kfcurve__pick:hover {
+    background: var(--bg-3);
+    color: var(--fg-1);
+  }
+}
+.kfcurve__pick[aria-pressed='true'] {
+  background: var(--bg-4);
+  box-shadow: inset 0 0 0 1px var(--line-3);
+  color: var(--fg-1);
+}
+.kfcurve__pick:focus-visible {
+  box-shadow: var(--ring);
+}
+.kfcurve__nums {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+.kfcurve__wait {
+  margin: 4px 0 0;
+}
+/* In the narrow panel of a small window the graph gives way: every curve stays wide enough to press. */
+@container kfcurve (max-width: 275px) {
+  .kfcurve__in {
+    grid-template-columns: 90px minmax(0, 1fr);
+    gap: 8px;
+  }
+  .kfcurve__ready {
+    gap: 0;
+  }
+}
+@media (pointer: coarse) {
+  .kfcurve__in {
+    grid-template-columns: 45% minmax(0, 1fr);
+  }
+  .kfcurve__box {
+    height: 100%;
+    min-height: 116px;
+  }
+  .kfcurve__ready {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .kfcurve__pick {
+    height: 44px;
+  }
+}
+/* On a phone and in a low window it would leave nothing of the rows: unfolded, it is the last of them. */
+@media (pointer: coarse), (max-height: 640px) {
+  .kfcurve:has(.kfcurve__in) {
+    position: static;
+  }
+  .insp:has(.kfcurve__in) {
+    scroll-padding-bottom: 0;
+  }
+}

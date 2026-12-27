@@ -84,6 +84,18 @@ The menu at the top left has **Guide**, a short version of this page, and **Keyb
 **Back to projects** in that menu leads to the first page. All your projects are there. Press one to
 open it. The three dots in its corner are the menu of the project.
 
+### Something that moves
+
+1. Select a clip, go to where the movement is to begin, and press the small diamond beside a number in the
+   inspector: Position X, say.
+2. Go to where it is to end and give the number its new value. That is the second keyframe.
+3. Open **Curve** at the foot of the inspector. It shows the way from the one to the other: time from left
+   to right, the way from bottom to top. Press a ready-made curve, or drag the two handles. A flat
+   beginning starts softly, a flat end stops softly.
+
+The curve is that of the two keyframes the playhead stands between. Press a keyframe on the clip in the
+timeline to see the way that begins there.
+
 ### More than a film
 
 **Only the sound**, for a podcast or to send a song: press **Export** and choose the card **Audio

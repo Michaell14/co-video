@@ -21,7 +21,6 @@ import {
   setKeyframeEasing,
   toggleKeyframe,
   type Clip,
-  type Easing,
   type Fps,
   type ParamDef,
   type ParamValue,
@@ -31,7 +30,7 @@ import { cmd } from '../../state/commands';
 import { beginGesture, localFrameOf, patchClips, setClipValues } from '../../state/props';
 import { ROWS } from '../../state/rows';
 import { useUI } from '../../state/ui';
-import { NO_KEYFRAME_HERE, NOTHING_ANIMATED } from '../../state/why';
+import { NO_KEYFRAME_HERE, NOTHING_ANIMATED, TWO_KEYFRAMES } from '../../state/why';
 import {
   ColorField as KitColorField,
   Labelled,
@@ -45,6 +44,7 @@ import {
   useCollapsed,
 } from '../../ui/core';
 import { spokenValue } from '../../ui/spoken';
+import { CURVES, groupOf, sameCurve, stretchesOf } from './curve';
 
 /** What the fields of a panel stand for, as text that is another text for anything else. */
 const Subject = createContext('');
@@ -211,14 +211,6 @@ export function valueOf(clip: Clip, path: string, fallback = 0): number {
   return animated(clip, path, localFrameOf(clip), base);
 }
 
-const EASINGS: { value: Easing; label: string }[] = [
-  { value: 'linear', label: 'Linear' },
-  { value: 'hold', label: 'Hold' },
-  { value: 'easeIn', label: 'Ease in' },
-  { value: 'easeOut', label: 'Ease out' },
-  { value: 'easeInOut', label: 'Ease in-out' },
-];
-
 /**
  * The keyframe diamond of a property row. A click adds a keyframe at the playhead or removes the
  * one there; the context menu chooses how the value travels on from that keyframe, for every
@@ -265,13 +257,21 @@ export function KeyframeButton({
       onContextMenu={(e) =>
         openContextMenu(e, [
           { heading: here ? 'From this keyframe to the next' : 'No keyframe at the playhead' },
-          ...EASINGS.map(({ value, label: name }) => ({
+          ...CURVES.map(({ value, label: name }) => ({
             label: name,
-            checked: here?.e === value,
+            checked: !!here && sameCurve(here.e, value),
             radio: true,
             off: !here && NO_KEYFRAME_HERE,
             onSelect: () => each((c, path) => setKeyframeEasing(c, path, localFrameOf(c), value)),
           })),
+          {
+            label: 'Shape the curve…',
+            off: !clips.some((c) => stretchesOf(c).some((s) => paths.includes(s.path))) && TWO_KEYFRAMES,
+            onSelect: () => {
+              useUI.getState().set({ curveOf: groupOf(paths[0]) });
+              cmd.showRow('curve');
+            },
+          },
           'separator',
           {
             label: 'Clear all keyframes',

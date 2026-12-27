@@ -188,6 +188,8 @@ export const WORDS: Record<string, string> = {
   'cmd:marker': 'bookmark, note, flag, chapter',
   'cmd:prev-keyframe': 'animation, animate',
   'cmd:next-keyframe': 'animation, animate',
+  'cmd:edit-curve':
+    'bezier, graph editor, curves, easing, ease in, ease out, smooth movement, interpolation, handles, overshoot, bounce',
   'cmd:mark-in': 'start of range, set start, in point, set in point, trim start',
   'cmd:mark-out': 'end of range, set end, out point, set out point, trim end',
   'cmd:play-range': 'play selection, marked range, play range, preview range, only this part',

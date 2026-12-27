@@ -6,7 +6,7 @@ import { removeKeyframeAt, writeProp, type Clip, type Keyframe } from '@tandem/c
  * another animates it leaves keyframes behind. They do nothing, and a mark for them would say
  * otherwise.
  */
-const isAnimatable = (clip: Clip, path: string): boolean =>
+export const isAnimatable = (clip: Clip, path: string): boolean =>
   !path.startsWith('fx:') || clip.effects.some((fx) => path.startsWith(`fx:${fx.id}:`));
 
 /** The times, in frames from the clip's start, at which the clip has a keyframe on any path. */

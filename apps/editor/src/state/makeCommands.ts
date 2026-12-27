@@ -4,6 +4,7 @@ import { toast } from '../ui/core';
 import { currentSession } from '../session/hooks';
 import type { Command } from './shortcuts';
 import { rangeOfMain } from './sequences';
+import { cmd } from './commands';
 import { useUI } from './ui';
 import { NO_MARKERS } from './why';
 
@@ -32,4 +33,13 @@ export const MAKE_COMMANDS: Command[] = [
     run: () => useUI.getState().set({ dialog: 'export', exportCard: 'gif' }),
   },
   { id: 'copy-chapters', title: 'Copy as chapters', group: 'Markers', run: copyAllChapters },
+  {
+    id: 'edit-curve',
+    title: 'Shape the curve between two keyframes',
+    group: 'Picture',
+    run: () => {
+      useUI.getState().set({ curveOf: null });
+      cmd.showRow('curve');
+    },
+  },
 ];
