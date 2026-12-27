@@ -1468,9 +1468,8 @@ test.describe('media engine', () => {
       const { lab, kit } = window as any;
       const { engine } = lab;
       lab.init(160, 90);
-      // Vorbis in WebM: packet times in whole milliseconds, and a decoder that returns nothing for
-      // the first packet it is given. A decode that starts part-way does not place its sound where
-      // the decode before it placed the same sound.
+      // Vorbis in WebM: packet times in whole milliseconds. A decode that starts part-way places its
+      // sound up to a millisecond from where the decode before it placed the same sound.
       const sweep = await lab.addFile('sweep', '/fixtures/sweep-vorbis.webm', 'sweep-vorbis.webm');
       const bend = (x: Float32Array, from: number, to: number) => {
         let most = 0;
@@ -1632,16 +1631,81 @@ test.describe('media engine', () => {
       expect(m.exported.seams, name).toBeLessThan(m.sweep * 1.02);
     }
     // Of a clip that plays backwards, a render of the seconds from 4 to 6 decodes what those play
-    // and no more, in one pass for both chunks.
-    expect(r.part.range.asked).toEqual([[3.2, 5.7]]);
+    // and no more, in one pass for both chunks. Vorbis from part-way in comes 20 ms early, and is asked
+    // for by as much (see `vorbis.ts`).
+    expect(r.part.range.asked).toEqual([[3.18, 5.68]]);
     expect(r.part.range.apart).toBeLessThan(1e-6);
     // The chunk in which the clip plays out lets its sound go: the next one, which has the clip's
     // last 0.2 s in its pre-roll, decodes those for itself.
     expect(r.part.playedOut.asked).toEqual([
-      [0.2, 3.7],
-      [0.2, 0.4],
+      [0.18, 3.68],
+      [0.18, 0.38],
     ]);
     expect(r.part.playedOut.apart).toBeLessThan(1e-6);
+  });
+
+  /**
+   * `beat-vorbis.ogg` is a tone that rises, with a knock in it every now and then, so that its packets
+   * are long and short by turns:
+   *
+   *   ffmpeg -f lavfi -i "aevalsrc='0.25*sin(2*PI*(200*t+150*t*t))+0.5*lt(mod(t+0.21,0.43),0.004)
+   *     *sin(2*PI*3000*t)':s=44100:d=6" -c:a libvorbis -q:a 0 -map_metadata -1
+   *     -fflags +bitexact -flags:a +bitexact beat-vorbis.ogg
+   */
+  test('a Vorbis file that is split sounds as it does in one piece', async ({ page }) => {
+    await openMediaLab(page);
+    const r = await page.evaluate(async () => {
+      const { lab, kit } = window as any;
+      const { engine } = lab;
+      lab.init(160, 90);
+      const RATE = 44100;
+      const cuts = [0, 17, 40, 41, 73, 100, 127, 150];
+      const measure = async (id: string, file: string, speed = 1) => {
+        const asset = await lab.addFile(id, `/fixtures/${file}`, file);
+        const render = async (from: number[]): Promise<Float32Array> => {
+          const clips = from.map((start, i) => ({
+            type: 'audio',
+            assetId: id,
+            start,
+            duration: (from[i + 1] ?? 150) - start,
+            sourceIn: (start * speed) / 30,
+            speed,
+          }));
+          const project = kit.project(160, 90, [asset], clips, { sampleRate: RATE });
+          return (await engine.renderAudioChunk(project, lab.library, 0, 5, RATE)).getChannelData(0);
+        };
+        const whole = await render([0]);
+        const split = await render(cuts.slice(0, -1));
+        let apart = 0;
+        for (let i = 0; i < whole.length; i++) apart = Math.max(apart, Math.abs(whole[i] - split[i]));
+        // By how many samples the sound behind each cut is early: where the two are most alike.
+        const early = cuts.slice(1, -1).map((cut) => {
+          const at = cut * 1470 + 300;
+          let best = [Infinity, 0];
+          for (let lag = -1500; lag <= 1500; lag++) {
+            let off = 0;
+            for (let i = 0; i < 1000; i++) off += (split[at + i] - whole[at + i + lag]) ** 2;
+            if (off < best[0]) best = [off, lag];
+          }
+          return best[1];
+        });
+        return { apart, early, loud: whole.reduce((most, x) => Math.max(most, Math.abs(x)), 0) };
+      };
+      return {
+        ogg: await measure('beat', 'beat-vorbis.ogg'),
+        fast: await measure('beat', 'beat-vorbis.ogg', 1.15),
+        webm: await measure('sweep', 'sweep-vorbis.webm'),
+      };
+    });
+    console.log(`[vorbis] ${JSON.stringify(r)}`);
+    // To the sample, and to what a sum of 32-bit numbers rounds away.
+    expect(r.ogg.loud).toBeGreaterThan(0.2);
+    expect(r.ogg.early).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(r.ogg.apart).toBeLessThan(1e-6);
+    // Played faster it is converted from either end of a piece, so only the place is the same.
+    for (const early of r.fast.early) expect(Math.abs(early)).toBeLessThanOrEqual(1);
+    // WebM keeps the times of its packets in whole milliseconds, and two of them count here.
+    for (const early of r.webm.early) expect(Math.abs(early)).toBeLessThanOrEqual(45);
   });
 
   test('a preview schedules converted sound from several clips ahead of time, on whole samples and without a gap', async ({

@@ -118,6 +118,7 @@ function track(init: Partial<Fake> = {}) {
   };
   // The mocks read the fake through the track they are handed.
   return Object.assign(fake, {
+    getCodec: async () => 'aac',
     getPreRollDuration: async () => PACKET,
     getFirstTimestamp: async () => -fake.origin * PACKET,
     getSampleRate: async () => RATE,

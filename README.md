@@ -359,6 +359,9 @@ at the same time.
   its length, and its edges are dragged. Where a file has nothing left beyond the cut it is shorter,
   and the timeline shows the part that is missing. A sound that is cut off with nothing behind it
   does not click: it goes down in its last 5 ms
+- **Cuts in what somebody says do not click**, however many there are: the sound goes down in the last
+  3 ms before a cut and comes up in 3 ms after it. That is for sound linked to a picture and for
+  tracks ticked as somebody's voice, and not where the take simply goes on
 - **Music that goes down while somebody speaks**, with one press on the music or on the voice. The
   voices are listened to beforehand, on your device, so the music is down before the first word. The
   timeline shows where, and the mixer sets how far and how fast. Where Tandem cannot tell who speaks
@@ -847,11 +850,10 @@ Three ideas carry most of the weight:
   ripple editing a point dragged slower can vanish from the graph that way when it is let go, until
   “Make room” is pressed.
 - Every change of speed or ramp rounds a clip to whole frames, and moves keyframes of other
-  properties to the whole frames that now show what theirs showed. Undo is exact and so is a drag
-  that returns; two commands are not: a clip taken off a shape with None, or put from one shape on
-  another, can come out a few frames longer or shorter (after None the test allows three at 100 %
-  and six at 50 %; a shot of 120 frames is 121 on Hero and 118 on Hero after Bullet), and keyframes
-  that a fast stretch put on one frame stay together.
+  properties to the whole frames that now show what theirs showed. Back at the speed it had, a clip is
+  as long as it was. Keyframes that a fast stretch put on one frame stay together. After a reload, or
+  once the clip has been trimmed or changed by somebody else, the way back can come out a frame or a
+  few longer or shorter.
 - A shape needs a few milliseconds of media to hold its points apart (1 ms for Ramp up, 12.5 ms for
   Bullet, which needs most), and a clip that plays less is refused it. “Custom” on a clip faster
   than 1000 % or slower than 10 % starts the ramp at the nearest speed a ramp runs at, which changes
@@ -862,22 +864,20 @@ Three ideas carry most of the weight:
   back in step when its picture was cut short as well, and is not offered for a sound left so by
   itself. Two linked sounds from different files are each stretched by themselves and are not held
   to each other.
-- A split edit (sound that starts before or after its picture) stays in step at any speed that is set on
-  both of its clips. Reversing it parts the two, at one speed and on a ramp. Reverse, and one speed set on a clip that is
-  on no ramp, change what is selected and not locked: with its linked sound on a locked track the
-  picture alone is turned round or retimed, nothing is said, and the two are out of step. A ramp,
-  and one speed on a clip that is on a ramp, are refused there and name the track to unlock.
-- Two people who set different ramps on one clip at the very same moment end with the same clip, on
-  one of the two ramps, and its length can be the one the other ramp gave it. A linked sound that
-  starts before or after its picture can also be left where the other ramp put it, out of step with
-  the picture. A ramp set while someone else trims the head of the clip leaves the ramp with the
-  trim's start and in point, at the length of one of the two. A ramp set while someone else, cut off
-  at that moment, moves a split edit leaves the sound placed from where it stood before the move
-  (0.86 s out of step with its picture, measured for a move of 45 frames). Picture and sound that
-  start together and are trimmed together stay in step; where the sound starts before or after its
-  picture, or one of the two is trimmed alone, they can be out of step. Two people who drag points
-  of one ramp at once each start the other's drag anew: one ramp stands, and a drag can be more than
-  one undo step.
+- A split edit (sound that starts before or after its picture) stays in step at any speed that is
+  set on both of its clips. Reversing it parts the two, at one speed and on a ramp. With its linked
+  sound on a locked track a picture keeps its speed and its direction, and the notice names the track
+  to unlock. To change the picture alone, switch linked selection off or unlink the two.
+- Of two people who change the speed or the ramp of one clip at the very same moment, one wins
+  whole. A linked sound that starts before or after its picture can then be left where the other's
+  change put it, out of step with the picture. A ramp set while someone else trims the head of the
+  clip leaves the ramp with the trim's start and in point, at the length of one of the two. A ramp
+  set while someone else, cut off at that moment, moves a split edit leaves the sound placed from
+  where it stood before the move (0.86 s out of step with its picture, measured for a move of 45
+  frames). Picture and sound that start together and are trimmed together stay in step; where the
+  sound starts before or after its picture, or one of the two is trimmed alone, they can be out of
+  step. Two people who drag points of one ramp at once each start the other's drag anew: one ramp
+  stands, and a drag can be more than one undo step.
 - A move or a trim of the head made before someone else changed the clip's ramp, once or many
   times, is still yours to undo and to redo, for picture and linked sound together: the clip goes
   back to where it was, on the ramp that stands and at the length that ramp has given it since.
@@ -890,35 +890,12 @@ Three ideas carry most of the weight:
   frames). Undo of a trim of the head does not put such a sound right: measured after Ramp up and
   after Bullet it was 0.5 to 2.9 s out of step with its picture or shared no frame with it, and
   after Hero it was in step.
-- Undo and Redo put back each value of your step that nobody else has written since, and nothing
-  holds a clip's length to the ramp it is on. So once someone else has edited a clip's ramp without
-  changing its length (Custom, Add point, a point dragged), Undo of your change of speed or of your
-  shape gives the clip its old length under their ramp, and nothing is said: the clip then plays
-  more media than it held, or less (measured on a clip that held 4 s: 5 s after 125 % and their
-  Custom, 8 s after 200 %, 2 s after 50 %, 19.4 s after Bullet and their Add point; where the file
-  ends first, the picture stands on its last frame). Redo does the same the other way round when
-  someone has put the clip on a ramp, or trimmed it, between your Undo and your Redo. With ripple
-  editing the clips and markers after the clip move back with the length, so no gap opens and
-  nothing overlaps. The opposite press puts the clip right: Redo after such an Undo, Undo after such
-  a Redo. Failing that, trim its end to where its media ended; a speed or a shape set anew does not
-  do it, because it is made on the stretch the clip plays by then. A ramp that someone set at the
-  very same moment, not having seen your change, is not affected: your Undo then gives the clip its
-  whole stretch back under their ramp.
-- Four more orders of work between two people end the same way, and nothing is said: Undo of “None”
-  after someone else has taken back the speed under it (Keep pitch is then off as well); Undo of
-  your speed under someone else's shape that changed the length, followed by their Undo of the
-  shape; Undo of a shape after someone else has trimmed the clip, which takes the ramp off and
-  leaves their length at 100 %; and, on a clip that is on no ramp, Undo of a speed after someone
-  else has trimmed the clip. Each leaves the clip at a speed and a length that do not belong
-  together, so that it plays more or less media than it held (measured: a clip that held 3 to 4 s
-  playing 0.7 to 8 s of media).
-- Undo of the change that first switched Keep pitch on leaves it on under a speed or a ramp that
-  someone else has set since, and it then stays on when they take theirs back as well. Where nothing
-  else of your step is left, Undo goes on to your step before it, as for any step that someone else
-  has replaced whole, and says so; and at the very moment someone else sets a speed, that Undo still
-  switches Keep pitch off under their speed. It also switches it off, and nothing is said, where
-  between your change and theirs you had deleted the clip and taken the deletion back, or restored a
-  version and taken that back.
+- Undo and Redo pass over your change of speed or of ramp, and say so, once somebody else has
+  changed how fast the clip runs, where in its media it begins, or how long it is. If you made that
+  clip yourself, or cut it off another, the same press does not take it away. Where two people
+  have worked on the speed of a clip while one of them was offline, look at the clip once both are
+  back: a trim and a speed that did not know of each other can leave it playing more of its media
+  than it held, or less.
 - A collaborator's tab that still runs a build from before speed ramps plays a clip on a ramp at
   its stored speed, and a trim made there writes an in point worked out at that speed; the ramp
   stays in the project.
@@ -988,9 +965,11 @@ Three ideas carry most of the weight:
 - Speech is told from other sound by its pitch and its level, so singing and some instruments pass
   for it. That is why music goes down only for the tracks that are ticked as somebody's voice, and
   why it cannot for a voice that lies on its own track.
-- A cut straight from one sound to another can click, and so can a clip that begins in the middle of
-  a sound. A crossfade cures the one and a fade of a frame the other. Tandem does not do it by itself,
-  as it would take the attack off a drum that was cut to its beat.
+- A cut in music or in an effect can click, and so can a clip of one that begins in the middle of a
+  sound. A crossfade cures the one and a fade of a frame the other. Tandem does it by itself for a
+  voice only, as it would take the attack off a drum that was cut to its beat. Films made before it
+  did sound the same but for the 3 ms on either side of such a cut, and for up to four samples that
+  some cuts left out. This was measured, and nobody has listened to it yet.
 - Speed ramps and Keep pitch are tested in Chromium on Linux only: not on macOS or Windows, not in
   Safari or Firefox, and the graph not by touch. No browser test covers sound that will not decode
   under a clip on a ramp or with Keep pitch, Keep pitch on HE-AAC, or a clip of more than five
@@ -1107,8 +1086,6 @@ Three ideas carry most of the weight:
   sound and whether something is wrong with it, and no name. Zoom in to trim it by its edge.
 - The website draws nothing until its script has arrived: its first screen is animated in by that
   script and is not in the page as it is served.
-- Vorbis sound that starts part-way into its file is placed about 20 ms early, in the preview and
-  in exports alike (a limit of the decoder library; the offset is constant over the clip).
 - Performance on very long 4K+ timelines has been engineered for (virtualised timeline, look-ahead
   decode, preview-resolution scaling) but has only been measured on modest hardware.
 

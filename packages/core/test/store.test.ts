@@ -1231,7 +1231,7 @@ describe('ProjectStore', () => {
         expect(video({ keepPitch: junk }).clips.c.keepPitch).toBeNull();
     });
 
-    it('reads neither from a document made before there were ramps, and writes neither until one is set', () => {
+    it('reads neither from a document made before there were ramps, and writes neither until a speed or a ramp is set', () => {
       const s = new ProjectStore();
       s.initIfEmpty();
       const [v1] = tracksOf(s.get()).video;
@@ -1257,17 +1257,19 @@ describe('ProjectStore', () => {
       s.commit([{ op: 'updateClip', id: picture.id, patch: { opacity: 0.5, ramp: null, keepPitch: null } }]);
       s.commit(splitClips(s.get(), [picture.id, sound.id], 30).edits);
       s.commit(slipClips(s.get(), [picture.id, sound.id], 5));
-      s.commit(setSpeed(s.get(), [picture.id], 2));
       s.commit(setSpeed(s.get(), [sound.id], 1));
       s.commit(changeFrameRate(s.get(), 24, 1));
       expect(Object.keys(s.get().clips)).toHaveLength(4);
       expect(keys()).toEqual([]);
-      // A change of the sound's speed says that it keeps its pitch, and a ramp is stored where it is set.
+      // A change of speed says as well that the clip is on no ramp: the two are one value with the
+      // length. And of a sound it says that it keeps its pitch.
+      s.commit(setSpeed(s.get(), [picture.id], 2));
+      expect(keys()).toEqual(['ramp']);
       s.commit(setSpeed(s.get(), [sound.id], 2));
-      expect(keys()).toEqual(['keepPitch']);
-      expect(s.get().clips[sound.id].keepPitch).toBe(true);
+      expect(keys().sort()).toEqual(['keepPitch', 'ramp', 'ramp']);
+      expect(s.get().clips[sound.id]).toMatchObject({ ramp: null, keepPitch: true });
+      // A ramp is stored where it is set, on the picture and on the sound linked to it.
       s.commit(setRamp(s.get(), [picture.id], { ramps: { [picture.id]: shapeRamp('rampUp', 2, 3, false) } }));
-      // On the picture and on the sound linked to it.
       expect(keys().sort()).toEqual(['keepPitch', 'ramp', 'ramp']);
     });
 

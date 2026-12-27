@@ -759,8 +759,8 @@ test.describe('speed ramps and kept pitch in the engine', () => {
       const assets = [
         await kit.add('tone48', kit.sine(1000, 48000, 20), 48000),
         await kit.add('tone44', kit.sine(1000, 44100, 20), 44100),
-        // Vorbis in WebM: a decode that starts part-way does not place its sound where the
-        // decode before it placed the same sound.
+        // Vorbis in WebM: a decode that starts part-way places its sound up to a millisecond from
+        // where the decode before it placed the same sound.
         await lab.addFile('sweep', '/fixtures/sweep-vorbis.webm', 'sweep-vorbis.webm'),
       ];
       // A tone with a burst of 5 ms on every half second of the file. At 125 % from the start of

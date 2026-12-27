@@ -99,6 +99,7 @@ const marker = (frame: number, name = 'Beat'): Marker => ({
 });
 
 const TAKEN = { changed: true, dropped: 0 };
+const PASSED = { changed: false, dropped: 1 };
 
 describe('undo after someone wrote the same value at the same moment', () => {
   it('puts a clip back where it was, not at frame 0', () => {
@@ -410,6 +411,82 @@ describe('what undo and redo report', () => {
     expect(a.undoManager.redoStack).toHaveLength(1);
     expect(a.redo()).toEqual(TAKEN);
     expect(b.get().clips[x.id].name).toBe('Opening titles');
+  });
+
+  it('leaves what someone else has set, also when a later change of the same person lay over it', () => {
+    // Taking the later change back puts the other's value there again, written by A this time. It is
+    // no more A's than it was, and the step before is not to go under it.
+    for (const winner of ['a', 'b'] as const) {
+      const { a, b, sync } = apart(winner);
+      const v1 = tracksOf(a.get()).video[0];
+      const clip = makeClip('solid', v1.id, { start: 0, duration: 50, opacity: 0.9 });
+      a.commit([{ op: 'addClip', clip }]);
+      a.commit([{ op: 'setMarker', marker: { id: 'm', frame: 10, name: 'Beat', color: '#f00', note: '' } }]);
+      a.undoManager.clear();
+      const set = (s: ProjectStore, n: number): void => {
+        s.commit([
+          { op: 'updateClip', id: clip.id, patch: { opacity: n / 10, start: n * 10 } },
+          { op: 'settings', patch: { name: `Take ${n}` } },
+          { op: 'setMarker', marker: { ...s.get().markers.m, frame: n } },
+        ]);
+        sync();
+      };
+      sync();
+      set(a, 7);
+      set(b, 5);
+      const theirs = b.get();
+      set(a, 2);
+      expect(a.undo()).toEqual(TAKEN);
+      sync();
+      for (let press = 0; press < 2; press++) {
+        for (const s of [a, b]) {
+          expect(s.get().clips).toEqual(theirs.clips);
+          expect(s.get().markers).toEqual(theirs.markers);
+          expect(s.get().settings.name).toBe('Take 5');
+        }
+        if (press) continue;
+        expect(a.undo()).toEqual(PASSED);
+        sync();
+      }
+      // What A had set over it is still A's to make again.
+      expect(a.redo()).toEqual(TAKEN);
+      expect(a.get().clips[clip.id]).toMatchObject({ opacity: 0.2, start: 20 });
+    }
+  });
+
+  it('does not take a clip away in the same press as it passes over a change of its speed', () => {
+    const { a, b } = together();
+    const v1 = tracksOf(a.get()).video[0];
+    const clip = makeClip('video', v1.id, { start: 0, duration: 120, sourceIn: 1 });
+    a.commit([{ op: 'addClip', clip }]);
+    a.commit(splitClips(a.get(), [clip.id], 70).edits);
+    const half = Object.values(a.get().clips).find((c) => c.id !== clip.id)!;
+    a.commit(setSpeed(a.get(), [clip.id], 2));
+    b.commit(trimClips(b.get(), [clip.id], 'end', -10));
+    b.commit([{ op: 'updateClip', id: half.id, patch: { opacity: 0.5 } }]);
+    const theirs = b.get().clips;
+
+    // The speed is B's by now. The cut before it would take a half away that B is working on.
+    expect(a.undo()).toEqual(PASSED);
+    for (const s of [a, b]) expect(s.get().clips).toEqual(theirs);
+    expect(a.canUndo).toBe(true);
+    // The next press means the cut, and the one after it the clip.
+    expect(a.undo()).toEqual(TAKEN);
+    expect(Object.keys(b.get().clips)).toEqual([clip.id]);
+    expect(a.undo()).toEqual(TAKEN);
+    expect(b.get().clips).toEqual({});
+
+    // A redo that would delete the clip waits in the same way.
+    for (let press = 0; press < 2; press++) expect(a.redo()).toEqual(TAKEN);
+    a.undoManager.clear();
+    a.commit(setSpeed(a.get(), [half.id], 2));
+    a.commit(deleteClips(a.get(), [half.id]));
+    for (let press = 0; press < 2; press++) expect(a.undo()).toEqual(TAKEN);
+    b.commit(trimClips(b.get(), [half.id], 'end', -5));
+    expect(a.redo()).toEqual(PASSED);
+    expect(b.get().clips[half.id]).toMatchObject({ speed: 1, duration: 45 });
+    expect(a.redo()).toEqual(TAKEN);
+    expect(b.get().clips[half.id]).toBeUndefined();
   });
 
   it('tells whoever follows the history when every step came to nothing', () => {
@@ -1222,34 +1299,43 @@ describe('a speed ramp', () => {
     expect(new ProjectStore(a.doc).get()).toEqual(p);
   };
 
-  it('writes the fields that the new ramp changes, and no others', () => {
+  it('writes the ramp, the speed and the length together, changed or not, and of the rest only what changes', () => {
     const { a } = together();
     const { picture, sound } = take(a);
     const fields = (id: string): Y.Map<unknown> => a.doc.getMap('clips').get(id) as Y.Map<unknown>;
     const written: Record<string, string[]> = { [picture.id]: [], [sound.id]: [] };
     for (const id of [picture.id, sound.id])
       fields(id).observe((event) => written[id].push(...[...event.keysChanged].sort()));
-    // A flat ramp leaves both clips as long as they are, where they are.
+    // A flat ramp leaves both clips as long as they are, where they are. The length is written all
+    // the same: it belongs to the ramp.
     const edits = setRamp(a.get(), [picture.id], { ramps: { [picture.id]: flat } });
     expect(edits.map((e) => Object.keys((e as { patch: object }).patch).sort())).toEqual([
       ['duration', 'ramp', 'sourceIn'],
       ['duration', 'keepPitch', 'ramp', 'sourceIn', 'start'],
     ]);
     a.commit(edits);
-    expect(written).toEqual({ [picture.id]: ['ramp'], [sound.id]: ['keepPitch', 'ramp'] });
+    expect(written).toEqual({
+      [picture.id]: ['duration', 'ramp', 'speed'],
+      [sound.id]: ['duration', 'keepPitch', 'ramp', 'speed'],
+    });
     // "Bullet" makes the picture 69 frames long, and moves and shortens its sound.
     a.commit(setRamp(a.get(), [picture.id], { ramps: { [picture.id]: bullet } }));
-    expect(written[picture.id].slice(1)).toEqual(['duration', 'ramp']);
-    expect(written[sound.id].slice(2)).toEqual(['duration', 'ramp', 'start']);
+    expect(written[picture.id].slice(3)).toEqual(['duration', 'ramp', 'speed']);
+    expect(written[sound.id].slice(4)).toEqual(['duration', 'ramp', 'speed', 'start']);
+    // An edit that gives the clip no other clock writes what it changes, as ever.
+    written[picture.id].length = 0;
+    a.commit(trimClips(a.get(), [picture.id], 'end', -10));
+    expect(written[picture.id]).toEqual(['duration']);
   });
 
   for (const winner of ['a', 'b'] as const) {
-    it(`ends as one of the two ramps, on a length that may be the other's, when two people set different ramps at the same moment (${winner} wins)`, () => {
+    it(`ends as one of the two ramps at the length that ramp gave, when two people set different ramps at the same moment (${winner} wins)`, () => {
       const { a, b, sync } = apart(winner);
       const { picture, sound } = take(a);
+      // That the take is there is no step of either of them.
+      a.undoManager.clear();
       sync();
-      // "Bullet" makes the clip 69 frames long and moves its sound. A flat ramp changes neither,
-      // so whoever sets it writes the ramp and nothing else.
+      // "Bullet" makes the clip 69 frames long and moves its sound. A flat ramp changes neither.
       a.commit(setRamp(a.get(), [picture.id], { ramps: { [picture.id]: bullet } }));
       b.commit(setRamp(b.get(), [picture.id], { ramps: { [picture.id]: flat } }));
       expect(a.get().clips[picture.id]).toMatchObject({ ramp: bullet, duration: 69 });
@@ -1257,17 +1343,20 @@ describe('a speed ramp', () => {
       expect(b.get().clips[picture.id]).toMatchObject({ ramp: flat, duration: 300 });
       expect(b.get().clips[sound.id]).toMatchObject({ ramp: flat, start: 70, duration: 330 });
       sync();
-      // One ramp for everyone, the same on both clips. The length and the place are those of the
-      // only edit that changed them, whichever ramp stands: a flat ramp over 69 frames plays the
-      // first 69 frames of the stretch.
-      const ramp = winner === 'a' ? bullet : flat;
-      expect(a.get().clips[picture.id]).toMatchObject({ ramp, start: 100, duration: 69, sourceIn: 5 });
-      expect(a.get().clips[sound.id]).toMatchObject({ ramp, start: 94, duration: 75, keepPitch: true });
+      // One ramp for everyone, the same on both clips, and the length that belongs to it: the
+      // picture plays the stretch it held.
+      const [ramp, length, heard] = winner === 'a' ? [bullet, 69, 75] : [flat, 300, 330];
+      expect(a.get().clips[picture.id]).toMatchObject({ ramp, start: 100, duration: length, sourceIn: 5 });
+      // Where the sound of a J cut starts is written only by the ramp that moves it: under the
+      // flat one it stands where "Bullet" has put it.
+      expect(a.get().clips[sound.id]).toMatchObject({ ramp, start: 94, duration: heard, keepPitch: true });
       renders(a, b);
-      // Whoever lost has nothing to take back; whoever won takes the ramp back, and the length stays.
-      expect(b.undo()).toEqual(winner === 'a' ? { changed: false, dropped: 1 } : TAKEN);
+      // Whoever lost has nothing to take back. Whoever won takes back the ramp with its length.
+      const [won, lost] = winner === 'a' ? [a, b] : [b, a];
+      expect(lost.undo()).toEqual(PASSED);
+      expect(won.undo()).toEqual(TAKEN);
       sync();
-      expect(a.get().clips[picture.id]).toMatchObject({ ramp: winner === 'a' ? bullet : null, duration: 69 });
+      expect(a.get().clips[picture.id]).toMatchObject({ ramp: null, duration: 300 });
       renders(a, b);
     });
 
@@ -1288,20 +1377,24 @@ describe('a speed ramp', () => {
       renders(a, b);
     });
 
-    it(`keeps a ramp and a change of speed made at the same moment (${winner} wins)`, () => {
+    it(`ends on the ramp or at the speed, whichever stands, when one person sets the one and another the other at the same moment (${winner} wins)`, () => {
       const { a, b, sync } = apart(winner);
       const { picture, sound } = take(a);
       sync();
       a.commit(setRamp(a.get(), [picture.id], { ramps: { [picture.id]: bullet } }));
       b.commit(setSpeed(b.get(), [picture.id], 2));
       sync();
-      // Nobody but the ramp wrote the ramp, and nobody but the speed the speed.
-      expect(a.get().clips[picture.id]).toMatchObject({ ramp: bullet, speed: 2, start: 100, sourceIn: 5 });
-      expect(a.get().clips[picture.id].duration).toBe(winner === 'a' ? 69 : 150);
-      expect(a.get().clips[sound.id]).toMatchObject({ ramp: bullet, start: 94 });
+      // The ramp was set on the stretch at 100 %, and the speed is that of a clip on no ramp. One of
+      // the two stands with the length it gave, and nothing of the other under it.
+      expect(a.get().clips[picture.id]).toMatchObject(
+        winner === 'a' ? { ramp: bullet, speed: 1, duration: 69 } : { ramp: null, speed: 2, duration: 150 },
+      );
+      expect(a.get().clips[picture.id]).toMatchObject({ start: 100, sourceIn: 5 });
+      // Only the ramp was set on the sound as well.
+      expect(a.get().clips[sound.id]).toMatchObject({ ramp: bullet, speed: 1, start: 94 });
       renders(a, b);
 
-      // Off the ramp to one speed, against another ramp: the ramp or none, with the length that goes with it.
+      // Off the ramp to one speed, against another ramp: the same.
       a.commit(setRamp(a.get(), [picture.id], { ramps: { [picture.id]: bullet } }, true));
       sync();
       a.commit(
@@ -1310,13 +1403,13 @@ describe('a speed ramp', () => {
       b.commit(setSpeed(b.get(), [picture.id], 4));
       const alone = (winner === 'a' ? a : b).get().clips[picture.id];
       sync();
-      const { ramp, duration, sourceIn } = a.get().clips[picture.id];
-      expect({ ramp, duration, sourceIn }).toEqual({
+      const { ramp, speed, duration, sourceIn } = a.get().clips[picture.id];
+      expect({ ramp, speed, duration, sourceIn }).toEqual({
         ramp: alone.ramp,
+        speed: alone.speed,
         duration: alone.duration,
         sourceIn: alone.sourceIn,
       });
-      expect(a.get().clips[picture.id].speed).toBe(4);
       renders(a, b);
     });
   }
@@ -1986,15 +2079,13 @@ describe('undo of a change of speed or ramp after someone else changed the ramp 
     [1, 5],
   ];
 
-  it('gives the old length back under a ramp that someone else has set since without changing the length: the clips then play more media than they held, or less', () => {
-    // What undo is left with in this order of work, stated so that it is not forgotten. "Custom"
-    // writes the ramp and nothing else, so the length is still the change of speed's to take
-    // back, and it is taken back like any other value: nothing looks at whether a length and the
-    // ramp it comes back under belong together.
-    for (const { to, length, until } of [
-      { to: 1.25, length: 96, until: 6 },
-      { to: 2, length: 60, until: 9 },
-      { to: 0.5, length: 240, until: 3 },
+  it('passes over a speed when someone else has put the clip on a ramp since, though that left it as long as it was', () => {
+    // "Custom" keeps the length the speed gave. Were the speed taken back alone, the length from
+    // before it would come back under the ramp, and the clip would play more media than it held.
+    for (const { to, length } of [
+      { to: 1.25, length: 96 },
+      { to: 2, length: 60 },
+      { to: 0.5, length: 240 },
     ]) {
       const { a, b } = together();
       const { picture, ids } = pair(a);
@@ -2003,75 +2094,252 @@ describe('undo of a change of speed or ramp after someone else changed the ramp 
       const theirs = b.get().clips;
       const level = flatRamp(1, 5, to);
       for (const id of ids) expect(theirs[id]).toMatchObject({ speed: to, ramp: level, duration: length });
-      expect(plays(b, ids)).toEqual(WHOLE);
 
-      // The step counts as taken, and nothing says that anything is amiss. The speed goes back
-      // underneath the ramp, where it does not show, and the 120 frames come back. At the speed
-      // of the ramp they end at second 6 of the file for 125 % and at second 9 for 200 %, past
-      // the second 5 the clips ended at, and at second 3 for 50 %: half of what they held.
-      expect(a.undo()).toEqual(TAKEN);
+      expect(a.undo()).toEqual(PASSED);
       for (const s of [a, b]) {
-        for (const id of ids)
-          expect(s.get().clips[id]).toMatchObject({ speed: 1, ramp: level, duration: 120 });
-        expect(plays(s, ids)).toEqual([
-          [1, until],
-          [1, until],
-        ]);
+        expect(s.get().clips).toEqual(theirs);
+        expect(plays(s, ids)).toEqual(WHOLE);
       }
-
-      // Redo puts the clips right again: the length the speed gave, under the other person's ramp.
-      expect(a.redo()).toEqual(TAKEN);
-      for (const s of [a, b]) expect(s.get().clips).toEqual(theirs);
-      // So does that person's undo of the ramp once the speed has been taken back: the clips are
-      // then as they were before either of the two.
-      expect(a.undo()).toEqual(TAKEN);
+      // The ramp is its maker's to take back, and the clips are then at the speed they had under it.
       expect(b.undo()).toEqual(TAKEN);
       for (const s of [a, b]) {
         for (const id of ids)
-          expect(s.get().clips[id]).toMatchObject({ speed: 1, ramp: null, duration: 120 });
+          expect(s.get().clips[id]).toMatchObject({ speed: to, ramp: null, duration: length });
         expect(plays(s, ids)).toEqual(WHOLE);
       }
       expect(new ProjectStore(a.doc).get()).toEqual(b.get());
     }
   });
 
-  for (const winner of ['a', 'b'] as const) {
-    it(`gives the whole stretch back under a ramp that someone set at the same moment, not having seen the change (${winner} wins)`, () => {
-      // A shape against a level ramp: the level ramp writes no length, so where it wins the clip
-      // is on it at the length the shape gave, and plays the start of its stretch.
-      const one = apart(winner);
-      const first = pair(one.a);
-      one.sync();
-      shaped(one.a, first.picture.id, 'bullet');
-      custom(one.b, first.picture.id);
-      one.sync();
-      const level = one.b.get().clips[first.picture.id].ramp!.length === 2;
-      expect(level).toBe(winner === 'b');
-      for (const id of first.ids) expect(one.a.get().clips[id].duration).toBe(27);
-      // Whoever set the shape takes it back. Under the level ramp the length that comes back is
-      // the one that ramp was set on: the clip plays what it played before either of them.
-      expect(one.a.undo()).toEqual(TAKEN);
-      one.sync();
-      for (const s of [one.a, one.b]) {
-        for (const id of first.ids) expect(s.get().clips[id].duration).toBe(120);
-        expect(s.get().clips[first.picture.id].ramp).toEqual(level ? flatRamp(1, 5, 1) : null);
-        expect(plays(s, first.ids)).toEqual(WHOLE);
+  it('takes back a trim, and everything a ripple has moved, once what someone else tried meanwhile is taken back', () => {
+    // What an undo puts back is written by whoever presses it. The clips are as the step left them all
+    // the same, and nothing of it is anybody else's.
+    const tries = [
+      (s: ProjectStore, ids: string[]) => speed(s, ids, 8),
+      (s: ProjectStore, ids: string[]) => shaped(s, ids[0], 'bullet'),
+      (s: ProjectStore, ids: string[]) =>
+        s.commit(ids.map((id): Edit => ({ op: 'updateClip', id, patch: { start: 700 } }))),
+      (s: ProjectStore, ids: string[]) => s.commit(trimClips(s.get(), ids, 'end', -30)),
+    ];
+    for (const [n, tried] of tries.entries()) {
+      const { a, b } = together();
+      const { ids } = pair(a);
+      const after = makeClip('solid', a.get().clips[ids[0]].trackId, { start: 120, duration: 50 });
+      a.commit([{ op: 'addClip', clip: after }], { undoable: false });
+      const steps: (() => Edit[])[] = [
+        () => trimClips(a.get(), ids, 'end', -40),
+        () => trimClips(a.get(), ids, 'start', 25),
+        // Twice as fast, and what follows closes up.
+        () => [...setSpeed(a.get(), ids, 2), { op: 'updateClip', id: after.id, patch: { start: 60 } }],
+      ];
+      for (const [m, step] of steps.entries()) {
+        const found = a.get().clips;
+        a.commit(step());
+        const made = a.get().clips;
+        for (const [undone, back] of [
+          [() => a.undo(), found],
+          [() => a.redo(), made],
+        ] as const) {
+          for (const id of m === 2 ? [ids, [after.id]] : [ids]) {
+            // What follows is a plain surface, which has no speed.
+            if (id[0] === after.id && n < 2) continue;
+            tried(b, id);
+            expect(b.undo()).toEqual(TAKEN);
+          }
+          expect(undone(), `try ${n}, step ${m}`).toEqual(TAKEN);
+          for (const s of [a, b]) expect(s.get().clips, `try ${n}, step ${m}`).toEqual(back);
+        }
+        a.undo();
       }
+    }
+  });
 
-      // A speed against a level ramp at the speed the clip had: the same.
-      const two = apart(winner);
-      const second = pair(two.a);
-      two.sync();
-      speed(two.a, second.ids, 1.25);
-      custom(two.b, second.picture.id);
-      two.sync();
-      expect(two.b.get().clips[second.picture.id]).toMatchObject({ speed: 1.25, duration: 96 });
-      expect(two.b.get().clips[second.picture.id].ramp).toEqual(flatRamp(1, 5, 1));
-      expect(two.a.undo()).toEqual(TAKEN);
-      two.sync();
-      for (const s of [two.a, two.b]) {
-        for (const id of second.ids) expect(s.get().clips[id]).toMatchObject({ speed: 1, duration: 120 });
-        expect(plays(s, second.ids)).toEqual(WHOLE);
+  it('takes a speed back whole when what someone else did to the clip since has been taken back', () => {
+    for (const meanwhile of [
+      (s: ProjectStore, ids: string[]) => custom(s, ids[0]),
+      (s: ProjectStore, ids: string[]) => shaped(s, ids[0], 'bullet'),
+      (s: ProjectStore, ids: string[]) => speed(s, ids, 0.5),
+      (s: ProjectStore, ids: string[]) => s.commit(trimClips(s.get(), ids, 'end', -10)),
+      (s: ProjectStore, ids: string[]) => s.commit(trimClips(s.get(), ids, 'start', 10)),
+    ]) {
+      const { a, b } = together();
+      const { ids } = pair(a);
+      const found = a.get().clips;
+      speed(a, ids, 2);
+      const made = a.get().clips;
+      meanwhile(b, ids);
+      expect(b.get().clips).not.toEqual(made);
+      expect(b.undo()).toEqual(TAKEN);
+      expect(a.undo()).toEqual(TAKEN);
+      for (const s of [a, b]) expect(s.get().clips).toEqual(found);
+      // And the same the other way round: made again after somebody has been at the clip and gone.
+      meanwhile(b, ids);
+      expect(b.undo()).toEqual(TAKEN);
+      expect(a.redo()).toEqual(TAKEN);
+      for (const s of [a, b]) expect(s.get().clips).toEqual(made);
+    }
+  });
+
+  it('takes a step over several clips back whole when someone else has deleted one of them and brought it back', () => {
+    // The clip that comes back is a new entry in the document, and nobody but the one who deleted it
+    // can tell from there that it is the old one.
+    const steps: ((s: ProjectStore, ids: string[]) => Edit[])[] = [
+      (s, ids) => setSpeed(s.get(), ids, 2),
+      (s, ids) => ids.map((id) => ({ op: 'updateClip', id, patch: { reverse: true } })),
+      (s, ids) => ids.flatMap((id) => setRamp(s.get(), [id], { ramps: { [id]: shapeOn(s, id, 'hero') } })),
+      (s, ids) => trimClips(s.get(), ids, 'end', -40),
+      (s, ids) => trimClips(s.get(), ids, 'start', 40),
+    ];
+    for (const [n, step] of steps.entries()) {
+      const { a, b } = together();
+      const { ids } = pair(a);
+      const other = makeClip('video', a.get().clips[ids[0]].trackId, {
+        start: 300,
+        duration: 90,
+        sourceIn: 9,
+      });
+      a.commit([{ op: 'addClip', clip: other }], { undoable: false });
+      const all = [...ids, other.id];
+      const found = a.get().clips;
+      a.commit(step(a, all));
+      const made = a.get().clips;
+      const gone = (id: string): void => {
+        b.commit(deleteClips(b.get(), [id]));
+        expect(b.undo()).toEqual(TAKEN);
+      };
+      for (const [press, back] of [
+        [() => a.undo(), found],
+        [() => a.redo(), made],
+        [() => a.undo(), found],
+      ] as const) {
+        gone(other.id);
+        expect(press(), `step ${n}`).toEqual(TAKEN);
+        for (const s of [a, b]) expect(s.get().clips, `step ${n}`).toEqual(back);
+      }
+      // What somebody has made of the clip since it came back is theirs, as in any other.
+      expect(a.redo()).toEqual(TAKEN);
+      gone(other.id);
+      b.commit([{ op: 'updateClip', id: other.id, patch: { speed: 3, duration: 30, opacity: 0.4 } }]);
+      const theirs = b.get().clips;
+      expect(a.undo().dropped, `step ${n}`).toBe(n < 3 ? 1 : 0);
+      for (const s of [a, b]) expect(s.get().clips[other.id]).toEqual(theirs[other.id]);
+    }
+  });
+
+  it('takes a speed back from a clip that has been deleted and brought back by the same person, after someone else tried a ramp on it', () => {
+    const { a, b } = together();
+    const { picture, ids } = pair(a);
+    const found = plays(a, ids);
+    speed(a, ids, 1.25);
+    custom(b, picture.id);
+    speed(b, ids, 1.25);
+    a.commit(deleteClips(a.get(), ids));
+    expect(a.undo()).toEqual(TAKEN);
+    expect(a.undo()).toEqual(TAKEN);
+    for (const s of [a, b]) {
+      expect(plays(s, ids)).toEqual(found);
+      for (const id of ids) expect(s.get().clips[id]).toMatchObject({ speed: 1, ramp: null, duration: 120 });
+    }
+    expect(a.redo()).toEqual(TAKEN);
+    for (const id of ids) expect(b.get().clips[id]).toMatchObject({ speed: 1.25, ramp: null, duration: 96 });
+  });
+
+  it('does not make a speed or a direction again once someone else has trimmed the clip or set a ramp on it', () => {
+    for (const change of [
+      (s: ProjectStore, ids: string[]) => speed(s, ids, 2),
+      (s: ProjectStore, ids: string[]) => s.commit(setSpeed(s.get(), ids, 1, true)),
+    ]) {
+      for (const meanwhile of [
+        (s: ProjectStore, ids: string[]) => custom(s, ids[0]),
+        (s: ProjectStore, ids: string[]) => s.commit(trimClips(s.get(), ids, 'end', -10)),
+      ]) {
+        const { a, b } = together();
+        const { ids } = pair(a);
+        change(a, ids);
+        expect(a.undo()).toEqual(TAKEN);
+        meanwhile(b, ids);
+        const theirs = b.get().clips;
+        expect(a.redo()).toEqual(PASSED);
+        for (const s of [a, b]) expect(s.get().clips).toEqual(theirs);
+      }
+    }
+  });
+
+  it('takes a speed back after someone else has changed the frame rate, or only moved the clip', () => {
+    const { a, b } = together();
+    const { ids } = pair(a);
+    speed(a, ids, 2);
+    b.commit(ids.map((id): Edit => ({ op: 'updateClip', id, patch: { start: 30 } })));
+    b.commit(changeFrameRate(b.get(), 24, 1));
+    expect(a.undo()).toEqual(TAKEN);
+    for (const s of [a, b]) {
+      for (const id of ids) expect(s.get().clips[id]).toMatchObject({ speed: 1, start: 24, duration: 96 });
+      expect(plays(s, ids)).toEqual(WHOLE);
+    }
+  });
+
+  it('passes the whole step over when someone else has been at one of the clips it changed', () => {
+    const { a, b } = together();
+    const one = pair(a);
+    const other = makeClip('video', tracksOf(a.get()).video[0].id, { start: 500, duration: 120 });
+    a.commit([{ op: 'addClip', clip: other }], { undoable: false });
+    speed(a, [...one.ids, other.id], 2);
+    b.commit(trimClips(b.get(), [other.id], 'end', -5));
+    const theirs = b.get().clips;
+    expect(a.undo()).toEqual(PASSED);
+    for (const s of [a, b]) expect(s.get().clips).toEqual(theirs);
+    // A clip that is gone holds nothing up.
+    speed(a, [...one.ids, other.id], 4);
+    b.commit(deleteClips(b.get(), [other.id]));
+    expect(a.undo()).toEqual(TAKEN);
+    for (const id of one.ids) expect(b.get().clips[id]).toMatchObject({ speed: 2, duration: 60 });
+  });
+
+  for (const winner of ['a', 'b'] as const) {
+    it(`leaves the clips on the stretch they held when a shape or a speed meets a level ramp set at the same moment (${winner} wins)`, () => {
+      for (const change of ['shape', 'speed']) {
+        const { a, b, sync } = apart(winner);
+        const { picture, ids } = pair(a);
+        sync();
+        const found = a.get().clips;
+        if (change === 'shape') shaped(a, picture.id, 'bullet');
+        else speed(a, ids, 1.25);
+        custom(b, picture.id);
+        const [won, lost] = winner === 'a' ? [a, b] : [b, a];
+        const stands = won.get().clips;
+        sync();
+        // What stands is all of it from one of the two, with the length that goes with it.
+        for (const s of [a, b]) {
+          for (const id of ids) {
+            const { ramp, speed: at, duration } = stands[id];
+            expect(s.get().clips[id]).toMatchObject({ ramp, speed: at, duration });
+          }
+          // "Bullet" runs through a third of a second of the media in one frame.
+          for (const [from, to] of plays(s, ids)) expect([from, Math.round(to)]).toEqual([1, 5]);
+        }
+        expect(lost.undo()).toEqual(PASSED);
+        expect(won.undo()).toEqual(TAKEN);
+        sync();
+        for (const s of [a, b]) expect(s.get().clips).toEqual(found);
+      }
+    });
+
+    it(`leaves one of the two whole when someone sets a speed at the moment another takes theirs back (${winner} wins)`, () => {
+      const { a, b, sync } = apart(winner);
+      const { ids } = pair(a);
+      const found = a.get().clips;
+      speed(a, ids, 2);
+      sync();
+      a.undo();
+      speed(b, ids, 0.5);
+      const theirs = b.get().clips;
+      sync();
+      for (const s of [a, b]) {
+        for (const id of ids) {
+          const { ramp, speed: at, duration } = (winner === 'a' ? found : theirs)[id];
+          expect(s.get().clips[id]).toMatchObject({ ramp, speed: at, duration });
+        }
+        expect(plays(s, ids)).toEqual(WHOLE);
       }
     });
   }
@@ -2098,7 +2366,9 @@ describe('undo of a change of speed or ramp after someone else changed the ramp 
     }
   });
 
-  it('gives a trimmed tail back under a ramp that someone else has set, and takes a ramp off a clip someone else has trimmed', () => {
+  it('gives a trimmed tail back under a level ramp that someone else has set, and leaves a ramp on a clip someone else has trimmed', () => {
+    // A trim is no change of the clock. The ramp left the length as the trim had made it, so the frames
+    // that come back play the media they played.
     const one = together();
     const first = pair(one.a);
     one.a.commit(trimClips(one.a.get(), first.ids, 'end', -30));
@@ -2113,60 +2383,53 @@ describe('undo of a change of speed or ramp after someone else changed the ramp 
     expect(one.a.redo()).toEqual(TAKEN);
     expect(one.b.get().clips[first.picture.id]).toMatchObject({ duration: 90, ramp: level });
 
-    // The ramp comes off and the other person's trim stays: the clip plays at one speed what is
-    // left of its frames. Made again, it is on the ramp as that person left it.
+    // A ramp is one. With the other person's trim on it, it stays: without it their length would be so
+    // many frames at one speed, and most of the media gone.
     const two = together();
     const second = pair(two.a);
     shaped(two.a, second.picture.id, 'bullet');
     two.b.commit(trimClips(two.b.get(), second.ids, 'end', -2));
     const trimmed = two.b.get().clips;
-    expect(two.a.undo()).toEqual(TAKEN);
-    for (const s of [two.a, two.b])
-      for (const id of second.ids) expect(s.get().clips[id]).toMatchObject({ ramp: null, duration: 25 });
-    expect(two.a.redo()).toEqual(TAKEN);
+    expect(two.a.undo()).toEqual(PASSED);
     for (const s of [two.a, two.b]) expect(s.get().clips).toEqual(trimmed);
   });
 
-  it('takes a speed back from under a trim or a shape that someone else has made since, and "None" after the speed under it: the clip then plays more media than it held', () => {
-    // A speed alone, with a trim by someone else since: the speed goes back and the length is
-    // the trimmer's. At 100 % those frames are twice the media the clip held.
-    const one = together();
-    const first = pair(one.a);
-    speed(one.a, first.ids, 0.5);
-    one.b.commit(trimClips(one.b.get(), first.ids, 'end', -5));
-    expect(one.a.undo()).toEqual(TAKEN);
-    for (const id of first.ids) expect(one.b.get().clips[id]).toMatchObject({ speed: 1, duration: 235 });
-    expect(plays(one.b, [first.picture.id])).toEqual([[1, 8.833]]);
+  it('passes over a speed when someone else has trimmed the clip since or set a shape on it', () => {
+    for (const meanwhile of [
+      (s: ProjectStore, ids: string[]) => s.commit(trimClips(s.get(), ids, 'end', -5)),
+      (s: ProjectStore, ids: string[]) => s.commit(trimClips(s.get(), ids, 'start', 5)),
+      (s: ProjectStore, ids: string[]) => shaped(s, ids[0], 'hero'),
+    ]) {
+      const { a, b } = together();
+      const { ids } = pair(a);
+      speed(a, ids, 0.5);
+      const slow = a.get().clips;
+      meanwhile(b, ids);
+      const theirs = b.get().clips;
+      expect(a.undo()).toEqual(PASSED);
+      for (const s of [a, b]) expect(s.get().clips).toEqual(theirs);
+      // Once the other person has taken theirs back, the clips are at that speed, and whole.
+      expect(b.undo()).toEqual(TAKEN);
+      for (const s of [a, b]) {
+        expect(s.get().clips).toEqual(slow);
+        expect(plays(s, ids)).toEqual(WHOLE);
+      }
+    }
+  });
 
-    // A speed under a ramp that someone else set and that changed the length: the speed goes
-    // back underneath, where it does not show, and is what the clip plays at once the ramp is
-    // taken off, on the length the other speed gave.
-    const three = together();
-    const third = pair(three.a);
-    speed(three.a, third.ids, 0.5);
-    shaped(three.b, third.picture.id, 'hero');
-    expect(three.a.undo()).toEqual(TAKEN);
-    expect(three.b.get().clips[third.picture.id]).toMatchObject({ speed: 1, duration: 121 });
-    expect(three.b.undo()).toEqual(TAKEN);
-    expect(three.a.get().clips[third.picture.id]).toMatchObject({ speed: 1, ramp: null, duration: 240 });
-    expect(plays(three.a, [third.picture.id])).toEqual([[1, 9]]);
-
-    // "None" taken back after the speed under it was: the ramp comes back as it was, on the
-    // length the clip has by now.
-    const two = together();
-    const second = pair(two.a);
-    speed(two.a, second.ids, 1.25);
-    custom(two.b, second.picture.id);
-    ramped(two.b, second.picture.id, null);
-    expect(two.a.undo()).toEqual(TAKEN);
-    expect(plays(two.a, second.ids)).toEqual(WHOLE);
-    expect(two.b.undo()).toEqual(TAKEN);
-    expect(two.a.get().clips[second.picture.id]).toMatchObject({ speed: 1, duration: 120 });
-    expect(two.a.get().clips[second.picture.id].ramp).toHaveLength(2);
-    expect(plays(two.a, [second.picture.id])).toEqual([[1, 6]]);
-    // Taken back once more, the clip is whole again.
-    expect(two.b.undo()).toEqual(TAKEN);
-    expect(plays(two.a, second.ids)).toEqual(WHOLE);
+  it('takes a speed back once a ramp set on it is off again, and passes over the ramp then', () => {
+    const { a, b } = together();
+    const { picture, ids } = pair(a);
+    const found = a.get().clips;
+    speed(a, ids, 1.25);
+    custom(b, picture.id);
+    ramped(b, picture.id, null);
+    // The clip runs as the speed left it: the speed is taken back, with its length.
+    expect(a.undo()).toEqual(TAKEN);
+    for (const s of [a, b]) expect(s.get().clips).toEqual(found);
+    // "None" and "Custom" were made at 125 %. Neither has anything of its own to take back any more.
+    expect(b.undo()).toEqual({ changed: false, dropped: 2 });
+    for (const s of [a, b]) expect(s.get().clips).toEqual(found);
   });
 });
 
@@ -2191,7 +2454,6 @@ describe('keep pitch, switched on by a change of speed', () => {
   const bullet = shapeRamp('bullet', 0, 4, false)!;
   const ramped = (s: ProjectStore, id: string, ramp: typeof hero | null): void =>
     s.commit(setRamp(s.get(), [id], { ramps: { [id]: ramp } }));
-  const PASSED = { changed: false, dropped: 1 };
 
   it('is written by the change that switches it on and by no change of speed after it', () => {
     const { a, b } = together();
@@ -2201,7 +2463,7 @@ describe('keep pitch, switched on by a change of speed', () => {
     fields(picture.id).observe((event) => written.push(...event.keysChanged));
     fields(sound.id).observe((event) => written.push(...event.keysChanged));
     a.commit(setSpeed(a.get(), [sound.id], 1.25));
-    expect(written.sort()).toEqual(['duration', 'keepPitch', 'speed']);
+    expect(written.sort()).toEqual(['duration', 'keepPitch', 'ramp', 'speed']);
     written.length = 0;
     b.commit(setSpeed(b.get(), [sound.id], 1.5));
     ramped(b, sound.id, hero);
@@ -2232,57 +2494,61 @@ describe('keep pitch, switched on by a change of speed', () => {
     expect(new ProjectStore(a.doc).get()).toEqual(b.get());
   });
 
-  it('stays on under the speed someone else has set since, in whichever order the two take theirs back', () => {
-    for (const first of ['a', 'b']) {
-      const { a, b } = together();
-      const { sound } = pair(a);
-      a.commit(setSpeed(a.get(), [sound.id], 1.25));
-      b.commit(setSpeed(b.get(), [sound.id], 1.5));
-      if (first === 'a') {
-        expect(a.undo()).toEqual(PASSED);
-        for (const s of [a, b])
-          expect(s.get().clips[sound.id]).toMatchObject({ speed: 1.5, keepPitch: true });
-        expect(b.undo()).toEqual(TAKEN);
-      } else {
-        expect(b.undo()).toEqual(TAKEN);
-        for (const s of [a, b])
-          expect(s.get().clips[sound.id]).toMatchObject({ speed: 1.25, keepPitch: true });
-        // The speed that stands again was put back by the other person, and is theirs.
-        expect(a.undo()).toEqual(PASSED);
-      }
-      for (const s of [a, b]) expect(s.get().clips[sound.id]).toMatchObject({ speed: 1.25, keepPitch: true });
-      expect(b.redo()).toEqual(TAKEN);
-      for (const s of [a, b]) expect(s.get().clips[sound.id]).toMatchObject({ speed: 1.5, keepPitch: true });
-    }
+  it('stays on under the speed someone else has set since, and goes off with the first change once that speed is gone', () => {
+    const one = together();
+    const { sound } = pair(one.a);
+    one.a.commit(setSpeed(one.a.get(), [sound.id], 1.25));
+    one.b.commit(setSpeed(one.b.get(), [sound.id], 1.5));
+    expect(one.a.undo()).toEqual(PASSED);
+    for (const s of [one.a, one.b])
+      expect(s.get().clips[sound.id]).toMatchObject({ speed: 1.5, keepPitch: true });
+    expect(one.b.undo()).toEqual(TAKEN);
+    for (const s of [one.a, one.b])
+      expect(s.get().clips[sound.id]).toMatchObject({ speed: 1.25, keepPitch: true });
+    expect(one.b.redo()).toEqual(TAKEN);
+    for (const s of [one.a, one.b])
+      expect(s.get().clips[sound.id]).toMatchObject({ speed: 1.5, keepPitch: true });
+
+    // The other way round. The first speed stands again, though it was the other person who put it
+    // back, and is its maker's to take back with all that came with it. The second is not made again
+    // on a clip that runs at 100 % by now.
+    const two = together();
+    const other = pair(two.a);
+    const found = two.a.get().clips;
+    two.a.commit(setSpeed(two.a.get(), [other.sound.id], 1.25));
+    two.b.commit(setSpeed(two.b.get(), [other.sound.id], 1.5));
+    expect(two.b.undo()).toEqual(TAKEN);
+    expect(two.a.undo()).toEqual(TAKEN);
+    for (const s of [two.a, two.b]) expect(s.get().clips).toEqual(found);
+    expect(two.b.redo()).toEqual(PASSED);
+    for (const s of [two.a, two.b]) expect(s.get().clips).toEqual(found);
   });
 
-  it('stays on when what is left of the step is taken back: a speed set on a clip of an older project, with a ramp set on it since', () => {
+  it('stays on, on a clip of an older project, when someone else has set a ramp on it since the speed that switched it on', () => {
     const { a, b } = together();
     const { sound } = pair(a, { speed: 2, duration: 60 });
     a.commit(setSpeed(a.get(), [sound.id], 1.5));
-    expect(a.get().clips[sound.id]).toMatchObject({ speed: 1.5, duration: 80, keepPitch: true });
+    const faster = a.get().clips;
+    expect(faster[sound.id]).toMatchObject({ speed: 1.5, duration: 80, keepPitch: true });
     ramped(b, sound.id, hero);
-    expect(a.undo()).toEqual(TAKEN);
-    for (const s of [a, b])
-      expect(s.get().clips[sound.id]).toMatchObject({ speed: 2, ramp: hero, keepPitch: true });
-    expect(a.redo()).toEqual(TAKEN);
-    for (const s of [a, b])
-      expect(s.get().clips[sound.id]).toMatchObject({ speed: 1.5, ramp: hero, keepPitch: true });
-    // Left on, it is no step's to take back any more: it stays on when both have taken theirs
-    // back, at the speed the clip had before, where its pitch followed the speed.
-    expect(a.undo()).toEqual(TAKEN);
+    const theirs = b.get().clips;
+    // Nothing is taken from under the ramp, where it would not show until the ramp is off.
+    expect(a.undo()).toEqual(PASSED);
+    for (const s of [a, b]) expect(s.get().clips).toEqual(theirs);
     expect(b.undo()).toEqual(TAKEN);
-    for (const s of [a, b])
-      expect(s.get().clips[sound.id]).toMatchObject({ speed: 2, ramp: null, keepPitch: true });
+    for (const s of [a, b]) expect(s.get().clips).toEqual(faster);
   });
 
-  it('stays on when it was switched on by hand and someone else has set a speed since, and its old value is not put back', () => {
+  it("is its maker's to take back when it was switched on by hand, also under a speed that someone else has set since", () => {
+    // The switch is a step of its own and no part of a speed. What undo takes back is the switch.
     const { a, b } = together();
     const { sound } = pair(a, { speed: 2, duration: 60 });
     a.commit([{ op: 'updateClip', id: sound.id, patch: { keepPitch: false } }], { undoable: false });
     a.commit([{ op: 'updateClip', id: sound.id, patch: { keepPitch: true } }]);
     b.commit(setSpeed(b.get(), [sound.id], 1.5));
-    expect(a.undo()).toEqual(PASSED);
+    expect(a.undo()).toEqual(TAKEN);
+    for (const s of [a, b]) expect(s.get().clips[sound.id]).toMatchObject({ speed: 1.5, keepPitch: false });
+    expect(a.redo()).toEqual(TAKEN);
     for (const s of [a, b]) expect(s.get().clips[sound.id]).toMatchObject({ speed: 1.5, keepPitch: true });
   });
 
@@ -2359,35 +2625,60 @@ describe('keep pitch, switched on by a change of speed', () => {
       });
   });
 
-  it('stays on under a speed that someone else set while the ramp was still being dragged', () => {
+  it('stays on under a speed that someone else set while a ramp was being dragged: the drag goes on in a step of its own', () => {
     const { a, b } = together();
     const { sound } = pair(a);
+    const drag = (to: typeof hero): void =>
+      a.commit(setRamp(a.get(), [sound.id], { ramps: { [sound.id]: to } }), { merge: true });
     a.beginGesture();
-    a.commit(setRamp(a.get(), [sound.id], { ramps: { [sound.id]: bullet } }), { merge: true });
-    b.commit([{ op: 'updateClip', id: sound.id, patch: { speed: 2 } }]);
-    a.commit(setRamp(a.get(), [sound.id], { ramps: { [sound.id]: hero } }), { merge: true });
-    expect(b.get().clips[sound.id]).toMatchObject({ ramp: hero, speed: 2, keepPitch: true });
-    // The drag is taken back whole, and leaves the clip at the other person's speed, pitch kept.
-    expect(a.undo()).toEqual(TAKEN);
+    drag(bullet);
+    b.commit(setSpeed(b.get(), [sound.id], 2));
+    const theirs = a.get().clips[sound.id];
+    expect(theirs).toMatchObject({ ramp: null, speed: 2, keepPitch: true });
+    drag(hero);
+    drag(bullet);
+    drag(hero);
     for (const s of [a, b])
-      expect(s.get().clips[sound.id]).toMatchObject({ ramp: null, speed: 2, keepPitch: true });
+      expect(s.get().clips[sound.id]).toMatchObject({ ramp: hero, speed: 2, keepPitch: true });
+    // The clip is given back as the other person had it, with the length that goes with their speed.
+    expect(a.undo()).toEqual(TAKEN);
+    for (const s of [a, b]) expect(s.get().clips[sound.id]).toEqual(theirs);
+    // What the drag had done before that is theirs by now.
+    expect(a.undo()).toEqual(PASSED);
+    for (const s of [a, b]) expect(s.get().clips[sound.id]).toEqual(theirs);
   });
 
-  it('goes off with the change that switched it on once the ramp someone else set has been taken off again', () => {
+  it('is on under the ramp of whoever wins when one drags a ramp and another, not having seen it, sets a speed', () => {
+    // A drag writes the speed as well as the ramp. Where it wins, the speed that the other person
+    // has set at the same moment is lost under it, and not kept where nobody sees it until the ramp
+    // is off. That is what one value means.
+    const { a, b, sync } = apart('a');
+    const { sound } = pair(a);
+    sync();
+    a.commit(setRamp(a.get(), [sound.id], { ramps: { [sound.id]: hero } }), { merge: true });
+    b.commit(setSpeed(b.get(), [sound.id], 2));
+    sync();
+    for (const s of [a, b])
+      expect(s.get().clips[sound.id]).toMatchObject({ ramp: hero, speed: 1, duration: 121, keepPitch: true });
+    expect(b.undo()).toEqual(PASSED);
+  });
+
+  it('stays on when the ramp that someone else has set since has been taken off by hand', () => {
     const { a, b } = together();
     const { picture, sound } = pair(a);
     ramped(a, picture.id, bullet);
     ramped(b, picture.id, hero);
     ramped(b, picture.id, null);
-    expect(a.get().clips[sound.id]).toMatchObject({ ramp: null, keepPitch: true });
-    expect(a.undo()).toEqual(TAKEN);
-    for (const s of [a, b]) expect(s.get().clips[sound.id]).toMatchObject({ ramp: null, keepPitch: null });
+    const theirs = b.get().clips;
+    expect(theirs[sound.id]).toMatchObject({ ramp: null, keepPitch: true });
+    // The clip is on no ramp, and "Bullet" is not there to be taken off.
+    expect(a.undo()).toEqual(PASSED);
+    for (const s of [a, b]) expect(s.get().clips).toEqual(theirs);
   });
 
-  it('is not followed to a clip that was deleted and has come back: there it goes off under what someone else has set since', () => {
-    // What undo and redo are left with after a deletion taken back in between, stated so that it
-    // is not forgotten: the clip that comes back is another one in the document than the one
-    // the step wrote to, and what stands under its speed and ramp is not looked for there.
+  it('stays on under what someone else has set on a clip that was deleted and has come back', () => {
+    // The clip that comes back is another one in the document than the one the step wrote to. How it
+    // runs is what counts, and not which of the two it is.
     for (const [mine, theirs] of [
       ['speed', 'speed'],
       ['ramp', 'ramp'],
@@ -2400,18 +2691,23 @@ describe('keep pitch, switched on by a change of speed', () => {
       else ramped(a, picture.id, bullet);
       a.commit(deleteClips(a.get(), ids));
       expect(a.undo()).toEqual(TAKEN);
-      expect(b.get().clips[sound.id].keepPitch).toBe(true);
+      const back = b.get().clips;
+      expect(back[sound.id].keepPitch).toBe(true);
       if (theirs === 'speed') b.commit(setSpeed(b.get(), ids, 1.5));
       else ramped(b, picture.id, hero);
       const stands = b.get().clips;
+      expect(a.undo()).toEqual(PASSED);
+      for (const s of [a, b]) expect(s.get().clips).toEqual(stands);
+      expect(b.undo()).toEqual(TAKEN);
+      for (const s of [a, b]) expect(s.get().clips).toEqual(back);
+
+      // With nobody's change in between it is taken back as if the clip had never been gone.
+      a.undoManager.clear();
+      a.commit(setSpeed(a.get(), ids, 4));
+      a.commit(deleteClips(a.get(), ids));
       expect(a.undo()).toEqual(TAKEN);
-      for (const s of [a, b]) {
-        expect(s.get().clips[sound.id]).toMatchObject({
-          ramp: stands[sound.id].ramp,
-          duration: stands[sound.id].duration,
-          keepPitch: null,
-        });
-      }
+      expect(a.undo()).toEqual(TAKEN);
+      for (const s of [a, b]) expect(s.get().clips).toEqual(back);
     }
   });
 

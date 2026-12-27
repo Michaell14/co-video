@@ -129,6 +129,7 @@ const library = () =>
       audio: {
         getSampleRate: async () => page.rate,
         getFirstTimestamp: async () => 0,
+        getCodec: async () => 'aac',
         getPreRollDuration: async () => 0,
       },
       audioDecodable: true,
