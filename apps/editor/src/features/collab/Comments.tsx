@@ -491,6 +491,9 @@ const CommentCard = memo(function CommentCard({
   return (
     <div
       className={cx('comment', c.resolved && 'comment--resolved')}
+      // The buttons of all comments have the same words: whoever comes to them with Tab hears whose they are.
+      role="group"
+      aria-label={`Comment by ${c.authorName} at ${tc}`}
       data-current={current}
       data-comment={c.id}
       data-new={fresh || undefined}
@@ -508,7 +511,12 @@ const CommentCard = memo(function CommentCard({
             <CircleCheck />
           </span>
         )}
-        <button className="comment__tc mono" onClick={goThere} {...tip('Jump to this moment')}>
+        <button
+          className="comment__tc mono"
+          aria-label={`Jump to ${tc}`}
+          onClick={goThere}
+          {...tip('Jump to this moment')}
+        >
           {tc}
         </button>
       </div>

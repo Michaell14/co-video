@@ -449,6 +449,36 @@ ${
       expect(await faults(page), `phone, ${workspace}`).toEqual([]);
     }
   });
+
+  test('a comment says whose it is and of which moment, to whoever comes to one of its buttons', async ({
+    page,
+  }) => {
+    await start(page);
+    await page.evaluate(() => {
+      const { session, cmd } = (window as any).tandem;
+      const { id, color } = session.getMeta().user;
+      for (const [frame, text] of [
+        [30, 'Hold this a little longer'],
+        [75, 'Too dark'],
+      ])
+        session.review.add({ frame, text, authorId: id, authorName: 'Ada', authorColor: color });
+      cmd.showPanel('comments');
+    });
+    await expect(page.locator('[data-part="column"]').getByRole('tabpanel')).toMatchAriaSnapshot(`
+      - group "Comment by Ada at 00:00:01:00":
+        - button "Jump to 00:00:01:00"
+        - text: Hold this a little longer
+        - button "Reply"
+        - button "Resolve"
+        - button "Delete"
+      - group "Comment by Ada at 00:00:02:15":
+        - button "Jump to 00:00:02:15"
+        - text: Too dark
+        - button "Reply"
+        - button "Resolve"
+        - button "Delete"
+    `);
+  });
 });
 
 test.describe('the keyboard', () => {
