@@ -80,6 +80,14 @@ Did something go wrong? <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back the last step, a
 when you press it again (<kbd>Cmd</kbd>+<kbd>Z</kbd> on a Mac). You never have to save. Everything
 you do is kept in this browser.
 
+### When somebody speaks in your film
+
+**It hums or hisses.** Click the clip. On the right, under “Audio”, switch on **Clear voice**. The line under
+it says what is taken out: a steady noise like a fan, hiss, or the hum of the mains. Music, other people,
+cars and echo stay. The slider beside it says how strongly. If the voice begins to sound hollow, take less.
+
+### Where the rest is
+
 The menu at the top left has **Guide**, a short version of this page, and **Keyboard shortcuts**.
 **Back to projects** in that menu leads to the first page. All your projects are there. Press one to
 open it. The three dots in its corner are the menu of the project.

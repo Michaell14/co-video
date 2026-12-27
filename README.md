@@ -366,6 +366,10 @@ at the same time.
   voices are listened to beforehand, on your device, so the music is down before the first word. The
   timeline shows where, and the mixer sets how far and how fast. Where Tandem cannot tell who speaks
   it asks on which tracks
+- **Clear voice**: a switch and one slider that take a steady noise out from under a voice, a fan, hiss or
+  the hum of the mains. Tandem listens to the recording, on your device, and says what it does to the clip.
+  Music, other people, traffic, wind and echo stay. One press has it on every piece of the take, so the noise
+  does not come and go at the cuts
 - **A track's volume can change over time**: the diamond beside its fader makes a volume point at
   the playhead, and “Show the volume line of this track” in the menu of the track draws the points
   as a line across the lane, to be dragged there. The fader moves along while it plays, for a hand to

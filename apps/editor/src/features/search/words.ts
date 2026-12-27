@@ -200,6 +200,8 @@ export const WORDS: Record<string, string> = {
   'cmd:source-free': 'add on top, b-roll, layer, overlay, picture in picture, use what is marked',
   'cmd:source-close': 'leave, exit, leave source monitor, back to the timeline, hide source, viewer',
   'cmd:crossfade': 'cross fade, fade, sound, audio, smooth, blend, constant power, transition, click, pop',
+  'cmd:clear-voice':
+    'noise, denoise, noise reduction, noise removal, remove noise, reduce noise, background noise, hum, buzz, mains hum, hiss, fan, air conditioner, fridge, clean audio, clean up sound, cleaner sound, clear audio, better sound, bad sound, muffled, understand, speech, isolate voice, enhance voice, voice enhancer',
   'cmd:duck':
     'lower the music, music too loud, background music, duck, ducking, auto duck, sidechain, side chain, quieter, volume, voice, speech, talk',
   'cmd:loudness':

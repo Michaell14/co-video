@@ -134,6 +134,16 @@ const PICTURE_COMMANDS: Command[] = [
   { id: 'look-none', title: 'Remove the look', group: 'Picture', run: () => cmd.applyLook(null) },
 ];
 
+/** What goes by what is said in the clips. */
+const HEAR_COMMANDS: Command[] = [
+  {
+    id: 'clear-voice',
+    title: 'Clear voice: on or off',
+    group: 'Audio',
+    run: () => cmd.toggleClearVoice(),
+  },
+];
+
 /** What is done to the sound of a whole track, or of all of them. It comes after what is done to a clip. */
 const SOUND_COMMANDS: Command[] = [
   {
@@ -1088,6 +1098,7 @@ export const COMMANDS: Command[] = [
   },
 
   ...PICTURE_COMMANDS,
+  ...HEAR_COMMANDS,
   ...SOUND_COMMANDS,
 ];
 

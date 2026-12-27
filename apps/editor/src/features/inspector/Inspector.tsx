@@ -162,6 +162,8 @@ import { useLiveClips, useLiveSelect, usePlayheadTick } from './live';
 import { endTogether, PictureTrouble } from './PictureTrouble';
 import { CrossfadeInspector, removeAndShow, setTransitionLength, TogetherHint } from './CrossfadeInspector';
 import { SpeechRow } from './SpeechRow';
+import { ClearVoiceRow } from './ClearVoiceRow';
+import { LinkedSoundSection } from './LinkedSoundSection';
 import { LookSection } from './LookSection';
 import { ProjectSettingsForm } from './ProjectSettings';
 import { RampChips, RampGraph, type RampGraphHandle } from './RampGraph';
@@ -357,7 +359,11 @@ function ClipInspector({ settings, clips }: { settings: ProjectSettings; clips: 
       {media.length > 0 && <CropSection clips={media} />}
       {visual.length > 0 && <MaskSection clips={visual} />}
       {timed.length > 0 && <SpeedSection clips={timed} settings={settings} />}
-      {audio.length > 0 && <AudioSection clips={audio} settings={settings} />}
+      {audio.length > 0 ? (
+        <AudioSection clips={audio} settings={settings} />
+      ) : (
+        <LinkedSoundSection clips={clips} />
+      )}
       {/* A phone has nothing to grade with: there it is to switch off what somebody has done. */}
       {visual.length > 0 && (!isPhone() || visual[0].grade) && <ColorSummary clips={visual} />}
       {visual.length > 0 && <LookSection clips={visual} />}
@@ -1369,6 +1375,7 @@ function AudioSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
           label="Mute clip"
         />
       </Row>
+      <ClearVoiceRow clips={clips} />
       <SpeechRow clips={clips} />
       {/* Loudness is measured of a file, and a compound clip has none. */}
       {!clips.some(isCompound) && (

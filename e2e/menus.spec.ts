@@ -212,6 +212,7 @@ test('the menu of a clip has what is wanted every minute, and leads to the rest'
     'Ripple delete',
     'Speed',
     'Fit',
+    'Sound',
     'Add default transition',
     'Make compound clip',
     'Enabled',

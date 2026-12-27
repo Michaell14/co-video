@@ -173,6 +173,7 @@ import { captionsGone } from './captionRipple';
 import { placeCues, stackCaptions } from './captions';
 import { CROSSFADE, meansCrossfade } from './crossfades';
 import * as sound from './soundCommands';
+import * as hear from './hearCommands';
 import { attributePatch, copiedAttributes, partsFor, partsInWords, pastedNotice } from './attributes';
 import { bringBackComment } from './deletedComment';
 import { commitEdits, keeperOf, withMarkers } from './follow';
@@ -3001,6 +3002,10 @@ export const cmd = {
   stepVolumePoint: (trackId: ID, dir: -1 | 1): void => sound.stepVolumePoint(trackId, dir),
   measureLoudness: (): Promise<void> => sound.measureLoudness(),
   matchLoudness: (): Promise<void> => sound.matchLoudness(),
+  // And what listens to what is said, in `hearCommands.ts`.
+  setClearVoice: (strength: number, ids?: readonly ID[], pieces?: boolean): void =>
+    hear.setClearVoice(strength, ids, pieces),
+  toggleClearVoice: (ids?: readonly ID[]): void => hear.toggleClearVoice(ids),
 
   /**
    * Loudness normalisation: measure each selected audio clip (ITU-R BS.1770 integrated loudness of

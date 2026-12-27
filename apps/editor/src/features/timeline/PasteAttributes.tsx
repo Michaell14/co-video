@@ -13,7 +13,7 @@ const PARTS: Record<AttributePart, { name: string; holds: string }> = {
   effects: { name: 'Effects', holds: 'All of them, in place of those the clip has' },
   transform: { name: 'Transform', holds: 'Position, scale, rotation, opacity, crop, flip, fit and anchor' },
   mask: { name: 'Mask', holds: 'Its shape, or none' },
-  sound: { name: 'Sound', holds: 'Volume, pan and fades' },
+  sound: { name: 'Sound', holds: 'Volume, pan, fades and Clear voice' },
   keyframes: { name: 'Keyframes', holds: 'Off: what moves is pasted as it is at the start' },
 };
 
