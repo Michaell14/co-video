@@ -57,6 +57,29 @@ describe('hiding an area', () => {
     });
   });
 
+  it('says where nobody knows whether an area that moves covers it', () => {
+    const s = film();
+    s.store.commit([
+      { op: 'removeClip', id: 'kept' },
+      { op: 'updateClip', id: 'two', patch: { sourceIn: 1, duration: 40 } },
+    ]);
+    const { effectId } = hideIn(s, 'one', 10);
+    const way = [
+      { t: 0, v: 0.2, e: 'linear' as const },
+      { t: 99, v: 0.8, e: 'linear' as const },
+    ];
+    s.store.commit([{ op: 'updateClip', id: 'one', patch: { keyframes: { [`fx:${effectId}:x`]: way } } }]);
+    expect(hideThereTooIn(s, 'one', effectId!, ['two']).said).toBe('Hidden in 1 more clip.');
+    expect(hideThereTooIn(s, 'one', effectId!, ['three']).said).toBe(
+      'Hidden in 1 more clip. 1 clip shows other parts of the recording too, where the area may lie beside what it is to hide. Look there.',
+    );
+    s.store.undoManager.undo();
+    s.store.undoManager.undo();
+    expect(hideThereTooIn(s, 'one', effectId!, ['two', 'three']).said).toMatch(
+      /^Hidden in 2 more clips\. 1 clip shows other parts of the recording too,/,
+    );
+  });
+
   it('says why nothing was hidden', () => {
     const s = film();
     expect(hideIn(s, 'kept', 10).said).toBe(LOCKED);

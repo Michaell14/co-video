@@ -11,6 +11,7 @@ import {
   hideThereToo,
   isHiding,
   shownElsewhere,
+  sourceTimeAt,
   type Clip,
   type EffectInstance,
   type HideOptions,
@@ -68,6 +69,31 @@ const stillSeen = (n: number): string | false =>
   n > 0 &&
   `${some(n, 'other clip', 'other clips')} of the same recording ${n === 1 ? 'does' : 'do'} not hide it.`;
 
+/** From which second of its file to which the clip shows it. */
+function partShown(p: Project, clip: Clip): [from: number, to: number] {
+  const ends = [0, clip.duration - 1].map((t) => sourceTimeAt(clip, t, p));
+  return [Math.min(...ends), Math.max(...ends)];
+}
+
+/**
+ * How many of `others` show a part of the recording that the clip `id` does not, when the area moves in it:
+ * where it would have to be there, nobody has said.
+ */
+function beyond(p: Project, id: ID, effectId: ID, others: readonly ID[]): number {
+  const clip = p.clips[id];
+  const moves = Object.entries(clip.keyframes).some(
+    ([path, kfs]) => path.startsWith(`fx:${effectId}:`) && kfs.length > 1,
+  );
+  if (!moves) return 0;
+  const [from, to] = partShown(p, clip);
+  // A picture more or less makes no difference.
+  const near = 1 / fpsOf(p.settings) + 1e-6;
+  return others.filter((other) => {
+    const [first, last] = partShown(p, p.clips[other]);
+    return first < from - near || last > to + near;
+  }).length;
+}
+
 /** Hide the same area in the other clips of the recording, `ids` or all that still show it. */
 export function hideThereTooIn(s: WorkHost, id: ID, effectId: ID, ids?: readonly ID[]): Worked {
   const no = mayNot(s);
@@ -85,10 +111,16 @@ export function hideThereTooIn(s: WorkHost, id: ID, effectId: ID, ids?: readonly
   );
   if (!r.edits.length) return not(stay || 'No other clip shows it.');
   if (!made(s, r.edits)) return not(TOOK_NOTHING);
+  const unknown = beyond(p, id, effectId, r.changed);
   return {
     done: true,
     ids: r.changed,
-    said: sentences(`Hidden in ${some(r.changed.length, 'more clip', 'more clips')}.`, stay),
+    said: sentences(
+      `Hidden in ${some(r.changed.length, 'more clip', 'more clips')}.`,
+      unknown > 0 &&
+        `${some(unknown, 'clip shows', 'clips show')} other parts of the recording too, where the area may lie beside what it is to hide. Look there.`,
+      stay,
+    ),
   };
 }
 

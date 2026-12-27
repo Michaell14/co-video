@@ -6,6 +6,9 @@ import {
   DEFAULT_MASK,
   hideArea,
   poseAt,
+  setRamp,
+  setSpeed,
+  sourceTimeAt,
   splitClips,
 } from '@tandem/core';
 import { FilmLost, WatchingStopped, type Followed, type FollowJob, type WatchOptions } from '@tandem/engine';
@@ -206,6 +209,38 @@ describe('having something follow', () => {
     expect(at(s.p.clips.talk, 20)).toBeCloseTo(0.3);
     expect(at(s.p.clips.talk, 49)).toBeCloseTo(0.3 + 29 / 300);
     expect(at(piece, 110)).toBeCloseTo(0.6);
+  });
+
+  it('lies on the thing in a clip that somebody has turned round or put on a ramp meanwhile', async () => {
+    const ramp = [
+      { m: 10, v: 1, s: 'smooth' },
+      { m: 12, v: 0.4, s: 'smooth' },
+      { m: 15, v: 1.6, s: 'smooth' },
+    ] as const;
+    for (const change of ['reverse', 'ramp']) {
+      const s = film();
+      const hid = hideArea(s.p, 'talk', 20, { area: { x: 0.3, y: 0.5, w: 0.1, h: 0.2 } });
+      s.store.commit([{ op: 'removeClip', id: 'back' }, ...hid.edits]);
+      const { effectId } = hid;
+      answer = (job) => {
+        s.store.commit(
+          change === 'reverse'
+            ? setSpeed(s.p, ['talk'], 1, true)
+            : setRamp(s.p, ['talk'], { ramps: { talk: [...ramp] } }),
+        );
+        return seen(job);
+      };
+      const goal = { kind: 'area', id: 'talk', effectId: effectId! } as const;
+      expect((await followIn(s, { id: 'talk', goal, frame: 20 })).done).toBe(true);
+      const { talk } = s.p.clips;
+      for (let n = 0; n < talk.duration; n += 7) {
+        const picture = Math.floor((sourceTimeAt(talk, n, s.p) + 0.002) * 30) / 30;
+        const there = 0.3 + (picture - 10 - 20 / 30) / 10;
+        expect(Math.abs(animated(talk, `fx:${effectId}:x`, n, 0) - there), `${change} ${n}`).toBeLessThan(
+          0.006,
+        );
+      }
+    }
   });
 
   it('works on with the project as it is by then', async () => {

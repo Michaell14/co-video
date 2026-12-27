@@ -12,6 +12,7 @@ import {
   canFollowIn,
   clamp,
   clipEnd,
+  deepEqual,
   followedUntil,
   followPath,
   followStretch,
@@ -189,9 +190,9 @@ export async function followIn(s: WatchHost, ask: FollowAsk): Promise<FollowedIn
   const still = now.clips[id];
   if (!still || still.assetId !== clip.assetId || !now.clips[goal.id])
     return nothing('The clip was changed while it was looked at. Try again.');
-  // Where the box lies by now: the clip may have been moved meanwhile.
-  const same =
-    still.start === clip.start && still.sourceIn === clip.sourceIn && still.duration === clip.duration;
+  // Where the box lies by now: the clip may have been moved meanwhile, or be played another way.
+  const plays = ['start', 'sourceIn', 'duration', 'speed', 'reverse', 'ramp'] as const;
+  const same = plays.every((key) => deepEqual(still[key], clip[key]));
   const anchor = same ? frame : Math.round(frameAt(now, still, stretch.at));
   const plan = followPath(now, id, found.steps, goal, anchor, ask);
   if (plan.why) return nothing(NO[plan.why]);
