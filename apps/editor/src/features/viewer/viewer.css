@@ -533,6 +533,9 @@ textarea.title-edit::selection {
   flex: none;
   border-top: 1px solid var(--line-1);
   background: var(--bg-2);
+  /* Over the shadow of an open file: what plays it is not to look as if it were off. */
+  position: relative;
+  z-index: 7;
 }
 .transport__left,
 .transport__right,
@@ -1000,7 +1003,8 @@ textarea.title-edit::selection {
     display: none;
   }
 }
-@container source (max-width: 460px) {
+/* With all their words the buttons need 542 pixels, without them 405. */
+@container source (max-width: 545px) {
   .source__mark span,
   .source__hours,
   .source__add .btn:not(.source__top) svg {
@@ -1010,8 +1014,8 @@ textarea.title-edit::selection {
     flex-wrap: wrap;
   }
 }
-/* A low panel keeps the picture: what is in the foot stays in one row, and is moved to the side. */
-@container source (max-height: 260px) {
+/* A very low panel keeps the picture: what is in the foot stays in one row, and is moved to the side. */
+@container source (max-height: 200px) {
   .source__foot {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -1020,6 +1024,8 @@ textarea.title-edit::selection {
   .source__marks {
     flex: none;
   }
+}
+@container source (max-height: 260px) {
   .source__foot {
     padding-block: 2px 5px;
   }
