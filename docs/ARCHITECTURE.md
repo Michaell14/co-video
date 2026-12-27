@@ -1566,6 +1566,17 @@ when it starts.
   begun comment in the drafts of the session, the zoom of the timeline in `state/ui.ts`. Commands
   open a tab with `cmd.showPanel`, never by setting the state themselves. Which comments somebody
   has seen is kept on their device (`features/collab/unread.ts`), since nobody else needs to know.
+- **A bar gives up its parts one after the other.** The top bar, the row under the picture and the
+  one over the timeline say in the page which part goes at which stage (`data-goes`, `data-words`,
+  `data-comes`), and `useBar` (`ui/bar.ts`) goes up the stages until nothing runs over. It measures
+  the bar itself, so words, names and the number of people count without a table of widths. No React
+  state hangs on it: what was measured would change what is measured. The menu under the three dots
+  asks as it is opened what is left out, so each command is there once.
+- **A track nobody has given a height has the one that suits the window.** `laneHeights`
+  (`features/timeline/layout.ts`) shares out what the timeline has, and nothing of it is written to
+  the project: a track of the usual height counts as one that nobody sized. Everything that draws or
+  asks what is under the pointer gets the same `heights`. While somebody holds an edge or a clip the
+  heights of that moment stay (`held`), or lanes would move under the pointer.
 - **The track heights of someone who may not edit are preferences** as well, per project
   (`laneHeights` in `state/ui.ts`); an editor's are part of the project. They leave with a project
   deleted from the device (`forgetLaneHeights`, called by `deleteLocalProject`), from storage at
@@ -1581,6 +1592,22 @@ when it starts.
   take their accessible name from the row's label unless they are given one, so a property is named
   once, where it is drawn. `ui/labels.ts` holds the wording of frame sizes and colour modes for
   every place that shows them.
+- **A row of buttons is one stop of Tab** (`useOneStop` and `useToolbar` in `ui/toolbar.ts`,
+  `ButtonRow`, `Chips` and `Segmented` in the kit). The arrow keys go along it only when the keyboard
+  came there itself: after a click on Split the right arrow is the next frame. The parts of the
+  window carry `data-part`, and F6 goes from one to the next (`features/editor/parts.ts`), also out
+  of a field, which is why `handleKeyFirst` hears it before the field does. When the window or the
+  workspace puts the panels elsewhere, `cmd.keepKeyboard` lets the keyboard go on in the same panel.
+- **What is said has the words of what is shown.** A slider with a unit or a scale gives its value
+  through `spokenValue` (`ui/spoken.ts`), and what belongs to a track is named with it
+  (`trackSays`), so that no two controls of a panel have the same name. `e2e/access.spec.ts` counts
+  both, and holds the tree of the three workspaces.
+- **Contrast themes** (`forced-colors`) have a sheet of their own, `styles/contrast.css` for the kit
+  and `features/editor/contrast.css` for the editor. The system takes away shadows and grounds,
+  which is what edges, pressed buttons and chosen segments are made of here, so the sheets draw them
+  as outlines, which take no room: nothing has another size in them. What is colour itself keeps it.
+- **What is smaller than 24 pixels takes the press on 24** (`.hit` in `styles/ui.css`). Two of them
+  stand at least 24 pixels from middle to middle, since the later one would have what they share.
 - **Focus is handed on, not dropped.** A control whose own action removes it (Close with its panel,
   Delete with its card) would leave the keyboard on nothing. `handFocus` (`ui/layers.ts`) says where
   it goes instead, for people working from the keyboard; a pointer press decides about focus by

@@ -164,7 +164,9 @@ at the same time.
   first clip of a project offers its own shape
 - **The picture is shown as large as the window allows.** The panels share out what it leaves, an
   upright film has the whole height of the window at the right, and in a small window the panels
-  become tabs. Every size can be set by hand, and is kept for each workspace
+  become tabs. Every size can be set by hand, and is kept for each workspace. Tracks that nobody has
+  given a height share what the timeline has, and a row of buttons that is too narrow for all of
+  them has the rest under its three dots
 - **Keyframes on every numeric property** — transform, opacity, crop, volume, pan and every effect
   parameter — with linear, hold, ease-in, ease-out or ease-in-out interpolation chosen per keyframe.
   The keyframes of a selected clip are marked on it in the timeline, where they can be dragged, and
@@ -534,6 +536,7 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 | Type into the selected title · end the typing   | `Enter` or `F2` · `Esc` or `Ctrl+Enter`     |
 | Edit · Colour · Audio workspace                 | `Shift+1` · `Shift+2` · `Shift+3`           |
 | Comments                                        | `Shift+C`                                   |
+| To the next panel · to the one before           | `F6` · `Shift+F6`                           |
 | The picture on the full screen                  | `Ctrl+Shift+F`                              |
 | Import · export · export the frame as a PNG     | `Ctrl+I` · `Ctrl+E` · `Ctrl+Shift+E`        |
 | Save a project file · open one as a new project | `Ctrl+S` · `Ctrl+O`                         |
@@ -609,6 +612,11 @@ keyboard the keyboard goes to the new point. A ramp keeps at least two points an
 
 The rest of the editor is within reach of the keyboard as well:
 
+- `F6` goes from the top bar to the library, the viewer, the panel at the right and the timeline,
+  and round again, also out of a field, and comes back to where the keyboard was in each of them
+- A row of buttons is one stop for `Tab`. In it `←` `→` go from button to button, `Home` and `End` to
+  the ends, and in the heads of the tracks `↑` `↓` to the track above and below. After a press of the
+  pointer the arrow keys are the playhead's again
 - The timeline's clips are one stop for `Tab`. On a clip the keyboard has reached, `←` `→` go to
   the clip before and after it, `↑` `↓` to the track above and below, `Home` and `End` to the first
   and last clip of the track. The selection goes along, and grows with `Shift`; `Enter` and `Space`
@@ -624,7 +632,7 @@ The rest of the editor is within reach of the keyboard as well:
 - The volume points of a track are made and gone through in the menu of its fader (`Shift+F10` on
   it), and the fader sets the one at the playhead. `Delete` removes the point that is selected. A
   crossfade is made with `Shift+D` and taken off in the menu of its clip
-- The arrow keys step through the tabs of the library and of the colour page
+- The arrow keys step through the tabs of every panel
 - A tooltip shows for the control the keyboard is on as it does under the pointer, and a notice
   that offers something to do (“Undo”, “Try again”) stays for nine seconds and waits while the
   pointer or the keyboard is on it
@@ -783,6 +791,8 @@ Three ideas carry most of the weight:
   accessibility tree, by the test suite. Nobody has gone through the editor with a screen reader.
   For someone who may not edit, the read-only panels are closed to assistive technology together
   with their controls, so a screen reader does not read out the values in them.
+- With a contrast theme of the system the editor is drawn in the theme's colours; the film, clips,
+  wheels and curves keep their own. That is tested with Chromium's forced colours, not on Windows.
 - No account system: access control is by capability link. Fine for teams; not a public SaaS
   permission model.
 - HDR _display_ preview is tone-mapped to SDR in the viewer; scopes read true PQ nits and exports
