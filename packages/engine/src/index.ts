@@ -24,3 +24,7 @@ export * from './audio/recorder';
 export * from './player';
 export * from './export';
 export * from './gl/shaders';
+export { FilmLost, type FilmFault } from './media/film';
+export { watch, WatchingStopped, type WatchOptions } from './media/watching';
+export type { Followed, FollowJob, Lost } from './media/watchJobs';
+export type { FollowBox, FollowStep, LostWhy } from './media/tracker';

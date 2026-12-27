@@ -29,6 +29,7 @@ export * from './color';
 export * from './presence';
 export * from './review';
 export * from './follow';
+export * from './followPath';
 export * from './marks';
 export * from './moves';
 export * from './hide';

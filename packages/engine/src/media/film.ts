@@ -1,0 +1,151 @@
+/**
+ * A video file as something to be looked at from one end to the other: its frames in greys, small, one
+ * after the other, forwards or backwards. For whatever follows, steadies or measures. The preview goes
+ * another way (`sources.ts`): it wants single frames in colour, and as fast as can be.
+ *
+ * It works the same in the page and in a worker.
+ */
+import { VideoSampleSink, type Input, type InputVideoTrack } from 'mediabunny';
+import { inputFor, type MediaLocation } from './input';
+import type { Grey } from './motion';
+import { ConnectionLost, Patience } from './patience';
+
+/** Which frames are wanted. */
+export interface Wanted {
+  /** Seconds from the beginning of the file. The frame that is seen at `from` is the first one. */
+  from: number;
+  /** Before `from` to go backwards. */
+  to: number;
+  /** How wide the greys are to be. A smaller file gives smaller ones. */
+  width: number;
+  /** Frames that come sooner after the last one than this (seconds) are left out. */
+  least?: number;
+}
+
+export interface Film {
+  /** Its width by its height, as it is seen. */
+  readonly aspect: number;
+  greys(wanted: Wanted): AsyncIterable<Grey>;
+}
+
+/**
+ * Why there is nothing to look at: the browser cannot read or decode the file, or there is no
+ * connection to the server that has it.
+ */
+export type FilmFault = 'unreadable' | 'unreachable';
+
+export class FilmLost extends Error {
+  constructor(
+    readonly why: FilmFault,
+    cause?: unknown,
+  ) {
+    super(why === 'unreachable' ? 'The server could not be reached' : 'The file could not be read', {
+      cause,
+    });
+    this.name = 'FilmLost';
+  }
+}
+
+/**
+ * Times in a file are rounded, and those in a proxy of it by another measure. A frame that begins this
+ * soon after a moment is the one that is seen at it. The same goes for the preview (`sources.ts`).
+ */
+export const NEARLY = 0.002;
+
+/** Going backwards, so many seconds are decoded at a time, as frames can only be decoded forwards. */
+const CHUNK = 1;
+
+export interface OpenFilm extends Film {
+  close(): void;
+}
+
+/** Opens the picture of the file at `loc`: the proxy, when there is one, since that is quicker to decode. */
+export async function openFilm(loc: MediaLocation): Promise<OpenFilm> {
+  const patience = loc.blob ? null : new Patience();
+  const waited = <T>(work: Promise<T>): Promise<T> => (patience ? patience.during(work) : work);
+  for (const from of loc.proxy ? [{ blob: loc.proxy }, loc] : [loc]) {
+    let input: Input | null = null;
+    try {
+      input = inputFor(from, from.blob ? null : patience);
+      const track = await waited(input.getPrimaryVideoTrack());
+      if (!track || !(await track.canDecode()) || !(track.displayWidth > 0)) throw new Error('No picture');
+      const start = await waited(track.getFirstTimestamp());
+      const open = input;
+      return {
+        aspect: track.displayWidth / track.displayHeight,
+        greys: (wanted) => greysOf(track, start, wanted, waited),
+        close: () => open.dispose(),
+      };
+    } catch (err) {
+      input?.dispose();
+      // A proxy that is no good is simply not used.
+      if (from === loc) throw new FilmLost(err instanceof ConnectionLost ? 'unreachable' : 'unreadable', err);
+    }
+  }
+  throw new FilmLost('unreadable');
+}
+
+async function* greysOf(
+  track: InputVideoTrack,
+  start: number,
+  { from, to, width, least = 0 }: Wanted,
+  waited: <T>(work: Promise<T>) => Promise<T>,
+): AsyncGenerator<Grey, void, unknown> {
+  const w = Math.max(16, Math.round(Math.min(width, track.displayWidth)));
+  const h = Math.max(16, Math.round((w * track.displayHeight) / track.displayWidth));
+  const canvas = new OffscreenCanvas(w, h);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true, alpha: false })!;
+  ctx.imageSmoothingQuality = 'medium';
+  const sink = new VideoSampleSink(track);
+  const read = async function* (a: number, b: number): AsyncGenerator<Grey, void, unknown> {
+    const samples = sink.samples(start + a + NEARLY, start + b + NEARLY);
+    try {
+      let last = -Infinity;
+      for (;;) {
+        const next = await waited(samples.next());
+        if (next.done) return;
+        const sample = next.value;
+        const t = sample.timestamp - start;
+        // The first one may have begun long before it is asked for.
+        if (t - last < least - NEARLY) {
+          sample.close();
+          continue;
+        }
+        last = t;
+        // A frame that is see-through lies on black, as it does in the preview.
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, w, h);
+        sample.draw(ctx, 0, 0, w, h);
+        sample.close();
+        const { data } = ctx.getImageData(0, 0, w, h);
+        const px = new Uint8Array(w * h);
+        for (let i = 0, j = 0; i < px.length; i++, j += 4)
+          px[i] = (data[j] * 77 + data[j + 1] * 150 + data[j + 2] * 29) >> 8;
+        yield { t, w, h, px };
+      }
+    } finally {
+      void samples.return();
+    }
+  };
+  try {
+    if (to >= from) yield* read(from, Math.max(to, from + NEARLY));
+    else {
+      let before = Infinity;
+      // The first piece ends just after the frame that is seen at `from`, so that it is in it.
+      for (let end = from + NEARLY; ;) {
+        const begin = Math.max(to, end - CHUNK);
+        const part: Grey[] = [];
+        for await (const grey of read(begin, end)) part.push(grey);
+        for (const grey of part.reverse())
+          if (grey.t < before - NEARLY) {
+            before = grey.t;
+            yield grey;
+          }
+        if (begin <= to) return;
+        end = begin;
+      }
+    }
+  } catch (err) {
+    throw err instanceof ConnectionLost ? new FilmLost('unreachable', err) : new FilmLost('unreadable', err);
+  }
+}

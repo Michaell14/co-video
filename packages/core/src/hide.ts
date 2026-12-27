@@ -41,10 +41,10 @@ const DEG = Math.PI / 180;
 const inFilm = (clip: Clip): boolean => !canMove(clip);
 
 /**
- * Where a point of the film lies in the picture of a clip at the frame `frame` of the timeline, both
- * as shares: what the place of an effect is counted in. Outside 0…1 there is nothing of the picture.
+ * Where a point of the film lies on a clip as it is seen, mirrored and all, at the frame `frame` of the
+ * timeline, both as shares: what its crop and its mask are counted in.
  */
-export function intoPicture(p: Project, clip: Clip, frame: number, [x, y]: Point): Point {
+export function intoLayer(p: Project, clip: Clip, frame: number, [x, y]: Point): Point {
   if (inFilm(clip)) return [x, y];
   const { width: W, height: H } = p.settings;
   const t = frame - clip.start;
@@ -54,21 +54,22 @@ export function intoPicture(p: Project, clip: Clip, frame: number, [x, y]: Point
   const dx = (x - 0.5 - a.x) * W - (clip.anchorX - 0.5) * box.w;
   const dy = (y - 0.5 - a.y) * H - (clip.anchorY - 0.5) * box.h;
   const [c, s] = [Math.cos(turn), Math.sin(turn)];
-  const u = clip.anchorX + (c * dx + s * dy) / (box.w * a.scaleX || 1);
-  const v = clip.anchorY + (c * dy - s * dx) / (box.h * a.scaleY || 1);
-  return [clip.flipH ? 1 - u : u, clip.flipV ? 1 - v : v];
+  return [
+    clip.anchorX + (c * dx + s * dy) / (box.w * a.scaleX || 1),
+    clip.anchorY + (c * dy - s * dx) / (box.h * a.scaleY || 1),
+  ];
 }
 
-/** Where a point of the picture of a clip is seen in the film at the frame `frame`: the way back from `intoPicture`. */
-export function outOfPicture(p: Project, clip: Clip, frame: number, [u, v]: Point): Point {
+/** The way back from `intoLayer`. */
+export function outOfLayer(p: Project, clip: Clip, frame: number, [u, v]: Point): Point {
   if (inFilm(clip)) return [u, v];
   const { width: W, height: H } = p.settings;
   const t = frame - clip.start;
   const a = poseAt(clip, t);
   const box = pictureBox(p, clip);
   const turn = animated(clip, 'rotation', t, clip.rotation) * DEG;
-  const dx = ((clip.flipH ? 1 - u : u) - clip.anchorX) * box.w * a.scaleX;
-  const dy = ((clip.flipV ? 1 - v : v) - clip.anchorY) * box.h * a.scaleY;
+  const dx = (u - clip.anchorX) * box.w * a.scaleX;
+  const dy = (v - clip.anchorY) * box.h * a.scaleY;
   const [c, s] = [Math.cos(turn), Math.sin(turn)];
   return [
     0.5 + a.x + ((clip.anchorX - 0.5) * box.w + c * dx - s * dy) / W,
@@ -76,8 +77,24 @@ export function outOfPicture(p: Project, clip: Clip, frame: number, [u, v]: Poin
   ];
 }
 
+/**
+ * Where a point of the film lies in the picture of a clip at the frame `frame` of the timeline, both
+ * as shares: what the place of an effect is counted in. Outside 0…1 there is nothing of the picture.
+ */
+export function intoPicture(p: Project, clip: Clip, frame: number, at: Point): Point {
+  if (inFilm(clip)) return at;
+  const [u, v] = intoLayer(p, clip, frame, at);
+  return [clip.flipH ? 1 - u : u, clip.flipV ? 1 - v : v];
+}
+
+/** Where a point of the picture of a clip is seen in the film at the frame `frame`: the way back from `intoPicture`. */
+export function outOfPicture(p: Project, clip: Clip, frame: number, [u, v]: Point): Point {
+  if (inFilm(clip)) return [u, v];
+  return outOfLayer(p, clip, frame, [clip.flipH ? 1 - u : u, clip.flipV ? 1 - v : v]);
+}
+
 /** The size of the picture an effect of the clip works on, in any unit: only its shape matters. */
-function shapeOf(p: Project, clip: Clip): { w: number; h: number } {
+export function pictureShape(p: Project, clip: Clip): { w: number; h: number } {
   const asset = !inFilm(clip) && clip.assetId ? p.assets[clip.assetId] : undefined;
   if (asset && asset.width > 0 && asset.height > 0) return { w: asset.width, h: asset.height };
   return { w: p.settings.width, h: p.settings.height };
@@ -96,7 +113,7 @@ export function hiddenAt(p: Project, clip: Clip, effectId: ID, frame: number): H
   const fx = clip.effects.find((e) => e.id === effectId && isHiding(e));
   if (!fx) return null;
   const { x, y, w, h, turn } = areaOf(clip, fx, frame);
-  const shape = shapeOf(p, clip);
+  const shape = pictureShape(p, clip);
   const [c, s] = [Math.cos(turn * DEG), Math.sin(turn * DEG)];
   const seen = (ax: number, ay: number): Point => {
     const [dx, dy] = [(ax * w * shape.w) / 2, (ay * h * shape.h) / 2];
@@ -131,7 +148,7 @@ function placed(
   area: FilmArea,
 ): Record<'x' | 'y' | 'w' | 'h' | 'turn', number> {
   const [x, y] = intoPicture(p, clip, frame, [area.x, area.y]);
-  const shape = shapeOf(p, clip);
+  const shape = pictureShape(p, clip);
   // How long a step across and down the film is in the picture, in the unit of its shape.
   const step = (dx: number, dy: number): Point => {
     const [u, v] = intoPicture(p, clip, frame, [area.x + dx, area.y + dy]);
@@ -196,7 +213,7 @@ export function hideArea(p: Project, id: ID, frame: number, opts: HideOptions = 
   const to = placed(p, clip, at, opts.area ?? FACE);
   // Drawn on the bars beside the picture, where nothing of the clip would be covered.
   const beside = (middle: number, size: number): boolean => Math.abs(middle - 0.5) >= 0.5 + size;
-  const shape = shapeOf(p, clip);
+  const shape = pictureShape(p, clip);
   const [long, high] = [(to.w * shape.w) / 2, (to.h * shape.h) / 2];
   const [c, s] = [Math.abs(Math.cos(to.turn * DEG)), Math.abs(Math.sin(to.turn * DEG))];
   if (beside(to.x, (c * long + s * high) / shape.w) || beside(to.y, (s * long + c * high) / shape.h))

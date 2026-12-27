@@ -1266,6 +1266,34 @@ starts is the one the export meets at its first frame, 10-bit HDR included. An e
 cancelled until its file is finished. The abort signal is looked at once more after the muxer has
 finalised; only the closing of a picked file, reported as the phase `saving`, is past stopping.
 
+### Looking a file through
+
+Some things are found out by looking at a stretch of a file from end to end: where a thing goes, how the
+camera shook. `watch(where, job)` in `media/watching.ts` does that in a worker of its own, which opens the
+file for itself (the proxy when there is one), makes small grey pictures of its frames
+(`media/film.ts`) and is ended at once when it is given up. A file that only the page can fetch is read by
+the page, which hands the grey pictures over. What a job is lies in `media/watchJobs.ts` and knows
+neither worker nor page, so the tests do it with films that are painted on the spot and whose truth is
+known (`test/scenes.ts`).
+
+**Following** (`media/tracker.ts`). A box is drawn round a thing in one frame, and from there it is looked
+for backwards and forwards. The thing is a set of small fields, each compared with pictures of it that were
+kept: the first one, which never goes, and some later ones, taken only while it was seen well. Without
+that rule a box walks off its thing step by step, a fraction of a pixel at a time, and nobody notices.
+Fields that go along with the room and not with the thing are left out. A picture that is smeared by
+motion is compared with a kept one smeared the same way. Where a second thing looks the same, that one is
+followed too, so that the box does not go over to it. Each frame gets a place and whether that is sure.
+What was guessed while the thing was hidden is kept only if it was found again. Otherwise the path ends
+where it was seen last, with the reason (`gone`, `left`, `cut`, `damaged`).
+
+The path is in the picture of the file and knows nothing of the timeline. `followPath` in
+`packages/core/src/followPath.ts` makes keyframes of it for a clip, a mask or a hidden area, through speed,
+ramp, reverse, crop and placing of the clip that is looked at: at each frame of the timeline it takes the
+frame of the file that is seen there, and `outOfPicture` says where on the screen that is. `thinned`
+leaves the fewest keyframes from which no frame is off by more than about two pixels in a picture of 1,920. Over
+what was guessed it goes straight from one sure place to the next. `state/following.ts` is what the editor
+calls. It plans on the project as it is once the looking is over, and makes one step.
+
 ### Audio
 
 `AudioGraph` builds the same node graph on a live `AudioContext` and on an `OfflineAudioContext`.

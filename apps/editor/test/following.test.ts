@@ -1,0 +1,217 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { boxInPicture, DEFAULT_MASK, poseAt, splitClips } from '@tandem/core';
+import { FilmLost, WatchingStopped, type Followed, type FollowJob, type WatchOptions } from '@tandem/engine';
+import { canFollow, FOLLOW_INSIDE, followIn, NOT_HERE } from '../src/state/following';
+import { clip, LOCKED, stage, track } from './watch-stage';
+
+/** What the engine is asked and answers. How it looks is tried in packages/engine and in the browser. */
+const asked: FollowJob[] = [];
+let answer: (job: FollowJob, options: WatchOptions) => Followed | Promise<Followed>;
+vi.mock('@tandem/engine', async (real) => ({
+  ...(await real<typeof import('@tandem/engine')>()),
+  watch: async (_at: unknown, job: FollowJob, options: WatchOptions) => {
+    asked.push(job);
+    return answer(job, options);
+  },
+}));
+
+/** It moves a tenth of the picture a second to the right, and is seen from `from` to `to`. */
+const seen = (job: FollowJob, from = job.from, to = job.to, more: Partial<Followed> = {}): Followed => {
+  const steps: Followed['steps'] = [];
+  for (let n = Math.ceil(from * 30 - 1e-6); n <= to * 30 + 1e-6; n++)
+    steps.push({ t: n / 30, x: 0.3 + (n / 30 - job.at) / 10, y: 0.5, size: 1, turn: 0, sure: true });
+  return {
+    steps,
+    lost: { before: null, after: null },
+    told: { size: true, turn: true },
+    plain: false,
+    ...more,
+  };
+};
+beforeEach(() => {
+  asked.length = 0;
+  answer = (job) => seen(job);
+});
+
+const film = (role?: 'commenter') => {
+  const s = stage(
+    [track('v1', 0), track('v2', 1), track('v3', 2, { locked: true })],
+    [
+      clip('talk', 'v1', 0, 150, { sourceIn: 10 }),
+      clip('back', 'v1', 150, 300, { sourceIn: 10, reverse: true }),
+      clip('name', 'v2', 0, 300, { type: 'text' }),
+      clip('kept', 'v3', 0, 300, { type: 'text' }),
+    ],
+    role,
+  );
+  return Object.assign(s, {
+    here: true,
+    thumbs: {
+      library: {
+        where: async () => ((s as unknown as { here: boolean }).here ? { blob: new Blob() } : null),
+      },
+    },
+  });
+};
+const box = { x: 0.3, y: 0.5, w: 0.1, h: 0.2 };
+const name = { kind: 'clip', id: 'name' } as const;
+
+describe('having something follow', () => {
+  it('is one step, over the whole clip, with the words for it', async () => {
+    const s = film();
+    const told: unknown[] = [];
+    answer = (job, { onProgress }) => {
+      const found = seen(job);
+      onProgress!(0.5, found.steps[30]);
+      onProgress!(1);
+      return found;
+    };
+    const r = await followIn(s, {
+      ...{ id: 'talk', goal: name, frame: 60, box },
+      onProgress: (...more) => told.push(more),
+    });
+    expect(asked).toEqual([
+      {
+        what: 'follow',
+        box: { ...boxInPicture(s.p, 'talk', 60, box)! },
+        at: 12,
+        from: 10,
+        to: 10 + 149 / 30,
+      },
+    ]);
+    expect(r).toMatchObject({
+      done: true,
+      ids: ['name'],
+      follows: { from: 0, to: 150 },
+      guessed: [],
+      goOnAt: null,
+    });
+    expect(r.said).toBe('It follows to the end of the clip.');
+    expect(told).toEqual([
+      [0.5, { frame: 30, sure: true }],
+      [1, undefined],
+    ]);
+    expect(s.steps).toBe(1);
+    expect(poseAt(s.p.clips.name, 60).x).toBeCloseTo(0);
+    expect(poseAt(s.p.clips.name, 120).x).toBeCloseTo(0.2);
+  });
+
+  it('says where it was lost and how to go on, and marks what is guessed', async () => {
+    const s = film();
+    answer = (job) => {
+      const found = seen(job, job.from, 13, { lost: { before: null, after: { at: 13, why: 'gone' } } });
+      for (const step of found.steps) if (step.t > 11 && step.t < 12) step.sure = false;
+      return found;
+    };
+    const r = await followIn(s, { id: 'talk', goal: name, frame: 0, box });
+    expect(r.said).toBe(
+      'It follows until 0:03. There it can no longer be seen. To go on, draw the box again after that. ' +
+        'Where it was hidden, its way is guessed.',
+    );
+    expect(r.guessed).toEqual([{ from: 31, to: 60 }]);
+    expect(r.goOnAt).toBe(90);
+    // From a new box it goes on, looks no further back than to where it follows already, and is a step of its own.
+    answer = (job) => seen(job);
+    const before = poseAt(s.p.clips.name, 45);
+    const on = await followIn(s, { id: 'talk', goal: name, frame: 120, box });
+    expect(on.said).toBe('It follows to the end of the clip.');
+    expect(asked[1]).toMatchObject({ at: 14, from: 13 + 1 / 30 });
+    expect(poseAt(s.p.clips.name, 45)).toEqual(before);
+    expect(s.steps).toBe(2);
+  });
+
+  it('says it in the order of the film for a clip that plays backwards', async () => {
+    const s = film();
+    // Lost on the way back in the file, which is on in the film.
+    answer = (job) => seen(job, 12, job.to, { lost: { before: { at: 12, why: 'left' }, after: null } });
+    const r = await followIn(s, { id: 'back', goal: name, frame: 160, box });
+    expect(r.said).toMatch(/^It follows until 0:0\d\. There it leaves the picture\./);
+    answer = (job) => seen(job, job.from, 14, { lost: { before: null, after: { at: 14, why: 'cut' } } });
+    const other = await followIn(s, { id: 'back', goal: name, frame: 280, box });
+    expect(other.said).toMatch(/^It follows from 0:0\d on\./);
+    expect(other.goOnAt).toBeNull();
+  });
+
+  it('takes the box of a mask from the mask', async () => {
+    const s = film();
+    s.store.commit([
+      { op: 'updateClip', id: 'talk', patch: { mask: { ...DEFAULT_MASK, x: 0.3, y: 0.4, w: 0.2, h: 0.2 } } },
+    ]);
+    const r = await followIn(s, { id: 'talk', goal: { kind: 'mask', id: 'talk' }, frame: 0 });
+    expect(asked[0].box).toMatchObject({ x: 0.3, y: 0.4 });
+    expect(r.done).toBe(true);
+    expect(Object.keys(s.p.clips.talk.keyframes)).toContain('mask:x');
+  });
+
+  it('works on with the project as it is by then', async () => {
+    const s = film();
+    answer = (job) => {
+      // Meanwhile somebody moves both a second on.
+      s.store.commit([
+        { op: 'updateClip', id: 'back', patch: { start: 180 } },
+        { op: 'updateClip', id: 'talk', patch: { start: 30 } },
+        { op: 'updateClip', id: 'name', patch: { start: 30 } },
+      ]);
+      return seen(job);
+    };
+    const r = await followIn(s, { id: 'talk', goal: name, frame: 60, box });
+    expect(r.follows).toEqual({ from: 30, to: 180 });
+    expect(poseAt(s.p.clips.name, 60).x).toBeCloseTo(0);
+    answer = (job) => {
+      s.store.commit([{ op: 'removeClip', id: 'name' }]);
+      return seen(job);
+    };
+    const gone = await followIn(s, { id: 'talk', goal: name, frame: 60, box });
+    expect(gone).toMatchObject({
+      done: false,
+      said: 'The clip was changed while it was looked at. Try again.',
+    });
+  });
+
+  it('changes nothing and says why, when it cannot', async () => {
+    const s = film();
+    const why = async (ask: Partial<Parameters<typeof followIn>[1]>): Promise<string> => {
+      const steps = s.steps;
+      const r = await followIn(s, { id: 'talk', goal: name, frame: 0, box, ...ask });
+      expect(r.done).toBe(false);
+      expect(s.steps).toBe(steps);
+      return r.said;
+    };
+    expect(await why({ goal: { kind: 'clip', id: 'kept' } })).toBe(LOCKED);
+    expect(await why({ goal: { kind: 'clip', id: 'talk' } })).toMatch(/^A clip cannot follow/);
+    expect(await why({ id: 'name' })).toMatch(/^Choose a video first/);
+    expect(await why({ box: undefined })).toMatch(/^Draw a box/);
+    expect(await why({ box: { ...box, x: 1.4 } })).toMatch(/^That lies beside the picture/);
+    expect(asked).toHaveLength(0);
+    answer = (job) => ({ ...seen(job), steps: [], plain: true });
+    expect(await why({})).toMatch(/^There is nothing in the box that could be followed/);
+    answer = () => {
+      throw new WatchingStopped();
+    };
+    expect(await why({})).toBe('Stopped. Nothing was changed.');
+    answer = () => {
+      throw new FilmLost('unreachable');
+    };
+    expect(await why({})).toMatch(/^The file could not be reached/);
+    answer = () => {
+      throw new Error('Something broke');
+    };
+    expect(await why({})).toBe('The picture of this file could not be read here.');
+    s.here = false;
+    expect(await why({})).toBe(NOT_HERE);
+    expect((await followIn(film('commenter'), { id: 'talk', goal: name, frame: 0, box })).said).toBeTruthy();
+    expect(asked).toHaveLength(4);
+  });
+
+  it('is not offered for a compound clip, and says where it can be had', async () => {
+    const s = film();
+    s.store.commit([{ op: 'updateClip', id: 'talk', patch: { seqId: 'inner', assetId: null } }]);
+    expect(canFollow(s.p, s.p.clips.talk)).toBe(false);
+    expect((await followIn(s, { id: 'talk', goal: name, frame: 0, box })).said).toBe(FOLLOW_INSIDE);
+    // Each half of a cut is a clip of its own to look into.
+    const { edits } = splitClips(s.p, ['back'], 200);
+    s.store.commit(edits);
+    await followIn(s, { id: 'back', goal: name, frame: 160, box });
+    expect(asked[0].to - asked[0].from).toBeCloseTo(49 / 30);
+  });
+});
