@@ -1094,10 +1094,11 @@ Preview resolution follows the viewer: `auto` quality renders only as many pixel
 shows. While playing, if animation frames arrive well below the timeline's rate the player halves
 the internal buffers (the canvas keeps its size and the present pass scales up), checks that the
 step really helped, and returns to full preview size the moment playback stops. What the display can
-show is measured in the three seconds after the first picture, by the shortest times between two
-frames: how many come in a second says little while a large project is being opened. Shaders for the
-effects and transitions a project uses are compiled during idle time, so the first frame that needs
-one does not stall.
+show is measured by the shortest times between two frames: how many come in a second says little
+while a large project is being opened. It takes three seconds from the first picture on, of which
+those do not count in which it plays or the page is not on show. Shaders for the effects and
+transitions a project uses are compiled during idle time, so the first frame that needs one does not
+stall.
 
 **Proxies.** A resolver may hand the media library a second, smaller file for an asset's picture
 (`media/proxy.ts` makes one: preview-sized, half-second GOPs, original timestamps). The library then
@@ -1536,7 +1537,9 @@ If it is not running by then the player uses a monotonic clock and hands over cl
 and does not wait again before it has.
 Five seconds after the last sound the player suspends the context (`restSound`), which lets go of the
 audio device. Whoever needs it without a delay calls `wakeSound` first: a voiceover does so before it
-begins to record, or the take would lie late against the picture by as long as the device takes.
+begins to record, or the take would lie late against the picture by as long as the device takes. If
+the device still is not there when the recording runs, the picture does not wait for it (`play` with
+`atOnce`).
 
 ## 4. The editor (`apps/editor`)
 
@@ -1609,7 +1612,8 @@ begins to record, or the take would lie late against the picture by as long as t
   canvas of their lane (`laneBars.ts`), with the middle of their file's poster, their waveform, and
   the marks of selection, faults and other people. Which clip the pointer is on is therefore asked of
   `clipUnder` (`layout.ts`) and not of the DOM. A bar has an element while the keyboard is on it, and
-  when it lies on a wider clip that would take its presses. A lane is painted anew only in the
+  when it lies on a wider clip that would take its presses; it is moved and selected by it, and there
+  is nothing on it to trim, to fade or to change a transition by. A lane is painted anew only in the
   stretches where two pictures of it differ (`lanePainter.ts`), and a thumbnail or a waveform that
   arrives paints the clips of its file. Scrolling is a transform on one element; the playhead is
   moved outside React.
