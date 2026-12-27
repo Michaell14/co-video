@@ -13,6 +13,7 @@ import {
   isRegionFree,
   linkedIds,
   secondsToFrame,
+  sequenceEnd,
   splitClips,
   timelineStart,
   trackLabel,
@@ -24,6 +25,7 @@ import {
   type MarkedRange,
   type Project,
 } from '@tandem/core';
+import { pictureEnd } from '../features/library/pool';
 import { landNew, type Landing, type Load } from '../features/timeline/landing';
 import { spell, wasOrWere } from '../features/timeline/trimLabel';
 import { isFilm } from './looks';
@@ -265,15 +267,33 @@ const calledTrack = (p: Project, id: ID): string => p.tracks[id].name || trackLa
 
 export const ADD_HINT = 'Add on a free track. Nothing is replaced.';
 
-export const insertHint = (range: MarkedRange | null): string =>
-  `Insert at the ${range && range.in !== null ? 'in point' : 'playhead'}. What follows moves along.`;
+/**
+ * Whether the picture that is added now is the first one, over sound that was there before it: that
+ * begins with the sound, as long as nobody has said otherwise. The playhead stands at the start, or at
+ * the end, where adding the sound has left it, and there is no mark.
+ */
+export const beginsPicture = (p: Project, playhead: number, range: MarkedRange | null = null): boolean =>
+  !(range && (range.in !== null || range.out !== null)) &&
+  sequenceEnd(p) > 0 &&
+  pictureEnd(p) === 0 &&
+  (playhead === timelineStart(p) || playhead === sequenceEnd(p));
+
+/** What an insert and an overwrite do with that one. */
+const FIRST_HINT = 'Put it over the sound, from the start. Nothing is replaced.';
+
+export const insertHint = (range: MarkedRange | null, first = false): string =>
+  first
+    ? FIRST_HINT
+    : `Insert at the ${range && range.in !== null ? 'in point' : 'playhead'}. What follows moves along.`;
 
 export function overwriteHint(
   p: Project,
   asset: Pick<Asset, 'kind' | 'hasVideo'>,
   selection: readonly ID[],
   range: MarkedRange | null,
+  first = false,
 ): string {
+  if (first) return FIRST_HINT;
   const picture = asset.kind === 'image' || (asset.kind === 'video' && asset.hasVideo);
   const track = picture ? pictureTarget(p, selection, range) : soundTarget(p, selection);
   if (!track)

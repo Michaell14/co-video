@@ -196,7 +196,14 @@ import {
   type CutShort,
   type Retime,
 } from './timing';
-import { placedNotice, placeFromSource, pointsOf, threePoints, type PlacingHow } from './threePoints';
+import {
+  beginsPicture,
+  placedNotice,
+  placeFromSource,
+  pointsOf,
+  threePoints,
+  type PlacingHow,
+} from './threePoints';
 import { heldPoint } from './trackPoints';
 import { ATTRIBUTE_PARTS, FIRST_TRANSITION, useUI, type AttributePart, type Tool } from './ui';
 import { fitView, getTimelineWidth, revealedScroll, setTimelineWidth, stillFits, zoomView } from './view';
@@ -884,13 +891,15 @@ function goesUnder(p: Project): boolean {
  * of it, and the first picture would come when it is over, after so long of black. It goes over the
  * sound from the start of that, and the playhead to its end, where the next picture goes.
  */
-const goesOver = (p: Project): boolean => pictureEnd(p) === 0 && frame() > 0 && frame() === sequenceEnd(p);
+const goesOver = (p: Project): boolean => frame() > timelineStart(p) && beginsPicture(p, frame());
 
-/** Say that pictures were put over the sound that was there first (see `goesOver`). */
-function sayOver(pictures: number, name: string): void {
-  const what = pictures === 1 ? `“${name}” lies` : `${pictures} pictures lie`;
-  cmd.sayWithUndo(`${what} over the sound, from its start.`);
-}
+/** What is said when pictures were put over the sound that was there first (see `goesOver`). */
+const overNotice = (pictures: number, name: string): string =>
+  `${pictures === 1 ? `“${name}” lies` : `${pictures} pictures lie`} over the sound, from its start.`;
+
+const sayOver = (pictures: number, name: string): void => {
+  cmd.sayWithUndo(overNotice(pictures, name));
+};
 
 /**
  * Say that sounds were put under the picture. The playhead stays at the end of the pictures: the
@@ -1994,11 +2003,14 @@ export const cmd = {
       const { selection, sourceMarks, linkedSelection } = ui();
       const range = s.player?.getState().range ?? null;
       const src = pointsOf(asset, sourceMarks[asset.id]);
-      const points = threePoints(src, range, frame(), timelineStart(p), p.settings, how === 'insert');
+      const first = !soundAlone(asset) && beginsPicture(p, frame(), range);
+      const at = first ? timelineStart(p) : frame();
+      const points = threePoints(src, range, at, timelineStart(p), p.settings, how === 'insert');
       const landing = placeFromSource(p, {
         load: (sourceIn, sourceOut) => filesLoad(p, asset, [], { sourceIn, sourceOut }),
         points,
-        how,
+        // Room for it would be made in the music it goes over.
+        how: first && how === 'insert' ? 'over' : how,
         selection,
         range,
         linked: linkedSelection,
@@ -2013,7 +2025,8 @@ export const cmd = {
       // The marks of the timeline have done what they were set for. Laid on top, a piece is only added
       // to what they stand around, and they stay for the next one.
       if (points.marked && how !== 'free') keeperOf(s).used();
-      const text = placedNotice(p, landing, points, src);
+      const over = first && frame() > at ? overNotice(1, asset.name) : null;
+      const text = [over, placedNotice(p, landing, points, src)].filter(Boolean).join(' ') || null;
       // The question about the shape of a first picture takes along what else there is to say of it.
       if (!cmd.offerShapeOf(p, landing.created, text)) {
         if (text) cmd.sayWithUndo(text);

@@ -568,7 +568,9 @@ overwrites, on the same track; titles, music and what is on locked or hidden tra
 `Shift+.` adds it on a free track and replaces nothing. The monitor stays open after each of them, and `Esc` closes it. Your marks in each
 file are kept on this device.
 
-All three go to the in point of the timeline if you have marked one, or else to the playhead. With in
+All three go to the in point of the timeline if you have marked one, or else to the playhead. The
+first picture goes over music that was there before it, from its start, unless you have marked a place
+or put the playhead into the music. With in
 and out both marked on the timeline, the piece is made exactly as long as that; with an out point
 alone it ends there, and an insert goes to the playhead. The speed of a shot is never changed to make
 it fit: a notice says what was cut off or is left open. `X` marks a shot, so that `F10` replaces it.

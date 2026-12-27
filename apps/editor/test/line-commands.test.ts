@@ -132,13 +132,6 @@ describe('adding files at the playhead', () => {
     cmd.seek(90);
     cmd.addAsset(SHOT);
     expect(lane(store, 'V1')).toEqual(['shot 90-210']);
-    store.undo();
-    // What is marked in the source monitor goes where the playhead stands.
-    ui().set({ sourceAsset: SHOT.id, sourceMarks: {} });
-    cmd.seek(600);
-    cmd.addFromSource('free');
-    expect(lane(store, 'V1')).toEqual(['shot 600-720']);
-    ui().set({ sourceAsset: null });
   });
 
   it('takes back that step alone', () => {

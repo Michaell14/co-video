@@ -446,9 +446,11 @@ describe('the first picture of a project', () => {
       vi.mocked(toast).mockClear();
       source(TALL);
       cmd.addFromSource(how);
-      expect(now()).toEqual(['V1: tall 600-720', 'A1: tall 600-720', 'A2: song 0-600']);
+      expect(now()).toEqual(['V1: tall 0-120', 'A1: tall 0-120', 'A2: song 0-600']);
       expect(notices()).toHaveLength(1);
-      expect(said()).toEqual(['This clip is upright (9:16), the project is wide (16:9).']);
+      expect(said()).toEqual([
+        '“tall.mp4” lies over the sound, from its start. This clip is upright (9:16), the project is wide (16:9).',
+      ]);
       expect(notices()[0][2]).toMatchObject({ label: expect.stringContaining('9:16') });
     }
     const { player } = songOnly();
@@ -468,7 +470,43 @@ describe('the first picture of a project', () => {
     cmd.addFromSource('over');
     source(TALL);
     cmd.addFromSource('over');
-    expect(now()[0]).toBe('V1: shot 600-720, tall 720-840');
+    expect(now()[0]).toBe('V1: shot 0-120, tall 120-240');
+    expect(said()).toEqual(['“shot.mp4” lies over the sound, from its start.']);
+  });
+
+  it('goes over the music from its start, however it is put there, and moves nothing', () => {
+    for (const how of ['insert', 'over', 'free'] as const)
+      for (const at of [0, 600]) {
+        const { store, player, now } = songOnly();
+        cmd.seek(at);
+        vi.mocked(toast).mockClear();
+        source(SHOT, [1, 3]);
+        cmd.addFromSource(how);
+        expect(now()).toEqual(['V1: shot 0-60', 'A1: shot 0-60', 'A2: song 0-600']);
+        // The next one goes after it.
+        expect(player.frame).toBe(60);
+        expect(said()).toEqual(at ? ['“shot.mp4” lies over the sound, from its start.'] : []);
+        if (at) notices()[0][2]!.run();
+        else store.undo();
+        expect(now()).toEqual(['A2: song 0-600']);
+      }
+  });
+
+  it('goes where the playhead or a mark was put, and a sound goes after the music', () => {
+    const { now } = songOnly();
+    vi.mocked(toast).mockClear();
+    source(SHOT);
+    cmd.seek(90);
+    cmd.addFromSource('over');
+    expect(now()[0]).toBe('V1: shot 90-210');
+    const marked = songOnly();
+    marked.player.range = source(SHOT, [1, 3], { in: 300, out: null });
+    cmd.addFromSource('over');
+    expect(marked.now()[0]).toBe('V1: shot 300-360');
+    const heard = songOnly();
+    source(SONG);
+    cmd.addFromSource('over');
+    expect(heard.now()).toEqual(['A1: song 600-2400', 'A2: song 0-600']);
     expect(said()).toEqual([]);
   });
 });

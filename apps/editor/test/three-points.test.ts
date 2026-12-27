@@ -17,6 +17,7 @@ import {
   type Project,
 } from '@tandem/core';
 import {
+  beginsPicture,
   freeOnTop,
   insertHint,
   overwriteHint,
@@ -310,5 +311,35 @@ describe('what the buttons say', () => {
     expect(overwriteHint(p, song, [music.id], null)).toBe('Overwrite on A3 from the playhead.');
     expect(insertHint(line(null, 90))).toBe('Insert at the playhead. What follows moves along.');
     expect(insertHint(line(30, 90))).toBe('Insert at the in point. What follows moves along.');
+    const first = 'Put it over the sound, from the start. Nothing is replaced.';
+    expect([insertHint(null, true), overwriteHint(p, file, [], null, true)]).toEqual([first, first]);
+  });
+
+  it('is asked of the first picture where the playhead stands and nothing is marked', () => {
+    const { p } = stage();
+    const heard = applyEdits(
+      p,
+      Object.values(p.clips).flatMap((c) => (c.type === 'audio' ? [] : [{ op: 'removeClip', id: c.id }])),
+    );
+    const end = Math.max(...Object.values(heard.clips).map(clipEnd));
+    expect([0, 1, end - 1, end, end + 1].map((at) => beginsPicture(heard, at))).toEqual([
+      true,
+      false,
+      false,
+      true,
+      false,
+    ]);
+    expect(beginsPicture(heard, 0, line(null, 90))).toBe(false);
+    expect(beginsPicture(heard, 0, line(null, null))).toBe(true);
+    expect(beginsPicture(p, 0)).toBe(false);
+    expect(
+      beginsPicture(
+        applyEdits(
+          p,
+          Object.keys(p.clips).map((id) => ({ op: 'removeClip', id })),
+        ),
+        0,
+      ),
+    ).toBe(false);
   });
 });
