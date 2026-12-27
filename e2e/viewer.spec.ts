@@ -568,6 +568,27 @@ test.describe('source monitor', () => {
     await expect.poll(() => cut(page)).toEqual(placed);
   });
 
+  test('what a button of the monitor would do is said of where the playhead stands now', async ({ page }) => {
+    await newProject(page);
+    await importFixtures(page, ['testsrc.mp4', 'tone.ogg']);
+    await page.locator('.asset', { hasText: 'tone.ogg' }).press('Enter');
+    await page.keyboard.press('Period');
+    await page.keyboard.press('Escape');
+    await expect.poll(async () => (await cut(page)).length).toBe(1);
+    const seek = (frame: number) => page.evaluate((f) => (window as any).tandem.cmd.seek(f), frame);
+    await seek(30);
+    await open(page, 'testsrc.mp4');
+    const insert = page.locator('.source__foot button', { hasText: 'Insert' });
+    await expect(insert).toHaveAccessibleDescription(/^Insert at the playhead\./);
+    // The first picture of all begins with the sound that is there, from the start and from the end.
+    for (const end of [0, 90]) {
+      await seek(end);
+      await expect(insert).toHaveAccessibleDescription(/^Put it over the sound, from the start\./);
+      await seek(30);
+      await expect(insert).toHaveAccessibleDescription(/^Insert at the playhead\./);
+    }
+  });
+
   test('what is marked in the monitor is dragged to the timeline by the name of the file', async ({
     page,
   }) => {

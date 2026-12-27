@@ -225,7 +225,7 @@ function Placing({ asset }: { asset: Asset }) {
   const { store } = useSession();
   const subscribe = useCallback(
     (changed: () => void) => {
-      const stop = [store.subscribe(changed), player?.subscribe(changed)];
+      const stop = [store.subscribe(changed), player?.onFrame(changed)];
       return () => stop.forEach((end) => end?.());
     },
     [store, player],
