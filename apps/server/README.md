@@ -254,7 +254,8 @@ to a temp file, fsynced and renamed into place, then the log is emptied. Loading
 replays the log; a torn last record (crash mid-write) is detected by length/checksum and cut off. Because
 Yjs updates are idempotent, a crash between "snapshot renamed" and "log emptied" is harmless. A record that
 is damaged in any other way is left out, and reading goes on at the next one whose length and checksum are
-right. The log as it was is then kept as `project.log.damaged-<ms>` and named in the server's output. What
+right. The log as it was is then kept as `project.log.damaged-<ms>` and named in the server's output; on a
+full disk it stays in use as it is until there is room for a snapshot, and is kept under that name then. What
 the same person changed after the damaged record waits in the document until somebody connects who still
 has the missing change. A snapshot is the state as one Yjs update, `TdCk`, and `u32 CRC-32` of the state;
 Yjs reads an update from the front, so an older server or a tool that hands it the whole file reads it

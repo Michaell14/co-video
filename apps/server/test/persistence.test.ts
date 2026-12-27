@@ -2,7 +2,8 @@
  * DocStore against the failure modes a graceful shutdown never exercises: the process dying with
  * updates only in the log, and a log whose last record was cut short.
  */
-import { appendFile, mkdir, readdir, readFile, rmdir, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, readdir, readFile, rmdir, stat, writeFile } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -238,6 +239,53 @@ describe('DocStore', () => {
       }
       expect(await damagedIn(dir)).toEqual([]);
       expect(warned).toHaveBeenCalledTimes(3);
+    });
+
+    it('is opened on a disk without any room as well, and mended once there is some', async () => {
+      const { dir, logPath, log, ends, warned } = await writtenByThree();
+      const damaged = Buffer.from(log);
+      damaged[ends[3] + 12] ^= 0xff;
+      damaged[ends[9] - 1] ^= 0x10;
+      await writeFile(logPath, damaged);
+      const left = all.filter((key) => !/(second|third) of 1|third of 3/.test(key));
+
+      const handle = await open(logPath);
+      const files = Object.getPrototypeOf(handle) as FileHandle;
+      await handle.close();
+      const noRoom = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+      const full = vi.spyOn(files, 'writeFile').mockRejectedValue(noRoom);
+      const first = await openDoc(dir);
+      expect(keysOf(first.doc)).toEqual([...left].sort());
+      expect(await damagedIn(dir)).toEqual([]);
+      expect(await readFile(logPath)).toEqual(damaged);
+      expect(warned.mock.calls[0][0]).toContain('there is no room on the disk to mend it');
+      // A small change still fits, behind the damage.
+      first.doc.getMap('m').set('after', true);
+      await first.store.flush();
+      await first.store.abandon();
+      const withAfter = await readFile(logPath);
+      expect(withAfter.subarray(0, damaged.byteLength)).toEqual(damaged);
+
+      const second = await openDoc(dir);
+      expect(keysOf(second.doc)).toEqual(['after', ...left].sort());
+      full.mockRestore();
+      // With the first snapshot the log is done with, and what could not be read of it is kept.
+      await second.store.close();
+      expect(await sizeOf(logPath)).toBe(0);
+      const [kept, ...more] = await damagedIn(dir);
+      expect(more).toEqual([]);
+      expect(await readFile(join(dir, kept))).toEqual(withAfter);
+
+      // The same for whoever goes on in it.
+      const third = await openDoc(dir);
+      expect(keysOf(third.doc)).toEqual(['after', ...left].sort());
+      third.doc.getMap('m').set('later', true);
+      await third.store.flush();
+      await third.store.abandon();
+      const last = await openDoc(dir);
+      expect(keysOf(last.doc)).toEqual(['after', 'later', ...left].sort());
+      await last.store.close();
+      expect(await damagedIn(dir)).toEqual([kept]);
     });
 
     it('looks for the next change only so long', async () => {

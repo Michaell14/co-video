@@ -16,7 +16,7 @@
  * crash between the two steps of a compaction) loads to exactly the same document.
  */
 import { constants } from 'node:fs';
-import { copyFile, open, stat, truncate } from 'node:fs/promises';
+import { copyFile, open, rename, rm, stat, truncate } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import * as Y from 'yjs';
@@ -202,6 +202,9 @@ function nextRecord(log: Uint8Array, from: number, work: { bytes: number }): num
   return null;
 }
 
+/** What a damaged log is kept as beside the one that goes on without the damage. */
+const damagedName = (logPath: string): string => `${logPath}.damaged-${Date.now()}`;
+
 /** Whether what a log holds from `from` on is no more than the beginning of a record, or nothing. */
 function isTorn(log: Uint8Array, from: number): boolean {
   if (from + RECORD_HEADER_BYTES > log.byteLength) return true;
@@ -240,8 +243,10 @@ export class DocStore {
     private readonly tellsFilesApart: boolean,
     /** Size of the snapshot file. */
     private snapshotBytes: number,
-    /** Bytes of valid records currently in the log file. */
+    /** Bytes currently in the log file, which are valid records unless it was not mended. */
     private logBytes: number,
+    /** Whether the log is without damaged places. One that has some is kept when it is done with. */
+    private logMended: boolean,
     /**
      * The log is never grown past the first, nor the two files together past the second, so that
      * `open()` accepts whatever a crash leaves behind.
@@ -318,6 +323,7 @@ export class DocStore {
     }
 
     let logBytes = 0;
+    let mended = true;
     if (log) {
       const taken: Uint8Array[] = [];
       const work = { bytes: MAX_SEARCH_BYTES };
@@ -343,12 +349,21 @@ export class DocStore {
       }
       const rest = log.byteLength - pos;
       if (damaged > 0 || !isTorn(log, pos)) {
-        const kept = `${logPath}.damaged-${Date.now()}`;
-        await copyFile(logPath, kept, constants.COPYFILE_EXCL);
-        // Without the damaged places, so that whoever reads it next finds all of the others.
-        await atomicWrite(logPath, encodeLogRecords(taken));
+        const kept = damagedName(logPath);
+        try {
+          await copyFile(logPath, kept, constants.COPYFILE_EXCL);
+          // Without the damaged places, so that whoever reads it next finds all of the others.
+          await atomicWrite(logPath, encodeLogRecords(taken));
+        } catch (err) {
+          await rm(kept, { force: true }).catch(() => undefined);
+          if (!isFull(err)) throw err;
+          // No reason not to open the project: this goes on behind the damaged places, which the
+          // next start gets past as this one did.
+          mended = false;
+          logBytes = log.byteLength;
+        }
         console.warn(
-          `[tandem] ${logPath} is damaged: ${damaged + rest} of its ${log.byteLength} bytes cannot be read. The ${taken.length} changes in the rest of it were taken, and the file as it was is kept as ${kept}`,
+          `[tandem] ${logPath} is damaged: ${damaged + rest} of its ${log.byteLength} bytes cannot be read. The ${taken.length} changes in the rest of it were taken, and the file as it was is kept${mended ? ` as ${kept}` : ', as there is no room on the disk to mend it'}`,
         );
       } else if (rest > 0) {
         console.warn(
@@ -372,6 +387,7 @@ export class DocStore {
       tellsFilesApart,
       snapshotBytes,
       logBytes,
+      mended,
       maxLogBytes,
       maxStoredBytes,
     );
@@ -561,6 +577,12 @@ export class DocStore {
       return;
     }
     // From here on a failure costs nothing but disk space: the snapshot already holds everything.
+    if (!this.logMended) {
+      await rename(this.logPath, damagedName(this.logPath));
+      this.logMended = true;
+      await this.reopenLog();
+      return;
+    }
     await this.log.truncate(0);
     this.logBytes = 0;
   }
@@ -578,7 +600,14 @@ export class DocStore {
           : 'its folder was moved or replaced while the server was running. The document goes on here, and what was moved is left as it is'
       }`,
     );
+    await this.reopenLog();
+  }
+
+  /** Go on in the file that is at the path of the log now, or in a new one there. */
+  private async reopenLog(): Promise<void> {
     const before = this.log;
+    // Until that is open, there is no log to rely on.
+    this.logLost = true;
     this.log = await open(this.logPath, 'a');
     this.logBytes = (await this.log.stat()).size;
     await this.closeLog(before);
