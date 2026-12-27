@@ -1340,6 +1340,34 @@ voice is taken for speech, and so few pauses are found there; that way round not
 project as it then is, and has captions, markers, comments, the marked range and the volume points go
 with the words (`withAllAlong`), also where a picture or music that stays whole lies under them.
 
+**Lining up by sound.** `alignFiles` (`audio/ears.ts`) says which second of one file is which second
+of another. It reads every file once, mixed to one channel, and a worker (`audio/align.worker.ts`)
+takes its print (`audio/align.ts`): how loud fifteen bands of pitch are, 64 times a second, 3.5 MB for
+an hour, kept for as long as the file is the same. The comparing goes in two steps. The first cuts the
+shorter print into pieces, looks for each in all of the longer one by how sounds begin, and adds up
+what all pieces say for every place, along the one drift of the clocks on which most of them agree.
+That goes through another microphone, another level, echo, noise as loud as the voice and other sample
+rates, and is right to a look. The second reads six seconds of the sound itself in up to sixteen places
+from end to end and lays the waves over one another, every pitch counting alike, whatever its level.
+The places are added up along every line two clocks can give, so that what each of them says too softly
+is heard in all of them together, and the line is then drawn through each: right to a tenth of a
+millisecond or so. An hour against an hour takes a worker five to ten seconds.
+
+It is meant to be right or not to say anything. Strangers have nothing in common that stands out of
+chance, a jingle that comes twice and a loop give two places that are as good (`twice`), one song on
+two occasions agrees in a part of what should be alike (`partly`), and all of that is a `Doubt` with the
+likeliest place beside it. A recorder that was stopped for a while gives two runs, a few lost
+milliseconds make it `uneven`, and long notes in an echo, of which the waves say nothing, are `rough`.
+Files that have nothing in common with one another are lined up by way of a third that has.
+
+`planAlign` (`alignPlan.ts` in the core) makes edits of that: one clip stays, the locked one, one with
+a picture or the longest, the others go to the first whole frame of their place, and what is left of
+a frame goes into `sourceIn`, picture and sound alike. Whatever finds its track taken goes to another
+(`separateClips`). Clocks that run apart are placed by the middle of what they have in common, and with
+`speeds` each clip gets the speed that keeps it together with the others to the end.
+`state/lineUpSound.ts` of the editor asks for it, makes room in front when something began before the
+timeline does, and has the words for what was not done.
+
 **The master.** What the tracks add up to goes through the project's fader and through one
 `MasterChain` (`masterChain.ts`), which is a limiter and a measure in one. It looks 5 ms ahead for
 peaks, those between two samples included, and turns down before they come. Music and speech stay
