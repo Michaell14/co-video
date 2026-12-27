@@ -2937,9 +2937,7 @@ test.describe('comments', () => {
   });
 });
 
-test('work that takes a while has a notice with "Stop" that stays', async ({
-  page,
-}) => {
+test('work that takes a while has a notice with "Stop" that stays', async ({ page }) => {
   const problems = trackProblems(page);
   await sample(page);
   // Nothing in the editor needs it by itself: it is begun here as a command would.
