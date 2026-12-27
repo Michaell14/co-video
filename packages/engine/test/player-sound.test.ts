@@ -96,12 +96,15 @@ const graphOf = (p: Player) =>
   (p as unknown as { graph: { master: FakeNode; monitor: FakeNode; session: { t0: number } | null } }).graph;
 
 describe('the sound of a player', () => {
-  it('begins once it is known whether there is a limiter, and the picture does not wait for it', async () => {
+  it('begins once it is known whether there is a limiter, and the picture waits 0.3 s for it at the most', async () => {
     let answer = (): void => {};
     load = () => new Promise((resolve) => (answer = resolve));
     const p = player();
     expect(p.limits).toBeNull();
     p.play();
+    await on(0.25);
+    expect(frameOf(p)).toBe(0);
+    await on(0.1);
     await on(0.5);
     // The playhead goes by the clock of the page until then.
     expect(frameOf(p)).toBeCloseTo(15, 0);
@@ -109,7 +112,6 @@ describe('the sound of a player', () => {
     expect(p.limits).toBeNull();
     answer();
     await settled();
-    await on(0.1);
     expect(p.limits).toBe(true);
     // From here on by that of the sound, less all that it is late by: the limiter is part of that.
     expect(graphOf(p).session!.t0).toBeCloseTo(ctx.currentTime - 0.03 - 253 / 48000, 9);
@@ -125,10 +127,9 @@ describe('the sound of a player', () => {
     };
     const p = player();
     p.play();
+    expect(graphOf(p).session).toBeNull();
     await settled();
     expect(p.limits).toBe(false);
-    expect(graphOf(p).session).toBeNull();
-    await on(0.1);
     expect(graphOf(p).session!.t0).toBeCloseTo(ctx.currentTime - 0.03, 9);
     p.dispose();
   });

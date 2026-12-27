@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -69,8 +70,9 @@ export function useLostClips(): readonly Clip[] {
           : now,
       );
     };
-    const later = () => {
-      frame ||= requestAnimationFrame(look);
+    const later = ({ changed }: { changed: ReadonlyMap<unknown, unknown> }) => {
+      // The server is asked every few seconds whether it has anything new, and mostly has not.
+      if (changed.size) frame ||= requestAnimationFrame(look);
     };
     look();
     s.doc.on('afterTransaction', later);
@@ -172,6 +174,21 @@ export function useArriving(): ReadonlyMap<ID, Arrival> {
   return useSyncExternalStore(arriving.subscribe, arriving.get);
 }
 
+/** The same of one file: whoever shows that one alone is told of no other. */
+export function useArrival(assetId: ID): Arrival | undefined {
+  const { arriving } = useSession();
+  return useSyncExternalStore(arriving.subscribe, () => arriving.get().get(assetId));
+}
+
+/**
+ * The settings of a project as its timeline shows them (see `sameTimeline`): the same object until
+ * one of those changes that it goes by.
+ */
+export function useTimelineSettings(settings: Project['settings']): Project['settings'] {
+  const { fpsNum, fpsDen, width, height } = settings;
+  return useMemo(() => settings, [fpsNum, fpsDen, width, height]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 /** The other people in the project, as `readPresence` made sense of what they announce. */
 export function usePeers(): RemotePeer[] {
   const s = useSession();
@@ -205,8 +222,8 @@ export function useComments(): Comment[] {
 
 export function useMediaStatus(assetId: string): MediaStatus {
   const s = useSession();
-  useSyncExternalStore(s.media.subscribe, s.media.getVersion);
-  return s.media.get(assetId);
+  // The store makes a new one for a file when something about that file changes, and only then.
+  return useSyncExternalStore(s.media.subscribe, () => s.media.get(assetId));
 }
 
 /** Why a file that is not here and that nobody is sending cannot be had, in words. */

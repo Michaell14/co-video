@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ASSET_DEFAULTS, ProjectStore, ReviewStore, type Asset, type Role } from '@tandem/core';
 import { Refusal, probeFile } from '@tandem/engine';
 import { importReports } from '../src/features/library/importReport';
+import { asTheyCame } from '../src/features/library/pool';
 import { setCurrentSession } from '../src/session/hooks';
 import { atStake } from '../src/session/leaving';
 import { Session } from '../src/session/session';
@@ -196,6 +197,45 @@ describe('importing several files', () => {
     await done;
     expect(two.pool()).toEqual(['a.png']);
     expect(said()).toEqual(['1 more file for “Trip” was not imported, because the project was closed.']);
+  });
+
+  it('reads three at a time, and takes them in the order they were chosen in', async () => {
+    const { store, pool } = open();
+    const steps = store.undoManager.undoStack.length;
+    const done = cmd.importFiles(files('a.png', 'b.png', 'c.png', 'd.png', 'e.png'));
+    await vi.waitFor(() => expect([...reading.keys()]).toEqual(['a.png', 'b.png', 'c.png']));
+    // The first takes longest, and one of those behind it is of no use.
+    await refuse('b.png');
+    await read('c.png');
+    expect([pool(), reported()]).toEqual([[], []]);
+    expect([...reading.keys()]).toEqual(['a.png']);
+    await read('a.png');
+    expect(pool()).toEqual(['a.png', 'c.png']);
+    await read('e.png');
+    await read('d.png');
+    const names = (await done).map((a) => a.name);
+    expect(names).toEqual(['a.png', 'c.png', 'd.png', 'e.png']);
+    // The pool goes by when each came: the first that was chosen is the newest of them.
+    const { assets } = store.get();
+    expect(asTheyCame(Object.values(assets)).map((a) => a.name)).toEqual(names);
+    expect(reported()).toEqual([['4 of 5 files imported', ['b.png']]]);
+    expect(store.undoManager.undoStack).toHaveLength(steps + 1);
+    store.undo();
+    expect(pool()).toEqual([]);
+  });
+
+  it('takes in the others when one cannot be taken in, and names it', async () => {
+    const { session, pool } = open();
+    // Thrown at once, and not told of later as of a file that could not be saved.
+    session.media.import = (_, file) => {
+      if (file.name === 'b.png') throw new Error('the storage is broken');
+      return Promise.resolve('saved');
+    };
+    const done = cmd.importFiles(files('a.png', 'b.png', 'c.png', 'd.png'));
+    for (const name of ['a.png', 'b.png', 'c.png', 'd.png']) await read(name);
+    expect((await done).map((a) => a.name)).toEqual(['a.png', 'c.png', 'd.png']);
+    expect(pool()).toEqual(['a.png', 'c.png', 'd.png']);
+    expect(reported()).toEqual([['3 of 4 files imported', ['b.png']]]);
   });
 
   it('is asked about when the page is closed before the last one has been read', async () => {

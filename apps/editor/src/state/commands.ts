@@ -2793,9 +2793,13 @@ export const cmd = {
     }
     let recorder: VoiceRecorder;
     recorderBusy = true;
+    const { player } = s.getMeta();
     try {
+      // First the device that plays: once the recording runs, the picture must not wait for it.
+      await player?.wakeSound();
       recorder = await VoiceRecorder.start();
     } catch (err) {
+      player?.restSound();
       const name = (err as Error)?.name;
       toast(
         name === 'NotAllowedError'
@@ -2825,8 +2829,10 @@ export const cmd = {
     take = begun;
     closeSource();
     ui().set({ recording: { startFrame: start, startedAt: performance.now() } });
-    // From the end on there is nothing to talk over, and playing would begin again at the start.
-    if (start < sequenceEnd(s.store.get())) s.getMeta().player?.play();
+    // From the end on there is nothing to talk over, and playing would begin again at the start. What
+    // was woken before may sleep again by now: the browser takes its time to ask for the microphone.
+    if (start < sequenceEnd(s.store.get())) player?.play(1, { atOnce: true });
+    else player?.restSound();
   },
 
   /**

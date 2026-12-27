@@ -24,6 +24,7 @@ import {
 } from '@tandem/core';
 import { PictureLosses, type PictureLoss } from '@tandem/engine';
 import { filesOf, firstWhere, insideOf, type Stretch } from './compoundLook';
+import { sameTimeline } from './layout';
 
 /** Of a clip: a part that is missing with more behind it, everything from some place on, or all of it. */
 export type LossKind = 'stretch' | 'rest' | 'all';
@@ -96,7 +97,7 @@ export function framesOf(clip: Clip, project: Project, from: number, to: number)
 interface Kept {
   behind: object | undefined;
   files: object | undefined;
-  settings: object;
+  settings: Project['settings'];
   on: ID;
   version: number;
   gaps: readonly PictureGap[];
@@ -166,7 +167,7 @@ export class PictureMarks {
       before?.version === this.version &&
       before.behind === behind &&
       before.files === files &&
-      before.settings === settings &&
+      sameTimeline(before.settings, settings) &&
       before.on === on
     )
       return before.gaps;

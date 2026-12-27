@@ -96,13 +96,14 @@ export function useLookPicture(bare: readonly ID[] | null): ImageData | null {
       return;
     }
     let here = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let asking = false;
     /** How many frames had been drawn when the project last changed: the change is not in them. */
     let before = -1;
     /** Runs out when the frame does not come: whose file is missing is not shown as another clip. */
     let giving: ReturnType<typeof setTimeout> | undefined;
     const wait = (ms: number): void => {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       timer = setTimeout(() => void ask(), ms);
     };
     const rested = (): void => wait(REST);
@@ -116,6 +117,7 @@ export function useLookPicture(bare: readonly ID[] | null): ImageData | null {
       rested();
     };
     const ask = async (): Promise<void> => {
+      timer = null;
       // Both are heard of when they are over.
       if (document.hidden || player.getState().playing) return;
       const drawn = player.drawnFrames;
@@ -125,7 +127,8 @@ export function useLookPicture(bare: readonly ID[] | null): ImageData | null {
         wait(AGAIN);
         return;
       }
-      const next = await player.picture(key.split(' '));
+      asking = true;
+      const next = await player.picture(key.split(' ')).finally(() => (asking = false));
       if (!here) return;
       if (next) {
         clearTimeout(giving);
@@ -134,23 +137,26 @@ export function useLookPicture(bare: readonly ID[] | null): ImageData | null {
         kept.set(player, telling);
         show(telling);
       } else giving ??= setTimeout(() => show(samplePicture()), LONGEST);
-      // A picture in it can still be on its way, with nothing or the nearest there was in its place
-      // meanwhile. It is drawn when it has come, and nobody is told of that.
-      const look = (): void => {
-        if (player.drawnFrames !== drawn) void ask();
-        else timer = setTimeout(look, AGAIN);
-      };
-      clearTimeout(timer);
-      timer = setTimeout(look, AGAIN);
+      if (player.drawnFrames !== drawn) wait(AGAIN);
+    };
+    // A picture in the frame can still be on its way, with nothing or the nearest there was in its
+    // place meanwhile. It is drawn when it has come.
+    const drew = (): void => {
+      if (!timer && !asking && !player.getState().playing) wait(AGAIN);
     };
     // The first time there is nothing to wait for.
     wait(shown.current ? REST : 0);
     const patience = setTimeout(() => shown.current ?? show(samplePicture()), PATIENCE);
-    const offs = [player.onFrame(moved), player.subscribe(rested), session.store.subscribe(changed)];
+    const offs = [
+      player.onFrame(moved),
+      player.onDraw(drew),
+      player.subscribe(rested),
+      session.store.subscribe(changed),
+    ];
     document.addEventListener('visibilitychange', rested);
     return () => {
       here = false;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       clearTimeout(patience);
       clearTimeout(giving);
       for (const off of offs) off();

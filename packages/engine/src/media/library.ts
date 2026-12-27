@@ -23,6 +23,7 @@ import { endOfCut, extentOf, lacksIndex } from './cutoff';
 import { inputFor, type MediaLocation } from './input';
 import { isReadable } from './mend';
 import { ConnectionLost, RETRY_SECONDS, type Patience } from './patience';
+import { posterTimes } from './posterTimes';
 import { Refusal, sniff } from './refusal';
 import { openStill } from './stills';
 
@@ -583,9 +584,11 @@ export async function probeFile(file: File): Promise<ProbeResult> {
       if (decodable) {
         try {
           const sink = new CanvasSink(video, { width: POSTER_MAX_WIDTH, poolSize: 1 });
-          const first = await video.getFirstTimestamp();
-          const wrapped = await sink.getCanvas(first + Math.min(1, (videoEnds ?? duration) * 0.1));
-          if (wrapped) asset.thumb = await posterFromBitmap(wrapped.canvas as OffscreenCanvas);
+          for (const time of await posterTimes(video, videoEnds ?? duration)) {
+            const wrapped = await sink.getCanvas(time).catch(() => null);
+            if (wrapped) asset.thumb = await posterFromBitmap(wrapped.canvas as OffscreenCanvas);
+            if (asset.thumb) break;
+          }
         } catch {
           /* a missing poster is not fatal */
         }
