@@ -67,6 +67,29 @@ describe('videoEncoding', () => {
     expect(string({ videoCodec: 'vp9', dynamicRange: 'sdr' })).toBeUndefined();
   });
 
+  it('names a level that has room for the size and for the frame rate of a 10-bit picture', () => {
+    const level = (videoCodec: 'vp9' | 'av1' | 'hevc', width: number, height: number, fpsNum: number) =>
+      videoEncoding(
+        settings({ videoCodec, width, height, fpsNum, fpsDen: 1, dynamicRange: 'pq' }),
+      ).options.fullCodecString!.match(videoCodec === 'hevc' ? /L(\d+)/ : /^\w+\.\d+\.(\d+)/)![1];
+    // Levels 5.x hold no picture of 8K, however slow it is.
+    expect(level('vp9', 7680, 4320, 24)).toBe('60');
+    expect(level('vp9', 7680, 4320, 60)).toBe('61');
+    // Pictures of HD, at more of them in a second than any level 4 has.
+    expect(level('av1', 1920, 1080, 60)).toBe('09');
+    expect(level('av1', 1920, 1080, 120)).toBe('12');
+    expect(level('av1', 1080, 1920, 240)).toBe('13');
+    expect(level('hevc', 1920, 1080, 60)).toBe('123');
+    expect(level('hevc', 1920, 1080, 120)).toBe('150');
+    // And of 4K, at more than any level 5 has.
+    expect(level('av1', 3840, 2160, 120)).toBe('14');
+    expect(level('av1', 3840, 2160, 240)).toBe('17');
+    expect(level('hevc', 3840, 2160, 240)).toBe('183');
+    // What no level has room for is asked for at the highest.
+    expect(level('av1', 7680, 4320, 240)).toBe('18');
+    expect(level('hevc', 8192, 8192, 30)).toBe('186');
+  });
+
   it('gives the encoder a whole number of bits a second', () => {
     // 4.1 Mbps as a product of two numbers is a hair short of a whole number of bits.
     expect(4.1 * 1e6).not.toBe(4_100_000);
