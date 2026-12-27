@@ -10,7 +10,13 @@ import {
   type Edit,
   type Project,
 } from '@tandem/core';
-import { damage, LanePainter, merged, type LanePicture } from '../src/features/timeline/lanePainter';
+import {
+  damage,
+  LanePainter,
+  merged,
+  samePicture,
+  type LanePicture,
+} from '../src/features/timeline/lanePainter';
 import { TimelineMedia } from '../src/features/timeline/mediaCache';
 import { stage, stubPage } from './lane-stage';
 
@@ -119,6 +125,17 @@ describe('what differs between two pictures of a lane', () => {
     const [from, to] = [picture(plain, 'a1'), picture(both, 'a1')];
     to.clips = to.clips.map((c) => (c.id === 's' ? from.clips[0] : c));
     expect(damage(from, to)).toEqual([around(50), around(50)]);
+  });
+});
+
+describe('a lane', () => {
+  it('is rendered again only for what differs in its own picture', () => {
+    // The lane below was edited, and what is selected is another clip than before.
+    const below = applyEdits(project, [{ op: 'updateClip', id: 's', patch: { volume: -3 } }]);
+    const selected = { ...was.marks, selected: new Set(['b']) };
+    expect(samePicture(was, picture(below, 'v1', { marks: selected }))).toBe(true);
+    expect(samePicture(picture(project, 'a1'), picture(below, 'a1'))).toBe(false);
+    expect(samePicture(was, { ...was, scrollX: 1 })).toBe(false);
   });
 });
 

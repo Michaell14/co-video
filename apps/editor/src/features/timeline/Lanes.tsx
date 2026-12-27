@@ -182,7 +182,7 @@ import {
   type Spot,
 } from './landing';
 import { barFaults, isMedia, lacksMedia, undecodable, type BarMarks } from './laneBars';
-import { LanePainter, type LanePicture } from './lanePainter';
+import { LanePainter, samePicture, type LanePicture } from './lanePainter';
 import {
   ARRIVAL_MIN_W,
   BAR_W,
@@ -2987,8 +2987,8 @@ function laneMenu(p: Project, lane: Lane | null, at: number, editable: boolean):
 // ─────────────────────────────────────────────────────────────── canvas ──
 
 /**
- * The canvas of a lane. It is asked to paint after every render, and paints what is another picture
- * than the one that is on it (see `lanePainter.ts`).
+ * The canvas of a lane. It is rendered when something of its picture is another than the one that is
+ * on it, and paints that (see `lanePainter.ts`).
  */
 const LaneCanvas = memo(function LaneCanvas(picture: LanePicture) {
   const { thumbs } = useSession();
@@ -3019,7 +3019,7 @@ const LaneCanvas = memo(function LaneCanvas(picture: LanePicture) {
   return (
     <canvas ref={ref} className="lane__canvas" style={{ width: picture.width, height: picture.height }} />
   );
-});
+}, samePicture);
 
 // ───────────────────────────────────────────────────────────────── clip ──
 

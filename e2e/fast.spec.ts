@@ -38,7 +38,8 @@ async function countRenders(page: Page): Promise<void> {
     const CALLED = 1;
     const look = (fiber: any): void => {
       for (let f = fiber; f; f = f.sibling) {
-        const name = (f.type?.type ?? f.type)?.name;
+        // One with a comparison of its own has a second fiber around it, which is not counted.
+        const name = f.type?.compare ? null : (f.type?.type ?? f.type)?.name;
         if (name && (!f.alternate || f.flags & CALLED)) drew[name] = (drew[name] ?? 0) + 1;
         if (f.child && f.child !== f.alternate?.child) look(f.child);
       }
@@ -243,7 +244,7 @@ test('a step paints of a lane what it changes, and nothing for what no lane show
   await countRenders(page);
   await sample(page);
   await watchPainting(page);
-  /** Commit `edit` five times, a frame apart, and say what was painted and which clips were drawn. */
+  /** Commit `edit` five times, a frame apart, and say what was painted and how much was rendered. */
   const steps = (edit: string) =>
     page.evaluate(
       `(async () => {
@@ -254,14 +255,15 @@ test('a step paints of a lane what it changes, and nothing for what no lane show
         const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         await frame();
         window.__painted.length = 0;
-        window.__drew.ClipView = 0;
+        window.__drew.ClipView = window.__drew.LaneCanvas = 0;
         for (let i = 1; i <= 5; i++) {
           session.store.commit([edit(i, { title, dusk })]);
           await frame();
         }
-        return { painted: window.__painted.slice(), clips: window.__drew.ClipView };
+        const { ClipView, LaneCanvas } = window.__drew;
+        return { painted: window.__painted.slice(), clips: ClipView, lanes: LaneCanvas };
       })()`,
-    ) as Promise<{ painted: number[]; clips: number }>;
+    ) as Promise<{ painted: number[]; clips: number; lanes: number }>;
 
   // The first of the three shots on the first track, which together are the whole width.
   const label = await steps(
@@ -270,9 +272,11 @@ test('a step paints of a lane what it changes, and nothing for what no lane show
   expect(label.painted).toHaveLength(5);
   for (const share of label.painted) expect(share).toBeLessThan(0.6);
   expect(label.clips).toBe(5);
+  // The lane of the shot, and none of the others.
+  expect(label.lanes).toBe(5);
 
   const master = await steps(`(i) => ({ op: 'settings', patch: { masterVolume: -i } })`);
-  expect(master).toEqual({ painted: [], clips: 0 });
+  expect(master).toEqual({ painted: [], clips: 0, lanes: 0 });
   // The shape of the picture does show: the title's label says what size it is drawn at.
   const shape = await steps(`(i) => ({ op: 'settings', patch: { width: 1920 - 2 * i } })`);
   expect(shape.painted.length).toBeGreaterThanOrEqual(5);

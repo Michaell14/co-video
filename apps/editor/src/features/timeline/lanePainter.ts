@@ -107,6 +107,12 @@ export function damage(a: LanePicture, b: LanePicture): Span[] | null {
   return spans;
 }
 
+/**
+ * Whether there is nothing to paint between two pictures of a lane. Each step of an edit makes a new
+ * project, and most lanes of it are as they were.
+ */
+export const samePicture = (a: LanePicture, b: LanePicture): boolean => damage(a, b)?.length === 0;
+
 /** What of `spans` is in a lane `width` wide, in order and joined where they meet; null is all of it. */
 export function merged(spans: readonly Span[] | null, width: number): Span[] {
   if (!spans) return [[0, width]];
