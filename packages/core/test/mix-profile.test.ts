@@ -308,6 +308,7 @@ describe('whether a measurement still holds', () => {
       { reverse: true },
       { enabled: false },
       { audioMuted: true },
+      { clearVoice: 40 },
       { assetId: 'other' },
       { keyframes: { volume: [{ t: 0, v: -3, e: 'linear' }] } },
       { keyframes: { pan: [{ t: 0, v: -1, e: 'linear' }] } },

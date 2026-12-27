@@ -105,6 +105,8 @@ const RULES: Record<'settings' | 'assets' | 'tracks' | 'clips', Readonly<Record<
     text: (v) => isObj(v) && (v.grow === 'up' || isThere(v.fitted)) && LOOKS_AND_SOUND,
     transIn: crossfade,
     transOut: crossfade,
+    /** Builds from before play the voice with all of its noise, and copy the clip that way. */
+    clearVoice: (v) => typeof v === 'number' && v > 0 && LOOKS_AND_SOUND,
   },
 };
 

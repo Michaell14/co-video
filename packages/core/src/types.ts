@@ -439,6 +439,12 @@ export interface Clip {
   fadeIn: number;
   fadeOut: number;
   audioMuted: boolean;
+  /**
+   * Clear voice: how much of the steady noise and the hum under a voice is taken out, 0 to 100. 0 is
+   * the sound of the file as it is. It is a matter of files: the sound of a compound clip goes by
+   * what the clips inside it say.
+   */
+  clearVoice: number;
 
   // Stacks ──────────────────────────────────────────────────────────────────
   effects: EffectInstance[];
