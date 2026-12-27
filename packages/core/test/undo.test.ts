@@ -2180,6 +2180,70 @@ describe('undo of a change of speed or ramp after someone else changed the ramp 
     }
   });
 
+  it('takes a step over several clips back whole when someone else has deleted one of them and brought it back', () => {
+    // The clip that comes back is a new entry in the document, and nobody but the one who deleted it
+    // can tell from there that it is the old one.
+    const steps: ((s: ProjectStore, ids: string[]) => Edit[])[] = [
+      (s, ids) => setSpeed(s.get(), ids, 2),
+      (s, ids) => ids.map((id) => ({ op: 'updateClip', id, patch: { reverse: true } })),
+      (s, ids) => ids.flatMap((id) => setRamp(s.get(), [id], { ramps: { [id]: shapeOn(s, id, 'hero') } })),
+      (s, ids) => trimClips(s.get(), ids, 'end', -40),
+      (s, ids) => trimClips(s.get(), ids, 'start', 40),
+    ];
+    for (const [n, step] of steps.entries()) {
+      const { a, b } = together();
+      const { ids } = pair(a);
+      const other = makeClip('video', a.get().clips[ids[0]].trackId, {
+        start: 300,
+        duration: 90,
+        sourceIn: 9,
+      });
+      a.commit([{ op: 'addClip', clip: other }], { undoable: false });
+      const all = [...ids, other.id];
+      const found = a.get().clips;
+      a.commit(step(a, all));
+      const made = a.get().clips;
+      const gone = (id: string): void => {
+        b.commit(deleteClips(b.get(), [id]));
+        expect(b.undo()).toEqual(TAKEN);
+      };
+      for (const [press, back] of [
+        [() => a.undo(), found],
+        [() => a.redo(), made],
+        [() => a.undo(), found],
+      ] as const) {
+        gone(other.id);
+        expect(press(), `step ${n}`).toEqual(TAKEN);
+        for (const s of [a, b]) expect(s.get().clips, `step ${n}`).toEqual(back);
+      }
+      // What somebody has made of the clip since it came back is theirs, as in any other.
+      expect(a.redo()).toEqual(TAKEN);
+      gone(other.id);
+      b.commit([{ op: 'updateClip', id: other.id, patch: { speed: 3, duration: 30, opacity: 0.4 } }]);
+      const theirs = b.get().clips;
+      expect(a.undo().dropped, `step ${n}`).toBe(n < 3 ? 1 : 0);
+      for (const s of [a, b]) expect(s.get().clips[other.id]).toEqual(theirs[other.id]);
+    }
+  });
+
+  it('takes a speed back from a clip that has been deleted and brought back by the same person, after someone else tried a ramp on it', () => {
+    const { a, b } = together();
+    const { picture, ids } = pair(a);
+    const found = plays(a, ids);
+    speed(a, ids, 1.25);
+    custom(b, picture.id);
+    speed(b, ids, 1.25);
+    a.commit(deleteClips(a.get(), ids));
+    expect(a.undo()).toEqual(TAKEN);
+    expect(a.undo()).toEqual(TAKEN);
+    for (const s of [a, b]) {
+      expect(plays(s, ids)).toEqual(found);
+      for (const id of ids) expect(s.get().clips[id]).toMatchObject({ speed: 1, ramp: null, duration: 120 });
+    }
+    expect(a.redo()).toEqual(TAKEN);
+    for (const id of ids) expect(b.get().clips[id]).toMatchObject({ speed: 1.25, ramp: null, duration: 96 });
+  });
+
   it('does not make a speed or a direction again once someone else has trimmed the clip or set a ramp on it', () => {
     for (const change of [
       (s: ProjectStore, ids: string[]) => speed(s, ids, 2),

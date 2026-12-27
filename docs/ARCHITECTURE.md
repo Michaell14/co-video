@@ -457,8 +457,9 @@ the step still means:
   step that takes one of its clips away, or a part that was cut off it (`takesAway`). It goes by what
   the clip reads as. So a change that somebody has made and taken back again is not in the way,
   whoever's values stand there now. Nor is it for a step that has only moved or trimmed a clip, once
-  the clip is again where and as long as the step left it (`isAsLeft`). A gesture under which somebody
-  else gives the clip another clock goes on in a step of its own.
+  the clip is again where and as long as the step left it (`isAsLeft`). That holds for a clip that
+  somebody else has deleted and brought back as well, which is a new entry in the document. A gesture
+  under which somebody else gives the clip another clock goes on in a step of its own.
 - Every edit that gives a clip another ramp or another speed writes the ramp, the speed and the length,
   also those of the three that stay as they are (`newClock`), and so does the undo of one
   (`wholeClocks`). Of two made at the same moment one then stands whole. That holds for a drag of a

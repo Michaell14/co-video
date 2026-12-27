@@ -2194,8 +2194,31 @@ export class ProjectStore {
       ranges.push({ clock, len });
       retired.clients.set(client, ranges);
     };
+    /** Whether `is` is the value the step wrote. That there is no grade is only ever written by somebody who says so. */
+    const same = (map: ValueMap, key: string, was: unknown, is: unknown): boolean =>
+      !(is === null && isNested(key)) && this.sameValue(step, map, key, was, is);
     let layout = BASE_SCHEMA;
     this.doc.transact((tr) => {
+      // A clip that was deleted and has come back is a new entry. Where it is as the step left it, what
+      // reads in it as the step's own is the step's. If it was somebody else who brought it back, this
+      // document does not know it for the old one either: that is pointed at it for as long as the
+      // step takes. Not a clip the step has added: that somebody else wanted it back.
+      for (const [map, own] of values ?? []) {
+        if (!map._item?.deleted || Y.isDeleted(step.insertions, map._item.id)) continue;
+        const last = isAsLeft(map) ? this.latest(tr, map._item) : null;
+        const again = last && this.yClips.get(last.parentSub as ID);
+        if (!last || !again?._item) continue;
+        if (last.deleted) {
+          standsFor(again._item, last);
+          this.lent.push(last);
+        }
+        for (const [key, value] of own) {
+          const head = again._map.get(key);
+          if (!head || head.deleted || !same(map, key, value, head.content.getContent().at(-1))) continue;
+          stands.add(head);
+          count(head, head.length);
+        }
+      }
       eachValue(tr, step.insertions, (mine) => {
         if (Y.isDeleted(step.deletions, mine.id)) return;
         const map = mine.parent as ValueMap;
@@ -2204,12 +2227,12 @@ export class ProjectStore {
         const last = this.latest(tr, mine);
         if (last && !last.deleted) stands.add(last);
         if (!mine.deleted || !last?.deleted) return;
+        const again = this.mapNow(tr, last)?._map.get(key);
+        if (again && again.parent !== last.parent && stands.has(again)) return;
         const own = values?.get(map);
-        // That there is no grade is never written again but by somebody who says so themselves.
-        const same = (is: unknown): boolean =>
-          !(is === null && isNested(key)) && this.sameValue(step, map, key, own?.get(key), is);
+        const reads = (is: unknown): boolean => same(map, key, own?.get(key), is);
         const head = (last.parent as ValueMap)._map.get(key);
-        const asLeft = isAsLeft(map) && !!head && !head.deleted && same(head.content.getContent().at(-1));
+        const asLeft = isAsLeft(map) && !!head && !head.deleted && reads(head.content.getContent().at(-1));
         // On from there to the value that stands now, for as long as each one on the way reads as
         // the step's own. There can be several: what stands in for a length is written again when
         // an undo of this session puts the clip somewhere else (`atStepRate`).
@@ -2221,8 +2244,8 @@ export class ProjectStore {
             return;
           }
           if (setsRate || !own?.has(key)) return;
-          const reads = next.content instanceof Y.ContentAny && next.content.getContent().every(same);
-          if (!reads && !asLeft) return;
+          const mineToo = next.content instanceof Y.ContentAny && next.content.getContent().every(reads);
+          if (!mineToo && !asLeft) return;
           const copy = this.latest(tr, next);
           if (!copy) return;
           now = copy;
