@@ -242,9 +242,14 @@ export class VersionStore {
   }
 }
 
-/** Remove the oldest automatic versions from `index` (in place) until at most MAX_AUTO_VERSIONS remain. */
+/**
+ * Remove the oldest automatic versions from `index` (in place) until at most MAX_AUTO_VERSIONS remain.
+ * The oldest are those made first, which is how the index is ordered, and not those with the
+ * earliest date: a clock that was ahead for a while leaves fifty dates that lie in the future, and
+ * going by them would throw away every version made since it was put right, the moment it is made.
+ */
 function pruneAutoVersions<T extends VersionInfo>(index: T[]): T[] {
-  const autos = index.filter((v) => v.auto).sort((a, b) => a.createdAt - b.createdAt);
+  const autos = index.filter((v) => v.auto);
   const excess = autos.slice(0, Math.max(0, autos.length - MAX_AUTO_VERSIONS));
   for (const old of excess) index.splice(index.indexOf(old), 1);
   return excess;
