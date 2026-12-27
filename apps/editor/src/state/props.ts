@@ -117,6 +117,23 @@ export function patchClips(
   if (edits.length) s.store.commit(edits, { merge });
 }
 
+/**
+ * Set how large clips are drawn, both ways alike, as one step however many they are. A clip that is
+ * mirrored stays mirrored.
+ */
+export function setScale(ids: ID[], scale: number): void {
+  patchClips(
+    ids,
+    (c) =>
+      writeProps(
+        c,
+        { scaleX: Math.sign(c.scaleX || 1) * scale, scaleY: Math.sign(c.scaleY || 1) * scale },
+        localFrameOf(c),
+      ),
+    true,
+  );
+}
+
 /** Patch fields of a track, from what it is in the project now. */
 export function patchTrack(id: ID, patch: (t: Track) => Partial<Track>, merge = false): void {
   const s = guard();

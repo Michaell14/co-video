@@ -54,6 +54,7 @@ import {
   usePlayerState,
   useProject,
   useSession,
+  useTimelineSettings,
 } from '../../session/hooks';
 import { cmd, getTimelineWidth, setTimelineWidth } from '../../state/commands';
 import { gapBefore } from '../../state/gaps';
@@ -136,6 +137,7 @@ export function Timeline() {
   );
   const heights = editable ? null : ownHeights;
   const { lanes, height } = useMemo(() => layoutLanes(live, heights), [live.tracks, heights]); // eslint-disable-line react-hooks/exhaustive-deps
+  const settings = useTimelineSettings(live.settings);
   const end = sequenceEnd(live);
   const dragging = useUI((s) => s.preview !== null);
 
@@ -212,7 +214,7 @@ export function Timeline() {
           <TrackAdder />
         </div>
         <div className="tl__area" ref={areaRef}>
-          <Ruler width={width} settings={live.settings} markers={live.markers} inside={live.seq !== MAIN} />
+          <Ruler width={width} settings={settings} markers={live.markers} inside={live.seq !== MAIN} />
         </div>
         <div className="tl__body" ref={bodyRef}>
           <div className="tl__headers" style={{ width: HEADER_W, height }}>

@@ -1,80 +1,34 @@
 /** The looks in the library: finished styles on tiles that show the person's own picture. */
 import { Check } from 'lucide-react';
-import { useEffect, useRef, useSyncExternalStore } from 'react';
-import {
-  LOOK_AMOUNT_PATH,
-  LOOK_GROUPS,
-  lookOf,
-  LOOKS,
-  pictureFrame,
-  type ID,
-  type LookDef,
-  type Project,
-} from '@tandem/core';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { LOOK_AMOUNT_PATH, LOOK_GROUPS, LOOKS, type ID, type LookDef } from '@tandem/core';
 import { usePlayer, useSession } from '../../session/hooks';
 import { cmd } from '../../state/commands';
-import { clipsAtFrame } from '../../state/edits';
-import { lookTargets, sharedLook } from '../../state/looks';
 import { useUI } from '../../state/ui';
 import { tip } from '../../ui/core';
 import { NumericRow } from '../inspector/controls';
 import { useLiveClips, usePlayheadTick } from '../inspector/live';
 import { asLook, noMatch } from '../search/things';
 import { FoundStatus, KindChips, LeadsOn, Results, SearchBar, useBrowser } from './Browser';
+import { concerning, type Concerned } from './concerned';
 import { useDrawnTile } from './drawQueue';
 import { drawLook, TILE, useLookPicture } from './lookTiles';
 import { tile, TileGrid } from './TileGrid';
 import { useTryingOn } from './trying';
 
-/** What a press on a tile is about at this moment. */
-interface Concerned {
-  /** The clips a look goes on. */
-  clips: ID[];
-  /** The look they have in common, null for none of them having one, undefined when they differ. */
-  look: string | null | undefined;
-  /** Each of them has one, so its strength can be set. */
-  dressed: boolean;
-  /** One of them is in the frame under the playhead. */
-  seen: boolean;
-  /** The clips whose look is left out of the picture on the tiles; null when no clip is in the frame. */
-  bare: ID[] | null;
-}
-
-function concerned(p: Project, selection: readonly ID[], frame: number): Concerned {
-  const { clips } = lookTargets(p, selection, frame);
-  const shared = sharedLook(p, clips);
-  const inFrame = clipsAtFrame(p, pictureFrame(p, frame)).filter(
-    (c) => c.type !== 'audio' && c.enabled && !p.tracks[c.trackId]?.hidden,
-  );
-  const seen = clips.some((id) => inFrame.some((c) => c.id === id));
-  // Selected clips may be anywhere on the timeline. The tiles show what is under the playhead, and
-  // it is that picture which has to be without its look then.
-  const bare = seen ? clips : lookTargets(p, [], frame).clips;
-  return {
-    clips,
-    look: !shared ? undefined : shared.on ? shared.look : shared.look === null ? null : undefined,
-    dressed: clips.length > 0 && clips.every((id) => lookOf(p.clips[id])),
-    seen,
-    bare: inFrame.length ? bare : null,
-  };
-}
-
-/** The same, kept up as the project, the selection and the playhead change. */
+/** What a press on a tile is about, kept up as the project, the selection and the playhead change. */
 function useConcerned(): Concerned {
   const session = useSession();
   const player = usePlayer();
   const selection = useUI((s) => s.selection);
-  // As text it is the same for as long as nothing of it changes, however often it is looked at.
-  const text = useSyncExternalStore(
+  const [concerned] = useState(concerning);
+  return useSyncExternalStore(
     (notify) => {
       const offs = [session.store.subscribe(notify), player?.onFrame(notify)];
       return () => offs.forEach((off) => off?.());
     },
-    () => JSON.stringify(concerned(session.store.get(), selection, Math.floor(player?.getFrame() ?? 0))),
+    () => concerned(session.store.get(), selection, Math.floor(player?.getFrame() ?? 0)),
   );
-  const last = useRef<{ text: string; now: Concerned } | null>(null);
-  if (last.current?.text !== text) last.current = { text, now: JSON.parse(text) as Concerned };
-  return last.current.now;
 }
 
 function LookTile({
@@ -136,7 +90,7 @@ function LookTile({
 const AFTER_PRESS = 500;
 
 /** How strong the look is, beside the tiles, so that nobody has to cross the screen for it. */
-function Strength({ clips: ids }: { clips: ID[] }) {
+function Strength({ clips: ids }: { clips: readonly ID[] }) {
   const clips = useLiveClips(ids);
   usePlayheadTick(clips.some((c) => c.keyframes[LOOK_AMOUNT_PATH]?.length > 0));
   const readOnly = !useSession().canEdit;

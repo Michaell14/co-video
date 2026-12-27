@@ -2,9 +2,10 @@
 import { animated, clipColor, dbToGain, hexToRgb, type Clip, type Ducking, type Project } from '@tandem/core';
 import { asHeard } from '../../state/crossfades';
 import { canvasTheme, type CanvasTheme } from './canvasTheme';
-import { emptyStretches, lacksFile, soundColumns, tilePicture, type Stretch } from './compoundLook';
+import { emptyStretches, soundColumns, tilePicture, type Stretch } from './compoundLook';
+import { drawBars, lacksMedia, type BarMarks } from './laneBars';
 import { columnPeak, loadedEdge, tileStep, tileTime } from './laneTimes';
-import { clipWidth, LABEL_H, LABEL_MIN_W, LABEL_TINT, NARROW_W } from './layout';
+import { clipWidth, isBar, LABEL_H, LABEL_MIN_W, LABEL_TINT, NARROW_W } from './layout';
 import { clipBody, LEVEL_MIN_H, levelCurve } from './levelLine';
 import type { TimelineMedia } from './mediaCache';
 
@@ -14,13 +15,20 @@ export interface LaneView {
   width: number;
   height: number;
   dpr: number;
+  /** The stretch that is painted, in CSS pixels that fall on whole ones of the screen. All of the lane without. */
+  left?: number;
+  right?: number;
   /** The assets whose file cannot be had right now: their clips are marked like those without one. */
   offline: ReadonlySet<string>;
   /** Where the track goes down while somebody speaks, if it does. */
   ducking?: Ducking | null;
   /** False where the clips do not show their level lines, because that of their track lies over them. */
   levels?: boolean;
+  /** What is marked on the clips too narrow for an element: nothing without, and none has an element. */
+  marks?: BarMarks;
 }
+
+const UNMARKED: BarMarks = { selected: new Set(), peers: new Map(), faults: new Map(), built: new Set() };
 
 /** `hex` at `alpha`, darkened towards black by `keep` (1 leaves it as it is). */
 function tint(hex: string, alpha: number, keep = 1): string {
@@ -35,28 +43,37 @@ export function drawLane(
   view: LaneView,
   media: TimelineMedia,
 ): void {
-  const { scrollX, ppf, width, height, dpr, offline, ducking, levels = true } = view;
+  const { scrollX, ppf, height, dpr, offline, ducking, levels = true, marks = UNMARKED } = view;
+  const { left = 0, right = view.width } = view;
   const theme = canvasTheme(ctx.canvas);
   media.film.viewing(scrollX, ppf);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, width, height);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(left, 0, right - left, height);
+  ctx.clip();
+  ctx.clearRect(left, 0, right - left, height);
   const fps = project.settings.fpsNum / project.settings.fpsDen;
   const { top, height: bodyH } = clipBody(height);
   const compact = top === 0;
 
+  drawBars(ctx, project, clips, { scrollX, ppf, left, right, height, dpr, top, bodyH }, marks, media, theme);
   for (const [i, clip] of clips.entries()) {
+    if (isBar(clip, ppf) && !marks.built.has(clip.id)) continue;
     if (clip.type !== 'video' && clip.type !== 'image' && clip.type !== 'audio') continue;
-    const x0 = clip.start * ppf - scrollX;
-    const w = clip.duration * ppf;
-    if (x0 + w < 0 || x0 > width) continue;
+    const { start, duration } = clip;
+    const x0 = start * ppf - scrollX;
+    // The same box as the clip's element, so the picture ends where its outline does. That of the
+    // shortest clips is wider than the time they last.
+    const boxW = clipWidth(duration, ppf);
+    const w = Math.max(boxW, duration * ppf);
+    if (x0 + w < left || x0 > right) continue;
     const color = clipColor(clip);
     const asset = clip.assetId ? project.assets[clip.assetId] : undefined;
     const empties = clip.seqId != null ? emptyStretches(project, clip) : NOTHING;
-    const visL = Math.max(0, x0);
-    const visR = Math.min(width, x0 + w);
+    const visL = Math.max(left, x0);
+    const visR = Math.min(right, x0 + w);
 
-    // The same box as the clip's element, so the picture ends where its outline does.
-    const boxW = clipWidth(clip.duration, ppf);
     const radius = boxW < NARROW_W ? theme.narrowClipRadius : theme.clipRadius;
     ctx.save();
     ctx.beginPath();
@@ -69,11 +86,7 @@ export function drawLane(
     // short clips keeps its band of colour instead of breaking into darker gaps. It is the strip
     // of a clip with room for its name in every respect: red when the media is missing.
     if (!compact && boxW <= LABEL_MIN_W) {
-      const missing =
-        clip.seqId != null
-          ? lacksFile(project, clip, offline)
-          : !!clip.assetId && (!asset || offline.has(clip.assetId));
-      ctx.fillStyle = missing ? theme.offlineLabel : tint(color, 1, LABEL_TINT);
+      ctx.fillStyle = lacksMedia(project, clip, offline) ? theme.offlineLabel : tint(color, 1, LABEL_TINT);
       ctx.fillRect(visL, 0, visR - visL, LABEL_H);
     }
 
@@ -129,6 +142,7 @@ export function drawLane(
       drawHatched(ctx, lost, { x0, visL, visR, top, bodyH, ppf }, theme.lostShade, theme.lostHatch);
     ctx.restore();
   }
+  ctx.restore();
 }
 
 const NOTHING: readonly Stretch[] = [];
@@ -346,6 +360,12 @@ function drawWaveform(
 }
 
 /**
+ * Where a line that is drawn in steps of two pixels begins. It is the same place for a lane that is
+ * painted whole and for a stretch of it, so that the line runs through the same points in both.
+ */
+const evenBefore = (x: number): number => Math.floor(x / 2) * 2;
+
+/**
  * Where the track goes down while somebody speaks: shaded from the top as a fade is, down to what
  * is left of the level. It lies over the clip and belongs to the track: there is nothing to take
  * hold of.
@@ -359,11 +379,12 @@ function drawDips(
 ): void {
   const secondAt = (x: number): number => (clip.start + (x - g.x0) / g.ppf) / g.fps;
   const depthAt = (x: number): number => g.bodyH * (1 - dbToGain(line.at(secondAt(x))));
+  const from = evenBefore(g.visL);
+  const to = g.visR + 2;
   ctx.beginPath();
-  ctx.moveTo(g.visL, g.top);
-  for (let x = g.visL; x < g.visR; x += 2) ctx.lineTo(x, g.top + depthAt(x));
-  ctx.lineTo(g.visR, g.top + depthAt(g.visR));
-  ctx.lineTo(g.visR, g.top);
+  ctx.moveTo(from, g.top);
+  for (let x = from; x < to; x += 2) ctx.lineTo(x, g.top + depthAt(x));
+  ctx.lineTo(to, g.top);
   ctx.closePath();
   ctx.fillStyle = theme.fadeShade;
   ctx.fill();
@@ -380,8 +401,8 @@ function drawLevel(
   theme: CanvasTheme,
 ): void {
   const yAt = levelCurve(clip, { top: g.top, height: g.bodyH });
-  const from = Math.floor(g.visL);
-  const to = Math.ceil(g.visR);
+  const from = evenBefore(g.visL);
+  const to = g.visR + 2;
   ctx.beginPath();
   for (let x = from; x <= to; x += 2) {
     const y = yAt((x - g.x0) / g.ppf);

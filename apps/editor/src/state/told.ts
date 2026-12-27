@@ -60,7 +60,8 @@ export function showClips(host: SequenceHost, ids: readonly ID[]): boolean {
   // The track it lies on may be out of view, or have been added for it only now.
   requestAnimationFrame(() => {
     const body = document.querySelector('.tl__body');
-    const el = body?.querySelector(`.clip[data-clip="${CSS.escape(first.id)}"]`);
+    // The track and not the clip, which has no element where it is seen from far away.
+    const el = body?.querySelector(`.lane[data-track="${CSS.escape(first.trackId)}"]`);
     if (body && el)
       body.scrollTop = topAfter(body.scrollTop, body.getBoundingClientRect(), el.getBoundingClientRect());
   });
