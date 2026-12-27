@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { captionsFor, readScript, shareOut, tappedAt, widthOf, wordPlaces } from '../src';
+import {
+  captionsFor,
+  readScript,
+  saidIn,
+  shareOut,
+  talkIn,
+  tappedAt,
+  VoiceMeter,
+  widthOf,
+  wordPlaces,
+} from '../src';
 import type { CaptionLine, Span } from '../src';
-import { numbers } from './signals';
+import { add, noise, numbers, voice } from './signals';
 import { TALKS, WAYS, spoken, talkText, type Spoken, type Way } from './spoken';
 
 const FPS = 25;
@@ -240,6 +250,21 @@ describe('when the captions come', () => {
       expect(sentences.length).toBeGreaterThan(12);
       expect(sentences.filter((l) => !begins.has(l.start)).length).toBeLessThan(2);
     }
+  });
+
+  it('is right by a real sound too, with a noise not far below the voice', () => {
+    // Sentences with pauses that are soon over, so that finding them in the noise is what counts.
+    const text = TALKS.en.join(' ');
+    const seconds = bySentences(text, 0.45).map(([a, b]) => [a / FPS, b / FPS] as const);
+    const length = Math.ceil(seconds[seconds.length - 1][1] + 1);
+    const meter = new VoiceMeter(16000, 1);
+    meter.push([add(voice(length, seconds, 16000), noise(length * 16000, 5, 0.05))]);
+    const speech = frames(saidIn(meter.notes(), talkIn(meter.notes())).map(([a, b]) => [a, b]));
+    const clean = captionsFor(text, frames(seconds.map(([a, b]) => [a, b])), { fps: FPS }).lines;
+    const { lines } = captionsFor(text, speech, { fps: FPS });
+    const starts = new Map(clean.map((l) => [l.text, l.start]));
+    const right = lines.filter((l) => Math.abs((starts.get(l.text) ?? Infinity) - l.start) <= 4);
+    expect(right.length).toBeGreaterThan(0.85 * lines.length);
   });
 
   it('has every word of a text that is shorter than what is said', () => {

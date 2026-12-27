@@ -7,12 +7,14 @@
  */
 import {
   VoiceMeter,
+  saidIn,
   speechIn,
   talkIn,
   type Hearing,
   type ID,
   type Spans,
   type TalkHearing,
+  type WordHearing,
 } from '@tandem/core';
 import type { MediaLibrary } from '../media/library';
 import { pageTurn } from '../turn';
@@ -45,6 +47,8 @@ interface Heard {
   spans: Spans;
   /** The same with all that belongs to the words, and what else is heard between them (`talkIn`). */
   talk: Spans;
+  /** Where something is said, parted by the short pauses as well (`saidIn`). */
+  said: Spans;
   /** It could not be got at. When to try again (`performance.now()`), and until then nobody speaks in it. */
   retryAt?: number;
 }
@@ -61,7 +65,7 @@ export interface Listener extends Hearing {
   print?(assetId: ID): NoisePrint | null;
 }
 
-export class SpeechFinder implements Listener, TalkHearing {
+export class SpeechFinder implements Listener, TalkHearing, WordHearing {
   /** Goes up whenever `of` or `print` may answer something else than before. */
   version = 0;
   private readonly heard = new Map<ID, Heard>();
@@ -117,6 +121,12 @@ export class SpeechFinder implements Listener, TalkHearing {
   talk(assetId: ID): Spans | null {
     if (this.of(assetId) === null) return null;
     return this.heard.get(assetId)?.talk ?? this.before?.talk(assetId) ?? null;
+  }
+
+  /** Where something is said in a file, parted by every short pause: what a text is laid along. As `talk` else. */
+  said(assetId: ID): Spans | null {
+    if (this.of(assetId) === null) return null;
+    return this.heard.get(assetId)?.said ?? this.before?.said(assetId) ?? null;
   }
 
   /** A file could not be got at when it was to be listened to: whether somebody speaks in it is not known. */
@@ -285,8 +295,8 @@ export class SpeechFinder implements Listener, TalkHearing {
     this.part = 0;
     const nothing = (again: boolean): Heard =>
       again
-        ? { spans: NOTHING, talk: NOTHING, retryAt: performance.now() + RETRY_MS }
-        : { spans: NOTHING, talk: NOTHING };
+        ? { spans: NOTHING, talk: NOTHING, said: NOTHING, retryAt: performance.now() + RETRY_MS }
+        : { spans: NOTHING, talk: NOTHING, said: NOTHING };
     try {
       const file = await this.open(assetId);
       if (stopped()) return null;
@@ -298,13 +308,16 @@ export class SpeechFinder implements Listener, TalkHearing {
       let at = 0;
       const spans: (readonly [number, number])[] = [];
       const talk: (readonly [number, number])[] = [];
+      const said: (readonly [number, number])[] = [];
       const close = (): void => {
         if (!part) return;
         const { meter, from } = part;
         const notes = meter.notes();
         const speech = speechIn(notes);
         for (const [a, b] of speech) spans.push([from + a, from + b]);
-        for (const [a, b] of talkIn(notes, speech)) talk.push([from + a, from + b]);
+        const whole = talkIn(notes, speech);
+        for (const [a, b] of whole) talk.push([from + a, from + b]);
+        for (const [a, b] of saidIn(notes, whole)) said.push([from + a, from + b]);
         part = null;
       };
       let since = performance.now();
@@ -341,7 +354,7 @@ export class SpeechFinder implements Listener, TalkHearing {
       }
       if (stopped()) return null;
       close();
-      return { spans, talk };
+      return { spans, talk, said };
     } catch (err) {
       if (stopped()) return null;
       // The file went away, or its server did. The mixer meets the same and says so.

@@ -130,6 +130,65 @@ export function talkIn(notes: VoiceNotes, speech: Spans = speechIn(notes)): Span
   return spans.map(([a, b]) => [a * VOICE_HOP, b * VOICE_HOP] as const);
 }
 
+/** Hops with nothing of a voice in them that part two stretches of speech: a stop within a word is shorter. */
+const BREAK = 10;
+/** Hops with a pitch that a stretch has at the least, to be a word and not a knock. */
+const SPOKEN = 3;
+/** dB. What `saidIn` hears lies this much above what is always heard there. */
+const CLEAR = 6;
+/** Hops that what is always heard is told from at a time, how many such times on each side, and which share of them is quiet. */
+const WHILE = 50;
+const AROUND = 4;
+const STILL = 0.1;
+
+/**
+ * The stretches in which something is said, parted by every pause of a fifth of a second or longer: what a
+ * text is laid along. `talkIn` closes the short ones over a noise, where the soft end of a word cannot be
+ * told from it, which is right for whoever cuts. Here it matters more that there is a pause than where
+ * exactly it begins.
+ */
+export function saidIn(notes: VoiceNotes, talk: Spans): Spans {
+  const { levels, pitches, airs } = notes;
+  const n = levels.length;
+  const ears = (airs ? [levels, airs] : [levels]).map((heard) => ({ heard, still: stillOf(heard) }));
+  const own: number[] = [];
+  for (let i = 0; i < n; i++) if (pitches[i] >= VOICED) own.push(levels[i]);
+  if (!own.length) return [];
+  const least =
+    at(
+      own.sort((a, b) => a - b),
+      0.95,
+    ) - SOFTEST;
+  const isHeard = (i: number): boolean =>
+    ears.some(({ heard, still }) => heard[i] > Math.max(still[Math.floor(i / WHILE)] + CLEAR, least));
+  const spans: [number, number][] = [];
+  for (const [from, to] of talk) {
+    let [first, end, pitched] = [-1, -1, 0];
+    const close = (): void => {
+      if (pitched >= SPOKEN) spans.push([first * VOICE_HOP, end * VOICE_HOP]);
+      [first, pitched] = [-1, 0];
+    };
+    for (let i = Math.round(from / VOICE_HOP); i < Math.min(n, Math.round(to / VOICE_HOP)); i++) {
+      const voiced = pitches[i] >= VOICED && levels[i] > least;
+      if (!voiced && !isHeard(i)) continue;
+      if (first >= 0 && i - end >= BREAK) close();
+      if (first < 0) first = i;
+      end = i + 1;
+      if (voiced) pitched++;
+    }
+    close();
+  }
+  return spans;
+}
+
+/** How loud it is in every `WHILE` when nobody says anything: by the quietest moments for some seconds around it. */
+function stillOf(heard: ArrayLike<number>): number[] {
+  const low: number[] = [];
+  for (let i = 0; i < heard.length; i += WHILE)
+    low.push(at(sortedPart(heard, i, Math.min(heard.length, i + WHILE)), STILL));
+  return low.map((_, k) => Math.min(...low.slice(Math.max(0, k - AROUND), k + AROUND + 1)));
+}
+
 /** How loud it is in each of the `gaps` between the words when nothing happens in it. */
 function floorsOf(heard: ArrayLike<number>, gaps: readonly Span[]): number[] {
   const quiet = gaps.map(([from, to]) => {
@@ -353,10 +412,10 @@ function* wordsIn(p: Project, c: Clip, from: number, to: number, spans: Spans): 
   }
 }
 
-/** Who knows where somebody speaks and what belongs to it: a `SpeechFinder` of the engine. */
-export interface WordHearing extends TalkHearing {
-  /** `speechIn` of a file, in seconds of it; null while it is being listened to. */
-  of(assetId: ID): Spans | null;
+/** Who knows where something is said, down to the short pauses: a `SpeechFinder` of the engine. */
+export interface WordHearing {
+  /** `saidIn` of a file, in seconds of it; null while it is being listened to. */
+  said(assetId: ID): Spans | null;
 }
 
 /** The files that have to be listened to before `talkOn` can answer. */
@@ -377,20 +436,14 @@ function voicesOf(p: Project, place: PausePlace): AudioVoice[] {
 
 /**
  * The stretches of the timeline in which somebody speaks in there, in frames and in order: null while one
- * of the files is still being listened to. A knock or a laugh with no word near it is none. Whether what
- * is asked for is locked makes no difference, because nothing is cut.
+ * of the files is still being listened to. Whether what is asked for is locked makes no difference,
+ * because nothing is cut.
  */
 export function talkOn(p: Project, place: PausePlace, hearing: WordHearing): Span[] | null {
   const all: Span[] = [];
   for (const { clip, from, to } of voicesOf(p, place)) {
-    const talk = hearing.talk(clip.assetId!);
-    const words = hearing.of(clip.assetId!);
-    if (!talk || !words) return null;
-    let i = 0;
-    const said = talk.filter(([a, b]) => {
-      while (i < words.length && words[i][1] <= a) i++;
-      return i < words.length && words[i][0] < b;
-    });
+    const said = hearing.said(clip.assetId!);
+    if (!said) return null;
     for (const word of wordsIn(p, clip, from, to, said)) all.push([word.from, word.to]);
   }
   const out: Span[] = [];

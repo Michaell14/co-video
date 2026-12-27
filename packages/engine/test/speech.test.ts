@@ -97,6 +97,33 @@ describe('listening for somebody who speaks', () => {
     expect(read).toEqual(['a']);
   });
 
+  it('finds the short pauses over a noise as well, for a text that is laid along what is said', async () => {
+    const words = [
+      [1, 1.9],
+      [2.3, 3.2],
+      [3.7, 4.4],
+    ] as [number, number][];
+    const x = add(talk(5, words), noise(5 * RATE, 3, 0.03));
+    files.a = {
+      parts: [
+        { at: 0, x },
+        { at: 30, x },
+      ],
+    };
+    const finder = new SpeechFinder(library);
+    expect(finder.said('a')).toBeNull();
+    await finder.ready(['a']);
+    expectSpans(finder.said('a'), [...words, ...words.map(([a, b]) => [a + 30, b + 30])]);
+    expect(finder.talk('a')!.length).toBeLessThan(6);
+    // What one has found out, another one that is given it knows as well.
+    expect(new SpeechFinder(library, finder).said('a')).toBe(finder.said('a'));
+    expect(read).toEqual(['a']);
+    files.a = 'missing';
+    finder.forget('a');
+    await finder.ready(['a']);
+    expect([finder.said('a'), finder.unheard('a')]).toEqual([[], true]);
+  });
+
   it('listens to one file at a time and to each of them once', async () => {
     for (const id of ['a', 'b', 'c']) files[id] = { parts: [{ at: 0, x: talk(1, [[0.2, 0.8]]) }] };
     let open = (): void => {};

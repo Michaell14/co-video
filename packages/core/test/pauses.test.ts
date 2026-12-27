@@ -11,6 +11,7 @@ import {
   pauseFiles,
   planPauses,
   removePauses,
+  saidIn,
   speechIn,
   talkFiles,
   talkIn,
@@ -711,20 +712,76 @@ describe('taking pauses out', () => {
 
 // ─────────────────────────────────────────────────────── who speaks when ──
 
-describe('where somebody speaks on the timeline', () => {
-  /** What is heard in the files, and the words of it: `knocks` have none. */
-  const knows = (files: Record<ID, Spans>, knocks: Spans = []): WordHearing => ({
-    ...hearing(
-      Object.fromEntries(
-        Object.entries(files).map(([id, s]) => [id, [...s, ...knocks].sort((a, b) => a[0] - b[0])]),
-      ),
-    ),
-    of: (id) => files[id]?.map(([a, b]) => [a + 0.05, b - 0.05] as const) ?? null,
+describe('where something is said', () => {
+  /** Eight words with pauses of 0.25 to 0.6 seconds between them. */
+  const words: [number, number][] = [];
+  for (let [at, i] = [1, 0]; i < 8; i++) {
+    words.push([at, at + 0.9]);
+    at += 0.9 + 0.25 + 0.05 * i;
+  }
+  const said = voice(12, words, RATE);
+  /** A knock in the silence at the end: it is loud, and has no pitch. */
+  const knock = during(12, 11.6, 11.7, noise(12 * RATE, 4, 0.2));
+  const parts = (x: Float32Array): Spans => {
+    const meter = new VoiceMeter(RATE, 1);
+    meter.push([x]);
+    return saidIn(meter.notes(), talkIn(meter.notes()));
+  };
+
+  it.each([
+    ['in silence', 0],
+    ['over a noise', 0.03],
+    ['over a loud noise', 0.06],
+  ])('is parted by every short pause, %s', (_, level) => {
+    const x = add(said, knock, noise(12 * RATE, 9, level));
+    const found = parts(x);
+    expect(found).toHaveLength(words.length);
+    found.forEach(([from, to], i) => {
+      expect(Math.abs(from - words[i][0])).toBeLessThan(0.05);
+      expect(Math.abs(to - words[i][1])).toBeLessThan(0.05);
+    });
+    // Whoever cuts is told of fewer pauses over a noise: the end of a word can be hidden in it.
+    if (level) expect(heard(x).talk.length).toBeLessThan(words.length);
   });
-  const HEARS = knows({ asset1: TALK }, [[9, 9.2]]);
+
+  it('is not parted by a stop or a hiss within a word', () => {
+    const air = filtered(noise(4 * RATE, 3, 1), 'high', 2500, RATE);
+    const [stop, hiss] = [
+      voice(
+        4,
+        [
+          [1, 1.5],
+          [1.64, 2.2],
+        ],
+        RATE,
+      ),
+      add(
+        voice(
+          4,
+          [
+            [1, 1.5],
+            [1.8, 2.4],
+          ],
+          RATE,
+        ),
+        during(4, 1.5, 1.8, scaled(air, 0.03)),
+      ),
+    ];
+    for (const x of [stop, hiss]) expect(parts(add(x, noise(4 * RATE, 2, 0.0004)))).toHaveLength(1);
+  });
+
+  it('is nothing where nobody speaks', () => {
+    expect(parts(noise(4 * RATE, 5, 0.1))).toEqual([]);
+    expect(saidIn({ levels: [], pitches: [] }, [])).toEqual([]);
+  });
+});
+
+describe('where somebody speaks on the timeline', () => {
+  const knows = (files: Record<ID, Spans>): WordHearing => ({ said: (id) => files[id] ?? null });
+  const HEARS = knows({ asset1: TALK });
   const cam = put(stage(), camera());
 
-  it('is told in frames, without the knocks in between', () => {
+  it('is told in frames', () => {
     expect(talkFiles(cam, { tracks: ['a1'] })).toEqual(['asset1']);
     expect(talkOn(cam, { tracks: ['a1'] }, HEARS)).toEqual([
       [30, 90],
