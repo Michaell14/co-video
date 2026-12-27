@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { importFixtures, lanesDrawn, newProject, noReloads, source as shown } from './helpers';
+import { importFixtures, lanesDrawn, newProject, noReloads, source as shown, submenu } from './helpers';
 
 /** `track:type@start+duration` for every clip, sorted, with tracks named V1, A1, … */
 function layout(page: Page): Promise<string[]> {
@@ -24,6 +24,12 @@ async function sample(page: Page): Promise<void> {
   await page.evaluate(() => void (window as any).tandem.cmd.loadSample());
   await expect.poll(() => layout(page), { timeout: 60_000 }).toEqual(SAMPLE);
   await expect(page.locator('.clip')).toHaveCount(5);
+}
+
+/** Give the timeline 320 pixels: where a lane meets its lower edge is then the same whatever suits the window. */
+async function fixedTimeline(page: Page): Promise<void> {
+  await page.evaluate(() => (window as any).tandem.ui.getState().set({ panels: { timeline: 320 } }));
+  await expect.poll(async () => (await box(page, '.panel--timeline')).height).toBe(320);
 }
 
 interface View {
@@ -130,11 +136,17 @@ test.describe('timeline', () => {
     await page.keyboard.press('Enter');
     await expect.poll(names).toEqual(['Titles']);
 
-    // In a window this narrow the viewer is about 250px wide: only the transport buttons remain,
-    // and none of them overlaps another or leaves the bar.
-    await page.setViewportSize({ width: 760, height: 720 });
-    await expect.poll(async () => (await page.locator('.panel--viewer').boundingBox())?.width).toBe(256);
-    await expect(page.locator('.transport__left')).toBeHidden();
+    // The narrowest a viewer gets: the panel beside it has been made as wide as it goes. The timecode
+    // is there, and what plays, goes from edit to edit and chooses the view. Nothing overlaps or
+    // leaves the bar.
+    await page.setViewportSize({ width: 640, height: 720 });
+    await page.evaluate(() =>
+      (window as any).tandem.ui.getState().set({ panels: { 'edit-two-right': 4000 } }),
+    );
+    await expect
+      .poll(async () => (await page.locator('.panel--viewer').boundingBox())?.width)
+      .toBeLessThan(320);
+    await expect(page.locator('.transport .tc')).toBeVisible();
     const bar = await page.evaluate(() => {
       const t = document.querySelector('.transport')!;
       const r = t.getBoundingClientRect();
@@ -148,15 +160,12 @@ test.describe('timeline', () => {
         }),
       );
       return {
-        width: r.width,
         buttons: rects.length,
         clashes,
         outside: rects.filter((b) => b.left < r.left || b.right > r.right).length,
       };
     });
-    expect(bar.width).toBeLessThan(360);
-    expect(bar.buttons).toBe(6);
-    expect(bar).toMatchObject({ clashes: 0, outside: 0 });
+    expect(bar).toEqual({ buttons: 6, clashes: 0, outside: 0 });
   });
 
   test('the timecode and the speed are whole beside the buttons, in every workspace of a small window', async ({
@@ -379,7 +388,7 @@ test.describe('timeline', () => {
     // From a clip's menu it works for that clip, at its first frame when the playhead is elsewhere.
     const dusk = await clipBox(page, 'dusk.mp4');
     await page.mouse.click(dusk.x + dusk.width / 2, dusk.y + dusk.height / 2, { button: 'right' });
-    await menuItem(page, 'Match frame').click();
+    await (await submenu(page, 'Find and mark')).getByRole('menuitem', { name: 'Match frame' }).click();
     await expect(page.locator('.source__name')).toHaveText('dusk.mp4');
     await expect.poll(() => shown(page)).toEqual({ frame: 0, paused: true });
     // A match frame is used up by showing it: the same file opened from the pool plays as usual.
@@ -800,6 +809,7 @@ test.describe('timeline', () => {
     page,
   }) => {
     await sample(page);
+    await fixedTimeline(page);
     // A shorter V2 leaves the audio lanes clear of the bottom edge, with no room for one more.
     await commit(page, [
       { op: 'updateTrack', id: (await clip(page, 'title')).trackId, patch: { height: 40 } },
@@ -969,6 +979,7 @@ test.describe('timeline', () => {
     page,
   }) => {
     await sample(page);
+    await fixedTimeline(page);
     const scrolled = () => page.evaluate(() => document.querySelector('.tl__body')!.scrollTop);
     const settled = async () => {
       const at = await scrolled();
@@ -1532,7 +1543,8 @@ test.describe('timeline', () => {
     await expect.poll(selected).toEqual(['text']);
     // A rotation that stands still is stored within half a turn: past -180° it reads 165°, 150°, …
     near(
-      await turn((c) => c.rotation),
+      // Exactly half a turn is the same to either side: which one is stored goes by a hair.
+      await turn((c) => (Math.abs(c.rotation + 180) < 2 ? c.rotation + 360 : c.rotation)),
       steps.map((d) => (d <= -180 ? d + 360 : d)),
     );
     // Between keyframes the turn itself counts: there it runs on to -225° and never jumps by 360°.
@@ -2316,6 +2328,7 @@ test.describe('timeline: keyboard, drops and marks', () => {
     await page.mouse.up();
     expect(await times()).toBe('60,130,200,230');
     // It stops a frame short of the next one, and the whole drag is one step to undo.
+    await expect(page.locator('.clip__kf').nth(1)).toHaveAttribute('data-t', '130');
     const [x2, y2] = await mark(1);
     await dragTo(page, [x2, y2], [x2 + 500, y2 - 2]);
     await page.mouse.up();
