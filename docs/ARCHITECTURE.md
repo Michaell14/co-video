@@ -1301,6 +1301,43 @@ joins what is close together. `SpeechFinder` (`audio/speech.ts`) listens to the 
 whoever draws the line and an export ask. Until it knows, a preview plays the music at full level and
 follows as soon as it does; an export waits for it (`ExportProgress.listening`).
 
+**Clear voice.** `Clip.clearVoice` (0 to 100) says how far the steady noise and the hum under a
+voice are taken out. `Cleaned` (`audio/clean.ts`) stands between `Patiently` and `Retimed`, so
+speed, ramps, Keep pitch and reverse play the cleaned sound, and it gives back the file's own
+buffers with other samples in them: no delay and no other length. It has to know the noise first,
+and nobody is asked to point at it. `SpeechFinder` finds the places of a file in which nobody
+speaks, a worker (`audio/noise.worker.ts`) takes the print of the noise there (`noisesIn`,
+`audio/noise.ts`), and that print is good for the whole file and for every clip of it. Where the
+noise changes along the file there are several places in one print, and between two of them the one
+goes over into the other. What comes and goes in the pauses (music, people, cars) counts as unsteady
+and stays as it is: a gate that tries to take it out makes the voice gurgle. Where nobody ever
+pauses the print is guessed from the gaps between the words, and less is taken out. The tones of the
+print are subtracted, under the voice as well; everything else goes through a gate for every pitch,
+which opens by its surroundings in time and pitch and closes always to the same depth, so that what
+is left is the same noise, only quieter. The looks it takes lie on a grid counted from the file's
+time zero and reach `cleanReach` to both sides, so a sample comes out the same from wherever it is
+read: after a seek, in every chunk of an export, on both sides of a cut and in a compound clip
+(`e2e/engine-clear-voice.spec.ts`). Until the print is there a preview plays the file as it is, and
+`AudioGraph.listened` has the player start its sound again when it is; an export and `measureMix`
+wait for it. The waveforms and the listening for speech go by the file as it was recorded. A
+strength is part of the `structuralKey`, so while something plays a change of it starts the sound
+again. A project with a strength in it has layout 4.
+
+**The pauses in what is said.** `talkIn` (`pauses.ts` in the core) says what of a file may not be cut
+into. That is more than where somebody speaks: the breath before a word, its soft ending, and what
+else is heard in a pause, a laugh for one. `SpeechFinder` keeps it from the same listening, so it is
+a `TalkHearing` that `planPauses` can ask. The plan carries the talk of everybody who is heard
+through speed, ramp, reverse and compound clips to the timeline, and a pause is where all of them are
+silent for as long as somebody asks for, less the room beside the words. It says as well who is cut:
+the clips that talk, the pictures and sounds linked to them, and a second camera, which is known by
+the words in its own sound (`isSame`). Everything else, music and cutaways, stays whole.
+`takeOutTime` (`ops.ts`) takes all the pauses out at once, in one pass over the timeline and not in
+one ripple for each, which an hour with a thousand pauses needs. Music in the same recording as the
+voice is taken for speech, and so few pauses are found there; that way round nothing is lost.
+`state/pauses.ts` of the editor makes one step of it. It plans anew when the step is made, on the
+project as it then is, and has captions, markers, comments, the marked range and the volume points go
+with the words (`withAllAlong`), also where a picture or music that stays whole lies under them.
+
 **The master.** What the tracks add up to goes through the project's fader and through one
 `MasterChain` (`masterChain.ts`), which is a limiter and a measure in one. It looks 5 ms ahead for
 peaks, those between two samples included, and turns down before they come. Music and speech stay
