@@ -131,7 +131,7 @@ test.describe('the row of a first project', () => {
     expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
     const place = () =>
       page.evaluate(() =>
-        ['.guiderow', '.work__top', '.panel--timeline'].map((s) => {
+        ['.guiderow', '.work__grid', '.panel--timeline'].map((s) => {
           const { top, height } = document.querySelector(s)!.getBoundingClientRect();
           return [Math.round(top), Math.round(height)];
         }),
@@ -315,7 +315,7 @@ test.describe('the row of a first project', () => {
     await expect(row(page)).toHaveCount(0);
 
     await newProject(page);
-    await expect(page.locator('.work__top')).toBeVisible();
+    await expect(page.locator('.work__grid')).toBeVisible();
     await expect(row(page)).toHaveCount(0);
   });
 
@@ -372,7 +372,7 @@ test.describe('somebody who comes through a link', () => {
       await expect(joined(theirs)).toHaveCount(0);
       await expect(page.locator('.topbar').getByRole('button', { name: `Follow Ben ${role}` })).toBeVisible();
       await theirs.reload();
-      await expect(theirs.locator('.work__top')).toBeVisible();
+      await expect(theirs.locator('.work__grid')).toBeVisible();
       await connected(theirs);
       await expect(joined(theirs)).toHaveCount(0);
       await theirs.context().close();

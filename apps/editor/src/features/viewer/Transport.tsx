@@ -88,6 +88,13 @@ interface TransportButton {
 /** Why the buttons are off while a still is open. */
 const NOTHING_TO_PLAY = 'A picture that does not move has nothing to play.';
 
+/** What a narrow viewer gives up first, by class: `viewer.css` says when. Each has a key as well. */
+const TIGHT_FIRST: Partial<Record<TransportButton['id'], string>> = {
+  start: 't-ends',
+  end: 't-ends',
+  loop: 't-loop',
+};
+
 /** The buttons that play and go places in what is seen: the timeline, or the file over it. */
 function buttonsFor({ playing, loop, range }: PlayerState, overFile: boolean): TransportButton[] {
   const loopHint = range ? 'Loop playback: goes round between in and out.' : undefined;
@@ -242,6 +249,7 @@ export function Transport() {
           ) : (
             <IconButton
               key={id}
+              className={TIGHT_FIRST[id]}
               label={label}
               hint={hint}
               keys={keys}
@@ -290,12 +298,28 @@ export function Transport() {
             { heading: 'Preview resolution' },
             {
               label: 'Auto (match viewer)',
+              radio: true,
               checked: quality === 'auto',
               onSelect: () => each((p) => p.setQuality('auto')),
             },
-            { label: 'Full', checked: quality === 1, onSelect: () => each((p) => p.setQuality(1)) },
-            { label: 'Half', checked: quality === 0.5, onSelect: () => each((p) => p.setQuality(0.5)) },
-            { label: 'Quarter', checked: quality === 0.25, onSelect: () => each((p) => p.setQuality(0.25)) },
+            {
+              label: 'Full',
+              radio: true,
+              checked: quality === 1,
+              onSelect: () => each((p) => p.setQuality(1)),
+            },
+            {
+              label: 'Half',
+              radio: true,
+              checked: quality === 0.5,
+              onSelect: () => each((p) => p.setQuality(0.5)),
+            },
+            {
+              label: 'Quarter',
+              radio: true,
+              checked: quality === 0.25,
+              onSelect: () => each((p) => p.setQuality(0.25)),
+            },
             'separator',
             { heading: 'Proxy media' },
             {

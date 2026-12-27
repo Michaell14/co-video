@@ -134,6 +134,24 @@ test.describe('in every window', () => {
             return [scrollWidth > innerWidth, scrollHeight > innerHeight];
           });
           expect(scrolls, where).toEqual([false, false]);
+          // What is read and pressed all the time is whole beside the picture, however narrow that is.
+          const row = await page.evaluate(() => {
+            const box = (sel: string) => document.querySelector(`.transport ${sel}`)!.getBoundingClientRect();
+            const [left, tc, play, whole] = [
+              box('.transport__left'),
+              box('.tc'),
+              box('.play'),
+              box('.transport__right > :last-child'),
+            ];
+            // The field has room for one character more than a timecode has.
+            const cut = tc.right - left.right > tc.width / 12;
+            return {
+              seen: tc.width > 0 && play.width > 0 && whole.width > 0,
+              cut,
+              apart: left.right <= play.left,
+            };
+          });
+          expect(row, where).toEqual({ seen: true, cut: false, apart: true });
         }
       }
       // The server is left out on purpose.

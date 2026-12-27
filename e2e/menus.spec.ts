@@ -171,8 +171,15 @@ test('every menu stands whole in a small window, and so does every one it leads 
 
   // These have their buttons in a wide viewer.
   await page.setViewportSize({ width: 1440, height: 600 });
-  for (const name of ['Preview quality', 'Viewer zoom', 'View options']) {
+  // In the first two one of several is chosen, and is told as the one that is. What is on or off is a tick.
+  for (const [name, choices] of [
+    ['Preview quality', 4],
+    ['Viewer zoom', 6],
+    ['View options', 0],
+  ] as const) {
     await page.locator('.transport').getByRole('button', { name }).click();
+    await expect(page.getByRole('menuitemradio'), name).toHaveCount(choices);
+    await expect(page.getByRole('menuitemradio', { checked: true }), name).toHaveCount(choices ? 1 : 0);
     await lookThrough(page, name);
   }
   expect(problems(errors)).toEqual([]);
