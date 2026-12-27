@@ -1,4 +1,4 @@
-import { createServer } from 'node:http';
+import { createServer, request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { existsSync } from 'node:fs';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
@@ -70,6 +70,70 @@ describe('a data directory', () => {
       expect(await readNote(dataDir)).toMatchObject({ pid: winner.pid });
       expect((await readdir(dataDir)).sort()).toEqual(['identity', 'lock', 'projects', 'secret']);
       await winner.end('SIGKILL');
+    }
+  });
+
+  it('is not free before a server that is ending has written everything', async () => {
+    const dataDir = await tempDir();
+    const first = serve(dataDir);
+    await first.says('listening');
+    const { url, port } = await readNote(dataDir);
+    // A request that never ends is given two seconds when the server does. Its port is closed then.
+    const pending = request(`${url}/api/projects`, { method: 'POST', headers: { 'Content-Length': '9' } });
+    pending.on('error', () => undefined).flushHeaders();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const ended = first.end('SIGTERM');
+    if (process.platform === 'win32') return void (await ended);
+    while ((await whoAnswers(`http://127.0.0.1:${port}`, 100)) !== null);
+    expect(first.code).toBeUndefined();
+    expect(await readNote(dataDir)).toMatchObject({ pid: first.pid, ending: expect.any(Number) as number });
+
+    const second = serve(dataDir);
+    await second.says('listening');
+    expect(first.code).toBe(0);
+    expect(await readNote(dataDir)).toMatchObject({ pid: second.pid });
+    expect(await ended).toBe(0);
+    await second.end('SIGTERM');
+    expect(existsSync(join(dataDir, 'lock'))).toBe(false);
+  });
+
+  it('is not waited for long, as a server can be killed while it is ending', async () => {
+    const dataDir = await tempDir();
+    // Its number is that of another program by now.
+    const killed = { pid: process.ppid, port: 1, host: hostname(), url: 'http://127.0.0.1:1' };
+    const ago = async (ms: number): Promise<number> => {
+      await writeFile(join(dataDir, 'lock'), JSON.stringify({ ...killed, ending: Date.now() - ms }));
+      const began = performance.now();
+      await (await startLocked({ dataDir, siteDist: null, editorDist: null })).close();
+      return performance.now() - began;
+    };
+    expect(await ago(29_000)).toBeGreaterThan(900);
+    // Longer ago than any server takes, or in the time to come, as the clock was put back since:
+    // waiting for these would take longer than a test may.
+    await ago(60_000);
+    await ago(-600_000);
+  });
+
+  it('is kept by its server when the computer has got another name since', async () => {
+    const dataDir = await tempDir();
+    const first = serve(dataDir);
+    await first.says('listening');
+    // The name is what the note says and not what the computer is called: a test cannot change that.
+    const note = { ...(await readNote(dataDir)), host: 'name-in-the-other-network' };
+    await writeFile(join(dataDir, 'lock'), JSON.stringify(note));
+    await expect(startLocked({ dataDir })).rejects.toMatchObject({ holder: note });
+    const second = serve(dataDir);
+    expect(await second.end()).toBe(1);
+    expect(second.output).toContain(`another Tandem server (process ${first.pid}, port ${note.port})`);
+
+    // That server gone, the note keeps nobody, and neither does another Tandem at its port.
+    await first.end('SIGKILL');
+    const { server } = await startServer();
+    for (const port of [note.port, server.port]) {
+      await writeFile(join(dataDir, 'lock'), JSON.stringify({ ...note, port }));
+      const next = await startLocked({ dataDir, siteDist: null, editorDist: null });
+      expect(await readNote(dataDir)).toMatchObject({ pid: process.pid, host: hostname() });
+      await next.close();
     }
   });
 

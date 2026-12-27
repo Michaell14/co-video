@@ -218,7 +218,8 @@ told to stop a second time while it was still at it.
   secret                        32 random bytes, mode 0600 — signs all tokens
   identity                      the server's private key, mode 0600 — see "Identity"
   create-key                    the key for new projects, mode 0600 — only the share command makes it
-  lock                          { pid, port, host, url } of the server that is using the directory
+  lock                          { pid, port, host, url } of the server that is using the directory, and
+                                `ending`, a time in ms, while that one is shutting down
   projects/<projectId>/
     meta.json                   { createdAt, updatedAt, name }   (timestamps in ms)
     project.snapshot            full Yjs state of the project document
@@ -294,8 +295,12 @@ they still send is taken; uploads and downloads under way are cut off.
 Only one server process may use a data directory at a time. A second one refuses to start and names the
 first. It goes by `lock`: when the process in it is alive on this computer and a Tandem answers at its
 address, the directory is in use. So it is when something there takes the connection and says nothing, as
-a server that was put to sleep with Ctrl+Z does. Anything else is what a killed server left behind, and
-is ignored. `secret`, `identity`, `create-key` and `lock` appear whole or not at all, so a start that is
+a server that was put to sleep with Ctrl+Z does. A server that is shutting down has closed its port and
+still writes: a start waits until its note is gone, for half a minute at most. When the computer has
+another name than in the note, which a laptop can get from each network it joins, the process number means
+nothing, and the directory is in use if the server at the note's port on this computer signs for the
+`identity` in it. Anything else is what a killed server left behind, and is ignored. Two computers that
+share one directory are not told apart. `secret`, `identity`, `create-key` and `lock` appear whole or not at all, so a start that is
 interrupted or finds the disk full leaves nothing that keeps the next one from working.
 
 ## Who may make projects
