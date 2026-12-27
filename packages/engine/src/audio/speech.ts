@@ -250,6 +250,8 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
         spans = heard.spans;
       }
       if (this.noisy.has(id) && !this.knownPrint(id)) {
+        // However far the last look at the clock was: all of it has been listened to.
+        this.part = SPEECH_PART;
         this.version++;
         this.tell(true);
         const print = await this.listenToNoise(id, spans, stopped);
