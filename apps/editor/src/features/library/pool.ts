@@ -318,10 +318,6 @@ export function placeAssets(
   return { edits: [...room.edits, ...laid.edits], created: laid.created, spans: room.spans };
 }
 
-/** The frame at which the last picture of a timeline ends: a video, a still, a title. 0 when there is none. */
-export const pictureEnd = (p: Project): number =>
-  Math.max(0, ...Object.values(p.clips).flatMap((c) => (c.type === 'audio' ? [] : [clipEnd(c)])));
-
 /** How many frames of the timeline what an operation has placed takes. */
 export function lengthOf({ edits }: OpResult): number {
   const clips = edits.flatMap((e) => (e.op === 'addClip' ? [e.clip] : []));

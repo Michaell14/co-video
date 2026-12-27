@@ -12,6 +12,7 @@ import {
   framesToSeconds,
   isRegionFree,
   linkedIds,
+  pictureEnd,
   secondsToFrame,
   sequenceEnd,
   timelineStart,
@@ -24,7 +25,6 @@ import {
   type MarkedRange,
   type Project,
 } from '@tandem/core';
-import { pictureEnd } from '../features/library/pool';
 import { landNew, type Landing, type Load } from '../features/timeline/landing';
 import { spell, wasOrWere } from '../features/timeline/trimLabel';
 import { isFilm } from './looks';

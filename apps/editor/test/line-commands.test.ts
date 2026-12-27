@@ -182,6 +182,19 @@ describe('adding files at the playhead', () => {
     expect(said()).toHaveLength(2);
   });
 
+  it('goes on where the film ends again when the last picture was taken back, with a song under it', () => {
+    const store = empty();
+    const player = open(store);
+    cmd.addAsset(SHOT);
+    cmd.addAsset(SONG);
+    cmd.addAsset(MUTE);
+    expect(player.frame).toBe(180);
+    cmd.undo();
+    expect(player.frame).toBe(120);
+    cmd.addAsset(SHOT);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'shot 120-240']);
+  });
+
   it('goes under a title that was made before the first picture', () => {
     const store = empty();
     open(store);

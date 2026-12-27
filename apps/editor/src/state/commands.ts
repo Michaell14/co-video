@@ -46,6 +46,7 @@ import {
   parseProjectFile,
   parseSubtitles,
   pasteClips,
+  pictureEnd,
   pictureFrame,
   removeTrack,
   renameSequence,
@@ -115,7 +116,7 @@ import {
 import { navigate } from '../App';
 import { fitPanels, windowSize } from '../features/editor/layout';
 import { importReports, type Refused } from '../features/library/importReport';
-import { filesLoad, lengthOf, pictureEnd, placeAssets, sorted, soundAlone } from '../features/library/pool';
+import { filesLoad, lengthOf, placeAssets, sorted, soundAlone } from '../features/library/pool';
 import { shapeFor } from '../features/library/titles';
 import { keyframeTimes } from '../features/timeline/keyframes';
 import { compoundFit } from '../features/timeline/compoundDrop';
