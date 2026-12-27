@@ -102,14 +102,16 @@ const playing = (page: Page): Promise<{ playing: boolean; rate: number }> =>
   });
 
 test.describe('the sound of a playhead that does not just play', () => {
-  /** A tone of some seconds on the timeline, the playhead in it, and an ear at the preview's sound. */
-  async function tone(page: Page): Promise<void> {
+  /** A tone of `times` three seconds on the timeline, the playhead in it, and an ear at the preview's sound. */
+  async function tone(page: Page, times = 1): Promise<void> {
     await newProject(page);
     await importFixtures(page, ['tone.ogg']);
     await page.locator('.asset', { hasText: 'tone.ogg' }).press('Enter');
-    await page.keyboard.press('Period');
+    for (let laid = 1; laid <= times; laid++) {
+      await page.keyboard.press('Period');
+      await expect.poll(async () => (await cut(page)).length).toBe(laid);
+    }
     await page.keyboard.press('Escape');
-    await expect.poll(async () => (await cut(page)).length).toBe(1);
     await page.evaluate(() => (window as any).tandem.cmd.seek(60));
     // The first sound of all makes the audio context, and with it something to listen to.
     await page.keyboard.press('ArrowRight');
@@ -121,17 +123,19 @@ test.describe('the sound of a playhead that does not just play', () => {
   test('a step is heard, and backwards at every speed, and the switch is for steps alone', async ({
     page,
   }) => {
-    await tone(page);
+    await tone(page, 7);
     await page.keyboard.press('ArrowRight');
     await expect.poll(() => loudest(page)).toBeGreaterThan(0.05);
     // A single frame, and then it is over.
     await expect.poll(() => loudest(page)).toBe(0);
+    // At four times the speed three seconds would be over before a busy machine has drawn any sound.
+    await page.evaluate(() => (window as any).tandem.cmd.seek(615));
     for (const presses of [1, 3]) {
       for (let i = 0; i < presses; i++) await page.keyboard.press('j');
       expect((await playing(page)).playing).toBe(true);
       await expect.poll(() => loudest(page)).toBeGreaterThan(0.05);
       await page.keyboard.press('k');
-      await page.evaluate(() => (window as any).tandem.cmd.seek(75));
+      await page.evaluate(() => (window as any).tandem.cmd.seek(615));
       await expect.poll(() => loudest(page)).toBe(0);
     }
     // Under the picture there is a switch for it, and it is there again after a reload.
