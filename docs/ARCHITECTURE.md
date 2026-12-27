@@ -1321,7 +1321,7 @@ read: after a seek, in every chunk of an export, on both sides of a cut and in a
 `AudioGraph.listened` has the player start its sound again when it is; an export and `measureMix`
 wait for it. The waveforms and the listening for speech go by the file as it was recorded. A
 strength is part of the `structuralKey`, so while something plays a change of it starts the sound
-again. A project with a strength in it has layout 4. What a screen calls is `state/clearVoice.ts` of
+again. A project with a strength in it has layout 5. What a screen calls is `state/clearVoice.ts` of
 the editor: which sound clips a selection comes to, and what is done to them in words (`noiseFound`,
 `clearVoiceWords`).
 

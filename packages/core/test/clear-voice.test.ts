@@ -40,12 +40,12 @@ describe('Clear voice in the document', () => {
     expect(asks(null)).toBe(BASE_SCHEMA);
     expect(asks('60')).toBe(BASE_SCHEMA);
     // Builds from before would play the noise, and copy the clip without the number.
-    expect(asks(1)).toBe(4);
-    expect(asks(DEFAULT_CLEAR_VOICE)).toBe(4);
+    expect(asks(1)).toBe(5);
+    expect(asks(DEFAULT_CLEAR_VOICE)).toBe(5);
     const { s } = scene();
     expect(layoutOfProject(s.get())).toBe(BASE_SCHEMA);
-    expect(layoutOfProject(voiced(30).get())).toBe(4);
-    expect(fileSchema(voiced(30).get())).toBe(4);
+    expect(layoutOfProject(voiced(30).get())).toBe(5);
+    expect(fileSchema(voiced(30).get())).toBe(5);
     // Once it is off again a file of the project is for everybody.
     const off = voiced(30);
     off.commit([{ op: 'updateClip', id: 'a1a', patch: { clearVoice: 0 } }]);

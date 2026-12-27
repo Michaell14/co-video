@@ -99,7 +99,7 @@ describe('the layout a value takes', () => {
 
   it('is 4 for a clip on a blurred copy of itself', () => {
     expect(asks('clips', 'fit', 'blur')).toBe(4);
-    expect(SCHEMA_VERSION).toBe(4);
+    expect(SCHEMA_VERSION).toBe(5);
   });
 
   it('is 4 for a look, whether it is written with the list it is in or on its own, and not for what else is in there', () => {
@@ -194,12 +194,12 @@ describe('the layout a value takes', () => {
       'trackId',
       'eq',
     ];
-    keys.push('masterVolume', 'limiter', 'ceiling', 'duck', 'duck.enabled', 'volumeKeys');
+    keys.push('clearVoice', 'masterVolume', 'limiter', 'ceiling', 'duck', 'duck.enabled', 'volumeKeys');
     keys.push('__proto__', 'constructor', 'toString', 'constructor.name', '__proto__.x', '.', '', 'nobody.x');
     for (const map of ['settings', 'assets', 'tracks', 'clips', 'sequences', 'seqTracks'] as const) {
       for (const key of keys) {
         for (const value of odd) {
-          expect([1, 3, 4], `${map} ${key} ${JSON.stringify(value)}`).toContain(asks(map, key, value));
+          expect([1, 3, 4, 5], `${map} ${key} ${JSON.stringify(value)}`).toContain(asks(map, key, value));
         }
       }
     }
@@ -254,6 +254,11 @@ describe('the layout a project takes', () => {
     expect(text).toMatch(/^\{"format":"tandem-project-2","schema":4,"project":\{/);
     expect(parseProjectFile(text)).toEqual(blur);
     expect(parseProjectFile(text)!.clips.v1a.fit).toBe('blur');
+    // The one that reads 4 turns away a voice that is made clear, which it would play with all of its noise.
+    const clear = serializeProject(
+      after(blurred, { op: 'updateClip', id: 'v1a', patch: { clearVoice: 60 } }),
+    );
+    expect([1, 2, 4, 5].map((reads) => opens(clear, reads))).toEqual([false, false, false, true]);
     // And this build does the same with what comes after it.
     const later = text.replace('"schema":4', `"schema":${FILE_SCHEMA + 1}`);
     expect(parseProjectFile(later)).toBeNull();
