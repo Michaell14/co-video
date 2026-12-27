@@ -248,7 +248,7 @@ test.describe('what the hand does on the timeline', () => {
 
     // Away from a cut the drop lies over what is there, as it always did.
     await dragTo(page, grip, to(60));
-    expect(await mode(page)).toBeNull();
+    expect(await mode(page)).toBe('Overwrite');
     await page.mouse.up();
     expect(await row(page, 'V1')).toEqual(['testsrc.mp4@0+60', 'testsrc.mp4@60+120', 'testsrc.webm@180+60']);
     expect(await row(page, 'A1')).toEqual(await row(page, 'V1'));
@@ -259,7 +259,7 @@ test.describe('what the hand does on the timeline', () => {
     // With snapping off there is only the very frame, and Shift lets go of a cut that pulls.
     await page.keyboard.down('Shift');
     await dragTo(page, grip, [to(120)[0] + 6, grip[1]]);
-    expect(await mode(page)).toBeNull();
+    expect(await mode(page)).toBe('Overwrite');
     await page.keyboard.press('Escape');
     await page.mouse.up();
     await page.keyboard.up('Shift');
@@ -295,6 +295,36 @@ test.describe('what the hand does on the timeline', () => {
     );
     await dragTo(page, from, await at(page, 60, 'V1'));
     expect(await shown(page, 'V1')).toEqual(['testsrc.mp4@60+120']);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+  });
+
+  test('what will happen stands beside the pointer, clear of the name of what is carried', async ({
+    page,
+  }) => {
+    await threeShots(page);
+    const apart = async (): Promise<void> => {
+      const [name, words] = [await box(page, '.drag-ghost'), await box(page, '.drop-mode')];
+      expect(words.y >= name.y + name.height || words.y + words.height <= name.y).toBe(true);
+    };
+    const from = await card(page, 'testsrc.webm');
+    await dragTo(page, from, await at(page, 120, 'V1'));
+    expect(await mode(page)).toBe('Insert');
+    await apart();
+    // Over a part of a shot, which would lose it.
+    const [x, y] = await at(page, 30, 'V1');
+    await page.mouse.move(x, y, { steps: 4 });
+    expect(await mode(page)).toBe('Overwrite');
+    await expect(page.locator('.drop-mode')).toHaveAttribute('data-or', /^(Ctrl|⌘) inserts$/);
+    await apart();
+    await page.keyboard.down('ControlOrMeta');
+    await expect.poll(() => mode(page)).toBe('Insert');
+    await page.keyboard.up('ControlOrMeta');
+    // And over a sound track, the last one in view, where the words go above the pointer.
+    const last = await page.locator('.th__tag').last().textContent();
+    const [x2, y2] = await at(page, 30, last!);
+    await page.mouse.move(x2, y2, { steps: 4 });
+    if (await mode(page)) await apart();
     await page.keyboard.press('Escape');
     await page.mouse.up();
   });

@@ -153,7 +153,7 @@ describe('something new on the timeline', () => {
     expect(on(after, f.v1)).toEqual(row);
     expect(on(after, f.a1)).toEqual(row);
     expect(on(after, f.a2)).toEqual([]);
-    expect(r).toMatchObject({ mode: null, spans: [] });
+    expect(r).toMatchObject({ mode: 'Overwrite', spans: [] });
     // Half of the shot is still there.
     expect(r.lost).toEqual([]);
   });
@@ -311,6 +311,25 @@ describe('something new on the timeline', () => {
     }
   });
 
+  it('goes over a part of a shot in the middle of it, and says so beside the pointer', () => {
+    const f = cut();
+    const { after, r } = drop(f, { frame: 30 });
+    expect(on(after, f.v1)).toEqual([
+      'one@0-30',
+      'new.mp4@30-90',
+      'one@90-120',
+      'two@120-240',
+      'three@240-390',
+    ]);
+    expect(on(after, f.a1)).toEqual(on(after, f.v1));
+    expect(r).toMatchObject({ mode: 'Overwrite', orInserts: true, orReplaces: false });
+    // Where nothing is in its way there is nothing to say.
+    expect(drop(f, { frame: 400 }).r).toMatchObject({ mode: null, orInserts: false });
+    // The key is held already, and with ripple editing on the key is not what makes room.
+    expect(drop(f, { frame: 120, other: true }).r).toMatchObject({ mode: 'Overwrite', orInserts: false });
+    expect(drop(f, { frame: 30, ripple: true, other: true }).r).toMatchObject({ orInserts: false });
+  });
+
   it('leaves the voice of the shot alone that a picture without sound is dropped on', () => {
     const f = cut();
     const mute = filesLoad(f.p, f.p.assets.mute, []);
@@ -392,9 +411,10 @@ describe('clips that are moved', () => {
     const song = makeClip('audio', f.a2.id, { ...init, name: 'song' });
     for (const clip of [mute, song]) f.p = applyEdits(f.p, [{ op: 'addClip', clip }]);
     for (const clips of [[mute], [mute, song]]) {
-      const { after } = move(f, dragged(clips, -370, f.v1.id));
+      const { after, r } = move(f, dragged(clips, -370, f.v1.id));
       expect(on(after, f.v1).slice(0, 3)).toEqual(['one@0-30', 'mute@30-60', 'one@60-120']);
       expect(on(after, f.a1).slice(0, 2)).toEqual(['one@0-60', 'one@60-120']);
+      expect(r).toMatchObject({ mode: 'Overwrite', orInserts: true });
     }
   });
 
@@ -413,7 +433,7 @@ describe('clips that are moved', () => {
     }
     // A sound that is held alone is laid over the one there: the shots do not change places for it.
     const alone = move(f, dragged([third.sound], -240), { linked: false, byPicture: false });
-    expect(alone.r.mode).toBeNull();
+    expect(alone.r.mode).toBe('Overwrite');
     expect(on(alone.after, f.v1)).toEqual(on(f.p, f.v1));
     // A copy goes before the shot it is of as well.
     const first = f.shots[0];

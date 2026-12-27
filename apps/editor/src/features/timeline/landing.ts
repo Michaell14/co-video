@@ -63,10 +63,12 @@ export interface Landing {
   spans: RippleSpan[];
   /** The frame it goes in at, when it goes in between: that need not be where it is held. */
   at: number | null;
-  /** What is said beside the pointer, when it is not the plain drop that lies over what is there. */
+  /** What is said beside the pointer, when something happens to what is there. */
   mode: string | null;
   /** It makes room, and with Ctrl or ⌘ it would replace what is there instead. */
   orReplaces: boolean;
+  /** It replaces what is there, and with Ctrl or ⌘ it would make room instead. */
+  orInserts: boolean;
   /** Why nothing can be dropped here. */
   refused: string | null;
   /** What did not come along, in sentences. */
@@ -84,6 +86,7 @@ const nothing: Landing = {
   at: null,
   mode: null,
   orReplaces: false,
+  orInserts: false,
   refused: null,
   notes: [],
   placed: null,
@@ -131,7 +134,7 @@ export function cutToSnapTo(p: Project, lands: Lands, threshold: number): number
   return fills ? null : cut;
 }
 
-/** What the drop is called beside the pointer: only when it is not the one that is expected. */
+/** What the drop is called beside the pointer that goes in between, or that the key asks for. */
 const modeOf = (rules: DropRules, onCut: boolean, between: boolean, copy: boolean): string | null => {
   if (between) return copy ? 'Insert a copy' : 'Insert';
   if (copy) return 'Duplicate';
@@ -311,8 +314,19 @@ export function landMove(p: Project, placements: readonly Placement[], o: MoveOp
   }
   const way = over(p, placed, moving, o.linked);
   const edits = [...way.edits, ...placeClips(applyEdits(p, way.edits), [...placed])];
-  return { ...nothing, edits, lost: way.lost, mode: edits.length ? mode : null };
+  return { ...nothing, edits, lost: way.lost, ...(edits.length ? overWords(way.edits, o, mode) : {}) };
 }
+
+/**
+ * What stands beside the pointer when something goes over clips that are there. That part of a shot
+ * goes for it, and which key would make room, is to be known before the button is let go.
+ */
+const overWords = (
+  gone: readonly Edit[],
+  { ripple, other }: Pick<DropRules, 'ripple' | 'other'>,
+  mode: string | null,
+): Pick<Landing, 'mode' | 'orInserts'> =>
+  mode || !gone.length ? { mode, orInserts: false } : { mode: 'Overwrite', orInserts: !ripple && !other };
 
 /**
  * Move sounds that are alone, or put copies of them there. They make no room in the film, and replace
@@ -468,7 +482,7 @@ export function landNew(p: Project, load: Load, o: NewOptions): Landing {
     lost: placed.created.length ? lost : [],
     shortened: placed.created.length ? shortened : [],
     spans: placed.created.length ? spans : [],
-    mode,
+    ...(between ? { mode } : overWords(before, o, mode)),
     orReplaces: between && !o.other,
   };
 }

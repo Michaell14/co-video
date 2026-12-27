@@ -129,7 +129,7 @@ import { areSoundAlone } from '../../state/soundAlone';
 import { lettingGo } from '../../state/takenAway';
 import { ATTRIBUTE_PARTS, useUI } from '../../state/ui';
 import { cx, isMac, openContextMenu, tip, toast, type MenuEntry } from '../../ui/core';
-import { insideRect, onDrop, refuseDrop, useDrag, type DragPayload } from '../../ui/dnd';
+import { CARRIED_BELOW, insideRect, onDrop, refuseDrop, useDrag, type DragPayload } from '../../ui/dnd';
 import { isTextEntry, usingKeyboard } from '../../ui/layers';
 import {
   faultChip,
@@ -512,10 +512,12 @@ interface DropPlan {
   spans?: RippleSpan[];
   /** The clips it takes the place of, whole or for the most part. */
   lost?: Lost[];
-  /** What kind of drop this is, when it is not the plain one that overwrites. */
+  /** What kind of drop this is, when something happens to what is there. */
   mode?: string;
   /** It makes room, and with Ctrl or ⌘ it would replace what is there. */
   orReplaces?: boolean;
+  /** The other way round. */
+  orInserts?: boolean;
   /** Why nothing can be dropped here: said when it is dropped all the same. */
   refused?: string;
   /** Where files from the computer are to be laid down, and the lane that is to show it. */
@@ -789,7 +791,11 @@ export function Lanes({ lanes, height, width, live }: Props) {
    * Show beside the pointer what the drop in progress would do, or with `null` take that away. One
    * that makes room says too, more quietly, which key replaces instead: nobody would look for it.
    */
-  const showMode = (text: string | null, at?: { clientX: number; clientY: number }, orReplaces = false) => {
+  const showMode = (
+    text: string | null,
+    at?: { clientX: number; clientY: number },
+    { orReplaces, orInserts }: Partial<Pick<Landing, 'orReplaces' | 'orInserts'>> = {},
+  ) => {
     const el = modeTip.current;
     const r = ref.current?.getBoundingClientRect();
     if (!el || !r) return;
@@ -799,13 +805,17 @@ export function Lanes({ lanes, height, width, live }: Props) {
     }
     el.textContent = text;
     delete el.dataset.limit;
-    if (orReplaces) el.dataset.or = `${isMac ? '⌘' : 'Ctrl'} overwrites`;
+    if (orReplaces || orInserts)
+      el.dataset.or = `${isMac ? '⌘' : 'Ctrl'} ${orReplaces ? 'overwrites' : 'inserts'}`;
     else delete el.dataset.or;
     // To the right of the pointer, for as long as there is room for all of it.
     const x = Math.min(at.clientX - r.left + 14, r.width - el.offsetWidth - 4);
-    // Under it, or over it where the lanes are cut off just below: on the last one in view.
+    // Under it, or over it where the lanes are cut off just below: on the last one in view. What comes
+    // from the library has its name under the pointer, which would lie over the words.
     const cut = body()?.getBoundingClientRect().bottom ?? Infinity;
-    const y = at.clientY + 18 + el.offsetHeight > cut ? -8 - el.offsetHeight : 18;
+    const { payload } = useDrag.getState();
+    const under = payload && payload.kind !== 'files' ? CARRIED_BELOW : 18;
+    const y = at.clientY + under + el.offsetHeight > cut ? -8 - el.offsetHeight : under;
     el.style.transform = `translate3d(${x}px, ${at.clientY - r.top + y}px, 0)`;
     el.style.visibility = 'visible';
   };
@@ -1300,7 +1310,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
         if (!plan) return 'none';
         setOpened(plan.opened);
         setPreview(plan.preview, plan.line);
-        showMode(plan.landing.mode, e, plan.landing.orReplaces);
+        showMode(plan.landing.mode, e, plan.landing);
         session.setPresence({
           dragging: plan.placements.map((m) => ({
             id: m.id,
@@ -2068,13 +2078,13 @@ export function Lanes({ lanes, height, width, live }: Props) {
         audioTrackId: target('audio'),
       };
       const landing = landNew(p, load, o);
-      const { mode, refused, spans, lost, orReplaces } = landing;
+      const { mode, refused, spans, lost, orReplaces, orInserts } = landing;
       if (refused) return { ...none, mode: mode ?? undefined, refused };
       const plan = placed((on) => landNew(on, load, o), s.line);
       // Where a sound has no room it goes to another track, which need not be in view.
       const goes = plan.edits.flatMap((e) => (e.op === 'addClip' ? [e.clip.trackId] : []))[0];
       const opened = plan.opened ?? (load.alone && goes !== lane?.track.id ? goes : undefined);
-      return { ...plan, opened, mode: mode ?? undefined, spans, lost, orReplaces };
+      return { ...plan, opened, mode: mode ?? undefined, spans, lost, orReplaces, orInserts };
     };
     if (payload.kind === 'compound') {
       const refused = compoundRefusal(p, payload.seq, lane);
@@ -2174,7 +2184,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     setDropHint(plan.hint ?? null);
     setDropLane(plan.lane ?? null);
     setPreview(plan.edits, plan.line ?? null);
-    showMode(plan.mode ?? null, { clientX: s.x, clientY: s.y }, plan.orReplaces);
+    showMode(plan.mode ?? null, { clientX: s.x, clientY: s.y }, plan);
     refuseDrop(plan.refused !== undefined);
     scroller.track(s.x, plan.opened && !store().tracks[plan.opened] ? null : s.y);
   };

@@ -2179,7 +2179,7 @@ test.describe('timeline: keyboard, drops and marks', () => {
 
     // Dragged to the front, the third shot would overwrite the first. The preview shows as much.
     await dragTo(page, [from.x + 30, from.y + 8], [v1.x + 30 + 4 * ppf, from.y + 8], 12);
-    expect(await dropMode(page)).toBeNull();
+    expect(await dropMode(page)).toBe('Overwrite');
     // Ctrl, pressed while the pointer holds still, makes it an insert, and says so beside the pointer.
     await page.keyboard.down('Control');
     await expect.poll(() => dropMode(page)).toBe('Insert');
