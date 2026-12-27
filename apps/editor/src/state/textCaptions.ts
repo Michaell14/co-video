@@ -11,12 +11,14 @@
 import {
   DEFAULT_TEXT,
   addTrack,
+  applyEdits,
   captionsFor,
   clipEnd,
   clipsOnTrack,
   fpsOf,
   makeClip,
   parseSubtitles,
+  separateClips,
   shareOut,
   soundTracks,
   speechGuess,
@@ -212,16 +214,30 @@ function madeNotice(
 /** Seconds without a caption after which the next one belongs to another text. */
 const APART = 10;
 
-/** The captions on a track that hang together with the one `clipId`, and the frame at which something else begins. */
-function captionsAround(p: Project, clipId: ID): { clips: Clip[]; before: number } {
-  const all = clipsOnTrack(p, p.clips[clipId].trackId);
+/**
+ * The captions on the track that hang together with those that are `certain`, and those that these are put
+ * before or behind. `before` is the frame at which something else begins.
+ */
+function captionsAround(p: Project, certain: ReadonlyMap<ID, number>): { clips: Clip[]; before: number } {
+  const all = clipsOnTrack(p, p.clips[[...certain.keys()][0]].trackId);
   const apart = APART * fpsOf(p.settings);
   const isCaption = (c: Clip): boolean => c.type === 'text' && !!c.text?.content.trim();
-  const at = all.findIndex((c) => c.id === clipId);
-  let [from, to] = [at, at + 1];
-  while (from > 0 && isCaption(all[from - 1]) && all[from].start - clipEnd(all[from - 1]) < apart) from--;
-  while (to < all.length && isCaption(all[to]) && all[to].start - clipEnd(all[to - 1]) < apart) to++;
-  return { clips: all.slice(from, to), before: all[to]?.start ?? Infinity };
+  const [first, last] = [Math.min(...certain.values()), Math.max(...certain.values())];
+  let from = all.findIndex((c) => certain.has(c.id));
+  let to = all.findLastIndex((c) => certain.has(c.id)) + 1;
+  while (
+    from > 0 &&
+    isCaption(all[from - 1]) &&
+    (all[from].start - clipEnd(all[from - 1]) < apart || clipEnd(all[from - 1]) > first)
+  )
+    from--;
+  while (
+    to < all.length &&
+    isCaption(all[to]) &&
+    (all[to].start - clipEnd(all[to - 1]) < apart || all[to].start <= last)
+  )
+    to++;
+  return { clips: all.slice(from, to).filter(isCaption), before: all[to]?.start ?? Infinity };
 }
 
 /**
@@ -235,7 +251,7 @@ function sharedOut(
   tracks: readonly ID[],
   until = Infinity,
 ): { edits: Edit[]; clips: ID[]; unsure: ID[] } {
-  const around = captionsAround(p, [...certain.keys()][0]);
+  const around = captionsAround(p, certain);
   const clips = around.clips.filter((c) => c.start < until);
   const before = Math.min(around.before, until);
   const lines = clips.map((c): CaptionLine => ({
@@ -257,12 +273,20 @@ function sharedOut(
     const c = clips[i];
     return line.start === c.start && line.end === clipEnd(c) ? [] : [{ c, line }];
   });
+  const edits = moved.map(({ c, line }): Edit => ({
+    op: 'updateClip',
+    id: c.id,
+    patch: { start: line.start, duration: line.end - line.start },
+  }));
   return {
-    edits: moved.map(({ c, line }) => ({
-      op: 'updateClip',
-      id: c.id,
-      patch: { start: line.start, duration: line.end - line.start },
-    })),
+    // Something else on their track that one was put over stays where it is.
+    edits: [
+      ...edits,
+      ...separateClips(
+        applyEdits(p, edits),
+        moved.map(({ c }) => c.id),
+      ),
+    ],
     clips: moved.map(({ c }) => c.id),
     unsure: speech.length ? moved.filter(({ line }) => line.sure < SURE).map(({ c }) => c.id) : [],
   };
@@ -327,7 +351,8 @@ export function tapAlong(
   s: TextCaptionHost,
   { track, tracks, frame = 0 }: { track: ID; tracks: readonly ID[]; frame?: number },
 ): TapAlong {
-  const taps: { id: ID; at: number }[] = [];
+  /** The captions that were tapped, where each lay, and where it is to begin. */
+  const taps: { id: ID; was: number; at: number }[] = [];
   const captions = (): Clip[] =>
     clipsOnTrack(s.store.get(), track).filter((c) => c.type === 'text' && c.text?.content.trim());
   const first = captions().find((c) => clipEnd(c) > frame)?.id;
@@ -335,7 +360,10 @@ export function tapAlong(
     const all = captions();
     const last = taps[taps.length - 1];
     if (!last) return all.find((c) => c.id === first) ?? all.find((c) => clipEnd(c) > frame) ?? null;
-    return all[all.findIndex((c) => c.id === last.id) + 1] ?? null;
+    const place = all.findIndex((c) => c.id === last.id);
+    if (place >= 0) return all[place + 1] ?? null;
+    // Somebody has removed the last one: on with what lies behind the place it had.
+    return all.find((c) => c.start >= last.was && !taps.some(({ id }) => id === c.id)) ?? null;
   };
   return {
     next,
@@ -345,7 +373,8 @@ export function tapAlong(
       const p = s.store.get();
       const heard = heardOn(s, p, tracks, 0, Infinity);
       const from = tappedAt(at, typeof heard === 'string' ? [] : heard, fpsOf(p.settings), rate);
-      taps.push({ id: caption.id, at: Math.max(from, (taps[taps.length - 1]?.at ?? -1) + 1) });
+      const least = (taps[taps.length - 1]?.at ?? -1) + 1;
+      taps.push({ id: caption.id, was: caption.start, at: Math.max(from, least) });
     },
     back: () => void taps.pop(),
     finish() {

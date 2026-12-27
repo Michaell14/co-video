@@ -387,4 +387,53 @@ describe('putting captions right', () => {
     s.store.commit([{ op: 'removeClip', id: ids[3] }]);
     expect(along.finish()).toMatchObject({ done: false });
   });
+
+  it('by tapping along goes on behind the one tapped last when somebody removes that', () => {
+    const { s, ids } = late();
+    const p = s.store.get();
+    const along = tapAlong(s, { track: p.clips[ids[0]].trackId, ...VOICE });
+    along.tap(p.clips[ids[0]].start);
+    along.tap(p.clips[ids[1]].start);
+    s.store.commit([{ op: 'removeClip', id: ids[1] }]);
+    expect(along.next()?.id).toBe(ids[2]);
+  });
+
+  it('by tapping along puts those behind a long pause where they were tapped as well', () => {
+    const { s, ids } = late();
+    const p = s.store.get();
+    const { trackId } = p.clips[ids[0]];
+    // Music plays for twenty seconds after the fourth.
+    s.store.commit(
+      ids.slice(4).map((id) => ({ op: 'updateClip', id, patch: { start: p.clips[id].start + 600 } })),
+    );
+    s.speech.of = () => [];
+    const along = tapAlong(s, { track: trackId, ...VOICE });
+    const at = ids.map((id) => s.store.get().clips[id].start + 40);
+    for (const frame of at) along.tap(frame + 6);
+    const got = along.finish();
+    expect(got.said).toBe('Put 8 captions where you tapped.');
+    expect(starts(s, ids)).toEqual(at);
+  });
+
+  it('never lie over one another, however far one is moved', () => {
+    for (const [k, by] of [
+      [4, -1000],
+      [3, 1000],
+      [7, -1100],
+      [0, 900],
+    ]) {
+      const { s, ids } = late();
+      const p = s.store.get();
+      const { trackId } = p.clips[ids[0]];
+      s.store.commit(
+        ids.slice(4).map((id) => ({ op: 'updateClip', id, patch: { start: p.clips[id].start + 600 } })),
+      );
+      const to = Math.max(0, s.store.get().clips[ids[k]].start + by);
+      expect(moveCaption(s, ids[k], to, VOICE).done).toBe(true);
+      expect(s.store.get().clips[ids[k]].start).toBe(to);
+      const all = clipsOnTrack(s.store.get(), trackId);
+      expect(all.map((c) => c.id)).toEqual(ids);
+      all.forEach((c, i) => i && expect(c.start, `${k} ${i}`).toBeGreaterThanOrEqual(clipEnd(all[i - 1])));
+    }
+  });
 });

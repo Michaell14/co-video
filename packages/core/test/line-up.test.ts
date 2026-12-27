@@ -406,6 +406,25 @@ describe('putting captions right', () => {
     expect(front).toHaveLength(made.length);
   });
 
+  it('begins where it was put, however little room is left to those before it', () => {
+    for (const to of [7, 20, 40, made[0].start - 3]) {
+      const after = shareOut(made, new Map([[7, to]]), speech, { fps: 100 });
+      sound(after);
+      expect(after[7].start).toBe(to);
+    }
+    const two = shareOut(
+      made,
+      new Map([
+        [2, 60],
+        [9, 68],
+      ]),
+      speech,
+      { fps: 100 },
+    );
+    sound(two);
+    expect([two[2].start, two[9].start]).toEqual([60, 68]);
+  });
+
   it('goes on at the usual pace where nobody is heard', () => {
     const after = shareOut(made.slice(0, 6), new Map([[2, 50_000]]), speech, { fps: 100 });
     sound(after);

@@ -608,8 +608,10 @@ function framed(made: readonly Made[], fps: number, until: number): CaptionLine[
     const read = from + Math.max(LEAST, widthOf(text) / READ);
     let end = Math.min(next, Math.max(to + 0.3, Math.min(read, to + 2)));
     if (next - end < CLOSES) end = next;
-    const start = Math.max(free, frame(from));
-    const over = Math.max(start + 1, frame(end));
+    // Those that are still to come need a frame of their own as well before `until`.
+    const most = frame(until) - (made.length - i);
+    const start = Math.max(free, Math.min(most, frame(from)));
+    const over = Math.max(start + 1, Math.min(most + 1, frame(end)));
     let last = 0;
     out.push({
       text,
@@ -686,7 +688,8 @@ export function shareOut(
   // The captions in front of the first certain one that it has been moved over begin anew as well.
   let first = points[0][0];
   while (first > 0 && lines[first - 1].start + fps * 0.3 * (points[0][0] - first + 1) > points[0][1]) first--;
-  if (first < points[0][0]) points.unshift([first, Math.min(lines[first].start, points[0][1] - 1)]);
+  const ahead = points[0][0] - first;
+  if (ahead) points.unshift([first, Math.max(0, Math.min(lines[first].start, points[0][1] - ahead))]);
 
   const out: CaptionLine[] = lines.slice(0, points[0][0]).map((l) => ({ ...l }));
   let at = points[0][1];
@@ -724,10 +727,10 @@ export function shareOut(
     out.push(...placed);
     at = Math.max(at, placed[placed.length - 1].end);
   }
-  const ahead = out[points[0][0] - 1] as CaptionLine | undefined;
-  if (ahead && ahead.end > points[0][1]) {
-    ahead.end = Math.max(ahead.start + 1, points[0][1]);
-    ahead.words = ahead.words.map((w) => Math.min(w, ahead.end - ahead.start - 1));
+  const last = out[points[0][0] - 1] as CaptionLine | undefined;
+  if (last && last.end > points[0][1]) {
+    last.end = Math.max(last.start + 1, points[0][1]);
+    last.words = last.words.map((w) => Math.min(w, last.end - last.start - 1));
   }
   return out;
 }
