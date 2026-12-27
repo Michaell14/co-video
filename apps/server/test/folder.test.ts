@@ -1,9 +1,11 @@
 /**
  * The data folder while a server is running: moved to another place, or replaced by a copy. An
- * open file goes along when its folder is moved, and a path leads to whatever is there now.
+ * open file goes along when its folder is moved, and a path leads to whatever is there now. Moved
+ * to another disk, a folder is copied there and deleted here, and the open file with it.
  */
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readdir, rename, stat } from 'node:fs/promises';
+import { cp, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
@@ -156,5 +158,82 @@ describe('a data folder that is moved while the server runs', () => {
     expect((await stat(join(dir, 'project.log'))).size).toBe(0);
     expect((await readdir(dir)).sort()).toEqual(['project.log', 'project.snapshot']);
     expect(warned).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a data folder that is moved to another disk while the server runs', () => {
+  it('leaves the document in memory until it is back', async () => {
+    const onSaveFailed = vi.fn<(err: unknown) => void>();
+    const { server, api, dataDir } = await start({ onSaveFailed, roomIdleMs: 20, autoSnapshotMs: 0 });
+    const project = await api.createProject();
+    const log = join(dataDir, 'projects', project.id, 'project.log');
+    const writes = async (): Promise<boolean> => (await stat(log)).size > 0;
+    const client = await connect(api, project, 'project').whenSynced();
+    client.map.set('first', 1);
+    await vi.waitFor(async () => expect(await writes()).toBe(true));
+    const elsewhere = join(await tempDir(), 'elsewhere');
+    await cp(dataDir, elsewhere, { recursive: true });
+    await rm(dataDir, { recursive: true });
+
+    // Written to the log that is open, this would be nowhere.
+    client.map.set('second', 2);
+    await waitFor(() => onSaveFailed.mock.calls.length > 0, 'the host to be told');
+    expect(String(onSaveFailed.mock.calls[0][0])).toMatch(
+      /The folder .* is not there any more\. Put it back\./,
+    );
+    await client.close();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    await cp(elsewhere, dataDir, { recursive: true });
+    const reader = await connect(api, project, 'project').whenSynced();
+    expect(reader.map.toJSON()).toEqual({ first: 1, second: 2 });
+    await reader.close();
+    await server.close();
+    expect(server.unsavedCount()).toBe(0);
+    expect(await read(join(dataDir, 'projects', project.id))).toEqual({ first: 1, second: 2 });
+  });
+
+  it('is not said to be saved when it never comes back', async () => {
+    const { server, api, dataDir } = await start({ autoSnapshotMs: 0 });
+    const project = await api.createProject();
+    const client = await connect(api, project, 'project').whenSynced();
+    client.map.set('first', 1);
+    const log = join(dataDir, 'projects', project.id, 'project.log');
+    await vi.waitFor(async () => expect((await stat(log)).size).toBeGreaterThan(0));
+    await rm(dataDir, { recursive: true });
+    await server.close();
+    expect(server.unsavedCount()).toBe(1);
+    expect(String(logged.mock.calls.flat())).toContain('could not persist a document on shutdown');
+    expect(existsSync(dataDir)).toBe(false);
+  });
+});
+
+describe('a disk that is away for a moment', () => {
+  it('is written to again once it is back, although the file that was open never works again', async () => {
+    const dir = await tempDir();
+    const { doc, store } = await openDoc(dir);
+    doc.getMap('test').set('before', 1);
+    await store.flush();
+    const { log } = store as unknown as { log: FileHandle };
+    const fail = (): Promise<never> =>
+      Promise.reject(Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO' }));
+    for (const what of ['appendFile', 'truncate', 'stat', 'close'] as const) {
+      vi.spyOn(log, what).mockImplementation(fail);
+    }
+
+    doc.getMap('test').set('meanwhile', 2);
+    await expect(store.flush()).rejects.toThrow('EIO');
+    expect(store.hasUnwritten).toBe(true);
+    await store.flush();
+    expect(store.hasUnwritten).toBe(false);
+    expect(await read(dir)).toEqual({ before: 1, meanwhile: 2 });
+    doc.getMap('test').set('after', 3);
+    await store.flush();
+    expect(await read(dir)).toEqual({ before: 1, meanwhile: 2, after: 3 });
+    await store.close();
+    expect(await read(dir)).toEqual({ before: 1, meanwhile: 2, after: 3 });
+    expect((await stat(join(dir, 'project.log'))).size).toBe(0);
+    vi.restoreAllMocks();
+    await log.close();
   });
 });

@@ -240,7 +240,10 @@ existing link stops working, and `identity`, or editors that know this server by
 
 Stop the server before you move the directory or put a copy in its place. If that happens while it runs,
 nothing is lost: it never makes the folder anew, goes on writing to the logs that are open wherever they
-are now, and empties a log only when it is still the file beside the snapshot it has just written. While
+are now, and empties a log only when it is still the file beside the snapshot it has just written. A move to
+another disk is a copy that is then deleted here. The server notices that its logs are gone, keeps every
+open document in memory, says so, and writes it whole once the folder is back. So put the folder back
+before you stop the server: what it cannot write anywhere by then is lost with it. While
 `projects` is missing, because it was moved or its disk is gone, every request for a project and every new
 one is answered `503`, not `404`, so that no editor takes its links for dead.
 
@@ -260,7 +263,8 @@ is damaged is never overwritten: the room refuses to load instead, and the outpu
 back from a backup, or stop the server and put a copy of the newest file under `versions/` in its place.
 Changes that cannot be written, because the disk is full, are kept in memory and tried again every second.
 Their document is not unloaded before they are on disk, also when nobody is connected to it any more; only
-the end of the server gives them up.
+the end of the server gives them up. After any other failure to write, the document is written whole and
+its log opened anew, since a file on a disk that was away for a moment may never work again.
 
 **Versions.** `POST …/versions` stores the current project document. In addition an `auto: true` version
 named "Auto-save" is taken every `AUTO_SNAPSHOT_MS` while the document has changed since the last version of

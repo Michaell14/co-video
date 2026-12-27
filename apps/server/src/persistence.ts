@@ -18,9 +18,10 @@
 import { constants } from 'node:fs';
 import { copyFile, open, stat, truncate } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import * as Y from 'yjs';
 import type { DocKind } from '@tandem/core';
+import { isFull } from './space';
 import { checkedState, withSum } from './sum';
 import { RECOUNT_AFTER_STRUCTS, measureUpdate, weigh, weightOf } from './updateSize';
 import { atomicWrite, crc32, fileSize, isNotFound, readFileIfExists } from './util';
@@ -88,6 +89,16 @@ async function isAt(handle: FileHandle, path: string): Promise<boolean> {
     if (isNotFound(err)) return false;
     throw err;
   }
+}
+
+/**
+ * Whether an open file has a name anywhere. One that was deleted takes everything that is written to
+ * it, and all of that goes when it is closed. A folder that is moved to another disk ends like this:
+ * it is copied there, and then deleted here.
+ */
+async function hasName(handle: FileHandle): Promise<boolean> {
+  // Where not even that can be asked, the disk is gone, and the next write says so.
+  return (await handle.stat().catch(() => null))?.nlink !== 0;
 }
 
 /** What is stored of a document, by the size of its files: nothing of them is read. */
@@ -210,6 +221,12 @@ export class DocStore {
   private timer: NodeJS.Timeout | undefined;
   /** When a failed write was last reported. Forgotten once a write succeeds. */
   private reportedAt = -Infinity;
+  /**
+   * The open log is of no use any more: it was deleted, or its disk went away and did not take it
+   * along when it came back. What it had since the last snapshot may be nowhere but in the document,
+   * so only a snapshot will do, and a new log beside it.
+   */
+  private logLost = false;
   /** All disk work runs through this chain, one operation at a time. */
   private chain: Promise<void> = Promise.resolve();
   private closed = false;
@@ -219,7 +236,7 @@ export class DocStore {
     private readonly snapshotPath: string,
     private readonly logPath: string,
     private log: FileHandle,
-    /** Whether this file system can tell that `log` is still the file at `logPath`. */
+    /** Whether this file system can tell that `log` is still the file at `logPath`, or any at all. */
     private readonly tellsFilesApart: boolean,
     /** Size of the snapshot file. */
     private snapshotBytes: number,
@@ -346,7 +363,7 @@ export class DocStore {
     const handle = await open(logPath, 'a');
     // Some network drives number their files anew each time they are asked. There the question
     // would be answered wrongly, and is not put.
-    const tellsFilesApart = await isAt(handle, logPath).catch(() => false);
+    const tellsFilesApart = (await isAt(handle, logPath).catch(() => false)) && (await hasName(handle));
     return new DocStore(
       doc,
       snapshotPath,
@@ -368,9 +385,9 @@ export class DocStore {
     this.schedule(FLUSH_DELAY_MS);
   }
 
-  /** Whether an update was handed over that is not on disk yet. */
+  /** Whether an update was handed over that is not on disk, or not any more. */
   get hasUnwritten(): boolean {
-    return this.pending.length > 0;
+    return this.pending.length > 0 || this.logLost;
   }
 
   /** Write everything queued so far. Resolves once it is on disk. */
@@ -391,16 +408,18 @@ export class DocStore {
     await this.enqueue(async () => {
       try {
         if (this.pending.length > 0 || this.logBytes > 0) {
+          await this.lookForLog();
           try {
             await this.compact();
           } catch (err) {
+            if (this.logLost) throw err;
             // The snapshot could not be written; the log alone still preserves everything.
             console.error(`[tandem] compaction of ${this.snapshotPath} failed, keeping the log:`, err);
             await this.appendPending();
           }
         }
       } finally {
-        await this.log.close();
+        await this.closeLog(this.log);
       }
     });
   }
@@ -417,7 +436,19 @@ export class DocStore {
     this.timer = undefined;
     this.pending = [];
     this.pendingBytes = 0;
-    await this.enqueue(() => this.log.close());
+    await this.enqueue(() => this.closeLog(this.log));
+  }
+
+  /** Let go of an open log. One that was lost may not even be closed without a complaint. */
+  private async closeLog(log: FileHandle): Promise<void> {
+    await log.close().catch((err: unknown) => {
+      if (!this.logLost) throw err;
+    });
+  }
+
+  /** Notice that the log was deleted. Asked before it is written to or relied on. */
+  private async lookForLog(): Promise<void> {
+    if (this.tellsFilesApart && !(await hasName(this.log))) this.logLost = true;
   }
 
   private enqueue(op: () => Promise<void>): Promise<void> {
@@ -452,9 +483,10 @@ export class DocStore {
   }
 
   private async writePending(): Promise<void> {
+    if (this.pending.length > 0 || this.logBytes > 0) await this.lookForLog();
     // A batch the log has no room for goes straight into a snapshot, which covers it just as well.
     const roomInLog = Math.min(this.maxLogBytes, this.maxStoredBytes - this.snapshotBytes);
-    if (this.logBytes + this.pendingBytes > roomInLog) {
+    if (this.logLost || this.logBytes + this.pendingBytes > roomInLog) {
       await this.compact();
       return;
     }
@@ -480,12 +512,30 @@ export class DocStore {
       this.pending = batch.concat(this.pending);
       this.pendingBytes += batchBytes;
       await this.log.truncate(this.logBytes).catch(() => undefined);
+      // A disk that was unplugged for a moment, or a drive in a network: the file that was open then
+      // never works again, and its folder does. Room is all that is missing on a disk that is full.
+      if (!isFull(err)) this.logLost = true;
       throw err;
+    }
+  }
+
+  private async assertFolder(): Promise<void> {
+    const dir = dirname(this.snapshotPath);
+    try {
+      await stat(dir);
+    } catch (cause) {
+      // Read by the person whose computer it is, who has moved it.
+      throw isNotFound(cause)
+        ? new Error(`The folder ${dir} is not there any more. Put it back.`, { cause })
+        : cause;
     }
   }
 
   /** Write a full snapshot, then empty the log. */
   private async compact(): Promise<void> {
+    // Tried every second while the folder is away, which is no reason to go through the whole
+    // document every second.
+    if (this.logLost) await this.assertFolder();
     // Taken synchronously, so the snapshot contains every update applied so far — including the
     // ones still queued, which therefore no longer need to reach the log. Updates that arrive
     // while we are writing are queued as usual and appended after the truncate.
@@ -506,7 +556,7 @@ export class DocStore {
     this.snapshotBytes = snapshot.byteLength;
     // The snapshot went to a path, and the log is an open file, which stays the same one when its
     // folder is moved. Emptied then, it would take from the moved project what only the log has.
-    if (this.tellsFilesApart && !(await isAt(this.log, this.logPath))) {
+    if (this.logLost || (this.tellsFilesApart && !(await isAt(this.log, this.logPath)))) {
       await this.goOnAtPath();
       return;
     }
@@ -522,11 +572,16 @@ export class DocStore {
    */
   private async goOnAtPath(): Promise<void> {
     console.warn(
-      `[tandem] ${this.logPath} is not the file it was: its folder was moved or replaced while the server was running. The document goes on here, and what was moved is left as it is`,
+      `[tandem] ${this.logPath} is not the file it was: ${
+        this.logLost
+          ? 'that was deleted while the server was running, or the disk it is on was away. The document goes on here, with everything the server knows'
+          : 'its folder was moved or replaced while the server was running. The document goes on here, and what was moved is left as it is'
+      }`,
     );
-    const moved = this.log;
+    const before = this.log;
     this.log = await open(this.logPath, 'a');
     this.logBytes = (await this.log.stat()).size;
-    await moved.close();
+    await this.closeLog(before);
+    this.logLost = false;
   }
 }
