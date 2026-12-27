@@ -124,6 +124,7 @@ import { cutPair, endsPair, neighboursPair, showPair, type Pair } from '../../st
 import { commit } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { shortcutOf, spaceOperates } from '../../state/shortcuts';
+import { areSoundAlone } from '../../state/soundAlone';
 import { lettingGo } from '../../state/takenAway';
 import { ATTRIBUTE_PARTS, useUI } from '../../state/ui';
 import { cx, isMac, openContextMenu, tip, toast, type MenuEntry } from '../../ui/core';
@@ -281,6 +282,8 @@ type Drag =
       newTrack?: { edits: Edit[]; trackId: ID };
       /** The ids that copies of the clips have in the preview and are made under, with Alt. */
       copies?: ID[];
+      /** The same for the tracks that are made for sounds whose place is taken. */
+      made?: ID[];
     }
   | {
       kind: 'trim';
@@ -484,7 +487,7 @@ interface MovePlan {
   line: number | null;
   /** Where each clip comes to lie, for the others in the project to see. */
   placements: Placement[];
-  /** A track this drag has opened, when something lands on it. */
+  /** A track that should be in view: one the drag has opened, or another than the pointer is on. */
   opened: ID | null;
 }
 
@@ -497,7 +500,10 @@ interface DropPlan {
   select?: ID[];
   hint?: DropHint;
   line?: number | null;
-  /** A track opened by this drag that holds all it would add, and so is worth scrolling to. */
+  /**
+   * A track opened by this drag that holds all it would add, and so is worth scrolling to, or the one
+   * a sound goes to for which there is no room under the pointer.
+   */
   opened?: ID;
   /** The clip whose media the dropped file takes the place of, when the drop is that. */
   replace?: ID;
@@ -982,30 +988,35 @@ export function Lanes({ lanes, height, width, live }: Props) {
     const there = clips.filter((c) => trackOf(c) === onto);
     const leads = Math.min(...there.map((c) => c.start));
     const until = Math.max(...there.map(clipEnd)) + delta;
+    const lands = { frame: leads + delta, until, onto, leaving: e.altKey ? undefined : moving };
     const s = snap(
       p,
       moving,
       clips.flatMap((c) => [c.start + delta, clipEnd(c) + delta]),
       e.shiftKey,
-      { lands: { frame: leads + delta, until, onto, leaving: e.altKey ? undefined : moving } },
+      // Sound alone goes in between nothing, but it changes places with others on its own track.
+      { lands: onto === anchor.trackId || ui().rippleMode || !areSoundAlone(p, clips) ? lands : undefined },
     );
     delta = Math.max(Math.round(delta + s.adjust), -minStart);
 
     const placements = clips.map((c) => ({ id: c.id, start: c.start + delta, trackId: trackOf(c) }));
-    const land = (on: Project): Landing =>
-      landMove(on, placements, {
+    // The copies are the same clips from one step of the pointer to the next, or every one of them
+    // would be drawn anew, and so are the tracks that are made.
+    const land = (on: Project): Landing => {
+      const landing = landMove(on, placements, {
         ...rules(e.insert),
         onto,
         begins: leads + delta,
         copy: e.altKey,
         byPicture: kind === 'video',
       });
+      return underIds(landing, (d.copies ??= []), (d.made ??= []));
+    };
     const used = extra && placements.some((m) => m.trackId === extra.trackId) ? extra : null;
-    // The copies are the same clips from one step of the pointer to the next, or every one of them
-    // would be drawn anew.
-    const landing = underIds(land(p), (d.copies ??= []));
+    const landing = land(p);
     const earliest = Math.min(...placements.map((m) => m.start));
     const by = landing.at === null ? 0 : landing.at - earliest;
+    const goes = landing.placed?.find((m) => m.id === anchor.id)?.trackId ?? onto;
     return {
       landing,
       // The lane of a new track shows for as long as the pointer is out there.
@@ -1020,8 +1031,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
             ? land(base).edits
             : landing.edits,
       line: landing.refused ? null : landing.at !== null ? landing.at : s.line,
-      placements: placements.map((m) => ({ ...m, start: m.start + by })),
-      opened: used ? used.trackId : null,
+      placements: landing.placed ?? placements.map((m) => ({ ...m, start: m.start + by })),
+      opened: used ? used.trackId : goes === onto ? null : goes,
     };
   };
 
@@ -1298,7 +1309,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
           })),
         });
         // A track the drag has opened is scrolled to as it is: there the edge leaves the lanes be.
-        return plan.opened ? 'time' : 'both';
+        return plan.opened && !p.tracks[plan.opened] ? 'time' : 'both';
       }
       case 'trim': {
         const edge = Math.round(toFrame(e.clientX) - d.grip);
@@ -2041,7 +2052,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
     const land = (load: Load): DropPlan => {
       const onto = (load.picture && target('video')) || (load.sound && target('audio')) || undefined;
       const edges = [frame, frame + load.length];
-      const s = snap(p, new Set(), edges, false, { lands: { frame, until: edges[1], onto } });
+      const lands = load.alone && !ui().rippleMode ? undefined : { frame, until: edges[1], onto };
+      const s = snap(p, new Set(), edges, false, { lands });
       frame = Math.max(0, Math.round(frame + s.adjust));
       const o = {
         ...rules(held.insert),
@@ -2053,7 +2065,10 @@ export function Lanes({ lanes, height, width, live }: Props) {
       const { mode, refused, spans, lost, orReplaces } = landing;
       if (refused) return { ...none, mode: mode ?? undefined, refused };
       const plan = placed((on) => landNew(on, load, o), s.line);
-      return { ...plan, mode: mode ?? undefined, spans, lost, orReplaces };
+      // Where a sound has no room it goes to another track, which need not be in view.
+      const goes = plan.edits.flatMap((e) => (e.op === 'addClip' ? [e.clip.trackId] : []))[0];
+      const opened = plan.opened ?? (load.alone && goes !== lane?.track.id ? goes : undefined);
+      return { ...plan, opened, mode: mode ?? undefined, spans, lost, orReplaces };
     };
     if (payload.kind === 'compound') {
       const refused = compoundRefusal(p, payload.seq, lane);
@@ -2064,6 +2079,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
         first: frames,
         picture,
         sound,
+        alone: !picture,
         place: (on, at) => {
           const r = addCompoundToTimeline(on, payload.seq, at);
           return isRefused(r) ? { edits: [], created: [] } : r;
@@ -2098,11 +2114,12 @@ export function Lanes({ lanes, height, width, live }: Props) {
     if (payload.kind === 'files') {
       // They have no length yet, so what is shown is the lane and the frame they begin at.
       const onto = lane && takes(lane, payload.types) ? target(lane.track.kind) : undefined;
-      const s = snap(p, new Set(), [frame], false, { lands: { frame, onto } });
+      const sounds = payload.types.length > 0 && payload.types.every((type) => type.startsWith('audio/'));
+      const lands = sounds && !ui().rippleMode ? undefined : { frame, onto };
+      const s = snap(p, new Set(), [frame], false, { lands });
       frame = Math.max(0, Math.round(frame + s.adjust));
       const spot: Spot = { ...rules(held.insert), seq: p.seq, frame, trackId: onto };
-      const between = filesGoBetween(p, spot);
-      const sounds = payload.types.length > 0 && payload.types.every((type) => type.startsWith('audio/'));
+      const between = filesGoBetween(p, spot, sounds);
       const refused = between ? filesRefused(p, spot, sounds) : null;
       if (refused) return { ...none, mode: NO_ROOM, refused };
       const here = !!onto && roomFor(p, spot);
@@ -2117,7 +2134,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
       return addGenerator(on, payload.type, o);
     };
     const length = lengthOf(make(p, { frame: 0 }));
-    return land({ length, first: length, picture: true, sound: false, place: make });
+    return land({ length, first: length, picture: true, sound: false, alone: false, place: make });
   };
 
   /** The library drag has left the lanes or is over: take its preview and its tracks away. */
@@ -2153,7 +2170,7 @@ export function Lanes({ lanes, height, width, live }: Props) {
     setPreview(plan.edits, plan.line ?? null);
     showMode(plan.mode ?? null, { clientX: s.x, clientY: s.y }, plan.orReplaces);
     refuseDrop(plan.refused !== undefined);
-    scroller.track(s.x, plan.opened ? null : s.y);
+    scroller.track(s.x, plan.opened && !store().tracks[plan.opened] ? null : s.y);
   };
 
   const dropped = (payload: DragPayload, x: number, y: number): boolean => {

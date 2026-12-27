@@ -287,11 +287,11 @@ function dropped(dice: Dice, store: ProjectStore, step: Step): void {
       const r = addCompoundToTimeline(on, seq, at);
       return isRefused(r) ? { edits: [], created: [] } : r;
     };
-    load = { length, first: length, picture, sound, place };
+    load = { length, first: length, picture, sound, alone: !picture, place };
   } else if (what === 'title') {
     const place: Load['place'] = (on, at) =>
       addGenerator(on, 'text', { frame: at.frame, trackId: at.videoTrackId, duration: 150 });
-    load = { length: 150, first: 150, picture: true, sound: false, place };
+    load = { length: 150, first: 150, picture: true, sound: false, alone: false, place };
   } else load = filesLoad(p, p.assets[what], dice.chance(0.3) ? [p.assets.new, p.assets.song] : []);
   const landing = landNew(p, load, { ...rules, frame, videoTrackId: on('video'), audioTrackId: on('audio') });
   step.what += `: ${landing.mode}`;

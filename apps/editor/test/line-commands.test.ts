@@ -185,7 +185,7 @@ describe('adding files at the playhead', () => {
     cmd.addAsset(SHOT);
     ui().set({ sourceAsset: SONG.id, sourceMarks: { [SONG.id]: { in: 1, out: 3, at: null } } });
     cmd.addFromSource('over');
-    expect(lane(store, 'A1')).toEqual(['shot 0-120', 'song 120-180']);
+    expect([lane(store, 'A1'), lane(store, 'A2')]).toEqual([['shot 0-120'], ['song 120-180']]);
     expect(player.frame).toBe(180);
     expect(said()).toEqual([]);
     ui().set({ sourceAsset: null, sourceMarks: {} });
@@ -216,6 +216,140 @@ describe('adding files at the playhead', () => {
     // Undo takes the clip away and the playhead back to the end there was.
     store.undo();
     expect(player.frame).toBe(60);
+  });
+});
+
+describe('a sound that is added by itself', () => {
+  /** A shot of four seconds with its sound on A1, a gap of two, and the shot again. */
+  function film(): ProjectStore {
+    const store = empty();
+    open(store);
+    cmd.addAsset(SHOT, { frame: 0 });
+    cmd.addAsset(SHOT, { frame: 180 });
+    vi.mocked(toast).mockClear();
+    return store;
+  }
+  const FILM = ['shot 0-120', 'shot 180-300'];
+  const ways: Record<string, () => void> = {
+    plus: () => cmd.addAsset(VOICE),
+    'several at once': () => cmd.addAssets([VOICE]),
+    overwrite: () => cmd.addFromSource('over'),
+    'add on top': () => cmd.addFromSource('free'),
+  };
+
+  it('does not go to the track with the sound of the film, though that is free there', () => {
+    for (const [what, add] of Object.entries(ways)) {
+      const store = film();
+      ui().set({ sourceAsset: VOICE.id, sourceMarks: {}, selection: [] });
+      // In the gap between the two shots there is room for it beside their own sound.
+      cmd.seek(120);
+      add();
+      expect([lane(store, 'V1'), lane(store, 'A1')], what).toEqual([FILM, FILM]);
+      expect(lane(store, 'A2'), what).toEqual(['voice 120-180']);
+      // The next one goes to the same track, where only sounds like it are.
+      cmd.seek(330);
+      add();
+      expect(lane(store, 'A2'), what).toEqual(['voice 120-180', 'voice 330-390']);
+      expect(tracksOf(store.get()).audio, what).toHaveLength(2);
+      ui().set({ sourceAsset: null });
+    }
+  });
+
+  it('goes to the first track of an empty project, and to that of other sounds that are linked to nothing', () => {
+    const store = empty();
+    open(store);
+    cmd.addAsset(VOICE);
+    cmd.addAsset(VOICE);
+    expect(lane(store, 'A1')).toEqual(['voice 0-60', 'voice 60-120']);
+    expect(tracksOf(store.get()).audio).toHaveLength(tracksOf(empty().get()).audio.length);
+  });
+
+  it('is a compound clip with nothing but sound in it as well', () => {
+    const store = film();
+    cmd.addAsset(VOICE, { frame: 0 });
+    const [voice] = clipsOnTrack(store.get(), tracksOf(store.get()).audio[1].id);
+    const { seq } = compound(store, [voice.id]);
+    cmd.seek(120);
+    cmd.addCompound(seq);
+    expect(lane(store, 'A1')).toEqual(FILM);
+    const [, below] = tracksOf(store.get()).audio;
+    expect(clipsOnTrack(store.get(), below.id).map((c) => [c.start, clipEnd(c)])).toEqual([
+      [0, 60],
+      [120, 180],
+    ]);
+  });
+
+  it('is not laid where nobody would hear it, nor on a track that is locked', () => {
+    for (const patch of [{ muted: true }, { locked: true }]) {
+      const store = film();
+      if (tracksOf(store.get()).audio.length < 2) store.commit(addTrack(store.get(), 'audio').edits);
+      store.commit([{ op: 'updateTrack', id: tracksOf(store.get()).audio[1].id, patch }]);
+      cmd.seek(0);
+      cmd.addAsset(VOICE);
+      expect([lane(store, 'A2'), lane(store, 'A3')]).toEqual([[], ['voice 0-60']]);
+    }
+  });
+
+  it('is pasted and duplicated beside what is there, and nothing of the film moves', () => {
+    const store = film();
+    cmd.addAsset(VOICE, { frame: 0 });
+    cmd.addAsset(VOICE, { frame: 60 });
+    const [first] = clipsOnTrack(store.get(), tracksOf(store.get()).audio[1].id);
+    ui().select([first.id]);
+    cmd.duplicate();
+    expect([lane(store, 'V1'), lane(store, 'A1')]).toEqual([FILM, FILM]);
+    expect(lane(store, 'A2')).toEqual(['voice 0-60', 'voice 60-120']);
+    expect(lane(store, 'A3')).toEqual(['voice 60-120']);
+    store.undo();
+    ui().select([first.id]);
+    cmd.copy();
+    cmd.seek(30);
+    cmd.paste();
+    expect(lane(store, 'A2')).toEqual(['voice 0-60', 'voice 60-120']);
+    expect(lane(store, 'A3')).toEqual(['voice 30-90']);
+    // Where its own track has room it goes there, and nothing is said of any of it but the copying.
+    cmd.seek(120);
+    cmd.paste();
+    expect(lane(store, 'A2')).toEqual(['voice 0-60', 'voice 60-120', 'voice 120-180']);
+    expect([lane(store, 'V1'), lane(store, 'A1')]).toEqual([FILM, FILM]);
+    expect(said()).toEqual(['Copied 1 clip']);
+  });
+
+  it('is pasted into another project off the track of its film', () => {
+    const store = film();
+    const [clip] = clipsOnTrack(store.get(), tracksOf(store.get()).audio[0].id);
+    ui().set({
+      clipboard: [
+        { ...clip, assetId: VOICE.id, name: 'voice', duration: 60, linkId: null, trackId: 'elsewhere' },
+      ],
+    });
+    cmd.seek(120);
+    cmd.paste();
+    expect([lane(store, 'A1'), lane(store, 'A2')]).toEqual([FILM, ['voice 120-180']]);
+  });
+
+  it('makes room when that is asked for: by a paste insert, and by a copy with ripple editing on', () => {
+    for (const ask of [
+      () => {
+        cmd.copy();
+        cmd.seek(60);
+        cmd.pasteInsert();
+      },
+      () => {
+        ui().set({ rippleMode: true });
+        cmd.duplicate();
+      },
+    ]) {
+      const store = film();
+      cmd.addAsset(VOICE, { frame: 0 });
+      cmd.addAsset(VOICE, { frame: 60 });
+      const [first] = clipsOnTrack(store.get(), tracksOf(store.get()).audio[1].id);
+      ui().select([first.id]);
+      ask();
+      expect(lane(store, 'A2')).toEqual(['voice 0-60', 'voice 60-120', 'voice 120-180']);
+      expect(lane(store, 'V1').at(-1)).toBe('shot 240-360');
+      ui().set({ rippleMode: false });
+    }
   });
 });
 
@@ -761,7 +895,7 @@ describe('an undo that finds the place of a clip taken', () => {
       { op: 'updateTrack', id: audio[0].id, patch: a1 },
       { op: 'updateTrack', id: audio[1].id, patch: a2 },
     ]);
-    cmd.addAsset(VOICE);
+    cmd.addAsset(VOICE, { audioTrackId: audio[0].id });
     const [voice] = clipsOnTrack(store.get(), audio[0].id);
     store.commit([{ op: 'updateClip', id: voice.id, patch: { duration: 20 } }]);
     const other = { ...voice, id: 'other', assetId: SONG.id, start: 30, linkId: null };

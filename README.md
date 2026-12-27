@@ -126,6 +126,11 @@ at the same time.
   the other of the two, and what will happen stands beside the pointer. With ripple editing on, a
   drop makes room wherever something is in its way, and the place a clip came from closes.
   `Ctrl+Shift+V` pastes and makes room
+- Unless ripple editing is on, a sound by itself, a song or a voice without its picture, never moves the
+  film and replaces nothing. Where the track under the pointer is taken, it goes to the next audio
+  track that is free, or to a new one, and shows there while it is held. The same goes for a copy of
+  it, and for one that is pasted. Sounds that are dragged to a cut between others on their own track
+  change places with them, and nothing else moves. `Ctrl` replaces what is under the pointer
 - What is put in cuts only what is in its way: the clip under it on its own track, and what is linked
   to that. Music, a title or a picture on another track that lies across the place stays whole and
   where it is, and what begins after the place moves later on every unlocked track. Music that was cut
@@ -135,7 +140,8 @@ at the same time.
 - Files are added one after another: the playhead goes to the end of what was added or pasted, and the
   viewer shows the last frame there. A sound that is added at the end goes under the film from its
   start, and the first picture goes over music that was there before it, both with a notice and
-  **Undo**; of several files the pictures go end to end and the sounds lie under them. A playhead at
+  **Undo**; of several files the pictures go end to end and the sounds lie under them. Music gets a
+  track of its own, apart from the one with the sound of the film. A playhead at
   rest can also stand past the end, up to ten minutes, to leave a gap on purpose. The timeline stays fitted to the window until you zoom, and `Shift+Z` fits it again
 - A click selects a gap between two clips and `Delete` closes it. A delete or a trim that leaves one
   in the picture says so and offers “Close gap”; with ripple editing on none is left. The switch is

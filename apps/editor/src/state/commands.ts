@@ -114,9 +114,10 @@ import {
 import { navigate } from '../App';
 import { fitPanels, windowSize } from '../features/editor/layout';
 import { importReports, type Refused } from '../features/library/importReport';
-import { filesLoad, pictureEnd, placeAssets, sorted, soundAlone } from '../features/library/pool';
+import { filesLoad, lengthOf, pictureEnd, placeAssets, sorted, soundAlone } from '../features/library/pool';
 import { shapeFor } from '../features/library/titles';
 import { keyframeTimes } from '../features/timeline/keyframes';
+import { compoundFit } from '../features/timeline/compoundDrop';
 import { landFiles, type Spot } from '../features/timeline/landing';
 import { slipOf, slippedClip, trimText, whyNoSlip } from '../features/timeline/trimLabel';
 import { selectedLayers } from '../features/viewer/selectedLayers';
@@ -175,6 +176,7 @@ import { doubtful, effectNotice, NO_CLIP_FOR_EFFECT, pictureCommands } from './p
 import { patchClips } from './props';
 import { say } from './said';
 import { sayDone } from './sayDone';
+import { placedBeside, soundTrackFor } from './soundAlone';
 import { openFile, seenPlayer, type OpenFile } from './seen';
 import {
   addPointChange,
@@ -794,14 +796,16 @@ function focusTextField(clipId: ID, tries = 12): void {
 
 /**
  * Paste the copied clips at the playhead, which then stands at their end, so that pasting again puts
- * the same after them. They overwrite what is there, and what is gone by that is said; or with
+ * the same after them. They overwrite what is there, and what is gone by that is said, except for sound
+ * alone, which goes to another track where its own is taken (see `placedBeside`); or with
  * `insert` what is there is pushed later first by as much as the clips span, and room is made on the
  * tracks they go to: the way an insert from the source monitor makes it.
  */
 function pasteClipboard(insert: boolean): void {
   editing((s, p) => {
     if (!ui().clipboard.length) return;
-    const { clips, missing } = pasteable(p, ui().clipboard, ui().clipboardFps);
+    const { clips: copied, missing } = pasteable(p, ui().clipboard, ui().clipboardFps);
+    let clips = copied;
     if (missing) {
       const what = missing === 1 ? 'One clip was' : `${missing} clips were`;
       toast(`${clips.length ? `${what} left out` : 'Nothing was pasted'}: the media is not in this project.`);
@@ -812,9 +816,20 @@ function pasteClipboard(insert: boolean): void {
     // out is said, and no room is made for it. In the project it was copied in, one that it does
     // not have has been deleted since.
     const at = frame();
-    const plain = pasteClips(p, clips, at);
+    let plain = pasteClips(p, clips, at);
     if (plain.leftOut) toast((ui().clipboardFrom === s.id ? copyNotes(plain.notes) : plain.notes).join(' '));
     if (!plain.created.length) return;
+    let made: Edit[] = [];
+    if (!insert && !ui().rippleMode && addedBy(plain).every((c) => c.type === 'audio')) {
+      const first = Math.min(...clips.map((c) => c.start));
+      const beside = placedBeside(
+        p,
+        clips.map((c) => ({ ...c, start: at + c.start - first })),
+      );
+      made = beside.made;
+      clips = clips.map((c) => ({ ...c, trackId: beside.goes.get(c.trackId) ?? c.trackId }));
+      plain = pasteClips(applyPreview(p, made), clips, at);
+    }
     const onto = addedBy(plain);
     const end = Math.max(...onto.map(clipEnd));
     const tracks = onto.map((c) => c.trackId);
@@ -831,8 +846,9 @@ function pasteClipboard(insert: boolean): void {
           onto.filter((c) => p.tracks[c.trackId]).map((c) => ({ ...c, end: clipEnd(c) })),
           { linked: ui().linkedSelection },
         );
-    const r = pasteClips(applyPreview(p, way.edits), clips, at);
-    commitEdits(s, room ? withMarkers(p, room, r.edits) : [...way.edits, ...r.edits]);
+    const before = [...made, ...way.edits];
+    const r = pasteClips(applyPreview(p, before), clips, at);
+    commitEdits(s, room ? withMarkers(p, room, r.edits) : [...before, ...r.edits]);
     cmd.sayReplaced(p, way.lost);
     ui().select(r.created);
     cmd.seek(end);
@@ -1544,7 +1560,7 @@ export const cmd = {
   },
   duplicate(): void {
     editing((s, p) => {
-      const r = duplicateClips(p, effectiveSelection(p));
+      const r = duplicateClips(p, effectiveSelection(p), ui().rippleMode);
       sayNotes(s, r.notes);
       if (!r.edits.length) return;
       commitEdits(s, withMarkers(p, r));
@@ -1939,10 +1955,17 @@ export const cmd = {
           return;
         }
       }
+      let before = room?.edits ?? [];
+      if (soundAlone(asset, opts.only) && !audioTrackId) {
+        const long = lengthOf(addAssetToTimeline(p, asset, { ...opts, frame: at }));
+        const to = soundTrackFor(p, [[at, at + long]]);
+        audioTrackId = to.trackId;
+        before = to.made;
+      }
       // Compute placement against the timeline as it will look once the gap is open.
-      const working = room ? applyPreview(p, room.edits) : p;
+      const working = before.length ? applyPreview(p, before) : p;
       const r = addAssetToTimeline(working, asset, { frame: at, ...opts, videoTrackId, audioTrackId });
-      commitEdits(s, room ? withMarkers(p, room, r.edits) : r.edits);
+      commitEdits(s, room ? withMarkers(p, room, r.edits) : [...before, ...r.edits]);
       ui().select(r.created);
       if (under) sayUnder([asset]);
       else if (opts.frame === undefined) cmd.seek(endOf(s.store.get(), r.created));
@@ -2436,12 +2459,18 @@ export const cmd = {
     at: { frame?: number; videoTrackId?: ID | null; audioTrackId?: ID | null } = {},
   ): void {
     editing((s, p) => {
-      const r = addCompoundToTimeline(p, seq, { ...at, frame: at.frame ?? frame() });
+      const start = at.frame ?? frame();
+      const { frames, picture, refused } = compoundFit(p, seq);
+      // One with nothing but sound in it goes where a sound file would.
+      const to = !refused && !picture && !at.audioTrackId && soundTrackFor(p, [[start, start + frames]]);
+      const on = to ? applyPreview(p, to.made) : p;
+      const audioTrackId = to ? to.trackId : at.audioTrackId;
+      const r = addCompoundToTimeline(on, seq, { ...at, audioTrackId, frame: start });
       if (isRefused(r)) {
         toast(r.refused, 'info');
         return;
       }
-      s.store.commit(r.edits);
+      s.store.commit([...(to ? to.made : []), ...r.edits]);
       ui().select(r.created);
       if (at.frame !== undefined || !r.created.length) return;
       cmd.seek(endOf(s.store.get(), r.created));

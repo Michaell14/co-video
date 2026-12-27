@@ -1599,7 +1599,13 @@ when it starts.
   editing on wherever something is in its way; Ctrl or ⌘ asks for the other. On the main picture track
   the beginning of every shot counts as a cut, also behind a gap; on another track only where two clips
   touch, because room is made in the whole film. `cutToSnapTo` draws what is held to a cut by its
-  beginning, unless its end is nearer to it and the gap in front has room. `state/makeWay.ts` clears what is
+  beginning, unless its end is nearer to it and the gap in front has room. Sound alone, with no picture
+  in the hand and linked to none, goes by a rule of its own (`state/soundAlone.ts`): without ripple
+  editing it makes no room in the film and replaces nothing. Where its place is taken `soundTrackFor`
+  names another track, passing over those that are locked, muted, or carry the sound of the film;
+  `changePlaces` puts pieces that are moved to a cut on their own track in another order; and Ctrl or ⌘
+  replaces. `landing.placed` says where the clips that are held come to lie then, which is what the
+  others in the project are shown. The plus, a paste and Duplicate ask the same functions. `state/makeWay.ts` clears what is
   replaced: the sound of a picture that goes is cleared with it, and `cmd.sayReplaced` names what is
   gone, with an Undo that takes back that step or nothing. Files from the computer have no length
   while they are held (the browser tells only their types), so their place is kept as a `Spot` and

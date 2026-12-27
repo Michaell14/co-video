@@ -63,6 +63,7 @@ import {
 } from '@tandem/core';
 import { crossfadesWith } from './crossfades';
 import { mainPicture } from './gaps';
+import { placedBeside } from './soundAlone';
 
 /** The ids that name a clip on a track that is not locked. A lock protects a track from every edit. */
 export function unlocked(p: Project, ids: Iterable<ID>): ID[] {
@@ -382,8 +383,11 @@ export interface Duplicated extends OpResult {
  * no longer exists is not copied, and `notes` says so; when nothing can be copied, nothing is
  * moved to make room either. Nor is anything copied where a locked track keeps the room from being
  * made (see `roomAt`).
+ *
+ * Copies of sound alone push nothing along: where there is no room behind the last of them, they go
+ * to another track (see `placedBeside`). With ripple editing on, `ripple`, they make room as well.
  */
-export function duplicateClips(p: Project, ids: ID[]): Duplicated {
+export function duplicateClips(p: Project, ids: ID[], ripple = false): Duplicated {
   const clips = unlocked(p, ids).map((id) => p.clips[id]);
   if (!clips.length) return { edits: [], created: [], spans: [], notes: [] };
   const start = Math.min(...clips.map((c) => c.start));
@@ -391,6 +395,16 @@ export function duplicateClips(p: Project, ids: ID[]): Duplicated {
   const by = end - start;
   const free = clips.every((c) => isRegionFree(p, c.trackId, c.start + by, clipEnd(c) + by));
   const tracks = clips.map((c) => c.trackId);
+  const sound = !ripple && clips.every((c) => c.type === 'audio');
+  if (!free && sound) {
+    const { goes, made } = placedBeside(
+      p,
+      clips.map((c) => ({ ...c, start: c.start + by })),
+    );
+    const beside = clips.map((c) => ({ ...c, trackId: goes.get(c.trackId) ?? c.trackId }));
+    const { edits, created, notes } = pasteClips(applyEdits(p, made), beside, end);
+    return { edits: created.length ? [...made, ...edits] : [], created, spans: [], notes: copyNotes(notes) };
+  }
   const { edits: room, refused } = free ? NOT_RIPPLED : roomAt(p, end, by, tracks);
   if (refused) return { edits: [], created: [], spans: [], notes: [refused] };
   const copies = pasteClips(room.length ? applyEdits(p, room) : p, clips, end);
