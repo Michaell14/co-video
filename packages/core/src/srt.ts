@@ -132,13 +132,31 @@ function fmt(t: number, sep: string): string {
   return `${p(h)}:${p(m)}:${p(s)}${sep}${p(r, 3)}`;
 }
 
+/** The cues as they are written: a blank line would end one for whoever reads the file, and one without words is none. */
+const written = (cues: readonly Cue[]): Cue[] =>
+  cues
+    .map((c) => ({
+      ...c,
+      text: c.text
+        .split(/\r?\n/)
+        .filter((line) => line.trim())
+        .join('\n'),
+    }))
+    .filter((c) => c.text);
+
 export function toSrt(cues: Cue[]): string {
-  return cues.map((c, i) => `${i + 1}\n${fmt(c.start, ',')} --> ${fmt(c.end, ',')}\n${c.text}\n`).join('\n');
+  return written(cues)
+    .map((c, i) => `${i + 1}\n${fmt(c.start, ',')} --> ${fmt(c.end, ',')}\n${c.text}\n`)
+    .join('\n');
 }
 
 export function toVtt(cues: Cue[]): string {
+  const safe = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return (
-    'WEBVTT\n\n' + cues.map((c) => `${fmt(c.start, '.')} --> ${fmt(c.end, '.')}\n${c.text}\n`).join('\n')
+    'WEBVTT\n\n' +
+    written(cues)
+      .map((c) => `${fmt(c.start, '.')} --> ${fmt(c.end, '.')}\n${safe(c.text)}\n`)
+      .join('\n')
   );
 }
 

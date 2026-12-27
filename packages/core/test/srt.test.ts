@@ -162,6 +162,15 @@ describe('subtitle parsing', () => {
     expect(parseSubtitles(toSrt(twice))).toEqual(twice);
   });
 
+  it('writes no blank line into a cue, and no cue without words', () => {
+    const cues = [cue('one\n\n  \ntwo'), cue('  \n', 2, 3), cue('World', 3, 4)];
+    expect(parseSubtitles(toSrt(cues))).toEqual([cue('one\ntwo'), cue('World', 3, 4)]);
+    expect(parseSubtitles(toVtt(cues))).toEqual([cue('one\ntwo'), cue('World', 3, 4)]);
+    expect(toSrt(cues)).toContain('\n\n2\n00:00:03,000');
+    const signs = [cue('a <b> & c')];
+    expect(parseSubtitles(toVtt(signs))).toEqual(signs);
+  });
+
   it('round-trips through both writers', () => {
     expect(parseSubtitles(toSrt(two))).toEqual(two);
     expect(parseSubtitles(toVtt(two))).toEqual(two);
