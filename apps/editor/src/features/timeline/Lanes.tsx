@@ -256,6 +256,8 @@ const CHIP_ICONS: Record<ChipId, typeof Film> = {
  * there. While it is being dragged the handle is where the fade ends, wherever that is.
  */
 const FADE_INSET = 12;
+/** How high the words beside the pointer are, one line of them (`.drop-mode`), in CSS pixels. */
+const TIP_HEIGHT = 18;
 /** How far from its end of the clip the handle of a fade `length` pixels long is drawn. */
 const fadeHandleAt = (length: number, dragged: boolean): number =>
   dragged ? length : Math.max(FADE_INSET, length);
@@ -653,6 +655,16 @@ export function Lanes({ lanes, height, width, live }: Props) {
   const toY = (clientY: number): number => clientY - ref.current!.getBoundingClientRect().top;
   /** The element the lanes scroll in when there are more of them than fit. */
   const body = (): HTMLElement | null => ref.current?.closest<HTMLElement>('.tl__body') ?? null;
+  /**
+   * Where the lanes are in the window, and how far down they are in view. While a step of a drag is
+   * carried out it is what it was at its beginning (`standing`): once the step has changed anything,
+   * the browser lays the whole page out anew for whoever asks.
+   */
+  const place = (): { at: DOMRect; cut: number } => ({
+    at: ref.current!.getBoundingClientRect(),
+    cut: body()?.getBoundingClientRect().bottom ?? Infinity,
+  });
+  const standing = useRef<ReturnType<typeof place> | null>(null);
   /** Take note of where the lanes stand, for when a track that was scrolled to is given up. */
   const noteScroll = () => {
     const el = body();
@@ -797,26 +809,26 @@ export function Lanes({ lanes, height, width, live }: Props) {
     { orReplaces, orInserts }: Partial<Pick<Landing, 'orReplaces' | 'orInserts'>> = {},
   ) => {
     const el = modeTip.current;
-    const r = ref.current?.getBoundingClientRect();
-    if (!el || !r) return;
+    if (!el || !ref.current) return;
     if (text === null || !at) {
       el.style.visibility = 'hidden';
       return;
     }
+    const { at: r, cut } = standing.current ?? place();
     el.textContent = text;
     delete el.dataset.limit;
     if (orReplaces || orInserts)
       el.dataset.or = `${isMac ? '⌘' : 'Ctrl'} ${orReplaces ? 'overwrites' : 'inserts'}`;
     else delete el.dataset.or;
-    // To the right of the pointer, for as long as there is room for all of it.
-    const x = Math.min(at.clientX - r.left + 14, r.width - el.offsetWidth - 4);
+    // To the right of the pointer, for as long as there is room for all of it. How wide it is (100%)
+    // is the browser's to say when it draws it, and nothing that is asked for here.
+    const x = `min(${at.clientX - r.left + 14}px, ${r.width - 4}px - 100%)`;
     // Under it, or over it where the lanes are cut off just below: on the last one in view. What comes
     // from the library has its name under the pointer, which would lie over the words.
-    const cut = body()?.getBoundingClientRect().bottom ?? Infinity;
     const { payload } = useDrag.getState();
     const under = payload && payload.kind !== 'files' ? CARRIED_BELOW : 18;
-    const y = at.clientY + under + el.offsetHeight > cut ? -8 - el.offsetHeight : under;
-    el.style.transform = `translate3d(${x}px, ${at.clientY - r.top + y}px, 0)`;
+    const y = at.clientY + under + TIP_HEIGHT > cut ? -8 - TIP_HEIGHT : under;
+    el.style.transform = `translate3d(${x}, ${at.clientY - r.top + y}px, 0)`;
     el.style.visibility = 'visible';
   };
 
@@ -1515,11 +1527,13 @@ export function Lanes({ lanes, height, width, live }: Props) {
     if (lostHold()) return;
     // Some drags write as they go, and what they write is no news to them.
     judging.current = true;
+    standing.current = place();
     try {
       const how = dragTo(at);
       if (how !== 'none') scroller.track(at.clientX, how === 'both' ? at.clientY : null);
     } finally {
       judging.current = false;
+      standing.current = null;
     }
   };
 
