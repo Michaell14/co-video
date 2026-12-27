@@ -1011,6 +1011,35 @@
   background: var(--accent);
   transition: width var(--dur-2) linear;
 }
+/* How far it is not known: a part of the line that comes and goes. */
+.progress[data-unknown] > i {
+  width: 100%;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+/* Work that takes a while (`ui/Working.tsx`), in a panel or as a notice. */
+.working {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  align-items: center;
+}
+.working__words {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.working .progress {
+  grid-column: 1;
+}
+.working .btn {
+  grid-area: 1 / 2 / span 2;
+}
+.toast--working {
+  width: 320px;
+}
+.toast--working .working {
+  flex: 1;
+}
 .empty {
   display: flex;
   flex-direction: column;

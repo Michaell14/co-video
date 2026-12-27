@@ -2553,7 +2553,9 @@ function ToastCard({
   );
 }
 
-export function ToastLayer() {
+/** The notices, and below them `staying`, for as long as whoever draws the layer gives it. */
+export function ToastLayer({ staying }: { staying?: ReactNode }) {
+  const stays = !!staying;
   const [list, setList] = useState<(Toast & { leaving?: boolean })[]>([]);
   const dismiss = useCallback((id: number) => {
     setList((l) => l.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
@@ -2577,7 +2579,7 @@ export function ToastLayer() {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = box.current;
-    if (!el || !list.length) return;
+    if (!el || !(list.length || stays)) return;
     const page = document.documentElement;
     const put = () => {
       el.removeAttribute('style');
@@ -2605,12 +2607,13 @@ export function ToastLayer() {
       unwatch();
       page.style.removeProperty('--notices');
     };
-  }, [list]);
+  }, [list, stays]);
   return createPortal(
     <div className="toasts" aria-live="polite" ref={box}>
       {list.map((t) => (
         <ToastCard key={t.id} toast={t} leaving={!!t.leaving} dismiss={dismiss} goOn={goOn} />
       ))}
+      {staying}
     </div>,
     document.body,
   );

@@ -9,7 +9,8 @@ import { SharedScreen, UntestedBrowser, useInTheWay } from './features/share/scr
 import { atStake } from './session/leaving';
 import { readRoute, type Route } from './session/links';
 import { sweepLeftovers } from './session/projects';
-import { ContextMenuLayer, ToastLayer, TooltipLayer } from './ui/core';
+import { ContextMenuLayer, TooltipLayer } from './ui/core';
+import { Notices } from './ui/Working';
 
 const Editor = lazy(() => import('./features/editor/Editor').then((m) => ({ default: m.Editor })));
 const ImportReports = lazy(() =>
@@ -115,7 +116,7 @@ export function App() {
       <GuideLayer />
       <TooltipLayer />
       <ContextMenuLayer />
-      <ToastLayer />
+      <Notices />
     </ErrorBoundary>
   );
 }

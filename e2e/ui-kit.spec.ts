@@ -2936,3 +2936,46 @@ test.describe('comments', () => {
     }
   });
 });
+
+test('work that takes a while has a notice with "Stop" that stays', async ({
+  page,
+}) => {
+  const problems = trackProblems(page);
+  await sample(page);
+  // Nothing in the editor needs it by itself: it is begun here as a command would.
+  await page.evaluate(async () => {
+    const at = '/src/state/working.ts';
+    const { work } = await import(/* @vite-ignore */ at);
+    const { session } = (window as any).tandem;
+    const w = window as any;
+    w.done = work(session, 'Listening…', (signal: AbortSignal, tell: (part: number) => void) => {
+      w.tell = tell;
+      return new Promise((resolve) => signal.addEventListener('abort', () => resolve('stopped')));
+    });
+  });
+  const notice = page.locator('.toast--working');
+  const bar = notice.getByRole('progressbar', { name: 'Listening…' });
+  await expect(bar).toBeVisible();
+  await expect(bar).not.toHaveAttribute('aria-valuenow');
+  await page.evaluate(() => (window as any).tell(0.4));
+  await expect(bar).toHaveAttribute('aria-valuenow', '40');
+  await expect(notice).toContainText('40 %');
+  // Other notices come and go beside it.
+  await page.evaluate(async () => {
+    const at = '/src/ui/core.tsx';
+    const { toast } = await import(/* @vite-ignore */ at);
+    for (let i = 0; i < 6; i++) toast(`Notice ${i}`);
+  });
+  await expect(page.locator('.toast', { hasText: 'Notice 5' })).toBeVisible();
+  await expect(notice).toBeVisible();
+  // By the keyboard, which goes back to where it was.
+  const undo = page.getByRole('button', { name: 'Undo', exact: true }).first();
+  await undo.focus();
+  await page.keyboard.press('Shift+Tab');
+  await notice.getByRole('button', { name: 'Stop' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(notice).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).done)).toBe('stopped');
+  expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('BUTTON');
+  expect(problems).toEqual([]);
+});

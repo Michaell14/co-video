@@ -456,8 +456,8 @@ export class Session {
       result === 'part' ? sayPartUnread(this, text, files) : toast(text, 'error'),
     shared: () => this.meta.shared,
   });
-  /** Aborted when the session closes, so no request outlives it. */
-  private readonly closing = new AbortController();
+  /** Aborted when the session closes, so that no request and no work somebody has asked for outlives it. */
+  readonly closing = new AbortController();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private overlapsTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly lostAssets: LostAssets;
