@@ -4,6 +4,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  addGenerator,
   addTrack,
   applyEdits,
   clipEnd,
@@ -158,6 +159,37 @@ describe('adding files at the playhead', () => {
     cmd.seek(90);
     cmd.addAsset(SHOT);
     expect(lane(store, 'V1')).toEqual(['shot 90-210']);
+  });
+
+  it('goes on after the last picture while the playhead rests at the start, and hides none', () => {
+    const store = empty();
+    const player = open(store);
+    cmd.addAssets([SHOT, MUTE]);
+    // So it stands when a project has been opened again.
+    cmd.seek(0);
+    cmd.addAsset(SHOT);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'mute 120-180', 'shot 180-300']);
+    expect(player.frame).toBe(300);
+    expect(said()).toEqual(['“shot.mp4” was added after the last picture.']);
+    cmd.seek(0);
+    cmd.addAssets([MUTE, SHOT, SONG]);
+    expect(lane(store, 'V1').slice(3)).toEqual(['mute 300-360', 'shot 360-480']);
+    expect(said().at(-1)).toBe('2 pictures were added after the last picture.');
+    // On a track above the film it goes where the playhead is, from any other frame.
+    cmd.seek(1);
+    cmd.addAsset(MUTE);
+    expect(lane(store, 'V2')).toEqual(['mute 1-61']);
+    expect(said()).toHaveLength(2);
+  });
+
+  it('goes under a title that was made before the first picture', () => {
+    const store = empty();
+    open(store);
+    store.commit(addGenerator(store.get(), 'text', { frame: 0 }).edits);
+    cmd.addAsset(SHOT);
+    const at = Object.values(store.get().clips).filter((c) => c.type !== 'audio');
+    expect(at.map((c) => c.start)).toEqual([0, 0]);
+    expect(said()).toEqual([]);
   });
 
   it('takes back that step alone', () => {

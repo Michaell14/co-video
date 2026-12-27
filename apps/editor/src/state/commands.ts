@@ -10,8 +10,10 @@ import {
   addCompoundToTimeline,
   addGenerator,
   addTrack,
+  clipAt,
   clipEnd,
   clipLabel,
+  clipsOnTrack,
   clipsUnderFrame,
   closedRange,
   COMPOUND_MISSING,
@@ -895,6 +897,25 @@ function goesUnder(p: Project): boolean {
  * sound from the start of that, and the playhead to its end, where the next picture goes.
  */
 const goesOver = (p: Project): boolean => frame() > timelineStart(p) && beginsPicture(p, frame());
+
+/**
+ * Where a picture goes that is added while the playhead stands at the very start, where it is when a
+ * project has been opened again: after the last one of the film. Files are added one after another, and
+ * one that is laid over the film from its first frame on would hide it. Null when it does not stand
+ * there, or no picture does; a title that was made first goes over the picture.
+ */
+function endOfFilm(p: Project): number | null {
+  const start = timelineStart(p);
+  const film = tracksOf(p).video.find((t) => clipsOnTrack(p, t.id).some((c) => c.type !== 'text'));
+  if (frame() !== start || !film || !clipAt(p, film.id, start)) return null;
+  return clipEnd(clipsOnTrack(p, film.id).at(-1)!);
+}
+
+const sayAfter = (pictures: number, name: string): void => {
+  cmd.sayWithUndo(
+    `${pictures === 1 ? `“${name}” was` : `${pictures} pictures were`} added after the last picture.`,
+  );
+};
 
 /** What is said when pictures were put over the sound that was there first (see `goesOver`). */
 const overNotice = (pictures: number, name: string): string =>
@@ -1946,8 +1967,10 @@ export const cmd = {
         return;
       }
       const under = opts.frame === undefined && soundAlone(asset, opts.only) && goesUnder(p);
-      const over = opts.frame === undefined && !opts.insert && !soundAlone(asset, opts.only) && goesOver(p);
-      const at = opts.frame ?? (under || over ? timelineStart(p) : frame());
+      const added = opts.frame === undefined && !opts.insert && !soundAlone(asset, opts.only);
+      const over = added && goesOver(p);
+      const after = added ? endOfFilm(p) : null;
+      const at = opts.frame ?? after ?? (under || over ? timelineStart(p) : frame());
       let room: ReturnType<typeof roomAt> | null = null;
       let { videoTrackId, audioTrackId } = opts;
       if (opts.insert) {
@@ -1980,7 +2003,9 @@ export const cmd = {
       if (under) sayUnder([asset]);
       else if (opts.frame === undefined) cmd.seek(endOf(s.store.get(), r.created));
       // One word at a time about the first picture: the shape is a question, where it lies can be seen.
-      if (!cmd.offerShapeOf(p, r.created) && over) sayOver(1, asset.name);
+      if (cmd.offerShapeOf(p, r.created)) return;
+      if (over) sayOver(1, asset.name);
+      if (after !== null) sayAfter(1, asset.name);
     });
   },
   /**
@@ -2050,7 +2075,9 @@ export const cmd = {
       const under = files.length > 0 && files.every((a) => soundAlone(a)) && goesUnder(p);
       const pictured = files.filter((a) => !soundAlone(a));
       const over = pictured.length > 0 && goesOver(p);
-      const r = placeAssets(p, files, { frame: under || over ? timelineStart(p) : frame() });
+      const behind = pictured.length > 0 ? endOfFilm(p) : null;
+      const at = behind ?? (under || over ? timelineStart(p) : frame());
+      const r = placeAssets(p, files, { frame: at });
       if (!r.created.length) return;
       s.store.commit(r.edits);
       cmd.selectAdded(p, r.created);
@@ -2061,7 +2088,9 @@ export const cmd = {
       const after = s.store.get();
       const pictures = r.created.filter((id) => after.clips[id].type !== 'audio');
       cmd.seek(endOf(after, pictures.length ? pictures : r.created));
-      if (!cmd.offerShapeOf(p, r.created) && over) sayOver(pictured.length, pictured[0].name);
+      if (cmd.offerShapeOf(p, r.created)) return;
+      if (over) sayOver(pictured.length, pictured[0].name);
+      if (behind !== null) sayAfter(pictured.length, pictured[0].name);
     });
   },
   /**
@@ -2473,8 +2502,9 @@ export const cmd = {
     at: { frame?: number; videoTrackId?: ID | null; audioTrackId?: ID | null } = {},
   ): void {
     editing((s, p) => {
-      const start = at.frame ?? frame();
       const { frames, picture, refused } = compoundFit(p, seq);
+      const after = at.frame === undefined && picture ? endOfFilm(p) : null;
+      const start = at.frame ?? after ?? frame();
       // One with nothing but sound in it goes where a sound file would.
       const to = !refused && !picture && !at.audioTrackId && soundTrackFor(p, [[start, start + frames]]);
       const on = to ? applyPreview(p, to.made) : p;
@@ -2488,6 +2518,7 @@ export const cmd = {
       ui().select(r.created);
       if (at.frame !== undefined || !r.created.length) return;
       cmd.seek(endOf(s.store.get(), r.created));
+      if (after !== null) sayAfter(1, sequenceOf(p, seq)!.name);
     });
   },
   /**
