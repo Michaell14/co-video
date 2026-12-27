@@ -132,14 +132,17 @@ describe('lining clips up by their sound', () => {
 
   it('takes the music that begins with the film along when it makes room', () => {
     const s = seat();
+    // The first shot and the song begin together, which is when an insert leaves the song where it is.
     s.store.commit([
-      { op: 'updateClip', id: 'one', patch: { start: 60 } },
+      { op: 'updateClip', id: 'one', patch: { start: 0 } },
       { op: 'addTrack', track: track('a9', 9) },
-      { op: 'addClip', clip: makeClip('audio', 'a9', { id: 'song', assetId: 'mic', duration: 900 }) },
+      { op: 'addAsset', asset: file('song.wav', 60) },
+      { op: 'addClip', clip: clip('song', 'a9', 'song.wav', 0, 900) },
     ]);
-    lineUpIn(s, { clips: ['one', 'mic'], heard: ALL });
-    expect(s.store.get().clips.song.start).toBe(540);
-    expect(s.store.get().clips.one.start).toBe(600);
+    expect(lineUpIn(s, { clips: ['one', 'mic'], heard: ALL }).said).toContain(
+      'Everything begins 20 seconds later to make room.',
+    );
+    expect(starts(s)).toMatchObject({ mic: 0, one: 600, song: 600 });
   });
 
   it('cuts off what finds no room while something is locked, and says so', () => {
