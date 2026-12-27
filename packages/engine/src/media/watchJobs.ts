@@ -1,5 +1,5 @@
 /** What a video is looked through for. It is done here, wherever that is: in a worker, in the page, in a test. */
-import { FilmLost, type Film } from './film';
+import { FilmLost, type Film, type Wanted } from './film';
 import type { Grey } from './motion';
 import { steady, type Steadied, type SteadyJob } from './steady';
 import { Follower, followWidth, type FollowBox, type FollowStep, type LostWhy } from './tracker';
@@ -65,15 +65,17 @@ function between(a: Grey, b: Grey, box: FollowBox, at: FollowStep): number {
   return sum / ((x1 - x0) * (y1 - y0));
 }
 
+/** Where it was at the second `t`, when it went evenly from `a` to `b`. */
+function onTheWay(a: FollowStep, b: FollowStep, t: number): Pick<FollowStep, 'x' | 'y' | 'size' | 'turn'> {
+  const u = a.t === b.t ? 0 : (t - a.t) / (b.t - a.t);
+  const mix = (p: number, q: number): number => p + (q - p) * u;
+  return { x: mix(a.x, b.x), y: mix(a.y, b.y), size: mix(a.size, b.size), turn: mix(a.turn, b.turn) };
+}
+
 /** Has the steps after the one at `from` go evenly from there to the last one. */
 function evenly(steps: FollowStep[], from: number): void {
   const [a, b] = [steps[from], steps[steps.length - 1]];
-  for (let i = from + 1; i < steps.length - 1; i++) {
-    const u = (steps[i].t - a.t) / (b.t - a.t);
-    const mix = (p: number, q: number): number => p + (q - p) * u;
-    const [x, y, size, turn] = [mix(a.x, b.x), mix(a.y, b.y), mix(a.size, b.size), mix(a.turn, b.turn)];
-    steps[i] = { ...steps[i], x, y, size, turn };
-  }
+  for (let i = from + 1; i < steps.length - 1; i++) steps[i] = { ...steps[i], ...onTheWay(a, b, steps[i].t) };
 }
 
 /** The steps with one for each of the frames that were `leftOut`, on the line between those round it. */
@@ -95,6 +97,53 @@ function withLeftOut(steps: readonly FollowStep[], leftOut: readonly number[]): 
     out.push(step);
   }
   return out;
+}
+
+/** So much of the box may be between where it was seen last and where the way back from later comes out. */
+const MEETS = 0.12;
+/** What was out of sight for longer than this, in seconds, is not looked for once more. */
+const GAP = 3;
+
+/**
+ * Looks once more for what was lost for a while and found again, from where it was found and the other way.
+ * Something that is lost in plain sight, as it goes fast or the picture is poor for a moment, looks more
+ * like what it is after that moment than like what it was before. Only a way that leads all through and
+ * comes out where it was seen last is believed. What was behind something has none, and stays a guess.
+ */
+async function bridge(
+  steps: FollowStep[],
+  box: FollowBox,
+  film: Film,
+  wanted: Pick<Wanted, 'width' | 'least'>,
+): Promise<void> {
+  for (let i = 1; i < steps.length; i++) {
+    if (steps[i].sure) continue;
+    const [a, start] = [steps[i - 1], i];
+    while (i < steps.length && !steps[i].sure) i++;
+    const b = steps[i];
+    if (!b || Math.abs(b.t - a.t) > GAP) continue;
+    const back: FollowStep[] = [b];
+    let follower: Follower | null = null;
+    for await (const grey of film.greys({ from: b.t, to: a.t, ...wanted })) {
+      if (!follower) {
+        const turn = (box.turn ?? 0) + b.turn;
+        follower = new Follower(grey, { x: b.x, y: b.y, w: box.w * b.size, h: box.h * b.size, turn });
+        if (follower.plain) break;
+        continue;
+      }
+      const s = follower.next(grey);
+      if (!s.sure || follower.doubt !== null) break;
+      back.push({ ...s, size: s.size * b.size, turn: s.turn + b.turn });
+    }
+    const end = back[back.length - 1];
+    const off = Math.max(Math.abs(end.x - a.x) / box.w, Math.abs(end.y - a.y) / box.h) / a.size;
+    if (Math.abs(end.t - a.t) > 1e-3 || off > MEETS) continue;
+    for (let k = start, j = back.length - 1; k < i; k++) {
+      // The frames that are left out need not be the same ones on the way back.
+      while (j > 1 && Math.abs(back[j - 1].t - a.t) < Math.abs(steps[k].t - a.t)) j--;
+      steps[k] = { t: steps[k].t, ...onTheWay(back[j], back[j - 1], steps[k].t), sure: true };
+    }
+  }
 }
 
 async function follow({ box, at, from, to }: FollowJob, film: Film, tell: Tell): Promise<Followed> {
@@ -162,6 +211,11 @@ async function follow({ box, at, from, to }: FollowJob, film: Film, tell: Tell):
     if (lost) {
       while (steps.length > 1 && !steps[steps.length - 1].sure) steps.pop();
       lost.at = steps[steps.length - 1].t;
+    }
+    try {
+      await bridge(steps, box, film, { width, least: 1 / OFTEN });
+    } catch (err) {
+      if (!(err instanceof FilmLost)) throw err;
     }
     gone += Math.abs(end - at);
     if (back) {

@@ -134,6 +134,34 @@ describe('following a thing through a film', () => {
     expect(l.r.steps[73].sure).toBe(true);
   });
 
+  it('looks for what it lost in plain sight once more from where it found it again', async () => {
+    const looking = (looks: Thing['looks']): Film =>
+      film([going((t) => ({ x: -80 + t * 3, y: 0 }), { looks })]);
+    const [one, other] = [looking(car), looking(pattern(51, { edges: 120 }))].map((f) => watched(f, 56));
+    // It turns into something else from one frame to the next, and back again little by little.
+    const share = (n: number): number => (n < 20 ? 0 : Math.max(0, 0.75 - (n - 20) * 0.03));
+    const mixed: Watched = {
+      ...one,
+      async *greys(wanted) {
+        const others = other.greys(wanted)[Symbol.asyncIterator]();
+        for await (const grey of one.greys(wanted)) {
+          const { px } = (await others.next()).value as Grey;
+          const k = share(Math.round(grey.t * FPS));
+          yield { ...grey, px: Uint8Array.from(grey.px, (v, i) => v * (1 - k) + px[i] * k) };
+        }
+      },
+    };
+    const at = (n: number) => seenAt(looking(car), n + 0.25, { x: -80 + (n + 0.25) * 3, y: 0 });
+    const box = { x: at(0).x / W, y: at(0).y / H, w: 44 / W, h: 30 / H };
+    const r = await doJob({ what: 'follow', box, at: 0, from: 0, to: 55 / FPS }, mixed, () => {});
+    expect(r.lost.after).toBeNull();
+    for (const s of r.steps) {
+      const { x, y } = at(Math.round(s.t * FPS));
+      expect(s.sure, `at ${s.t * FPS}`).toBe(true);
+      expect(Math.hypot(s.x * W - x, s.y * H - y)).toBeLessThan(3);
+    }
+  });
+
   it('ends where it was seen last when it does not come back, and does not go along with something else', async () => {
     const f = film([
       going((t) => ({ x: -90 + t * 3, y: 0 })),
