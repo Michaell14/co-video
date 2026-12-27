@@ -87,7 +87,7 @@ test.describe('in every window', () => {
         [1440, 900, 'three', 776, 436],
         [1024, 600, 'three', 360, 203],
         [911, 433, 'two', 256, 144],
-        [820, 1100, 'two', 768, 432],
+        [820, 1100, 'two', 597, 336],
         [620, 700, 'one', 522, 294],
         [683, 325, 'beside', 325, 182],
       ],
@@ -163,8 +163,19 @@ test.describe('in every window', () => {
     await start(page);
     await workspace(page, 'Audio');
     const mixer = page.getByRole('region', { name: 'Mixer' });
-    for (const button of ['Mute, A1', 'Solo, A1', 'EQ, compressor and ducking, A1'])
-      await expect(mixer.getByRole('button', { name: button, exact: true })).toBeInViewport({ ratio: 1 });
+    const whole = async () => {
+      for (const button of ['Mute, A1', 'Solo, A1', 'EQ, compressor and ducking, A1'])
+        await expect(mixer.getByRole('button', { name: button, exact: true })).toBeInViewport({ ratio: 1 });
+    };
+    await whole();
+    // Under the picture, in a window that is higher than wide, as well; and so are the wheels with their numbers.
+    await page.setViewportSize({ width: 820, height: 1100 });
+    await setUI(page, { dock: 'main' });
+    await settled(page);
+    await whole();
+    await workspace(page, 'Colour');
+    await settled(page);
+    await expect(page.locator('.wheel__read').first()).toBeInViewport({ ratio: 1 });
   });
 
   test('the row of the first steps is one line, and the panels make room for it', async ({ page }) => {

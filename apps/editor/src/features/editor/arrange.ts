@@ -64,6 +64,13 @@ const AROUND = TRANSPORT + 2 * FIT_PAD;
 /** The panel under the picture: what it begins with, and what it always keeps. */
 const UNDER = 240;
 const UNDER_MIN = 160;
+/**
+ * What it takes to see the panel of a workspace whole there, down to the numbers under the wheels and the
+ * lower row of the mixer. The picture gives up that much for it, but never more than leaves it this much of
+ * the window's height.
+ */
+const UNDER_WHOLE: Record<Workspace, number> = { edit: UNDER, color: 336, audio: 336 };
+const OVER_LEAST = 0.25;
 /** How much of the window's height a picture over a panel gets at most. */
 const OVER_PANEL = 0.42;
 /** What a panel keeps while somebody writes in it with a keyboard on the screen: a comment with its button. */
@@ -106,12 +113,15 @@ const usualTimeline = (form: Form, height: number): number =>
   px(0.2 * height + (form === 'two' ? 80 : 128), [160, 480]);
 
 /** What a viewer over the panel gets in `two`: the height a wide film needs, as far as the panel can spare it. */
-const stackedViewer = (win: Size, film: Size): number =>
-  Math.min(
+const stackedViewer = (win: Size, film: Size, ws: Workspace = 'edit'): number => {
+  const rest = win.height - TOP_BAR - 3 * GAP - usualTimeline('two', win.height);
+  return Math.min(
     ((win.width - 2 * GAP - 2 * FIT_PAD) * film.height) / film.width + AROUND,
     OVER_PANEL * win.height + AROUND,
-    win.height - TOP_BAR - 3 * GAP - usualTimeline('two', win.height) - UNDER,
+    rest - UNDER,
+    Math.max(rest - UNDER_WHOLE[ws], OVER_LEAST * win.height + AROUND),
   );
+};
 
 /** Where the panels stand. It goes by the window and the film alone: no splitter and no workspace moves them. */
 export function standsOf(win: Size, film: Size, phone: boolean, fullHeight: boolean): Stands {
@@ -203,7 +213,7 @@ export function arrange(
       const viewerMin = AROUND + PICTURE_MIN;
       const high = px(timeline, [160, Math.max(160, column - viewerMin - UNDER_MIN)]);
       const viewerRange: Range = [viewerMin, Math.max(viewerMin, column - high - UNDER_MIN)];
-      const viewer = px(own('viewer') ?? stackedViewer(win, film), viewerRange);
+      const viewer = px(own('viewer') ?? stackedViewer(win, film, ws), viewerRange);
       const limits = {
         left: none,
         right: none,

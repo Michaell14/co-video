@@ -92,6 +92,21 @@ describe('the sizes a window gives its panels', () => {
     const a = arrange('edit', win, WIDE);
     expect(a).toMatchObject({ form: 'two', stands: 'stack', viewer: 496, timeline: 300 });
     expect(picture(a, win, WIDE)).toEqual({ width: 768, height: 432 });
+    // The mixer and the wheels need more of the height than the inspector does: the picture spares it.
+    const under = (ws: Workspace, [w, h]: [number, number]) => {
+      const b = arrange(ws, { width: w, height: h }, WIDE);
+      return [
+        h - TOP_BAR - 3 * GAP - b.viewer - b.timeline,
+        picture(b, { width: w, height: h }, WIDE).height,
+      ];
+    };
+    expect([under('edit', [820, 1100]), under('color', [820, 1100]), under('audio', [820, 1100])]).toEqual([
+      [240, 432],
+      [336, 336],
+      [336, 336],
+    ]);
+    // In a lower window it keeps a quarter of the height.
+    expect(under('audio', [640, 840])[1]).toBeGreaterThanOrEqual(210);
     // Neither the workspace nor a splitter makes it jump.
     for (const ws of WORKSPACES) expect(arrange(ws, win, WIDE, { 'timeline-two': 600 }).stands).toBe('stack');
     // In a low window it would be smaller than beside the panel, and a square film gains nothing.
