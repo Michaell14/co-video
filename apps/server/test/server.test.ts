@@ -1148,6 +1148,16 @@ describe('automatic versions', () => {
     expect(kept.sort()).toEqual([...ahead.slice(3), ...after].map((version) => version.id).sort());
     // Each of them is there to be restored.
     for (const version of after) expect(existsSync(versions.binPath(id, version.id))).toBe(true);
+
+    // A list that is made anew because a part of it is damaged goes by when they were made as well.
+    const path = join(projects.dir(id), 'versions.json');
+    const [first, ...others] = JSON.parse(await readFile(path, 'utf8')) as VersionInfo[];
+    await writeFile(path, JSON.stringify([{ id: first.id }, ...others]));
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    after.push(await save(), await save());
+    expect(warned).toHaveBeenCalledTimes(1);
+    warned.mockRestore();
+    for (const version of after) expect(existsSync(versions.binPath(id, version.id))).toBe(true);
   });
 });
 

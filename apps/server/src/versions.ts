@@ -166,7 +166,11 @@ export class VersionStore {
     return index;
   }
 
-  /** What can still be read of a damaged index, and the versions it does not name, by their age. */
+  /**
+   * What can still be read of a damaged index, and the versions it does not name. Those come first,
+   * and the others stay in the order they were made in, by which the automatic ones are pruned:
+   * their dates may be from while the clock was ahead.
+   */
   private async withFound(projectId: string, versions: StoredVersion[]): Promise<StoredVersion[]> {
     const listed = new Set(versions.map((version) => version.id));
     const found: StoredVersion[] = [];
@@ -175,7 +179,7 @@ export class VersionStore {
       const createdAt = Math.round((await stat(this.binPath(projectId, id))).mtimeMs);
       found.push({ id, name: FOUND_VERSION_NAME, createdAt, author: '', auto: false });
     }
-    return [...versions, ...found].sort((a, b) => a.createdAt - b.createdAt);
+    return [...found.sort((a, b) => a.createdAt - b.createdAt), ...versions];
   }
 
   /** All versions, newest first. */
