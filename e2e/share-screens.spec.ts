@@ -108,7 +108,9 @@ test.describe('the Share dialog', () => {
     await expect(button(done, 'Copy link')).toBeFocused();
     const field = done.getByLabel('Share link');
     await expect(field).toHaveValue(/#\/p\/[\w-]+\?t=.*&by=Mia$/);
-    await expect(done).toContainText('Friends open it on a computer, in Chrome or Edge. Nothing to install.');
+    await expect(done).toContainText(
+      'Friends open it in Chrome or Edge on a computer. On a phone they can watch and comment. Nothing to install.',
+    );
     await expect(done).toContainText('while the command window is open and the computer is awake');
     // One that names localhost, as every server in these tests does.
     await expect(done).toContainText('This link only works on this computer.');

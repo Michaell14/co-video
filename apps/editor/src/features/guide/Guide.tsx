@@ -193,8 +193,8 @@ function SendTheLink() {
           Press <b>Publish and share</b>, if it asks for that.
         </>
       )}{' '}
-      Choose what your friends may do, press <b>Copy link</b> and send it to them. They open it on a computer,
-      in Chrome or Edge. They install nothing and need no account.
+      Choose what your friends may do, press <b>Copy link</b> and send it to them. They open it in Chrome or
+      Edge on a computer, or on a phone to watch and comment. They install nothing and need no account.
     </p>
   );
 }

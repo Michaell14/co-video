@@ -747,7 +747,9 @@ test.describe('the guide', () => {
     await copy.click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('#/p/');
     const friend = await guest(browser, await page.evaluate(() => navigator.clipboard.readText()));
-    says('They open it on a computer, in Chrome or Edge. They install nothing and need no account.');
+    says(
+      'They open it in Chrome or Edge on a computer, or on a phone to watch and comment. They install nothing and need no account.',
+    );
     await expect(friend.locator('.tl')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -1063,7 +1065,9 @@ test.describe('the editor without a server of its own', () => {
     // It is another project from now on, and the first steps are the same.
     expect(await idOf(page)).not.toBe(alone);
     expect(await ticked(page)).toBe('xx....');
-    says('They open it on a computer, in Chrome or Edge. They install nothing and need no account.');
+    says(
+      'They open it in Chrome or Edge on a computer, or on a phone to watch and comment. They install nothing and need no account.',
+    );
     const { page: friend } = await person(browser);
     await friend.goto(await invite(page));
     await connected(friend);
