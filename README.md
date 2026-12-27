@@ -840,10 +840,9 @@ Three ideas carry most of the weight:
   on no ramp, change what is selected and not locked: with its linked sound on a locked track the
   picture alone is turned round or retimed, nothing is said, and the two are out of step. A ramp,
   and one speed on a clip that is on a ramp, are refused there and name the track to unlock.
-- Two people who set different ramps on one clip at the very same moment end with the same clip, on
-  one of the two ramps, and its length can be the one the other ramp gave it. A linked sound that
-  starts before or after its picture can also be left where the other ramp put it, out of step with
-  the picture. A ramp set while someone else trims the head of the clip leaves the ramp with the
+- Of two people who change the speed or the ramp of one clip at the very same moment, one wins whole.
+  A linked sound that starts before or after its picture can then be left where the other's change
+  put it, out of step with the picture. A ramp set while someone else trims the head of the clip leaves the ramp with the
   trim's start and in point, at the length of one of the two. A ramp set while someone else, cut off
   at that moment, moves a split edit leaves the sound placed from where it stood before the move
   (0.86 s out of step with its picture, measured for a move of 45 frames). Picture and sound that
@@ -863,35 +862,11 @@ Three ideas carry most of the weight:
   frames). Undo of a trim of the head does not put such a sound right: measured after Ramp up and
   after Bullet it was 0.5 to 2.9 s out of step with its picture or shared no frame with it, and
   after Hero it was in step.
-- Undo and Redo put back each value of your step that nobody else has written since, and nothing
-  holds a clip's length to the ramp it is on. So once someone else has edited a clip's ramp without
-  changing its length (Custom, Add point, a point dragged), Undo of your change of speed or of your
-  shape gives the clip its old length under their ramp, and nothing is said: the clip then plays
-  more media than it held, or less (measured on a clip that held 4 s: 5 s after 125 % and their
-  Custom, 8 s after 200 %, 2 s after 50 %, 19.4 s after Bullet and their Add point; where the file
-  ends first, the picture stands on its last frame). Redo does the same the other way round when
-  someone has put the clip on a ramp, or trimmed it, between your Undo and your Redo. With ripple
-  editing the clips and markers after the clip move back with the length, so no gap opens and
-  nothing overlaps. The opposite press puts the clip right: Redo after such an Undo, Undo after such
-  a Redo. Failing that, trim its end to where its media ended; a speed or a shape set anew does not
-  do it, because it is made on the stretch the clip plays by then. A ramp that someone set at the
-  very same moment, not having seen your change, is not affected: your Undo then gives the clip its
-  whole stretch back under their ramp.
-- Four more orders of work between two people end the same way, and nothing is said: Undo of “None”
-  after someone else has taken back the speed under it (Keep pitch is then off as well); Undo of
-  your speed under someone else's shape that changed the length, followed by their Undo of the
-  shape; Undo of a shape after someone else has trimmed the clip, which takes the ramp off and
-  leaves their length at 100 %; and, on a clip that is on no ramp, Undo of a speed after someone
-  else has trimmed the clip. Each leaves the clip at a speed and a length that do not belong
-  together, so that it plays more or less media than it held (measured: a clip that held 3 to 4 s
-  playing 0.7 to 8 s of media).
-- Undo of the change that first switched Keep pitch on leaves it on under a speed or a ramp that
-  someone else has set since, and it then stays on when they take theirs back as well. Where nothing
-  else of your step is left, Undo goes on to your step before it, as for any step that someone else
-  has replaced whole, and says so; and at the very moment someone else sets a speed, that Undo still
-  switches Keep pitch off under their speed. It also switches it off, and nothing is said, where
-  between your change and theirs you had deleted the clip and taken the deletion back, or restored a
-  version and taken that back.
+- Undo and Redo pass over your change of speed or of ramp, and say so, once somebody else has
+  changed how fast the clip runs, where in its media it begins, or how long it is. Where two people
+  have worked on the speed of a clip while one of them was offline, look at the clip once both are
+  back: a trim and a speed that did not know of each other can leave it playing more of its media
+  than it held, or less.
 - A collaborator's tab that still runs a build from before speed ramps plays a clip on a ramp at
   its stored speed, and a trim made there writes an in point worked out at that speed; the ramp
   stays in the project.

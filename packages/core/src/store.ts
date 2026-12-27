@@ -791,10 +791,10 @@ const STEP_PLACES = 'tandem.places';
  */
 const STEP_SHARED = 'tandem.shared';
 /**
- * Where an undo step keeps, for each clip it switched Keep pitch on for, which value that was and
- * which values stood under the clip's speed and its ramp once the step was made (see `leavePitch`).
+ * Where an undo step keeps how each clip runs that it has given another ramp, speed or direction, as
+ * the step has left it (see `overtaken`).
  */
-const STEP_PITCH = 'tandem.pitch';
+const STEP_RUNS = 'tandem.runs';
 /** Where an undo step keeps which `OpenStep` it is, for as long as there is more to come for it. */
 const STEP_OPEN = 'tandem.open';
 /** Where an undo step keeps when it was made: one that was made, or opened, later has a greater number. */
@@ -809,12 +809,30 @@ type ValueMap = Y.Map<unknown>;
 type StepValues = Map<ValueMap, Map<string, unknown>>;
 type Place = Pick<Clip, 'start' | 'duration' | 'sourceIn'>;
 type StepPlaces = Map<ID, Place>;
-type StepPitch = Map<ValueMap, Map<string, Y.ID | null>>;
 
-/** The field that says a sound keeps its pitch at another speed. */
-const KEEP_PITCH = 'keepPitch';
-/** The fields that give a clip another speed. */
-const RETIMES = ['speed', 'ramp'] as const;
+/** The fields that say how fast a clip runs through its media, and which way. */
+const CLOCK = ['ramp', 'speed', 'reverse'] as const;
+/**
+ * How a clip runs: its clock, where in its media it begins and for how many frames. The five are one
+ * value. A length says how much of the media is played only together with the speed it was worked
+ * out for.
+ */
+const RUN = [...CLOCK, 'sourceIn', 'duration'] as const;
+type Run = Pick<Clip, (typeof RUN)[number]>;
+type StepRuns = Map<ID, Run>;
+/** What is written with every new speed and every new ramp (see `newClock`). */
+const NEW_CLOCK: ReadonlySet<string> = new Set(['ramp', 'speed', 'duration']);
+
+const isOf = (fields: readonly string[], key: string): boolean => fields.includes(key);
+const runOf = ({ ramp, speed, reverse, sourceIn, duration }: Clip): Run => ({
+  ramp,
+  speed,
+  reverse,
+  sourceIn,
+  duration,
+});
+/** The clips the step has given another clock, each with how it left it to run. */
+const stepRuns = (step: UndoStep): StepRuns | undefined => step.meta.get(STEP_RUNS) as StepRuns | undefined;
 
 /** A change of frame rate that is being written: to how many times the rate there was. */
 interface Retiming {
@@ -1191,8 +1209,6 @@ export class ProjectStore {
   private stepping = false;
   /** Values that `prepare` has pointed at what stands in for them, for one step only. */
   private readonly lent: Y.Item[] = [];
-  /** Values of the step being taken back that it leaves standing (see `leavePitch`). */
-  private readonly spared = new Set<Y.Item>();
   /**
    * The values from before the step being taken back that `prepare` has counted among the step's
    * own, so that they are not put back: what the step had replaced in an entry that has been
@@ -1288,7 +1304,6 @@ export class ProjectStore {
       {
         trackedOrigins: new Set([this.origin]),
         captureTimeout: 1e12,
-        deleteFilter: (item) => !this.spared.has(item),
       },
     );
     doc.on('afterTransaction', this.putBack);
@@ -1428,9 +1443,12 @@ export class ProjectStore {
     }
     const undoable = opts.undoable !== false;
     // A step is recorded at one frame rate (see `retime`). A gesture that is still going when
-    // the rate changes under it goes on in a step of its own.
+    // the rate changes under it goes on in a step of its own, and so does one that gives a clip
+    // another clock when somebody else has done that too (`overtaken`): taken back in one, it would
+    // bring back what the clip was before either of them and what the other has made of it.
     const step = this.undoManager.undoStack.at(-1);
-    const merge = opts.merge && step && sameRate(fpsOf(this.rate) / fpsOf(stepRate(step)));
+    const merge =
+      opts.merge && step && sameRate(fpsOf(this.rate) / fpsOf(stepRate(step))) && !this.overtaken(step);
     if (undoable && !merge) this.undoManager.stopCapturing();
     this.write(edits, undoable ? this.origin : this.systemOrigin);
   }
@@ -1975,7 +1993,12 @@ export class ProjectStore {
     this.stepping = true;
     try {
       while (!changed && from.length > 0 && !(only && dropped)) {
-        this.prepare(from[from.length - 1], type);
+        if (this.overtaken(from[from.length - 1])) {
+          from.pop();
+          dropped++;
+          continue;
+        }
+        this.prepare(from[from.length - 1]);
         // Left to itself the undo manager goes straight on to the next step when one comes to
         // nothing, and that one has not been looked at yet. So it is given one step at a time. The
         // others wait at the bottom of the other stack, where it still finds them when it asks
@@ -1990,7 +2013,6 @@ export class ProjectStore {
         } finally {
           from.splice(0, 0, ...to.splice(0, waiting.length));
           for (const item of this.lent.splice(0)) item.redone = null;
-          this.spared.clear();
         }
         if (this.stepStood) changed = true;
         else dropped++;
@@ -2003,11 +2025,38 @@ export class ProjectStore {
   }
 
   /**
+   * Whether a clip that the step has given another clock runs in another way by now than the step has
+   * left it. The step can then not be taken back or made again: of ramp, speed, direction, in point
+   * and length it would put back those that nobody else has written since, and what stands of the
+   * others was worked out for something else. The clip would play more of its media than it held, or
+   * less. So the step is passed over whole, like any that somebody else has replaced.
+   *
+   * It goes by what the clip reads as, not by who wrote it: a clip that somebody has changed and put
+   * back runs as it did. A clip that is gone holds nothing up.
+   */
+  private overtaken(step: UndoStep): boolean {
+    for (const [id, left] of stepRuns(step) ?? []) {
+      const now = this.allClips.get(id);
+      const map = this.yClips.get(id);
+      if (!now || !(map instanceof Y.Map)) continue;
+      if (!RUN.every((key) => this.sameValue(step, map, key, left[key], now[key]))) return true;
+    }
+    return false;
+  }
+
+  /** The step has given a clip another clock: note how the clip runs now. */
+  private noteRun(step: UndoStep, clip: Clip): void {
+    let runs = stepRuns(step);
+    if (!runs) step.meta.set(STEP_RUNS, (runs = new Map()));
+    runs.set(clip.id, runOf(clip));
+  }
+
+  /**
    * The last value the step has written under each key, read off the document while it still holds
    * them all: a transaction's own values are intact until the transaction is wound up. A step grows
    * with every commit of a gesture, and only what has been added since the last time is read. With
    * a value that places a clip, or says where it begins in what it shows, goes the whole place the
-   * clip is left in.
+   * clip is left in, and with one that gives it another clock the whole of how it runs.
    */
   private noteValues(step: UndoStep): void {
     let values = step.meta.get(STEP_VALUES) as StepValues | undefined;
@@ -2035,72 +2084,20 @@ export class ProjectStore {
         if (!keys) values.set(parent, (keys = new Map()));
         const last = Math.min(item.id.clock + item.length, clock + len) - item.id.clock - 1;
         keys.set(item.parentSub, item.content.getContent()[last]);
-        if (item.parentSub === KEEP_PITCH && parent._item?.parent === this.yClips) {
-          const on = item.content.getContent()[last] === true;
-          this.notePitch(step, parent, on ? Y.createID(client, item.id.clock + last) : null);
-        }
-        if (!PLACEMENT.has(item.parentSub) && item.parentSub !== 'sourceIn') continue;
         if (parent._item?.parent !== this.yClips) continue;
         const clip = this.allClips.get(parent._item.parentSub as ID);
-        if (clip)
+        if (!clip) continue;
+        if (PLACEMENT.has(item.parentSub) || item.parentSub === 'sourceIn')
           places.set(clip.id, { start: clip.start, duration: clip.duration, sourceIn: clip.sourceIn });
-      }
-    }
-    // Which speed and which ramp each clip had whose Keep pitch the step switched on, when it did
-    // so, and what the step has set them to itself since: a gesture writes them many times.
-    for (const [fields, stood] of (step.meta.get(STEP_PITCH) as StepPitch | undefined) ?? []) {
-      for (const key of RETIMES) {
-        const head = fields._map.get(key);
-        const stands = head && !head.deleted ? head.lastId : null;
-        if (!stood.has(key) || (stands && Y.isDeleted(step.insertions, stands))) stood.set(key, stands);
+        // A clip that the step has put there itself is taken away whole, whatever has become of it.
+        const runs = isOf(CLOCK, item.parentSub) || stepRuns(step)?.has(clip.id);
+        if (runs && !Y.isDeleted(step.insertions, parent._item.id)) this.noteRun(step, clip);
       }
     }
   }
 
-  /** The step has written Keep pitch of a clip: `on` is the value, when it switched it on. */
-  private notePitch(step: UndoStep, fields: ValueMap, on: Y.ID | null): void {
-    let pitch = step.meta.get(STEP_PITCH) as StepPitch | undefined;
-    if (!on) {
-      pitch?.delete(fields);
-      return;
-    }
-    if (!pitch) step.meta.set(STEP_PITCH, (pitch = new Map()));
-    pitch.set(fields, (pitch.get(fields) ?? new Map<string, Y.ID | null>()).set(KEEP_PITCH, on));
-  }
-
   /**
-   * A change of speed or of ramp switches Keep pitch on for sound that had nothing decided, and
-   * that is part of the step. Later changes of speed find it on and write nothing, so the step
-   * that first switched it on stays the only one that holds it: taken back as it stands, it would
-   * switch the pitch off under a speed or a ramp that someone else has set since, and that nobody
-   * made without it. So it is taken back only while the clip's speed and ramp are still the ones
-   * the step left (or copies of them, put back by an undo of this session). Once another stands
-   * there, Keep pitch stays on, and the value it had before the step is not put back either.
-   *
-   * Only an undo is held to this. What a redo switches off was switched off by hand.
-   */
-  private leavePitch(tr: Y.Transaction, step: UndoStep, gone: Map<ValueMap, Set<string>>): void {
-    const at = (id: Y.ID | null | undefined): Y.Item | null => {
-      const item = id ? Y.getItemCleanStart(tr, id) : null;
-      return item instanceof Y.Item ? this.latest(tr, item) : null;
-    };
-    for (const [fields, stood] of (step.meta.get(STEP_PITCH) as StepPitch | undefined) ?? []) {
-      const pitch = at(stood.get(KEEP_PITCH));
-      if (!pitch || pitch.deleted || pitch.content.getContent().at(-1) !== true) continue;
-      const since = RETIMES.some((key) => {
-        const head = fields._map.get(key);
-        if (!head || head.deleted || deepEqual(head.content.getContent().at(-1), CLIP_DEFAULTS[key]))
-          return false;
-        return at(stood.get(key)) !== head;
-      });
-      if (!since) continue;
-      this.spared.add(pitch);
-      gone.set(fields, (gone.get(fields) ?? new Set()).add(KEEP_PITCH));
-    }
-  }
-
-  /**
-   * The undo manager takes a step back by looking at what stands under each key now, and five
+   * The undo manager takes a step back by looking at what stands under each key now, and four
    * things mislead it. They are put right before it looks. And what it puts back is written by this
    * client, whoever wrote it before: the document says first that it is of the layout it takes to
    * read all of it (`sayLayout`).
@@ -2122,9 +2119,6 @@ export class ProjectStore {
    * - It finds its way from a value, and from the clip or track the value belongs to, to the copy
    *   it once restored that as, and on from there. A copy that was deleted again long ago may
    *   have been collected, and the undo manager falls over what is left of it (`unlinkCollected`).
-   * - Keep pitch that the step switched on is the step's own value still when someone else has
-   *   set the clip's speed or its ramp since, because their change found it on and wrote nothing.
-   *   An undo leaves it standing then (`leavePitch`).
    * - A value that is written whole takes the place of the settings that had keys of their own, and
    *   the step deletes these. Once somebody else has put another value there, they are settings of
    *   something that is gone: brought back, they would lie over what that person has made
@@ -2135,13 +2129,17 @@ export class ProjectStore {
    *   counted among the step's own (`takenBackSince`). And in a clip that was deleted and has come
    *   back it finds nothing written at all, and would put the old value over somebody else's.
    */
-  private prepare(step: UndoStep, type: 'undo' | 'redo'): void {
+  private prepare(step: UndoStep): void {
     const values = step.meta.get(STEP_VALUES) as StepValues | undefined;
     const setsRate = this.setsRate(step);
     /**
-     * The keys under which nothing is to be put back: the step's value is gone and nothing has
-     * come in its place, or it is one the step leaves standing (`leavePitch`).
+     * Whether `map` is that of a clip the step has given another clock. It runs as the step left it then
+     * (`overtaken`), whatever it has been in between, and what reads in it as the step's own is the
+     * step's to take back, whoever has written it.
      */
+    const runsAsLeft = (map: ValueMap): boolean =>
+      map._item?.parent === this.yClips && !!stepRuns(step)?.has(map._item.parentSub as ID);
+    /** The keys under which nothing is to be put back: the step's value is gone, and nothing has come in its place. */
     const gone = new Map<ValueMap, Set<string>>();
     /** The values that are the step's own, or stand in for one that was. */
     const stands = new Set<Y.Item>();
@@ -2166,6 +2164,8 @@ export class ProjectStore {
         // That there is no grade is never written again but by somebody who says so themselves.
         const same = (is: unknown): boolean =>
           !(is === null && isNested(key)) && this.sameValue(step, map, key, own?.get(key), is);
+        const head = (last.parent as ValueMap)._map.get(key);
+        const asLeft = runsAsLeft(map) && !!head && !head.deleted && same(head.content.getContent().at(-1));
         // On from there to the value that stands now, for as long as each one on the way reads as
         // the step's own. There can be several: what stands in for a length is written again when
         // an undo of this session puts the clip somewhere else (`atStepRate`).
@@ -2176,8 +2176,9 @@ export class ProjectStore {
             gone.set(map, (gone.get(map) ?? new Set()).add(key));
             return;
           }
-          if (setsRate || !own?.has(key) || !(next.content instanceof Y.ContentAny)) return;
-          if (!next.content.getContent().every(same)) return;
+          if (setsRate || !own?.has(key)) return;
+          const reads = next.content instanceof Y.ContentAny && next.content.getContent().every(same);
+          if (!reads && !asLeft) return;
           const copy = this.latest(tr, next);
           if (!copy) return;
           now = copy;
@@ -2186,7 +2187,6 @@ export class ProjectStore {
         stands.add(now);
         if (last !== mine) this.lent.push(last);
       });
-      if (type === 'undo') this.leavePitch(tr, step, gone);
       eachValue(tr, step.deletions, (was) => {
         this.unlinkCollected(was);
         const map = was.parent as ValueMap;
@@ -2203,14 +2203,15 @@ export class ProjectStore {
             );
         }
         // A clip that was deleted and has come back is another map, and what stands is in that one.
-        const now = holder && isOwnKey(key) ? this.mapNow(tr, was) : null;
+        const now = holder && (isOwnKey(key) || runsAsLeft(map)) ? this.mapNow(tr, was) : null;
         const head = now?._map.get(key);
         const taken = now !== map && !!head && !head.deleted && !stands.has(head);
         if (!gone.get(map)?.has(key) && !taken) {
           if (!now) return;
           const written = values?.get(map);
           if (!replacedSince(now, key, written, stands)) {
-            for (const item of this.takenBackSince(tr, was, written?.has(holderOf(key)) ?? false))
+            const known = runsAsLeft(map) || (written?.has(holderOf(key)) ?? false);
+            for (const item of this.takenBackSince(tr, was, known))
               // What the step itself has removed is to come back.
               if (!Y.isDeleted(step.deletions, item.id)) count(item, item.length);
             return;
@@ -2228,11 +2229,12 @@ export class ProjectStore {
   /**
    * The values that have been written under the key of `was` after it and taken back again. Of what
    * this session has taken back it knows. Of what somebody else has deleted it does not know
-   * whether they took it back or did not want it there. But `below` says that the step has also
-   * written what the setting is one of, that there is no grade for one, and that this still stands.
-   * Then they took it back: a single setting of a grade cannot be removed in any other way.
+   * whether they took it back or did not want it there, but for two cases, which `known` stands for. The
+   * step has also written what the setting is one of, that there is no grade for one, and this still
+   * stands: a single setting of a grade cannot be removed but by taking it back. Or the clip runs as
+   * the step has left it.
    */
-  private takenBackSince(tr: Y.Transaction, was: Y.Item, below: boolean): Y.Item[] {
+  private takenBackSince(tr: Y.Transaction, was: Y.Item, known: boolean): Y.Item[] {
     const out: Y.Item[] = [];
     // As the undo manager looks: from a value that was made again on from its copy, which is in
     // another map when the clip has been deleted and come back in between.
@@ -2240,7 +2242,7 @@ export class ProjectStore {
       const last = this.latest(tr, at);
       if (!last) break;
       at = last;
-      if (at.deleted && (below || Y.isDeleted(this.withdrawn, at.id))) out.push(at);
+      if (at.deleted && (known || Y.isDeleted(this.withdrawn, at.id))) out.push(at);
     }
     return out;
   }
@@ -2397,7 +2399,7 @@ export class ProjectStore {
 
   /**
    * The undo manager has taken a step back, or made one again, and filed that as a step of its
-   * own. It works value by value and knows nothing of what the values mean, which leaves five
+   * own. It works value by value and knows nothing of what the values mean, which leaves six
    * things to do:
    *
    * - `mend`: put back what it took away without putting anything in its place;
@@ -2405,6 +2407,7 @@ export class ProjectStore {
    *   the step has just taken away;
    * - `retime`: bring what the step wrote to the frame rate the document has by now;
    * - `keepInStep`: take a clip along that a ramp has placed by the one the step moved;
+   * - `wholeClocks`: write the ramp, the speed and the length of a clip together;
    * - `makeRoom`: move a clip that came back onto frames someone else's clip has taken since.
    *
    * All of it is written to the document like any edit, so everyone receives it, and made part of
@@ -2435,6 +2438,7 @@ export class ProjectStore {
     const rest = now / fpsOf(stepRate(filed));
     if (!sameRate(back) || !sameRate(rest)) this.retime(step, found, stepRate(filed), written);
     else this.keepInStep(step, found, written);
+    this.wholeClocks(step, written);
     this.makeRoom(step, filed, written, !sameRate(back), !sameRate(rest));
     for (const extra of stack.splice(stack.indexOf(filed) + 1)) {
       // A value the step put back and one of the above then replaced is the same value in another
@@ -2794,6 +2798,29 @@ export class ProjectStore {
   }
 
   /**
+   * A clip that has been given back another ramp or another speed has its whole clock written, as with
+   * any edit that gives it one (`newClock`). The undo manager writes what the step had changed and no
+   * more, and what the clip had never had it takes away and writes nothing: of that only a part would
+   * stand against a clock that somebody else sets at the same moment.
+   */
+  private wholeClocks(step: UndoStep, written: StepWrites): void {
+    const patches = new Map<ID, Partial<Clip>>();
+    for (const id of stepRuns(step)?.keys() ?? []) {
+      const clip = this.allClips.get(id);
+      const fields = written.clips.get(id);
+      if (!clip || !fields || fields === true) continue;
+      const clock = fields.has('ramp') || fields.has('speed');
+      const keys = RUN.filter((key) => fields.has(key) || (clock && NEW_CLOCK.has(key)));
+      if (keys.length) patches.set(id, Object.fromEntries(keys.map((key) => [key, clip[key]])));
+    }
+    if (!patches.size) return;
+    this.doc.transact(() => {
+      for (const [id, patch] of patches)
+        this.patchEntity(this.yClips, id, patch, CLIP_DEFAULTS, new Set(RUN));
+    }, this.origin);
+  }
+
+  /**
    * A clip the step placed may have come back to frames where someone else has put a clip since.
    * It gives way and goes to a free track, as a clip pasted where there is no room does.
    *
@@ -3037,6 +3064,26 @@ export class ProjectStore {
   }
 
   /**
+   * What an edit writes that gives the clip `id` another ramp or another speed: the ramp, the speed
+   * and the length, also those of the three that stay as they are. Null when it gives it neither.
+   *
+   * Of two such edits made at the same moment one then stands whole: the document gives every key
+   * that both have written to the same one of them. Were only that written which changes, a clip
+   * could end on the ramp of the one at the length that the other's speed gave it. Where the clip
+   * starts and where in its media it begins are left out. Somebody who moves it or trims its head at
+   * the same moment keeps what they have done.
+   */
+  private newClock(id: ID, patch: Partial<Clip>): Partial<Clip> | null {
+    const map = this.yClips.get(id);
+    if (!(map instanceof Y.Map)) return null;
+    const is = (key: 'ramp' | 'speed' | 'duration'): unknown =>
+      map.has(key) ? map.get(key) : (CLIP_DEFAULTS as Record<string, unknown>)[key];
+    const { ramp = is('ramp'), speed = is('speed'), duration = is('duration') } = patch;
+    if (deepEqual(ramp, is('ramp')) && deepEqual(speed, is('speed'))) return null;
+    return { ramp, speed, duration } as Partial<Clip>;
+  }
+
+  /**
    * Write the fields of `patch` that differ from what the entity holds, and those in `always`. Of a
    * nested value only the settings that differ are written.
    */
@@ -3192,16 +3239,18 @@ export class ProjectStore {
       case 'addClip':
         this.writeEntity(this.yClips, e.clip as unknown as Record<string, unknown>, CLIP_DEFAULTS);
         break;
-      case 'updateClip':
+      case 'updateClip': {
+        const clock = retiming ? null : this.newClock(e.id, e.patch);
         this.patchEntity(
           this.yClips,
           e.id,
-          e.patch,
+          { ...e.patch, ...clock },
           CLIP_DEFAULTS,
-          retiming ? PLACEMENT : undefined,
+          retiming ? PLACEMENT : clock ? NEW_CLOCK : undefined,
           retiming,
         );
         break;
+      }
       case 'removeClip':
         this.yClips.delete(e.id);
         break;
