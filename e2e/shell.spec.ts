@@ -372,6 +372,36 @@ test.describe('panel layout', () => {
   });
 });
 
+test.describe('mixer', () => {
+  test('every strip is as wide as the others, whatever its track is called', async ({ page }) => {
+    await sample(page);
+    await page.evaluate(() => {
+      const { cmd, session, ui } = (window as any).tandem;
+      cmd.addTrack('audio');
+      const tracks = (Object.values(session.store.get().tracks) as any[]).filter((t) => t.kind === 'audio');
+      const names = [
+        'Music and atmosphere of the harbour at night',
+        'Voice',
+        'Dialogue Anna lavalier take 3',
+      ];
+      session.store.commit(
+        tracks.map((t, i) => ({ op: 'updateTrack', id: t.id, patch: { name: names[i] } })),
+      );
+      ui.getState().set({ workspace: 'audio' });
+    });
+    const strips = page.locator('.strip:not(.strip--master)');
+    await expect(strips).toHaveCount(3);
+    const widths = await strips.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().width));
+    expect(new Set(widths).size).toBe(1);
+    // A name that is cut off is there in full for a pointer that rests on it, and one that is not says nothing more.
+    const name = strips.first().locator('.strip__of');
+    await name.hover();
+    await expect(page.getByRole('tooltip')).toHaveText('Music and atmosphere of the harbour at night');
+    await strips.nth(1).locator('.strip__of').hover();
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+  });
+});
+
 test.describe('top bar', () => {
   test('the project name is replaced by typing, kept by Escape and stored by Enter', async ({ page }) => {
     await localProject(page);
@@ -730,6 +760,68 @@ test.describe('library', () => {
     await standIn.evaluate((style) => (style as Element).remove());
     await expect.poll(async () => (await tabs(page)).map((t) => t.shown)).toEqual(names);
     expect((await tabs(page)).every((t) => t.inside)).toBe(true);
+  });
+
+  test('an upright file fills its tile as any other does, and shows more of its upper half', async ({
+    page,
+  }) => {
+    await localProject(page);
+    await page.evaluate(async () => {
+      const picture = async (name: string, width: number, height: number) => {
+        const canvas = Object.assign(document.createElement('canvas'), { width, height });
+        canvas.getContext('2d')!.fillRect(0, 0, width, height);
+        const blob = await new Promise<Blob>((done) => canvas.toBlob((b) => done(b!)));
+        return new File([blob], name, { type: 'image/png' });
+      };
+      await (window as any).tandem.cmd.importFiles([
+        await picture('tall.png', 540, 960),
+        await picture('wide.png', 960, 540),
+      ]);
+    });
+    await expect(page.locator('.asset__thumb img')).toHaveCount(2);
+    // They grow a little as they arrive.
+    await page
+      .locator('.pool__grid')
+      .evaluate((grid) => Promise.all(grid.getAnimations({ subtree: true }).map((a) => a.finished)));
+    const tiles = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('.asset'), (card) => {
+        const [tile, picture] = ['.asset__thumb', 'img'].map((part) =>
+          card.querySelector(part)!.getBoundingClientRect(),
+        );
+        return {
+          name: card.querySelector('.asset__name')!.textContent,
+          tile: [tile.x, tile.y, tile.width, tile.height].map(Math.round),
+          picture: [picture.x, picture.y, picture.width, picture.height].map(Math.round),
+          from: getComputedStyle(card.querySelector('img')!).objectPosition,
+        };
+      }),
+    );
+    for (const { tile, picture } of tiles) expect(picture).toEqual(tile);
+    expect(tiles[0].tile.slice(2)).toEqual(tiles[1].tile.slice(2));
+    const from = Object.fromEntries(tiles.map((t) => [t.name, t.from]));
+    expect(from).toEqual({ 'tall.png': '50% 30%', 'wide.png': '50% 50%' });
+  });
+
+  test('the ring of a tab the keyboard is on is not cut by the head it stands in', async ({ page }) => {
+    await localProject(page);
+    const media = page.getByRole('tab', { name: 'Media' });
+    await page.getByLabel('Project name').focus();
+    for (let i = 0; i < 12 && !(await media.evaluate((el) => el === document.activeElement)); i++)
+      await page.keyboard.press('Tab');
+    await page.keyboard.press('End');
+    const last = page.getByRole('tab', { name: 'Transitions' });
+    await expect(last).toBeFocused();
+    const ring = await last.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        shown: style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 1.5,
+        reaches: parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth),
+        shadow: style.boxShadow,
+      };
+    });
+    expect(ring.shown).toBe(true);
+    expect(ring.reaches).toBeLessThanOrEqual(0);
+    expect(ring.shadow).toBe('none');
   });
 
   test('every filter chip is in view, and the chosen one is quiet', async ({ page }) => {

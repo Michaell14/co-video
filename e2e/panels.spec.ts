@@ -486,18 +486,38 @@ test.describe('inspector', () => {
     await set(page, { workspace: 'audio' });
     for (const name of ['Pan, A1', 'Volume, A1']) await one('slider', name);
     await one('textbox', 'Volume, A1');
-    await expect(page.getByRole('slider', { name: 'Pan, A1' })).toHaveAttribute('aria-valuetext', 'C');
+    await expect(page.getByRole('slider', { name: 'Pan, A1' })).toHaveAttribute('aria-valuetext', 'Centre');
     // The strip's buttons show a letter and say what they do, and to which track.
-    for (const [name, shown] of [
-      ['Mute, A1', 'M'],
-      ['Solo, A1', 'S'],
-      ['EQ, compressor and ducking, A1', 'FX'],
+    for (const [name, shown, state] of [
+      ['Mute, A1', 'M', 'aria-pressed'],
+      ['Solo, A1', 'S', 'aria-pressed'],
+      ['EQ, compressor and ducking, A1', 'FX', 'aria-expanded'],
     ]) {
       await one('button', name);
       await expect(page.getByRole('button', { name, exact: true })).toHaveText(shown);
-      await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'false');
+      await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute(state, 'false');
     }
-    await page.getByRole('button', { name: 'EQ, compressor and ducking, A1' }).click();
+    const fx = page.getByRole('button', { name: 'EQ, compressor and ducking, A1' });
+    // It is lit while something behind it is at work, and says what, for who does not see that.
+    await expect(fx).toHaveAttribute('aria-description', 'All off');
+    await page.evaluate(() => {
+      const { store } = (window as any).tandem.session;
+      const track = (Object.values(store.get().tracks) as any[]).find((t) => t.kind === 'audio');
+      const patch = {
+        compressor: {
+          enabled: true,
+          threshold: -20,
+          ratio: 3,
+          attack: 0.01,
+          release: 0.2,
+          knee: 6,
+          makeup: 0,
+        },
+      };
+      store.commit([{ op: 'updateTrack', id: track.id, patch }]);
+    });
+    await expect(fx).toHaveAttribute('aria-description', 'On: compressor');
+    await fx.click();
     for (const name of ['EQ high', 'Compressor threshold', 'Compressor make-up gain'])
       await one('slider', name);
 
@@ -649,7 +669,7 @@ test.describe('inspector', () => {
     // Remove them one by one from the keyboard: the focus moves to the next, then to where
     // effects come from.
     const count = await effects.locator('.fxitem').count();
-    const remove = effects.getByRole('button', { name: 'Remove effect' });
+    const remove = effects.getByRole('button', { name: /^Remove / });
     await remove.first().focus();
     for (let left = count; left > 1; left--) {
       await page.keyboard.press('Enter');

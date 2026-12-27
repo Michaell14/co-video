@@ -494,6 +494,13 @@ interface DropPlan {
   lane?: ID;
 }
 
+/** What is said of a thing for the picture that is dropped on a sound. */
+const PICTURES_ONLY = {
+  effect: 'Effects are for pictures, and this clip is a sound.',
+  look: 'Looks are for pictures, and this clip is a sound.',
+  lut: 'LUTs are for pictures, and this clip is a sound.',
+};
+
 /** Whether files of these types belong on a lane. One of a type that nobody knows can be anything. */
 const takes = ({ track }: Lane, types: readonly string[]): boolean => {
   const known = types.filter((type) => /^(video|audio|image)\//.test(type));
@@ -1897,7 +1904,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
     // a modifier pressed there to do something to the clip instead would find no clip.
     const over = clipAt(p, committed, toFrame(x) * ui().ppf, laneY(y), ui().ppf);
     if (payload.kind === 'effect' || payload.kind === 'look') {
-      if (!over || over.type === 'audio') return none;
+      if (!over) return none;
+      if (over.type === 'audio') return { ...none, refused: PICTURES_ONLY[payload.kind] };
       return { ...none, hint: { clipId: over.id, side: 'all' } };
     }
     if (payload.kind === 'transition') {
@@ -1973,7 +1981,8 @@ export function Lanes({ lanes, height, width, live }: Props) {
     if (payload.kind === 'asset') {
       const asset = p.assets[payload.assetId];
       if (!asset || asset.kind === 'lut') {
-        return over && over.type !== 'audio' ? { ...none, hint: { clipId: over.id, side: 'all' } } : none;
+        if (over?.type === 'audio') return { ...none, refused: PICTURES_ONLY.lut };
+        return over ? { ...none, hint: { clipId: over.id, side: 'all' } } : none;
       }
       // A compound clip has no file whose place this one could take.
       if (held.alt && over && over.seqId != null) {

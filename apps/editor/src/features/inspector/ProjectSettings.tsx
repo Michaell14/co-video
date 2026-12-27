@@ -183,10 +183,9 @@ export function ProjectSettingsDialog({ onClose }: { onClose: () => void }) {
     >
       <ProjectSettingsForm full />
       <p className="form__hint">
-        Projects are resolution independent — switch between 1080p, 4K or vertical at any time. HDR modes use
-        a Rec.2020 working space; SDR media is placed at diffuse white and HDR sources keep their highlights.
-        On an SDR project the tone map applies to log, linear and HDR sources only: the finished picture is
-        not tone-mapped.
+        You can change all of this at any time: your cuts stay where they are, and the clips are fitted to the
+        new picture. In an HDR project, ordinary footage is as bright as “Diffuse white” says, and HDR footage
+        keeps its highlights. In any other project the tone map is for log, linear and HDR footage only.
       </p>
     </Dialog>
   );

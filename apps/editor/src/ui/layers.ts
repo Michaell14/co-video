@@ -372,3 +372,105 @@ export function placePopover(
     maxHeight,
   };
 }
+
+/** How far passing notices stay from the edge of the window, and from what they must not lie on. */
+const NOTICE_EDGE = 20;
+const NOTICE_GAP = 8;
+/** Narrower than this a notice is a column of single words. */
+const NOTICE_LEAST = 240;
+
+export interface NoticePlace {
+  /** The middle of the notices, from the left of the window. */
+  centre: number;
+  top?: number;
+  bottom?: number;
+  /** The most a notice may be wide there, where that is less than it may be elsewhere. */
+  maxWidth?: number;
+  /** What the things they must not lie on have to leave free at the top of the window. */
+  takes?: number;
+}
+
+/**
+ * Where the passing notices go, as large as `size` all together, so that they lie on none of the
+ * things in `keep`: an open dialog, the command palette, the report of an import. They belong at the
+ * lower edge, in the middle. Else they go beside what is there, else above it, and where there is no
+ * room at all the things move down a little and leave it at the top (`takes`).
+ */
+export function placeNotices(
+  size: { width: number; height: number },
+  viewport: { width: number; height: number },
+  keep: Box[],
+): NoticePlace {
+  const middle = viewport.width / 2;
+  const free = (centre: number, width: number, top: number): boolean =>
+    keep.every(
+      (box) =>
+        box.left >= centre + width / 2 + NOTICE_GAP ||
+        box.left + box.width <= centre - width / 2 - NOTICE_GAP ||
+        box.top >= top + size.height + NOTICE_GAP ||
+        box.top + box.height <= top - NOTICE_GAP,
+    );
+  if (free(middle, size.width, viewport.height - NOTICE_EDGE - size.height))
+    return { centre: middle, bottom: NOTICE_EDGE };
+
+  const left = Math.min(...keep.map((box) => box.left));
+  const right = Math.max(...keep.map((box) => box.left + box.width));
+  const before = left - 2 * NOTICE_GAP;
+  const after = viewport.width - right - 2 * NOTICE_GAP;
+  if (Math.max(before, after) >= NOTICE_LEAST) {
+    const centre = before > after ? left / 2 : (right + viewport.width) / 2;
+    return { centre, bottom: NOTICE_EDGE, maxWidth: Math.max(before, after) };
+  }
+
+  const top = Math.min(...keep.map((box) => box.top));
+  if (top - NOTICE_GAP - size.height >= NOTICE_GAP)
+    return { centre: middle, bottom: viewport.height - top + NOTICE_GAP };
+  return { centre: middle, top: NOTICE_GAP, takes: size.height + 2 * NOTICE_GAP };
+}
+
+const kept = new Set<HTMLElement>();
+const watching = new Set<() => void>();
+const keptChanged = () => watching.forEach((fn) => fn());
+let resized: ResizeObserver | null = null;
+
+/** Passing notices do not lie on this element for as long as it is in the page. */
+export function useKeepClear(ref: RefObject<HTMLElement | null>): void {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    resized ??= new ResizeObserver(keptChanged);
+    resized.observe(el);
+    kept.add(el);
+    keptChanged();
+    return () => {
+      resized!.unobserve(el);
+      kept.delete(el);
+      keptChanged();
+    };
+  }, [ref]);
+}
+
+/** Hear when what notices must not lie on comes, goes, or takes another size. */
+export function watchKept(fn: () => void): () => void {
+  watching.add(fn);
+  window.addEventListener('resize', fn);
+  return () => {
+    watching.delete(fn);
+    window.removeEventListener('resize', fn);
+  };
+}
+
+/** Where those things are. Something that is still opening is measured as large as it is going to be. */
+export const keptBoxes = (): Box[] =>
+  [...kept]
+    .map((el) => {
+      const rect = el.getBoundingClientRect();
+      const [width, height] = [el.offsetWidth, el.offsetHeight];
+      return {
+        left: rect.left + (rect.width - width) / 2,
+        top: rect.top + (rect.height - height) / 2,
+        width,
+        height,
+      };
+    })
+    .filter((box) => box.width > 0 && box.height > 0);

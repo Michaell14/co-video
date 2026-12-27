@@ -11,8 +11,6 @@ import {
   CopyPlus,
   CornerRightDown,
   FileWarning,
-  FlipHorizontal2,
-  FlipVertical2,
   Italic,
   Link2,
   Minus,
@@ -22,6 +20,8 @@ import {
   Sparkles,
   Trash2,
   TriangleAlert,
+  TrianglesCenterlineDashedHorizontal,
+  TrianglesCenterlineDashedVertical,
   Ungroup,
   Unlink2,
   SlidersHorizontal,
@@ -125,6 +125,7 @@ import {
   type SelectOption,
 } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
+import { panPlace } from '../audio/pan';
 import { usesText } from '../library/compounds';
 import { decodeNotice, soundLossNotice } from '../library/fault';
 import { find } from '../search/find';
@@ -825,14 +826,15 @@ function TransformSection({ clips, settings }: { clips: Clip[]; settings: Projec
           active={first.flipH}
           onClick={() => patchClips(ids, { flipH: !first.flipH })}
         >
-          <FlipHorizontal2 />
+          {/* Lucide names its icons for the line they are mirrored in, and not for the way the picture goes. */}
+          <TrianglesCenterlineDashedVertical />
         </IconButton>
         <IconButton
           label="Flip vertically"
           active={first.flipV}
           onClick={() => patchClips(ids, { flipV: !first.flipV })}
         >
-          <FlipVertical2 />
+          <TrianglesCenterlineDashedHorizontal />
         </IconButton>
       </Row>
     </Section>
@@ -1345,6 +1347,7 @@ function AudioSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
         clips={clips}
         path="pan"
         label="Pan"
+        valueText={panPlace}
         step={0.01}
         precision={2}
         defaultValue={0}
@@ -1432,6 +1435,12 @@ function EffectsSection({ clip }: { clip: Clip }) {
     // It changes nothing yet: whoever added it with the keyboard goes on at its first slider.
     if (usingKeyboard() && el.dataset.neutral) el.querySelector<HTMLElement>('.fxitem__body input')?.focus();
   }, []);
+  /** What each is called by its buttons. Of two that are of one kind, the second is `Blur 2`. */
+  const names = effects.map((fx, i) => {
+    const name = getEffectDef(fx.type)?.name ?? fx.type;
+    const before = effects.slice(0, i).filter((other) => other.type === fx.type).length;
+    return before ? `${name} ${before + 1}` : name;
+  });
   const move = (id: ID, dir: -1 | 1) =>
     patchClips(ids, (c) => {
       const list = c.effects.slice();
@@ -1492,15 +1501,20 @@ function EffectsSection({ clip }: { clip: Clip }) {
                     effects: c.effects.map((e) => (e.id === fx.id ? { ...e, enabled } : e)),
                   }))
                 }
-                label={`Enable ${def?.name ?? fx.type}`}
+                label={`Enable ${names[i]}`}
               />
               <span className="fxitem__name">{def?.name ?? fx.type}</span>
-              <IconButton small label="Move up" disabled={i === 0} onClick={() => move(fx.id, -1)}>
+              <IconButton
+                small
+                label={`Move ${names[i]} up`}
+                disabled={i === 0}
+                onClick={() => move(fx.id, -1)}
+              >
                 <ArrowUp />
               </IconButton>
               <IconButton
                 small
-                label="Move down"
+                label={`Move ${names[i]} down`}
                 disabled={i === effects.length - 1}
                 onClick={() => move(fx.id, 1)}
               >
@@ -1508,13 +1522,14 @@ function EffectsSection({ clip }: { clip: Clip }) {
               </IconButton>
               <IconButton
                 small
-                label="Remove effect"
+                className="fxitem__remove"
+                label={`Remove ${names[i]}`}
                 onClick={(e) => {
                   // The button goes with its effect. The keyboard moves on to the effect that takes
                   // its place, or to the last one, or to where effects are added from.
                   const section = e.currentTarget.closest('.section');
                   handFocus(e.currentTarget, () => {
-                    const left = section?.querySelectorAll<HTMLElement>('[aria-label="Remove effect"]');
+                    const left = section?.querySelectorAll<HTMLElement>('.fxitem__remove');
                     return (
                       left?.[Math.min(i, left.length - 1)] ??
                       section?.querySelector<HTMLElement>('[aria-label="Browse effects"]')

@@ -10,28 +10,13 @@ import { useProject } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { shortcutOf } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
-import { Kbd, MenuButton, tip } from '../../ui/core';
+import { Kbd, MenuButton, tip, whenCut } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { crumbsShown, TO_MAIN, TO_OUTSIDE } from './crumbTrail';
 import { focusClip } from './Lanes';
 
 /** Shows the whole name where the row has room for a part of it only, and nothing otherwise. */
-function whenCut(name: string) {
-  const t = tip(name, undefined, 'top');
-  const cut = (el: Element): boolean => {
-    const text = el.querySelector('.crumb__name');
-    return !!text && text.scrollWidth > text.clientWidth;
-  };
-  return {
-    ...t,
-    onPointerEnter: (e: React.PointerEvent) => {
-      if (cut(e.currentTarget)) t.onPointerEnter(e);
-    },
-    onFocusCapture: (e: React.FocusEvent) => {
-      if (cut(e.currentTarget)) t.onFocusCapture(e);
-    },
-  };
-}
+const wholeName = (name: string) => whenCut(name, 'top', '.crumb__name');
 
 /** A name of at most this many letters gives up none of them before the longer ones have. */
 const SHORT = 14;
@@ -82,7 +67,7 @@ export const Crumbs = memo(function Crumbs() {
       type="button"
       className="crumb"
       onClick={(e) => back(last - i, e.currentTarget)}
-      {...(i === 0 ? tip(TO_MAIN, undefined, 'top') : whenCut(names[i]))}
+      {...(i === 0 ? tip(TO_MAIN, undefined, 'top') : wholeName(names[i]))}
     >
       <span className="crumb__name" dir="auto">
         {names[i]}
@@ -128,7 +113,7 @@ export const Crumbs = memo(function Crumbs() {
             >
               {part.at > 0 && <ChevronRight className="crumbs__step" aria-hidden />}
               {part.at === last ? (
-                <span className="crumb crumb--current" aria-current="location" {...whenCut(names[part.at])}>
+                <span className="crumb crumb--current" aria-current="location" {...wholeName(names[part.at])}>
                   <SquareStack />
                   <span className="crumb__name" dir="auto">
                     {names[part.at]}

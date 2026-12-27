@@ -23,14 +23,18 @@ import {
   handFocus,
   isTextEntry,
   isTopLayer,
+  keptBoxes,
   layerOpen,
+  placeNotices,
   placePopover,
   placeTip,
   spendKeys,
   trapTab,
   typeAhead,
+  useKeepClear,
   useLayer,
   usingKeyboard,
+  watchKept,
   type PopoverPlace,
 } from './layers';
 import { guardTyping, whenLost } from './strayKeys';
@@ -200,6 +204,28 @@ function watchTip(anchor: Element, arrived: boolean): void {
     window.removeEventListener('keydown', onKey, true);
     window.removeEventListener('blur', hideTip);
     unwatchTip = () => {};
+  };
+}
+
+/**
+ * The same for a text that is cut off where there is no room for all of it: it shows the whole of it
+ * then, and nothing where it can all be read. `inside` finds the element that is cut in one that holds
+ * more than that.
+ */
+export function whenCut(text: string, place: 'top' | 'bottom' = 'bottom', inside?: string) {
+  const t = tip(text, undefined, place);
+  const cut = (el: Element): boolean => {
+    const of = inside ? el.querySelector(inside) : el;
+    return !!of && of.scrollWidth > of.clientWidth;
+  };
+  return {
+    ...t,
+    onPointerEnter: (e: React.PointerEvent) => {
+      if (cut(e.currentTarget)) t.onPointerEnter(e);
+    },
+    onFocusCapture: (e: React.FocusEvent) => {
+      if (cut(e.currentTarget)) t.onFocusCapture(e);
+    },
   };
 }
 
@@ -1769,6 +1795,7 @@ export function Dialog({
   const body = useRef<HTMLDivElement>(null);
   const foot = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  useKeepClear(panel);
 
   // Modal: the page behind is inert, Tab stays inside and focus returns to where it was.
   useLayer(backdrop, true, (e) => {
@@ -2048,8 +2075,42 @@ export function ToastLayer() {
       pushToast = () => {};
     };
   }, []);
+
+  // They are put where they lie on nothing a person is busy with, and again whenever that or they change.
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || !list.length) return;
+    const page = document.documentElement;
+    const put = () => {
+      el.removeAttribute('style');
+      page.style.removeProperty('--notices');
+      const place = (few: boolean) => {
+        el.toggleAttribute('data-few', few);
+        return placeNotices(
+          { width: el.offsetWidth, height: el.offsetHeight },
+          { width: window.innerWidth, height: window.innerHeight },
+          keptBoxes(),
+        );
+      };
+      // Where all of them have no room, the older ones wait until there is some.
+      let at = place(false);
+      if (at.takes) at = place(true);
+      el.style.left = `${at.centre}px`;
+      if (at.maxWidth) el.style.setProperty('--notice-width', `${at.maxWidth}px`);
+      if (at.bottom !== undefined) el.style.bottom = `${at.bottom}px`;
+      else Object.assign(el.style, { bottom: 'auto', top: `${at.top}px` });
+      if (at.takes) page.style.setProperty('--notices', `${at.takes}px`);
+    };
+    put();
+    const unwatch = watchKept(put);
+    return () => {
+      unwatch();
+      page.style.removeProperty('--notices');
+    };
+  }, [list]);
   return createPortal(
-    <div className="toasts" aria-live="polite">
+    <div className="toasts" aria-live="polite" ref={box}>
       {list.map((t) => (
         <ToastCard key={t.id} toast={t} leaving={!!t.leaving} dismiss={dismiss} goOn={goOn} />
       ))}

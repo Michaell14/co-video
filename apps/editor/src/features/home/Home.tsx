@@ -769,9 +769,7 @@ function CustomProjectDialog({
           <LabelText>Colour</LabelText>
           <Select value={color} options={COLOR_MODE_OPTIONS} onChange={setColor} />
         </Labelled>
-        <p className="form__hint">
-          Everything is resolution independent, so you can change any of this later without redoing your edit.
-        </p>
+        <p className="form__hint">You can change any of this later without redoing your edit.</p>
       </div>
     </Dialog>
   );

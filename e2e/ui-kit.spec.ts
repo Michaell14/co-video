@@ -1582,7 +1582,7 @@ test.describe('tooltips', () => {
     await select(page, 'video');
     const tooltip = page.locator('.tooltip');
     const panel = page.locator('[aria-label="Inspector"] .panel__body');
-    const remove = panel.getByRole('button', { name: 'Remove effect' }).first();
+    const remove = panel.getByRole('button', { name: /^Remove / }).first();
     await page.mouse.move(700, 300);
 
     // The clip's effect is listed further down than the panel has room for. The keyboard stands
@@ -1598,7 +1598,7 @@ test.describe('tooltips', () => {
     await page.keyboard.press('Tab');
     await expect(remove).toBeFocused();
     expect(await panel.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-    await expect(tooltip).toHaveText('Remove effect');
+    await expect(tooltip).toHaveText((await remove.getAttribute('aria-label'))!);
     await tooltip.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
     const a = (await remove.boundingBox())!;
     const b = (await tooltip.boundingBox())!;
@@ -2087,7 +2087,111 @@ test.describe('shortcut sheet and empty states', () => {
   });
 });
 
+test.describe('small marks', () => {
+  /** How far the middle of a mark is from the middle of the row it stands in. */
+  const off = (page: Page, mark: string, row: string): Promise<number[]> =>
+    page.evaluate(
+      ([mark, row]) =>
+        Array.from(document.querySelectorAll(mark)).map((el) => {
+          const middle = (e: Element) => {
+            const b = e.getBoundingClientRect();
+            return b.top + b.height / 2;
+          };
+          return Math.abs(middle(el) - middle(el.closest(row)!));
+        }),
+      [mark, row],
+    );
+
+  test('stand in the middle of their row', async ({ page }) => {
+    await sample(page);
+    await page.getByRole('button', { name: /^Sort media/ }).click();
+    const ticks = await off(page, '.menu-item__check svg', '.menu-item');
+    expect(ticks).toHaveLength(1);
+    expect(Math.max(...ticks)).toBeLessThanOrEqual(0.5);
+    await page.keyboard.press('Escape');
+    const glass = await off(page, '.lib__search svg', '.field');
+    expect(glass).toHaveLength(1);
+    expect(Math.max(...glass)).toBeLessThanOrEqual(0.5);
+    // The letters before a number as well: they are what the field is told apart by.
+    const letters = await off(page, '.insp__project .field__prefix', '.field');
+    expect(letters.length).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...letters)).toBeLessThanOrEqual(0.5);
+  });
+
+  test('show the way a picture is flipped', async ({ page }) => {
+    await sample(page);
+    await select(page, 'video');
+    // The two halves of the icon lie beside each other where left and right change places, and
+    // over each other where up and down do.
+    const halves = (name: string) =>
+      page.getByRole('button', { name, exact: true }).evaluate((button) => {
+        const boxes = Array.from(button.querySelectorAll('path'), (path) => path.getBBox())
+          .filter((b) => b.width > 4 && b.height > 4)
+          .map((b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 }));
+        return { apart: Math.abs(boxes[0].x - boxes[1].x), over: Math.abs(boxes[0].y - boxes[1].y) };
+      });
+    const across = await halves('Flip horizontally');
+    expect(across.apart).toBeGreaterThan(8);
+    expect(across.over).toBeLessThan(1);
+    const upright = await halves('Flip vertically');
+    expect(upright.over).toBeGreaterThan(8);
+    expect(upright.apart).toBeLessThan(1);
+  });
+});
+
 test.describe('toasts', () => {
+  test('lie on no dialog and not on the palette, however little room there is', async ({ page }) => {
+    await sample(page);
+    const overlaps = () =>
+      page.evaluate(() => {
+        const notices = Array.from(document.querySelectorAll('.toast'), (el) => el.getBoundingClientRect());
+        const open = document.querySelector('.dialog, .palette')!.getBoundingClientRect();
+        const seen = notices.filter((n) => n.height > 0);
+        return {
+          seen: seen.length,
+          over: seen.filter(
+            (n) => n.left < open.right && n.right > open.left && n.top < open.bottom && n.bottom > open.top,
+          ).length,
+          inside: seen.every(
+            (n) => n.left >= 0 && n.right <= innerWidth && n.top >= 0 && n.bottom <= innerHeight,
+          ),
+          whole: open.top >= 0 && open.bottom <= innerHeight,
+        };
+      });
+    for (const [width, height] of [
+      [390, 664],
+      [1024, 600],
+      [1366, 650],
+    ]) {
+      await page.setViewportSize({ width, height });
+      for (const dialog of ['project', 'palette', 'export']) {
+        await page.evaluate(() => {
+          const { ui, cmd } = (window as any).tandem;
+          ui.getState().select(Object.keys((window as any).tandem.session.store.get().clips).slice(0, 2));
+          cmd.copy();
+        });
+        await expect(page.locator('.toast', { hasText: 'Copied' }).last()).toBeVisible();
+        await page.evaluate((dialog) => (window as any).tandem.ui.getState().set({ dialog }), dialog);
+        await expect(page.locator('.dialog, .palette')).toBeVisible();
+        // What it holds may still be on its way, and make it higher.
+        await expect.poll(overlaps, `${dialog} at ${width}`).toMatchObject({
+          over: 0,
+          inside: true,
+          whole: true,
+        });
+        expect((await overlaps()).seen).toBeGreaterThan(0);
+        await page.evaluate(() => (window as any).tandem.ui.getState().set({ dialog: null }));
+        await expect(page.locator('.dialog, .palette')).toHaveCount(0);
+      }
+    }
+    // With nothing open they are where they always were.
+    await expect
+      .poll(() =>
+        page.evaluate(() => innerHeight - document.querySelector('.toasts')!.getBoundingClientRect().bottom),
+      )
+      .toBe(20);
+  });
+
   test('fade out before they are taken away', async ({ page }) => {
     await sample(page);
     await select(page, 'video');

@@ -415,6 +415,8 @@ export interface NumericRowProps {
   slider?: boolean;
   /** Slider fill origin for bipolar controls. */
   origin?: number;
+  /** The slider's value as it is read out, where the bare number would say too little. */
+  valueText?: (value: number) => string;
   /** Limits of the number where it may go beyond the slider's `min` and `max`. */
   numberRange?: [number, number];
   animatable?: boolean;
@@ -436,6 +438,7 @@ export function NumericRow({
   defaultValue,
   slider,
   origin,
+  valueText,
   numberRange,
   animatable = true,
 }: NumericRowProps) {
@@ -463,6 +466,7 @@ export function NumericRow({
             onStart={beginGesture}
             defaultValue={defaultValue}
             origin={origin}
+            valueText={valueText}
           />
         )}
         <KeyframeNav clip={first} path={path} />

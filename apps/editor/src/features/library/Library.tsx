@@ -871,7 +871,7 @@ function AssetCard({
       }}
     >
       <div className="asset__cell" role="gridcell">
-        <div className="asset__thumb">
+        <div className={cx('asset__thumb', asset.height > asset.width && 'asset__thumb--tall')}>
           {asset.thumb ? <img src={asset.thumb} alt="" draggable={false} /> : <Icon />}
           {asset.duration > 0 && <span className="asset__dur mono">{formatClock(asset.duration)}</span>}
           <span className="asset__status">

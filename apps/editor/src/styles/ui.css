@@ -278,14 +278,13 @@
   flex: none;
 }
 .field__prefix {
+  /* What stands in it, a letter or an icon, is in the middle of the field. */
+  display: grid;
+  place-items: center;
   padding: 0 0 0 7px;
   color: var(--fg-3-raised);
   font-size: var(--text-xs);
   flex: none;
-}
-/* An icon stands in the middle of its field, and not on the line of a text that is not there. */
-.field__prefix > svg {
-  display: block;
 }
 
 .num {
@@ -496,9 +495,14 @@
   font-size: var(--text-sm);
   font-weight: 500;
   color: var(--fg-3-raised);
-  transition: color var(--dur-1) ease;
+  transition:
+    color var(--dur-1) ease,
+    transform var(--dur-1) ease;
   flex: 1;
   white-space: nowrap;
+}
+.seg__item:active {
+  transform: scale(0.97);
 }
 .seg__item:hover {
   color: var(--fg-2);
@@ -611,6 +615,9 @@
 }
 .menu-item__check,
 .menu-item__icon {
+  /* The mark is in the middle of its row, and not on the line of a text that is not there. */
+  display: grid;
+  place-items: center;
   width: 14px;
   flex: none;
 }
@@ -658,7 +665,7 @@
   z-index: 800;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: calc(24px + var(--notices, 0px)) 24px 24px;
   background: rgba(4, 4, 6, 0.62);
   backdrop-filter: blur(6px);
   animation: fade-in var(--dur-2) ease;
@@ -671,7 +678,8 @@
 }
 .dialog {
   width: min(520px, 100%);
-  max-height: calc(100vh - 48px);
+  /* `--notices` is there while a passing notice has nowhere else to go than above the dialog. */
+  max-height: calc(100vh - 48px - var(--notices, 0px));
   display: flex;
   flex-direction: column;
   border-radius: var(--r-xl);
@@ -761,13 +769,17 @@
   transform: translateX(-50%);
   pointer-events: none;
 }
+/* The two that came last, where there is no room for more beside an open dialog. */
+.toasts[data-few] > .toast:nth-last-child(n + 3) {
+  display: none;
+}
 /* Icon and action sit on the first line of the message, however many lines it runs to. */
 .toast {
   pointer-events: auto;
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  max-width: min(560px, 90vw);
+  max-width: min(560px, 90vw, var(--notice-width, 100vw));
   padding: 10px 12px;
   border-radius: var(--r-lg);
   background: var(--bg-5);

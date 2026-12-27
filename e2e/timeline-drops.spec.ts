@@ -771,6 +771,28 @@ test.describe('what the hand does on the timeline', () => {
     expect((await clipsOn(page, 'V1')).filter((c) => c.transIn || c.transOut)).toHaveLength(1);
   });
 
+  test('an effect and a look held over a sound say that they are for pictures', async ({ page }) => {
+    await threeShots(page);
+    const [first] = await clipsOn(page, 'A1');
+    for (const [tab, name, said] of [
+      ['Effects', 'Vignette', 'Effects are for pictures, and this clip is a sound.'],
+      ['Looks', 'Teal', 'Looks are for pictures, and this clip is a sound.'],
+    ]) {
+      await page.getByRole('tab', { name: tab }).click();
+      const tile = page.locator('.fx', { hasText: name }).first();
+      await tile.scrollIntoViewIfNeeded();
+      const from = (await tile.boundingBox())!;
+      const [x, y] = await at(page, first.start + 40, 'A1');
+      await dragTo(page, [from.x + from.width / 2, from.y + 20], [x, y], 14);
+      // What is carried shows it before it is let go.
+      await expect(page.locator('.drag-ghost')).toHaveAttribute('data-refused', 'true');
+      await page.mouse.up();
+      await expect(page.locator('.toast', { hasText: said })).toBeVisible();
+    }
+    expect((await clipsOn(page, 'A1')).every((c) => c.effects.length === 0)).toBe(true);
+    expect((await clipsOn(page, 'V1')).every((c) => c.effects.length === 0)).toBe(true);
+  });
+
   test('a shot that is cut where its sound has not begun keeps the sound with the piece it is under', async ({
     page,
   }) => {

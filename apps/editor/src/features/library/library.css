@@ -127,7 +127,11 @@
   white-space: nowrap;
   transition:
     background var(--dur-1) ease,
-    color var(--dur-1) ease;
+    color var(--dur-1) ease,
+    transform var(--dur-1) ease;
+}
+.chip:active {
+  transform: scale(0.97);
 }
 .chip:hover {
   background: var(--bg-5);
@@ -237,10 +241,18 @@
 .asset[data-offline='true'] .asset__thumb img {
   filter: grayscale(1) brightness(0.5);
 }
+/* As large as the tile, whatever its own shape: in the flow, an upright picture made its row of the
+   grid as high as itself and was shown from the top. */
 .asset__thumb img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+/* Of an upright picture the tile has room for a third. Faces are above the middle. */
+.asset__thumb--tall img {
+  object-position: 50% 30%;
 }
 .asset__thumb > svg {
   width: 22px;

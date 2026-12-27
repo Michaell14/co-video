@@ -74,6 +74,7 @@ import {
   Slider,
   TextField,
   tip,
+  whenCut,
   Button,
   cx,
   hideTip,
@@ -1091,7 +1092,6 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
   const update = (patch: Partial<Track>) => commit([{ op: 'updateTrack', id: t.id, patch }]);
   const label = lane.label;
   const resize = useRef<{ y: number; h: number } | null>(null);
-  const nameTip = tip(t.name);
   const name = useRef<HTMLSpanElement>(null);
   /**
    * The name is a stop for Tab: the header is too narrow to show all of it. A name the keyboard is
@@ -1115,13 +1115,6 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
     const el = name.current;
     if (el && (el === document.activeElement || el.matches(':hover'))) hideTip();
   }, [t.name]);
-  /** Shows the whole name, where the header is too narrow for it, and nothing otherwise. */
-  const whenCut =
-    <E extends React.SyntheticEvent>(show: (e: E) => void) =>
-    (e: E) => {
-      if (e.currentTarget.scrollWidth > e.currentTarget.clientWidth) show(e);
-    };
-
   // Live level meter for audio tracks.
   useEffect(() => {
     if (t.kind !== 'audio' || !player) return;
@@ -1218,9 +1211,7 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight }: TrackHeader
             tabIndex={stop ? 0 : undefined}
             onBlur={measure}
             onDoubleClick={() => session.canEdit && setRenaming(t.name || label)}
-            {...nameTip}
-            onPointerEnter={whenCut(nameTip.onPointerEnter)}
-            onFocusCapture={whenCut(nameTip.onFocusCapture)}
+            {...whenCut(t.name)}
           >
             {t.name}
           </span>

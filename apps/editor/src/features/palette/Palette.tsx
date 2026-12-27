@@ -6,7 +6,7 @@ import { useProject } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { COMMANDS, type Command } from '../../state/shortcuts';
 import { cx, Dialog, Kbd } from '../../ui/core';
-import { useLayer } from '../../ui/layers';
+import { useKeepClear, useLayer } from '../../ui/layers';
 import { TEXT_PRESETS } from '../library/titles';
 import { find, type Findable } from '../search/find';
 import { asCommand, asEffect, asLook, asTitle, asTransition, noMatch } from '../search/things';
@@ -35,7 +35,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const backdropRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
   const listRef = useRef<HTMLDivElement>(null);
   const listId = useId();
   const optionId = (item: Item) => `${listId}${item.id}`;
@@ -111,6 +113,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   // The palette owns the keyboard from the moment it opens, wherever focus happens to be: every
   // key is either one of its own or text for the search field, and none reaches the editor's
   // shortcuts behind it.
+  useKeepClear(panelRef);
   useLayer(backdropRef, true, (e) => {
     e.stopPropagation();
     // Enter and the arrows belong to the input method while it is composing.
@@ -136,7 +139,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       className="palette-backdrop"
       onPointerDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+      <div ref={panelRef} className="palette" role="dialog" aria-modal="true" aria-label="Command palette">
         <div className="palette__input">
           <Search />
           {/* Focus stays in the field while the arrow keys walk the list: the field says which

@@ -139,7 +139,7 @@ export function MasterStrip({
           className={cx('strip__btn', open && 'strip__btn--open')}
           data-opens="master"
           aria-label="Loudness and limiter"
-          aria-pressed={open}
+          aria-expanded={open}
           onClick={onOpen}
           {...tip('Loudness and limiter')}
         >

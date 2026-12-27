@@ -195,13 +195,13 @@ test.describe('a control that is used before its panel has been drawn again', ()
     expect((await clip(page)).text.stroke).toMatchObject({ enabled: false, color: '#ff0000' });
 
     // The order of the effects: they switch both off, and one is moved here.
-    await expect(page.getByRole('button', { name: 'Move down' }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Move .+ down$/ }).first()).toBeVisible();
     await page.evaluate(() => {
       const { store } = (window as any).tandem.session;
       const [c] = Object.values(store.get().clips) as any[];
       const effects = c.effects.map((e: any) => ({ ...e, enabled: false }));
       store.commit([{ op: 'updateClip', id: c.id, patch: { effects } }]);
-      (window as any).__press('[aria-label="Move down"]:not(:disabled)', 'click');
+      (window as any).__press('[aria-label^="Move"][aria-label$="down"]:not(:disabled)', 'click');
     });
     expect((await clip(page)).effects.map((e: any) => [e.id, e.enabled])).toEqual([
       ['two', false],

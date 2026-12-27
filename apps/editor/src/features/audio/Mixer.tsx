@@ -14,20 +14,17 @@ import { useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { ducks } from '../../state/ducking';
 import { beginGesture, commit } from '../../state/props';
 import { useUI, type MixerDrawer, type SeqLevel } from '../../state/ui';
-import { cx, Slider, tip } from '../../ui/core';
+import { cx, Slider, tip, whenCut } from '../../ui/core';
 import { usingKeyboard } from '../../ui/layers';
 import { heardInside } from '../timeline/compoundLook';
 import type { Levels } from '../timeline/levels';
 import { Meter } from './LevelMeter';
 import { MasterDrawer } from './MasterDrawer';
 import { LimiterNote, MasterStrip } from './MasterStrip';
+import { panMark, panPlace } from './pan';
 import { TrackDrawer } from './TrackDrawer';
 import { TrackVolume } from './TrackVolume';
 import './mixer.css';
-
-/** A pan position as the strip shows it: `C`, `L20`, `R100`. */
-const panText = (pan: number): string =>
-  pan === 0 ? 'C' : pan < 0 ? `L${Math.round(-pan * 100)}` : `R${Math.round(pan * 100)}`;
 
 /**
  * What becomes outside of the sound of the open compound clip, where nothing does: `silent`, the
@@ -158,12 +155,19 @@ function Strip({
   const name = t.name || label;
   const update = (patch: Partial<Track>, merge = false) =>
     commit([{ op: 'updateTrack', id: t.id, patch }], merge);
+  // The button of the drawer is lit while something in it is at work, and says what that is.
+  const works = [t.eq?.enabled && 'EQ', t.compressor?.enabled && 'compressor', ducks(t) && 'ducking'].filter(
+    (name) => !!name,
+  );
+  const atWork = works.length ? `On: ${works.join(', ')}` : 'All off';
   const level = useCallback((levels: Levels) => [levels.tracks[t.id] ?? 0], [t.id]);
   return (
     <div className="strip" data-muted={t.muted} data-readonly={readOnly || undefined}>
       <div className="strip__name">
         <span className="th__tag mono">{label}</span>
-        <span>{t.name}</span>
+        <span className="strip__of" {...whenCut(t.name)}>
+          {t.name}
+        </span>
       </div>
       <div className="strip__pan" inert={readOnly}>
         <Slider
@@ -175,9 +179,11 @@ function Strip({
           onStart={beginGesture}
           onChange={(pan) => update({ pan: Math.round(pan * 100) / 100 }, true)}
           ariaLabel={`Pan, ${name}`}
-          valueText={panText}
+          valueText={panPlace}
         />
-        <span className="mono">{panText(t.pan)}</span>
+        <span className="mono" aria-hidden>
+          {panMark(t.pan)}
+        </span>
       </div>
       <TrackVolume track={t} name={name} meter={<Meter channels={1} pick={level} />} readOnly={readOnly} />
       <div className="strip__btns">
@@ -203,14 +209,11 @@ function Strip({
           S
         </button>
         <button
-          className={cx(
-            'strip__btn',
-            (t.eq?.enabled || t.compressor?.enabled || ducks(t)) && 'strip__btn--fx',
-            fxOpen && 'strip__btn--open',
-          )}
+          className={cx('strip__btn', works.length > 0 && 'strip__btn--fx', fxOpen && 'strip__btn--open')}
           data-opens={t.id}
           aria-label={`EQ, compressor and ducking, ${name}`}
-          aria-pressed={fxOpen}
+          aria-description={atWork}
+          aria-expanded={fxOpen}
           onClick={onFx}
           {...tip('EQ, compressor & ducking')}
         >

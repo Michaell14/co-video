@@ -158,7 +158,19 @@
   font-weight: 500;
   color: var(--fg-3);
   white-space: nowrap;
-  transition: color var(--dur-1) ease;
+  transition:
+    color var(--dur-1) ease,
+    transform var(--dur-1) ease;
+}
+.tab:active {
+  transform: scale(0.97);
+}
+/* Tabs are as high as the head they stand in, whose edge would cut a ring around them. */
+.tab:focus-visible {
+  box-shadow: none;
+  outline: 2px solid var(--accent);
+  outline-offset: -4px;
+  border-radius: var(--r-md);
 }
 .tab svg {
   width: 14px;
