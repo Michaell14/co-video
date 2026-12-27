@@ -454,6 +454,41 @@ describe('what undo and redo report', () => {
     }
   });
 
+  it('does not take a clip away in the same press as it passes over a change of its speed', () => {
+    const { a, b } = together();
+    const v1 = tracksOf(a.get()).video[0];
+    const clip = makeClip('video', v1.id, { start: 0, duration: 120, sourceIn: 1 });
+    a.commit([{ op: 'addClip', clip }]);
+    a.commit(splitClips(a.get(), [clip.id], 70).edits);
+    const half = Object.values(a.get().clips).find((c) => c.id !== clip.id)!;
+    a.commit(setSpeed(a.get(), [clip.id], 2));
+    b.commit(trimClips(b.get(), [clip.id], 'end', -10));
+    b.commit([{ op: 'updateClip', id: half.id, patch: { opacity: 0.5 } }]);
+    const theirs = b.get().clips;
+
+    // The speed is B's by now. The cut before it would take a half away that B is working on.
+    expect(a.undo()).toEqual(PASSED);
+    for (const s of [a, b]) expect(s.get().clips).toEqual(theirs);
+    expect(a.canUndo).toBe(true);
+    // The next press means the cut, and the one after it the clip.
+    expect(a.undo()).toEqual(TAKEN);
+    expect(Object.keys(b.get().clips)).toEqual([clip.id]);
+    expect(a.undo()).toEqual(TAKEN);
+    expect(b.get().clips).toEqual({});
+
+    // A redo that would delete the clip waits in the same way.
+    for (let press = 0; press < 2; press++) expect(a.redo()).toEqual(TAKEN);
+    a.undoManager.clear();
+    a.commit(setSpeed(a.get(), [half.id], 2));
+    a.commit(deleteClips(a.get(), [half.id]));
+    for (let press = 0; press < 2; press++) expect(a.undo()).toEqual(TAKEN);
+    b.commit(trimClips(b.get(), [half.id], 'end', -5));
+    expect(a.redo()).toEqual(PASSED);
+    expect(b.get().clips[half.id]).toMatchObject({ speed: 1, duration: 45 });
+    expect(a.redo()).toEqual(TAKEN);
+    expect(b.get().clips[half.id]).toBeUndefined();
+  });
+
   it('tells whoever follows the history when every step came to nothing', () => {
     const { a, b } = together();
     const v1 = tracksOf(a.get()).video[0];

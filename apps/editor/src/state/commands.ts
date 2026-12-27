@@ -715,10 +715,12 @@ function sayRampLimit(s: Session, p: Project, groups: ID[][]): void {
  * Say so when an undo or redo passed over steps of which someone else's changes left nothing to
  * take back: otherwise the key seems to do nothing, or to do something other than the last step.
  */
-function saySteps(out: StepOutcome, verb: 'undo' | 'redo', done: 'undone' | 'redone'): void {
+function saySteps(s: Session, out: StepOutcome, verb: 'undo' | 'redo', done: 'undone' | 'redone'): void {
   if (!out.dropped) return;
+  // It can have stopped before a step that waits for a press of its own (`StepOutcome.dropped`).
+  const more = verb === 'undo' ? s.store.canUndo : s.store.canRedo;
   toast(
-    out.changed
+    out.changed || more
       ? `${count(out.dropped, 'earlier step')} could not be ${done}: someone else has changed the same things since.`
       : `Nothing left to ${verb}: someone else has changed what those steps touched.`,
   );
@@ -1080,7 +1082,7 @@ export const cmd = {
       const open = ui().seqPath.map((level) => level.seq);
       const out = s.store.undo({ only });
       if (only && out.dropped) toast('Nothing is left of it to undo: someone else has changed it since.');
-      else saySteps(out, 'undo', 'undone');
+      else saySteps(s, out, 'undo', 'undone');
       if (out.changed) sayElsewhere(s, before, s.store.get(), open, 'undo');
       sayGaveWay(s);
     });
@@ -1165,7 +1167,7 @@ export const cmd = {
     editing((s, before) => {
       const open = ui().seqPath.map((level) => level.seq);
       const out = s.store.redo();
-      saySteps(out, 'redo', 'redone');
+      saySteps(s, out, 'redo', 'redone');
       if (out.changed) sayElsewhere(s, before, s.store.get(), open, 'redo');
       sayGaveWay(s);
     });

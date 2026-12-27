@@ -864,7 +864,8 @@ Three ideas carry most of the weight:
   after Bullet it was 0.5 to 2.9 s out of step with its picture or shared no frame with it, and
   after Hero it was in step.
 - Undo and Redo pass over your change of speed or of ramp, and say so, once somebody else has
-  changed how fast the clip runs, where in its media it begins, or how long it is. Where two people
+  changed how fast the clip runs, where in its media it begins, or how long it is. If you made that
+  clip yourself, or cut it off another, the same press does not take it away. Where two people
   have worked on the speed of a clip while one of them was offline, look at the clip once both are
   back: a trim and a speed that did not know of each other can leave it playing more of its media
   than it held, or less.

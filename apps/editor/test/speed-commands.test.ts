@@ -4,7 +4,9 @@
  * way is said.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
 import {
+  ProjectStore,
   ReviewStore,
   applyEdits,
   changeFrameRate,
@@ -13,7 +15,6 @@ import {
   type Clip,
   type ID,
   type Project,
-  type ProjectStore,
   type RampShape,
 } from '@tandem/core';
 import { currentSession, setCurrentSession } from '../src/session/hooks';
@@ -250,6 +251,32 @@ describe('a clip on a locked track', () => {
       run();
       expect(said(), name).toMatch(/^Select a (video or )?sound clip to /);
     }
+  });
+});
+
+describe('a change of speed that somebody else has worked on since', () => {
+  it('is passed over, and the clip it was made on is left for another press of Undo', () => {
+    const t = take(120);
+    cmd.seek(160);
+    cmd.split();
+    const half = Object.values(t.store.get().clips).find((c) => c.start === 160)!;
+    ui().select([...t.ids]);
+    cmd.setSpeed(2);
+    const other = new ProjectStore();
+    Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(t.store.doc));
+    other.commit(trimClips(other.get(), t.ids, 'end', -10));
+    Y.applyUpdate(t.store.doc, Y.encodeStateAsUpdate(other.doc));
+    const theirs = t.store.get().clips;
+    vi.mocked(toast).mockClear();
+
+    cmd.undo();
+    expect(t.store.get().clips).toEqual(theirs);
+    expect(vi.mocked(toast).mock.calls.map(([text]) => text)).toEqual([
+      '1 earlier step could not be undone: someone else has changed the same things since.',
+    ]);
+    cmd.undo();
+    expect(t.store.get().clips[half.id]).toBeUndefined();
+    expect(vi.mocked(toast)).toHaveBeenCalledTimes(1);
   });
 });
 

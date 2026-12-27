@@ -453,11 +453,12 @@ the step still means:
 - How a clip runs is one value: its ramp, speed, direction, in point and length (`RUN`). A step that
   gives a clip another ramp, speed or direction notes how it leaves the clip to run (`noteRun`). It is
   taken back, or made again, only while the clip runs like that; otherwise `overtaken` passes the
-  whole step over, also where it changed other clips as well. It goes by what the clip reads as. So a
-  change that somebody has made and taken back again is not in the way, whoever's values stand there
-  now. Nor is it for a step that has only moved or trimmed a clip, once the clip is again where and as
-  long as the step left it (`isAsLeft`). A gesture under which somebody else gives the clip another
-  clock goes on in a step of its own.
+  whole step over, also where it changed other clips as well. The same press then does not go on to a
+  step that takes one of its clips away, or a part that was cut off it (`takesAway`). It goes by what
+  the clip reads as. So a change that somebody has made and taken back again is not in the way,
+  whoever's values stand there now. Nor is it for a step that has only moved or trimmed a clip, once
+  the clip is again where and as long as the step left it (`isAsLeft`). A gesture under which somebody
+  else gives the clip another clock goes on in a step of its own.
 - Every edit that gives a clip another ramp or another speed writes the ramp, the speed and the length,
   also those of the three that stay as they are (`newClock`), and so does the undo of one
   (`wholeClocks`). Of two made at the same moment one then stands whole. That holds for a drag of a

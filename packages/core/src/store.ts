@@ -1128,8 +1128,10 @@ export interface StepOutcome {
   changed: boolean;
   /**
    * How many steps were passed over on the way because nothing of them was left to take back:
-   * someone else has since changed or removed everything they had touched. They are gone from the
-   * history, and the step after them was taken instead.
+   * someone else has since changed or removed everything they had touched, or how a clip runs that
+   * they had given another speed. They are gone from the history, and the step after them was taken
+   * instead. After one of the second kind that is not so for a step that would have taken one of the
+   * same clips away, or a part cut off it: it waits for a press of its own.
    */
   dropped: number;
 }
@@ -1616,8 +1618,9 @@ export class ProjectStore {
 
   /**
    * Take back the last step that still has something to take back. Steps whose every change someone
-   * else has since replaced or removed are passed over, and the outcome says how many. With `only`
-   * it is the last step or none: the one before it stays when nothing is left of that.
+   * else has since replaced or removed are passed over, and the outcome says how many. Having passed
+   * over a change of speed, it does not go on to the step that the clip came with. With `only` it is the
+   * last step or none: the one before it stays when nothing is left of that.
    */
   undo({ only = false } = {}): StepOutcome {
     return this.isNewer ? { changed: false, dropped: 0 } : this.step('undo', only);
@@ -1991,16 +1994,22 @@ export class ProjectStore {
     const to = type === 'undo' ? um.redoStack : um.undoStack;
     let changed = false;
     let dropped = 0;
+    /** The clips of the steps that `overtaken` has passed over. */
+    const passed = new Set<ID>();
     this.gaveWay = [];
     this.stepping = true;
     try {
       while (!changed && from.length > 0 && !(only && dropped)) {
-        if (this.overtaken(from[from.length - 1])) {
+        const top = from[from.length - 1];
+        // Whoever takes back a change of speed that is not theirs any more does not mean the clip.
+        if (this.takesAway(top, passed)) break;
+        if (this.overtaken(top)) {
+          for (const id of this.clipsOf(top)) passed.add(id);
           from.pop();
           dropped++;
           continue;
         }
-        this.prepare(from[from.length - 1]);
+        this.prepare(top);
         // Left to itself the undo manager goes straight on to the next step when one comes to
         // nothing, and that one has not been looked at yet. So it is given one step at a time. The
         // others wait at the bottom of the other stack, where it still finds them when it asks
@@ -2024,6 +2033,29 @@ export class ProjectStore {
     }
     if (changed || dropped) this.emitMeta();
     return { changed, dropped };
+  }
+
+  /** The clips the step has written to, those it has added among them. */
+  private clipsOf(step: UndoStep): ID[] {
+    const maps = [...((step.meta.get(STEP_VALUES) as StepValues | undefined)?.keys() ?? [])];
+    return maps.flatMap((map) => (map._item?.parent === this.yClips ? [map._item.parentSub as ID] : []));
+  }
+
+  /**
+   * Whether the step has to do with one of the clips `passed`, and taking it takes a clip away that is
+   * there now: one it has added, cut off another or brought back.
+   */
+  private takesAway(step: UndoStep, passed: ReadonlySet<ID>): boolean {
+    if (!passed.size || !this.clipsOf(step).some((id) => passed.has(id))) return false;
+    let away = false;
+    this.doc.transact((tr) => {
+      Y.iterateDeletedStructs(tr, step.insertions, (item) => {
+        if (away || !(item instanceof Y.Item) || item.parent !== this.yClips) return;
+        const now = this.latest(tr, item);
+        away = !!now && !now.deleted;
+      });
+    });
+    return away;
   }
 
   /**
