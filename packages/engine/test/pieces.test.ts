@@ -11,7 +11,7 @@ const RATE = 8000;
 const N = 2000;
 const M = 40;
 
-/** What was asked of the mixer: from which sample, how many, and what became of it. */
+/** What was asked of the mixer: from which sample, how many, and what ends it. */
 interface Asked {
   project: Project;
   from: number;
@@ -20,6 +20,7 @@ interface Asked {
   library: MediaLibrary;
   runs: unknown;
   hearing: Hearing | undefined;
+  signal: AbortSignal;
 }
 let asked: Asked[] = [];
 /** How many are being drawn at this moment, and how many at most were. */
@@ -40,16 +41,17 @@ vi.mock('../src/audio/graph', () => ({
     preRoll?: number,
     _problem?: unknown,
     runs?: unknown,
-    _signal?: unknown,
+    signal?: AbortSignal,
     hearing?: Hearing,
   ) => {
     const from = Math.round(start * rate);
     const length = Math.round(duration * rate);
-    const one = { project, from, length, preRoll, library, runs, hearing };
+    const one = { project, from, length, preRoll, library, runs, hearing, signal: signal! };
     asked.push(one);
     most = Math.max(most, ++now);
+    const ended = new Promise((_, end) => one.signal.addEventListener('abort', () => end(one.signal.reason)));
     try {
-      await work(one);
+      await Promise.race([work(one), ended]);
     } finally {
       now--;
     }
@@ -155,19 +157,54 @@ describe('a step', () => {
     await settled();
     for (const at of [1, 2, 3, 4, 5]) pieces.once(at, 0.03);
     await settled();
-    expect(asked.map((a) => a.from)).toEqual([0]);
-    go();
-    await settled();
-    // The one that was being drawn was kept, and then came the last one alone.
+    // Without waiting for the one that was being drawn, and for the last one alone.
     expect(asked.map((a) => a.from)).toEqual([0, 5 * RATE - M]);
+    expect(asked.map((a) => a.signal.aborted)).toEqual([true, false]);
     go();
     await settled();
     expect(most).toBe(1);
     expect(sources().map(first)).toEqual([5 * RATE]);
+    // What was given up was not kept, half drawn as it was.
     pieces.once(0, 0.03);
     await settled();
-    expect(pieces.renders).toBe(2);
+    go();
+    await settled();
+    expect(pieces.renders).toBe(3);
     expect(sources().map(first)).toEqual([5 * RATE, 0]);
+  });
+
+  it('goes on with the one being drawn while it is waited for, by whomever', async () => {
+    const { ctx, pieces, sources } = rig();
+    let go = (): void => {};
+    work = () => new Promise<void>((done) => (go = done));
+    pieces.once(0.3, 0.03);
+    await settled();
+    // Of the two blocks that this one lies in, it is the second.
+    pieces.once(0.24, 0.02);
+    await settled();
+    expect(asked.map((a) => a.from)).toEqual([N - M]);
+    go();
+    await settled();
+    go();
+    await settled();
+    expect(asked.map((a) => a.from)).toEqual([N - M, 0]);
+    expect(sources()).toHaveLength(1);
+    // Backwards, and then faster, while the second block is on its way: it is the next one again.
+    ctx.currentTime = 1;
+    pieces.run(5.3, 1, -1);
+    await settled();
+    go();
+    await settled();
+    expect(asked.slice(2).map((a) => a.from)).toEqual([21 * N - M, 20 * N - M]);
+    pieces.run(5.3, 1, -2);
+    await settled();
+    expect(asked).toHaveLength(4);
+    // Nobody waits for it now, but nothing else is waited for either.
+    pieces.stop();
+    await settled();
+    expect(asked.some((a) => a.signal.aborted)).toBe(false);
+    pieces.dispose();
+    expect(asked.map((a) => a.signal.aborted)).toEqual([false, false, false, true]);
   });
 
   it('goes back to a block that was given up on while it waited', async () => {
@@ -180,7 +217,6 @@ describe('a step', () => {
     pieces.once(2, 0.03);
     pieces.once(4, 0.03);
     pieces.once(2, 0.03);
-    go();
     await settled();
     go();
     await settled();
