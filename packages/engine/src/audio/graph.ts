@@ -2551,8 +2551,8 @@ const nodesOf = (n: TrackNodes): AudioNode[] => [
 
 const audibleKey = (p: Project): string => Array.from(audibleTracks(p)).sort().join(',');
 
-/** One buffer of a retimed voice's stream as the mixer plays it; `channels` are the buffer's own. */
-function streamBuffer(channels: Float32Array<ArrayBuffer>[], rate: number): AudioBuffer {
+/** One buffer of a stream that is made here, as the mixer plays it; `channels` are the buffer's own. */
+export function streamBuffer(channels: Float32Array<ArrayBuffer>[], rate: number): AudioBuffer {
   const buffer = new AudioBuffer({
     numberOfChannels: channels.length,
     length: channels[0].length,
