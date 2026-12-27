@@ -20,8 +20,9 @@
  *   no build that reads 4 has been released, and after that the next number, which
  *   `SCHEMA_VERSION` in `defaults.ts` then becomes.
  * - An entry is given the value of the field and answers for that value, not for the field: what is
- *   neutral, or was there before, needs nothing. It must not write or throw whatever it is given,
- *   because undo and files come through here as well.
+ *   neutral, or was there before, needs nothing, and nor does what is not there (null), about which
+ *   it is not always asked. It must not write or throw whatever it is given, because undo and files
+ *   come through here as well.
  * - A setting inside a nested value (`text`, `effects`, `eq` and the rest of `settings.ts`) has no
  *   entry of its own. The entry of its field is asked for the whole value when that is written, and
  *   when one setting is, for a value that has this setting and nothing else in it. So one entry
@@ -139,7 +140,10 @@ export function layoutOfProject(project: Project): number {
     for (const one of entities) {
       entity = one as Record<string, unknown>;
       for (const [name, rule] of rules) {
-        const takes = rule(entity[name], around);
+        const value = entity[name];
+        // What is not there needs nothing, and most of a clip is not there.
+        if (value === null || value === undefined) continue;
+        const takes = rule(value, around);
         if (takes && takes > layout) layout = takes;
       }
     }
