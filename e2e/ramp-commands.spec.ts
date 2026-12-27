@@ -533,7 +533,7 @@ test.describe('speed ramps by command', () => {
     await setSpeed(page, 2);
     await saidTimes(page, SPEED, 4);
     await page.locator(`[data-clip="${picture}"]`).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Reverse' }).click();
+    await (await submenu(page, 'Speed')).getByRole('menuitemcheckbox', { name: 'Reverse' }).click();
     await saidTimes(page, 'Unlock A1 to turn this clip round: what is linked to it has to follow.', 1);
     expect(await project(page)).toEqual(plain);
     // With it off the clip goes alone.
