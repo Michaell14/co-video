@@ -3,7 +3,7 @@
  * What the pieces are made of is in `pieces.test.ts`; here the mix is silence that is counted.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Project } from '@tandem/core';
+import { applyEdits, dbToGain, type Edit, type Project } from '@tandem/core';
 import { MEDIA, clip, put, stage } from '../../core/test/compound-helpers';
 import { Player, type PlayerOptions } from '../src/player';
 import type { AudioGraph } from '../src/audio/graph';
@@ -394,6 +394,35 @@ describe('what plays forwards', () => {
     await settled();
     const { monitor } = insides(p).graph as unknown as { monitor: FakeNode };
     expect(monitor.gain.events.map((e) => [e[0], e[1]])).toContainEqual(['target', 0.3]);
+    p.dispose();
+  });
+
+  it('goes through the fader and the limiter as the project has them, with nothing played before', async () => {
+    const mastered = (patch: Partial<Project['settings']>): Edit => ({ op: 'settings', patch });
+    const quiet = applyEdits(film(), [mastered({ masterVolume: -12, ceiling: -3 })]);
+    const p = player(quiet);
+    p.step(1);
+    await settled();
+    const { graph } = insides(p);
+    const fader = (graph.master as unknown as FakeNode).gain;
+    const limiter = ctx.made.find((n) => n.kind === 'worklet') as FakeWorklet;
+    expect(fader.value).toBeCloseTo(dbToGain(-12), 6);
+    expect(limiter.options.processorOptions).toEqual({ limiter: true, ceilingDb: -3 });
+    // At rest a change is there at once, for the next step.
+    const louder = applyEdits(quiet, [mastered({ masterVolume: -6, limiter: false })]);
+    p.setProject(louder);
+    expect(fader.value).toBeCloseTo(dbToGain(-6), 6);
+    expect(limiter.told.at(-1)).toEqual({ limiter: false, ceilingDb: -3 });
+    // In the middle of what goes backwards or is dragged through it glides there.
+    p.seek(1500);
+    p.shuttle(-1);
+    await on(0.3);
+    p.setProject(applyEdits(louder, [mastered({ masterVolume: -3 })]));
+    expect(fader.events.at(-1)!.slice(0, 2)).toEqual(['target', Math.fround(dbToGain(-3))]);
+    p.pause();
+    p.scrub(1000);
+    p.setProject(applyEdits(louder, [mastered({ masterVolume: 2 })]));
+    expect(fader.events.at(-1)!.slice(0, 2)).toEqual(['target', Math.fround(dbToGain(2))]);
     p.dispose();
   });
 

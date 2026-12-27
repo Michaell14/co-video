@@ -2425,6 +2425,15 @@ export class AudioGraph {
     this.session = null;
   }
 
+  /**
+   * Bring the project's fader and its limiter in line with `project` for what is played into `master`
+   * from outside, such as pieces of the mix: only for what `start` begins does the graph see to that
+   * itself. With `quiet` nothing sounds at the moment, and they are there at once.
+   */
+  syncMaster(project: Project, quiet: boolean): void {
+    this.end?.sync(project, quiet);
+  }
+
   /** Peak level (linear) of the master bus, per channel. */
   masterLevels(): [number, number] {
     if (!this.end) return [0, 0];

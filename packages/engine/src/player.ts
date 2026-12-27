@@ -339,9 +339,10 @@ export class Player {
     if (prev.seq !== project.seq) this.dropPassage();
     if (prev.settings.width !== project.settings.width || prev.settings.height !== project.settings.height)
       this.applySize();
-    if (this.state.playing && this.graph) {
-      if (this.graph.update(project)) this.restartAudio();
-    }
+    const { playing, scrubbing } = this.state;
+    if (playing && this.isLive()) {
+      if (this.graph?.update(project)) this.restartAudio();
+    } else this.graph?.syncMaster(project, !playing && !scrubbing);
     this.pieces?.setProject(project);
     this.followEnd();
     if (!this.state.playing) {
@@ -870,6 +871,8 @@ export class Player {
       this.onAudioProblem?.(problem);
     };
     this.graph.onReading = (reading) => this.log.push(reading);
+    // The first that is heard can be a step, which no play has come before.
+    this.graph.syncMaster(this.project, true);
     void this.graph.ready.then(() => this.applyVolume());
     this.pieces = new SoundPieces(this.audioCtx, this.library, this.graph.master);
     this.pieces.hearing = this.speech;
