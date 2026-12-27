@@ -406,7 +406,7 @@ describe('putting captions right', () => {
     s.store.commit(
       ids.slice(4).map((id) => ({ op: 'updateClip', id, patch: { start: p.clips[id].start + 600 } })),
     );
-    s.speech.of = () => [];
+    s.speech.said = () => [];
     const along = tapAlong(s, { track: trackId, ...VOICE });
     const at = ids.map((id) => s.store.get().clips[id].start + 40);
     for (const frame of at) along.tap(frame + 6);
