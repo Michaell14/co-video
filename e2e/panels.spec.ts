@@ -1475,6 +1475,8 @@ test.describe('colour', () => {
         return frame;
       };
     });
+    // Everything drawn until now may have been read before the counting began.
+    await seek(page, 100);
     // Once the frame that was drawn last has been read, a viewer at rest costs the scopes nothing:
     // no read-back, and with it none of the work each scope does on a frame.
     await expect
