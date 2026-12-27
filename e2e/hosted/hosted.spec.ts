@@ -27,6 +27,7 @@ import {
   ready,
   titles,
 } from '../own-servers';
+import { source } from '../helpers';
 import { watch } from '../watch';
 import { builtSite, certificate, HOST, PORT, SITE } from './build';
 import { Computer } from './computer';
@@ -308,22 +309,22 @@ test('a project made alone is shared, edited together, and goes on at the addres
 
     // And one from the pool, by itself.
     await expect(ada.page.locator('.asset')).toHaveCount(SAMPLES.length);
+    const asked: string[] = [];
+    ada.page.on('request', (r) => asked.push(r.url()));
     await ada.page.getByRole('row', { name: 'fractal.mp4' }).dblclick();
-    const film = ada.page.locator('.source video');
-    await expect(film).toHaveAttribute('src', new RegExp(`^${sharing.address}/.*\\?t=`));
-    await expect
-      .poll(() =>
-        film.evaluate(
-          (v: HTMLVideoElement) => v.currentTime > 1 && v.getVideoPlaybackQuality().totalVideoFrames > 10,
-        ),
-      )
-      .toBe(true);
+    await expect(ada.page.locator('.source__name')).toHaveText('fractal.mp4');
+    await expect.poll(() => source(ada.page), { timeout: 30_000 }).not.toBeNull();
+    await ada.page.evaluate(() => (window as any).tandem.session.getMeta().monitor.play());
+    await expect.poll(async () => (await source(ada.page))?.frame).toBeGreaterThan(30);
+    // It came from Mia's computer, by the address and with the word of the link.
+    const at = new RegExp(`^${sharing.address}/.*\\?t=`);
+    expect(asked.filter((url) => at.test(url))).not.toEqual([]);
     await look(ada.page, 'hosted-2-friend');
     expect(await kept(ada.page)).toEqual(SAMPLES.map(() => false));
     through();
     await expect.poll(() => kept(ada.page), { timeout: 60_000 }).toEqual(SAMPLES.map(() => true));
     await ada.page.keyboard.press('Escape');
-    await expect(film).toHaveCount(0);
+    await expect(ada.page.locator('.source')).toHaveCount(0);
   });
 
   await test.step('both edit, at the same time', async () => {
