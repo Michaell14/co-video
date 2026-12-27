@@ -295,14 +295,17 @@ test('listening can be stopped and begun again, and closing the panel ends it', 
   await expect(remove(page)).toHaveAccessibleDescription('The sound has not been listened to yet.');
   await button(page, 'Listen').click();
   await expect(listening).toBeVisible();
-  // Behind another tab there is the notice, and in front again there is none.
+  // Behind another tab the bar over the timeline has it, and in front again it has not.
+  const inBar = page.locator('.tl__toolbar').getByRole('progressbar');
+  await expect(inBar).toHaveCount(0);
   await dockTab(page, 'Comments').click();
-  await expect(page.locator('.toast--working')).toBeVisible();
-  await dockTab(page, 'Inspector').click();
+  await expect(inBar).toBeVisible();
   await expect(page.locator('.toast--working')).toHaveCount(0);
+  await dockTab(page, 'Inspector').click();
+  await expect(inBar).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(panel(page)).toHaveCount(0);
-  await expect.poll(() => inPage(page, () => document.querySelectorAll('.toast--working').length)).toBe(0);
+  await expect(page.locator('.working')).toHaveCount(0);
   await inPage(page, (t) => {
     t.session.speech.ready = (window as any).ready;
     t.cmd.removePauses();

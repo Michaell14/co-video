@@ -414,3 +414,69 @@ test('the keyboard goes with a control that is left out, and comes back with it'
   await size(page, 640, 700);
   expect(await focused()).toBe('Project name');
 });
+
+test('work that takes a while is in the bar over the timeline, and a notice where that has no room', async ({
+  page,
+}) => {
+  const errors = trackErrors(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await start(page);
+  const begin = (name: string) =>
+    page.evaluate(async (name) => {
+      const at = '/src/state/working.ts';
+      const { work } = await import(/* @vite-ignore */ at);
+      const w = window as any;
+      w.done = work(w.tandem.session, name, (signal: AbortSignal, tell: (part: number) => void) => {
+        w.tell = tell;
+        return new Promise((resolve) => signal.addEventListener('abort', () => resolve('stopped')));
+      });
+    }, name);
+  const row = page.locator('.tl__toolbar');
+  const inBar = row.locator('.working');
+  const notice = page.locator('.toast--working');
+  const boxes = () =>
+    row
+      .locator('button:visible')
+      .evaluateAll((all) =>
+        all.filter((el) => !el.closest('.working')).map((el) => Math.round(el.getBoundingClientRect().x)),
+      );
+  const before = await boxes();
+  await begin('Listening…');
+  await expect(inBar).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  // Nothing beside it moves, at no per cent.
+  expect(await boxes()).toEqual(before);
+  await page.evaluate(() => (window as any).tell(0.07));
+  const place = await inBar.boundingBox();
+  await page.evaluate(() => (window as any).tell(1));
+  await expect(inBar).toContainText('100 %');
+  expect(await inBar.boundingBox()).toEqual(place);
+  // In every window it is in one of the two, whole, and lies over nothing in the bar.
+  const seen = new Set<string>();
+  for (const [width, height] of [
+    [1366, 650],
+    [1024, 600],
+    [820, 600],
+    [683, 325],
+    [1024, 600],
+  ]) {
+    await size(page, width, height);
+    const bar = await inBar.isVisible();
+    seen.add(bar ? 'bar' : 'notice');
+    await expect(notice, `${width}x${height}`).toHaveCount(bar ? 0 : 1);
+    await expect(bar ? inBar : notice).toBeInViewport({ ratio: 1 });
+    expect(await faults(page), `${width}x${height}`).toEqual([]);
+  }
+  expect([...seen].sort()).toEqual(['bar', 'notice']);
+  // A name that is too long for it is cut, and "Stop" is where it was. It is ended with the keyboard.
+  await inBar.getByRole('button', { name: 'Stop' }).click();
+  await expect(inBar).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).done)).toBe('stopped');
+  await begin('Finding out how the camera has moved in three clips…');
+  expect(await faults(page)).toEqual([]);
+  await inBar.getByRole('button', { name: 'Stop' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(inBar).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
+  expect(errors.filter((e) => !e.includes('Failed to load resource'))).toEqual([]);
+});

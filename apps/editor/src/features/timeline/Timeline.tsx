@@ -80,6 +80,7 @@ import {
   withLaneHeight,
   type SeqLevel,
 } from '../../state/ui';
+import { useIsWorkOutside } from '../../state/working';
 import { BOTTOM_ALREADY, clipFirst, lastTrack, NO_RANGE, TOP_ALREADY, whyNoEdit } from '../../state/why';
 import { leftOut, useBar } from '../../ui/bar';
 import {
@@ -132,6 +133,7 @@ import {
 } from './layout';
 import { meterFall, watchLevels } from './levels';
 import { LostClips } from './LostClips';
+import { WorkInBar } from './WorkInBar';
 import type { Session } from '../../session/session';
 import './timeline.css';
 
@@ -473,17 +475,19 @@ function inView(frames: number, settings: Project['settings']): string {
 const GOES = {
   /** The slider. Its two buttons and Fit stay. */
   slider: 1,
+  /** What is being done that takes a while. It is a notice then, as in a window that has no bar. */
+  work: 2,
   /** What puts something on the timeline: that is in `More tools` then, like all that goes after it. */
-  add: 2,
+  add: 3,
   /** How the tools work. */
-  ways: 3,
+  ways: 4,
   /** What the zoom has besides the wheel and the keys. */
-  zoom: 4,
+  zoom: 5,
   /**
    * How loud a recording is, and the lines between the groups. That it is made and for how long stays, with
    * the way to stop it.
    */
-  meter: 5,
+  meter: 6,
 } as const;
 
 const Toolbar = memo(function Toolbar() {
@@ -509,8 +513,9 @@ const Toolbar = memo(function Toolbar() {
   }, [editable, tool, set]);
   // Whoever is being recorded sees that they are, and the way to stop it, at every width.
   const recording = useUI((s) => !!s.recording);
+  const working = useIsWorkOutside();
   const bar = useRef<HTMLDivElement>(null);
-  useBar(bar, 5, String(recording));
+  useBar(bar, 6, `${recording} ${working}`);
   const more = (): MenuEntry[] => [
     { label: 'Add marker', keys: 'm', off: refused, onSelect: () => cmd.addMarker() },
     { label: 'Add title', keys: 't', off: refused, onSelect: () => cmd.addTitle() },
@@ -680,6 +685,8 @@ const Toolbar = memo(function Toolbar() {
           <Ellipsis />
         </MenuButton>
       </ButtonRow>
+      <div className="tl__room" />
+      <WorkInBar goes={GOES.work} />
       <div className="tl__room" />
       <ButtonRow label="Zoom">
         <IconButton

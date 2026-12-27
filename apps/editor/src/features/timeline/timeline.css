@@ -51,6 +51,20 @@
   display: flex;
   width: 110px;
 }
+/* As wide as it is at every per cent, so that the bar does not move beside it. */
+.tl__work {
+  width: 270px;
+  margin: 0 10px;
+}
+.tl__work .working {
+  gap: 4px 10px;
+  font-size: var(--text-sm);
+}
+.tl__work .working__words > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .tl__tools {
   display: flex;
   gap: 1px;
