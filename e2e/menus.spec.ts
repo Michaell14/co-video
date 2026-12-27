@@ -337,14 +337,23 @@ test('a submenu opens under a pointer that rests, and stays while the pointer is
   const to = await middle(speed.getByRole('menuitem', { name: 'Freeze frame at playhead' }));
   const edge = to.box.x > from.x ? to.box.x : to.box.x + to.box.width;
   const steps = 24;
+  // The page itself watches that it stays: looking from here at every step takes so long on a busy
+  // machine that the pointer would count as standing still.
+  await speed.evaluate((el) => {
+    const seen = new MutationObserver(() => {
+      if (!el.isConnected) (window as any).__wentAway = true;
+    });
+    seen.observe(document.body, { childList: true, subtree: true });
+  });
   for (let i = 1; i <= steps; i++) {
     const share = (i / steps) * ((edge - from.x) / (to.x - from.x));
     await page.mouse.move(from.x + (to.x - from.x) * share, from.y + (to.y - from.y) * share);
     await page.waitForTimeout(25);
-    await expect(speed).toBeVisible({ timeout: 1 });
   }
   await page.mouse.move(to.x, to.y);
-  await page.waitForTimeout(300);
+  // It rests there to read, for longer than an entry of the menu takes to open one of its own.
+  await page.waitForTimeout(700);
+  expect(await page.evaluate(() => (window as any).__wentAway)).toBeUndefined();
   await expect(speed).toBeVisible();
 
   // Going down the menu itself is not going there: the next entry's own takes its place.

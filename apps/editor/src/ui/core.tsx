@@ -1523,6 +1523,14 @@ export function MenuList({
       ref={list}
       className="menu"
       onPointerMove={(e) => {
+        // It has arrived in the submenu, which React counts as a part of this menu: nothing here is left
+        // by that, and what the entries on the way have set going would close it under the pointer.
+        if (!e.currentTarget.contains(e.target as Node)) {
+          clearTimeout(timer.current);
+          over.current = -1;
+          path.current = [];
+          return;
+        }
         const now = performance.now();
         path.current = [
           ...path.current.filter((p) => now - p.at < 90).slice(-7),
