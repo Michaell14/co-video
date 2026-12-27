@@ -672,3 +672,40 @@ test('the decoders of the last moves are let go of at rest, all but the one of t
   await rests(page);
   expect(errors).toEqual([]);
 });
+
+test('the audio device sleeps when nothing sounds, and picture and sound wait for it together', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const errors = trackErrors(page);
+  await page.addInitScript(() => {
+    const w = window as any;
+    const { resume } = AudioContext.prototype;
+    // How long the device takes to wake, in milliseconds.
+    w.__wakes = 0;
+    AudioContext.prototype.resume = async function () {
+      if (this.state !== 'running' && w.__wakes) await new Promise((r) => setTimeout(r, w.__wakes));
+      return resume.call(this);
+    };
+  });
+  await sample(page);
+  const state = (): Promise<string> => inPage(page, (t) => t.session.player.audioCtx?.state);
+  const press = (): Promise<void> => inPage(page, (t) => void t.cmd.togglePlay());
+  await inPage(page, (t) => t.cmd.seek(0));
+  await press();
+  await expect.poll(state).toBe('running');
+  await press();
+  await expect.poll(state, { timeout: 15_000 }).toBe('suspended');
+
+  await page.evaluate(() => void ((window as any).__wakes = 100));
+  await inPage(page, (t) => t.cmd.seek(40));
+  await press();
+  // The button answers at once.
+  expect(await inPage(page, (t) => t.session.player.getState().playing)).toBe(true);
+  // The mixer began on the frame that was seen, and not on the one the time had come for since.
+  const from = (): Promise<number> => inPage(page, (t) => t.session.player.graph.session?.startSec);
+  await expect.poll(from).toBeGreaterThan(0);
+  expect((await from()) * 30).toBeCloseTo(40, 6);
+  await press();
+  expect(errors).toEqual([]);
+});

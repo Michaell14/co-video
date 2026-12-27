@@ -32,7 +32,8 @@ interface FakeRecorder {
 function open(frame = 230) {
   const { store } = staged();
   const access = { can: true };
-  const player = { ...deck(frame), play: vi.fn(), pause: () => {} };
+  const sound = { wakeSound: vi.fn(async () => {}), restSound: vi.fn() };
+  const player = { ...deck(frame), ...sound, play: vi.fn(), pause: () => {} };
   const meta = { role: 'owner', newer: false, shared: false, player };
   const session = {
     store,
@@ -81,9 +82,9 @@ afterEach(() => {
   useUI.getState().set({ seqPath: [], selection: [], recording: null });
 });
 
-describe('a voiceover that is begun where the timeline ends', () => {
-  const end = sequenceEnd(staged().store.get());
+const end = sequenceEnd(staged().store.get());
 
+describe('a voiceover that is begun where the timeline ends', () => {
   it('is spoken with nothing playing, which would begin at the start again, and goes where it began', async () => {
     // The playhead at rest can stand at the end, and past it.
     for (const at of [end, end + 40]) {
@@ -102,6 +103,36 @@ describe('a voiceover that is begun where the timeline ends', () => {
     expect(player.play).toHaveBeenCalledOnce();
     await cmd.toggleVoiceover();
     expect(takes(store)).toEqual([end - 1]);
+  });
+});
+
+describe('the audio device and a voiceover', () => {
+  it('is awake before the recording begins: the picture would lie behind it by as long as it takes', async () => {
+    const { player } = open();
+    let awake = (): void => {};
+    player.wakeSound.mockImplementation(() => new Promise((resolve) => (awake = resolve)));
+    vi.mocked(VoiceRecorder.start).mockClear();
+    const begun = cmd.toggleVoiceover();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(VoiceRecorder.start).not.toHaveBeenCalled();
+    awake();
+    await begun;
+    expect(VoiceRecorder.start).toHaveBeenCalledOnce();
+    expect(player.play).toHaveBeenCalledOnce();
+    // What plays lets it go again by itself.
+    expect(player.restSound).not.toHaveBeenCalled();
+    await cmd.toggleVoiceover();
+  });
+
+  it('is let go of again when nothing plays: the microphone is refused, or the timeline is over', async () => {
+    const { player } = open(end);
+    vi.mocked(VoiceRecorder.start).mockRejectedValueOnce(new DOMException('', 'NotAllowedError'));
+    await cmd.toggleVoiceover();
+    expect(player.restSound).toHaveBeenCalledOnce();
+    await cmd.toggleVoiceover();
+    expect(player.play).not.toHaveBeenCalled();
+    expect(player.restSound).toHaveBeenCalledTimes(2);
+    await cmd.toggleVoiceover();
   });
 });
 
@@ -193,6 +224,7 @@ describe('a voiceover that nobody stopped', () => {
     );
     const begun = cmd.toggleVoiceover();
     setCurrentSession(null);
+    await vi.waitFor(() => expect(VoiceRecorder.start).toHaveBeenCalled());
     allow();
     await begun;
     expect(recorder.cancel).toHaveBeenCalledOnce();

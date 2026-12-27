@@ -1,6 +1,6 @@
 /**
- * What a player does while nothing happens, which is nothing: it asks for no frame of the display.
- * And that it is all there again the moment something does happen.
+ * What a player does while nothing happens, which is nothing: it asks for no frame of the display,
+ * and lets go of the audio device. And that it is all there again the moment something does happen.
  * The picture is stood in for, and so is the browser's context (see `fake-audio.ts`).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -220,6 +220,247 @@ describe('a player at rest', () => {
       for (const tick of ticks.splice(0)) tick(performance.now());
     }
     expect(insides(p).refresh).toBeCloseTo(60, 0);
+    p.dispose();
+  });
+});
+
+describe('the audio device', () => {
+  /** A player that has played for a second and was stopped so long ago that the device sleeps. */
+  async function asleep(): Promise<Player> {
+    const p = await rested();
+    p.play();
+    await on(1);
+    expect(ctx.state).toBe('running');
+    p.pause();
+    await on(4.9);
+    expect(ctx.state).toBe('running');
+    await on(0.2);
+    expect(ctx.state).toBe('suspended');
+    return p;
+  }
+
+  it('is let go of five seconds after the last sound, and nothing is left that wakes the page', async () => {
+    const p = await asleep();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(await askedIn(2)).toBe(0);
+    p.dispose();
+  });
+
+  it('is kept while something plays, however often it is stopped in between', async () => {
+    const p = await rested();
+    for (let i = 0; i < 4; i++) {
+      p.play();
+      await on(3);
+      p.pause();
+      await on(3);
+    }
+    p.play();
+    await on(6);
+    expect(ctx.state).toBe('running');
+    p.dispose();
+  });
+
+  it('is let go of when what plays has come to its end, too', async () => {
+    const p = await rested();
+    p.seek(2985);
+    p.play();
+    await on(1);
+    expect(p.getState().playing).toBe(false);
+    expect(ctx.state).toBe('running');
+    await on(5);
+    expect(ctx.state).toBe('suspended');
+    p.dispose();
+  });
+
+  it('is kept while something plays or is dragged, whoever says that it is not needed any more', async () => {
+    const p = await rested();
+    p.play();
+    await on(0.5);
+    p.restSound();
+    await on(6);
+    expect(ctx.state).toBe('running');
+    // The mixer still hands over what comes next.
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    p.scrub(40);
+    p.restSound();
+    await on(6);
+    expect(ctx.state).toBe('running');
+    p.dispose();
+  });
+
+  it('is waited for when play is pressed just as it goes to sleep, and the sound begins once', async () => {
+    const p = await rested();
+    p.play();
+    await on(1);
+    sleeps = 60;
+    p.pause();
+    await on(5.02);
+    expect(ctx.state).toBe('running');
+    const start = vi.spyOn(insides(p).graph, 'start');
+    p.seek(30);
+    p.play();
+    expect(start).not.toHaveBeenCalled();
+    await on(0.2);
+    expect(ctx.state).toBe('running');
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(insides(p).graph.session!.startSec).toBeCloseTo(1, 9);
+    p.dispose();
+  });
+
+  it('is waited for: picture and sound begin on the frame that is seen', async () => {
+    const p = await asleep();
+    wakes = 150;
+    p.seek(30);
+    p.play();
+    expect(p.getState().playing).toBe(true);
+    await on(0.1);
+    expect(insides(p).frame).toBe(30);
+    expect(insides(p).graph.session).toBeNull();
+    await on(0.1);
+    expect(insides(p).graph.session!.startSec).toBeCloseTo(1, 9);
+    expect(insides(p).frame).toBeLessThan(33);
+    const at = insides(p).frame;
+    await on(1);
+    expect(insides(p).frame).toBeCloseTo(at + 30, 3);
+    p.dispose();
+  });
+
+  it('is waited for 0.3 s and no longer, and one that did not come is not waited for again', async () => {
+    const p = await asleep();
+    wakes = 1500;
+    p.seek(30);
+    p.play();
+    await on(0.25);
+    expect(insides(p).frame).toBe(30);
+    await on(0.25);
+    expect(insides(p).frame).toBeGreaterThan(33);
+    expect(insides(p).graph.session).toBeNull();
+    p.pause();
+    p.seek(30);
+    p.play();
+    await on(0.2);
+    expect(insides(p).frame).toBeGreaterThan(34);
+    // It comes after all, and the sound begins where the picture is.
+    await on(1.5);
+    const { session } = insides(p).graph;
+    expect(session!.startSec).toBeGreaterThan(1.5);
+    p.pause();
+    await on(5.1);
+    expect(ctx.state).toBe('suspended');
+    // It has been there again, so it is waited for again.
+    wakes = 150;
+    p.seek(30);
+    p.play();
+    await on(0.1);
+    expect(insides(p).frame).toBe(30);
+    p.dispose();
+  });
+
+  it('is not waited for by whoever hears nothing', async () => {
+    const p = await asleep();
+    p.setMuted(true);
+    wakes = 200;
+    p.seek(30);
+    p.play();
+    await on(0.1);
+    expect(insides(p).frame).toBeGreaterThan(32);
+    p.dispose();
+  });
+
+  it('begins to play in a tab that is not on show as well', async () => {
+    const p = await asleep();
+    wakes = 150;
+    p.seek(30);
+    p.play();
+    await on(0.2, false);
+    expect(insides(p).graph.session!.startSec).toBeCloseTo(1, 9);
+    p.dispose();
+  });
+
+  it('is there once somebody has asked for it, and is let go of again', async () => {
+    const p = await asleep();
+    wakes = 100;
+    let awake = false;
+    void p.wakeSound().then(() => (awake = true));
+    await on(0.05);
+    expect(awake).toBe(false);
+    await on(0.1);
+    expect(awake).toBe(true);
+    // Whoever asked may take their time.
+    await on(20);
+    expect(ctx.state).toBe('running');
+    p.restSound();
+    await on(3);
+    // Asked for again before it sleeps, it stays.
+    void p.wakeSound();
+    await on(6);
+    expect(ctx.state).toBe('running');
+    p.restSound();
+    await on(5.1);
+    expect(ctx.state).toBe('suspended');
+    // One that never comes holds nobody up.
+    wakes = 1e6;
+    awake = false;
+    void p.wakeSound().then(() => (awake = true));
+    await on(0.35);
+    expect(awake).toBe(true);
+    p.dispose();
+  });
+
+  it('wakes with the volume that was chosen while it slept, and does not fade to it', async () => {
+    const p = await asleep();
+    const { monitor } = insides(p).graph;
+    monitor.gain.events = [];
+    p.setVolume(0.1);
+    p.setMuted(true);
+    expect(monitor.gain.events.map((e) => e.slice(0, 2))).toEqual([
+      ['cancel', 0],
+      ['set', 0.1],
+      ['cancel', 0],
+      ['set', 0],
+    ]);
+    p.setMuted(false);
+    p.play();
+    await on(0.1);
+    monitor.gain.events = [];
+    p.setVolume(0.5);
+    expect(monitor.gain.events.map((e) => e.slice(0, 2))).toEqual([['target', 0.5]]);
+    p.dispose();
+  });
+
+  it('is awake for a step and for a drag, and sleeps when the last of them is over', async () => {
+    const p = await asleep();
+    p.step(1);
+    await on(0.1);
+    expect(ctx.state).toBe('running');
+    await on(3);
+    p.step(1);
+    await on(3);
+    expect(ctx.state).toBe('running');
+    await on(2.1);
+    expect(ctx.state).toBe('suspended');
+    p.scrub(40);
+    await on(8);
+    // Held in one place it is still a drag.
+    expect(ctx.state).toBe('running');
+    p.scrub(null);
+    await on(4.9);
+    expect(ctx.state).toBe('running');
+    await on(0.2);
+    expect(ctx.state).toBe('suspended');
+    p.dispose();
+  });
+
+  it('is not taken away from under a sound that is still to be heard', async () => {
+    const p = await rested();
+    p.play();
+    await on(0.5);
+    p.pause();
+    insides(p).pieces.until = ctx.currentTime + 7;
+    await on(5.5);
+    expect(ctx.state).toBe('running');
+    await on(5);
+    expect(ctx.state).toBe('suspended');
     p.dispose();
   });
 });

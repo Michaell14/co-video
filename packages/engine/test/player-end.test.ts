@@ -94,6 +94,8 @@ async function round(range: MarkedRange, rate = 1): Promise<Player> {
   p.setLoop(true);
   p.seek(rate > 0 ? range.in! : range.out! - 1);
   p.play(rate);
+  // The playhead waits for the audio device, which is there at once.
+  for (let i = 0; i < 40; i++) await Promise.resolve();
   await on(0.5);
   return p;
 }

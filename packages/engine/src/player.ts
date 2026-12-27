@@ -53,6 +53,14 @@ const IDLE_SWEEP_MS = 1000;
 const MEASURE_MS = 3000;
 /** How many times between two pictures are left out as too short to be true before one is believed. */
 const TOO_SHORT = 4;
+/**
+ * How long after the last sound the audio device is let go of (milliseconds). Long enough that whoever
+ * plays and stops by turns never has to wait for it, and that nothing is left ringing in an equaliser
+ * or a compressor, which would be heard with the next sound.
+ */
+const SOUND_RESTS_MS = 5000;
+/** How long the playhead waits for a device that has been let go of, when play is pressed (milliseconds). */
+const WAIT_FOR_SOUND_MS = 300;
 /** How wide `Player.picture` is: the width of the tiles it is for on a screen of two pixels a point. */
 const PICTURE_WIDTH = 192;
 /** How fast it goes with a key that is held to creep, and how long that key is held first. */
@@ -158,6 +166,14 @@ export class Player {
   /** What is heard of single frames, of a playhead that is dragged, and backwards. */
   private pieces: SoundPieces | null = null;
   private pumpTimer: ReturnType<typeof setInterval> | null = null;
+  /** Puts the audio device to sleep when it is due. */
+  private restTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The device has been put to sleep, or is being put to sleep: its clock says so only later. */
+  private soundRests = false;
+  /** When play was pressed, for as long as the playhead waits for the device. */
+  private waitingSince: number | null = null;
+  /** The device did not come in that time. Until it has been there again it is not waited for. */
+  private deaf = false;
   /** Runs while a key to creep with is held and has made only its one step. */
   private creepTimer: ReturnType<typeof setTimeout> | null = null;
   /** It was playing when the playhead was taken hold of, and goes on from where it is let go of. */
@@ -517,7 +533,63 @@ export class Player {
 
   /** The sound is the clock once it runs, and once it is known whether there is a limiter (`AudioGraph.ready`). */
   private clockKind(): 'audio' | 'perf' {
-    return this.audioCtx?.state === 'running' && this.graph?.isReady ? 'audio' : 'perf';
+    const runs = this.audioCtx?.state === 'running' && !this.soundRests;
+    return runs && this.graph?.isReady ? 'audio' : 'perf';
+  }
+
+  /**
+   * Have the audio device awake, for something that must not wait for it. Comes back when it is, or
+   * after 0.3 s, whichever is first. It stays awake until `restSound` is called, by whoever called
+   * this or by what plays next when that is over.
+   */
+  async wakeSound(): Promise<void> {
+    if (this.disposed) return;
+    if (this.restTimer) clearTimeout(this.restTimer);
+    this.restTimer = null;
+    this.ensureAudio();
+    const { audioCtx, graph } = this;
+    if (!audioCtx || !graph) return;
+    const awake = Promise.all([audioCtx.resume(), graph.ready]).then(
+      () => this.soundWakes(),
+      // The browser does not allow any, or there is no device. The clock of the page does without.
+      () => {},
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const enough = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, WAIT_FOR_SOUND_MS);
+    });
+    await Promise.race([awake, enough]);
+    clearTimeout(timer);
+  }
+
+  private soundWakes(): void {
+    this.soundRests = false;
+    this.deaf = false;
+    // Now, and not with the next frame of the display: a tab that is not on show gets none.
+    this.syncFrameToClock();
+  }
+
+  /**
+   * The sound is over: when nothing has been heard for a while, let the audio device go. A device
+   * that is kept costs power, and the browser marks the tab as one that makes sound. What plays, or
+   * is dragged and heard, is not over yet, and calls this itself when it is.
+   */
+  restSound(): void {
+    if (this.state.playing || this.chased) return;
+    if (this.pumpTimer) clearInterval(this.pumpTimer);
+    this.pumpTimer = null;
+    if (this.restTimer) clearTimeout(this.restTimer);
+    this.restTimer = null;
+    if (!this.audioCtx || this.disposed) return;
+    this.restTimer = setTimeout(() => {
+      this.restTimer = null;
+      const { audioCtx } = this;
+      if (!audioCtx) return;
+      // A step that took long to draw may only be heard now.
+      if (audioCtx.currentTime < this.soundUntil() + 0.05) return this.restSound();
+      this.soundRests = true;
+      void audioCtx.suspend().catch(() => {});
+    }, SOUND_RESTS_MS);
   }
 
   /**
@@ -623,8 +695,7 @@ export class Player {
     if (rate > 0 && this.frame >= this.restAt(end)) this.frame = start;
     // From past the end backwards too, there is nothing to play before the end.
     if (rate < 0 && (this.frame <= start || this.frame > end)) this.frame = this.restAt(end);
-    this.ensureAudio();
-    void this.audioCtx?.resume().catch(() => {});
+    void this.wakeSound();
     this.setState({ playing: true, rate, within });
     this.wake();
     this.syncTransport();
@@ -632,6 +703,10 @@ export class Player {
     this.lastDrawn = -1;
     this.warmedAt = -1;
     this.reanchor();
+    // Sound and picture begin together, on the frame that is seen. For a device that sleeps the
+    // playhead waits a moment therefore, but not where nothing would be heard of it.
+    const waits = this.anchorKind === 'perf' && this.audioCtx && this.isHeard() && !this.deaf;
+    this.waitingSince = waits ? performance.now() : null;
     this.restartAudio();
   }
 
@@ -649,6 +724,7 @@ export class Player {
     this.frame = back ? rest : Math.min(Math.round(this.frame), rest);
     this.passage = null;
     this.setState({ playing: false, rate: 1, within: null });
+    this.restSound();
     this.syncTransport();
     this.dirty = true;
     this.emitFrame();
@@ -722,10 +798,8 @@ export class Player {
     this.seek(frame);
     if (pressed || this.chased || !this.state.scrubbing) return;
     this.chased = true;
-    this.ensureAudio();
-    if (!this.pieces) return;
-    void this.audioCtx?.resume().catch(() => {});
-    this.pieces.chase(() => (this.hearsSteps() ? this.seconds(this.frame) : null), false);
+    void this.wakeSound();
+    this.pieces?.chase(() => (this.hearsSteps() ? this.seconds(this.frame) : null), false);
   }
 
   /** The drag of the playhead is over, as far as it is heard, and nothing begins to creep. */
@@ -736,7 +810,10 @@ export class Player {
     this.pieces?.stop();
     this.resumes = false;
     this.outplayed = true;
-    this.chased = false;
+    if (this.chased) {
+      this.chased = false;
+      this.restSound();
+    }
     this.setState({ scrubbing: false });
   }
 
@@ -772,10 +849,10 @@ export class Player {
   /** One frame of sound, that of the picture on view. */
   private hearFrame(): void {
     if (!this.hearsSteps()) return;
-    this.ensureAudio();
+    void this.wakeSound();
     const { graph, pieces } = this;
     if (!graph || !pieces) return;
-    void this.audioCtx?.resume().catch(() => {});
+    this.restSound();
     const at = pictureFrame(this.project, this.frame);
     const hear = (): void => pieces.once(this.seconds(at), this.seconds(1));
     if (graph.isReady) hear();
@@ -848,8 +925,15 @@ export class Player {
   /** How loud somebody listens. It lies behind the meters, and no export hears of it. */
   private applyVolume(): void {
     if (!this.graph || !this.audioCtx) return;
-    const { muted, volume } = this.state;
-    this.graph.monitor?.gain.setTargetAtTime(muted ? 0 : volume, this.audioCtx.currentTime, 0.01);
+    const gain = this.graph.monitor?.gain;
+    if (!gain) return;
+    const { audioCtx, soundRests } = this;
+    const to = this.state.muted ? 0 : this.state.volume;
+    if (soundRests || audioCtx.state !== 'running') {
+      // No time goes by for a fade while the device sleeps: it would be heard with the next sound.
+      gain.cancelScheduledValues(0);
+      gain.setValueAtTime(to, audioCtx.currentTime);
+    } else gain.setTargetAtTime(to, audioCtx.currentTime, 0.01);
   }
 
   private reanchor(): void {
@@ -860,6 +944,16 @@ export class Player {
 
   private syncFrameToClock(): void {
     if (!this.state.playing) return;
+    if (this.waitingSince !== null) {
+      if (this.clockKind() === 'perf') {
+        if (performance.now() - this.waitingSince < WAIT_FOR_SOUND_MS) return;
+        this.deaf = true;
+      }
+      this.waitingSince = null;
+      this.reanchor();
+      this.restartAudio();
+      return;
+    }
     const { rate } = this.state;
     const elapsed = this.readClock(this.anchorKind) - this.anchorTime;
     const frame = this.anchorFrame + elapsed * this.fps() * rate;
@@ -1206,6 +1300,7 @@ export class Player {
           this.passage = null;
           this.silence();
           this.setState({ playing: false, rate: 1, within: null });
+          this.restSound();
           this.syncTransport();
           this.dirty = true;
         }
@@ -1376,6 +1471,7 @@ export class Player {
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     if (this.pumpTimer) clearInterval(this.pumpTimer);
+    if (this.restTimer) clearTimeout(this.restTimer);
     if (this.warmTimer) clearTimeout(this.warmTimer);
     if (this.sweepTimer) clearTimeout(this.sweepTimer);
     if (this.creepTimer) clearTimeout(this.creepTimer);
