@@ -321,6 +321,34 @@ test.describe('render engine: words as they are spoken', () => {
     expect(errors).toEqual([]);
   });
 
+  test('the same words twice on one screen, each at a word of its own', async ({ page }) => {
+    const r = await page.evaluate(async () => {
+      const { kit } = window as any;
+      const out: Record<string, number[]> = {};
+      for (const style of ['light', 'box', 'one']) {
+        const t = kit.text({ size: 0.08, spoken: { style } });
+        const [upper, lower] = [
+          { type: 'text', id: 'upper', text: t, y: -0.25, start: 0, duration: 30 },
+          { type: 'text', id: 'lower', text: t, y: 0.25, start: 2, duration: 28 },
+        ];
+        const shoot = async (...clips: any[]): Promise<Uint8Array> =>
+          (await kit.shoot(kit.project([], clips), 3)).px.slice();
+        const both = await shoot(upper, lower);
+        const half = (a: Uint8Array, from: number): number =>
+          kit.within(both, a, (_: number, y: number) => y > from && y < from + 180).most;
+        out[style] = [half(await shoot(upper), 0), half(await shoot(lower), 180)];
+        // The two are at different words: what is below is not what is above.
+        const later = await shoot({ ...lower, start: 0 });
+        out[style].push(half(later, 180));
+      }
+      return out;
+    });
+    for (const [style, [upper, lower, other]] of Object.entries(r)) {
+      expect([upper, lower], style).toEqual([0, 0]);
+      expect(other, style).toBeGreaterThan(100);
+    }
+  });
+
   test('typed letter by letter, drawn small, at rest and where the shader fails it is what it should be', async ({
     page,
   }) => {
