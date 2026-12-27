@@ -1,6 +1,5 @@
 /** The worker behind `watching.ts`: it opens one file, does one job with it, and is ended by the page. */
-import { FilmLost, openFilm, type Film, type FilmFault } from './film';
-import type { Grey } from './motion';
+import { FilmLost, openFilm, type Film, type FilmFault, type Shot } from './film';
 import { doJob, type Job } from './watchJobs';
 import type { FromWatcher, ToWatcher } from './watching';
 
@@ -13,7 +12,7 @@ const AHEAD = 6;
 
 /** The file as the page reads it. */
 class PageFilm implements Film {
-  private readonly come: (Grey | null | { fault: FilmFault })[] = [];
+  private readonly come: (Shot | null | { fault: FilmFault })[] = [];
   private wake: () => void = () => {};
   private asked = 0;
 
@@ -28,7 +27,7 @@ class PageFilm implements Film {
     this.wake();
   }
 
-  async *greys(want: Parameters<Film['greys']>[0]): AsyncGenerator<Grey, void, unknown> {
+  async *greys(want: Parameters<Film['greys']>[0]): AsyncGenerator<Shot, void, unknown> {
     this.come.length = 0;
     this.port.postMessage({ want, ahead: AHEAD, of: ++this.asked });
     try {

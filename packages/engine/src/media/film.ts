@@ -5,7 +5,7 @@
  *
  * It works the same in the page and in a worker.
  */
-import { VideoSampleSink, type Input, type InputVideoTrack } from 'mediabunny';
+import { VideoSampleSink, type Input, type InputVideoTrack, type VideoSample } from 'mediabunny';
 import { inputFor, type MediaLocation } from './input';
 import type { Grey } from './motion';
 import { ConnectionLost, Patience } from './patience';
@@ -18,14 +18,19 @@ export interface Wanted {
   to: number;
   /** How wide the greys are to be. A smaller file gives smaller ones. */
   width: number;
-  /** Frames that come sooner after the last one than this (seconds) are left out. */
+  /** Frames that come sooner after the last one than this (seconds) are left out, but for the last of all. */
   least?: number;
+}
+
+export interface Shot extends Grey {
+  /** When the frames begin that were left out between this one and the one before it in the file. */
+  leftOut?: number[];
 }
 
 export interface Film {
   /** Its width by its height, as it is seen. */
   readonly aspect: number;
-  greys(wanted: Wanted): AsyncIterable<Grey>;
+  greys(wanted: Wanted): AsyncIterable<Shot>;
 }
 
 /**
@@ -93,7 +98,7 @@ async function* greysOf(
   start: number,
   { from, to, width, least = 0 }: Wanted,
   waited: <T>(work: Promise<T>) => Promise<T>,
-): AsyncGenerator<Grey, void, unknown> {
+): AsyncGenerator<Shot, void, unknown> {
   const w = Math.max(16, Math.round(Math.min(width, track.displayWidth)));
   const h = Math.max(16, Math.round((w * track.displayHeight) / track.displayWidth));
   const canvas = new OffscreenCanvas(w, h);
@@ -101,36 +106,54 @@ async function* greysOf(
   ctx.imageSmoothingQuality = 'medium';
   const sink = new VideoSampleSink(track);
   const inOrder = IN_ORDER.has(track.codec ?? '');
-  const read = async function* (a: number, b: number): AsyncGenerator<Grey, void, unknown> {
+  const shotOf = (sample: VideoSample, t: number, leftOut: number[]): Shot => {
+    // A frame that is see-through lies on black, as it does in the preview.
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, w, h);
+    sample.draw(ctx, 0, 0, w, h);
+    sample.close();
+    const { data } = ctx.getImageData(0, 0, w, h);
+    const px = new Uint8Array(w * h);
+    for (let i = 0, j = 0; i < px.length; i++, j += 4)
+      px[i] = (data[j] * 77 + data[j + 1] * 150 + data[j + 2] * 29) >> 8;
+    return { t, w, h, px, ...(leftOut.length && { leftOut }) };
+  };
+  const read = async function* (a: number, b: number): AsyncGenerator<Shot, void, unknown> {
     const samples = sink.samples(start + a + NEARLY, start + b + NEARLY);
+    /** The one that was left out just now: it may be the last. */
+    let out: { sample: VideoSample; t: number } | null = null;
+    let leftOut: number[] = [];
     try {
       let last = -Infinity;
       for (;;) {
         const next = await waited(samples.next());
-        if (next.done) return;
+        if (next.done) {
+          const rest = out;
+          out = null;
+          if (rest) yield shotOf(rest.sample, rest.t, leftOut);
+          return;
+        }
         const sample = next.value;
         // Behind a frame that the decoder passed over, the frame itself knows its time better than its
         // place in the row (see `lateness` in `sources.ts`).
         const own = inOrder ? (sample.toCanvasImageSource() as VideoFrame).timestamp / 1e6 : 0;
         const t = Math.max(sample.timestamp, own > sample.timestamp + 0.001 ? own : 0) - start;
+        if (out) {
+          out.sample.close();
+          leftOut.push(out.t);
+          out = null;
+        }
         // The first one may have begun long before it is asked for.
         if (t - last < least - NEARLY) {
-          sample.close();
+          out = { sample, t };
           continue;
         }
         last = t;
-        // A frame that is see-through lies on black, as it does in the preview.
-        ctx.fillStyle = '#000';
-        ctx.fillRect(0, 0, w, h);
-        sample.draw(ctx, 0, 0, w, h);
-        sample.close();
-        const { data } = ctx.getImageData(0, 0, w, h);
-        const px = new Uint8Array(w * h);
-        for (let i = 0, j = 0; i < px.length; i++, j += 4)
-          px[i] = (data[j] * 77 + data[j + 1] * 150 + data[j + 2] * 29) >> 8;
-        yield { t, w, h, px };
+        yield shotOf(sample, t, leftOut);
+        leftOut = [];
       }
     } finally {
+      out?.sample.close();
       void samples.return();
     }
   };
@@ -141,7 +164,7 @@ async function* greysOf(
       // The first piece ends just after the frame that is seen at `from`, so that it is in it.
       for (let end = from + NEARLY; ;) {
         const begin = Math.max(to, end - CHUNK);
-        const part: Grey[] = [];
+        const part: Shot[] = [];
         for await (const grey of read(begin, end)) part.push(grey);
         for (const grey of part.reverse())
           if (grey.t < before - NEARLY) {

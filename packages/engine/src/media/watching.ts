@@ -8,9 +8,8 @@
  * and hands over the greys, which are small. Where no worker can be had at all the page does everything
  * itself, a frame at a time.
  */
-import { FilmLost, openFilm, type Film, type FilmFault, type Wanted } from './film';
+import { FilmLost, openFilm, type Film, type FilmFault, type Shot, type Wanted } from './film';
 import type { MediaLocation } from './input';
-import type { Grey } from './motion';
 import { doJob, type Job, type Outcome, type Tell } from './watchJobs';
 
 /** Somebody gave it up. */
@@ -34,7 +33,7 @@ export type ToWatcher =
    * What was asked for with `want`: a frame, null when there are no more, or why there are none. `of`
    * says which asking it answers, since frames of the one before can still be on their way.
    */
-  | { grey: Grey | null; of: number }
+  | { grey: Shot | null; of: number }
   | { fault: FilmFault; of: number };
 
 /** And the worker to the page. */

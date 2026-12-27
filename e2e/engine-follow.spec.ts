@@ -206,3 +206,47 @@ test('a file with a way of its own to be fetched, and a page without workers, co
   expect(r.asked).toBeGreaterThan(0);
   expect(r.proxied).toEqual(r.plain);
 });
+
+test('in a file of 60 frames a second it is known where the thing is in every one of them, to the last', async ({
+  page,
+}) => {
+  const r = await page.evaluate(async () => {
+    const { lab, kit } = window as any;
+    const { engine } = lab;
+    const room = await kit.still('room', 640, 360, kit.patches(5, 90));
+    const thing = await kit.still('thing', 96, 72, kit.patches(77, 40));
+    const x = [
+      { t: 0, v: -0.3, e: 'linear' },
+      { t: 60, v: 0.3, e: 'linear' },
+    ];
+    const project = kit.project(
+      [room, thing],
+      [
+        { assetId: 'room', duration: 60 },
+        { assetId: 'thing', duration: 60, scaleX: 0.2, scaleY: 0.2, fit: 'contain', keyframes: { x } },
+      ],
+      { fpsNum: 60, fpsDen: 1 },
+    );
+    const { blob } = await engine.exportProject(project, lab.resolver, {
+      ...{ container: 'webm', videoCodec: 'vp9', audioCodec: 'opus', width: 640, height: 360 },
+      ...{ fpsNum: 60, fpsDen: 1, videoBitrate: 5_000_000, audioBitrate: 96_000, range: null },
+      ...{ includeVideo: true, includeAudio: false, dynamicRange: 'sdr', keyFrameInterval: 1 },
+    });
+    const out: [number, number][][] = [];
+    for (const [at, from, to] of [
+      [30, 0, 59],
+      [0, 0, 40],
+    ]) {
+      const box = { x: 0.2 + at / 100, y: 0.5, w: 0.14, h: 0.18 };
+      const job = { what: 'follow', box, at: at / 60, from: from / 60, to: to / 60 };
+      const { steps } = await engine.watch({ blob }, job);
+      out.push(steps.map((s: any) => [Math.round(s.t * 60), (s.x - 0.2) * 100]));
+    }
+    return out;
+  });
+  const upTo = (last: number): number[] => Array.from({ length: last + 1 }, (_, n) => n);
+  expect(r[0].map(([n]) => n)).toEqual(upTo(59));
+  expect(r[1].map(([n]) => n)).toEqual(upTo(40));
+  // It goes a hundredth of the picture from one frame to the next, so these are frames.
+  for (const [n, seen] of r.flat()) expect(Math.abs(seen - n), `frame ${n}`).toBeLessThan(0.3);
+});

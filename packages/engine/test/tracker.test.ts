@@ -161,6 +161,17 @@ describe('following a thing through a film', () => {
     expect(l.r.lost.after).toEqual({ at: 19 / FPS, why: 'cut' });
   });
 
+  it('says so as well when the film ends before it has come back', async () => {
+    const f = film([
+      going((t) => ({ x: -90 + t * 3, y: 0 })),
+      { looks: wall, a: 200, b: 200, at: () => ({ x: 140, y: 0 }) },
+    ]);
+    const l = await follow(f, 50);
+    expect(l.r.lost.after?.why).toBe('gone');
+    expect(l.r.steps[l.r.steps.length - 1]).toMatchObject({ t: l.r.lost.after!.at, sure: true });
+    expect(worst(l)).toBeLessThan(0.3);
+  });
+
   it('does not go over to another one that looks the same, not even where the two meet', async () => {
     const f = film([
       going((t) => ({ x: -72 + t * 2.4, y: 9 }), { a: 18, b: 13 }),
@@ -177,6 +188,43 @@ describe('following a thing through a film', () => {
     const l = await follow(f, 50, { at: (n) => Math.floor((n * 4) / 5) });
     expect(l.unsure).toEqual([]);
     expect(worst(l)).toBeLessThan(0.06);
+  });
+
+  it('follows what creeps by so little that no frame differs from the one before it', async () => {
+    const f: Film = {
+      ...{ W, H, noise: 0, world: pattern(6, { mean: 110, spread: 4, edges: 0, soft: 0 }) },
+      things: [going((t) => ({ x: -10 + t * 0.05, y: 0 }), { looks: pattern(5, { spread: 20, soft: 0.2 }) })],
+    };
+    const l = await follow(f, 100, { from: 50 });
+    expect(l.r.steps).toHaveLength(100);
+    // It goes five pixels in all.
+    expect(worst(l) * 30).toBeLessThan(0.7);
+  });
+
+  it('says where it was in the frames that were left out, too', async () => {
+    const f = film([going((t) => ({ x: -90 + t * 1.5, y: 0 }))], { camera: undefined });
+    const { greys, ...all } = watched(f, 60);
+    // A file of 60 frames a second: of two there is time to look at one.
+    const half: Watched = {
+      ...all,
+      async *greys(wanted) {
+        let leftOut: number[] = [];
+        for await (const grey of greys(wanted)) {
+          const n = Math.round(grey.t * FPS);
+          if (n % 2 && n < 59) leftOut.push(grey.t);
+          else {
+            yield { ...grey, leftOut };
+            leftOut = [];
+          }
+        }
+      },
+    };
+    const [a, b] = [2 * 22, 2 * 15];
+    const box = { x: 0.5 + (-90 + 30.25 * 1.5) / W, y: 0.5, w: a / W, h: b / H };
+    const r = await doJob({ what: 'follow', box, at: 30 / FPS, from: 0, to: 59 / FPS }, half, () => {});
+    expect(r.steps.map((s) => Math.round(s.t * FPS))).toEqual(Array.from({ length: 60 }, (_, n) => n));
+    for (const s of r.steps)
+      expect(Math.abs((s.x - 0.5) * W - (-90 + (s.t * FPS + 0.25) * 1.5))).toBeLessThan(1);
   });
 
   it('says that there is nothing to go by, before it goes anywhere', async () => {
