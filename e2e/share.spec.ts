@@ -75,7 +75,7 @@ const shotUnder = (page: Page, text: string): Promise<string | null> =>
 
 /** Where the pin of the comment at `timecode` is drawn on the timeline's ruler, in frames. */
 const pinnedAt = (page: Page, timecode: string): Promise<number> =>
-  page.locator(`.ruler__comment[aria-label$=" at ${timecode}"]`).evaluate((pin: HTMLElement) => {
+  page.locator(`.ruler__comment[aria-label*=" at ${timecode}: "]`).evaluate((pin: HTMLElement) => {
     const { ppf, scrollX } = (window as any).tandem.ui.getState();
     return Math.round((parseFloat(pin.style.left) + scrollX) / ppf);
   });
@@ -331,7 +331,7 @@ test.describe('sharing and review', () => {
       expect(await shotUnder(who, 'Tighten')).toBe('fractal.mp4+10');
       expect(await pinnedAt(who, '00:00:04:10')).toBe(130);
       await expect(who.locator('.ruler__comment')).toHaveCount(3);
-      await expect(who.locator('.ruler__comment[aria-label$=" at 00:00:08:10"]')).toHaveCount(0);
+      await expect(who.locator('.ruler__comment[aria-label*=" at 00:00:08:10: "]')).toHaveCount(0);
     }
     // The guest's playhead is still on frame 130, which is now the note on the third shot.
     await expect(comment(guest, 'Hold this a beat longer')).toHaveAttribute('data-current', 'true');

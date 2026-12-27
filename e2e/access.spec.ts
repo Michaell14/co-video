@@ -720,6 +720,13 @@ for (const colorScheme of ['dark', 'light'] as const)
           .evaluate((el) => getComputedStyle(el, '::after').borderTopWidth),
         part,
       ).toBe('1px');
+    // So has a clip that shows no ring.
+    expect(
+      await page.getByRole('option', { name: /^dusk/ }).evaluate((el) => {
+        const { content, outlineStyle, position } = getComputedStyle(el, '::after');
+        return [content, outlineStyle, position];
+      }),
+    ).toEqual(['""', 'solid', 'absolute']);
     await tab('Media').click();
     // Where the colour is what is shown, the system leaves it as it is.
     const kept = (selector: string) =>

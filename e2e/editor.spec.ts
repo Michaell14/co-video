@@ -831,7 +831,7 @@ test.describe('editing from the keyboard', () => {
     expect(await markers(page)).toEqual([120, 250]);
     expect(await notes(page)).toEqual({ 'Hold this a beat longer': 250 });
     await expect(card.locator('.comment__tc')).toHaveText('00:00:08:10');
-    await expect(pin).toHaveAttribute('aria-label', / at 00:00:08:10$/);
+    await expect(pin).toHaveAttribute('aria-label', / at 00:00:08:10: Hold this a beat longer$/);
     await page.keyboard.press('Control+z');
     expect(await rows(page)).toEqual(SAMPLE);
     expect(await notes(page)).toEqual({ 'Hold this a beat longer': 250 });
@@ -844,7 +844,7 @@ test.describe('editing from the keyboard', () => {
     expect(await markers(page)).toEqual([0, 130]);
     expect(await notes(page)).toEqual({ 'Hold this a beat longer': 130 });
     await expect(card.locator('.comment__tc')).toHaveText('00:00:04:10');
-    await expect(pin).toHaveAttribute('aria-label', / at 00:00:04:10$/);
+    await expect(pin).toHaveAttribute('aria-label', / at 00:00:04:10: Hold this a beat longer$/);
     await page.keyboard.press('Control+z');
     expect(await rows(page)).toEqual(SAMPLE);
     expect(await markers(page)).toEqual([120, 250]);

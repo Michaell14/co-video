@@ -119,9 +119,16 @@
   /*
    * Clips. Their lines are drawn over what is in them, as the rings of a clip are. The colour the theme
    * marks with can be as dark as the ground here: a line of the other one goes along with it.
+   * The box is given here too: without a ring a clip need not have one, and every clip has an edge.
    */
   .clip::after,
   .clip[data-hint='all']::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border-radius: inherit;
+    pointer-events: none;
     outline: 1px solid var(--fg-1);
     outline-offset: -1px;
   }
