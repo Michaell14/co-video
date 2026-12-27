@@ -52,9 +52,10 @@ test('a film is made and taken apart again by the keyboard alone', async ({ page
   await tabTo(page, file);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('region', { name: 'Source monitor' })).toBeVisible();
-  // The keyboard is in the file then: beside it in the pool the arrow keys would go to the next one.
+  // The keyboard stays with the files, where the arrow keys go from one to the next.
+  await expect(file).toBeFocused();
   const line = page.getByRole('slider', { name: 'Position in the file' });
-  await expect(line).toBeFocused();
+  await tabTo(page, line);
   // It plays by itself when it is opened.
   await page.keyboard.press('k');
   await page.keyboard.press('Home');
@@ -90,7 +91,6 @@ test('a film is made and taken apart again by the keyboard alone', async ({ page
   await tabTo(page, file);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('region', { name: 'Source monitor' })).toBeVisible();
-  await expect(line).toBeFocused();
   await page.keyboard.press('.');
   const over = ['0+10@33', '10+10@33', '20+11@53', '31+31@33'];
   await expect.poll(() => film(page)).toEqual(over);

@@ -43,7 +43,7 @@ import { ADD_HINT, insertHint, overwriteHint, type PlacingHow } from '../../stat
 import { useUI } from '../../state/ui';
 import { Button, hideTip, IconButton, tip, toast } from '../../ui/core';
 import { beginDrag } from '../../ui/dnd';
-import { handFocus, usingKeyboard } from '../../ui/layers';
+import { handFocus } from '../../ui/layers';
 import { describeLength } from '../export/black';
 import { decodeNotice } from '../library/fault';
 import { useCanEdit } from '../timeline/access';
@@ -113,11 +113,9 @@ function OpenMonitor({ asset, file }: { asset: Asset; file: Project }) {
     monitor.releaseFiles(asset.id);
     const el = root.current!;
     return () => {
-      // Whoever works it with the keyboard carries on in the file that takes its place, or below the
-      // picture that is seen again.
+      // Whoever works it with the keyboard carries on below the picture that is seen again.
       if (el.contains(document.activeElement)) {
-        const next = () => document.querySelector<HTMLElement>('.source .scrub');
-        handFocus(el, () => next() ?? document.querySelector<HTMLElement>('.transport .play'));
+        handFocus(el, () => document.querySelector<HTMLElement>('.transport .play'));
       }
       const shown = monitor.getProject();
       const of = session.store.get().assets[asset.id];
@@ -130,15 +128,6 @@ function OpenMonitor({ asset, file }: { asset: Asset; file: Project }) {
       monitor.setProject(NO_FILE);
     };
   }, [session, asset.id]);
-
-  // Opened from the pool with a key, it takes the keyboard. The arrow keys would go on to the next file
-  // there, and the next thing that is wanted is a frame of this one.
-  useEffect(() => {
-    const { activeElement: from } = document;
-    if (!player || !(from instanceof HTMLElement) || from.dataset.asset !== asset.id) return;
-    const line = root.current?.querySelector<HTMLElement>('.scrub');
-    if (usingKeyboard()) line?.focus();
-  }, [player, asset.id]);
 
   // What is known of the file can change while it is open, its frame rate too: the place in it stays.
   useLayoutEffect(() => {
