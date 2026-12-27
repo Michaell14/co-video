@@ -49,7 +49,7 @@ Every mutation is a list of atomic `Edit`s (`addClip`, `updateClip`, `removeClip
 - applied to a snapshot with `applyEdits` → a drag preview, without touching the document;
 - asserted on in a unit test, with no browser and no CRDT.
 
-Overwrite semantics, ripple, roll, slip, split, paste, speed changes, speed ramps and frame-rate
+Overwrite semantics, ripple, roll, slip, slide, split, paste, speed changes, speed ramps and frame-rate
 conforming are all implemented once, here, and covered by `packages/core/test`. The operations on
 compound clips are in `compound.ts`, and return edits like the others.
 
@@ -69,8 +69,10 @@ it can only get further away from them. Without a track being named, `insertTrac
 film is on, and the sound of a picture goes where there is room for it, so it cuts nothing.
 A song that was cut into pieces counts as one there (`piecesAcross`): they touch, and each goes on in
 the file where the one before it ends. `S` with nothing selected cuts every track, so without that a
-shot put in at the same cut would tear a hole into the music. A title or a still in pieces that look
-the same is treated alike, and a ripple that makes a shot longer goes by the same rule. Music that
+shot put in at the same cut would tear a hole into the music. Two songs with a crossfade between them
+count as one as well: somebody had the one go over into the other. Where they only touch, the second is
+another thing that begins there, and moves on. A title or a still in pieces that look the same is
+treated alike, and a ripple that makes a shot longer goes by the same rule. Music that
 begins with the film stays too when something is put before the first shot (`playsOnOver`): it is the
 music of the whole film, and would otherwise come in only after what is new. It has to be heard on past
 the first shot and be a file of sound alone; a noise as short as the shot moves on with it.
@@ -149,6 +151,12 @@ backwards); `slipClips` moves it along the stream, and `handles` counts on the s
 of frame rate counts frames and touches neither the in point nor the ramp. `start`, `duration` and
 `sourceIn` change and `ramp` does not, so every frame that is kept shows what it showed, and the
 pieces of a split go on playing the one ramp.
+
+**A limit is that of all clips together.** `slipRange` and `slideRange` say how far clips can be
+slipped or slid, and the drags and the keys stop there. `slipClips` would stop each clip by itself,
+and a picture whose sound has less of the file left would go out of step with it. In a slide the clips
+move and their neighbours give way: the cuts beside them are the ones that a roll moves, one on each
+side, so a neighbour keeps at least one frame and shows only what its file has.
 
 **A change of speed keeps the media and changes the length.** `setSpeed` and `setRamp` work out how
 long the stretch a clip plays takes on its new clock, to the frame, and move its keyframes to the
@@ -610,6 +618,24 @@ ripple it has under ripple editing, as long as the clips are still as the change
 ripple is not refused. `Room.from` is the project the result is a ripple of, so markers and
 comments follow as they do under the ripple itself.
 
+**The marked range follows too, for whoever marked it.** In and out points are a person's own, like
+the playhead, and are in no document (`packages/core/src/marks.ts`). Either end can be missing and is
+then that of the timeline as it is by now (`closedRange`). When an edit of one's own ripples,
+`commitEdits` hands the marks of the open timeline to `MarkKeeper` with the rule of that ripple
+(`rangeFollower` in `state/edits.ts`), and the note of what it did is kept in the meta of the undo
+step (`tandem.marks`), as the mover does it for comments. Taking the step back puts the marks back
+only while they stand where the step left them: marked anew since, they stay. A ripple somebody else
+makes does not move them. The rule goes by the pictures. Each end stays with the clip it stands on,
+and the last frame in the range decides for the out point, because the frame behind it can belong to
+another clip. An end over empty time, or under nothing but a title, keeps its distance to the nearest
+shot of the lowest track in the range and never reaches over one that was not in it.
+
+They are remembered on the device by project, with the marks of the files in the source monitor
+(`state/marks.ts` is what is stored, `state/keepMarks.ts` what puts it back and writes it). What is
+remembered goes back once the project and the player are there, unless something has been marked by
+then. The export takes a range by itself only when both ends were marked in this visit
+(`markedInThisVisit`), because marks from last week would otherwise send part of a film.
+
 ### The server (`apps/server`)
 
 Plain `node:http` and `ws`. Rooms hold a `Y.Doc` and awareness per (project, document). State is
@@ -898,11 +924,12 @@ in idle moments.
 In the editor `state/looks.ts` says which clips a look goes on (`lookTargets`): the selected ones,
 or the film under the playhead and not the title that lies over it. The library, the palette, the
 inspector and a drop all go by it, and so do effects and another way to fit when nothing is
-selected. `features/library/lookTiles.ts` asks for the picture once the playhead has rested, and
+selected. `meantAt` finds what is meant with nothing selected, locked or not, for the Colour panel as
+well. `features/library/lookTiles.ts` asks for the picture once the playhead has rested, and
 hands the tiles the same one as long as its pixels are the same, so that nothing is drawn twice.
 `features/library/trying.ts` says when a look is being tried on: a pointer or the keyboard that
 rests on a tile begins it, though not a tile that a search brings under the pointer, and a
-selection, a drag, another timeline or `Esc` ends it.
+selection, a drag, another timeline, the source monitor, the two pictures of a trim or `Esc` ends it.
 
 ### Titles and the shape of the frame
 
@@ -1150,6 +1177,35 @@ Under every track and every voice of a preview runs a source of silence (`AudioG
 browser does no work for a node that nothing plays into, and a level that was written to it for that
 time never takes hold: music whose volume line came down between two clips came back as loud as
 before. An export has everything it plays connected before it begins, and needs none.
+
+**Sound in pieces.** The graph plays forwards. What is heard of a single frame, backwards, slowed down
+or under a playhead that is dragged comes from `SoundPieces` (`audio/pieces.ts`) instead. It draws the
+finished mix a quarter of a second at a time with the export's own `renderAudioChunk` and plays
+pieces of it, so mute, effects, fades and music that goes down for speech are right without being
+known there. A block is drawn with a tenth of a second in front of it that is thrown away, or two
+tenths where a compressor is on, and with 5 ms more on either side, in which one fades into the next.
+Twelve are kept. One is drawn at a time, and one that nobody waits for any more is not begun: with an
+arrow held down on a heavy timeline fewer frames are heard, and none late. How a piece begins and ends
+is in its samples, and a gain behind it only ends it sooner. No `AudioRuns` is passed on: it is made
+for chunks that follow each other and would decode everything between two places. A file that does not
+come within 300 ms is left out of the block, and that block is drawn again when it is there. An edit
+that is to be heard drops the blocks, and what goes on without a gap begins anew where it is.
+
+The player decides which of the two is heard: the graph from half speed to double, the pieces for
+everything else (`restartAudio`), and one stops the other. Backwards and slowly the pieces go without
+a gap; beyond double speed a voice would be too high to follow, and pieces of 80 ms at their own pitch
+are taken from wherever the playhead has got to. `seek` is silent unless it is told that the frame is
+to be heard, which is for keys and buttons that go somewhere: a gesture, an undo and a playhead that
+follows somebody else's make no sound. While the playhead is dragged (`scrub`) what played waits.
+Nothing is drawn for nobody: not while the preview is muted or its volume is at nothing. None of it is
+measured for the loudness of the film, and `soundUntil` says until when some has been handed over.
+The pieces go into the graph's `master`, and so through the project's fader and its limiter like what
+the graph plays. `start` and `update` bring those in line with the project for a play alone, so the
+player calls `syncMaster` for everything else.
+
+The graph schedules ahead, as far as the end there was when it began. When an edit, the marks or Loop
+move that end while it plays, the player says so (`endAt`), and what plays goes on. It begins anew only
+where a voice was to break off at the old end or goes on past the new one.
 
 What the graph is built from is a plan that core makes of the project (`audioPlan`, `mixdown.ts`):
 voices (clips that play a file), buses (tracks) and, for each compound clip, a send. A compound
@@ -1548,8 +1604,12 @@ when it starts.
   gone, with an Undo that takes back that step or nothing. Files from the computer have no length
   while they are held (the browser tells only their types), so their place is kept as a `Spot` and
   judged again once they are imported. They replace nothing, and their clips are part of the import's
-  step (`openStep`). Paste, “+” and the source monitor clear the way through the same `makeWay` and
-  name what is gone the same way.
+  step (`openStep`). Paste and “+” clear the way through the same `makeWay` and name what is gone the
+  same way. The source monitor goes through `landNew`: `state/threePoints.ts` works out the place, the
+  piece and the track from the marks and the selection, and asks for an insert or an overwrite by
+  name (`between`), since a place between two marks is nearly always a cut. A picture without sound
+  that it lays into a shot leaves the sound of that shot alone. The sound would then be linked to two
+  pictures, so it is cut where the second one begins, and each picture has the sound it starts.
 - **A playhead at rest may stand past the end**, up to `playheadLimit` (`packages/core/src/query.ts`),
   and nothing may take `frame <= sequenceEnd` for granted. The end itself is the frame after the last
   one; whoever draws or looks up a picture there goes through `pictureFrame`, which gives the last
@@ -1565,7 +1625,9 @@ when it starts.
 - **A drag holds a clip, not a frame.** Somebody else may move, trim, lock or delete what is being
   dragged. Every gesture on the lanes counts from where its clip is in the project now, is planned
   again whenever the store changes, and ends as Escape ends it, with a sentence, when the clip is
-  gone, its track is locked or the person may no longer edit (`features/timeline/holding.ts`).
+  gone, its track is locked or the person may no longer edit (`features/timeline/holding.ts`). What it
+  says beside the pointer meanwhile is put into words in one place, `features/timeline/trimLabel.ts`,
+  and the keys that slip and slide have the same words read out.
 - **The lanes are drawn through the clip's map.** Which media a pixel of a lane's canvas shows is
   worked out apart from the drawing, in `features/timeline/laneTimes.ts`: `tileTime` is the second
   of its file a filmstrip tile shows, `tileStep` the spacing its thumbnail is asked in,
@@ -1600,6 +1662,12 @@ when it starts.
   (`state/loudness.ts`) keeps one `MixProfile` and the plan it was made from. `isFresh` asks the core
   whether the project still sounds the same, and a number for which it does not is greyed. The fader
   and the limiter lie behind what is measured, so moving them needs no second measuring.
+- **A grade goes on the clips a look goes on.** `features/color/graded.ts` says which they are and
+  which of them the panel shows, by the rule of `lookTargets`; where shots are selected together with
+  titles and layers, only the shots are meant. While something in the panel is held, the clips stay
+  those it was taken hold of over: a film that plays on would hand the slider to the next shot. In
+  this workspace the playhead goes along with a click on a shot, and the selection with stepping
+  from edit to edit.
 - **The ramp graph says what the points should be, and the planner plans.** The graph in the
   inspector's Speed section (`features/inspector/RampGraph.tsx`, with its arithmetic in
   `rampPoints.ts`) writes nothing: a drag of a point or a run of keys on one enters the planner
@@ -1922,6 +1990,36 @@ which leaves connections free for the range requests the preview streams with �
 transfer again by itself, at growing intervals. An upload advances for everyone by what the server
 has taken, so its requests begin at a megabyte and grow to eight only while the line is quick
 (`session/pace.ts`).
+
+**The source monitor is a second player.** A file is looked through by another `Player`, whose project
+holds nothing but that file at its own size and rate (`sourceProject`). So every step is a frame of
+the file, and what is seen and heard is what the timeline will show: rotation, colour, damaged
+stretches, proxies. A `<video>` in its place misses a frame here and there at 50 fps, and is up to half
+a second beside the file's own time where the picture begins after the sound. One player serves every
+file that is opened, on one canvas that is put back into the page each time
+(`Session.attachMonitor`). That is no matter of tidiness: a browser gives out a limited number of
+graphics contexts and takes them back from the oldest, so a new canvas for every file ends with the
+timeline's picture going black. Closed, it holds a project of 16 by 16 pixels, and the last file open
+for the case that it is wanted again.
+
+Which of the two pictures is meant is decided in one place (`state/seen.ts`). The commands that play,
+step and mark act on `seenPlayer()`, so the keys, the buttons and the palette need not know. The menu
+of the ruler and the markers mean the timeline whatever is seen and say so (`on: 'line'`). The keys
+that do something else over a file are a table of their own (`MONITOR_KEYS`). As soon as one player
+sounds it stops the other, and `Session.hush` stops both. The marks of a file are kept in seconds
+(`ui.sourceMarks`), because its frame rate can be corrected later; the monitor's player gets them as
+frames and never hands them back.
+
+**Two pictures while a cut is trimmed.** A roll, a slip and a slide show both sides of what they change
+(`state/pair.ts`), and one player and one canvas do it: `Player.showPair` makes the canvas twice as
+wide, and the compositor draws into its left half and then into its right one. Each side is a project
+of its own that holds one clip, without its fades and transitions and without what lies on the tracks
+above. The clip has another id there, because decoders go by the id: one decoder asked for the first
+and the last frame of a clip in turn would never have both. One `prepare` names the layers of both
+sides and those under the playhead as well. What is not named is let go of, and the timeline would
+have black places afterwards. The canvas changes its shape only when there is something to be seen on
+both sides, and `PlayerState.paired` tells the viewer of it at that moment, so nothing black is shown
+on the way there. The playhead stays where it is.
 
 The home screen deliberately does not import the engine, so it loads in a fraction of the editor's
 bundle; the editor chunk is warmed in the background while you choose a project.

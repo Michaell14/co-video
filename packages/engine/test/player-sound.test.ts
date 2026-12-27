@@ -188,14 +188,21 @@ describe('the sound of a player', () => {
     expect(graph.hearing).toBeInstanceOf(SpeechFinder);
     const own = p.speech;
     expect(graph.hearing).toBe(own);
+    // So do the pieces that are heard of a step, a drag and backwards: a bed goes down in them too.
+    const { pieces } = p as unknown as { pieces: { hearing: unknown; listened: () => void } };
+    expect(pieces.hearing).toBe(own);
     const listened = vi.spyOn(graph, 'listened');
+    const looked = vi.spyOn(pieces, 'listened');
     p.speech = finder;
     expect(p.speech).toBe(finder);
     expect(graph.hearing).toBe(finder);
+    expect(pieces.hearing).toBe(finder);
     expect(listened).toHaveBeenCalledTimes(1);
+    expect(looked).toHaveBeenCalledTimes(1);
     finder.of('a');
     await finder.ready(['a']);
     expect(listened.mock.calls.length).toBeGreaterThan(1);
+    expect(looked.mock.calls.length).toBeGreaterThan(1);
     // The one it had is not asked any more, and a file that has changed is listened to anew.
     expect(own.of('a')).toBeNull();
     const { version } = finder;
@@ -216,6 +223,7 @@ describe('the sound of a player', () => {
     await settled();
     await on(0.1);
     expect((graphOf(p) as unknown as { hearing: unknown }).hearing).toBe(finder);
+    expect((p as unknown as { pieces: { hearing: unknown } }).pieces.hearing).toBe(finder);
     p.dispose();
   });
 });

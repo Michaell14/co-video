@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { importFixtures, lanesDrawn, newProject, noReloads } from './helpers';
+import { importFixtures, lanesDrawn, newProject, noReloads, source as shown } from './helpers';
 
 /** `track:type@start+duration` for every clip, sorted, with tracks named V1, A1, … */
 function layout(page: Page): Promise<string[]> {
@@ -159,6 +159,49 @@ test.describe('timeline', () => {
     expect(bar).toMatchObject({ clashes: 0, outside: 0 });
   });
 
+  test('the timecode and the speed are whole beside the buttons, in every workspace of a small window', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1024, height: 600 });
+    await newProject(page);
+    await page.evaluate(() => (window as any).tandem.cmd.addText());
+    const row = () =>
+      page.evaluate(() => {
+        const box = (of: string) => document.querySelector(`.transport ${of}`)!.getBoundingClientRect();
+        const [left, buttons, play] = [box('.transport__left'), box('.transport__center'), box('.play')];
+        const shown = [...document.querySelectorAll('.transport__left > .tc, .transport__left > .badge')];
+        return {
+          shown: shown.length,
+          cut: shown.filter((e) => {
+            const r = e.getBoundingClientRect();
+            return r.right > left.right + 0.5 || r.top < left.top - 0.5 || r.bottom > left.bottom + 0.5;
+          }).length,
+          clear: left.right <= buttons.left && buttons.right <= box('.transport__right').left,
+          round: play.width === play.height,
+          play: play.left,
+        };
+      });
+    for (const key of ['Shift+1', 'Shift+2', 'Shift+3']) {
+      await page.keyboard.press(key);
+      await page.keyboard.press('Home');
+      // The panels glide to the widths they have in this workspace.
+      const gliding = () =>
+        page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length);
+      await expect.poll(gliding).toBe(0);
+      await expect
+        .poll(row, `the row after ${key}`)
+        .toMatchObject({ shown: 1, cut: 0, clear: true, round: true });
+      const { play } = await row();
+      // K held with L creeps. The speed is said then, and no button moves for it.
+      await page.keyboard.down('k');
+      await page.keyboard.down('l');
+      await expect(page.locator('.transport__left .badge')).toHaveText('0.25×');
+      expect(await row()).toEqual({ shown: 2, cut: 0, clear: true, round: true, play });
+      await page.keyboard.up('l');
+      await page.keyboard.up('k');
+    }
+  });
+
   test('the volume slider opens without moving its button: beside it, or above it in a narrow viewer', async ({
     page,
   }) => {
@@ -221,29 +264,24 @@ test.describe('timeline', () => {
   }) => {
     await sample(page);
     await page.locator('.asset', { hasText: 'aurora.mp4' }).dblclick();
-    await page.waitForFunction(
-      () => (document.querySelector<HTMLVideoElement>('.source video')?.readyState ?? 0) >= 2,
-    );
-    const source = () =>
-      page.evaluate(() => {
-        const v = document.querySelector<HTMLVideoElement>('.source video')!;
+    await expect.poll(() => shown(page)).not.toBeNull();
+    const source = async () => ({
+      ...(await shown(page))!,
+      programme: await page.evaluate(() => {
         const player = (window as any).tandem.session.player;
         return {
-          paused: v.paused,
-          frame: Math.round(v.currentTime * 30),
-          programme: {
-            playing: player.getState().playing,
-            range: player.getState().range,
-            frame: player.getFrame(),
-          },
+          playing: player.getState().playing,
+          range: player.getState().range,
+          frame: player.getFrame(),
         };
-      });
+      }),
+    });
     const still = { playing: false, range: null, frame: 45 };
 
-    // The picture is fitted into the body, so it ends where the footer begins.
+    // The picture is fitted into its stage, so it ends where the line to drag through it begins.
     const overlap = await page.evaluate(() => {
-      const v = document.querySelector('.source video')!.getBoundingClientRect();
-      return v.bottom - document.querySelector('.source__foot')!.getBoundingClientRect().top;
+      const picture = document.querySelector('.source__screen')!.getBoundingClientRect();
+      return picture.bottom - document.querySelector('.scrub')!.getBoundingClientRect().top;
     });
     expect(overlap).toBeLessThan(0.5);
 
@@ -258,11 +296,11 @@ test.describe('timeline', () => {
     await page.keyboard.press('i');
     const markIn = page.locator('.source__foot button', { hasText: 'Mark in' });
     const markOut = page.locator('.source__foot button', { hasText: 'Mark out' });
-    await expect(markIn).toContainText('0:01.03');
+    await expect(markIn).toContainText('00:00:01:01');
     expect((await source()).programme).toEqual(still);
 
-    // L plays and K stops, also with the keyboard focus on the video itself.
-    await page.locator('.source video').focus();
+    // L plays and K stops, also with the keyboard focus on the line that is dragged through the file.
+    await page.getByRole('slider', { name: 'Position in the file' }).focus();
     await page.keyboard.press('l');
     await expect.poll(async () => (await source()).paused).toBe(false);
     await page.keyboard.press('Space');
@@ -307,10 +345,11 @@ test.describe('timeline', () => {
     await markIn.click();
     await page.keyboard.press('Shift+ArrowRight');
     await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('ArrowLeft');
     await markOut.click();
-    await expect(markIn).toContainText('0:01.00');
-    await expect(markOut).toContainText('0:03.00');
-    await page.locator('.source__foot button', { hasText: 'Add to timeline' }).click();
+    await expect(markIn).toContainText('00:00:01:00');
+    await expect(markOut).toContainText('00:00:02:29');
+    await page.locator('.source__foot button', { hasText: 'Add on top' }).click();
     // The monitor stays open for the next piece, and what it added is not selected behind it.
     await expect(page.locator('.source')).toBeVisible();
     expect(await layout(page)).toEqual([...SAMPLE, 'V3:video@45+60'].sort());
@@ -336,35 +375,17 @@ test.describe('timeline', () => {
     await page.keyboard.press('f');
     await expect(page.locator('.source__name')).toHaveText('fractal.mp4');
     // fractal starts on frame 120 one second into its file: frame 150 shows its second second.
-    await expect
-      .poll(() =>
-        page.evaluate(() => {
-          const v = document.querySelector<HTMLVideoElement>('.source video');
-          return v && v.readyState >= 1 ? [v.paused, Math.round(v.currentTime * 30)] : null;
-        }),
-      )
-      .toEqual([true, 60]);
+    await expect.poll(() => shown(page)).toEqual({ frame: 60, paused: true });
     // From a clip's menu it works for that clip, at its first frame when the playhead is elsewhere.
     const dusk = await clipBox(page, 'dusk.mp4');
     await page.mouse.click(dusk.x + dusk.width / 2, dusk.y + dusk.height / 2, { button: 'right' });
     await menuItem(page, 'Match frame').click();
     await expect(page.locator('.source__name')).toHaveText('dusk.mp4');
-    await expect
-      .poll(() =>
-        page.evaluate(() => {
-          const v = document.querySelector<HTMLVideoElement>('.source video');
-          return v && v.readyState >= 1 ? [v.paused, Math.round(v.currentTime * 30)] : null;
-        }),
-      )
-      .toEqual([true, 0]);
+    await expect.poll(() => shown(page)).toEqual({ frame: 0, paused: true });
     // A match frame is used up by showing it: the same file opened from the pool plays as usual.
     await page.keyboard.press('Escape');
     await page.locator('.asset', { hasText: 'dusk.mp4' }).dblclick();
-    await expect
-      .poll(() =>
-        page.evaluate(() => document.querySelector<HTMLVideoElement>('.source video')?.paused ?? null),
-      )
-      .toBe(false);
+    await expect.poll(async () => (await shown(page))?.paused).toBe(false);
 
     // Removing the file that is on show closes the monitor, and the keys are the programme's again.
     await page.locator('.asset', { hasText: 'dusk.mp4' }).click({ button: 'right' });
@@ -2625,7 +2646,15 @@ test.describe('timeline: keyboard, drops and marks', () => {
     const ruler = await box(guest, '.ruler');
     await guest.mouse.click(ruler.x + 700, ruler.y + 8, { button: 'right' });
     await expect(menuItem(guest, 'Add marker here')).toBeDisabled();
-    expect(await entries()).toEqual(['Mark in', 'Mark out', 'Mark clip', 'Go to in', 'Go to out']);
+    expect(await entries()).toEqual([
+      'Mark in',
+      'Mark out',
+      'Mark clip',
+      'Go to in',
+      'Go to out',
+      'Play in to out',
+      'Play around the playhead',
+    ]);
     await guest.keyboard.press('Escape');
     await guest
       .locator('.th[data-kind="video"]')
@@ -2661,7 +2690,7 @@ test.describe('timeline: keyboard, drops and marks', () => {
     // not edit.
     await guest.locator('.asset', { hasText: 'dusk.mp4' }).dblclick();
     await expect(guest.locator('.source__name')).toHaveText('dusk.mp4');
-    for (const name of ['Insert', 'Add to timeline']) {
+    for (const name of ['Insert', 'Overwrite', 'Add on top']) {
       await expect(guest.locator('.source__foot button', { hasText: name })).toBeDisabled();
     }
     await expect(guest.locator('.source__grip')).not.toHaveAttribute('data-live');

@@ -27,6 +27,7 @@ export * from './color';
 export * from './presence';
 export * from './review';
 export * from './follow';
+export * from './marks';
 export * from './srt';
 export * from './protocol';
 export * from './pagePolicy';

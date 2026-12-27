@@ -21,6 +21,7 @@ import {
   type ProjectStore,
   type Span,
 } from '@tandem/core';
+import { spell, wasOrWere } from '../features/timeline/trimLabel';
 import { ducks } from './ducking';
 
 /** A stretch of a track that something is about to be put on. */
@@ -36,9 +37,16 @@ export interface Lost {
   whole: boolean;
 }
 
+/** A clip that something was taken away from, but not most of it, and how many of its frames. */
+export interface Shortened {
+  clip: Clip;
+  frames: number;
+}
+
 export interface MadeWay {
   edits: Edit[];
   lost: Lost[];
+  shortened: Shortened[];
 }
 
 const NONE: ReadonlySet<ID> = new Set();
@@ -134,15 +142,18 @@ export function makeWay(
 
   const regions = new Map(Array.from(asked, ([trackId, spans]) => [trackId, inOrder(spans)]));
   const lost: Lost[] = [];
+  const shortened: Shortened[] = [];
   for (const [trackId, spans] of regions) {
     for (const clip of clipsOnTrack(p, trackId)) {
       if (moving.has(clip.id)) continue;
       const kept = leftOf(clip, spans).reduce((sum, [from, to]) => sum + to - from, 0);
       if (kept * 2 < clip.duration) lost.push({ clip, whole: kept === 0 });
+      else if (kept < clip.duration) shortened.push({ clip, frames: clip.duration - kept });
     }
   }
   lost.sort((a, b) => a.clip.start - b.clip.start);
-  return { edits: clearTracks(p, regions, moving), lost };
+  shortened.sort((a, b) => a.clip.start - b.clip.start);
+  return { edits: clearTracks(p, regions, moving), lost, shortened };
 }
 
 /**
@@ -235,6 +246,32 @@ function levelNow(p: Project, sound: Clip, from: ID): string | null {
   // One of the two goes down while somebody speaks, and the other does not.
   if (ducks(was) === ducks(is)) return null;
   return ducks(is) ? 'is lowered for voices' : 'is not lowered for voices';
+}
+
+/**
+ * The sentence for sounds that a piece was replaced of, though not most of it: nobody sees a hole in
+ * a voice. Null when there are none, and for those whose picture is named among the `lost` already.
+ */
+export function cutSoundNotice(
+  p: Project,
+  shortened: readonly Shortened[],
+  lost: readonly Lost[],
+): string | null {
+  const pictureOf = (sound: Clip, among: readonly { clip: Clip }[]): Clip | undefined => {
+    const partners = new Set(linkedIds(p, sound.id));
+    return among.find(({ clip }) => clip.type !== 'audio' && partners.has(clip.id))?.clip;
+  };
+  const sounds = shortened.filter(({ clip }) => clip.type === 'audio' && !pictureOf(clip, lost));
+  if (!sounds.length) return null;
+  const pictures = sounds.map(({ clip }) => pictureOf(clip, shortened));
+  const along = pictures.some(Boolean) ? `, with ${sounds.length > 1 ? 'their' : 'its'} sound` : '';
+  const { named } = shotsOf(
+    p,
+    sounds.map(({ clip }, i) => pictures[i] ?? clip),
+  );
+  if (sounds.length > 1) return `Parts of ${named} were replaced${along}.`;
+  const length = spell(sounds[0].frames, p.settings);
+  return `${length} of ${named} ${wasOrWere(length)} replaced${along}.`;
 }
 
 /**

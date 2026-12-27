@@ -379,12 +379,22 @@ export class MediaLibrary {
    * What the page has concluded about decoding the file's sound goes with it.
    */
   invalidate(assetId: string): void {
+    this.reported.delete(assetId);
+    forgetSound(assetId);
+    this.close(assetId);
+  }
+
+  /** Let go of a file that nothing reads any more. It is as it was, and is opened again when asked for. */
+  close(assetId: string): void {
     const p = this.opened.get(assetId);
     this.opened.delete(assetId);
     this.blobs.delete(assetId);
-    this.reported.delete(assetId);
-    forgetSound(assetId);
     p?.then((m) => disposeMedia(found(m))).catch(() => {});
+  }
+
+  /** The files that are open or being opened, and those that are held whole. */
+  held(): string[] {
+    return [...new Set([...this.opened.keys(), ...this.blobs.keys()])];
   }
 
   dispose(): void {

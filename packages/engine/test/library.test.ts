@@ -193,6 +193,21 @@ describe('MediaLibrary', () => {
     expect(warn).toHaveBeenCalledTimes(2);
   });
 
+  it('lets go of a file that nothing reads any more, and has it again when it is asked for', async () => {
+    let calls = 0;
+    const library = new MediaLibrary(async () => {
+      calls++;
+      return { blob: fixture('testsrc.mp4') };
+    });
+    await library.get('a');
+    await library.blob('b');
+    expect(library.held().sort()).toEqual(['a', 'b']);
+    library.close('a');
+    expect(library.held()).toEqual(['b']);
+    expect((await library.get('a'))?.video).toBeTruthy();
+    expect(calls).toBe(3);
+  });
+
   it('does not let an old failure displace the answer that replaced it', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});

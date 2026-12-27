@@ -12,13 +12,14 @@ function stage() {
   const listeners = new Set<() => void>();
   const player = {
     playing: false,
+    scrubbing: false,
     reads: 0,
     levels(): Levels {
       this.reads++;
       return { master: [0.5, 0.5], tracks: { a1: this.playing ? 0.25 : 0 } };
     },
     getState() {
-      return { playing: this.playing } as ReturnType<Metered['getState']>;
+      return { playing: this.playing, scrubbing: this.scrubbing } as ReturnType<Metered['getState']>;
     },
     subscribe(fn: () => void) {
       listeners.add(fn);
@@ -95,6 +96,18 @@ describe('the shared level meters', () => {
     // Playing again wakes them.
     player.play(true);
     expect(frames(3)).toBe(3);
+    stop();
+  });
+
+  it('show what is heard of a playhead that is dragged', () => {
+    const { player, frames } = stage();
+    const stop = watchLevels(player, () => {});
+    player.scrubbing = true;
+    player.play(false);
+    expect(frames(200)).toBe(200);
+    player.scrubbing = false;
+    player.play(false);
+    expect(frames(500)).toBeLessThan(LEVELS_TAIL_MS / 16 + 2);
     stop();
   });
 

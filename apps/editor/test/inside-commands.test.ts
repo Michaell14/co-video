@@ -9,6 +9,7 @@ import {
   ReviewStore,
   SOUND_AT_NORMAL_SPEED,
   applyEdits,
+  closedRange,
   parseProjectFile,
   sequenceEnd,
   toEdl,
@@ -334,12 +335,19 @@ describe('commands that go by the open timeline', () => {
     player.getProject = () => currentSession()!.store.get();
     player.frame = 250;
     cmd.markOut();
-    expect(player.range).toEqual({ in: 200, out: 251 });
+    const stretch = () => closedRange(currentSession()!.store.get(), player.range);
+    expect(player.range).toEqual({ in: null, out: 251 });
+    expect(stretch()).toEqual({ in: 200, out: 251 });
+    cmd.goToRange('in');
+    expect(player.frame).toBe(200);
     cmd.clearRange();
     // An end before the contents still makes a range.
     player.frame = 100;
     cmd.markOut();
-    expect(player.range).toEqual({ in: 0, out: 101 });
+    expect(stretch()).toEqual({ in: 0, out: 101 });
+    player.frame = 199;
+    cmd.markOut();
+    expect(stretch()).toEqual({ in: 0, out: 200 });
   });
 
   it('begin on frame 0 on the main timeline, whatever stands on it', () => {
@@ -348,7 +356,7 @@ describe('commands that go by the open timeline', () => {
     open(store, player);
     player.getProject = () => store.get();
     cmd.markOut();
-    expect(player.range).toEqual({ in: 0, out: 131 });
+    expect(closedRange(store.get(), player.range)).toEqual({ in: 0, out: 131 });
     cmd.prevEdit();
     expect(player.frame).toBe(100);
     cmd.prevEdit();

@@ -12,7 +12,7 @@
  * the whole project is replaced by one that has another (`Session.replaceProject`). Both go
  * through `withFrameRate`.
  */
-import { changeFrameRate, fpsOf, sameRate } from '@tandem/core';
+import { changeFrameRate, fpsOf, retimedRange, sameRate } from '@tandem/core';
 import type { Session } from '../../session/session';
 import { commit } from '../../state/props';
 import { playheadAfter, retimedPath } from '../../state/sequences';
@@ -36,11 +36,8 @@ const watched = new WeakSet<object>();
 export function retimeView(session: Session, k: number, frame: number | null): void {
   const player = session.player;
   if (player) {
-    const range = player.getState().range;
-    if (range) {
-      const start = Math.round(range.in * k);
-      player.setRange({ in: start, out: Math.max(start + 1, Math.round(range.out * k)) });
-    }
+    const { range } = player.getState();
+    if (range) player.setRange(retimedRange(range, k));
     if (frame !== null) player.seek(Math.round(frame * k));
   }
   // The same stretch of time stays in view.

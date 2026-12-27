@@ -15,39 +15,12 @@ import {
 import {
   clipMarks,
   markedRange,
-  marksOfKnown,
   rememberSource,
   resumeAt,
   UNMARKED,
-  withIn,
-  withOut,
 } from '../src/features/viewer/sourceMarks';
 import { COMMANDS } from '../src/state/shortcuts';
 import { useUI } from '../src/state/ui';
-
-describe('marking a source', () => {
-  it('sets the in point and keeps an out point that still follows it', () => {
-    const marked = withIn({ in: 0, out: 6, at: 2 }, 3, 10);
-    expect(marked).toEqual({ in: 3, out: 6, at: 2 });
-  });
-
-  it('lets go of an out point that an in point has reached or passed', () => {
-    expect(withIn({ in: 0, out: 6, at: null }, 6, 10).out).toBeNull();
-    expect(withIn({ in: 0, out: 6, at: null }, 8, 10)).toEqual({ in: 8, out: null, at: null });
-  });
-
-  it('sets the out point, and puts an in point that no longer comes before it back at the top', () => {
-    expect(withOut({ in: 2, out: null, at: null }, 5, 10)).toEqual({ in: 2, out: 5, at: null });
-    expect(withOut({ in: 5, out: 8, at: null }, 5, 10)).toEqual({ in: 0, out: 5, at: null });
-    expect(withOut({ in: 5, out: 8, at: null }, 3, 10)).toEqual({ in: 0, out: 3, at: null });
-  });
-
-  it('keeps a mark inside the file', () => {
-    expect(withIn(UNMARKED, -1, 10).in).toBe(0);
-    expect(withIn(UNMARKED, 12, 10).in).toBe(10);
-    expect(withOut(UNMARKED, 12, 10).out).toBe(10);
-  });
-});
 
 describe('markedRange', () => {
   it('is the whole file while nothing is marked, and for a file the monitor has not shown', () => {
@@ -58,11 +31,13 @@ describe('markedRange', () => {
   it('runs from the in point to the out point, or to the end without one', () => {
     expect(markedRange({ in: 2, out: 5, at: null }, 10)).toEqual({ sourceIn: 2, sourceOut: 5 });
     expect(markedRange({ in: 2, out: null, at: null }, 10)).toEqual({ sourceIn: 2, sourceOut: 10 });
+    expect(markedRange({ in: null, out: 5, at: null }, 10)).toEqual({ sourceIn: 0, sourceOut: 5 });
   });
 
   it('stays within a file that has become shorter than its marks', () => {
     expect(markedRange({ in: 2, out: 9, at: null }, 6)).toEqual({ sourceIn: 2, sourceOut: 6 });
-    expect(markedRange({ in: 8, out: 9, at: null }, 6)).toEqual({ sourceIn: 6, sourceOut: 6 });
+    // An in point behind its end marks nothing, and leaves all of it.
+    expect(markedRange({ in: 8, out: 9, at: null }, 6)).toEqual({ sourceIn: 0, sourceOut: 6 });
   });
 });
 
@@ -85,7 +60,7 @@ describe('clipMarks', () => {
     expect(marks.in).toBe(2);
     expect(marks.out).toBeCloseTo(2 + 60 / 30);
     // Put back on the timeline, that stretch is as long as the clip it was taken from.
-    expect(secondsToFrame(marks.out! - marks.in, p.settings)).toBe(60);
+    expect(secondsToFrame(marks.out! - marks.in!, p.settings)).toBe(60);
   });
 
   it('follows the speed of the clip, and is the same stretch when the clip plays backwards', () => {
@@ -163,19 +138,10 @@ describe('what the monitor keeps', () => {
     rememberSource('a', { at: 3 });
     expect(useUI.getState().sourceMarks).toEqual({
       a: { in: 1, out: 2, at: 3 },
-      b: { in: 0, out: null, at: 7 },
+      b: { in: null, out: null, at: 7 },
     });
     rememberSource('a', { in: 0, out: null });
     expect(useUI.getState().sourceMarks.a).toEqual({ in: 0, out: null, at: 3 });
-  });
-
-  it('lets go of the files that have left the project, and only of those', () => {
-    const asset: Asset = { ...ASSET_DEFAULTS, id: 'a', name: 'a.mp4', kind: 'video' };
-    const marks = { a: { in: 1, out: 2, at: 3 }, b: { in: 0, out: null, at: 7 } };
-    expect(marksOfKnown(marks, { a: asset })).toEqual({ a: { in: 1, out: 2, at: 3 } });
-    expect(marksOfKnown(marks, {})).toEqual({});
-    // Nothing gone: the very same object, so that nobody is told of a change.
-    expect(marksOfKnown(marks, { a: asset, b: { ...asset, id: 'b' } })).toBe(marks);
   });
 });
 
@@ -183,7 +149,7 @@ describe('source monitor commands', () => {
   it('have keys of their own that work wherever the keyboard is', () => {
     const keysOf = (id: string) => COMMANDS.find((c) => c.id === id)?.keys;
     expect(keysOf('source-insert')).toEqual(['f9']);
-    expect(keysOf('source-add')).toEqual(['f10']);
+    expect(keysOf('source-over')).toEqual(['f10']);
     // Comma and period stay the nudge keys in the catalogue: the open monitor takes them itself.
     expect(keysOf('nudge-left')).toEqual(['comma']);
     expect(keysOf('nudge-right')).toEqual(['period']);

@@ -306,6 +306,7 @@ test.describe('dialogs', () => {
     await expect.poll(top).toBeGreaterThan(100);
     await expect(field).toBeFocused();
     await expect(field).toBeInViewport({ ratio: 1 });
+    await rest();
     await page.keyboard.press('PageUp');
     await expect.poll(top).toBe(0);
     await rest();
@@ -2037,15 +2038,11 @@ test.describe('shortcut sheet and empty states', () => {
           }),
         );
 
-    // Comma, period and the marking keys do something else while the monitor is open.
+    // Comma and period do something else while the monitor is open.
     expect(await rows('Source monitor')).toEqual([
       ['Insert', ','],
-      ['Add to timeline', '.'],
-      ['Mark in', 'I'],
-      ['Mark out', 'O'],
-      ['Go to in', 'Shift I'],
-      ['Go to out', 'Shift O'],
-      ['Clear in and out', 'Alt X'],
+      ['Overwrite', '.'],
+      ['Add on top', 'Shift .'],
       ['Close', 'Esc'],
     ]);
     const mouse = new Map(await rows('Mouse'));

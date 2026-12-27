@@ -1,5 +1,5 @@
 /** What the shortcuts dialog lists: the commands that have a key, and what is done with keys and the pointer besides. */
-import { COMMANDS } from '../../state/shortcuts';
+import { COMMANDS, MONITOR_KEYS } from '../../state/shortcuts';
 import { find } from '../search/find';
 import { asCommand } from '../search/things';
 
@@ -11,10 +11,14 @@ export interface ShortcutRow {
   how?: string;
   /** The command it is, whose words it is found by. */
   command?: string;
+  /** A command that does it under another name, whose words it is found by as well. */
+  like?: string;
 }
 
 export interface ShortcutSection {
   title: string;
+  /** What is to be known of all of its rows. */
+  note?: string;
   rows: ShortcutRow[];
 }
 
@@ -28,16 +32,10 @@ const REST: ShortcutSection[] = [
     // While the source monitor is open these keys are its own. The commands cannot say so: a key
     // stands there once, with what it does over the timeline.
     title: 'Source monitor',
-    rows: byKeys([
-      ['Insert', 'comma'],
-      ['Add to timeline', 'period'],
-      ['Mark in', 'i'],
-      ['Mark out', 'o'],
-      ['Go to in', 'shift+i'],
-      ['Go to out', 'shift+o'],
-      ['Clear in and out', 'alt+x'],
-      ['Close', 'escape'],
-    ]),
+    note: 'Playing, stepping and marking work on the file while it is open.',
+    rows: Object.entries(MONITOR_KEYS).flatMap(([keys, does]) =>
+      does ? [{ title: does.title, keys: [keys], like: does.id }] : [],
+    ),
   },
   {
     // Typing into a title and opening a compound clip are the viewer's: it takes these keys itself,
@@ -59,6 +57,8 @@ const REST: ShortcutSection[] = [
       ['Ripple trim', 'Alt + drag edge'],
       ['Roll edit', 'Ctrl / ⌘ + drag cut'],
       ['Split edit', 'Linked selection off, Ctrl / ⌘ + drag cut'],
+      ['Slip a clip', 'Slip tool, drag'],
+      ['Slide a clip between its neighbours', 'Slip tool, Ctrl / ⌘ + drag'],
       ['Duplicate clip', 'Alt + drop'],
       ['Insert between clips', 'Drop on the cut'],
       ['Insert elsewhere, overwrite on a cut', 'Ctrl / ⌘ + drop'],
@@ -93,6 +93,11 @@ const REST: ShortcutSection[] = [
   },
 ];
 
+/** What is no command and stands among those of a group: it lasts as long as the keys are held. */
+const HELD: Record<string, ShortcutRow> = {
+  Playback: { title: 'Creep at a quarter of the speed', how: 'Hold K, then J or L' },
+};
+
 function sections(): ShortcutSection[] {
   const groups = new Map<string, ShortcutRow[]>();
   for (const c of COMMANDS) {
@@ -101,7 +106,11 @@ function sections(): ShortcutSection[] {
     rows.push({ title: c.title, keys: c.keys.slice(0, 2), command: c.id });
     groups.set(c.group, rows);
   }
-  return [...Array.from(groups, ([title, rows]) => ({ title, rows })), ...REST];
+  const own = Array.from(groups, ([title, rows]) => ({
+    title,
+    rows: HELD[title] ? [...rows, HELD[title]] : rows,
+  }));
+  return [...own, ...REST];
 }
 
 /** The sections with what of them is meant by `query`, in their own order. Those with nothing go. */
@@ -115,11 +124,16 @@ export function shortcutsFor(query: string): ShortcutSection[] {
         row.command
           ? asCommand({ id: row.command, title: row.title })
           : // Under "Titles" it says "the same": what a row is about can stand over it.
-            { key: `row:${section}`, name: row.title, description: `${section} ${row.how ?? ''}` },
+            {
+              key: `row:${section}`,
+              name: row.title,
+              description: `${section} ${row.how ?? ''}`,
+              under: row.like ? [`cmd:${row.like}`] : [],
+            },
     ).map((f) => f.row),
   );
   return all.flatMap((s) => {
     const rows = s.rows.filter((row) => meant.has(row));
-    return rows.length ? [{ title: s.title, rows }] : [];
+    return rows.length ? [{ ...s, rows }] : [];
   });
 }

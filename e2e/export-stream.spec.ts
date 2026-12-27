@@ -1,6 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
-import { ffprobe, hasFfprobe, importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import {
+  ffprobe,
+  hasFfprobe,
+  importFixtures,
+  markRange,
+  newProject,
+  noReloads,
+  trackErrors,
+} from './helpers';
 
 /**
  * An export whose estimate passes 64 MB is not built in memory: the dialog asks where to save it
@@ -109,15 +117,15 @@ async function largeExport(page: Page, frames: number): Promise<void> {
   await page.route('**/api/health', (route) => route.abort());
   await newProject(page);
   await importFixtures(page, ['testsrc.mp4']);
-  await page.evaluate((frames) => {
+  await page.evaluate(() => {
     const { session, cmd } = (window as any).tandem;
     const [asset] = Object.values(session.store.get().assets);
     cmd.seek(0);
     cmd.addAsset(asset);
     cmd.addAsset(asset);
     session.store.commit([{ op: 'settings', patch: { width: 320, height: 180 } }]);
-    session.player.setRange({ in: 0, out: frames });
-  }, frames);
+  });
+  await markRange(page, { in: 0, out: frames });
   await openDialog(page);
 }
 

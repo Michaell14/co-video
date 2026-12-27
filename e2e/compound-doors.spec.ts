@@ -20,7 +20,7 @@ import {
   type ID,
   type Project,
 } from '../packages/core/src/index';
-import { chooserOnKey, importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import { chooserOnKey, importFixtures, markRange, newProject, noReloads, trackErrors } from './helpers';
 
 /**
  * Going into compound clips and back out, and everything that means the whole project while one
@@ -348,8 +348,8 @@ test.describe('compound clips: going in and out', () => {
       const { session, cmd } = (window as any).tandem;
       session.store.commit([{ op: 'settings', patch: { width: 320, height: 180 } }]);
       cmd.seek(90);
-      session.player.setRange({ in: 0, out: 30 });
     });
+    await markRange(page, { in: 0, out: 30 });
     await goIn(page, seq, pic);
     expect((await where(page)).looking).toBe(seq);
 

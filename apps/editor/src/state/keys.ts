@@ -50,6 +50,11 @@ export function eventKeys(e: KeyStroke): string {
   // counts as the one in its place on a US keyboard. A Latin letter is taken as typed, which keeps
   // Dvorak and AZERTY shortcuts on the keys that carry their letters.
   else if (e.key === 'Dead' || e.key.charCodeAt(0) > 0x7f) key = physicalKey(e.code) ?? key;
+  // Beside M, a German, Spanish, Italian or Nordic keyboard has comma and full stop as the US one
+  // has, but with Shift they are `;` and `:`, which no shortcut is called by.
+  else if (e.shiftKey && (e.code === 'Comma' || e.code === 'Period') && !KEY_NAMES[e.key]) {
+    if (!/^[a-z]$/i.test(e.key)) key = CODE_NAMES[e.code];
+  }
   const parts: string[] = [];
   if (e.metaKey || e.ctrlKey) parts.push('mod');
   if (e.altKey) parts.push('alt');

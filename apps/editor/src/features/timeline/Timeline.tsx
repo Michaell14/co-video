@@ -31,6 +31,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import {
   clamp,
   editPoints,
+  firstMarked,
   formatTimecode,
   framesToSeconds,
   MAIN,
@@ -40,6 +41,7 @@ import {
   snapTo,
   tracksOf,
   type ID,
+  type MarkedRange,
   type Marker,
   type Project,
   type Track,
@@ -56,6 +58,7 @@ import {
 } from '../../session/hooks';
 import { cmd, getTimelineWidth, setTimelineWidth } from '../../state/commands';
 import { gapBefore } from '../../state/gaps';
+import { mark } from '../../state/keepMarks';
 import { beginGesture, commit } from '../../state/props';
 import { shortcutOf } from '../../state/shortcuts';
 import { heldPoint } from '../../state/trackPoints';
@@ -78,6 +81,7 @@ import {
   Button,
   cx,
   hideTip,
+  isMac,
 } from '../../ui/core';
 import { useDrag } from '../../ui/dnd';
 import { handFocus } from '../../ui/layers';
@@ -380,6 +384,7 @@ const Toolbar = memo(function Toolbar() {
         </IconButton>
         <IconButton
           label="Slip tool"
+          hint={`Slip tool: drag to show another part of the file. With ${isMac ? '⌘' : 'Ctrl'}: slide the clip between its neighbours.`}
           keys="y"
           tipPlace="top"
           active={tool === 'slip'}
@@ -552,11 +557,43 @@ interface RulerProps {
   inside: boolean;
 }
 
+/**
+ * The marked range on the ruler. An end that is not marked is that of the timeline: the bar runs out
+ * there, without a line and without a handle. While playing goes round in it, the bar has an edge.
+ */
+function RangeBar({
+  range,
+  loop,
+  ppf,
+  scrollX,
+}: {
+  range: MarkedRange;
+  loop: boolean;
+  ppf: number;
+  scrollX: number;
+}) {
+  // Only what of the project moves the bar: this is not drawn again for every edit.
+  const start = useProject((p) => range.in ?? firstMarked(p, range.out ?? Infinity));
+  const end = useProject((p) => range.out ?? Math.max(sequenceEnd(p), start + 1));
+  const open = range.in === null ? 'in' : range.out === null ? 'out' : undefined;
+  return (
+    <div
+      className="ruler__range"
+      data-open={open}
+      data-loop={loop || undefined}
+      style={{ left: start * ppf - scrollX, width: Math.max(2, (end - start) * ppf) }}
+    >
+      {range.in !== null && <i data-range="in" />}
+      {range.out !== null && <i data-range="out" />}
+    </div>
+  );
+}
+
 const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside }: RulerProps) {
   const session = useSession();
   const editable = useCanEdit();
   const player = usePlayer();
-  const range = usePlayerState().range;
+  const { range, loop } = usePlayerState();
   const ppf = useUI((s) => s.ppf);
   const scrollX = useUI((s) => s.scrollX);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -565,7 +602,8 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
   const [shownFrom, shownTo] = useShownThrough(width) ?? [0, width];
   const [editing, setEditing] = useState<{ marker: Marker; rect: DOMRect } | null>(null);
   const scrub = useRef<
-    | { kind: 'seek' }
+    // `at` is where it was pressed. Until it has left that frame it is a click, and is not heard.
+    | { kind: 'seek'; at: number; moved: boolean }
     | { kind: 'marker'; id: string; x0: number; moved: boolean }
     | { kind: 'range'; edge: 'in' | 'out' }
     | null
@@ -594,7 +632,13 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
       ),
     [session],
   );
-  useEffect(() => () => scroller.stop(), [scroller]);
+  useEffect(
+    () => () => {
+      scroller.stop();
+      if (scrub.current?.kind === 'seek') cmd.scrub(null);
+    },
+    [scroller],
+  );
   // A marker is of the main timeline: its editor does not stay open over the inside of a compound clip.
   useEffect(() => {
     if (inside) setEditing(null);
@@ -661,8 +705,11 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
   const scrubTo = (at: { clientX: number; shiftKey: boolean }) => {
     const s = scrub.current;
     if (!s) return;
-    if (s.kind === 'seek') cmd.seek(frameAt(at.clientX, !at.shiftKey), false);
-    else if (s.kind === 'marker' && session.canEdit) {
+    if (s.kind === 'seek') {
+      const f = frameAt(at.clientX, !at.shiftKey);
+      s.moved ||= f !== s.at;
+      if (s.moved) cmd.scrub(f);
+    } else if (s.kind === 'marker' && session.canEdit) {
       // A press that barely moves is a click (or half a double-click), not a drag.
       if (!s.moved && Math.abs(at.clientX - s.x0) < 3) return;
       const m = session.store.get().markers[s.id];
@@ -676,11 +723,11 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
       const now = player.getState().range;
       if (!now) return;
       const f = frameAt(at.clientX, true);
-      player.setRange(
+      const to =
         s.edge === 'in'
-          ? { in: Math.min(f, now.out - 1), out: now.out }
-          : { in: now.in, out: Math.max(f, now.in + 1) },
-      );
+          ? { in: now.out === null ? f : Math.min(f, now.out - 1), out: now.out }
+          : { in: now.in, out: Math.max(f, (now.in ?? 0) + 1) };
+      if (to.in !== now.in || to.out !== now.out) mark(session, to, s.edge);
     }
   };
   rerun.current = () => {
@@ -688,6 +735,7 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
   };
   const endScrub = (e: React.PointerEvent) => {
     e.currentTarget.releasePointerCapture(e.pointerId);
+    if (scrub.current?.kind === 'seek') cmd.scrub(null);
     scrub.current = null;
     pointer.current = null;
     scroller.stop();
@@ -723,9 +771,10 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
           cmd.seek(markerMap[mk].frame, false);
         } else if (edge) scrub.current = { kind: 'range', edge };
         else {
-          scrub.current = { kind: 'seek' };
+          const at = frameAt(e.clientX, !e.shiftKey);
+          scrub.current = { kind: 'seek', at, moved: false };
           if (player?.getState().playing) player.pause();
-          cmd.seek(frameAt(e.clientX, !e.shiftKey), false);
+          cmd.seek(at, false);
         }
       }}
       onPointerMove={(e) => {
@@ -748,6 +797,7 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
         // A range is marked to play it or to go to its ends, which anyone may. The rest changes
         // the project.
         const edit = editEntry(session.canEdit);
+        // What is marked and played here is the timeline, also behind an open source monitor.
         openContextMenu(e, [
           marker ? edit({ label: 'Edit marker…', onSelect: () => editMarker(marker.id) }) : null,
           !inside &&
@@ -761,17 +811,23 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
                 : { label: 'Add marker here', onSelect: () => cmd.addMarker(at) },
             ),
           !inside && 'separator',
-          { label: 'Mark in', keys: shortcutOf('mark-in'), onSelect: () => cmd.markIn() },
-          { label: 'Mark out', keys: shortcutOf('mark-out'), onSelect: () => cmd.markOut() },
-          { label: 'Mark clip', keys: shortcutOf('mark-clip'), onSelect: () => cmd.markClip() },
+          { label: 'Mark in', keys: shortcutOf('mark-in'), onSelect: () => cmd.markIn('line') },
+          { label: 'Mark out', keys: shortcutOf('mark-out'), onSelect: () => cmd.markOut('line') },
+          { label: 'Mark clip', keys: shortcutOf('mark-clip'), onSelect: () => cmd.markClip('line') },
           {
-            label: 'Clear in / out',
+            label: 'Clear in and out',
             keys: shortcutOf('clear-range'),
-            onSelect: () => cmd.clearRange(),
+            onSelect: () => cmd.clearRange('line'),
             disabled: !range,
           },
-          { label: 'Go to in', keys: shortcutOf('go-in'), onSelect: () => cmd.goToRange('in') },
-          { label: 'Go to out', keys: shortcutOf('go-out'), onSelect: () => cmd.goToRange('out') },
+          { label: 'Go to in', keys: shortcutOf('go-in'), onSelect: () => cmd.goToRange('in', 'line') },
+          { label: 'Go to out', keys: shortcutOf('go-out'), onSelect: () => cmd.goToRange('out', 'line') },
+          { label: 'Play in to out', keys: shortcutOf('play-range'), onSelect: () => cmd.playRange('line') },
+          {
+            label: 'Play around the playhead',
+            keys: shortcutOf('play-around'),
+            onSelect: () => cmd.playAround('line'),
+          },
           'separator',
           edit({
             label: 'Add default transition',
@@ -788,15 +844,7 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
     >
       <canvas ref={canvasRef} style={{ width, height: RULER_H }} />
       {inside && <NotShown width={width} />}
-      {range && (
-        <div
-          className="ruler__range"
-          style={{ left: range.in * ppf - scrollX, width: Math.max(2, (range.out - range.in) * ppf) }}
-        >
-          <i data-range="in" />
-          <i data-range="out" />
-        </div>
-      )}
+      {range && <RangeBar range={range} loop={loop} ppf={ppf} scrollX={scrollX} />}
       {markers.map((m) => (
         <button
           key={m.id}

@@ -41,12 +41,17 @@ interface Watch {
 const watches = new WeakMap<Metered, Watch>();
 
 /**
- * Call `fn` with the player's levels on every animation frame while it plays, and for a moment
- * after it stops: until LEVELS_TAIL_MS have passed, however few frames are drawn in that time.
- * All watchers of one player share one loop and one reading, and nothing runs while the player is
- * at rest. Returns the function that stops the watching.
+ * Call `fn` with the player's levels on every animation frame while it plays or its playhead is
+ * dragged, which is heard as well, and for a moment after it stops: until LEVELS_TAIL_MS have
+ * passed, however few frames are drawn in that time. All watchers of one player share one loop and
+ * one reading, and nothing runs while the player is at rest. Returns the function that stops the
+ * watching.
  */
 export function watchLevels(player: Metered, fn: Listener): () => void {
+  const sounds = (): boolean => {
+    const { playing, scrubbing } = player.getState();
+    return playing || scrubbing;
+  };
   let watch = watches.get(player);
   if (!watch) {
     const listeners = new Set<Listener>();
@@ -55,7 +60,7 @@ export function watchLevels(player: Metered, fn: Listener): () => void {
     let told: number | null = null;
     const tick = () => {
       const now = performance.now();
-      if (player.getState().playing) quietSince = null;
+      if (sounds()) quietSince = null;
       else quietSince ??= now;
       const levels = player.levels();
       const elapsed = now - (told ?? now);
@@ -65,7 +70,7 @@ export function watchLevels(player: Metered, fn: Listener): () => void {
       created.frame = more ? requestAnimationFrame(tick) : 0;
     };
     const wake = () => {
-      if (!created.frame && player.getState().playing) created.frame = requestAnimationFrame(tick);
+      if (!created.frame && sounds()) created.frame = requestAnimationFrame(tick);
     };
     const unsubscribe = player.subscribe(wake);
     const created: Watch = {

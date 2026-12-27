@@ -2,12 +2,18 @@ import { describe, expect, it } from 'vitest';
 import {
   applyEdits,
   ASSET_DEFAULTS,
+  clipEnd,
+  clipsOnTrack,
   DEFAULT_TEXT,
   emptyProject,
   makeClip,
   makeTrack,
+  slideClips,
+  slideRange,
   slipClips,
+  splitClips,
   type Edit,
+  type Project,
 } from '@tandem/core';
 import { slipFrom, stands, whyLost } from '../src/features/timeline/holding';
 
@@ -91,5 +97,37 @@ describe('a slip', () => {
     expect(slipFrom(trimmed, [f.right])).toBe(trimmed);
     const gone = applyEdits(f.p, [{ op: 'removeClip', id: f.right.id }]);
     expect(slipFrom(gone, [f.right])).toBe(gone);
+  });
+});
+
+describe('a slide', () => {
+  /** The clips of V1 as they are after `f.right` was slid by `frames` in `p`. */
+  const slid = (p: Project, id: string, frames: number): string[] => {
+    const q = applyEdits(p, slideClips(p, [id], frames));
+    const { trackId } = p.clips[id];
+    return clipsOnTrack(q, trackId).map((c) => `${c.name} ${c.start}-${clipEnd(c)}`);
+  };
+
+  it('is planned from the clips that are beside it now', () => {
+    const f = fixture();
+    expect(slid(f.p, f.right.id, -40)).toEqual(['left 0-60', 'right 60-160']);
+    // The one in front was taken away: there is room as far as the beginning, and nothing gives way.
+    const alone = applyEdits(f.p, [{ op: 'removeClip', id: f.left.id }]);
+    expect(slideRange(alone, [f.right.id]).min).toBe(-100);
+    expect(slid(alone, f.right.id, -40)).toEqual(['right 60-160']);
+    // It was cut in two: only the piece that touches gives way, down to its last frame.
+    const cut = applyEdits(f.p, splitClips(f.p, [f.left.id], 80).edits);
+    expect(slideRange(cut, [f.right.id]).min).toBe(-19);
+    expect(slid(cut, f.right.id, -40)).toEqual(['left 0-80', 'left 80-81', 'right 81-181']);
+    // It was moved away: the gap closes first, and it is not pushed.
+    const apart = applyEdits(f.p, [{ op: 'updateClip', id: f.left.id, patch: { duration: 90 } }]);
+    expect(slid(apart, f.right.id, -40)).toEqual(['left 0-90', 'right 90-190']);
+  });
+
+  it('is nothing for a clip that is gone', () => {
+    const f = fixture();
+    const gone = applyEdits(f.p, [{ op: 'removeClip', id: f.right.id }]);
+    expect(slideClips(gone, [f.right.id], -40)).toEqual([]);
+    expect(whyLost(gone, [f.right])).toEqual({ say: null });
   });
 });

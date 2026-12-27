@@ -1,12 +1,14 @@
 /** The command catalogue: one list drives keyboard shortcuts, the palette and the cheat sheet. */
-import { RAMP_SHAPE_NAMES, secondsToFrame, type RampShape } from '@tandem/core';
+import { RAMP_SHAPE_NAMES, type RampShape } from '@tandem/core';
 import { openGuide } from '../features/guide/state';
 import { currentSession } from '../session/hooks';
 import { toast } from '../ui/core';
 import { layerOpen } from '../ui/layers';
 import { refuseEdit } from './access';
 import { cmd } from './commands';
+import { holdKey } from './held';
 import { eventKeys } from './keys';
+import { seenRate } from './seen';
 import { useUI } from './ui';
 
 /** What people look for a command by besides its title stands in `features/search/words.ts`. */
@@ -23,10 +25,8 @@ export interface Command {
 }
 
 const ui = () => useUI.getState();
-const fps = () => {
-  const s = currentSession()?.store.get().settings;
-  return s ? Math.round(secondsToFrame(1, s)) : 30;
-};
+/** A second in frames of what is seen: the timeline, or the file in the source monitor. */
+const fps = () => Math.round(seenRate());
 
 /**
  * Put the keyboard into the title that is selected, as Enter and F2 do. Those keys do nothing
@@ -214,7 +214,7 @@ export const COMMANDS: Command[] = [
     keys: ['j'],
     run: () => cmd.shuttle(-1),
   },
-  { id: 'shuttle-stop', title: 'Stop', group: 'Playback', keys: ['k'], run: () => cmd.shuttle(0) },
+  { id: 'shuttle-stop', title: 'Stop', group: 'Playback', keys: ['k'], run: () => cmd.stop() },
   { id: 'shuttle-fwd', title: 'Shuttle forwards', group: 'Playback', keys: ['l'], run: () => cmd.shuttle(1) },
   {
     id: 'step-back',
@@ -288,6 +288,26 @@ export const COMMANDS: Command[] = [
     group: 'Playback',
     keys: ['mod+l'],
     run: () => cmd.toggleLoop(),
+  },
+  {
+    id: 'play-range',
+    title: 'Play in to out',
+    group: 'Playback',
+    keys: ['p'],
+    run: () => cmd.playRange(),
+  },
+  {
+    id: 'play-around',
+    title: 'Play around the playhead',
+    group: 'Playback',
+    keys: ['shift+p', 'shift+k', 'slash'],
+    run: () => cmd.playAround(),
+  },
+  {
+    id: 'step-sound',
+    title: 'Toggle sound while stepping and dragging',
+    group: 'Playback',
+    run: () => cmd.toggleStepSound(),
   },
   {
     id: 'match-frame',
@@ -621,6 +641,70 @@ export const COMMANDS: Command[] = [
     repeat: true,
   },
   {
+    id: 'slip-left',
+    title: 'Slip left by one frame',
+    group: 'Timeline',
+    keys: ['alt+comma'],
+    run: () => cmd.slip(-1),
+    repeat: true,
+  },
+  {
+    id: 'slip-right',
+    title: 'Slip right by one frame',
+    group: 'Timeline',
+    keys: ['alt+period'],
+    run: () => cmd.slip(1),
+    repeat: true,
+  },
+  {
+    id: 'slip-left-10',
+    title: 'Slip left by ten frames',
+    group: 'Timeline',
+    keys: ['alt+shift+comma'],
+    run: () => cmd.slip(-10),
+    repeat: true,
+  },
+  {
+    id: 'slip-right-10',
+    title: 'Slip right by ten frames',
+    group: 'Timeline',
+    keys: ['alt+shift+period'],
+    run: () => cmd.slip(10),
+    repeat: true,
+  },
+  {
+    id: 'slide-left',
+    title: 'Slide left by one frame',
+    group: 'Timeline',
+    keys: ['mod+alt+comma'],
+    run: () => cmd.slide(-1),
+    repeat: true,
+  },
+  {
+    id: 'slide-right',
+    title: 'Slide right by one frame',
+    group: 'Timeline',
+    keys: ['mod+alt+period'],
+    run: () => cmd.slide(1),
+    repeat: true,
+  },
+  {
+    id: 'slide-left-10',
+    title: 'Slide left by ten frames',
+    group: 'Timeline',
+    keys: ['mod+alt+shift+comma'],
+    run: () => cmd.slide(-10),
+    repeat: true,
+  },
+  {
+    id: 'slide-right-10',
+    title: 'Slide right by ten frames',
+    group: 'Timeline',
+    keys: ['mod+alt+shift+period'],
+    run: () => cmd.slide(10),
+    repeat: true,
+  },
+  {
     id: 'nudge-up',
     title: 'Move selection up a track',
     group: 'Timeline',
@@ -721,14 +805,26 @@ export const COMMANDS: Command[] = [
     run: () => cmd.goToMarker(-1),
     repeat: true,
   },
-  { id: 'mark-in', title: 'Mark in', group: 'Markers', keys: ['i'], run: () => cmd.markIn() },
-  { id: 'mark-out', title: 'Mark out', group: 'Markers', keys: ['o'], run: () => cmd.markOut() },
+  {
+    id: 'mark-in',
+    title: 'Mark in',
+    group: 'Markers',
+    keys: ['i'],
+    run: () => cmd.markIn(),
+  },
+  {
+    id: 'mark-out',
+    title: 'Mark out',
+    group: 'Markers',
+    keys: ['o'],
+    run: () => cmd.markOut(),
+  },
   { id: 'mark-clip', title: 'Mark clip', group: 'Markers', keys: ['x'], run: () => cmd.markClip() },
   { id: 'go-in', title: 'Go to in', group: 'Markers', keys: ['shift+i'], run: () => cmd.goToRange('in') },
   { id: 'go-out', title: 'Go to out', group: 'Markers', keys: ['shift+o'], run: () => cmd.goToRange('out') },
   {
     id: 'clear-range',
-    title: 'Clear in / out',
+    title: 'Clear in and out',
     group: 'Markers',
     keys: ['alt+x'],
     run: () => cmd.clearRange(),
@@ -864,17 +960,29 @@ export const COMMANDS: Command[] = [
   { id: 'add-adjustment', title: 'Add adjustment layer', group: 'Insert', run: () => cmd.addAdjustment() },
   {
     id: 'source-insert',
-    title: 'Insert from source monitor at playhead',
+    title: 'Insert from the source monitor',
     group: 'Insert',
     keys: ['f9'],
-    run: () => cmd.addFromSource(true),
+    run: () => cmd.addFromSource('insert'),
   },
   {
-    id: 'source-add',
-    title: 'Add from source monitor at playhead',
+    id: 'source-over',
+    title: 'Overwrite from the source monitor',
     group: 'Insert',
     keys: ['f10'],
-    run: () => cmd.addFromSource(false),
+    run: () => cmd.addFromSource('over'),
+  },
+  {
+    id: 'source-free',
+    title: 'Add from the source monitor on a free track',
+    group: 'Insert',
+    run: () => cmd.addFromSource('free'),
+  },
+  {
+    id: 'source-close',
+    title: 'Close the source monitor',
+    group: 'Insert',
+    run: () => cmd.closeSource(),
   },
 
   // File
@@ -1066,6 +1174,32 @@ export function spaceOperates(target: EventTarget | null, byKeyboard = focusedBy
   return el.matches('button, [role=switch], [role=tab], [role=option]');
 }
 
+/**
+ * The keys that do something else while the source monitor is open: the command each of them runs,
+ * and what the list of the shortcuts calls it there. With null it does nothing, because what it does
+ * over the timeline would be done behind the monitor. What plays, steps and marks finds the picture
+ * that is seen by itself and is not in here.
+ */
+export const MONITOR_KEYS: Readonly<Record<string, { id: string; title: string } | null>> = {
+  comma: { id: 'source-insert', title: 'Insert' },
+  period: { id: 'source-over', title: 'Overwrite' },
+  'shift+period': { id: 'source-free', title: 'Add on top' },
+  escape: { id: 'source-close', title: 'Close' },
+  'shift+comma': null,
+  'alt+comma': null,
+  'alt+period': null,
+  'alt+shift+comma': null,
+  'alt+shift+period': null,
+  'mod+alt+comma': null,
+  'mod+alt+period': null,
+  'mod+alt+shift+comma': null,
+  'mod+alt+shift+period': null,
+};
+
+/** The key that runs the command `id` while the source monitor is open, for the tooltips there. */
+export const monitorKeyOf = (id: string): string | undefined =>
+  Object.keys(MONITOR_KEYS).find((keys) => MONITOR_KEYS[keys]?.id === id);
+
 /** Global key handler. Returns true when the event was consumed. */
 export function handleKey(e: KeyboardEvent): boolean {
   if (isTyping(e.target)) return false;
@@ -1078,7 +1212,13 @@ export function handleKey(e: KeyboardEvent): boolean {
   if (currentSession()?.store.isEmpty()) return false;
   const keys = eventKeys(e);
   if (keys === 'space' && spaceOperates(e.target)) return false;
-  const c = index.get(keys);
+  if (holdKey(e, keys)) return true;
+  const overFile = useUI.getState().sourceAsset !== null && Object.hasOwn(MONITOR_KEYS, keys);
+  const c = overFile ? COMMANDS.find(({ id }) => id === MONITOR_KEYS[keys]?.id) : index.get(keys);
+  if (overFile && !c) {
+    e.preventDefault();
+    return true;
+  }
   if (!c) return false;
   if (e.repeat && !c.repeat) {
     e.preventDefault();

@@ -313,11 +313,24 @@ button.crumb:hover {
   pointer-events: auto;
   cursor: ew-resize;
 }
-.ruler__range i:first-child {
+.ruler__range [data-range='in'] {
   left: -4px;
 }
-.ruler__range i:last-child {
+.ruler__range [data-range='out'] {
   right: -4px;
+}
+/* An end that nobody marked is that of the timeline: the bar runs out towards it. */
+.ruler__range[data-open='in'] {
+  border-left: 0;
+  mask-image: linear-gradient(to right, transparent, #000 24px);
+}
+.ruler__range[data-open='out'] {
+  border-right: 0;
+  mask-image: linear-gradient(to left, transparent, #000 24px);
+}
+/* Playing passes the marks. While it goes round between them the bar has a line that says so. */
+.ruler__range[data-loop] {
+  box-shadow: inset 0 2px var(--accent);
 }
 /* A stretch the clip that was opened does not show, in words. The shade lies over it as over the rest
    of the ruler, and the words are light enough to be read through it. The ends of a marked range lie
@@ -1151,6 +1164,10 @@ button.crumb:hover {
   white-space: nowrap;
   pointer-events: none;
   visibility: hidden;
+}
+/* A trim that goes no further: there is no more room, or no more of the file. */
+.drop-mode[data-limit] {
+  background: var(--amber);
 }
 /* Which key would do the other thing, for as long as it is not held down. */
 .drop-mode[data-or]::after {

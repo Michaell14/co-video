@@ -2,6 +2,7 @@ import { CircleAlert, CircleCheck, Download, Film, Info, TriangleAlert } from 'l
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import {
+  closedRange,
   describeFps,
   formatBytes,
   formatClock,
@@ -35,6 +36,7 @@ import { useArriving, usePlayerState, useProject, useServerName, useSession } fr
 import { guardLeaving } from '../../session/leaving';
 import { atStart } from '../../session/serverName';
 import { cmd, downloadBlob } from '../../state/commands';
+import { markedInThisVisit } from '../../state/keepMarks';
 import { enterSequence, leaveSequence, markMain, rangeOfMain } from '../../state/sequences';
 import { useUI } from '../../state/ui';
 import { Button, Dialog, NumberField, Segmented, Select, tip, toast } from '../../ui/core';
@@ -72,6 +74,7 @@ import {
   type Quality,
   type VideoCodec,
 } from './presets';
+import { describeRange } from './range';
 import './export.css';
 
 type Phase =
@@ -187,7 +190,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     dynamicRange: native,
     // The first card, which is the project as it is.
     ...presetsFor(subject)[0].sets,
-    range: range ? 'inout' : 'all',
+    range: markedInThisVisit(session) ? 'inout' : 'all',
     hardware: 'no-preference',
   }));
   const [probed, setProbed] = useState<{ key: string; support: CodecSupport } | null>(null);
@@ -272,8 +275,10 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const audioCodec = usableCodec(draft.audioCodec, support?.audio ?? null) ?? draft.audioCodec;
 
   const end = sequenceEnd(project);
-  const span =
-    draft.range === 'inout' && range ? { in: range.in, out: Math.min(range.out, end) } : { in: 0, out: end };
+  const inOut = draft.range === 'inout' && range !== null;
+  const marked = useMemo(() => closedRange(project, range), [project, range]);
+  const lessThanAll = !marked || marked.in > 0 || marked.out < end;
+  const span = inOut ? (marked ?? { in: end, out: end }) : { in: 0, out: end };
   // A range can be marked past the end of the timeline, where the playhead can stand.
   const nothing = span.out <= span.in;
   const seconds = framesToSeconds(Math.max(0, span.out - span.in), s);
@@ -307,7 +312,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     fpsDen: rate.fpsDen,
     videoBitrate,
     audioBitrate: draft.audioKbps * 1000,
-    range: draft.range === 'inout' && range ? range : null,
+    range: inOut ? span : null,
     includeVideo: !audioOnly,
     includeAudio: true,
     dynamicRange: hdr ? draft.dynamicRange : 'sdr',
@@ -515,7 +520,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       return;
     }
 
-    session.player?.pause();
+    session.hush();
     setLate(session.arriving.get());
     const ctrl = new AbortController();
     abort.current = ctrl;
@@ -612,7 +617,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   };
   const exportUpTo = (frame: number) => {
     const before = draft.range;
-    markMain(session, { in: span.in, out: frame });
+    markMain(session, { in: inOut ? range.in : null, out: frame });
     update({ range: 'inout' });
     return () => {
       markMain(session, range);
@@ -1069,7 +1074,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                 value={draft.range}
                 options={[
                   { value: 'all', label: 'Entire timeline' },
-                  { value: 'inout', label: 'In – Out' },
+                  { value: 'inout', label: 'In to out' },
                 ]}
                 onChange={(r) => update({ range: r === 'inout' && !range ? 'all' : r })}
               />
@@ -1077,6 +1082,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             {seqPath.length > 0 && (
               <p className="form__hint" style={{ margin: 0 }}>
                 Exports the main timeline.
+              </p>
+            )}
+            {range && (
+              <p className="form__hint exp__range" data-part={inOut && lessThanAll ? '' : undefined}>
+                {describeRange(range, marked, end, s)}
               </p>
             )}
             {!range && (

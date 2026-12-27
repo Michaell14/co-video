@@ -116,6 +116,23 @@ export function auroraFromTheStart(page: Page): Promise<void> {
   });
 }
 
+/**
+ * Mark the timeline that is open from the frame `in` up to the frame before `out`, as `I` and `O` do
+ * with the playhead there, and leave the playhead where it was.
+ */
+export function markRange(page: Page, range: { in: number; out: number }): Promise<void> {
+  return page.evaluate(({ in: from, out }) => {
+    const { session, cmd } = (window as any).tandem;
+    const at = session.player.getFrame();
+    session.player.setRange(null);
+    session.player.seek(from);
+    cmd.markIn();
+    session.player.seek(out - 1);
+    cmd.markOut();
+    session.player.seek(at);
+  }, range);
+}
+
 /** Summarise the timeline as `type@start+duration` strings, sorted. */
 export function clips(page: Page): Promise<string[]> {
   return page.evaluate(() =>
@@ -158,3 +175,14 @@ export async function openLab(page: Page): Promise<void> {
   await page.goto('/lab.html');
   await page.waitForFunction(() => document.title === 'lab-ready');
 }
+
+/**
+ * The file in the source monitor: the frame of its own it stands on, and whether it is held. Null
+ * while none is open, and until its first picture is there.
+ */
+export const source = (page: Page): Promise<{ frame: number; paused: boolean } | null> =>
+  page.evaluate(() => {
+    const { monitor } = (window as any).tandem.session.getMeta();
+    if (!monitor || !document.querySelector('.source__screen[data-ready]')) return null;
+    return { frame: Math.floor(monitor.getFrame()), paused: !monitor.getState().playing };
+  });

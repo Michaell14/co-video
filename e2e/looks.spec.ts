@@ -646,6 +646,15 @@ test.describe('looks', () => {
     await expect(label).toHaveCount(0);
     expect(await editor(page, ({ ui }) => ui.getState().selection)).toEqual(selected);
 
+    // A trim shows the two pictures beside it as they are, and not with a look nobody has given them.
+    await rest();
+    await expect(label).toBeVisible();
+    await page.keyboard.press('Alt+Comma');
+    await expect(page.locator('.viewer__frame .pair')).toBeVisible();
+    await expect(label).toHaveCount(0);
+    await undo(page);
+    await expect(page.locator('.viewer__frame .pair')).toHaveCount(0);
+
     // The source monitor stands where the film would show it, and an open compound clip has other clips.
     await rest();
     await expect(label).toBeVisible();

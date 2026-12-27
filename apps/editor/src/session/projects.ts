@@ -4,6 +4,7 @@
  */
 import * as Y from 'yjs';
 import { newProjectId, ProjectStore, type DocKind, type Project, type ProjectSettings } from '@tandem/core';
+import { forgetMarks } from '../state/marks';
 import { forgetLaneHeights } from '../state/ui';
 import { toast } from '../ui/core';
 import { isHosted } from './api';
@@ -249,6 +250,7 @@ function letGoOf(id: string): void {
   // Deleting a project is the person letting go of it, a link the server refused included.
   registry.dropLinkAside(id);
   forgetLaneHeights(id);
+  forgetMarks(id);
 }
 
 /**

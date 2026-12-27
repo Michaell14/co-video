@@ -59,7 +59,8 @@ export const useTrial = (): Trial | null =>
 /**
  * What makes a tile try its look on `clips`, and `end` to have it over at once. A trial goes on over
  * another set of clips when the playhead comes to them, and is over when somebody selects something
- * else, opens another timeline or the source monitor, begins to drag, or presses Escape.
+ * else, opens another timeline or the source monitor, begins to drag, presses Escape, or trims a cut
+ * and is shown the two pictures beside it.
  */
 export function useTryingOn(
   clips: readonly ID[],
@@ -85,7 +86,8 @@ export function useTryingOn(
   const show = useCallback(
     (look: string | null): void => {
       const { clips: ids, seen: there, has: own } = target.current;
-      if (!player || !ids.length || look === own || useUI.getState().sourceAsset) return end();
+      const { sourceAsset, pair } = useUI.getState();
+      if (!player || !ids.length || look === own || sourceAsset || pair) return end();
       player.tryLook(ids, look);
       on.current = { player, look };
       setTrial({ look, seen: there });
@@ -118,7 +120,8 @@ export function useTryingOn(
         if (
           ui.selection !== was.selection ||
           ui.seqPath !== was.seqPath ||
-          ui.sourceAsset !== was.sourceAsset
+          ui.sourceAsset !== was.sourceAsset ||
+          ui.pair !== was.pair
         )
           end();
       }),

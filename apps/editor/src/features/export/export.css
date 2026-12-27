@@ -72,6 +72,13 @@
   flex: none;
   margin-top: 2px;
 }
+/* How much of the film is marked. It stands out while only that part is exported. */
+.exp__range {
+  margin: 0;
+}
+.exp__range[data-part] {
+  color: var(--amber);
+}
 .exp__cols {
   display: grid;
   grid-template-columns: 1fr 1fr;

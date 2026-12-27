@@ -2,7 +2,16 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { damaged } from './damage';
-import { FIXTURES, ffprobe, hasFfprobe, importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import {
+  FIXTURES,
+  ffprobe,
+  hasFfprobe,
+  importFixtures,
+  markRange,
+  newProject,
+  noReloads,
+  trackErrors,
+} from './helpers';
 
 /**
  * What the export dialog says of a film before it is made: where it is black, what its files do not
@@ -61,8 +70,6 @@ async function lay(page: Page, list: Laid[], settings: Record<string, unknown> =
 /** Where the clips `ids` begin. */
 const starts = (page: Page, ids: string[]): Promise<number[]> =>
   page.evaluate((ids) => ids.map((id) => (window as any).tandem.session.store.get().clips[id].start), ids);
-const mark = (page: Page, range: { in: number; out: number } | null): Promise<void> =>
-  page.evaluate((r) => (window as any).tandem.session.player.setRange(r), range);
 const marked = (page: Page): Promise<unknown> =>
   page.evaluate(() => (window as any).tandem.session.player.getState().range);
 
@@ -171,7 +178,7 @@ test.describe('black in the picture', () => {
     expect(await page.evaluate(() => (window as any).tandem.session.player.getFrame())).toBe(120);
 
     // What is exported is looked at, and no more: the end of one gap, and one that is all in it.
-    await mark(page, { in: 150, out: 280 });
+    await markRange(page, { in: 150, out: 280 });
     await openExport(page);
     await expect(rows(page)).toHaveText(['1 s between two clips', '10 frames between two clips']);
     await black(page).getByRole('button', { name: 'Close gap' }).nth(1).click();
@@ -245,7 +252,7 @@ test.describe('black in the picture', () => {
     await expect(black(page).getByRole('button', { name: 'Enable clip' })).toBeVisible();
     await black(page).getByRole('button', { name: 'Export up to there' }).click();
     await expect(rows(page)).toHaveCount(0);
-    expect(await marked(page)).toEqual({ in: 0, out: 120 });
+    expect(await marked(page)).toEqual({ in: null, out: 120 });
   });
 
   test('inside a compound clip is found, and opened where it is', async ({ page }) => {
@@ -300,7 +307,7 @@ test.describe('black in the picture', () => {
     await page.keyboard.press('Escape');
     await page.locator('.crumbs').getByRole('button').first().click();
     await expect(page.locator('.crumbs')).toHaveCount(0);
-    expect(await marked(page)).toEqual({ in: 0, out: 150 });
+    expect(await marked(page)).toEqual({ in: null, out: 150 });
   });
 });
 
@@ -345,10 +352,12 @@ test.describe('music that runs on after the last picture', () => {
     });
     await openExport(page);
     await black(page).getByRole('button', { name: 'Export up to there' }).click();
-    expect(await marked(page)).toEqual({ in: 0, out: 60 });
+    // The film is exported from its start: only its end has been marked by it.
+    expect(await marked(page)).toEqual({ in: null, out: 60 });
     const range = dialog(page).getByRole('group', { name: 'Export range' });
-    await expect(range.getByRole('button', { name: 'In – Out' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(range.getByRole('button', { name: 'In to out' })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('.exp__est')).toContainText('0:02.0');
+    await expect(page.locator('.exp__range')).toHaveText(/^From the start to out: 0:02\.0 of 0:0\d\.\d$/);
     await black(page).getByRole('button', { name: 'Undo' }).click();
     expect(await marked(page)).toBeNull();
     await expect(rows(page)).toHaveCount(1);
