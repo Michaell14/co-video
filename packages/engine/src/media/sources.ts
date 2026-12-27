@@ -65,6 +65,8 @@ const CONFIRM_MS = 250;
 const RESTART_MS = [100, 400];
 /** Behind a stretch that does not decode, decoding starts again this long (seconds) before it is reached. */
 const RESUME_LEAD = 1.5;
+/** On the way to the frame that is wanted, the ones that go by are shown no more often than this. */
+const ON_THE_WAY_MS = 100;
 /**
  * Behind a stretch that does not decode, a decoder is started at the next key frame, and when that
  * gives nothing at the one after it. After a few of them the starts lie twice as far apart (seconds)
@@ -255,6 +257,8 @@ class VideoCursor {
   /** Where the file was given up on, or the time a viewer at rest has asked for last since then. */
   private gaveUpAt = 0;
   private uploadedTs = NaN;
+  /** When it was last told that there is something new to see. */
+  private shownAt = -Infinity;
   /** The picture last uploaded is not to be seen, and there is no other. */
   private blank = false;
   private waiters: (() => void)[] = [];
@@ -770,10 +774,11 @@ class VideoCursor {
           this.fruitless = 0;
           this.losses.shown(this.assetId, sample.timestamp, endOf(sample));
           hole = null;
+          const there = this.covers(this.want);
           this.buffer.push(sample);
           this.trim();
           // On the way there from a key frame further back it is not yet a picture to look at.
-          if (sample.timestamp >= from - EPS) this.notify();
+          if (sample.timestamp >= from - EPS) this.came(there);
           if (!current()) return;
           if (!this.inRange(this.want)) {
             // The playhead moved on while this seek was in flight. Before going after the next
@@ -1114,7 +1119,20 @@ class VideoCursor {
 
   private notify(): void {
     this.wake();
+    this.shownAt = performance.now();
     this.onFrame();
+  }
+
+  /**
+   * A frame was decoded. The one that is wanted is told of at once, and the ones behind it not at
+   * all: they are for later. On the way there every one is a picture to look at, but each of them has
+   * the whole viewer drawn once more, and where that takes as long as decoding the wanted one comes
+   * that much later. A few of them are enough to see that something moves.
+   */
+  private came(there: boolean): void {
+    const now = !there && (this.covers(this.want) || performance.now() - this.shownAt >= ON_THE_WAY_MS);
+    if (now) this.notify();
+    else this.wake();
   }
 
   /**

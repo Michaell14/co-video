@@ -304,8 +304,28 @@ describe('one clip inside a compound clip that two clips show at once, at differ
     }
     expect(up).toEqual([40, 240]);
     expect(decoder.starts).toHaveLength(2);
-    // A redraw for each frame its decoders deliver until they are full, and then no more.
-    expect(draws).toBeLessThan(40);
+    // One to ask for them, and one for each of the two pictures that then come.
+    expect(draws).toBeLessThanOrEqual(3);
+    sm.dispose();
+  });
+
+  it('tells of the frames that are wanted, and not of each that is decoded behind them or on the way', async () => {
+    const p = twice();
+    const { sm, shown } = rig();
+    let told = 0;
+    sm.onInvalidate = () => told++;
+    await sm.prepare(p, resolveFrame(p, 5), true);
+    await sleep(60);
+    expect(told).toBe(2);
+    const starts = decoder.starts.length;
+    told = 0;
+    const desc = resolveFrame(p, 45);
+    await sm.prepare(p, desc, true);
+    expect(videoLayers(desc).map((l) => shown(p, l))).toEqual([55, 255]);
+    // No new start: both decoders went on through forty frames.
+    expect(decoder.starts).toHaveLength(starts);
+    expect(told).toBeGreaterThanOrEqual(2);
+    expect(told).toBeLessThan(12);
     sm.dispose();
   });
 
