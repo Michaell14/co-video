@@ -388,8 +388,13 @@ test.describe('speed ramps on the timeline', () => {
     // "None" takes the clip off its ramp: back to its one speed, over the stretch it played.
     await menuItem(page, 'None').click();
     const off = await clip(page, dusk);
-    expect(off).toMatchObject({ ramp: null, speed: 1, sourceIn: 0, reverse: false });
-    expect(Math.abs(off.duration - plain.duration)).toBeLessThanOrEqual(3);
+    expect(off).toMatchObject({
+      ramp: null,
+      speed: 1,
+      sourceIn: 0,
+      reverse: false,
+      duration: plain.duration,
+    });
     await openRamps(page, dusk);
     expect((await menu(page)).checked).toEqual(['None']);
     await menuItem(page, 'Ramp up').click();

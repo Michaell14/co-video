@@ -11,6 +11,7 @@ import {
   clipsOnTrack,
   deleteRange,
   evalKeyframes,
+  flatRamp,
   frameOfMedia,
   freezeFrame,
   handles,
@@ -1903,6 +1904,78 @@ describe('setSpeed on clips that are on a ramp', () => {
     expect(alone).toEqual([
       { op: 'updateClip', id: apartPair.a.id, patch: { speed: 2, duration: 175, keepPitch: true } },
     ]);
+  });
+});
+
+describe('clips whose stretch is known from before', () => {
+  /** What a change is asked for: a shape, no ramp, or a speed. */
+  type Try = RampShape | null | number;
+  const ways: Try[][] = [
+    ['hero', 'bullet', 'montage', 'rampUp', 'rampDown', null],
+    ['bullet', 2, 'hero', null, 1],
+    [4, 1, 8, 1, 3, 1],
+    [0.5, 'rampDown', 1.25, 10, 0.3, 1],
+  ];
+
+  it('come back as they were, however many speeds and shapes were tried, at every rate', () => {
+    for (const [num, den] of RATES) {
+      for (const duration of [75, 97, 120]) {
+        for (const reverse of [false, true]) {
+          for (const lead of [0, -30, 20]) {
+            const f = atRate([num, den]);
+            const { v, a, p } = splitEdit(f, { start: 100, duration, sourceIn: 8, lead, tail: 0, reverse });
+            const held = Object.fromEntries([v, a].map((c) => [c.id, sourceSpan(c, p)]));
+            const { in: from, out: to } = held[v.id];
+            for (const way of ways) {
+              let q = p;
+              for (const t of way) {
+                const edits =
+                  typeof t === 'number'
+                    ? setSpeed(q, [v.id, a.id], t, undefined, held)
+                    : setRamp(q, [v.id], {
+                        ramps: { [v.id]: t && shapeRamp(t, from, to, reverse) },
+                        held,
+                      });
+                q = applyEdits(q, edits);
+              }
+              for (const c of [v, a]) {
+                const { start, duration, sourceIn, speed, ramp } = q.clips[c.id];
+                expect(
+                  { start, duration, speed, ramp },
+                  `${num}/${den}, ${duration} frames, ${lead}, ${reverse}: ${way.join(', ')}`,
+                ).toEqual({ start: c.start, duration: c.duration, speed: 1, ramp: null });
+                expect(sourceIn).toBeCloseTo(c.sourceIn, 6);
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('come out as they do without where the stretch is the one they play', () => {
+    const f = fixture();
+    const { v, a, p } = splitEdit(f, { start: 100, duration: 75, sourceIn: 8, lead: -30, tail: 20 });
+    const held = Object.fromEntries([v, a].map((c) => [c.id, sourceSpan(c, p)]));
+    for (const speed of [0.3, 2, 4, 8]) {
+      expect(setSpeed(p, [v.id, a.id], speed, undefined, held)).toEqual(setSpeed(p, [v.id, a.id], speed));
+      expect(setSpeed(p, [a.id], speed, true, held)).toEqual(setSpeed(p, [a.id], speed, true));
+    }
+    for (const shape of SHAPES)
+      expect(setRamp(p, [v.id], { ...shaped(p, v, shape), held })).toEqual(
+        setRamp(p, [v.id], shaped(p, v, shape)),
+      );
+  });
+
+  it('are left alone when they are given the speed or the ramp they have', () => {
+    const f = fixture();
+    const v = picture(f, { start: 100, duration: 75, sourceIn: 5 });
+    const held = { [v.id]: { in: 5.01, out: 7.6 } };
+    const p = put(f.p, v);
+    expect(applyEdits(p, setSpeed(p, [v.id], 1, undefined, held)).clips[v.id]).toEqual(v);
+    const ramps = { [v.id]: flatRamp(5, 7.5, 1) };
+    const q = applyEdits(p, setRamp(p, [v.id], { ramps }));
+    expect(applyEdits(q, setRamp(q, [v.id], { ramps, held })).clips[v.id]).toEqual(q.clips[v.id]);
   });
 });
 

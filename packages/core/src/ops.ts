@@ -1501,6 +1501,15 @@ export function rippleTrimTo(p: Project, ids: ID[], edge: Edge, frame: number): 
 // ───────────────────────────────────────────────────────────────── speed ──
 
 /**
+ * The stretch of media that each of some clips holds, in seconds, by clip. A length is a whole number of
+ * frames, and on a fast clip one frame is many of the media. So what a clip plays is up to half a
+ * frame off the stretch its length was worked out from, and each change that goes by what it plays
+ * now is off by a little more. Whoever has kept the stretch from before the first change hands it on, and
+ * the clip comes back as long as it was.
+ */
+export type Stretches = Readonly<Record<ID, { in: number; out: number }>>;
+
+/**
  * Set the speed of clips, and with it their length: twice as fast is half as long. No clip's start
  * moves, so a clip that grows stops at the one after it on its track. That holds just as much when
  * the one after it is among `ids`: it stays where it is whatever its own new speed.
@@ -1512,21 +1521,25 @@ export function rippleTrimTo(p: Project, ids: ID[], edge: Edge, frame: number): 
  *
  * Sound whose speed changes keeps its pitch from then on, unless that has been decided for it.
  *
+ * A clip that `held` names keeps the stretch given there, any other the one it plays.
+ *
  * Nothing is changed when the change would reach the sound of a compound clip and take it off
  * normal speed (see `speedRefusal`).
  */
-export function setSpeed(p: Project, ids: ID[], speed: number, reverse?: boolean): Edit[] {
+export function setSpeed(p: Project, ids: ID[], speed: number, reverse?: boolean, held?: Stretches): Edit[] {
   if (speedRefusal(p, ids, { speed, reverse })) return [];
   const sp = clamp(speed, 0.05, 100);
   const named = new Set(ids);
-  const off = asGroups(p, named, sp, reverse);
+  const off = asGroups(p, named, sp, reverse, held);
   const edits: Edit[] = off.edits;
   const q = applyEdits(p, edits);
   for (const id of named) {
     const c = q.clips[id];
     if (!c || !hasSourceTime(c.type) || c.freeze || off.ids.has(id)) continue;
-    const begins = sourceInFor(c, { ...c, speed: sp }, q);
-    const rounded = Math.max(1, Math.round((c.duration * c.speed) / sp));
+    const holds = sp === c.speed ? undefined : held?.[id];
+    const begins = sourceInFor(c, { ...c, speed: sp }, q) + (holds ? holds.in - c.sourceIn : 0);
+    const plays = holds ? (holds.out - holds.in) * fpsOf(q.settings) : c.duration * c.speed;
+    const rounded = Math.max(1, holds ? roundHalfUp(plays / sp) : Math.round(plays / sp));
     const natural = lengthShown(c, { ...c, speed: sp, sourceIn: begins, duration: rounded }, q);
     let duration = natural;
     const { next } = neighbors(q, c);
@@ -1745,15 +1758,19 @@ interface Retiming {
   reverse?: boolean;
   /** Write the speed on every clip, also where it is the one the clip has. */
   speed: boolean;
+  /** The stretches the clips hold, where that is known better than by what they play. */
+  held?: Stretches;
 }
 
 /**
  * Put the clips of one link group on new clocks: `lead` on `aim`, and each other clip either in
  * step with the lead, when it was in step with it before, or by itself on `aimOf` it.
  *
- * Every clip keeps the stretch of media it played, and its length follows from the new clock: that
- * is what a change of speed is. The lead, and a clip by itself, keeps its start and stops at the
- * clip after it. A clip that was in step keeps its stretch too, and is placed where the lead's new
+ * Every clip keeps the stretch of media it played (or holds, see `Stretches`), and its length
+ * follows from the new clock: that is what a change of speed is. The lead, and a clip by itself,
+ * keeps its start and stops at the clip after it.
+ *
+ * A clip that was in step keeps its stretch too, and is placed where the lead's new
  * stream reaches it, so that the two show the same media on every frame they share: a sound that
  * began a second before its picture still begins on the same word, however long that second now
  * takes. It ends where the lead reaches the word it ended on, and with the lead when the two ended
@@ -1854,10 +1871,22 @@ function retimeGroup(
     return patch;
   };
 
+  /**
+   * The stretch of media that `c` keeps on the clock of `to`. On the clock it has already it plays what
+   * it plays: that is no change. What `begin` has made of its in point is made of the stretch too.
+   */
+  const stretchOf = (c: Clip, to: Aim): { in: number; out: number } => {
+    const holds = how.held?.[c.id];
+    if (!holds || (deepEqual(to.ramp, c.ramp) && (to.ramp !== null || to.speed === c.speed)))
+      return sourceSpan(c, p);
+    const by = c.sourceIn - p.clips[c.id].sourceIn;
+    return { in: holds.in + by, out: holds.out + by };
+  };
+
   /** A clip by itself: its stretch on the new clock, from where it starts, as far as the next clip. */
   const alone = (c: Clip, to: Aim): { clock: Clock; place: Place; natural: number } | null => {
     const clock = clockOf(to);
-    const { in: a, out: b } = sourceSpan(c, p);
+    const { in: a, out: b } = stretchOf(c, to);
     const rounded = Math.max(1, roundHalfUp(frames(clock.stream(b) - clock.stream(a))));
     if (!Number.isFinite(rounded)) return null;
     const natural = lengthShown(c, { ...c, ...to, duration: rounded }, p);
@@ -1875,7 +1904,7 @@ function retimeGroup(
 
   const led = alone(lead, aim);
   if (!led || !put(lead, patchOf(lead, aim, led.clock, led.place, false))) return null;
-  const leadSpan = sourceSpan(lead, p);
+  const leadSpan = stretchOf(lead, aim);
 
   /**
    * A clip in step with the lead, `offset` seconds of media from it. `leadAt` is the stream time
@@ -1885,7 +1914,7 @@ function retimeGroup(
   const following = (c: Clip, offset: number): { to: Aim; clock: Clock; place: Place } | null => {
     const to: Aim = { ramp: aim.ramp && shiftRamp(aim.ramp, offset), speed: aim.speed };
     const clock = clockOf(to);
-    const { in: a, out: b } = sourceSpan(c, p);
+    const { in: a, out: b } = stretchOf(c, to);
     const { prev, next } = lanes.around(c);
     const floor = prev ? clipEnd(prev) : 0;
     const tauLead = led.clock.stream(led.place.sourceIn);
@@ -1903,6 +1932,8 @@ function retimeGroup(
     };
     /** The second of this clip's media that is in step with the lead at the start of a frame. */
     const mediaIn = (frame: number): number => led.clock.media(leadAt(frame)) + offset;
+    /** An in point that comes out as the beginning of the stretch, give or take the last bits, is that. */
+    const inPoint = (m: number): number => (Math.abs(m - a) <= SAME_MEDIA ? a : Math.max(0, m));
 
     // It starts on the frame where the lead reaches the word it started on.
     const at = reaches(first);
@@ -1946,14 +1977,14 @@ function retimeGroup(
         duration = Math.max(1, Math.min(duration, Math.floor(frames(top - led.clock.stream(-offset)))));
         for (let i = 0; i < 2 && duration > 1 && low() < -SAME_MEDIA; i++) duration -= 1;
       }
-      return { to, clock, place: { start, duration, sourceIn: Math.max(0, low()) } };
+      return { to, clock, place: { start, duration, sourceIn: inPoint(low()) } };
     }
     // Nothing of its stretch is left after where the lead now is: one frame, the last it played.
     if (natural < 1) {
       const word = Math.max(0, a, clock.media(clock.stream(b) - seconds(1)));
       return { to, clock, place: { start, duration: 1, sourceIn: word } };
     }
-    const place = { start, duration: Math.min(natural, room), sourceIn: Math.max(0, mediaIn(start)) };
+    const place = { start, duration: Math.min(natural, room), sourceIn: inPoint(mediaIn(start)) };
     return { to, clock, place };
   };
 
@@ -1982,12 +2013,13 @@ function asGroups(
   ids: ReadonlySet<ID>,
   sp: number,
   reverse: boolean | undefined,
+  held: Stretches | undefined,
 ): { edits: Edit[]; ids: ReadonlySet<ID> } {
   const edits: Edit[] = [];
   const done = new Set<ID>();
   const lanes = lanesOf(p);
   const aim: Aim = { ramp: null, speed: sp };
-  const how: Retiming = { free: false, reverse, speed: true };
+  const how: Retiming = { free: false, reverse, speed: true, held };
   const turned = (c: Clip): boolean => reverse !== undefined && reverse !== c.reverse;
   for (const members of speedGroups(p, ids, () => true)) {
     const onRamp = members.some((c) => c.ramp !== null && ids.has(c.id));
@@ -2003,6 +2035,8 @@ function asGroups(
 export interface RampChange {
   /** The ramp each clip goes to, by clip. Null: back to its one speed. */
   ramps: Readonly<Record<ID, RampPoint[] | null>>;
+  /** The stretches the clips hold, where that is known better than by what they play. */
+  held?: Stretches;
 }
 
 /**
@@ -2054,7 +2088,7 @@ export function setRamp(p: Project, ids: ID[], change: RampChange, free = false)
       lead,
       aimAt(lead, ramp),
       (c) => aimAt(c, Object.hasOwn(change.ramps, c.id) ? asked(c) : ramp),
-      { free, speed: false },
+      { free, speed: false, held: change.held },
     );
     if (group) edits.push(...group);
   }

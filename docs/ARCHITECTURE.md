@@ -188,6 +188,13 @@ with places to the microsecond and speeds to the thousandth (`tidyRamp`), so two
 the same shape write the same bytes, and a follower's distance from its lead is taken to the
 microsecond.
 
+A length worked out from a length that was rounded is off by a little more each time. So the core can
+be told what stretch of media a clip holds (`Stretches`, for `setSpeed` and `setRamp`), and the editor
+remembers it from one change to the next (`state/stretches.ts`): by clip, for as long as the clip runs
+exactly as a change has left it. A trim, another frame rate or an edit by somebody else voids it by
+that comparison alone, and a clip that the next one has cut short has nothing kept. It is not in the
+document: whoever does not have it goes by what the clip plays.
+
 **There is no migration.** Both fields are null by default, and a field at its default is not
 written with a new clip, so a clip made before the fields existed has neither key, and a missing key
 reads as null. The schema number did not change for them. An old project renders as it did because a
@@ -334,23 +341,18 @@ that. That build turns it away instead, with the sentence it has for a file made
 A `ramp` is one whole value, and more hangs on it than on most: a clip's length and in point were
 worked out from it. It is written like any other field all the same. `setRamp` puts `ramp`,
 `duration`, `sourceIn` and, for a clip placed by the one it is linked to, `start` into its edits
-whether they change or not, for whoever plans around them, and the store writes those that differ
-from what the document holds and no others; only a change of frame rate writes every clip's place
-whether it changes or not. A shape that leaves a clip as long as it is writes the ramp alone. So a
-ramp edit owns only what it changed: unless it places the clip anew, as it does sound that starts
-before or after its picture, where the clip starts and where its media begins stay the word of
-whoever moved or trimmed it last, and theirs to take back. The price is paid when two people set
-different ramps on one clip at the same moment. One ramp stands for everyone, on the picture and its
-linked sound alike, with the length and, for linked sound, the place of whichever edit changed them:
-the clip can be left with one person's ramp over the length the other's gave it (Custom against
-Bullet: a level ramp over Bullet's few frames), and a sound that starts before or after its picture
-where the other ramp put it, out of step. Against a trim of the head made at the same moment the
-ramp stands, on the media it was set on, and so do the trim's start and in point, which the ramp
-edit did not change and so did not write; the length is from one of the two. Picture and sound that
-start together and are trimmed together stay in step. A sound that starts before or after its
-picture is placed anew by the ramp edit, its start is then from one of the two, and that pair can be
-out of step. Against a speed set at the same moment on a clip that had no ramp, the ramp is from the
-one, the speed from the other and the length from whoever wins it. Setting the ramp a clip already
+whether they change or not, for whoever plans around them. The store writes the ramp, the speed and
+the length together whenever the ramp or the speed changes (`newClock`), and of the other fields those
+that differ from what the document holds. So unless a ramp places the clip anew, as it does sound that
+starts before or after its picture, where the clip starts and where its media begins stay the word of
+whoever moved or trimmed it last, and theirs to take back. When two people set a ramp or a speed on
+one clip at the same moment, one of the two stands whole for everyone, on the picture and its linked
+sound alike. Only a sound that starts before or after its picture can be left where the other's ramp
+put it, out of step: its start is a value of its own. Against a trim of the head made at the same
+moment the ramp stands, on the media it was set on, and so do the trim's start and in point; the
+length is from one of the two. Picture and sound that start together and are trimmed together stay in
+step. A sound that starts before or after its picture is placed anew by the ramp edit, its start is
+then from one of the two, and that pair can be out of step. Setting the ramp a clip already
 has writes nothing and makes no undo step. `keepPitch` is written once, by the change of speed or of
 ramp that finds nothing decided; later changes find it on and write nothing, so a switch made by
 hand at the same moment as someone else's change of speed stands.
@@ -435,14 +437,6 @@ the step still means:
   has since moved to another track inside (`bringHome`). What others have added inside has never
   been anywhere else, so it waits without a track, and their clips of the compound clip show
   nothing, until the step is made again.
-- Keep pitch that a change of speed or of ramp switched on is part of that step and of no later
-  one. Its undo leaves it on (`leavePitch`) while a speed or a ramp that someone else has set since
-  stands on the clip, and it then stays on when they take theirs back as well; where nothing else of
-  the step is left, the step is passed over like any other. A redo is not held to this, and an undo
-  made at the very moment someone else, not having seen it, sets a speed leaves that speed without
-  Keep pitch. `leavePitch` looks for what stands under the clip's speed and ramp in the map the step
-  wrote to; a clip that this session deleted, or replaced by restoring a version, and brought back
-  by undo is another map, and there the undo switches Keep pitch off.
 - A move or a trim made before someone else's change of ramp is taken back field by field like any
   other: the start and the in point return, and the length stays the one the ramp has given the clip
   since. One case needs more. A change of ramp places sound that starts before or after its picture
@@ -456,12 +450,23 @@ the step still means:
   where the undo manager has itself put the sound's start back (a second move, both undone), and not
   for a trim of the head; after each of these such a sound can be out of step with its picture. A
   sound that would have to begin before the timeline does stays where it is.
-- A change of speed or of ramp is taken back value by value like any other step: nothing holds the
-  length it gave a clip to the ramp the clip is on. When someone else has since edited the ramp
-  without changing the length, the undo puts the old length back under their ramp and the step
-  counts as taken; the redo of a change made before their ramp or their trim does the same the other
-  way round. The README lists this among its limits, and `packages/core/test/undo.test.ts` states
-  the case with its figures.
+- How a clip runs is one value: its ramp, speed, direction, in point and length (`RUN`). A step that
+  gives a clip another ramp, speed or direction notes how it leaves the clip to run (`noteRun`). It is
+  taken back, or made again, only while the clip runs like that; otherwise `overtaken` passes the
+  whole step over, also where it changed other clips as well. The same press then does not go on to a
+  step that takes one of its clips away, or a part that was cut off it (`takesAway`). It goes by what
+  the clip reads as. So a change that somebody has made and taken back again is not in the way,
+  whoever's values stand there now. Nor is it for a step that has only moved or trimmed a clip, once
+  the clip is again where and as long as the step left it (`isAsLeft`). That holds for a clip that
+  somebody else has deleted and brought back as well, which is a new entry in the document. A gesture
+  under which somebody else gives the clip another clock goes on in a step of its own.
+- Every edit that gives a clip another ramp or another speed writes the ramp, the speed and the length,
+  also those of the three that stay as they are (`newClock`), and so does the undo of one
+  (`wholeClocks`). Of two made at the same moment one then stands whole. That holds for a drag of a
+  point of the ramp too: a speed that somebody else sets at that moment is lost under it. The start
+  and the in point are left out, so that a move or a trim of the head made at that moment is kept.
+  With the trim the length can then belong to the other. `packages/core/test/clock-together.test.ts`
+  has two people change the speed of one clip at random and holds how often that may be.
 
 Undo and redo put values back as they were written, and a frame number names a moment only at the
 frame rate it was written at. Every step is therefore stamped with the rate it was recorded at, and
@@ -1043,7 +1048,10 @@ the packets where there is no picture for longer than one lasts (`passedOver` in
 the last picture for that time, which keeps the later ones in their place. A film in which nothing
 moves for a while has no pictures there either: it is told from damage by its sound, which goes on.
 Sound has the same trouble, because Chromium's decoder counts samples and does not look at the times of
-the packets. `audio/gaps.ts` puts what lies behind a gap where the file says that it is.
+the packets. `audio/gaps.ts` puts what lies behind a gap where the file says that it is. Vorbis has
+a fault of its own: a decoder gives nothing for the first packet it is handed, and the sound behind it
+gets that packet's time, so a clip that begins part-way into its file would come 20 ms early.
+`audio/vorbis.ts` says by how much, and `overGaps` moves it, on the page and in the worker.
 
 In the editor, `features/timeline/pictureLoss.ts` turns the losses of a file into frames of a clip,
 through its speed, its ramp and its direction, and for a compound clip through what is inside.
@@ -1266,6 +1274,14 @@ fade because of it, and nothing draws one. A cut from one sound to another is le
 made, which is what `Add crossfade` is for. So is the beginning of a clip: a drum that was cut to its
 attack begins as far from zero as a sound cut open in the middle does, nothing in the wave tells the
 one from the other, and a fade of 2 to 5 ms takes 2 to 12 dB off the beat.
+
+**Voices at a cut.** What cannot be told from the wave can be told from the project. Sound that is
+linked to a picture, and all on a track marked as speech, is somebody's voice: `AudioPlan.softIn` and
+`softOut` name those that begin and end at a cut, and the graph takes them up and down in 3 ms
+(`SOFT_CUT`). They are not named where the take goes on (`playsOn`) or where a fade or a crossfade does
+it, so a take that was only cut is the same to the sample. Inside a compound clip its own tracks and
+links count, and at its edges the voices in it are eased as the clip is cut there. Its own link to its
+picture says nothing: every compound clip has one, also one that holds music.
 
 The sound of a compound clip plays at normal speed and forwards, or not at all (`onIdentityClock`).
 The operations refuse a change of speed that would reach it. Where a document has it otherwise all

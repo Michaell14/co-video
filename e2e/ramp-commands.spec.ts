@@ -331,12 +331,13 @@ test.describe('speed ramps by command', () => {
     expect(await markers(page)).toEqual([120, 147]);
     await expect.poll(note).toBe(157);
     expect(await undoDepth(page)).toBe(depth + 1);
-    // Hero takes about as long as one speed does, and pushes them back out. It is laid over what
-    // the 27 whole frames cover, a little less than the four seconds: 118 frames, not 121.
+    // Hero takes about as long as one speed does, and pushes them back out. It is laid over the four
+    // seconds the clip had before Bullet, and not over the little less that 27 whole frames cover:
+    // 121 frames, not 118.
     await setRamp(page, 'hero');
-    expect(await rows(page)).toEqual({ ...SAMPLE, V1: ['0-120', '120-238', '238-358'] });
-    expect(await markers(page)).toEqual([120, 238]);
-    await expect.poll(note).toBe(248);
+    expect(await rows(page)).toEqual({ ...SAMPLE, V1: ['0-120', '120-241', '241-361'] });
+    expect(await markers(page)).toEqual([120, 241]);
+    await expect.poll(note).toBe(251);
 
     await undo(page);
     await undo(page);
@@ -373,17 +374,15 @@ test.describe('speed ramps by command', () => {
     expect(await said(page, 'Unlock A2 to ripple')).toHaveLength(1);
   });
 
-  test('None returns a clip to its one speed, to within the frames the ramp rounded away', async ({
-    page,
-  }) => {
+  test('None returns a clip to its one speed, exactly as long as it was', async ({ page }) => {
     await sampleProject(page);
     const [dusk] = await idsOf(page, 'video');
     await select(page, [dusk]);
     await set(page, { rippleMode: true });
     // Once at the speed the clip came with, and once at half of it: a frame of its file is two there.
-    for (const [speed, length, within] of [
-      [1, 120, 3],
-      [0.5, 240, 6],
+    for (const [speed, length] of [
+      [1, 120],
+      [0.5, 240],
     ]) {
       await setSpeed(page, speed);
       const found = await clip(page, dusk);
@@ -397,10 +396,9 @@ test.describe('speed ramps by command', () => {
         expect(on.speed, label).toBe(speed);
         await setRamp(page, 'none');
         const back = await clip(page, dusk);
-        expect(back, label).toMatchObject({ ramp: null, speed, sourceIn: 0 });
-        expect(Math.abs(back.duration - length), label).toBeLessThanOrEqual(within);
-        // What follows stands against it wherever it ends.
-        expect((await rows(page)).V1[1], label).toBe(`${back.duration}-${back.duration + 120}`);
+        expect(back, label).toMatchObject({ ramp: null, speed, sourceIn: 0, duration: length });
+        // What follows stands against it.
+        expect((await rows(page)).V1[1], label).toBe(`${length}-${length + 120}`);
         await undo(page);
         // One step back from the shape is exact: the clip as it was found.
         await undo(page);
@@ -525,16 +523,24 @@ test.describe('speed ramps by command', () => {
     await saidTimes(page, SPEED, 3);
     expect(await project(page)).toEqual(ramped);
 
-    // A clip that is on no ramp has its speed set by itself, as before: the lock is not in its way.
+    // On no ramp it is the same for a speed and for a turn, as long as linked selection is on.
     await lock(false);
     await select(page, [picture]);
     await setRamp(page, 'none');
     await lock(true);
     await select(page, [picture]);
-    const plain = await clip(page, sound);
+    const plain = await project(page);
+    await setSpeed(page, 2);
+    await saidTimes(page, SPEED, 4);
+    await page.locator(`[data-clip="${picture}"]`).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Reverse' }).click();
+    await saidTimes(page, 'Unlock A1 to turn this clip round: what is linked to it has to follow.', 1);
+    expect(await project(page)).toEqual(plain);
+    // With it off the clip goes alone.
+    await set(page, { linkedSelection: false });
     await setSpeed(page, 2);
     expect(await clip(page, picture)).toMatchObject({ speed: 2, duration: 30, ramp: null });
-    expect(await clip(page, sound)).toEqual(plain);
+    expect(await clip(page, sound)).toEqual(plain.clips[sound]);
   });
 
   test('a clip that is too short for a shape is refused it, and Custom says when a ramp cannot go as fast or as slow', async ({
@@ -862,7 +868,7 @@ test.describe('speed ramps and two people', () => {
       );
     }, clips);
 
-  test('two shapes set on one clip at the same moment leave one of them for both, on the length Bullet gave the clip', async ({
+  test('two shapes set on one clip at the same moment leave one of them for both, with its own length', async ({
     page,
     browser,
   }) => {
@@ -875,10 +881,9 @@ test.describe('speed ramps and two people', () => {
       { m: 3, v: 1 },
     ];
     const won: string[] = [];
-    // Bullet makes the clip 14 frames long. Custom leaves it at 60 and so writes no length: an
-    // edit writes what it changes. Whoever's ramp stands, the one length that was written stands
-    // with it, and Custom, where it wins, is left on the first 14 frames of the stretch. Once
-    // with each of them asking for each.
+    // Bullet makes the clip 14 frames long and Custom leaves it at 60. How a clip runs is one value,
+    // so whoever's ramp stands, the length it asked for stands with it, also where that is the length
+    // the clip had. Once with each of them asking for each.
     for (const [mine, theirs] of [
       ['bullet', 'custom'],
       ['custom', 'bullet'],
@@ -897,23 +902,20 @@ test.describe('speed ramps and two people', () => {
       won.push(bullet ? 'bullet' : 'custom');
       if (!bullet) expect(ramp).toEqual(flat);
       for (const id of [picture, sound]) {
-        expect(p.clips[id]).toMatchObject({ start: 0, duration: 14, sourceIn: 1 });
+        expect(p.clips[id]).toMatchObject({ start: 0, duration: bullet ? 14 : 60, sourceIn: 1 });
         expect(p.clips[id].ramp).toEqual(ramp);
       }
-      // Either way picture and sound play the same media on every frame. Under Custom these are
-      // the first 14 frames of the stretch, at the speed it was shot. Both people then look at
-      // the last of them.
+      // Either way picture and sound play the same media on every frame, under Custom at the speed it
+      // was shot. Both people then look at a frame that either shape has.
       expect(apart(p, p.clips[picture], p.clips[sound])).toBeLessThan(1e-9);
       if (!bullet) expect(sourceTimeAt(p.clips[picture], 13, p)).toBeCloseTo(1 + 13 / 30, 9);
       for (const who of [page, b]) await seek(who, 13);
-      // Whoever set Bullet takes it back: the length, which is theirs whichever ramp stands, and
-      // the ramp where theirs is the one that stands. Custom, where it won, then has the whole
-      // stretch.
-      await undo(mine === 'bullet' ? page : b);
+      // Whoever set the shape that stands takes it back, and the clip runs as it did before both.
+      await undo((mine === 'bullet') === bullet ? page : b);
       const back = await alike(page, b);
       for (const id of [picture, sound]) {
         expect(back.clips[id]).toMatchObject({
-          ramp: bullet ? null : flat,
+          ramp: null,
           start: 0,
           duration: 60,
           sourceIn: 1,

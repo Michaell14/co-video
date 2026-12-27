@@ -296,17 +296,25 @@ test('a voiceover recorded on a page that draws without a pause, and then stands
 });
 
 test('sound decoded by a worker is, sample for sample, what the page decodes', async ({ page }) => {
-  const files = ['/samples/pulse.ogg', '/fixtures/stereo-441.mp4', '/fixtures/sweep-vorbis.webm'];
+  const files = [
+    '/samples/pulse.ogg',
+    '/fixtures/stereo-441.mp4',
+    '/fixtures/sweep-vorbis.webm',
+    '/fixtures/beat-vorbis.ogg',
+  ];
   const found = await page.evaluate(async (files) => {
     const { lab } = window as any;
     const found = [];
     for (const [i, url] of files.entries()) {
       await lab.addFile(`file${i}`, url, url.split('/').pop());
       const { audio, offPage } = await lab.library.get(`file${i}`);
-      const sink = new lab.engine.AudioBufferSink(audio);
-      for (const range of [[], [1.234, 3.21]]) {
+      const sound = new lab.engine.Sound(`alone${i}`, audio);
+      for (const range of [
+        [undefined, undefined],
+        [1.234, 3.21],
+      ]) {
         const page = [];
-        for await (const wb of sink.buffers(...range)) page.push(wb);
+        for await (const wb of sound.buffers(...range, () => {})) page.push(wb);
         let n = 0;
         let apart = 0;
         for await (const { buffer, timestamp, duration } of offPage.buffers(...range)) {

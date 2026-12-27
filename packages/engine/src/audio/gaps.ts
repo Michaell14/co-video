@@ -9,9 +9,11 @@
  * step with its picture for good.
  *
  * So what comes out of the decoder is held against the packets it comes from, and moved to where they
- * say. A decoder that gives the right times itself is left alone.
+ * say. A decoder that gives the right times itself is left alone. Vorbis is out of place in its own way
+ * as soon as it is not read from the front, and is put right here too (see `vorbis.ts`).
  */
 import { EncodedPacketSink, type EncodedPacket, type InputAudioTrack } from 'mediabunny';
+import { vorbisFrom } from './vorbis';
 
 /**
  * As long as sound is out of step with its file by less than this (seconds), it is let be: times in a
@@ -77,7 +79,9 @@ export async function* overGaps<T extends Timed>(
   { move, drop }: { move: (item: T, to: number) => void; drop: (item: T) => void },
 ): AsyncGenerator<T, void, unknown> {
   const sink = new EncodedPacketSink(track);
-  const start = from === undefined ? from : await inFrontOfGaps(track, sink, from);
+  const clear = from === undefined ? from : await inFrontOfGaps(track, sink, from);
+  const late = clear === undefined ? null : await vorbisFrom(track, sink, clear);
+  const start = late?.ask ?? clear;
   let packets: AsyncGenerator<EncodedPacket, void, unknown> | null = null;
   /** The packet that was given last and the one behind it, by their times. */
   let last = -Infinity;
@@ -85,11 +89,11 @@ export async function* overGaps<T extends Timed>(
   /** Where what was given last ends, how long it was, and by how much the decoder's times are off. */
   let end = -Infinity;
   let lasted = 0;
-  let by = 0;
+  let by = late?.early ?? 0;
   /** By how much what is given is early still. */
   let early = 0;
   try {
-    for await (const item of read(start, to)) {
+    for await (const item of read(start, to === undefined ? to : to - by)) {
       const { duration } = item;
       let at = item.timestamp + by;
       if (!packets) {
@@ -116,7 +120,7 @@ export async function* overGaps<T extends Timed>(
         drop(item);
         return;
       }
-      if (start !== from && end <= from!) {
+      if ((late || start !== from) && end <= from!) {
         drop(item);
         continue;
       }

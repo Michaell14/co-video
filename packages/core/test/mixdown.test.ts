@@ -255,7 +255,15 @@ describe('the plan of a project without compound clips', () => {
   });
 
   it('has nothing for a project with nothing in it', () => {
-    expect(audioPlan(emptyProject())).toEqual({ buses: [], sends: [], voices: [], stops: new Set() });
+    const none = new Set();
+    expect(audioPlan(emptyProject())).toEqual({
+      buses: [],
+      sends: [],
+      voices: [],
+      stops: none,
+      softIn: none,
+      softOut: none,
+    });
   });
 });
 
@@ -480,6 +488,8 @@ describe('the sound of a compound clip', () => {
         sends: [],
         voices: [],
         stops: new Set(),
+        softIn: new Set(),
+        softOut: new Set(),
       });
     }
     // Keeping its pitch means nothing at normal speed.

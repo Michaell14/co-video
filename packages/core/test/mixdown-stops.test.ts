@@ -1,7 +1,8 @@
 /**
  * Which sounds of a project break off: the ones that are cut off in the middle of themselves with
  * nothing behind them, which whoever mixes the plan takes down for a moment so that they do not
- * click. All the others are left alone, and the clips in the plan are the same objects either way.
+ * click. And which are eased at a cut as well: those in which somebody speaks. All the others are left
+ * alone, and the clips in the plan are the same objects either way.
  */
 import { describe, expect, it } from 'vitest';
 import { applyEdits, audioPlan, clipEnd } from '../src';
@@ -112,5 +113,125 @@ describe('a sound inside a compound clip breaks off', () => {
     expect(audioPlan(short).voices.filter((v) => v.to === 90)).toHaveLength(2);
     expect(breaking(patch(short, D, { fadeOut: 4 }))).toEqual(['x']);
     expect(clipEnd(short.clips[D])).toBe(90);
+  });
+});
+
+/** The voices that come up out of a cut and those that go down into one, by id. */
+const eased = (p: Project): { up: string[]; down: string[] } => {
+  const names = (keys: ReadonlySet<string>): string[] =>
+    [...keys].map((key) => key.split('/').at(-1)!).sort();
+  const { softIn, softOut, stops } = audioPlan(p);
+  // What breaks off does so by itself, and is not cut as well.
+  for (const key of softOut) expect(stops.has(key)).toBe(false);
+  return { up: names(softIn), down: names(softOut) };
+};
+
+describe('a cut is eased', () => {
+  /** Three pieces of one take after one another, the middle one from another place of it, and one that goes on. */
+  const said = (init: Partial<Clip> = {}): Clip[] => [
+    clip('p', 'audio', 'a1', 30, 60, { sourceIn: 10, ...init }),
+    clip('q', 'audio', 'a1', 90, 60, { sourceIn: 13, ...init }),
+    clip('r', 'audio', 'a1', 150, 60, { sourceIn: 15, ...init }),
+  ];
+  const film = (id: ID, linkId: string, start: number): Clip =>
+    clip(id, 'video', 'v1', start, 60, { sourceIn: start, linkId });
+
+  it('for sound that is linked to a picture', () => {
+    const [p, q, r] = said();
+    const take = put(
+      stage(),
+      film('P', 'p', 30),
+      film('Q', 'q', 90),
+      film('R', 'r', 150),
+      { ...p, linkId: 'p' },
+      { ...q, linkId: 'q' },
+      { ...r, linkId: 'r' },
+    );
+    // `r` goes on where `q` ends in the file: nothing is cut there. Nothing comes after `r`, so it
+    // breaks off as any sound does.
+    expect(eased(take)).toEqual({ up: ['p', 'q'], down: ['p'] });
+    expect(breaking(take)).toEqual(['r']);
+    // Another sound on the track, that belongs to no picture, is cut as it was.
+    expect(eased(patch(take, 'q', { linkId: null }))).toEqual({ up: ['p'], down: ['p'] });
+    // Two sounds that are linked to one another have no picture.
+    expect(eased(applyEdits(take, [{ op: 'removeClip', id: 'P' }]))).toEqual({ up: ['q'], down: [] });
+  });
+
+  it('for all that is on a track marked as one somebody speaks on, and for nothing else', () => {
+    expect(eased(put(stage({ a1: { speech: true } }), ...said()))).toEqual({ up: ['p', 'q'], down: ['p'] });
+    expect(eased(put(stage({ a2: { speech: true } }), ...said()))).toEqual({ up: [], down: [] });
+  });
+
+  it('where it comes after nothing, or after what is not heard', () => {
+    const voice = put(stage({ a1: { speech: true } }), ...said());
+    expect(eased(patch(voice, 'q', { enabled: false }))).toEqual({ up: ['p', 'r'], down: [] });
+    expect(eased(patch(voice, 'q', { audioMuted: true }))).toEqual({ up: ['p', 'r'], down: [] });
+    expect(breaking(patch(voice, 'q', { audioMuted: true }))).toEqual(['p', 'r']);
+  });
+
+  it('and not where a fade or a crossfade does it', () => {
+    const voice = put(stage({ a1: { speech: true } }), ...said());
+    expect(eased(patch(voice, 'q', { fadeIn: 3 }))).toEqual({ up: ['p'], down: ['p'] });
+    expect(eased(patch(voice, 'p', { fadeOut: 3 }))).toEqual({ up: ['p', 'q'], down: [] });
+    const faded = patch(voice, 'q', { transIn: { type: 'crossfade', duration: 12, params: {} } });
+    expect(eased(faded)).toEqual({ up: ['p'], down: [] });
+    // On a cut that the take goes over, a crossfade does nothing, and nothing is to be eased either.
+    const over = patch(voice, 'r', { transIn: { type: 'crossfade', duration: 12, params: {} } });
+    expect(eased(over)).toEqual({ up: ['p', 'q'], down: ['p'] });
+  });
+
+  it('at another frame rate by where the pieces lie then', () => {
+    const p = put(stage({ a1: { speech: true } }), ...said());
+    expect(eased(p).up).toEqual(['p', 'q']);
+    // The same frames are other seconds: `r` no longer begins where `q` ends.
+    const slower = applyEdits(p, [{ op: 'settings', patch: { fpsNum: 25 } }]);
+    expect(Object.values(slower.clips)[0]).toBe(Object.values(p.clips)[0]);
+    expect(eased(slower).up).toEqual(['p', 'q', 'r']);
+  });
+
+  it('inside a compound clip as outside of it, and at the edges that one has', () => {
+    const p = put(stage({ a1: { speech: true } }), ...said());
+    const { q, snd } = make(p, ['p', 'q', 'r']);
+    const C = snd!.id;
+    expect(eased(q)).toEqual({ up: ['p', 'q'], down: ['p'] });
+    expect(breaking(q)).toEqual(['r']);
+    // Cut through `q`, on whose track somebody speaks: the voice inside ends and begins there.
+    const { trackId } = q.clips[C];
+    const next = clip('n', 'audio', trackId, 120, 60, { sourceIn: 300 });
+    const short = put(patch(q, C, { duration: 90 }), next);
+    expect(
+      audioPlan(short)
+        .voices.map((v) => v.key.split('/').at(-1))
+        .sort(),
+    ).toEqual(['n', 'p', 'q']);
+    expect(eased(short)).toEqual({ up: ['n', 'p', 'q'], down: ['p', 'q'] });
+    expect(breaking(short)).toEqual(['n']);
+    const late = patch(q, C, { start: 60, duration: 150, sourceIn: 1 });
+    expect(eased(late)).toEqual({ up: ['p', 'q'], down: ['p'] });
+    expect(eased(patch(late, C, { fadeIn: 4 }))).toEqual({ up: ['q'], down: ['p'] });
+    // A cut through the compound clip that goes on is none.
+    const half = q.clips[C];
+    const cut = put(patch(q, C, { duration: 90 }), {
+      ...half,
+      id: 'rest',
+      start: 120,
+      duration: 90,
+      sourceIn: half.sourceIn + 3,
+    });
+    expect(audioPlan(cut).sends).toHaveLength(2);
+    expect(eased(cut)).toEqual({ up: ['p', 'q'], down: ['p'] });
+  });
+
+  it('inside a compound clip on a track somebody speaks on, unless a track inside is marked', () => {
+    const { q, snd } = make(put(stage(), ...said(), clip('m', 'audio', 'a2', 30, 60)), ['p', 'q', 'r', 'm']);
+    expect(eased(q)).toEqual({ up: [], down: [] });
+    const spoken = applyEdits(q, [{ op: 'updateTrack', id: snd!.trackId, patch: { speech: true } }]);
+    expect(eased(spoken)).toEqual({ up: ['m', 'p', 'q'], down: ['p'] });
+    // Music in it that is cut on its own is as it was once the voice inside has its mark.
+    const inside = audioPlan(q).buses.find(
+      (b) => b.into !== null && audioPlan(q).voices.some((v) => v.bus === b.key && v.key.endsWith('/p')),
+    )!;
+    const marked = applyEdits(spoken, [{ op: 'updateTrack', id: inside.track.id, patch: { speech: true } }]);
+    expect(eased(marked)).toEqual({ up: ['p', 'q'], down: ['p'] });
   });
 });

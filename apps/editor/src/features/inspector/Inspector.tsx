@@ -93,6 +93,7 @@ import { beginGesture, commit, patchClips, setScale, withParts, type Parts } fro
 import { onlyCompound, usesOf } from '../../state/sequences';
 import { frameOf } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
+import { keepStretches, stretchesOf } from '../../state/stretches';
 import {
   rampGroups,
   rampLead,
@@ -1007,7 +1008,7 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
   // reaches, is not said by the selected clips alone, so the section reads the project as it is
   // shown, and what linked selection makes of the selection.
   const project = useLiveSelect((p) => p);
-  useUI((s) => s.linkedSelection);
+  const linked = useUI((s) => s.linkedSelection);
   const groups = rampGroups(project, effectiveSelection(project));
   // A track that has just been locked takes its clips out of the selection, a moment after the
   // panel is drawn with them: nothing is reached then, and the first clip stands for itself.
@@ -1024,7 +1025,7 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
   // The sound of a compound clip plays at normal speed or not at all: it has no pitch to keep, and
   // what would take it off normal speed is refused. Such controls are out of reach and say why.
   const sound = sounds.some(isCompound) ? undefined : sounds[0];
-  const gates = speedGates(project, effectiveSelection(project), groups);
+  const gates = speedGates(project, linked ? groups.flat() : effectiveSelection(project), groups);
   const whyId = useId();
   const refusal = (why: string | null) =>
     why === null
@@ -1054,15 +1055,18 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
   // speed presets and the clip menu. Without it a clip stops at the next one. A step is one speed
   // for the selected clips, or the points of a ramp for the clip it is named for: a ramp reaches
   // everything linked to that clip, and the gesture is told so from its first step.
-  const change = (step: Retime) => {
+  const change = (asked: Retime) => {
     const store = currentSession()?.store;
     if (!store) return;
-    const { rippleMode, markersFollow } = useUI.getState();
+    const { rippleMode, markersFollow, linkedSelection } = useUI.getState();
+    const step: Retime = 'ramps' in asked ? asked : { ...asked, linked: linkedSelection };
     const before = store.get();
-    const g = speedGesture(gesture.current, before, effectiveSelection(before), {
+    const ids = effectiveSelection(before);
+    const g = speedGesture(gesture.current, before, ids, {
       ripple: rippleMode,
       markers: markersFollow,
       ramp: 'ramps' in step,
+      held: stretchesOf(before, ids),
     });
     if (g !== gesture.current) {
       beginGesture();
@@ -1080,7 +1084,9 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
     const g = gesture.current;
     clearTimeout(offer.current);
     if (!g?.last) return;
-    const last = g.last;
+    const { last, held: stretches = {} } = g;
+    const after = currentSession()?.store.get();
+    if (after) keepStretches(after, stretches);
     const say = () => {
       const p = currentSession()?.store.get();
       if (!p) return;
@@ -1095,7 +1101,7 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
         return;
       }
       if (!g.ripple) {
-        cmd.offerSpeedRoom(speedGestureCutShort(g, p));
+        cmd.offerSpeedRoom(speedGestureCutShort(g, p), stretches);
         return;
       }
       if (!found.current || told.current === g) return;

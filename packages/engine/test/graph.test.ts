@@ -18,7 +18,16 @@ import type { Clip, Edit, ID, Project } from '@tandem/core';
 import { MEDIA, clip, make, put, stage } from '../../core/test/compound-helpers';
 import { AudioGraph, AudioRuns, hasAudibleAudio, type AudioProblem, type Session } from '../src/audio/graph';
 import { Sound } from '../src/audio/sound';
-import { FakeContext, countingSound, fakeLibrary, heardOn, kinds, wayOut, type FakeNode } from './fake-audio';
+import {
+  BLOCK,
+  FakeContext,
+  countingSound,
+  fakeLibrary,
+  heardOn,
+  kinds,
+  wayOut,
+  type FakeNode,
+} from './fake-audio';
 
 const RATE = 48000;
 /** The output sample a frame begins on, at 30 frames a second in a mix that starts at frame 0. */
@@ -140,6 +149,29 @@ describe('the mix of a project without compound clips', () => {
     expect(heard.get(at(150) - 1)).toBe(at(50));
     expect(heard.get(at(150))).toBe(100 * RATE + 1);
     expect(heard.get(at(200) - 1)).toBe(100 * RATE + at(50));
+  });
+
+  it('leaves no sample out where a cut, or the end of a part of an export, falls close to the edge of a buffer', async () => {
+    // One take over frames 100 to 200, cut in the middle: `k` samples behind the beginning of a buffer.
+    for (const reverse of [false, true])
+      for (const k of [-6, -5, -4, -1, -0.5, 0, 0.5, 1, 2, 4, 5, 6]) {
+        const half = 50 / 30;
+        const begin = (200 * BLOCK + k) / RATE - half;
+        const p = put(
+          stage(),
+          clip('x', 'audio', 'a1', 100, 50, { sourceIn: reverse ? begin + half : begin, reverse }),
+          clip('y', 'audio', 'a1', 150, 50, { sourceIn: reverse ? begin : begin + half, reverse }),
+        );
+        const heard = heardOn((await mixed(p)).ctx);
+        expect(heard.size, `${k}`).toBe(at(100));
+        const first = heard.get(at(100))!;
+        for (const [n, v] of heard)
+          if (v !== first + (reverse ? at(100) - n : n - at(100)))
+            throw new Error(`${k}: sample ${n} is ${v}`);
+        // Of an export that is made in parts, the first is whole.
+        const part = heardOn((await mixed(p, { to: 150 / 30 })).ctx);
+        expect(part.size, `${k}`).toBe(at(50));
+      }
   });
 
   it('keeps everything on a track that remembers on two channels, whatever plays into it', async () => {

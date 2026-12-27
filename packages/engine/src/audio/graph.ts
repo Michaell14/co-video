@@ -38,6 +38,7 @@ import {
   clipEnd,
   clipGainAt,
   dbToGain,
+  deepEqual,
   duckingOf,
   framesToSeconds,
   gainBreakpoints,
@@ -110,6 +111,11 @@ const SOFT = 0.005;
  * anybody to hear that it goes down.
  */
 const SOFT_END = 0.005;
+/**
+ * Seconds in which a voice goes down before a cut, and as many in which it comes up after one (see
+ * `AudioPlan.softIn`). It is over sooner than the end of a sound, because a word can begin right behind it.
+ */
+const SOFT_CUT = 0.003;
 /** The samples a browser works on at a time. */
 const BLOCK = 128;
 /**
@@ -418,10 +424,9 @@ class Run {
  * rendered in one go.
  *
  * Without it every chunk seeks to its own start, and what a decoder gives after a seek is not
- * always placed where the decode before it placed the same sound. WebM and Matroska round packet
- * times to milliseconds, so two decodes begun at different packets can be a millisecond apart, and
- * a Vorbis decoder returns nothing for the first packet it is given while its output is timed from
- * that packet. Where two stretches placed differently meet, there is a click.
+ * always placed where the decode before it placed the same sound: WebM and Matroska round packet
+ * times to milliseconds, so two decodes begun at different packets can be a millisecond apart. Where
+ * two stretches placed differently meet, there is a click.
  */
 export class AudioRuns {
   /**
@@ -543,14 +548,31 @@ interface Step {
   time: number;
 }
 
-/** The frame at which the voice `v` of `plan` breaks off, or null when it does not. */
-const breakOf = (plan: AudioPlan, v: AudioVoice): number | null => (plan.stops.has(v.key) ? v.to : null);
+/**
+ * Where a sound comes up from nothing and where it goes down to it (see `AudioPlan`): the frames of the
+ * timeline at which it is silent, null for none, and the seconds it is on its way down.
+ */
+interface Edges {
+  rises: number | null;
+  breaks: number | null;
+  falls: number;
+}
+
+/** What the voice `v` of `plan` does at its two ends. */
+function edgesOf(plan: AudioPlan, v: AudioVoice): Edges {
+  const stops = plan.stops.has(v.key);
+  return {
+    rises: plan.softIn.has(v.key) ? v.from : null,
+    breaks: stops || plan.softOut.has(v.key) ? v.to : null,
+    falls: stops ? SOFT_END : SOFT_CUT,
+  };
+}
 
 /** What `automate` writes the envelope of: a voice, or a compound clip. */
 interface Enveloped {
   clip: Clip;
-  /** The frame of the timeline at which its sound breaks off (see `AudioPlan.stops`). */
-  breaks?: number | null;
+  /** A compound clip has none: they are its voices'. */
+  edges?: Edges;
   gain: GainNode;
   pan: StereoPannerNode;
 }
@@ -574,8 +596,7 @@ interface Voice {
    * the sequence, whole, moved to where the compound clip shows it.
    */
   clip: Clip;
-  /** `Enveloped.breaks`: null for one that does not break off. */
-  breaks: number | null;
+  edges: Edges;
   /** The key of the track it plays into. */
   bus: string;
   /** The frames of the timeline in which it may sound, as the plan has them. */
@@ -1419,42 +1440,52 @@ export class AudioGraph {
       : param;
     const startSec = framesToSeconds(clip.start, project.settings);
     const frameAt = (ctxT: number) => (this.timelineSec(ctxT) - startSec) * this.fps;
+    const { rises = null, breaks = null, falls = SOFT_END } = v.edges ?? {};
     // One that breaks off goes straight down to nothing from the frame `turn` of the clip to `end`.
-    const end = v.breaks == null ? Infinity : v.breaks - clip.start;
-    const soft = SOFT_END * this.fps;
+    const end = breaks === null ? Infinity : breaks - clip.start;
+    const soft = falls * this.fps;
     const turn = Math.max(0, end - soft);
+    // One that comes up out of a cut does so from the frame `begin` to `up`.
+    const begin = rises === null ? -Infinity : rises - clip.start;
+    const up = begin + SOFT_CUT * this.fps;
     // Sampled just inside the clip, so that its last point does not read the silence after it.
     const inside = clip.duration - 1e-3;
-    const gainAt = (f: number): number =>
-      clipGainAt(clip, Math.min(f, inside)) * (f > turn ? Math.max(0, (end - f) / soft) : 1);
+    const level = (f: number): number => clipGainAt(clip, Math.min(f, inside));
+    const eased = (f: number): number =>
+      (f > turn ? Math.max(0, (end - f) / soft) : 1) * (f < up ? Math.max(0, (f - begin) / (up - begin)) : 1);
     param.cancelScheduledValues(Math.max(0, from));
     const f0 = Math.max(0, Math.min(clip.duration, frameAt(from)));
-    g.setValueAtTime(f0 < clip.duration ? gainAt(f0) : clipGainAt(clip, f0), Math.max(0, from));
+    g.setValueAtTime(f0 < clip.duration ? level(f0) * eased(f0) : clipGainAt(clip, f0), Math.max(0, from));
     if (f0 <= 0) {
       // The clip has not started yet: pin the envelope's first value to the clip start so ramps
       // begin there rather than at the moment we happened to schedule.
       const tStart = this.ctxTime(startSec);
-      if (tStart > from) g.setValueAtTime(gainAt(0), tStart);
+      if (tStart > from) g.setValueAtTime(level(0) * eased(0), tStart);
     }
     // Breakpoints, with fades subdivided so the equal-power curve is followed closely.
     const pts: number[] = [];
-    const bps =
-      end === Infinity
-        ? gainBreakpoints(clip)
-        : [...new Set([...gainBreakpoints(clip).filter((f) => f < turn || f > end), turn, end])].sort(
-            (a, b) => a - b,
-          );
+    const bps = gainBreakpoints(clip);
     for (let i = 0; i < bps.length - 1; i++) {
       const a = bps[i];
       const b = bps[i + 1];
       const steps = b - a > 1 ? Math.min(12, Math.ceil(b - a)) : 1;
       for (let k = 1; k <= steps; k++) pts.push(a + ((b - a) * k) / steps);
     }
-    for (const f of pts) {
+    // The envelope is a straight line from each point to the next. What happens at the ends of the clip
+    // bends it there and leaves it as it is in between: no point goes, and at a bend the line is read off.
+    const line = pts.map((f): [number, number] => [f, level(f)]);
+    for (const f of [begin, up, turn, end]) {
+      if (f <= 0 || f >= clip.duration) continue;
+      const i = line.findIndex(([at]) => at >= f);
+      const [b, to] = line[i];
+      const [a, was] = line[i - 1] ?? [0, level(0)];
+      if (b > f) line.splice(i, 0, [f, was + ((to - was) * (f - a)) / (b - a)]);
+    }
+    for (const [f, gain] of line) {
       if (f <= f0) continue;
       const t = this.ctxTime(startSec + f / this.fps);
       if (t <= from) continue;
-      g.linearRampToValueAtTime(gainAt(f), t);
+      g.linearRampToValueAtTime(gain * eased(f), t);
     }
     if (heard) this.cutTo(param, noted, Math.max(0, from), heard);
     const pan = v.pan.pan;
@@ -1521,7 +1552,7 @@ export class AudioGraph {
       key: entry.key,
       top: this.topOf(entry),
       clip,
-      breaks: breakOf(audioPlan(this.project!), entry),
+      edges: edgesOf(audioPlan(this.project!), entry),
       bus: entry.bus,
       from,
       to,
@@ -1814,8 +1845,10 @@ export class AudioGraph {
       : srcA + (Math.min(this.soundsTo, clipEndSec, v.winTo) - clipStartSec) * per;
     a = Math.max(a, Math.min(sessFrom, sessTo));
     b = Math.min(b, Math.max(sessFrom, sessTo));
-    if (b - a < 1e-4)
-      return this.ctxTime(clipStartSec + (clip.reverse ? srcB - bufStart : bufEnd - srcA) / per);
+    const played = this.ctxTime(clipStartSec + (clip.reverse ? srcB - bufStart : bufEnd - srcA) / per);
+    // A few samples count as well: without them there is a hole where a cut, or the end of a part of an
+    // export, comes just behind the beginning of a buffer. Sample for sample, `count` decides below.
+    if (b - a < (exact ? 1e-9 : 0.5 / wb.buffer.sampleRate)) return played;
 
     let buffer = wb.buffer;
     let offset = a - bufStart;
@@ -1847,11 +1880,13 @@ export class AudioGraph {
       // half up and the position rounds half down, each with room to spare.
       const first = Math.floor(offset * rate + 0.5 + HALF_SAMPLE_BIAS);
       const count = Math.floor((offset + dur) * rate + 0.5 + HALF_SAMPLE_BIAS) - first;
+      // The sample at the edge is that of the buffer beside it, or of what plays there.
+      if (count <= 0) return played;
       const at = (when + (first / rate - offset)) * rate;
       v.nudge ??= Math.floor(at + 0.5 - HALF_SAMPLE_BIAS) - at;
       const sample = at + v.nudge;
       // A buffer whose timestamp is off that grid (containers that round) is left where it is.
-      if (count > 0 && Math.abs(sample - Math.round(sample)) < 1e-3) {
+      if (Math.abs(sample - Math.round(sample)) < 1e-3) {
         when = Math.round(sample) / rate;
         offset = first / rate;
         // Ends a quarter of a sample short, so that however the end is rounded it is `count`
@@ -2411,10 +2446,10 @@ export class AudioGraph {
         restart = true;
         continue;
       }
-      const breaks = breakOf(plan, next);
-      if (next.clip !== v.clip || breaks !== v.breaks) {
+      const edges = edgesOf(plan, next);
+      if (next.clip !== v.clip || !deepEqual(edges, v.edges)) {
         v.clip = next.clip;
-        v.breaks = breaks;
+        v.edges = edges;
         // The pan it was given is void from now on, as its envelope is: a ramp left standing
         // would carry the sound on to where the clip no longer sends it.
         v.pan.pan.cancelScheduledValues(Math.max(0, this.ctx.currentTime));
