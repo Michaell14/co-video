@@ -826,9 +826,8 @@ Three ideas carry most of the weight:
   back in step when its picture was cut short as well, and is not offered for a sound left so by
   itself. Two linked sounds from different files are each stretched by themselves and are not held
   to each other.
-- A constant speed set on a split edit (sound that starts before or after its picture) still parts
-  the two, as it always did: only on a ramp, and coming off one, are they kept together. Reversing a
-  split edit parts it too, at one speed and on a ramp. Reverse, and one speed set on a clip that is
+- A split edit (sound that starts before or after its picture) stays in step at any speed that is set on
+  both of its clips. Reversing it parts the two, at one speed and on a ramp. Reverse, and one speed set on a clip that is
   on no ramp, change what is selected and not locked: with its linked sound on a locked track the
   picture alone is turned round or retimed, nothing is said, and the two are out of step. A ramp,
   and one speed on a clip that is on a ramp, are refused there and name the track to unlock.

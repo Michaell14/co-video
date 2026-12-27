@@ -176,7 +176,9 @@ A follower's head is cut where the clip before it on its track is in the way, an
 first frame its file has media for. It is never moved out of step to fit; only where its neighbours
 leave it no room at all is one frame of it left. A member that is not in step is retimed by itself.
 `setSpeed` on a clip that is on a ramp takes its whole group to that one speed by the same routine
-(`retimeGroup`); on a clip without a ramp it runs the lines it always ran, for that clip alone.
+(`retimeGroup`), and so it does with the clips of a J cut when all of them are named (`isJCut`): set by
+itself each would keep its start, and the sound would go on beside the lips. On any other clip it runs
+the lines it always ran, for that clip alone.
 Sound whose speed or ramp changes gets `keepPitch: true` unless the field has been set.
 
 **Rounding.** A length or a frame worked out along a ramp is rounded half up with a millionth to

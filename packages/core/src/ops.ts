@@ -1506,7 +1506,9 @@ export function rippleTrimTo(p: Project, ids: ID[], edge: Edge, frame: number): 
  * the one after it is among `ids`: it stays where it is whatever its own new speed.
  *
  * For a clip on a ramp this means one speed instead, for it and for every clip linked to it, by the
- * rules of `setRamp`: they play the stretches of media they played and stay in step.
+ * rules of `setRamp`: they play the stretches of media they played and stay in step. Clips of a J cut
+ * go by those rules too when all of them are among `ids` (see `isJCut`): the sound then begins
+ * as much later or sooner as its lead takes at the new speed.
  *
  * Sound whose speed changes keeps its pitch from then on, unless that has been decided for it.
  *
@@ -1517,7 +1519,7 @@ export function setSpeed(p: Project, ids: ID[], speed: number, reverse?: boolean
   if (speedRefusal(p, ids, { speed, reverse })) return [];
   const sp = clamp(speed, 0.05, 100);
   const named = new Set(ids);
-  const off = offRamp(p, named, sp, reverse);
+  const off = asGroups(p, named, sp, reverse);
   const edits: Edit[] = off.edits;
   const q = applyEdits(p, edits);
   for (const id of named) {
@@ -1546,6 +1548,15 @@ export function setSpeed(p: Project, ids: ID[], speed: number, reverse?: boolean
     edits.push({ op: 'updateClip', id, patch });
   }
   return edits;
+}
+
+/**
+ * Whether the clips of a link group are in step and do not begin together, as in a J cut. With one speed
+ * set on each by itself none would move, and the sound would go on beside the lips.
+ */
+export function isJCut(p: Project, group: readonly Clip[]): boolean {
+  const lead = group.find((c) => c.type !== 'audio') ?? group[0];
+  return group.some((c) => c.start !== lead.start && inStep(p, lead, c) !== null);
 }
 
 /** Whether a clip is sound that can keep its pitch at another speed: the sound of a compound clip has no other speed. */
@@ -1963,10 +1974,10 @@ function retimeGroup(
 
 /**
  * `setSpeed` for the clips among `ids` that are on a ramp: each goes to the one speed `sp` with its
- * whole link group, named or not, and each group is taken once. Returns the edits and the clips
- * that are done.
+ * whole link group, named or not, and each group is taken once. So does the group of a J cut that is
+ * named as a whole and not turned round. Returns the edits and the clips that are done.
  */
-function offRamp(
+function asGroups(
   p: Project,
   ids: ReadonlySet<ID>,
   sp: number,
@@ -1977,7 +1988,10 @@ function offRamp(
   const lanes = lanesOf(p);
   const aim: Aim = { ramp: null, speed: sp };
   const how: Retiming = { free: false, reverse, speed: true };
-  for (const members of speedGroups(p, ids, (c) => c.ramp !== null)) {
+  const turned = (c: Clip): boolean => reverse !== undefined && reverse !== c.reverse;
+  for (const members of speedGroups(p, ids, () => true)) {
+    const onRamp = members.some((c) => c.ramp !== null && ids.has(c.id));
+    if (!onRamp && !(members.every((c) => ids.has(c.id) && !turned(c)) && isJCut(p, members))) continue;
     for (const c of members) done.add(c.id);
     const lead = members.find((c) => c.type !== 'audio') ?? members[0];
     const group = retimeGroup(p, lanes, members, lead, aim, () => aim, how);

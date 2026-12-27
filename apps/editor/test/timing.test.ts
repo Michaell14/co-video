@@ -309,6 +309,40 @@ describe('a change of speed under ripple editing', () => {
     expect(layout(faster, f.a1)).toEqual(['0+35', '35+60']);
   });
 
+  it('keeps a J cut in step at any one speed, step by step and with the ripple', () => {
+    const j = jCut();
+    const both = [j.picture.id, j.sound.id];
+    const next = add(j.p, j.v1, 210, 60, { linkId: 'M', sourceIn: 20 });
+    const said = add(next.p, j.a1, 210, 60, { linkId: 'M', sourceIn: 20 });
+    const apart = (p: Project): number => {
+      const [picture, sound] = both.map((id) => p.clips[id]);
+      return sourceTimeAt(picture, 0, p) - sourceTimeAt(sound, picture.start - sound.start, p);
+    };
+    for (const speed of [0.5, 0.7, 2, 3]) {
+      const alone = applyEdits(said.p, setSpeed(said.p, both, speed));
+      const rippled = applyEdits(said.p, speedRippleEdits(said.p, both, speed).edits);
+      for (const p of [alone, rippled]) {
+        expect(p.clips[j.picture.id].start).toBe(90);
+        // The 32 frames that are heard before the picture take as much longer or shorter.
+        expect(p.clips[j.sound.id].start).toBe(90 - Math.round(32 / speed));
+        expect(Math.abs(apart(p))).toBeLessThan(1e-9);
+      }
+      const { start } = rippled.clips[said.clip.id];
+      expect(start).toBe(rippled.clips[next.clip.id].start);
+      expect(start).toBe(90 + Math.round(120 / speed));
+    }
+    // A number that is scrubbed there and back leaves both as they were.
+    for (const ripple of [false, true]) {
+      const scrub = scrubber(said.p, both, { ripple });
+      for (const speed of [0.8, 0.5, 2, 1]) scrub.to(speed);
+      expect(layout(scrub.state.p, j.a1)).toEqual(layout(said.p, j.a1));
+      expect(layout(scrub.state.p, j.v1)).toEqual(layout(said.p, j.v1));
+    }
+    // Set on the picture alone it is the picture that changes.
+    const one = applyEdits(said.p, setSpeed(said.p, [j.picture.id], 2));
+    expect(one.clips[j.sound.id]).toEqual(said.p.clips[j.sound.id]);
+  });
+
   it('leaves no hole when the linked sound is shorter than the frames the picture gives up', () => {
     const f = fixture();
     const v = add(f.p, f.v1, 0, 120, { linkId: 'L' });
@@ -1308,10 +1342,11 @@ describe('a ramp gesture', () => {
     const drag = ramper(j.p, both);
     drag.to(shaped(j.p, both, 'bullet'));
     expect(drag.state.p.clips[j.sound.id].start).toBe(84);
-    // One speed moves no start, and the sound is not left where the ramp had taken it.
+    // The second that is heard before the picture takes half as long, and the sound is not left where the
+    // ramp had taken it.
     drag.to(2);
     expect(drag.state.p).toEqual(applyEdits(j.p, setSpeed(j.p, both, 2)));
-    expect(drag.state.p.clips[j.sound.id]).toMatchObject({ start: 58, duration: 76, speed: 2 });
+    expect(drag.state.p.clips[j.sound.id]).toMatchObject({ start: 74, duration: 76, speed: 2 });
     expect(drag.state.gestures).toBe(1);
   });
 
