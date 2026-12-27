@@ -11,6 +11,15 @@
 .color__scroll[inert] .form[inert] {
   opacity: 1;
 }
+/* In a narrow panel the tabs give way to the buttons beside them, which stand on the last one otherwise. */
+@container (max-width: 372px) {
+  .color__tabs .tab {
+    padding: 0 7px;
+  }
+  .color__more {
+    display: none;
+  }
+}
 /* In the head, where the grade's actions stand for someone who may edit. */
 .color__access {
   flex: none;
@@ -74,16 +83,6 @@
 .color__clip:hover {
   background: var(--bg-4);
 }
-.color__clip i {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.color__clip[data-away] i {
-  background: var(--amber);
-}
 .color__clip .badge {
   flex: none;
 }
@@ -144,6 +143,30 @@
   .wheels {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+/* In a low window two rows of large wheels would show the upper halves of the first two. */
+@media (max-height: 600px) {
+  .color__clip {
+    min-height: 34px;
+    margin-top: 6px;
+  }
+  .color__scroll {
+    padding-top: 6px;
+  }
+  @container (min-width: 341px) and (max-width: 380px) {
+    .wheels {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+  }
+}
+/* Under a wide picture, or beside an upright one in a low window, the panel is wide and low: the
+   wheels would be higher than it, so the rows stand beside them. */
+:is([data-stands='stack'], [data-stands='high']) .color__scroll:has(> .wheels) {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  align-content: start;
+  column-gap: 20px;
 }
 .panel:has(.color) {
   container-type: inline-size;
@@ -298,11 +321,10 @@
 .curve__tabs {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   gap: 3px;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
-/* Seven chips on one line of the panel at its default width. */
+/* Seven chips on one line of the panel at its default width. In a narrower one the last begin another. */
 .curve__tabs .chip {
   flex: none;
   gap: 4px;
@@ -420,7 +442,7 @@
 }
 .vfader {
   position: relative;
-  width: 22px;
+  width: 24px;
   height: 120px;
   cursor: ns-resize;
   touch-action: none;
@@ -506,8 +528,11 @@
 .scope__label {
   position: absolute;
   top: 5px;
-  right: 7px;
+  right: 5px;
   z-index: 1;
+  padding: 1px 2px;
+  /* In a low window the vectorscope reaches under its own name. */
+  background: rgba(0, 0, 0, 0.75);
   color: var(--fg-3);
   font-size: var(--text-2xs);
   font-weight: 600;

@@ -1128,7 +1128,7 @@ describe('the commands that were there before, on a compound clip', () => {
     open(store, { frame: 230 });
     cmd.matchFrame(pic);
     cmd.revealInPool(pic);
-    expect(said()).toEqual(['That clip has no media to match.', 'That clip has no media in the pool.']);
+    expect(said()).toEqual(['That clip has no media to match.', 'That clip has no file in the library.']);
     expect(ui().sourceAsset).toBeNull();
     vi.mocked(toast).mockClear();
 
@@ -1170,7 +1170,7 @@ describe('the commands that were there before, on a compound clip', () => {
     cmd.revealInPool();
     expect(said()).toEqual([
       'Put the playhead on a clip to match its frame.',
-      'Select a clip to find its media in the pool.',
+      'Select a clip to find its file in the library.',
     ]);
   });
 
@@ -1291,12 +1291,12 @@ describe('the commands that were there before, on a compound clip', () => {
     expect(clipsOf(store, seq)).toHaveLength(4);
   });
 
-  it('says so when there is nothing under the green line to split', () => {
+  it('says so when there is nothing under the playhead to split', () => {
     const { store } = staged();
     open(store, { frame: 5000 });
     const before = store.get();
     cmd.split();
-    expect(said()).toEqual(['There is nothing to cut at the green line.']);
+    expect(said()).toEqual(['There is nothing to cut at the playhead.']);
     expect(store.get()).toBe(before);
   });
 

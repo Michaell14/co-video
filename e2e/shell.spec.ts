@@ -1,6 +1,6 @@
 import { expect, test, type Dialog, type Locator, type Page } from '@playwright/test';
 import { join } from 'node:path';
-import { FIXTURES, importFixtures, newProject, source } from './helpers';
+import { FIXTURES, importFixtures, menuEntry, newProject, source, submenu } from './helpers';
 
 /**
  * The frame around the editing surfaces: the panel layout and the top bar, the library, the home
@@ -103,272 +103,33 @@ async function drag(page: Page, handle: Locator, dx: number, dy: number): Promis
   await page.mouse.up();
 }
 
-/** The width of a panel once it has stopped changing: the columns glide to a new layout. */
-async function settledWidth(target: Locator): Promise<number> {
-  let last = -1;
-  await expect
-    .poll(async () => {
-      // A busy page can show the same width twice in the middle of a glide, so ask about the glide too.
-      const now = await target.evaluate((el) => ({
-        width: el.getBoundingClientRect().width,
-        gliding: el.parentElement!.getAnimations().length > 0,
-      }));
-      const still = !now.gliding && now.width === last;
-      last = now.width;
-      return still;
-    })
-    .toBe(true);
-  return last;
-}
-
-test.describe('panel layout', () => {
-  test('sizes chosen on a large screen fit a small window, and are kept for the large one', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1920, height: 1080 });
-    await localProject(page);
-    await setUI(page, { leftWidth: 560, rightWidth: 560, timelineHeight: 760 });
-    await expect
-      .poll(() =>
-        page.evaluate(() => JSON.parse(localStorage.getItem('tandem.ui.v1') ?? '{}').timelineHeight),
-      )
-      .toBe(760);
-
-    // The same browser profile on a laptop: every panel is there, and nothing is pushed off screen.
-    await page.setViewportSize({ width: 1100, height: 640 });
-    await page.reload();
-    await editorReady(page);
-    const viewer = await box(panel(page, 'Viewer'));
-    expect(viewer.width).toBeGreaterThanOrEqual(400);
-    expect(viewer.height).toBeGreaterThanOrEqual(200);
-    for (const name of ['Library', 'Viewer', 'Inspector', 'Timeline']) {
-      const b = await box(panel(page, name));
-      expect(b.x, name).toBeGreaterThanOrEqual(0);
-      expect(b.x + b.width, name).toBeLessThanOrEqual(1100);
-      expect(b.y + b.height, name).toBeLessThanOrEqual(640);
-      expect(b.width, name).toBeGreaterThanOrEqual(220);
-    }
-    const exportButton = await box(page.locator('.topbar .btn--primary'));
-    expect(exportButton.x + exportButton.width).toBeLessThanOrEqual(1100);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1100);
-
-    // Nothing was given up for it: on the large screen the panels are as they were set.
-    const width = async (name: string) => (await box(panel(page, name))).width;
-    await page.setViewportSize({ width: 1920, height: 1080 });
-    await expect.poll(() => width('Inspector')).toBe(560);
-    expect(await width('Library')).toBe(560);
-    expect((await box(panel(page, 'Timeline'))).height).toBe(760);
-
-    // A splitter moves its panel from where it is drawn, by as much as the pointer moves: there is
-    // no dead travel first, and the panel on the other side stays put.
-    await page.setViewportSize({ width: 1100, height: 640 });
-    const drawn = {
-      library: await settledWidth(panel(page, 'Library')),
-      viewer: await settledWidth(panel(page, 'Viewer')),
-      inspector: await settledWidth(panel(page, 'Inspector')),
-    };
-    expect(drawn.library).toBeLessThan(560);
-    await drag(page, page.locator('.resizer--x').first(), -40, 0);
-    await expect.poll(() => width('Library')).toBe(drawn.library - 40);
-    expect(await width('Viewer')).toBe(drawn.viewer + 40);
-    expect(await width('Inspector')).toBe(drawn.inspector);
-    const timeline = (await box(panel(page, 'Timeline'))).height;
-    await drag(page, page.locator('.resizer--y'), 0, 30);
-    await expect.poll(async () => (await box(panel(page, 'Timeline'))).height).toBe(timeline - 30);
-  });
-
-  test('comments take the inspector’s column where a fourth one would crush the viewer', async ({ page }) => {
-    await localProject(page);
-    const viewer = async () => (await box(panel(page, 'Viewer'))).width;
-    const before = await viewer();
-    const inspector = await box(panel(page, 'Inspector'));
-
-    await page.locator('.topbar').getByRole('button', { name: 'Comments' }).click();
-    const comments = panel(page, 'Comments');
-    await expect(comments).toBeVisible();
-    await expect(panel(page, 'Inspector')).toHaveCount(0);
-    await expect.poll(viewer).toBe(before);
-    await expect.poll(async () => (await box(comments)).x).toBe(inspector.x);
-
-    // Timestamps are read, so they are set in the colour for secondary text on a raised surface.
-    const draft = comments.locator('textarea');
-    await draft.fill('Hold this shot longer');
-    await draft.press('Enter');
-    const stamp = comments.locator('.comment__ago');
-    await expect(stamp).toBeVisible();
-    const colours = await stamp.evaluate((el) => {
-      const probe = document.body.appendChild(document.createElement('span'));
-      probe.style.color = 'var(--fg-3-raised)';
-      const wanted = getComputedStyle(probe).color;
-      probe.remove();
-      return { stamp: getComputedStyle(el).color, wanted };
-    });
-    expect(colours.stamp).toBe(colours.wanted);
-
-    // On a wide screen there is room for both, and a half-written comment survives the change.
-    await draft.fill('Tighten the intro');
-    await page.setViewportSize({ width: 1800, height: 900 });
-    await expect(panel(page, 'Inspector')).toBeVisible();
-    await expect(comments).toBeVisible();
-    await expect(draft).toHaveValue('Tighten the intro');
-    expect(await viewer()).toBeGreaterThanOrEqual(560);
-    expect((await box(comments)).x).toBeGreaterThan((await box(panel(page, 'Inspector'))).x);
-
-    // A new title is typed where it stands in the picture, which takes nobody's column: the
-    // comments stay, with what was being written in them.
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await expect(panel(page, 'Inspector')).toHaveCount(0);
-    await page.locator('.tl__hint, .tl__body').first().click();
-    await page.keyboard.press('t');
-    await expect(page.getByLabel('Title text')).toBeFocused();
-    await expect(comments).toBeVisible();
-    await expect(draft).toHaveValue('Tighten the intro');
-
-    // Where the playhead is not on the title, its text is typed in the inspector's field, and
-    // that needs the inspector: the comments give the column back.
-    await page.keyboard.press('Escape');
+test.describe('mixer', () => {
+  test('every strip is as wide as the others, whatever its track is called', async ({ page }) => {
+    await sample(page);
     await page.evaluate(() => {
-      const { cmd, session } = (window as any).tandem;
-      cmd.seek(700);
-      cmd.editText(Object.keys(session.store.get().clips)[0]);
+      const { cmd, session, ui } = (window as any).tandem;
+      cmd.addTrack('audio');
+      const tracks = (Object.values(session.store.get().tracks) as any[]).filter((t) => t.kind === 'audio');
+      const names = [
+        'Music and atmosphere of the harbour at night',
+        'Voice',
+        'Dialogue Anna lavalier take 3',
+      ];
+      session.store.commit(
+        tracks.map((t, i) => ({ op: 'updateTrack', id: t.id, patch: { name: names[i] } })),
+      );
+      ui.getState().set({ workspace: 'audio' });
     });
-    await expect(page.locator('textarea[aria-label="Text content"]')).toBeFocused();
-    await expect(comments).toHaveCount(0);
-  });
-
-  test('a splitter moves its panel, and leaves the comments where they are', async ({ page }) => {
-    await localProject(page);
-    const width = async (name: string) => (await box(panel(page, name))).width;
-    await setUI(page, { commentsOpen: true });
-    const comments = panel(page, 'Comments');
-    await expect(comments).toBeVisible();
-    await expect(panel(page, 'Inspector')).toHaveCount(0);
-
-    // In the inspector's column they stay in it, however much room the library gives up.
-    const viewer = await settledWidth(panel(page, 'Viewer'));
-    await drag(page, page.locator('.resizer--x').first(), -90, 0);
-    await expect.poll(() => width('Library')).toBe(230);
-    expect(await width('Viewer')).toBe(viewer + 90);
-    expect(await width('Comments')).toBe(316);
-    await expect(panel(page, 'Inspector')).toHaveCount(0);
-
-    // In a column of their own they keep it: the inspector grows until the viewer is down to what
-    // it keeps beside comments, and stops there.
-    await setUI(page, { leftWidth: 320 });
-    await page.setViewportSize({ width: 1600, height: 900 });
-    await expect(panel(page, 'Inspector')).toBeVisible();
-    expect(await settledWidth(panel(page, 'Inspector'))).toBe(316);
-    const handle = await box(page.locator('.resizer--x').nth(1));
-    const x = handle.x + handle.width / 2;
-    const y = handle.y + handle.height / 2;
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(x - 60, y, { steps: 6 });
-    await expect.poll(() => width('Inspector')).toBe(376);
-    await page.mouse.move(x - 130, y, { steps: 7 });
-    await expect.poll(() => width('Viewer')).toBe(560);
-    expect(await width('Inspector')).toBe(390);
-    expect(await width('Comments')).toBe(300);
-    expect((await box(comments)).x).toBeGreaterThan((await box(panel(page, 'Inspector'))).x);
-    // Having overshot the stop, the pointer finds the panel edge where it left it on the way back.
-    await page.mouse.move(x - 60, y, { steps: 7 });
-    await expect.poll(() => width('Inspector')).toBe(376);
-    await page.mouse.up();
-  });
-
-  test('a splitter is moved from the keyboard, and a drag leaves the keyboard alone', async ({ page }) => {
-    await page.context().routeWebSocket(/\/\?token=/, () => {});
-    await localProject(page);
-    const width = async (name: string) => (await box(panel(page, name))).width;
-    const library = page.getByRole('separator', { name: 'Library width' });
-    await expect(library).toHaveAttribute('aria-orientation', 'vertical');
-    await expect(library).toHaveAttribute('aria-valuenow', '320');
-    await expect(library).toHaveAttribute('aria-valuemin', '220');
-    await expect(library).toHaveAttribute('aria-valuemax', '560');
-
-    // The arrows move the splitter, and the panel with it; Shift moves it ten times as far.
-    await library.focus();
-    await page.keyboard.press('ArrowRight');
-    await expect.poll(() => width('Library')).toBe(336);
-    await expect(library).toHaveAttribute('aria-valuenow', '336');
-    await page.keyboard.press('Shift+ArrowLeft');
-    await expect.poll(() => width('Library')).toBe(220);
-    await page.keyboard.press('End');
-    await expect.poll(() => width('Library')).toBe(560);
-    await page.keyboard.press('Home');
-    await expect.poll(() => width('Library')).toBe(220);
-    await page.keyboard.press('PageUp');
-    await expect.poll(() => width('Library')).toBe(254);
-
-    // The splitter of a panel on the far side grows it as it moves towards the middle.
-    const inspector = page.getByRole('separator', { name: 'Inspector width' });
-    await inspector.focus();
-    await page.keyboard.press('ArrowLeft');
-    await expect.poll(() => width('Inspector')).toBe(332);
-    await page.keyboard.press('ArrowRight');
-    await expect.poll(() => width('Inspector')).toBe(316);
-    const timeline = page.getByRole('separator', { name: 'Timeline height' });
-    await expect(timeline).toHaveAttribute('aria-orientation', 'horizontal');
-    await timeline.focus();
-    await page.keyboard.press('ArrowUp');
-    await expect.poll(async () => (await box(panel(page, 'Timeline'))).height).toBe(336);
-    await setUI(page, { workspace: 'color' });
-    await expect(page.getByRole('separator', { name: 'Scopes width' })).toHaveCount(1);
-    await expect(page.getByRole('separator', { name: 'Colour width' })).toHaveCount(1);
-    await setUI(page, { workspace: 'edit' });
-
-    // Dragged with the pointer it does not keep the keyboard: the arrow keys stay the playhead's.
-    await tandem(page, (t) => t.cmd.addSolid());
-    const frame = (): Promise<number> => tandem(page, (t) => t.session.player.getFrame());
-    await tandem(page, (t) => t.cmd.seek(10));
-    await drag(page, page.locator('.resizer--x').first(), 40, 0);
-    await expect.poll(() => width('Library')).toBe(294);
-    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
-    await page.keyboard.press('ArrowRight');
-    expect(await frame()).toBe(11);
-    expect(await width('Library')).toBe(294);
-  });
-
-  test('comments leave the colour and audio workspaces the panel they are for', async ({ page }) => {
-    await localProject(page);
-    const workspaces = [
-      { tab: 'Colour', own: '.color', gives: 'Scopes' },
-      { tab: 'Audio', own: '.mixer', gives: 'Library' },
-    ];
-    const open = (tab: string) => page.locator('.topbar__center').getByRole('button', { name: tab }).click();
-    const without: Record<string, { viewer: number; own: number; left: number }> = {};
-    for (const { tab, gives } of workspaces) {
-      await open(tab);
-      without[tab] = {
-        viewer: await settledWidth(panel(page, 'Viewer')),
-        own: await settledWidth(panel(page, 'Inspector')),
-        left: (await box(panel(page, gives))).x,
-      };
-    }
-
-    await open('Edit');
-    await page.locator('.topbar').getByRole('button', { name: 'Comments' }).click();
-    const comments = panel(page, 'Comments');
-    const draft = comments.locator('textarea');
-    await draft.fill('Warmer in the shadows');
-    await expect(panel(page, 'Inspector')).toHaveCount(0);
-
-    for (const { tab, own, gives } of workspaces) {
-      await open(tab);
-      // The grading controls or the mixer are still there, as wide as they were; the comments
-      // stand where the scopes or the library did, and the viewer has lost nothing.
-      await expect(panel(page, 'Inspector').locator(own)).toBeVisible();
-      await expect(panel(page, gives)).toHaveCount(0);
-      await expect.poll(async () => (await box(panel(page, 'Inspector'))).width, tab).toBe(without[tab].own);
-      await expect.poll(async () => (await box(panel(page, 'Viewer'))).width, tab).toBe(without[tab].viewer);
-      expect((await box(comments)).x, tab).toBe(without[tab].left);
-      await expect(draft).toHaveValue('Warmer in the shadows');
-    }
-
-    // Closing them brings back what they stood in for.
-    await comments.getByRole('button', { name: 'Close comments' }).click();
-    await expect(panel(page, 'Library')).toBeVisible();
-    await expect(panel(page, 'Inspector').locator('.mixer')).toBeVisible();
+    const strips = page.locator('.strip:not(.strip--master)');
+    await expect(strips).toHaveCount(3);
+    const widths = await strips.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().width));
+    expect(new Set(widths).size).toBe(1);
+    // A name that is cut off is there in full for a pointer that rests on it, and one that is not says nothing more.
+    const name = strips.first().locator('.strip__of');
+    await name.hover();
+    await expect(page.getByRole('tooltip')).toHaveText('Music and atmosphere of the harbour at night');
+    await strips.nth(1).locator('.strip__of').hover();
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
   });
 });
 
@@ -493,28 +254,31 @@ test.describe('top bar', () => {
   }) => {
     await page.context().routeWebSocket(/\/\?token=/, () => {});
     await sample(page);
-    const menu = page.getByRole('menu');
-    const open = async () => {
+    const menu = page.getByRole('menu').first();
+    const open = async (to?: string) => {
       await page.getByRole('button', { name: 'Edit commands', exact: true }).click();
       await expect(menu).toBeVisible();
+      if (to) await submenu(page, to);
     };
-    const entry = (name: string) => menu.getByRole('menuitem', { name: new RegExp(`^${name}`) });
+    const entry = (name: string) => menuEntry(page, new RegExp(`^${name}`));
     await open();
-    for (const name of [
-      'Select clip under playhead',
-      'Select next clip',
-      'Select previous clip',
-      'Mark clip',
-      'Go to in',
-      'Go to out',
-      'Trim nearest edge left',
-      'Trim nearest edge right',
-      'Extend edit to playhead',
-      'Add default transition',
-      'Comments and markers follow ripple edits',
-    ])
-      await expect(entry(name)).toBeEnabled();
+    const all: Record<string, string[]> = {
+      Select: ['Select clip under playhead', 'Select next clip', 'Select previous clip'],
+      Mark: ['Mark clip', 'Go to in', 'Go to out'],
+      Trim: [
+        'Trim nearest edge left',
+        'Trim nearest edge right',
+        'Extend edit to playhead',
+        'Add default transition',
+      ],
+    };
+    for (const [to, names] of Object.entries(all)) {
+      await submenu(page, to);
+      for (const name of names) await expect(entry(name)).toBeEnabled();
+    }
+    await expect(entry('Markers and comments follow ripple edits')).toBeEnabled();
     // Nothing has been copied yet, so there is nothing to paste a part of.
+    await submenu(page, 'Paste part');
     for (const part of ['grade', 'effects', 'transform', 'volume, pan and fades'])
       await expect(entry(`Paste attributes: ${part} only`)).toBeDisabled();
     await expect(entry('Paste attributes: choose which…')).toBeDisabled();
@@ -526,27 +290,28 @@ test.describe('top bar', () => {
       });
     expect(await fits()).toBe(true);
     await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await expect(menu.getByRole('menuitem', { name: /^Export…/ })).toBeVisible();
     expect(await fits()).toBe(true);
     // A project that is on no server has nobody to be deleted for: the menu ends with the way out.
     await expect(menu.getByRole('menuitem').last()).toHaveText('Back to projects');
     await page.keyboard.press('Escape');
-    await open();
+    await open('Select');
 
     // An entry runs its command: the clip under the playhead is selected, then marked.
     await entry('Select clip under playhead').click();
     expect(await tandem(page, (t) => t.ui.getState().selection.length)).toBeGreaterThan(0);
-    await open();
+    await open('Mark');
     await entry('Mark clip').click();
     expect(await tandem(page, (t) => t.session.player.getState().range)).not.toBeNull();
     await tandem(page, (t) => t.cmd.copyAttributes());
-    await open();
+    await open('Paste part');
     await expect(entry('Paste attributes: grade only')).toBeEnabled();
     await expect(entry('Paste attributes: volume, pan and fades only')).toBeDisabled();
-    await entry('Comments and markers follow ripple edits').click();
+    await entry('Markers and comments follow ripple edits').click();
     await expect(toast(page, 'stay where they are')).toHaveText(
-      'Comments and markers stay where they are through ripple edits.',
+      'Markers and comments stay where they are through ripple edits.',
     );
   });
 
@@ -692,9 +457,11 @@ test.describe('library', () => {
       .poll(async () => (await tabs(page)).map((t) => t.underlined))
       .toEqual([true, false, false, false, false]);
 
-    // As narrow as the splitter goes: the open tab keeps its name, the others name themselves on hover.
+    // As narrow as the splitter goes in a small window: the open tab keeps its name, the others name
+    // themselves on hover.
+    await page.setViewportSize({ width: 1024, height: 900 });
     await drag(page, page.locator('.resizer--x').first(), -200, 0);
-    await expect.poll(async () => (await box(panel(page, 'Library'))).width).toBe(220);
+    await expect.poll(async () => (await box(panel(page, 'Library'))).width).toBe(240);
     await expect.poll(async () => (await tabs(page)).map((t) => t.shown)).toEqual(['Media', '', '', '', '']);
     expect((await tabs(page)).every((t) => t.inside)).toBe(true);
     const transitions = page.getByRole('tab', { name: 'Transitions' });
@@ -714,7 +481,7 @@ test.describe('library', () => {
     // Widened again, every name is back and the underline has followed its tab.
     await page.getByRole('tab', { name: 'Effects' }).hover();
     await expect(page.getByRole('tooltip')).toHaveText('Effects');
-    await setUI(page, { leftWidth: 320 });
+    await setUI(page, { panels: { 'edit-left': 320 } });
     await expect.poll(async () => (await tabs(page)).map((t) => t.shown)).toEqual(names);
     await expect
       .poll(async () => (await tabs(page)).map((t) => t.underlined))
@@ -730,6 +497,68 @@ test.describe('library', () => {
     await standIn.evaluate((style) => (style as Element).remove());
     await expect.poll(async () => (await tabs(page)).map((t) => t.shown)).toEqual(names);
     expect((await tabs(page)).every((t) => t.inside)).toBe(true);
+  });
+
+  test('an upright file fills its tile as any other does, and shows more of its upper half', async ({
+    page,
+  }) => {
+    await localProject(page);
+    await page.evaluate(async () => {
+      const picture = async (name: string, width: number, height: number) => {
+        const canvas = Object.assign(document.createElement('canvas'), { width, height });
+        canvas.getContext('2d')!.fillRect(0, 0, width, height);
+        const blob = await new Promise<Blob>((done) => canvas.toBlob((b) => done(b!)));
+        return new File([blob], name, { type: 'image/png' });
+      };
+      await (window as any).tandem.cmd.importFiles([
+        await picture('tall.png', 540, 960),
+        await picture('wide.png', 960, 540),
+      ]);
+    });
+    await expect(page.locator('.asset__thumb img')).toHaveCount(2);
+    // They grow a little as they arrive.
+    await page
+      .locator('.pool__grid')
+      .evaluate((grid) => Promise.all(grid.getAnimations({ subtree: true }).map((a) => a.finished)));
+    const tiles = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('.asset'), (card) => {
+        const [tile, picture] = ['.asset__thumb', 'img'].map((part) =>
+          card.querySelector(part)!.getBoundingClientRect(),
+        );
+        return {
+          name: card.querySelector('.asset__name')!.textContent,
+          tile: [tile.x, tile.y, tile.width, tile.height].map(Math.round),
+          picture: [picture.x, picture.y, picture.width, picture.height].map(Math.round),
+          from: getComputedStyle(card.querySelector('img')!).objectPosition,
+        };
+      }),
+    );
+    for (const { tile, picture } of tiles) expect(picture).toEqual(tile);
+    expect(tiles[0].tile.slice(2)).toEqual(tiles[1].tile.slice(2));
+    const from = Object.fromEntries(tiles.map((t) => [t.name, t.from]));
+    expect(from).toEqual({ 'tall.png': '50% 30%', 'wide.png': '50% 50%' });
+  });
+
+  test('the ring of a tab the keyboard is on is not cut by the head it stands in', async ({ page }) => {
+    await localProject(page);
+    const media = page.getByRole('tab', { name: 'Media' });
+    await page.getByLabel('Project name').focus();
+    for (let i = 0; i < 12 && !(await media.evaluate((el) => el === document.activeElement)); i++)
+      await page.keyboard.press('Tab');
+    await page.keyboard.press('End');
+    const last = page.getByRole('tab', { name: 'Transitions' });
+    await expect(last).toBeFocused();
+    const ring = await last.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        shown: style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 1.5,
+        reaches: parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth),
+        shadow: style.boxShadow,
+      };
+    });
+    expect(ring.shown).toBe(true);
+    expect(ring.reaches).toBeLessThanOrEqual(0);
+    expect(ring.shadow).toBe('none');
   });
 
   test('every filter chip is in view, and the chosen one is quiet', async ({ page }) => {
@@ -856,7 +685,7 @@ test.describe('library', () => {
     expect(await undoSteps(page)).toBe(linked + 1);
 
     // A clip that cannot show the file says why, and nothing changes.
-    await select([await idOf('Text')]);
+    await select([await idOf('Title')]);
     const refused = await shots();
     await menuOf('dusk.mp4');
     await entry.click();
@@ -996,9 +825,9 @@ test.describe('library', () => {
     await page.keyboard.press('Home');
     await page.keyboard.press('ArrowRight');
     expect(await frame()).toBe(at);
-    // Tab leaves the grid; coming back, it is on the tile it was left on.
+    // Tab leaves the grid, for the chip that is chosen; coming back, it is on the tile it was left on.
     await page.keyboard.press('Shift+Tab');
-    await expect(page.locator('.chips .chip').last()).toBeFocused();
+    await expect(page.locator('.chips .chip[aria-pressed="true"]')).toBeFocused();
     await page.keyboard.press('Tab');
     expect(await focused()).toBe(names[1]);
     await expect(tiles.nth(1).locator('.fx__thumb')).not.toHaveCSS('box-shadow', 'none');
@@ -1527,7 +1356,7 @@ test.describe('library', () => {
     }
   });
 
-  test('“Reveal in media pool” shows the file behind a clip whatever the pool was showing', async ({
+  test('“Show in the library” shows the file behind a clip whatever the pool was showing', async ({
     page,
   }) => {
     // A short window: the pool shows one row of cards at a time.
@@ -1559,7 +1388,8 @@ test.describe('library', () => {
     const reveal = async () => {
       await duskClip.click({ button: 'right', position: { x: 30, y: 30 } });
       await watchMark();
-      await page.getByRole('menuitem', { name: 'Reveal in media pool' }).click();
+      await submenu(page, 'Find and mark');
+      await page.getByRole('menuitem', { name: 'Show in the library' }).click();
     };
 
     // The pool is narrowed to something else: the search and the filter give way.
@@ -1594,7 +1424,7 @@ test.describe('library', () => {
     expect(await tandem(page, (t) => t.ui.getState().workspace)).toBe('edit');
 
     // The audio workspace has the pool on screen, so there it is shown beside the mixer.
-    const mixer = panel(page, 'Inspector').locator('.mixer');
+    const mixer = panel(page, 'Mixer').locator('.mixer');
     await setUI(page, { workspace: 'audio' });
     await expect(mixer).toBeVisible();
     await expect(dusk).not.toHaveAttribute('data-revealed', 'true', { timeout: 5000 });
@@ -1602,23 +1432,20 @@ test.describe('library', () => {
     await marked();
     expect(await tandem(page, (t) => t.ui.getState().workspace)).toBe('audio');
     await expect(mixer).toBeVisible();
-    // Comments standing in for the library there make way for it.
-    await setUI(page, { commentsOpen: true });
-    await expect(panel(page, 'Library')).toHaveCount(0);
+    // Comments stand in the mixer's place and not in the library's: they stay.
+    await setUI(page, { dock: 'comments' });
+    await expect(dusk).not.toHaveAttribute('data-revealed', 'true', { timeout: 5000 });
     await reveal();
-    await expect(dusk).toBeInViewport({ ratio: 0.9 });
     await marked();
-    await expect(panel(page, 'Comments')).toHaveCount(0);
-    expect(await tandem(page, (t) => t.ui.getState().workspace)).toBe('audio');
-    await expect(mixer).toBeVisible();
-    await setUI(page, { workspace: 'edit' });
+    await expect(panel(page, 'Comments')).toBeVisible();
+    await setUI(page, { workspace: 'edit', dock: 'main' });
 
     // From another tab of the library, by the command: it goes by the selected clip.
     await page.getByRole('tab', { name: 'Effects' }).click();
     await page.keyboard.press('Control+k');
     const input = page.locator('.palette input');
     await expect(input).toBeFocused();
-    await input.fill('reveal in media pool');
+    await input.fill('show in the library');
     await expect(page.locator('.palette__item')).toHaveCount(1);
     await watchMark();
     await page.keyboard.press('Enter');
@@ -1628,7 +1455,8 @@ test.describe('library', () => {
     // A title has no file to show.
     await page.locator('.clip', { hasText: 'Edit in tandem' }).click({ button: 'right' });
     await expect(page.getByRole('menuitem', { name: 'Edit text' })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Reveal in media pool' })).toHaveCount(0);
+    await submenu(page, 'Find and mark');
+    await expect(page.getByRole('menuitem', { name: 'Show in the library' })).toHaveCount(0);
   });
 });
 
@@ -2106,6 +1934,7 @@ test.describe('shared project', () => {
       await guest.evaluate(() => void (window as any).tandem.cmd.loadSample());
       await guest.evaluate(() => void (window as any).tandem.cmd.normalizeLoudness());
       const access = role === 'commenter' ? 'comment-only' : 'view-only';
+      const badge = role === 'commenter' ? 'Comment only' : 'View only';
       await expect.poll(() => toastsWith(guest, `You have ${access} access to this project.`)).toBe(3);
       // Nobody on a comment link is told they can only view, and nothing was edited.
       expect(await toastsWith(guest, ' access to this project.')).toBe(3);
@@ -2113,7 +1942,7 @@ test.describe('shared project', () => {
 
       // What may not be changed is out of reach, for the keyboard as for the pointer, and every
       // panel says why in the same words.
-      const side = panel(guest, 'Inspector');
+      const side = guest.locator('.dock');
       const outOfReach = (selector: string): Promise<boolean> =>
         side
           .locator(selector)
@@ -2122,7 +1951,7 @@ test.describe('shared project', () => {
         const { session, ui } = (window as any).tandem;
         ui.getState().select(Object.keys(session.store.get().clips));
       });
-      await expect(side.getByText('Read only')).toBeVisible();
+      await expect(side.getByText(badge)).toBeVisible();
       await expect(side.locator('.section__body').first()).toBeVisible();
       expect(await outOfReach('.section__body')).toBe(true);
       // A field in a section does not take the keyboard, so nothing can be typed to be thrown away.
@@ -2142,7 +1971,7 @@ test.describe('shared project', () => {
       await setUI(guest, { selection: [] });
       expect(await outOfReach('.form')).toBe(true);
       await setUI(guest, { workspace: 'color' });
-      await expect(side.getByText('Read only')).toBeVisible();
+      await expect(side.getByText(badge)).toBeVisible();
       expect(await outOfReach('.color__scroll')).toBe(true);
       // The project's settings on the HDR tab are dimmed with the page they stand in, and not
       // once more for themselves: they are what a viewer may still read there.
@@ -2160,7 +1989,7 @@ test.describe('shared project', () => {
       expect(dimmed[0]).toBe(dimmed[1]);
       expect(dimmed[0]).toBeLessThan(1);
       await setUI(guest, { workspace: 'audio' });
-      await expect(side.getByText('Read only')).toBeVisible();
+      await expect(side.getByText(badge)).toBeVisible();
       // Of a strip only the button that opens its drawer can be pressed, and what is in there is read.
       const worked = (within: Locator): Promise<(string | null)[]> =>
         within

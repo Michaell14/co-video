@@ -1,4 +1,4 @@
-import { SlidersHorizontal, VolumeOff } from 'lucide-react';
+import { VolumeOff } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import {
   MAIN,
@@ -11,23 +11,22 @@ import {
   type Track,
 } from '@tandem/core';
 import { useProject, useSession, useSessionMeta } from '../../session/hooks';
+import { accessBadge } from '../../state/access';
 import { ducks } from '../../state/ducking';
 import { beginGesture, commit } from '../../state/props';
 import { useUI, type MixerDrawer, type SeqLevel } from '../../state/ui';
-import { cx, Slider, tip } from '../../ui/core';
+import { ButtonRow, cx, Slider, tip, whenCut } from '../../ui/core';
 import { usingKeyboard } from '../../ui/layers';
 import { heardInside } from '../timeline/compoundLook';
+import { trackSays } from '../timeline/describe';
 import type { Levels } from '../timeline/levels';
 import { Meter } from './LevelMeter';
 import { MasterDrawer } from './MasterDrawer';
 import { LimiterNote, MasterStrip } from './MasterStrip';
+import { panMark, panPlace } from './pan';
 import { TrackDrawer } from './TrackDrawer';
 import { TrackVolume } from './TrackVolume';
 import './mixer.css';
-
-/** A pan position as the strip shows it: `C`, `L20`, `R100`. */
-const panText = (pan: number): string =>
-  pan === 0 ? 'C' : pan < 0 ? `L${Math.round(-pan * 100)}` : `R${Math.round(pan * 100)}`;
 
 /**
  * What becomes outside of the sound of the open compound clip, where nothing does: `silent`, the
@@ -49,7 +48,7 @@ function outside(p: Project, path: readonly SeqLevel[]): { silent: boolean; miss
 export function Mixer() {
   const readOnly = !useSession().canEdit;
   // Access can change while the panel is open.
-  useSessionMeta();
+  const meta = useSessionMeta();
   const project = useProject((p) => p);
   const { audio } = tracksOf(project);
   // The strips are those of the timeline that is open, and what it plays is the mix.
@@ -80,19 +79,22 @@ export function Mixer() {
   };
   return (
     <>
-      <div className="panel__head">
-        <SlidersHorizontal size={14} style={{ marginLeft: 8, color: 'var(--fg-3)' }} />
-        <div className="panel__title mixer__title" title={inside ?? undefined}>
-          {inside === null ? 'Mixer' : `Mixer — inside “${inside}”`}
+      {/* The tab says that this is the mixer. A head is there for what else has to be known. */}
+      {(inside !== null || readOnly) && (
+        <div className="panel__head">
+          <div className="panel__title mixer__title" title={inside ?? undefined}>
+            {inside !== null && `Inside “${inside}”`}
+          </div>
+          <span className="panel__spacer" />
+          {readOnly && <span className="badge">{accessBadge(meta)}</span>}
         </div>
-        <span className="panel__spacer" />
-        {readOnly && <span className="badge badge--amber">Read only</span>}
-      </div>
+      )}
       {missed && (
         <p className="mixer__note">
           <VolumeOff />
           <span>
-            The clip you opened does not play this sound. Go back, right-click it and choose “Add its sound”.
+            The clip you opened does not play this sound. Go back, right-click it and choose “Compound clip”,
+            then “Add its sound”.
           </span>
         </p>
       )}
@@ -115,7 +117,7 @@ export function Mixer() {
               <b>No sound in here</b>
               This compound clip has no sound tracks. Add a sound to it and its track is mixed here.
               {silent &&
-                ' To hear it outside too, go back afterwards, right-click the clip and choose “Add its sound”.'}
+                ' To hear it outside too, go back afterwards, right-click the clip and choose “Compound clip”, then “Add its sound”.'}
             </div>
           )}
           <MasterStrip
@@ -154,16 +156,29 @@ function Strip({
   onFx: () => void;
   readOnly: boolean;
 }) {
-  // What the strip's controls are called: by the track's name, or by its place where it has none.
-  const name = t.name || label;
+  // What the strip's controls are called: two tracks can have the same name, and never the same place.
+  const name = trackSays(label, t.name);
   const update = (patch: Partial<Track>, merge = false) =>
     commit([{ op: 'updateTrack', id: t.id, patch }], merge);
+  // The button of the drawer is lit while something in it is at work, and says what that is.
+  const works = [t.eq?.enabled && 'EQ', t.compressor?.enabled && 'compressor', ducks(t) && 'ducking'].filter(
+    (name) => !!name,
+  );
+  const atWork = works.length ? `On: ${works.join(', ')}` : 'All off';
   const level = useCallback((levels: Levels) => [levels.tracks[t.id] ?? 0], [t.id]);
   return (
-    <div className="strip" data-muted={t.muted} data-readonly={readOnly || undefined}>
+    <div
+      className="strip"
+      role="group"
+      aria-label={`Track ${name}`}
+      data-muted={t.muted}
+      data-readonly={readOnly || undefined}
+    >
       <div className="strip__name">
         <span className="th__tag mono">{label}</span>
-        <span>{t.name}</span>
+        <span className="strip__of" {...whenCut(t.name)}>
+          {t.name}
+        </span>
       </div>
       <div className="strip__pan" inert={readOnly}>
         <Slider
@@ -175,15 +190,17 @@ function Strip({
           onStart={beginGesture}
           onChange={(pan) => update({ pan: Math.round(pan * 100) / 100 }, true)}
           ariaLabel={`Pan, ${name}`}
-          valueText={panText}
+          valueText={panPlace}
         />
-        <span className="mono">{panText(t.pan)}</span>
+        <span className="mono" aria-hidden>
+          {panMark(t.pan)}
+        </span>
       </div>
       <TrackVolume track={t} name={name} meter={<Meter channels={1} pick={level} />} readOnly={readOnly} />
-      <div className="strip__btns">
+      <ButtonRow className="strip__btns" label={`Mute, solo and effects, ${name}`}>
         {/* The letters are what a mixer shows. Read out, each button says what it does, and to which track. */}
         <button
-          className={cx('strip__btn', t.muted && 'strip__btn--mute')}
+          className={cx('strip__btn hit', t.muted && 'strip__btn--mute')}
           aria-label={`Mute, ${name}`}
           aria-pressed={t.muted}
           inert={readOnly}
@@ -193,7 +210,7 @@ function Strip({
           M
         </button>
         <button
-          className={cx('strip__btn', t.solo && 'strip__btn--solo')}
+          className={cx('strip__btn hit', t.solo && 'strip__btn--solo')}
           aria-label={`Solo, ${name}`}
           aria-pressed={t.solo}
           inert={readOnly}
@@ -203,20 +220,17 @@ function Strip({
           S
         </button>
         <button
-          className={cx(
-            'strip__btn',
-            (t.eq?.enabled || t.compressor?.enabled || ducks(t)) && 'strip__btn--fx',
-            fxOpen && 'strip__btn--open',
-          )}
+          className={cx('strip__btn hit', works.length > 0 && 'strip__btn--fx', fxOpen && 'strip__btn--open')}
           data-opens={t.id}
           aria-label={`EQ, compressor and ducking, ${name}`}
-          aria-pressed={fxOpen}
+          aria-description={atWork}
+          aria-expanded={fxOpen}
           onClick={onFx}
           {...tip('EQ, compressor & ducking')}
         >
           FX
         </button>
-      </div>
+      </ButtonRow>
     </div>
   );
 }

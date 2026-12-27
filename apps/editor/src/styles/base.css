@@ -54,6 +54,14 @@ textarea {
   color: inherit;
 }
 
+/* A heading is one for what it is and not for its looks: whoever wants it to stand out says so. */
+h2,
+h3,
+h4 {
+  margin: 0;
+  font: inherit;
+}
+
 button {
   background: none;
   border: none;
@@ -79,8 +87,10 @@ a {
   outline: none;
 }
 
+/* The outline is seen where the system chooses the colours and draws no shadows: `contrast.css`. */
 :focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow: var(--ring);
 }
 

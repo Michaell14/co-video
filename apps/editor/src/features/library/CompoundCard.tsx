@@ -1,13 +1,15 @@
 /** A compound clip in the media pool: a card like that of a file, opened instead of played. */
-import { CopyPlus, FolderOpen, Pencil, Plus, SquareStack, Trash2 } from 'lucide-react';
+import { Check, CopyPlus, FolderOpen, Pencil, Plus, SquareStack, Trash2 } from 'lucide-react';
 import { memo } from 'react';
 import { formatClock, framesToSeconds, sequenceSpan, type Clip, type ID } from '@tandem/core';
 import { useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { usesOf } from '../../state/sequences';
+import { whyNoEdit } from '../../state/why';
 import { cx, openContextMenu, tip } from '../../ui/core';
 import { beginDrag } from '../../ui/dnd';
 import { usingKeyboard } from '../../ui/layers';
+import { editEntry } from '../timeline/access';
 import { renameCompound } from '../timeline/renameCompound';
 import { posterOf, timesUsed, usesText } from './compounds';
 
@@ -104,31 +106,29 @@ export const CompoundCard = memo(function CompoundCard({
       onContextMenu={(e) => {
         onPick(seq);
         const card = e.currentTarget;
+        const edit = editEntry(whyNoEdit(session.getMeta()));
         openContextMenu(e, [
-          !open && { label: 'Open', icon: <FolderOpen />, onSelect: () => cmd.openSequence(seq) },
-          mayEdit && {
+          !open && { label: 'Open', onSelect: () => cmd.openSequence(seq) },
+          edit({
             label: 'Add at the playhead',
-            icon: <Plus />,
             onSelect: () => cmd.addCompound(seq),
-          },
-          mayEdit && 'separator',
-          mayEdit && { label: 'Rename…', icon: <Pencil />, onSelect: () => renameCompound(seq) },
-          mayEdit && {
+          }),
+          'separator',
+          edit({ label: 'Rename…', onSelect: () => renameCompound(seq) }),
+          edit({
             label: 'Duplicate',
-            icon: <CopyPlus />,
             onSelect: () => {
               const copy = cmd.duplicateSequence(seq);
               if (copy) onCopied(copy);
             },
-          },
-          mayEdit && 'separator',
-          mayEdit && {
+          }),
+          'separator',
+          edit({
             // It asks first when a clip shows it, be that one inside another that is not used itself.
             label: usesOf(session.store.get(), seq, session.store.hiddenClips()) ? 'Delete…' : 'Delete',
-            icon: <Trash2 />,
             danger: true,
             onSelect: () => void removeCompound(seq, card),
-          },
+          }),
         ]);
       }}
     >
@@ -138,7 +138,7 @@ export const CompoundCard = memo(function CompoundCard({
           {length && <span className="asset__dur mono">{length}</span>}
           {mayEdit && (
             <button
-              className="asset__add"
+              className="asset__add hit"
               onClick={() => cmd.addCompound(seq)}
               aria-label={`Add ${name} to timeline`}
               {...tip('Add at playhead')}
@@ -146,7 +146,12 @@ export const CompoundCard = memo(function CompoundCard({
               <Plus />
             </button>
           )}
-          {uses > 0 && <span className="asset__used" />}
+          {/* How often it is used is read out with what stands under the picture. */}
+          {uses > 0 && (
+            <span className="asset__used" aria-hidden>
+              <Check />
+            </span>
+          )}
         </div>
         <div className="asset__name" title={name}>
           <SquareStack aria-hidden />

@@ -55,6 +55,8 @@
   align-items: stretch;
   gap: 8px;
   flex: 0 0 100px;
+  /* A long name does not make its strip wider than the others. */
+  min-width: 0;
   padding: 8px 8px 10px;
   border-radius: var(--r-md);
   background: var(--bg-3);
@@ -83,8 +85,13 @@
   font-size: var(--text-xs);
   color: var(--fg-2);
   min-height: 18px;
-  overflow: hidden;
   white-space: nowrap;
+}
+.strip__of {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .strip__pan {
   display: flex;
@@ -107,7 +114,9 @@
   justify-content: center;
   gap: 8px;
   flex: 1;
-  min-height: 150px;
+  /* The least at which a fader can still be set well. It lets the buttons under it be seen in a
+     window of 650 px. */
+  min-height: 140px;
   transition: opacity var(--dur-2) ease;
 }
 .strip__fader {
@@ -342,7 +351,7 @@
   color: var(--fg-2);
   font-size: var(--text-xs);
 }
-.mixer__fxhead span:nth-child(2) {
+.mixer__fxhead h3 {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;

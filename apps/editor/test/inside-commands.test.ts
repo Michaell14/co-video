@@ -138,7 +138,7 @@ describe('the exports, with a compound clip open', () => {
     expect(srt).toContain('Outside');
     expect(srt).not.toContain('Inside');
     expect(said()).toHaveLength(1);
-    expect(said()[0]).toMatch(/ 1 title inside a compound clip is left out of the subtitles\.$/);
+    expect(said()[0]).toMatch(/ 1 title inside a compound clip is left out of the captions\.$/);
     expect(store.looking()).not.toBe(MAIN);
   });
 

@@ -121,7 +121,7 @@ test.describe('inspector', () => {
     await inspector(page).locator('.section__head', { hasText: 'Speed' }).click();
     const speed = inspector(page).locator('.section', { hasText: 'Presets' });
     const field = speed.getByRole('textbox', { name: 'Speed', exact: true });
-    await speed.getByText('Duration').scrollIntoViewIfNeeded();
+    await speed.getByText('Length at this speed').scrollIntoViewIfNeeded();
     const depth = await undoDepth(page);
 
     // Scrub the number down to 70% and back in one drag. The next clip holds dusk at 120 frames
@@ -217,11 +217,11 @@ test.describe('inspector', () => {
 
     await seek(page, 30);
     const depth = await undoDepth(page);
-    const checked = page.locator('[role="menuitem"]:has(.menu-item__check svg)');
+    const checked = page.getByRole('menuitemradio', { checked: true });
     await diamond.click({ button: 'right' });
     await expect(page.getByRole('menu')).toContainText('From this keyframe to the next');
     await expect(checked).toHaveText('Ease in-out');
-    await page.getByRole('menuitem', { name: 'Linear' }).click();
+    await page.getByRole('menuitemradio', { name: 'Linear' }).click();
     expect(await easings()).toEqual([
       ['linear', 'easeInOut'],
       ['linear', 'easeInOut'],
@@ -234,14 +234,14 @@ test.describe('inspector', () => {
     await seek(page, 30);
     await diamond.click({ button: 'right' });
     await expect(checked).toHaveText('Linear');
-    await page.getByRole('menuitem', { name: 'Hold' }).click();
+    await page.getByRole('menuitemradio', { name: 'Hold' }).click();
     await seek(page, 59);
     expect(Number(await x.inputValue())).toBe(0);
 
     // Away from a keyframe there is nothing to set, and clearing is still on offer.
     await diamond.click({ button: 'right' });
     await expect(page.getByRole('menu')).toContainText('No keyframe at the playhead');
-    await expect(page.getByRole('menuitem', { name: 'Linear' })).toBeDisabled();
+    await expect(page.getByRole('menuitemradio', { name: 'Linear' })).toBeDisabled();
     await expect(page.getByRole('menuitem', { name: 'Clear all keyframes' })).toBeEnabled();
     await page.keyboard.press('Escape');
 
@@ -461,7 +461,7 @@ test.describe('inspector', () => {
     await insp.locator('.section__head', { hasText: 'Speed' }).click();
     await expect(insp.getByRole('slider', { name: 'Speed', exact: true })).toHaveAttribute(
       'aria-valuetext',
-      '100%',
+      '100 percent',
     );
 
     // A title has a colour of its own, and one for each part of its style that is switched on.
@@ -472,9 +472,9 @@ test.describe('inspector', () => {
       const part = page.getByRole('switch', { name, exact: true });
       if ((await part.getAttribute('aria-checked')) === 'false') await part.click();
     }
-    await one('textbox', 'Colour Hex colour');
-    await one('textbox', 'Outline Colour Hex colour');
-    await one('textbox', 'Shadow Colour Hex colour');
+    await one('textbox', 'Colour hex');
+    await one('textbox', 'Outline Colour hex');
+    await one('textbox', 'Shadow Colour hex');
     await one('slider', 'Shadow Opacity');
 
     await set(page, { selection: [] });
@@ -487,18 +487,40 @@ test.describe('inspector', () => {
     await set(page, { workspace: 'audio' });
     for (const name of ['Pan, A1', 'Volume, A1']) await one('slider', name);
     await one('textbox', 'Volume, A1');
-    await expect(page.getByRole('slider', { name: 'Pan, A1' })).toHaveAttribute('aria-valuetext', 'C');
+    await expect(page.getByRole('slider', { name: 'Pan, A1' })).toHaveAttribute('aria-valuetext', 'Centre');
     // The strip's buttons show a letter and say what they do, and to which track.
-    for (const [name, shown] of [
-      ['Mute, A1', 'M'],
-      ['Solo, A1', 'S'],
-      ['EQ, compressor and ducking, A1', 'FX'],
+    for (const [name, shown, state] of [
+      ['Mute, A1', 'M', 'aria-pressed'],
+      ['Solo, A1', 'S', 'aria-pressed'],
+      ['EQ, compressor and ducking, A1', 'FX', 'aria-expanded'],
     ]) {
-      await one('button', name);
-      await expect(page.getByRole('button', { name, exact: true })).toHaveText(shown);
-      await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'false');
+      // In the timeline the track has two of them again, in its head.
+      const button = page.locator('.mixer').getByRole('button', { name, exact: true });
+      await expect(button).toHaveCount(1);
+      await expect(button).toHaveText(shown);
+      await expect(button).toHaveAttribute(state, 'false');
     }
-    await page.getByRole('button', { name: 'EQ, compressor and ducking, A1' }).click();
+    const fx = page.getByRole('button', { name: 'EQ, compressor and ducking, A1' });
+    // It is lit while something behind it is at work, and says what, for who does not see that.
+    await expect(fx).toHaveAttribute('aria-description', 'All off');
+    await page.evaluate(() => {
+      const { store } = (window as any).tandem.session;
+      const track = (Object.values(store.get().tracks) as any[]).find((t) => t.kind === 'audio');
+      const patch = {
+        compressor: {
+          enabled: true,
+          threshold: -20,
+          ratio: 3,
+          attack: 0.01,
+          release: 0.2,
+          knee: 6,
+          makeup: 0,
+        },
+      };
+      store.commit([{ op: 'updateTrack', id: track.id, patch }]);
+    });
+    await expect(fx).toHaveAttribute('aria-description', 'On: compressor');
+    await fx.click();
     for (const name of ['EQ high', 'Compressor threshold', 'Compressor make-up gain'])
       await one('slider', name);
 
@@ -650,7 +672,7 @@ test.describe('inspector', () => {
     // Remove them one by one from the keyboard: the focus moves to the next, then to where
     // effects come from.
     const count = await effects.locator('.fxitem').count();
-    const remove = effects.getByRole('button', { name: 'Remove effect' });
+    const remove = effects.getByRole('button', { name: /^Remove / });
     await remove.first().focus();
     for (let left = count; left > 1; left--) {
       await page.keyboard.press('Enter');
@@ -1259,8 +1281,9 @@ test.describe('colour', () => {
     const clipCount = (await clips(page)).length;
 
     // The tabs: arrows move through them once the keyboard is on one.
-    const tabs = page.locator('section[aria-label="Inspector"] [role="tab"]');
-    await expect(page.getByRole('tabpanel')).toHaveAccessibleName('Wheels');
+    const tabs = page.locator('.dock__body [role="tab"]');
+    const pages = page.locator('.dock__body').getByRole('tabpanel');
+    await expect(pages).toHaveAccessibleName('Wheels');
     await page.locator('.color__clip').focus();
     await page.keyboard.press('Shift+Tab');
     for (let i = 0; i < 6 && !(await tabs.first().evaluate((el) => el === document.activeElement)); i++)
@@ -1269,7 +1292,7 @@ test.describe('colour', () => {
     await page.keyboard.press('ArrowRight');
     await expect(tabs.nth(1)).toBeFocused();
     await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByRole('tabpanel')).toHaveAccessibleName('Curves');
+    await expect(pages).toHaveAccessibleName('Curves');
     await page.keyboard.press('End');
     await expect(tabs.nth(3)).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Home');
@@ -1454,6 +1477,8 @@ test.describe('colour', () => {
         return frame;
       };
     });
+    // Everything drawn until now may have been read before the counting began.
+    await seek(page, 100);
     // Once the frame that was drawn last has been read, a viewer at rest costs the scopes nothing:
     // no read-back, and with it none of the work each scope does on a frame.
     await expect
@@ -1476,7 +1501,7 @@ test.describe('colour', () => {
     await expect.poll(() => page.evaluate(() => (window as any).reads.count)).toBeGreaterThan(read);
     // And a scope that is switched on is drawn from the frame that is held.
     await page.getByRole('button', { name: 'Choose scopes' }).click();
-    await page.getByRole('menuitem', { name: 'Histogram' }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Histogram' }).click();
     const histogram = page.locator('.scope[data-kind="histogram"] canvas');
     await expect
       .poll(() =>
@@ -1555,7 +1580,7 @@ test.describe('mixer', () => {
       ['Solo, A1', '--track-solo'],
       ['Mute, A1', '--track-mute'],
     ]) {
-      const button = page.getByRole('button', { name, exact: true });
+      const button = page.locator('.mixer').getByRole('button', { name, exact: true });
       await button.click();
       await expect(button).toHaveAttribute('aria-pressed', 'true');
       expect(await button.evaluate((el) => el.matches(':hover'))).toBe(true);

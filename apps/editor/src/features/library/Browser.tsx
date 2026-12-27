@@ -2,7 +2,9 @@
 import { Search } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useUI } from '../../state/ui';
+import { Chips } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
+import { usePlace } from '../editor/places';
 import { find, type Findable } from '../search/find';
 import { countIn, SEARCHED, type SearchedTab } from '../search/things';
 
@@ -13,6 +15,9 @@ const TAB_NAMES: Record<SearchedTab, string> = {
   effects: 'Effects',
   transitions: 'Transitions',
 };
+
+/** Takes away what is typed into the search that these tabs share. */
+export const clearSearch = (): void => useUI.getState().set({ librarySearch: '' });
 
 /** The filter that lets everything through. */
 export const ALL = 'all';
@@ -92,25 +97,34 @@ export function KindChips({
   onChange: (kind: string) => void;
 }) {
   return (
-    <div className="chips">
+    <Chips label="Show">
       {[{ id: ALL, label: 'All' }, ...kinds].map((k) => (
         <button key={k.id} className="chip" aria-pressed={value === k.id} onClick={() => onChange(k.id)}>
           {k.label}
         </button>
       ))}
-    </div>
+    </Chips>
   );
 }
 
 /** Holds the filters and what is found. What fits best comes first, so other words begin at the top again. */
 export function Results({ children }: { children: ReactNode }) {
   const query = useUI((s) => s.librarySearch);
-  const box = useRef<HTMLDivElement>(null);
+  const tab = useUI((s) => s.libraryTab);
+  const place = usePlace<HTMLDivElement>(`library ${tab}`, query);
+  const box = place.ref;
+  const sought = useRef(query);
   useLayoutEffect(() => {
-    if (box.current) box.current.scrollTop = 0;
-  }, [query]);
+    if (sought.current !== query && box.current) box.current.scrollTop = 0;
+    sought.current = query;
+  }, [box, query]);
   return (
-    <div className="lib__scroll" ref={box} data-searched={query.trim() ? '' : undefined}>
+    <div
+      className="lib__scroll"
+      ref={box}
+      onScroll={place.onScroll}
+      data-searched={query.trim() ? '' : undefined}
+    >
       {children}
     </div>
   );

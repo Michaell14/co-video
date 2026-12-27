@@ -347,8 +347,17 @@ export function shapeNotice({ bars, titles }: ShapeNews): string | null {
   return said.join(' ') || null;
 }
 
+/** The ways a picture can fit into the frame, in the words and the order they are offered in. */
+export const FIT_NAMES: readonly { value: FitMode; label: string }[] = [
+  { value: 'contain', label: 'Fit inside frame' },
+  { value: 'cover', label: 'Fill frame (crop)' },
+  { value: 'blur', label: 'Fit on a blurred copy' },
+  { value: 'stretch', label: 'Stretch to frame' },
+  { value: 'none', label: 'Original size' },
+];
+
 /** What is told once clips were given a way to fit: those that have it now, and those a lock kept as they were. */
-export function filledNotice(fit: 'contain' | Filling, clips: number, locked: number): string {
+export function filledNotice(fit: FitMode, clips: number, locked: number): string {
   const one = clips === 1;
   const now =
     fit === 'contain'
@@ -359,9 +368,17 @@ export function filledNotice(fit: 'contain' | Filling, clips: number, locked: nu
         ? one
           ? '1 clip now fills the frame.'
           : `${clips} clips now fill the frame.`
-        : one
-          ? '1 clip is now on a blurred copy of itself.'
-          : `${clips} clips are now on blurred copies of themselves.`;
+        : fit === 'stretch'
+          ? one
+            ? '1 clip is now stretched to the frame.'
+            : `${clips} clips are now stretched to the frame.`
+          : fit === 'none'
+            ? one
+              ? '1 clip now has its original size.'
+              : `${clips} clips now have their original size.`
+            : one
+              ? '1 clip is now on a blurred copy of itself.'
+              : `${clips} clips are now on blurred copies of themselves.`;
   if (!locked) return now;
   const stay =
     locked === 1 ? 'on a locked track and stays as it is.' : 'on locked tracks and stay as they are.';

@@ -65,6 +65,7 @@ import {
   projectFromFile,
   renameProject,
 } from './manage';
+import { accessNotice } from '../../state/access';
 import './home.css';
 
 interface Starter {
@@ -174,7 +175,7 @@ export function Home() {
       const opened = `Opened “${made.project.settings.name}” as a new project.`;
       toast(
         Object.keys(made.project.assets).length
-          ? `${opened} A project file does not carry media: relink each file from its menu in the media pool.`
+          ? `${opened} A project file does not carry media: relink each file from its menu in the library.`
           : opened,
         'success',
       );
@@ -449,15 +450,14 @@ function ProjectCard({ project: p, index }: { project: ProjectEntry; index: numb
   const whatNow = tip(notice);
   const noticeId = useId();
   const items: MenuEntry[] = [
-    { label: 'Open', icon: <FolderOpen />, onSelect: () => navigate(p.id) },
-    { label: 'Rename…', icon: <Pencil />, disabled: !mayRename, onSelect: () => setRenaming(true) },
-    { label: 'Duplicate', icon: <Copy />, disabled: busy, onSelect: () => void duplicate() },
+    { label: 'Open', onSelect: () => navigate(p.id) },
+    { label: 'Rename…', off: !mayRename && accessNotice(p.role!), onSelect: () => setRenaming(true) },
+    { label: 'Duplicate', off: busy && 'It is being duplicated.', onSelect: () => void duplicate() },
     'separator',
-    { label: 'Delete from this device…', icon: <Trash2 />, danger: true, onSelect: () => void remove() },
+    { label: 'Delete from this device…', danger: true, onSelect: () => void remove() },
     // Offered to whoever holds the owner's link. The server asks for it again when it is used.
     ownsProject(p) && {
       label: 'Delete for everyone…',
-      icon: <Trash2 />,
       danger: true,
       onSelect: () => setDeleting(true),
     },
@@ -769,9 +769,7 @@ function CustomProjectDialog({
           <LabelText>Colour</LabelText>
           <Select value={color} options={COLOR_MODE_OPTIONS} onChange={setColor} />
         </Labelled>
-        <p className="form__hint">
-          Everything is resolution independent, so you can change any of this later without redoing your edit.
-        </p>
+        <p className="form__hint">You can change any of this later without redoing your edit.</p>
       </div>
     </Dialog>
   );

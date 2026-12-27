@@ -1231,7 +1231,7 @@ test.describe('typing on after the title has gone', () => {
   const settings = (page: Page) =>
     page.evaluate(() => {
       const { session, ui } = (window as any).tandem;
-      const { tool, snapping, rippleMode, linkedSelection, ppf, commentsOpen, dialog } = ui.getState();
+      const { tool, snapping, rippleMode, linkedSelection, ppf, dock, dialog } = ui.getState();
       const { playing, loop, muted, range } = session.player.getState();
       const frame = Math.floor(session.player.getFrame());
       return {
@@ -1240,7 +1240,7 @@ test.describe('typing on after the title has gone', () => {
         rippleMode,
         linkedSelection,
         ppf,
-        commentsOpen,
+        dock,
         dialog,
         playing,
         loop,
@@ -1564,7 +1564,7 @@ test.describe('a new title, and the keyboard', () => {
     const before = (await editor(page)).steps;
 
     // From the toolbar: the placeholder is selected, and what is typed replaces it.
-    await page.getByRole('button', { name: 'Add text' }).click();
+    await page.getByRole('button', { name: 'Add title' }).click();
     await expect(field(page)).toBeFocused();
     await expect(field(page)).toHaveValue('Your text here');
     expect(await caret(page)).toEqual([0, 14]);

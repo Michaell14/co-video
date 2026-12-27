@@ -1,6 +1,19 @@
 /** Local, per-user interface state. Nothing in here is synced to collaborators. */
 import { create } from 'zustand';
-import type { Clip, FitMode, Grade, EffectInstance, ID, MarkedRange, Mask, Project } from '@tandem/core';
+import type {
+  Asset,
+  Clip,
+  FitMode,
+  Grade,
+  EffectInstance,
+  ID,
+  MarkedRange,
+  Mask,
+  Project,
+} from '@tandem/core';
+import { isPhone } from '../features/share/device';
+import { oldPanels, readHeaderWidth, readPanels, type Panels } from '../features/editor/arrange';
+import type { DockTab } from '../features/editor/dockTabs';
 import type { RowName } from './rows';
 import type { HeldPoint } from './trackPoints';
 
@@ -27,6 +40,8 @@ export type AttributePart = (typeof ATTRIBUTE_PARTS)[number];
 /** What the media pool can be sorted by. */
 export const POOL_SORTS = ['added', 'name', 'length', 'date'] as const;
 export type PoolSort = (typeof POOL_SORTS)[number];
+/** What the media pool shows: everything, or one kind of thing. */
+export type PoolKind = 'all' | Asset['kind'] | 'compound';
 
 /** Copied attributes. A copy can hold the look of a picture clip, the sound of an audio clip, or both. */
 export interface AttributeClipboard {
@@ -152,15 +167,23 @@ export interface UIState {
   libraryTab: LibraryTab;
   /** What is searched for in the library. The tabs with a search share it: see `LeadsOn`. */
   librarySearch: string;
-  leftWidth: number;
-  rightWidth: number;
-  timelineHeight: number;
+  /** The sizes this person has given the panels, by `panelKey`. What is not in it comes from the window. */
+  panels: Panels;
+  /** The width of the column with the names of the tracks, where somebody has set one. */
+  headerWidth: number | null;
+  /** An upright film gets the whole height of the window. */
+  fullHeight: boolean;
+  /** The picture has the page to itself, where the browser does not give it the screen: see `fullScreen.ts`. */
+  alone: boolean;
+  /** The tab of the right-hand column that was opened last; null until one was. */
+  dock: DockTab | null;
+  /** In a window with room for one panel: it is folded away under its tabs, and the picture has the room. */
+  dockFolded: boolean;
   /**
    * The heights someone who may not edit a project has given its tracks, for themselves: by
    * project, then by track. Whoever may edit sets the height of the track itself.
    */
   laneHeights: Record<string, Record<ID, number>>;
-  commentsOpen: boolean;
   /** What is open under the strips of the mixer: what is done to one track's sound, or to all of it. */
   mixerDrawer: MixerDrawer | null;
   /** The projects, by id, in which this person has seen that the limiter now holds loud moments back. */
@@ -204,10 +227,15 @@ export interface UIState {
    * its card up for a moment, for a file that was asked after among the others.
    */
   revealAsset: { id: ID; mark: boolean } | null;
+  /** The comment that was asked for on the ruler, for the panel to bring into view; it clears it then. */
+  revealComment: ID | null;
   /** Effects just added by hand, for the inspector to bring into view; it clears them once it has looked. */
   revealEffects: ID[];
   /** The row of the inspector that was asked for by name (see `rows.ts`); it clears it once it has looked. */
   revealRow: RowName | null;
+  /** What is searched for in the media pool, and the kind it is narrowed to. Another tab does not undo it. */
+  poolSearch: string;
+  poolKind: PoolKind;
   /** The files selected in the media pool. They are taken to the timeline in the order the pool shows them. */
   poolSelection: ID[];
   /** What the media pool is sorted by. */
@@ -241,9 +269,9 @@ export type Prefs = Pick<
   | 'trackLines'
   | 'pasteParts'
   | 'poolSort'
-  | 'leftWidth'
-  | 'rightWidth'
-  | 'timelineHeight'
+  | 'panels'
+  | 'headerWidth'
+  | 'fullHeight'
   | 'laneHeights'
   | 'scopes'
   | 'stepSound'
@@ -266,8 +294,6 @@ export const FIRST_TRANSITION = 'crossDissolve';
  */
 export const FIRST_CROSSFADE = 0.2;
 
-/** A size a splitter can have left behind, in pixels: the layout fits it to the window later. */
-const PANEL_SIZE = { min: 1, max: 10_000 };
 /** The heights a track can be dragged to, in pixels. */
 export const LANE_HEIGHT = { min: 26, max: 220 };
 /** How many projects keep lane heights of their own. The ones set longest ago make room. */
@@ -371,8 +397,6 @@ export function readPrefs(stored: string | null): Prefs {
     /* not JSON: a first visit */
   }
   const flag = (value: unknown, initial: boolean): boolean => (typeof value === 'boolean' ? value : initial);
-  const size = (value: unknown, initial: number): number =>
-    typeof value === 'number' && value >= PANEL_SIZE.min && value <= PANEL_SIZE.max ? value : initial;
   const seconds = (value: unknown, initial: number): number =>
     typeof value === 'number' && value > 0 && value <= 60 ? value : initial;
   // The name of a transition; whether there still is one by that name is checked where it is used.
@@ -402,9 +426,10 @@ export function readPrefs(stored: string | null): Prefs {
     trackLines: readMarks(raw.trackLines),
     pasteParts: parts(raw.pasteParts, raw.partsOffered),
     poolSort: POOL_SORTS.find((by) => by === raw.poolSort) ?? 'added',
-    leftWidth: size(raw.leftWidth, 320),
-    rightWidth: size(raw.rightWidth, 316),
-    timelineHeight: size(raw.timelineHeight, 320),
+    // An older version kept three sizes, one of them for all workspaces.
+    panels: isRecord(raw.panels) ? readPanels(raw.panels) : oldPanels(raw),
+    headerWidth: readHeaderWidth(raw.headerWidth),
+    fullHeight: flag(raw.fullHeight, true),
     laneHeights: readLaneHeights(raw.laneHeights),
     stepSound: flag(raw.stepSound, true),
     scopes: {
@@ -431,12 +456,14 @@ const persisted = readPrefs(
 /**
  * A change with what follows from it: a zoom that is not said to be the one that fits is one
  * somebody chose, and selecting something else, or nothing, lets go of a gap and of a volume point.
+ * A phone has the panels for editing and no others: wheels and faders are not for a finger.
  */
 function whole(patch: Partial<UIState>): Partial<UIState> {
   const follows: Partial<UIState> = {};
   if (patch.ppf !== undefined) follows.fitted = false;
   if (patch.selection || patch.selectedTransition) follows.selectedGap = null;
   if (patch.selection || patch.selectedTransition || patch.selectedGap) follows.selectedPoint = null;
+  if (patch.workspace && patch.workspace !== 'edit' && isPhone()) patch = { ...patch, workspace: 'edit' };
   return { ...follows, ...patch };
 }
 
@@ -463,11 +490,13 @@ export const useUI = create<UIState>((set, get) => ({
   workspace: 'edit',
   libraryTab: 'media',
   librarySearch: '',
-  leftWidth: persisted.leftWidth,
-  rightWidth: persisted.rightWidth,
-  timelineHeight: persisted.timelineHeight,
+  panels: persisted.panels,
+  headerWidth: persisted.headerWidth,
+  fullHeight: persisted.fullHeight,
+  alone: false,
+  dock: null,
+  dockFolded: false,
   laneHeights: persisted.laneHeights,
-  commentsOpen: false,
   preview: null,
   pair: null,
   snapLine: null,
@@ -487,8 +516,11 @@ export const useUI = create<UIState>((set, get) => ({
   sourceCue: null,
   sourceMarks: {},
   revealAsset: null,
+  revealComment: null,
   revealEffects: [],
   revealRow: null,
+  poolSearch: '',
+  poolKind: 'all',
   poolSelection: [],
   poolSort: persisted.poolSort,
   recording: null,
@@ -543,9 +575,9 @@ useUI.subscribe((s) => {
           pasteParts: s.pasteParts,
           partsOffered: ATTRIBUTE_PARTS,
           poolSort: s.poolSort,
-          leftWidth: s.leftWidth,
-          rightWidth: s.rightWidth,
-          timelineHeight: s.timelineHeight,
+          panels: s.panels,
+          headerWidth: s.headerWidth,
+          fullHeight: s.fullHeight,
           laneHeights: laneHeightsToStore(knownHeights, s.laneHeights, stored),
           scopes: s.scopes,
           stepSound: s.stepSound,

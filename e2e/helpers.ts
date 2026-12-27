@@ -1,4 +1,4 @@
-import { expect, type BrowserContext, type FileChooser, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type FileChooser, type Locator, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,6 +66,10 @@ export async function noReloads(target: Page | BrowserContext): Promise<void> {
   const context = 'context' in target ? target.context() : target;
   await context.routeWebSocket(/\/\?token=/, () => {});
 }
+
+/** A tab of the right-hand column. The one of the comments has their number in its name as well. */
+export const dockTab = (page: Page, name: string): Locator =>
+  page.locator('.dock').getByRole('tab', { name: new RegExp(`^${name}`) });
 
 export async function newProject(page: Page, editor = '/'): Promise<void> {
   await page.goto(editor);
@@ -186,3 +190,47 @@ export const source = (page: Page): Promise<{ frame: number; paused: boolean } |
     if (!monitor || !document.querySelector('.source__screen[data-ready]')) return null;
     return { frame: Math.floor(monitor.getFrame()), paused: !monitor.getState().playing };
   });
+
+/**
+ * Give the timeline a height of its own. Where a lane meets the lower edge is then the same whatever
+ * suits the window, and with 340 pixels the four tracks of a new project are all in view.
+ */
+export async function timelineHeight(page: Page, height: number): Promise<void> {
+  await page.evaluate(
+    (timeline) => (window as any).tandem.ui.getState().set({ panels: { timeline } }),
+    height,
+  );
+  await expect.poll(async () => (await page.locator('.panel--timeline').boundingBox())?.height).toBe(height);
+}
+
+/**
+ * Give every track a height of its own, a pixel more than the usual: only those without one change theirs
+ * with the window, with the number of the tracks and with what is on them.
+ */
+export async function ownHeights(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const { store } = (window as any).tandem.session;
+    store.commit(
+      Object.values(store.get().tracks as Record<string, { id: string; kind: string }>).map((t) => ({
+        op: 'updateTrack',
+        id: t.id,
+        patch: { height: t.kind === 'video' ? 65 : 53 },
+      })),
+    );
+  });
+}
+
+/** An entry of the menu that is open, by its words: one that does something, or one with a tick. */
+export const menuEntry = (page: Page, name: string | RegExp): Locator =>
+  page
+    .getByRole('menuitem', { name })
+    .or(page.getByRole('menuitemcheckbox', { name }))
+    .or(page.getByRole('menuitemradio', { name }));
+
+/** Open the menu that the entry `name` of the open menu leads to, by a press on it. */
+export async function submenu(page: Page, name: string): Promise<Locator> {
+  await page.getByRole('menuitem', { name, exact: true }).click();
+  const menu = page.getByRole('menu', { name, exact: true });
+  await expect(menu).toBeVisible();
+  return menu;
+}

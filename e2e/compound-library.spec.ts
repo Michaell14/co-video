@@ -641,14 +641,22 @@ test.describe('compound clips in the media pool', () => {
     const { seq, pic } = await stage(page);
     const { page: b, close } = await joinedBy(page, browser, 'viewer', pic.id);
     const errorsB = trackErrors(b);
-    // Nothing is said of clips that went with a file which they cannot remove.
+    // What would change the project says in the menu of a file why it cannot be chosen, and does nothing.
+    const why = 'You have view-only access to this project.';
+    const offered = () =>
+      b.locator('[role=menuitem]:not([aria-disabled=true]) .menu-item__label').allTextContents();
     await b.locator('.pool .asset[aria-label="red.webm"]').click({ button: 'right' });
-    await entry(b, 'Remove (and its clips)').click();
-    await expect(b.getByRole('menu')).toHaveCount(0);
+    for (const name of ['Add to timeline', 'Replace media…', 'Remove (and its clips)'])
+      await expect(entry(b, name)).toHaveAttribute('aria-description', why);
+    expect((await offered()).filter((name) => !/proxy/.test(name))).toEqual(['Open in source monitor']);
+    await entry(b, 'Remove (and its clips)').click({ force: true });
+    await expect(b.getByRole('menu')).toHaveCount(1);
+    await b.keyboard.press('Escape');
     expect(await said(b, 'Removed')).toEqual([]);
     await expect(b.locator('.pool .asset')).toHaveCount(2);
     await menuOf(b, 'Compound 1');
-    await expect.poll(() => entries(b)).toEqual(['Open']);
+    await expect(entry(b, 'Duplicate')).toHaveAttribute('aria-description', why);
+    expect(await offered()).toEqual(['Open']);
     await entry(b, 'Open').click();
     await expect.poll(async () => (await where(b)).looking).toBe(seq);
     await expect.poll(() => crumbs(b)).toEqual(['Main timeline', 'Compound 1']);

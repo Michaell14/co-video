@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { importFixtures, markRange, newProject, noReloads, trackErrors } from './helpers';
+import { importFixtures, markRange, newProject, noReloads, submenu, trackErrors } from './helpers';
 import { shot } from './people';
 
 /**
@@ -455,7 +455,10 @@ test.describe('a gap', () => {
     const [first, , last] = await idsOf(page, 'video');
     const clip = (id: string) => page.locator(`.clip[data-clip="${id}"]`);
     // The lanes are one stop, a Tab after the last button of the track headers.
-    await page.getByRole('button', { name: 'Lock track' }).last().focus();
+    await page
+      .getByRole('button', { name: /^Lock, / })
+      .last()
+      .focus();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Home');
     await expect(clip(first)).toBeFocused();
@@ -635,7 +638,7 @@ test.describe('the files of the pool', () => {
     await expect(sort).toHaveAccessibleName('Sort media: Newest import first');
     await sort.focus();
     await page.keyboard.press('Enter');
-    await page.getByRole('menuitem', { name: 'Longest first' }).click();
+    await page.getByRole('menuitemradio', { name: 'Longest first' }).click();
     await expect(sort).toHaveAccessibleName('Sort media: Longest first');
     expect((await listed(page))[0]).toBe('testsrc-long.mp4');
     // Several are added as they are shown, in whatever order they were clicked.
@@ -648,7 +651,7 @@ test.describe('the files of the pool', () => {
     await page.reload();
     await expect(sort).toHaveAccessibleName('Sort media: Longest first');
     await sort.click();
-    await page.getByRole('menuitem', { name: 'Name' }).click();
+    await page.getByRole('menuitemradio', { name: 'Name' }).click();
     expect((await listed(page)).slice(0, 4)).toEqual(['green.png', 'green.png', 'large.mp4', 'red.webm']);
   });
 });
@@ -696,10 +699,11 @@ test.describe('paste attributes', () => {
     expect(await clip(page, two)).toMatchObject({ flipH: true, mask: null, keyframes: {} });
     // The choice is what the short way takes from now on, and the menu names it.
     await page.locator(`.clip[data-clip="${one}"]`).click({ button: 'right', position: { x: 30, y: 20 } });
-    await page.getByRole('menuitem', { name: 'Attributes…' }).click();
+    await submenu(page, 'Attributes');
     await expect(
       page.getByRole('menuitem', { name: /^Grade, look, effects, transform and sound/ }),
     ).toBeVisible();
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     // Nothing chosen, nothing to paste.
     await select(page, [one]);
@@ -737,7 +741,7 @@ test.describe('picture and sound that have come apart', () => {
 
     // From the menu of the clip: that clip moves, the other stays.
     await page.locator(`.clip[data-clip="${sound}"]`).click({ button: 'right', position: { x: 60, y: 20 } });
-    await page.getByRole('menuitem', { name: 'Move into sync' }).click();
+    await (await submenu(page, 'Out of sync')).getByRole('menuitem', { name: 'Move into sync' }).click();
     expect((await clip(page, sound)).start).toBe(0);
     expect((await clip(page, picture)).start).toBe(0);
     await expect(chip(sound)).toHaveCount(0);

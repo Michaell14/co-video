@@ -9,7 +9,16 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chooserOnKey, clips, FIXTURES, importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import {
+  chooserOnKey,
+  clips,
+  dockTab,
+  FIXTURES,
+  importFixtures,
+  newProject,
+  noReloads,
+  trackErrors,
+} from './helpers';
 import { localProject } from './compound-stage';
 import {
   addTitle,
@@ -122,7 +131,7 @@ test.describe('the row of a first project', () => {
     expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
     const place = () =>
       page.evaluate(() =>
-        ['.guiderow', '.work__top', '.panel--timeline'].map((s) => {
+        ['.guiderow', '.work__grid', '.panel--timeline'].map((s) => {
           const { top, height } = document.querySelector(s)!.getBoundingClientRect();
           return [Math.round(top), Math.round(height)];
         }),
@@ -306,7 +315,7 @@ test.describe('the row of a first project', () => {
     await expect(row(page)).toHaveCount(0);
 
     await newProject(page);
-    await expect(page.locator('.work__top')).toBeVisible();
+    await expect(page.locator('.work__grid')).toBeVisible();
     await expect(row(page)).toHaveCount(0);
   });
 
@@ -349,6 +358,16 @@ test.describe('somebody who comes through a link', () => {
       );
       await expect(joined(theirs)).toContainText(`You are in Holiday film, shared by Mia. ${may}`);
       expect(await theirs.evaluate(() => document.activeElement === document.body)).toBe(true);
+      // What it says and asks takes one line, and on a phone the name, the button and the link share one.
+      await theirs.setViewportSize({ width: 1024, height: 600 });
+      await expect.poll(async () => (await joined(theirs).boundingBox())!.height).toBeLessThanOrEqual(36);
+      for (const width of [390, 360]) {
+        await theirs.setViewportSize({ width, height: 640 });
+        await expect.poll(async () => (await joined(theirs).boundingBox())!.height).toBeLessThanOrEqual(75);
+        const link = (await joined(theirs).getByRole('button', { name: 'See how it works' }).boundingBox())!;
+        expect(link.x + link.width).toBeLessThanOrEqual(width);
+      }
+      await theirs.setViewportSize({ width: 1440, height: 900 });
       await joined(theirs).getByRole('button', { name: 'See how it works' }).click();
       await expect(guide(theirs).getByRole('tab', { name: first, selected: true })).toBeVisible();
       await theirs.keyboard.press('Escape');
@@ -363,7 +382,7 @@ test.describe('somebody who comes through a link', () => {
       await expect(joined(theirs)).toHaveCount(0);
       await expect(page.locator('.topbar').getByRole('button', { name: `Follow Ben ${role}` })).toBeVisible();
       await theirs.reload();
-      await expect(theirs.locator('.work__top')).toBeVisible();
+      await expect(theirs.locator('.work__grid')).toBeVisible();
       await connected(theirs);
       await expect(joined(theirs)).toHaveCount(0);
       await theirs.context().close();
@@ -526,21 +545,25 @@ test.describe('the guide', () => {
     expect(timeline.y + timeline.height / 2).toBeGreaterThan(650 / 2);
     const lanes = (await page.locator('.tl__lanes').boundingBox())!;
     const lane = async (name: string): Promise<number> => {
-      const head = (await page.locator('.tl__headers').getByText(name, { exact: true }).boundingBox())!;
-      return head.y + head.height / 2;
+      const head = page.locator('.tl__headers').getByText(name, { exact: true });
+      // Four tracks are higher than a timeline is in a small window: they are scrolled to, as by hand.
+      await head.scrollIntoViewIfNeeded();
+      const { y, height } = (await head.boundingBox())!;
+      return y + height / 2;
     };
     const drag = async (name: string, track: string): Promise<void> => {
+      const y = await lane(track);
       const picture = page.locator('.asset', { hasText: name }).locator('.asset__thumb');
       await picture.scrollIntoViewIfNeeded();
       const card = (await picture.boundingBox())!;
       await page.mouse.move(card.x + 40, card.y + 30);
       await page.mouse.down();
       await page.mouse.move(card.x + 50, card.y + 60, { steps: 4 });
-      await page.mouse.move(lanes.x + 3, await lane(track), { steps: 6 });
+      await page.mouse.move(lanes.x + 3, y, { steps: 6 });
       await page.mouse.up();
     };
     says(
-      'Point at a file and press the + in its corner: it goes to the green line, and the next one behind it.',
+      'Point at a file and press the + in its corner: it goes to the green line (the playhead), and the next one behind it.',
     );
     const add = async (name: string): Promise<void> => {
       await page.locator('.asset', { hasText: name }).hover();
@@ -724,7 +747,9 @@ test.describe('the guide', () => {
     await copy.click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('#/p/');
     const friend = await guest(browser, await page.evaluate(() => navigator.clipboard.readText()));
-    says('They open it on a computer, in Chrome or Edge. They install nothing and need no account.');
+    says(
+      'They open it in Chrome or Edge on a computer, or on a phone to watch and comment. They install nothing and need no account.',
+    );
     await expect(friend.locator('.tl')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -760,11 +785,11 @@ test.describe('the guide', () => {
       'Theirs',
     );
 
-    says('To say something about a moment, press the speech bubble at the top right and write a comment.');
-    await page.locator('.topbar').getByRole('button', { name: 'Comments' }).click();
+    says('To say something about a moment, open Comments on the right and write what you think.');
+    await dockTab(page, 'Comments').click();
     await page.getByRole('textbox', { name: 'Comment at the playhead' }).fill('Too long?');
     await page.keyboard.press('Enter');
-    await friend.locator('.topbar').getByRole('button', { name: 'Comments' }).click();
+    await dockTab(friend, 'Comments').click();
     await expect(friend.getByText('Too long?')).toBeVisible();
     expect(says.left()).toBe('');
     await friend.context().close();
@@ -837,7 +862,9 @@ test.describe('the guide', () => {
 
     says('The link decides what you may do: change everything, write comments, or only watch.');
     says('To be allowed more, ask for another link.');
-    says('Got the link on your phone? Send yourself the message it came in.');
+    says(
+      'Got the link on your phone? Open it there to watch and write comments. For editing with everything there is, send yourself the message it came in and open the link on a computer.',
+    );
     says(
       'Do not copy the address at the top of the page once the project is open: the part that lets you in has been taken out of it.',
     );
@@ -909,7 +936,7 @@ test.describe('the guide', () => {
     // Whoever opens a file has edited before.
     await expect(row(other)).toHaveCount(0);
     says(
-      'Where a video is missing, right-click it in the list on the left, press Relink media… and choose the file.',
+      'Where a video is missing, right-click it in the library on the left, press Relink media… and choose the file.',
     );
     const card = other.locator('.asset', { hasText: 'red.webm' });
     await expect(card).toHaveAttribute('data-offline', 'true');
@@ -1038,7 +1065,9 @@ test.describe('the editor without a server of its own', () => {
     // It is another project from now on, and the first steps are the same.
     expect(await idOf(page)).not.toBe(alone);
     expect(await ticked(page)).toBe('xx....');
-    says('They open it on a computer, in Chrome or Edge. They install nothing and need no account.');
+    says(
+      'They open it in Chrome or Edge on a computer, or on a phone to watch and comment. They install nothing and need no account.',
+    );
     const { page: friend } = await person(browser);
     await friend.goto(await invite(page));
     await connected(friend);

@@ -5,7 +5,9 @@
  * a small window on a computer.
  */
 export const isPhone = (): boolean =>
-  matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
+  typeof matchMedia === 'function' &&
+  matchMedia('(pointer: coarse)').matches &&
+  Math.min(screen.width, screen.height) < 600;
 
 export type BrowserKind = 'chromium' | 'firefox' | 'safari' | 'other';
 

@@ -12,6 +12,7 @@ import {
 import { usePlayer, useProject, useSession } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { crackles, hasSound, isFresh, loudnessOf, lufsText, type LoudnessState } from '../../state/loudness';
+import { NO_SOUND } from '../../state/why';
 import { Button, Select } from '../../ui/core';
 import { Row } from '../inspector/controls';
 import { setMaster, useLoudnessNow } from './MasterStrip';
@@ -120,7 +121,7 @@ function LoudnessSection({ readOnly }: { readOnly: boolean }) {
             block
             variant="primary"
             busy={!!running}
-            disabled={!sound}
+            off={!sound && NO_SOUND}
             onClick={() => void cmd.matchLoudness()}
           >
             Make it as loud as {target.as}
@@ -130,7 +131,7 @@ function LoudnessSection({ readOnly }: { readOnly: boolean }) {
         {(running || !fresh) && (
           <Button
             block
-            disabled={!sound}
+            off={!sound && NO_SOUND}
             onClick={() => (running ? session.loudness.cancel() : void cmd.measureLoudness())}
           >
             {running ? 'Cancel' : measured ? 'Measure again' : 'Measure the whole video'}

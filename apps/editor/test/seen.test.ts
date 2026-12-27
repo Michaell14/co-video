@@ -354,7 +354,7 @@ describe('opening a file', () => {
     cmd.openSource(FILE.id);
     expect(useUI.getState().sourceAsset).toBeNull();
     expect(line.playing).toBe(true);
-    expect(toast).toHaveBeenCalledWith('Stop the recording first.', 'info');
+    expect(toast).toHaveBeenCalledWith('Stop the voiceover first.', 'info');
   });
 });
 

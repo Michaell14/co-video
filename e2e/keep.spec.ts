@@ -7,7 +7,7 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
-import { FIXTURES, importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import { dockTab, FIXTURES, importFixtures, newProject, noReloads, trackErrors } from './helpers';
 import { cutWire, joins, mendWire, noticed, owner, watchNotices } from './people';
 
 const toast = (page: Page, text: string) => page.locator('.toast', { hasText: text }).last();
@@ -828,7 +828,7 @@ test.describe('a device that does not do its part', () => {
     await addTitle(page, 'Only in this tab');
     await expect(conn(page)).toHaveText('Not saved on this device');
     const comment = page.getByRole('region', { name: 'Comments', exact: true }).locator('textarea');
-    await page.locator('.topbar').getByRole('button', { name: 'Comments' }).click();
+    await dockTab(page, 'Comments').click();
     await comment.fill('Half a comment');
     isThere = true;
     await other.evaluate(async () => {
@@ -840,8 +840,7 @@ test.describe('a device that does not do its part', () => {
     for (const tab of [page, other])
       await expect.poll(() => titles(tab)).toEqual(['Only in this tab', 'Stored']);
     // What was being written goes along as well.
-    if (!(await comment.isVisible()))
-      await page.locator('.topbar').getByRole('button', { name: 'Comments' }).click();
+    if (!(await comment.isVisible())) await dockTab(page, 'Comments').click();
     await expect(comment).toHaveValue('Half a comment');
   });
 
@@ -1223,7 +1222,7 @@ test.describe('files that go away', () => {
         'Media offline: shot.png can no longer be read',
       );
       // Its card, its clip and the source monitor say the same of it.
-      const lost = 'Media offline: its file can no longer be read. Relink it in the media pool';
+      const lost = 'Media offline: its file can no longer be read. Relink it in the library';
       await expect(page.locator('.asset').getByLabel(lost)).toBeVisible();
       await expect(page.locator('.insp__trouble')).toHaveText(lost);
       await page.locator('.asset').dblclick();
@@ -1387,7 +1386,7 @@ test.describe('files that go away', () => {
     }
     await expect(guest.locator('.clip')).not.toContainText('Offline');
     // What became of it is said once, and not that it was removed as well.
-    await expect.poll(() => noticed(guest, 'so it is back in the media pool')).toHaveLength(1);
+    await expect.poll(() => noticed(guest, 'so it is back in the library')).toHaveLength(1);
     expect(await noticed(guest, 'removed')).toEqual([]);
     await guest.context().close();
   });

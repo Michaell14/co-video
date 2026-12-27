@@ -123,7 +123,7 @@ async function show(page: Page, ids: string[]): Promise<void> {
   await select(page, ids);
   const head = inspector(page).locator('.section__head', { hasText: 'Speed' });
   if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
-  await speed(page).getByText('Duration').scrollIntoViewIfNeeded();
+  await speed(page).getByText('Length at this speed').scrollIntoViewIfNeeded();
 }
 
 interface Spot {
@@ -211,6 +211,16 @@ test.beforeEach(async ({ context }) => {
   await context.routeWebSocket(/\/\?token=/, () => {});
 });
 
+/** The least that a panel can have is what a small window gives it: the splitter of the inspector there. */
+async function inSmallWindow(page: Page): Promise<{ splitter: Locator; narrowest: number }> {
+  const splitter = page.getByRole('separator', { name: 'Inspector width' });
+  const least = async () => Number(await splitter.getAttribute('aria-valuemin'));
+  const before = await least();
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await expect.poll(least).toBeLessThan(before);
+  return { splitter, narrowest: await least() };
+}
+
 test.describe('the ramp chips', () => {
   test('put a clip on a shape, take it off again and make it ready for points', async ({ page }) => {
     await sample(page);
@@ -252,7 +262,7 @@ test.describe('the ramp chips', () => {
     const mean = Math.round(meanSpeed(byCommand, await project(page)) * 100);
     expect(mean).toBeGreaterThan(400);
     const slider = speed(page).getByRole('slider', { name: 'Speed', exact: true });
-    await expect(slider).toHaveAttribute('aria-valuetext', `${mean}% on average`);
+    await expect(slider).toHaveAttribute('aria-valuetext', `${mean} percent on average`);
     await expect(speed(page).getByRole('textbox', { name: 'Speed', exact: true })).toHaveValue(String(mean));
     expect(await slider.evaluate((el) => !!el.closest('[inert]'))).toBe(true);
     expect(
@@ -269,7 +279,7 @@ test.describe('the ramp chips', () => {
     await expect(plot(page)).toHaveCount(0);
     await expect(chip(page, 'None')).toHaveAttribute('aria-pressed', 'true');
     expect(await slider.evaluate((el) => !!el.closest('[inert]'))).toBe(false);
-    await expect(slider).toHaveAttribute('aria-valuetext', '100%');
+    await expect(slider).toHaveAttribute('aria-valuetext', '100 percent');
     expect(await undoDepth(page)).toBe(depth + 2);
     // Each click was one step, and undone the clip is the one it was, to the letter.
     await undo(page);
@@ -358,7 +368,7 @@ test.describe('the ramp chips', () => {
     await show(page, [dusk.id]);
     const presets = ['0.25×', '0.5×', '1×', '2×', '4×'];
     const boxes = async () => {
-      await speed(page).getByText('Duration').scrollIntoViewIfNeeded();
+      await speed(page).getByText('Length at this speed').scrollIntoViewIfNeeded();
       const panel = (await inspector(page).boundingBox())!;
       const chips = await Promise.all(presets.map(async (name) => (await chip(page, name).boundingBox())!));
       return { panel, chips };
@@ -367,8 +377,7 @@ test.describe('the ramp chips', () => {
     const usual = await boxes();
     expect(new Set(usual.chips.map((box) => box.y)).size).toBe(1);
 
-    const splitter = page.getByRole('separator', { name: 'Inspector width' });
-    const narrowest = Number(await splitter.getAttribute('aria-valuemin'));
+    const { splitter, narrowest } = await inSmallWindow(page);
     await splitter.focus();
     await page.keyboard.press('Home');
     await expect(splitter).toHaveAttribute('aria-valuenow', String(narrowest));
@@ -380,7 +389,8 @@ test.describe('the ramp chips', () => {
       expect(box.x + box.width, presets[i]).toBeLessThanOrEqual(narrow.panel.x + narrow.panel.width);
     }
     expect(new Set(narrow.chips.map((box) => box.y)).size).toBe(2);
-    const four = narrow.chips[4];
+    await chip(page, '4×').scrollIntoViewIfNeeded();
+    const four = (await chip(page, '4×').boundingBox())!;
     await page.mouse.click(four.x + four.width / 2, four.y + four.height / 2);
     expect(await clip(page, dusk.id)).toMatchObject({ speed: 4, duration: 30 });
     await expect(chip(page, '4×')).toHaveAttribute('aria-pressed', 'true');
@@ -437,8 +447,7 @@ test.describe('the ramp chips', () => {
     expect((await clip(page, dusk.id)).mask?.type).toBe('rect');
     await expect.poll(() => thumbOff('Rectangle')).toBeLessThan(1.5);
 
-    const splitter = page.getByRole('separator', { name: 'Inspector width' });
-    const narrowest = Number(await splitter.getAttribute('aria-valuemin'));
+    const { splitter, narrowest } = await inSmallWindow(page);
     await splitter.focus();
     await page.keyboard.press('Home');
     await expect.poll(async () => (await boxes()).panel.width).toBe(narrowest);
@@ -520,8 +529,7 @@ test.describe('the ramp chips', () => {
     expect(Object.keys((await clip(page, dusk.id)).keyframes)).toHaveLength(1);
     expect((await box(amount.locator('.slider'))).width).toBeGreaterThanOrEqual(40);
 
-    const splitter = page.getByRole('separator', { name: 'Inspector width' });
-    const narrowest = Number(await splitter.getAttribute('aria-valuemin'));
+    const { splitter, narrowest } = await inSmallWindow(page);
     await splitter.focus();
     await page.keyboard.press('Home');
     await expect.poll(async () => (await box(panel)).width).toBe(narrowest);
@@ -573,7 +581,7 @@ test.describe('the ramp graph by pointer', () => {
   test('a drag of a point is one step, measured from where it began', async ({ page }) => {
     await sample(page);
     const aurora = await named(page, 'aurora.mp4');
-    const title = await named(page, 'Text');
+    const title = await named(page, 'Title');
     await show(page, [aurora.id]);
     await chip(page, 'Bullet').click();
     const bullet = await clip(page, aurora.id);

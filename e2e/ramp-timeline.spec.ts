@@ -6,7 +6,7 @@ import {
   type Clip,
   type Project,
 } from '../packages/core/src/index';
-import { importFixtures, lanesDrawn, newProject, noReloads } from './helpers';
+import { importFixtures, lanesDrawn, menuEntry, newProject, noReloads, submenu } from './helpers';
 
 /**
  * Speed ramps as the timeline shows them: the chip and the read-out of a clip on a ramp, what its
@@ -82,7 +82,7 @@ const clipEl = (page: Page, id: string): Locator => page.locator(`.clip[data-cli
 const speedChip = (page: Page, id: string): Locator =>
   clipEl(page, id).locator('.clip__chip', { has: page.locator('.lucide-gauge') });
 
-const menuItem = (page: Page, name: string): Locator => page.getByRole('menuitem', { name, exact: true });
+const menuItem = (page: Page, name: string): Locator => menuEntry(page, new RegExp(`^${name}(?![\\w%])`));
 
 /** Open the menu of a clip, as a right-click on it does. */
 async function openMenu(page: Page, id: string): Promise<void> {
@@ -90,23 +90,27 @@ async function openMenu(page: Page, id: string): Promise<void> {
   await expect(page.getByRole('menu')).toBeVisible();
 }
 
-/** Open the menu of a clip and, from it, the list of ramps. */
-async function openRamps(page: Page, id: string): Promise<void> {
+/** Open the menu of a clip and, from it, the one of its speed, which has the ramps. */
+async function openSpeed(page: Page, id: string): Promise<void> {
   await openMenu(page, id);
-  await menuItem(page, 'Speed ramp…').click();
-  await expect(menuItem(page, 'Add point at playhead')).toBeVisible();
+  await submenu(page, 'Speed');
 }
 
-/** What the open menu offers, and which of its entries are checked. */
+/** What the menu that was opened last offers, and which of its entries are checked. */
 const menu = (page: Page): Promise<{ labels: string[]; checked: string[] }> =>
-  page.locator('[role="menu"] .menu-item').evaluateAll((items) => {
-    const label = (item: Element): string => item.querySelector('.menu-item__label')!.textContent!;
-    return {
-      labels: items.map(label),
-      checked: items.filter((item) => item.querySelector('.menu-item__check svg')).map(label),
-    };
-  });
+  page
+    .locator('[role="menu"]')
+    .last()
+    .locator('.menu-item')
+    .evaluateAll((items) => {
+      const label = (item: Element): string => item.querySelector('.menu-item__label')!.textContent!;
+      return {
+        labels: items.map(label),
+        checked: items.filter((item) => item.querySelector('.menu-item__check svg')).map(label),
+      };
+    });
 
+const SPEEDS = ['25%', '50%', '100%', '200%', '400%'];
 const SHAPES = ['Ramp up', 'Ramp down', 'Montage', 'Hero', 'Bullet', 'Flash in', 'Flash out'];
 
 /**
@@ -341,40 +345,34 @@ test.describe('speed ramps on the timeline', () => {
     expect(plain.ramp).toBeNull();
     await select(page, []);
     const depth = await undoDepth(page);
-    await openRamps(page, dusk);
+    await openSpeed(page, dusk);
     expect(await menu(page)).toEqual({
-      labels: ['None', ...SHAPES, 'Add point at playhead'],
-      checked: ['None'],
+      labels: [...SPEEDS, 'None', ...SHAPES, 'Add point at playhead', 'Reverse', 'Freeze frame at playhead'],
+      checked: ['100%', 'None'],
     });
     await menuItem(page, 'Bullet').click();
     expect(await clip(page, dusk)).toEqual(byCommand);
     expect(await undoDepth(page)).toBe(depth + 1);
-    await openRamps(page, dusk);
+    await openSpeed(page, dusk);
     expect((await menu(page)).checked).toEqual(['Bullet']);
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('menu')).toHaveCount(0);
 
     // Turned round, the clip keeps its ramp, its length and its place in the file.
-    await openMenu(page, dusk);
-    await expect(menuItem(page, 'Play forwards')).toHaveCount(0);
     await menuItem(page, 'Reverse').click();
+    await expect(page.getByRole('menu')).toHaveCount(0);
     const turned = await clip(page, dusk);
     expect(turned.ramp).toEqual(byCommand.ramp);
     expect(turned).toEqual({ ...byCommand, reverse: true });
     expect(await undoDepth(page)).toBe(depth + 2);
     await expect(speedChip(page, dusk)).toHaveText('−Ramp');
     // The shape is the one seen in play order, which is still Bullet: it is the same from either end.
-    await openRamps(page, dusk);
-    expect((await menu(page)).checked).toEqual(['Bullet']);
-    await page.keyboard.press('Escape');
-    await openMenu(page, dusk);
-    await expect(menuItem(page, 'Reverse')).toHaveCount(0);
-    await menuItem(page, 'Play forwards').click();
+    await openSpeed(page, dusk);
+    expect((await menu(page)).checked).toEqual(['Bullet', 'Reverse']);
+    await menuItem(page, 'Reverse').click();
     expect(await clip(page, dusk)).toEqual(byCommand);
 
     // A point is added where the playhead shows the clip, on the curve as it runs.
     await seek(page, 6);
-    await openRamps(page, dusk);
+    await openSpeed(page, dusk);
     await menuItem(page, 'Add point at playhead').click();
     const pointed = await clip(page, dusk);
     expect(pointed.ramp).toHaveLength(6);
@@ -382,7 +380,7 @@ test.describe('speed ramps on the timeline', () => {
     expect(pointed.ramp!.map((q) => q.m)).toContain(shown);
     expect(await undoDepth(page)).toBe(depth + 4);
     // A ramp shaped by hand is none of the ready-made ones.
-    await openRamps(page, dusk);
+    await openSpeed(page, dusk);
     expect((await menu(page)).checked).toEqual([]);
 
     // "None" takes the clip off its ramp: back to its one speed, over the stretch it played.
@@ -395,8 +393,8 @@ test.describe('speed ramps on the timeline', () => {
       reverse: false,
       duration: plain.duration,
     });
-    await openRamps(page, dusk);
-    expect((await menu(page)).checked).toEqual(['None']);
+    await openSpeed(page, dusk);
+    expect((await menu(page)).checked).toEqual(['100%', 'None']);
     await menuItem(page, 'Ramp up').click();
     const end = Math.round(sourceTimeAt(off, off.duration, await project(page)) * 1e6) / 1e6;
     expect((await clip(page, dusk)).ramp).toEqual([
@@ -405,8 +403,8 @@ test.describe('speed ramps on the timeline', () => {
     ]);
 
     // One speed from the menu takes a ramped clip off its ramp, as the presets do.
-    await openMenu(page, dusk);
-    await menuItem(page, 'Speed: 100%').click();
+    await openSpeed(page, dusk);
+    await menuItem(page, '100%').click();
     expect(await clip(page, dusk)).toMatchObject({ ramp: null, speed: 1, sourceIn: 0 });
     await expect(speedChip(page, dusk)).toHaveCount(0);
   });
@@ -426,7 +424,7 @@ test.describe('speed ramps on the timeline', () => {
     await seek(page, found.clips[aurora].start + 75);
     const depth = await undoDepth(page);
 
-    await openRamps(page, aurora);
+    await openSpeed(page, aurora);
     await menuItem(page, 'Add point at playhead').click();
     const pointed = await project(page);
     const shown = Math.round(sourceTimeAt(found.clips[aurora], 75, found) * 1e6) / 1e6;
@@ -440,7 +438,7 @@ test.describe('speed ramps on the timeline', () => {
     expect(await page.evaluate(() => (window as any).tandem.ui.getState().selection)).toEqual([dusk, aurora]);
 
     // The menu of the other clip adds to that one: the playhead is not on it, so in its widest gap.
-    await openRamps(page, dusk);
+    await openSpeed(page, dusk);
     await menuItem(page, 'Add point at playhead').click();
     const both = await project(page);
     expect(both.clips[dusk].ramp).toHaveLength(7);
@@ -458,32 +456,34 @@ test.describe('speed ramps on the timeline', () => {
     const [title] = await idsOf(page, 'text');
 
     // Sound has the switch, off for sound nobody has retimed.
-    await openMenu(page, music);
-    const sound = await menu(page);
-    expect(sound.labels).toEqual(expect.arrayContaining(['Reverse', 'Speed ramp…', 'Keep pitch']));
-    expect(sound.labels.indexOf('Speed ramp…')).toBe(sound.labels.indexOf('Speed: 200%') + 1);
-    expect(sound.labels.indexOf('Keep pitch')).toBe(sound.labels.indexOf('Speed ramp…') + 1);
-    expect(sound.checked).toEqual([]);
+    await openSpeed(page, music);
+    expect((await menu(page)).labels).toEqual([
+      ...SPEEDS,
+      'None',
+      ...SHAPES,
+      'Add point at playhead',
+      'Reverse',
+      'Keep pitch',
+    ]);
+    expect((await menu(page)).checked).toEqual(['100%', 'None']);
     await menuItem(page, 'Keep pitch').click();
     expect((await clip(page, music)).keepPitch).toBe(true);
-    await openMenu(page, music);
-    expect((await menu(page)).checked).toEqual(['Keep pitch']);
+    await openSpeed(page, music);
+    expect((await menu(page)).checked).toEqual(['100%', 'None', 'Keep pitch']);
     await menuItem(page, 'Keep pitch').click();
     expect((await clip(page, music)).keepPitch).toBe(false);
-    await openMenu(page, music);
-    expect((await menu(page)).checked).toEqual([]);
+    await openSpeed(page, music);
+    expect((await menu(page)).checked).toEqual(['100%', 'None']);
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
 
     // A picture has the ramps and no switch for a pitch; a title has no speed at all.
-    await openMenu(page, dusk);
-    const picture = (await menu(page)).labels;
-    expect(picture).toEqual(expect.arrayContaining(['Reverse', 'Speed: 100%', 'Speed ramp…']));
-    expect(picture).not.toContain('Keep pitch');
+    await openSpeed(page, dusk);
+    expect((await menu(page)).labels).not.toContain('Keep pitch');
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await openMenu(page, title);
-    const text = (await menu(page)).labels;
-    for (const label of ['Reverse', 'Speed: 100%', 'Speed ramp…', 'Keep pitch'])
-      expect(text).not.toContain(label);
+    expect((await menu(page)).labels).not.toContain('Speed');
     await page.keyboard.press('Escape');
 
     // A frozen frame holds one picture: nothing of it can be ramped.
@@ -492,17 +492,13 @@ test.describe('speed ramps on the timeline', () => {
     await page.evaluate(() => (window as any).tandem.cmd.freezeFrame());
     const frozen = (Object.values((await project(page)).clips) as Clip[]).find((c) => c.freeze)!;
     await openMenu(page, frozen.id);
-    const still = (await menu(page)).labels;
-    for (const label of ['Reverse', 'Speed: 100%', 'Speed ramp…', 'Keep pitch'])
-      expect(still).not.toContain(label);
+    expect((await menu(page)).labels).not.toContain('Speed');
     await page.keyboard.press('Escape');
 
-    // Someone who may only watch finds the entries and cannot choose them.
+    // Someone who may only watch finds the entry and cannot go into it.
     await page.evaluate(() => (window as any).tandem.session.applyRole('viewer'));
     await openMenu(page, music);
-    for (const label of ['Reverse', 'Speed: 100%', 'Speed ramp…', 'Keep pitch']) {
-      await expect(menuItem(page, label)).toBeDisabled();
-    }
+    await expect(menuItem(page, 'Speed')).toBeDisabled();
     await page.keyboard.press('Escape');
   });
 

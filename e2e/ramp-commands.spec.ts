@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { isDeepStrictEqual } from 'node:util';
 import { clipEnd, sourceTimeAt, type Clip, type Project, type RampPoint } from '../packages/core/src/index';
-import { auroraFromTheStart, importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import { auroraFromTheStart, importFixtures, newProject, noReloads, submenu, trackErrors } from './helpers';
 
 /**
  * Speed ramps and the pitch of retimed sound, asked for the way the palette, a menu or a script
@@ -519,7 +519,7 @@ test.describe('speed ramps by command', () => {
       expect(await project(page)).toEqual(ramped);
     }
     await page.locator(`[data-clip="${picture}"]`).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Speed: 200%' }).click();
+    await (await submenu(page, 'Speed')).getByRole('menuitemradio', { name: '200%' }).click();
     await saidTimes(page, SPEED, 3);
     expect(await project(page)).toEqual(ramped);
 
@@ -533,7 +533,7 @@ test.describe('speed ramps by command', () => {
     await setSpeed(page, 2);
     await saidTimes(page, SPEED, 4);
     await page.locator(`[data-clip="${picture}"]`).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Reverse' }).click();
+    await (await submenu(page, 'Speed')).getByRole('menuitemcheckbox', { name: 'Reverse' }).click();
     await saidTimes(page, 'Unlock A1 to turn this clip round: what is linked to it has to follow.', 1);
     expect(await project(page)).toEqual(plain);
     // With it off the clip goes alone.

@@ -119,14 +119,15 @@ import {
   type Player,
 } from '@tandem/engine';
 import { navigate } from '../App';
-import { fitPanels, windowSize } from '../features/editor/layout';
 import { importReports, type Refused } from '../features/library/importReport';
 import { filesLoad, lengthOf, placeAssets, sorted, soundAlone } from '../features/library/pool';
 import { shapeFor } from '../features/library/titles';
+import { isPhone } from '../features/share/device';
 import { keyframeTimes } from '../features/timeline/keyframes';
 import { compoundFit } from '../features/timeline/compoundDrop';
 import { landFiles, type Spot } from '../features/timeline/landing';
 import { slipOf, slippedClip, trimText, whyNoSlip } from '../features/timeline/trimLabel';
+import { leaveFull, toggleFull } from '../features/viewer/fullScreen';
 import { selectedLayers } from '../features/viewer/selectedLayers';
 import { clipMarks, markFile, rememberSource } from '../features/viewer/sourceMarks';
 import { currentSession } from '../session/hooks';
@@ -181,6 +182,7 @@ import { driftOf, syncEdits, type SyncHow } from './inSync';
 import { lookTargets } from './looks';
 import { gaveWayNotice, makeWay, replacedNotice, silentAmong, type Lost } from './makeWay';
 import { endsPair, glanceAtPair, neighboursPair } from './pair';
+import { panelCommands } from './panelCommands';
 import { doubtful, effectNotice, NO_CLIP_FOR_EFFECT, pictureCommands } from './pictureCommands';
 import { patchClips } from './props';
 import { say } from './said';
@@ -225,6 +227,7 @@ import {
   notePlaced,
   onlyCompound,
   openSequences,
+  goToPeer,
   shownBy,
   timelineName,
   usesOf,
@@ -456,6 +459,15 @@ function askedOfCompounds(p: Project, at: number | null = null): boolean {
 function revealImported(assets: readonly Asset[]): void {
   const [newest] = sorted(assets);
   if (newest) ui().set({ revealAsset: { id: newest.id, mark: false } });
+}
+
+/**
+ * Select what was just added, to go on with it. On a phone the library it came from has the place of the
+ * timeline, and gives it back: there it is to be seen.
+ */
+function goOnWith(created: ID[]): void {
+  ui().select(created);
+  if (isPhone()) cmd.showPanel('timeline');
 }
 
 /**
@@ -828,14 +840,6 @@ async function measureClip(s: Session, clip: Clip, p: Project): Promise<Loudness
 }
 
 /**
- * Make room for the side panel a command is about to use. In a window too small for a column of
- * comments they stand in for one of the side panels, and give that column back when it is asked for.
- */
-export function uncover(side: 'left' | 'right'): void {
-  if (fitPanels(ui(), windowSize()).comments === side) ui().set({ commentsOpen: false });
-}
-
-/**
  * Focus the inspector's text field for `clipId` and select what is in it. The inspector draws the
  * field after the selection has changed (and only in an open section), so this looks again over
  * the next few frames and gives up if the selection has moved on by then.
@@ -1022,7 +1026,7 @@ const DROPPED_ELSEWHERE =
 function sayTake({ session: s, left }: Take, placed: boolean, broke: Error | null): void {
   const where = placed ? 'on the timeline' : 'in the library';
   if (left) {
-    const why = broke?.message ?? 'The recording was stopped.';
+    const why = broke?.message ?? 'The voiceover was stopped.';
     toast(`${why} It is ${where} of “${s.store.root().settings.name}”.`, broke ? 'error' : 'info');
   } else if (broke) toast(`${broke.message} What was recorded until then is ${where}.`, 'error');
   else if (placed) sayDone(s, 'Voiceover added to the timeline.');
@@ -1039,7 +1043,7 @@ async function keepTake(t: Take, blob: Blob, broke: Error | null): Promise<void>
   if (!s.canEdit) {
     // Their access changed while they were speaking. What they said is still theirs.
     downloadBlob(file, file.name);
-    toast(`${refusalNotice(s.getMeta())} Your recording was downloaded instead.`, 'error');
+    toast(`${refusalNotice(s.getMeta())} Your voiceover was downloaded instead.`, 'error');
     return;
   }
   const [asset] = await s.importFiles([file]);
@@ -1068,9 +1072,9 @@ function endTake(t: Take, finished: Promise<Blob | null>, broke: Error | null): 
     try {
       const blob = await finished;
       if (blob) await keepTake(t, blob, broke);
-      else toast(`${broke?.message ?? 'The recording ended.'} Nothing was recorded until then.`, 'error');
+      else toast(`${broke?.message ?? 'The voiceover ended.'} Nothing was recorded until then.`, 'error');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'The recording could not be saved.', 'error');
+      toast(err instanceof Error ? err.message : 'The voiceover could not be saved.', 'error');
     }
   })().finally(() => {
     if (endingTake === ending) endingTake = null;
@@ -1081,12 +1085,14 @@ function endTake(t: Take, finished: Promise<Blob | null>, broke: Error | null): 
 export const MEDIA_ACCEPT = 'video/*,audio/*,image/*,.mkv,.mov,.ts,.cube,.srt,.vtt';
 
 export const cmd = {
+  // Which panels are open, and how large they are.
+  ...panelCommands(session, frame),
   // The shape of the picture and what lies over it.
   ...pictureCommands({
     editing,
     session,
     frame,
-    uncover,
+    showPanel: (tab) => cmd.showPanel(tab),
     locked: LOCKED_TRACK,
     sayWithUndo: (text) => {
       cmd.sayWithUndo(text);
@@ -1323,6 +1329,8 @@ export const cmd = {
     if (to !== null) goTo(to);
     else if (!ui().selection.length) toast('Select a clip to step through its keyframes.', 'info');
   },
+  /** The picture that is seen, the film's or that of the open file, on the whole screen and back. */
+  toggleFullScreen: toggleFull,
   toggleLoop(): void {
     const p = seenPlayer();
     if (p) p.setLoop(!p.getState().loop);
@@ -1397,7 +1405,7 @@ export const cmd = {
   openSource(assetId: ID, at?: number): void {
     // What is recorded is spoken over the timeline: that goes on playing, and stays in sight.
     if (ui().recording) {
-      toast('Stop the recording first.', 'info');
+      toast('Stop the voiceover first.', 'info');
       return;
     }
     session()?.player?.pause();
@@ -1451,10 +1459,10 @@ export const cmd = {
     if (!hasMedia(clip)) {
       toast(
         clipId
-          ? 'That clip has no media in the pool.'
+          ? 'That clip has no file in the library.'
           : askedOfCompounds(p, frame())
             ? NO_FILE_OF_ITS_OWN
-            : 'Select a clip to find its media in the pool.',
+            : 'Select a clip to find its file in the library.',
         'info',
       );
       return;
@@ -1462,7 +1470,7 @@ export const cmd = {
     // Only the colour workspace has no library; the audio one keeps its mixer.
     const workspace = ui().workspace === 'color' ? 'edit' : ui().workspace;
     ui().set({ workspace, libraryTab: 'media', revealAsset: { id: clip.assetId, mark: true } });
-    uncover('left');
+    cmd.showPanel('library');
   },
 
   // ─────────────────────────────────────────────────────────── selection ──
@@ -1509,8 +1517,9 @@ export const cmd = {
     ui().select(effectiveSelection(p, [to.id]), extend);
     revealFrame(to.start);
   },
+  /** Escape. A picture that has the page to itself gives it back first, as the browser gives back the screen. */
   deselect(): void {
-    ui().clearSelection();
+    if (!leaveFull()) ui().clearSelection();
   },
   setTool(tool: Tool): void {
     // The blade and the slip tool do nothing but edit: without the access to, asking for one is
@@ -1574,7 +1583,7 @@ export const cmd = {
       const r = splitClips(p, ids, f);
       if (r.edits.length) s.store.commit(r.edits);
       else if (!allLocked(p, Object.keys(p.clips).filter(under)))
-        toast('There is nothing to cut at the green line.', 'info');
+        toast('There is nothing to cut at the playhead.', 'info');
     });
   },
   delete(ripple = false): void {
@@ -2121,7 +2130,7 @@ export const cmd = {
       const working = before.length ? applyPreview(p, before) : p;
       const r = addAssetToTimeline(working, asset, { frame: at, ...opts, videoTrackId, audioTrackId });
       commitEdits(s, room ? withMarkers(p, room, r.edits) : [...before, ...r.edits]);
-      ui().select(r.created);
+      goOnWith(r.created);
       if (under) sayUnder([asset]);
       else if (opts.frame === undefined) cmd.seek(endOf(s.store.get(), r.created));
       // One word at a time about the first picture: the shape is a question, where it lies can be seen.
@@ -2143,7 +2152,7 @@ export const cmd = {
       const asset = p.assets[ui().sourceAsset ?? ''];
       if (!asset) {
         toast(
-          'Nothing is open in the source monitor. Double-click a file in the media pool to open it there.',
+          'Nothing is open in the source monitor. Double-click a file in the library to open it there.',
           'info',
         );
         return;
@@ -2224,14 +2233,13 @@ export const cmd = {
   selectAdded(before: Project, created: ID[]): void {
     const { clips } = session()?.store.get() ?? before;
     const files = new Set(created.map((id) => clips[id]?.linkId ?? id));
-    if (files.size > 1 && !Object.keys(before.clips).length) ui().clearSelection();
-    else ui().select(created);
+    goOnWith(files.size > 1 && !Object.keys(before.clips).length ? [] : created);
   },
   addText(text: Partial<TextProps> = {}, init: Partial<Clip> = {}): void {
     editing((s, p) => {
       const r = addGenerator(p, 'text', { frame: frame(), text: suited(p, text), init });
       s.store.commit(r.edits);
-      ui().select(r.created);
+      goOnWith(r.created);
     });
   },
   /**
@@ -2267,11 +2275,12 @@ export const cmd = {
         shown = onShow();
       }
       ui().set({ selection: [clip.id], selectedTransition: null, workspace: 'edit' });
-      if (shown) {
+      // The keyboard of a phone would lie over the picture that is typed on.
+      if (shown && !isPhone()) {
         ui().set({ typing: { clip: clip.id, at } });
         return;
       }
-      uncover('right');
+      cmd.showPanel('main');
       // The key that asked for the title is still down when the field takes the keyboard, and has
       // done its work: held, it types nothing over the text that is selected there.
       spendKeys();
@@ -2283,21 +2292,21 @@ export const cmd = {
       const size = shape.kind && shape.w === undefined ? shapeFor(shape.kind, frameOf(p)) : {};
       const r = addGenerator(p, 'shape', { frame: frame(), shape: { ...size, ...shape } });
       s.store.commit(r.edits);
-      ui().select(r.created);
+      goOnWith(r.created);
     });
   },
   addSolid(fill = '#1f2937'): void {
     editing((s, p) => {
       const r = addGenerator(p, 'solid', { frame: frame(), shape: { fill } });
       s.store.commit(r.edits);
-      ui().select(r.created);
+      goOnWith(r.created);
     });
   },
   addAdjustment(): void {
     editing((s, p) => {
       const r = addGenerator(p, 'adjustment', { frame: frame() });
       s.store.commit(r.edits);
-      ui().select(r.created);
+      goOnWith(r.created);
     });
   },
   addTrack(kind: 'video' | 'audio'): void {
@@ -2369,8 +2378,8 @@ export const cmd = {
     // Run from the palette there is no switch to look at, so the command says which way it now is.
     toast(
       follow
-        ? 'Comments and markers follow ripple edits.'
-        : 'Comments and markers stay where they are through ripple edits.',
+        ? 'Markers and comments follow ripple edits.'
+        : 'Markers and comments stay where they are through ripple edits.',
     );
   },
 
@@ -2638,11 +2647,19 @@ export const cmd = {
         return;
       }
       s.store.commit([...(to ? to.made : []), ...r.edits]);
-      ui().select(r.created);
+      goOnWith(r.created);
       if (at.frame !== undefined || !r.created.length) return;
       cmd.seek(endOf(s.store.get(), r.created));
       if (after !== null) sayAfter(1, sequenceOf(p, seq)!.name);
     });
+  },
+  /** Go to where somebody else is, once. Whoever was followed until now is not followed any further. */
+  visit(clientId: number): void {
+    const s = session();
+    const peer = s?.peers.get().find((p) => p.clientId === clientId);
+    if (!s || !peer) return;
+    ui().set({ following: null });
+    goToPeer(s, peer);
   },
   /**
    * Follow someone: go where they are and stay with them, on whichever timeline they have open.
@@ -2925,7 +2942,7 @@ export const cmd = {
             ? 'No microphone was found.'
             : err instanceof Error
               ? err.message
-              : 'Could not start recording.',
+              : 'The voiceover could not begin.',
         'error',
       );
       return;
@@ -3170,7 +3187,7 @@ export const cmd = {
     // whichever timeline is open.
     let p = s.store.root();
     if (sequenceEnd(p) > 0) {
-      sayDone(s, 'Sample media added to the pool');
+      sayDone(s, 'Sample files added to the library');
       return;
     }
     leaveSequence(s, ui().seqPath.length);
@@ -3224,6 +3241,8 @@ export const cmd = {
         id: musicClip.id,
         patch: { fadeIn: Math.round(0.5 * fps), fadeOut: Math.round(1.5 * fps), volume: -4 },
       });
+    // Its letters are measured by the height of the film, and an upright one has less room across for them.
+    const wide = p.settings.width / p.settings.height;
     const title = addGenerator(p, 'text', {
       frame: Math.round(0.6 * fps),
       duration: Math.round(3 * fps),
@@ -3231,7 +3250,7 @@ export const cmd = {
       text: {
         ...DEFAULT_TEXT,
         content: 'Edit in tandem',
-        size: 0.13,
+        size: 0.13 * Math.min(1, 0.8 * wide),
         weight: 800,
         letterSpacing: -0.02,
         animIn: { type: 'slideUp', duration: Math.round(0.5 * fps) },
@@ -3247,7 +3266,7 @@ export const cmd = {
     s.store.commit(edits);
     cmd.seek(Math.round(1.5 * fps));
     cmd.zoomFit();
-    sayDone(s, 'Sample project loaded — press Space to play');
+    sayDone(s, isPhone() ? 'Sample project loaded' : 'Sample project loaded — press Space to play');
   },
   /**
    * Captions from a subtitle file, as titles on a track of their own. They are the programme's, and
@@ -3349,7 +3368,7 @@ export const cmd = {
       toast(
         said(
           from === 'everything'
-            ? 'There are no text clips to export.'
+            ? 'There are no titles to export.'
             : `There is no text on ${where} to export.`,
           leftOut,
         ),
@@ -3372,7 +3391,7 @@ export const cmd = {
         from === 'selection'
           ? `Exported ${count(cues.length, 'selected caption')}.`
           : from === 'everything'
-            ? `Exported all ${count(cues.length, 'text clip')}, titles included. To leave titles out, select the captions or keep them on a track named “${CAPTION_TRACK}”.`
+            ? `Exported all ${count(cues.length, 'title')}. To export captions alone, select them or keep them on a track named “${CAPTION_TRACK}”.`
             : `Exported ${count(cues.length, 'caption')} from ${where}.${several}`,
         leftOut,
       ),

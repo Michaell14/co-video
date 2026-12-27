@@ -14,6 +14,7 @@ import {
   describeSelection,
   rampSpeeds,
   spokenTime,
+  trackSays,
 } from '../src/features/timeline/describe';
 import { gapAt } from '../src/state/gaps';
 
@@ -52,6 +53,13 @@ function project(): Project {
     },
   ]);
 }
+
+describe('what a track is called', () => {
+  it('is its place, and the name somebody gave it', () => {
+    expect(trackSays('A2', 'Music')).toBe('A2 Music');
+    expect(trackSays('A2', '')).toBe('A2');
+  });
+});
 
 describe('what the timeline says about clips', () => {
   it('reads a time as minutes, seconds and frames', () => {

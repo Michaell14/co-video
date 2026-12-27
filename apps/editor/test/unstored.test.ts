@@ -64,16 +64,16 @@ describe('files that the device did not take', () => {
   it('are told of by what is the matter with them, and what can be done', () => {
     const two = [file('a.mp4'), file('b.mp4')];
     expect(unstoredNotice([two[0]], 'changed')).toBe(
-      '“a.mp4” was changed while it was being imported, so its copy may be damaged. Choose “Replace media…” from its menu in the media pool.',
+      '“a.mp4” was changed while it was being imported, so its copy may be damaged. Choose “Replace media…” from its menu in the library.',
     );
     expect(unstoredNotice(two, 'changed')).toBe(
-      '“a.mp4” and 1 more file were changed while they were being imported, so their copies may be damaged. Choose “Replace media…” from the menu of each in the media pool.',
+      '“a.mp4” and 1 more file were changed while they were being imported, so their copies may be damaged. Choose “Replace media…” from the menu of each in the library.',
     );
     expect(unstoredNotice([two[0]], 'unreadable')).toBe(
-      '“a.mp4” was changed or moved while it was being imported, so there is no copy of it. Choose “Relink media…” from its menu in the media pool.',
+      '“a.mp4” was changed or moved while it was being imported, so there is no copy of it. Choose “Relink media…” from its menu in the library.',
     );
     expect(unstoredNotice(two, 'unreadable')).toBe(
-      '“a.mp4” and 1 more file were changed or moved while they were being imported, so there is no copy of them. Choose “Relink media…” from the menu of each in the media pool.',
+      '“a.mp4” and 1 more file were changed or moved while they were being imported, so there is no copy of them. Choose “Relink media…” from the menu of each in the library.',
     );
   });
 

@@ -89,7 +89,8 @@ export function Together() {
               computer.
             </li>
             <li>
-              <b>Send the link.</b> Friends open it on a computer, in Chrome or Edge. They install nothing.
+              <b>Send the link.</b> Friends open it in Chrome or Edge on a computer. On a phone they can watch
+              and comment. Nothing is installed.
             </li>
           </ol>
         </div>

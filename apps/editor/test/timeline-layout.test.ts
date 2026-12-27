@@ -5,6 +5,7 @@ import {
   clipWidth,
   GROUP_GAP,
   LANE_GAP,
+  LANES_TAIL,
   layoutLanes,
   tickInterval,
 } from '../src/features/timeline/layout';
@@ -74,6 +75,15 @@ describe('layoutLanes', () => {
     expect(own.lanes[1].track).toBe(project.tracks[a1.id]);
     expect(layoutLanes(project, null)).toEqual(plain);
     expect(layoutLanes(project, {})).toEqual(plain);
+  });
+
+  it('keeps room under the last lane, but does not scroll for the sake of it', () => {
+    const { lanes, height } = layoutLanes(project);
+    const end = lanes[2].top + lanes[2].height + LANE_GAP;
+    expect(height).toBe(end + LANES_TAIL);
+    expect(layoutLanes(project, null, end - 40).height).toBe(end + LANES_TAIL);
+    expect(layoutLanes(project, null, end + 10).height).toBe(end + 10);
+    expect(layoutLanes(project, null, end + 300).height).toBe(end + LANES_TAIL);
   });
 });
 

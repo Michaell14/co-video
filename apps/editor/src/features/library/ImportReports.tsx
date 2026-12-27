@@ -2,7 +2,7 @@ import type { ID } from '@tandem/core';
 import { TriangleAlert, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { IconButton } from '../../ui/core';
-import { handFocus } from '../../ui/layers';
+import { handFocus, useKeepClear } from '../../ui/layers';
 import { importReports, type ImportReport, type ReportGroup } from './importReport';
 import './importReport.css';
 
@@ -38,6 +38,8 @@ const SCROLLS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', '
 
 function Report({ report }: { report: ImportReport }) {
   const { id, title, partly, refused, flawed } = report;
+  const card = useRef<HTMLElement>(null);
+  useKeepClear(card);
   /** Close it, and leave the keyboard on the next one, or where files are added or a project begun. */
   const close = (from: Element) => {
     const find = (what: string) => document.querySelector<HTMLElement>(what);
@@ -49,6 +51,7 @@ function Report({ report }: { report: ImportReport }) {
   };
   return (
     <section
+      ref={card}
       className="report"
       aria-label={title}
       onKeyDown={(e) => {

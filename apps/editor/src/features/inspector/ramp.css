@@ -22,10 +22,6 @@
 }
 
 /* A row whose controls are shown and cannot be worked: it takes up no box of its own. */
-.ramp__still {
-  display: contents;
-}
-
 /*
  * The graph and what belongs to it. The pointer works the whole plot, the room around the box
  * included: a point on the edge of the box is taken hold of from either side of it.

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   clips,
+  dockTab,
   FIXTURES,
   ffprobe,
   hasFfprobe,
@@ -11,6 +12,7 @@ import {
   newProject,
   noReloads,
   trackErrors,
+  submenu,
 } from './helpers';
 
 async function buildEdit(page: import('@playwright/test').Page) {
@@ -752,11 +754,11 @@ test.describe('editing from the keyboard', () => {
 
     // With the switch off the markers stay where they are, and the command says which way it is.
     await fromPalette(page, 'markers follow');
-    await expect(toast(page, 'Comments and markers stay where they are through ripple edits.')).toBeVisible();
+    await expect(toast(page, 'Markers and comments stay where they are through ripple edits.')).toBeVisible();
     await page.keyboard.press('Shift+g');
     expect(await markers(page)).toEqual([120, 250]);
     await fromPalette(page, 'markers follow');
-    await expect(toast(page, 'Comments and markers follow ripple edits.')).toBeVisible();
+    await expect(toast(page, 'Markers and comments follow ripple edits.')).toBeVisible();
     await seek(page, 300);
     await page.keyboard.press('Shift+g');
     await expect(toast(page, 'There is no gap under the playhead to close.')).toBeVisible();
@@ -823,26 +825,26 @@ test.describe('editing from the keyboard', () => {
     // Off: the shots come up, and neither the marker nor the note goes with them.
     await page.locator(`[data-clip="${first}"]`).click();
     await fromPalette(page, 'markers follow');
-    await expect(toast(page, 'Comments and markers stay where they are through ripple edits.')).toBeVisible();
+    await expect(toast(page, 'Markers and comments stay where they are through ripple edits.')).toBeVisible();
     expect(await page.evaluate(() => (window as any).tandem.ui.getState().markersFollow)).toBe(false);
     await rippleOutFirst();
     expect(await markers(page)).toEqual([120, 250]);
     expect(await notes(page)).toEqual({ 'Hold this a beat longer': 250 });
     await expect(card.locator('.comment__tc')).toHaveText('00:00:08:10');
-    await expect(pin).toHaveAttribute('aria-label', / at 00:00:08:10$/);
+    await expect(pin).toHaveAttribute('aria-label', / at 00:00:08:10: Hold this a beat longer$/);
     await page.keyboard.press('Control+z');
     expect(await rows(page)).toEqual(SAMPLE);
     expect(await notes(page)).toEqual({ 'Hold this a beat longer': 250 });
 
     // On again, found in the palette by the words for either: both follow, and return together.
-    await fromPalette(page, 'comments and markers');
-    await expect(toast(page, 'Comments and markers follow ripple edits.')).toBeVisible();
+    await fromPalette(page, 'markers and comments');
+    await expect(toast(page, 'Markers and comments follow ripple edits.')).toBeVisible();
     expect(await page.evaluate(() => (window as any).tandem.ui.getState().markersFollow)).toBe(true);
     await rippleOutFirst();
     expect(await markers(page)).toEqual([0, 130]);
     expect(await notes(page)).toEqual({ 'Hold this a beat longer': 130 });
     await expect(card.locator('.comment__tc')).toHaveText('00:00:04:10');
-    await expect(pin).toHaveAttribute('aria-label', / at 00:00:04:10$/);
+    await expect(pin).toHaveAttribute('aria-label', / at 00:00:04:10: Hold this a beat longer$/);
     await page.keyboard.press('Control+z');
     expect(await rows(page)).toEqual(SAMPLE);
     expect(await markers(page)).toEqual([120, 250]);
@@ -855,8 +857,7 @@ test.describe('editing from the keyboard', () => {
   }) => {
     await sampleProject(page);
     await pinNote(page, 250, 'Hold this a beat longer');
-    // In a window of this width the comments stand where the inspector does.
-    await page.getByRole('button', { name: 'Close comments' }).click();
+    await dockTab(page, 'Inspector').click();
     const [, second, third] = await idsOf(page, 'video');
     await page.locator(`[data-clip="${second}"]`).click();
     await page.keyboard.press('r');
@@ -906,7 +907,7 @@ test.describe('editing from the keyboard', () => {
   }) => {
     await sampleProject(page);
     await pinNote(page, 250, 'Hold this a beat longer');
-    await page.getByRole('button', { name: 'Close comments' }).click();
+    await dockTab(page, 'Inspector').click();
     const [, second, third] = await idsOf(page, 'video');
     await page.locator(`[data-clip="${second}"]`).click();
     await page.keyboard.press('r');
@@ -1008,7 +1009,7 @@ test.describe('editing from the keyboard', () => {
       await page.keyboard.press('Shift+v');
       stops.push(await selected(page));
     }
-    expect(stops).toEqual([['Text@18'], ['dusk.mp4@0'], ['pulse.ogg@0'], ['Text@18']]);
+    expect(stops).toEqual([['Title@18'], ['dusk.mp4@0'], ['pulse.ogg@0'], ['Title@18']]);
 
     // X marks what is selected; with nothing selected, the clip that is seen under the playhead.
     await page.keyboard.press('x');
@@ -1263,7 +1264,7 @@ test.describe('editing from the keyboard', () => {
     const [first] = await idsOf(page, 'video');
     const slow = async () => {
       await page.locator(`[data-clip="${first}"]`).click({ button: 'right' });
-      await page.getByRole('menuitem', { name: 'Speed: 50%' }).click();
+      await (await submenu(page, 'Speed')).getByRole('menuitemradio', { name: '50%', exact: true }).click();
     };
     const roomy = { A1: ['0-360'], V1: ['0-240', '240-360', '360-480'], V2: ['18-108'] };
 
@@ -1292,11 +1293,11 @@ test.describe('editing from the keyboard', () => {
     expect(await clip(page, first)).toMatchObject({ speed: 0.5, duration: 240, sourceIn: 0 });
     expect(await markers(page)).toEqual([240]);
     await page.locator(`[data-clip="${first}"]`).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Speed: 200%' }).click();
+    await (await submenu(page, 'Speed')).getByRole('menuitemradio', { name: '200%', exact: true }).click();
     expect(await rows(page)).toEqual({ A1: ['0-360'], V1: ['0-60', '60-180', '180-300'], V2: ['18-108'] });
     expect(await markers(page)).toEqual([60]);
     await page.locator(`[data-clip="${first}"]`).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Speed: 100%' }).click();
+    await (await submenu(page, 'Speed')).getByRole('menuitemradio', { name: '100%', exact: true }).click();
     expect(await rows(page)).toEqual(SAMPLE);
     expect(await markers(page)).toEqual([120]);
   });
@@ -1325,7 +1326,7 @@ test.describe('editing from the keyboard', () => {
     const [first] = await idsOf(page, 'video');
     const slow = async () => {
       await page.locator(`[data-clip="${first}"]`).click({ button: 'right' });
-      await page.getByRole('menuitem', { name: 'Speed: 50%' }).click();
+      await (await submenu(page, 'Speed')).getByRole('menuitemradio', { name: '50%', exact: true }).click();
     };
 
     await slow();
@@ -1396,7 +1397,7 @@ test.describe('editing from the keyboard', () => {
     expect(await cues(() => page.evaluate(() => (window as any).tandem.cmd.exportSubtitles()))).toHaveLength(
       3,
     );
-    await expect(toast(page, 'Exported all 3 text clips, titles included.')).toBeVisible();
+    await expect(toast(page, 'Exported all 3 titles.')).toBeVisible();
   });
 
   test('Space presses a button the keyboard focused, and plays after a click on one', async ({ page }) => {

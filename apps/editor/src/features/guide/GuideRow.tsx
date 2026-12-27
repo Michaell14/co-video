@@ -2,6 +2,7 @@ import { useSession, useSessionMeta } from '../../session/hooks';
 import { FirstEdit } from './FirstEdit';
 import { Joined } from './Joined';
 import { useOnboarding } from './onboarding';
+import { isPhone } from '../share/device';
 import '../share/share.css';
 import './guide.css';
 
@@ -15,6 +16,8 @@ export function GuideRow() {
   const { shared, role } = useSessionMeta();
   const { first, link } = useOnboarding();
   if (shared && role !== 'owner') return link === 'over' ? null : <Joined role={role} />;
-  if (!first || first === 'over' || first.project !== session.id || !session.canEdit) return null;
+  // The steps are those of a computer.
+  if (isPhone() || !first || first === 'over' || first.project !== session.id || !session.canEdit)
+    return null;
   return <FirstEdit done={first.done} />;
 }

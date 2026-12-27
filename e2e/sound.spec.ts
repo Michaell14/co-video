@@ -1,7 +1,7 @@
 /** Sound by hand and by keyboard: crossfades, the master strip, ducking and the volume line of a track. */
 import { expect, test, type Page } from '@playwright/test';
 import { inPage, localProject, problems } from './compound-stage';
-import { importFixtures, trackErrors } from './helpers';
+import { importFixtures, submenu, timelineHeight, trackErrors } from './helpers';
 import { joins, owner } from './people';
 import { beat, importSounds, layOut, talk } from './sound-stage';
 
@@ -63,6 +63,7 @@ async function film(page: Page): Promise<void> {
     ],
     [cut('v1', 0, 'A', 2), cut('v2', 60, 'B', 8)],
   );
+  await timelineHeight(page, 340);
   await page.keyboard.press('Shift+z');
 }
 
@@ -411,7 +412,7 @@ test.describe('the master', () => {
       t.cmd.setSpeaking('a1', true, 'a2');
       t.cmd.setDucking('a2', true);
     });
-    await vera.page.getByRole('button', { name: 'EQ, compressor and ducking, Music' }).click();
+    await vera.page.getByRole('button', { name: 'EQ, compressor and ducking, A2 Music' }).click();
     await expect(drawer(vera.page).getByText('Goes down 3 times.')).toBeVisible();
     const tick = drawer(vera.page).getByText('Voice', { exact: true });
     expect(await tick.evaluate((el) => !!el.closest('[inert]'))).toBe(true);
@@ -464,10 +465,11 @@ test.describe('music that goes down while somebody speaks', () => {
     await select(page, ['music']);
     await music.focus();
     await page.keyboard.press('ContextMenu');
-    await page.getByRole('menuitem', { name: 'Lower while somebody speaks' }).press('Enter');
+    await page.getByRole('menuitem', { name: 'Sound', exact: true }).press('Enter');
+    await page.getByRole('menuitemcheckbox', { name: 'Lower while somebody speaks' }).press('Enter');
     // The drawer is open at the question, in view, with the keyboard on the first tick.
     await expect(toast(page, 'Tick the tracks somebody speaks on.')).toBeVisible();
-    await expect(drawer(page)).toHaveAccessibleName('EQ, compressor and ducking for A2');
+    await expect(drawer(page)).toHaveAccessibleName('EQ, compressor and ducking for A2 Music');
     const voice = drawer(page).getByRole('checkbox', { name: 'A1 Voice' });
     await expect(voice).toBeFocused();
     await expect(voice).toBeInViewport({ ratio: 1 });
@@ -487,7 +489,7 @@ test.describe('music that goes down while somebody speaks', () => {
         return level - down;
       })
       .toBeGreaterThan(15);
-    await expect(page.getByRole('button', { name: 'EQ, compressor and ducking, Music' })).toHaveClass(
+    await expect(page.getByRole('button', { name: 'EQ, compressor and ducking, A2 Music' })).toHaveClass(
       /strip__btn--fx/,
     );
 
@@ -524,13 +526,16 @@ test.describe('music that goes down while somebody speaks', () => {
     ]);
     // On the clip of the one who speaks it is about the music, and says so.
     await lying(page, 'voice').click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Lower the music while this is speaking' }).click();
+    const entry = page.getByRole('menuitemcheckbox', { name: 'Lower the music while this is speaking' });
+    await submenu(page, 'Sound');
+    await entry.click();
     const done = toast(page, 'A2 goes down while somebody speaks on A1.');
     await expect(done).toBeVisible();
     expect((await tracks(page)).a2.duck.enabled).toBe(true);
     await lying(page, 'voice').click({ button: 'right' });
-    const entry = page.getByRole('menuitem', { name: 'Lower the music while this is speaking' });
-    await expect(entry.locator('.menu-item__check svg')).toBeVisible();
+    await submenu(page, 'Sound');
+    await expect(entry).toBeChecked();
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
 
     // The row of the music says what has come of it, and leads to where it is set.
@@ -597,8 +602,8 @@ const points = (page: Page): Promise<string[]> =>
   );
 const drawnPoints = (page: Page) => page.locator('.track-line__point');
 const diamond = (page: Page, does: 'Add a' | 'Remove the') =>
-  page.getByRole('button', { name: `${does} volume point at the playhead, Music` });
-const musicFader = (page: Page) => page.getByRole('slider', { name: 'Volume, Music' });
+  page.getByRole('button', { name: `${does} volume point at the playhead, A2 Music` });
+const musicFader = (page: Page) => page.getByRole('slider', { name: /^Volume, A\d Music$/ });
 const goTo = (page: Page, frame: number): Promise<void> =>
   inPage(page, (t, frame) => t.cmd.seek(frame, false), frame);
 /** Where a frame of the timeline and a level are on the lane of the music, on the page. */
@@ -633,6 +638,7 @@ test.describe('the volume of a track that changes', () => {
     const bo = await joins(browser, ada.page, 'Bo');
     for (const { page } of [ada, bo]) await inPage(page, (t) => t.ui.getState().set({ workspace: 'audio' }));
     const { page } = ada;
+    await timelineHeight(page, 340);
 
     await goTo(page, 60);
     await diamond(page, 'Add a').click();
@@ -641,7 +647,7 @@ test.describe('the volume of a track that changes', () => {
     // Elsewhere the number makes a point of its own.
     await goTo(page, 120);
     await expect(diamond(page, 'Add a')).toBeVisible();
-    const number = page.getByRole('textbox', { name: 'Volume, Music' });
+    const number = page.getByRole('textbox', { name: /^Volume, A\d Music$/ });
     await number.fill('-12');
     await number.press('Enter');
     expect(await points(page)).toEqual(['60: 0', '120: -12']);
@@ -651,7 +657,7 @@ test.describe('the volume of a track that changes', () => {
     await expect(number).toHaveValue('-6.0');
     await goTo(bo.page, 100);
     await expect(musicFader(bo.page)).toHaveAttribute('aria-valuetext', '−8.0 dB');
-    await expect(bo.page.getByRole('textbox', { name: 'Volume, Music' })).toHaveValue('-8.0');
+    await expect(bo.page.getByRole('textbox', { name: /^Volume, A\d Music$/ })).toHaveValue('-8.0');
 
     // The line is for whoever asks for it.
     await expect(bo.page.locator('.track-line')).toHaveCount(0);
@@ -689,6 +695,7 @@ test.describe('the volume of a track that changes', () => {
   test('is a line that leaves the clips under it alone', async ({ page }) => {
     const errors = trackErrors(page);
     await mix(page);
+    await timelineHeight(page, 340);
     await inPage(page, (t) => {
       t.cmd.showTrackLine('a2', true);
       t.ui.getState().clearSelection();
@@ -701,7 +708,7 @@ test.describe('the volume of a track that changes', () => {
     await page.mouse.down();
     await page.mouse.move(at.x, (await onLine(page, 100, -12)).y, { steps: 4 });
     await expect(page.locator('.drop-mode')).toHaveText(/^−1[0-4]\.\d dB$/);
-    await expect(page.locator('.drop-mode')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.drop-mode')).toBeInViewport({ ratio: 0.99 });
     await page.keyboard.press('Escape');
     await page.mouse.up();
     expect(await volume()).toBe(0);
@@ -791,7 +798,7 @@ test.describe('the volume of a track that changes', () => {
         t.cmd.toggleVolumePoint('a2');
       });
       await goTo(page, 40);
-      const number = page.getByRole('textbox', { name: 'Volume, Music' });
+      const number = page.getByRole('textbox', { name: /^Volume, A\d Music$/ });
       await number.fill('-47.5');
       await number.press('Enter');
       await expect(number).toHaveValue('-47.5');

@@ -47,7 +47,7 @@ import { handFocus } from '../../ui/layers';
 import { describeLength } from '../export/black';
 import { decodeNotice } from '../library/fault';
 import { soundAlone } from '../library/pool';
-import { useCanEdit } from '../timeline/access';
+import { useCanEdit, useWhyNoEdit } from '../timeline/access';
 import { ContextLost, MediaNotice } from './PictureNotice';
 import { Scrubber } from './Scrubber';
 import { markedRange, rememberSource, resumeAt } from './sourceMarks';
@@ -215,7 +215,7 @@ function OpenMonitor({ asset, file }: { asset: Asset; file: Project }) {
  * is lost by.
  */
 function Placing({ asset }: { asset: Asset }) {
-  const editable = useCanEdit();
+  const refused = useWhyNoEdit();
   const { player } = useSessionMeta();
   const selection = useUI((s) => s.selection);
   const range = useSyncExternalStore(
@@ -238,10 +238,10 @@ function Placing({ asset }: { asset: Asset }) {
   const over = useProject((p) => overwriteHint(p, asset, selection, range, first));
   const button = (how: PlacingHow, hint: string) => ({
     size: 'sm' as const,
-    disabled: !editable,
     'aria-description': hint,
     onClick: () => cmd.addFromSource(how),
     ...tip(hint, monitorKeyOf(`source-${how}`), 'top'),
+    off: refused,
   });
   return (
     <div className="source__add">

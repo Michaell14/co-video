@@ -2,15 +2,15 @@ import { History, RotateCcw, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { canEdit, initials, isAlike, USER_COLORS, type VersionInfo } from '@tandem/core';
 
-import { isHosted } from '../../session/api';
 import { usePeers, useServerName, useSession, useSessionMeta } from '../../session/hooks';
 import { typedName } from '../../session/registry';
 import { cannotReach, whyFailed } from '../../session/serverName';
 import { projectOfVersion } from '../../session/whole';
 import { refuseEdit } from '../../state/access';
 import { confirm } from '../../ui/confirm';
-import { Button, Dialog, TextField, tip, toast } from '../../ui/core';
+import { Button, Dialog, offProps, TextField, tip, toast } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
+import { USER_COLOR_NAMES } from './colorNames';
 import { namesIn, othersHere } from './people';
 import './collab.css';
 
@@ -182,10 +182,10 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
       {!meta.shared ? (
         <div className="share__state">
           <History />
-          <b>Versions live on {where.full}</b>
+          <b>Versions are kept of a shared project</b>
           <p>
-            {isHosted() ? 'Share' : 'Publish'} this project to get named versions and automatic snapshots.
-            Meanwhile, “Save project file” in the menu makes a portable backup.
+            Once this project is shared, you can save versions of it by name, and one is saved by itself now
+            and then. Until then, “Save project file” in the menu keeps a copy.
           </p>
         </div>
       ) : (
@@ -233,11 +233,11 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
                       {savedAt(v.createdAt)} {v.author && `· ${v.author}`}
                     </span>
                   </div>
-                  {v.auto && <span className="badge">Auto</span>}
                   {session.canEdit && (
                     <Button
                       size="sm"
                       icon={<RotateCcw />}
+                      aria-label={`Restore “${v.name}”`}
                       busy={restoring === v.id}
                       disabled={saving || deleting !== null || (restoring !== null && restoring !== v.id)}
                       onClick={() => void restore(v)}
@@ -313,26 +313,26 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
             style={{ flex: 1, height: 32 }}
           />
         </div>
-        <div className="swatches">
-          {USER_COLORS.map((c) => {
+        <div className="swatches" role="group" aria-label="Your colour">
+          {USER_COLORS.map((c, i) => {
             const who = c === color ? undefined : takenBy(c);
+            const taken = who && `${who} has this colour`;
             return (
               <button
                 key={c}
-                aria-label={`Colour ${c}`}
+                aria-label={USER_COLOR_NAMES[i] ?? c}
                 aria-pressed={c === color}
-                aria-disabled={!!who}
-                onClick={() => !who && setColor(c)}
+                onClick={() => setColor(c)}
                 className="swatch-btn"
                 style={{ background: c }}
-                {...(who && tip(`${who} has this colour`))}
+                {...(taken && { ...tip(taken, undefined, 'bottom', { why: true }), ...offProps(taken) })}
               />
             );
           })}
         </div>
         <p className="form__hint" style={{ margin: 0 }}>
-          This is how collaborators see your cursor, playhead and comments. It is stored in this browser only
-          — there are no accounts.
+          The others see this name and colour at your cursor, your playhead and your comments. It is kept in
+          this browser only: there are no accounts.
         </p>
       </div>
     </Dialog>

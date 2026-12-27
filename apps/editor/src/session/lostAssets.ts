@@ -45,5 +45,5 @@ export class LostAssets {
 /** What is said of files that came back. */
 export const broughtBack = (assets: readonly Asset[]): string =>
   assets.length === 1
-    ? `“${assets[0].name}” was deleted while a clip used it, so it is back in the media pool.`
-    : `${assets.length} files that were deleted while clips used them are back in the media pool.`;
+    ? `“${assets[0].name}” was deleted while a clip used it, so it is back in the library.`
+    : `${assets.length} files that were deleted while clips used them are back in the library.`;

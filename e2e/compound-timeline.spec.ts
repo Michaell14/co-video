@@ -1,6 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { MAIN, makeClip, makeTrack, viewOf, type Clip, type Edit } from '../packages/core/src/index';
-import { importFixtures, newProject, noReloads, trackErrors } from './helpers';
+import { importFixtures, newProject, noReloads, submenu, trackErrors } from './helpers';
 import {
   at,
   carry,
@@ -49,6 +49,9 @@ async function menuOf(page: Page, id: string): Promise<void> {
 const entries = (page: Page): Promise<string[]> =>
   page.locator('[role="menu"] .menu-item__label').allTextContents();
 
+/** Every entry of one menu, by its words. */
+const offers = (menu: Locator): Promise<string[]> => menu.locator('.menu-item__label').allTextContents();
+
 /** A double-click on the body of a clip, below its label. */
 const open = (page: Page, id: string, x = 30): Promise<void> =>
   clipOf(page, id).dblclick({ position: { x, y: 34 } });
@@ -92,7 +95,7 @@ async function manyTracks(page: Page): Promise<void> {
       Object.values(t.session.store.get().tracks as Record<string, { kind: string }>).filter(
         (k) => k.kind === 'video',
       ).length;
-    while (has() < 7) t.cmd.addTrack('video');
+    while (has() < 9) t.cmd.addTrack('video');
     t.ui.getState().clearSelection();
   });
   await expect(page.locator('.lane')).not.toHaveCount(3);
@@ -332,30 +335,35 @@ test.describe('compound clips on the timeline', () => {
     await localProject(page);
     const { seq, pic, snd } = await stage(page);
 
-    const filmOnly = ['Match frame', 'Reveal in media pool', 'Keep pitch', 'Normalise loudness (−14 LUFS)'];
-    const own = ['Open', 'Take apart', 'Make independent copy', 'Rename…'];
+    const filmOnly = ['Match frame', 'Show in the library'];
+    const own = ['Open', 'Compound clip'];
     await menuOf(page, pic.id);
     let shown = await entries(page);
     for (const label of own) expect(shown).toContain(label);
     for (const label of [...filmOnly, 'Replace media…']) expect(shown).not.toContain(label);
-    // One after the other, in a group of their own.
-    expect(shown.slice(shown.indexOf('Open'), shown.indexOf('Open') + 5)).toEqual([
-      ...own,
-      'Make compound clip',
-    ]);
+    // What is done to it as such stands together, a step away, with making another of it last.
+    expect(shown).not.toContain('Make compound clip');
+    const whole = ['Rename…', 'Make independent copy', 'Take apart', 'Make compound clip'];
+    expect(await offers(await submenu(page, 'Compound clip'))).toEqual(whole);
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await menuOf(page, snd.id);
     shown = await entries(page);
     for (const label of own) expect(shown).toContain(label);
     for (const label of filmOnly) expect(shown).not.toContain(label);
-    // Its sound is heard at normal speed only, so that is all there is to go back to, once it left it.
-    const speeds = (labels: string[]) =>
-      labels.filter((label) => /^(Speed|Reverse|Play forwards)/.test(label));
-    expect(speeds(shown)).toEqual([]);
+    // Its loudness is that of what is inside: all there is to its sound is who it goes down for.
+    expect(await offers(await submenu(page, 'Sound'))).toEqual(['Lower while somebody speaks']);
     await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    // Its sound is heard at normal speed only, so that is all there is to go back to, once it left it.
+    expect(shown).not.toContain('Speed');
     await commit(page, [{ op: 'updateClip', id: snd.id, patch: { speed: 2, reverse: true } }]);
     await menuOf(page, snd.id);
-    expect(speeds(await entries(page))).toEqual(['Play forwards', 'Speed: 100%']);
+    const speed = await submenu(page, 'Speed');
+    expect(await offers(speed)).toEqual(['100%', 'Reverse']);
+    await expect(speed.getByRole('menuitemradio', { name: '100%' })).not.toBeChecked();
+    await expect(speed.getByRole('menuitemcheckbox', { name: 'Reverse' })).toBeChecked();
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await commit(page, [{ op: 'updateClip', id: snd.id, patch: { speed: 1, reverse: false } }]);
     // An ordinary clip has none of it but making one.
@@ -367,6 +375,7 @@ test.describe('compound clips on the timeline', () => {
 
     // Renamed in a dialog with the name in it to type over; the keyboard comes back to the clip.
     await menuOf(page, pic.id);
+    await submenu(page, 'Compound clip');
     await entry(page, 'Rename…').click();
     const dialog = page.getByRole('dialog', { name: 'Rename compound clip' });
     await expect(dialog.getByRole('textbox')).toBeFocused();
@@ -387,6 +396,7 @@ test.describe('compound clips on the timeline', () => {
     await expect(clipOf(page, pic.id).locator('[data-chip="uses"]')).toHaveText('×2');
     await expect(clipOf(page, pic.id)).toHaveAttribute('aria-label', /, shown by 2 clips$/);
     await menuOf(page, second.id);
+    await submenu(page, 'Compound clip');
     await entry(page, 'Make independent copy').click();
     await expect.poll(() => chips(page, pic.id)).toEqual(['linked']);
     await expect.poll(() => chips(page, second.id)).toEqual(['linked']);
@@ -403,6 +413,7 @@ test.describe('compound clips on the timeline', () => {
 
     // Taken apart, what was inside lies where it was seen.
     await menuOf(page, pic.id);
+    await submenu(page, 'Compound clip');
     await entry(page, 'Take apart').click();
     await expect
       .poll(() => laid(page))
@@ -491,8 +502,10 @@ test.describe('compound clips on the timeline', () => {
     await expect.poll(() => chips(page, pic.id)).toContain('missing');
     // There is no name to change of one that is gone.
     await menuOf(page, pic.id);
-    await expect.poll(() => entries(page)).toContain('Take apart');
-    expect(await entries(page)).not.toContain('Rename…');
+    const gone = await offers(await submenu(page, 'Compound clip'));
+    expect(gone).toContain('Take apart');
+    expect(gone).not.toContain('Rename…');
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await open(page, pic.id, 15);
     expect((await where(page)).looking).toBe(MAIN);
@@ -600,14 +613,19 @@ test.describe('compound clips on the timeline', () => {
     const focused = () =>
       page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.clip ?? null);
     /** Open the menu of the clip that has the keyboard and go down to an entry of it, all by key. */
-    const choose = async (label: string) => {
+    const choose = async (...way: string[]) => {
       await page.keyboard.press('Shift+F10');
       await expect(page.getByRole('menu')).toBeVisible();
-      const item = entry(page, new RegExp(`^${label}`));
-      for (let i = 0; i < 30 && !(await item.evaluate((el) => el === document.activeElement)); i++)
-        await page.keyboard.press('ArrowDown');
-      await expect(item).toBeFocused();
-      await page.keyboard.press('Enter');
+      for (const label of way) {
+        const item = page
+          .getByRole('menu')
+          .last()
+          .getByRole('menuitem', { name: new RegExp(`^${label}`) });
+        for (let i = 0; i < 30 && !(await item.evaluate((el) => el === document.activeElement)); i++)
+          await page.keyboard.press('ArrowDown');
+        await expect(item).toBeFocused();
+        await page.keyboard.press('Enter');
+      }
       await expect(page.getByRole('menu')).toHaveCount(0);
     };
     await tabTo(page, 'pad');
@@ -623,11 +641,11 @@ test.describe('compound clips on the timeline', () => {
     await page.keyboard.press('u');
     await expect.poll(focused).toBe(pic.id);
     // A question the menu asks gives the keyboard back when it is called off.
-    await choose('Rename');
+    await choose('Compound clip', 'Rename');
     await expect(page.getByLabel('Name of the compound clip')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect.poll(focused).toBe(pic.id);
-    await choose('Take apart');
+    await choose('Compound clip', 'Take apart');
     const apart = Object.values((await root(page)).clips).find((c) => c.assetId)!;
     await expect.poll(focused).toBe(apart.id);
     await choose('Delete');
@@ -913,8 +931,10 @@ test.describe('compound clips on the timeline', () => {
       });
     await expect.poll(() => chips(page, pic.id)).toEqual([]);
     await menuOf(page, pic.id);
-    await expect.poll(() => entries(page)).toContain('Take apart');
-    expect(await entries(page)).not.toContain('Add its sound');
+    const silent = await offers(await submenu(page, 'Compound clip'));
+    expect(silent).toContain('Take apart');
+    expect(silent).not.toContain('Add its sound');
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
 
     // A tone goes in, from the pool as anyone would put it there.
@@ -935,6 +955,7 @@ test.describe('compound clips on the timeline', () => {
     expect(await voices()).toBe(0);
 
     await menuOf(page, pic.id);
+    await submenu(page, 'Compound clip');
     await entry(page, 'Add its sound').click();
     await expect.poll(() => laid(page)).toEqual(['compound audio@0+60', 'compound video@0+60']);
     await expect.poll(() => chips(page, pic.id)).toEqual(['linked']);

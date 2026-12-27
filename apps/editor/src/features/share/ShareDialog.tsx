@@ -648,7 +648,8 @@ function Shared({ host }: { host: boolean }) {
           {link && onlyOnThisComputer(link) && <OnlyHere />}
           {onComputer && (
             <p className="form__hint" style={{ margin: 0 }}>
-              Friends open it on a computer, in Chrome or Edge. Nothing to install.
+              Friends open it in Chrome or Edge on a computer. On a phone they can watch and comment. Nothing
+              to install.
               <br />
               {host
                 ? 'Shared from your computer. Friends can open it while the command window is open and the computer is awake.'
@@ -666,7 +667,7 @@ function Shared({ host }: { host: boolean }) {
         </div>
       )}
       <div>
-        <div className="share__heading">In this project now</div>
+        <h3 className="share__heading">In this project now</h3>
         <div className="people">
           <div className="person">
             <span className="avatar avatar--sm" style={{ background: meta.user.color }}>

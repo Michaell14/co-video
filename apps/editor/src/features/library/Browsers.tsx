@@ -15,17 +15,26 @@ import { CROSSFADE } from '../../state/crossfades';
 import { useUI } from '../../state/ui';
 import { tip } from '../../ui/core';
 import { find } from '../search/find';
+import { NoMatch } from '../search/NoMatch';
 import {
   asEffect,
   asGenerator,
   asShape,
   asTitle,
   asTransition,
-  noMatch,
   TRANSITION_TILES,
   type TransitionTile,
 } from '../search/things';
-import { FoundStatus, KindChips, LeadsOn, Results, SearchBar, useBrowser, type Kind } from './Browser';
+import {
+  clearSearch,
+  FoundStatus,
+  KindChips,
+  LeadsOn,
+  Results,
+  SearchBar,
+  useBrowser,
+  type Kind,
+} from './Browser';
 import { CrossfadeCurves } from './CrossfadeCurves';
 import { FxThumb } from './fxPreview';
 import { tile, TileGrid } from './TileGrid';
@@ -67,7 +76,7 @@ export function Titles() {
       <Results>
         {titles.length > 0 && (
           <>
-            <div className="lib__heading">Text</div>
+            <h3 className="lib__heading">Titles</h3>
             <TileGrid className="presets">
               {titles.map((p) => (
                 <button
@@ -85,7 +94,7 @@ export function Titles() {
         )}
         {shapes.length > 0 && (
           <>
-            <div className="lib__heading">Shapes</div>
+            <h3 className="lib__heading">Shapes</h3>
             <TileGrid className="shapes">
               {shapes.map((s) => {
                 const shape = shapeFor(s.kind, frame);
@@ -115,7 +124,7 @@ export function Titles() {
         )}
         {generators.length > 0 && (
           <>
-            <div className="lib__heading">Generators</div>
+            <h3 className="lib__heading">Generators</h3>
             <TileGrid className="gens">
               {generators.map((g) => (
                 <button
@@ -135,7 +144,7 @@ export function Titles() {
             </TileGrid>
           </>
         )}
-        {n === 0 && <div className="lib__none">{noMatch('titles', query)}</div>}
+        {n === 0 && <NoMatch things="titles" query={query} onClear={clearSearch} />}
       </Results>
       <LeadsOn tab="text" />
       <FoundStatus said={query.trim() ? `${n} ${n === 1 ? 'title or shape' : 'titles and shapes'}` : null} />
@@ -169,7 +178,7 @@ export function EffectsBrowser() {
               <span>{e.name}</span>
             </button>
           ))}
-          {list.length === 0 && <div className="lib__none">{noMatch('effects', query)}</div>}
+          {list.length === 0 && <NoMatch things="effects" query={query} onClear={clearSearch} />}
         </TileGrid>
       </Results>
       <LeadsOn tab="effects" />
@@ -198,7 +207,7 @@ export function TransitionsBrowser() {
               <span>{t.name}</span>
             </button>
           ))}
-          {list.length === 0 && <div className="lib__none">{noMatch('transitions', query)}</div>}
+          {list.length === 0 && <NoMatch things="transitions" query={query} onClear={clearSearch} />}
         </TileGrid>
       </Results>
       <LeadsOn tab="transitions" />

@@ -34,13 +34,17 @@ import { beginGesture, setClipValues } from '../../state/props';
 import { saidIn } from '../../state/said';
 import { goToPeer } from '../../state/sequences';
 import { shortcutOf } from '../../state/shortcuts';
+import { useSeenPlayer } from '../../state/seen';
 import { useUI } from '../../state/ui';
 import { Kbd, cx, Button, tip } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
 import { inside, openedBy, timelineOf } from '../collab/place';
+import { FIT_PAD } from '../editor/arrange';
+import { isPhone } from '../share/device';
 import { useCanEdit } from '../timeline/access';
 import { usesIn, usesSentence } from '../timeline/compoundChips';
 import { TO_OUTSIDE } from '../timeline/crumbTrail';
+import { useAwake } from './awake';
 import { angleStep, wrapDegrees } from './geometry';
 import { boxOf, hides, shownAt, type Shown } from './picking';
 import { selectedLayers } from './selectedLayers';
@@ -55,13 +59,32 @@ import './viewer.css';
 
 /** How far the rotation handle stands off the edge of the box, in CSS pixels. */
 const ROTATE_STEM = 22;
-/** Space kept free around the frame when it is fitted to the panel. */
-const FIT_PAD_X = 20;
-const FIT_PAD_Y = ROTATE_STEM + 12;
+/** What it keeps from the edge of the viewer, so that it is whole and can be taken hold of. */
+const HANDLE_CLEAR = 7;
 /** The same around two pictures. */
 const PAIR_PAD = 8;
+/** From here on the label of an open compound clip has room over or under the frame, clear of its handles. */
+const LABEL_ROOM = 34;
 /** How far a press may travel, in CSS pixels, and still be a click where a click means something else. */
 const CLICK_SLOP = 3;
+
+/** How long the row of buttons stays over a picture that plays and has the page to itself. */
+const CONTROLS_MS = 2000;
+
+/** Whether that row is to be seen: always, but for a picture that fills the page and has been playing. */
+function useControls(alone: boolean, playing: boolean): boolean {
+  const [away, setAway] = useState(false);
+  const goes = alone && playing;
+  useEffect(() => {
+    if (!goes) return;
+    const timer = setTimeout(() => setAway(true), CONTROLS_MS);
+    return () => {
+      clearTimeout(timer);
+      setAway(false);
+    };
+  }, [goes]);
+  return alone && !(goes && away);
+}
 
 export function Viewer() {
   const session = useSession();
@@ -74,8 +97,20 @@ export function Viewer() {
   const sourceAsset = useUI((s) => s.sourceAsset);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ w: 640, h: 360, scale: 1, half: { w: 320, h: 180 } });
+  const [size, setSize] = useState({
+    w: 640,
+    h: 360,
+    scale: 1,
+    half: { w: 320, h: 180 },
+    /** What is free beside the frame and over it. */
+    room: { x: 0, y: 0 },
+  });
   const paired = usePaired(player, stageRef);
+  const phone = isPhone();
+  const { playing } = usePlayerState(useSeenPlayer());
+  useAwake(playing);
+  const alone = useUI((s) => s.alone);
+  const controls = useControls(alone, playing);
 
   // The canvas belongs to the session's Player for as long as this panel is mounted.
   useEffect(() => {
@@ -92,9 +127,10 @@ export function Viewer() {
   useLayoutEffect(() => {
     const stage = stageRef.current!;
     const fit = () => {
-      // Above and below there has to be room for the rotation handle, which stands clear of the frame.
-      const aw = Math.max(40, stage.clientWidth - FIT_PAD_X * 2);
-      const ah = Math.max(40, stage.clientHeight - FIT_PAD_Y * 2);
+      // On a phone the picture goes from edge to edge.
+      const pad = isPhone() ? 0 : FIT_PAD * 2;
+      const aw = Math.max(40, stage.clientWidth - pad);
+      const ah = Math.max(40, stage.clientHeight - pad);
       const { width, height } = settings;
       const scale = zoom === 'fit' ? Math.min(aw / width, ah / height) : zoom;
       // Two pictures side by side have no handles, and are always seen whole, however far the one is zoomed.
@@ -103,7 +139,11 @@ export function Viewer() {
         Math.max(40, stage.clientHeight - PAIR_PAD * 2) / height,
       );
       const half = { w: width * each, h: height * each };
-      setSize({ w: width * scale, h: height * scale, scale, half });
+      const room = {
+        x: Math.max(0, (stage.clientWidth - width * scale) / 2),
+        y: Math.max(0, (stage.clientHeight - height * scale) / 2),
+      };
+      setSize({ w: width * scale, h: height * scale, scale, half, room });
     };
     fit();
     const ro = new ResizeObserver(fit);
@@ -123,12 +163,25 @@ export function Viewer() {
   };
 
   return (
-    <div className="viewer">
+    <div
+      className="viewer"
+      data-full={size.room.y < LABEL_ROOM || undefined}
+      data-controls={controls || undefined}
+      style={{
+        ['--room-y' as string]: `${size.room.y}px`,
+        // Where a label over the picture begins: within the frame, or at the viewer's edge if that is far.
+        ['--label-x' as string]: `${size.room.x > 40 ? 8 : size.room.x + 12}px`,
+      }}
+    >
       <div
         className={cx('viewer__stage', zoom !== 'fit' && 'viewer__stage--scroll')}
         ref={stageRef}
         onPointerMove={onMove}
         onPointerLeave={() => session.setPresence({ cursor: null })}
+        // A film on a phone is started and stopped by a tap on it, and not laid out with a finger.
+        onClick={(e) => {
+          if (phone && !(e.target as Element).closest('button')) cmd.togglePlay();
+        }}
       >
         {/* What lies over the picture is about one picture: while there are two, it is left out (viewer.css). */}
         <div
@@ -171,8 +224,12 @@ export function Viewer() {
             </svg>
           )}
           <MediaNotice player={player} />
-          <Gizmo scale={size.scale} />
-          <TitleEditor scale={size.scale} />
+          {!phone && (
+            <>
+              <Gizmo scale={size.scale} room={size.room} />
+              <TitleEditor scale={size.scale} />
+            </>
+          )}
           <PeerCursors />
         </div>
         {showStats && <Stats />}
@@ -194,7 +251,7 @@ export function Viewer() {
 
 type DragMode = 'move' | 'rotate' | 'scale' | 'scale-x' | 'scale-y';
 
-function Gizmo({ scale }: { scale: number }) {
+function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } }) {
   const session = useSession();
   const editable = useCanEdit();
   const player = usePlayer();
@@ -209,6 +266,8 @@ function Gizmo({ scale }: { scale: number }) {
   // A title is measured with the fonts that have arrived so far: measure again when one lands.
   const fonts = useSyncExternalStore(onFontsLoaded, fontEpoch);
   const svgRef = useRef<SVGSVGElement>(null);
+  /** Whether the rotation handle is drawn inside the box. */
+  const inward = useRef(false);
   const [guides, setGuides] = useState<{ v: boolean; h: boolean }>({ v: false, h: false });
   const drag = useRef<{
     mode: DragMode;
@@ -221,6 +280,8 @@ function Gizmo({ scale }: { scale: number }) {
     up: number;
     sx: number;
     sy: number;
+    /** The rotation handle was inside the box as it was taken, and stays there until it is let go of. */
+    inward: boolean;
     /** Rotation so far in degrees. Never wrapped: a drag past half a turn goes on counting. */
     rot: number;
     px: number;
@@ -278,6 +339,7 @@ function Gizmo({ scale }: { scale: number }) {
       up: growthOf(layer.clip, box.boxH, layer.v.scaleY, H) / H,
       sx: layer.v.scaleX,
       sy: layer.v.scaleY,
+      inward: inward.current,
       rot: layer.v.rotation,
       px: box.px,
       py: box.py,
@@ -425,7 +487,14 @@ function Gizmo({ scale }: { scale: number }) {
     // Rotation handle floats above the top edge, along the box's own "up" direction.
     const up = [Math.sin(target.box.rotation), -Math.cos(target.box.rotation)];
     const flip = target.box.sy < 0 ? -1 : 1;
-    const stem = (ROTATE_STEM / scale) * flip;
+    // Where there is no room for it over the box, as over a picture that fills the frame, the handle
+    // stands inside. The picture does not get smaller for it.
+    const reach = (ROTATE_STEM / scale) * flip;
+    const seen = (at: number, size: number, free: number): boolean =>
+      at * scale >= HANDLE_CLEAR - free && (size - at) * scale >= HANDLE_CLEAR - free;
+    const out = seen(top[0] + up[0] * reach, W, room.x) && seen(top[1] + up[1] * reach, H, room.y);
+    inward.current = drag.current?.mode === 'rotate' ? drag.current.inward : !out;
+    const stem = inward.current ? -reach : reach;
     const rh: [number, number] = [top[0] + up[0] * stem, top[1] + up[1] * stem];
     const handle = (p: [number, number], mode: DragMode, cursor: string, key: string) => (
       <rect
@@ -491,6 +560,8 @@ function Gizmo({ scale }: { scale: number }) {
     <svg
       ref={svgRef}
       className="gizmo"
+      // For the pointer alone: what can be done here is done in the Inspector from the keyboard.
+      aria-hidden="true"
       viewBox={`0 0 ${W} ${H}`}
       data-readonly={!editable || undefined}
       onPointerDown={pick}
@@ -586,8 +657,8 @@ function FollowSync() {
 /**
  * What the viewer shows while a compound clip is open, and the way back out: the picture is that
  * of the compound clip alone, which nothing in the picture itself would say. It stands in the
- * margin the fitted frame leaves above itself, clear of the handles, and is no part of the
- * picture: a still or an export knows nothing of it.
+ * margin the fitted frame leaves above itself, and where there is none in the frame's corner, clear
+ * of the handles around it. It is no part of the picture: a still or an export knows nothing of it.
  */
 function InsideChip() {
   const following = useUI((s) => s.following !== null);

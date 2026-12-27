@@ -1,7 +1,8 @@
 /** What is offered to someone depends on whether they may change the project. */
 import { useSyncExternalStore } from 'react';
-import { useSession } from '../../session/hooks';
-import type { MenuEntry } from '../../ui/core';
+import { useSession, useSessionMeta } from '../../session/hooks';
+import { whyNoEdit } from '../../state/why';
+import type { MenuEntry, MenuItemEntry } from '../../ui/core';
 
 /**
  * Whether the person may change the project. Their access can change while the project is open,
@@ -12,13 +13,15 @@ export function useCanEdit(): boolean {
   return useSyncExternalStore(session.subscribe, () => session.canEdit);
 }
 
-type MenuItem = Extract<MenuEntry, { label: string }>;
+/** Why the person may change nothing in the project, or null where they may; see `useCanEdit`. */
+export const useWhyNoEdit = (): string | null => whyNoEdit(useSessionMeta());
 
 /**
  * Marks the menu entries that change the project. Someone who may not edit still finds them in
- * the menu, to read what there is, and cannot choose them: choosing one would only be refused.
+ * the menu, to read what there is, and cannot choose them: they say `why`, which is null for
+ * everybody else.
  */
 export const editEntry =
-  (editable: boolean) =>
-  (entry: MenuItem | false | null | undefined): MenuEntry =>
-    entry && !editable ? { ...entry, disabled: true } : entry;
+  (why: string | null) =>
+  (entry: MenuItemEntry | false | null | undefined): MenuEntry =>
+    entry && why ? { ...entry, off: why } : entry;

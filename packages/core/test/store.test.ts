@@ -2501,7 +2501,8 @@ describe('a project from before there were sequences', () => {
     for (let i = 0; i < 3; i++) {
       s.commit(addAssetToTimeline(s.get(), take, { frame: 10, sourceIn: 1, sourceOut: 6 }).edits);
     }
-    s.commit(addGenerator(s.get(), 'text', { frame: 10, duration: 45 }).edits);
+    // A title that has no name of its own was called that then.
+    s.commit(addGenerator(s.get(), 'text', { frame: 10, duration: 45, init: { name: 'Text' } }).edits);
     s.commit(addTrack(s.get(), 'audio').edits);
     const [v1] = tracksOf(s.get()).video;
     const first = clipsOnTrack(s.get(), v1.id)[0];

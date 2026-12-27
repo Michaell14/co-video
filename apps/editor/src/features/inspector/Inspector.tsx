@@ -11,8 +11,6 @@ import {
   CopyPlus,
   CornerRightDown,
   FileWarning,
-  FlipHorizontal2,
-  FlipVertical2,
   Italic,
   Link2,
   Minus,
@@ -22,9 +20,10 @@ import {
   Sparkles,
   Trash2,
   TriangleAlert,
+  TrianglesCenterlineDashedHorizontal,
+  TrianglesCenterlineDashedVertical,
   Ungroup,
   Unlink2,
-  SlidersHorizontal,
   Volume2,
   VolumeOff,
 } from 'lucide-react';
@@ -86,12 +85,13 @@ import {
   useSession,
   useSessionMeta,
 } from '../../session/hooks';
+import { accessBadge } from '../../state/access';
 import { cmd, effectiveSelection } from '../../state/commands';
 import { driftOf, driftSpoken } from '../../state/inSync';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { beginGesture, commit, patchClips, setScale, withParts, type Parts } from '../../state/props';
 import { onlyCompound, usesOf } from '../../state/sequences';
-import { frameOf } from '../../state/shape';
+import { FIT_NAMES, frameOf } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
 import { keepStretches, stretchesOf } from '../../state/stretches';
 import {
@@ -108,6 +108,14 @@ import {
 } from '../../state/timing';
 import { whyTitleWent } from '../../state/titleLost';
 import { useUI } from '../../state/ui';
+import {
+  FIRST_ALREADY,
+  LAST_ALREADY,
+  POINT_FIRST,
+  RAMP_SETS_THIS,
+  TWO_POINTS,
+  whyNoEdit,
+} from '../../state/why';
 import {
   Button,
   IconButton,
@@ -126,11 +134,15 @@ import {
   type SelectOption,
 } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
+import { spokenValue } from '../../ui/spoken';
+import { panPlace } from '../audio/pan';
+import { usePlace } from '../editor/places';
 import { usesText } from '../library/compounds';
 import { decodeNotice, soundLossNotice } from '../library/fault';
 import { find } from '../search/find';
 import { asFont, noMatch } from '../search/things';
-import { clipName } from '../timeline/describe';
+import { isPhone } from '../share/device';
+import { clipName, KIND_NAME } from '../timeline/describe';
 import { compoundTrouble, speedGates, TROUBLE_SAID, troubleInside } from './compound';
 import {
   ColorField,
@@ -180,7 +192,7 @@ const BLEND_MODES: { value: BlendMode; label: string; group: string }[] = [
 export function Inspector() {
   const readOnly = !useSession().canEdit;
   // Access can change while the panel is open.
-  useSessionMeta();
+  const meta = useSessionMeta();
   const selection = useUI((s) => s.selection);
   const selTrans = useUI((s) => s.selectedTransition);
   // The panel is drawn again when what it shows changes, not with every edit elsewhere in the
@@ -210,6 +222,9 @@ export function Inspector() {
   const one = useLiveSelect((p) => onlyCompound(p, selection));
   const label = useLiveSelect((p) => (one ? clipLabel(p, one) : null));
 
+  // Somebody who looks into the comments and comes back finds the panel where it was.
+  const place = usePlace<HTMLDivElement>('inspector', selTrans ? selTrans.clipId : selection.join(' '));
+
   let title = 'Project';
   let body: React.ReactNode;
   // The fields of the panel stand for what it shows: these clips, in this order, or this
@@ -227,7 +242,8 @@ export function Inspector() {
       </FieldSubject>
     );
   } else if (clips.length) {
-    title = label ?? (clips.length === 1 ? clips[0].name || labelFor(clips[0]) : `${clips.length} clips`);
+    title =
+      label ?? (clips.length === 1 ? clips[0].name || KIND_NAME[clips[0].type] : `${clips.length} clips`);
     body = (
       <FieldSubject of={clips.map((c) => c.id).join(' ')}>
         <ClipInspector settings={settings} clips={clips} />
@@ -238,7 +254,9 @@ export function Inspector() {
       <div className="insp__project">
         <ProjectSettingsForm />
         <p className="form__hint">
-          Select a clip to see its properties. Hold Shift to select several and edit them together.
+          {isPhone()
+            ? 'Tap a clip to see its properties.'
+            : 'Select a clip to see its properties. Hold Shift to select several and edit them together.'}
         </p>
       </div>
     );
@@ -247,15 +265,16 @@ export function Inspector() {
   return (
     <>
       <div className="panel__head">
-        <SlidersHorizontal size={14} style={{ marginLeft: 8, color: 'var(--fg-3)' }} />
         <div className="panel__title insp__title">{title}</div>
         {!selTrans && (one || clips.length === 1) && (
-          <span className="badge">{one ? 'compound' : clips[0].type}</span>
+          <span className="badge">{one ? 'Compound clip' : KIND_NAME[clips[0].type]}</span>
         )}
         <span className="panel__spacer" />
-        {readOnly && <span className="badge badge--amber">Read only</span>}
+        {readOnly && <span className="badge">{accessBadge(meta)}</span>}
       </div>
-      <div className="panel__body insp">{body}</div>
+      <div className="panel__body insp" {...place}>
+        {body}
+      </div>
     </>
   );
 }
@@ -299,8 +318,6 @@ function useAskedRow(): void {
   }, [row]);
 }
 
-const labelFor = (c: Clip) => (c.type === 'text' ? 'Text' : c.type[0].toUpperCase() + c.type.slice(1));
-
 /**
  * The label of a row in a group that a switch turns on: the colour of the outline, of the shadow.
  * On screen the group is plain from where the row stands. Read out, the row is on its own, and a
@@ -341,7 +358,8 @@ function ClipInspector({ settings, clips }: { settings: ProjectSettings; clips: 
       {visual.length > 0 && <MaskSection clips={visual} />}
       {timed.length > 0 && <SpeedSection clips={timed} settings={settings} />}
       {audio.length > 0 && <AudioSection clips={audio} settings={settings} />}
-      {visual.length > 0 && <ColorSummary clips={visual} />}
+      {/* A phone has nothing to grade with: there it is to switch off what somebody has done. */}
+      {visual.length > 0 && (!isPhone() || visual[0].grade) && <ColorSummary clips={visual} />}
       {visual.length > 0 && <LookSection clips={visual} />}
       {visual.length === 1 && <EffectsSection key={visual[0].id} clip={visual[0]} />}
     </div>
@@ -372,7 +390,7 @@ function ClipSection({ clips, settings: s }: { clips: Clip[]; settings: ProjectS
             onChange={(name) => patchClips([first.id], { name }, true)}
             onFocus={beginGesture}
             ariaLabel="Clip name"
-            placeholder={isCompound(first) ? 'Compound clip' : labelFor(first)}
+            placeholder={isCompound(first) ? 'Compound clip' : KIND_NAME[first.type]}
           />
         </Row>
       )}
@@ -411,7 +429,8 @@ function ClipSection({ clips, settings: s }: { clips: Clip[]; settings: ProjectS
  * heard. Opening it changes nothing, so someone who may only look has that too.
  */
 function CompoundSection({ clip, settings: s }: { clip: Clip; settings: ProjectSettings }) {
-  const editable = useSession().canEdit;
+  const refused = whyNoEdit(useSessionMeta());
+  const editable = refused === null;
   const seq = clip.seqId as ID;
   const name = useLiveSelect((p) => sequenceOf(p, seq)?.name ?? null);
   const uses = useLiveSelect((p) => usesOf(p, seq));
@@ -457,7 +476,7 @@ function CompoundSection({ clip, settings: s }: { clip: Clip; settings: ProjectS
             <Button
               size="sm"
               icon={<Volume2 />}
-              disabled={!editable}
+              off={refused}
               onClick={(e) => {
                 handFocus(e.currentTarget, () =>
                   document.querySelector<HTMLElement>('[aria-label="Inspector"] .section__head'),
@@ -485,7 +504,7 @@ function CompoundSection({ clip, settings: s }: { clip: Clip; settings: ProjectS
             <Button
               size="sm"
               icon={<Ungroup />}
-              disabled={!editable}
+              off={refused}
               onClick={() => void cmd.takeApart(clip.id)}
               {...tip('Put its contents back on this timeline', shortcutOf('take-apart'))}
             >
@@ -494,7 +513,7 @@ function CompoundSection({ clip, settings: s }: { clip: Clip; settings: ProjectS
             <Button
               size="sm"
               icon={<CopyPlus />}
-              disabled={!editable}
+              off={refused}
               onClick={() => cmd.makeIndependent(clip.id)}
               {...tip('Give this clip its own copy, so that changing it changes no other clip')}
             >
@@ -803,13 +822,7 @@ function TransformSection({ clips, settings }: { clips: Clip[]; settings: Projec
         <Row label="Fit">
           <Select<FitMode>
             value={fit}
-            options={[
-              { value: 'contain', label: 'Fit inside frame' },
-              { value: 'cover', label: 'Fill frame (crop)' },
-              { value: 'blur', label: 'Fit on a blurred copy' },
-              { value: 'stretch', label: 'Stretch to frame' },
-              { value: 'none', label: 'Original size' },
-            ]}
+            options={[...FIT_NAMES]}
             onChange={(fit) => patchClips(ids, { fit })}
           />
           {/* One that is stretched or has its own size is so because of that one picture. */}
@@ -826,14 +839,15 @@ function TransformSection({ clips, settings }: { clips: Clip[]; settings: Projec
           active={first.flipH}
           onClick={() => patchClips(ids, { flipH: !first.flipH })}
         >
-          <FlipHorizontal2 />
+          {/* Lucide names its icons for the line they are mirrored in, and not for the way the picture goes. */}
+          <TrianglesCenterlineDashedVertical />
         </IconButton>
         <IconButton
           label="Flip vertically"
           active={first.flipV}
           onClick={() => patchClips(ids, { flipV: !first.flipV })}
         >
-          <FlipVertical2 />
+          <TrianglesCenterlineDashedHorizontal />
         </IconButton>
       </Row>
     </Section>
@@ -852,7 +866,7 @@ function LinkedScale({ clips, onUnlink }: { clips: Clip[]; onUnlink: () => void 
         <KeyframeButton clips={clips} paths={['scaleX', 'scaleY']} label="Scale" fallback={1} />
         <LabelText>Scale</LabelText>
         <button
-          className="insp__link"
+          className="insp__link hit"
           onClick={onUnlink}
           aria-label="Unlink scale axes"
           {...tip('Scale X and Y separately')}
@@ -868,8 +882,9 @@ function LinkedScale({ clips, onUnlink }: { clips: Clip[]; onUnlink: () => void 
           onChange={set}
           onStart={beginGesture}
           defaultValue={1}
+          valueText={(v) => spokenValue(v, { scale: 100, precision: 1, suffix: '%' })}
         />
-        <KeyframeNav clip={first} path="scaleX" />
+        <KeyframeNav clip={first} path="scaleX" label="Scale" />
         <NumberField
           value={v}
           onChange={set}
@@ -953,6 +968,7 @@ function MaskSection({ clips }: { clips: Clip[] }) {
         onChange={(v) => set({ [key]: v })}
         onStart={beginGesture}
         defaultValue={DEFAULT_MASK[key] as number}
+        valueText={(v) => spokenValue(v, { scale, suffix })}
       />
       <NumberField
         value={(mask?.[key] as number) ?? 0}
@@ -1161,38 +1177,38 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
   }
   return (
     <Section id="speed" title="Speed" defaultCollapsed={shown.folded}>
-      <Withheld why={gates.speed} name="Speed">
-        <div className="ramp__still" inert={!!ramp}>
-          <Row label="Speed" name="speed">
-            <Slider
-              value={Math.log2(speed)}
-              min={-3}
-              max={4}
-              onStart={begin}
-              onEnd={end}
-              onChange={(v) => change({ speed: Math.round(Math.pow(2, v) * 100) / 100 })}
-              origin={0}
-              defaultValue={0}
-              disabled={!!ramp}
-              valueText={(v) => `${Math.round(2 ** v * 100)}%${ramp ? ' on average' : ''}`}
-            />
-            <NumberField
-              value={speed}
-              onStart={begin}
-              onEnd={end}
-              onChange={(v) => change({ speed: v })}
-              min={0.05}
-              max={100}
-              step={0.01}
-              scale={100}
-              precision={0}
-              suffix="%"
-              defaultValue={1}
-              disabled={!!ramp}
-              ariaLabel="Speed"
-            />
-          </Row>
-        </div>
+      <Withheld why={gates.speed ?? (ramp ? RAMP_SETS_THIS : null)} name="Speed">
+        <Row label="Speed" name="speed">
+          <Slider
+            value={Math.log2(speed)}
+            min={-3}
+            max={4}
+            onStart={begin}
+            onEnd={end}
+            onChange={(v) => change({ speed: Math.round(Math.pow(2, v) * 100) / 100 })}
+            origin={0}
+            defaultValue={0}
+            disabled={!!ramp}
+            valueText={(v) =>
+              `${spokenValue(2 ** v, { scale: 100, suffix: '%' })}${ramp ? ' on average' : ''}`
+            }
+          />
+          <NumberField
+            value={speed}
+            onStart={begin}
+            onEnd={end}
+            onChange={(v) => change({ speed: v })}
+            min={0.05}
+            max={100}
+            step={0.01}
+            scale={100}
+            precision={0}
+            suffix="%"
+            defaultValue={1}
+            disabled={!!ramp}
+            ariaLabel="Speed"
+          />
+        </Row>
       </Withheld>
       {(gates.speed ?? gates.ramp) && (
         <span id={whyId} hidden>
@@ -1245,20 +1261,14 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
             <p className="ramp__note">Select one clip to shape its ramp.</p>
           ) : (
             <div className="ramp__foot">
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<Plus />}
-                disabled={gates.ramp !== null}
-                onClick={addPoint}
-              >
+              <Button size="sm" variant="ghost" icon={<Plus />} off={gates.ramp} onClick={addPoint}>
                 Add point
               </Button>
               <Button
                 size="sm"
                 variant="ghost"
                 icon={<Minus />}
-                disabled={at < 0 || ramp.length <= 2 || gates.ramp !== null}
+                off={gates.ramp ?? (at < 0 ? POINT_FIRST : ramp.length <= 2 && TWO_POINTS)}
                 onClick={removePointAt}
               >
                 Remove point
@@ -1285,7 +1295,7 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
           {pitchNote && <p className="ramp__hint">{pitchNote}</p>}
         </>
       )}
-      <Row label="Duration">
+      <Row label="Length at this speed" long>
         <span className="mono insp__read">{formatTimecode(first.duration, settings)}</span>
       </Row>
     </Section>
@@ -1305,6 +1315,7 @@ function AudioSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
         onChange={(v) => patchClips(ids, (c) => ({ [key]: Math.min(c.duration, Math.round(v * fps)) }), true)}
         onStart={beginGesture}
         defaultValue={0}
+        valueText={(v) => spokenValue(v, { precision: 2, suffix: 's' })}
       />
       <NumberField
         value={first[key] / fps}
@@ -1340,6 +1351,7 @@ function AudioSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
         clips={clips}
         path="pan"
         label="Pan"
+        valueText={panPlace}
         step={0.01}
         precision={2}
         defaultValue={0}
@@ -1398,9 +1410,11 @@ function ColorSummary({ clips }: { clips: Clip[] }) {
           />
         )}
       </Row>
-      <Button block icon={<Palette />} onClick={() => useUI.getState().set({ workspace: 'color' })}>
-        Open in Colour workspace
-      </Button>
+      {!isPhone() && (
+        <Button block icon={<Palette />} onClick={() => useUI.getState().set({ workspace: 'color' })}>
+          Open in Colour workspace
+        </Button>
+      )}
     </Section>
   );
 }
@@ -1427,6 +1441,12 @@ function EffectsSection({ clip }: { clip: Clip }) {
     // It changes nothing yet: whoever added it with the keyboard goes on at its first slider.
     if (usingKeyboard() && el.dataset.neutral) el.querySelector<HTMLElement>('.fxitem__body input')?.focus();
   }, []);
+  /** What each is called by its buttons. Of two that are of one kind, the second is `Blur 2`. */
+  const names = effects.map((fx, i) => {
+    const name = getEffectDef(fx.type)?.name ?? fx.type;
+    const before = effects.slice(0, i).filter((other) => other.type === fx.type).length;
+    return before ? `${name} ${before + 1}` : name;
+  });
   const move = (id: ID, dir: -1 | 1) =>
     patchClips(ids, (c) => {
       const list = c.effects.slice();
@@ -1461,7 +1481,7 @@ function EffectsSection({ clip }: { clip: Clip }) {
     >
       {effects.length === 0 && (
         <div className="insp__empty">
-          Drag an effect from the library onto a clip, or
+          {isPhone() ? 'There are none yet: ' : 'Drag an effect from the library onto a clip, or '}
           <button className="insp__linkbtn" onClick={() => cmd.openLibrary('effects')}>
             browse effects
           </button>
@@ -1487,29 +1507,35 @@ function EffectsSection({ clip }: { clip: Clip }) {
                     effects: c.effects.map((e) => (e.id === fx.id ? { ...e, enabled } : e)),
                   }))
                 }
-                label={`Enable ${def?.name ?? fx.type}`}
+                label={`Enable ${names[i]}`}
               />
               <span className="fxitem__name">{def?.name ?? fx.type}</span>
-              <IconButton small label="Move up" disabled={i === 0} onClick={() => move(fx.id, -1)}>
+              <IconButton
+                small
+                label={`Move ${names[i]} up`}
+                off={i === 0 && FIRST_ALREADY}
+                onClick={() => move(fx.id, -1)}
+              >
                 <ArrowUp />
               </IconButton>
               <IconButton
                 small
-                label="Move down"
-                disabled={i === effects.length - 1}
+                label={`Move ${names[i]} down`}
+                off={i === effects.length - 1 && LAST_ALREADY}
                 onClick={() => move(fx.id, 1)}
               >
                 <ArrowDown />
               </IconButton>
               <IconButton
                 small
-                label="Remove effect"
+                className="fxitem__remove"
+                label={`Remove ${names[i]}`}
                 onClick={(e) => {
                   // The button goes with its effect. The keyboard moves on to the effect that takes
                   // its place, or to the last one, or to where effects are added from.
                   const section = e.currentTarget.closest('.section');
                   handFocus(e.currentTarget, () => {
-                    const left = section?.querySelectorAll<HTMLElement>('[aria-label="Remove effect"]');
+                    const left = section?.querySelectorAll<HTMLElement>('.fxitem__remove');
                     return (
                       left?.[Math.min(i, left.length - 1)] ??
                       section?.querySelector<HTMLElement>('[aria-label="Browse effects"]')
@@ -1598,6 +1624,7 @@ function TextSection({ clip }: { clip: Clip }) {
         onChange={(v) => set(apply(v), true)}
         onStart={beginGesture}
         defaultValue={opts.def}
+        valueText={(v) => spokenValue(v, { precision: 2, ...opts })}
       />
       <NumberField
         value={value}
@@ -1854,6 +1881,7 @@ function TextSection({ clip }: { clip: Clip }) {
           <NumberField
             value={t.animIn.duration}
             onChange={(d) => set({ animIn: { duration: Math.round(d) } }, true)}
+            ariaLabel="In, length"
             onStart={beginGesture}
             min={1}
             max={clip.duration}
@@ -1871,6 +1899,7 @@ function TextSection({ clip }: { clip: Clip }) {
           <NumberField
             value={t.animOut.duration}
             onChange={(d) => set({ animOut: { duration: Math.round(d) } }, true)}
+            ariaLabel="Out, length"
             onStart={beginGesture}
             min={1}
             max={clip.duration}
@@ -1915,6 +1944,7 @@ function ShapeSection({ clip }: { clip: Clip }) {
         max={max}
         onChange={(v) => set({ [key]: key === 'sides' ? Math.round(v) : v }, true)}
         onStart={beginGesture}
+        valueText={(v) => spokenValue(v, { scale, precision })}
       />
       <NumberField
         value={sh[key]}
@@ -2032,6 +2062,7 @@ function SolidSection({ clip }: { clip: Clip }) {
               max={360}
               onChange={(angle) => set({ gradient: { angle } }, true)}
               onStart={beginGesture}
+              valueText={(v) => spokenValue(v, { suffix: '°' })}
             />
           </Row>
         </div>
@@ -2108,6 +2139,7 @@ function TransitionInspector({
             step={1}
             onChange={(d) => setTransitionLength(clip, side, d)}
             onStart={beginGesture}
+            valueText={(frames) => spokenValue(frames / fps, { precision: 2, suffix: 's' })}
           />
           <NumberField
             value={t.duration / fps}

@@ -987,7 +987,7 @@ test.describe('media engine', () => {
     });
     expect(r.kept).toBeGreaterThan(44);
     expect(r.heard).toBe(0);
-    expect(r.again).toBe('The recording has already ended.');
+    expect(r.again).toBe('The voiceover has already ended.');
     expect(r.unplugged.seconds).toBeGreaterThan(0.2);
     expect(r.unplugged).toEqual({
       told: ['The microphone was disconnected.'],
@@ -997,7 +997,7 @@ test.describe('media engine', () => {
       level: 0,
     });
     expect(r.source).toEqual({
-      told: ['The recording broke off.'],
+      told: ['The voiceover broke off.'],
       // Nothing had come of the microphone by then.
       takes: [null],
       same: true,

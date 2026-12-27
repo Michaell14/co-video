@@ -1,0 +1,227 @@
+/*
+ * A window with room for one panel at a time: `one` upright, with the panel under the picture, and
+ * `beside` sideways. It is a phone, or a window that is that small, or a page that is zoomed a lot.
+ * Nothing is spent on gaps, frames and round corners, and a line is what lies between two panels.
+ * `arrange.ts` has the heights as well.
+ */
+.app:is([data-form='one'], [data-form='beside']) {
+  --transport-h: 52px;
+  --gap: 0px;
+}
+.app[data-form='one'] {
+  --bar-h: 48px;
+}
+.app[data-form='beside'] {
+  --bar-h: 44px;
+}
+[data-form='one'] .topbar,
+[data-form='beside'] .topbar {
+  gap: 8px;
+}
+[data-form='one'] :is(.topbar__left, .topbar__right) {
+  gap: 4px;
+}
+:is([data-form='one'], [data-form='beside']) .panel {
+  border-radius: 0;
+  box-shadow: none;
+}
+.app[data-form='one'] .panel.dock {
+  border-top: 1px solid var(--line-1);
+}
+.app[data-form='beside'] .panel.dock {
+  border-left: 1px solid var(--line-1);
+}
+/* A row above the panels reaches from edge to edge as they do. */
+:is([data-form='one'], [data-form='beside']) .work__notice {
+  margin: 0;
+  border-radius: 0;
+}
+.app[data-form='beside'] .tabs.dock__tabs--below {
+  height: 46px;
+}
+/* The strip at the lower edge of a phone belongs to the phone. What is pressed stands clear of it. */
+.dock__bar {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.app[data-form='beside'] .transport {
+  height: calc(var(--transport-h) + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* The picture has the page to itself. The rest is where it was, and neither seen nor walked to. */
+.app[data-alone]
+  :is(.topbar, .work__notice, .guiderow, .dock, .panel--timeline, .panel[data-part='library'], .resizer) {
+  visibility: hidden;
+}
+.app[data-alone] .panel--viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 600;
+  border-radius: 0;
+  box-shadow: none;
+  background: #000;
+}
+.app[data-alone] .viewer__stage {
+  background: #000;
+}
+.app[data-alone] .viewer__frame {
+  box-shadow: none;
+}
+/* The row of buttons lies over the picture, which does not move when the row comes and goes. */
+.app[data-alone] .transport {
+  position: absolute;
+  inset: auto 0 0;
+  height: calc(var(--transport-h) + 24px + env(safe-area-inset-bottom));
+  padding: 24px calc(6px + env(safe-area-inset-right)) env(safe-area-inset-bottom)
+    calc(8px + env(safe-area-inset-left));
+  border: 0;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.72) 60%);
+  transition: opacity var(--dur-2) ease;
+}
+.app[data-alone] .viewer:not([data-controls]) .transport:not(:has(:focus-visible)) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ───────────────────────────────────────────────── under a finger ── */
+/* A finger is broader than a mouse. The rows are as high as they are for this. */
+[data-phone] :is(.topbar, .transport, .touchbar) .icon-btn {
+  width: 40px;
+  height: 40px;
+}
+[data-phone] :is(.topbar, .transport, .touchbar) .icon-btn svg {
+  width: 19px;
+  height: 19px;
+}
+[data-phone] .topbar {
+  gap: 4px;
+  padding: 0 6px 0 4px;
+}
+[data-phone] :is(.topbar__left, .topbar__right) {
+  gap: 2px;
+}
+[data-phone] .topbar__right {
+  gap: 4px;
+}
+/* All that the others leave is the name's, which is as large as every field is there. */
+[data-phone] .topbar .topbar__left {
+  flex-basis: auto;
+}
+[data-phone] .topbar .topbar__right {
+  flex: none;
+}
+[data-phone] .topbar__left > .topbar__called {
+  font-size: 16px;
+}
+/* Share is a picture like the others there, and the word stays its name. */
+[data-phone] .topbar__right > .btn {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+[data-phone] .topbar__right > .btn [data-words] {
+  position: absolute;
+  clip-path: inset(50%);
+}
+[data-phone] .topbar__right > .btn svg {
+  width: 19px;
+  height: 19px;
+}
+[data-phone] .conn {
+  padding: 0 6px;
+}
+/* The faces are one place to tap, and as high as the bar. */
+[data-phone] .avatars {
+  height: 40px;
+  padding: 0 4px 0 10px;
+}
+[data-phone] .transport {
+  gap: 4px;
+  padding-inline: 8px 6px;
+}
+[data-phone] .transport :is(.transport__center, .transport__right) {
+  gap: 0;
+}
+[data-phone] .play {
+  width: 42px;
+  height: 42px;
+}
+[data-phone] .play svg {
+  width: 18px;
+  height: 18px;
+}
+[data-phone] .tc {
+  padding: 0 4px;
+}
+
+/* ──────────────────────────────────── who somebody comes to a project of ── */
+/* One column: what it is, and under it the name with the button that puts the row away. */
+[data-phone] .guiderow {
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 0;
+  font-size: var(--text-md);
+  line-height: 1.45;
+}
+[data-phone] .guiderow__name {
+  flex: 1 1 0;
+}
+[data-phone] .guiderow__name .field {
+  flex: 1 1 0;
+  width: auto;
+  height: 36px;
+}
+[data-phone] .guiderow > .btn {
+  padding: 0 16px;
+}
+
+/* ──────────────────────────────────────────────── the timeline ── */
+.touchbar.tl__toolbar {
+  height: 48px;
+  padding: 0 6px;
+}
+/* The head of a track is its name and what it is set to, and all of it opens its menu. */
+.th--one {
+  padding: 0;
+}
+.th__all {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+.th__all:active {
+  background: var(--bg-5);
+}
+.th__set {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--fg-2);
+  font-size: var(--text-2xs);
+  line-height: 12px;
+}
+.th__set svg {
+  width: 12px;
+  height: 12px;
+}
+/* What a finger holds stands out a little: it has come up, and goes where the finger goes. */
+.lanes[data-held] .clip[data-selected='true'] {
+  filter: brightness(1.18);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  z-index: 4;
+}
+[data-phone] .ruler {
+  touch-action: none;
+}
+/* A long time bar is for a mouse: the view goes along with the finger. */
+[data-phone] .tl__scroll {
+  display: none;
+}

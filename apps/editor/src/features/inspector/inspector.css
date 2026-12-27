@@ -156,15 +156,18 @@
   width: 12px;
   height: 12px;
 }
+/* Where the slider has given all it can the arrows go together, or the number would leave the panel. */
 .kfnav {
   display: inline-flex;
-  flex: none;
+  flex: 0 1 48px;
+  min-width: 28px;
 }
 .kfnav button {
   display: grid;
+  flex: 1;
   place-items: center;
-  width: 14px;
-  height: 22px;
+  min-width: 0;
+  height: 24px;
   color: var(--fg-3);
   border-radius: var(--r-xs);
   transition:

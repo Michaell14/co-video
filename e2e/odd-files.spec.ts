@@ -617,10 +617,9 @@ test.describe('a proxy of a video that is see-through in places', () => {
       .poll(async () => (await status(page)).proxyError)
       .toBe('This browser cannot make a proxy that keeps the transparency of this video');
     await page.getByRole('gridcell', { name: /overlay\.webm/ }).click({ button: 'right' });
-    await expect(
-      page.getByRole('menuitem', { name: 'No proxy: it would lose the transparency' }),
-    ).toBeDisabled();
-    await expect(page.getByRole('menuitem', { name: 'Create proxy' })).toHaveCount(0);
+    const create = page.getByRole('menuitem', { name: 'Create proxy' });
+    await expect(create).toBeDisabled();
+    await expect(create).toHaveAttribute('aria-description', 'A proxy would lose the transparency.');
     // Nor is it tried over and over with the others.
     expect(await page.evaluate(() => (window as any).tandem.session.createProxies())).toBe(0);
   });

@@ -234,7 +234,7 @@ describe('something new on the timeline', () => {
       place: (p, at) => addGenerator(p, 'text', { frame: at.frame, trackId: at.videoTrackId, duration: 90 }),
     };
     const above = drop(f, { frame: 60, ripple: true, videoTrackId: f.v2.id }, title);
-    expect(on(above.after, f.v2)).toEqual(['Text@60-150']);
+    expect(on(above.after, f.v2)).toEqual(['Title@60-150']);
     expect(on(above.after, f.v1)).toEqual(on(f.p, f.v1));
     expect(above.r.mode).toBeNull();
   });

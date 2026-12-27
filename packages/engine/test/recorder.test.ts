@@ -222,7 +222,7 @@ describe('a voiceover take', () => {
     stage.breaks();
     await turns();
     // The worker hands over 0.2 s at a time, and is not there any more for the last of it.
-    expect(told.map(({ err }) => err.message)).toEqual(['The recording broke off.']);
+    expect(told.map(({ err }) => err.message)).toEqual(['The voiceover broke off.']);
     expect(await pieces(told[0].take!)).toEqual(range(0, 40));
     expect(microphone.stopped).toBe(true);
     expect(stage.running).toBe(0);
@@ -251,7 +251,7 @@ describe('a voiceover take', () => {
     microphone.breaks();
     await turns();
     expect(told.map(({ err }) => [err.message, (err.cause as Error).message])).toEqual([
-      ['The recording broke off.', 'Device lost.'],
+      ['The voiceover broke off.', 'Device lost.'],
     ]);
     expect(await pieces(told[0].take!)).toEqual(range(0, 50));
     expect(microphone.stopped).toBe(true);
@@ -322,7 +322,7 @@ describe('a voiceover take', () => {
     await microphone.gives(60);
     noRoom.mockRestore();
     expect(told.map(({ err }) => [err.message, (err.cause as Error).message])).toEqual([
-      ['The recording broke off.', 'No room.'],
+      ['The voiceover broke off.', 'No room.'],
     ]);
     expect(await pieces(told[0].take!)).toEqual(range(0, 20));
     expect(microphone.stopped).toBe(true);

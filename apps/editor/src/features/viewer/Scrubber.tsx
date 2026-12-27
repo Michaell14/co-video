@@ -12,6 +12,7 @@ import {
 import type { Player } from '@tandem/engine';
 import { cmd } from '../../state/commands';
 import { shortcutOf } from '../../state/shortcuts';
+import { NO_RANGE } from '../../state/why';
 import { openContextMenu, tip } from '../../ui/core';
 import { markFile } from './sourceMarks';
 
@@ -177,8 +178,8 @@ export function Scrubber({
           {
             label: 'Clear in and out',
             keys: shortcutOf('clear-range'),
+            off: !range && NO_RANGE,
             onSelect: () => cmd.clearRange(),
-            disabled: !range,
           },
           { label: 'Go to in', keys: shortcutOf('go-in'), onSelect: () => cmd.goToRange('in') },
           { label: 'Go to out', keys: shortcutOf('go-out'), onSelect: () => cmd.goToRange('out') },

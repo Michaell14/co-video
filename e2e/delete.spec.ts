@@ -710,6 +710,8 @@ test.describe('deleting a version', () => {
 
     // Tab reaches each row's Restore and then its Delete.
     const remove = (title: string): Locator => versions.getByRole('button', { name: `Delete “${title}”` });
+    // Each button says which version it is about.
+    await expect(versions.getByRole('button', { name: 'Restore “Second”' })).toBeVisible();
     await page.keyboard.press('Tab');
     await expect(versions.getByRole('button', { name: 'Save version' })).toBeFocused();
     for (let i = 0; i < 4; i++) await page.keyboard.press('Tab');
@@ -831,7 +833,7 @@ test.describe('removing unused media', () => {
     // Asked again with nothing left to remove, it says so.
     await page.keyboard.press('Enter');
     await expect(
-      toast(page, 'Every file in the media pool is used on the timeline. There is nothing to remove.'),
+      toast(page, 'Every file in the library is used in the timeline. There is nothing to remove.'),
     ).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(await steps()).toBe(before + 1);

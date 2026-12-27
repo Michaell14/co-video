@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { chooserOnKey, newProject } from './helpers';
+import { chooserOnKey, dockTab, newProject } from './helpers';
 
 /**
  * The building blocks every panel is made of: dialogs, menus, selects, fields, sliders, tooltips,
@@ -519,7 +519,7 @@ test.describe('menus and selects', () => {
 
     // A menu button likewise, also when its entry opened a dialog that the pointer closed.
     await page.getByRole('button', { name: 'Viewer zoom' }).click();
-    await page.getByRole('menuitem').first().click();
+    await page.getByRole('menuitemradio').first().click();
     await expect(menu).toHaveCount(0);
     await page.keyboard.press('ArrowDown');
     await expect.poll(() => frame(page)).toBeGreaterThan(at);
@@ -604,14 +604,15 @@ test.describe('menus and selects', () => {
       expect(await focusIsIn(page, '.popover')).toBe(true);
     }
     const at = await frame(page);
-    const colour = page.locator('.popover button[aria-label^="Colour"]').nth(3);
+    const colour = page.locator('.popover').getByRole('radio', { name: 'Blue' });
     await colour.focus();
     await page.keyboard.press('Space');
     await page.keyboard.press('s');
-    const marker = await page.evaluate(
-      () => (Object.values((window as any).tandem.session.store.get().markers) as any[])[0].color,
-    );
-    expect(marker).toBe(await colour.getAttribute('aria-label').then((l) => l!.replace('Colour ', '')));
+    const marker = await page.evaluate(() => {
+      const [first] = Object.values((window as any).tandem.session.store.get().markers) as any[];
+      return Object.assign(new Option().style, { color: first.color }).color;
+    });
+    await expect(colour).toHaveCSS('background-color', marker);
     expect(await page.evaluate(() => (window as any).tandem.session.player.getState().playing)).toBe(false);
     expect(await frame(page)).toBe(at);
     expect(
@@ -708,7 +709,7 @@ test.describe('fields', () => {
     expect(await undoSteps(page)).toBe(steps + 2);
 
     await select(page, 'text');
-    const hex = page.locator('[aria-label="Inspector"] input[aria-label="Hex colour"]').first();
+    const hex = page.locator('[aria-label="Inspector"] input[aria-label="hex"]').first();
     const colour = await hex.inputValue();
     const text = JSON.stringify((await clipOf(page, 'text')).text);
     await hex.click();
@@ -769,7 +770,7 @@ test.describe('fields', () => {
     await expect(sheet).toHaveCount(0);
 
     // A tip goes when the window says that everything in it has scrolled.
-    await page.getByRole('button', { name: 'Comments', exact: true }).hover();
+    await page.getByRole('button', { name: 'Add marker', exact: true }).hover();
     await expect(page.getByRole('tooltip')).toBeVisible();
     await toWindow('scroll');
     await expect(page.getByRole('tooltip')).toHaveCount(0);
@@ -796,7 +797,7 @@ test.describe('fields', () => {
       }, colours);
 
     await pick(['#ff0000', '#ff2200', '#ff4400', '#ff6600', '#ff8800']);
-    await expect(page.locator('[aria-label="Inspector"] input[aria-label="Hex colour"]').first()).toHaveValue(
+    await expect(page.locator('[aria-label="Inspector"] input[aria-label="hex"]').first()).toHaveValue(
       '#FF8800',
     );
     expect(await undoSteps(page)).toBe(steps + 1);
@@ -804,7 +805,7 @@ test.describe('fields', () => {
     await pick(['#00ff00', '#00ff44']);
     expect(await undoSteps(page)).toBe(steps + 2);
     await page.evaluate(() => (window as any).tandem.cmd.undo());
-    await expect(page.locator('[aria-label="Inspector"] input[aria-label="Hex colour"]').first()).toHaveValue(
+    await expect(page.locator('[aria-label="Inspector"] input[aria-label="hex"]').first()).toHaveValue(
       '#FF8800',
     );
     expect(problems).toEqual([]);
@@ -855,7 +856,7 @@ test.describe('fields', () => {
     const titles = await clipsOf('text');
     expect(titles).toHaveLength(2);
     await pick(titles[0].id);
-    const hex = page.locator('[aria-label="Inspector"] input[aria-label="Hex colour"]').first();
+    const hex = page.locator('[aria-label="Inspector"] input[aria-label="hex"]').first();
     const shown = await hex.inputValue();
     await hex.click();
     await hex.fill('#123456');
@@ -965,10 +966,8 @@ test.describe('names', () => {
       await expect(align.getByRole('button', { name, exact: true })).toBeVisible();
     }
     // Two colours in one panel are told apart by their rows.
-    await expect(row(page, 'Colour').locator('input.mono')).toHaveAccessibleName('Colour Hex colour');
-    await expect(row(page, 'Colour').locator('input[type="color"]')).toHaveAccessibleName(
-      'Colour Pick colour',
-    );
+    await expect(row(page, 'Colour').locator('input.mono')).toHaveAccessibleName('Colour hex');
+    await expect(row(page, 'Colour').locator('input[type="color"]')).toHaveAccessibleName('Colour picker');
   });
 
   test('the rows of the new-project form name theirs, in the words the project settings use', async ({
@@ -1009,6 +1008,19 @@ test.describe('names', () => {
     expect(await entries(page).getByRole('option').allTextContents()).toEqual(modes);
     await page.keyboard.press('Escape');
     await expect(page.locator('.topbar')).toContainText('1920×1080 · 30 fps');
+
+    // Where the panel is too narrow for all of it, resting on it shows the rest. Elsewhere it says nothing.
+    const chosen = settings.locator('.row', { hasText: 'Resolution' }).locator('.select');
+    await chosen.hover();
+    await page.waitForTimeout(700);
+    await expect(page.locator('.tooltip')).toHaveCount(0);
+    await page.mouse.move(0, 0);
+    await page.setViewportSize({ width: 1000, height: 650 });
+    await chosen.hover();
+    await expect(page.locator('.tooltip')).toHaveText('Full HD 1080p · 1920×1080');
+    await chosen.click();
+    await expect(page.locator('.tooltip')).toHaveCount(0);
+    await expect(entries(page)).toBeVisible();
   });
 
   test('an empty field and the chosen segment are told from their surroundings by a line that can be seen', async ({
@@ -1027,7 +1039,7 @@ test.describe('names', () => {
       .locator('.topbar .seg__thumb')
       .evaluate((el) => getComputedStyle(el).transitionDuration.split(',').map(parseFloat));
     expect(Math.max(...slide)).toBeLessThanOrEqual(0.2);
-    await page.evaluate(() => (window as any).tandem.ui.getState().set({ commentsOpen: true }));
+    await page.evaluate(() => (window as any).tandem.ui.getState().set({ dock: 'comments' }));
     const composer = page.locator('.composer textarea');
     expect(await edgeContrast(composer)).toBeGreaterThanOrEqual(3);
     // With the keyboard in it, an empty field still shows the accent like any other.
@@ -1282,7 +1294,7 @@ test.describe('sliders', () => {
     const speed = row(page, 'Speed').getByRole('slider');
     // It stands at the end the value lies past, and is read out as what it is.
     await expect(speed).toHaveAttribute('aria-valuenow', '-3');
-    await expect(speed).toHaveAttribute('aria-valuetext', '6%');
+    await expect(speed).toHaveAttribute('aria-valuetext', '6 percent');
     await speed.focus();
     let steps = await undoSteps(page);
     for (const key of ['ArrowLeft', 'Shift+ArrowDown', 'PageDown']) await page.keyboard.press(key);
@@ -1396,11 +1408,13 @@ test.describe('tooltips', () => {
       page.locator('.preset').first(),
       page.locator('.topbar__home'),
       page.getByRole('button', { name: 'Fit timeline' }),
-      page.locator('.tl [aria-label="Lock track"]').last(),
+      page.locator('.tl [aria-label^="Lock, "]').last(),
     ];
     for (const target of targets) {
       await page.mouse.move(viewport.width / 2, viewport.height / 2);
       await expect(tooltip).toHaveCount(0);
+      // Coming into view under the pointer would be scrolling, and that takes a tooltip away.
+      await target.scrollIntoViewIfNeeded();
       await target.hover();
       await expect(tooltip).toBeVisible();
       // Measured where it comes to rest, after the entrance animation.
@@ -1489,13 +1503,13 @@ test.describe('tooltips', () => {
   test('show for the keyboard as for the pointer, and go with Escape or the focus', async ({ page }) => {
     await sample(page);
     const tooltip = page.locator('.tooltip');
-    const zoomIn = page.getByRole('button', { name: 'Zoom in' });
     const fit = page.getByRole('button', { name: 'Fit timeline' });
     await page.mouse.move(700, 300);
 
-    // Tab arrives at an icon button: its name shows, with its shortcut.
-    await zoomIn.focus();
-    await page.keyboard.press('Tab');
+    // The keyboard arrives at an icon button: its name shows, with its shortcut.
+    await page.getByRole('slider', { name: 'Timeline zoom' }).focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('End');
     await expect(fit).toBeFocused();
     await expect(tooltip).toHaveText(/Fit timeline/);
     await page.keyboard.press('Escape');
@@ -1503,9 +1517,9 @@ test.describe('tooltips', () => {
     await expect(fit).toBeFocused();
 
     // It goes with the focus, and the next control's takes its place.
-    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('ArrowLeft');
     await expect(tooltip).toHaveText(/Zoom in/);
-    await page.keyboard.press('Tab');
+    await page.keyboard.press('ArrowRight');
     await expect(tooltip).toHaveText(/Fit timeline/);
     await page.evaluate(() => (document.activeElement as HTMLElement).blur());
     await expect(tooltip).toHaveCount(0);
@@ -1583,7 +1597,7 @@ test.describe('tooltips', () => {
     await select(page, 'video');
     const tooltip = page.locator('.tooltip');
     const panel = page.locator('[aria-label="Inspector"] .panel__body');
-    const remove = panel.getByRole('button', { name: 'Remove effect' }).first();
+    const remove = panel.getByRole('button', { name: /^Remove / }).first();
     await page.mouse.move(700, 300);
 
     // The clip's effect is listed further down than the panel has room for. The keyboard stands
@@ -1599,7 +1613,7 @@ test.describe('tooltips', () => {
     await page.keyboard.press('Tab');
     await expect(remove).toBeFocused();
     expect(await panel.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-    await expect(tooltip).toHaveText('Remove effect');
+    await expect(tooltip).toHaveText((await remove.getAttribute('aria-label'))!);
     await tooltip.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
     const a = (await remove.boundingBox())!;
     const b = (await tooltip.boundingBox())!;
@@ -2084,7 +2098,190 @@ test.describe('shortcut sheet and empty states', () => {
   });
 });
 
+test.describe('buttons that are off', () => {
+  test('say what they are and why, to the pointer and the keyboard, and do nothing', async ({ page }) => {
+    await page.route('**/api/health', (route) => route.abort());
+    await newProject(page);
+    const tooltip = page.locator('.tooltip');
+    const state = () =>
+      page.evaluate(() => {
+        const t = (window as any).tandem;
+        return JSON.stringify([t.session.store.root(), t.ui.getState().selection, t.session.store.canUndo]);
+      });
+    const before = await state();
+    const off = page.locator('.app :is(.topbar, .tl__toolbar, .transport) button[aria-disabled="true"]');
+    const wanted: Record<string, string> = {
+      Undo: 'Nothing to undo.',
+      Redo: 'Nothing to redo.',
+      Delete: 'Select a clip first.',
+      'Ripple delete': 'Select a clip first.',
+    };
+    await expect(off).toHaveCount(Object.keys(wanted).length);
+    for (const button of await off.all()) {
+      const name = (await button.getAttribute('aria-label'))!;
+      const why = wanted[name];
+      await expect(button, name).toHaveAttribute('aria-description', why);
+      await expect(button).toBeDisabled();
+      // A longer explanation takes the place of a name that does not say what it does.
+      const called = name === 'Ripple delete' ? 'Delete and close the gap' : name;
+      await button.hover();
+      await expect(tooltip).toHaveText(`${called}${why}`);
+      await expect(tooltip.locator('.kbd')).toHaveCount(0);
+      // A press is asking, and leaves the answer up.
+      await button.click({ force: true });
+      await expect(tooltip).toBeVisible();
+      await page.mouse.move(700, 300);
+      await expect(tooltip).toHaveCount(0);
+      // It has the focus from the press. The keyboard comes to it from somewhere else.
+      await button.blur();
+      await page.keyboard.press('Shift');
+      await button.focus();
+      await expect(tooltip).toHaveText(`${called}${why}`);
+      await page.keyboard.press('Enter');
+      await expect(tooltip).toBeVisible();
+      await button.blur();
+      await expect(tooltip).toHaveCount(0);
+    }
+    expect(await state()).toBe(before);
+    // With something to delete it is on, and has its key again.
+    await page.keyboard.press('t');
+    const remove = page.getByRole('button', { name: 'Delete', exact: true });
+    await expect(remove).toBeEnabled();
+    await remove.hover();
+    await expect(tooltip.locator('.kbd')).toHaveCount(1);
+  });
+
+  test('of the grade say what is missing on the clip', async ({ page }) => {
+    await sample(page);
+    // Without a selection it is the clip at the playhead that is graded: there is none after the end.
+    await page.evaluate(() => {
+      const { cmd, ui } = (window as any).tandem;
+      ui.getState().set({ workspace: 'color', selection: [] });
+      cmd.seek(9999);
+    });
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await expect(button('Copy grade')).toHaveAttribute('aria-description', 'Select a clip first.');
+    // The third shot is the one that has neither a grade nor a look.
+    await page.evaluate(() => {
+      const { session, ui } = (window as any).tandem;
+      const shots = (Object.values(session.store.get().clips) as any[]).filter((c) => c.type === 'video');
+      ui.getState().select([shots.sort((a, b) => b.start - a.start)[0].id]);
+    });
+    await expect(button('Copy grade')).toBeEnabled();
+    await expect(button('Paste grade')).toHaveAttribute('aria-description', 'Copy a grade first.');
+    await expect(button('Reset Lift')).toHaveAttribute('aria-description', 'Nothing to reset.');
+    await page.getByRole('tab', { name: 'LUT & Input' }).click();
+    await expect(page.getByRole('group', { name: 'Intensity' })).toHaveAccessibleDescription(
+      'No LUT is loaded.',
+    );
+  });
+});
+
+test.describe('small marks', () => {
+  /** How far the middle of a mark is from the middle of the row it stands in. */
+  const off = (page: Page, mark: string, row: string): Promise<number[]> =>
+    page.evaluate(
+      ([mark, row]) =>
+        Array.from(document.querySelectorAll(mark)).map((el) => {
+          const middle = (e: Element) => {
+            const b = e.getBoundingClientRect();
+            return b.top + b.height / 2;
+          };
+          return Math.abs(middle(el) - middle(el.closest(row)!));
+        }),
+      [mark, row],
+    );
+
+  test('stand in the middle of their row', async ({ page }) => {
+    await sample(page);
+    await page.getByRole('button', { name: /^Sort media/ }).click();
+    const ticks = await off(page, '.menu-item__check svg', '.menu-item');
+    expect(ticks).toHaveLength(1);
+    expect(Math.max(...ticks)).toBeLessThanOrEqual(0.5);
+    await page.keyboard.press('Escape');
+    const glass = await off(page, '.lib__search svg', '.field');
+    expect(glass).toHaveLength(1);
+    expect(Math.max(...glass)).toBeLessThanOrEqual(0.5);
+    // The letters before a number as well: they are what the field is told apart by.
+    const letters = await off(page, '.insp__project .field__prefix', '.field');
+    expect(letters.length).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...letters)).toBeLessThanOrEqual(0.5);
+  });
+
+  test('show the way a picture is flipped', async ({ page }) => {
+    await sample(page);
+    await select(page, 'video');
+    // The two halves of the icon lie beside each other where left and right change places, and
+    // over each other where up and down do.
+    const halves = (name: string) =>
+      page.getByRole('button', { name, exact: true }).evaluate((button) => {
+        const boxes = Array.from(button.querySelectorAll('path'), (path) => path.getBBox())
+          .filter((b) => b.width > 4 && b.height > 4)
+          .map((b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 }));
+        return { apart: Math.abs(boxes[0].x - boxes[1].x), over: Math.abs(boxes[0].y - boxes[1].y) };
+      });
+    const across = await halves('Flip horizontally');
+    expect(across.apart).toBeGreaterThan(8);
+    expect(across.over).toBeLessThan(1);
+    const upright = await halves('Flip vertically');
+    expect(upright.over).toBeGreaterThan(8);
+    expect(upright.apart).toBeLessThan(1);
+  });
+});
+
 test.describe('toasts', () => {
+  test('lie on no dialog and not on the palette, however little room there is', async ({ page }) => {
+    await sample(page);
+    const overlaps = () =>
+      page.evaluate(() => {
+        const notices = Array.from(document.querySelectorAll('.toast'), (el) => el.getBoundingClientRect());
+        const open = document.querySelector('.dialog, .palette')!.getBoundingClientRect();
+        const seen = notices.filter((n) => n.height > 0);
+        return {
+          seen: seen.length,
+          over: seen.filter(
+            (n) => n.left < open.right && n.right > open.left && n.top < open.bottom && n.bottom > open.top,
+          ).length,
+          inside: seen.every(
+            (n) => n.left >= 0 && n.right <= innerWidth && n.top >= 0 && n.bottom <= innerHeight,
+          ),
+          whole: open.top >= 0 && open.bottom <= innerHeight,
+        };
+      });
+    for (const [width, height] of [
+      [390, 664],
+      [1024, 600],
+      [1366, 650],
+    ]) {
+      await page.setViewportSize({ width, height });
+      for (const dialog of ['project', 'palette', 'export']) {
+        await page.evaluate(() => {
+          const { ui, cmd } = (window as any).tandem;
+          ui.getState().select(Object.keys((window as any).tandem.session.store.get().clips).slice(0, 2));
+          cmd.copy();
+        });
+        await expect(page.locator('.toast', { hasText: 'Copied' }).last()).toBeVisible();
+        await page.evaluate((dialog) => (window as any).tandem.ui.getState().set({ dialog }), dialog);
+        await expect(page.locator('.dialog, .palette')).toBeVisible();
+        // What it holds may still be on its way, and make it higher.
+        await expect.poll(overlaps, `${dialog} at ${width}`).toMatchObject({
+          over: 0,
+          inside: true,
+          whole: true,
+        });
+        expect((await overlaps()).seen).toBeGreaterThan(0);
+        await page.evaluate(() => (window as any).tandem.ui.getState().set({ dialog: null }));
+        await expect(page.locator('.dialog, .palette')).toHaveCount(0);
+      }
+    }
+    // With nothing open they are where they always were.
+    await expect
+      .poll(() =>
+        page.evaluate(() => innerHeight - document.querySelector('.toasts')!.getBoundingClientRect().bottom),
+      )
+      .toBe(20);
+  });
+
   test('fade out before they are taken away', async ({ page }) => {
     await sample(page);
     await select(page, 'video');
@@ -2487,9 +2684,9 @@ test.describe('comments', () => {
       const by = { authorId: me.id, authorName: 'Ada Lovelace', authorColor: me.color };
       session.review.add({ frame: 30, text: 'Hold this shot longer', x: null, y: null, ...by });
       session.review.update(session.review.get()[0].id, { resolved: true });
-      ui.getState().set({ commentsOpen: true });
+      ui.getState().set({ dock: 'comments' });
     });
-    await page.locator('.chip', { hasText: 'Resolved' }).click();
+    await page.getByRole('button', { name: 'Show resolved' }).click();
     const comment = page.locator('.comment--resolved');
     await expect(comment).toBeVisible();
     await expect(comment.getByRole('img', { name: 'Resolved' })).toBeVisible();
@@ -2512,7 +2709,7 @@ test.describe('comments', () => {
     await sample(page);
     await page.evaluate(() => {
       const { cmd, ui } = (window as any).tandem;
-      ui.getState().set({ commentsOpen: true });
+      ui.getState().set({ dock: 'comments' });
       cmd.seek(30);
     });
     const playing = () => page.evaluate(() => (window as any).tandem.session.player.getState().playing);
@@ -2580,7 +2777,7 @@ test.describe('comments', () => {
       const me = session.getMeta().user;
       const by = { authorId: me.id, authorName: me.name, authorColor: me.color, x: null, y: null };
       for (let i = 0; i < 12; i++) session.review.add({ frame: 200 + i * 10, text: `Note ${i}`, ...by });
-      ui.getState().set({ commentsOpen: true });
+      ui.getState().set({ dock: 'comments' });
     });
     const cards = page.locator('.comment');
     await expect(cards).toHaveCount(12);
@@ -2617,8 +2814,7 @@ test.describe('comments', () => {
 
   test('a note posted from its button leaves the keyboard at the box, for the next one', async ({ page }) => {
     await sample(page);
-    await page.locator('.topbar').getByRole('button', { name: 'Comments' }).focus();
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+C');
     const box = page.getByRole('textbox', { name: 'Comment at the playhead' });
     const post = page.locator('.composer').getByRole('button', { name: 'Comment' });
     await expect(post).toBeDisabled();
@@ -2643,7 +2839,7 @@ test.describe('comments', () => {
     await expect(box).not.toBeFocused();
   });
 
-  test('closing the panel or removing a comment from the keyboard hands the keyboard on', async ({
+  test('leaving the panel or removing a comment from the keyboard hands the keyboard on', async ({
     page,
   }) => {
     await sample(page);
@@ -2655,9 +2851,7 @@ test.describe('comments', () => {
         session.review.add({ frame: 30 * (i + 1), text, ...by });
       }
     });
-    const toggle = page.locator('.topbar').getByRole('button', { name: 'Comments' });
-    await toggle.focus();
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+C');
     const cards = page.locator('.comment');
     await expect(cards).toHaveCount(3);
     /** The comment the focused control belongs to. */
@@ -2692,14 +2886,17 @@ test.describe('comments', () => {
     await expect(cards).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'Comment at the playhead' })).toBeFocused();
 
-    // Closing the panel: back to the button that opens it.
-    await page.getByRole('button', { name: 'Close comments' }).focus();
-    await page.keyboard.press('Enter');
+    // Away from the panel with the arrow keys, and back: the keyboard stays at the tabs.
+    await page.getByRole('button', { name: 'Show resolved' }).focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(dockTab(page, 'Comments')).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
     await expect(page.locator('.composer')).toHaveCount(0);
-    await expect(toggle).toBeFocused();
+    await expect(dockTab(page, 'Inspector')).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(dockTab(page, 'Comments')).toBeFocused();
 
     // A reply is a named field, and the panel keeps the inset every panel has.
-    await page.keyboard.press('Enter');
     await page.evaluate(() => {
       const { session } = (window as any).tandem;
       const me = session.getMeta().user;

@@ -111,9 +111,9 @@ at the same time.
 
 ### Editing
 
-- Unlimited video and audio tracks; clips are **resolution independent**, so a project can switch
-  between 1080p, 4K, 8K or vertical without redoing anything. A change of frame rate re-times the
-  whole edit, and clips, keyframes, markers and comments keep their place in real time
+- Unlimited video and audio tracks. The size and the shape of the film can be changed at any time,
+  between 1080p, 4K, 8K or vertical: the cuts stay where they are, and the clips are fitted to the new
+  picture. A change of frame rate re-times the whole edit, and clips, keyframes, markers and comments keep their place in real time
 - Overwrite, insert, **ripple**, **roll**, **slip**, **slide** and blade edits; magnetic snapping;
   linked audio / video; in / out ranges; J-K-L shuttle; frame-accurate stepping
 - In and out points are yours alone and stay on their shots when you ripple the edit. They are kept
@@ -156,7 +156,7 @@ at the same time.
   grade, look, effects, transform with crop, flip, fit and anchor, mask, volume, pan and fades, and
   their keyframes. “Choose which…” (`Ctrl+Alt+Shift+V`) pastes some of it, and the choice is remembered
 - A clip that is out of sync with its picture or its sound says by how many frames, and “Move into
-  sync” or “Slip into sync” in its menu puts it right
+  sync” or “Slip into sync”, under “Out of sync” in its menu, puts it right
 - A roll (`Ctrl`-drag on a cut) moves the cut of linked picture and sound together, and with linked
   selection switched off the cut of one of them, for a split edit
 - While you trim, the pointer says by how much, how long the clip is then, and when there is no more
@@ -165,8 +165,8 @@ at the same time.
   and after the clip you slide between its neighbours (`Y`, then `Ctrl`-drag)
 - Markers with a note and a colour, and keys to step from one to the next. Markers and review
   comments move with ripple edits, so each stays on the shot it was put on, and return when the edit
-  is undone; one switch, “Comments and markers follow ripple edits” in the timeline's toolbar, the
-  edit commands menu and the palette, keeps both where they are instead, and your in and out points
+  is undone; one switch, “Markers and comments follow ripple edits” in the edit commands menu and the
+  palette, keeps both where they are instead, and your in and out points
 - A drag that reaches the edge of the timeline scrolls it, and the timeline's menus act where you
   click: “Add marker here”, “Close gap here”
 - **Any shape of picture**: “Make the project vertical (9:16)” in the palette, or the shapes in the
@@ -174,6 +174,11 @@ at the same time.
   makes it do so: the clips cut to fill it, or each whole on a soft, larger copy of itself. Titles
   that would hang over the edge are made to fit, and go back to what they were with the frame. The
   first clip of a project offers its own shape
+- **The picture is shown as large as the window allows.** The panels share out what it leaves, an
+  upright film has the whole height of the window at the right, and in a small window the panels
+  become tabs. Every size can be set by hand, and is kept for each workspace. Tracks that nobody has
+  given a height share what the timeline has, and a row of buttons that is too narrow for all of
+  them has the rest under its three dots
 - **Keyframes on every numeric property** — transform, opacity, crop, volume, pan and every effect
   parameter — with linear, hold, ease-in, ease-out or ease-in-out interpolation chosen per keyframe.
   The keyframes of a selected clip are marked on it in the timeline, where they can be dragged, and
@@ -200,10 +205,10 @@ at the same time.
 - A clip on a ramp says so on the timeline. Its chip reads “Ramp” (“−Ramp” when it plays backwards)
   and names its slowest and fastest speed when pointed at, its filmstrip shows on each tile the
   picture of that moment, and its waveform is drawn where the sound plays, wide where the clip is
-  slow and close where it is fast. The clip's menu has “Speed ramp…” (None, the seven shapes with
-  the present one ticked, “Add point at playhead”), and the command palette has the same by name:
-  “Speed ramp: Bullet”, “Add ramp point at playhead”. “Reverse” in the clip's menu and in the
-  inspector turns a clip round and leaves its speed, its ramp and its length as they are
+  slow and close where it is fast. “Speed” in the clip's menu has None and the seven shapes with
+  the present one ticked, and “Add point at playhead”, and the command palette has the same by name:
+  “Speed ramp: Bullet”, “Add ramp point at playhead”. “Reverse”, there and in the
+  inspector, turns a clip round and leaves its speed, its ramp and its length as they are
 - **Keep pitch**: sound at another speed, or on a ramp, plays at its own pitch instead of rising
   and falling with the speed. It is a switch in the Speed section for whatever reaches a sound
   clip, an entry in a sound clip's menu and “Keep pitch: on or off” in the palette, and it works
@@ -219,9 +224,9 @@ at the same time.
   browser: at spaces, after a hyphen or a dash, never at a no-break space, and a word that ends at
   the edge stays on the line wherever the browser keeps it. Chinese, Japanese and Korean fill their
   lines, Thai is broken between its words, and Hebrew and Arabic run from right to left
-- Subtitles: import `.srt` / `.vtt` as editable captions, export `.srt` (captions only: titles and
-  lower thirds are not subtitles). Captions stand where a phone leaves room for them, and one of two
-  lines grows upwards. A file may be in UTF-8, UTF-16 or older letters, and captions that are shown
+- Captions: import `.srt` / `.vtt` as titles that can be edited, export `.srt` (captions only: other
+  titles and lower thirds stay out of it). Captions stand where a phone leaves room for them, and one of
+  two lines grows upwards. A file may be in UTF-8, UTF-16 or older letters, and captions that are shown
   at the same time stand above one another, each on a track of its own. Colours, italics and places
   that a file gives its captions are left out. They stay on the shots they are written to: a cut that
   closes takes along those it leaves nothing of, and says how many, and a shot at another speed with
@@ -235,7 +240,7 @@ at the same time.
   the ruler lead out again, to the timeline as you left it. A compound clip can lie in another one
 - One compound clip can be used in many places. A change made inside shows in every clip of it, and
   so does a new name; the clip says how many there are (“×3”), and “Make independent copy” gives it
-  contents of its own. The media pool lists the compound clips of the project with their length and
+  contents of its own. The library lists the compound clips of the project with their length and
   how often each is used. From there one is dragged to the timeline, added at the playhead, opened,
   renamed, duplicated or deleted, and one button deletes all that are not used
 - “Take apart” (`Alt+Shift+G`) puts what is inside a compound clip back on the timeline and leaves
@@ -261,26 +266,27 @@ at the same time.
   marks and the position of every file it has shown
 - Three-point editing: marks on the timeline say where a piece from the source monitor goes and how
   long it is. Each button says beforehand which track it writes on and from where
-- The media pool lists the newest import first and the files of one import in the order they were
+- The library lists the newest import first and the files of one import in the order they were
   chosen in. It can be sorted by name, by length and by the date the file has, and several selected
   files go on the timeline in the order shown
-- The media pool has a selection like a file manager's (click, `Shift`, `Ctrl`, `Ctrl+A`, `Space`
+- The library has a selection like a file manager's (click, `Shift`, `Ctrl`, `Ctrl+A`, `Space`
   from the keyboard). A drag or the `+` takes the selected files to the timeline end to end. Files
   dropped from the computer onto the timeline are imported and laid down there in one step, whatever
   is edited while they are being read, and undoing that step before the last of them has been read
   ends the import. `Delete` removes files, after asking when there are several or one is in use.
-  “Remove unused media…” clears the pool of every file no clip uses, in one undoable step
-- Replace or relink the file behind any asset; every clip follows, in one undo step. A file dropped
+  “Remove unused media…” takes out every file no clip uses, in one undoable step. A small tick on
+  a file says that the timeline uses it
+- Replace or relink any file; every clip follows, in one undo step. A file dropped
   on a clip with `Alt` held takes the place of that one clip's media and keeps everything that was
-  done to the clip, as does “Replace selected clip with this” in the file's menu. “Reveal in media
-  pool” finds the file behind a clip, and a video can be added as picture only or sound only
+  done to the clip, as does “Replace selected clip with this” in the file's menu. “Show in the
+  library” finds the file behind a clip, and a video can be added as picture only or sound only
 - A clip says what is wrong with it where it lies: **Offline** when its file is on neither this
-  device nor the server (the media pool and the inspector then say when it waits for the device of
+  device nor the server (the library and the inspector then say when it waits for the device of
   someone who is away and has not finished uploading it), **Unsupported** when this browser cannot
   decode it (**No decoder** where the browser has no decoder at all, **Needs HTTPS** on an address
   that is neither HTTPS nor `localhost`), **Overlap** when it shares frames with another clip of
   its track (its menu has “Move to a free track”). The viewer says in a line why the picture under
-  the playhead is black, the inspector says it of the selected clip, and the media pool marks a
+  the playhead is black, the inspector says it of the selected clip, and the library marks a
   file this browser cannot decode. A clip whose sound has a decoder that gives nothing is marked
   **Unsupported** as well, and the inspector says under its sentence what the decoder said. A clip
   that the preview has played without a part of its sound, because a stretch of its file would not
@@ -289,7 +295,7 @@ at the same time.
   with the timecode, which moves the playhead there, and the cause. The mark lasts until the clip
   no longer plays that place or its file is read anew or replaced
 - A file that was cut off, as a copy that broke off is, comes in with what there is of it. The import
-  says how much is missing, the media pool marks the file, and a clip is hatched from where the file
+  says how much is missing, the library marks the file, and a clip is hatched from where the file
   ends and marked **Picture stops** and **Sound stops**
 - A damaged stretch of a file costs that stretch. The last good frame is held there, and the picture
   is back at the next key frame, in the preview and in the export. The clip is hatched where the
@@ -402,11 +408,13 @@ at the same time.
 - Time-coded comments with replies and resolve. A comment stays on its shot when the cut is
   rippled: whoever makes the edit moves it, for everyone, and undoing the edit brings it back.
   Deleting one can be undone from its notice or with Ctrl+Z right after it, replies and all, and asks
-  first when others have replied. What you are writing is kept until the tab is closed, also when the
-  panel is, or when the comment you are replying to is deleted meanwhile
+  first when others have replied. What you are writing is kept until the tab of the browser is
+  closed, also when you go to another panel, or when the comment you are replying to is deleted
+  meanwhile. Comments are a tab beside the inspector, in every workspace, and its number says how
+  many are new to you
 - Share links with **editor**, **commenter** and **viewer** roles, enforced by the server. For
-  someone who may not edit, the inspector, the colour page and the mixer say “Read only”, and their
-  controls and the timeline's editing buttons are out of reach. What they select is outlined in the
+  someone who may not edit, the inspector, the colour page and the mixer say “View only” or “Comment only”,
+  and their controls and the timeline's editing buttons are out of reach. What they select is outlined in the
   viewer without the handles to move it by, and the track heights they set are their own, kept per
   project on the device
 - Named versions plus automatic snapshots; restoring one is a single undoable step, and the owner
@@ -420,10 +428,10 @@ at the same time.
   server there and gets it a web address. The [guide](docs/GUIDE.md#edit-with-friends) has the steps
 - Media syncs itself — originals upload in resumable chunks and collaborators stream them
   immediately while a local copy downloads in the background. Until a file has arrived the others
-  see who is uploading it and how far it is (“Ada is uploading this, 35%”) in the pool, on its clips
+  see who is uploading it and how far it is (“Ada is uploading this, 35%”) in the library, on its clips
   and in the viewer. The export dialog says so too, and “Wait, then export” asks where to save the
   film at once and begins by itself when the file has come. A transfer the network interrupted is tried again by itself, or at once from the
-  media pool
+  library
 - The top bar says “All changes synced” only when the server has confirmed that it has them, and
   “Syncing…” before that. A connection that has died is noticed within half a minute even when the
   browser says nothing, and at once when it does: “Reconnecting…”, and after a few seconds
@@ -554,6 +562,8 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 | Type into the selected title · end the typing   | `Enter` or `F2` · `Esc` or `Ctrl+Enter`     |
 | Edit · Colour · Audio workspace                 | `Shift+1` · `Shift+2` · `Shift+3`           |
 | Comments                                        | `Shift+C`                                   |
+| To the next panel · to the one before           | `F6` · `Shift+F6`                           |
+| The picture on the full screen                  | `Ctrl+Shift+F`                              |
 | Import · export · export the frame as a PNG     | `Ctrl+I` · `Ctrl+E` · `Ctrl+Shift+E`        |
 | Save a project file · open one as a new project | `Ctrl+S` · `Ctrl+O`                         |
 
@@ -630,6 +640,11 @@ keyboard the keyboard goes to the new point. A ramp keeps at least two points an
 
 The rest of the editor is within reach of the keyboard as well:
 
+- `F6` goes from the top bar to the library, the viewer, the panel at the right and the timeline,
+  and round again, also out of a field, and comes back to where the keyboard was in each of them
+- A row of buttons is one stop for `Tab`. In it `←` `→` go from button to button, `Home` and `End` to
+  the ends, and in the heads of the tracks `↑` `↓` to the track above and below. After a press of the
+  pointer the arrow keys are the playhead's again
 - The timeline's clips are one stop for `Tab`. On a clip the keyboard has reached, `←` `→` go to
   the clip before and after it, `↑` `↓` to the track above and below, `Home` and `End` to the first
   and last clip of the track. The selection goes along, and grows with `Shift`; `Enter` and `Space`
@@ -640,11 +655,12 @@ The rest of the editor is within reach of the keyboard as well:
   `Page Up` and `Page Down`, to either end with `Home` and `End`, and back to its default with
   `Delete` or `Backspace`. A run of presses is one undo step. The colour wheels, the points of a
   curve, the tonal zones and the mixer's faders take the same keys. The splitters between the
-  panels are stops for `Tab` as well, and move with the arrows, the page keys, `Home` and `End`
+  panels are stops for `Tab` as well, and move with the arrows, the page keys, `Home` and `End`.
+  `Enter` or a double-click gives a panel the size back that suits the window
 - The volume points of a track are made and gone through in the menu of its fader (`Shift+F10` on
   it), and the fader sets the one at the playhead. `Delete` removes the point that is selected. A
   crossfade is made with `Shift+D` and taken off in the menu of its clip
-- The arrow keys step through the tabs of the library and of the colour page
+- The arrow keys step through the tabs of every panel
 - A tooltip shows for the control the keyboard is on as it does under the pointer, and a notice
   that offers something to do (“Undo”, “Try again”) stays for nine seconds and waits while the
   pointer or the keyboard is on it
@@ -652,16 +668,17 @@ The rest of the editor is within reach of the keyboard as well:
   restored, a project published, the media looked at before an export) keeps the keyboard and
   takes no second press, and a key held down on it presses it once. Where the answer puts
   something else in its place, the keyboard goes on from what stands there. From “Import media” in the
-  empty media pool it goes on to the first file that comes in
+  empty library it goes on to the first file that comes in
 
 ## Browser support
 
 Tandem is built on WebCodecs, WebGL2 float render targets and the Origin Private File System.
 
-| Browser                             | Status                                                            |
-| ----------------------------------- | ----------------------------------------------------------------- |
-| Chrome / Edge / other Chromium 120+ | Supported. This is what the test suite runs on.                   |
-| Safari 17+, Firefox 130+            | The required APIs exist but are **untested**; expect rough edges. |
+| Browser                             | Status                                                                          |
+| ----------------------------------- | ------------------------------------------------------------------------------- |
+| Chrome / Edge / other Chromium 120+ | Supported. This is what the test suite runs on.                                 |
+| Safari 17+, Firefox 130+            | The required APIs exist but are **untested**; expect rough edges.               |
+| Phones                              | Watching, comments and plain cuts. Not tried on a real iPhone or Android phone. |
 
 Which codecs you can import and export depends on the browser and your GPU. Tandem asks the
 browser what it can really encode at the chosen size and only offers those options. HEVC and
@@ -799,11 +816,16 @@ Three ideas carry most of the weight:
 ## Honest limitations
 
 - Tested on Chromium only (see above).
+- On a phone Tandem is for watching, comments and plain cuts: select, move, trim, split, delete, add from
+  the library, undo. There is no colour, no mixer, no export and no handles on the picture there. The
+  original files are streamed, so 4K footage needs a fast connection. This was tested in Chromium with
+  the size and the touch of a phone, not on a real phone.
 - The names, roles and keyboard behaviour of the interface are checked against Chromium's
   accessibility tree, by the test suite. Nobody has gone through the editor with a screen reader.
   For someone who may not edit, the read-only panels are closed to assistive technology together
-  with their controls, so a screen reader does not read out the values in them. A ticked entry of a
-  menu (“Keep pitch”, the shape a clip is on) is drawn with its tick and not announced as ticked.
+  with their controls, so a screen reader does not read out the values in them.
+- With a contrast theme of the system the editor is drawn in the theme's colours; the film, clips,
+  wheels and curves keep their own. That is tested with Chromium's forced colours, not on Windows.
 - No account system: access control is by capability link. Fine for teams; not a public SaaS
   permission model.
 - HDR _display_ preview is tone-mapped to SDR in the viewer; scopes read true PQ nits and exports

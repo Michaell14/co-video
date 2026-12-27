@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type JSHandle, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { FIXTURES, importFixtures, newProject, noReloads } from './helpers';
+import { FIXTURES, importFixtures, newProject, noReloads, timelineHeight } from './helpers';
 import { shot } from './people';
 
 /**
@@ -764,6 +764,8 @@ test.describe('what the hand does on the timeline', () => {
     page,
   }) => {
     await threeShots(page, ['tone.ogg']);
+    // High enough for the four tracks, so that nothing scrolls while a hand is on its way.
+    await timelineHeight(page, 340);
     await page.getByRole('button', { name: 'Ripple editing' }).click();
     // A file from the pool over the middle of the first shot: the shot opens for it.
     await dragTo(page, await card(page, 'testsrc.webm'), await at(page, 40, 'V1'), 14);
@@ -817,7 +819,10 @@ test.describe('what the hand does on the timeline', () => {
       session.store.commit(copies.map((clip) => ({ op: 'addClip', clip })));
       return copies.map((c) => c.id);
     }, first.id);
-    await page.getByRole('button', { name: 'Lock track' }).nth(2).click();
+    await page
+      .getByRole('button', { name: /^Lock, / })
+      .nth(2)
+      .click();
     await select(page, [first.id, over]);
     const upper = await boxOf(page, over);
     const lanes = await box(page, '.lanes');
@@ -953,6 +958,28 @@ test.describe('what the hand does on the timeline', () => {
     await dragTo(page, [tile.x + tile.width / 2, tile.y + 20], [end, y], 14);
     await page.mouse.up();
     expect((await clipsOn(page, 'V1')).filter((c) => c.transIn || c.transOut)).toHaveLength(1);
+  });
+
+  test('an effect and a look held over a sound say that they are for pictures', async ({ page }) => {
+    await threeShots(page);
+    const [first] = await clipsOn(page, 'A1');
+    for (const [tab, name, said] of [
+      ['Effects', 'Vignette', 'Effects are for pictures, and this clip is a sound.'],
+      ['Looks', 'Teal', 'Looks are for pictures, and this clip is a sound.'],
+    ]) {
+      await page.getByRole('tab', { name: tab }).click();
+      const tile = page.locator('.fx', { hasText: name }).first();
+      await tile.scrollIntoViewIfNeeded();
+      const from = (await tile.boundingBox())!;
+      const [x, y] = await at(page, first.start + 40, 'A1');
+      await dragTo(page, [from.x + from.width / 2, from.y + 20], [x, y], 14);
+      // What is carried shows it before it is let go.
+      await expect(page.locator('.drag-ghost')).toHaveAttribute('data-refused', 'true');
+      await page.mouse.up();
+      await expect(page.locator('.toast', { hasText: said })).toBeVisible();
+    }
+    expect((await clipsOn(page, 'A1')).every((c) => c.effects.length === 0)).toBe(true);
+    expect((await clipsOn(page, 'V1')).every((c) => c.effects.length === 0)).toBe(true);
   });
 
   test('a shot that is cut where its sound has not begun keeps the sound with the piece it is under', async ({

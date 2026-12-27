@@ -4,6 +4,7 @@ import {
   AudioLines,
   Blend,
   BrushCleaning,
+  Check,
   ChevronDown,
   CircleAlert,
   CloudDownload,
@@ -53,24 +54,31 @@ import { cmd } from '../../state/commands';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { commit } from '../../state/props';
 import { shownBy } from '../../state/sequences';
-import { POOL_SORTS, useUI, type LibraryTab, type PoolSort } from '../../state/ui';
+import { POOL_SORTS, useUI, type LibraryTab, type PoolKind, type PoolSort } from '../../state/ui';
+import { whyNoEdit } from '../../state/why';
 import { confirm } from '../../ui/confirm';
 import {
   Button,
+  ButtonRow,
+  Chips,
   cx,
   IconButton,
   MenuButton,
   openContextMenu,
+  offProps,
   tip,
   toast,
   type MenuEntry,
 } from '../../ui/core';
 import { beginDrag, useDrag } from '../../ui/dnd';
 import { handFocus } from '../../ui/layers';
+import { usePlace } from '../editor/places';
 import { onTabListKey } from '../editor/tabs';
+import { editEntry } from '../timeline/access';
 import type { TimelineMedia } from '../timeline/mediaCache';
 import { holds } from '../search/find';
-import { noMatch } from '../search/things';
+import { NoMatch } from '../search/NoMatch';
+import { isPhone } from '../share/device';
 import { decodeNotice, fileNotice } from './fault';
 import {
   assetsInUse,
@@ -269,7 +277,7 @@ async function removeUnusedMedia(pressed: HTMLElement): Promise<void> {
   const unused = (): Asset[] => unusedAssets(session.store.get(), session.store.hiddenClips());
   const found = unused();
   if (!found.length) {
-    toast('Every file in the media pool is used on the timeline. There is nothing to remove.');
+    toast('Every file in the library is used in the timeline. There is nothing to remove.');
     return;
   }
   const one = found.length === 1;
@@ -313,11 +321,11 @@ function MediaPool() {
   const session = useSession();
   // Asked of the session as it stands: the role of someone who has just joined arrives a moment
   // after the pool is first drawn, and a project can turn out to be one this version only reads.
-  useSessionMeta();
+  const refused = whyNoEdit(useSessionMeta());
   const mayEdit = session.canEdit;
   const assets = useProject((p) => p.assets);
-  const [query, setQuery] = useState('');
-  const [chosenKind, setFilter] = useState<'all' | Asset['kind'] | 'compound'>('all');
+  const query = useUI((s) => s.poolSearch);
+  const chosenKind = useUI((s) => s.poolKind);
   const reveal = useUI((s) => s.revealAsset);
   const selection = useUI((s) => s.poolSelection);
   const [revealed, setRevealed] = useState<{ id: ID; mark: boolean } | null>(null);
@@ -338,6 +346,7 @@ function MediaPool() {
   const foldedAway = useUI((s) => s.compoundsFolded);
   // The compound clip that is selected in the pool: one at a time, and none beside selected files.
   const [chosen, setChosen] = useState<ID | null>(null);
+  const place = usePlace<HTMLDivElement>('pool', `${session.id} ${query}`);
   const [knownCompounds] = useState(() => new Set(compounds.map((c) => c.seq)));
   useEffect(() => {
     for (const c of compounds) knownCompounds.add(c.seq);
@@ -405,6 +414,7 @@ function MediaPool() {
     ).map((by) => ({
       label: SORT_NAMES[by],
       checked: by === sort,
+      radio: true,
       onSelect: () => useUI.getState().set({ poolSort: by }),
     })),
   ];
@@ -451,12 +461,14 @@ function MediaPool() {
       >
         <FolderInput />
         <b>No media yet</b>
-        Drop files anywhere in the window, or
+        {isPhone()
+          ? 'Add the videos, pictures and sound of your film.'
+          : 'Drop files anywhere in the window, or'}
         <Button
           variant="primary"
           icon={<Plus />}
           onClick={() => void cmd.importMedia()}
-          disabled={!session.canEdit}
+          off={refused}
           style={{ marginTop: 4 }}
         >
           Import media
@@ -464,7 +476,11 @@ function MediaPool() {
         <span style={{ fontSize: 11, color: 'var(--fg-3)', marginTop: 4 }}>
           Video · audio · images · .cube LUTs · .srt captions
         </span>
-        <button className="lib__sample" onClick={() => void cmd.loadSample()} disabled={!session.canEdit}>
+        <button
+          className="lib__sample"
+          onClick={() => void cmd.loadSample()}
+          {...(refused && { ...tip(refused), ...offProps(refused) })}
+        >
           <Sparkles /> No footage handy? Load a sample project
         </button>
       </div>
@@ -494,24 +510,26 @@ function MediaPool() {
             aria-label="Search media"
           />
         </div>
-        <MenuButton className="icon-btn" label={`Sort media: ${SORT_NAMES[sort]}`} align="end" items={sorts}>
-          <ArrowDownNarrowWide />
-        </MenuButton>
-        <IconButton
-          label="Import media"
-          keys="mod+i"
-          onClick={() => void cmd.importMedia()}
-          disabled={!session.canEdit}
-        >
-          <Plus />
-        </IconButton>
-        {mayEdit && (
-          <IconButton label="Remove unused media…" onClick={(e) => void removeUnusedMedia(e.currentTarget)}>
-            <BrushCleaning />
+        <ButtonRow label="Media tools">
+          <MenuButton
+            className="icon-btn"
+            label={`Sort media: ${SORT_NAMES[sort]}`}
+            align="end"
+            items={sorts}
+          >
+            <ArrowDownNarrowWide />
+          </MenuButton>
+          <IconButton label="Import media" keys="mod+i" onClick={() => void cmd.importMedia()} off={refused}>
+            <Plus />
           </IconButton>
-        )}
+          {mayEdit && (
+            <IconButton label="Remove unused media…" onClick={(e) => void removeUnusedMedia(e.currentTarget)}>
+              <BrushCleaning />
+            </IconButton>
+          )}
+        </ButtonRow>
       </div>
-      <div className="chips">
+      <Chips label="Show">
         {(['all', 'video', 'audio', 'image', 'lut', 'compound'] as const).map((k) => {
           const n =
             k === 'all'
@@ -527,12 +545,14 @@ function MediaPool() {
             </button>
           );
         })}
-      </div>
+      </Chips>
       {list.length + shownCompounds.length === 0 ? (
-        <div className="lib__none">{noMatch('files', query)}</div>
+        <NoMatch things="files" query={query} onClear={() => setQuery('')} />
       ) : (
         <TileGrid
           className="pool__grid"
+          box={place.ref}
+          onScroll={place.onScroll}
           role="grid"
           aria-label="Media"
           aria-multiselectable
@@ -674,6 +694,10 @@ const SORT_NAMES: Record<PoolSort, string> = {
 /** How long a revealed card stays marked; the same as its animation in library.css. */
 const REVEAL_MS = 1600;
 
+// Kept outside the pool, which is not drawn while another tab is open.
+const setQuery = (poolSearch: string): void => useUI.getState().set({ poolSearch });
+const setFilter = (poolKind: PoolKind): void => useUI.getState().set({ poolKind });
+
 /** What is not as it should be with the file of a card itself, in one line: see `fileNotice`. */
 const flawOf = (media: TimelineMedia, asset: Asset): string | null =>
   asset.kind === 'video' || asset.kind === 'audio'
@@ -703,6 +727,7 @@ const AssetCard = memo(function AssetCard({
 }) {
   const session = useSession();
   const meta = useSessionMeta();
+  const refused = whyNoEdit(meta);
   const status = useMediaStatus(asset.id);
   // What this browser cannot decode of the file is asked of this file alone: the verdict on another
   // one is not this card's. It is known once the timeline has opened the file, so for files that
@@ -733,7 +758,8 @@ const AssetCard = memo(function AssetCard({
   /** What a double-click on the card does, and Enter while it has the keyboard. */
   const open = () => {
     if (asset.kind === 'lut') cmd.applyLut(asset.id);
-    else cmd.openSource(asset.id);
+    // The marks of a file and the bar under it are nothing for a finger.
+    else if (!isPhone()) cmd.openSource(asset.id);
   };
   /** The files a drag or the add button of this card takes to the timeline: see `Pool.placed`. */
   const placed = (): Asset[] => {
@@ -788,25 +814,25 @@ const AssetCard = memo(function AssetCard({
         // The menu is about what is selected. Asked for on a card outside the selection, it is
         // about that card, which becomes the selection.
         if (!selected) pool.pick(asset.id, 'only');
+        const edit = editEntry(whyNoEdit(session.getMeta()));
         const ids = pool.carried(asset.id);
         if (ids.length > 1) {
           const files = placed();
           openContextMenu(e, [
-            files.length > 0 && {
-              label:
-                files.length > 1
-                  ? `Add ${files.length} files to timeline`
-                  : `Add ${files[0].name} to timeline`,
-              icon: <Plus />,
-              onSelect: add,
-            },
+            files.length > 0 &&
+              edit({
+                label:
+                  files.length > 1
+                    ? `Add ${files.length} files to timeline`
+                    : `Add ${files[0].name} to timeline`,
+                onSelect: add,
+              }),
             files.length > 0 && 'separator',
-            {
+            edit({
               label: `Remove ${ids.length} files…`,
-              icon: <Trash2 />,
               danger: true,
               onSelect: () => void mayRemove(ids).then((ok) => ok && removeAssets(ids)),
-            },
+            }),
           ]);
           return;
         }
@@ -816,84 +842,78 @@ const AssetCard = memo(function AssetCard({
         const target =
           asset.kind !== 'lut' && session.canEdit ? replaceTarget(project, useUI.getState().selection) : null;
         openContextMenu(e, [
-          asset.kind === 'lut'
-            ? { label: 'Apply to selected clips', icon: <Wand2 />, onSelect: () => cmd.applyLut(asset.id) }
-            : { label: 'Add to timeline', icon: <Plus />, onSelect: () => cmd.addAsset(asset) },
+          edit(
+            asset.kind === 'lut'
+              ? { label: 'Apply to selected clips', onSelect: () => cmd.applyLut(asset.id) }
+              : { label: 'Add to timeline', onSelect: () => cmd.addAsset(asset) },
+          ),
           target !== null && project.clips[target].assetId !== asset.id
             ? {
                 label: 'Replace selected clip with this',
-                icon: <Replace />,
                 onSelect: () => cmd.replaceClip(target, asset.id),
               }
             : null,
           asset.kind !== 'lut'
             ? {
                 label: 'Open in source monitor',
-                icon: <MonitorPlay />,
+                wide: true,
                 onSelect: () => cmd.openSource(asset.id),
               }
             : null,
           asset.kind === 'video' && asset.hasVideo && asset.hasAudio
-            ? {
+            ? edit({
                 label: 'Add video only',
-                icon: <Film />,
                 onSelect: () => cmd.addAsset(asset, { only: 'video' }),
-              }
+              })
             : null,
           asset.kind === 'video' && asset.hasVideo && asset.hasAudio
-            ? {
+            ? edit({
                 label: 'Add audio only',
-                icon: <AudioLines />,
                 onSelect: () => cmd.addAsset(asset, { only: 'audio' }),
-              }
+              })
             : null,
-          {
+          edit({
             label: available ? 'Replace media…' : 'Relink media…',
-            icon: <RefreshCw />,
             onSelect: () => void cmd.replaceMedia(asset.id),
-          },
+          }),
           status.transferError
             ? {
                 label: status.partUnread ? 'Try again' : asset.uploaded ? 'Retry download' : 'Retry upload',
-                icon: <RotateCw />,
                 onSelect: () => session.retryTransfer(asset.id),
               }
             : null,
           status.proxying !== null
-            ? { label: 'Cancel proxy', icon: <Gauge />, onSelect: () => session.media.cancelProxy(asset.id) }
+            ? { label: 'Cancel proxy', onSelect: () => session.media.cancelProxy(asset.id) }
             : status.proxy
               ? {
                   label: 'Delete proxy',
-                  icon: <Gauge />,
                   onSelect: () => void session.media.removeProxy(asset.id),
                 }
               : status.proxyError === NO_CLEAR_PROXY
-                ? { label: 'No proxy: it would lose the transparency', icon: <Gauge />, disabled: true }
+                ? { label: 'Create proxy', off: 'A proxy would lose the transparency.' }
                 : session.canProxy(asset)
                   ? {
                       label: 'Create proxy',
-                      icon: <Gauge />,
                       onSelect: () => void session.createProxy(asset.id),
                     }
                   : null,
           'separator',
-          {
+          edit({
             label: used ? 'Remove (and its clips)' : 'Remove from project',
-            icon: <Trash2 />,
             danger: true,
             onSelect: () => removeAssets([asset.id]),
-          },
+          }),
         ]);
       }}
     >
       <div className="asset__cell" role="gridcell">
-        <div className="asset__thumb">
+        <div className={cx('asset__thumb', asset.height > asset.width && 'asset__thumb--tall')}>
           {asset.thumb ? <img src={asset.thumb} alt="" draggable={false} /> : <Icon />}
           {asset.duration > 0 && <span className="asset__dur mono">{formatClock(asset.duration)}</span>}
           <span className="asset__status">
             {status.transferError ? (
               <button
-                className="asset__retry"
+                className="asset__retry hit"
                 aria-label={`${status.transferError}: ${asset.name}. Retry now`}
                 onClick={() => session.retryTransfer(asset.id)}
                 {...tip(`${status.transferError}. Click to retry now.`)}
@@ -944,16 +964,26 @@ const AssetCard = memo(function AssetCard({
               </span>
             )}
           </span>
-          {(asset.hdr || status.proxy) && (
+          {(asset.hdr || status.proxy || used) && (
             <span className="asset__badges">
-              {asset.hdr && <span className="asset__hdr badge badge--amber">HDR</span>}
+              {used && (
+                <span
+                  className="asset__used"
+                  role="img"
+                  aria-label="Used in the timeline"
+                  {...tip('Used in the timeline')}
+                >
+                  <Check />
+                </span>
+              )}
+              {asset.hdr && <span className="asset__hdr badge">HDR</span>}
               {status.proxy && (
                 <span
                   className="asset__proxy badge"
                   {...tip(
                     meta.proxies
-                      ? 'Previewing from a proxy. Exports use the original.'
-                      : 'A proxy exists but proxies are switched off.',
+                      ? 'A lighter copy that plays more smoothly. The export uses the original.'
+                      : 'A lighter copy that plays more smoothly. It is not used now: previewing from proxies is switched off.',
                   )}
                   data-off={!meta.proxies}
                 >
@@ -978,18 +1008,19 @@ const AssetCard = memo(function AssetCard({
           )}
           {asset.kind !== 'lut' && (
             <button
-              className="asset__add"
+              className="asset__add hit"
               onClick={add}
-              disabled={!session.canEdit}
               aria-label={
                 many > 1 ? `Add ${many} selected files to timeline` : `Add ${asset.name} to timeline`
               }
-              {...tip(many > 1 ? `Add the ${many} selected files at playhead` : 'Add at playhead')}
+              {...tip(
+                refused ?? (many > 1 ? `Add the ${many} selected files at playhead` : 'Add at playhead'),
+              )}
+              {...(refused && offProps(refused))}
             >
               <Plus />
             </button>
           )}
-          {used && <span className="asset__used" {...tip('Used in the timeline')} />}
         </div>
         <div className="asset__name" title={asset.name}>
           {asset.name}

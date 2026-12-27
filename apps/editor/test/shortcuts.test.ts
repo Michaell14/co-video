@@ -6,7 +6,7 @@ import { setCurrentSession } from '../src/session/hooks';
 import type { Session } from '../src/session/session';
 import { ACCESS_NAME, accessNotice } from '../src/state/access';
 import { cmd } from '../src/state/commands';
-import { COMMANDS, handleKey, spaceOperates, watchFocus } from '../src/state/shortcuts';
+import { COMMANDS, handleKey, handleKeyFirst, spaceOperates, watchFocus } from '../src/state/shortcuts';
 import { FIRST_TRANSITION, useUI } from '../src/state/ui';
 import { toast } from '../src/ui/core';
 
@@ -88,10 +88,9 @@ describe('command catalogue', () => {
     for (const id of ways) {
       expect(COMMANDS.find((c) => c.id === id)?.title, id).toMatch(/^Paste attributes/);
     }
-    // One switch for comments and markers, named for both. The words it was known by are still in
-    // the name, so the palette finds it by them.
+    // One switch for markers and comments, named for both.
     expect(COMMANDS.find((c) => c.id === 'markers-follow')?.title).toBe(
-      'Toggle comments and markers follow ripple edits',
+      'Toggle markers and comments follow ripple edits',
     );
   });
 
@@ -277,6 +276,15 @@ describe('Space on a focused control', () => {
     expect(byKeyboard()).toBe(true);
   });
 
+  it('counts F6 as a way of the keyboard to the next panel', () => {
+    const { byKeyboard, key, press, focus } = tracker();
+    press();
+    focus({});
+    key('F6');
+    focus({});
+    expect(byKeyboard()).toBe(true);
+  });
+
   it('leaves a clicked button to the transport when a menu, a dialog or the palette hands focus back', () => {
     const { byKeyboard, key, press, focus } = tracker();
     const button = {};
@@ -371,6 +379,48 @@ describe('Space on a focused control', () => {
     blur(button);
     focus({});
     expect(byKeyboard()).toBe(true);
+  });
+});
+
+describe('the keys that work in a field too', () => {
+  afterEach(() => {
+    useUI.getState().set({ dialog: null });
+    vi.restoreAllMocks();
+  });
+
+  /** A key pressed in a field, as the window hears of it before the field does. */
+  const press = (key: string, more: Partial<KeyboardEvent> = {}) => {
+    const target = { tagName: 'TEXTAREA', isContentEditable: false, closest: () => null };
+    const e = { key, code: key, target, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...more };
+    return { consumed: handleKeyFirst(e as unknown as KeyboardEvent), event: e };
+  };
+
+  it('are F6 and Shift+F6, which go from panel to panel', () => {
+    expect(COMMANDS.filter((c) => c.anywhere).map((c) => [c.id, c.keys])).toEqual([
+      ['next-panel', ['f6']],
+      ['prev-panel', ['shift+f6']],
+    ]);
+    const go = vi.spyOn(cmd, 'focusPanel').mockImplementation(() => {});
+    const { consumed, event } = press('F6');
+    expect(consumed).toBe(true);
+    expect(event.stopPropagation).toHaveBeenCalled();
+    press('F6', { shiftKey: true });
+    expect(go.mock.calls).toEqual([[1], [-1]]);
+  });
+
+  it('do not run on while they are held down, and are taken all the same', () => {
+    const go = vi.spyOn(cmd, 'focusPanel').mockImplementation(() => {});
+    expect(press('F6', { repeat: true }).consumed).toBe(true);
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it('leave a dialog, a word that is being composed, and every other key alone', () => {
+    const go = vi.spyOn(cmd, 'focusPanel').mockImplementation(() => {});
+    expect(press('n').consumed).toBe(false);
+    expect(press('F6', { isComposing: true }).consumed).toBe(false);
+    useUI.getState().set({ dialog: 'export' });
+    expect(press('F6').consumed).toBe(false);
+    expect(go).not.toHaveBeenCalled();
   });
 });
 

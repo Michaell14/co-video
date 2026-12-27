@@ -3,13 +3,21 @@ import {
   CircleCheck,
   CornerDownRight,
   CornerLeftUp,
-  MessageSquare,
   MessageSquarePlus,
   RotateCcw,
   Trash2,
-  X,
 } from 'lucide-react';
-import { memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  memo,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react';
 import { formatTimecode, initials, MAIN, type Comment, type ID, type ProjectSettings } from '@tandem/core';
 import {
   useAuthorColor,
@@ -26,11 +34,14 @@ import { cmd, MAIN_ONLY } from '../../state/commands';
 import { commentDeleted } from '../../state/deletedComment';
 import { useUI } from '../../state/ui';
 import { confirm } from '../../ui/confirm';
-import { Button, cx, IconButton, tip, toast } from '../../ui/core';
+import { Button, cx, tip, toast } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
+import { usePlace } from '../editor/places';
+import { isPhone } from '../share/device';
 import { TO_MAIN } from '../timeline/crumbTrail';
 import { draftComment, draftReply, draftsOf, useDrafts, type ReplyDraft } from './drafts';
 import { namesIn } from './people';
+import { keepSeen, seenAll, useNewComments } from './unread';
 import './collab.css';
 
 function ago(t: number): string {
@@ -93,6 +104,47 @@ function handOn(action: HTMLElement, stays = false): void {
   });
 }
 
+/** How long comments have to be on the screen to count as seen. */
+const SEEN_AFTER_MS = 2000;
+
+/**
+ * The comments that were new when the panel was opened, or have come since. They are marked for as
+ * long as it is open, so that one still sees which they were. To the tab and to the next visit they
+ * count as seen after a moment in front of somebody.
+ */
+function useFresh(comments: Comment[]): ReadonlySet<ID> {
+  const session = useSession();
+  const { user } = useSessionMeta();
+  const news = useNewComments();
+  const [fresh, setFresh] = useState(news);
+  if ([...news].some((id) => !fresh.has(id))) setFresh(new Set([...fresh, ...news]));
+  const [front, setFront] = useState(() => document.visibilityState === 'visible');
+  useEffect(() => {
+    const look = () => setFront(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', look);
+    return () => document.removeEventListener('visibilitychange', look);
+  }, []);
+  useEffect(() => {
+    if (!news.size || !front) return;
+    const timer = setTimeout(() => keepSeen(session.id, seenAll(comments, user.id)), SEEN_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [session.id, comments, user.id, news, front]);
+  return fresh;
+}
+
+/** On a screen that is touched, Enter is the only way to begin a line, and a button sends. */
+const touched = (): boolean => matchMedia('(pointer: coarse)').matches;
+
+/** The box grows with what is written in it, where the style sheet cannot do that by itself. */
+function useGrow(box: RefObject<HTMLTextAreaElement | null>, text: string): void {
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || CSS.supports('field-sizing', 'content')) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [box, text]);
+}
+
 export function CommentsPanel() {
   const session = useSession();
   const meta = useSessionMeta();
@@ -116,6 +168,22 @@ export function CommentsPanel() {
   const inside = useProject((p) => p.seq !== MAIN);
   const depth = useUI((s) => s.seqPath.length);
   const note = useId();
+  const hint = useId();
+  const [writing, setWriting] = useState(false);
+  useGrow(box, text);
+
+  const fresh = useFresh(comments);
+  const place = usePlace<HTMLDivElement>('comments', session.id);
+  const asked = useUI((s) => s.revealComment);
+  // Opened with something new, the panel begins there. Otherwise it is where it was left.
+  useLayoutEffect(() => {
+    if (!asked) place.ref.current?.querySelector('[data-new]')?.scrollIntoView({ block: 'nearest' });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    if (!asked) return;
+    place.ref.current?.querySelector(`[data-comment="${asked}"]`)?.scrollIntoView({ block: 'nearest' });
+    useUI.getState().set({ revealComment: null });
+  }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const post = () => {
     const body = text.trim();
@@ -126,7 +194,7 @@ export function CommentsPanel() {
       toast(MAIN_ONLY, 'info');
       return;
     }
-    session.review.add({
+    const id = session.review.add({
       frame: Math.floor(meta.player?.getFrame() ?? 0),
       text: body,
       authorId: meta.user.id,
@@ -136,39 +204,21 @@ export function CommentsPanel() {
       y: null,
     });
     setText('');
+    useUI.getState().set({ revealComment: id });
   };
 
   return (
     <>
       <div className="panel__head">
-        <MessageSquare size={14} style={{ marginLeft: 8, color: 'var(--fg-3)' }} />
-        <div className="panel__title">Comments</div>
-        {open.length > 0 && <span className="badge badge--accent">{open.length}</span>}
+        <span className="panel__title comments__count" data-none={!open.length || undefined}>
+          {open.length ? `${open.length} open` : 'None open'}
+        </span>
         <span className="panel__spacer" />
-        <button
-          className="chip"
-          aria-pressed={showResolved}
-          onClick={() => setShowResolved(!showResolved)}
-          {...tip('Show resolved comments')}
-        >
-          Resolved
+        <button className="chip" aria-pressed={showResolved} onClick={() => setShowResolved(!showResolved)}>
+          Show resolved
         </button>
-        <IconButton
-          small
-          label="Close comments"
-          onClick={(e) => {
-            // The panel goes, and this button with it: the keyboard returns to the button in the
-            // top bar that brings the panel back.
-            handFocus(e.currentTarget, () =>
-              document.querySelector<HTMLElement>('.topbar button[aria-label="Comments"]'),
-            );
-            useUI.getState().set({ commentsOpen: false });
-          }}
-        >
-          <X />
-        </IconButton>
       </div>
-      <div className="panel__body comments">
+      <div className="panel__body comments" {...place}>
         {canComment &&
           lost.map(([id, reply]) => (
             <LostReply
@@ -189,9 +239,11 @@ export function CommentsPanel() {
           <div className="empty">
             <MessageSquarePlus />
             <b>{comments.length ? 'All caught up' : 'No comments yet'}</b>
-            {inside
-              ? 'Comments live on the main timeline. Go back to leave one at the playhead there.'
-              : 'Write something about this moment. The comment stays at the place of the green line, and everyone sees it at once.'}
+            {!canComment
+              ? 'What the others say about a moment stands here as soon as they have written it.'
+              : inside
+                ? 'Comments live on the main timeline. Go back to leave one at the playhead there.'
+                : 'Write something about this moment. The comment stays at the playhead’s place, and everyone sees it at once.'}
           </div>
         ) : (
           list.map((c) => (
@@ -201,6 +253,7 @@ export function CommentsPanel() {
               current={pinned !== null && Math.abs(c.frame - pinned) < 1}
               tc={formatTimecode(c.frame, settings)}
               draft={drafts.replies[c.id]}
+              fresh={fresh.has(c.id)}
             />
           ))
         )}
@@ -210,7 +263,9 @@ export function CommentsPanel() {
           ref={box}
           value={text}
           aria-label="Comment at the playhead"
-          aria-describedby={canComment && inside ? note : undefined}
+          aria-describedby={!canComment ? undefined : inside ? note : touched() ? undefined : hint}
+          onFocus={() => setWriting(true)}
+          onBlur={() => setWriting(false)}
           placeholder={
             !canComment ? 'You have view-only access' : inside ? MAIN_ONLY : 'Add a comment at the playhead…'
           }
@@ -225,7 +280,12 @@ export function CommentsPanel() {
           }}
           onKeyDown={(e) => {
             e.stopPropagation();
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
+            // Enter that chooses a word somebody is composing is not one that sends.
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Escape') {
+              // The words stay, and the keys are the film's again.
+              e.currentTarget.blur();
+            } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || !(e.shiftKey || touched()))) {
               e.preventDefault();
               post();
             }
@@ -253,7 +313,14 @@ export function CommentsPanel() {
               </Button>
             </>
           ) : (
-            <PlayheadTimecode settings={settings} />
+            <span className="composer__at">
+              <PlayheadTimecode settings={settings} />
+              {canComment && !touched() && (
+                <span id={hint} className="composer__hint" hidden={!writing}>
+                  Enter sends, Shift+Enter begins a new line
+                </span>
+              )}
+            </span>
           )}
           <Button
             size="sm"
@@ -343,12 +410,15 @@ const CommentCard = memo(function CommentCard({
   current,
   tc,
   draft,
+  fresh,
 }: {
   comment: Comment;
   current: boolean;
   tc: string;
   /** What is being written in reply, from `drafts.ts`. */
   draft: ReplyDraft | undefined;
+  /** There is something in it that was not seen before the panel was opened. */
+  fresh: boolean;
 }) {
   const session = useSession();
   const meta = useSessionMeta();
@@ -413,14 +483,28 @@ const CommentCard = memo(function CommentCard({
     );
   };
   const color = useAuthorColor(c.authorId, c.authorColor);
+  const goThere = () => {
+    // Whoever watches on a phone wants to look at what is meant, which would play on.
+    if (isPhone()) session.player?.pause();
+    cmd.seekMain(c.frame);
+  };
   return (
-    <div className={cx('comment', c.resolved && 'comment--resolved')} data-current={current}>
+    <div
+      className={cx('comment', c.resolved && 'comment--resolved')}
+      // The buttons of all comments have the same words: whoever comes to them with Tab hears whose they are.
+      role="group"
+      aria-label={`Comment by ${c.authorName} at ${tc}`}
+      data-current={current}
+      data-comment={c.id}
+      data-new={fresh || undefined}
+    >
       <div className="comment__head">
         <span className="avatar avatar--sm" style={{ background: color }}>
           {initials(c.authorName)}
         </span>
         <b>{c.authorName}</b>
         <span className="comment__ago">{ago(c.createdAt)}</span>
+        {fresh && <span className="badge badge--accent">New</span>}
         <span style={{ flex: 1 }} />
         {c.resolved && (
           <span className="comment__done" role="img" aria-label="Resolved" {...tip('Resolved')}>
@@ -429,13 +513,17 @@ const CommentCard = memo(function CommentCard({
         )}
         <button
           className="comment__tc mono"
-          onClick={() => cmd.seekMain(c.frame)}
+          aria-label={`Jump to ${tc}`}
+          onClick={goThere}
           {...tip('Jump to this moment')}
         >
           {tc}
         </button>
       </div>
-      <div className="comment__text">{c.text}</div>
+      {/* On a phone the time is small, and the text goes there as well. The time is what is read out. */}
+      <div className="comment__text" onClick={isPhone() ? goThere : undefined}>
+        {c.text}
+      </div>
       {c.replies.map((r) => (
         <div key={r.id} className="comment__reply">
           <CornerDownRight />

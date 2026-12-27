@@ -54,8 +54,8 @@ You need a computer with **Chrome** or **Edge**. There is nothing to install and
 
 5. Press the space bar, or the round button under the picture. Press it again to stop.
 
-   The video plays, and the green line moves along the timeline. To go to another place, click in the
-   row of times above the clips. The green line jumps there.
+   The video plays, and the green line (the playhead) moves along the timeline. To go to another
+   place, click in the row of times above the clips. The green line jumps there.
 
 6. Put the green line where you want a cut, and press <kbd>S</kbd> on your keyboard.
 
@@ -254,8 +254,9 @@ project stays where it is, and so do the copies your friends have.
 
 There is nothing to install, and you need no account.
 
-- **The link came to your phone?** Open it there and press **Send the link to myself**, or send the
-  message it came in to yourself. Do not copy the address at the top of the browser once the project
+- **Got the link on your phone?** Open it there to watch and write comments, and for plain cuts:
+  [this is how](#on-a-phone). For editing with everything there is, send yourself the message it came
+  in and open the link on a computer. Do not copy the address at the top of the page once the project
   is open: the part that lets you in has been taken out of it.
 - **The link decides what you may do**: change everything, write comments, or only watch. To be
   allowed more, ask for another link.
@@ -266,6 +267,25 @@ There is nothing to install, and you need no account.
 - **To leave**, close the tab. To remove the copy from your computer, press **Back to projects** in
   the menu at the top left. Then press the three dots in the corner of the project and **Delete from
   this device…**.
+
+### On a phone
+
+A tap on the picture plays the film, and another one stops it. The panels are the four tabs at the
+bottom. Tap the one that is open to put it away and see the film larger.
+
+To write a comment, stop where you mean, open **Comments**, write, and press **Comment**. Tap a comment
+to see the moment it is about.
+
+If the link lets you change things, you can cut the film in **Timeline**:
+
+- **Swipe** to look through it. That never changes anything. With two fingers you zoom.
+- **Tap** a clip to select it. The buttons above split and delete it.
+- **Rest a moment** on the clip you have selected, then move it. Rest at one of its ends to make it
+  longer or shorter.
+- **Hold longer** for everything else there is to do with it.
+- To add a file, press its **+** in **Library**.
+
+Colour, sound and export need a computer. Nobody has tried this on a real phone yet.
 
 ## Good to know
 

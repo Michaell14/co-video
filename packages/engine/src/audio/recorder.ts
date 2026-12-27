@@ -90,7 +90,7 @@ export class VoiceRecorder {
       // everything it is given from then on, and a track that has ended or a worker that broke
       // delivers nothing more: the recording would simply come out short, or empty, without a word.
       const broke = (cause?: unknown): void =>
-        recorder.fail(new Error('The recording broke off.', { cause }));
+        recorder.fail(new Error('The voiceover broke off.', { cause }));
       if (source instanceof MediaStreamAudioTrackSource) source.errorPromise.catch(broke);
       if (capture && taken) {
         let zero: number | null = null;
@@ -181,7 +181,7 @@ export class VoiceRecorder {
       if (!take) throw this.failure;
       return take;
     }
-    if (this.done) throw new Error('The recording has already ended.');
+    if (this.done) throw new Error('The voiceover has already ended.');
     const take = await (this.ending = this.finish());
     if (!take) throw new Error('Nothing was recorded.');
     return take;

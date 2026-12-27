@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fitPanels } from '../src/features/editor/layout';
+import { arrange } from '../src/features/editor/arrange';
 import { laneHeightsToStore, readPrefs, withLaneHeight, withoutLaneHeights } from '../src/state/ui';
 
 const FIRST_VISIT = {
@@ -14,9 +14,9 @@ const FIRST_VISIT = {
   crossfadeSeconds: 0.2,
   limiterTold: {},
   trackLines: {},
-  leftWidth: 320,
-  rightWidth: 316,
-  timelineHeight: 320,
+  panels: {},
+  headerWidth: null,
+  fullHeight: true,
   laneHeights: {},
   scopes: { waveform: true, parade: true, vectorscope: true, histogram: false },
   stepSound: true,
@@ -42,9 +42,9 @@ describe('stored interface preferences', () => {
       crossfadeSeconds: 1.5,
       limiterTold: { 'p-1': true },
       trackLines: { a1: true },
-      leftWidth: 412.5,
-      rightWidth: 280,
-      timelineHeight: 512,
+      panels: { 'edit-left': 412.5, 'color-tall-left': 280, 'viewer-stack': 300, timeline: 512 },
+      headerWidth: 212,
+      fullHeight: false,
       laneHeights: { q7Yb2mXw0eRt5uIo9pLk: { a1B2c3D4e5F6: 96, g7H8i9J0k1L2: 26 }, second: { v1: 220 } },
       scopes: { waveform: false, parade: true, vectorscope: false, histogram: true },
       stepSound: false,
@@ -52,12 +52,32 @@ describe('stored interface preferences', () => {
     expect(readPrefs(JSON.stringify(written))).toEqual(written);
   });
 
-  it('replace a size that is not a finite, plausible number of pixels', () => {
+  it('leave out a panel size that is not a finite, plausible number of pixels, or that is of no panel', () => {
     // JSON has no NaN or Infinity: they are written as null, and 1e999 is read back as Infinity.
-    for (const bad of ['null', '"400"', '-120', '0', '1e999', '-1e999', '20000', 'true', '{}', '[400]']) {
-      const prefs = readPrefs(`{"leftWidth": ${bad}, "rightWidth": ${bad}, "timelineHeight": ${bad}}`);
-      expect([prefs.leftWidth, prefs.rightWidth, prefs.timelineHeight], bad).toEqual([320, 316, 320]);
+    for (const bad of ['null', '"400"', '-120', '0', '99', '1e999', '-1e999', '20000', 'true', '{}', '[400]'])
+      expect(readPrefs(`{"panels": {"edit-left": ${bad}, "timeline": 400}}`).panels, bad).toEqual({
+        timeline: 400,
+      });
+    const odd = ['left', 'edit', 'edit-left-right', 'timeline-left', 'viewer', 'film-left', '__proto__x'];
+    for (const key of odd) expect(readPrefs(`{"panels": {"${key}": 400}}`).panels, key).toEqual({});
+    for (const bad of ['null', '"wide"', '[400, 300]', '7']) {
+      expect(readPrefs(`{"panels": ${bad}}`).panels, bad).toEqual({});
     }
+  });
+
+  it('leave out a width for the names of the tracks that nobody can have set', () => {
+    for (const bad of ['null', '"200"', '100', '900', '1e999', '{}'])
+      expect(readPrefs(`{"headerWidth": ${bad}}`).headerWidth, bad).toBe(null);
+  });
+
+  it('take over the sizes of a version that had three of them, and of those only what was moved', () => {
+    expect(readPrefs('{"leftWidth": 320, "rightWidth": 316, "timelineHeight": 320}').panels).toEqual({});
+    expect(readPrefs('{"leftWidth": 400, "rightWidth": 316, "timelineHeight": 512}').panels).toEqual({
+      'edit-left': 400,
+      timeline: 512,
+    });
+    // Once there are sizes of this version, the old ones say nothing any more.
+    expect(readPrefs('{"leftWidth": 400, "panels": {"timeline": 300}}').panels).toEqual({ timeline: 300 });
   });
 
   it('replace a switch that is not true or false, also inside the scopes', () => {
@@ -164,11 +184,11 @@ describe('stored interface preferences', () => {
 
   it('keep the good fields next to a bad one, and nothing that is not a preference', () => {
     const prefs = readPrefs(
-      '{"leftWidth": "wide", "rightWidth": 300, "snapping": false, "scopes": {"parade": false, "rgb": true}, "workspace": "color"}',
+      '{"leftWidth": "wide", "rightWidth": 300, "fullHeight": 1, "snapping": false, "scopes": {"parade": false, "rgb": true}, "workspace": "color"}',
     );
     expect(prefs).toEqual({
       ...FIRST_VISIT,
-      rightWidth: 300,
+      panels: { 'edit-right': 300 },
       snapping: false,
       scopes: { ...FIRST_VISIT.scopes, parade: false },
     });
@@ -176,11 +196,9 @@ describe('stored interface preferences', () => {
 
   it('give the layout numbers it can work with, whatever was stored', () => {
     const prefs = readPrefs('{"leftWidth": null, "rightWidth": "316px", "timelineHeight": -40}');
-    const layout = fitPanels(
-      { ...prefs, commentsOpen: false, workspace: 'edit' },
-      { width: 1440, height: 900 },
-    );
-    expect([layout.left, layout.right, layout.timeline]).toEqual([320, 316, 320]);
+    const film = { width: 1920, height: 1080 };
+    const a = arrange('edit', { width: 1440, height: 900 }, film, prefs.panels);
+    expect([a.left, a.right, a.timeline]).toEqual([288, 302, 308]);
   });
 });
 
@@ -288,7 +306,7 @@ describe('the lane heights kept for a project that is deleted from this device',
     const data = new Map<string, string>();
     const write = (prefs: object): void => void data.set(KEY, JSON.stringify(prefs));
     const read = (): Record<string, unknown> => JSON.parse(data.get(KEY) ?? '{}');
-    write({ timelineHeight: 400, laneHeights: { p1: { v1: 90 }, p2: { v1: 40 } } });
+    write({ panels: { timeline: 400 }, laneHeights: { p1: { v1: 90 }, p2: { v1: 40 } } });
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => data.get(key) ?? null,
       setItem: (key: string, value: string) => void data.set(key, value),
@@ -298,11 +316,11 @@ describe('the lane heights kept for a project that is deleted from this device',
     const { forgetLaneHeights, useUI } = await import('../src/state/ui');
     expect(useUI.getState().laneHeights).toEqual({ p1: { v1: 90 }, p2: { v1: 40 } });
     // Since then another tab has sized the lanes of a project this one has never seen.
-    write({ timelineHeight: 400, laneHeights: { p1: { v1: 90 }, p2: { v1: 40 }, p3: { a1: 30 } } });
+    write({ panels: { timeline: 400 }, laneHeights: { p1: { v1: 90 }, p2: { v1: 40 }, p3: { a1: 30 } } });
 
     forgetLaneHeights('p1');
     expect(useUI.getState().laneHeights).toEqual({ p2: { v1: 40 } });
-    expect(read()).toEqual({ timelineHeight: 400, laneHeights: { p2: { v1: 40 }, p3: { a1: 30 } } });
+    expect(read()).toEqual({ panels: { timeline: 400 }, laneHeights: { p2: { v1: 40 }, p3: { a1: 30 } } });
     forgetLaneHeights('p3');
     expect(useUI.getState().laneHeights).toEqual({ p2: { v1: 40 } });
     expect(read().laneHeights).toEqual({ p2: { v1: 40 } });
@@ -317,7 +335,11 @@ describe('the lane heights kept for a project that is deleted from this device',
     expect(read().laneHeights).toEqual({ p2: { v1: 40 } });
     useUI.getState().set({ snapping: false });
     vi.advanceTimersByTime(400);
-    expect(read()).toMatchObject({ snapping: false, timelineHeight: 400, laneHeights: { p2: { v1: 40 } } });
+    expect(read()).toMatchObject({
+      snapping: false,
+      panels: { timeline: 400 },
+      laneHeights: { p2: { v1: 40 } },
+    });
   });
 
   it('are let go of by a tab whose storage cannot be read or written', async () => {

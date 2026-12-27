@@ -204,4 +204,4 @@ export const moreClips = (n: number): string => `The same goes for ${n} more of 
 
 /** What can be done about a file that is damaged or incomplete, by someone who may change the project. */
 export const BETTER_COPY =
-  'If you have a better copy of the file, choose “Replace media…” from its menu in the media pool.';
+  'If you have a better copy of the file, choose “Replace media…” from its menu in the library.';

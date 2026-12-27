@@ -2,8 +2,18 @@
  * Tandem design tokens — shared by the editor and the marketing site.
  *
  * The UI is deliberately neutral: an editor frames someone else's pictures, so chrome never
- * competes with them. One accent (signal lime) marks the things you act on; everything else is a
- * step on a cool-grey ramp. Collaborator colours are the only other saturated hues on screen.
+ * competes with them. Everything is a step on a cool-grey ramp unless it means one of these:
+ *
+ *   lime    on, chosen, the main action, the playhead, the keyboard's place, new, connected
+ *   amber   look here, nothing is lost: waiting, offline, clips that lie over each other, solo
+ *   red     lost, failed, about to be deleted; clipping, recording, mute
+ *   green   sound: its clips, waveforms and meters
+ *   blue    picture: its tracks and clips, and a notice that only tells
+ *   violet  images on the timeline
+ *
+ * What says something by the way (that a file is HDR, that access is for looking only, that a file is
+ * used) is grey. The colours of clips by their kind, and those that people choose for labels, markers
+ * and themselves, are palettes of their own and mean nothing else.
  */
 :root {
   color-scheme: dark;
@@ -36,7 +46,7 @@
   --accent-soft: rgba(198, 248, 79, 0.14);
   --accent-line: rgba(198, 248, 79, 0.4);
 
-  /* Secondary brand hue, used sparingly */
+  /* Secondary hue: images on the timeline, and the website */
   --violet: #8b7cff;
   --violet-soft: rgba(139, 124, 255, 0.16);
 

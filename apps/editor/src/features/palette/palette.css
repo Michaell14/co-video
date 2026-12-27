@@ -5,7 +5,8 @@
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding-top: 14vh;
+  /* A notice there is no other room for stands above it. */
+  padding-top: max(14vh, var(--notices, 0px));
   background: rgba(4, 4, 6, 0.5);
   backdrop-filter: blur(3px);
   animation: fade-in var(--dur-2) ease;
@@ -116,7 +117,7 @@
   break-inside: avoid;
   margin-bottom: 16px;
 }
-.shortcuts h4 {
+.shortcuts h3 {
   margin: 0 0 6px;
   color: var(--fg-3-raised);
   font-size: var(--text-2xs);

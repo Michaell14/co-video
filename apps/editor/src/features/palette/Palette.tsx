@@ -6,10 +6,11 @@ import { useProject } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { COMMANDS, type Command } from '../../state/shortcuts';
 import { cx, Dialog, Kbd } from '../../ui/core';
-import { useLayer } from '../../ui/layers';
+import { useKeepClear, useLayer } from '../../ui/layers';
 import { TEXT_PRESETS } from '../library/titles';
 import { find, type Findable } from '../search/find';
-import { asCommand, asEffect, asLook, asTitle, asTransition, noMatch } from '../search/things';
+import { asCommand, asEffect, asLook, asTitle, asTransition } from '../search/things';
+import { NoMatch } from '../search/NoMatch';
 import { shortcutsFor } from './shortcutList';
 import './palette.css';
 
@@ -35,7 +36,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const backdropRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
   const listRef = useRef<HTMLDivElement>(null);
   const listId = useId();
   const optionId = (item: Item) => `${listId}${item.id}`;
@@ -111,6 +114,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   // The palette owns the keyboard from the moment it opens, wherever focus happens to be: every
   // key is either one of its own or text for the search field, and none reaches the editor's
   // shortcuts behind it.
+  useKeepClear(panelRef);
   useLayer(backdropRef, true, (e) => {
     e.stopPropagation();
     // Enter and the arrows belong to the input method while it is composing.
@@ -136,7 +140,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       className="palette-backdrop"
       onPointerDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+      <div ref={panelRef} className="palette" role="dialog" aria-modal="true" aria-label="Command palette">
         <div className="palette__input">
           <Search />
           {/* Focus stays in the field while the arrow keys walk the list: the field says which
@@ -161,7 +165,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           <Kbd keys="escape" />
         </div>
         <div className="palette__list" ref={listRef}>
-          {results.length === 0 && <div className="palette__none">{noMatch('commands', query)}</div>}
+          {results.length === 0 && (
+            <NoMatch things="commands" query={query} onClear={() => setQuery('')} className="palette__none" />
+          )}
           <div id={listId} role="listbox" aria-label="Commands">
             {results.map((item, i) => (
               <button
@@ -227,11 +233,13 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
           />
         </div>
       </div>
-      {found === 0 && <div className="palette__none">{noMatch('shortcuts', query)}</div>}
+      {found === 0 && (
+        <NoMatch things="shortcuts" query={query} onClear={() => setQuery('')} className="palette__none" />
+      )}
       <div className="shortcuts">
         {sections.map((section) => (
           <section key={section.title}>
-            <h4>{section.title}</h4>
+            <h3>{section.title}</h3>
             {section.note && <p className="shortcuts__note">{section.note}</p>}
             {section.rows.map((row) => (
               <div key={row.command ?? row.title} className="shortcut">

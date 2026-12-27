@@ -104,9 +104,9 @@ function FirstEditPage() {
         </li>
         <li>
           <b>Put them on the timeline,</b> the lower half of the window. Point at a file and press the{' '}
-          <b>+</b> in its corner: it goes to the green line, and the next one behind it. Or drag it there, the
-          first one to the far left. The timeline is played from left to right. What is on a higher track
-          covers what is below it. Files can also be dropped straight onto it.
+          <b>+</b> in its corner: it goes to the green line (the playhead), and the next one behind it. Or
+          drag it there, the first one to the far left. The timeline is played from left to right. What is on
+          a higher track covers what is below it. Files can also be dropped straight onto it.
         </li>
         <li>
           <b>Watch it.</b> <Kbd keys="space" /> plays and stops, and so does the round button under the
@@ -193,8 +193,8 @@ function SendTheLink() {
           Press <b>Publish and share</b>, if it asks for that.
         </>
       )}{' '}
-      Choose what your friends may do, press <b>Copy link</b> and send it to them. They open it on a computer,
-      in Chrome or Edge. They install nothing and need no account.
+      Choose what your friends may do, press <b>Copy link</b> and send it to them. They open it in Chrome or
+      Edge on a computer, or on a phone to watch and comment. They install nothing and need no account.
     </p>
   );
 }
@@ -240,7 +240,7 @@ function Together() {
           <Kbd keys="mod+z" /> takes back what you did yourself, never what somebody else did.
         </li>
         <li>
-          To say something about a moment, press the speech bubble at the top right and write a comment.
+          To say something about a moment, open <b>Comments</b> on the right and write what you think.
         </li>
       </ul>
     </>
@@ -273,8 +273,10 @@ function JoinPage() {
           more, ask for another link.
         </li>
         <li>
-          Got the link on your phone? Send yourself the message it came in. Do not copy the address at the top
-          of the page once the project is open: the part that lets you in has been taken out of it.
+          Got the link on your phone? Open it there to watch and write comments. For editing with everything
+          there is, send yourself the message it came in and open the link on a computer. Do not copy the
+          address at the top of the page once the project is open: the part that lets you in has been taken
+          out of it.
         </li>
         <li>
           Others see your name. To change it, press the round button with your initials at the top right.
@@ -310,7 +312,7 @@ function GoodToKnowPage() {
       <p>
         <b>Save project file</b> in the menu at the top left saves the edit as a file. The videos are not in
         it: keep them yourself. To go on from it, press <b>Open project file…</b> on the first page. Where a
-        video is missing, right-click it in the list on the left, press <b>Relink media…</b> and choose the
+        video is missing, right-click it in the library on the left, press <b>Relink media…</b> and choose the
         file.
       </p>
       <h3>Browsers</h3>

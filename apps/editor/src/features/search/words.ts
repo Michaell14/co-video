@@ -125,7 +125,7 @@ export const WORDS: Record<string, string> = {
   'tr:dreamy': 'dream, memory, flashback, soft, wobble',
 
   // ── titles, shapes and generators
-  'title:*': 'title, titles, text, add text',
+  'title:*': 'title, titles, text',
   'shape:*': 'shape, shapes, drawing, sticker',
   'title:Title': 'text, heading, headline, big text, name, words, intro, opening, chapter',
   'title:Subtitle':
@@ -210,7 +210,7 @@ export const WORDS: Record<string, string> = {
   'cmd:normalize-23': 'same volume, even volume, level, tv, television, radio',
   'cmd:keep-pitch': 'chipmunk, voice, high voice, sound speed, sound in slow motion',
   'cmd:ramp-none': 'remove speed ramp, constant speed, normal speed',
-  'cmd:add-text': 'title, titles, caption, words, write, heading, letters, name',
+  'cmd:add-text': 'text, add text, titles, caption, words, write, heading, letters, name',
   'cmd:add-shape': 'box, square, bar, frame, shape',
   'cmd:add-solid': 'background, black, white, plain, backdrop',
   'cmd:add-adjustment': 'filter on all clips, effect on everything, grade all, adjust all',
@@ -272,6 +272,13 @@ export const WORDS: Record<string, string> = {
   'cmd:ws-audio':
     'sound, mixer, volume of tracks, track volume, volume point, volume points, automation, master, equaliser, eq, levels, mix, music volume, sound level, mute a track, solo, compressor',
   'cmd:ws-edit': 'timeline, main screen, back',
+  'cmd:reveal-in-pool': 'media pool, find file, source file, original file, where is the file',
+  'cmd:full-screen': 'fullscreen, large preview, watch, cinema, big picture',
+  'cmd:markers-follow': 'markers follow the edits, move markers, comments move, lock markers',
+  'cmd:next-panel':
+    'jump to panel, go to timeline, go to library, go to inspector, go to viewer, focus, keyboard, f6, screen reader',
+  'cmd:prev-panel': 'jump to panel, back to timeline, last panel, focus, keyboard, shift f6, screen reader',
+  'cmd:reset-panels': 'layout, window, default, arrangement, panels back, small, large',
   'cmd:zoom-fit': 'see everything, show all, overview, zoom to fit, whole timeline',
   'cmd:paste-attrs': 'copy effects, copy look, same settings, apply to others, copy filter',
   'cmd:choose-attrs': 'copy effects, copy look, only some settings, apply to others',

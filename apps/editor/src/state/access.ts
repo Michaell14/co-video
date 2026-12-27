@@ -10,6 +10,18 @@ export const ACCESS_NAME: Record<Role, string> = {
   viewer: 'view-only',
 };
 
+/**
+ * The same as a badge in the head of a panel. A project that a newer version has changed can only be
+ * looked at in this one, whatever access a person has.
+ */
+const ACCESS_BADGE: Record<Role, string> = {
+  owner: 'View only',
+  editor: 'View only',
+  commenter: 'Comment only',
+  viewer: 'View only',
+};
+export const accessBadge = (who: Editing): string => ACCESS_BADGE[who.newer ? 'viewer' : who.role];
+
 /** The sentence that says which access a person has: a commenter is not told they can only view. */
 export const accessNotice = (role: Role): string => `You have ${ACCESS_NAME[role]} access to this project.`;
 

@@ -15,12 +15,17 @@
 
 .app {
   position: relative;
+  /* What the bar and the row under the picture take, and what lies between the panels: the numbers of
+     `arrange.ts`, which shares out what is left. */
+  --bar-h: 46px;
+  --transport-h: 44px;
+  --gap: 6px;
   height: 100%;
   display: grid;
-  grid-template-rows: 46px minmax(0, 1fr);
+  grid-template-rows: var(--bar-h) minmax(0, 1fr);
   /* The window sets the width: panels fit into it, they never widen it. */
   grid-template-columns: minmax(0, 1fr);
-  padding: 0 6px 6px;
+  padding: 0 var(--gap) var(--gap);
   animation: fade-in var(--dur-3) ease;
 }
 .work {
@@ -41,36 +46,24 @@
 .work__notice svg {
   margin-top: 0;
 }
-.work__top {
+.work__grid {
   position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
-  gap: 6px;
-  transition: grid-template-columns var(--dur-3) var(--ease-out);
+  gap: var(--gap);
+  /* What the grid is made of comes with it (`gridOf`), and the areas are said by the panels. */
+  transition:
+    grid-template-columns var(--dur-3) var(--ease-out),
+    grid-template-rows var(--dur-3) var(--ease-out);
 }
 /* The glide is for changes the editor makes; a splitter or the window's edge moves panels directly. */
-.work__top[data-resizing],
-.work__top:has(> .resizer[data-active='true']) {
+.work__grid[data-resizing],
+.work__grid:has(> .resizer[data-active='true']) {
   transition: none;
 }
-/* A phone that somebody looks at the project on: the picture, or the comments on top of it. What a
-   workspace changes are the panels beside it, so there is nothing to choose between. The top bar is
-   wider than the screen all the same: its two sides stand in a row, and it is moved by itself. */
-.app[data-only-picture] .work__top > .panel {
-  grid-area: 1 / 1;
-}
-.app[data-only-picture] .topbar__center {
+.panel[hidden] {
   display: none;
-}
-.app[data-only-picture] .topbar {
-  /* What is there for screen readers only is placed in the bar, and moves with it. */
-  position: relative;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.app[data-only-picture] .topbar > * {
-  flex: none;
 }
 .panel {
   position: relative;
@@ -86,30 +79,6 @@
 .panel--viewer {
   background: var(--bg-1);
 }
-.panel--timeline {
-  flex: none;
-}
-.panel--enter {
-  animation: slide-in-right var(--dur-3) var(--ease-out);
-}
-@keyframes slide-in-right {
-  from {
-    opacity: 0;
-    transform: translateX(12px);
-  }
-}
-/* Drawn in the first column from wherever it stands in the document. */
-.panel--first {
-  order: -1;
-  animation-name: slide-in-left;
-}
-@keyframes slide-in-left {
-  from {
-    opacity: 0;
-    transform: translateX(-12px);
-  }
-}
-
 /* Panel chrome */
 .panel__head {
   display: flex;
@@ -140,6 +109,85 @@
   flex: 1;
 }
 
+/* Under the tabs of the right-hand column a panel has a head of its own, for what is said of the panel. */
+.dock .panel__head:not(.dock__head) {
+  height: 32px;
+}
+/* There the tab says already which panel it is. */
+.dock .panel__title--tab {
+  display: none;
+}
+.dock__body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.dock__head {
+  container: dock-head / inline-size;
+}
+/* The words say more than the pictures: where both do not fit, the pictures go. */
+@container dock-head (max-width: 350px) {
+  .dock__tabs:has(> :nth-child(4)) .tab > svg {
+    display: none;
+  }
+}
+/* How many comments are open, or how many of them are new. */
+.tab__count {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--bg-4);
+  color: var(--fg-2);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: center;
+}
+.tab__count[data-new] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+/* With so little room an empty panel has its words and no picture. */
+.dock[data-small] .empty > svg {
+  display: none;
+}
+/* With the keyboard on the screen there is room for what is being written, and nowhere else to go. */
+[data-writing] :is(.dock__bar, .panel__head:has(> .comments__count)) {
+  display: none;
+}
+/* On a small screen the tabs stand under the panel, each as wide as the others. */
+.dock__bar {
+  flex: none;
+  border-top: 1px solid var(--line-1);
+}
+.tabs.dock__tabs--below {
+  height: 54px;
+}
+.dock__tabs--below .tab {
+  flex: 1 1 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 0 4px;
+  font-size: var(--text-2xs);
+}
+.dock__tabs--below .tab svg {
+  width: 19px;
+  height: 19px;
+}
+.dock__tabs--below .tab[aria-selected='true'] svg {
+  color: var(--accent);
+}
+.dock__tabs--below .tab__count {
+  position: absolute;
+  top: 5px;
+  left: calc(50% + 7px);
+}
+
 /* Text tabs with a sliding underline */
 .tabs {
   position: relative;
@@ -158,14 +206,28 @@
   font-weight: 500;
   color: var(--fg-3);
   white-space: nowrap;
-  transition: color var(--dur-1) ease;
+  transition:
+    color var(--dur-1) ease,
+    transform var(--dur-1) ease;
+}
+.tab:active {
+  transform: scale(0.97);
+}
+/* Tabs are as high as the head they stand in, whose edge would cut a ring around them. */
+.tab:focus-visible {
+  box-shadow: none;
+  outline: 2px solid var(--accent);
+  outline-offset: -4px;
+  border-radius: var(--r-md);
 }
 .tab svg {
   width: 14px;
   height: 14px;
 }
-.tab:hover {
-  color: var(--fg-2);
+@media (hover: hover) {
+  .tab:hover {
+    color: var(--fg-2);
+  }
 }
 .tab[aria-selected='true'] {
   color: var(--fg-1);
@@ -182,22 +244,33 @@
     width var(--dur-2) var(--ease-out);
 }
 
-/* Splitters live in the gaps between panels */
+/*
+ * Splitters live in the gaps between panels: each stands in the area of the panel it sizes and is
+ * pushed out over its edge, before the panel, or after it.
+ */
 .resizer {
   position: relative;
   z-index: 3;
-  flex: none;
 }
 .resizer--y {
+  align-self: start;
   height: 6px;
+  margin-top: -6px;
   cursor: row-resize;
 }
+.resizer--y[data-after] {
+  align-self: end;
+  margin: 0 0 -6px;
+}
 .resizer--x {
-  position: absolute;
-  top: 0;
-  bottom: 0;
+  justify-self: start;
   width: 6px;
+  margin-left: -6px;
   cursor: col-resize;
+}
+.resizer--x[data-after] {
+  justify-self: end;
+  margin: 0 -6px 0 0;
 }
 .resizer::after {
   content: '';
@@ -227,8 +300,10 @@
 /* ───────────────────────────────────────────────────────────── top bar ── */
 /*
  * Three parts in a row. The two sides take equal shares of what the workspace switcher leaves, so
- * it stands in the middle of the window; a side that needs more than its share (many people, a long
- * status) takes it from the other, and the left one gives way by shortening the project name.
+ * it stands in the middle of the window. A side that needs more than its share (many people, a long
+ * status) takes it from the other, and the left one gives way by shortening the project name. No side
+ * is narrower than what is in it: where there is less room than that the bar runs over, and by that
+ * it knows to give up a part (`ui/bar.ts`, and the list of them in `TopBar.tsx`).
  */
 .topbar {
   display: flex;
@@ -243,11 +318,10 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: min-content;
 }
-.topbar__left {
-  min-width: 0;
-}
-.topbar__left > * {
+.topbar__left > *,
+.topbar__right > * {
   flex: none;
 }
 .topbar__home {
@@ -264,37 +338,77 @@
   background: var(--bg-4);
   transform: rotate(-6deg) scale(1.06);
 }
-.topbar__name {
-  /* The first to give way, and by so much more than the badge beside it that the badge is not
-     touched until the name is down to its least: a name is made to be cut short. */
-  flex: 0 100000 auto;
-  min-width: 60px;
+/* A long name gives way by itself, down to a length that most names have; beyond that the bar gives up
+   other things for it, and only then it is cut down to what one can still tell it by. A field cannot say
+   this of its text, so the text stands in the column twice more, unseen: once as it is typed, for the
+   width it would like to have, and once as it is kept, for the width that has to be there. */
+.topbar__left > .topbar__called {
+  display: grid;
+  grid-template-columns: minmax(min-content, max-content);
+  flex: 0 1 auto;
+  min-width: min-content;
   max-width: 280px;
+  font-size: var(--text-md);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.topbar__called > *,
+.topbar__called::before,
+.topbar__called::after {
+  grid-area: 1 / 1;
+}
+.topbar__called::before,
+.topbar__called::after {
+  height: 0;
+  padding: 0 10px 0 8px;
+  overflow: hidden;
+  visibility: hidden;
+}
+.topbar__called::before {
+  content: attr(data-typed);
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+.topbar__called::after {
+  content: attr(data-name);
+  min-width: 92px;
+  max-width: 160px;
+  white-space: nowrap;
+}
+.topbar[data-out~='4'] .topbar__called::after {
+  max-width: 92px;
+}
+/* So little room is not shared out for the sake of the middle: what is left over is the name's. */
+.topbar[data-out~='4']:not([data-out~='10']) .topbar__left {
+  flex-basis: auto;
+}
+.topbar[data-out~='4']:not([data-out~='10']) .topbar__right {
+  flex: none;
+}
+.topbar__name {
+  display: block;
+  width: 0;
+  min-width: 100%;
   height: 28px;
   padding: 0 8px;
   border-radius: var(--r-sm);
   background: transparent;
   border: none;
-  font-size: var(--text-md);
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font: inherit;
+  letter-spacing: inherit;
   text-overflow: ellipsis;
   transition: background var(--dur-1) ease;
-  field-sizing: content;
 }
-.topbar__name:hover {
-  background: var(--bg-3);
+@media (hover: hover) {
+  .topbar__name:hover {
+    background: var(--bg-3);
+  }
 }
 .topbar__name:focus {
   background: var(--bg-1);
   box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 .topbar__meta {
-  /* Shortened only once the name is down to its least. */
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
   border-radius: var(--r-sm);
   color: var(--fg-3);
   font-size: var(--text-xs);
@@ -314,8 +428,9 @@
 .topbar__center {
   flex: none;
 }
-.topbar__right {
-  justify-content: flex-end;
+/* What runs over at the left is not counted as running over, so nothing is pushed there. */
+.topbar__right > :first-child {
+  margin-left: auto;
 }
 .conn {
   display: inline-flex;
@@ -329,6 +444,7 @@
   white-space: nowrap;
 }
 .conn i {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -354,6 +470,33 @@
 .conn[data-uploads='stopped'] i {
   background: var(--amber);
   box-shadow: none;
+}
+/* While all is well the words keep the room of what they say at rest: they change with every edit, and
+   what stands beside them does not move for that. */
+.conn__words {
+  display: inline-grid;
+  min-width: 0;
+}
+.conn__words > *,
+.conn__words[data-rest]::after {
+  grid-area: 1 / 1;
+}
+.conn__words[data-rest]::after {
+  content: attr(data-rest) / '';
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+/* Words that say something is wrong keep their room at every width but the last. */
+.topbar[data-out~='10'] .topbar__right > .conn:not(:has([data-rest])) {
+  flex: 1 1 0;
+  min-width: 64px;
+  justify-content: flex-end;
+  contain: inline-size;
+}
+.topbar[data-out~='10'] .conn__words > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* Access that is as it was given is nothing to warn of. A project this version does not write is. */
 .conn[data-newer='true'] {
@@ -381,11 +524,15 @@ button.conn:hover {
   background: var(--bg-3);
 }
 
+/* Each lies 6 px over the one before it. The room at the front takes that up for whichever comes first,
+   which is the number where the faces have gone. */
 .avatars {
   display: flex;
   align-items: center;
+  padding-left: 6px;
 }
-.avatar {
+.avatar,
+.avatar-count {
   position: relative;
   display: grid;
   place-items: center;
@@ -402,12 +549,12 @@ button.conn:hover {
     margin var(--dur-2) var(--ease-out);
   animation: pop-in var(--dur-3) var(--ease-spring);
 }
-.avatar:first-child {
-  margin-left: 0;
-}
-.avatar:hover {
-  transform: translateY(-2px) scale(1.08);
-  z-index: 2;
+@media (hover: hover) {
+  .avatar:hover,
+  .avatar-count:hover {
+    transform: translateY(-2px) scale(1.08);
+    z-index: 2;
+  }
 }
 .avatar[data-following='true'] {
   box-shadow: 0 0 0 2px var(--accent);
@@ -438,6 +585,15 @@ button.conn:hover {
 }
 .avatar[data-left]:hover {
   transform: none;
+}
+/* One's own is no face in the row: it opens one's profile. */
+.avatar-count + .avatar {
+  margin-left: 3px;
+}
+.avatar-count {
+  background: var(--bg-6);
+  color: var(--fg-1);
+  font-variant-numeric: tabular-nums;
 }
 .avatar--me {
   outline: 1px dashed var(--line-3);
@@ -514,6 +670,10 @@ button.conn:hover {
 .section {
   border-bottom: 1px solid var(--line-1);
 }
+.section__name {
+  flex: 1;
+  min-width: 0;
+}
 .section__head {
   display: flex;
   align-items: center;
@@ -528,8 +688,10 @@ button.conn:hover {
   text-align: left;
   transition: color var(--dur-1) ease;
 }
-.section__head:hover {
-  color: var(--fg-1);
+@media (hover: hover) {
+  .section__head:hover {
+    color: var(--fg-1);
+  }
 }
 /* Drawn inside the head: the panel clips anything that reaches past its edges. */
 .section__head:focus-visible {
@@ -643,6 +805,9 @@ button.conn:hover {
   content: '';
   flex: 0 100000 12px;
 }
+.row--long {
+  grid-template-columns: auto minmax(0, 1fr);
+}
 .row--stack {
   grid-template-columns: 1fr;
   gap: 4px;
@@ -666,7 +831,11 @@ button.conn:hover {
 /* Controls that do not fit their column on one line take a second one, inside the panel. */
 .row--wrap > .row__ctrl {
   flex-wrap: wrap;
-  row-gap: 4px;
+  gap: 4px;
+}
+/* Five short ones still stand on one line in the panel as a window of 1440 pixels has it. */
+.row--wrap .chip {
+  padding-inline: 7px;
 }
 .kf {
   display: grid;
@@ -691,32 +860,15 @@ button.conn:hover {
   width: 9px;
   height: 9px;
 }
-.dot-count {
-  position: absolute;
-  top: 1px;
-  right: 0;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3px;
-  border-radius: 7px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 14px;
-  text-align: center;
-  animation: pop-in var(--dur-3) var(--ease-spring);
-}
-
 /* Movement under the pointer is feedback, not information: without it the colours still answer. */
 @media (prefers-reduced-motion: reduce) {
   .topbar__home:hover,
   .avatar:hover,
+  .avatar-count:hover,
   .kf:hover {
     transform: none;
   }
-  .section__body[data-opened],
-  .panel--enter {
+  .section__body[data-opened] {
     animation-name: fade-in;
   }
 }

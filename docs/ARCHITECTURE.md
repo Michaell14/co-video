@@ -1698,10 +1698,45 @@ the device still is not there when the recording runs, the picture does not wait
   timelines that show it. The picture is marked there instead (`missesSound`), and “Add its sound”
   (`addCompoundSound`) makes the sound clip on a track with room. Neither happens when the sound
   plays already, unlinked or inside another compound clip, because it would then be heard twice.
-- **Panel sizes are preferences.** The widths and heights a person drags are stored as they set
-  them and fitted to the window each time it is laid out (`features/editor/layout.ts`), so a layout
-  made on a large monitor still shows every panel on a laptop and comes back when the window grows.
-  The track heights set by someone who may not edit are kept the same way, per project
+- **The window decides how large the panels are, and a splitter overrules it.** `arrange`
+  (`features/editor/arrange.ts`) works out from the window, the shape of the film and the workspace
+  where each panel stands and how large it is: a pure function, so every size can be tested without
+  a browser. It has five forms: three columns (`three`), an upright film over the whole height at
+  the right (`tall`), two columns with the library as a tab (`two`), and for very small windows and
+  phones one panel at a time under or beside the picture (`one`, `beside`). Which form it is goes by
+  the window and the film alone, never by a splitter or a workspace. What a person drags is stored
+  as they set it, per form and workspace (`panels` in `state/ui.ts`), and fitted to the window each
+  time, so sizes made on a large monitor still show every panel on a laptop and come back when the
+  window grows; whatever was not dragged goes on following the window. The page has one grid for all
+  forms (`gridOf`), and the viewer and the timeline keep their elements from one form to the next,
+  so the player plays on while a window is made smaller.
+- **The right-hand column has tabs** (`Dock.tsx`, `dockTabs.ts`): the panel the workspace is for and
+  the comments, and in small windows the library and the timeline as well. Only the open tab is
+  drawn. What has to outlast that is kept elsewhere: how far a panel was scrolled in `places.ts`, a
+  begun comment in the drafts of the session, the zoom of the timeline in `state/ui.ts`. Commands
+  open a tab with `cmd.showPanel`, never by setting the state themselves. Which comments somebody
+  has seen is kept on their device (`features/collab/unread.ts`), since nobody else needs to know.
+- **A phone is not a small window.** `isPhone` (`features/share/device.ts`) asks for a finger and a small
+  screen, and `data-phone` on the page says so to the styles. Only a phone is offered less: `wide` on an
+  entry of a menu leaves it out there, the workspace is always Edit, and there are no handles on the
+  picture. A window of a computer that is as small has the forms of the arrangement and everything in
+  them. Fingers on the lanes are heard first by `features/timeline/touch.ts`, on tablets too: a swipe
+  moves the view, a tap is a click, and a finger that has rested on a selected clip is let through, so
+  that from there on it is the same drag as that of a mouse, with the same snapping and the same step
+  of undo. Full screen is the picture alone on the page (`alone` in `state/ui.ts`), because an iPhone
+  has no other.
+- **A bar gives up its parts one after the other.** The top bar, the row under the picture and the
+  one over the timeline say in the page which part goes at which stage (`data-goes`, `data-words`,
+  `data-comes`), and `useBar` (`ui/bar.ts`) goes up the stages until nothing runs over. It measures
+  the bar itself, so words, names and the number of people count without a table of widths. No React
+  state hangs on it: what was measured would change what is measured. The menu under the three dots
+  asks as it is opened what is left out, so each command is there once.
+- **A track nobody has given a height has the one that suits the window.** `laneHeights`
+  (`features/timeline/layout.ts`) shares out what the timeline has, and nothing of it is written to
+  the project: a track of the usual height counts as one that nobody sized. Everything that draws or
+  asks what is under the pointer gets the same `heights`. While somebody holds an edge or a clip the
+  heights of that moment stay (`held`), or lanes would move under the pointer.
+- **The track heights of someone who may not edit are preferences** as well, per project
   (`laneHeights` in `state/ui.ts`); an editor's are part of the project. They leave with a project
   deleted from the device (`forgetLaneHeights`, called by `deleteLocalProject`), from storage at
   once, since the next save keeps what it finds stored for projects its tab did not size.
@@ -1716,6 +1751,30 @@ the device still is not there when the recording runs, the picture does not wait
   take their accessible name from the row's label unless they are given one, so a property is named
   once, where it is drawn. `ui/labels.ts` holds the wording of frame sizes and colour modes for
   every place that shows them.
+- **A row of buttons is one stop of Tab** (`useOneStop` and `useToolbar` in `ui/toolbar.ts`,
+  `ButtonRow`, `Chips` and `Segmented` in the kit). The arrow keys go along it only when the keyboard
+  came there itself: after a click on Split the right arrow is the next frame. The parts of the
+  window carry `data-part`, and F6 goes from one to the next (`features/editor/parts.ts`), also out
+  of a field, which is why `handleKeyFirst` hears it before the field does. When the window or the
+  workspace puts the panels elsewhere, `cmd.keepKeyboard` lets the keyboard go on in the same panel,
+  or at the button that plays where that panel is no more: its arrow keys are the film's until Tab is
+  pressed.
+- **What is said has the words of what is shown.** A slider with a unit or a scale gives its value
+  through `spokenValue` (`ui/spoken.ts`), and what belongs to a track is named with it
+  (`trackSays`), so that no two controls of a panel have the same name. `e2e/access.spec.ts` counts
+  both, and holds the tree of the three workspaces.
+- **One thing has one word, and one colour one meaning.** Words that are out, and what took their
+  place, are a list in `apps/editor/test/wording.test.ts`, which reads every string of the sources,
+  the readme and the guide. The kinds of clips are named by `KIND_NAME` (`timeline/describe.ts`), the
+  access of a person by `accessBadge` and `accessNotice` (`state/access.ts`), a list with nothing in
+  it by `NoMatch` (`features/search`). What lime, amber, red, green, blue and violet stand for is said
+  at the head of `packages/design/tokens.css`; anything else that has to be told is grey.
+- **Contrast themes** (`forced-colors`) have a sheet of their own, `styles/contrast.css` for the kit
+  and `features/editor/contrast.css` for the editor. The system takes away shadows and grounds,
+  which is what edges, pressed buttons and chosen segments are made of here, so the sheets draw them
+  as outlines, which take no room: nothing has another size in them. What is colour itself keeps it.
+- **What is smaller than 24 pixels takes the press on 24** (`.hit` in `styles/ui.css`). Two of them
+  stand at least 24 pixels from middle to middle, since the later one would have what they share.
 - **Focus is handed on, not dropped.** A control whose own action removes it (Close with its panel,
   Delete with its card) would leave the keyboard on nothing. `handFocus` (`ui/layers.ts`) says where
   it goes instead, for people working from the keyboard; a pointer press decides about focus by

@@ -39,16 +39,19 @@ import {
 } from '@tandem/core';
 import { sampleCurve } from '@tandem/engine';
 import { usePlayer, useProject, useSession, useSessionMeta } from '../../session/hooks';
+import { accessBadge } from '../../state/access';
 import { cmd } from '../../state/commands';
 import { beginGesture, commit, patchClips, withParts, type Parts } from '../../state/props';
 import { sayDone } from '../../state/sayDone';
 import { useUI } from '../../state/ui';
-import { Button, IconButton, Select, Slider, tip } from '../../ui/core';
+import { clipFirst, GRADE_FIRST, NO_GRADE, NO_LUT, NOTHING_TO_RESET } from '../../state/why';
+import { Button, ButtonRow, Chips, IconButton, offProps, offTip, Select, Slider, tip } from '../../ui/core';
 import { usingKeyboard } from '../../ui/layers';
 import { isDoublePress, type Press } from '../../ui/press';
 import { sliderKey } from '../../ui/slider';
-import { onTabListKey } from '../editor/tabs';
-import { FieldSubject, NumberField, Row } from '../inspector/controls';
+import { spokenValue } from '../../ui/spoken';
+import { onTabListKey, useInk } from '../editor/tabs';
+import { FieldSubject, NumberField, Row, Withheld } from '../inspector/controls';
 import { useLiveClips, useLiveSelect } from '../inspector/live';
 import { LookSwitch } from '../inspector/LookSection';
 import { ProjectSettingsForm } from '../inspector/ProjectSettings';
@@ -68,11 +71,12 @@ import './color.css';
 
 type Tab = 'wheels' | 'curves' | 'hdr' | 'lut';
 
-const TABS: { id: Tab; label: string }[] = [
+/** `more` is left out where the head of the panel has no room for it beside the buttons of the grade. */
+const TABS: { id: Tab; label: string; more?: string }[] = [
   { id: 'wheels', label: 'Wheels' },
   { id: 'curves', label: 'Curves' },
   { id: 'hdr', label: 'HDR' },
-  { id: 'lut', label: 'LUT & Input' },
+  { id: 'lut', label: 'LUT', more: ' & Input' },
 ];
 
 /**
@@ -143,7 +147,7 @@ function useGraded(): { now: Graded; hold: () => void } {
 export function ColorPanel() {
   const readOnly = !useSession().canEdit;
   // Access can change while the panel is open.
-  useSessionMeta();
+  const meta = useSessionMeta();
   const { now, hold } = useGraded();
   const { shown: clip, ids } = now;
   const attributes = useUI((s) => s.attributes);
@@ -159,13 +163,8 @@ export function ColorPanel() {
   const anyGrade = useLiveSelect((p) => ids.some((id) => !!p.clips[id]?.grade));
   const [tab, setTab] = useState<Tab>('wheels');
   const tabsRef = useRef<HTMLDivElement>(null);
-  const [ink, setInk] = useState({ x: 0, w: 0 });
+  const ink = useInk(tabsRef, tab);
   const id = useId();
-  useLayoutEffect(() => {
-    const el = tabsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (el) setInk({ x: el.offsetLeft, w: el.offsetWidth });
-  }, [tab]);
-
   const grade = clip?.grade ?? DEFAULT_GRADE;
   const set: SetGrade = (parts, merge = true) => {
     patchClips(
@@ -183,7 +182,7 @@ export function ColorPanel() {
     <>
       <div className="panel__head">
         <div
-          className="tabs"
+          className="tabs color__tabs"
           role="tablist"
           aria-label="Grading tools"
           ref={tabsRef}
@@ -194,28 +193,32 @@ export function ColorPanel() {
               key={t.id}
               role="tab"
               id={`${id}-${t.id}`}
+              aria-label={t.label + (t.more ?? '')}
               aria-selected={tab === t.id}
               aria-controls={`${id}-panel`}
               tabIndex={tab === t.id ? 0 : -1}
               className="tab"
               onClick={() => setTab(t.id)}
             >
-              {t.label}
+              <span>
+                {t.label}
+                {t.more && <span className="color__more">{t.more}</span>}
+              </span>
             </button>
           ))}
-          <div className="tabs__ink" style={{ width: ink.w, transform: `translateX(${ink.x}px)` }} />
+          <div className="tabs__ink" style={ink} />
         </div>
         <span className="panel__spacer" />
         {/* Someone who may not edit has no use for the grade's actions: in their place the panel
             says what the Inspector and the Mixer say, in the same words. */}
         {readOnly ? (
-          <span className="badge badge--amber color__access">Read only</span>
+          <span className="badge color__access">{accessBadge(meta)}</span>
         ) : (
-          <>
+          <ButtonRow label="Grade">
             <IconButton
               small
               label={grade.enabled ? 'Bypass grade' : 'Enable grade'}
-              disabled={!anyGrade}
+              off={!anyGrade && NO_GRADE}
               active={!!clip?.grade && !grade.enabled}
               onClick={() =>
                 patchClips(ids, ({ grade: has }) =>
@@ -228,7 +231,7 @@ export function ColorPanel() {
             <IconButton
               small
               label="Copy grade"
-              disabled={!clip}
+              off={!clip && clipFirst()}
               onClick={() => clip && cmd.copyAttributes(clip.id)}
             >
               <ClipboardCopy />
@@ -236,7 +239,7 @@ export function ColorPanel() {
             <IconButton
               small
               label={several ? 'Paste grade onto the selected clips' : 'Paste grade'}
-              disabled={!ids.length || !attributes?.look}
+              off={!ids.length ? clipFirst() : !attributes?.look && GRADE_FIRST}
               onClick={() => cmd.pasteAttributes(['grade'], ids)}
             >
               <ClipboardPaste />
@@ -244,12 +247,12 @@ export function ColorPanel() {
             <IconButton
               small
               label="Reset grade"
-              disabled={!anyGrade}
+              off={!anyGrade && NO_GRADE}
               onClick={() => patchClips(ids, ({ grade: has }) => (has ? { grade: null } : {}))}
             >
               <RotateCcw />
             </IconButton>
-          </>
+          </ButtonRow>
         )}
       </div>
       <div
@@ -326,7 +329,6 @@ function GradedChip({ now, readOnly }: { now: Graded; readOnly: boolean }) {
       }}
       {...tip(hint)}
     >
-      <i />
       <span className="color__called">
         <span>{calledGraded(called, ids.length)}</span>
         {notice && <small>{notice}</small>}
@@ -468,10 +470,11 @@ function ColorWheel({
       <div className="wheel__head">
         <span {...tip(hint)}>{label}</span>
         <button
-          className="wheel__reset"
-          onClick={() => onChange(() => [0, 0, 0, 0], false)}
-          disabled={neutral}
+          className="wheel__reset hit"
           aria-label={`Reset ${label}`}
+          onClick={() => onChange(() => [0, 0, 0, 0], false)}
+          {...tip(neutral ? offTip(`Reset ${label}`, NOTHING_TO_RESET) : `Reset ${label}`)}
+          {...(neutral && offProps(NOTHING_TO_RESET))}
         >
           <RotateCcw />
         </button>
@@ -538,7 +541,7 @@ function ColorWheel({
           onStart={beginGesture}
           onChange={(m) => onChange(([r, g, b]) => [r, g, b, Math.round(m * 1000) / 1000], true)}
           ariaLabel={`${label} master`}
-          valueText={(m) => m.toFixed(2)}
+          valueText={(m) => spokenValue(m, { precision: 2 })}
         />
       </div>
       <div className="wheel__read mono">
@@ -587,7 +590,7 @@ function GradeSlider({
         onStart={beginGesture}
         onChange={onChange}
         ariaLabel={label}
-        valueText={(v) => `${v.toFixed(precision)}${unit ? ` ${unit}` : ''}`}
+        valueText={(v) => spokenValue(v, { precision, suffix: unit })}
       />
       <NumberField
         value={value}
@@ -834,7 +837,7 @@ function CurvesTab({ grade, set, frozen }: TabProps) {
   };
   return (
     <div className="color__scroll color__scroll--fill" inert={frozen}>
-      <div className="curve__tabs">
+      <Chips label="Curves" className="curve__tabs">
         {CURVES.map((c) => {
           const edited =
             JSON.stringify(getCurve(grade, c.id)) !==
@@ -863,7 +866,7 @@ function CurvesTab({ grade, set, frozen }: TabProps) {
             </button>
           );
         })}
-      </div>
+      </Chips>
       <CurveEditor
         name={curveName(def)}
         points={points}
@@ -1238,29 +1241,32 @@ function LutTab({ grade, set, clip, ids, frozen }: TabProps & { clip: Clip; ids:
           </IconButton>
         )}
       </Row>
-      <Row label="Intensity">
-        <Slider
-          value={grade.lutIntensity}
-          min={0}
-          max={1}
-          defaultValue={1}
-          onStart={beginGesture}
-          onChange={(lutIntensity) => set({ lutIntensity })}
-          disabled={!grade.lutId}
-        />
-        <NumberField
-          value={grade.lutIntensity}
-          onChange={(lutIntensity) => set({ lutIntensity })}
-          onStart={beginGesture}
-          min={0}
-          max={1}
-          step={0.005}
-          scale={100}
-          precision={0}
-          suffix="%"
-          disabled={!grade.lutId}
-        />
-      </Row>
+      <Withheld why={grade.lutId ? null : NO_LUT} name="Intensity">
+        <Row label="Intensity">
+          <Slider
+            value={grade.lutIntensity}
+            min={0}
+            max={1}
+            defaultValue={1}
+            onStart={beginGesture}
+            onChange={(lutIntensity) => set({ lutIntensity })}
+            disabled={!grade.lutId}
+            valueText={(v) => spokenValue(v, { scale: 100, suffix: '%' })}
+          />
+          <NumberField
+            value={grade.lutIntensity}
+            onChange={(lutIntensity) => set({ lutIntensity })}
+            onStart={beginGesture}
+            min={0}
+            max={1}
+            step={0.005}
+            scale={100}
+            precision={0}
+            suffix="%"
+            disabled={!grade.lutId}
+          />
+        </Row>
+      </Withheld>
       <p className="form__hint">
         LUTs are applied after the grade, in the timeline’s display encoding. 3D .cube files up to 129³ are
         supported.
@@ -1308,7 +1314,7 @@ function LutTab({ grade, set, clip, ids, frozen }: TabProps & { clip: Clip; ids:
         <p className="form__hint">
           {isCompound(clip)
             ? 'Each file inside a compound clip has a source colour space of its own. Open the compound clip to set them.'
-            : 'Generated clips (text, shapes, solids) are authored in sRGB.'}
+            : 'Titles, shapes and solid colours are authored in sRGB.'}
         </p>
       )}
     </div>

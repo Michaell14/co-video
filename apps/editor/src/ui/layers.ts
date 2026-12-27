@@ -83,12 +83,13 @@ export function openLayer(layer: Layer): () => void {
     if (layers.length === 0) window.removeEventListener('keydown', onKeyDown, true);
     if (!held) return;
     const back = layer.returnTo.find((el) => el.isConnected) as HTMLElement | undefined;
-    // In the editor itself a pointer press is left to decide about focus: handing it to the
-    // control that opened the layer would give that control the keys pressed next, which someone
-    // working with the pointer means for the editor's shortcuts. A control in a layer that is
-    // still open (a select in a dialog) gets it back either way, so focus never falls out of the
-    // dialog.
-    if (back && (usingKeyboard() || layers.some((l) => l.el.contains(back)))) {
+    // After a press of the pointer it goes back as well, as it would have stayed on a button that
+    // was pressed: the keys pressed next are the editor's then, for all but Tab and Enter
+    // (`spaceOperates`), and Tab goes on from here and not from the top of the page. Only a field is
+    // left alone: whoever works with the pointer is done with typing into it. In a layer that is still
+    // open (a dialog) it gets the keyboard back either way, which would fall out of the dialog.
+    if (!back) return;
+    if (usingKeyboard() || !isTextEntry(back) || layers.some((l) => l.el.contains(back))) {
       back.focus({ preventScroll: true });
     }
   };
@@ -157,6 +158,7 @@ export function isTextEntry(target: EventTarget | null): boolean {
 }
 
 let pointer = false;
+let kind = '';
 
 /**
  * Whether the person is working from the keyboard: their last press was not one of the pointer.
@@ -166,6 +168,12 @@ let pointer = false;
 export function usingKeyboard(): boolean {
   return !pointer;
 }
+
+/**
+ * What the last pointer was: `touch` for a finger, `mouse` or `pen`. A browser makes events of a mouse
+ * after a touch, and when the window changes under a pointer, and a mouse that is there moves as well.
+ */
+export const lastPointer = (): string => kind;
 
 /**
  * Hand the keyboard on from a control whose own action takes it out of the page: Close with its
@@ -248,7 +256,22 @@ if (typeof window !== 'undefined') {
     true,
   );
   window.addEventListener('keyup', (e) => keyUp(name(e)), true);
-  window.addEventListener('pointerdown', () => (pointer = true), true);
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      pointer = true;
+      kind = e.pointerType;
+    },
+    true,
+  );
+  window.addEventListener(
+    'pointermove',
+    (e) => {
+      // Not one the browser makes up: a mouse that is moved goes somewhere.
+      if (e.pointerType !== 'touch' && (e.movementX || e.movementY)) kind = e.pointerType;
+    },
+    { capture: true, passive: true },
+  );
   // Keys let go while another window has the keyboard are never reported.
   window.addEventListener('blur', () => {
     down.clear();
@@ -289,10 +312,23 @@ export function placeTip(
   anchor: Box,
   size: { width: number; height: number },
   viewport: { width: number; height: number },
-  place: 'top' | 'bottom',
+  place: 'top' | 'bottom' | 'right',
 ): { left: number; top: number } {
   const gap = 7;
   const edge = 6;
+  if (place === 'right') {
+    // Of an entry of a menu: beside it, where it lies on none of the others.
+    const after = anchor.left + anchor.width + gap;
+    const before = anchor.left - gap - size.width;
+    const middle = anchor.top + anchor.height / 2 - size.height / 2;
+    return {
+      left:
+        after + size.width <= viewport.width - edge || before < edge
+          ? Math.min(viewport.width - size.width - edge, after)
+          : before,
+      top: Math.max(edge, Math.min(viewport.height - size.height - edge, middle)),
+    };
+  }
   const above = anchor.top - gap - size.height;
   const below = anchor.top + anchor.height + gap;
   const fitsAbove = above >= edge;
@@ -372,3 +408,108 @@ export function placePopover(
     maxHeight,
   };
 }
+
+/** How far passing notices stay from the edge of the window, and from what they must not lie on. */
+const NOTICE_EDGE = 20;
+const NOTICE_GAP = 8;
+/** Narrower than this a notice is a column of single words. */
+const NOTICE_LEAST = 240;
+
+export interface NoticePlace {
+  /** The middle of the notices, from the left of the window. */
+  centre: number;
+  top?: number;
+  bottom?: number;
+  /** The most a notice may be wide there, where that is less than it may be elsewhere. */
+  maxWidth?: number;
+  /** What the things they must not lie on have to leave free at the top of the window. */
+  takes?: number;
+}
+
+/**
+ * Where the passing notices go, as large as `size` all together, so that they lie on none of the
+ * things in `keep`: an open dialog, the command palette, the report of an import, and in a small window
+ * the tabs and the transport at its lower edge. They belong at the lower edge, in the middle. Else they go beside what is there, else above it, and where there is no
+ * room at all the things move down a little and leave it at the top (`takes`).
+ */
+export function placeNotices(
+  size: { width: number; height: number },
+  viewport: { width: number; height: number },
+  keep: Box[],
+): NoticePlace {
+  const middle = viewport.width / 2;
+  const free = (centre: number, width: number, top: number): boolean =>
+    keep.every(
+      (box) =>
+        box.left >= centre + width / 2 + NOTICE_GAP ||
+        box.left + box.width <= centre - width / 2 - NOTICE_GAP ||
+        box.top >= top + size.height + NOTICE_GAP ||
+        box.top + box.height <= top - NOTICE_GAP,
+    );
+  if (free(middle, size.width, viewport.height - NOTICE_EDGE - size.height))
+    return { centre: middle, bottom: NOTICE_EDGE };
+
+  const left = Math.min(...keep.map((box) => box.left));
+  const right = Math.max(...keep.map((box) => box.left + box.width));
+  const before = left - 2 * NOTICE_GAP;
+  const after = viewport.width - right - 2 * NOTICE_GAP;
+  if (Math.max(before, after) >= NOTICE_LEAST) {
+    const centre = before > after ? left / 2 : (right + viewport.width) / 2;
+    return { centre, bottom: NOTICE_EDGE, maxWidth: Math.max(before, after) };
+  }
+
+  // Over the lowest of them that has the room above it.
+  for (const { top } of [...keep].sort((a, b) => b.top - a.top)) {
+    const at = top - NOTICE_GAP - size.height;
+    if (at >= NOTICE_GAP && free(middle, size.width, at))
+      return { centre: middle, bottom: viewport.height - top + NOTICE_GAP };
+  }
+  return { centre: middle, top: NOTICE_GAP, takes: size.height + 2 * NOTICE_GAP };
+}
+
+const kept = new Set<HTMLElement>();
+const watching = new Set<() => void>();
+const keptChanged = () => watching.forEach((fn) => fn());
+let resized: ResizeObserver | null = null;
+
+/** Passing notices do not lie on this element for as long as it is in the page, and `on`. */
+export function useKeepClear(ref: RefObject<HTMLElement | null>, on = true): void {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !on) return;
+    resized ??= new ResizeObserver(keptChanged);
+    resized.observe(el);
+    kept.add(el);
+    keptChanged();
+    return () => {
+      resized!.unobserve(el);
+      kept.delete(el);
+      keptChanged();
+    };
+  }, [ref, on]);
+}
+
+/** Hear when what notices must not lie on comes, goes, or takes another size. */
+export function watchKept(fn: () => void): () => void {
+  watching.add(fn);
+  window.addEventListener('resize', fn);
+  return () => {
+    watching.delete(fn);
+    window.removeEventListener('resize', fn);
+  };
+}
+
+/** Where those things are. Something that is still opening is measured as large as it is going to be. */
+export const keptBoxes = (): Box[] =>
+  [...kept]
+    .map((el) => {
+      const rect = el.getBoundingClientRect();
+      const [width, height] = [el.offsetWidth, el.offsetHeight];
+      return {
+        left: rect.left + (rect.width - width) / 2,
+        top: rect.top + (rect.height - height) / 2,
+        width,
+        height,
+      };
+    })
+    .filter((box) => box.width > 0 && box.height > 0);

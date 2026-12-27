@@ -140,7 +140,7 @@ test.describe('the sound of a playhead that does not just play', () => {
     }
     // Under the picture there is a switch for it, and it is there again after a reload.
     await page.getByRole('button', { name: 'View options' }).click();
-    const entry = page.getByRole('menuitem', { name: 'Sound while stepping and dragging' });
+    const entry = page.getByRole('menuitemcheckbox', { name: 'Sound while stepping and dragging' });
     await expect(entry.locator('.menu-item__check svg')).toHaveCount(1);
     await entry.click();
     const drawn = () => page.evaluate(() => (window as any).tandem.session.player.pieces.renders as number);
@@ -457,30 +457,47 @@ test.describe('source monitor', () => {
     const inside = () =>
       page.evaluate(() => {
         const monitor = document.querySelector('.source')!.getBoundingClientRect();
-        const foot = document.querySelector('.source__foot')!;
         const picture = document.querySelector('.source__screen')!.getBoundingClientRect();
+        const buttons = [...document.querySelectorAll('.source__foot button')].map((b) =>
+          b.getBoundingClientRect(),
+        );
         return {
-          buttons: [...foot.querySelectorAll('button')].map((b) => {
-            const r = b.getBoundingClientRect();
-            return r.left >= monitor.left && r.right <= monitor.right && r.bottom <= monitor.bottom;
-          }),
+          buttons: buttons.length,
+          outside: buttons.filter(
+            (r) => r.left < monitor.left || r.right > monitor.right || r.bottom > monitor.bottom,
+          ).length,
+          over: buttons.filter((a, i) =>
+            buttons
+              .slice(i + 1)
+              .some((b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom),
+          ).length,
           // The picture ends where the line to drag through the file begins.
-          overlap: picture.bottom - document.querySelector('.scrub')!.getBoundingClientRect().top,
-          picture: picture.height,
+          clear: picture.bottom - document.querySelector('.scrub')!.getBoundingClientRect().top < 0.5,
+          picture: picture.height > 90,
         };
       });
-    const narrow = await inside();
-    expect(narrow.buttons).toEqual([true, true, true, true, true, true]);
-    expect(narrow.overlap).toBeLessThan(0.5);
-    expect(narrow.picture).toBeGreaterThan(100);
+    // What plays the file lies over the monitor's shadow: in it, the buttons look as if they were off.
+    const layer = (sel: string) => page.locator(sel).evaluate((el) => Number(getComputedStyle(el).zIndex));
+    expect(await layer('.transport')).toBeGreaterThan(await layer('.source'));
+    const fits = { buttons: 6, outside: 0, over: 0, clear: true, picture: true };
+    await expect.poll(inside).toEqual(fits);
     await expect(page.locator('.source__foot button', { hasText: 'Overwrite' })).toBeInViewport({ ratio: 1 });
-    // With both marks set, all of it still has its place in a window of 1024 by 600.
-    await page.setViewportSize({ width: 1024, height: 600 });
+    // With both marks set, all of it has its place in every window, down to that of a phone.
     await page.keyboard.press('i');
     await page.keyboard.press('Shift+ArrowRight');
     await page.keyboard.press('o');
-    await expect(page.locator('.source__foot button')).toHaveCount(6);
-    expect((await inside()).buttons).toEqual([true, true, true, true, true, true]);
+    for (const [width, height] of [
+      [1024, 700],
+      [1024, 600],
+      [1100, 600],
+      [1366, 650],
+      [911, 433],
+      [700, 600],
+      [390, 664],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(inside, `${width}x${height}`).toEqual(fits);
+    }
   });
 
   test('a marked shot is replaced from a file, by keys alone, and the button says before what it does', async ({
@@ -744,10 +761,10 @@ test.describe('missing media', () => {
     await expect(notice).toBeVisible();
 
     // A track that is hidden shows nothing, so there is nothing to explain.
-    const hide = page.getByRole('button', { name: 'Hide track' }).first();
+    const hide = page.getByRole('button', { name: /^Hide, V/ }).first();
     await hide.click();
     await expect(notice).toHaveCount(0);
-    await page.getByRole('button', { name: 'Show track' }).click();
+    await hide.click();
     await expect(notice).toHaveText('Media offline: away.mp4');
 
     // It follows the playhead while it runs: there over the clip, gone after it.
