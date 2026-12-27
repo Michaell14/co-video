@@ -802,7 +802,8 @@ test('the audio device sleeps when nothing sounds, and picture and sound wait fo
     w.__wakes = 0;
     AudioContext.prototype.resume = async function () {
       if (this.state !== 'running' && w.__wakes) await new Promise((r) => setTimeout(r, w.__wakes));
-      return resume.call(this);
+      await resume.call(this);
+      w.__woke = performance.now();
     };
   });
   await sample(page);
@@ -815,14 +816,24 @@ test('the audio device sleeps when nothing sounds, and picture and sound wait fo
   await expect.poll(state, { timeout: 15_000 }).toBe('suspended');
 
   await page.evaluate(() => void ((window as any).__wakes = 100));
-  await inPage(page, (t) => t.cmd.seek(40));
-  await press();
-  // The button answers at once.
-  expect(await inPage(page, (t) => t.session.player.getState().playing)).toBe(true);
-  // The mixer began on the frame that was seen, and not on the one the time had come for since.
   const from = (): Promise<number> => inPage(page, (t) => t.session.player.graph.session?.startSec);
-  await expect.poll(from).toBeGreaterThan(0);
-  expect((await from()) * 30).toBeCloseTo(40, 6);
-  await press();
+  // Longer than 0.3 s the picture does not wait. A busy machine can take that long to wake the device,
+  // and then this says nothing of the two beginning together: once more, until it was there in time.
+  for (let took = Infinity; took > 250;) {
+    await inPage(page, (t) => t.cmd.seek(40));
+    const pressed = await inPage(page, (t) => {
+      const now = performance.now();
+      t.cmd.togglePlay();
+      return now;
+    });
+    // The button answers at once.
+    expect(await inPage(page, (t) => t.session.player.getState().playing)).toBe(true);
+    await expect.poll(from).toBeGreaterThan(0);
+    took = (await page.evaluate(() => (window as any).__woke)) - pressed;
+    // The mixer began on the frame that was seen, and not on the one the time had come for since.
+    if (took <= 250) expect((await from()) * 30).toBeCloseTo(40, 6);
+    await press();
+    await expect.poll(state, { timeout: 15_000 }).toBe('suspended');
+  }
   expect(errors).toEqual([]);
 });
