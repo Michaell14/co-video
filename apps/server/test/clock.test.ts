@@ -92,7 +92,7 @@ describe('a clock that is put forward while the server runs', () => {
     const every = vi.spyOn(globalThis, 'setInterval');
     const { api, dataDir } = await start({ unusedMediaExpiryHours: 0 });
     const daily = every.mock.calls.filter(([, ms]) => ms === DAY).map(([run]) => run);
-    expect(daily).toHaveLength(1);
+    expect(daily).toHaveLength(2);
     const project = await api.createProject();
     const headers = { 'Upload-Offset': '0', 'Upload-Length': '9' };
     const media = `/api/projects/${project.id}/media/asset_one`;
@@ -101,7 +101,7 @@ describe('a clock that is put forward while the server runs', () => {
     const said = vi.spyOn(console, 'log').mockImplementation(() => undefined);
 
     setClock(8 * DAY);
-    daily[0]();
+    for (const run of daily) run();
     // Nothing shows that it has looked and left everything alone, so it is given a moment.
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(existsSync(join(dataDir, 'projects', project.id, 'media', 'asset_one.part'))).toBe(true);

@@ -297,25 +297,27 @@ refers to, from memory if the project is open and from disk otherwise. A project
 versions cannot be read at the moment keeps all its media. A file that was deleted answers like one that
 was never uploaded: `404`, and offset 0 to `HEAD …?probe`.
 
-**Deleted projects.** `DELETE /api/projects/:id` with the owner's token removes the project's directory
-and everything in it: both documents, every version, every media file. What stays is
-`deleted/<projectId>`, written before the first file goes. It finishes a deletion that a crash cut short
-(at the next start) or that a file stood in the way of, because another program had it open (within the
-hour), keeps the id from ever being given to another project (the old links are still
-signed for it), and lets the server tell whoever comes back with such a link what happened: `410` instead
-of `404`. Connections that are open when a project is deleted are closed with code `4410` and nothing
-they still send is taken; uploads and downloads under way are cut off.
+**Deleted projects.** `DELETE /api/projects/:id` with the owner's token removes the project's directory and
+everything in it: both documents, every version, every media file. What stays is `deleted/<projectId>`,
+written before the first file goes. It finishes a deletion that a crash cut short (at the next start) or
+that a file stood in the way of, because another program had it open (within the hour), keeps the id from
+ever being given to another project (the old links are still signed for it), and lets the server tell
+whoever comes back with such a link what happened: `410` instead of `404`. Connections that are open when a
+project is deleted are closed with code `4410` and nothing they still send is taken; uploads and downloads
+under way are cut off.
 
 Only one server process may use a data directory at a time. A second one refuses to start and names the
 first. It goes by `lock`: when the process in it is alive on this computer and a Tandem answers at its
-address, the directory is in use. So it is when something there takes the connection and says nothing, as
-a server that was put to sleep with Ctrl+Z does. A server that is shutting down has closed its port and
-still writes: a start waits until its note is gone, for half a minute at most. When the computer has
-another name than in the note, which a laptop can get from each network it joins, the process number means
-nothing, and the directory is in use if the server at the note's port on this computer signs for the
-`identity` in it. Anything else is what a killed server left behind, and is ignored. Two computers that
-share one directory are not told apart. `secret`, `identity`, `create-key` and `lock` appear whole or not at all, so a start that is
-interrupted or finds the disk full leaves nothing that keeps the next one from working.
+address, the directory is in use. So it is when something there takes the connection and says nothing, as a
+server that was put to sleep with Ctrl+Z does. A server that is shutting down has closed its port and still
+writes: a start waits until its note is gone, for half a minute at most. When the computer has another name
+than in the note, which a laptop can get from each network it joins, the process number means nothing, and
+the directory is in use if the server at the note's port on this computer signs for the `identity` in it.
+Anything else is what a killed server left behind, and is ignored. Two computers that share one directory
+are not told apart. `secret`, `identity`, `create-key` and `lock` appear whole or not at all, so a start
+that is interrupted or finds the disk full leaves nothing that keeps the next one from working. A server
+that is killed while it writes can leave a `*.tmp` behind. The next write to the same file takes it over,
+and any that is more than an hour old is removed at the start and once a day.
 
 ## Who may make projects
 

@@ -45,7 +45,7 @@ import { clientSchema } from './schema';
 import { DiskSpace } from './space';
 import { createStaticHandler } from './static';
 import { sweepUnusedMedia } from './sweep';
-import { delay, errorCode, isValidId } from './util';
+import { delay, errorCode, isValidId, removeUnfinished } from './util';
 import { AUTO_VERSION_NAME, VersionStore } from './versions';
 
 export const SERVER_VERSION: string = packageJson.version;
@@ -409,6 +409,20 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
       console.error('[tandem] could not clear out abandoned uploads:', err);
     }
   };
+  /** What a server was writing when it was killed. A server that is starting beside us writes now. */
+  const sweepUnfinished = async (): Promise<void> => {
+    const before = Date.now() - HOUR_MS;
+    let removed = await removeUnfinished(dataDir, before, true);
+    for (const projectId of await projects.list()) {
+      if (stopped) break;
+      if (projects.isDeleted(projectId)) continue;
+      const dir = projects.dir(projectId);
+      for (const inside of ['', 'versions', 'media']) {
+        removed += await removeUnfinished(resolve(dir, inside), before);
+      }
+    }
+    if (removed > 0) console.log(`[tandem] deleted ${removed} file(s) that were never finished`);
+  };
   const unusedMediaExpiryMs = (options.unusedMediaExpiryHours ?? DEFAULT_UNUSED_MEDIA_EXPIRY_HOURS) * HOUR_MS;
   const sweepMedia = async (now: number): Promise<number> => {
     let removed = 0;
@@ -458,6 +472,7 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
   };
   // Tried a moment ago, when the projects were opened.
   sweepRegularly(() => projects.removeLeftovers(), HOUR_MS, false);
+  sweepRegularly(sweepUnfinished, DAY_MS);
   if (uploadExpiryMs > 0) sweepRegularly(sweepUploads, DAY_MS);
   if (unusedMediaExpiryMs > 0) sweepRegularly(() => sweepMedia(Date.now()), UNUSED_MEDIA_SWEEP_MS);
   const stopSweeping = (): void => {

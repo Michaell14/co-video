@@ -1,8 +1,20 @@
 /** Small filesystem / concurrency helpers shared by the server modules. */
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants, fdatasyncSync, fsyncSync, openSync, renameSync, writeFileSync } from 'node:fs';
-import { chmod, copyFile, link, mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import {
+  chmod,
+  copyFile,
+  link,
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+} from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import * as zlib from 'node:zlib';
 
 /**
@@ -149,6 +161,38 @@ export async function createWhole(path: string, data: string | Uint8Array, mode 
   } finally {
     await rm(tmp, { force: true });
   }
+}
+
+/** What `createWhole` calls the file it writes first, and `lock.ts` the note it has moved aside. */
+const ONE_OF_A_KIND = /^(?:lock|secret|identity|create-key)\.[0-9a-f]{12}\.tmp$/;
+
+/**
+ * Remove the files in `dir` that were to become another one and are from before `before`: what a
+ * server was writing when it was killed. The next write to the same place takes most of them, and
+ * there is none for a version, or for a project nobody opens any more. The data directory itself
+ * may be one that holds other things as well, so there only the names we make are looked at
+ * (`ownNamesOnly`). Resolves to how many there were.
+ */
+export async function removeUnfinished(dir: string, before: number, ownNamesOnly = false): Promise<number> {
+  const names = await readdir(dir).catch((err: unknown) => {
+    if (isNotFound(err)) return [];
+    throw err;
+  });
+  let removed = 0;
+  for (const name of names) {
+    if (!(ownNamesOnly ? ONE_OF_A_KIND.test(name) : name.endsWith('.tmp'))) continue;
+    const path = join(dir, name);
+    try {
+      const info = await lstat(path);
+      if (!info.isFile() || info.mtimeMs >= before) continue;
+      await rm(path);
+      removed++;
+    } catch (err) {
+      // It has become what it was to become in the meantime.
+      if (!isNotFound(err)) throw err;
+    }
+  }
+  return removed;
 }
 
 /**
