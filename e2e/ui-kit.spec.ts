@@ -1008,6 +1008,19 @@ test.describe('names', () => {
     expect(await entries(page).getByRole('option').allTextContents()).toEqual(modes);
     await page.keyboard.press('Escape');
     await expect(page.locator('.topbar')).toContainText('1920×1080 · 30 fps');
+
+    // Where the panel is too narrow for all of it, resting on it shows the rest. Elsewhere it says nothing.
+    const chosen = settings.locator('.row', { hasText: 'Resolution' }).locator('.select');
+    await chosen.hover();
+    await page.waitForTimeout(700);
+    await expect(page.locator('.tooltip')).toHaveCount(0);
+    await page.mouse.move(0, 0);
+    await page.setViewportSize({ width: 1000, height: 650 });
+    await chosen.hover();
+    await expect(page.locator('.tooltip')).toHaveText('Full HD 1080p · 1920×1080');
+    await chosen.click();
+    await expect(page.locator('.tooltip')).toHaveCount(0);
+    await expect(entries(page)).toBeVisible();
   });
 
   test('an empty field and the chosen segment are told from their surroundings by a line that can be seen', async ({

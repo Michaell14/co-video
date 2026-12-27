@@ -307,6 +307,29 @@ test.describe('comments', () => {
     }
   });
 
+  test('in a low window the button that sends is in the panel as well', async ({ browser }) => {
+    const ada = await owner(browser);
+    await openComments(ada.page);
+    await write(ada.page, 'Too dark');
+    const send = panel(ada.page).getByRole('button', { name: 'Comment', exact: true });
+    for (const [width, height] of [
+      [1366, 650],
+      [1181, 438],
+      [1181, 431],
+      [900, 400],
+    ]) {
+      await ada.page.setViewportSize({ width, height });
+      await expect
+        .poll(async () => {
+          const [all, button] = [await panel(ada.page).boundingBox(), await send.boundingBox()];
+          return all!.y + all!.height - (button!.y + button!.height);
+        }, `${width}×${height}`)
+        .toBeGreaterThanOrEqual(4);
+    }
+    expect(ada.errors).toEqual([]);
+    await ada.leave();
+  });
+
   test('somebody who may only watch reads them, and has nothing to write in', async ({ browser }) => {
     const ada = await owner(browser);
     await openComments(ada.page);

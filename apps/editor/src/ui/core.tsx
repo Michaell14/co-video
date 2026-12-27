@@ -1985,6 +1985,8 @@ export function Select<T extends string | number>({
   const close = useCallback(() => setAnchor(null), []);
   const handlers = useListButton(button, anchor, setAnchor);
   const current = options.find((o) => o.value === value);
+  // In a narrow panel the button may show less than all of it.
+  const whole = whenCut(current?.label ?? '', 'bottom', 'span');
   // The button is read as what it sets and what that is set to: a name alone would take the
   // place of the value, which is all the button shows. Its own name, where it has one, is the
   // first part (an element may name itself by its `aria-label`), else the label of its row.
@@ -2009,7 +2011,12 @@ export function Select<T extends string | number>({
         aria-labelledby={named && `${named} ${valueId}`}
         aria-haspopup="listbox"
         aria-expanded={!!anchor}
+        {...whole}
         {...handlers}
+        onPointerDown={() => {
+          whole.onPointerDown();
+          handlers.onPointerDown();
+        }}
       >
         <span id={valueId} style={current?.style}>
           {current?.label ?? placeholder ?? '—'}
