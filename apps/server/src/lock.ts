@@ -8,22 +8,34 @@
  * the process it names is alive on this very computer and a Tandem answers where it says, or
  * somebody is there who takes the call and says nothing. That is what a server looks like whose
  * window was put to sleep with Ctrl+Z: it goes on writing once it is woken.
+ *
+ * Two things look like a server that is gone and are not one. A server that is ending has closed
+ * its port and is still writing its documents: it says so in its note, and is waited for. And a
+ * computer can have another name than it had when the note was written, as laptops take one from
+ * the network they join: what answers here at the port of the note then has to sign for the
+ * identity in this directory.
  */
 import { randomBytes } from 'node:crypto';
-import { rename, rm } from 'node:fs/promises';
+import { open, rename, rm } from 'node:fs/promises';
 import { request } from 'node:http';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readServerHealth } from '@tandem/core';
 import type { ServerHealth } from '@tandem/core';
+import { localAddress } from './http';
+import { serverIdIn } from './identity';
 import { createTandemServer } from './server';
 import type { TandemServer, TandemServerOptions } from './server';
-import { createWhole, errorCode, isNotFound, readFileIfExists } from './util';
+import { leadsTo } from './share/reach';
+import { atomicWrite, createWhole, delay, errorCode, isNotFound, readFileIfExists } from './util';
 
 const LOCK_FILE = 'lock';
 /** Long enough for a server that is busy, short enough to wait for at a start. */
 const ANSWER_MS = 2000;
 const MAX_HEALTH_BYTES = 64 * 1024;
+/** How long a note that says its server is ending is waited for. While it is ending it says so again and again. */
+const ENDING_MS = 30_000;
+const LOOK_AGAIN_MS = 100;
 
 export interface LockNote {
   pid: number;
@@ -32,6 +44,8 @@ export interface LockNote {
   host: string;
   /** Where the server answers on that computer, as it need not listen on loopback. */
   url: string;
+  /** When the server began to end (ms since the epoch). Until the note is gone it is still writing. */
+  ending?: number;
 }
 
 /** What is found at an address: the health of a Tandem, or what there is instead. See `whoAnswers`. */
@@ -112,7 +126,7 @@ async function readNote(path: string): Promise<FoundNote | null> {
   if (text === undefined) return null;
   let note: LockNote | null = null;
   try {
-    const { pid, port, host, url } = (JSON.parse(text) ?? {}) as Partial<LockNote>;
+    const { pid, port, host, url, ending } = (JSON.parse(text) ?? {}) as Partial<LockNote>;
     if (
       Number.isSafeInteger(pid) &&
       (pid as number) > 0 &&
@@ -122,6 +136,7 @@ async function readNote(path: string): Promise<FoundNote | null> {
       /^http:\/\//.test(url)
     ) {
       note = { pid: pid as number, port: port as number, host, url };
+      if (typeof ending === 'number') note.ending = ending;
     }
   } catch {
     // Not one of ours, or half of one.
@@ -129,12 +144,51 @@ async function readNote(path: string): Promise<FoundNote | null> {
   return { text, note };
 }
 
-/** Rejects when the server that `found` names is on `dataDir`. */
-async function assertGone(dataDir: string, found: FoundNote | null): Promise<void> {
-  const note = found?.note;
-  if (!note || note.host !== hostname() || note.pid === process.pid || !isAlive(note.pid)) return;
-  const answer = await whoAnswers(note.url);
-  if (answer !== null && answer !== 'other') throw new DataDirInUseError(dataDir, note, answer);
+/** Whether a note says of its server that it is just ending. One that was killed while it did says so for good. */
+const isEnding = ({ ending }: LockNote): boolean =>
+  ending !== undefined && Math.abs(Date.now() - ending) < ENDING_MS;
+
+/**
+ * What answers for a note that was written under another name than this computer has now. Only the
+ * server this directory belongs to counts: its process number means nothing here, and any Tandem
+ * may be at that port.
+ */
+async function answerUnderOtherName(dataDir: string, note: LockNote): Promise<Answer> {
+  const address = localAddress(note.port);
+  const answer = await whoAnswers(address);
+  // One that was put to sleep cannot sign. That a process with its number is there as well, and holds
+  // that port, is no accident.
+  if (answer === 'silent') return isAlive(note.pid) ? answer : null;
+  if (answer === null || answer === 'other') return null;
+  const id = await serverIdIn(dataDir);
+  return id !== null && (await leadsTo(address, id)) ? answer : null;
+}
+
+/**
+ * Rejects when the server that `found` names is on `dataDir`. `ownPort` is where we listen, if we
+ * do already: what answers there is this server and no other.
+ */
+async function assertGone(dataDir: string, found: FoundNote | null, ownPort?: number): Promise<void> {
+  const path = join(dataDir, LOCK_FILE);
+  while (found?.note) {
+    const { note, text } = found;
+    const here = note.host === hostname();
+    if (note.port === ownPort || (here && (note.pid === process.pid || !isAlive(note.pid)))) return;
+    // Whatever the name in it: the number of its process may say nothing here, and a server that is
+    // ending has no port any more at which it could sign.
+    if (isEnding(note)) {
+      await delay(LOOK_AGAIN_MS);
+      found = await readNote(path);
+      continue;
+    }
+    const answer = here ? await whoAnswers(note.url) : await answerUnderOtherName(dataDir, note);
+    if (answer !== null && answer !== 'other') throw new DataDirInUseError(dataDir, note, answer);
+    // Nobody is there, which counts when the note still says what it did before the question: its
+    // server may have closed its port in between, and be ending.
+    const now = await readNote(path);
+    if (now?.text === text) return;
+    found = now;
+  }
 }
 
 /** Rejects with a `DataDirInUseError` when a server is on `dataDir`. Changes nothing there. */
@@ -154,7 +208,7 @@ async function leaveNote(dataDir: string, note: LockNote, left: FoundNote | null
   const path = join(dataDir, LOCK_FILE);
   while (!(await createWhole(path, JSON.stringify(note)))) {
     const found = await readNote(path);
-    if (found?.text !== left?.text) await assertGone(dataDir, found);
+    if (found?.text !== left?.text) await assertGone(dataDir, found, note.port);
     const aside = `${path}.${randomBytes(6).toString('hex')}.tmp`;
     try {
       await rename(path, aside);
@@ -185,10 +239,38 @@ export async function startLocked(options: TandemServerOptions): Promise<TandemS
     await server.close();
     throw err;
   }
-  const close = async (): Promise<void> => {
-    await server.close();
+  const isOurs = async (): Promise<boolean> => {
     const current = (await readNote(path))?.note;
-    if (current?.pid === note.pid && current.host === note.host) await rm(path, { force: true });
+    return current?.pid === note.pid && current.host === note.host;
+  };
+  const close = async (): Promise<void> => {
+    // Before the port closes: from then on a start would take the directory for free. Where this
+    // cannot be written, the server ends all the same.
+    const sayEnding = async (): Promise<void> => {
+      if (!(await isOurs())) return;
+      const text = JSON.stringify({ ...note, ending: Date.now() });
+      try {
+        await atomicWrite(path, text);
+      } catch {
+        // A full disk has no room for another file, and the note has all the room it needs: it only
+        // ever gets longer, and stays far within what a disk hands out at once.
+        const file = await open(path, 'r+');
+        await file.write(text, 0).finally(() => file.close());
+      }
+    };
+    let said = sayEnding().catch(() => undefined);
+    await said;
+    // Many large projects on a slow disk take longer than a note is believed.
+    const again = setInterval(() => {
+      said = said.then(sayEnding).catch(() => undefined);
+    }, ENDING_MS / 3);
+    try {
+      await server.close();
+    } finally {
+      clearInterval(again);
+      await said;
+    }
+    if (await isOurs()) await rm(path, { force: true });
   };
   let closing: Promise<void> | undefined;
   return { ...server, close: () => (closing ??= close()) };

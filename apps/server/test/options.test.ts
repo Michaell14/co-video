@@ -1,13 +1,13 @@
+import { existsSync } from 'node:fs';
 import { open, writeFile } from 'node:fs/promises';
 import { connect as netConnect, createServer as createSocketServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join, resolve } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { optionsFromEnvironment } from '../src/environment';
 import { createTandemServer } from '../src/server';
 import { Api, rawGet, tempDir, useServers, waitFor } from './helpers';
-import type { Project } from './helpers';
 
 const { start, connect } = useServers();
 const KEY = 'k'.repeat(20) + 'A_-9'.repeat(6);
@@ -193,38 +193,67 @@ describe('several addresses to listen on', () => {
 });
 
 describe('a disk that is full', () => {
-  it('is reported, and what was not written in the end is counted', async () => {
+  /** Two projects that were changed after the disk was full, and nobody in them any more. */
+  async function leftOnFullDisk() {
     const onSaveFailed = vi.fn();
     const { server, api, dataDir } = await start({ onSaveFailed, roomIdleMs: 20 });
     const projects = [await api.createProject(), await api.createProject()];
-    const edit = async (project: Project) => {
-      const client = await connect(api, project, 'project').whenSynced();
-      client.map.set('title', 'A film');
-      return client;
-    };
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const complained = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const handle = await open(join(dataDir, 'secret'));
     const files = Object.getPrototypeOf(handle) as typeof handle;
     await handle.close();
     const full = Object.assign(new Error('no space left'), { code: 'ENOSPC' });
-    for (const write of ['appendFile', 'writeFile'] as const) vi.spyOn(files, write).mockRejectedValue(full);
-    try {
-      const editors = await Promise.all(projects.map(edit));
-      await waitFor(() => onSaveFailed.mock.calls.length >= 2, 'both to be reported');
-      expect(onSaveFailed).toHaveBeenCalledWith(full);
-      // Not lost yet: they are in memory, and it goes on trying.
-      expect(server.unsavedCount()).toBe(0);
-      await Promise.all(editors.map((client) => client.close()));
-      await waitFor(() => server.unsavedCount() === 2, 'both to be given up');
-    } finally {
-      vi.restoreAllMocks();
-    }
-    // One comes back with somebody who still has it, and the other one is not wanted any more.
-    await (await edit(projects[0])).close();
-    await waitFor(() => server.unsavedCount() === 1, 'one to be written');
-    const [, { id, token }] = projects;
-    expect((await api.fetch(`/api/projects/${id}`, { method: 'DELETE', token })).status).toBe(204);
+    vi.spyOn(files, 'appendFile').mockRejectedValue(full);
+    const whole = vi.spyOn(files, 'writeFile').mockRejectedValue(full);
+    const editors = await Promise.all(
+      projects.map(async (project) => {
+        const client = await connect(api, project, 'project').whenSynced();
+        client.map.set('title', 'A film');
+        return client;
+      }),
+    );
+    await waitFor(() => onSaveFailed.mock.calls.length >= 2, 'both to be reported');
+    expect(onSaveFailed).toHaveBeenCalledWith(full);
+    await Promise.all(editors.map((client) => client.close()));
+    // Many times as long as a room without anybody stays loaded, and time for another try.
+    const tries = onSaveFailed.mock.calls.length;
+    await waitFor(() => onSaveFailed.mock.calls.length >= tries + 2, 'both to be tried again');
+    return { server, api, dataDir, projects, complained, whole, full };
+  }
+  afterEach(() => vi.restoreAllMocks());
+
+  it('costs nobody a change while the server runs, also when everybody has left', async () => {
+    const { server, api, dataDir, projects, complained } = await leftOnFullDisk();
+    const [project, other] = projects;
     expect(server.unsavedCount()).toBe(0);
+    // Whoever comes next finds the project as it was left, which no file could show them.
+    const next = await connect(api, project, 'project').whenSynced();
+    expect(next.map.get('title')).toBe('A film');
+    await next.close();
+    // Said once for each, however often it is tried.
+    const said = complained.mock.calls.filter(([message]) => String(message).includes('could not persist'));
+    expect(said).toHaveLength(2);
+
+    // Room is made: it is written without anybody coming, and the project leaves memory.
+    vi.restoreAllMocks();
+    const snapshots = projects.map(({ id }) => join(dataDir, 'projects', id, 'project.snapshot'));
+    await waitFor(() => snapshots.every((path) => existsSync(path)), 'both to be written');
+    await server.close();
+    expect(server.unsavedCount()).toBe(0);
+    const again = await start({ dataDir });
+    const reader = await connect(again.api, other, 'project').whenSynced();
+    expect(reader.map.get('title')).toBe('A film');
+  });
+
+  it('is counted for each document that could not be written by the end of the server', async () => {
+    const { server, api, projects, whole, full } = await leftOnFullDisk();
+    // One of them is not wanted any more, and there was room for the note that says so.
+    const [{ id, token }] = projects;
+    whole.mockImplementationOnce(async () => undefined);
+    expect((await api.fetch(`/api/projects/${id}`, { method: 'DELETE', token })).status).toBe(204);
+    whole.mockRejectedValue(full);
+    await server.close();
+    expect(server.unsavedCount()).toBe(1);
   });
 });
 

@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/p
 import { request as httpRequest } from 'node:http';
 import { connect as netConnect } from 'node:net';
 import { join } from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { ProjectInfo, VersionInfo } from '@tandem/core';
 import {
@@ -1118,6 +1118,46 @@ describe('automatic versions', () => {
     expect(autos.slice(0, 5).some((v) => kept.has(v.id))).toBe(false);
     expect(autos.slice(5).every((v) => kept.has(v.id))).toBe(true);
     expect(await readdir(join(projects.dir(id), 'versions'))).toHaveLength(MAX_AUTO_VERSIONS + 1);
+  });
+
+  it('goes on keeping the newest ones after a clock that was ahead has been put right', async () => {
+    const { VersionStore, MAX_AUTO_VERSIONS } = await import('../src/versions');
+    const { DiskSpace } = await import('../src/space');
+    const { ProjectStore } = await import('../src/projects');
+    const dataDir = await tempDir();
+    await mkdir(join(dataDir, 'projects'), { recursive: true });
+    const projects = new ProjectStore(dataDir);
+    const versions = new VersionStore(projects, new DiskSpace(dataDir, 0, () => undefined));
+    const { id } = await projects.create('p');
+    const empty = { state: new Uint8Array([0, 0]), assets: [] };
+    const save = () => versions.create(id, { name: 'Auto-save', author: '', auto: true }, empty);
+
+    // As many as are kept, all of them dated a year from now.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 365 * 24 * 60 * 60 * 1000);
+    const ahead: VersionInfo[] = [];
+    try {
+      for (let i = 0; i < MAX_AUTO_VERSIONS; i++) ahead.push(await save());
+    } finally {
+      clock.mockRestore();
+    }
+
+    const after = [await save(), await save(), await save()];
+    const kept = (await versions.list(id)).map((version) => version.id);
+    expect(kept).toHaveLength(MAX_AUTO_VERSIONS);
+    expect(kept.sort()).toEqual([...ahead.slice(3), ...after].map((version) => version.id).sort());
+    // Each of them is there to be restored.
+    for (const version of after) expect(existsSync(versions.binPath(id, version.id))).toBe(true);
+
+    // A list that is made anew because a part of it is damaged goes by when they were made as well.
+    const path = join(projects.dir(id), 'versions.json');
+    const [first, ...others] = JSON.parse(await readFile(path, 'utf8')) as VersionInfo[];
+    await writeFile(path, JSON.stringify([{ id: first.id }, ...others]));
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    after.push(await save(), await save());
+    expect(warned).toHaveBeenCalledTimes(1);
+    warned.mockRestore();
+    for (const version of after) expect(existsSync(versions.binPath(id, version.id))).toBe(true);
   });
 });
 

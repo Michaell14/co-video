@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { identityText } from '@tandem/core';
 import type { IdentityAnswer } from '@tandem/core';
 import { loadOrCreatePrivateFile } from './auth';
+import { readFileIfExists } from './util';
 
 const CURVE = 'prime256v1'; // OpenSSL's name for P-256, the curve every browser can check
 
@@ -54,4 +55,14 @@ export async function loadOrCreateIdentity(dataDir: string): Promise<ServerIdent
     throw new Error(`${path} does not hold the key this server is known by; put it back from a backup`);
   }
   return new ServerIdentity(key);
+}
+
+/** The id of the server a data directory belongs to, or `null` when it holds no key that can be read. */
+export async function serverIdIn(dataDir: string): Promise<string | null> {
+  const pem = await readFileIfExists(join(dataDir, 'identity'));
+  try {
+    return pem && new ServerIdentity(createPrivateKey(pem)).id;
+  } catch {
+    return null;
+  }
 }

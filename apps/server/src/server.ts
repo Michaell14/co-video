@@ -18,6 +18,7 @@ import { PROJECT_DELETED, isCreateKey, serverOrigin } from '@tandem/core';
 import packageJson from '../package.json' with { type: 'json' };
 import { createApiHandler } from './api';
 import { TokenAuthority, extractToken, loadOrCreateSecret } from './auth';
+import { ClockWatch } from './clock';
 import { HttpError, applySecurityHeaders, clientIp, parseRequestUrl, sendError } from './http';
 import { loadOrCreateIdentity } from './identity';
 import {
@@ -44,7 +45,7 @@ import { clientSchema } from './schema';
 import { DiskSpace } from './space';
 import { createStaticHandler } from './static';
 import { sweepUnusedMedia } from './sweep';
-import { delay, errorCode, isValidId } from './util';
+import { delay, errorCode, isValidId, removeUnfinished } from './util';
 import { AUTO_VERSION_NAME, VersionStore } from './versions';
 
 export const SERVER_VERSION: string = packageJson.version;
@@ -180,7 +181,8 @@ export interface TandemServerOptions {
   heartbeatMs?: number;
   /**
    * Told each time a document could not be written to the disk, for whoever has somebody to tell.
-   * It stays in memory and is tried again, so this may come many times for one full disk.
+   * It stays in memory and is tried again, so this may come many times for one full disk. Told as
+   * well when the folder of the projects is found to be gone.
    */
   onSaveFailed?: (err: unknown) => void;
   /** Told each time a file or a version was turned away because the disk has no room for it. */
@@ -290,9 +292,19 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
   // Films, texts and the names of people are in there: nobody else on this computer has business with
   // them. The rights of a folder that is there already are the choice of whoever made it.
   await mkdir(resolve(dataDir, 'projects'), { recursive: true, mode: 0o700 });
+  // Here already, as a disk that is full by the time something is deleted may take no new folder.
+  // One that is full now takes none either, which is no reason not to start.
+  await mkdir(resolve(dataDir, 'deleted'), { recursive: true, mode: 0o700 }).catch(() => undefined);
   const auth = new TokenAuthority(await loadOrCreateSecret(dataDir));
   const identity = await loadOrCreateIdentity(dataDir);
-  const projects = new ProjectStore(dataDir);
+  const projects = new ProjectStore(dataDir, () => {
+    const gone = `the folder ${projects.root} is not there any more`;
+    rooms.complain(
+      'data folder',
+      `${gone}: it was moved, or the disk it is on is gone. No project can be opened or made until it is back`,
+    );
+    options.onSaveFailed?.(new Error(`${gone.replace('the', 'The')}. Put it back.`));
+  });
   await projects.open();
   const space = new DiskSpace(dataDir, options.keepFreeBytes, () => options.onNoRoom?.());
   const versions = new VersionStore(projects, space);
@@ -349,6 +361,7 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
     rooms,
     versions,
     media,
+    space,
     identity,
     stopping: () => closing !== undefined,
     version: SERVER_VERSION,
@@ -378,15 +391,18 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
    * removed asset by an undo, or by a version): those go by what refers to them, see sweep.ts.
    */
   const uploadExpiryMs = (options.uploadExpiryDays ?? DEFAULT_UPLOAD_EXPIRY_DAYS) * DAY_MS;
+  const clock = new ClockWatch();
   let stopped = false;
   const sweepUploads = async (): Promise<void> => {
+    const before = Date.now() - uploadExpiryMs;
+    if (clock.trustedSince() > before) return;
     try {
       // One project at a time: there is no hurry, and requests come first.
       for (const projectId of await projects.list()) {
         if (stopped) return;
         // A project deleted since the list was made has nothing left to look through.
         if (projects.isDeleted(projectId)) continue;
-        const removed = await media.sweepAbandonedUploads(projectId, Date.now() - uploadExpiryMs);
+        const removed = await media.sweepAbandonedUploads(projectId, before);
         if (removed > 0) {
           console.log(`[tandem] deleted ${removed} abandoned upload(s) of project ${projectId}`);
         }
@@ -395,14 +411,35 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
       console.error('[tandem] could not clear out abandoned uploads:', err);
     }
   };
+  /** What a server was writing when it was killed. A server that is starting beside us writes now. */
+  const sweepUnfinished = async (): Promise<void> => {
+    const before = Date.now() - HOUR_MS;
+    let removed = await removeUnfinished(dataDir, before, true);
+    for (const projectId of await projects.list()) {
+      if (stopped) break;
+      if (projects.isDeleted(projectId)) continue;
+      const dir = projects.dir(projectId);
+      for (const inside of ['', 'versions', 'media']) {
+        removed += await removeUnfinished(resolve(dir, inside), before);
+      }
+    }
+    if (removed > 0) console.log(`[tandem] deleted ${removed} file(s) that were never finished`);
+  };
   const unusedMediaExpiryMs = (options.unusedMediaExpiryHours ?? DEFAULT_UNUSED_MEDIA_EXPIRY_HOURS) * HOUR_MS;
   const sweepMedia = async (now: number): Promise<number> => {
     let removed = 0;
     if (unusedMediaExpiryMs <= 0) return removed;
+    const trustedSince = clock.trustedSince();
     for (const projectId of await projects.list()) {
       if (stopped) break;
       try {
-        const gone = await sweepUnusedMedia({ versions, rooms, media }, projectId, now, unusedMediaExpiryMs);
+        const gone = await sweepUnusedMedia(
+          { versions, rooms, media },
+          projectId,
+          now,
+          unusedMediaExpiryMs,
+          trustedSince,
+        );
         if (gone > 0) {
           console.log(
             `[tandem] deleted ${gone} media file(s) of project ${projectId} that nothing refers to any more`,
@@ -424,17 +461,20 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
   // One sweep at a time, of either kind: there is no hurry, and requests come first.
   let sweeping: Promise<unknown> = Promise.resolve();
   const sweepTimers: NodeJS.Timeout[] = [];
-  const sweepRegularly = (sweep: () => Promise<unknown>, everyMs: number): void => {
+  const sweepRegularly = (sweep: () => Promise<unknown>, everyMs: number, atOnce = true): void => {
     const run = (): void => {
       sweeping = sweeping
         .then(sweep)
         .catch((err: unknown) => console.error('[tandem] a sweep of the data directory failed:', err));
     };
-    run();
+    if (atOnce) run();
     const timer = setInterval(run, everyMs);
     timer.unref();
     sweepTimers.push(timer);
   };
+  // Tried a moment ago, when the projects were opened.
+  sweepRegularly(() => projects.removeLeftovers(), HOUR_MS, false);
+  sweepRegularly(sweepUnfinished, DAY_MS);
   if (uploadExpiryMs > 0) sweepRegularly(sweepUploads, DAY_MS);
   if (unusedMediaExpiryMs > 0) sweepRegularly(() => sweepMedia(Date.now()), UNUSED_MEDIA_SWEEP_MS);
   const stopSweeping = (): void => {
@@ -577,8 +617,8 @@ export async function createTandemServer(options: TandemServerOptions): Promise<
       await rooms.close();
       // 3. Let short requests that are mid-flight finish, then cut whatever is left — long
       //    transfers are resumable (uploads) or repeatable (downloads) by design.
-      const deadline = Date.now() + SHUTDOWN_GRACE_MS;
-      while (activeRequests > 0 && Date.now() < deadline) await delay(20);
+      const deadline = performance.now() + SHUTDOWN_GRACE_MS;
+      while (activeRequests > 0 && performance.now() < deadline) await delay(20);
       server.closeAllConnections();
       await media.drain();
       await sweeping;

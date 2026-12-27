@@ -1,7 +1,7 @@
 /** What the server deletes: projects, versions, and media that nothing refers to any more. */
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import type { ClientRequest } from 'node:http';
 import { createRequire } from 'node:module';
@@ -203,7 +203,7 @@ describe('deleting a project', () => {
     expect((await remove(api, '/api/projects/bad!id', project.token)).status).toBe(400);
 
     expect(await tree(dir)).toEqual(before);
-    expect(existsSync(join(dataDir, 'deleted'))).toBe(false);
+    expect(await readdir(join(dataDir, 'deleted'))).toEqual([]);
     expect(client.closed).toBe(false);
     expect((await api.fetch(path, { token: project.token })).status).toBe(200);
     expect(await listVersions(api, project)).toEqual(['Kept']);
@@ -358,7 +358,6 @@ describe('deleting a project', () => {
     expect((await upload(first.api, project, 'asset_one', Buffer.alloc(100, 1))).status).toBe(204);
     await first.server.close();
     // The record was written and the process died before the first file went.
-    await mkdir(join(first.dataDir, 'deleted'));
     await writeFile(join(first.dataDir, 'deleted', project.id), JSON.stringify({ deletedAt: Date.now() }));
     await writeFile(join(first.dataDir, 'deleted', 'not an id'), '');
 
@@ -666,6 +665,30 @@ describe('media that nothing refers to', () => {
     expect(await stored()).toEqual([]);
     expect((await api.fetch(file, { token: project.token })).status).toBe(404);
     expect(logged).toEqual([]);
+  });
+
+  it.skipIf(!existsSync('/dev/full'))('counts from then on a disk without any room, too', async () => {
+    const { server, dir, refer, store, stored, noted } = await projectWithMedia();
+    await refer('asset_one');
+    await refer('asset_other');
+    await store('asset_one', 'asset_other');
+    await refer('asset_one', false);
+    await refer('asset_other', false);
+    const t0 = Date.now();
+    expect(await server.sweepUnusedMedia(t0)).toBe(0);
+    expect(await noted()).toEqual(['asset_one', 'asset_other']);
+
+    // Whatever is written to that comes to nothing, for lack of room.
+    const written = join(dir, 'unreferenced.json.tmp');
+    await symlink('/dev/full', written);
+    await refer('asset_one');
+    expect(await noted()).toEqual([]);
+    // What did fit of a file that did not is no use to anybody, and takes the last of the room.
+    expect(await lstat(written).catch(() => null)).toBeNull();
+    await refer('asset_one', false);
+    expect(await server.sweepUnusedMedia(t0 + 25 * HOUR)).toBe(0);
+    expect(await stored()).toEqual(['asset_one', 'asset_other']);
+    expect(await server.sweepUnusedMedia(t0 + 50 * HOUR)).toBe(2);
   });
 
   it('has forgotten such a note for good: the sweep of the next start does not go by it', async () => {

@@ -34,6 +34,9 @@ import type { MediaStore } from './media';
 import type { ProjectMeta, ProjectStore } from './projects';
 import type { RateLimiter } from './rateLimit';
 import type { RoomManager } from './rooms';
+import { isFull } from './space';
+import type { DiskSpace } from './space';
+import { checkedLength } from './sum';
 import type { VersionStore } from './versions';
 import { isNotFound, isValidId } from './util';
 
@@ -48,6 +51,7 @@ export interface ApiContext {
   rooms: RoomManager;
   versions: VersionStore;
   media: MediaStore;
+  space: DiskSpace;
   identity: ServerIdentity;
   /** Reported by `/api/health`. */
   version: string;
@@ -195,7 +199,11 @@ export function createApiHandler(ctx: ApiContext) {
         await ctx.rooms.discard(projectId, WS_CLOSE_PROJECT_DELETED, PROJECT_DELETED);
         await ctx.media.drop(projectId);
         await ctx.versions.settle(projectId);
-        await ctx.projects.remove(projectId);
+        // The project is gone for everyone by now, and stays so. A file that cannot be removed at
+        // the moment changes nothing about that, and is tried again (`removeLeftovers`).
+        await ctx.projects.remove(projectId).catch((err: unknown) => {
+          console.error(`[tandem] could not remove all files of project ${projectId}, still trying:`, err);
+        });
       })().finally(() => deletions.delete(projectId));
       deletions.set(projectId, removal);
     }
@@ -294,24 +302,30 @@ export function createApiHandler(ctx: ApiContext) {
   }
 
   async function sendVersion(res: ServerResponse, projectId: string, versionId: string): Promise<void> {
+    const path = ctx.versions.binPath(projectId, versionId);
     let handle: FileHandle;
     try {
-      handle = await open(ctx.versions.binPath(projectId, versionId), 'r');
+      handle = await open(path, 'r');
     } catch (err) {
       if (isNotFound(err)) throw new HttpError(404, 'version not found');
       throw err;
     }
     let streaming = false;
     try {
-      const { size } = await handle.stat();
+      const length = await checkedLength(handle);
+      if (length === null) {
+        // Restored, it would be a project that nobody made, in the place of the one there is.
+        console.error(`[tandem] ${path} is damaged`);
+        throw new HttpError(500, 'this version is damaged and cannot be restored');
+      }
       res.writeHead(200, {
         'Content-Type': 'application/octet-stream',
-        'Content-Length': size,
+        'Content-Length': length,
         // A version never changes once written.
         'Cache-Control': 'private, max-age=31536000, immutable',
       });
       streaming = true; // streamFile closes the handle
-      await streamFile(res, handle);
+      await streamFile(res, handle, { start: 0, end: length - 1 });
     } finally {
       if (!streaming) await handle.close();
     }
@@ -422,7 +436,7 @@ export function createApiHandler(ctx: ApiContext) {
       }
       await route(req, res, pathname, query);
     } catch (err) {
-      sendThrown(res, err);
+      sendThrown(res, isFull(err) ? ctx.space.noRoom() : err);
     }
   };
 }

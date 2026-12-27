@@ -11,7 +11,7 @@
  * the atomic commit of an upload. (Asset ids cannot contain dots, so the three names never clash.)
  */
 import { createWriteStream, readFileSync, unlinkSync } from 'node:fs';
-import { mkdir, open, readdir, rename, stat, truncate, unlink } from 'node:fs/promises';
+import { open, readdir, rename, stat, truncate, unlink } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
@@ -27,9 +27,11 @@ import {
   assertValidId,
   atomicWrite,
   atomicWriteSync,
+  errorCode,
   fileSize,
   isNotFound,
   isValidId,
+  makeFolder,
   readFileIfExists,
 } from './util';
 
@@ -277,7 +279,14 @@ export class MediaStore {
     const since = this.unreferenced(projectId);
     let forgotten = false;
     for (const assetId of assetIds) forgotten = since.delete(assetId) || forgotten;
-    if (forgotten) this.noteUnreferenced(projectId, since);
+    if (!forgotten) return;
+    try {
+      this.noteUnreferenced(projectId, since);
+    } catch {
+      // On a full disk the old notes would stay, and the file go long before its time once it is
+      // taken out again. Without any the time starts anew for all of them, which takes no room.
+      this.noteUnreferenced(projectId, new Map());
+    }
   }
 
   /**
@@ -489,7 +498,7 @@ export class MediaStore {
       // turned away before an hour of uploading than after it. One that is all here is completed.
       if (remaining > 0) await this.space.assertRoomFor(remaining);
 
-      await mkdir(paths.dir, { recursive: true });
+      await makeFolder(paths.dir);
       if (req.destroyed) {
         // Aborted while we were waiting (the client left, or a newer request for this asset took
         // over): there is no body to read any more and nobody to answer.
@@ -529,6 +538,12 @@ export class MediaStore {
         // `flush` fsyncs before closing: a 204 means the chunk survives a power cut.
         await pipeline(guard, createWriteStream(paths.part, { flags: 'a', flush: true }));
       } catch (err) {
+        if (errorCode(err) === 'EFBIG') {
+          // Four gigabytes are the most a stick with the file system of most sticks takes. What is
+          // here of the asset is of no use then, and the client need not try again.
+          await unlink(paths.part).catch(() => undefined);
+          throw new HttpError(413, 'the disk of this server takes no file of this size');
+        }
         // Nothing of a rejected request is kept; the client's view of the offset stays correct.
         await truncate(paths.part, stored).catch(() => undefined);
         throw isFull(err) ? this.space.noRoom() : err;

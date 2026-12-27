@@ -271,7 +271,7 @@ describe.skipIf(windows)('bad luck', { concurrent: true }, () => {
       }),
     );
     // All that a server makes, or nothing: no lock, no half of anything.
-    for (const files of states) expect(['', 'create-key identity projects secret']).toContain(files);
+    for (const files of states) expect(['', 'create-key deleted identity projects secret']).toContain(files);
   });
 
   it('with the disk leaves no empty key behind that would keep the next start from working', async ({

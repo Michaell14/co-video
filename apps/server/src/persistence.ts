@@ -1,7 +1,8 @@
 /**
  * File-based persistence for one Yjs document.
  *
- *   <dir>/<kind>.snapshot   full state (`Y.encodeStateAsUpdate`), replaced atomically
+ *   <dir>/<kind>.snapshot   full state (`Y.encodeStateAsUpdate`) and its checksum (sum.ts),
+ *                           replaced atomically
  *   <dir>/<kind>.log        append-only incremental updates received since that snapshot
  *
  * Log record:  u32be payload length | u32be CRC-32 of payload | payload (one Yjs update)
@@ -14,21 +15,31 @@
  * update that is already contained in the snapshot is harmless, so "new snapshot + old log" (a
  * crash between the two steps of a compaction) loads to exactly the same document.
  */
-import { open, truncate } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, copyFile, open, rename, rm, stat, truncate } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import * as Y from 'yjs';
 import type { DocKind } from '@tandem/core';
+import { isFull } from './space';
+import { checkedState, withSum } from './sum';
 import { RECOUNT_AFTER_STRUCTS, measureUpdate, weigh, weightOf } from './updateSize';
-import { atomicWrite, crc32, fileSize, readFileIfExists } from './util';
+import { atomicWrite, crc32, fileSize, isNotFound, readFileIfExists } from './util';
 
 const RECORD_HEADER_BYTES = 8;
 /** Updates are written at most this long after they were applied (the brief allows up to 200 ms). */
 const FLUSH_DELAY_MS = 100;
 /** Back-off before retrying after a failed write (disk full, I/O error). */
 const RETRY_DELAY_MS = 1000;
+/** How often a write that fails again and again is reported. */
+const REPORT_AGAIN_MS = 10 * 60 * 1000;
 /** Compact once the log is larger than this. */
 export const COMPACT_LOG_BYTES = 1024 * 1024;
+/**
+ * How much is gone through at most in search of the next whole record of a damaged log. Behind one
+ * large change, such as a version that was restored, it can take a gigabyte. This takes a second or two.
+ */
+const MAX_SEARCH_BYTES = 4 * 1024 ** 3;
 
 /** The files of a document hold more than the server is set up to load. */
 export class DocumentTooLargeError extends Error {
@@ -68,6 +79,29 @@ export interface StoredDoc {
   logPath: string;
   snapshotBytes: number;
   logBytes: number;
+}
+
+/** Whether an open file is the one that is found at `path` right now. */
+async function isAt(handle: FileHandle, path: string): Promise<boolean> {
+  // As big integers: a file number can have more digits than a number keeps apart.
+  const held = await handle.stat({ bigint: true });
+  try {
+    const found = await stat(path, { bigint: true });
+    return found.ino === held.ino && found.dev === held.dev;
+  } catch (err) {
+    if (isNotFound(err)) return false;
+    throw err;
+  }
+}
+
+/**
+ * Whether an open file has a name anywhere. One that was deleted takes everything that is written to
+ * it, and all of that goes when it is closed. A folder that is moved to another disk ends like this:
+ * it is copied there, and then deleted here.
+ */
+async function hasName(handle: FileHandle): Promise<boolean> {
+  // Where not even that can be asked, the disk is gone, and the next write says so.
+  return (await handle.stat().catch(() => null))?.nlink !== 0;
 }
 
 /** What is stored of a document, by the size of its files: nothing of them is read. */
@@ -127,14 +161,14 @@ export function encodeLogRecords(updates: readonly Uint8Array[]): Buffer {
 }
 
 /**
- * Walk the records of a log. Stops silently at the first record that is incomplete or fails its
- * checksum: that is what a crash in the middle of an append leaves behind, and since the framing
- * after a damaged record cannot be trusted, nothing beyond it is read.
- * `end` is the offset just past the yielded record, i.e. the length of the valid prefix so far.
+ * Walk the records of a log from the offset `start`. Stops silently at the first record that is
+ * incomplete or fails its checksum: that is what a crash in the middle of an append leaves behind,
+ * and the framing after a damaged record cannot be trusted. `nextRecord` finds where to go on.
+ * `end` is the offset just past the yielded record.
  */
-export function* readLogRecords(log: Uint8Array): Generator<{ update: Uint8Array; end: number }> {
+export function* readLogRecords(log: Uint8Array, start = 0): Generator<{ update: Uint8Array; end: number }> {
   const view = new DataView(log.buffer, log.byteOffset, log.byteLength);
-  let pos = 0;
+  let pos = start;
   while (pos + RECORD_HEADER_BYTES <= log.byteLength) {
     const length = view.getUint32(pos);
     const end = pos + RECORD_HEADER_BYTES + length;
@@ -147,6 +181,40 @@ export function* readLogRecords(log: Uint8Array): Generator<{ update: Uint8Array
   }
 }
 
+/**
+ * Where the next whole record begins behind a damaged one at `from`, or `null` when there is none.
+ * Mostly the damage is in the update and its length still says where it ends. If not, any place
+ * may be the beginning, and one where length and checksum fit is no accident. `work` is how many
+ * bytes may be gone through for it, so that a log with odd contents cannot keep the server busy.
+ */
+function nextRecord(log: Uint8Array, from: number, work: { bytes: number }): number | null {
+  const view = new DataView(log.buffer, log.byteOffset, log.byteLength);
+  const isRecord = (pos: number): boolean => {
+    if (pos + RECORD_HEADER_BYTES > log.byteLength) return false;
+    const length = view.getUint32(pos);
+    if (length === 0 || pos + RECORD_HEADER_BYTES + length > log.byteLength) return false;
+    work.bytes -= length;
+    return !readLogRecords(log, pos).next().done;
+  };
+  if (from + RECORD_HEADER_BYTES > log.byteLength) return null;
+  const claimedEnd = from + RECORD_HEADER_BYTES + view.getUint32(from);
+  if (isRecord(claimedEnd)) return claimedEnd;
+  for (let pos = from + 1; pos + RECORD_HEADER_BYTES < log.byteLength && work.bytes > 0; pos++) {
+    if (isRecord(pos)) return pos;
+  }
+  return null;
+}
+
+/** What a damaged log is kept as beside the one that goes on without the damage. */
+const damagedName = (logPath: string): string => `${logPath}.damaged-${Date.now()}`;
+
+/** Whether what a log holds from `from` on is no more than the beginning of a record, or nothing. */
+function isTorn(log: Uint8Array, from: number): boolean {
+  if (from + RECORD_HEADER_BYTES > log.byteLength) return true;
+  const length = new DataView(log.buffer, log.byteOffset, log.byteLength).getUint32(from);
+  return length === 0 || from + RECORD_HEADER_BYTES + length > log.byteLength;
+}
+
 export class DocStore {
   /** Updates applied to the document but not yet written to the log. */
   private pending: Uint8Array[] = [];
@@ -157,6 +225,14 @@ export class DocStore {
   /** Told each time updates could not be written. They are kept, and tried again before long. */
   onFailure: ((err: unknown) => void) | undefined;
   private timer: NodeJS.Timeout | undefined;
+  /** When a failed write was last reported. Forgotten once a write succeeds. */
+  private reportedAt = -Infinity;
+  /**
+   * The open log is of no use any more: it was deleted, or its disk went away and did not take it
+   * along when it came back. What it had since the last snapshot may be nowhere but in the document,
+   * so only a snapshot will do, and a new log beside it.
+   */
+  private logLost = false;
   /** All disk work runs through this chain, one operation at a time. */
   private chain: Promise<void> = Promise.resolve();
   private closed = false;
@@ -164,11 +240,16 @@ export class DocStore {
   private constructor(
     private readonly doc: Y.Doc,
     private readonly snapshotPath: string,
-    private readonly log: FileHandle,
+    private readonly logPath: string,
+    private log: FileHandle,
+    /** Whether this file system can tell that `log` is still the file at `logPath`, or any at all. */
+    private readonly tellsFilesApart: boolean,
     /** Size of the snapshot file. */
     private snapshotBytes: number,
-    /** Bytes of valid records currently in the log file. */
+    /** Bytes currently in the log file, which are valid records unless it was not mended. */
     private logBytes: number,
+    /** Whether the log is without damaged places. One that has some is kept when it is done with. */
+    private logMended: boolean,
     /**
      * The log is never grown past the first, nor the two files together past the second, so that
      * `open()` accepts whatever a crash leaves behind.
@@ -181,9 +262,11 @@ export class DocStore {
    * Load the persisted state into `doc` (which should be empty) and return a store that will
    * persist further updates handed to `append()`.
    *
-   * A snapshot that cannot be decoded makes this throw: starting from an empty document would
+   * A snapshot that is damaged makes this throw: starting from an empty document would
    * later overwrite the damaged file with that emptiness, turning a recoverable problem into
-   * data loss. A damaged log *tail*, on the other hand, is expected after a crash and is cut off.
+   * data loss. A log whose last record is incomplete, on the other hand, is expected after a crash,
+   * and that record is cut off. Damage anywhere else costs the records it is in and no others, and
+   * the log as it was is kept beside the one that goes on without them.
    *
    * Files larger than `limits` allow are not read, and loading stops before the update that
    * would make the document heavier than they allow (DocumentTooLargeError; `doc` is then left
@@ -231,34 +314,86 @@ export class DocStore {
     };
 
     if (snapshot) {
-      const state = new Uint8Array(snapshot.buffer, snapshot.byteOffset, snapshot.byteLength);
+      const damaged = `${snapshotPath} is damaged. The document is not opened, so that nothing is written over the file. Put it back from a backup`;
+      const state = checkedState(snapshot);
+      if (!state) throw new Error(damaged);
       weighIn(state, snapshotPath);
-      Y.applyUpdate(doc, state);
+      try {
+        Y.applyUpdate(doc, state);
+      } catch (cause) {
+        throw new Error(damaged, { cause });
+      }
     }
 
-    let validBytes = 0;
+    let logBytes = 0;
+    let mended = true;
     if (log) {
-      for (const { update, end } of readLogRecords(log)) {
-        weighIn(update, logPath);
-        try {
-          Y.applyUpdate(doc, update);
-        } catch {
-          break; // checksum matched but Yjs rejects it: treat like any other damaged record
+      const taken: Uint8Array[] = [];
+      const work = { bytes: MAX_SEARCH_BYTES };
+      let pos = 0;
+      let damaged = 0;
+      for (;;) {
+        for (const { update, end } of readLogRecords(log, pos)) {
+          weighIn(update, logPath);
+          try {
+            Y.applyUpdate(doc, update);
+          } catch {
+            break; // checksum matched but Yjs rejects it: treat like any other damaged record
+          }
+          taken.push(update);
+          logBytes += RECORD_HEADER_BYTES + update.byteLength;
+          pos = end;
         }
-        validBytes = end;
+        if (pos === log.byteLength) break;
+        const next = nextRecord(log, pos, work);
+        if (next === null) break;
+        damaged += next - pos;
+        pos = next;
       }
-      if (validBytes < log.byteLength) {
+      const rest = log.byteLength - pos;
+      if (damaged > 0 || !isTorn(log, pos)) {
+        const kept = damagedName(logPath);
+        try {
+          await copyFile(logPath, kept, constants.COPYFILE_EXCL);
+          // Without the damaged places, so that whoever reads it next finds all of the others.
+          await atomicWrite(logPath, encodeLogRecords(taken));
+        } catch (err) {
+          await rm(kept, { force: true }).catch(() => undefined);
+          if (!isFull(err)) throw err;
+          // No reason not to open the project: this goes on behind the damaged places, which the
+          // next start gets past as this one did.
+          mended = false;
+          logBytes = log.byteLength;
+        }
         console.warn(
-          `[tandem] ${logPath}: dropping ${log.byteLength - validBytes} trailing bytes that do not form a complete record`,
+          `[tandem] ${logPath} is damaged: ${damaged + rest} of its ${log.byteLength} bytes cannot be read. The ${taken.length} changes in the rest of it were taken, and the file as it was is kept${mended ? ` as ${kept}` : ', as there is no room on the disk to mend it'}`,
+        );
+      } else if (rest > 0) {
+        console.warn(
+          `[tandem] ${logPath}: dropping ${rest} trailing bytes that do not form a complete record`,
         );
         // New records must follow the last good one, otherwise the next load would misread them.
-        await truncate(logPath, validBytes);
+        await truncate(logPath, pos);
       }
     }
 
     // O_APPEND: every write lands at the current end of the file, also right after a truncate.
     const handle = await open(logPath, 'a');
-    return new DocStore(doc, snapshotPath, handle, snapshotBytes, validBytes, maxLogBytes, maxStoredBytes);
+    // Some network drives number their files anew each time they are asked. There the question
+    // would be answered wrongly, and is not put.
+    const tellsFilesApart = (await isAt(handle, logPath).catch(() => false)) && (await hasName(handle));
+    return new DocStore(
+      doc,
+      snapshotPath,
+      logPath,
+      handle,
+      tellsFilesApart,
+      snapshotBytes,
+      logBytes,
+      mended,
+      maxLogBytes,
+      maxStoredBytes,
+    );
   }
 
   /** Queue an update (as emitted by the document's `update` event) for writing. */
@@ -267,6 +402,11 @@ export class DocStore {
     this.pending.push(update);
     this.pendingBytes += RECORD_HEADER_BYTES + update.byteLength;
     this.schedule(FLUSH_DELAY_MS);
+  }
+
+  /** Whether an update was handed over that is not on disk, or not any more. */
+  get hasUnwritten(): boolean {
+    return this.pending.length > 0 || this.logLost;
   }
 
   /** Write everything queued so far. Resolves once it is on disk. */
@@ -287,16 +427,18 @@ export class DocStore {
     await this.enqueue(async () => {
       try {
         if (this.pending.length > 0 || this.logBytes > 0) {
+          await this.lookForLog();
           try {
             await this.compact();
           } catch (err) {
+            if (this.logLost) throw err;
             // The snapshot could not be written; the log alone still preserves everything.
             console.error(`[tandem] compaction of ${this.snapshotPath} failed, keeping the log:`, err);
             await this.appendPending();
           }
         }
       } finally {
-        await this.log.close();
+        await this.closeLog(this.log);
       }
     });
   }
@@ -313,7 +455,19 @@ export class DocStore {
     this.timer = undefined;
     this.pending = [];
     this.pendingBytes = 0;
-    await this.enqueue(() => this.log.close());
+    await this.enqueue(() => this.closeLog(this.log));
+  }
+
+  /** Let go of an open log. One that was lost may not even be closed without a complaint. */
+  private async closeLog(log: FileHandle): Promise<void> {
+    await log.close().catch((err: unknown) => {
+      if (!this.logLost) throw err;
+    });
+  }
+
+  /** Notice that the log was deleted. Asked before it is written to or relied on. */
+  private async lookForLog(): Promise<void> {
+    if (this.tellsFilesApart && !(await hasName(this.log))) this.logLost = true;
   }
 
   private enqueue(op: () => Promise<void>): Promise<void> {
@@ -327,19 +481,31 @@ export class DocStore {
     if (this.timer || this.closed) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      this.flush().catch((err: unknown) => {
-        console.error(`[tandem] could not persist updates for ${this.snapshotPath}:`, err);
-        // The updates are still queued (see appendPending); try again shortly.
-        this.schedule(RETRY_DELAY_MS);
-        this.onFailure?.(err);
-      });
+      this.flush().then(
+        () => {
+          this.reportedAt = -Infinity;
+        },
+        (err: unknown) => {
+          // Tried every second for as long as it takes, which can be days, and the disk that is
+          // full may be the one the log of the server goes to.
+          const now = performance.now();
+          if (now - this.reportedAt >= REPORT_AGAIN_MS) {
+            this.reportedAt = now;
+            console.error(`[tandem] could not persist updates for ${this.snapshotPath}, still trying:`, err);
+          }
+          // The updates are still queued (see appendPending); try again shortly.
+          this.schedule(RETRY_DELAY_MS);
+          this.onFailure?.(err);
+        },
+      );
     }, delayMs);
   }
 
   private async writePending(): Promise<void> {
+    if (this.pending.length > 0 || this.logBytes > 0) await this.lookForLog();
     // A batch the log has no room for goes straight into a snapshot, which covers it just as well.
     const roomInLog = Math.min(this.maxLogBytes, this.maxStoredBytes - this.snapshotBytes);
-    if (this.logBytes + this.pendingBytes > roomInLog) {
+    if (this.logLost || this.logBytes + this.pendingBytes > roomInLog) {
       await this.compact();
       return;
     }
@@ -365,12 +531,31 @@ export class DocStore {
       this.pending = batch.concat(this.pending);
       this.pendingBytes += batchBytes;
       await this.log.truncate(this.logBytes).catch(() => undefined);
+      // A disk that was unplugged for a moment, or a drive in a network: the file that was open then
+      // never works again, and its folder does. Room is all that is missing on a disk that is full.
+      if (!isFull(err)) this.logLost = true;
       throw err;
+    }
+  }
+
+  /** Throws while no snapshot could be written, for the folder it goes to. */
+  private async assertFolder(): Promise<void> {
+    const dir = dirname(this.snapshotPath);
+    try {
+      await access(dir, constants.W_OK);
+    } catch (cause) {
+      // Read by the person whose computer it is, who has moved it.
+      throw isNotFound(cause)
+        ? new Error(`The folder ${dir} is not there any more. Put it back.`, { cause })
+        : cause;
     }
   }
 
   /** Write a full snapshot, then empty the log. */
   private async compact(): Promise<void> {
+    // Tried every second while the folder is away or the disk is only for reading, which is no reason
+    // to go through the whole document every second.
+    if (this.logLost) await this.assertFolder();
     // Taken synchronously, so the snapshot contains every update applied so far — including the
     // ones still queued, which therefore no longer need to reach the log. Updates that arrive
     // while we are writing are queued as usual and appended after the truncate.
@@ -380,16 +565,56 @@ export class DocStore {
     this.pendingBytes = 0;
     const state = Y.encodeStateAsUpdate(this.doc);
     this.onSnapshot?.(state.byteLength);
+    const snapshot = withSum(state);
     try {
-      await atomicWrite(this.snapshotPath, state);
+      await atomicWrite(this.snapshotPath, snapshot);
     } catch (err) {
       this.pending = covered.concat(this.pending);
       this.pendingBytes += coveredBytes;
       throw err;
     }
-    this.snapshotBytes = state.byteLength;
+    this.snapshotBytes = snapshot.byteLength;
+    // The snapshot went to a path, and the log is an open file, which stays the same one when its
+    // folder is moved. Emptied then, it would take from the moved project what only the log has.
+    if (this.logLost || (this.tellsFilesApart && !(await isAt(this.log, this.logPath)))) {
+      await this.goOnAtPath();
+      return;
+    }
     // From here on a failure costs nothing but disk space: the snapshot already holds everything.
+    if (!this.logMended) {
+      await rename(this.logPath, damagedName(this.logPath));
+      this.logMended = true;
+      await this.reopenLog();
+      return;
+    }
     await this.log.truncate(0);
     this.logBytes = 0;
+  }
+
+  /**
+   * The files were moved or replaced while they were in use, and a snapshot has just been written
+   * to where they were, which is where the next start looks. So that is where this goes on, and
+   * the log that belongs to the others keeps what it holds.
+   */
+  private async goOnAtPath(): Promise<void> {
+    console.warn(
+      `[tandem] ${this.logPath} is not the file it was: ${
+        this.logLost
+          ? 'that was deleted while the server was running, or the disk it is on was away. The document goes on here, with everything the server knows'
+          : 'its folder was moved or replaced while the server was running. The document goes on here, and what was moved is left as it is'
+      }`,
+    );
+    await this.reopenLog();
+  }
+
+  /** Go on in the file that is at the path of the log now, or in a new one there. */
+  private async reopenLog(): Promise<void> {
+    const before = this.log;
+    // Until that is open, there is no log to rely on.
+    this.logLost = true;
+    this.log = await open(this.logPath, 'a');
+    this.logBytes = (await this.log.stat()).size;
+    await this.closeLog(before);
+    this.logLost = false;
   }
 }

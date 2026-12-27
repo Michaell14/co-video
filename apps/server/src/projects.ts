@@ -10,10 +10,12 @@
  * one are still signed for it), and whoever comes back with such a link is told what happened
  * instead of "not found".
  */
-import { mkdir, readdir, rm } from 'node:fs/promises';
+import type { Stats } from 'node:fs';
+import { mkdir, readdir, rm, rmdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { newProjectId, PROJECT_DELETED } from '@tandem/core';
 import { HttpError } from './http';
+import { isFull } from './space';
 import {
   assertValidId,
   atomicWrite,
@@ -21,7 +23,9 @@ import {
   isNotFound,
   isValidId,
   KeyedQueue,
+  makeFolder,
   readFileIfExists,
+  writeEmpty,
 } from './util';
 
 export interface ProjectMeta {
@@ -47,7 +51,11 @@ export class ProjectStore {
   private readonly writes = new KeyedQueue();
   private timer: NodeJS.Timeout | undefined;
 
-  constructor(dataDir: string) {
+  constructor(
+    dataDir: string,
+    /** Told when the folder of all projects is found to be gone, each time that is noticed. */
+    private readonly onAway: () => void = () => undefined,
+  ) {
     this.root = join(dataDir, 'projects');
     this.graveyard = join(dataDir, 'deleted');
   }
@@ -65,7 +73,22 @@ export class ProjectStore {
       throw err;
     }
     for (const id of names.filter(isValidId)) this.deleted.add(id);
-    for (const id of await readdir(this.root)) if (this.deleted.has(id)) await this.remove(id);
+    await this.removeLeftovers();
+  }
+
+  /**
+   * Remove what is still on disk of any deleted project. A file that will not go, because another
+   * program has it open or it belongs to somebody else, is no reason to keep everybody from the
+   * other projects: it is said, and there is a next time.
+   */
+  async removeLeftovers(): Promise<void> {
+    if (this.deleted.size === 0) return;
+    for (const id of await readdir(this.root)) {
+      if (!this.deleted.has(id)) continue;
+      await this.remove(id).catch((err: unknown) => {
+        console.error(`[tandem] could not remove all files of project ${id}, which was deleted:`, err);
+      });
+    }
   }
 
   /**
@@ -77,6 +100,21 @@ export class ProjectStore {
     assertValidId(id, 'project id');
     if (this.deleted.has(id)) throw new HttpError(410, PROJECT_DELETED);
     return join(this.root, id);
+  }
+
+  /**
+   * Throws when the folder of all projects is not there. Nothing here ever removes it, so it was
+   * moved, or the disk it is on is gone, and a project that is not found then is not one that does
+   * not exist: whoever was told so would throw their link away.
+   */
+  private async assertThere(): Promise<void> {
+    try {
+      await stat(this.root);
+    } catch (err) {
+      if (!isNotFound(err)) throw err;
+      this.onAway();
+      throw new HttpError(503, 'the server cannot get at its projects at the moment');
+    }
   }
 
   private metaPath(id: string): string {
@@ -101,9 +139,16 @@ export class ProjectStore {
         await mkdir(this.dir(id));
       } catch (err) {
         if (errorCode(err) === 'EEXIST') continue;
+        await this.assertThere();
         throw err;
       }
-      await atomicWrite(this.metaPath(id), JSON.stringify(meta));
+      try {
+        await atomicWrite(this.metaPath(id), JSON.stringify(meta));
+      } catch (err) {
+        // Nobody will ever hear of this one.
+        await rmdir(this.dir(id)).catch(() => undefined);
+        throw err;
+      }
       return { id, meta };
     }
     throw new Error('could not allocate a project id');
@@ -111,10 +156,35 @@ export class ProjectStore {
 
   private async readMeta(id: string): Promise<ProjectMeta | null> {
     if (this.deleted.has(id)) return null;
-    const raw = await readFileIfExists(this.metaPath(id));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw.toString('utf8')) as Partial<ProjectMeta>;
-    const createdAt = typeof parsed.createdAt === 'number' ? parsed.createdAt : 0;
+    let raw = await readFileIfExists(this.metaPath(id));
+    let folder: Stats | null = null;
+    if (!raw) {
+      await this.assertThere();
+      folder = await stat(this.dir(id)).catch((err: unknown) => {
+        if (isNotFound(err)) return null;
+        throw err;
+      });
+      if (!folder) return null;
+      // Once more, as all of it may have been away a moment ago.
+      raw = await readFileIfExists(this.metaPath(id));
+    }
+    let parsed: Partial<ProjectMeta> = {};
+    try {
+      parsed = (JSON.parse(raw?.toString('utf8') ?? '{}') ?? {}) as Partial<ProjectMeta>;
+    } catch {
+      // Damaged. A name and two times are no reason to keep people from the project itself, and
+      // neither is a file that is missing. What the file was last written at has to do for the
+      // times, or what its folder was made at, and the next change writes it anew.
+    }
+    let { createdAt } = parsed;
+    if (typeof createdAt !== 'number') {
+      createdAt = Math.round(
+        raw || !folder
+          ? (await stat(this.metaPath(id))).mtimeMs
+          : // Not every file system knows it.
+            folder.birthtimeMs || folder.mtimeMs,
+      );
+    }
     return {
       createdAt,
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : createdAt,
@@ -147,8 +217,15 @@ export class ProjectStore {
   async markDeleted(id: string): Promise<void> {
     assertValidId(id, 'project id');
     if (this.deleted.has(id)) return;
-    await mkdir(this.graveyard, { recursive: true });
-    await atomicWrite(join(this.graveyard, id), JSON.stringify({ deletedAt: Date.now() }));
+    const record = join(this.graveyard, id);
+    try {
+      await makeFolder(this.graveyard);
+      await atomicWrite(record, JSON.stringify({ deletedAt: Date.now() }));
+    } catch (err) {
+      if (!isFull(err)) throw err;
+      // Deleting is how somebody makes room. It is the name of the record that counts.
+      await writeEmpty(record);
+    }
     this.deleted.add(id);
     this.touched.delete(id);
   }
@@ -193,9 +270,11 @@ export class ProjectStore {
             if (!meta || meta.updatedAt >= updatedAt || this.deleted.has(id)) return;
             await atomicWrite(this.metaPath(id), JSON.stringify({ ...meta, updatedAt }));
           })
-          .catch((err: unknown) =>
-            console.error(`[tandem] could not update meta.json of project ${id}:`, err),
-          )
+          .catch((err: unknown) => {
+            // The folder of all projects is away, which `onAway` was told.
+            if (err instanceof HttpError) return;
+            console.error(`[tandem] could not update meta.json of project ${id}:`, err);
+          })
           // Forget the entry only once it is on disk (or hopeless), and only if nothing newer arrived,
           // so `get()` never reports an older `updatedAt` than it did a moment ago.
           .finally(() => {

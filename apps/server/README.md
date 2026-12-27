@@ -23,8 +23,9 @@ pnpm vitest run apps/server           # tests (from the repo root)
 ```
 
 `dist/server.js` is self-contained; copy it anywhere and run it with Node ≥ 20.
-On `SIGINT` / `SIGTERM` the server disconnects clients, writes every open document to disk and exits; a
-second signal exits immediately.
+On `SIGINT`, `SIGTERM` and `SIGHUP` (the terminal was closed) the server disconnects clients, writes every
+open document to disk and exits. Another signal, a second or more after the first, ends it at once. The
+exit code is `0` when everything was written and `1` when something could not be.
 
 It can also be embedded (this is what the tests do):
 
@@ -218,14 +219,15 @@ told to stop a second time while it was still at it.
   secret                        32 random bytes, mode 0600 — signs all tokens
   identity                      the server's private key, mode 0600 — see "Identity"
   create-key                    the key for new projects, mode 0600 — only the share command makes it
-  lock                          { pid, port, host, url } of the server that is using the directory
+  lock                          { pid, port, host, url } of the server that is using the directory, and
+                                `ending`, a time in ms, while that one is shutting down
   projects/<projectId>/
     meta.json                   { createdAt, updatedAt, name }   (timestamps in ms)
-    project.snapshot            full Yjs state of the project document
+    project.snapshot            full Yjs state of the project document, with a checksum
     project.log                 updates received since that snapshot
     review.snapshot, review.log the same for the review document
     versions.json               VersionInfo[], each with `assets`: the media files it refers to
-    versions/<versionId>.bin    full Yjs state of the project document at that version
+    versions/<versionId>.bin    the same as a snapshot, of the project document at that version
     media/<assetId>             a finished asset
     media/<assetId>.json        { size, type, completedAt }
     media/<assetId>.part        an upload in progress
@@ -233,22 +235,52 @@ told to stop a second time while it was still at it.
   deleted/<projectId>           { deletedAt } — the project was deleted by its owner
 ```
 
-Backing up means copying the directory; restoring means copying it back. Keep `secret` with it, or every
-existing link stops working, and `identity`, or editors that know this server by it take it for another.
+Backing up means copying the directory; restoring means copying it back. Stop the server for either. A
+backup that has to be made while it runs copies the `*.log` files before anything else: what is changed goes
+from the log into the snapshot, and is in neither copy when the log is copied after that. Keep `secret` with
+it, or every existing link stops working, and `identity`, or editors that know this server by it take it for
+another.
+
+Stop the server before you move the directory or put a copy in its place. If that happens while it runs,
+nothing is lost: it never makes the folder anew, goes on writing to the logs that are open wherever they
+are now, and empties a log only when it is still the file beside the snapshot it has just written. A move to
+another disk is a copy that is then deleted here. The server notices that its logs are gone, keeps every
+open document in memory, says so, and writes it whole once the folder is back. So put the folder back
+before you stop the server: what it cannot write anywhere by then is lost with it. While
+`projects` is missing, because it was moved or its disk is gone, every request for a project and every new
+one is answered `503`, not `404`, so that no editor takes its links for dead.
 
 **Documents.** Incoming updates are appended to the log within ~100 ms (one write + fdatasync per batch).
 A log record is `u32 length | u32 CRC-32 | Yjs update`. When the log passes 1 MiB, when a room is unloaded
 (30 s after its last client left) and on shutdown, the document is compacted: a new snapshot is written
 to a temp file, fsynced and renamed into place, then the log is emptied. Loading applies the snapshot and
 replays the log; a torn last record (crash mid-write) is detected by length/checksum and cut off. Because
-Yjs updates are idempotent, a crash between "snapshot renamed" and "log emptied" is harmless. A snapshot
-that cannot be decoded is never overwritten — the room refuses to load instead.
+Yjs updates are idempotent, a crash between "snapshot renamed" and "log emptied" is harmless. A record that
+is damaged in any other way is left out, and reading goes on at the next one whose length and checksum are
+right. The log as it was is then kept as `project.log.damaged-<ms>` and named in the server's output; on a
+full disk it stays in use as it is until there is room for a snapshot, and is kept under that name then. What
+the same person changed after the damaged record waits in the document until somebody connects who still
+has the missing change. A snapshot is the state as one Yjs update, `TdCk`, and `u32 CRC-32` of the state;
+Yjs reads an update from the front, so an older server or a tool that hands it the whole file reads it
+as well, and a file without the last eight bytes, from such a server, is taken as it is. A snapshot that
+is damaged is never overwritten: the room refuses to load instead, and the output names the file. Put it
+back from a backup, or stop the server and put a copy of the newest file under `versions/` in its place.
+Changes that cannot be written, because the disk is full, are kept in memory and tried again every second.
+Their document is not unloaded before they are on disk, also when nobody is connected to it any more; only
+the end of the server gives them up. After any other failure to write, the document is written whole and
+its log opened anew, since a file on a disk that was away for a moment may never work again.
 
 **Versions.** `POST …/versions` stores the current project document. In addition an `auto: true` version
-named "Auto-save" is taken every `AUTO_SNAPSHOT_MS` while the document has changed since the last version
-of either kind, and once more when a changed project is unloaded or the server shuts down, so the end of
-every editing session is captured. At most 50 automatic versions are kept per project; named versions are
-never pruned. Any version can be deleted by the owner or an editor (`DELETE …/versions/:versionId`).
+named "Auto-save" is taken every `AUTO_SNAPSHOT_MS` while the document has changed since the last version of
+either kind, and once more when a changed project is unloaded or the server shuts down, so the end of every
+editing session is captured. At most 50 automatic versions are kept per project; named versions are never
+pruned. Any version can be deleted by the owner or an editor (`DELETE …/versions/:versionId`). A version
+whose file is damaged is not handed out (`500`), as restoring it would put a project nobody made in the
+place of the one there is. A `versions.json` that is damaged is kept as `versions.json.damaged-<ms>` and
+made anew from what can still be read of it and from the files under `versions/`. Those it no longer names
+are listed as "Recovered version", with the time of the file, and are never pruned. One that is missing
+while there are versions counts as damaged. So does a `meta.json` that is missing, and a damaged one counts
+as one without a name, which the next change to the project writes anew.
 
 **Media.** `PUT` appends the body to `<assetId>.part` if `Upload-Offset` equals the bytes already stored
 (otherwise `409` with the real offset), and renames it to `<assetId>` once `Upload-Length` bytes are there.
@@ -256,7 +288,9 @@ Each chunk is fsynced before the `204`. If a connection dies mid-chunk, the byte
 `HEAD` reports where to resume (`HEAD …?probe` answers offset 0 instead of `404` when nothing is stored yet).
 A new `PUT` for an asset supersedes one that is still open for it. A `.part` file that has not been
 written to for `UPLOAD_EXPIRY_DAYS` is deleted (checked at startup and once a day); the upload then
-starts over.
+starts over. Both this and the time below begin anew when the clock of the computer is put forward while
+the server runs, which it notices by the time since the computer was started (`clock.ts`). A clock that is
+set between two runs looks like a computer that was off for as long, and is believed.
 
 **Unused media.** A finished asset is deleted once nothing can need it any more: no asset of the project
 document and no stored version refers to it. Taking a file out of a project does not delete it, since an
@@ -269,23 +303,32 @@ that after it was last referred to. A file uploaded before the edit that adds it
 and safe for that reason. What a version refers to is recorded when it is made (for a version from before
 that, read from its content once), so the document is only read for projects that hold a file no version
 refers to, from memory if the project is open and from disk otherwise. A project whose document or
-versions cannot be read at the moment keeps all its media. A file that was deleted answers like one that
+versions cannot be read at the moment keeps all its media, and so does one in which a change waits for
+another that a damaged log has lost: it may be the one that adds the file. A file that was deleted answers like one that
 was never uploaded: `404`, and offset 0 to `HEAD …?probe`.
 
-**Deleted projects.** `DELETE /api/projects/:id` with the owner's token removes the project's directory
-and everything in it: both documents, every version, every media file. What stays is
-`deleted/<projectId>`, written before the first file goes. It finishes a deletion that a crash cut short
-(at the next start), keeps the id from ever being given to another project (the old links are still
-signed for it), and lets the server tell whoever comes back with such a link what happened: `410` instead
-of `404`. Connections that are open when a project is deleted are closed with code `4410` and nothing
-they still send is taken; uploads and downloads under way are cut off.
+**Deleted projects.** `DELETE /api/projects/:id` with the owner's token removes the project's directory and
+everything in it: both documents, every version, every media file. What stays is `deleted/<projectId>`,
+written before the first file goes. It finishes a deletion that a crash cut short (at the next start) or
+that a file stood in the way of, because another program had it open (within the hour), keeps the id from
+ever being given to another project (the old links are still signed for it), and lets the server tell
+whoever comes back with such a link what happened: `410` instead of `404`. Connections that are open when a
+project is deleted are closed with code `4410` and nothing they still send is taken; uploads and downloads
+under way are cut off.
 
 Only one server process may use a data directory at a time. A second one refuses to start and names the
 first. It goes by `lock`: when the process in it is alive on this computer and a Tandem answers at its
-address, the directory is in use. So it is when something there takes the connection and says nothing, as
-a server that was put to sleep with Ctrl+Z does. Anything else is what a killed server left behind, and
-is ignored. `secret`, `identity`, `create-key` and `lock` appear whole or not at all, so a start that is
-interrupted or finds the disk full leaves nothing that keeps the next one from working.
+address, the directory is in use. So it is when something there takes the connection and says nothing, as a
+server that was put to sleep with Ctrl+Z does. A server that is shutting down has closed its port and still
+writes: a start waits until its note is gone, or until nobody has renewed it for half a minute. When the computer has another name
+than in the note, which a laptop can get from each network it joins, the process number means nothing, and
+the directory is in use if the server at the note's port on this computer signs for the `identity` in it, or
+says nothing while a process with that number is alive.
+Anything else is what a killed server left behind, and is ignored. Two computers that share one directory
+are not told apart. `secret`, `identity`, `create-key` and `lock` appear whole or not at all, so a start
+that is interrupted or finds the disk full leaves nothing that keeps the next one from working. A server
+that is killed while it writes can leave a `*.tmp` behind. The next write to the same file takes it over,
+and any that is more than an hour old is removed at the start and once a day.
 
 ## Who may make projects
 
@@ -436,11 +479,13 @@ are not complete stays within `MAX_INCOMING_BYTES` for all connections together.
 the connection with the most of it is closed, which makes room for the others. So is one whose message
 has hardly gone on (under 1 KiB a second) from one heartbeat to the next.
 
-**The disk.** Uploads and named versions have no limit of their own, so they leave `KEEP_FREE_BYTES` of
-the disk alone: what does not fit is refused with `507` before any of it is stored. The rest of the disk
-is for the documents and their automatic versions, so that nobody can keep the edits of others from
-being saved. A project takes 120 named versions an hour from its owner, and as many from everybody else
-together. One is written at a time, and with three of them waiting the next request gets `429`.
+**The disk.** Uploads and named versions have no limit of their own, so they leave `KEEP_FREE_BYTES` of the
+disk alone: what does not fit is refused with `507` before any of it is stored. The rest of the disk is for
+the documents and their automatic versions, so that nobody can keep the edits of others from being saved. A
+project takes 120 named versions an hour from its owner, and as many from everybody else together. One is
+written at a time, and with three of them waiting the next request gets `429`. Deleting a project or a
+version works on a disk without any room left: the record of a deleted project may then be an empty file,
+whose name is all that counts.
 
 **Presence.** A connection publishes one presence entry, under the client id it announced first.
 Entries about other ids are not taken: not states (`a connection can announce one presence entry`,
@@ -627,9 +672,14 @@ above holds there as well, and this on top:
 - Every request for a deleted project with a genuine link to it is answered `410` and
   `{ "error": "this project was deleted by its owner" }`, whatever it asks for; without such a link it
   is `401`, as for any project.
+- `503` and `{ "error": "the server cannot get at its projects at the moment" }` mean that the folder of
+  the projects is not there right now. It says nothing about the project that was asked for.
 - `PUT …/media/:assetId` requires both `Upload-Offset` and `Upload-Length`; it answers `204` with
   `Upload-Offset` and `Upload-Complete: 1|0`. Also `400` (bad headers, more bytes than declared), `413`
-  (over the limit), `507` (not enough room on the disk). `DELETE` is idempotent.
+  (over the limit, or larger than the server's disk takes a file, which is 4 GiB on a FAT32 stick), `507`
+  (not enough room on the disk). `DELETE` is idempotent.
+- `507` and `{ "error": "the server is out of disk space" }` are the answer to any request that the disk
+  has no room for.
 - `GET …/media/:assetId` supports one byte range per request (`a-b`, `a-`, `-n`); a multi-range request
   gets the whole file with `200`.
 - A WebSocket upgrade that is refused is answered with a normal HTTP status: `401` / `404` when

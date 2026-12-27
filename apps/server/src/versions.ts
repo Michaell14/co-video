@@ -3,9 +3,11 @@
  *
  *   <project>/versions.json        the versions, oldest first: VersionInfo plus `assets`, the ids
  *                                  of the media files the version refers to
- *   <project>/versions/<vid>.bin   full document state (`Y.encodeStateAsUpdate`)
+ *   <project>/versions/<vid>.bin   full document state (`Y.encodeStateAsUpdate`) and its checksum
+ *                                  (sum.ts)
  */
-import { mkdir, unlink } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, readdir, rm, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { newId } from '@tandem/core';
 import type { VersionInfo } from '@tandem/core';
@@ -14,11 +16,22 @@ import type { ProjectStore } from './projects';
 import type { VersionContent } from './references';
 import { isFull } from './space';
 import type { DiskSpace } from './space';
-import { assertValidId, atomicWrite, isNotFound, isValidId, KeyedQueue, readFileIfExists } from './util';
+import { checkedState, withSum } from './sum';
+import {
+  assertValidId,
+  atomicWrite,
+  isNotFound,
+  isValidId,
+  KeyedQueue,
+  makeFolder,
+  readFileIfExists,
+} from './util';
 
 /** Automatic versions beyond this many are pruned, oldest first. Named versions are never pruned. */
 export const MAX_AUTO_VERSIONS = 50;
 export const AUTO_VERSION_NAME = 'Auto-save';
+/** What a version is called whose entry was lost with a damaged index. */
+export const FOUND_VERSION_NAME = 'Recovered version';
 /** Named versions of one project that may wait to be written. People save one at a time. */
 const MAX_WAITING = 3;
 
@@ -89,16 +102,99 @@ export class VersionStore {
     return join(this.projects.dir(projectId), 'versions', `${versionId}.bin`);
   }
 
-  private async readIndex(projectId: string): Promise<StoredVersion[]> {
+  /** The ids of the versions whose files are there, whether or not the index names them. */
+  private async stored(projectId: string): Promise<string[]> {
+    const names = await readdir(join(this.projects.dir(projectId), 'versions')).catch((err: unknown) => {
+      if (isNotFound(err)) return [];
+      throw err;
+    });
+    return names
+      .filter((name) => name.endsWith('.bin'))
+      .map((name) => name.slice(0, -'.bin'.length))
+      .filter(isValidId);
+  }
+
+  /**
+   * The index as it is on disk. `whole` is false when it is damaged, and `versions` is then what
+   * can still be read of it. One that is missing is damaged as well when there are versions.
+   */
+  private async readFile(projectId: string): Promise<{ versions: StoredVersion[]; whole: boolean }> {
     const raw = await readFileIfExists(this.indexPath(projectId));
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw.toString('utf8'));
-    return Array.isArray(parsed) ? parsed.flatMap(readStored) : [];
+    if (!raw) return { versions: [], whole: (await this.stored(projectId)).length === 0 };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw.toString('utf8'));
+    } catch {
+      // Empty, cut short, or with something else in it.
+    }
+    if (!Array.isArray(parsed)) return { versions: [], whole: false };
+    const versions = parsed.flatMap(readStored);
+    return { versions, whole: versions.length === parsed.length };
+  }
+
+  /** The index, made anew first if it is damaged. Only to be called within `queue`. */
+  private async readIndex(projectId: string): Promise<StoredVersion[]> {
+    const { versions, whole } = await this.readFile(projectId);
+    return whole ? versions : this.mend(projectId, versions);
+  }
+
+  /**
+   * Make a damaged index anew from what can still be read of it and from the files of the
+   * versions themselves, which are all there: only what the versions were called is lost. Going on
+   * without them would hide them from everybody, let the next version write over the last trace
+   * of them, and let a sweep take the media that only they refer to for unused. The files do not
+   * say which versions were automatic either, so none of those found is ever pruned.
+   */
+  private async mend(projectId: string, versions: StoredVersion[]): Promise<StoredVersion[]> {
+    const path = this.indexPath(projectId);
+    const index = await this.withFound(projectId, versions);
+    let kept: string | null = `${path}.damaged-${Date.now()}`;
+    await copyFile(path, kept, constants.COPYFILE_EXCL).catch((err: unknown) => {
+      if (!isNotFound(err)) throw err;
+      kept = null;
+    });
+    try {
+      await atomicWrite(path, JSON.stringify(index));
+    } catch (err) {
+      // The file is as it was, and the next try makes a copy of its own.
+      if (kept) await rm(kept, { force: true }).catch(() => undefined);
+      throw err;
+    }
+    console.warn(
+      `[tandem] ${path} is ${kept ? 'damaged' : 'missing'} and was made anew: ${index.length - versions.length} versions it did not name any more are called "${FOUND_VERSION_NAME}" now${kept ? `. The file as it was is kept as ${kept}` : ''}`,
+    );
+    return index;
+  }
+
+  /**
+   * What can still be read of a damaged index, and the versions it does not name. Those come first,
+   * and the others stay in the order they were made in, by which the automatic ones are pruned:
+   * their dates may be from while the clock was ahead.
+   */
+  private async withFound(projectId: string, versions: StoredVersion[]): Promise<StoredVersion[]> {
+    const listed = new Set(versions.map((version) => version.id));
+    const found: StoredVersion[] = [];
+    for (const id of await this.stored(projectId)) {
+      if (listed.has(id)) continue;
+      const createdAt = Math.round((await stat(this.binPath(projectId, id))).mtimeMs);
+      found.push({ id, name: FOUND_VERSION_NAME, createdAt, author: '', auto: false });
+    }
+    return [...found.sort((a, b) => a.createdAt - b.createdAt), ...versions];
   }
 
   /** All versions, newest first. */
   async list(projectId: string): Promise<VersionInfo[]> {
-    const index = await this.readIndex(projectId);
+    const { versions, whole } = await this.readFile(projectId);
+    // Read without waiting for a version that is being written, unless there is something to mend.
+    const index = whole
+      ? versions
+      : await this.queue.run(projectId, () =>
+          this.readIndex(projectId).catch((err: unknown) => {
+            if (!isFull(err)) throw err;
+            // Mended when there is room. Whoever wants to restore a version need not wait for that.
+            return this.withFound(projectId, versions);
+          }),
+        );
     // Reverse first so that entries with the same timestamp come out latest-created first
     // (Array.prototype.sort is stable).
     return index
@@ -161,15 +257,21 @@ export class VersionStore {
         author: input.author,
         auto: input.auto,
       };
-      // Binary first, index second: a crash in between leaves an unreferenced file, never a
-      // listed version without content.
-      await mkdir(join(this.projects.dir(projectId), 'versions'), { recursive: true });
-      await atomicWrite(this.binPath(projectId, info.id), content.state);
-
       const index = await this.readIndex(projectId);
       index.push({ ...info, assets: content.assets });
       const pruned = input.auto ? pruneAutoVersions(index) : [];
-      await atomicWrite(this.indexPath(projectId), JSON.stringify(index));
+      // Binary first, index second: a crash in between leaves an unreferenced file, never a
+      // listed version without content.
+      await makeFolder(join(this.projects.dir(projectId), 'versions'));
+      const path = this.binPath(projectId, info.id);
+      await atomicWrite(path, withSum(content.state));
+      try {
+        await atomicWrite(this.indexPath(projectId), JSON.stringify(index));
+      } catch (err) {
+        // Whoever asked for it is told that it is not there, so nothing would ever remove it.
+        await unlink(path).catch(() => undefined);
+        throw err;
+      }
       await Promise.all(pruned.map((old) => unlink(this.binPath(projectId, old.id)).catch(() => undefined)));
       return info;
     });
@@ -186,12 +288,22 @@ export class VersionStore {
       const index = await this.readIndex(projectId);
       const kept = index.filter((version) => version.id !== versionId);
       const listed = kept.length < index.length;
+      const writeIndex = (): Promise<void> => atomicWrite(this.indexPath(projectId), JSON.stringify(kept));
+      const removeFile = (): Promise<void> =>
+        unlink(this.binPath(projectId, versionId)).catch((err: unknown) => {
+          if (!isNotFound(err)) throw err;
+        });
       // Index first, binary second: as when a version is made, a crash in between leaves an
       // unreferenced file and never a listed version without content.
-      if (listed) await atomicWrite(this.indexPath(projectId), JSON.stringify(kept));
-      await unlink(this.binPath(projectId, versionId)).catch((err: unknown) => {
-        if (!isNotFound(err)) throw err;
-      });
+      if (listed) {
+        await writeIndex().catch(async (err: unknown) => {
+          if (!isFull(err)) throw err;
+          // Deleting is how somebody makes room, and the room for the index is what the version has.
+          await removeFile();
+          await writeIndex();
+        });
+      }
+      await removeFile();
       return listed;
     });
   }
@@ -218,8 +330,9 @@ export class VersionStore {
       let noted = false;
       for (const version of index) {
         if (!version.assets) {
-          const state = await readFileIfExists(this.binPath(projectId, version.id));
-          const found = state ? read(state) : [];
+          const file = await readFileIfExists(this.binPath(projectId, version.id));
+          const state = file && checkedState(file);
+          const found = state ? read(state) : file ? null : [];
           if (!found) {
             known = false;
             continue;
@@ -229,7 +342,12 @@ export class VersionStore {
         }
         for (const id of version.assets) assets.add(id);
       }
-      if (noted) await atomicWrite(this.indexPath(projectId), JSON.stringify(index));
+      if (noted) {
+        await atomicWrite(this.indexPath(projectId), JSON.stringify(index)).catch((err: unknown) => {
+          // Worked out again the next time. A full disk is what the answer is waited for on.
+          if (!isFull(err)) throw err;
+        });
+      }
       return { assets: known ? assets : null, current: () => answer.current, release };
     });
     reading.catch(release);
@@ -242,9 +360,14 @@ export class VersionStore {
   }
 }
 
-/** Remove the oldest automatic versions from `index` (in place) until at most MAX_AUTO_VERSIONS remain. */
+/**
+ * Remove the oldest automatic versions from `index` (in place) until at most MAX_AUTO_VERSIONS remain.
+ * The oldest are those made first, which is how the index is ordered, and not those with the
+ * earliest date: a clock that was ahead for a while leaves fifty dates that lie in the future, and
+ * going by them would throw away every version made since it was put right, the moment it is made.
+ */
 function pruneAutoVersions<T extends VersionInfo>(index: T[]): T[] {
-  const autos = index.filter((v) => v.auto).sort((a, b) => a.createdAt - b.createdAt);
+  const autos = index.filter((v) => v.auto);
   const excess = autos.slice(0, Math.max(0, autos.length - MAX_AUTO_VERSIONS));
   for (const old of excess) index.splice(index.indexOf(old), 1);
   return excess;

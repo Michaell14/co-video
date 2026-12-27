@@ -1,8 +1,29 @@
 /** Small filesystem / concurrency helpers shared by the server modules. */
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, fdatasyncSync, fsyncSync, openSync, renameSync, writeFileSync } from 'node:fs';
-import { chmod, copyFile, link, open, readFile, rename, rm, stat } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import {
+  closeSync,
+  constants,
+  fdatasyncSync,
+  fsyncSync,
+  openSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {
+  chmod,
+  copyFile,
+  link,
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+} from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import * as zlib from 'node:zlib';
 
 /**
@@ -55,6 +76,19 @@ export async function fileSize(path: string): Promise<number | null> {
   }
 }
 
+/**
+ * Make a folder inside one that exists, unless it is there already. The folders above it are never
+ * made: when one of them is missing, the data folder was moved or its disk is gone, and a new one
+ * in its place would be taken for it from then on.
+ */
+export async function makeFolder(path: string): Promise<void> {
+  try {
+    await mkdir(path);
+  } catch (err) {
+    if (errorCode(err) !== 'EEXIST') throw err;
+  }
+}
+
 /** Best-effort fsync of a directory so a rename inside it survives power loss (not supported on Windows). */
 async function syncDir(dir: string): Promise<void> {
   try {
@@ -80,12 +114,24 @@ export async function atomicWrite(path: string, data: string | Uint8Array, mode 
   const tmp = `${path}.tmp`;
   const handle = await open(tmp, 'w', mode);
   try {
-    await handle.writeFile(data);
-    await handle.datasync();
-  } finally {
-    await handle.close();
+    try {
+      await handle.writeFile(data);
+      await handle.datasync();
+    } finally {
+      await handle.close();
+    }
+    await rename(tmp, path);
+  } catch (err) {
+    // On a disk that is full, what did fit of it would be the room the next small write needs.
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw err;
   }
-  await rename(tmp, path);
+  await syncDir(dirname(path));
+}
+
+/** Make an empty file, or empty the one there is. Its name takes room, where a full disk often has some. */
+export async function writeEmpty(path: string): Promise<void> {
+  await (await open(path, 'w')).close();
   await syncDir(dirname(path));
 }
 
@@ -126,6 +172,38 @@ export async function createWhole(path: string, data: string | Uint8Array, mode 
   }
 }
 
+/** What `createWhole` calls the file it writes first, and `lock.ts` the note it has moved aside. */
+const ONE_OF_A_KIND = /^(?:lock|secret|identity|create-key)\.[0-9a-f]{12}\.tmp$/;
+
+/**
+ * Remove the files in `dir` that were to become another one and are from before `before`: what a
+ * server was writing when it was killed. The next write to the same place takes most of them, and
+ * there is none for a version, or for a project nobody opens any more. The data directory itself
+ * may be one that holds other things as well, so there only the names we make are looked at
+ * (`ownNamesOnly`). Resolves to how many there were.
+ */
+export async function removeUnfinished(dir: string, before: number, ownNamesOnly = false): Promise<number> {
+  const names = await readdir(dir).catch((err: unknown) => {
+    if (isNotFound(err)) return [];
+    throw err;
+  });
+  let removed = 0;
+  for (const name of names) {
+    if (!(ownNamesOnly ? ONE_OF_A_KIND.test(name) : name.endsWith('.tmp'))) continue;
+    const path = join(dir, name);
+    try {
+      const info = await lstat(path);
+      if (!info.isFile() || info.mtimeMs >= before) continue;
+      await rm(path);
+      removed++;
+    } catch (err) {
+      // It has become what it was to become in the meantime.
+      if (!isNotFound(err)) throw err;
+    }
+  }
+  return removed;
+}
+
 /**
  * `atomicWrite` within the caller's own turn of the event loop, for a small file that is read,
  * judged and written again in one go: nothing else gets to run between the read and the write,
@@ -135,12 +213,17 @@ export function atomicWriteSync(path: string, data: string, mode = 0o644): void 
   const tmp = `${path}.tmp`;
   const file = openSync(tmp, 'w', mode);
   try {
-    writeFileSync(file, data);
-    fdatasyncSync(file);
-  } finally {
-    closeSync(file);
+    try {
+      writeFileSync(file, data);
+      fdatasyncSync(file);
+    } finally {
+      closeSync(file);
+    }
+    renameSync(tmp, path);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
   }
-  renameSync(tmp, path);
   try {
     const dir = openSync(dirname(path), 'r');
     try {
@@ -185,12 +268,15 @@ const CRC_TABLE = /* @__PURE__ */ (() => {
 })();
 
 /** Table-driven CRC-32 (IEEE), for Node versions that predate `zlib.crc32` (< 20.15 / < 22.2). */
-export function crc32Fallback(data: Uint8Array): number {
-  let c = 0xffffffff;
+export function crc32Fallback(data: Uint8Array, before = 0): number {
+  let c = ~before;
   for (let i = 0; i < data.length; i++) c = CRC_TABLE[(c ^ data[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
 
-/** CRC-32 (IEEE) of `data` as an unsigned 32-bit integer. */
-export const crc32: (data: Uint8Array) => number =
-  typeof zlib.crc32 === 'function' ? (data) => zlib.crc32(data) : crc32Fallback;
+/**
+ * CRC-32 (IEEE) of `data` as an unsigned 32-bit integer. With the one of what came `before` it,
+ * the CRC-32 of both together.
+ */
+export const crc32: (data: Uint8Array, before?: number) => number =
+  typeof zlib.crc32 === 'function' ? (data, before = 0) => zlib.crc32(data, before) : crc32Fallback;
