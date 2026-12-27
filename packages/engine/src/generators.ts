@@ -223,10 +223,19 @@ export function wrapLines(
   return maxWidth ? setLines(text, maxWidth, measure, align).map((l) => l.line) : text.split('\n');
 }
 
+/**
+ * Whether a paragraph runs from right to left, as Hebrew and Arabic do: its first letter says so, as
+ * it does in a field with `dir="auto"`. Figures, signs and spaces in front of it say nothing.
+ */
+const RIGHT_TO_LEFT =
+  /^[^\p{L}\u200e\u200f]*(?=[\p{L}\u200f])[\u200f\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
 /** A line of a title, and how wide it is where what fits on it is decided. */
 interface SetLine {
   line: string;
   fit: number;
+  /** It is of a paragraph that runs from right to left. */
+  rtl: boolean;
 }
 
 /**
@@ -257,6 +266,7 @@ function setLines(
   const out: SetLine[] = [];
   const fits = (line: string): boolean => fitting(line) <= maxWidth;
   for (const para of text.split('\n')) {
+    const rtl = RIGHT_TO_LEFT.test(para);
     let from = 0;
     while (!fits(para.slice(from))) {
       // The last place the line can be broken at with all that stands before it inside the box,
@@ -270,7 +280,7 @@ function setLines(
         last = at;
       }
       if (last) {
-        out.push({ line: withoutTrail(para.slice(from, last)), fit: fitting(para.slice(from, last)) });
+        out.push({ line: withoutTrail(para.slice(from, last)), fit: fitting(para.slice(from, last)), rtl });
         from = last;
         continue;
       }
@@ -285,10 +295,10 @@ function setLines(
       // its line as well.
       const next = line === piece ? first : from + line.length;
       if (next === para.length) break;
-      out.push({ line, fit: measure(line) });
+      out.push({ line, fit: measure(line), rtl });
       from = next;
     }
-    out.push({ line: para.slice(from), fit: fitting(para.slice(from)) });
+    out.push({ line: para.slice(from), fit: fitting(para.slice(from)), rtl });
   }
   return out;
 }
@@ -309,6 +319,8 @@ export interface TextLayout {
   /** The lines as they are drawn (in capitals where the title asks for that), and how wide each is. */
   lines: string[];
   widths: number[];
+  /** Which of them run from right to left: those of a paragraph that begins with a letter that does. */
+  rtl: boolean[];
   /** Where in the drawing the area lies that the lines are set in, and its size. */
   x: number;
   y: number;
@@ -396,6 +408,7 @@ export function layoutText(t: TextProps, frameW: number, frameH: number): TextLa
     lineHeight: lineH,
     lines,
     widths,
+    rtl: set ? set.map((l) => l.rtl) : lines.map((line) => RIGHT_TO_LEFT.test(line)),
     x: padX,
     y: padY,
     textWidth: textW,
@@ -418,7 +431,7 @@ export interface Raster {
  */
 export function rasterizeText(t: TextProps, frameW: number, frameH: number, chars = 1): Raster {
   const layout = layoutText(t, frameW, frameH);
-  const { size: px, lines, widths, lineHeight: lineH, width: w, height: h } = layout;
+  const { size: px, lines, widths, rtl, lineHeight: lineH, width: w, height: h } = layout;
   const { x: padX, y: padY, textWidth: textW, textHeight: textH } = layout;
   const bgPadX = t.bg.enabled ? t.bg.padX * px : 0;
   const bgPadY = t.bg.enabled ? t.bg.padY * px : 0;
@@ -442,7 +455,6 @@ export function rasterizeText(t: TextProps, frameW: number, frameH: number, char
 
   setType(ctx, layout);
   ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
   ctx.lineJoin = 'round';
   ctx.miterLimit = 2;
 
@@ -459,7 +471,11 @@ export function rasterizeText(t: TextProps, frameW: number, frameH: number, char
       budget -= g.length;
     }
     const lw = widths[i];
-    const x = padX + (t.align === 'center' ? (textW - lw) / 2 : t.align === 'right' ? textW - lw : 0);
+    const left = padX + (t.align === 'center' ? (textW - lw) / 2 : t.align === 'right' ? textW - lw : 0);
+    // The end of a sentence stands where it is read, and what is typed letter by letter begins there.
+    ctx.direction = rtl[i] ? 'rtl' : 'ltr';
+    ctx.textAlign = rtl[i] ? 'right' : 'left';
+    const x = left + (rtl[i] ? lw : 0);
     const y = padY + i * lineH + lineH / 2;
     if (t.stroke.enabled && t.stroke.width > 0) {
       ctx.strokeStyle = t.stroke.color;

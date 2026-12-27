@@ -911,6 +911,7 @@ export function TextField({
           {...name}
           aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
+          dir="auto"
           value={value}
           rows={rows}
           placeholder={placeholder}

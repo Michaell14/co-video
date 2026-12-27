@@ -81,6 +81,76 @@ test.describe('render engine: titles and the shape of the frame', () => {
     expect(errors).toEqual([]);
   });
 
+  test('Hebrew and Arabic run from right to left, line by line, and are typed from there', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    const r = await page.evaluate(async () => {
+      const { core, engine } = (window as any).lab;
+      const [W, H] = [640, 360];
+      const lit = (canvas: OffscreenCanvas): [number, number] => {
+        const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+        const xs = [...data.keys()]
+          .filter((i) => i % 4 === 3 && data[i] > 60)
+          .map((i) => ((i - 3) / 4) % canvas.width);
+        return [xs.reduce((a, b) => Math.min(a, b), W * 4), xs.reduce((a, b) => Math.max(a, b), -1)];
+      };
+      const out: any[] = [];
+      for (const [content, dir] of [
+        ['שלום, זה "Tandem" (2)!!!', 'rtl'],
+        ['12. مرحبا بكم في Tandem، وداعا...', 'rtl'],
+        ['Say שלום, please...', 'ltr'],
+        ['7 (seven)!!!', 'ltr'],
+      ] as const)
+        for (const boxWidth of [null, 0.9]) {
+          const t = { ...core.DEFAULT_TEXT, content, size: 0.06, boxWidth };
+          t.shadow = { ...t.shadow, enabled: false };
+          await engine.titleFonts([t]);
+          const { canvas } = engine.rasterizeText(t, W, H);
+          const l = engine.layoutText(t, W, H);
+          // The same words as the browser sets them that way.
+          const apart = (direction: CanvasDirection): number => {
+            const own = new OffscreenCanvas(canvas.width, canvas.height);
+            const g = own.getContext('2d')!;
+            Object.assign(g, {
+              font: l.font,
+              letterSpacing: `${l.spacing}px`,
+              textRendering: 'geometricPrecision',
+            });
+            Object.assign(g, { direction, textAlign: 'left', textBaseline: 'middle', fillStyle: t.color });
+            g.fillText(content, l.x + (l.textWidth - l.widths[0]) / 2, l.y + l.lineHeight / 2);
+            const [a, b] = [canvas, own].map(
+              (c) => c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data,
+            );
+            return a.reduce((n: number, v: number, i: number) => n + Math.abs(v - b[i]), 0) / a.length;
+          };
+          out.push({
+            ...{ content, dir, right: apart('rtl'), wrong: apart('ltr') },
+            ...{ full: lit(canvas), begun: lit(engine.rasterizeText(t, W, H, 0.2).canvas) },
+          });
+        }
+      // Each paragraph goes by its own first letter, and all of its lines by that.
+      const text = 'one two\nשלום עולם hello world\n12 אבג';
+      const layout = engine.layoutText(
+        { ...core.DEFAULT_TEXT, content: text, size: 0.1, boxWidth: 0.3 },
+        W,
+        H,
+      );
+      return { out, lines: layout.lines, rtl: layout.rtl };
+    });
+    for (const { content, dir, right, wrong, full, begun } of r.out) {
+      const [same, other] = dir === 'rtl' ? [right, wrong] : [wrong, right];
+      expect(same, content).toBeLessThan(0.5);
+      expect(other, content).toBeGreaterThan(1);
+      const side = dir === 'rtl' ? 1 : 0;
+      expect(Math.abs(begun[side] - full[side]), content).toBeLessThanOrEqual(2);
+      expect(Math.abs(begun[1 - side] - full[1 - side]), content).toBeGreaterThan(40);
+    }
+    expect(r.lines).toEqual(['one two', 'שלום עולם', 'hello', 'world', '12 אבג']);
+    expect(r.rtl).toEqual([false, true, true, true, true]);
+    expect(errors).toEqual([]);
+  });
+
   test('turning that on or off moves nothing, whatever is animated', async ({ page }) => {
     const r = await page.evaluate(async () => {
       const { lab, kit } = window as any;
