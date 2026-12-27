@@ -125,6 +125,10 @@ one: `movesOf` reads the moves off the keyframes, and what somebody changes by h
 - `arrange` puts clips in a corner, side by side, one above the other or in four, on the tracks that
   takes. Clips that are not seen together start together. A crop that somebody made is kept.
 
+In the editor `state/zooms.ts` is what a screen calls for these, `state/hiding.ts` for hidden areas and
+`state/spokenWords.ts` for words as they are spoken. Each call makes one step of the project as it is by
+then and answers with what is to be said: what was done, what was left and why, or why nothing was.
+
 ### Masks that move
 
 The place, the size and the turn of a mask can have keyframes, under the paths `mask:x`, `mask:y`,
