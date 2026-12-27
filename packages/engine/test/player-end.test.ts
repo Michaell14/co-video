@@ -147,6 +147,30 @@ describe('the end that is played to is moved while it plays', () => {
     p.dispose();
   });
 
+  it('is not begun anew where nothing that plays hangs on the end: a clip far behind it goes, and comes back', async () => {
+    const p = await round({ in: null, out: null });
+    p.setLoop(false);
+    const short = film(100);
+    const long = put(short, clip('n', 'audio', 'a1', 200, 300));
+    p.setProject(long);
+    p.seek(0);
+    await on(0.5);
+    const start = begun(p);
+    p.setProject(short);
+    await on(0.5);
+    expect(sounds()).toBe(true);
+    // Another clip follows close behind, and is heard when it is its turn.
+    p.setProject(put(short, clip('o', 'audio', 'a1', 100, 300)));
+    await on(3);
+    expect(p.getFrame()).toBeCloseTo(120, 0);
+    expect(sounds()).toBe(true);
+    expect(start).not.toHaveBeenCalled();
+    // Now the end comes to lie in the middle of what plays.
+    p.setProject(put(short, clip('o', 'audio', 'a1', 100, 60)));
+    expect(start).toHaveBeenCalledTimes(1);
+    p.dispose();
+  });
+
   it('is heard backwards past the in point that has been taken away', async () => {
     const p = await round({ in: 200, out: 260 }, -1);
     p.setRange(null);

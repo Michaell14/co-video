@@ -184,6 +184,10 @@ test.describe('timeline', () => {
     for (const key of ['Shift+1', 'Shift+2', 'Shift+3']) {
       await page.keyboard.press(key);
       await page.keyboard.press('Home');
+      // The panels glide to the widths they have in this workspace.
+      const gliding = () =>
+        page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length);
+      await expect.poll(gliding).toBe(0);
       await expect
         .poll(row, `the row after ${key}`)
         .toMatchObject({ shown: 1, cut: 0, clear: true, round: true });

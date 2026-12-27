@@ -306,6 +306,7 @@ test.describe('dialogs', () => {
     await expect.poll(top).toBeGreaterThan(100);
     await expect(field).toBeFocused();
     await expect(field).toBeInViewport({ ratio: 1 });
+    await rest();
     await page.keyboard.press('PageUp');
     await expect.poll(top).toBe(0);
     await rest();

@@ -538,11 +538,15 @@ export class Player {
 
   /**
    * What is heard is scheduled ahead, as far as playing went when it began. When that is moved
-   * meanwhile, by the marks, by Loop or by a clip at the end, the sound begins anew from where the
-   * playhead is: it would fall silent at the old end otherwise, and the picture would go on.
+   * meanwhile, by the marks, by Loop or by a clip at the end, the sound has to know: it would fall
+   * silent at the old end otherwise, and the picture would go on. It begins anew from where the
+   * playhead is only if something that plays hangs on that end.
    */
   private followEnd(): void {
-    if (this.state.playing && this.goesTo() !== this.soundGoesTo) this.restartAudio();
+    const to = this.goesTo();
+    if (!this.state.playing || to === this.soundGoesTo) return;
+    if (this.graph?.endAt(this.seconds(to)) === false) this.soundGoesTo = to;
+    else this.restartAudio();
   }
 
   /** Where the playhead rests at the end of what is played, which is at `end`. */

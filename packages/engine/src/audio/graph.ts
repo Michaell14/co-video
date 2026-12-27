@@ -2412,6 +2412,21 @@ export class AudioGraph {
     return restart;
   }
 
+  /**
+   * What is played goes on to `endSec` of the timeline from now on. Returns true when a full restart
+   * is required: for a voice that was to break off at the end there was, or that goes on past the
+   * new one. Whatever is over before either of them plays on as it is, and what comes after it is
+   * picked up by the next pump().
+   */
+  endAt(endSec: number): boolean {
+    const { session, project } = this;
+    if (!session || !project) return true;
+    const nearer = Math.min(session.endSec, endSec);
+    session.endSec = endSec;
+    for (const v of this.voices.values()) if (framesToSeconds(v.to, project.settings) > nearer) return true;
+    return false;
+  }
+
   /** Drop the cached decoder for an asset whose backing file changed. */
   forget(assetId: string): void {
     this.sinks.delete(assetId);

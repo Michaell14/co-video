@@ -3,6 +3,8 @@ import {
   applyEdits,
   clipEnd,
   clipsOnTrack,
+  crossfadeAt,
+  cutTransitionWindow,
   handles,
   mediaAt,
   mediaExtent,
@@ -261,6 +263,38 @@ describe('sliding clips between their neighbours', () => {
     expect(q.clips.b.keyframes).toEqual(p.clips.b.keyframes);
     // What `c` shows more of at its beginning puts its keyframe as much later in the clip.
     expect(q.clips.c.keyframes.opacity![0].t).toBe(70);
+  });
+
+  it('takes the dissolves and the crossfades of both cuts along, as long as they were', () => {
+    const over = (type: string, duration: number): Clip['transIn'] => ({ type, duration, params: {} });
+    const p = put(
+      stage(),
+      ...(['video', 'audio'] as const).flatMap((type) => {
+        const [track, s, cut] = type === 'video' ? ['v1', '', 'dissolve'] : ['a1', 's', 'crossfade'];
+        return [
+          clip(`a${s}`, type, track, 0, 100, { sourceIn: 20 }),
+          clip(`b${s}`, type, track, 100, 60, { sourceIn: 60, transIn: over(cut, 12) }),
+          clip(`c${s}`, type, track, 160, 100, { sourceIn: 90, transIn: over(cut, 20) }),
+        ];
+      }),
+    );
+    const cuts = (q: Project) => [
+      ...['ab', 'bc'].map(([l, r]) => cutTransitionWindow(q.clips[l], q.clips[r])),
+      ...['ab', 'bc'].map(([l, r]) => crossfadeAt(q.clips[`${l}s`], q.clips[`${r}s`], q)),
+    ];
+    const before = cuts(p);
+    expect(before).toMatchObject([
+      { duration: 12, before: 6 },
+      { duration: 20, before: 10 },
+      { before: 6, after: 6 },
+      { before: 10, after: 10 },
+    ]);
+    for (const by of [25, -40]) {
+      const q = applyEdits(p, slideClips(p, ['b', 'bs'], by));
+      expect([q.clips.b.start, q.clips.cs.start]).toEqual([100 + by, 160 + by]);
+      expect(cuts(q)).toEqual(before);
+      expect(cuts(applyEdits(q, slipClips(q, ['b', 'bs'], 10)))).toEqual(before);
+    }
   });
 
   it('leaves no gap, no overlap and no frame that the file does not have, whatever is beside it', () => {
