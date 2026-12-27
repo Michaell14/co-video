@@ -252,7 +252,11 @@ function drawPoster(
   ctx.fillRect(from, g.top, w, g.bodyH);
 }
 
-/** The waveforms of the sounds, those of one colour as one shape, each column cut to its own bar. */
+/**
+ * The waveforms of the sounds, those of one colour as one shape, each column cut to its own bar.
+ * Where bars share a pixel the colour that comes last is seen, so the order of the colours is not
+ * that of the clips: in a stretch another one may come first than in the lane.
+ */
 function drawWaves(
   ctx: CanvasRenderingContext2D,
   project: Project,
@@ -269,7 +273,8 @@ function drawWaves(
     if (list) list.push(sound);
     else alike.set(look, [sound]);
   }
-  for (const [look, list] of alike) {
+  for (const look of Array.from(alike.keys()).sort()) {
+    const list = alike.get(look)!;
     const [color, enabled] = look.split(' ');
     ctx.beginPath();
     for (const { clip, from, to } of list) {

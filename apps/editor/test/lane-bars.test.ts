@@ -175,6 +175,26 @@ describe('a clip too narrow for an element', () => {
         `${from} to ${to}`,
       ).toBe(true);
   });
+
+  it('has the waveforms of another colour over its own or under it, whatever stretch is painted', () => {
+    // A pixel holds several of them here, so it is the one that is painted last that is seen.
+    const sounds = Array.from({ length: 400 }, (_, i) =>
+      put(`s${i}`, 'audio', 'a1', i * 10, { label: i % 40 && i !== 199 ? BLUE : GREEN }),
+    );
+    const p = film(...sounds);
+    const { painter, picture, on, media } = painted(p, 0.25, {}, { clips: clipsOnTrack(p, 'a1') });
+    const wave = { peaks: new Float32Array(6000).fill(0.5), perSecond: 100, loaded: 6000, done: true };
+    vi.spyOn(media.wave, 'get').mockReturnValue(wave as never);
+    const order = (): string[] => on.of('fill').map((d) => d.fill);
+    on.drawn.length = 0;
+    painter.arrived(null);
+    const whole = order();
+    expect(new Set(whole).size).toBe(2);
+    // In the lane a green one comes first, and in this stretch a blue one.
+    on.drawn.length = 0;
+    painter.paint(on.canvas, { ...picture, marks: { ...picture.marks, selected: new Set(['s199']) } });
+    expect(order()).toEqual(whole);
+  });
 });
 
 describe('what is marked on bars', () => {
