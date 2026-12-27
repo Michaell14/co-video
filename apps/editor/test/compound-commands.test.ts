@@ -1179,6 +1179,8 @@ describe('the commands that were there before, on a compound clip', () => {
     const before = store.root();
     cmd.applyLut('lut', 'gone');
     expect(store.root()).toBe(before);
+    cmd.applyLut('lut', ['gone', 'gone too']);
+    expect(store.root()).toBe(before);
     expect(said()).toEqual([]);
   });
 
@@ -1193,6 +1195,10 @@ describe('the commands that were there before, on a compound clip', () => {
     ui().select(['a']);
     cmd.applyLut('lut', 'a');
     expect(store.get().clips.a.grade).toEqual({ ...off, lutId: 'lut' });
+    // Several are named at once by the Colour panel.
+    cmd.applyLut('other', ['a', pic]);
+    expect(['a', pic].map((id) => store.get().clips[id].grade?.lutId)).toEqual(['other', 'other']);
+    cmd.applyLut('lut', 'a');
     // Also from another timeline than the one the clip is on.
     cmd.openSequence(seq);
     cmd.applyLut('lut', pic);

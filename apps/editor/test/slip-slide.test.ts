@@ -77,6 +77,8 @@ describe('slipping', () => {
     cmd.slip(1);
     expect(store.get()).toBe(was);
     expect(notice()).toBe('There is no more of the file on that side.');
+    // What was read out before is not read out again as if it had happened once more.
+    expect(said.textContent).toBe('Slip: 1 s earlier in the file, as far as it goes');
     store.undo();
     expect(where('b')).toBe('200-260@1.00');
   });
@@ -139,6 +141,7 @@ describe('sliding', () => {
     cmd.slide(-1);
     expect(store.get()).toBe(was);
     expect(notice()).toBe('It cannot slide any further that way.');
+    expect(said.textContent).toBe('Slide: −1 s 29 frames, as far as it goes');
     select();
     cmd.slide(-1);
     expect(notice()).toBe('Select a clip to slide it.');

@@ -105,6 +105,17 @@ describe('a voiceover that is begun where the timeline ends', () => {
   });
 });
 
+describe('a voiceover that is begun over an open file', () => {
+  it('closes the file: what is spoken over is what is seen', async () => {
+    const { player } = open(10);
+    useUI.getState().set({ sourceAsset: 'file' });
+    await cmd.toggleVoiceover();
+    expect(useUI.getState().sourceAsset).toBeNull();
+    expect(player.play).toHaveBeenCalledOnce();
+    await cmd.toggleVoiceover();
+  });
+});
+
 describe('a voiceover that nobody stopped', () => {
   it('is on the timeline as far as it went when the microphone goes away', async () => {
     const { store } = open();

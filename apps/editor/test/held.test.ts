@@ -106,6 +106,23 @@ describe('K held with J or L', () => {
     expect(told).toEqual([0, 'creep -1', 'creep 0']);
   });
 
+  it('is let go of once with K, and J that comes up after it does nothing more', () => {
+    down('k');
+    down('j');
+    up('k');
+    up('j');
+    expect(told).toEqual([0, 'creep -1', 'creep 0']);
+  });
+
+  it('is let go of with ⌘, while which a Mac says of no other key that it came up', () => {
+    down('k');
+    down('l');
+    handleKeyUp({ ...event('Meta'), key: 'Meta', code: 'MetaLeft' });
+    expect(told).toEqual([0, 'creep 1', 'creep 0']);
+    down('l');
+    expect(told.at(-1)).toBe(1);
+  });
+
   it('is let go of also when a dialog has opened meanwhile, and does not begin under one', () => {
     down('k');
     down('l');

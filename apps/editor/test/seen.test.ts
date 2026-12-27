@@ -79,7 +79,7 @@ let monitor: ReturnType<typeof fake>;
 /** As the monitor does when a file is opened in it: until then it is empty, or shows the one before. */
 let shown: Project;
 
-const project = ((): Project => {
+const film = ((): Project => {
   const track = makeTrack('video', 0);
   return applyEdits(emptyProject({ fpsNum: 30, fpsDen: 1 }), [
     { op: 'addAsset', asset: FILE },
@@ -88,6 +88,7 @@ const project = ((): Project => {
     { op: 'addClip', clip: makeClip('video', track.id, { assetId: FILE.id, start: 0, duration: 90 }) },
   ]);
 })();
+let project = film;
 const openIt = (asset: Asset) => {
   useUI.getState().set({ sourceAsset: asset.id });
   shown = sourceProject(asset, project.settings);
@@ -99,6 +100,7 @@ const press = (key: string, init: object = {}) => {
 };
 
 beforeEach(() => {
+  project = film;
   shown = emptyProject();
   line = fake(() => project);
   monitor = fake(() => shown);
@@ -217,6 +219,27 @@ describe('the picture that is seen', () => {
     expect(keys.map(scrolled)).toEqual([false, false, false]);
     setTimelineWidth(was);
     useUI.getState().set({ scrollX: 0 });
+  });
+
+  it('goes to the marker or the keyframe beside it, heard, and stays where there is none', () => {
+    const clip = Object.keys(project.clips)[0];
+    const key = { t: 20, v: 1, e: 'linear' as const };
+    project = applyEdits(film, [
+      { op: 'setMarker', marker: { id: 'm', frame: 40, name: '', color: '#fff', note: '' } },
+      { op: 'updateClip', id: clip, patch: { keyframes: { opacity: [key] } } },
+    ]);
+    useUI.getState().set({ selection: [clip] });
+    for (const [go, at] of [
+      [cmd.goToMarker, 40],
+      [cmd.goToKeyframe, 20],
+    ] as const) {
+      line.told.length = 0;
+      line.frame = 0;
+      go(1);
+      go(1);
+      expect(line.told).toEqual([`seek ${at} heard`]);
+    }
+    useUI.getState().set({ selection: [] });
   });
 
   it('has nothing to play or to mark when it is a still', () => {

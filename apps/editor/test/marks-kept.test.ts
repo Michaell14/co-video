@@ -158,6 +158,7 @@ describe('the marks of the project that is open', () => {
     expect(o.range()).toEqual({ in: 200, out: 320 });
     expect(useUI.getState().sourceMarks).toEqual({ inner: { in: 1, out: 2, at: 0 } });
     o.player.setRange({ in: 210, out: 320 });
+    vi.advanceTimersByTime(300);
     o.player.setRange({ in: 220, out: 320 });
     vi.advanceTimersByTime(399);
     expect(storedMarks('p1').line).toEqual(line(200, 320));
@@ -212,6 +213,18 @@ describe('the marks of the project that is open', () => {
     store.initIfEmpty(plain().settings);
     expect(o.range()).toEqual({ in: 3, out: 9 });
     end();
+  });
+
+  it('stay as they were remembered when the project is left before it has come in', () => {
+    const kept = { line: line(200, null), files: { inner: { in: 1, out: 2, at: 0 } } };
+    data.set(KEY, marksToStore(null, 'p1', kept));
+    const o = opened(new ProjectStore());
+    const end = keepMarks(o.session);
+    o.player.setRange({ in: 0, out: 1 });
+    vi.advanceTimersByTime(1000);
+    page.dispatchEvent(new Event('pagehide'));
+    end();
+    expect(storedMarks('p1')).toEqual(kept);
   });
 
   it('are counted at the rate the project has by now', () => {
