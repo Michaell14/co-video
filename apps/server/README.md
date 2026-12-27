@@ -266,7 +266,8 @@ as well, and a file without the last eight bytes, from such a server, is taken a
 is damaged is never overwritten: the room refuses to load instead, and the output names the file. Put it
 back from a backup, or stop the server and put a copy of the newest file under `versions/` in its place.
 Changes that cannot be written, because the disk is full, are kept in memory and tried again every second.
-Their document is not unloaded before they are on disk, also when nobody is connected to it any more; only
+After two seconds of that the people in the project are told (the control message `stored`), and again once it is over.
+The document is not unloaded before they are on disk, also when nobody is connected to it any more; only
 the end of the server gives them up. After any other failure to write, the document is written whole and
 its log opened anew, since a file on a disk that was away for a moment may never work again.
 

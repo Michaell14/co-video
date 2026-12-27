@@ -15,6 +15,7 @@ function open(status: SyncStatus) {
     listeners: new Set(),
     turnedDown: new Set(),
     waiting: new Set(),
+    unwritten: new Set(),
   }) as unknown as {
     onRoomStatus(kind: 'project' | 'review', status: SyncStatus): void;
     meta: { status: SyncStatus; publicUrl: string | null };

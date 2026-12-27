@@ -1,4 +1,4 @@
-import { expect, test, type Dialog, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Dialog, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
 import { join } from 'node:path';
 import { FIXTURES, importFixtures, menuEntry, newProject, source, submenu } from './helpers';
 
@@ -246,6 +246,49 @@ test.describe('top bar', () => {
     await status.hover();
     await expect(page.getByRole('tooltip')).toHaveText(why);
     await page.evaluate(() => (window as any).tandem.session.setMeta({ notSaving: null }));
+    await expect(status).toHaveText('All changes synced');
+  });
+
+  test('says when the server cannot save, to whoever comes meanwhile too, and when it can again', async ({
+    page,
+  }) => {
+    // Words of the server, said for it: a frame of the kind 2 with a string that is JSON.
+    let ok = true;
+    const rooms: WebSocketRoute[] = [];
+    const say = (room: WebSocketRoute): void => {
+      const json = Buffer.from(JSON.stringify({ type: 'stored', ok }));
+      room.send(Buffer.concat([Buffer.from([2, json.length]), json]));
+    };
+    await page.context().routeWebSocket(/\/ws\/.*\/project\?/, (room) => {
+      const server = room.connectToServer();
+      let first = true;
+      server.onMessage((message) => {
+        room.send(message);
+        if (first && !ok) say(room);
+        first = false;
+      });
+      rooms.push(room);
+    });
+    await newProject(page);
+    await tandem(page, (t) => t.session.publish());
+    const status = page.locator('.conn');
+    await expect(status).toHaveText('All changes synced', { timeout: 30_000 });
+    ok = false;
+    say(rooms.at(-1)!);
+    const why =
+      'The collaboration server cannot save this project right now. Its disk may be full. Changes still reach everybody who is here, but they are not safe until it can.';
+    await expect(page.locator('.toast', { hasText: why })).toBeVisible();
+    await expect(status).toHaveText('The server cannot save');
+    await status.hover();
+    await expect(page.getByRole('tooltip')).toHaveText(why);
+
+    await page.reload();
+    await expect(status).toHaveText('The server cannot save', { timeout: 30_000 });
+    ok = true;
+    say(rooms.at(-1)!);
+    await expect(
+      page.locator('.toast', { hasText: 'The collaboration server saves this project again.' }),
+    ).toBeVisible();
     await expect(status).toHaveText('All changes synced');
   });
 

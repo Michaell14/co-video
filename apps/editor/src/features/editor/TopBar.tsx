@@ -35,7 +35,7 @@ import { isOverInternet, ownServer } from '../../session/ownServer';
 import type { RemotePeer } from '../../session/presence';
 import { registry } from '../../session/registry';
 import { atStart } from '../../session/serverName';
-import { isUnkept } from '../../session/session';
+import { isUnkept, unwrittenNotice } from '../../session/session';
 import { NEEDS_NEWER_VERSION } from '../../session/sync';
 import { NEWER_NOTICE } from '../../state/access';
 import { cmd } from '../../state/commands';
@@ -195,7 +195,7 @@ export function TopBar() {
         : 'local'
     : away
       ? 'away'
-      : meta.notSaving !== null
+      : meta.notSaving !== null || meta.unwritten
         ? 'unsaved'
         : outdated || (!session.canEdit && line === 'connected')
           ? 'readonly'
@@ -209,7 +209,9 @@ export function TopBar() {
   const unsavedLabel =
     meta.notSaving === NEEDS_NEWER_VERSION
       ? 'Needs a newer version of Tandem'
-      : `Not saving to ${server.short}`;
+      : meta.notSaving === null
+        ? `${atStart(server.short)} cannot save`
+        : `Not saving to ${server.short}`;
   // Sharing is known not to run only on this very computer. One that is reached over the internet
   // can have another address since, and is out of reach from here alone.
   const stopped = session.whereabouts?.whose === 'mine' && !isOverInternet(ownServer.get());
@@ -238,7 +240,7 @@ export function TopBar() {
         : status === 'readonly' && outdated
           ? NEWER_NOTICE
           : status === 'unsaved'
-            ? (meta.notSaving ?? statusLabel)
+            ? (meta.notSaving ?? unwrittenNotice(server))
             : uploads === 'stopped'
               ? `Some media has not reached ${server.short}. The library marks the files; click a mark to try again.`
               : uploads === 'running'

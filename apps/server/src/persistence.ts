@@ -31,6 +31,8 @@ const RECORD_HEADER_BYTES = 8;
 const FLUSH_DELAY_MS = 100;
 /** Back-off before retrying after a failed write (disk full, I/O error). */
 const RETRY_DELAY_MS = 1000;
+/** How long writing has to fail before the people in the project hear of it: a moment is nothing to them. */
+const BEHIND_AFTER_MS = 2000;
 /** How often a write that fails again and again is reported. */
 const REPORT_AGAIN_MS = 10 * 60 * 1000;
 /** Compact once the log is larger than this. */
@@ -224,6 +226,12 @@ export class DocStore {
   onSnapshot: ((bytes: number) => void) | undefined;
   /** Told each time updates could not be written. They are kept, and tried again before long. */
   onFailure: ((err: unknown) => void) | undefined;
+  /** Called when changes have not reached the disk for a moment (`false`), and when they have again. */
+  onStored: ((ok: boolean) => void) | undefined;
+  /** Since when writing has failed. */
+  private failingSince: number | null = null;
+  /** Whether `onStored` was last told that it does. */
+  private behind = false;
   private timer: NodeJS.Timeout | undefined;
   /** When a failed write was last reported. Forgotten once a write succeeds. */
   private reportedAt = -Infinity;
@@ -484,6 +492,9 @@ export class DocStore {
       this.flush().then(
         () => {
           this.reportedAt = -Infinity;
+          this.failingSince = null;
+          if (this.behind) this.onStored?.(true);
+          this.behind = false;
         },
         (err: unknown) => {
           // Tried every second for as long as it takes, which can be days, and the disk that is
@@ -496,6 +507,10 @@ export class DocStore {
           // The updates are still queued (see appendPending); try again shortly.
           this.schedule(RETRY_DELAY_MS);
           this.onFailure?.(err);
+          this.failingSince ??= now;
+          if (this.behind || !this.hasUnwritten || now - this.failingSince < BEHIND_AFTER_MS) return;
+          this.behind = true;
+          this.onStored?.(false);
         },
       );
     }, delayMs);

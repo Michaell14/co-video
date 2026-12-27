@@ -150,11 +150,16 @@ export interface IdentityAnswer {
 }
 
 export interface ControlMessage {
-  type: 'hello' | 'error' | 'readonly' | 'coming';
+  type: 'hello' | 'error' | 'readonly' | 'coming' | 'stored';
   role?: Role;
   message?: string;
   /** With `coming`: how large the message behind it is. */
   bytes?: number;
+  /**
+   * With `stored`: whether the server can write the document to its disk. Said when it has not been
+   * able to for a moment, to whoever connects meanwhile, and when it can again.
+   */
+  ok?: boolean;
   /** On an `error` that a client is meant to act on by itself: which one it is. */
   code?: typeof SCHEMA_TOO_NEW;
 }

@@ -101,6 +101,7 @@ describe('what was done and is stored nowhere', () => {
       leftDevice: false,
       shared: false,
       notSaving: null,
+      unwritten: false,
       ...m,
     }) as SessionMeta;
   const has = { shared: true, status: 'connected', behind: false } as const;
@@ -117,6 +118,7 @@ describe('what was done and is stored nowhere', () => {
     expect(isUnkept(meta({ ...has, synced: true, behind: true }))).toBe(true);
     expect(isUnkept(meta({ ...has, status: 'offline' }))).toBe(true);
     expect(isUnkept(meta({ ...has, notSaving: 'It is full.' }))).toBe(true);
+    expect(isUnkept(meta({ ...has, unwritten: true }))).toBe(true);
     // Nor does a server that a project was on once.
     expect(isUnkept(meta({ ...has, shared: false }))).toBe(true);
   });

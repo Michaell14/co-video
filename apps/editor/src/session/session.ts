@@ -198,6 +198,11 @@ export interface SessionMeta {
    */
   notSaving: string | null;
   /**
+   * The server has what is done here and passes it on, but cannot write it to its disk at present:
+   * that is full, for example. Once the server ends, only the devices of the people have it.
+   */
+  unwritten: boolean;
+  /**
    * Whether what was done is stored on this device. `failed` holds until all of it is, and is tried
    * again all the while; `noRoom` says that it failed because the device is full.
    */
@@ -235,7 +240,7 @@ const isRefusedHere = (m: SessionMeta): boolean =>
 
 /** There is a server that has what was done here, or has it in a moment as with every change. */
 const isWithServer = (m: SessionMeta): boolean =>
-  m.shared && m.status === 'connected' && m.notSaving === null && !m.behind;
+  m.shared && m.status === 'connected' && m.notSaving === null && !m.unwritten && !m.behind;
 
 /**
  * What this person did is stored nowhere: this device does not take it, and no server has it. A
@@ -278,6 +283,9 @@ type Deleted = 'deleted';
 
 const DISPLACED =
   'This project is full, and your place went to someone with more access. Rejoining as soon as there is room…';
+/** What is said while the server cannot write a project to its disk. */
+export const unwrittenNotice = ({ full }: ServerName): string =>
+  `${atStart(full)} cannot save this project right now. Its disk may be full. Changes still reach everybody who is here, but they are not safe until it can.`;
 const deletedFrom = ({ full }: ServerName): string => `This project was deleted from ${full} by its owner.`;
 /** Of a copy that goes on without a server: that it stays here is said only where this device takes it. */
 const yourCopy = (m: SessionMeta, what: string): string =>
@@ -492,6 +500,8 @@ export class Session {
   /** Rooms this client is waiting for a place in, and when it was last told that it is. */
   private readonly waiting = new Set<DocKind>();
   private waitingSaidAt = -Infinity;
+  /** The documents that the server cannot write to its disk at present. */
+  private readonly unwritten = new Set<DocKind>();
   /** Why each document is not reaching the server; `meta.notSaving` shows the project's first. */
   private readonly unsaved: Record<DocKind, string | null> = { project: null, review: null };
   /** Notices of that kind already shown: each is said once, not at every attempt to connect. */
@@ -590,6 +600,7 @@ export class Session {
       refusedLink: null,
       busy: false,
       notSaving: null,
+      unwritten: false,
       kept: 'saved',
       noRoom: false,
       unread: null,
@@ -1910,7 +1921,8 @@ export class Session {
 
   /** The server has said that it has everything that was done here, for everyone in the project to have. */
   private get isConfirmed(): boolean {
-    return this.meta.shared && this.meta.notSaving === null && this.owing === 'nothing';
+    const { shared, notSaving, unwritten } = this.meta;
+    return shared && notSaving === null && !unwritten && this.owing === 'nothing';
   }
 
   /** What was done here and is not on this device yet, or could not be stored: see `guardLeaving`. */
@@ -2045,7 +2057,8 @@ export class Session {
     this.turnedDown.clear();
     this.waiting.clear();
     this.unsaved.project = this.unsaved.review = null;
-    this.setMeta({ status: 'offline', synced: false, busy: false, notSaving: null });
+    this.unwritten.clear();
+    this.setMeta({ status: 'offline', synced: false, busy: false, notSaving: null, unwritten: false });
   }
 
   private provider(kind: DocKind): SyncProvider | undefined {
@@ -2057,7 +2070,7 @@ export class Session {
     if (connected) {
       this.turnedDown.delete(kind);
       this.waiting.delete(kind);
-    }
+    } else this.setStored(kind, true); // it says so again in its first words
     // What the session shows as its connection is that of the project; comments ride along.
     if (kind !== 'project') return;
     if (connected) this.store.connectedAnew();
@@ -2081,6 +2094,19 @@ export class Session {
 
   private onControl(kind: DocKind, msg: ControlMessage): void {
     if (isRole(msg.role) && msg.role !== this.meta.role) this.applyRole(msg.role);
+    if (msg.type === 'stored') {
+      const ok = msg.ok !== false;
+      const over = ok && this.unwritten.has(kind);
+      this.setStored(kind, ok);
+      if (over && !this.meta.unwritten)
+        toast(
+          `${atStart(this.serverName.full)} saves this project again.`,
+          'success',
+          undefined,
+          undefined,
+          'stored',
+        );
+    }
     if (msg.type !== 'readonly') return;
     // It costs this device its copy, so it is taken from a server only about a document that this
     // role may not write. No server in its right mind says it of another.
@@ -2114,6 +2140,16 @@ export class Session {
     if (!why || this.told.has(why)) return;
     this.told.add(why);
     toast(why, 'error');
+  }
+
+  /** Note whether the server can write a document to its disk. That it cannot is said when it begins. */
+  private setStored(kind: DocKind, ok: boolean): void {
+    if (ok) this.unwritten.delete(kind);
+    else this.unwritten.add(kind);
+    const unwritten = this.unwritten.size > 0;
+    const began = unwritten && !this.meta.unwritten;
+    if (unwritten !== this.meta.unwritten) this.setMeta({ unwritten });
+    if (began) toast(unwrittenNotice(this.serverName), 'error', undefined, undefined, 'stored');
   }
 
   /**

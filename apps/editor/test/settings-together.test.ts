@@ -70,6 +70,7 @@ describe('the project of a session', () => {
       store: { connectedAnew },
       turnedDown: new Map(),
       waiting: new Set(),
+      unwritten: new Set(),
       meta: {},
       setMeta: () => {},
     }) as unknown as { onRoomStatus(kind: string, status: string): void };

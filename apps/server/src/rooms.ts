@@ -436,6 +436,9 @@ export class Room {
   /** The highest layout the document has been said to be of and lost with the message being taken (`keepSchema`). */
   private lost = OLDEST_SCHEMA;
 
+  /** Whether the disk takes the changes of this document: see `DocStore.onStored`. */
+  private stored = true;
+
   private constructor(
     readonly projectId: string,
     readonly kind: DocKind,
@@ -453,6 +456,10 @@ export class Room {
     this.weighed = false; // the bytes are those of the files, which is more than the document
     this.store.onSnapshot = (bytes) => this.setWeight(bytes, weigh(this.doc));
     this.store.onFailure = (err) => opts.onSaveFailed(err);
+    this.store.onStored = (ok) => {
+      this.stored = ok;
+      for (const conn of this.conns) conn.send(controlFrame({ type: 'stored', ok }));
+    };
 
     this.presence = new RoomPresence(
       doc,
@@ -737,6 +744,7 @@ export class Room {
     });
 
     conn.send(controlFrame({ type: 'hello', role }));
+    if (!this.stored) conn.send(controlFrame({ type: 'stored', ok: false }));
     conn.send(syncStep1Frame(this.doc));
     conn.owePresence(this.presence.present);
   }

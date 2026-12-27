@@ -245,6 +245,30 @@ describe('a disk that is full', () => {
     expect(reader.map.get('title')).toBe('A film');
   });
 
+  it('is told of to the people in the project, to whoever comes meanwhile, and when it is over', async () => {
+    const { api, projects } = await leftOnFullDisk();
+    const [project, other] = projects;
+    const stored = (client: { controls: { type: string; ok?: boolean }[] }) =>
+      client.controls.filter(({ type }) => type === 'stored').map(({ ok }) => ok);
+    // Two seconds are nothing to anybody; after that it is so for whoever comes.
+    const early = await connect(api, project, 'project').whenSynced();
+    await waitFor(() => stored(early).length > 0, 'the people in the project to be told');
+    const late = await connect(api, project, 'project').whenSynced();
+    expect(stored(late)).toEqual([false]);
+    // Each document is on its own, and nobody has touched the comments.
+    const review = await connect(api, other, 'review').whenSynced();
+    expect(stored(review)).toEqual([]);
+
+    vi.restoreAllMocks();
+    await waitFor(() => stored(early).length > 1 && stored(late).length > 1, 'both to hear that it is over');
+    expect([stored(early), stored(late)]).toEqual([
+      [false, true],
+      [false, true],
+    ]);
+    const after = await connect(api, project, 'project').whenSynced();
+    expect(stored(after)).toEqual([]);
+  });
+
   it('is counted for each document that could not be written by the end of the server', async () => {
     const { server, api, projects, whole, full } = await leftOnFullDisk();
     // One of them is not wanted any more, and there was room for the note that says so.
