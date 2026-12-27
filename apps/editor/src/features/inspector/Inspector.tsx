@@ -89,7 +89,7 @@ import {
 import { cmd, effectiveSelection } from '../../state/commands';
 import { driftOf, driftSpoken } from '../../state/inSync';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
-import { beginGesture, commit, patchClips, setClipValues, withParts, type Parts } from '../../state/props';
+import { beginGesture, commit, patchClips, setScale, withParts, type Parts } from '../../state/props';
 import { onlyCompound, usesOf } from '../../state/sequences';
 import { frameOf } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
@@ -844,18 +844,7 @@ function LinkedScale({ clips, onUnlink }: { clips: Clip[]; onUnlink: () => void 
   const ids = clips.map((c) => c.id);
   const first = clips[0];
   const v = Math.abs(valueOf(first, 'scaleX', 1));
-  const set = (val: number) => {
-    const p = currentSession()?.store.get();
-    if (!p) return;
-    for (const id of ids) {
-      const c = p.clips[id];
-      if (c)
-        setClipValues([id], {
-          scaleX: Math.sign(c.scaleX || 1) * val,
-          scaleY: Math.sign(c.scaleY || 1) * val,
-        });
-    }
-  };
+  const set = (val: number) => setScale(ids, val);
   return (
     <Labelled className="row">
       <div className="row__label" data-row="scaleX">
