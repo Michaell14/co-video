@@ -2,9 +2,18 @@
  * Listens to files for where somebody speaks in them, one file after the other and each of them
  * once, while the page goes on with everything else. What comes of it is what tracks go down by
  * while somebody speaks (`duckingOf` in packages/core), in the preview, on the timeline and in an
- * export. For clips with Clear voice it then listens to the noise in between as well (`noise.ts`).
+ * export, and what pauses are told from (`planPauses`). For clips with Clear voice it then listens to
+ * the noise in between as well (`noise.ts`).
  */
-import { VoiceMeter, type Hearing, type ID, type Spans } from '@tandem/core';
+import {
+  VoiceMeter,
+  speechIn,
+  talkIn,
+  type Hearing,
+  type ID,
+  type Spans,
+  type TalkHearing,
+} from '@tandem/core';
 import type { MediaLibrary } from '../media/library';
 import { Patiently } from './graph';
 import { type NoisePlace, type NoisePrint, type Quiet, quietOf } from './noise';
@@ -33,6 +42,8 @@ const NO_NOISE: NoisePrint = { rate: 0, channels: 0, places: [], guessed: false 
 /** What is known of a file. */
 interface Heard {
   spans: Spans;
+  /** The same with all that belongs to the words, and what else is heard between them (`talkIn`). */
+  talk: Spans;
   /** It could not be got at. When to try again (`performance.now()`), and until then nobody speaks in it. */
   retryAt?: number;
 }
@@ -49,7 +60,7 @@ export interface Listener extends Hearing {
   print?(assetId: ID): NoisePrint | null;
 }
 
-export class SpeechFinder implements Listener {
+export class SpeechFinder implements Listener, TalkHearing {
   /** Goes up whenever `of` or `print` may answer something else than before. */
   version = 0;
   private readonly heard = new Map<ID, Heard>();
@@ -95,6 +106,21 @@ export class SpeechFinder implements Listener {
     const own = this.heard.get(assetId);
     if (!own || performance.now() >= own.retryAt!) this.listenTo(assetId);
     return own?.spans ?? null;
+  }
+
+  /**
+   * What may not be cut into in a file, for whoever takes the pauses out: every word with its breath and
+   * its soft ends, and what else is heard. Null while it is being listened to, which this starts as `of`
+   * does. Ask `unheard` as well: a file that is not there has nobody in it here either.
+   */
+  talk(assetId: ID): Spans | null {
+    if (this.of(assetId) === null) return null;
+    return this.heard.get(assetId)?.talk ?? this.before?.talk(assetId) ?? null;
+  }
+
+  /** A file could not be got at when it was to be listened to: whether somebody speaks in it is not known. */
+  unheard(assetId: ID): boolean {
+    return this.heard.get(assetId)?.retryAt !== undefined;
   }
 
   /** The print of a file's noise, if it has been found; null when not, and nobody is made to listen for it. */
@@ -252,7 +278,9 @@ export class SpeechFinder implements Listener {
   private async listen(assetId: ID, stopped: () => boolean): Promise<Heard | null> {
     this.part = 0;
     const nothing = (again: boolean): Heard =>
-      again ? { spans: NOTHING, retryAt: performance.now() + RETRY_MS } : { spans: NOTHING };
+      again
+        ? { spans: NOTHING, talk: NOTHING, retryAt: performance.now() + RETRY_MS }
+        : { spans: NOTHING, talk: NOTHING };
     try {
       const file = await this.open(assetId);
       if (stopped()) return null;
@@ -263,8 +291,14 @@ export class SpeechFinder implements Listener {
       let part: { meter: VoiceMeter; from: number } | null = null;
       let at = 0;
       const spans: (readonly [number, number])[] = [];
+      const talk: (readonly [number, number])[] = [];
       const close = (): void => {
-        if (part) for (const [a, b] of part.meter.spans()) spans.push([part.from + a, part.from + b]);
+        if (!part) return;
+        const { meter, from } = part;
+        const notes = meter.notes();
+        const speech = speechIn(notes);
+        for (const [a, b] of speech) spans.push([from + a, from + b]);
+        for (const [a, b] of talkIn(notes, speech)) talk.push([from + a, from + b]);
         part = null;
       };
       let since = performance.now();
@@ -301,7 +335,7 @@ export class SpeechFinder implements Listener {
       }
       if (stopped()) return null;
       close();
-      return { spans };
+      return { spans, talk };
     } catch (err) {
       if (stopped()) return null;
       // The file went away, or its server did. The mixer meets the same and says so.

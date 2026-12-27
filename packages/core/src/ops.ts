@@ -1039,6 +1039,110 @@ export function deleteRange(p: Project, trackIds: ID[], start: number, end: numb
   return [...edits, ...rippleShift(cleared, trackIds, end, start - end)];
 }
 
+/** Seconds that a picture or a title is seen for at the least when time goes from under it, where it has them and there is room. */
+const LEAST_SEEN = 0.5;
+
+/** What `takeOutTime` does besides cutting. */
+export interface TimeTakenOut {
+  edits: Edit[];
+  /** Clips that lay in the time that went, and had no room beside it. */
+  gone: ID[];
+  /** Clips that were not cut and are shorter now. */
+  shortened: ID[];
+}
+
+/**
+ * Take many stretches of time (`holes`, in order, none over another) out of the timeline at once,
+ * on every track that is not locked and not in `leave`.
+ *
+ * The clips in `cut` lose what they play in them. No other clip is cut: it begins at the moment it
+ * began at. A picture or a title also ends at the moment it ended at, and is shorter by what has gone
+ * from under it, though never so short that it would only flash up. A sound that is linked with nothing,
+ * music above all, goes on for as long as it is and there is room, and so does what began in a hole and
+ * begins at the cut now. Neither goes on beyond the end of the film where it did not before, unless all of
+ * it lay in the hole.
+ *
+ * The order on a track stays, and nothing overlaps: where two clips met, they meet again. Linked clips
+ * go by the first of them, so that they stay in sync with one another as well, as long as none of them is
+ * on a track that stays.
+ */
+export function takeOutTime(
+  p: Project,
+  holes: readonly Span[],
+  cut: ReadonlySet<ID>,
+  leave: ReadonlySet<ID> = new Set(),
+): TimeTakenOut {
+  const out: TimeTakenOut = { edits: [], gone: [], shortened: [] };
+  if (!holes.length) return out;
+  const cuts = noCuts();
+  // Sums of what has gone before each hole, so that a film of a thousand pauses is quick.
+  const before = [0];
+  for (const [from, to] of holes) before.push(before[before.length - 1] + to - from);
+  const holeAt = (frame: number): number => {
+    let lo = 0;
+    let hi = holes.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (holes[mid][1] <= frame) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const went = (frame: number): number => {
+    const i = holeAt(frame);
+    return Math.min(frame, holes[i]?.[0] ?? frame) - before[i];
+  };
+  const begunIn = (frame: number): boolean => (holes[holeAt(frame)]?.[0] ?? Infinity) <= frame;
+  const alone = (c: Clip): boolean => c.type === 'audio' && !c.linkId && !cut.has(c.id);
+  const seen = Math.ceil(LEAST_SEEN * fpsOf(p.settings));
+  const film = Object.values(p.clips).reduce((end, c) => (alone(c) ? end : Math.max(end, clipEnd(c))), 0);
+
+  for (const track of Object.values(p.tracks)) {
+    if (track.locked || leave.has(track.id)) continue;
+    const list = clipsOnTrack(p, track.id);
+    list.forEach((c, i) => {
+      const end = clipEnd(c);
+      if (end <= holes[0][0]) return;
+      if (cut.has(c.id)) {
+        const first = holeAt(c.start);
+        const own: Span[] = [];
+        for (let h = first; h < holes.length && holes[h][0] < end; h++) own.push(holes[h] as Span);
+        const edits = carve(p, c, own, cuts);
+        for (const e of edits) {
+          if (e.op === 'updateClip') e.patch.start = went(e.patch.start ?? c.start);
+          if (e.op === 'addClip') e.clip.start = went(e.clip.start);
+        }
+        const start = went(c.start);
+        if (!edits.length && start !== c.start) edits.push({ op: 'updateClip', id: c.id, patch: { start } });
+        out.edits.push(...edits);
+        return;
+      }
+      // Where a hole parts the beginnings of a picture and its sound, the later one keeps its distance.
+      const lead = c.linkId ? Math.min(...linkedIds(p, c.id).map((id) => p.clips[id].start)) : c.start;
+      const start = c.start + went(lead) - lead;
+      const next = i + 1 < list.length ? went(list[i + 1].start) : Infinity;
+      let to = went(end);
+      // With the film, unless it was on longer, or nothing else would be left of it.
+      const most = end > film || to <= start ? Infinity : went(film);
+      if (alone(c) || begunIn(lead)) to = Math.max(to, Math.min(start + c.duration, most));
+      to = Math.max(to, start + Math.min(c.duration, seen));
+      to = Math.min(to, next);
+      if (to <= start) {
+        out.gone.push(c.id);
+        out.edits.push({ op: 'removeClip', id: c.id });
+        return;
+      }
+      const patch: Partial<Clip> =
+        to - start === c.duration ? {} : retime(c, c.start, c.start + to - start, p);
+      if (patch.duration !== undefined) out.shortened.push(c.id);
+      if (start !== c.start || patch.duration !== undefined) patch.start = start;
+      if (Object.keys(patch).length) out.edits.push({ op: 'updateClip', id: c.id, patch });
+    });
+  }
+  out.edits = relinked(p, out.edits, cuts);
+  return out;
+}
+
 // ──────────────────────────────────────────────────────────────── ripple ──
 //
 // A ripple takes time out of the sequence (or puts it in) and moves what comes after. Every track

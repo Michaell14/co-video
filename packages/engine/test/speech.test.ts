@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WrappedAudioBuffer } from 'mediabunny';
-import { voice } from '../../core/test/signals';
+import { add, filtered, noise, scaled, voice } from '../../core/test/signals';
 import { SpeechFinder } from '../src/audio/speech';
 import { Sound } from '../src/audio/sound';
 import type { MediaLibrary } from '../src/media/library';
@@ -216,6 +216,38 @@ describe('listening for somebody who speaks', () => {
     finder.dispose();
     await other;
     expect(finder.of('a')).toBeNull();
+  });
+
+  it('knows what belongs to the words besides, by the seconds of the file, and which file it could not hear', async () => {
+    // A breath before the second word, seven seconds behind a gap in which there are no packets.
+    const air = scaled(filtered(noise(4 * RATE, 3, 1), 'high', 1500, RATE), 0.006);
+    const breath = air.map((v, i) => (i > 1.6 * RATE && i < 1.95 * RATE ? v : 0));
+    files.a = {
+      parts: [
+        { at: 0, x: talk(3, [[1, 2]]) },
+        { at: 20, x: add(talk(4, [[2, 3]]), breath) },
+      ],
+    };
+    const finder = new SpeechFinder(library);
+    expect(finder.talk('a')).toBeNull();
+    await finder.ready(['a']);
+    expect(read).toEqual(['a']);
+    expectSpans(finder.of('a'), [
+      [1, 2],
+      [22, 23],
+    ]);
+    expectSpans(finder.talk('a'), [
+      [1, 2],
+      [21.6, 23],
+    ]);
+    expect(finder.unheard('a')).toBe(false);
+    // An export asks one that asks another.
+    expect(new SpeechFinder(library, finder).talk('a')).toBe(finder.talk('a'));
+    files.quiet = 'silent';
+    await finder.ready(['gone', 'quiet']);
+    for (const id of ['gone', 'quiet']) expect(finder.talk(id)).toEqual([]);
+    expect(finder.unheard('gone')).toBe(true);
+    expect(finder.unheard('quiet')).toBe(false);
   });
 
   it('takes from another what that one knows, and does not have it listen', async () => {
