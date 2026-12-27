@@ -61,8 +61,12 @@ export function drawLane(
   for (const [i, clip] of clips.entries()) {
     if (isBar(clip, ppf) && !marks.built.has(clip.id)) continue;
     if (clip.type !== 'video' && clip.type !== 'image' && clip.type !== 'audio') continue;
-    const x0 = clip.start * ppf - scrollX;
-    const w = clip.duration * ppf;
+    const { start, duration } = clip;
+    const x0 = start * ppf - scrollX;
+    // The same box as the clip's element, so the picture ends where its outline does. That of the
+    // shortest clips is wider than the time they last.
+    const boxW = clipWidth(duration, ppf);
+    const w = Math.max(boxW, duration * ppf);
     if (x0 + w < left || x0 > right) continue;
     const color = clipColor(clip);
     const asset = clip.assetId ? project.assets[clip.assetId] : undefined;
@@ -70,8 +74,6 @@ export function drawLane(
     const visL = Math.max(left, x0);
     const visR = Math.min(right, x0 + w);
 
-    // The same box as the clip's element, so the picture ends where its outline does.
-    const boxW = clipWidth(clip.duration, ppf);
     const radius = boxW < NARROW_W ? theme.narrowClipRadius : theme.clipRadius;
     ctx.save();
     ctx.beginPath();

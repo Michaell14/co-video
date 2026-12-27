@@ -243,6 +243,26 @@ describe('a lane that is painted', () => {
     expect(cleared(on)).toEqual([[0, 1000]]);
   });
 
+  it('is painted with a sliver that has an element as far as that reaches', () => {
+    // Half a pixel of time, which is drawn two pixels wide: from 100 to 102.
+    const thin = applyEdits(project, [
+      clip('thin', 'video', 'v1', 1000, { assetId: 'one', duration: 5 }),
+      clip('beside', 'video', 'v1', 1095, { assetId: 'two', duration: 40 }),
+    ]);
+    const marks = { ...was.marks, built: new Set(['thin']) };
+    const on = stage();
+    const painter = new LanePainter(new TimelineMedia(async () => null));
+    painter.paint(on.canvas, picture(thin, 'v1', { ppf: 0.1, marks }));
+    on.drawn.length = 0;
+    painter.paint(
+      on.canvas,
+      picture(thin, 'v1', { ppf: 0.1, marks: { ...marks, selected: new Set(['beside']) } }),
+    );
+    // The bar beside it is painted anew from the middle of the sliver on.
+    expect(cleared(on)).toEqual([[101, 121]]);
+    expect(on.of('roundRect').map((d) => d.args[0])).toEqual([100]);
+  });
+
   it('is painted on whole pixels of the screen', () => {
     vi.stubGlobal('window', { devicePixelRatio: 1.5 });
     const on = stage();
