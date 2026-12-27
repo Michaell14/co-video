@@ -550,13 +550,23 @@ export class Room {
     this.scheduleUnload();
   }
 
-  private scheduleUnload(): void {
+  /** Have the room unloaded once it has been idle for a while. */
+  scheduleUnload(): void {
     if (this.closed || !this.idle || this.idleTimer) return;
     this.idleTimer = setTimeout(() => {
       this.idleTimer = undefined;
-      this.manager.unload(this);
+      void this.manager.unload(this);
     }, this.opts.roomIdleMs);
     this.idleTimer.unref();
+  }
+
+  /** Write what is not written yet. Resolves to whether the disk has every change after that. */
+  save(): Promise<boolean> {
+    return this.store.flush().then(
+      () => true,
+      // A snapshot that cannot be written is no loss while the log has everything.
+      () => !this.store.hasUnwritten,
+    );
   }
 
   /** The document as a version stores it, and a note that this state is now captured by one. */
@@ -1272,10 +1282,7 @@ export class RoomManager {
     } finally {
       room.release();
     }
-    if (!wasLoaded) {
-      this.unload(room);
-      await this.closing.get(key);
-    }
+    if (!wasLoaded) await this.unload(room);
     return result;
   }
 
@@ -1323,17 +1330,29 @@ export class RoomManager {
     );
   }
 
-  /** Called by a room's idle timer: persist it and drop it from memory, unless it got busy again. */
-  unload(room: Room): void {
+  /**
+   * Called by a room's idle timer: persist it and drop it from memory, unless it got busy again.
+   * A room whose changes cannot be written, because the disk is full, stays where the only copy
+   * of them is. Whoever joins finds it as it was left, the store goes on trying, and so does this.
+   */
+  async unload(room: Room): Promise<void> {
     if (!room.idle || room.closed) return;
     const key = `${room.projectId}/${room.kind}`;
-    this.rooms.delete(key);
-    const done = this.finish(key, room)
-      .catch((err: unknown) => console.error(`[tandem] could not persist ${key}:`, err))
-      .finally(() => {
-        if (this.closing.get(key) === done) this.closing.delete(key);
-      });
-    this.closing.set(key, done);
+    if (!(await room.save())) {
+      room.scheduleUnload();
+      return;
+    }
+    // Somebody may have come while that was written, or the server be ending by now.
+    if (room.idle && !room.closed) {
+      this.rooms.delete(key);
+      const done = this.finish(key, room)
+        .catch((err: unknown) => console.error(`[tandem] could not persist ${key}:`, err))
+        .finally(() => {
+          if (this.closing.get(key) === done) this.closing.delete(key);
+        });
+      this.closing.set(key, done);
+    }
+    await this.closing.get(key);
   }
 
   /** Write a room's last state, and remember whether that worked. */

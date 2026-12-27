@@ -247,6 +247,9 @@ to a temp file, fsynced and renamed into place, then the log is emptied. Loading
 replays the log; a torn last record (crash mid-write) is detected by length/checksum and cut off. Because
 Yjs updates are idempotent, a crash between "snapshot renamed" and "log emptied" is harmless. A snapshot
 that cannot be decoded is never overwritten — the room refuses to load instead.
+Changes that cannot be written, because the disk is full, are kept in memory and tried again every second.
+Their document is not unloaded before they are on disk, also when nobody is connected to it any more; only
+the end of the server gives them up.
 
 **Versions.** `POST …/versions` stores the current project document. In addition an `auto: true` version
 named "Auto-save" is taken every `AUTO_SNAPSHOT_MS` while the document has changed since the last version

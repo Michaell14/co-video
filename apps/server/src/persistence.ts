@@ -27,6 +27,8 @@ const RECORD_HEADER_BYTES = 8;
 const FLUSH_DELAY_MS = 100;
 /** Back-off before retrying after a failed write (disk full, I/O error). */
 const RETRY_DELAY_MS = 1000;
+/** How often a write that fails again and again is reported. */
+const REPORT_AGAIN_MS = 10 * 60 * 1000;
 /** Compact once the log is larger than this. */
 export const COMPACT_LOG_BYTES = 1024 * 1024;
 
@@ -170,6 +172,8 @@ export class DocStore {
   /** Told each time updates could not be written. They are kept, and tried again before long. */
   onFailure: ((err: unknown) => void) | undefined;
   private timer: NodeJS.Timeout | undefined;
+  /** When a failed write was last reported. Forgotten once a write succeeds. */
+  private reportedAt = -Infinity;
   /** All disk work runs through this chain, one operation at a time. */
   private chain: Promise<void> = Promise.resolve();
   private closed = false;
@@ -298,6 +302,11 @@ export class DocStore {
     this.schedule(FLUSH_DELAY_MS);
   }
 
+  /** Whether an update was handed over that is not on disk yet. */
+  get hasUnwritten(): boolean {
+    return this.pending.length > 0;
+  }
+
   /** Write everything queued so far. Resolves once it is on disk. */
   flush(): Promise<void> {
     if (this.closed) return this.chain;
@@ -356,12 +365,23 @@ export class DocStore {
     if (this.timer || this.closed) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      this.flush().catch((err: unknown) => {
-        console.error(`[tandem] could not persist updates for ${this.snapshotPath}:`, err);
-        // The updates are still queued (see appendPending); try again shortly.
-        this.schedule(RETRY_DELAY_MS);
-        this.onFailure?.(err);
-      });
+      this.flush().then(
+        () => {
+          this.reportedAt = -Infinity;
+        },
+        (err: unknown) => {
+          // Tried every second for as long as it takes, which can be days, and the disk that is
+          // full may be the one the log of the server goes to.
+          const now = performance.now();
+          if (now - this.reportedAt >= REPORT_AGAIN_MS) {
+            this.reportedAt = now;
+            console.error(`[tandem] could not persist updates for ${this.snapshotPath}, still trying:`, err);
+          }
+          // The updates are still queued (see appendPending); try again shortly.
+          this.schedule(RETRY_DELAY_MS);
+          this.onFailure?.(err);
+        },
+      );
     }, delayMs);
   }
 
