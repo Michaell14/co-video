@@ -237,6 +237,7 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
                     <Button
                       size="sm"
                       icon={<RotateCcw />}
+                      aria-label={`Restore “${v.name}”`}
                       busy={restoring === v.id}
                       disabled={saving || deleting !== null || (restoring !== null && restoring !== v.id)}
                       onClick={() => void restore(v)}

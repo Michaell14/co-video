@@ -710,6 +710,8 @@ test.describe('deleting a version', () => {
 
     // Tab reaches each row's Restore and then its Delete.
     const remove = (title: string): Locator => versions.getByRole('button', { name: `Delete “${title}”` });
+    // Each button says which version it is about.
+    await expect(versions.getByRole('button', { name: 'Restore “Second”' })).toBeVisible();
     await page.keyboard.press('Tab');
     await expect(versions.getByRole('button', { name: 'Save version' })).toBeFocused();
     for (let i = 0; i < 4; i++) await page.keyboard.press('Tab');
