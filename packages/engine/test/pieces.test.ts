@@ -447,6 +447,44 @@ describe('one after the other', () => {
     expect(sources()).toHaveLength(after);
   });
 
+  it('is never two at once, also where it goes over to a hand that rests or moves', async () => {
+    for (const rests of [true, false]) {
+      const { ctx, pieces, sources } = rig();
+      ctx.currentTime = 1;
+      pieces.run(5, 1.01, 1);
+      await pass(ctx, 0.2);
+      const was = sources();
+      expect(was.some((n) => loud(n, 1.19) === 1)).toBe(true);
+      pieces.chase((t) => (rests ? null : t), false);
+      await pass(ctx, 0.3);
+      const then = sources().slice(was.length);
+      expect(then.length > 0).toBe(!rests);
+      // Whatever of it still fades has gone by the time that the first piece is there in full.
+      const still = (t: number) => was.filter((n) => t < n.stopsAt && loud(n, t) > 0);
+      for (let t = 1.24; t < 1.5; t += 0.001) expect(still(t)).toEqual([]);
+    }
+  });
+
+  it('is nothing any more of a hand that was let go of while it was being drawn', async () => {
+    const { ctx, pieces, sources } = rig();
+    work = () => new Promise((resolve) => setTimeout(resolve, 50));
+    pieces.chase((t) => t, false);
+    await pass(ctx, 0.03);
+    expect(pieces.renders).toBe(1);
+    pieces.stop();
+    await pass(ctx, 0.5);
+    expect(sources()).toHaveLength(0);
+  });
+
+  it('is nothing of a stretch that was over before it was drawn', async () => {
+    const { ctx, pieces, sources } = rig();
+    work = () => new Promise((resolve) => setTimeout(resolve, 100));
+    pieces.run(1, 0, 1, 1.05);
+    await pass(ctx, 0.5);
+    expect(pieces.renders).toBe(1);
+    expect(sources()).toHaveLength(0);
+  });
+
   it('begins anew when the mix has changed, and only then', async () => {
     const { ctx, pieces, sources } = rig();
     ctx.currentTime = 1;
@@ -473,6 +511,16 @@ describe('one after the other', () => {
     pieces.setProject(film(-3));
     await pass(ctx, 0.5);
     expect(pieces.renders).toBe(at);
+  });
+
+  it('is not heard again of a step that is over, whatever becomes of the mix', async () => {
+    const { ctx, pieces, sources } = rig();
+    pieces.once(1, 0.03);
+    await pass(ctx, 0.5);
+    expect([pieces.renders, sources().length]).toEqual([1, 1]);
+    pieces.setProject(film(-20));
+    await pass(ctx, 0.5);
+    expect([pieces.renders, sources().length]).toEqual([1, 1]);
   });
 
   it('does not keep what was being drawn of the mix as it was', async () => {
