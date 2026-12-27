@@ -1198,9 +1198,10 @@ finished mix a quarter of a second at a time with the export's own `renderAudioC
 pieces of it, so mute, effects, fades and music that goes down for speech are right without being
 known there. A block is drawn with a tenth of a second in front of it that is thrown away, or two
 tenths where a compressor is on, and with 5 ms more on either side, in which one fades into the next.
-Twelve are kept. One is drawn at a time, and one that nobody waits for any more is not begun: with an
-arrow held down on a heavy timeline fewer frames are heard, and none late. How a piece begins and ends
-is in its samples, and a gain behind it only ends it sooner. No `AudioRuns` is passed on: it is made
+Twelve are kept. One is drawn at a time, and one that nobody waits for any more is not begun, or is
+given up as soon as another one is waited for: with an arrow held down on a heavy timeline fewer
+frames are heard, and none late. How a piece begins and ends is in its samples, and a gain behind it
+only ends it sooner. No `AudioRuns` is passed on: it is made
 for chunks that follow each other and would decode everything between two places. A file that does not
 come within 300 ms is left out of the block, and that block is drawn again when it is there. An edit
 that is to be heard drops the blocks, and what goes on without a gap begins anew where it is.
