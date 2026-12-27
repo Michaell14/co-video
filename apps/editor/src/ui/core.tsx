@@ -291,13 +291,20 @@ export function tip(
     watchTip(anchor, arrived, why);
     // After the first tooltip, neighbours appear instantly: scanning a toolbar should feel fluid.
     const delay = now || tapped || performance.now() - lastTipAt < 400 ? 0 : 450;
-    tipTimer = setTimeout(() => {
+    const appear = () => {
+      // A menu grows to its size as it opens. Until it has, its entries do not reach as far as they
+      // will, and a tip beside one of them would lie over the menu.
+      if (anchor.closest('.popover')?.getAnimations().length) {
+        tipTimer = setTimeout(appear, 16);
+        return;
+      }
       tipShown = true;
       // Measured as the tip appears: the element may have been scrolled into view since the tip
       // was asked for.
       showTip({ text, keys, anchor: anchor.getBoundingClientRect(), place });
       if (tapped) tipTimer = setTimeout(hideTip, TAPPED_TIP_MS);
-    }, delay);
+    };
+    tipTimer = setTimeout(appear, delay);
   };
   const leave = () => {
     hideTip();

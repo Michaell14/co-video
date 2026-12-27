@@ -375,6 +375,12 @@ test('a submenu opens under a pointer that rests, and stays while the pointer is
 
 test('an entry that is off is reached, says why, and does nothing', async ({ page }) => {
   await stage(page);
+  // The menu takes longer to open than the tip waits, and has its size at the end only. A tip that
+  // follows another one waits for nothing, so this happens to whoever types quickly.
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty('--dur-2', '900ms');
+    document.documentElement.style.setProperty('--ease-out', 'steps(1, end)');
+  });
   await keyboardOn(page, 'title');
   await page.keyboard.press('Shift+F10');
   await page.keyboard.type('pas');
@@ -385,6 +391,8 @@ test('an entry that is off is reached, says why, and does nothing', async ({ pag
   const why = page.locator('.tooltip', { hasText: 'Nothing has been copied yet.' });
   await expect(why).toBeVisible();
   // Beside the menu, where it covers no entry.
+  for (const part of [why, page.locator('.popover')])
+    await part.evaluate((el) => Promise.all(el.getAnimations().map((entrance) => entrance.finished)));
   const [tip, menu] = [(await why.boundingBox())!, (await page.locator('.popover').boundingBox())!];
   expect(tip.x >= menu.x + menu.width || tip.x + tip.width <= menu.x).toBe(true);
   const before = await root(page);
