@@ -136,9 +136,11 @@
 .chip:active {
   transform: scale(0.97);
 }
-.chip:hover {
-  background: var(--bg-5);
-  color: var(--fg-1);
+@media (hover: hover) {
+  .chip:hover {
+    background: var(--bg-5);
+    color: var(--fg-1);
+  }
 }
 /* The fill alone is a shade away from the chips beside it: the line says which is chosen. */
 .chip[aria-pressed='true'] {
@@ -197,9 +199,11 @@
     box-shadow var(--dur-1) ease,
     transform var(--dur-hover) var(--ease-out);
 }
-:is(.asset, .compound):hover .asset__thumb {
-  outline-color: var(--line-3);
-  transform: translateY(-1px);
+@media (hover: hover) {
+  :is(.asset, .compound):hover .asset__thumb {
+    outline-color: var(--line-3);
+    transform: translateY(-1px);
+  }
 }
 /* The card has the keyboard: its picture shows it, and offers what a hover would. */
 :is(.asset, .compound):focus-visible {
@@ -294,6 +298,17 @@
   border-radius: var(--r-xs);
   background: var(--thumb-scrim);
   color: var(--fg-2);
+}
+/* Two labels leave no room beside the length: there it stands above them. */
+.asset__badges:has(.asset__hdr):has(.asset__proxy) .asset__used {
+  position: absolute;
+  bottom: 20px;
+}
+/* A compound clip has no labels. */
+.asset__thumb > .asset__used {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
 }
 .asset__used svg {
   width: 11px;
@@ -440,8 +455,10 @@
   letter-spacing: inherit;
   text-transform: inherit;
 }
-.pool__fold:hover {
-  color: var(--fg-1);
+@media (hover: hover) {
+  .pool__fold:hover {
+    color: var(--fg-1);
+  }
 }
 .pool__fold svg {
   width: 12px;
@@ -505,12 +522,14 @@
     box-shadow var(--dur-1) ease,
     transform var(--dur-hover) var(--ease-out);
 }
-.preset:hover,
-.shape:hover,
-.gen:hover {
-  background: var(--bg-4);
-  box-shadow: inset 0 0 0 1px var(--line-3);
-  transform: translateY(-1px);
+@media (hover: hover) {
+  .preset:hover,
+  .shape:hover,
+  .gen:hover {
+    background: var(--bg-4);
+    box-shadow: inset 0 0 0 1px var(--line-3);
+    transform: translateY(-1px);
+  }
 }
 .preset:active,
 .shape:active {
@@ -547,8 +566,10 @@
   place-items: center;
   color: var(--fg-2);
 }
-.shape:hover {
-  color: var(--fg-1);
+@media (hover: hover) {
+  .shape:hover {
+    color: var(--fg-1);
+  }
 }
 .shape svg {
   width: 20px;
@@ -608,9 +629,11 @@
     box-shadow var(--dur-1) ease,
     transform var(--dur-hover) var(--ease-out);
 }
-.fx:hover .fx__thumb {
-  outline-color: var(--line-3);
-  transform: translateY(-1px);
+@media (hover: hover) {
+  .fx:hover .fx__thumb {
+    outline-color: var(--line-3);
+    transform: translateY(-1px);
+  }
 }
 .fx:active .fx__thumb {
   transform: scale(0.97);

@@ -1,0 +1,137 @@
+/*
+ * What is different under a finger. `data-phone` stands at the page on a phone (`main.tsx`): a small
+ * screen that is touched, however its window is cut up. The editor's own rows are in `small.css`.
+ */
+
+/* The screen goes to its edges, and what is on it keeps clear of the camera when the phone lies on its
+   side. The strip at the bottom is left to whatever stands there. */
+#root {
+  padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+
+/* An iPhone zooms the page into a field whose letters are smaller than this. */
+[data-phone] :is(input, textarea, select):not([type='range'], [type='checkbox'], [type='color'], .tc) {
+  font-size: 16px;
+}
+
+/* Whatever opens at a button comes from below, where the thumb is, over the whole width. */
+.popover--sheet {
+  inset: auto 0 0 !important;
+  width: auto !important;
+  max-height: 70% !important;
+  padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+  animation-name: sheet-up;
+}
+@keyframes sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+/* What lies behind it is out of reach until it goes, and looks so. */
+.popover-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: rgba(4, 4, 6, 0.5);
+  animation: fade-in var(--dur-2) ease;
+}
+[data-phone] .menu-item {
+  height: 44px;
+  padding: 0 12px;
+  gap: 12px;
+  border-radius: var(--r-md);
+  font-size: var(--text-md);
+}
+[data-phone] .menu-item svg {
+  width: 17px;
+  height: 17px;
+}
+[data-phone] .menu-item__check {
+  width: 17px;
+}
+[data-phone] .menu-item .kbd-group,
+[data-phone] .menu-item > .kbd {
+  display: none;
+}
+[data-phone] .menu-label {
+  padding: 10px 12px 4px;
+}
+[data-phone] .menu-sep {
+  margin: 4px 12px;
+}
+[data-phone] .menu-swatches {
+  gap: 12px;
+  padding: 8px 12px 12px;
+}
+[data-phone] .menu-swatch {
+  width: 32px;
+  height: 32px;
+}
+[data-phone] [role='listbox'] [role='option'] {
+  min-height: 44px;
+}
+
+/* Fields and buttons in the panels and dialogs are as high as a finger is broad. */
+[data-phone] :is(.dock__body, .dialog, .guiderow) :is(.field, .select, .btn, .seg__item) {
+  min-height: 36px;
+}
+[data-phone] .slider {
+  height: 36px;
+  /* The panel is scrolled across it: the slider has what goes sideways. */
+  touch-action: pan-y;
+}
+[data-phone] .row__ctrl > .num:not(:only-child) {
+  flex-basis: 84px;
+}
+[data-phone] .switch::before {
+  width: 48px;
+  height: 40px;
+}
+[data-phone] .slider__thumb {
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+}
+[data-phone] .dock__body :is(.icon-btn, .icon-btn--sm) {
+  width: 34px;
+  height: 34px;
+}
+[data-phone] .dock__body .chip {
+  height: 32px;
+  padding: 0 12px;
+}
+[data-phone] .dock__body .panel__head :is(.chip, .btn) {
+  height: 28px;
+  min-height: 0;
+}
+[data-phone] .comment__actions button {
+  height: 36px;
+  padding: 0 6px;
+  font-size: var(--text-sm);
+}
+[data-phone] .dialog .btn {
+  padding: 0 16px;
+}
+
+/* What a mouse finds by coming near is always there. */
+@media (hover: none) {
+  :is(.asset, .compound) .asset__add {
+    width: 30px;
+    height: 30px;
+    opacity: 1;
+    transform: none;
+  }
+  .asset__add svg {
+    width: 17px;
+    height: 17px;
+  }
+}
+/* The place around a small button that counts as the button. */
+@media (pointer: coarse) {
+  :is(.hit, .icon-btn--sm):not(.kf)::before {
+    width: max(100%, 40px);
+    height: max(100%, 40px);
+  }
+}

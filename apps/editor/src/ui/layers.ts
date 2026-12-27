@@ -158,6 +158,7 @@ export function isTextEntry(target: EventTarget | null): boolean {
 }
 
 let pointer = false;
+let kind = '';
 
 /**
  * Whether the person is working from the keyboard: their last press was not one of the pointer.
@@ -167,6 +168,12 @@ let pointer = false;
 export function usingKeyboard(): boolean {
   return !pointer;
 }
+
+/**
+ * What the last pointer was: `touch` for a finger, `mouse` or `pen`. A browser makes events of a mouse
+ * after a touch, and when the window changes under a pointer, and a mouse that is there moves as well.
+ */
+export const lastPointer = (): string => kind;
 
 /**
  * Hand the keyboard on from a control whose own action takes it out of the page: Close with its
@@ -249,7 +256,22 @@ if (typeof window !== 'undefined') {
     true,
   );
   window.addEventListener('keyup', (e) => keyUp(name(e)), true);
-  window.addEventListener('pointerdown', () => (pointer = true), true);
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      pointer = true;
+      kind = e.pointerType;
+    },
+    true,
+  );
+  window.addEventListener(
+    'pointermove',
+    (e) => {
+      // Not one the browser makes up: a mouse that is moved goes somewhere.
+      if (e.pointerType !== 'touch' && (e.movementX || e.movementY)) kind = e.pointerType;
+    },
+    { capture: true, passive: true },
+  );
   // Keys let go while another window has the keyboard are never reported.
   window.addEventListener('blur', () => {
     down.clear();
@@ -406,8 +428,8 @@ export interface NoticePlace {
 
 /**
  * Where the passing notices go, as large as `size` all together, so that they lie on none of the
- * things in `keep`: an open dialog, the command palette, the report of an import. They belong at the
- * lower edge, in the middle. Else they go beside what is there, else above it, and where there is no
+ * things in `keep`: an open dialog, the command palette, the report of an import, and in a small window
+ * the tabs and the transport at its lower edge. They belong at the lower edge, in the middle. Else they go beside what is there, else above it, and where there is no
  * room at all the things move down a little and leave it at the top (`takes`).
  */
 export function placeNotices(
@@ -436,9 +458,12 @@ export function placeNotices(
     return { centre, bottom: NOTICE_EDGE, maxWidth: Math.max(before, after) };
   }
 
-  const top = Math.min(...keep.map((box) => box.top));
-  if (top - NOTICE_GAP - size.height >= NOTICE_GAP)
-    return { centre: middle, bottom: viewport.height - top + NOTICE_GAP };
+  // Over the lowest of them that has the room above it.
+  for (const { top } of [...keep].sort((a, b) => b.top - a.top)) {
+    const at = top - NOTICE_GAP - size.height;
+    if (at >= NOTICE_GAP && free(middle, size.width, at))
+      return { centre: middle, bottom: viewport.height - top + NOTICE_GAP };
+  }
   return { centre: middle, top: NOTICE_GAP, takes: size.height + 2 * NOTICE_GAP };
 }
 
@@ -447,11 +472,11 @@ const watching = new Set<() => void>();
 const keptChanged = () => watching.forEach((fn) => fn());
 let resized: ResizeObserver | null = null;
 
-/** Passing notices do not lie on this element for as long as it is in the page. */
-export function useKeepClear(ref: RefObject<HTMLElement | null>): void {
+/** Passing notices do not lie on this element for as long as it is in the page, and `on`. */
+export function useKeepClear(ref: RefObject<HTMLElement | null>, on = true): void {
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || !on) return;
     resized ??= new ResizeObserver(keptChanged);
     resized.observe(el);
     kept.add(el);
@@ -461,7 +486,7 @@ export function useKeepClear(ref: RefObject<HTMLElement | null>): void {
       kept.delete(el);
       keptChanged();
     };
-  }, [ref]);
+  }, [ref, on]);
 }
 
 /** Hear when what notices must not lie on comes, goes, or takes another size. */

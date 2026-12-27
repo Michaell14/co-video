@@ -36,6 +36,7 @@ import { confirm } from '../../ui/confirm';
 import { Button, cx, tip, toast } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { usePlace } from '../editor/places';
+import { isPhone } from '../share/device';
 import { TO_MAIN } from '../timeline/crumbTrail';
 import { draftComment, draftReply, draftsOf, useDrafts, type ReplyDraft } from './drafts';
 import { namesIn } from './people';
@@ -476,6 +477,11 @@ const CommentCard = memo(function CommentCard({
         }),
     );
   };
+  const goThere = () => {
+    // Whoever watches on a phone wants to look at what is meant, which would play on.
+    if (isPhone()) session.player?.pause();
+    cmd.seekMain(c.frame);
+  };
   return (
     <div
       className={cx('comment', c.resolved && 'comment--resolved')}
@@ -496,15 +502,14 @@ const CommentCard = memo(function CommentCard({
             <CircleCheck />
           </span>
         )}
-        <button
-          className="comment__tc mono"
-          onClick={() => cmd.seekMain(c.frame)}
-          {...tip('Jump to this moment')}
-        >
+        <button className="comment__tc mono" onClick={goThere} {...tip('Jump to this moment')}>
           {tc}
         </button>
       </div>
-      <div className="comment__text">{c.text}</div>
+      {/* On a phone the time is small, and the text goes there as well. The time is what is read out. */}
+      <div className="comment__text" onClick={isPhone() ? goThere : undefined}>
+        {c.text}
+      </div>
       {c.replies.map((r) => (
         <div key={r.id} className="comment__reply">
           <CornerDownRight />

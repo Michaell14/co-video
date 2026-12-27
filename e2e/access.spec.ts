@@ -565,9 +565,9 @@ test.describe('the keyboard', () => {
     await onto(inspector);
     await size(700, 900);
     await kept('column');
-    // On a phone the panel is a tab among others, and the timeline is the one that is open.
+    // In a very small window its panel is a tab among others, and the keyboard is on that tab still.
     await size(390, 844);
-    await kept('column', /^Timeline$/);
+    await kept('column', /^Inspector$/);
     await onto(page.getByRole('option', { name: /^Edit in tandem/ }));
     await setUI(page, { dockFolded: true });
     await drawn(page);

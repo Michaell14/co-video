@@ -2,7 +2,6 @@ import { History, RotateCcw, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { canEdit, initials, USER_COLORS, type VersionInfo } from '@tandem/core';
 
-import { isHosted } from '../../session/api';
 import { useServerName, useSession, useSessionMeta } from '../../session/hooks';
 import { typedName } from '../../session/registry';
 import { cannotReach, whyFailed } from '../../session/serverName';
@@ -182,10 +181,10 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
       {!meta.shared ? (
         <div className="share__state">
           <History />
-          <b>Versions live on {where.full}</b>
+          <b>Versions are kept of a shared project</b>
           <p>
-            {isHosted() ? 'Share' : 'Publish'} this project to get named versions and automatic snapshots.
-            Meanwhile, “Save project file” in the menu makes a portable backup.
+            Once this project is shared, you can save versions of it by name, and one is saved by itself now
+            and then. Until then, “Save project file” in the menu keeps a copy.
           </p>
         </div>
       ) : (
@@ -336,8 +335,8 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
           ))}
         </div>
         <p className="form__hint" style={{ margin: 0 }}>
-          This is how collaborators see your cursor, playhead and comments. It is stored in this browser only
-          — there are no accounts.
+          The others see this name and colour at your cursor, your playhead and your comments. It is kept in
+          this browser only: there are no accounts.
         </p>
       </div>
     </Dialog>

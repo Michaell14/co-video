@@ -36,6 +36,11 @@ export interface Arrangement {
 export const GAP = 6;
 export const TOP_BAR = 46;
 export const TRANSPORT = 44;
+/**
+ * The same where there is room for one panel at a time. A finger is broader than a mouse, and with so
+ * little room nothing is spent on gaps between the panels. `small.css` has these numbers as well.
+ */
+export const SMALL = { bar: { one: 48, beside: 44 }, transport: 52, column: 320 } as const;
 /** Space kept free around the picture. */
 export const FIT_PAD = 10;
 /** Narrower than this the picture and one panel stand side by side, and the timeline under them. */
@@ -136,9 +141,11 @@ export const headerLimits = (width: number): Range => [
   HEADER_LIMITS[0],
   Math.max(HEADER_LIMITS[0], Math.min(HEADER_LIMITS[1], Math.round(HEADER_MOST * width))),
 ];
+/** On a phone it has room for `V1` and what the track is set to. */
+const HEADER_ON_A_PHONE = 48;
 /** The width of that column: the one that was `set` for it, or the one that suits the window. */
-export const headerWidth = (width: number, set: number | null): number =>
-  px(set ?? (width >= HEADER_WIDE_FROM ? 184 : 148), headerLimits(width));
+export const headerWidth = (width: number, set: number | null, phone = false): number =>
+  phone ? HEADER_ON_A_PHONE : px(set ?? (width >= HEADER_WIDE_FROM ? 184 : 148), headerLimits(width));
 
 /** Whether an upright film stands elsewhere when it is given the whole height of this window. */
 export const canBeWhole = (win: Size, film: Size, phone: boolean): boolean =>
@@ -161,19 +168,19 @@ export function arrange(
   const aspect = film.width / film.height;
   const none: Range = [0, 0];
   if (form === 'one' || form === 'beside') {
-    const right = form === 'one' ? 0 : Math.round(Math.min(320, 0.55 * W));
+    const right = form === 'one' ? 0 : Math.round(Math.min(SMALL.column, 0.55 * W));
     const pad = phone ? 0 : 2 * FIT_PAD;
-    const picture = Math.min(OVER_PANEL * H, (W - 2 * GAP - pad) / aspect);
+    const picture = Math.min(OVER_PANEL * H, (W - pad) / aspect);
     // With a keyboard on the screen what is being written has to be in view. The picture gives way
     // to it, and goes altogether before it is too small to say anything.
-    const left = H - TOP_BAR - 2 * GAP - pad - TRANSPORT - WRITING;
+    const left = H - SMALL.bar.one - pad - SMALL.transport - WRITING;
     const high = H < whole.height ? Math.min(picture, left) : picture;
     const viewer =
       form === 'beside'
-        ? W - 3 * GAP - right
+        ? W - right
         : high < Math.min(picture, WRITING_PICTURE)
           ? 0
-          : Math.round(high + pad + TRANSPORT);
+          : Math.round(high + pad + SMALL.transport);
     const limits = { left: none, right: none, viewer: none, timeline: none };
     return { form, stands, left: 0, right, viewer, timeline: 0, limits };
   }

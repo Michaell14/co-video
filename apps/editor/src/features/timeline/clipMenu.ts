@@ -254,7 +254,12 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
     edit({ label: 'Attributes', items: () => attributes(c, edit) }),
     'separator',
     edit({ label: 'Split at playhead', keys: 'mod+b', onSelect: cmd.split }),
-    edit({ label: 'Extend edit to playhead', keys: shortcutOf('extend-edit'), onSelect: cmd.extendEdit }),
+    edit({
+      label: 'Extend edit to playhead',
+      keys: shortcutOf('extend-edit'),
+      wide: true,
+      onSelect: cmd.extendEdit,
+    }),
     edit({ label: 'Delete', keys: 'delete', onSelect: () => cmd.delete(false) }),
     edit({ label: 'Ripple delete', keys: 'shift+delete', onSelect: () => cmd.delete(true) }),
     'separator',
@@ -324,7 +329,7 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
     overlappingClips(p).has(id) &&
       edit({ label: 'Move to a free track', onSelect: () => commit(separateClips(p, [id])) }),
     'separator',
-    { label: 'Find and mark', items: () => find(p, c) },
+    { label: 'Find and mark', wide: true, items: () => find(p, c) },
     edit({ label: 'Label', items: () => labels(c) }),
   ];
 }

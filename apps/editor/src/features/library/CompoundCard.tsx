@@ -1,5 +1,5 @@
 /** A compound clip in the media pool: a card like that of a file, opened instead of played. */
-import { CopyPlus, FolderOpen, Pencil, Plus, SquareStack, Trash2 } from 'lucide-react';
+import { Check, CopyPlus, FolderOpen, Pencil, Plus, SquareStack, Trash2 } from 'lucide-react';
 import { memo } from 'react';
 import { formatClock, framesToSeconds, sequenceSpan, type Clip, type ID } from '@tandem/core';
 import { useProject, useSession, useSessionMeta } from '../../session/hooks';
@@ -143,7 +143,12 @@ export const CompoundCard = memo(function CompoundCard({
               <Plus />
             </button>
           )}
-          {uses > 0 && <span className="asset__used" />}
+          {/* How often it is used is read out with what stands under the picture. */}
+          {uses > 0 && (
+            <span className="asset__used" aria-hidden>
+              <Check />
+            </span>
+          )}
         </div>
         <div className="asset__name" title={name}>
           <SquareStack aria-hidden />

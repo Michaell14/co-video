@@ -4,12 +4,17 @@ import '@tandem/design/tokens.css';
 import './styles/base.css';
 import './styles/ui.css';
 import './styles/app.css';
+import './styles/touch.css';
 import './fonts';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { isPhone } from './features/share/device';
 // After the sheets that the pages bring along.
 import './styles/contrast.css';
+
+// The style sheets give a finger more room than a mouse.
+document.documentElement.toggleAttribute('data-phone', isPhone());
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

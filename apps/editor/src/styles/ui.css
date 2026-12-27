@@ -20,8 +20,10 @@
     box-shadow var(--dur-1) ease,
     opacity var(--dur-1) ease;
 }
-.btn:hover {
-  background: var(--bg-5);
+@media (hover: hover) {
+  .btn:hover {
+    background: var(--bg-5);
+  }
 }
 .btn:active {
   transform: scale(0.97);
@@ -52,8 +54,10 @@
   font-weight: 600;
   box-shadow: none;
 }
-.btn--primary:hover {
-  background: var(--accent-hover);
+@media (hover: hover) {
+  .btn--primary:hover {
+    background: var(--accent-hover);
+  }
 }
 .btn--primary:active {
   background: var(--accent-press);
@@ -63,15 +67,19 @@
   box-shadow: none;
   color: var(--fg-2);
 }
-.btn--ghost:hover {
-  background: var(--bg-4);
-  color: var(--fg-1);
+@media (hover: hover) {
+  .btn--ghost:hover {
+    background: var(--bg-4);
+    color: var(--fg-1);
+  }
 }
 .btn--danger {
   color: var(--red);
 }
-.btn--danger:hover {
-  background: var(--red-soft);
+@media (hover: hover) {
+  .btn--danger:hover {
+    background: var(--red-soft);
+  }
 }
 .btn--lg {
   height: 36px;
@@ -145,9 +153,11 @@
   height: 16px;
   stroke-width: 1.75;
 }
-.icon-btn:hover {
-  background: var(--bg-4);
-  color: var(--fg-1);
+@media (hover: hover) {
+  .icon-btn:hover {
+    background: var(--bg-4);
+    color: var(--fg-1);
+  }
 }
 .icon-btn:active {
   transform: scale(0.92);
@@ -160,8 +170,10 @@
   color: var(--accent);
   background: var(--accent-soft);
 }
-.icon-btn[data-active='true']:hover {
-  color: var(--accent-hover);
+@media (hover: hover) {
+  .icon-btn[data-active='true']:hover {
+    color: var(--accent-hover);
+  }
 }
 .icon-btn--sm {
   width: 22px;
@@ -484,8 +496,10 @@
   text-align: left;
   transition: background var(--dur-1) ease;
 }
-.select:hover {
-  background: var(--bg-4);
+@media (hover: hover) {
+  .select:hover {
+    background: var(--bg-4);
+  }
 }
 .select:focus-visible {
   box-shadow:
@@ -594,8 +608,10 @@
 .seg__item:active {
   transform: scale(0.97);
 }
-.seg__item:hover {
-  color: var(--fg-2);
+@media (hover: hover) {
+  .seg__item:hover {
+    color: var(--fg-2);
+  }
 }
 .seg__item[aria-pressed='true'] {
   color: var(--fg-1);

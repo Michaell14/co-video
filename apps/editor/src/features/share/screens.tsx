@@ -6,7 +6,8 @@ import { TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { navigate } from '../../App';
 import type { Route } from '../../session/links';
-import { Button, toast } from '../../ui/core';
+import { registry } from '../../session/registry';
+import { Button } from '../../ui/core';
 import { copyText } from './copy';
 import { browserHere, canEditHere, isPhone } from './device';
 import { Screen } from './parts';
@@ -30,14 +31,14 @@ export function SharedScreen() {
 const copyLink = (): void => void copyText(location.href, 'Link copied');
 
 /** Hand an address on to another device of the same person: the phone knows how, or it is copied. */
-async function sendToMyself(url: string): Promise<void> {
-  if (!navigator.share) return void copyText(url, 'Link copied. Send it to yourself.');
+export async function sendToMyself(url: string): Promise<void> {
+  const copy = (): void => void copyText(url, 'Link copied. Send it to yourself.');
+  if (!navigator.share) return copy();
   try {
     await navigator.share({ url });
   } catch (err) {
     // Closing the phone's own sheet is an answer too.
-    if (!(err instanceof DOMException && err.name === 'AbortError'))
-      toast('This phone could not pass the link on. Copy it instead.', 'error');
+    if (!(err instanceof DOMException && err.name === 'AbortError')) copy();
   }
 }
 
@@ -63,6 +64,12 @@ function useLookAnyway(): [boolean, () => void] {
   return [anyway, look];
 }
 
+/** Whether a phone has something to show there: what somebody has sent it a link to, or has been here before. */
+function opensOnPhone(route: Route): boolean {
+  if (route.screen === 'project') return !!route.token || !!registry.get(route.projectId);
+  return route.screen === 'home' && registry.list().length > 0;
+}
+
 /**
  * What stands in the way of the screen a route asks for on this device, or `null`. Nothing has been
  * opened or asked for by then, and the address keeps its key: a link can be handed on as it came.
@@ -72,6 +79,8 @@ export function useInTheWay(route: Route): React.ReactNode {
   const [phone] = useState(isPhone);
   const [able] = useState(canEditHere);
   if (anyway || (!phone && able)) return null;
+  // A phone is for watching, comments and plain cuts, in a project that there is.
+  if (phone && able && opensOnPhone(route)) return null;
   if (!phone)
     return (
       <Screen at="browser" title="This browser cannot edit video">
@@ -95,8 +104,8 @@ export function useInTheWay(route: Route): React.ReactNode {
     return (
       <Screen at="phone-project" title="Open this on a computer">
         <p className="steps__text">
-          {route.by ?? 'Someone'} shared a video project with you. Tandem is made for a wide screen and a
-          mouse. On the computer there is nothing to install and no account.
+          {route.by ?? 'Someone'} shared a video project with you. This browser cannot show it. Open the link
+          in Chrome on this phone, or on a computer.
         </p>
         <div className="sharing__actions sharing__actions--stacked">
           <Button variant="primary" size="lg" onClick={() => void sendToMyself(location.href)}>
@@ -106,7 +115,6 @@ export function useInTheWay(route: Route): React.ReactNode {
             Copy the link
           </Button>
         </div>
-        <p className="screen__small">Open it in Chrome, Edge or Brave.</p>
         <p className="screen__small">
           <button type="button" className="link" onClick={look}>
             Look at it here anyway

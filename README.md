@@ -111,9 +111,9 @@ at the same time.
 
 ### Editing
 
-- Unlimited video and audio tracks; clips are **resolution independent**, so a project can switch
-  between 1080p, 4K, 8K or vertical without redoing anything. A change of frame rate re-times the
-  whole edit, and clips, keyframes, markers and comments keep their place in real time
+- Unlimited video and audio tracks. The size and the shape of the film can be changed at any time,
+  between 1080p, 4K, 8K or vertical: the cuts stay where they are, and the clips are fitted to the new
+  picture. A change of frame rate re-times the whole edit, and clips, keyframes, markers and comments keep their place in real time
 - Overwrite, insert, **ripple**, **roll**, **slip**, **slide** and blade edits; magnetic snapping;
   linked audio / video; in / out ranges; J-K-L shuttle; frame-accurate stepping
 - In and out points are yours alone and stay on their shots when you ripple the edit. They are kept
@@ -661,10 +661,11 @@ The rest of the editor is within reach of the keyboard as well:
 
 Tandem is built on WebCodecs, WebGL2 float render targets and the Origin Private File System.
 
-| Browser                             | Status                                                            |
-| ----------------------------------- | ----------------------------------------------------------------- |
-| Chrome / Edge / other Chromium 120+ | Supported. This is what the test suite runs on.                   |
-| Safari 17+, Firefox 130+            | The required APIs exist but are **untested**; expect rough edges. |
+| Browser                             | Status                                                                          |
+| ----------------------------------- | ------------------------------------------------------------------------------- |
+| Chrome / Edge / other Chromium 120+ | Supported. This is what the test suite runs on.                                 |
+| Safari 17+, Firefox 130+            | The required APIs exist but are **untested**; expect rough edges.               |
+| Phones                              | Watching, comments and plain cuts. Not tried on a real iPhone or Android phone. |
 
 Which codecs you can import and export depends on the browser and your GPU. Tandem asks the
 browser what it can really encode at the chosen size and only offers those options. HEVC and
@@ -802,6 +803,10 @@ Three ideas carry most of the weight:
 ## Honest limitations
 
 - Tested on Chromium only (see above).
+- On a phone Tandem is for watching, comments and plain cuts: select, move, trim, split, delete, add from
+  the library, undo. There is no colour, no mixer, no export and no handles on the picture there. The
+  original files are streamed, so 4K footage needs a fast connection. This was tested in Chromium with
+  the size and the touch of a phone, not on a real phone.
 - The names, roles and keyboard behaviour of the interface are checked against Chromium's
   accessibility tree, by the test suite. Nobody has gone through the editor with a screen reader.
   For someone who may not edit, the read-only panels are closed to assistive technology together

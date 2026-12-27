@@ -34,6 +34,7 @@ import { beginGesture, setClipValues } from '../../state/props';
 import { saidIn } from '../../state/said';
 import { goToPeer } from '../../state/sequences';
 import { shortcutOf } from '../../state/shortcuts';
+import { useSeenPlayer } from '../../state/seen';
 import { useUI } from '../../state/ui';
 import { Kbd, cx, Button, tip } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
@@ -43,6 +44,7 @@ import { isPhone } from '../share/device';
 import { useCanEdit } from '../timeline/access';
 import { usesIn, usesSentence } from '../timeline/compoundChips';
 import { TO_OUTSIDE } from '../timeline/crumbTrail';
+import { useAwake } from './awake';
 import { angleStep, wrapDegrees } from './geometry';
 import { boxOf, hides, shownAt, type Shown } from './picking';
 import { selectedLayers } from './selectedLayers';
@@ -66,6 +68,24 @@ const LABEL_ROOM = 34;
 /** How far a press may travel, in CSS pixels, and still be a click where a click means something else. */
 const CLICK_SLOP = 3;
 
+/** How long the row of buttons stays over a picture that plays and has the page to itself. */
+const CONTROLS_MS = 2000;
+
+/** Whether that row is to be seen: always, but for a picture that fills the page and has been playing. */
+function useControls(alone: boolean, playing: boolean): boolean {
+  const [away, setAway] = useState(false);
+  const goes = alone && playing;
+  useEffect(() => {
+    if (!goes) return;
+    const timer = setTimeout(() => setAway(true), CONTROLS_MS);
+    return () => {
+      clearTimeout(timer);
+      setAway(false);
+    };
+  }, [goes]);
+  return alone && !(goes && away);
+}
+
 export function Viewer() {
   const session = useSession();
   const { player, monitor } = useSessionMeta();
@@ -86,6 +106,11 @@ export function Viewer() {
     room: { x: 0, y: 0 },
   });
   const paired = usePaired(player, stageRef);
+  const phone = isPhone();
+  const { playing } = usePlayerState(useSeenPlayer());
+  useAwake(playing);
+  const alone = useUI((s) => s.alone);
+  const controls = useControls(alone, playing);
 
   // The canvas belongs to the session's Player for as long as this panel is mounted.
   useEffect(() => {
@@ -141,6 +166,7 @@ export function Viewer() {
     <div
       className="viewer"
       data-full={size.room.y < LABEL_ROOM || undefined}
+      data-controls={controls || undefined}
       style={{
         ['--room-y' as string]: `${size.room.y}px`,
         // Where a label over the picture begins: within the frame, or at the viewer's edge if that is far.
@@ -152,6 +178,10 @@ export function Viewer() {
         ref={stageRef}
         onPointerMove={onMove}
         onPointerLeave={() => session.setPresence({ cursor: null })}
+        // A film on a phone is started and stopped by a tap on it, and not laid out with a finger.
+        onClick={(e) => {
+          if (phone && !(e.target as Element).closest('button')) cmd.togglePlay();
+        }}
       >
         {/* What lies over the picture is about one picture: while there are two, it is left out (viewer.css). */}
         <div
@@ -194,8 +224,12 @@ export function Viewer() {
             </svg>
           )}
           <MediaNotice player={player} />
-          <Gizmo scale={size.scale} room={size.room} />
-          <TitleEditor scale={size.scale} />
+          {!phone && (
+            <>
+              <Gizmo scale={size.scale} room={size.room} />
+              <TitleEditor scale={size.scale} />
+            </>
+          )}
           <PeerCursors />
         </div>
         {showStats && <Stats />}

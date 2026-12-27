@@ -6,6 +6,7 @@ import {
   Ellipsis,
   Gauge,
   Maximize,
+  Minimize,
   Pause,
   Play,
   Repeat,
@@ -40,8 +41,10 @@ import { shortcutOf } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
 import { leftOut, useBar } from '../../ui/bar';
 import { IconButton, isMac, MenuButton, offProps, offTip, Slider, tip, type MenuEntry } from '../../ui/core';
+import { useKeepClear } from '../../ui/layers';
 import { useToolbar } from '../../ui/toolbar';
 import { canBeWhole, windowSize } from '../editor/arrange';
+import { formHere, isSmall } from '../editor/dockTabs';
 import { isPhone } from '../share/device';
 
 /**
@@ -85,7 +88,10 @@ function Timecode({
       aria-label="Current timecode"
       value={edit ?? formatTimecode(frame, settings)}
       spellCheck={false}
+      // A phone would put its keyboard over the film for it. There the ruler is what one taps.
+      readOnly={isPhone()}
       onFocus={(e) => {
+        if (e.target.readOnly) return;
         setEdit(formatTimecode(frame, settings));
         // Not when Tab has gone on by then: selecting its text would take the focus back.
         requestAnimationFrame(() => {
@@ -221,6 +227,7 @@ export function Transport() {
   const offersWhole = useSyncExternalStore(onResize, () => canBeWhole(windowSize(), line, isPhone()));
   const set = useUI((s) => s.set);
   const stepSound = useUI((s) => s.stepSound);
+  const alone = useUI((s) => s.alone);
   const rate = state.playing && state.rate !== 1 ? speedOf(state.rate) : null;
   const overlays: MenuEntry[] = [
     {
@@ -235,11 +242,13 @@ export function Transport() {
     },
     {
       label: 'Clipping warnings',
+      wide: true,
       checked: falseColor,
       onSelect: () => player?.setFalseColor(!falseColor),
     },
     {
       label: 'Performance stats',
+      wide: true,
       checked: showStats,
       onSelect: () => set({ showStats: !showStats }),
     },
@@ -266,7 +275,7 @@ export function Transport() {
       checked: meta.proxies,
       onSelect: () => session.setProxies(!meta.proxies),
     },
-    { label: 'Create proxies for large media', onSelect: () => cmd.createProxies() },
+    { label: 'Create proxies for large media', wide: true, onSelect: () => cmd.createProxies() },
   ];
   const zoomItems = (): MenuEntry[] =>
     (['fit', 0.25, 0.5, 1, 2, 4] as const).map((z) => ({
@@ -315,12 +324,18 @@ export function Transport() {
   const whole = `${open ? 'The file' : 'The film'} is ${formatTimecode(end, settings)} long.`;
   const buttonsBar = useToolbar(bar, open ? `Playback of “${open.asset.name}”` : 'Playback of the timeline');
   const [tight, setTight] = useState(false);
+  const [small, setSmall] = useState(false);
+  // In a small window it can stand at the lower edge, where the notices come up.
+  useKeepClear(bar, small);
   // The speed is not among it: it comes and goes with a key that is held, and no button moves for it.
   useBar(bar, STAGES, [still, !!open, formatTimecode(end, settings).length, quality, zoom, tight].join());
 
   useLayoutEffect(() => {
     const el = bar.current!;
-    const measure = () => setTight(el.offsetWidth <= VOLUME_ABOVE_W);
+    const measure = () => {
+      setTight(el.offsetWidth <= VOLUME_ABOVE_W);
+      setSmall(isSmall(formHere()));
+    };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -441,12 +456,12 @@ export function Transport() {
           <Ellipsis />
         </MenuButton>
         <IconButton
-          label="Full screen"
+          label={alone ? 'Leave full screen' : 'Full screen'}
           keys={shortcutOf('full-screen')}
           tipPlace="top"
           onClick={() => cmd.toggleFullScreen()}
         >
-          <Maximize />
+          {alone ? <Minimize /> : <Maximize />}
         </IconButton>
       </div>
     </div>

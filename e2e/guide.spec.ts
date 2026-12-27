@@ -783,7 +783,7 @@ test.describe('the guide', () => {
       'Theirs',
     );
 
-    says('To say something about a moment, press Comments and write what you think.');
+    says('To say something about a moment, open Comments on the right and write what you think.');
     await dockTab(page, 'Comments').click();
     await page.getByRole('textbox', { name: 'Comment at the playhead' }).fill('Too long?');
     await page.keyboard.press('Enter');
@@ -860,7 +860,9 @@ test.describe('the guide', () => {
 
     says('The link decides what you may do: change everything, write comments, or only watch.');
     says('To be allowed more, ask for another link.');
-    says('Got the link on your phone? Send yourself the message it came in.');
+    says(
+      'Got the link on your phone? Open it there to watch and write comments. For editing with everything there is, send yourself the message it came in and open the link on a computer.',
+    );
     says(
       'Do not copy the address at the top of the page once the project is open: the part that lets you in has been taken out of it.',
     );
@@ -932,7 +934,7 @@ test.describe('the guide', () => {
     // Whoever opens a file has edited before.
     await expect(row(other)).toHaveCount(0);
     says(
-      'Where a video is missing, right-click it in the list on the left, press Relink media… and choose the file.',
+      'Where a video is missing, right-click it in the library on the left, press Relink media… and choose the file.',
     );
     const card = other.locator('.asset', { hasText: 'red.webm' });
     await expect(card).toHaveAttribute('data-offline', 'true');

@@ -273,8 +273,10 @@ function JoinPage() {
           more, ask for another link.
         </li>
         <li>
-          Got the link on your phone? Send yourself the message it came in. Do not copy the address at the top
-          of the page once the project is open: the part that lets you in has been taken out of it.
+          Got the link on your phone? Open it there to watch and write comments. For editing with everything
+          there is, send yourself the message it came in and open the link on a computer. Do not copy the
+          address at the top of the page once the project is open: the part that lets you in has been taken
+          out of it.
         </li>
         <li>
           Others see your name. To change it, press the round button with your initials at the top right.

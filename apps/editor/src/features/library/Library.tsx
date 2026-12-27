@@ -77,6 +77,7 @@ import { onTabListKey } from '../editor/tabs';
 import type { TimelineMedia } from '../timeline/mediaCache';
 import { holds } from '../search/find';
 import { NoMatch } from '../search/NoMatch';
+import { isPhone } from '../share/device';
 import { decodeNotice, fileNotice } from './fault';
 import {
   assetsInUse,
@@ -459,7 +460,9 @@ function MediaPool() {
       >
         <FolderInput />
         <b>No media yet</b>
-        Drop files anywhere in the window, or
+        {isPhone()
+          ? 'Add the videos, pictures and sound of your film.'
+          : 'Drop files anywhere in the window, or'}
         <Button
           variant="primary"
           icon={<Plus />}
@@ -754,7 +757,8 @@ const AssetCard = memo(function AssetCard({
   /** What a double-click on the card does, and Enter while it has the keyboard. */
   const open = () => {
     if (asset.kind === 'lut') cmd.applyLut(asset.id);
-    else cmd.openSource(asset.id);
+    // The marks of a file and the bar under it are nothing for a finger.
+    else if (!isPhone()) cmd.openSource(asset.id);
   };
   /** The files a drag or the add button of this card takes to the timeline: see `Pool.placed`. */
   const placed = (): Asset[] => {
@@ -847,6 +851,7 @@ const AssetCard = memo(function AssetCard({
           asset.kind !== 'lut'
             ? {
                 label: 'Open in source monitor',
+                wide: true,
                 onSelect: () => cmd.openSource(asset.id),
               }
             : null,

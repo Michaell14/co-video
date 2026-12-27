@@ -60,6 +60,17 @@ describe('where passing notices go', () => {
     expect(apart(put(one, PHONE, at), report)).toBe(true);
   });
 
+  it('is above the tabs of a phone, and above the transport where that stands on them', () => {
+    const tabs: Box = { left: 0, top: PHONE.height - 54, width: PHONE.width, height: 54 };
+    const transport = (top: number): Box => ({ left: 0, top, width: PHONE.width, height: 52 });
+    expect(placeNotices(one, PHONE, [transport(267), tabs])).toEqual({ centre: 195, bottom: 54 + 8 });
+    // With the panel folded away the two are one under the other.
+    expect(placeNotices(one, PHONE, [transport(PHONE.height - 106), tabs])).toEqual({
+      centre: 195,
+      bottom: 106 + 8,
+    });
+  });
+
   it('has room made for it above a dialog that fills a phone', () => {
     const at = placeNotices({ width: 350, height: 52 }, PHONE, [dialog(PHONE, 342, 616)]);
     expect(at).toEqual({ centre: 195, top: 8, takes: 68 });

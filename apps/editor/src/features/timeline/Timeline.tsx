@@ -21,6 +21,7 @@ import {
   SquareStack,
   Trash2,
   Type,
+  VolumeX,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -97,6 +98,7 @@ import {
   hideTip,
   isMac,
   type MenuEntry,
+  type MenuItemEntry,
 } from '../../ui/core';
 import { useDrag } from '../../ui/dnd';
 import { CloseGap } from '../../ui/icons';
@@ -106,8 +108,10 @@ import { useOneStop, useToolbar } from '../../ui/toolbar';
 import { headerLimits, headerWidth } from '../editor/arrange';
 import { usePlace } from '../editor/places';
 import { asTheyCame } from '../library/pool';
+import { isPhone } from '../share/device';
 import { editEntry, useCanEdit, useWhyNoEdit } from './access';
 import { canvasTheme } from './canvasTheme';
+import { clipMenu } from './clipMenu';
 import { shownThrough } from './compoundLook';
 import { Crumbs } from './Crumbs';
 import { trackSays } from './describe';
@@ -167,6 +171,9 @@ function useHeight(el: React.RefObject<HTMLElement | null>): number {
  */
 const begun = new WeakSet<Session>();
 
+/** Tracks that share out more than this are too high for a phone: the eye has too far to go. */
+const BODY_ON_A_PHONE = 340;
+
 /**
  * The timeline. A drag in the lanes shows a new project with every move of the pointer, and each
  * of those renders this component. What it draws besides the lanes is therefore memoised and given
@@ -199,12 +206,14 @@ export function Timeline() {
     [session, set],
   );
   const own = editable ? null : ownHeights;
+  const phone = isPhone();
   const body = useHeight(bodyRef);
   /** The heights that were drawn when somebody took hold of the edge of a track: the others keep them. */
   const [held, setHeld] = useState<Readonly<Record<ID, number>> | null>(null);
   // By what is stored, and not by what a drag shows: no lane moves under a clip that is being carried.
   // Compared as text, so that an edit which leaves all of them as they are draws nothing again.
-  const drawn = useProject((p) => JSON.stringify(laneHeights(p, body, own, held)));
+  const room = phone ? Math.min(body, BODY_ON_A_PHONE) : body;
+  const drawn = useProject((p) => JSON.stringify(laneHeights(p, room, own, held)));
   const heights = useMemo(() => (body ? (JSON.parse(drawn) as Record<ID, number>) : null), [body, drawn]);
   const heads = useRef<HTMLDivElement>(null);
   const headsBar = useToolbar(heads, 'Tracks', '.th');
@@ -216,7 +225,7 @@ export function Timeline() {
   const holdHeights = useCallback((on: boolean) => setHeld(on ? latest.current : null), []);
   const windowW = useSyncExternalStore(onWindowResize, windowWidth);
   const headerSet = useUI((s) => s.headerWidth);
-  const headerW = headerWidth(windowW, headerSet);
+  const headerW = headerWidth(windowW, headerSet, phone);
   const vars = useMemo(() => layoutVars(headerW), [headerW]);
   /** Moves the edge of the names by up to `delta` pixels and says how far it went. */
   const widenHeaders = (delta: number): number => {
@@ -294,28 +303,30 @@ export function Timeline() {
 
   return (
     <div className="tl" style={vars}>
-      <Toolbar />
+      {phone ? <TouchBar /> : <Toolbar />}
       <Crumbs />
       <div className="tl__main" ref={mainRef}>
         <div className="tl__corner" style={{ width: headerW, height: RULER_H }}>
-          <TrackAdder />
+          {!phone && <TrackAdder />}
         </div>
         <div className="tl__area" ref={areaRef}>
           <Ruler width={width} settings={settings} markers={live.markers} inside={live.seq !== MAIN} />
         </div>
         {/* Before the names and not at the end: from the clips, Tab leads to what a notice offers. */}
-        <Resizer
-          axis="x"
-          after={false}
-          style={{ left: headerW }}
-          label="Width of the track names"
-          size={headerW}
-          limits={headerLimits(windowW)}
-          steps={HEADER_STEPS}
-          grows={1}
-          onDrag={widenHeaders}
-          onReset={() => set({ headerWidth: null })}
-        />
+        {!phone && (
+          <Resizer
+            axis="x"
+            after={false}
+            style={{ left: headerW }}
+            label="Width of the track names"
+            size={headerW}
+            limits={headerLimits(windowW)}
+            steps={HEADER_STEPS}
+            grows={1}
+            onDrag={widenHeaders}
+            onReset={() => set({ headerWidth: null })}
+          />
+        )}
         <div className="tl__body" ref={bodyRef} onScroll={place.onScroll}>
           <div className="tl__headers" ref={heads} style={{ width: headerW, height }} {...headsBar}>
             {lanes.map((lane) => (
@@ -352,6 +363,7 @@ export function Timeline() {
  * there is media it can be dragged there, and a press puts all of it on, in the order it came.
  */
 function EmptyHint({ assets, editable }: { assets: Project['assets']; editable: boolean }) {
+  const phone = isPhone();
   // Over what is about to be dropped it would only be in the way.
   const carrying = useDrag((d) => d.payload !== null);
   const media = asTheyCame(Object.values(assets).filter((a) => a.kind !== 'lut'));
@@ -368,6 +380,13 @@ function EmptyHint({ assets, editable }: { assets: Project['assets']; editable: 
       <b>{editable ? 'Your timeline is empty' : 'The timeline is empty'}</b>
       {!editable ? (
         <span>Nothing has been put on it yet.</span>
+      ) : !media.length && phone ? (
+        <>
+          <span>Add videos, pictures, sound or a title from the library.</span>
+          <Button size="sm" onClick={() => cmd.showPanel('library')}>
+            Open the library
+          </Button>
+        </>
       ) : !media.length ? (
         <span>
           Import media, then drag it here — or press <kbd className="kbd">T</kbd> to start with a title.
@@ -375,9 +394,11 @@ function EmptyHint({ assets, editable }: { assets: Project['assets']; editable: 
       ) : (
         <>
           <span>
-            {media.length > 1
-              ? 'Drag your files here, or put them on one after another.'
-              : 'Drag your file here.'}
+            {phone
+              ? 'What you have imported is in the library.'
+              : media.length > 1
+                ? 'Drag your files here, or put them on one after another.'
+                : 'Drag your file here.'}
           </span>
           <Button size="sm" onClick={(e) => addAll(e.currentTarget)}>
             {media.length > 1 ? 'Add all to the timeline' : 'Add it to the timeline'}
@@ -690,6 +711,78 @@ const Toolbar = memo(function Toolbar() {
           data-goes={GOES.zoom}
           onClick={() => cmd.zoomFit()}
         >
+          <Maximize2 />
+        </IconButton>
+      </ButtonRow>
+    </div>
+  );
+});
+
+/**
+ * The row of a phone: the cuts, and the zoom for who does not know of the two fingers. What else is done
+ * to a clip is behind `More`, and with no clip selected what is done to the timeline.
+ */
+const TouchBar = memo(function TouchBar() {
+  const session = useSession();
+  const refused = useWhyNoEdit();
+  const set = useUI((s) => s.set);
+  const held = useUI((s) => s.selectedGap);
+  const gap = useProject((p) => gapBefore(p, held) !== null);
+  const hasSel = useUI((s) => s.selection.length > 0 || !!s.selectedTransition) || gap;
+  const bar = useRef<HTMLDivElement>(null);
+  const none = refused ?? (!hasSel && clipFirst());
+  const more = (): MenuEntry[] => {
+    const { selection, snapping, rippleMode, linkedSelection } = useUI.getState();
+    const project = session.store.get();
+    const clip = selection.find((id) => project.clips[id]);
+    if (clip) return clipMenu(project, clip, refused);
+    return [
+      { label: 'Add title', onSelect: () => cmd.addTitle() },
+      { label: 'Add marker', onSelect: () => cmd.addMarker() },
+      'separator',
+      { label: 'Snapping', checked: snapping, onSelect: () => set({ snapping: !snapping }) },
+      { label: 'Ripple editing', checked: rippleMode, onSelect: () => set({ rippleMode: !rippleMode }) },
+      {
+        label: 'Linked selection',
+        checked: linkedSelection,
+        onSelect: () => set({ linkedSelection: !linkedSelection }),
+      },
+    ];
+  };
+  return (
+    <div className="tl__toolbar touchbar" ref={bar}>
+      {/* Somebody who may not edit has nothing to do with these. */}
+      {!refused && (
+        <ButtonRow label="Tools">
+          <IconButton label="Split at playhead" tipPlace="top" onClick={() => cmd.split()}>
+            <SquareSplitHorizontal />
+          </IconButton>
+          <IconButton label="Delete" tipPlace="top" off={none} onClick={() => cmd.delete(false)}>
+            <Trash2 />
+          </IconButton>
+          <IconButton
+            label="Ripple delete"
+            hint="Delete and close the gap"
+            tipPlace="top"
+            off={none}
+            onClick={() => cmd.delete(true)}
+          >
+            <CloseGap />
+          </IconButton>
+          <MenuButton className="icon-btn" label="More" items={more}>
+            <Ellipsis />
+          </MenuButton>
+        </ButtonRow>
+      )}
+      <div className="tl__room" />
+      <ButtonRow label="Zoom">
+        <IconButton label="Zoom out" tipPlace="top" onClick={() => cmd.zoom(1 / 1.4)}>
+          <ZoomOut />
+        </IconButton>
+        <IconButton label="Zoom in" tipPlace="top" onClick={() => cmd.zoom(1.4)}>
+          <ZoomIn />
+        </IconButton>
+        <IconButton label="Fit timeline" tipPlace="top" onClick={() => cmd.zoomFit()}>
           <Maximize2 />
         </IconButton>
       </ButtonRow>
@@ -1335,6 +1428,7 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight, onHold }: Tra
   const editable = refused === null;
   const player = usePlayer();
   const t = lane.track;
+  const phone = isPhone();
   const [renaming, setRenaming] = useState<string | null>(null);
   /** Escape was pressed in the rename field: the blur that follows must not store what was typed. */
   const discard = useRef(false);
@@ -1403,6 +1497,120 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight, onHold }: Tra
     });
   }, [player, t.id, t.kind]);
 
+  /**
+   * The header is drawn again only when its own track changes, so what the menu offers is worked out
+   * from the project as it is when the menu is asked for.
+   */
+  const trackMenu = (): MenuEntry[] => {
+    const project = session.store.get();
+    const list = tracksOf(project)[t.kind];
+    const idx = list.findIndex((x) => x.id === t.id);
+    // Picture tracks stack upwards and sound tracks are listed downwards.
+    const [up, down] = t.kind === 'video' ? ([1, -1] as const) : ([-1, 1] as const);
+    const move = (dir: 1 | -1) => commit(moveTrack(session.store.get(), t.id, dir));
+    const edit = editEntry(whyNoEdit(session.getMeta()));
+    const height = isAutomatic() ? null : (ownHeights()?.[t.id] ?? project.tracks[t.id]?.height);
+    const seen: MenuEntry[] =
+      t.kind === 'video'
+        ? [{ label: 'Hide', checked: t.hidden, onSelect: () => update({ hidden: !t.hidden }) }]
+        : [
+            { label: 'Mute', checked: t.muted, onSelect: () => update({ muted: !t.muted }) },
+            { label: 'Solo', checked: t.solo, onSelect: () => update({ solo: !t.solo }) },
+          ];
+    return [
+      // What its buttons do, where there is no room for them.
+      ...(phone
+        ? [
+            ...[
+              ...seen,
+              { label: 'Lock', checked: t.locked, onSelect: () => update({ locked: !t.locked }) },
+            ].map((entry) => edit(entry as MenuItemEntry)),
+            'separator' as const,
+          ]
+        : []),
+      edit({ label: 'Rename', wide: true, onSelect: rename }),
+      edit({
+        label: 'Move up',
+        off: !list[idx + up] && TOP_ALREADY,
+        onSelect: () => move(up),
+      }),
+      edit({
+        label: 'Move down',
+        off: !list[idx + down] && BOTTOM_ALREADY,
+        onSelect: () => move(down),
+      }),
+      // Also for somebody who may not edit: they set it for themselves.
+      {
+        label: 'Height',
+        wide: true,
+        items: [
+          {
+            label: 'Suits the window',
+            radio: true,
+            checked: height === null,
+            onSelect: letHeight,
+          },
+          ...HEIGHTS.map((h) => ({
+            label: h.label,
+            radio: true,
+            checked: height === h.height,
+            onSelect: () => setHeight(h.height),
+          })),
+        ],
+      },
+      'separator',
+      edit({ label: 'Add video track', onSelect: () => cmd.addTrack('video') }),
+      edit({ label: 'Add audio track', onSelect: () => cmd.addTrack('audio') }),
+      t.kind === 'audio' && 'separator',
+      t.kind === 'audio' && {
+        label: 'Show the volume line of this track',
+        wide: true,
+        checked: !!useUI.getState().trackLines[t.id],
+        onSelect: () => cmd.showTrackLine(t.id, !useUI.getState().trackLines[t.id]),
+      },
+      // Captions are those of the main timeline: a track inside a compound clip has none to give.
+      t.kind === 'video' && session.store.looking() === MAIN && 'separator',
+      t.kind === 'video' &&
+        session.store.looking() === MAIN && {
+          label: 'Export captions from this track',
+          wide: true,
+          onSelect: () => cmd.exportSubtitles(t.id),
+        },
+      'separator',
+      edit({
+        label: 'Delete track',
+        danger: true,
+        off: list.length <= 1 && lastTrack(t.kind),
+        onSelect: () => cmd.removeTrack(t.id),
+      }),
+    ];
+  };
+  if (phone) {
+    const set = [t.hidden && 'hidden', t.muted && 'muted', t.solo && 'solo', t.locked && 'locked'].filter(
+      Boolean,
+    );
+    return (
+      <div
+        className="th th--one"
+        data-kind={t.kind}
+        data-locked={t.locked}
+        style={{ top: lane.top, height: lane.height }}
+      >
+        <MenuButton label={[`Track ${says}`, ...set].join(', ')} className="th__all" items={trackMenu}>
+          <span className="th__tag mono">{label}</span>
+          {set.length > 0 && (
+            <span className="th__set">
+              {t.hidden && <EyeOff />}
+              {t.muted && <VolumeX />}
+              {t.solo && <b>S</b>}
+              {t.locked && <Lock />}
+            </span>
+          )}
+        </MenuButton>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={root}
@@ -1420,72 +1628,7 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight, onHold }: Tra
         e.stopPropagation();
         rename();
       }}
-      onContextMenu={(e) => {
-        // The header is drawn again only when its own track changes, so what the menu offers is
-        // worked out from the project as it is when the menu is asked for.
-        const project = session.store.get();
-        const list = tracksOf(project)[t.kind];
-        const idx = list.findIndex((x) => x.id === t.id);
-        // Picture tracks stack upwards and sound tracks are listed downwards.
-        const [up, down] = t.kind === 'video' ? ([1, -1] as const) : ([-1, 1] as const);
-        const move = (dir: 1 | -1) => commit(moveTrack(session.store.get(), t.id, dir));
-        const edit = editEntry(whyNoEdit(session.getMeta()));
-        const height = isAutomatic() ? null : (ownHeights()?.[t.id] ?? project.tracks[t.id]?.height);
-        openContextMenu(e, [
-          edit({ label: 'Rename', onSelect: rename }),
-          edit({
-            label: 'Move up',
-            off: !list[idx + up] && TOP_ALREADY,
-            onSelect: () => move(up),
-          }),
-          edit({
-            label: 'Move down',
-            off: !list[idx + down] && BOTTOM_ALREADY,
-            onSelect: () => move(down),
-          }),
-          // Also for somebody who may not edit: they set it for themselves.
-          {
-            label: 'Height',
-            items: [
-              {
-                label: 'Suits the window',
-                radio: true,
-                checked: height === null,
-                onSelect: letHeight,
-              },
-              ...HEIGHTS.map((h) => ({
-                label: h.label,
-                radio: true,
-                checked: height === h.height,
-                onSelect: () => setHeight(h.height),
-              })),
-            ],
-          },
-          'separator',
-          edit({ label: 'Add video track', onSelect: () => cmd.addTrack('video') }),
-          edit({ label: 'Add audio track', onSelect: () => cmd.addTrack('audio') }),
-          t.kind === 'audio' && 'separator',
-          t.kind === 'audio' && {
-            label: 'Show the volume line of this track',
-            checked: !!useUI.getState().trackLines[t.id],
-            onSelect: () => cmd.showTrackLine(t.id, !useUI.getState().trackLines[t.id]),
-          },
-          // Captions are those of the main timeline: a track inside a compound clip has none to give.
-          t.kind === 'video' && session.store.looking() === MAIN && 'separator',
-          t.kind === 'video' &&
-            session.store.looking() === MAIN && {
-              label: 'Export captions from this track',
-              onSelect: () => cmd.exportSubtitles(t.id),
-            },
-          'separator',
-          edit({
-            label: 'Delete track',
-            danger: true,
-            off: list.length <= 1 && lastTrack(t.kind),
-            onSelect: () => cmd.removeTrack(t.id),
-          }),
-        ]);
-      }}
+      onContextMenu={(e) => openContextMenu(e, trackMenu())}
     >
       <div className="th__row">
         <div className="th__title" onDoubleClick={() => renaming === null && rename()}>

@@ -44,7 +44,6 @@ import {
   GAP,
   gridOf,
   splittersOf,
-  TOP_BAR,
   windowSize,
   withoutSize,
   withSize,
@@ -59,6 +58,7 @@ import { OffDevice, UnkeptNotice, Unread, useUnkept } from './onDevice';
 import { TopBar } from './TopBar';
 import { DragLayer } from '../../ui/dnd';
 import './editor.css';
+import './small.css';
 import './contrast.css';
 
 export function Editor({ link }: { link: ProjectLink }) {
@@ -113,6 +113,7 @@ export function Editor({ link }: { link: ProjectLink }) {
         selectedTransition: null,
         preview: null,
         dialog: null,
+        alone: false,
         following: null,
         sourceAsset: null,
         sourceCue: null,
@@ -266,6 +267,7 @@ function Panels() {
   const { grid, a, seen, resizing, drag, reset } = useArrangement();
   const { form, stands } = a;
   const folded = useUI((s) => s.dockFolded);
+  const alone = useUI((s) => s.alone);
   const closeDialog = () => set({ dialog: null });
   useLayoutEffect(() => cmd.keepKeyboard(), [form, stands, workspace, folded, a.viewer]);
 
@@ -298,6 +300,7 @@ function Panels() {
       data-workspace={workspace}
       data-form={form}
       data-writing={seen !== null || undefined}
+      data-alone={alone || undefined}
       // A keyboard on the screen takes its place from the panels, and not from the page.
       style={seen === null ? undefined : { height: seen }}
       {...fromComputer.handlers}
@@ -479,7 +482,7 @@ function useAbove(grid: RefObject<HTMLDivElement | null>): number {
   const [above, setAbove] = useState(0);
   useLayoutEffect(() => {
     const el = grid.current!;
-    const look = () => setAbove(Math.max(0, el.offsetTop - TOP_BAR));
+    const look = () => setAbove(Math.max(0, el.offsetTop - el.parentElement!.offsetTop));
     look();
     // Whatever comes there or goes makes the panels lower or higher.
     const observer = new ResizeObserver(look);

@@ -13,11 +13,13 @@ import {
   type ButtonHTMLAttributes,
   type CSSProperties,
   type MouseEventHandler,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type Ref,
   type RefObject,
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
+import { isPhone } from '../features/share/device';
 import { ariaKeys } from '../state/keys';
 import { useDrag } from './dnd';
 import {
@@ -26,6 +28,7 @@ import {
   isTextEntry,
   isTopLayer,
   keptBoxes,
+  lastPointer,
   layerOpen,
   placeNotices,
   placePopover,
@@ -304,7 +307,7 @@ export function tip(
     onPointerEnter: (e: React.PointerEvent) => {
       // Something carried across the page is on its way to where it will be dropped: what it
       // passes over on the way is not being asked about.
-      if (e.pointerType === 'touch' || useDrag.getState().payload) return;
+      if (e.pointerType === 'touch' || lastPointer() === 'touch' || useDrag.getState().payload) return;
       show(e.currentTarget, false);
     },
     onPointerLeave: (e?: React.PointerEvent) => {
@@ -618,6 +621,10 @@ if (typeof window !== 'undefined') {
   );
 }
 
+/** Whether a finger that came down at `from` goes along the slider, and not up or down the panel. */
+const sideways = (from: Press, to: { clientX: number; clientY: number }): boolean =>
+  Math.abs(to.clientX - from.x) > Math.abs(to.clientY - from.y);
+
 export function Slider({
   value,
   min,
@@ -636,6 +643,8 @@ export function Slider({
   const [active, setActive] = useState(false);
   // The latest press: whether it was the second of a double-click, and whether it became a drag.
   const press = useRef<(Press & { second: boolean; dragged: boolean }) | null>(null);
+  // A finger that has come down here and may still be on its way past, up or down the panel.
+  const passing = useRef<Press | null>(null);
   const name = useName(ariaLabel);
   // The timer that ends the run of key presses under way.
   const run = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -670,6 +679,23 @@ export function Slider({
     if (step) v = Math.round(v / step) * step;
     return Math.min(max, Math.max(min, v));
   };
+  const take = (e: ReactPointerEvent<HTMLElement>, from: Press) => {
+    const prev = press.current;
+    const second = defaultValue !== undefined && !!prev && !prev.second && isDoublePress(prev, from);
+    press.current = { ...from, second, dragged: false };
+    setActive(true);
+    endRun();
+    // The second press of a double-click asks for the reset that follows it: jumping to the
+    // pointer again would put a second step between the old value and the default. It changes
+    // nothing unless it turns into a drag, which carries on the step the first press began.
+    if (second) return;
+    onStart?.();
+    onChange(fromX(e.clientX));
+  };
+  const letGo = () => {
+    setActive(false);
+    onEnd?.();
+  };
   const o = origin ?? min;
   const a = frac(Math.min(o, value));
   const b = frac(Math.max(o, value));
@@ -681,21 +707,19 @@ export function Slider({
       style={disabled ? { opacity: 0.4, pointerEvents: 'none' } : undefined}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
-        const prev = press.current;
-        const next = { time: e.timeStamp, x: e.clientX, y: e.clientY };
-        const second = defaultValue !== undefined && !!prev && !prev.second && isDoublePress(prev, next);
-        press.current = { ...next, second, dragged: false };
+        const from = { time: e.timeStamp, x: e.clientX, y: e.clientY };
         e.currentTarget.setPointerCapture(e.pointerId);
-        setActive(true);
-        endRun();
-        // The second press of a double-click asks for the reset that follows it: jumping to the
-        // pointer again would put a second step between the old value and the default. It changes
-        // nothing unless it turns into a drag, which carries on the step the first press began.
-        if (second) return;
-        onStart?.();
-        onChange(fromX(e.clientX));
+        // A panel is scrolled with the finger wherever it comes down, which must change nothing: a
+        // finger has the slider once it goes sideways, or comes up again where it was.
+        if (e.pointerType === 'touch') passing.current = from;
+        else take(e, from);
       }}
       onPointerMove={(e) => {
+        const from = passing.current;
+        if (from && isDrag(from, e.clientX, e.clientY) && sideways(from, e)) {
+          passing.current = null;
+          take(e, from);
+        }
         const held = press.current;
         if (!active || !held) return;
         held.dragged ||= isDrag(held, e.clientX, e.clientY);
@@ -703,10 +727,17 @@ export function Slider({
         onChange(fromX(e.clientX));
       }}
       onPointerUp={(e) => {
-        if (!active) return;
+        const from = passing.current;
+        passing.current = null;
+        if (from && !isDrag(from, e.clientX, e.clientY)) take(e, from);
+        else if (!active) return;
         e.currentTarget.releasePointerCapture(e.pointerId);
-        setActive(false);
-        onEnd?.();
+        letGo();
+      }}
+      onPointerCancel={() => {
+        // The panel has taken the finger, to be scrolled.
+        passing.current = null;
+        if (active) letGo();
       }}
       onDoubleClick={() => {
         // The browser goes by the timing of the presses alone: one that became a drag has set a
@@ -1139,6 +1170,7 @@ function PopoverPanel({
   onLeave,
 }: PopoverProps & { anchor: DOMRect | { x: number; y: number } }) {
   const ref = useRef<HTMLDivElement>(null);
+  const shade = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<PopoverPlace | null>(null);
   const typed = useRef({ text: '', at: 0 });
   const back = useRef<(() => void) | null>(null);
@@ -1226,6 +1258,8 @@ function PopoverPanel({
   );
 
   const submenu = !!onLeave;
+  // On a phone it comes from below as wide as the screen, and all else is out of reach until it goes.
+  const [sheet] = useState(isPhone);
   const live = useRef(onClose);
   useLayoutEffect(() => {
     live.current = onLeave ?? onClose;
@@ -1236,6 +1270,8 @@ function PopoverPanel({
       const target = nodeOf(e.target);
       // The trigger closes its own popover, and a layer opened on top is not "outside".
       if (!el || el.contains(target) || trigger?.current?.contains(target) || !isTopLayer(el)) return;
+      // The shade is let go of first: gone with the press, it would leave the tap to what lies under it.
+      if (target === shade.current && target) return;
       // Neither is the menu that a submenu belongs to: what is pressed there sees to it.
       if (submenu && (target as Element | null)?.closest?.('.popover')) return;
       live.current();
@@ -1266,11 +1302,11 @@ function PopoverPanel({
   }, [placed]);
 
   const width = matchWidth && 'width' in anchor ? anchor.width : undefined;
-  return createPortal(
+  const panel = (
     <div
       ref={ref}
       tabIndex={-1}
-      className={cx('popover', submenu && 'popover--sub', className)}
+      className={cx('popover', submenu && 'popover--sub', sheet && 'popover--sheet', className)}
       style={{
         left: pos?.left ?? -9999,
         top: pos?.top ?? -9999,
@@ -1294,7 +1330,13 @@ function PopoverPanel({
       }}
     >
       <PopoverCtx.Provider value={host}>{children}</PopoverCtx.Provider>
-    </div>,
+    </div>
+  );
+  return createPortal(
+    <>
+      {sheet && <div className="popover-shade" ref={shade} onClick={onLeave ?? onClose} />}
+      {panel}
+    </>,
     document.body,
   );
 }
@@ -1321,6 +1363,8 @@ export interface MenuItemEntry {
   items?: MenuEntry[] | (() => MenuEntry[]);
   /** The colour of the person it is about. */
   dot?: string;
+  /** Not offered on a phone: it is for a wide screen, a mouse or a keyboard. */
+  wide?: boolean;
 }
 
 export type MenuEntry =
@@ -1340,13 +1384,16 @@ const SUBMENU_MS = 130;
 const AIM_MS = 60;
 /** A window narrower than this has no room for a submenu beside its menu. */
 const SUBMENU_FROM = 640;
+/** On a phone a menu is as wide as the screen, also when that lies on its side. */
+const hasRoomBeside = (): boolean => window.innerWidth >= SUBMENU_FROM && !isPhone();
 
 const isItem = (entry: MenuEntry): entry is MenuItemEntry =>
   !!entry && typeof entry === 'object' && 'label' in entry;
 
 /** The entries that are there, without lines at the ends or one after the other. */
 function shownEntries(items: MenuEntry[]): Exclude<MenuEntry, false | null | undefined>[] {
-  const there = items.filter((entry) => !!entry);
+  const phone = isPhone();
+  const there = items.filter((entry) => !!entry).filter((entry) => !(phone && isItem(entry) && entry.wide));
   return there.filter(
     (entry, i) => entry !== 'separator' || (i > 0 && i < there.length - 1 && there[i + 1] !== 'separator'),
   );
@@ -1401,7 +1448,7 @@ export function MenuList({
     const go = (): void => {
       if (lead && aimsAtSubmenu(path.current)) timer.current = setTimeout(go, AIM_MS);
       // In a narrow window it takes the place of the menu, and that is for a press to ask for.
-      else setOpen(leads && window.innerWidth >= SUBMENU_FROM ? { at, inside: false } : null);
+      else setOpen(leads && hasRoomBeside() ? { at, inside: false } : null);
     };
     timer.current = setTimeout(go, SUBMENU_MS);
   };
@@ -1622,7 +1669,7 @@ function MenuItem({
         onClick={() => {
           if (off) return;
           if (items) {
-            onOpen?.(at, finger.current || window.innerWidth < SUBMENU_FROM);
+            onOpen?.(at, finger.current || !hasRoomBeside());
             return;
           }
           onClose();

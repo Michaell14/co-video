@@ -10,6 +10,7 @@ import {
   oldPanels,
   panelKey,
   readPanels,
+  SMALL,
   splittersOf,
   standsOf,
   TOP_BAR,
@@ -35,14 +36,11 @@ const size = (text: string): Size => {
 /** The picture as the viewer of an arrangement fits it. */
 function picture(a: Arrangement, win: Size, film: Size): Size {
   const { stands, viewer, timeline } = a;
-  const over = stands === 'stack' || stands === 'one';
+  if (stands === 'one' || stands === 'beside') throw new Error('Nothing is spent on gaps there.');
+  const over = stands === 'stack';
   const w = (over ? win.width - 2 * GAP : viewer) - 2 * FIT_PAD;
   const free = win.height - TOP_BAR - GAP;
-  const panel = over
-    ? viewer
-    : stands === 'tall' || stands === 'high' || stands === 'beside'
-      ? free
-      : free - GAP - timeline;
+  const panel = over ? viewer : stands === 'tall' || stands === 'high' ? free : free - GAP - timeline;
   const scale = Math.min(w / film.width, (panel - TRANSPORT - 2 * FIT_PAD) / film.height);
   return { width: Math.round(film.width * scale), height: Math.round(film.height * scale) };
 }
@@ -67,7 +65,7 @@ describe('the sizes a window gives its panels', () => {
     [UPRIGHT, '768x1024', 'two', '0 367 383 / 285', '0 367 383 / 285', '0 367 383 / 285'],
     // An upright film beside a low timeline has the whole height, and the panel and the timeline the rest.
     [UPRIGHT, '911x433', 'high', '0 300 593 / 167', '0 300 593 / 167', '0 300 593 / 167'],
-    [WIDE, '683x325', 'beside', '0 345 320 / 0', '0 345 320 / 0', '0 345 320 / 0'],
+    [WIDE, '683x325', 'beside', '0 363 320 / 0', '0 363 320 / 0', '0 363 320 / 0'],
   ];
   for (const [film, win, stands, ...cells] of table)
     it(`${win}, a film of ${film.width}x${film.height}`, () => {
@@ -121,8 +119,12 @@ describe('the sizes a window gives its panels', () => {
     expect(standsOf(size('844x390'), WIDE, true, true)).toBe('beside');
     // Upright, a picture gets no more than its share of the height.
     const win = size('390x664');
-    expect(arrange('edit', win, UPRIGHT, {}, true).viewer).toBe(Math.round(0.42 * 664) + TRANSPORT);
-    expect(arrange('edit', win, WIDE, {}, true).viewer).toBe(Math.round(((390 - 12) * 9) / 16) + TRANSPORT);
+    expect(arrange('edit', win, UPRIGHT, {}, true).viewer).toBe(Math.round(0.42 * 664) + SMALL.transport);
+    // A wide one goes from edge to edge on a phone, and has its frame around it on a computer.
+    expect(arrange('edit', win, WIDE, {}, true).viewer).toBe(Math.round((390 * 9) / 16) + SMALL.transport);
+    expect(arrange('edit', win, WIDE).viewer).toBe(
+      Math.round(((390 - 2 * FIT_PAD) * 9) / 16) + 2 * FIT_PAD + SMALL.transport,
+    );
   });
 
   it('stay where they are while a keyboard takes the lower half of the screen', () => {
@@ -132,8 +134,8 @@ describe('the sizes a window gives its panels', () => {
     // The picture gives way to what is being written, and goes where it would be a stamp.
     const high = (height: number) =>
       arrange('edit', { width: 390, height }, WIDE, {}, true, true, whole).viewer;
-    expect(high(664)).toBe(Math.round((378 * 9) / 16) + TRANSPORT);
-    expect(high(328)).toBe(328 - TOP_BAR - 2 * GAP - 148);
+    expect(high(664)).toBe(Math.round((390 * 9) / 16) + SMALL.transport);
+    expect(high(328)).toBe(328 - SMALL.bar.one - 148);
     expect(high(250)).toBe(0);
     expect(gridOf(arrange('edit', { width: 390, height: 250 }, WIDE, {}, true, true, whole))).toBe(
       '"r" minmax(0, 1fr) / minmax(0, 1fr)',
@@ -268,6 +270,8 @@ describe('the names of the tracks', () => {
     expect(headerLimits(640)).toEqual([132, 256]);
     expect(headerWidth(640, 320)).toBe(256);
     expect(headerWidth(300, null)).toBe(132);
+    // On a phone there is a letter and a number, also when a wide one was set on this device.
+    expect(headerWidth(390, 260, true)).toBe(48);
   });
 });
 

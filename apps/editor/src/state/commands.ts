@@ -117,10 +117,12 @@ import { navigate } from '../App';
 import { importReports, type Refused } from '../features/library/importReport';
 import { filesLoad, lengthOf, placeAssets, sorted, soundAlone } from '../features/library/pool';
 import { shapeFor } from '../features/library/titles';
+import { isPhone } from '../features/share/device';
 import { keyframeTimes } from '../features/timeline/keyframes';
 import { compoundFit } from '../features/timeline/compoundDrop';
 import { landFiles, type Spot } from '../features/timeline/landing';
 import { slipOf, slippedClip, trimText, whyNoSlip } from '../features/timeline/trimLabel';
+import { leaveFull, toggleFull } from '../features/viewer/fullScreen';
 import { selectedLayers } from '../features/viewer/selectedLayers';
 import { clipMarks, markFile, rememberSource } from '../features/viewer/sourceMarks';
 import { currentSession } from '../session/hooks';
@@ -216,6 +218,7 @@ import {
   notePlaced,
   onlyCompound,
   openSequences,
+  goToPeer,
   shownBy,
   timelineName,
   usesOf,
@@ -430,6 +433,15 @@ function askedOfCompounds(p: Project, at: number | null = null): boolean {
 function revealImported(assets: readonly Asset[]): void {
   const [newest] = sorted(assets);
   if (newest) ui().set({ revealAsset: { id: newest.id, mark: false } });
+}
+
+/**
+ * Select what was just added, to go on with it. On a phone the library it came from has the place of the
+ * timeline, and gives it back: there it is to be seen.
+ */
+function goOnWith(created: ID[]): void {
+  ui().select(created);
+  if (isPhone()) cmd.showPanel('timeline');
 }
 
 /**
@@ -1255,13 +1267,7 @@ export const cmd = {
     else if (!ui().selection.length) toast('Select a clip to step through its keyframes.', 'info');
   },
   /** The picture that is seen, the film's or that of the open file, on the whole screen and back. */
-  toggleFullScreen(): void {
-    if (document.fullscreenElement) return void document.exitFullscreen();
-    const stage = document.querySelector(openFile() ? '.source__stage' : '.viewer__stage');
-    const refused = () => toast('This browser does not show the picture on the full screen.', 'info');
-    if (stage && document.fullscreenEnabled) void stage.requestFullscreen().catch(refused);
-    else refused();
-  },
+  toggleFullScreen: toggleFull,
   toggleLoop(): void {
     const p = seenPlayer();
     if (p) p.setLoop(!p.getState().loop);
@@ -1448,8 +1454,9 @@ export const cmd = {
     ui().select(effectiveSelection(p, [to.id]), extend);
     revealFrame(to.start);
   },
+  /** Escape. A picture that has the page to itself gives it back first, as the browser gives back the screen. */
   deselect(): void {
-    ui().clearSelection();
+    if (!leaveFull()) ui().clearSelection();
   },
   setTool(tool: Tool): void {
     // The blade and the slip tool do nothing but edit: without the access to, asking for one is
@@ -2006,7 +2013,7 @@ export const cmd = {
       const working = before.length ? applyPreview(p, before) : p;
       const r = addAssetToTimeline(working, asset, { frame: at, ...opts, videoTrackId, audioTrackId });
       commitEdits(s, room ? withMarkers(p, room, r.edits) : [...before, ...r.edits]);
-      ui().select(r.created);
+      goOnWith(r.created);
       if (under) sayUnder([asset]);
       else if (opts.frame === undefined) cmd.seek(endOf(s.store.get(), r.created));
       // One word at a time about the first picture: the shape is a question, where it lies can be seen.
@@ -2109,14 +2116,13 @@ export const cmd = {
   selectAdded(before: Project, created: ID[]): void {
     const { clips } = session()?.store.get() ?? before;
     const files = new Set(created.map((id) => clips[id]?.linkId ?? id));
-    if (files.size > 1 && !Object.keys(before.clips).length) ui().clearSelection();
-    else ui().select(created);
+    goOnWith(files.size > 1 && !Object.keys(before.clips).length ? [] : created);
   },
   addText(text: Partial<TextProps> = {}, init: Partial<Clip> = {}): void {
     editing((s, p) => {
       const r = addGenerator(p, 'text', { frame: frame(), text: suited(p, text), init });
       s.store.commit(r.edits);
-      ui().select(r.created);
+      goOnWith(r.created);
     });
   },
   /**
@@ -2152,7 +2158,8 @@ export const cmd = {
         shown = onShow();
       }
       ui().set({ selection: [clip.id], selectedTransition: null, workspace: 'edit' });
-      if (shown) {
+      // The keyboard of a phone would lie over the picture that is typed on.
+      if (shown && !isPhone()) {
         ui().set({ typing: { clip: clip.id, at } });
         return;
       }
@@ -2168,21 +2175,21 @@ export const cmd = {
       const size = shape.kind && shape.w === undefined ? shapeFor(shape.kind, frameOf(p)) : {};
       const r = addGenerator(p, 'shape', { frame: frame(), shape: { ...size, ...shape } });
       s.store.commit(r.edits);
-      ui().select(r.created);
+      goOnWith(r.created);
     });
   },
   addSolid(fill = '#1f2937'): void {
     editing((s, p) => {
       const r = addGenerator(p, 'solid', { frame: frame(), shape: { fill } });
       s.store.commit(r.edits);
-      ui().select(r.created);
+      goOnWith(r.created);
     });
   },
   addAdjustment(): void {
     editing((s, p) => {
       const r = addGenerator(p, 'adjustment', { frame: frame() });
       s.store.commit(r.edits);
-      ui().select(r.created);
+      goOnWith(r.created);
     });
   },
   addTrack(kind: 'video' | 'audio'): void {
@@ -2523,11 +2530,19 @@ export const cmd = {
         return;
       }
       s.store.commit([...(to ? to.made : []), ...r.edits]);
-      ui().select(r.created);
+      goOnWith(r.created);
       if (at.frame !== undefined || !r.created.length) return;
       cmd.seek(endOf(s.store.get(), r.created));
       if (after !== null) sayAfter(1, sequenceOf(p, seq)!.name);
     });
+  },
+  /** Go to where somebody else is, once. Whoever was followed until now is not followed any further. */
+  visit(clientId: number): void {
+    const s = session();
+    const peer = s?.peers.get().find((p) => p.clientId === clientId);
+    if (!s || !peer) return;
+    ui().set({ following: null });
+    goToPeer(s, peer);
   },
   /**
    * Follow someone: go where they are and stay with them, on whichever timeline they have open.
@@ -3127,7 +3142,7 @@ export const cmd = {
     s.store.commit(edits);
     cmd.seek(Math.round(1.5 * fps));
     cmd.zoomFit();
-    sayDone(s, 'Sample project loaded — press Space to play');
+    sayDone(s, isPhone() ? 'Sample project loaded' : 'Sample project loaded — press Space to play');
   },
   /**
    * Captions from a subtitle file, as titles on a track of their own. They are the programme's, and

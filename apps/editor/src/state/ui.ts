@@ -11,6 +11,7 @@ import type {
   Mask,
   Project,
 } from '@tandem/core';
+import { isPhone } from '../features/share/device';
 import { oldPanels, readHeaderWidth, readPanels, type Panels } from '../features/editor/arrange';
 import type { DockTab } from '../features/editor/dockTabs';
 import type { RowName } from './rows';
@@ -170,6 +171,8 @@ export interface UIState {
   headerWidth: number | null;
   /** An upright film gets the whole height of the window. */
   fullHeight: boolean;
+  /** The picture has the page to itself, where the browser does not give it the screen: see `fullScreen.ts`. */
+  alone: boolean;
   /** The tab of the right-hand column that was opened last; null until one was. */
   dock: DockTab | null;
   /** In a window with room for one panel: it is folded away under its tabs, and the picture has the room. */
@@ -451,12 +454,14 @@ const persisted = readPrefs(
 /**
  * A change with what follows from it: a zoom that is not said to be the one that fits is one
  * somebody chose, and selecting something else, or nothing, lets go of a gap and of a volume point.
+ * A phone has the panels for editing and no others: wheels and faders are not for a finger.
  */
 function whole(patch: Partial<UIState>): Partial<UIState> {
   const follows: Partial<UIState> = {};
   if (patch.ppf !== undefined) follows.fitted = false;
   if (patch.selection || patch.selectedTransition) follows.selectedGap = null;
   if (patch.selection || patch.selectedTransition || patch.selectedGap) follows.selectedPoint = null;
+  if (patch.workspace && patch.workspace !== 'edit' && isPhone()) patch = { ...patch, workspace: 'edit' };
   return { ...follows, ...patch };
 }
 
@@ -486,6 +491,7 @@ export const useUI = create<UIState>((set, get) => ({
   panels: persisted.panels,
   headerWidth: persisted.headerWidth,
   fullHeight: persisted.fullHeight,
+  alone: false,
   dock: null,
   dockFolded: false,
   laneHeights: persisted.laneHeights,

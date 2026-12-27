@@ -116,8 +116,10 @@
   font-size: var(--text-2xs);
   transition: background var(--dur-1) ease;
 }
-.comment__tc:hover {
-  background: var(--accent-soft);
+@media (hover: hover) {
+  .comment__tc:hover {
+    background: var(--accent-soft);
+  }
 }
 .comment__text {
   white-space: pre-wrap;

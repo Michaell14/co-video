@@ -129,7 +129,7 @@ import { useUI } from '../../state/ui';
 import { whyNoEdit } from '../../state/why';
 import { cx, isMac, openContextMenu, tip, toast, type MenuEntry } from '../../ui/core';
 import { CARRIED_BELOW, insideRect, onDrop, refuseDrop, useDrag, type DragPayload } from '../../ui/dnd';
-import { isTextEntry, usingKeyboard } from '../../ui/layers';
+import { isTextEntry, lastPointer, usingKeyboard } from '../../ui/layers';
 import {
   faultChip,
   pictureLossChip,
@@ -158,7 +158,7 @@ import {
   describeTransition,
   rampSpeeds,
 } from './describe';
-import { EdgeScroller, laneAxis, timeAxis } from './edgeScroll';
+import { EdgeScroller, laneAxis, scrollLimit, timeAxis } from './edgeScroll';
 import { slipFrom, stands, whyLost } from './holding';
 import { keyframeRange, keyframeTimes, moveKeyframes, removeKeyframes } from './keyframes';
 import {
@@ -217,6 +217,7 @@ import { VolumeLine } from './VolumeLine';
 import { laneShift } from './moves';
 import { gravestGap, type LossKind } from './pictureLoss';
 import { gravest } from './soundLoss';
+import { useTouch, type Finger } from './touch';
 import { slipOf, slippedClip, trimText, whyNoSlip, type Trimming } from './trimLabel';
 
 const ICONS: Record<ClipType, typeof Film> = {
@@ -441,7 +442,11 @@ type Pressed = Pick<
   | 'metaKey'
   | 'pointerId'
   | 'pointerType'
-> & { currentTarget: Pick<Element, 'setPointerCapture'> };
+> & {
+  currentTarget: Pick<Element, 'setPointerCapture'>;
+  /** It is one of a finger that `touch.ts` has made out: a tap, or that it holds a clip, or an end of one. */
+  finger?: 'tap' | 'body' | 'start' | 'end';
+};
 
 const pointerOf = (e: React.PointerEvent): Pointer => ({
   clientX: e.clientX,
@@ -1125,7 +1130,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
       drag.current = { kind: 'pan', x0: e.clientX, scroll0: ui().scrollX };
       return;
     }
-    const line = beside ? null : lineUnder(e, e.pointerType === 'touch');
+    const line = beside || e.finger ? null : lineUnder(e, e.pointerType === 'touch');
     const clip = line && (e.button === 0 || line.hit.key) ? null : under(e);
     // It gets an element now, so that the press leaves the keyboard on it as on any other clip. One
     // with the right button does too, whose menu gives the keyboard back when it closes.
@@ -1180,9 +1185,12 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
         return;
       }
       // A bar has none. The press of a finger on it can be aimed at the handle of a clip beside it.
-      const handle = isBar(clip, ui().ppf)
+      let handle = isBar(clip, ui().ppf)
         ? undefined
         : target.closest<HTMLElement>('[data-handle]')?.dataset.handle;
+      // A finger covers the small ones. It chooses a transition, and takes a clip by its ends.
+      if (e.finger && !(e.finger === 'tap' && handle?.startsWith('trans')))
+        handle = e.finger === 'start' || e.finger === 'end' ? e.finger : undefined;
       if (handle === 'trans-in' || handle === 'trans-out') {
         const side = handle === 'trans-in' ? 'in' : 'out';
         ui().set({ selectedTransition: { clipId: clip.id, side }, selection: [] });
@@ -1260,7 +1268,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
       }
       // The level line of a sound clip. On a keyframe of it, or with Ctrl/⌘, which makes one, the
       // press is for that keyframe and nothing else.
-      const level = handle || e.shiftKey ? null : levelUnder(e);
+      const level = handle || e.shiftKey || e.finger ? null : levelUnder(e);
       const adding = e.ctrlKey || e.metaKey;
       if (level && (level.hit.key !== null || adding)) {
         const t = level.hit.t;
@@ -2404,6 +2412,53 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
   const cursor =
     tool === 'blade' ? 'crosshair' : tool === 'hand' ? 'grab' : tool === 'slip' ? 'ew-resize' : undefined;
 
+  /** Take a press, and note what it holds. Someone who may only look can press things too, to go there. */
+  const begin = (e: Pressed) => {
+    press(e);
+    const p = store();
+    holding.current = session.canEdit ? heldBy(drag.current).map((id) => p.clips[id]) : [];
+  };
+  /** The menu of the clip `id`, which is selected with it, or of the empty room where there is none. */
+  const offer = (e: Parameters<typeof openContextMenu>[0], id: ID | undefined) => {
+    if (id && !selectedSet.has(id)) ui().select(ui().linkedSelection ? withLinked(store(), [id]) : [id]);
+    const lane = laneAt(lanes, toY(e.clientY));
+    const at = Math.max(0, Math.floor(toFrame(e.clientX)));
+    openContextMenu(e, id ? clipMenu(store(), id, refused()) : laneMenu(store(), lane, at, refused()));
+  };
+  const pressOf = (at: Finger, finger: Pressed['finger']): Pressed => ({
+    ...at,
+    finger,
+    button: 0,
+    altKey: false,
+    shiftKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    pointerType: 'touch',
+    currentTarget: ref.current!,
+  });
+  useTouch(ref, {
+    // The volume line of a track lies open to a finger where somebody has asked for it.
+    passes: (at) => !!lineUnder({ ...at, shiftKey: false }, true),
+    holdable: (at) => {
+      const clip = under({ ...at, pointerType: 'touch' });
+      if (!clip || !selectedSet.has(clip.id) || !session.canEdit) return null;
+      if (tool === 'hand' || tool === 'blade' || store().tracks[clip.trackId]?.locked) return null;
+      const left = ref.current!.getBoundingClientRect().left + clip.start * ui().ppf - ui().scrollX;
+      return { left, right: left + clip.duration * ui().ppf };
+    },
+    tap: (at) => {
+      if (tool === 'hand') return;
+      begin(pressOf(at, 'tap'));
+      lookAtPressed();
+      finish(null, false);
+    },
+    hold: (at, edge) => begin(pressOf(at, edge ?? 'body')),
+    carried: () => !!drag.current && begun(drag.current),
+    giveBack: () => finish(null, true),
+    menu: (at) => offer({ ...at, preventDefault: () => {} }, under({ ...at, pointerType: 'touch' })?.id),
+    limit: () => scrollLimit(store(), ui().ppf, width),
+  });
+
   return (
     <div
       ref={ref}
@@ -2414,12 +2469,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
       data-readonly={!editable || undefined}
       style={{ height, cursor }}
       onKeyDown={onKeyDown}
-      onPointerDown={(e) => {
-        press(e);
-        // Someone who may only look can press things too, to go there. That holds nothing.
-        const p = store();
-        holding.current = session.canEdit ? heldBy(drag.current).map((id) => p.clips[id]) : [];
-      }}
+      onPointerDown={begin}
       onMouseDown={(e) => {
         // What the browser does by itself for an element that was hit. This one has come since.
         const el = pressedBar.current && clipElement(pressedBar.current);
@@ -2459,6 +2509,8 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
         else if (clip.seqId != null) cmd.openCompound(clip.id);
       }}
       onContextMenu={(e) => {
+        // A finger that rests has the menu from `touch.ts`, on phones that send this and on those that do not.
+        if (e.button === 2 && lastPointer() === 'touch') return void e.preventDefault();
         const clipEl = (e.target as HTMLElement).closest<HTMLElement>('[data-clip]');
         const { pointerType } = e.nativeEvent as PointerEvent;
         const id = under({ target: e.target, clientX: e.clientX, clientY: e.clientY, pointerType })?.id;
@@ -2510,10 +2562,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
           ]);
           return;
         }
-        if (id && !selectedSet.has(id)) ui().select(ui().linkedSelection ? withLinked(store(), [id]) : [id]);
-        const lane = laneAt(lanes, toY(e.clientY));
-        const at = Math.max(0, Math.floor(toFrame(e.clientX)));
-        openContextMenu(e, id ? clipMenu(store(), id, refused()) : laneMenu(store(), lane, at, refused()));
+        offer(e, id);
       }}
     >
       {lanes.map((lane) => {

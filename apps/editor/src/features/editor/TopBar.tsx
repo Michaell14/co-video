@@ -66,6 +66,7 @@ import { usingKeyboard } from '../../ui/layers';
 import { inside, openedBy } from '../collab/place';
 import { openGuide } from '../guide/state';
 import { askToDeleteForEveryone, ownsProject } from '../home/deletion';
+import { isPhone } from '../share/device';
 import {
   awayLabel,
   awayTip,
@@ -81,6 +82,8 @@ import { useOnDevice } from './onDevice';
  * What the bar gives up in a window that is too narrow for all of it, first things first. The name
  * gives way before any of them and by itself. Never gone: the menu, Undo, how the work is kept, one's own
  * face and Share. What stands for the others says so in `More` or in the menu.
+ *
+ * A phone is offered less from the start: no other workspace, no export and no commands of a keyboard.
  */
 const GOES = {
   size: 1,
@@ -256,6 +259,7 @@ export function TopBar() {
     status === 'local'
       ? `Saved on this device${roleBehind(meta.role)}`
       : lineLabel({ ...connection, settled: true }, meta.role, server);
+  const phone = isPhone();
   const bar = useRef<HTMLElement>(null);
   const people = useProjectRow();
   const size = describeSettings(settings);
@@ -326,23 +330,56 @@ export function TopBar() {
     },
   ];
   const redoOff = refused ?? (!canRedo && NOTHING_TO_REDO);
+  const undoRedo = (
+    <>
+      <IconButton
+        label="Undo"
+        data-goes={session.canEdit ? undefined : GOES.ends}
+        keys="mod+z"
+        off={refused ?? (!canUndo && NOTHING_TO_UNDO)}
+        onClick={() => cmd.undo()}
+      >
+        <Undo2 />
+      </IconButton>
+      <IconButton
+        label="Redo"
+        keys="mod+shift+z"
+        data-goes={GOES.edit}
+        off={redoOff}
+        onClick={() => cmd.redo()}
+      >
+        <Redo2 />
+      </IconButton>
+    </>
+  );
 
   return (
     <header className="topbar" ref={bar} data-part="bar" data-panel="Bar">
       <div className="topbar__left">
-        <button
-          className="topbar__home"
-          data-goes={GOES.ends}
-          onClick={() => navigate(null)}
-          {...tip('All projects')}
-          aria-label="All projects"
-        >
-          <Logo size={22} />
-        </button>
+        {!phone && (
+          <button
+            className="topbar__home"
+            data-goes={GOES.ends}
+            onClick={() => navigate(null)}
+            {...tip('All projects')}
+            aria-label="All projects"
+          >
+            <Logo size={22} />
+          </button>
+        )}
         <MenuButton
           className="icon-btn"
           label="Menu"
-          items={[
+          items={() => [
+            // A phone has no `More` that what had no room could go to.
+            phone &&
+              session.canEdit &&
+              leftOut(bar.current, GOES.edit) && {
+                label: 'Redo',
+                off: redoOff,
+                onSelect: () => cmd.redo(),
+              },
+            'separator',
             {
               label: 'Import media…',
               keys: 'mod+i',
@@ -351,15 +388,17 @@ export function TopBar() {
             {
               label: 'Export…',
               keys: 'mod+e',
+              wide: true,
               onSelect: () => set({ dialog: 'export' }),
             },
             {
               label: 'Export frame as PNG',
               keys: 'mod+shift+e',
+              wide: true,
               onSelect: () => void cmd.captureStill(),
             },
-            { label: 'Export captions (.srt)', onSelect: () => cmd.exportSubtitles() },
-            { label: 'Export edit list (.edl)', onSelect: () => cmd.exportEdl() },
+            { label: 'Export captions (.srt)', wide: true, onSelect: () => cmd.exportSubtitles() },
+            { label: 'Export edit list (.edl)', wide: true, onSelect: () => cmd.exportEdl() },
             'separator',
             {
               label: 'Save project file',
@@ -369,10 +408,12 @@ export function TopBar() {
             {
               label: 'Open project file…',
               keys: 'mod+o',
+              wide: true,
               onSelect: () => void cmd.openProjectFile(),
             },
             {
               label: 'Replace with project file…',
+              wide: true,
               off: refused,
               onSelect: () => void cmd.replaceWithProjectFile(),
             },
@@ -383,11 +424,13 @@ export function TopBar() {
             {
               label: 'Keyboard shortcuts',
               keys: 'shift+slash',
+              wide: true,
               onSelect: () => set({ dialog: 'shortcuts' }),
             },
             {
               label: 'Command palette',
               keys: 'mod+k',
+              wide: true,
               onSelect: () => set({ dialog: 'palette' }),
             },
             'separator',
@@ -435,87 +478,80 @@ export function TopBar() {
             }}
           />
         </span>
-        <button
-          className="topbar__meta mono hit"
-          data-goes={GOES.size}
-          onClick={() => set({ dialog: 'project' })}
-          {...tip('Project settings')}
-        >
-          {size}
-          {settings.colorMode !== 'sdr' && (
-            <span className="badge" style={{ marginLeft: 6 }}>
-              HDR
-            </span>
-          )}
-        </button>
-        <div className="topbar__sep" data-goes={GOES.edit} />
-        <ButtonRow label="Edit">
-          <IconButton
-            label="Undo"
-            data-goes={session.canEdit ? undefined : GOES.ends}
-            keys="mod+z"
-            off={refused ?? (!canUndo && NOTHING_TO_UNDO)}
-            onClick={() => cmd.undo()}
-          >
-            <Undo2 />
-          </IconButton>
-          <IconButton
-            label="Redo"
-            keys="mod+shift+z"
-            data-goes={GOES.edit}
-            off={redoOff}
-            onClick={() => cmd.redo()}
-          >
-            <Redo2 />
-          </IconButton>
-          {/* The commands of the keyboard that have no button anywhere: selecting, marking and
+        {!phone && (
+          <>
+            <button
+              className="topbar__meta mono hit"
+              data-goes={GOES.size}
+              onClick={() => set({ dialog: 'project' })}
+              {...tip('Project settings')}
+            >
+              {size}
+              {settings.colorMode !== 'sdr' && (
+                <span className="badge" style={{ marginLeft: 6 }}>
+                  HDR
+                </span>
+              )}
+            </button>
+            <div className="topbar__sep" data-goes={GOES.edit} />
+          </>
+        )}
+        {phone ? (
+          session.canEdit && <ButtonRow label="Edit">{undoRedo}</ButtonRow>
+        ) : (
+          <ButtonRow label="Edit">
+            {undoRedo}
+            {/* The commands of the keyboard that have no button anywhere: selecting, marking and
             trimming from the playhead, and pasting a part of what was copied. */}
-          <MenuButton className="icon-btn" label="Edit commands" data-goes={GOES.edit} items={editEntries}>
-            <SquarePen />
-          </MenuButton>
-          <MenuButton
-            className="icon-btn"
-            label="More"
-            data-comes={GOES.edit}
-            items={() => [
-              { label: 'Redo', keys: 'mod+shift+z', off: redoOff, onSelect: () => cmd.redo() },
-              ...editEntries(),
-              'separator',
-              leftOut(bar.current, GOES.workspaces) && {
-                label: 'Workspace',
-                items: WORKSPACES.map(({ value, label, keys }) => ({
-                  label,
-                  keys,
-                  radio: true,
-                  checked: value === workspace,
-                  onSelect: () => cmd.openWorkspace(value),
-                })),
-              },
-              leftOut(bar.current, GOES.ends) && {
-                label: 'Export…',
-                keys: 'mod+e',
-                onSelect: () => set({ dialog: 'export' }),
-              },
-            ]}
-          >
-            <Ellipsis />
-          </MenuButton>
-        </ButtonRow>
+            <MenuButton className="icon-btn" label="Edit commands" data-goes={GOES.edit} items={editEntries}>
+              <SquarePen />
+            </MenuButton>
+            <MenuButton
+              className="icon-btn"
+              label="More"
+              data-comes={GOES.edit}
+              items={() => [
+                { label: 'Redo', keys: 'mod+shift+z', off: redoOff, onSelect: () => cmd.redo() },
+                ...editEntries(),
+                'separator',
+                leftOut(bar.current, GOES.workspaces) && {
+                  label: 'Workspace',
+                  items: WORKSPACES.map(({ value, label, keys }) => ({
+                    label,
+                    keys,
+                    radio: true,
+                    checked: value === workspace,
+                    onSelect: () => cmd.openWorkspace(value),
+                  })),
+                },
+                leftOut(bar.current, GOES.ends) && {
+                  label: 'Export…',
+                  keys: 'mod+e',
+                  onSelect: () => set({ dialog: 'export' }),
+                },
+              ]}
+            >
+              <Ellipsis />
+            </MenuButton>
+          </ButtonRow>
+        )}
       </div>
 
-      <div className="topbar__center" data-goes={GOES.workspaces}>
-        <Segmented
-          ariaLabel="Workspace"
-          value={workspace}
-          onChange={(v) => cmd.openWorkspace(v)}
-          options={WORKSPACES.map(({ label, icon: Icon, ...option }) => ({
-            ...option,
-            label: <span data-words={GOES.workspaceWords}>{label}</span>,
-            icon: <Icon />,
-            tip: `${label} workspace`,
-          }))}
-        />
-      </div>
+      {!phone && (
+        <div className="topbar__center" data-goes={GOES.workspaces}>
+          <Segmented
+            ariaLabel="Workspace"
+            value={workspace}
+            onChange={(v) => cmd.openWorkspace(v)}
+            options={WORKSPACES.map(({ label, icon: Icon, ...option }) => ({
+              ...option,
+              label: <span data-words={GOES.workspaceWords}>{label}</span>,
+              icon: <Icon />,
+              tip: `${label} workspace`,
+            }))}
+          />
+        </div>
+      )}
 
       <div className="topbar__right">
         {status === 'refused' || status === 'away' ? (
@@ -551,15 +587,17 @@ export function TopBar() {
         >
           <span data-words={GOES.shareWord}>Share</span>
         </Button>
-        <Button
-          variant="primary"
-          icon={<Download />}
-          data-goes={GOES.ends}
-          onClick={() => set({ dialog: 'export' })}
-          {...tipWhen(() => leftOut(bar.current, GOES.exportWord), 'Export', 'mod+e')}
-        >
-          <span data-words={GOES.exportWord}>Export</span>
-        </Button>
+        {!phone && (
+          <Button
+            variant="primary"
+            icon={<Download />}
+            data-goes={GOES.ends}
+            onClick={() => set({ dialog: 'export' })}
+            {...tipWhen(() => leftOut(bar.current, GOES.exportWord), 'Export', 'mod+e')}
+          >
+            <span data-words={GOES.exportWord}>Export</span>
+          </Button>
+        )}
       </div>
     </header>
   );
@@ -613,6 +651,7 @@ function StatusTip({ words, says }: { words: string; says: string }) {
 
 /** How many faces stand in the bar at most. The rest are behind a number. */
 const FACES = 6;
+const FACES_ON_A_PHONE = 3;
 
 /** The others in the project, one of each however many tabs they have open, in the order they came. */
 function useProjectRow(): { row: RemotePeer[]; left: readonly RemotePeer[] } {
@@ -632,7 +671,7 @@ function Presence({ row, left }: ReturnType<typeof useProjectRow>) {
   // Drawn again as compound clips are renamed, and as they come and go.
   useProject((p) => p.sequences);
   const project = session.store.get();
-  /** The list behind the number: what a press on a face does, for everybody, and where they are. */
+  /** The list behind the number: where everybody is, to go there once or to stay with them. */
   const everybody = (): MenuEntry[] => [
     { heading: 'Here now' },
     ...row.map((p): MenuEntry => {
@@ -642,12 +681,54 @@ function Presence({ row, left }: ReturnType<typeof useProjectRow>) {
       return {
         label: away ? p.user.name : `${p.user.name}${place}, at ${at}`,
         dot: p.user.color,
-        checked: following === p.clientId,
         off: away && 'Not connected right now.',
-        onSelect: () => cmd.follow(following === p.clientId ? null : p.clientId),
+        onSelect: () => cmd.visit(p.clientId),
       };
     }),
+    'separator',
+    ...row
+      .filter((p) => !left.includes(p))
+      .map((p): MenuEntry => ({
+        label: `Follow ${p.user.name}`,
+        checked: following === p.clientId,
+        onSelect: () => cmd.follow(following === p.clientId ? null : p.clientId),
+      })),
+    'separator',
+    { label: `Your name: ${meta.user.name}…`, onSelect: () => set({ dialog: 'profile' }) },
   ];
+  const others = `Here now: ${row.length} ${row.length === 1 ? 'person' : 'people'}`;
+  // On a phone all of them are one place to tap. By oneself there is only one's own profile behind it.
+  if (isPhone() && row.length > 0) {
+    const more = row.length - FACES_ON_A_PHONE;
+    return (
+      <MenuButton className="avatars" label={others} align="end" items={everybody}>
+        {row.slice(0, FACES_ON_A_PHONE).map((p) => (
+          <span
+            key={p.clientId}
+            className="avatar"
+            data-goes={GOES.faces}
+            style={{ background: p.user.color }}
+            data-following={following === p.clientId}
+            data-playing={p.playing}
+            data-left={left.includes(p) || undefined}
+          >
+            {initials(p.user.name)}
+          </span>
+        ))}
+        {more > 0 && (
+          <span className="avatar-count" data-goes={GOES.faces}>
+            +{more}
+          </span>
+        )}
+        <span className="avatar-count" data-comes={GOES.faces}>
+          {row.length}
+        </span>
+        <span className="avatar avatar--me" style={{ background: meta.user.color }}>
+          {initials(meta.user.name)}
+        </span>
+      </MenuButton>
+    );
+  }
   return (
     <div className="avatars" aria-label="People in this project">
       {row.slice(0, FACES).map((p) => {
@@ -678,7 +759,7 @@ function Presence({ row, left }: ReturnType<typeof useProjectRow>) {
       {row.length > 0 && (
         <MenuButton
           className="avatar-count"
-          label={`Here now: ${row.length} ${row.length === 1 ? 'person' : 'people'}`}
+          label={others}
           align="end"
           data-comes={row.length > FACES ? undefined : GOES.faces}
           items={everybody}

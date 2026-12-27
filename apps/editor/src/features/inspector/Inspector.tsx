@@ -140,6 +140,7 @@ import { usesText } from '../library/compounds';
 import { decodeNotice, soundLossNotice } from '../library/fault';
 import { find } from '../search/find';
 import { asFont, noMatch } from '../search/things';
+import { isPhone } from '../share/device';
 import { clipName, KIND_NAME } from '../timeline/describe';
 import { compoundTrouble, speedGates, TROUBLE_SAID, troubleInside } from './compound';
 import {
@@ -252,7 +253,9 @@ export function Inspector() {
       <div className="insp__project">
         <ProjectSettingsForm />
         <p className="form__hint">
-          Select a clip to see its properties. Hold Shift to select several and edit them together.
+          {isPhone()
+            ? 'Tap a clip to see its properties.'
+            : 'Select a clip to see its properties. Hold Shift to select several and edit them together.'}
         </p>
       </div>
     );
@@ -354,7 +357,8 @@ function ClipInspector({ settings, clips }: { settings: ProjectSettings; clips: 
       {visual.length > 0 && <MaskSection clips={visual} />}
       {timed.length > 0 && <SpeedSection clips={timed} settings={settings} />}
       {audio.length > 0 && <AudioSection clips={audio} settings={settings} />}
-      {visual.length > 0 && <ColorSummary clips={visual} />}
+      {/* A phone has nothing to grade with: there it is to switch off what somebody has done. */}
+      {visual.length > 0 && (!isPhone() || visual[0].grade) && <ColorSummary clips={visual} />}
       {visual.length > 0 && <LookSection clips={visual} />}
       {visual.length === 1 && <EffectsSection key={visual[0].id} clip={visual[0]} />}
     </div>
@@ -1400,9 +1404,11 @@ function ColorSummary({ clips }: { clips: Clip[] }) {
           />
         )}
       </Row>
-      <Button block icon={<Palette />} onClick={() => useUI.getState().set({ workspace: 'color' })}>
-        Open in Colour workspace
-      </Button>
+      {!isPhone() && (
+        <Button block icon={<Palette />} onClick={() => useUI.getState().set({ workspace: 'color' })}>
+          Open in Colour workspace
+        </Button>
+      )}
     </Section>
   );
 }
@@ -1469,7 +1475,7 @@ function EffectsSection({ clip }: { clip: Clip }) {
     >
       {effects.length === 0 && (
         <div className="insp__empty">
-          Drag an effect from the library onto a clip, or
+          {isPhone() ? 'There are none yet: ' : 'Drag an effect from the library onto a clip, or '}
           <button className="insp__linkbtn" onClick={() => cmd.openLibrary('effects')}>
             browse effects
           </button>

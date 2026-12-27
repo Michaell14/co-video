@@ -15,12 +15,17 @@
 
 .app {
   position: relative;
+  /* What the bar and the row under the picture take, and what lies between the panels: the numbers of
+     `arrange.ts`, which shares out what is left. */
+  --bar-h: 46px;
+  --transport-h: 44px;
+  --gap: 6px;
   height: 100%;
   display: grid;
-  grid-template-rows: 46px minmax(0, 1fr);
+  grid-template-rows: var(--bar-h) minmax(0, 1fr);
   /* The window sets the width: panels fit into it, they never widen it. */
   grid-template-columns: minmax(0, 1fr);
-  padding: 0 6px 6px;
+  padding: 0 var(--gap) var(--gap);
   animation: fade-in var(--dur-3) ease;
 }
 .work {
@@ -46,7 +51,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  gap: 6px;
+  gap: var(--gap);
   /* What the grid is made of comes with it (`gridOf`), and the areas are said by the panels. */
   transition:
     grid-template-columns var(--dur-3) var(--ease-out),
@@ -150,7 +155,7 @@
   display: none;
 }
 /* With the keyboard on the screen there is room for what is being written, and nowhere else to go. */
-[data-writing] .dock__bar {
+[data-writing] :is(.dock__bar, .panel__head:has(> .comments__count)) {
   display: none;
 }
 /* On a small screen the tabs stand under the panel, each as wide as the others. */
@@ -219,8 +224,10 @@
   width: 14px;
   height: 14px;
 }
-.tab:hover {
-  color: var(--fg-2);
+@media (hover: hover) {
+  .tab:hover {
+    color: var(--fg-2);
+  }
 }
 .tab[aria-selected='true'] {
   color: var(--fg-1);
@@ -392,8 +399,10 @@
   text-overflow: ellipsis;
   transition: background var(--dur-1) ease;
 }
-.topbar__name:hover {
-  background: var(--bg-3);
+@media (hover: hover) {
+  .topbar__name:hover {
+    background: var(--bg-3);
+  }
 }
 .topbar__name:focus {
   background: var(--bg-1);
@@ -540,10 +549,12 @@ button.conn:hover {
 .avatar:first-child {
   margin-left: 0;
 }
-.avatar:hover,
-.avatar-count:hover {
-  transform: translateY(-2px) scale(1.08);
-  z-index: 2;
+@media (hover: hover) {
+  .avatar:hover,
+  .avatar-count:hover {
+    transform: translateY(-2px) scale(1.08);
+    z-index: 2;
+  }
 }
 .avatar[data-following='true'] {
   box-shadow: 0 0 0 2px var(--accent);
@@ -677,8 +688,10 @@ button.conn:hover {
   text-align: left;
   transition: color var(--dur-1) ease;
 }
-.section__head:hover {
-  color: var(--fg-1);
+@media (hover: hover) {
+  .section__head:hover {
+    color: var(--fg-1);
+  }
 }
 /* Drawn inside the head: the panel clips anything that reaches past its edges. */
 .section__head:focus-visible {

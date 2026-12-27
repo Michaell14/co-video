@@ -18,6 +18,7 @@ import { useComments, useSession, useSessionMeta } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { useUI, type Workspace } from '../../state/ui';
 import { cx } from '../../ui/core';
+import { useKeepClear } from '../../ui/layers';
 import { CommentsPanel } from '../collab/Comments';
 import { useNewComments } from '../collab/unread';
 import type { Form } from './arrange';
@@ -64,8 +65,10 @@ export function Dock({
   // Folded away, the picture has the room. Beside the picture there would be none to win.
   const folded = useUI((s) => s.dockFolded) && form === 'one';
   const id = useId();
+  const bar = useRef<HTMLDivElement>(null);
+  useKeepClear(bar, small);
   const list = (
-    <div className={small ? 'dock__bar' : 'panel__head dock__head'}>
+    <div className={small ? 'dock__bar' : 'panel__head dock__head'} ref={bar} key="bar">
       <TabList id={id} tabs={tabs} open={open} folded={folded} small={small} foldable={form === 'one'} />
     </div>
   );

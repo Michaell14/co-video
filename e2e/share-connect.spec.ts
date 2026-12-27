@@ -556,25 +556,40 @@ test.describe('a phone', () => {
     isMobile: true,
   };
 
-  test('hands a link on to the computer, and opens nothing by itself', async ({ browser }) => {
+  test('that cannot show video hands a link on, and opens nothing by itself', async ({ browser }) => {
     const server = await startServer();
     const owner = await shared(browser, server);
     await rename(owner, 'Mia');
     const link = await invite(owner);
     const { page, context } = await somebody(browser, PHONE);
     await context.addInitScript(() => {
+      delete (window as any).VideoEncoder;
       (navigator as any).share = async (what: unknown) => void ((window as any).__sent = what);
     });
     const asked: string[] = [];
     page.on('request', (r) => r.url().startsWith(server.address) && asked.push(r.url()));
     await page.goto(link);
     await expect(heading(page, 'Open this on a computer')).toBeVisible();
-    await expect(page.getByText('Mia shared a video project with you.')).toBeVisible();
+    await expect(
+      page.getByText(
+        'Mia shared a video project with you. This browser cannot show it. Open the link in Chrome on this phone, or on a computer.',
+      ),
+    ).toBeVisible();
     await look(page, 'phone-1-project');
     await button(page, 'Send the link to myself').tap();
     expect(await page.evaluate(() => (window as any).__sent)).toEqual({ url: link });
     await button(page, 'Copy the link').tap();
     expect(await clipboard(page)).toBe(link);
+    // One that has no way of its own to pass something on copies it.
+    await page.evaluate(() => {
+      (navigator as any).share = async () => Promise.reject(new DOMException('', 'NotAllowedError'));
+    });
+    await page.evaluate(() => navigator.clipboard.writeText(''));
+    await button(page, 'Send the link to myself').tap();
+    await expect.poll(() => clipboard(page)).toBe(link);
+    await page.evaluate(() => {
+      (navigator as any).share = async (what: unknown) => void ((window as any).__sent = what);
+    });
     expect(asked).toEqual([]);
 
     // What a friend sends by mistake is no use on a phone, and no key goes on from there.
@@ -604,6 +619,23 @@ test.describe('a phone', () => {
     await look(page, 'phone-7-comments');
     await expect(viewer.getByRole('button', { name: 'Play', exact: true })).toBeInViewport({ ratio: 1 });
     expect(await page.locator('.shell__screen').evaluate((el) => el.scrollWidth)).toBe(390);
+  });
+
+  test('that can show video is in the project at once, and finds it again', async ({ browser }) => {
+    const server = await startServer();
+    const owner = await shared(browser, server);
+    const link = await invite(owner);
+    const { page } = await somebody(browser, PHONE);
+    // Without a project there is nothing for a phone here, and it is told what this is.
+    await page.goto(HOSTED);
+    await expect(heading(page, 'Tandem works on a computer')).toBeVisible();
+    await page.goto(link);
+    await connected(page);
+    await expect(page.locator('.screen')).toHaveCount(0);
+    await expect.poll(() => list(page).then((all) => all.length)).toBe(1);
+    await page.goto(HOSTED);
+    await expect(button(page, /^Join with a link/)).toBeVisible();
+    await expect(heading(page, 'Tandem works on a computer')).toHaveCount(0);
   });
 
   test('finds joining first on the home screen, and has room for the dialogs', async ({ browser }) => {

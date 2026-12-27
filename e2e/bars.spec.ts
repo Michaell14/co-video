@@ -301,9 +301,15 @@ test('words that say something is wrong are read in full in a small window', asy
   const others = page.getByRole('button', { name: 'Here now: 6 people' });
   await expect(others).toHaveText('6');
   await others.click();
-  await expect(page.getByRole('menuitemcheckbox')).toHaveCount(6);
-  await menuEntry(page, 'Guest 2, at 0:02').click();
+  await expect(page.getByRole('menuitem', { name: /^Guest \d, at 0:/ })).toHaveCount(6);
+  await menuEntry(page, 'Follow Guest 2').click();
   expect(await tandem(page, (t) => t.ui.getState().following)).toBe(2);
+  // Going to where somebody is does not follow them.
+  await others.click();
+  await expect(menuEntry(page, 'Follow Guest 2')).toHaveAttribute('aria-checked', 'true');
+  await menuEntry(page, 'Guest 3, at 0:03').click();
+  expect(await tandem(page, (t) => t.ui.getState().following)).toBe(null);
+  expect(await tandem(page, (t) => t.session.player.getFrame())).toBeGreaterThan(80);
 
   // On the smallest screen they are cut short, and whole in the tip.
   await size(page, 390, 844);

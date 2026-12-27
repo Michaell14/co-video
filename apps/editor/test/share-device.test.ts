@@ -77,6 +77,9 @@ describe('a phone', () => {
     expect(on(true, 844, 390)).toBe(true);
     expect(on(true, 820, 1180)).toBe(false);
     expect(on(false, 390, 844)).toBe(false);
+    // What cannot say is a computer.
+    vi.stubGlobal('matchMedia', undefined);
+    expect(isPhone()).toBe(false);
   });
 });
 
