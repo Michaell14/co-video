@@ -844,11 +844,13 @@ export function Lanes({ lanes, height, width, live }: Props) {
       el.style.visibility = 'hidden';
       return;
     }
-    el.textContent = text;
-    delete el.dataset.limit;
-    if (orReplaces || orInserts)
-      el.dataset.or = `${isMac ? '⌘' : 'Ctrl'} ${orReplaces ? 'overwrites' : 'inserts'}`;
-    else delete el.dataset.or;
+    // Only what is another one: whatever is written here is laid out again before it can be measured.
+    if (el.textContent !== text) el.textContent = text;
+    if (el.dataset.limit !== undefined) delete el.dataset.limit;
+    const or = orReplaces ? 'overwrites' : orInserts ? 'inserts' : null;
+    const key = or && `${isMac ? '⌘' : 'Ctrl'} ${or}`;
+    if (key === null) delete el.dataset.or;
+    else if (el.dataset.or !== key) el.dataset.or = key;
     // To the right of the pointer, for as long as there is room for all of it.
     const x = Math.min(at.clientX - r.left + 14, r.width - el.offsetWidth - 4);
     // Under it, or over it where the lanes are cut off just below: on the last one in view. What comes

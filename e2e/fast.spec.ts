@@ -607,6 +607,39 @@ test('a step of a drag paints a small part of a lane of bars', async ({ page }) 
   expect(Math.max(...shares)).toBeLessThan(0.1);
 });
 
+test('what stands beside the pointer is written when it is something else, and not at every step', async ({
+  page,
+}) => {
+  await manyBars(page);
+  const from = await barAt(page, 150);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 6, from.y);
+  const note = page.locator('.drop-mode');
+  await expect(note).toHaveText('Insert');
+  await note.evaluate((el) => {
+    (window as any).__written = 0;
+    new MutationObserver((all) => ((window as any).__written += all.length)).observe(el, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-or', 'data-limit'],
+    });
+  });
+  const at = () => note.evaluate((el) => el.getBoundingClientRect().left);
+  const before = await at();
+  for (let i = 1; i <= 6; i++) {
+    await page.mouse.move(from.x + 6 + i / 6, from.y);
+    await drawn(page);
+  }
+  await expect(note).toHaveText('Insert');
+  expect(await at()).toBeGreaterThan(before);
+  expect(await page.evaluate(() => (window as any).__written)).toBe(0);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+});
+
 test('a bar that lies on a wide clip can be seen and pressed', async ({ page }) => {
   await manyBars(page);
   // As it comes about when two people put clips on the same frames at the same moment.
