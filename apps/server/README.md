@@ -235,8 +235,11 @@ told to stop a second time while it was still at it.
   deleted/<projectId>           { deletedAt } — the project was deleted by its owner
 ```
 
-Backing up means copying the directory; restoring means copying it back. Keep `secret` with it, or every
-existing link stops working, and `identity`, or editors that know this server by it take it for another.
+Backing up means copying the directory; restoring means copying it back. Stop the server for either. A
+backup that has to be made while it runs copies the `*.log` files before anything else: what is changed goes
+from the log into the snapshot, and is in neither copy when the log is copied after that. Keep `secret` with
+it, or every existing link stops working, and `identity`, or editors that know this server by it take it for
+another.
 
 Stop the server before you move the directory or put a copy in its place. If that happens while it runs,
 nothing is lost: it never makes the folder anew, goes on writing to the logs that are open wherever they
