@@ -863,6 +863,82 @@ test.describe('render engine: compositing', () => {
       expect(r[`${name} focus`], name).toBeGreaterThan(240);
   });
 
+  test('a halftone is as dark in a small preview as in the film it is exported to', async ({ page }) => {
+    await openLab(page);
+    const r = await page.evaluate(async () => {
+      const { lab } = window as any;
+      const { core } = lab;
+      const v1 = core.makeTrack('video', 0);
+      const grey = (fill: string) =>
+        core.applyEdits(core.emptyProject({ width: 1920, height: 1080 }), [
+          { op: 'addTrack', track: v1 },
+          {
+            op: 'addClip',
+            clip: core.makeClip('solid', v1.id, {
+              start: 0,
+              duration: 30,
+              shape: { ...core.DEFAULT_SHAPE, fill },
+              effects: [core.makeEffect('halftone')],
+            }),
+          },
+        ]);
+      const out: Record<string, number[]> = {};
+      for (const fill of ['#f0f0f0', '#a0a0a0', '#404040']) {
+        out[fill] = [];
+        for (const height of [1080, 720, 540, 360]) {
+          lab.init((height * 16) / 9, height);
+          const { pixels } = await lab.renderFrame(grey(fill), 0);
+          let sum = 0;
+          for (let i = 0; i < pixels.length; i += 4) sum += pixels[i];
+          out[fill].push(sum / (pixels.length / 4));
+        }
+      }
+      return out;
+    });
+    for (const [fill, [film, ...previews]] of Object.entries(r)) {
+      expect(film, fill).toBeGreaterThan(20);
+      // The soft edge of a dot used to be as wide on a dot of three pixels as on one of eight.
+      for (const preview of previews) expect(Math.abs(preview - film), `${fill} ${preview}`).toBeLessThan(3);
+    }
+  });
+
+  test('a pixelised transition has its blocks in the same places at every size', async ({ page }) => {
+    await openLab(page);
+    const apart = await page.evaluate(async () => {
+      const { lab } = window as any;
+      const { core } = lab;
+      const v1 = core.makeTrack('video', 0);
+      const film = core.applyEdits(core.emptyProject({ width: 1920, height: 1080 }), [
+        { op: 'addTrack', track: v1 },
+        {
+          op: 'addClip',
+          clip: core.makeClip('shape', v1.id, {
+            start: 0,
+            duration: 60,
+            shape: { ...core.DEFAULT_SHAPE, kind: 'star', fill: '#ffffff', w: 0.8, h: 0.9 },
+            transIn: core.makeTransition('pixelize', 20),
+          }),
+        },
+      ]);
+      const cells: number[][] = [];
+      for (const k of [1, 3]) {
+        lab.init(640 * k, 360 * k);
+        const { pixels } = await lab.renderFrame(film, 14);
+        // Both brought to 640 × 360.
+        cells.push(
+          Array.from({ length: 640 * 360 }, (_, i) => {
+            const at = Math.floor(i / 640) * k * 640 * k + (i % 640) * k;
+            let sum = 0;
+            for (let y = 0; y < k; y++) for (let x = 0; x < k; x++) sum += pixels[(at + y * 640 * k + x) * 4];
+            return sum / (k * k);
+          }),
+        );
+      }
+      return cells[0].reduce((sum, v, i) => sum + Math.abs(v - cells[1][i]), 0) / cells[0].length;
+    });
+    expect(apart).toBeLessThan(1);
+  });
+
   test('text and shapes too large for a texture keep their proportions and their layout size', async ({
     page,
   }) => {

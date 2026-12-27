@@ -412,7 +412,7 @@ vec4 transition(vec2 uv) {
     params: [f('size', 'Max block size', 4, 200, 60, 1)],
     glsl: `vec4 transition(vec2 uv) {
   float amt = sin(u_progress * 3.14159265);
-  float s = mix(1.0, u_size * u_px, amt);
+  float s = u_size * u_px * amt;
   vec2 cell = s / u_resolution;
   vec2 q = s <= 1.0 ? uv : (floor(uv / cell) + 0.5) * cell;
   return mix(A(q), B(q), smoothstep(0.35, 0.65, u_progress));

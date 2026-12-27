@@ -755,7 +755,9 @@ export const EFFECTS: EffectDef[] = [
   vec4 c = unpremul(src(cuv));
   float l = clamp(luma(c.rgb), 0.0, 1.0);
   float r = sqrt(1.0 - l) * s * 0.72;
-  float k = 1.0 - smoothstep(r - 1.0, r + 1.0, length(p - cell));
+  // A soft edge adds ink of its own, so on a small dot it is narrower than a pixel: a preview would be darker than the film.
+  float soft = min(s / 8.0, 1.0);
+  float k = 1.0 - smoothstep(r - soft, r + soft, length(p - cell));
   float a = src(uv).a;
   return vec4(mix(u_paper, u_ink, k) * a, a);
 }`,
