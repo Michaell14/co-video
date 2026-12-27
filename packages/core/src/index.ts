@@ -23,6 +23,7 @@ export * from './trackLine';
 export * from './mixdown';
 export * from './ducking';
 export * from './pauses';
+export * from './alignPlan';
 export * from './mixProfile';
 export * from './color';
 export * from './presence';
