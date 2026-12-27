@@ -217,10 +217,13 @@ at the same time.
   starts out that way, with its placeholder selected. `Esc`, `Ctrl+Enter` or a press anywhere else
   ends the typing, and all of it is one undo step. A title in a box wraps as text does in the
   browser: at spaces, after a hyphen or a dash, never at a no-break space, and a word that ends at
-  the edge stays on the line wherever the browser keeps it
+  the edge stays on the line wherever the browser keeps it. Chinese, Japanese and Korean fill their
+  lines, Thai is broken between its words, and Hebrew and Arabic run from right to left
 - Subtitles: import `.srt` / `.vtt` as editable captions, export `.srt` (captions only: titles and
   lower thirds are not subtitles). Captions stand where a phone leaves room for them, and one of two
-  lines grows upwards
+  lines grows upwards. A file may be in UTF-8, UTF-16 or older letters, and captions that are shown
+  at the same time stand above one another, each on a track of its own. Colours, italics and places
+  that a file gives its captions are left out
 - 18 blend modes, rectangular and elliptical masks with feathering, on-canvas transform handles
 - **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
   the selected clips, with what is linked to them, into one clip: a picture, a sound, or the two

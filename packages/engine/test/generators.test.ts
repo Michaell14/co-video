@@ -140,6 +140,28 @@ describe('wrapLines', () => {
     expect(wrap('日本\u3000', 2)).toEqual(['日本\u3000']);
   });
 
+  it('fills lines of Chinese, Japanese and Korean, and begins none with what closes a phrase', () => {
+    expect(wrap('我们用 Tandem 来编辑视频', 11)).toEqual(['我们用 Tandem', '来编辑视频']);
+    expect(wrap('用 Tandem 来编辑视频', 11)).toEqual(['用 Tandem 来编', '辑视频']);
+    expect(wrap('a 今天，很好。', 4)).toEqual(['a 今', '天，很', '好。']);
+    expect(wrap('a これ「あれ」', 5)).toEqual(['a これ', '「あれ」']);
+    expect(wrap('은 편집기입니다', 4)).toEqual(['은 편집', '기입니다']);
+    // A quotation keeps to what is quoted.
+    expect(wrap('ab 这“新的”软', 4)).toEqual(['ab 这', '“新的”', '软']);
+    expect(wrap('a 今😀😀今', 5)).toEqual(['a 今😀', '😀今']);
+    expect(wrap('a 今👍🏽🇩🇪', 6)).toEqual(['a 今👍🏽', '🇩🇪']);
+  });
+
+  it('breaks Thai between two words, which have no space between them', () => {
+    const words = ['ภาษา', 'ไทย', 'ง่าย', 'มาก'];
+    const all = `a ${words.join('')}`;
+    for (let n = 1; n < words.length; n++) {
+      const first = `a ${words.slice(0, n).join('')}`;
+      // One character more does not take a part of the next word along.
+      for (const more of [0, 1]) expect(wrap(all, measure(first) + more)[0]).toBe(first);
+    }
+  });
+
   describe('with a full stop that the font kerns against the white space after it', () => {
     /** Ten to a character, and a full stop three less in front of white space, as a canvas sets it: a tab as a space. */
     const kerning = (line: string): number =>

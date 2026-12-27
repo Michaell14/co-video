@@ -966,6 +966,66 @@ test.describe('the lines of a title in a box', () => {
     });
     expect(differing.count, differing.differing.join('\n')).toBe(0);
   });
+
+  test('are broken where a browser does in scripts that have no spaces, and around emoji', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await openLab(page);
+    const { tried, differing } = await page.evaluate(async () => {
+      const { core, engine } = (window as any).lab;
+      const differing: string[] = [];
+      let tried = 0;
+      for (const content of [
+        '今天我们用 Tandem 来看看这个“新的”视频剪辑软件，它可以多人同时编辑，而且完全免费。你觉得怎么样？（真的！）',
+        '「これ」はTandemという新しい動画編集ソフトです。複数の人が同時に編集できます、しかも無料です・・・ソフトウェア！',
+        '이것은 Tandem이라는 새로운 비디오 편집기입니다. 무료이고, "정말" 쉽습니다!',
+        'นี่คือโปรแกรมตัดต่อวิดีโอ Tandem ใหม่ที่หลายคนสามารถแก้ไขพร้อมกันได้ และไม่มีค่าใช้จ่ายใดๆ ทั้งสิ้น',
+        'Great job 👩‍👩‍👧‍👦👩‍👩‍👧‍👦 and 👍🏽👍🏽👍🏽❤️❤️ for all of you 🇩🇪🇫🇷🇯🇵 there, 100% 👍!',
+        'مرحبا بكم في برنامج Tandem، النسخة الثانية من البرنامج!',
+      ])
+        for (let boxWidth = 0.08; boxWidth < 0.6; boxWidth += 0.026) {
+          const t = { ...core.DEFAULT_TEXT, content, weight: 600, size: 0.05, align: 'left', boxWidth };
+          await engine.titleFonts([t]);
+          const layout = engine.layoutText(t, 1920, 1080);
+          const block = document.createElement('div');
+          Object.assign(block.style, {
+            whiteSpace: 'pre-wrap',
+            overflowWrap: 'break-word',
+            textRendering: 'geometricPrecision',
+            unicodeBidi: 'plaintext',
+            width: `${layout.textWidth}px`,
+            font: layout.font,
+            lineHeight: `${layout.lineHeight}px`,
+            letterSpacing: `${layout.spacing}px`,
+          });
+          block.textContent = content;
+          document.body.append(block);
+          const lines: string[] = [];
+          let top: number | null = null;
+          for (let i = 0; i < content.length; i++) {
+            const range = document.createRange();
+            range.setStart(block.firstChild!, i);
+            range.setEnd(block.firstChild!, i + 1);
+            const rect = Array.from(range.getClientRects()).at(-1);
+            if (rect && (top === null || Math.abs(rect.top - top) > layout.lineHeight / 2)) {
+              lines.push('');
+              top = rect.top;
+            }
+            lines[lines.length - 1] += content[i];
+          }
+          block.remove();
+          tried++;
+          const [drawn, field] = [layout.lines, lines].map((l: string[]) =>
+            JSON.stringify(l.map((x) => x.trim())),
+          );
+          if (drawn !== field) differing.push(`drawn ${drawn}, field ${field}`);
+        }
+      return { tried, differing };
+    });
+    expect(tried).toBeGreaterThan(100);
+    expect(differing).toEqual([]);
+  });
 });
 
 test.describe('typing into a title is one step, seen by everyone', () => {
