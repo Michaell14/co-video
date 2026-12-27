@@ -130,6 +130,7 @@ import { useUI } from '../../state/ui';
 import { whyNoEdit } from '../../state/why';
 import { cx, isMac, openContextMenu, tip, toast, type MenuEntry } from '../../ui/core';
 import { CARRIED_BELOW, insideRect, onDrop, refuseDrop, useDrag, type DragPayload } from '../../ui/dnd';
+import { bringFocus } from '../../ui/focus';
 import { isTextEntry, lastPointer, usingKeyboard } from '../../ui/layers';
 import {
   faultChip,
@@ -475,6 +476,12 @@ export function focusClip(el: HTMLElement, options?: FocusOptions): void {
   focusing = true;
   el.focus(options);
   focusing = false;
+}
+/** Put the keyboard on the button that fills an empty timeline, or on the first tool where there is none. */
+function enterEmpty(lanes: Element | null): void {
+  const part = lanes?.closest('[data-part]');
+  const to = part?.querySelector('.tl__hint button') ?? part?.querySelector('.tl__toolbar button');
+  if (to) bringFocus(to as HTMLElement);
 }
 if (typeof window !== 'undefined') {
   const note = (e: KeyboardEvent | PointerEvent | DragEvent) => {
@@ -2043,6 +2050,8 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
           clipOnLane(p, held.clip, 1) ??
           clipOnLane(p, held.clip, -1);
         if (next) revealFrame(next.start);
+        // The last one of all is gone. There is nothing to go on to but what fills an empty timeline.
+        else enterEmpty(ref.current);
         id = next?.id ?? null;
       }
     }

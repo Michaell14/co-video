@@ -624,6 +624,16 @@ test.describe('the keyboard', () => {
     await page.keyboard.press('Delete');
     await expect(page.getByRole('option', { name: /^dusk/ })).toHaveCount(0);
     await kept('timeline');
+    // The last ones of all: the button that fills an empty timeline. Undone, it is at the clips again.
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Delete');
+    await expect(page.locator('.clip')).toHaveCount(0);
+    await kept('timeline', /^Add all to the timeline$/);
+    await page.keyboard.press('Control+z');
+    await kept('timeline', /, V1, /);
+    await expect(page.locator('.clip:focus')).toHaveCount(1);
+    await page.keyboard.press('Delete');
+    await kept('timeline');
   });
 });
 

@@ -367,15 +367,23 @@ function EmptyHint({ assets, editable }: { assets: Project['assets']; editable: 
   // Over what is about to be dropped it would only be in the way.
   const carrying = useDrag((d) => d.payload !== null);
   const media = asTheyCame(Object.values(assets).filter((a) => a.kind !== 'lut'));
-  const addAll = (pressed: Element) => {
-    // The button goes with the empty timeline: the keyboard carries on at the clips there are now.
-    handFocus(pressed, () => document.querySelector<HTMLElement>('.clip[tabindex="0"]'));
+  const root = useRef<HTMLDivElement>(null);
+  // The button goes with the empty timeline, whoever fills it and whether by adding, undo or redo: the
+  // keyboard carries on at the clips there are then.
+  useLayoutEffect(() => {
+    const el = root.current!;
+    return () => {
+      if (el.contains(document.activeElement))
+        handFocus(el, () => document.querySelector<HTMLElement>('.clip[tabindex="0"]'));
+    };
+  }, []);
+  const addAll = () => {
     cmd.seek(0);
     cmd.addAssets(media);
     cmd.seek(0);
   };
   return (
-    <div className="tl__hint" data-carrying={carrying || undefined}>
+    <div className="tl__hint" ref={root} data-carrying={carrying || undefined}>
       <Film />
       <b>{editable ? 'Your timeline is empty' : 'The timeline is empty'}</b>
       {!editable ? (
@@ -400,7 +408,7 @@ function EmptyHint({ assets, editable }: { assets: Project['assets']; editable: 
                 ? 'Drag your files here, or put them on one after another.'
                 : 'Drag your file here.'}
           </span>
-          <Button size="sm" onClick={(e) => addAll(e.currentTarget)}>
+          <Button size="sm" onClick={addAll}>
             {media.length > 1 ? 'Add all to the timeline' : 'Add it to the timeline'}
           </Button>
         </>
