@@ -30,6 +30,7 @@ import {
   fpsOf,
   getEffectDef,
   getTransitionDef,
+  hasSourceTime,
   isCompound,
   isRefused,
   linkClips,
@@ -57,7 +58,6 @@ import {
   serializeProject,
   setTransition,
   transitionRepeats,
-  speedRefusal,
   slideClips,
   slideRange,
   slipClips,
@@ -191,6 +191,7 @@ import {
   retimeEach,
   retimeRefusal,
   reverseEdits,
+  reverseRefusal,
   roomEdits,
   shapeChange,
   speedCutShort,
@@ -674,6 +675,19 @@ function retimeClips(s: Session, p: Project, ids: ID[], asked: Retime): boolean 
 }
 
 const SELECT_TO_RAMP = 'Select a video or sound clip to ramp its speed.';
+
+const SELECT_TO_RETIME = 'Select a video or sound clip to change its speed.';
+
+const hasSpeed = (c: Clip | undefined): c is Clip => !!c && hasSourceTime(c.type) && !c.freeze;
+
+/**
+ * What is said when a command has found no clip to change. One that it could change is selected, but
+ * on a locked track; or none is, and then it is `ask`.
+ */
+function lockedOr(p: Project, ask: string, fits: (c: Clip) => boolean, ids: ID[] = ui().selection): string {
+  const locked = (c: Clip | undefined): boolean => !!c && fits(c) && p.tracks[c.trackId]?.locked === true;
+  return ids.some((id) => locked(p.clips[id])) ? LOCKED_TRACK : ask;
+}
 
 const ONE_TO_POINT = 'Select one clip to add a point to its ramp.';
 
@@ -1795,10 +1809,15 @@ export const cmd = {
    * Set the speed of the selected clips. With ripple editing on, what follows moves by as much as
    * they grow or shrink; without, a clip stops at the next one, and when that cuts it short the
    * toast offers to make room. A clip that is on a ramp goes to that one speed with everything
-   * linked to it.
+   * linked to it. With linked selection on nothing is changed when what is linked to a clip is on a
+   * locked track: the two would come out of step.
    */
   setSpeed(speed: number, reverse?: boolean): void {
-    editing((s, p) => void retimeClips(s, p, effectiveSelection(p), { speed, reverse }));
+    editing((s, p) => {
+      const ids = effectiveSelection(p);
+      if (!ids.some((id) => hasSpeed(p.clips[id]))) toast(lockedOr(p, SELECT_TO_RETIME, hasSpeed), 'info');
+      else retimeClips(s, p, ids, { speed, reverse, linked: ui().linkedSelection });
+    });
   },
   /**
    * Put the selected clips on a ready-made speed ramp, take them off their ramp (`none`), or make
@@ -1811,7 +1830,7 @@ export const cmd = {
       const ids = effectiveSelection(p);
       const groups = rampGroups(p, ids);
       if (!groups.length) {
-        toast(SELECT_TO_RAMP, 'info');
+        toast(lockedOr(p, SELECT_TO_RAMP, hasSpeed), 'info');
         return;
       }
       const change = shapeChange(p, groups, shape, stretchesOf(p, ids));
@@ -1826,7 +1845,7 @@ export const cmd = {
   setRampPoints(points: RampPoint[] | null): void {
     editing((s, p) => {
       const [group] = rampGroups(p, effectiveSelection(p));
-      if (!group) toast(SELECT_TO_RAMP, 'info');
+      if (!group) toast(lockedOr(p, SELECT_TO_RAMP, hasSpeed), 'info');
       else if (points && points.length > RAMP_POINTS)
         toast(`A ramp holds at most ${RAMP_POINTS} points.`, 'info');
       else retimeClips(s, p, group, { ramps: { [rampLead(p, group)]: points } });
@@ -1844,9 +1863,10 @@ export const cmd = {
     let added: number | null = null;
     editing((s, p) => {
       const at = frame();
-      const groups = rampGroups(p, effectiveSelection(p, clipId ? [clipId] : undefined));
+      const asked = clipId ? [clipId] : ui().selection;
+      const groups = rampGroups(p, effectiveSelection(p, asked));
       if (!groups.length) {
-        toast(SELECT_TO_RAMP, 'info');
+        toast(lockedOr(p, SELECT_TO_RAMP, hasSpeed, asked), 'info');
         return;
       }
       const group = pointGroup(p, groups, at);
@@ -1873,9 +1893,10 @@ export const cmd = {
     editing((_, p) => {
       const groups = rampGroups(p, effectiveSelection(p));
       // The sound of a compound clip plays at normal speed or not at all: it has no pitch to keep.
-      const sound = groups.flat().filter((id) => p.clips[id].type === 'audio' && !isCompound(p.clips[id]));
-      if (!sound.length)
-        toast(askedOfCompounds(p) ? NO_PITCH_TO_KEEP : 'Select a sound clip to keep its pitch.', 'info');
+      const pitched = (c: Clip): boolean => c.type === 'audio' && !isCompound(c);
+      const sound = groups.flat().filter((id) => pitched(p.clips[id]));
+      const none = askedOfCompounds(p) ? NO_PITCH_TO_KEEP : 'Select a sound clip to keep its pitch.';
+      if (!sound.length) toast(lockedOr(p, none, pitched), 'info');
       else patchClips(sound, { keepPitch: on ?? p.clips[sound[0]].keepPitch !== true });
     });
   },
@@ -1887,12 +1908,17 @@ export const cmd = {
     const s = session();
     if (s && short.length) offerRoom(s, short, held);
   },
-  /** Play the selected clips backwards or forwards, each at the speed it already has. */
+  /**
+   * Play the selected clips backwards or forwards, each at the speed it already has. Nothing is turned
+   * round when the sound of a compound clip is among them, or, with linked selection on, when what is
+   * linked to one of them is on a locked track.
+   */
   setReverse(reverse: boolean): void {
     editing((s, p) => {
       const ids = effectiveSelection(p);
-      // The sound of a compound clip does not play backwards, and then nothing is turned round.
-      const refused = speedRefusal(p, ids, { reverse });
+      const refused = ids.some((id) => hasSpeed(p.clips[id]))
+        ? reverseRefusal(p, ids, reverse, ui().linkedSelection)
+        : lockedOr(p, SELECT_TO_RETIME, hasSpeed);
       if (refused) {
         toast(refused, 'info');
         return;

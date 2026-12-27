@@ -185,6 +185,74 @@ describe('trying speeds and shapes', () => {
   });
 });
 
+describe('a clip on a locked track', () => {
+  const LOCKED = 'That track is locked. Unlock it to change its clips.';
+  const said = (): string | undefined => vi.mocked(toast).mock.lastCall?.[0];
+  const lock = (store: ProjectStore, id: ID, locked = true): void =>
+    store.commit([{ op: 'updateTrack', id: store.get().clips[id].trackId, patch: { locked } }]);
+
+  it('is not left behind by the clip it is linked to, and the track to unlock is named', () => {
+    const t = take(97);
+    const [picture, sound] = t.ids;
+    lock(t.store, sound);
+    ui().select([picture]);
+    const before = t.now();
+    for (const rippleMode of [false, true]) {
+      ui().set({ rippleMode });
+      vi.mocked(toast).mockClear();
+      cmd.setSpeed(2);
+      expect(said()).toBe("Unlock A1 to change this clip's speed: what is linked to it has to follow.");
+      cmd.setReverse(true);
+      expect(said()).toBe('Unlock A1 to turn this clip round: what is linked to it has to follow.');
+      expect(toast).toHaveBeenCalledTimes(2);
+      expect(t.now()).toEqual(before);
+    }
+    // With linked selection off the clip is what is asked for, and nothing else.
+    ui().set({ rippleMode: false, linkedSelection: false });
+    vi.mocked(toast).mockClear();
+    cmd.setSpeed(2);
+    cmd.setReverse(true);
+    expect(toast).not.toHaveBeenCalled();
+    expect(t.now()[0]).toMatchObject({ speed: 2, reverse: true });
+    expect(t.now()[1]).toEqual(before[1]);
+    // Back again they are in step, and that needs no lock taken off.
+    ui().set({ linkedSelection: true });
+    cmd.setReverse(false);
+    cmd.setSpeed(1);
+    expect(toast).not.toHaveBeenCalled();
+    expect(t.now()).toEqual(before);
+  });
+
+  it('is said to be on one by every command of its speed, not to be missing', () => {
+    const t = take(97);
+    const commands: [string, () => unknown][] = [
+      ['speed', () => cmd.setSpeed(2)],
+      ['reverse', () => cmd.setReverse(true)],
+      ['shape', () => cmd.setRamp('hero')],
+      ['points', () => cmd.setRampPoints(null)],
+      ['point', () => cmd.addRampPoint()],
+      ['pitch', () => cmd.setKeepPitch(true)],
+    ];
+    ui().set({ linkedSelection: false });
+    lock(t.store, t.ids[1]);
+    ui().select([t.ids[1]]);
+    const before = t.now();
+    for (const [name, run] of commands) {
+      vi.mocked(toast).mockClear();
+      run();
+      expect(said(), name).toBe(LOCKED);
+    }
+    expect(t.now()).toEqual(before);
+    // With no clip selected they ask for one.
+    ui().select([]);
+    for (const [name, run] of commands) {
+      vi.mocked(toast).mockClear();
+      run();
+      expect(said(), name).toMatch(/^Select a (video or )?sound clip to /);
+    }
+  });
+});
+
 describe('what a clip held is forgotten', () => {
   /** Whether the clips go by what they play and by nothing else. */
   const plays = (store: ProjectStore, ids: ID[]): boolean => {

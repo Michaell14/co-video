@@ -115,9 +115,11 @@ function clipUpdates() {
  * A change of timing: one speed, or a speed ramp for each clip it names. Everything the planner
  * does for a change of speed (the ripple, the clip that is cut short and the room made for it, the
  * gesture that is one undo step) it does for either. `held` are the stretches of media the clips
- * keep, where somebody knows them (see `stretches.ts`); without, they keep what they play.
+ * keep, where somebody knows them (see `stretches.ts`); without, they keep what they play. With
+ * `linked`, what is linked to the clips has to go with them, as linked selection has it: one speed is
+ * refused when a clip it would have to reach is on a locked track. A ramp always asks for that.
  */
-export type Retime = { speed: number; reverse?: boolean; held?: Stretches } | RampChange;
+export type Retime = { speed: number; reverse?: boolean; held?: Stretches; linked?: boolean } | RampChange;
 
 const isRamp = (change: Retime): change is RampChange => 'ramps' in change;
 
@@ -282,26 +284,48 @@ function reached(p: Project, ids: ID[], change: Retime): ID[][] {
   );
 }
 
+/** Which track to unlock for a change that has to reach all of `ids`; null when none of them is locked. */
+function toUnlock(p: Project, ids: ID[], change: string): string | null {
+  for (const id of ids) {
+    const track = p.tracks[p.clips[id].trackId];
+    if (track?.locked)
+      return `Unlock ${track.name || trackLabel(p, track)} to ${change}: what is linked to it has to follow.`;
+  }
+  return null;
+}
+
 /**
  * Why a change cannot be made at all. It would take the sound of a compound clip off normal speed
  * (`speedRefusal`): that is asked first and for all of `ids` at once, because the change is then
  * made for none of them, the picture that could take it included. Or a clip it reaches is on a
  * locked track: a lock protects a track from every edit, and a clip linked to one on a ramp cannot
- * stay behind, so nothing is changed. Null when nothing is in the way.
+ * stay behind, so nothing is changed. With `Retime.linked` no linked clip can, but one that runs at
+ * the speed asked for is where it should be. Null when nothing is in the way.
  */
 export function retimeRefusal(p: Project, ids: ID[], change: number | Retime): string | null {
   const to = asRetime(change);
-  const sound = speedRefusal(p, ids, to);
-  if (sound) return sound;
-  for (const id of reached(p, ids, to).flat()) {
-    const track = p.tracks[p.clips[id].trackId];
-    if (!track?.locked) continue;
-    const name = track.name || trackLabel(p, track);
-    return isRamp(to)
-      ? `Unlock ${name} to ramp this clip: what is linked to it has to follow.`
-      : `Unlock ${name} to change this clip's speed: what is linked to it has to follow.`;
-  }
-  return null;
+  if (isRamp(to))
+    return speedRefusal(p, ids, to) ?? toUnlock(p, reached(p, ids, to).flat(), 'ramp this clip');
+  const group = to.linked ? withLinked(p, ids) : ids;
+  const runsSo = ({ ramp, speed, reverse }: Clip): boolean =>
+    !ramp && speed === to.speed && reverse === (to.reverse ?? reverse);
+  const others = reached(p, group, to)
+    .flat()
+    .filter((id) => !runsSo(p.clips[id]));
+  return (
+    speedRefusal(p, group, to) ??
+    toUnlock(p, [...reached(p, ids, to).flat(), ...others], "change this clip's speed")
+  );
+}
+
+/**
+ * Why the clips `ids` cannot be turned round (see `reverseEdits`), with the same two reasons as a
+ * change of speed. With `linked`, what is linked to them has to be turned round as well.
+ */
+export function reverseRefusal(p: Project, ids: ID[], reverse: boolean, linked: boolean): string | null {
+  const group = linked ? withLinked(p, ids) : ids;
+  const others = group.filter((id) => speedable(p.clips[id]) && p.clips[id].reverse !== reverse);
+  return speedRefusal(p, group, { reverse }) ?? toUnlock(p, others, 'turn this clip round');
 }
 
 /**

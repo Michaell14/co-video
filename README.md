@@ -834,11 +834,10 @@ Three ideas carry most of the weight:
   back in step when its picture was cut short as well, and is not offered for a sound left so by
   itself. Two linked sounds from different files are each stretched by themselves and are not held
   to each other.
-- A split edit (sound that starts before or after its picture) stays in step at any speed that is set on
-  both of its clips. Reversing it parts the two, at one speed and on a ramp. Reverse, and one speed set on a clip that is
-  on no ramp, change what is selected and not locked: with its linked sound on a locked track the
-  picture alone is turned round or retimed, nothing is said, and the two are out of step. A ramp,
-  and one speed on a clip that is on a ramp, are refused there and name the track to unlock.
+- A split edit (sound that starts before or after its picture) stays in step at any speed that is
+  set on both of its clips. Reversing it parts the two, at one speed and on a ramp. With its linked
+  sound on a locked track a picture keeps its speed and its direction, and the notice names the track
+  to unlock. To change the picture alone, switch linked selection off or unlink the two.
 - Of two people who change the speed or the ramp of one clip at the very same moment, one wins
   whole. A linked sound that starts before or after its picture can then be left where the other's
   change put it, out of step with the picture. A ramp set while someone else trims the head of the
@@ -955,10 +954,6 @@ Three ideas carry most of the weight:
   Safari or Firefox, and the graph not by touch. No browser test covers sound that will not decode
   under a clip on a ramp or with Keep pitch, Keep pitch on HE-AAC, or a clip of more than five
   minutes that plays backwards on a ramp in an export.
-- Two messages are off. From the menu of a clip on a locked track the ramp entries answer “Select a
-  video or sound clip to ramp its speed.” and “Keep pitch” answers “Select a sound clip to keep its
-  pitch.”, instead of naming the lock. The lock is named only where the clip is linked to one on a
-  track that is not locked.
 - The sound of a compound clip plays forwards at normal speed or not at all. A change of speed, a
   ramp or a reversal that would reach it is refused, with what to do about it: unlink or delete the
   sound clip, and the picture takes any of the three. Match frame, Keep pitch and loudness

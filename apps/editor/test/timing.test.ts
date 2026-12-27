@@ -33,6 +33,7 @@ import {
   retimeEach,
   retimeRefusal,
   reverseEdits,
+  reverseRefusal,
   roomEdits,
   shapeChange,
   speedCutShort,
@@ -2179,7 +2180,45 @@ describe('a change that would have to reach a clip on a locked track', () => {
     );
   });
 
-  it('is not in the way of a speed for a clip that is on no ramp: its partner stays as it is, as before', () => {
+  it('is refused for one speed and for a turn as well where what is linked has to go along', () => {
+    const l = locked(false);
+    const TURN = 'Unlock A1 to turn this clip round: what is linked to it has to follow.';
+    const linked = true;
+    for (const ids of [[l.picture], [l.pairs[2][0], l.picture]]) {
+      expect(retimeRefusal(l.p, ids, { speed: 2, linked })).toBe(SPEED);
+      expect(retimeEach(l.p, ids, { speed: 2, linked })).toEqual([]);
+      expect(speedRippleEdits(l.p, ids, { speed: 2, linked })).toEqual({
+        edits: [],
+        refused: SPEED,
+        spans: [],
+      });
+      expect(reverseRefusal(l.p, ids, true, linked)).toBe(TURN);
+    }
+    for (const ripple of [false, true]) {
+      const g = speedGesture(null, l.p, [l.picture], { ripple });
+      expect(speedEdits(g, l.p, { speed: 2, linked })).toEqual([]);
+    }
+    // The clip alone, with linked selection off, is turned round and has its speed set as before.
+    expect(reverseRefusal(l.p, [l.picture], true, false)).toBeNull();
+    // A partner that is where it would have to go has nothing done to it, and its lock is in no way: so a
+    // picture that has come apart from its sound can be put back.
+    const apart = applyEdits(l.p, [
+      { op: 'updateClip', id: l.picture, patch: { speed: 2, duration: 30, reverse: true } },
+    ]);
+    expect(retimeRefusal(apart, [l.picture], { speed: 1, linked })).toBeNull();
+    expect(retimeRefusal(apart, [l.picture], { speed: 1, reverse: true, linked })).toBe(SPEED);
+    expect(reverseRefusal(apart, [l.picture], false, linked)).toBeNull();
+    // Nor is a lock on a track that holds nothing linked to them.
+    const { a1, bed } = l;
+    const free = applyEdits(l.p, [
+      { op: 'updateTrack', id: a1.id, patch: { locked: false } },
+      { op: 'updateTrack', id: bed.trackId, patch: { locked: true } },
+    ]);
+    expect(retimeRefusal(free, [l.picture], { speed: 2, linked })).toBeNull();
+    expect(reverseRefusal(free, [l.picture], true, linked)).toBeNull();
+  });
+
+  it('is not in the way of a speed for a clip that is on no ramp and goes alone: its partner stays as it is', () => {
     const l = locked(false);
     expect(retimeRefusal(l.p, [l.picture], 2)).toBeNull();
     expect(speedEach(l.p, [l.picture], 2)).toEqual(setSpeed(l.p, [l.picture], 2));

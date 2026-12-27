@@ -522,16 +522,24 @@ test.describe('speed ramps by command', () => {
     await saidTimes(page, SPEED, 3);
     expect(await project(page)).toEqual(ramped);
 
-    // A clip that is on no ramp has its speed set by itself, as before: the lock is not in its way.
+    // On no ramp it is the same for a speed and for a turn, as long as linked selection is on.
     await lock(false);
     await select(page, [picture]);
     await setRamp(page, 'none');
     await lock(true);
     await select(page, [picture]);
-    const plain = await clip(page, sound);
+    const plain = await project(page);
+    await setSpeed(page, 2);
+    await saidTimes(page, SPEED, 4);
+    await page.locator(`[data-clip="${picture}"]`).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Reverse' }).click();
+    await saidTimes(page, 'Unlock A1 to turn this clip round: what is linked to it has to follow.', 1);
+    expect(await project(page)).toEqual(plain);
+    // With it off the clip goes alone.
+    await set(page, { linkedSelection: false });
     await setSpeed(page, 2);
     expect(await clip(page, picture)).toMatchObject({ speed: 2, duration: 30, ramp: null });
-    expect(await clip(page, sound)).toEqual(plain);
+    expect(await clip(page, sound)).toEqual(plain.clips[sound]);
   });
 
   test('a clip that is too short for a shape is refused it, and Custom says when a ramp cannot go as fast or as slow', async ({

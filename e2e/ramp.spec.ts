@@ -1392,6 +1392,29 @@ test.describe('linked clips, several clips and Keep pitch', () => {
     expect((await project(page)).clips).toEqual(held.clips);
     await page.waitForTimeout(900);
     expect(await said(page, refusal)).toHaveLength(1);
+
+    // On no ramp it is the same for a drag of the speed.
+    const lock = (locked: boolean): Promise<void> =>
+      page.evaluate(
+        ([id, locked]) =>
+          (window as any).tandem.session.store.commit([{ op: 'updateTrack', id, patch: { locked } }]),
+        [p.clips[sounds[1]].trackId, locked] as const,
+      );
+    await lock(false);
+    await select(page, [pictures[1]]);
+    await chip(page, 'None').click();
+    await lock(true);
+    await select(page, [pictures[1]]);
+    const level = await project(page);
+    const track = (await speed(page).getByRole('slider', { name: 'Speed', exact: true }).boundingBox())!;
+    await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2);
+    await page.mouse.down();
+    for (const by of [10, 20, 30])
+      await page.mouse.move(track.x + track.width / 2 + by, track.y + track.height / 2);
+    await page.mouse.up();
+    const speeds = "Unlock A1 to change this clip's speed: what is linked to it has to follow.";
+    await expect.poll(() => said(page, speeds)).toHaveLength(1);
+    expect((await project(page)).clips).toEqual(level.clips);
   });
 
   test('Keep pitch is a switch on what has sound, on from the first change of speed', async ({ page }) => {
