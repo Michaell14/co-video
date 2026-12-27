@@ -943,7 +943,7 @@ function filling(p: Project, clip: Clip, place: Rect): Partial<Clip> {
 }
 
 /** What a clip becomes to lie small in a corner, with everything that is seen of it. */
-function inCorner(p: Project, clip: Clip, corner: Corner): Partial<Clip> {
+export function inCorner(p: Project, clip: Clip, corner: Corner): Partial<Clip> {
   const s = stageOf(p, clip);
   const { quarter } = quarters(clip);
   const turn = quarter * 90 * DEG;

@@ -34,6 +34,7 @@ export * from './marks';
 export * from './moves';
 export * from './hide';
 export * from './steady';
+export * from './recorded';
 export * from './srt';
 export * from './protocol';
 export * from './pagePolicy';

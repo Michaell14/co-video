@@ -1318,6 +1318,32 @@ is found by its first frame fitting nothing before it, and is smooth for itself.
   that is an older one than was asked for.
 - `intoPicture` and `outOfPicture` know of it, so handles, hidden areas and following do too.
 
+### Recording
+
+`media/capture.ts` records the screen, a camera, a microphone and the sound of the computer, each into a
+file of its own. The page only asks the browser. What is taken goes straight to a worker
+(`media/captureWriter.ts`), which encodes it and writes it to the device as it comes, into
+`tandem-recordings/<id>` of the browser's own files.
+
+- **One clock** (`media/inStep.ts`). Each source counts time for itself. The piece that arrived quickest
+  within a second tells how its time lies to the clock of the worker, and the middle one of nine seconds is
+  taken. All files begin at the same moment: the frame that was on the screen then is written at 0, and a
+  sound is cut there. A sound is kept as long as the time that went by: holes are filled with silence, and a
+  crystal that runs fast or slow is made up for by one sample in a piece of ten milliseconds, now and then.
+- **A crash costs seconds.** A picture is written as Matroska or WebM with a key frame every two seconds, and
+  each such stretch can be read by itself. A sound is a WAV whose header is put right every second. A lock is
+  held while the worker lives, so whatever has none was left behind (`leftBehind`). `rescueRecording` copies
+  the packets of a cut film into a whole one, without encoding anything anew.
+- **Something goes away.** A camera, a microphone or the sound of the computer ends its own file. The screen
+  ends all of it. A window that changes its size is put whole into the size it had first.
+- **A picture that stands still** gives no frames. The last one is written again every second and at the end.
+- **A full device.** Browsers do not say truly how much room there is. Writing that fails ends the recording,
+  and what is there is read as after a crash.
+
+`state/recording.ts` takes the files into the project, lays them over one another where the playhead was
+when it began (`placeRecording` of `packages/core`), and lets go of the first copy only when the project has
+its own on the device.
+
 ### Audio
 
 `AudioGraph` builds the same node graph on a live `AudioContext` and on an `OfflineAudioContext`.
