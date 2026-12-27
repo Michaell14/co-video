@@ -1071,8 +1071,6 @@ Three ideas carry most of the weight:
   sound and whether something is wrong with it, and no name. Zoom in to trim it by its edge.
 - The website draws nothing until its script has arrived: its first screen is animated in by that
   script and is not in the page as it is served.
-- Vorbis sound that starts part-way into its file is placed about 20 ms early, in the preview and
-  in exports alike (a limit of the decoder library; the offset is constant over the clip).
 - Performance on very long 4K+ timelines has been engineered for (virtualised timeline, look-ahead
   decode, preview-resolution scaling) but has only been measured on modest hardware.
 

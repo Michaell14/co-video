@@ -412,10 +412,9 @@ class Run {
  * rendered in one go.
  *
  * Without it every chunk seeks to its own start, and what a decoder gives after a seek is not
- * always placed where the decode before it placed the same sound. WebM and Matroska round packet
- * times to milliseconds, so two decodes begun at different packets can be a millisecond apart, and
- * a Vorbis decoder returns nothing for the first packet it is given while its output is timed from
- * that packet. Where two stretches placed differently meet, there is a click.
+ * always placed where the decode before it placed the same sound: WebM and Matroska round packet
+ * times to milliseconds, so two decodes begun at different packets can be a millisecond apart. Where
+ * two stretches placed differently meet, there is a click.
  */
 export class AudioRuns {
   /**

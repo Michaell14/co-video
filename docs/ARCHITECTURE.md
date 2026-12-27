@@ -1044,7 +1044,10 @@ the packets where there is no picture for longer than one lasts (`passedOver` in
 the last picture for that time, which keeps the later ones in their place. A film in which nothing
 moves for a while has no pictures there either: it is told from damage by its sound, which goes on.
 Sound has the same trouble, because Chromium's decoder counts samples and does not look at the times of
-the packets. `audio/gaps.ts` puts what lies behind a gap where the file says that it is.
+the packets. `audio/gaps.ts` puts what lies behind a gap where the file says that it is. Vorbis has
+a fault of its own: a decoder gives nothing for the first packet it is handed, and the sound behind it
+gets that packet's time, so a clip that begins part-way into its file would come 20 ms early.
+`audio/vorbis.ts` says by how much, and `overGaps` moves it, on the page and in the worker.
 
 In the editor, `features/timeline/pictureLoss.ts` turns the losses of a file into frames of a clip,
 through its speed, its ramp and its direction, and for a compound clip through what is inside.
