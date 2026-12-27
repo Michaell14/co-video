@@ -771,6 +771,27 @@ describe('ProjectStore', () => {
     }
   });
 
+  it('knows of a file that a part of it cannot be read, until that is over', () => {
+    const s = new ProjectStore();
+    s.initIfEmpty();
+    const file = (id: string, rest: object) =>
+      ({ ...ASSET_DEFAULTS, id, kind: 'video', name: id, ...rest }) as Asset;
+    s.commit([
+      { op: 'addAsset', asset: file('bad', {}) },
+      { op: 'addAsset', asset: file('odd', { partUnread: 'yes' }) },
+    ]);
+    for (const id of ['bad', 'odd']) expect(s.get().assets[id]).not.toHaveProperty('partUnread');
+    const says = (partUnread: boolean): void =>
+      s.commit([{ op: 'updateAsset', id: 'bad', patch: { partUnread } }], { undoable: false });
+    says(true);
+    for (const p of [s.get(), parseProjectFile(serializeProject(s.get()))!])
+      expect(p.assets.bad).toMatchObject({ partUnread: true });
+    says(false);
+    const other = new ProjectStore();
+    Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(s.doc));
+    expect(other.get().assets.bad).not.toHaveProperty('partUnread');
+  });
+
   it('keeps the date and the end of a file through a project file, a version and two joined documents', () => {
     const known = { recordedAt: 1_700_000_000_000, videoEnds: 4.25, audioEnds: 9.5 };
     const one = new ProjectStore();

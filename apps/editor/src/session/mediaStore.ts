@@ -13,6 +13,7 @@ import { guardLeaving } from './leaving';
 import { oneAtATime, openInOtherTabs } from './moves';
 import { Pace } from './pace';
 import { COPY_MAX, LOOK_EVERY_BYTES, hasRoomFor } from './roomHere';
+import { bytesOf, isReadable, PartUnread, streamOf } from './steady';
 import type { TabNews } from './tabs';
 
 export interface MediaStatus {
@@ -29,6 +30,12 @@ export interface MediaStatus {
    * being imported, or the browser cleared its copy away. `local` is false then.
    */
   unreadable: boolean;
+  /**
+   * A part of the local file cannot be read, however often it is asked for (`steady.ts`). It is used
+   * here all the same, with that part as damage, and is neither copied nor sent any more until
+   * somebody asks for it (`readAgain`).
+   */
+  partUnread: boolean;
   /** 0…1 while uploading, otherwise null. */
   uploading: number | null;
   /** 0…1 while downloading, otherwise null. */
@@ -47,6 +54,7 @@ const EMPTY: MediaStatus = {
   local: false,
   unsaved: null,
   unreadable: false,
+  partUnread: false,
   uploading: null,
   downloading: null,
   proxy: false,
@@ -68,6 +76,8 @@ class TransferRefused extends Error {}
 
 /** Said of a file that is not copied to this device. It plays all the same. */
 const NO_ROOM_HERE = 'No room on this device for a copy, so it plays from where it is';
+/** Said of a file that is not sent. It plays here all the same. */
+const PART_UNREAD = 'Part of this file can’t be read from the disk';
 
 /**
  * How often one file is fetched from the server while a project is open. A copy that cannot be read
@@ -111,8 +121,9 @@ function uploadState(res: Response, size: number): UploadState {
  * How writing an imported file to the device ended. `unreadable`: it was not the device that failed,
  * the file itself is gone or was changed, and nothing of it is left to use. `changed`: all of it was
  * read and is stored, and somebody wrote to it meanwhile, so it may be neither the old file nor the new.
+ * `part`: a part of it cannot be read, and there is no copy without that.
  */
-export type SaveResult = 'saved' | 'changed' | 'no-space' | 'failed' | 'unreadable';
+export type SaveResult = 'saved' | 'changed' | 'no-space' | 'failed' | 'unreadable' | 'part';
 const isSaved = (result: SaveResult): boolean => result === 'saved' || result === 'changed';
 
 /** An imported file that only this page has: the device holds no copy of it, or not yet. */
@@ -126,6 +137,8 @@ interface Unsaved {
   written: number;
   /** The file itself cannot be read any more, and the copy under way may still have got all of it. */
   gone: boolean;
+  /** A part of it cannot be read, and it is not copied again until somebody asks for that. */
+  part: boolean;
   /** The project still lists the file, and no server has it: this page is all there is of it. */
   atStake: boolean;
 }
@@ -187,16 +200,6 @@ const sending = new Set<object>();
 // The others are waiting for the rest of it, and get it only while this page is open.
 guardLeaving(() => (sending.size ? 'upload' : null));
 
-/** Whether the bytes of a file can still be had. It may have been moved, changed or deleted since. */
-async function isReadable(file: File): Promise<boolean> {
-  try {
-    await file.slice(0, 1).arrayBuffer();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** Whether another program has written to a file since it was chosen. One that was deleted is not changed. */
 async function isChanged(file: File): Promise<boolean> {
   return file
@@ -243,8 +246,7 @@ async function saveToDevice(
         out.enqueue(piece);
       },
     });
-    await file
-      .stream()
+    await streamOf(file, signal)
       .pipeThrough(count, { signal })
       .pipeTo(await handle.createWritable(), { signal });
     // The browser does not stop at a file that is written to while it is read: the copy can have the
@@ -252,6 +254,7 @@ async function saveToDevice(
     return (await isChanged(file)) ? 'changed' : 'saved';
   } catch (err) {
     await dropUnfinished(target, assetId);
+    if (err instanceof PartUnread) return 'part';
     if (!signal.aborted && !(await isReadable(file))) return 'unreadable';
     return (err as Error)?.name === 'QuotaExceededError' ? 'no-space' : 'failed';
   }
@@ -276,6 +279,8 @@ export class MediaStore {
   private readonly proxies = new Map<string, File>();
   /** How often the file of each asset has been fetched from the server since the project was opened. */
   private readonly fetched = new Map<string, number>();
+  /** The files of which it has been said that the others do not get them: see `partUnread`. */
+  private readonly notSent = new Set<string>();
   private readonly proxyJobs = new Map<string, AbortController>();
   /** Proxy jobs run one at a time: each one already uses every core the encoder can get. */
   private proxyQueue: Promise<unknown> = Promise.resolve();
@@ -298,6 +303,11 @@ export class MediaStore {
   onNews: (news: TabNews) => void = () => {};
   /** Called when an upload completes. */
   onUploaded: (assetId: string) => void = () => {};
+  /**
+   * Called when a part of an asset's file cannot be read: see `MediaStatus.partUnread`. Once when that
+   * is found, and once more when it is to be sent for the first time after that.
+   */
+  onPartUnread: (assetId: string) => void = () => {};
   /** Called when an asset's proxy appears or goes away. */
   onProxy: (assetId: string) => void = () => {};
   /**
@@ -444,6 +454,7 @@ export class MediaStore {
       saving: true,
       written: 0,
       gone: false,
+      part: false,
       atStake: true,
     });
   }
@@ -463,6 +474,7 @@ export class MediaStore {
     unsaved.set(key, held);
     void held.done.then((result) => {
       held.saving = false;
+      held.part = result === 'part';
       // A file the device could not take stays where a later visit to the project finds it. One that
       // cannot be read any more is of no use to anyone.
       const isOver = isSaved(result) || result === 'unreadable';
@@ -483,7 +495,31 @@ export class MediaStore {
   }
 
   private tryAgain(): void {
-    for (const [assetId, held] of this.own()) if (!held.saving) void this.write(assetId, held);
+    for (const [assetId, held] of this.own()) if (!held.saving && !held.part) void this.write(assetId, held);
+  }
+
+  /**
+   * Somebody asks for a file once more of which a part could not be read. What stands in the way may
+   * have been put right: a card that was cleaned, a share that is there again. Resolves to whether all
+   * of it is on this device now, or null where it is not this page that has to bring it there.
+   */
+  async readAgain(assetId: string): Promise<boolean | null> {
+    this.patch(assetId, { partUnread: false, transferError: null });
+    this.notSent.delete(assetId);
+    const held = unsaved.get(this.saveKey(assetId));
+    if (!held) return null;
+    held.part = false;
+    return isSaved(await (held.saving ? held.done : this.write(assetId, held)));
+  }
+
+  /** A part of the file that is here cannot be read, and what was to be done with it stops. */
+  private partFailed(assetId: string): void {
+    const held = unsaved.get(this.saveKey(assetId));
+    if (held) held.part = true;
+    const isNews = !this.get(assetId).partUnread;
+    this.patch(assetId, { partUnread: true, transferError: PART_UNREAD });
+    if (this.remote) this.notSent.add(assetId);
+    if (isNews) this.onPartUnread(assetId);
   }
 
   /** The files of this project that only this page has, by asset. */
@@ -531,6 +567,11 @@ export class MediaStore {
     return failed + Array.from(this.lent.values()).filter((held) => held.failed).length;
   }
 
+  /** Whether any of those is tried again by itself. */
+  get savesLater(): boolean {
+    return this.own().some(([, held]) => !held.saving && held.atStake && !held.part);
+  }
+
   /** Resolves once none is: every copy has by then landed on the device, or failed and said so. */
   async savesSettled(): Promise<void> {
     for (let writing = this.writing(); writing.length; writing = this.writing())
@@ -541,9 +582,15 @@ export class MediaStore {
   private follow(assetId: string, held: Unsaved): void {
     this.files.set(assetId, held.file);
     if (held.saving) this.batch.bytes += held.file.size;
-    this.patch(assetId, { local: true, unsaved: held.saving ? 'saving' : 'failed', unreadable: false });
+    this.patch(assetId, {
+      local: true,
+      unsaved: held.saving ? 'saving' : 'failed',
+      unreadable: false,
+      partUnread: held.part,
+      ...(held.part && { transferError: PART_UNREAD }),
+    });
     if (!held.saving) {
-      this.tryAgainLater();
+      if (!held.part) this.tryAgainLater();
       return;
     }
     void held.done.then(async (result) => {
@@ -567,9 +614,10 @@ export class MediaStore {
         this.onNews({ what: 'media', assetId });
       } else {
         this.onNews({ what: 'lent', assetId, file: held.file, failed: true });
-        this.tryAgainLater();
+        if (!held.part) this.tryAgainLater();
       }
       this.patch(assetId, { unsaved: stored ? null : 'failed' });
+      if (result === 'part') this.partFailed(assetId);
       // The picture and the sound were read from the original so far, and that may have been
       // changed or deleted once it was copied.
       if (stored && !(await isReadable(held.file))) this.onLocal(assetId);
@@ -587,7 +635,13 @@ export class MediaStore {
     // The folder may have gone with it, and is made anew then.
     if (!this.left) this.dir = null;
     // An upload that broke off over this is not one to try again.
-    this.patch(assetId, { local: false, unsaved: null, unreadable: true, transferError: null });
+    this.patch(assetId, {
+      local: false,
+      unsaved: null,
+      unreadable: true,
+      partUnread: false,
+      transferError: null,
+    });
     this.onLost(assetId);
   }
 
@@ -873,8 +927,9 @@ export class MediaStore {
   }
 
   private transferFailed(assetId: string, err: unknown, what: 'Upload' | 'Download'): TransferResult {
-    // `fetch` reports a lost connection as a bare TypeError whose text says nothing to a user.
-    const lost = !(err instanceof Error) || err instanceof TypeError;
+    // `fetch` reports a lost connection as a bare TypeError whose text says nothing to a user, and a
+    // file that has gone under the upload is found out when it is tried again.
+    const lost = !(err instanceof Error) || err instanceof TypeError || err instanceof DOMException;
     this.patch(assetId, { transferError: lost ? `${what} interrupted` : err.message });
     return err instanceof TransferRefused ? 'failed' : 'retry';
   }
@@ -889,6 +944,12 @@ export class MediaStore {
     if (!remote || !remote.canWrite || this.uploads.has(assetId) || this.destroyed) return 'retry';
     const file = await this.readChecked(assetId);
     if (!file) return 'retry';
+    if (this.get(assetId).partUnread) {
+      // Said once more where it was found out before anybody else was in the project.
+      if (!this.notSent.has(assetId)) this.onPartUnread(assetId);
+      this.notSent.add(assetId);
+      return 'failed';
+    }
     const ctrl = new AbortController();
     this.uploads.set(assetId, ctrl);
     sending.add(ctrl);
@@ -912,6 +973,10 @@ export class MediaStore {
       // server has completed it, so the upload goes on until the server says that it has.
       while (!state.complete) {
         const { offset } = state;
+        // Read before it is sent: a request whose body fails on the way ends like one that lost its
+        // connection, and the server would be taken for gone.
+        const to = Math.min(file.size, offset + pace.size);
+        const bytes = new Blob([await bytesOf(file, offset, to, ctrl.signal)]);
         const piece = {
           offset,
           total: file.size,
@@ -920,7 +985,7 @@ export class MediaStore {
           // made all the same. A server that could not complete the asset when the last byte
           // came in (its disk was full, it was stopped) does so on a request that adds nothing.
           // An empty file is stored the same way.
-          body: file.slice(offset, Math.min(file.size, offset + pace.size)),
+          body: bytes,
         };
         const began = performance.now();
         const res = await server.putMedia(projectId, assetId, token, piece, ctrl.signal);
@@ -942,11 +1007,17 @@ export class MediaStore {
         // An answer that says neither would be asked for again without end.
         if (!state.complete && state.offset <= offset) throw new Error('Upload made no progress');
       }
-      this.patch(assetId, { uploading: null });
+      this.patch(assetId, { uploading: null, partUnread: false, transferError: null });
       this.onUploaded(assetId);
       return 'done';
     } catch (err) {
       this.patch(assetId, { uploading: null });
+      if (err instanceof PartUnread) {
+        // By now the copy of it can be there, and that is another file on another disk.
+        if (this.files.get(assetId) !== file) return 'retry';
+        this.partFailed(assetId);
+        return 'failed';
+      }
       return ctrl.signal.aborted ? 'retry' : this.transferFailed(assetId, err, 'Upload');
     } finally {
       sending.delete(ctrl);

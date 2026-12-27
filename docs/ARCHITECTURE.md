@@ -1886,7 +1886,13 @@ used also when the original has gone since; one whose original was written to me
 `changed`, and is told of. So the store reads a byte of a file before it hands it out
 (`readChecked`), and looks for the stored copy, then for the server. A decoder that fails on a file
 has the same asked (`MediaLibrary.doubt`). A copy that cannot be read is fetched from the server anew,
-three times at most (`FETCHES_MAX`), and the file is streamed after that. A file that is nowhere any
+three times at most (`FETCHES_MAX`), and the file is streamed after that. A part that cannot be read
+while the rest can (`session/steady.ts`) is asked for three times in a row, and then neither copied nor
+uploaded until somebody presses **Try again** (`partUnread` in `MediaStatus`, `MediaStore.readAgain`). An
+upload reads each piece before it sends it: a request whose body fails on the way ends as one does that
+has lost its connection, and somebody's own server would be taken for gone. The asset says so too
+(`Asset.partUnread`), for the others are not to wait for a file that does not come, also when whoever
+has it is not there. A file that is nowhere any
 more is `unreadable`, which is said apart from one that has not arrived. What went wrong with the files
 of an import is gathered before it is said (`session/unstored.ts`), so that a full device gives one
 notice and not one for every file. A file that takes the place of another counts as an import for as

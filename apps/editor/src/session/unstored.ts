@@ -17,11 +17,17 @@ interface Host {
   busy: () => boolean;
   /** Whether that is still so of a file, and matters to anybody. */
   holds: (id: ID, trouble: Trouble) => boolean;
-  say: (text: string) => void;
+  say: (text: string, files: readonly Pick<Asset, 'id' | 'name'>[], trouble: Trouble) => void;
+  /** Whether others wait for the files of this project. */
+  shared: () => boolean;
 }
 
-/** What there is to say of `files` that all ended the same way. */
-export function unstoredNotice(files: readonly Pick<Asset, 'name'>[], trouble: Trouble): string {
+/** What there is to say of `files` that all ended the same way, in a project that is `shared` or not. */
+export function unstoredNotice(
+  files: readonly Pick<Asset, 'name'>[],
+  trouble: Trouble,
+  shared = false,
+): string {
   const one = files.length === 1;
   const names = `“${files[0].name}”${one ? '' : ` and ${files.length - 1} more file${files.length > 2 ? 's' : ''}`}`;
   const [it, its, were] = one ? ['it', 'its', 'was'] : ['they', 'their', 'were'];
@@ -31,6 +37,14 @@ export function unstoredNotice(files: readonly Pick<Asset, 'name'>[], trouble: T
     return `${names} ${were} changed while ${it} ${were} being imported, so ${its} ${one ? 'copy' : 'copies'} may be damaged. Choose “Replace media…” from ${menu} in the media pool.`;
   if (trouble === 'unreadable')
     return `${names} ${were} changed or moved while ${it} ${were} being imported, so there is no copy of ${them}. Choose “Relink media…” from ${menu} in the media pool.`;
+  if (trouble === 'part')
+    return (
+      `Part of ${names} can’t be read from this computer’s disk, so ` +
+      (shared
+        ? `the others can’t get ${them}.`
+        : `${it} can’t be kept: ${it} ${one ? 'is' : 'are'} gone when you leave.`) +
+      ` Import another copy of ${them}.`
+    );
   return (
     (trouble === 'no-space'
       ? `There is no room on this device to keep ${names}.`
@@ -64,7 +78,7 @@ export class Unstored {
     for (const [trouble, files] of this.files) {
       const left = files.filter(({ id }) => this.host.holds(id, trouble));
       if (!left.length) continue;
-      this.host.say(unstoredNotice(left, trouble));
+      this.host.say(unstoredNotice(left, trouble, this.host.shared()), left, trouble);
       said = true;
     }
     this.files.clear();

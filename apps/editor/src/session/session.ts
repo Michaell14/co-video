@@ -50,6 +50,7 @@ import {
   showsTheSame,
 } from '../state/sequences';
 import { watchReplaced } from '../state/replaced';
+import { sayPartUnread } from '../state/partUnread';
 import { sayDone } from '../state/sayDone';
 import { watchTaken } from '../state/takenAway';
 import { noticeOf, trackChanges } from '../state/told';
@@ -446,7 +447,9 @@ export class Session {
   private readonly unstored = new Unstored({
     busy: () => this.importing.size > 0 || this.media.saving,
     holds: (id, result) => this.lacksCopy(id, result),
-    say: (text) => toast(text, 'error'),
+    say: (text, files, result) =>
+      result === 'part' ? sayPartUnread(this, text, files) : toast(text, 'error'),
+    shared: () => this.meta.shared,
   });
   /** Aborted when the session closes, so no request outlives it. */
   private readonly closing = new AbortController();
@@ -911,8 +914,15 @@ export class Session {
         this.store.commit([{ op: 'updateAsset', id: assetId, patch: { uploaded: true } }], {
           undoable: false,
         });
+        this.notePartUnread(assetId, false);
         this.outgoing.look();
       }
+    };
+    this.media.onPartUnread = (assetId) => {
+      const asset = this.store.get().assets[assetId];
+      if (!asset || asset.uploaded) return;
+      this.notePartUnread(assetId, true);
+      this.unstored.add(asset, 'part');
     };
     this.media.onLocal = (assetId) => this.refreshMedia(assetId);
     this.media.onLost = (assetId) => {
@@ -2736,7 +2746,8 @@ export class Session {
       this.announcePending();
     }
     void this.media.import(asset.id, file).then((result) => {
-      if (result !== 'saved') this.unstored.add(asset, result);
+      // A part that cannot be read is said by whichever comes upon it first, the copy or the upload.
+      if (result !== 'saved' && result !== 'part') this.unstored.add(asset, result);
     });
   }
 
@@ -2746,6 +2757,7 @@ export class Session {
     if (!asset) return false;
     if (result === 'changed') return true;
     if (this.meta.shared && asset.uploaded) return false;
+    if (result === 'part') return this.media.get(id).partUnread;
     if (result === 'unreadable') return true;
     // The project is not kept here, or it is at another id by now, where the file goes along. The
     // server gets it either way, and leaving the page asks until it has.
@@ -2918,8 +2930,16 @@ export class Session {
     return true;
   }
 
+  /** Tell everybody whether a part of a file cannot be read where it is, which nothing else says to them. */
+  private notePartUnread(assetId: string, partUnread: boolean): void {
+    if (!this.canEdit || (this.store.get().assets[assetId]?.partUnread ?? false) === partUnread) return;
+    this.store.commit([{ op: 'updateAsset', id: assetId, patch: { partUnread } }], { undoable: false });
+  }
+
   /** Try an asset's failed upload or download again now instead of when its turn comes round. */
   retryTransfer(assetId: string): void {
+    if (this.media.get(assetId).partUnread)
+      void this.media.readAgain(assetId).then((isHere) => isHere && this.notePartUnread(assetId, false));
     this.transfers.retryNow(assetId);
     this.syncMedia();
   }

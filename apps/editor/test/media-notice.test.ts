@@ -82,6 +82,12 @@ describe('the picture that is missing', () => {
     expect(said(add(f.p, f.v1, 'lost', 0), 10)).toBe('Media offline: lost.mp4 can no longer be read');
   });
 
+  it('says why a file does not come that stopped at a part nobody can read', () => {
+    const f = fixture();
+    const { missing } = pictureGapsAt(add(f.p, f.v1, 'away', 0), 10, () => 'part');
+    expect(pictureNotice(missing!, null)).toBe('Media offline: part of away.mp4 can’t be read');
+  });
+
   it('is the last frame’s where the playhead stands at the end, whatever has become of the file', () => {
     const f = fixture();
     const coming = (a: Asset): PictureFault | null =>

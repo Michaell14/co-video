@@ -19,11 +19,11 @@ import { inside } from '../collab/place';
 import { undecodable } from '../library/fault';
 
 /**
- * Why a file has no picture to give: it is on neither this device nor the server, it was on this
- * device and can no longer be read, this page cannot decode it, or somebody else is sending it at
+ * Why a file has no picture to give: it is on neither this device nor the server, it does not get there
+ * because a part of it cannot be read where it is, it was on this device and can no longer be read, this page cannot decode it, or somebody else is sending it at
  * this moment. Or it has one, but not here: the file is damaged at this place, or was cut off before it.
  */
-export type PictureFault = 'offline' | 'unreadable' | 'undecodable' | 'damaged' | 'cut' | Arrival;
+export type PictureFault = 'offline' | 'part' | 'unreadable' | 'undecodable' | 'damaged' | 'cut' | Arrival;
 
 /** What is wrong with a file at the second of it that is shown: null for one that is fine there. */
 type FaultOf = (asset: Asset, at: number) => PictureFault | null;
@@ -107,6 +107,7 @@ export const pictureNotice = (
   if (why === 'undecodable') return undecodable(name, 'video', gap);
   if (why === 'damaged') return `${name} is damaged here: this part has no picture`;
   if (why === 'cut') return `${name} is incomplete: this part of it is missing`;
+  if (why === 'part') return `Media offline: part of ${name} can’t be read`;
   return `Media offline: ${name}${why === 'unreadable' ? ' can no longer be read' : ''}`;
 };
 

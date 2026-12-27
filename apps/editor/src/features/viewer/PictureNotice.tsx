@@ -51,7 +51,7 @@ export function ContextLost({ player }: { player: Player }) {
 /** What is wrong with a file itself, and not with where it is. */
 const FILE_FAULTS: readonly PictureFault[] = ['undecodable', 'damaged', 'cut'];
 /** What is said in a sentence whose end is not to be cut off. */
-const SENTENCES: readonly PictureFault[] = ['unreadable', 'damaged', 'cut'];
+const SENTENCES: readonly PictureFault[] = ['part', 'unreadable', 'damaged', 'cut'];
 
 /** How often the picture under a running playhead is asked about, in times a second. */
 const NOTICE_HZ = 8;
@@ -76,7 +76,10 @@ export function MediaNotice({ player, file = false }: { player: Player | null; f
     const faultOf = (asset: Asset, at: number): PictureFault | null => {
       const held = session.media.get(asset.id);
       if (!mediaAvailable(asset, held, shared))
-        return session.arriving.get().get(asset.id) ?? (held.unreadable ? 'unreadable' : 'offline');
+        return (
+          session.arriving.get().get(asset.id) ??
+          (held.unreadable ? 'unreadable' : asset.partUnread && !asset.uploaded ? 'part' : 'offline')
+        );
       if (session.thumbs.fault(asset.id)?.picture) return 'undecodable';
       const loss = asset.kind === 'video' ? session.thumbs.pictures.at(asset, at) : null;
       return loss && (loss.cut ? 'cut' : 'damaged');

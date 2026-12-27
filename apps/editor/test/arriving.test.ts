@@ -119,6 +119,20 @@ describe('what is said of a file that is not here', () => {
     expect(offlineNotice(asset({}), PLACES, null)).toBe(nowhere);
   });
 
+  it('is that nobody waits for it, where a part of it cannot be read on the device it is on', () => {
+    const stuck = 'Media offline: part of the file can’t be read on Ada’s computer';
+    for (const here of [['Bo'], ['Bo', 'Ada'], null])
+      expect(offlineNotice(asset({ partUnread: true }), PLACES, here)).toBe(
+        `${stuck}. Relink it with another copy`,
+      );
+    expect(offlineNotice(asset({ partUnread: true }), PLACES, ['Vic'], false, false)).toBe(stuck);
+    expect(offlineNotice(asset({ partUnread: true, createdBy: '' }), PLACES, null, false, false)).toBe(
+      'Media offline: part of the file can’t be read where it is',
+    );
+    // It got to the server after all, and is not there any more.
+    expect(offlineNotice(asset({ partUnread: true, uploaded: true }), PLACES, ['Bo'])).toBe(nowhere);
+  });
+
   it('is what to do about it where it was here and can no longer be read', () => {
     const lost = 'Media offline: its file can no longer be read. Relink it in the media pool';
     for (const here of [null, ['Ada'], ['Bo']])
