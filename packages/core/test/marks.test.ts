@@ -16,7 +16,7 @@ import {
   type MarksFollow,
 } from '../src';
 import { random } from './helpers';
-import { clip, put, stage } from './compound-helpers';
+import { clip, make, put, stage } from './compound-helpers';
 
 const marks = (from: number | null, to: number | null): MarkedRange => ({ in: from, out: to });
 
@@ -125,6 +125,11 @@ function person() {
   };
   return { store, keeper, move, get: () => range, set: (r: MarkedRange | null) => void (range = r) };
 }
+/** The place of a clip on the first video track that is open. */
+const lies = (store: ProjectStore) => ({
+  assetId: null,
+  trackId: Object.values(store.get().tracks).find((t) => t.kind === 'video')!.id,
+});
 const by =
   (n: number): MarksFollow =>
   (r) => ({ in: r.in === null ? null : r.in + n, out: r.out === null ? null : r.out + n });
@@ -206,6 +211,20 @@ describe('marks under an edit of one’s own', () => {
     expect(p.get()).toEqual(marks(5, 6));
     p.store.undo();
     expect(p.get()).toEqual(marks(5, 6));
+  });
+
+  it('are those of the timeline the edit was made on, and no others', () => {
+    const p = person();
+    const inner = make(p.store.get(), ['s']);
+    p.store.commit(inner.edits);
+    p.store.commit([{ op: 'addClip', clip: { ...clip('t', 'solid', 'v', 200, 10), ...lies(p.store) } }]);
+    p.set(marks(20, 40));
+    p.keeper.follow(by(-10));
+    // Marked alike on the timeline that is open by then, they are still not the ones that were moved.
+    p.store.look(inner.seq);
+    p.store.undo();
+    expect(p.store.looking()).toBe(inner.seq);
+    expect(p.get()).toEqual(marks(10, 30));
   });
 
   it('put no note on a step that has left them where they were', () => {
