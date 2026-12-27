@@ -227,6 +227,17 @@ describe('cutting to the beat', () => {
     expect(at(s, 'next')).toEqual([100 + by, 140 + by]);
   });
 
+  it('says so when a caption goes with the end of a shot', () => {
+    const s = seat();
+    s.store.commit([{ op: 'updateClip', id: 'said', patch: { start: 90, duration: 10 } }]);
+    // The beat before the end of the first shot is at frame 87.
+    s.store.commit([{ op: 'updateClip', id: 'one', patch: { duration: 91 } }]);
+    const { said } = cutToBeat(s, { clips: ['one'], every: 'nearest' });
+    expect(at(s, 'one')).toEqual([0, 87]);
+    expect(s.store.get().clips.said).toBeUndefined();
+    expect(said).toBe('Cut 1 clip to the beat. 1 caption went with what was cut off.');
+  });
+
   it('leaves how loud the music is where it is, along with the music', () => {
     const s = seat();
     const volumeKeys = [

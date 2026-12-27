@@ -31,6 +31,7 @@ import {
 } from '@tandem/core';
 import { findBeats, type MediaLibrary } from '@tandem/engine';
 import { mayEdit, refusalNotice, type Editing } from './access';
+import { captionsGone } from './captionRipple';
 import { isCaptionTrack } from './edits';
 import { commitEdits, withMarkers } from './follow';
 
@@ -213,6 +214,8 @@ export function cutToBeat(s: BeatHost, request: BeatRequest): BeatsDone {
     said.push(
       `${some(left.length, 'clip is', 'clips are')} as long as before: no beat is near enough, or the file has no more.`,
     );
+  const gone = captionsGone(p, after).length;
+  if (gone) said.push(`${some(gone, 'caption', 'captions')} went with what was cut off.`);
   return { done: true, said: said.join(' ') };
 }
 
