@@ -9,7 +9,10 @@ import { SpeechFinder } from '../src/audio/speech';
 import { Sound } from '../src/audio/sound';
 import type { MediaLibrary } from '../src/media/library';
 import { ConnectionLost } from '../src/media/patience';
+import * as turns from '../src/turn';
 import { FakeBuffer } from './fake-audio';
+
+vi.mock('../src/turn', { spy: true });
 
 const RATE = 16000;
 
@@ -95,6 +98,15 @@ describe('listening for somebody who speaks', () => {
     expect(finder.known('a')).toBe(finder.of('a'));
     expect(told.at(-1)).toEqual([1, 1]);
     expect(read).toEqual(['a']);
+  });
+
+  it('lets the page have a turn between the looks it takes at all of a file', async () => {
+    files.a = { parts: [{ at: 0, x: talk(4, [[1, 2.5]]) }] };
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    vi.mocked(turns.pageTurn).mockClear();
+    await new SpeechFinder(library).ready(['a']);
+    // None is due for the time that the listening itself takes, on a clock that stands still.
+    expect(turns.pageTurn).toHaveBeenCalledTimes(2);
   });
 
   it('finds the short pauses over a noise as well, for a text that is laid along what is said', async () => {

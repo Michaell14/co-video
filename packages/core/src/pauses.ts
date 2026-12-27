@@ -43,12 +43,13 @@ const BESIDE = 4;
 /** dB between the quieter and the louder moments of a noise that is only a noise. */
 const EVEN = 4;
 
-const sortedPart = (list: ArrayLike<number>, from: number, to: number): number[] => {
-  const out: number[] = [];
-  for (let i = from; i < to; i++) out.push(list[i]);
-  return out.sort((a, b) => a - b);
+/** Sorted as numbers of 64 bits, for which nobody has to be asked: a file of hours has half a million of them. */
+const sortedPart = (list: ArrayLike<number>, from = 0, to = list.length): Float64Array => {
+  const out = new Float64Array(to - from);
+  for (let i = from; i < to; i++) out[i - from] = list[i];
+  return out.sort();
 };
-const at = (sorted: readonly number[], share: number): number =>
+const at = (sorted: ArrayLike<number>, share: number): number =>
   sorted[Math.min(sorted.length - 1, Math.floor(share * sorted.length))];
 
 /**
@@ -64,10 +65,7 @@ export function talkIn(notes: VoiceNotes, speech: Spans = speechIn(notes)): Span
   const n = levels.length;
   const said: number[] = [];
   for (const [from, to] of words) for (let i = from; i < Math.min(n, to); i++) said.push(levels[i]);
-  const loud = at(
-    said.sort((a, b) => a - b),
-    0.95,
-  );
+  const loud = at(sortedPart(said), 0.95);
   const gaps: Span[] = [];
   let last = 0;
   for (const [from, to] of [...words, [n, n]]) {
@@ -154,11 +152,7 @@ export function saidIn(notes: VoiceNotes, talk: Spans): Spans {
   const own: number[] = [];
   for (let i = 0; i < n; i++) if (pitches[i] >= VOICED) own.push(levels[i]);
   if (!own.length) return [];
-  const least =
-    at(
-      own.sort((a, b) => a - b),
-      0.95,
-    ) - SOFTEST;
+  const least = at(sortedPart(own), 0.95) - SOFTEST;
   const isHeard = (i: number): boolean =>
     ears.some(({ heard, still }) => heard[i] > Math.max(still[Math.floor(i / WHILE)] + CLEAR, least));
   const spans: [number, number][] = [];

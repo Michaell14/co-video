@@ -313,16 +313,19 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
       const spans: (readonly [number, number])[] = [];
       const talk: (readonly [number, number])[] = [];
       const said: (readonly [number, number])[] = [];
-      const close = (): void => {
+      const close = async (): Promise<void> => {
         if (!part) return;
         const { meter, from } = part;
-        const notes = meter.notes();
-        const speech = speechIn(notes);
-        for (const [a, b] of speech) spans.push([from + a, from + b]);
-        const whole = talkIn(notes, speech);
-        for (const [a, b] of whole) talk.push([from + a, from + b]);
-        for (const [a, b] of saidIn(notes, whole)) said.push([from + a, from + b]);
         part = null;
+        const notes = meter.notes();
+        // Each of these goes over all of it, which takes a while for a recording of hours.
+        const speech = speechIn(notes);
+        await pageTurn();
+        const whole = talkIn(notes, speech);
+        await pageTurn();
+        for (const [a, b] of saidIn(notes, whole)) said.push([from + a, from + b]);
+        for (const [a, b] of whole) talk.push([from + a, from + b]);
+        for (const [a, b] of speech) spans.push([from + a, from + b]);
       };
       let since = performance.now();
       for await (const { buffer, timestamp } of sound.buffers(undefined, undefined, () => {})) {
@@ -332,7 +335,7 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
         const begins = timestamp - start;
         const gap = begins - at;
         // Another decoder has taken over, which can give another rate, or there was nothing for long.
-        if (part && (gap > GAP || part.meter.sampleRate !== sampleRate)) close();
+        if (part && (gap > GAP || part.meter.sampleRate !== sampleRate)) await close();
         if (!part) {
           at = Math.max(0, begins);
           part = { meter: new VoiceMeter(sampleRate, numberOfChannels), from: at };
@@ -357,7 +360,8 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
         }
       }
       if (stopped()) return null;
-      close();
+      await close();
+      if (stopped()) return null;
       return { spans, talk, said };
     } catch (err) {
       if (stopped()) return null;
