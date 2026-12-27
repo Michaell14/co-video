@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
+  CLIP_DEFAULTS,
   DEFAULT_COMPRESSOR,
   DEFAULT_DUCK,
   DEFAULT_EQ,
@@ -1052,10 +1053,13 @@ describe('a project from before settings had keys of their own', () => {
     Y.applyUpdate(s.doc, bytes(BEFORE.start), 'remote');
     s.doc.on('update', () => updates++);
     const { clips, tracks } = new ProjectStore(s.doc).get();
-    // Whatever has come to a track since, it has none of.
+    // Whatever has come to a clip or a track since, it has none of.
+    const shown = Object.fromEntries(
+      Object.values(BEFORE.project.clips).map((c) => [c.id, { ...CLIP_DEFAULTS, ...c }]),
+    );
     const were = Object.values(BEFORE.project.tracks).map((t) => [t.id, { ...t, ...TRACK_DEFAULTS }]);
-    expect({ clips, tracks }).toEqual({ clips: BEFORE.project.clips, tracks: Object.fromEntries(were) });
-    expect(s.get().clips).toEqual(BEFORE.project.clips);
+    expect({ clips, tracks }).toEqual({ clips: shown, tracks: Object.fromEntries(were) });
+    expect(s.get().clips).toEqual(shown);
     expect(updates).toBe(0);
     expect(schemaOf(s)).toBe(1);
     // The first setting that is changed writes that one, and says the number.

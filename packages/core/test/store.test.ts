@@ -414,6 +414,7 @@ describe('ProjectStore', () => {
       fadeIn: 5,
       fadeOut: 7,
       audioMuted: true,
+      clearVoice: 35,
       effects: [fx, { ...makeEffect('gaussianBlur'), enabled: false }],
       grade: {
         ...DEFAULT_GRADE,
@@ -2544,7 +2545,8 @@ describe('a project from before there were sequences', () => {
     for (const t of Object.values(p.tracks) as Record<string, unknown>[])
       Object.assign(t, { seq: MAIN, speech: false, duck: null, volumeKeys: null });
     Object.assign(p.settings, { masterVolume: 0, limiter: true, ceiling: -1, loudnessTarget: 'youtube' });
-    for (const c of Object.values(p.clips) as Record<string, unknown>[]) c.seqId = null;
+    for (const c of Object.values(p.clips) as Record<string, unknown>[])
+      Object.assign(c, { seqId: null, clearVoice: 0 });
     return p;
   };
 
